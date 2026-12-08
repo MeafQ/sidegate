@@ -7,12 +7,43 @@ import { listsAttention } from "./lists.ts"
 /** Amber or red. */
 export type Tone = "warn" | "bad"
 
-/** Each failover drops every connection of every slot on it: once a day is noticeable. However many, they are amber: red is kept
- * for traffic that is offline now, and a week's failovers are a history, not an outage. */
-export const FAILOVERS_WARN = 7
+/** Hostile-network thresholds:
+ * - Failovers are normalized by active hours (`drops/h`) and compared against peer active sources so normal background churn
+ *   doesn't permanently paint every source amber.
+ * - Transient refresh errors (timeout, network, 429, 5xx) wait for persistence (`>= 3` failures, or `>= 2` when >24h stale)
+ *   before warning; auth/format errors warn immediately.
+ * - Groups without active-hour windows warn at >= 14 moves/7d (2/day) or when <50% of checked servers are up. */
+export const FAILOVERS_WARN = 14
+export const DROP_RATE_WARN = 1.0
+export const DROP_RATE_PEER_MIN = 0.5
+export const DROP_RATE_PEER_RATIO = 2
+export const REFRESH_PERSIST_FAILURES = 3
+const HOUR_MS = 3_600_000
 const EXPIRY_WARN_DAYS = 7
 const TRAFFIC_LOW = 0.1
 const READING_OLD_MS = DAY
+
+/** Peer baseline across active sources (`inUse >= 1h`) for relative provider quality comparison. */
+export type PeerDropBaseline = { readonly median: number; readonly peers: number }
+
+/** Forced switch-aways per active hour (null when active time is under 1 hour). */
+export const dropRate = (failovers: number, inUseMs: number): number | null => (inUseMs >= HOUR_MS ? failovers / (inUseMs / HOUR_MS) : null)
+
+/** Concise rate string for headings and cards: "<0.1/h", "0.9/h", "12/h". */
+export const formatDropRate = (rate: number): string => (rate < 0.1 ? "<0.1/h" : rate < 10 ? `${rate.toFixed(1)}/h` : `${Math.round(rate)}/h`)
+
+/** Median drop rate across active sources (`inUse >= 1h`). Null when fewer than 2 active sources exist to compare. */
+export function peerDropMedian(weeks: readonly Pick<Week, "failovers" | "inUse">[]): PeerDropBaseline | null {
+  const rates = weeks.map((w) => dropRate(w.failovers, w.inUse)).filter((r): r is number => r !== null).toSorted((a, b) => a - b)
+  if (rates.length < 2) return null
+  const mid = Math.floor(rates.length / 2)
+  const median = rates.length % 2 === 1 ? (rates[mid] as number) : ((rates[mid - 1] as number) + (rates[mid] as number)) / 2
+  return { median, peers: rates.length }
+}
+
+/** Whether a refresh failure code is transient (likely self-healing in a hostile network) vs permanent (auth/format/404). */
+export const isTransientRefresh = (code: Failure | null): boolean =>
+  code === null || code === "timeout" || code === "network" || code === "http_429" || /^http_5\d\d$/.test(code)
 
 /** When the subscription ends, as the provider said. One a year or more away is `far`, and the heading doesn't show it. */
 export type Expiry =
@@ -38,10 +69,12 @@ export type Refresh = { failing: false; at: string | null } | { failing: true; c
  * failed, which has no servers and no refresh that worked, and says so once. */
 type Readings = {
   initial: boolean
-  servers: { listed: number; down: number; missing: number } | null
+  servers: { listed: number; up: number; down: number; missing: number } | null
   expiry: Expiry | null
   traffic: Traffic | null
   failovers: number | null
+  week?: { failovers: number; inUse: number } | null
+  peer?: PeerDropBaseline | null
   refresh: Refresh | null
 }
 
@@ -57,6 +90,15 @@ export const leftAmount = ({ left, limit }: Left) => (left > 0 ? size(left) : no
 export const leftWords = (t: Left) => `${leftAmount(t)} left`
 
 export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_WARN ? "warn" : null)
+export const weekFailoverTrouble = (week: { failovers: number; inUse: number } | null, peer: PeerDropBaseline | null = null): { tone: Tone; words: string; rate: number } | null => {
+  if (week === null || week.failovers < 3) return null
+  const r = dropRate(week.failovers, week.inUse)
+  if (r === null) return null
+  const highAbsolute = r >= DROP_RATE_WARN
+  const worseThanPeers = peer !== null && peer.peers >= 2 && r >= Math.max(DROP_RATE_PEER_MIN, peer.median * DROP_RATE_PEER_RATIO)
+  if (!highAbsolute && !worseThanPeers) return null
+  return { tone: "warn", words: `${formatDropRate(r)} drops`, rate: r }
+}
 export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null => (t.left <= 0 ? "bad" : t.share < TRAFFIC_LOW ? "warn" : null)
 
 /** One thing wrong with a source or a group: its words in its tone's colour, the same in the list and the heading. `lists` is
@@ -85,19 +127,33 @@ const TROUBLES = [
   { kind: "initial", of: ({ initial }: Readings): [Tone, string] | null => (initial ? ["bad", INITIAL_FAILED] : null) },
   { kind: "empty", of: ({ servers: s }: Readings): [Tone, string] | null => (s?.listed === 0 ? ["bad", emptyWords(s.missing)] : null) },
   { kind: "servers", of: ({ servers: s }: Readings): [Tone, string] | null => (s && s.listed > 0 && s.down === s.listed ? ["bad", "No server up"] : null) },
+  { kind: "pool", of: ({ servers: s }: Readings): [Tone, string] | null => {
+    if (!s || s.listed === 0 || s.down === s.listed) return null
+    const checked = s.up + s.down
+    return checked >= 2 && s.up > 0 && s.up / checked < 0.5 ? ["warn", `${s.up}/${checked} up`] : null
+  } },
   { kind: "expiry", of: ({ expiry: e }: Readings): [Tone, string] | null =>
     e?.kind === "expired" ? ["bad", expiryWords(e)] : e?.kind === "expires" && e.soon ? ["warn", expiryWords(e)] : null },
   { kind: "traffic", of: ({ traffic: t }: Readings): [Tone, string] | null => {
     const tone = t?.kind === "left" ? trafficTone(t) : null
     return t?.kind === "left" && tone ? [tone, leftWords(t)] : null
   } },
-  { kind: "failovers", of: ({ failovers }: Readings): [Tone, string] | null => {
+  { kind: "failovers", of: ({ failovers, week, peer }: Readings): [Tone, string] | null => {
+    if (week !== undefined) {
+      const w = weekFailoverTrouble(week, peer ?? null)
+      return w ? [w.tone, w.words] : null
+    }
     if (failovers === null) return null
     const tone = failoverTone(failovers)
     return tone && [tone, `${counted(failovers, "failover")} in 7d`]
   } },
   { kind: "refresh", of: ({ refresh }: Readings): [Tone, string] | null => (refresh?.failing ? ["warn", REFRESH_FAILING] : null) },
 ] as const
+
+/** Which troubles earn a second line under a sidebar entry: live outages (`bad`) and persistent refresh failures (`refresh`).
+ * Softer amber warnings tint the entity icon without cluttering the sidebar on every page. */
+export const sidebarTroubles = (troubles: readonly Trouble[]): Trouble[] =>
+  troubles.filter((t) => t.tone === "bad" || t.kind === "refresh")
 
 /** Whether its troubles already say it has no server, so its count would say nothing more. */
 export const saysEmpty = (troubles: readonly Trouble[]) => troubles.some((t) => t.kind === "empty" || t.kind === "initial")
@@ -332,15 +388,27 @@ export function isExpired(source: SourceView, now: number): boolean {
   return (fetchedOf(source.origin) === "worked" || quota.observedAt !== null) && expiryOf(quota.expires, now).kind === "expired"
 }
 
-const refreshOf = ({ fetch }: Remote): Refresh => (fetch.failures > 0 ? { failing: true, code: fetch.failureCode } : { failing: false, at: fetch.checkedAt })
+const refreshOf = ({ fetch }: Remote, now: number): Refresh => {
+  if (fetch.failures === 0) return { failing: false, at: fetch.checkedAt }
+  const permanent = !isTransientRefresh(fetch.failureCode)
+  const stale = fetch.updatedAt !== null && now - Date.parse(fetch.updatedAt) > DAY
+  const persistent = permanent || fetch.updatedAt === null || fetch.failures >= REFRESH_PERSIST_FAILURES || (fetch.failures >= 2 && stale)
+  return persistent ? { failing: true, code: fetch.failureCode } : { failing: false, at: fetch.checkedAt }
+}
 
-/** A source as its heading, its list entry and its Exit option say it, from its servers and its week's failovers. Its dot is its
+/** A source as its heading, its list entry and its Exit option say it, from its servers and its week's analytics. Its dot is its
  * own troubles alone: no first choice, since the heading speaks of none. `servers` is null until the server list is read, and
- * `failovers` until the week is; until then neither the dot nor the list counts them. While its first refresh runs it has no
- * trouble and its dot is Pending. A refresh that failed before any worked says so once, as Initial refresh failed. An expired
- * subscription says so once: its servers going down or away and its refreshes failing follow from it, so neither is a trouble.
- * A paused one with servers to use has no refresh trouble: its last refresh's failure stays in `refresh`, for Refresh's card. */
-export function standingOf(source: SourceView, servers: readonly ServerView[] | null, failovers: number | null, now = Date.now()): Standing {
+ * `week` until the week is; until then neither counts them. While its first refresh runs it has no trouble and its dot is Pending.
+ * A refresh that failed before any worked says so once, as Initial refresh failed. An expired subscription says so once: its servers
+ * going down or away and its refreshes failing follow from it, so neither is a trouble. A paused one with servers to use has no
+ * refresh trouble: its last refresh's failure stays in `refresh`, for Refresh's card. */
+export function standingOf(
+  source: SourceView,
+  servers: readonly ServerView[] | null,
+  week: Pick<Week, "failovers" | "inUse"> | number | null,
+  now = Date.now(),
+  peer: PeerDropBaseline | null = null,
+): Standing {
   const present = (servers ?? []).filter((s) => s.presence === "present")
   const remote = source.origin.kind === "remote" ? source.origin : null
   const fetched = fetchedOf(source.origin)
@@ -353,12 +421,16 @@ export function standingOf(source: SourceView, servers: readonly ServerView[] | 
   const expired = facts?.expiry?.kind === "expired"
   const initial = fetched === "never" && !expired
   const autoOff = remote !== null && remote.paused && fetched === "worked" && (present.length > 0 || source.resolved.length > 0)
-  const refresh = remote && refreshOf(remote)
+  const refresh = remote && refreshOf(remote, now)
   const missing = (servers ?? []).filter((s) => s.presence === "missing").length
+  const weekSummary = typeof week === "number" ? null : week
   const troubles = troublesOf({
     initial,
-    servers: expired || initial || fetched === "first" || servers === null ? null : { listed: present.length, down: present.filter(isDown).length, missing },
-    expiry: facts?.expiry ?? null, traffic: facts?.traffic ?? null, failovers, refresh: expired || initial || autoOff ? null : refresh,
+    servers: expired || initial || fetched === "first" || servers === null ? null : { listed: present.length, up: present.filter(isUp).length, down: present.filter(isDown).length, missing },
+    expiry: facts?.expiry ?? null, traffic: facts?.traffic ?? null,
+    failovers: typeof week === "number" ? week : null,
+    ...(typeof week !== "number" ? { week: weekSummary, peer } : {}),
+    refresh: expired || initial || autoOff ? null : refresh,
   })
   return { fetched, autoOff, facts, refresh, troubles, dot: fetched === "first" ? { kind: "first", rating: "none", why: [] } : dotOf(troubles, present.some(isUp)) }
 }
@@ -379,7 +451,7 @@ export function groupState(group: Pick<GroupView, "resolved" | "firstChoice" | "
   const first = group.firstChoice ? servers?.get(group.firstChoice) : undefined
   const troubles = troublesOf({
     initial: false,
-    servers: servers && { listed: total, down: members.filter(isDown).length, missing: 0 },
+    servers: servers && { listed: total, up, down: members.filter(isDown).length, missing: 0 },
     expiry: null, traffic: null, failovers: group.moves7d, refresh: null,
   })
   const own: Extract<Dot, { kind: "rated" }> = { kind: "rated", rating: troubles.some((t) => t.tone === "bad") ? "bad" : troubles.length > 0 ? "unstable" : "none", why: troubles.map((t) => t.words) }

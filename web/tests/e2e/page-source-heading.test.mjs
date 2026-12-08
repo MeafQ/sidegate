@@ -12,19 +12,19 @@ servePage()
 /** Each state as its heading reads after the name, its dot and its toned words, and its list entry. */
 const STATES = {
   steady: { dot: "Online", words: "Expires in 40d 80.0 GB 10d 7d 24m ago Maintenance on Sunday night, 02:00 to 04:00 UTC. Servers in Frankfurt may drop for a few minutes. Mark read",
-    tones: { "Expires in": "muted", "Expires in 40d": "plain", "80.0 GB": "plain", "10d": "plain", "7d": "muted", "24m ago": "plain" }, list: "3" },
-  soon: { dot: "Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing", words: "Expires in 3d 5.0 GB 7d 9 6h ago",
-    tones: { "Expires in 3d": "warn", "5.0 GB": "warn", "7d": "muted", "9": "warn", "6h ago": "warn" }, listTones: { "5.0 GB left": "warn", "9 failovers in 7d": "warn", "Refresh failing": "warn" }, list: "3 Expires in 3d · 5.0 GB left · 9 failovers in 7d · Refresh failing" },
-  expired: { dot: "Expired 2d ago · 25 failovers in 7d", words: "Expired 2d ago 7d 25 24m ago",
-    tones: { "Expired 2d ago": "bad", "25": "warn" }, listTones: { "25 failovers in 7d": "warn" }, list: "3 Expired 2d ago · 25 failovers in 7d" },
+    tones: { "Expires in": "muted", "Expires in 40d": "plain", "80.0 GB": "plain", "10d": "plain", "7d": "muted", "24m ago": "plain" }, list: "3", iconTone: "plain" },
+  soon: { dot: "1/3 up · Expires in 3d · 5.0 GB left · 3.0/h drops · Refresh failing", words: "1/3 up Expires in 3d 5.0 GB 7d 3.0/h 6h ago",
+    tones: { "1/3 up": "warn", "Expires in 3d": "warn", "5.0 GB": "warn", "7d": "muted", "3.0/h": "warn", "6h ago": "warn" }, listTones: { "Refresh failing": "warn" }, list: "3 Refresh failing", iconTone: "warn" },
+  expired: { dot: "Expired 2d ago · 13/h drops", words: "Expired 2d ago 7d 13/h 24m ago",
+    tones: { "Expired 2d ago": "bad", "13/h": "warn" }, listTones: {}, list: "3 Expired 2d ago", iconTone: "bad" },
   limit: { dot: "0 GB left · Refresh failing", words: "Expires in 30d 0 GB 6d 7d 6h ago",
-    tones: { "0 GB": "bad", "6d": "plain", "7d": "muted", "6h ago": "warn" }, listTones: { "0 GB left": "bad", "Refresh failing": "warn" }, list: "3 0 GB left · Refresh failing" },
-  stale: { dot: "Online", words: "Expires in 40d — GB 7d 24m ago", tones: { "— GB": "muted", "7d": "muted" }, list: "3" },
-  unlimited: { dot: "Online", words: "7d 24m ago", tones: { "7d": "muted" }, list: "3" },
-  unreported: { dot: "Online", words: "7d 24m ago", tones: { "7d": "muted" }, list: "3" },
-  new: { dot: "Refreshing…", week: false, words: "", tones: {}, list: "" },
-  broken: { dot: "Initial refresh failed", week: false, words: "", tones: {}, listTones: { "Initial refresh failed": "bad" }, list: "Initial refresh failed" },
-  pasted: { dot: "No servers", words: "7d", tones: { "7d": "muted" }, listTones: { "No servers": "bad" }, list: "No servers" },
+    tones: { "0 GB": "bad", "6d": "plain", "7d": "muted", "6h ago": "warn" }, listTones: { "0 GB left": "bad", "Refresh failing": "warn" }, list: "3 0 GB left · Refresh failing", iconTone: "bad" },
+  stale: { dot: "Online", words: "Expires in 40d — GB 7d 24m ago", tones: { "— GB": "muted", "7d": "muted" }, list: "3", iconTone: "plain" },
+  unlimited: { dot: "Online", words: "7d 24m ago", tones: { "7d": "muted" }, list: "3", iconTone: "plain" },
+  unreported: { dot: "Online", words: "7d 24m ago", tones: { "7d": "muted" }, list: "3", iconTone: "plain" },
+  new: { dot: "Refreshing…", week: false, words: "", tones: {}, list: "", iconTone: "plain" },
+  broken: { dot: "Initial refresh failed", week: false, words: "", tones: {}, listTones: { "Initial refresh failed": "bad" }, list: "Initial refresh failed", iconTone: "bad" },
+  pasted: { dot: "No servers", words: "7d", tones: { "7d": "muted" }, listTones: { "No servers": "bad" }, list: "No servers", iconTone: "bad" },
 }
 
 /** A failing refresh's card as it reads: the reason, then each row, its name and its value. */
@@ -102,23 +102,23 @@ describe("a source's heading", () => {
         for (const id of t.ids) {
           const want = states[id]
           const entry = list.locator(`a[href$="/sources/${id}"]`)
-          const words = id === "limit" ? "3 Expires in 3d · 0 GB left · Refresh failing" : want.list
+          const words = want.list
           assert.equal(await shownWords(entry), [t.sources.find((x) => x.id === id).name, words].filter(Boolean).join(" "), `${id}'s list entry at ${width} px`)
-          /* A dot whose every reason stands under the name is only drawn, so its words are heard once. */
-          if (/[A-Za-z]/.test(words)) assert.equal(await entry.getByRole("img").count(), 0, `${id}: its dot is drawn, its troubles heard`)
-          else await entry.getByRole("img", { name: want.dot, exact: true }).waitFor()
+          /* Sources use unified entity icons tinted by worst trouble; sidebar sublines stay calm (outages and persistent refresh failures only). */
+          assert.equal(await entry.locator("[role=img]:not([data-slot=announcement-mark])").count(), 0, `${id}: entity icon is decorative in the sidebar`)
+          assert.equal(await toneOf(entry.locator("svg").first()), want.iconTone, `${id}: entity icon tint`)
           assert.equal(await entry.locator("[data-slot=spinner]").count(), want.list === "" ? 1 : 0, `${id}: a spinner where its count goes while its first refresh runs`)
-          assert.equal(await entry.locator("svg:not([data-slot=spinner]):not([data-slot=announcement-mark] svg)").count(), 0, `${id}: no trouble mark in the list`)
+          assert.equal(await entry.locator("svg:not([data-slot=spinner]):not([data-slot=announcement-mark] svg)").count(), 1, `${id}: only its entity icon in the list`)
           assert.equal(await entry.locator("[data-slot=announcement-mark]").count(), id === "steady" ? 1 : 0, `${id}: unread announcement mark only on steady`)
           assert.equal(await entry.locator("[data-slot=progress]").count(), 0, `${id}: no bar`)
           if (!/[A-Za-z]/.test(words)) continue
           const { words: troubles, dots } = await listTones(entry)
           assert.ok(dots.every((tone) => tone === "muted"), `${id}: each " ·" is muted and ends its trouble`)
-          const heading = { ...want.tones, ...want.listTones, ...(id === "limit" && { "Expires in 3d": "warn" }) }
+          const heading = { ...want.tones, ...want.listTones }
           for (const [trouble, tone] of troubles) assert.equal(tone, heading[trouble], `${id}: ${trouble} in the heading's colour`)
         }
-        assert.equal(await shownWords(list.locator('a[href$="/groups/shaky"]')), "Shaky 3 8 failovers in 7d", "a group's entry names its own troubles")
-        assert.deepEqual((await listTones(list.locator('a[href$="/groups/shaky"]'))).words.map(([, tone]) => tone), ["warn"], "a group's amber trouble is amber")
+        assert.equal(await shownWords(list.locator('a[href$="/groups/shaky"]')), "Shaky 3", "a group with amber-only pool warning stays calm without a sidebar subline")
+        assert.equal(await toneOf(list.locator('a[href$="/groups/shaky"] svg').first()), "warn", "the group tints its entity icon amber for its pool warning")
         assert.equal(await shownWords(list.getByText("Sources", { exact: true })), "Sources", "the section's heading is its name alone")
         assert.equal(await list.getByText("servers", { exact: true }).count(), 0, "with no word for the count")
         assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${width} px: no sideways scrolling`)
@@ -547,8 +547,8 @@ describe("a source's heading", () => {
       await card(page).locator("[data-slot=chart-readout]").waitFor()
       const counts = await card(page).locator("[data-slot=chart-key]").evaluateAll((all) => all.map((k) =>
         `${k.querySelector(".border-dashed") ? "¦" : k.querySelector(".bg-muted-foreground") ? "—" : " "}${k.innerText.replace(/\s+/g, " ").trim()}`))
-      assert.deepEqual(counts, ["¦Failovers 2", "—In use 2h"], "each count after the mark it counts, In use rounded down")
-      assert.equal(await readoutOf(card(page)), "7d Failovers 2 In use 2h", "at rest the readout reads the week")
+      assert.deepEqual(counts, ["¦Failovers 2 (0.8/h)", "—In use 2h"], "each count after the mark it counts, with normalized rate and In use rounded down")
+      assert.equal(await readoutOf(card(page)), "7d Failovers 2 (0.8/h) In use 2h", "at rest the readout reads the week")
       const letters = await card(page).locator("[data-slot=day-letter]").evaluateAll((all) => all.map((t) => (t.classList.contains("font-semibold") ? `*${t.textContent}` : t.textContent)).join(" "))
       assert.match(letters, /^(\w\w ){6}\*\w\w$/, `seven days across, today last and bold: ${letters}`)
       assert.equal(new Set(letters.replace("*", "").split(" ")).size, 7, "each told apart from the others")
@@ -585,7 +585,7 @@ describe("a source's heading", () => {
       return {
         width: Math.round(svg.getBoundingClientRect().width), days: before.length, whole: [...days.flat(), ...runs.flat(), ...lines.map((x) => x - 0.5)].every(Number.isInteger), runs: runs.every(([, w]) => w >= 1),
         today: today.length <= 1 && Math.abs(end - Math.round(start + (since / 86_400_000) * (88 / 7))) <= 1, usedToday: runs.some(([x]) => x >= start),
-        countGap: Math.round(svg.nextElementSibling.getBoundingClientRect().left - svg.getBoundingClientRect().right), count: svg.nextElementSibling.textContent,
+        countGap: svg.nextElementSibling ? Math.round(svg.nextElementSibling.getBoundingClientRect().left - svg.getBoundingClientRect().right) : null, count: svg.nextElementSibling?.textContent ?? null,
       }
     })
     try {
@@ -612,10 +612,10 @@ describe("a source's heading", () => {
           page.setDefaultTimeout(10_000)
           await page.goto(daemon.url + "sources/unlimited")
           await weekButton(page).waitFor()
-          assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: true, countGap: 8, count: "8" }, `${label}: a source added today, the whole week, the days before it bare, today's use drawn, its count right after the strip`)
+          assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: true, countGap: null, count: null }, `${label}: a source added today with under 1h in use stays quiet without a premature rate badge`)
           await page.goto(daemon.url + "sources/soon")
           await weekButton(page).waitFor()
-          assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: false, countGap: 8, count: "9" }, `${label}: a full week's, the same`)
+          assert.deepEqual(await strip(page), { width: 100, days: 6, whole: true, runs: true, today: true, usedToday: false, countGap: 8, count: "3.0/h" }, `${label}: a full week's, with its normalized drop rate 8 px after the strip`)
         } finally {
           await context.close()
         }
@@ -726,7 +726,7 @@ describe("a source's heading", () => {
       await weekButton(page).tap()
       await card(page).locator("[data-slot=chart-readout]").waitFor()
       const week = await readoutOf(card(page))
-      assert.match(week, /^7d Failovers \d+ In use \S+$/)
+      assert.match(week, /^7d Failovers \d+(?: \([^)]+\))? In use \S+$/)
       const box = await card(page).locator("[data-slot=chart] svg").first().boundingBox()
       const x = Number(await card(page).locator("[data-slot=week-failover]").first().getAttribute("x1"))
       const edge = await card(page).locator("> *").boundingBox()
@@ -823,7 +823,7 @@ describe("a source's heading", () => {
       assert.equal(Math.round((await dash.boundingBox()).width), 100, "the dash keeps the strip's 100px, so the heading doesn't move")
       assert.equal(await toneOf(dash), "muted", "no red")
       assert.equal(await headingOf(page).getByRole("button", { name: /^The week: / }).count(), 0, "no failed mark's button")
-      assert.equal(await shownWords(nav(page).locator('a[href$="/sources/soon"]')), "Soon 3 Expires in 3d · 5.0 GB left · Refresh failing", "the list counts no failovers")
+      assert.equal(await shownWords(nav(page).locator('a[href$="/sources/soon"]')), "Soon 3 Refresh failing", "the list counts no failovers")
       daemon.set({ analyticsFails: false })
       await page.reload()
       await weekButton(page).waitFor()
@@ -849,17 +849,17 @@ describe("a source's heading", () => {
       const heading = headingOf(page)
       const week = weekButton(page)
       await week.waitFor()
-      assert.equal(await week.getAttribute("aria-label"), "7d: 7 failovers in the last 7 days, in use on 5 of them")
-      assert.equal(await shownWords(week), "7d 7", "the count follows the strip")
-      assert.ok((await week.getAttribute("aria-label")).replace(/[:.,]/g, "").toLowerCase().includes((await shownWords(week)).toLowerCase()), "troubled 7d label contains its visible text")
-      assert.equal(await toneOf(week.getByText("7", { exact: true })), "warn")
+      assert.equal(await week.getAttribute("aria-label"), "7d 2.8/h: 7 failovers in the last 7 days, in use on 5 of them")
+      assert.equal(await shownWords(week), "7d 2.8/h", "the normalized drop rate follows the strip")
+      assert.ok((await week.getAttribute("aria-label")).toLowerCase().startsWith((await shownWords(week)).toLowerCase()), "troubled 7d label starts with its visible text")
+      assert.equal(await toneOf(week.getByText("2.8/h", { exact: true })), "warn")
       assert.equal(await toneOf(week.getByText("7d", { exact: true })), "muted")
-      await heading.getByRole("img", { name: "7 failovers in 7d", exact: true }).waitFor()
+      await heading.getByRole("img", { name: "2.8/h drops", exact: true }).waitFor()
       await week.hover()
       assert.match(await weekPlace(page, { failover: 0 }), /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 7 /, "its card's six hours")
       const entry = nav(page).locator('a[href$="/sources/steady"]')
-      await until(async () => (await shownWords(entry)) === "Steady 3 7 failovers in 7d", "the list says it as the heading does")
-      assert.match(await entry.locator("[aria-hidden] > .rounded-full").getAttribute("class"), /bg-warning/, "its dot amber, drawn beside the words that say it")
+      await until(async () => (await toneOf(entry.locator("svg").first())) === "warn", "the list tints the entity icon amber for drop-rate trouble")
+      assert.equal(await shownWords(entry), "Steady 3", "amber-only warnings stay quiet without a sidebar subline")
     } finally {
       await close()
     }
@@ -873,11 +873,11 @@ describe("a source's heading", () => {
       const entry = nav(page).locator('a[href$="/sources/steady"]')
       await entry.waitFor()
       const seen = new Set()
-      const look = async () => seen.add(`${await shownWords(entry)} ${await entry.getByRole("img", { name: /^(Online|Unstable|Offline)$/ }).getAttribute("aria-label")} ${await headingOf(page).getByRole("img", { name: /^(Online|Unstable|Offline)$/ }).getAttribute("aria-label")}`)
+      const look = async () => seen.add(`${await shownWords(entry)} ${await toneOf(entry.locator("svg").first())} ${await headingOf(page).getByRole("img", { name: /^(Online|Unstable|Offline)$/ }).getAttribute("aria-label")}`)
       await look()
       while (!(await weekButton(page).isVisible())) await look()
       await look()
-      assert.deepEqual([...seen], ["Steady 3 Online Online"], "before and after the week lands")
+      assert.deepEqual([...seen], ["Steady 3 plain Online"], "before and after the week lands")
     } finally {
       await close()
     }

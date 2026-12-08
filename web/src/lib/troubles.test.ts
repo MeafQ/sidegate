@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
-import { announcementOf, CLIENT_TROUBLES, dotWords, groupState, NAME_IN_USE, REQUIRED, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
+import { announcementOf, CLIENT_TROUBLES, dotWords, dropRate, groupState, isTransientRefresh, NAME_IN_USE, peerDropMedian, REQUIRED, sidebarTroubles, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekFailoverTrouble, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const REMOTE = sample<SourceView>("SourceView.remote")
@@ -36,16 +36,32 @@ const troubles = (source: SourceView, servers: ServerView[] | null = UP, failove
 const traffic = (quota: Partial<Quota>) => of(sub({ quota })).facts?.traffic
 
 describe("a source's failovers in a week", () => {
-  test("under 7 are no trouble, and 7 or more amber however many, in the dot and in words: red is for what is offline now", () => {
-    assert.deepEqual([troubles(sub(), UP, 6), of(sub(), UP, 6).dot.rating], [[], "good"])
-    assert.deepEqual([troubles(sub(), UP, 7), of(sub(), UP, 7).dot], [["warn 7 failovers in 7d"], { kind: "rated", rating: "unstable", why: ["7 failovers in 7d"] }])
+  const HR = 3_600_000
+  test("under 14 legacy raw count are no trouble, and 14 or more amber however many, in the dot and in words: red is for what is offline now", () => {
+    assert.deepEqual([troubles(sub(), UP, 13), of(sub(), UP, 13).dot.rating], [[], "good"])
+    assert.deepEqual([troubles(sub(), UP, 14), of(sub(), UP, 14).dot], [["warn 14 failovers in 7d"], { kind: "rated", rating: "unstable", why: ["14 failovers in 7d"] }])
     assert.deepEqual(troubles(sub(), UP, 20), ["warn 20 failovers in 7d"])
     assert.deepEqual([troubles(sub(), UP, 21), of(sub(), UP, 21).dot.rating], [["warn 21 failovers in 7d"], "unstable"])
     assert.deepEqual([troubles(sub(), UP, 152), of(sub(), UP, 152).dot.rating], [["warn 152 failovers in 7d"], "unstable"])
   })
   test("are the week's, not the moves the daemon counts for the source's own slots, and count for nothing until the week is read", () => {
-    assert.deepEqual(troubles({ ...sub(), moves7d: 30 }, UP, 7), ["warn 7 failovers in 7d"])
+    assert.deepEqual(troubles({ ...sub(), moves7d: 30 }, UP, 14), ["warn 14 failovers in 7d"])
     assert.deepEqual([troubles({ ...sub(), moves7d: 30 }, UP, null), of(sub(), UP, null).dot.rating], [[], "good"])
+  })
+  test("normalized drop rate stays calm on hostile-network background churn and warns at >= 1.0/h or >= 2x peer median", () => {
+    assert.equal(dropRate(5, 30 * 60_000), null, "under 1h active time has no rate")
+    assert.equal(weekFailoverTrouble({ failovers: 2, inUse: 2 * HR }), null, "under 3 drops stays calm")
+    assert.equal(weekFailoverTrouble({ failovers: 80, inUse: 100 * HR }), null, "0.8/h normal hostile churn stays calm")
+    assert.equal(weekFailoverTrouble({ failovers: 12, inUse: 10 * HR })?.words, "1.2/h drops")
+    const peer = peerDropMedian([{ failovers: 20, inUse: 100 * HR }, { failovers: 30, inUse: 100 * HR }, { failovers: 70, inUse: 100 * HR }])
+    assert.deepEqual(peer, { median: 0.3, peers: 3 })
+    assert.equal(weekFailoverTrouble({ failovers: 70, inUse: 100 * HR }, peer)?.words, "0.7/h drops", ">= 2x peer median and >= 0.5/h warns")
+    assert.equal(weekFailoverTrouble({ failovers: 30, inUse: 100 * HR }, peer), null, "at peer median stays calm")
+  })
+  test("pool reachability warns when fewer than half of checked servers are up (with at least 2 checked)", () => {
+    assert.deepEqual(troubles(sub(), [server("a"), down("b"), down("c")]), ["warn 1/3 up"])
+    assert.deepEqual(troubles(sub(), [server("a"), down("b")]), [], "50% up is not degraded")
+    assert.deepEqual(troubles(sub(), [server("a"), server("b"), down("c")]), [], "2/3 up is not degraded")
   })
 })
 
@@ -178,8 +194,20 @@ describe("a source's servers", () => {
 
 describe("a source's refreshes", () => {
   test("every trouble at once comes in one order, servers, expiry, traffic, failovers, refresh, whatever its colour", () => {
-    const everything = sub({ quota: { expires: at(7), download: 100 * GB, limit: 100 * GB }, fetch: { failures: 2, failureCode: "http_503" } })
-    assert.deepEqual(troubles(everything, [down("a"), down("b")], 13), ["bad No server up", "warn Expires in 7h", "bad 0 GB left", "warn 13 failovers in 7d", "warn Refresh failing"])
+    const everything = sub({ quota: { expires: at(7), download: 100 * GB, limit: 100 * GB }, fetch: { failures: 3, failureCode: "http_503" } })
+    assert.deepEqual(troubles(everything, [down("a"), down("b")], 15), ["bad No server up", "warn Expires in 7h", "bad 0 GB left", "warn 15 failovers in 7d", "warn Refresh failing"])
+  })
+  test("transient refresh blips stay calm until persistent (>= 3 or stale > 24h), while auth/format failures warn at once", () => {
+    assert.equal(isTransientRefresh("timeout"), true)
+    assert.equal(isTransientRefresh("http_503"), true)
+    assert.equal(isTransientRefresh("http_403"), false)
+    assert.deepEqual(troubles(sub({ fetch: { failures: 1, failureCode: "timeout", updatedAt: at(-2) } })), [], "1 transient blip is ignored")
+    assert.deepEqual(troubles(sub({ fetch: { failures: 2, failureCode: "http_503", updatedAt: at(-6) } })), [], "2 recent transient blips stay calm")
+    assert.deepEqual(troubles(sub({ fetch: { failures: 2, failureCode: "http_503", updatedAt: at(-30) } })), ["warn Refresh failing"], "2 failures past 24h stale warns")
+    assert.deepEqual(troubles(sub({ fetch: { failures: 3, failureCode: "http_503", updatedAt: at(-2) } })), ["warn Refresh failing"], "3 consecutive failures warns")
+    assert.deepEqual(troubles(sub({ fetch: { failures: 1, failureCode: "http_403", updatedAt: at(-2) } })), ["warn Refresh failing"], "403 warns immediately")
+    const calm = sidebarTroubles([{ kind: "failovers", tone: "warn", words: "1.2/h drops" }, { kind: "refresh", tone: "warn", words: "Refresh failing" }, { kind: "servers", tone: "bad", words: "No server up" }])
+    assert.deepEqual(calm.map((t) => t.kind), ["refresh", "servers"], "sidebar sublines keep only outages and persistent refresh failures")
   })
   test("until one worked or read its quota, a subscription has no facts, and a failing one says its first refresh failed", () => {
     const never = of(sub({ fetch: { updatedAt: null, checkedAt: at(-0.1), failures: 1, failureCode: "timeout" }, quota: { expires: at(-1) } }), [])
@@ -385,9 +413,9 @@ describe("a source's week as drawn", () => {
 describe("a group's dot", () => {
   const servers = new Map(UP.map((s) => [s.id, s]))
   const group = (moves7d: number) => groupState({ resolved: ["a", "b"] as LineageId[], firstChoice: "a" as LineageId, moves7d }, servers)
-  test("is Online under 7 failovers in a week and Unstable from 7, however many: failovers never make it Offline", () => {
-    assert.equal(group(6).rating, "good")
-    assert.deepEqual([group(7).rating, group(7).why], ["unstable", ["7 failovers in 7d"]])
+  test("is Online under 14 failovers in a week and Unstable from 14, however many: failovers never make it Offline", () => {
+    assert.equal(group(13).rating, "good")
+    assert.deepEqual([group(14).rating, group(14).why], ["unstable", ["14 failovers in 7d"]])
     assert.deepEqual([group(20).rating, group(21).rating, group(150).rating], ["unstable", "unstable", "unstable"])
     assert.deepEqual(group(21).why, ["21 failovers in 7d"])
   })
@@ -410,8 +438,8 @@ describe("a group's dot agrees with its rows", () => {
     assert.match(dotWords(first), /^First choice: Offline/)
   })
   test("a group's own trouble wins when it is worse, and its list entry names its own troubles", () => {
-    const none = state([down("a"), down("b")], 9)
-    assert.deepEqual([none.rating, none.why, none.troubles.map((t) => `${t.tone} ${t.words}`)], ["bad", ["No server up", "9 failovers in 7d"], ["bad No server up", "warn 9 failovers in 7d"]])
+    const none = state([down("a"), down("b")], 16)
+    assert.deepEqual([none.rating, none.why, none.troubles.map((t) => `${t.tone} ${t.words}`)], ["bad", ["No server up", "16 failovers in 7d"], ["bad No server up", "warn 16 failovers in 7d"]])
     const one = state([server("a"), down("b")])
     assert.deepEqual([one.rating, one.why, one.troubles], ["good", [], []])
     const unknown = state([down("a"), quiet("b")])

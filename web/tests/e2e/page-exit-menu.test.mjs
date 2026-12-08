@@ -206,8 +206,10 @@ describe("the Exit menu", () => {
     const quota = (x, quota) => ({ ...x.origin.provider, quota: { ...x.origin.provider.quota, ...quota } })
     const failingOver = t.sources.map((x) => (x.id === "soon" ? { ...x, origin: { ...x.origin, fetch: { ...x.origin.fetch, failures: 0, failureCode: null }, provider: quota(x, { limit: null, expires: null }) } }
       : x.id === "limit" ? { ...x, origin: { ...x.origin, provider: quota(x, { limit: null }) } } : x))
+    const up = t.servers.find((s) => s.source === "steady").health
+    const servers = t.servers.map((s) => (s.source === "soon" ? { ...s, health: up } : s))
     daemon.set({
-      catalogue: t.servers, sources: new Map(failingOver.map((x) => [x.id, x])), refreshes: new Map([...t.refreshes].map(([id, r]) => [id, id === "soon" ? [] : r])), analytics: t.analytics,
+      catalogue: servers, sources: new Map(failingOver.map((x) => [x.id, x])), refreshes: new Map([...t.refreshes].map(([id, r]) => [id, id === "soon" ? [] : r])), analytics: t.analytics,
       slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "source", source: "soon" } })], ["lab", slotView("lab", 3, { name: "Lab", exit: { kind: "source", source: "limit" } })]]),
     })
     const { page, close } = await open("")
@@ -215,7 +217,7 @@ describe("the Exit menu", () => {
       const eu = page.getByRole("combobox", { name: "Exit of EU" })
       const lab = page.getByRole("combobox", { name: "Exit of Lab" })
       await eu.getByText("Soon", { exact: true }).waitFor()
-      await nav(page).getByRole("link", { name: /^Soon/ }).getByText(/failovers in 7d/).waitFor()
+      await until(async () => (await toneOf(nav(page).getByRole("link", { name: /^Soon/ }).locator("svg").first())) === "warn", "Soon's sidebar icon tints amber once analytics land")
       assert.equal(await eu.locator("[data-entity]").getAttribute("data-trouble"), null, "failovers alone tone nothing")
       assert.equal(await eu.locator("svg[data-fault]").count(), 0, "and draw no fault mark")
       await until(async () => (await lab.locator("[data-entity]").getAttribute("data-trouble")) === "warn", "a failing refresh tones Limit's mark amber")

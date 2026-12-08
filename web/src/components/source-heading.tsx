@@ -10,21 +10,22 @@ import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
+import { EntityMark } from "@/components/entity"
 import { Unread, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
-import { ageLine, Quiet, RatingMark, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
+import { ageLine, Quiet, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { focusBack, focusLost } from "@/lib/focus"
 import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, monthDay, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
-import { analyticsRead, useRefreshes } from "@/lib/queries"
+import { analyticsRead, useRefreshes, useView } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
 import { isPending, useControl, useControls } from "@/lib/use-write"
 import type { Shown } from "@/lib/write"
 import { USER_AGENTS } from "@/lib/user-agents"
-import { announcementOf, dotWords, fetchedOf, lastWorked, leftAmount, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Dot, type Expiry, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
+import { announcementOf, dotWords, dropRate, fetchedOf, formatDropRate, lastWorked, leftAmount, peerDropMedian, standingOf, trafficTone, troubleOf, weekLayout, weekOf, weekRead, weekSpoken, workedMark, worstTrouble, type Dot, type Expiry, type PeerDropBaseline, type Refresh, type Tone, type Traffic, type Trouble, type Week, type WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 type Remote = Extract<SourceView["origin"], { kind: "remote" }>
@@ -32,12 +33,12 @@ type Remote = Extract<SourceView["origin"], { kind: "remote" }>
 /** The refusals a provider gives a User-Agent it doesn't answer to. */
 const AGENT_REFUSALS: readonly Failure[] = ["http_401", "http_403", "http_404"]
 
-/** The dot: the worst trouble, heard as the source's own reasons, never a server's Unstable or Offline. Every reason stands beside
- * it in the heading, so it opens no card and takes no focus. While the first refresh runs it is the faint Pending dot. */
-function SourceDot({ dot }: { dot: Dot }) {
+/** The source's entity icon, neutral when healthy and tinted in its worst trouble's colour. Heard as the source's own reasons.
+ * While the first refresh runs it pulses faintly. */
+function SourceMark({ kind, dot, tone }: { kind: "remote" | "manual"; dot: Dot; tone: Tone | null }) {
   return (
     <span role="img" aria-label={dotWords(dot)} className="flex h-7 shrink-0 items-center">
-      <RatingMark rating={dot.rating} className={cn(dot.kind === "first" && "motion-safe:animate-pulse")} />
+      <EntityMark kind={kind} tone={tone} className={cn("size-4", dot.kind === "first" && "motion-safe:animate-pulse")} />
     </span>
   )
 }
@@ -177,7 +178,7 @@ function WeekChart({ week, layout, at, plot }: { week: Week; layout: ReturnType<
 /** The week's fact and its card: the readout, "7d" and then Failovers and In use at the right, each led by the mark it counts where one is drawn,
  * then the same line larger with its days' letters. The pointer, a tap or, while the card is open, the arrow keys on the strip
  * pick six hours that have come, and the readout reads them; closing the card returns it to the week. */
-function WeekCard({ week, children }: { week: Week; children: ReactNode }) {
+function WeekCard({ week, peer, trouble, children }: { week: Week; peer: PeerDropBaseline | null; trouble: Trouble | null; children: ReactNode }) {
   const layout = weekLayout(week, CARD_WIDTH, CARD_GAP)
   const { place, setPlace, plotProps, onKeyDown } = usePlace(layout.places.length, (e) => {
     const box = e.currentTarget.getBoundingClientRect()
@@ -188,28 +189,33 @@ function WeekCard({ week, children }: { week: Week; children: ReactNode }) {
   })
   const [open, setOpen] = useState(false)
   const at = place === null ? null : layout.places[place] ?? null
+  const rate = dropRate(week.failovers, week.inUse)
   const keys: ChartKey[] = [
-    { name: "Failovers", mark: week.failovers > 0 && <FailoverMark />, value: at ? at.place.failovers : week.failovers, fit: "00" },
+    { name: "Failovers", mark: week.failovers > 0 && <FailoverMark />, value: at ? at.place.failovers : rate !== null ? `${week.failovers} (${formatDropRate(rate)})` : week.failovers, fit: "00" },
     { name: "In use", mark: week.runs.length > 0 && <UseMark />, value: inUseWords(at ? at.place.inUse : week.inUse), fit: "00h" },
   ]
+  const peerLine = rate !== null && peer !== null && peer.peers >= 2
+    ? `Peer median ${formatDropRate(peer.median)} across ${peer.peers} active sources`
+    : null
   const lines: Line[] = [{
-    words: `Failovers ${week.failovers}, In use ${inUseWords(week.inUse)}`,
+    words: `Failovers ${week.failovers}, In use ${inUseWords(week.inUse)}${peerLine ? `, ${peerLine}` : ""}`,
     drawn: (
       <span className={cn("flex flex-col gap-2", WEEK_CARD)}>
         <Readout window={at ? hoursWords(at.place.start, at.place.end) : "7d"} keys={keys} />
         <WeekChart week={week} layout={layout} at={at} plot={plotProps} />
+        {peerLine && <Quiet className="text-2xs">{peerLine}</Quiet>}
       </span>
     ),
   }]
   const held = { open, onOpenChange: (on: boolean) => { setOpen(on); if (!on) setPlace(null) } }
-  /* Its label starts with "7d" (and the trouble count when drawn) so visible text stands in the accessible name. */
-  return <Fact label={`7d: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
+  /* Its label starts with "7d" (and the trouble rate when drawn) so visible text stands in the accessible name. */
+  const prefix = trouble && rate !== null ? `7d ${formatDropRate(rate)}` : "7d"
+  return <Fact label={`${prefix}: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
 }
 
-/** "7d" muted, the week's 100px strip, then from 7 failovers their count in the trouble's colour. Its card is the week's readout
- * over the same line larger, for a week never used too. Until the read lands, "7d" stands with a skeleton the strip's width and a
- * spinner where the count goes, so nothing moves when it lands. A read that failed leaves a quiet dash in the strip's room. */
-function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnType<typeof analyticsRead>; trouble: Trouble | null }) {
+/** "7d" muted, the week's 100px strip, and when disrupted past threshold, its normalized drop rate in the trouble's colour. Its
+ * card shows the full failover count, rate, active hours, and peer comparison across active sources. */
+function WeekFact({ week, peer, asked, trouble }: { week: Week | null; peer: PeerDropBaseline | null; asked: ReturnType<typeof analyticsRead>; trouble: Trouble | null }) {
   const failed = failureOf(useRead(asked))
   if (!week) {
     if (failed) return <span className={ON_LINE}><Quiet>7d</Quiet><Unread words="Week unavailable" className={cn(STRIP, "flex items-center justify-center")} /></span>
@@ -221,16 +227,17 @@ function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnTy
       </span>
     )
   }
+  const rate = dropRate(week.failovers, week.inUse)
   const strip = (
     <>
       <Quiet>7d</Quiet>
       <svg data-slot="week-strip" aria-hidden width={STRIP_WIDTH} height={10} viewBox={`0 0 ${STRIP_WIDTH} 10`} className="shrink-0 overflow-visible">
         <WeekLine week={week} width={STRIP_WIDTH} gap={STRIP_GAP} height={10} />
       </svg>
-      {trouble && <>{" "}<Toned tone={trouble.tone}>{week.failovers}</Toned></>}
+      {trouble && rate !== null && <>{" "}<Toned tone={trouble.tone}>{formatDropRate(rate)}</Toned></>}
     </>
   )
-  return <WeekCard week={week}>{strip}</WeekCard>
+  return <WeekCard week={week} peer={peer} trouble={trouble}>{strip}</WeekCard>
 }
 
 /** Why a source's refresh failed, in words. */
@@ -484,9 +491,14 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   usage?: ReactNode
 }) {
   const now = useNow()
+  const view = useView()
   const { asked, answer } = useWeekRead()
   const week = answer ? weekOf(answer.buckets, source, answer.at) : null
-  const { fetched, autoOff, facts, troubles, dot } = standingOf(source, servers, week?.failovers ?? null, now)
+  const peer = useMemo(() => {
+    if (!answer || !view.data) return null
+    return peerDropMedian(view.data.sources.map((s) => weekOf(answer.buckets, s, answer.at)))
+  }, [answer, view.data])
+  const { fetched, autoOff, facts, troubles, dot } = standingOf(source, servers, week, now, peer)
   const remote = source.origin.kind === "remote" ? source.origin : null
   const announcement = announcementOf(source)
   const markAnnouncement = useControl(actions.announcementSeen(source.id))
@@ -506,31 +518,32 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
       if (target?.isConnected && (focusLost() || host?.contains(document.activeElement))) focusBack(target, { preventScroll: true })
     })
   }, [announcement.kind])
-  const servedTrouble = servers?.length === 0 ? null : troubles.find((t) => t.kind === "empty" || t.kind === "servers") ?? null
+  const servedTrouble = servers?.length === 0 ? null : troubles.find((t) => t.kind === "empty" || t.kind === "servers" || t.kind === "pool") ?? null
   const expiry = facts?.expiry?.kind === "expires" || facts?.expiry?.kind === "expired" ? facts.expiry : null
   const traffic = facts?.traffic?.kind === "left" || facts?.traffic?.kind === "unknown" ? facts.traffic : null
   const showFacts = facts !== null || announcement.kind === "read"
+  const markTone = worstTrouble(troubles)?.tone ?? null
   return (
     <div ref={headingRef} data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control} ${actions.announcementSeen(source.id).control}`} className="group/source-heading flex flex-col gap-1">
-      {/* Below @dock (60rem) switch to a 2-col grid so wrapped source-facts span full width instead of leaving a dead column beneath Actions. */}
-      <div className="flex items-start gap-x-4 @max-dock/main:grid @max-dock/main:grid-cols-[minmax(0,1fr)_auto] @max-dock/main:gap-y-1 @max-dock/main:pointer-coarse:gap-y-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-dock/main:contents">
+      {/* Keep name and source-facts flowing inline together whenever they fit; wrap naturally only when the row runs out of room. */}
+      <div className="flex items-start gap-x-4 @max-row/main:grid @max-row/main:grid-cols-[minmax(0,1fr)_auto] @max-row/main:gap-y-1 @max-row/main:pointer-coarse:gap-y-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:contents">
           {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
           <span className="flex min-w-0 max-w-full items-start gap-2 has-[[data-slot=name-edit][data-editing]]:@max-row/main:flex-1 has-[[data-slot=name-edit][data-editing]]:@max-[30rem]/main:col-span-2">
-            <SourceDot dot={dot} />
+            <SourceMark kind={source.origin.kind === "remote" ? "remote" : "manual"} dot={dot} tone={markTone} />
             {name}
           </span>
           {showFacts && (
-            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-dock/main:col-span-2 @max-dock/main:row-start-2">
+            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:col-span-2 @max-row/main:row-start-2">
               {servedTrouble && <span className={ON_LINE}><Toned tone={servedTrouble.tone}>{servedTrouble.words}</Toned></span>}
               {expiry && <ExpiryFact expiry={expiry} trouble={troubleOf(troubles, "expiry")} />}
               {traffic && <TrafficFact traffic={traffic} trouble={troubleOf(troubles, "traffic")} />}
-              {facts && fetched === "worked" && <WeekFact week={week} asked={asked} trouble={troubleOf(troubles, "failovers")} />}
+              {facts && fetched === "worked" && <WeekFact week={week} peer={peer} asked={asked} trouble={troubleOf(troubles, "failovers")} />}
               {announcement.kind === "read" && <ReadAnnouncementFact text={announcement.text} />}
             </div>
           )}
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 @max-dock/main:col-start-2 @max-dock/main:row-start-1 group-has-[[data-slot=name-edit][data-editing]]/source-heading:@max-[30rem]/main:hidden">
+        <span className="flex shrink-0 items-center gap-1.5 @max-row/main:col-start-2 @max-row/main:row-start-1 group-has-[[data-slot=name-edit][data-editing]]/source-heading:@max-[30rem]/main:hidden">
           {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} autoOff={autoOff} />}
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>

@@ -974,7 +974,7 @@ describe("the page on the fake daemon's seeds", () => {
 
   test("11. warning text meets 4.5:1 in both themes", async () => {
     const aurora = daemon.source("aurora")
-    daemon.set({ sources: new Map([["aurora", { ...aurora, origin: { ...aurora.origin, fetch: { ...aurora.origin.fetch, failures: 2, failureCode: "timeout" } }, diagnostics: [] }]]) })
+    daemon.set({ sources: new Map([["aurora", { ...aurora, origin: { ...aurora.origin, fetch: { ...aurora.origin.fetch, failures: 3, failureCode: "timeout" } }, diagnostics: [] }]]) })
     for (const theme of ["light", "dark"]) {
       const { page, close } = await open(daemon.url, { theme })
       try {

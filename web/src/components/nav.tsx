@@ -10,7 +10,6 @@ import { Spinner } from "@/components/ui/spinner"
 import { NEW_GROUP } from "@/components/group-form"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { boardOutages, LISTS, NEW_ROUTE, referencedServers, routeAt, routeTroubles } from "@/lib/slots"
-import { GroupDot } from "@/components/server"
 import { useRead } from "@/components/page"
 import { useWeekRead } from "@/components/source-heading"
 import { EntityIcon } from "@/components/entity"
@@ -18,10 +17,10 @@ import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
-import { announcementOf, groupState, listsTrouble, saysEmpty, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble } from "@/lib/troubles"
+import { announcementOf, groupState, listsTrouble, peerDropMedian, saysEmpty, sidebarTroubles, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type PeerDropBaseline, type Tone, type Trouble, type Week } from "@/lib/troubles"
 import { scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
-import type { AnalyticsBucket, GroupView, ServerView, SlotView, SourceView } from "@/lib/schema"
+import type { GroupView, ServerView, SlotView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** What a slot can point at and holds servers: a whole subscription, or a set picked across them. */
@@ -65,14 +64,14 @@ export function Logo({ className }: { className?: string }) {
 /** A source's or group's dot and the troubles its entry names, as its heading draws them, from the same week's read. */
 export type Standing = { dot: Dot; troubles: Trouble[] }
 
-function standing(row: Exitable, servers: Map<ServerView["id"], ServerView> | null, week: { buckets: readonly AnalyticsBucket[]; at: number } | null, now: number): Standing {
-  if (row.kind === "source") return standingOf(row.source, servers && row.members, week ? weekOf(week.buckets, row.source, week.at).failovers : null, now)
+function standing(row: Exitable, servers: Map<ServerView["id"], ServerView> | null, week: Week | null, peer: PeerDropBaseline | null, now: number): Standing {
+  if (row.kind === "source") return standingOf(row.source, servers && row.members, week, now, peer)
   const { rating, why, troubles } = groupState(row.group, servers)
   return { dot: { kind: "rated", rating, why }, troubles }
 }
 
 /** Every source's and group's standing, by its row's id, from one read of the week: the list, the Menu button and the Exit menu
- * draw this one result. */
+ * draw this one result, sharing the active-source peer drop-rate baseline. */
 export function useStandings() {
   const exitables = useExitables()
   const now = useNow()
@@ -82,7 +81,11 @@ export function useStandings() {
   const read = list.state === "read"
   const buckets = week?.buckets ?? null
   const at = week?.at ?? 0
-  const standings = useMemo(() => new Map(rows.map((row) => [row.id, standing(row, read ? index : null, buckets ? { buckets, at } : null, now)])), [rows, index, read, buckets, at, now])
+  const standings = useMemo(() => {
+    const weeks = buckets ? new Map(rows.filter((r) => r.kind === "source").map((r) => [r.id, weekOf(buckets, r.source, at)])) : null
+    const peer = weeks ? peerDropMedian([...weeks.values()]) : null
+    return new Map(rows.map((row) => [row.id, standing(row, read ? index : null, weeks?.get(row.id) ?? null, peer, now)]))
+  }, [rows, index, read, buckets, at, now])
   return { ...exitables, standings }
 }
 
@@ -228,9 +231,10 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
         const { dot, troubles } = standings.get(row.id) ?? { dot: UNRATED, troubles: [] }
         /* "No servers", and what stands for it, already says the count. */
         const count = dot.kind === "first" && servers.state !== "failed" ? "pending" : saysEmpty(troubles) ? undefined : listed(row.members.length)
-        const media = <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><GroupDot state={dot} said={troubles.map((t) => t.words)} /></span>
+        const iconKind = row.kind === "group" ? "group" : row.source.origin.kind === "remote" ? "remote" : "manual"
+        const media = <EntityIcon kind={iconKind} className={cn(dot.kind === "first" ? "text-muted-foreground/50 motion-safe:animate-pulse" : troubleTint(troubles))} />
         const notice = row.kind === "source" && announcementOf(row.source).kind === "unread"
-        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={media} troubles={troubles} rating={dot.rating} notice={notice} />
+        return <ListItem key={row.id} to={row.to} at={pathname === row.to} label={row.name} count={count} media={media} troubles={sidebarTroubles(troubles)} rating={troubleRating(troubles)} notice={notice} />
       })}
     </div>
   )
@@ -240,7 +244,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>
       </Link>
-      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon className={troubleTint(board)} />} troubles={board} rating={troubleRating(board)} />
+      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<LayoutDashboardIcon className={troubleTint(board)} />} troubles={sidebarTroubles(board)} rating={troubleRating(board)} />
       {/* The scrollbar floats over the list and takes no room, so a row here is as wide as Dashboard. The margin and padding leave
           room for a focused entry's ring, and the block display lets a long name be cut where the scroller's table would grow. */}
       <ScrollArea ref={list} style={{ ["--edges" as string]: mask }} className="-mx-2 -my-1 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:[mask-image:var(--edges)] [&_[data-slot=scroll-area-viewport]>div]:block!">
@@ -256,7 +260,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
                   {routes.map((sr) => {
                     const to = routeAt(sr.id)
                     const troubles = routeTroubles(sr, view.data)
-                    return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<EntityIcon kind="route" className={troubleTint(troubles)} />} troubles={troubles} rating={troubleRating(troubles)} />
+                    return <ListItem key={sr.id} to={to} at={pathname === to} label={sr.name} count={sr.rules.length || undefined} media={<EntityIcon kind="route" className={troubleTint(troubles)} />} troubles={sidebarTroubles(troubles)} rating={troubleRating(troubles)} />
                   })}
                 </div>
               )}
@@ -276,7 +280,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="flex flex-col gap-0.5">
-        <ListItem to={LISTS} at={listsAt} label="Rulesets" count={view.data?.lists.length || undefined} media={<ListTreeIcon className={troubleTint(lists)} />} troubles={lists} rating={troubleRating(lists)} />
+        <ListItem to={LISTS} at={listsAt} label="Rulesets" count={view.data?.lists.length || undefined} media={<ListTreeIcon className={troubleTint(lists)} />} troubles={sidebarTroubles(lists)} rating={troubleRating(lists)} />
         <ListItem to="/events" at={pathname === "/events"} label="Events" media={<ActivityIcon />} />
         <ListItem to="/settings" at={pathname === "/settings"} label="Settings" media={<SettingsIcon />} offered={offered?.version} />
       </div>

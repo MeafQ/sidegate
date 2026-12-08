@@ -2010,9 +2010,9 @@ describe("the board at a glance", () => {
       try {
         await tile(page, "Apple TV").waitFor()
         if (width === 1280) {
-          const trouble = nav(page).getByRole("link", { name: /^Dashboard/ }).locator("[data-slot=troubles]")
-          assert.equal((await trouble.innerText()).trim(), "1 degraded")
-          assert.equal(await toneOf(trouble.getByText("1 degraded", { exact: true })), "warn", "in amber")
+          const link = nav(page).getByRole("link", { name: /^Dashboard/ })
+          assert.equal(await link.locator("[data-slot=troubles]").count(), 0, "amber degraded state stays calm without a sidebar subline")
+          assert.equal(await toneOf(link.locator("svg").first()), "warn", "Dashboard icon tints amber")
         } else {
           const menu = page.getByRole("button", { name: "Menu" })
           await until(async () => (await menu.locator("span.bg-warning").count()) === 1, "the Menu's dot is amber")
