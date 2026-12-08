@@ -373,7 +373,7 @@ export function PickerItem({ current, checked, lead, aside, className, children,
       aria-checked={checked}
       data-current={active || undefined}
       className={cn(
-        current && "bg-muted/60 font-medium before:bg-foreground before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-r-full",
+        current && "bg-muted/60 font-medium before:bg-foreground before:absolute before:inset-y-1.5 before:left-0.5 before:w-0.5 before:rounded-full",
         className
       )}
       {...props}
