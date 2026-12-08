@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils"
 
 /** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
  * reaches into the row above or below it. Under a finger, `min-h-7` with `gap-y-5` rows keeps adjacent 44px `tap` areas clear. */
-const FACT_IN_ROW = "min-h-6 py-0 inline-flex justify-center align-middle pointer-coarse:min-h-7"
+const FACT_IN_ROW = "min-h-6 py-0 inline-flex flex-row items-center justify-center align-middle pointer-coarse:min-h-7"
 
 /** A Dot and its word, with the reason in its card under the Dot, where there is one. */
 function DotWord({ rating, words, reason }: { rating: ServerRating; words: string; reason: Line[] }) {
@@ -145,21 +145,21 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
             <span className="text-muted-foreground text-xs" aria-hidden>·</span>
             <HeaderStatus server={server} />
           </div>
-          <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 pointer-coarse:gap-y-4">
-            <DialogDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="flex min-h-7 items-start justify-between gap-3">
+            <DialogDescription className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>Removed</span>}
-                <span aria-hidden>·</span>
-                <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "text-muted-foreground")}>
-                  <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
-                </Fact>
-                <span className="shrink-0">· {protocolWords(server.protocol, server.transport)}</span>
-                {server.udp === "passed" && <span className="shrink-0">· UDP</span>}
-                {server.udp === "failed" && <span className="shrink-0">· <Toned tone="warn">No UDP</Toned></span>}
               </span>
+              <span aria-hidden>·</span>
+              <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "text-muted-foreground")}>
+                <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
+              </Fact>
+              <span className="shrink-0">· {protocolWords(server.protocol, server.transport)}</span>
+              {server.udp === "passed" && <span className="shrink-0">· UDP</span>}
+              {server.udp === "failed" && <span className="shrink-0">· <Toned tone="warn">No UDP</Toned></span>}
               {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
             </DialogDescription>
-            {serverStanding(server) === "usable" && <ServerTest server={server} worded />}
+            {serverStanding(server) === "usable" && <span className="shrink-0"><ServerTest server={server} worded /></span>}
           </div>
         </DialogHeader>
         {/* Not separate Country, Health, UDP, or Connect rows (settled L1: Country/Health/UDP live in the header; Connect shares Ping's probe sample and doesn't drive routing). */}
@@ -167,7 +167,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
           {offline && <Detail label="Last online">{lastOnlineWords(h, now)}</Detail>}
           <Detail label="Ping p50 / p95">
             {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
-            {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span> · before it went offline</Quiet>
+            {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span></Quiet>
               : old ? <Fact lines={[ageLine(`Measured ${old}`, old)]} label={`${pingPair(h)}, measured ${old}`} className={cn("text-muted-foreground", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
           </Detail>
           <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} worded className="-ml-1.5 mr-0 justify-start" /></Detail>

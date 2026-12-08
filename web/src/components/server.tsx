@@ -99,14 +99,14 @@ export const cardLines = (stability: Stability): Line[] => [
   ...stability.lines.map(({ name, value }) => ({ name, words: value })),
 ]
 
-/** A server's mark, bare against the column's right edge, on the muted ground under the pointer. With `worded`, shows its plain-language
- * level (`High`, `Moderate`, `Low`, `Limited history`, `Not checked`) beside the bars. A tap or keyboard focus opens its 7-day
- * breakdown card, and a screen reader hears its level and card. */
+/** A server's mark, bare against the column's right edge, on the muted ground under the pointer. With `worded`, shows the shared
+ * stability summary (`High`, `Low (4 failures, 7d)`, `Limited history`, or a single `—` when unchecked) beside the bars so
+ * `ServerDetails` and `ServerFact` agree. A tap or keyboard focus opens its 7-day breakdown card. */
 export function StabilityCell({ stability, worded = false, side = "bottom", align, className }: { stability: Stability; worded?: boolean; side?: Side; align?: Align; className?: string }) {
+  const label = worded && stability.confidence !== "none" ? `${stabilitySummary(stability).words}. ${stability.heard}` : stability.heard
   return (
-    <Fact lines={() => cardLines(stability)} label={stability.heard} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end gap-1.5 pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
-      <StabilityMark stability={stability} />
-      {worded && <span className={cn(stability.confidence === "none" && "text-muted-foreground")}>{stabilityWord(stability)}</span>}
+    <Fact lines={() => cardLines(stability)} label={label} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end gap-1.5 pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
+      {worded && stability.confidence === "none" ? <Quiet>—</Quiet> : worded ? stabilitySummary(stability).drawn : <StabilityMark stability={stability} />}
     </Fact>
   )
 }
@@ -124,9 +124,11 @@ export function offlineStatusLine(server: ServerView, now: number, offline: stri
   return detail && detail !== statusWords ? `${statusWords} · ${detail}` : statusWords
 }
 
-/** Compact one-line stability summary for `ServerFact` hovercards: bars + plain word, appending the 7d failure count only when non-zero. */
+/** Compact one-line stability summary shared by `ServerFact` hovercards and worded `StabilityCell` in `ServerDetails`:
+ * bars + plain word, appending the 7d failure count only when non-zero (and plain `Not checked` without a duplicate dash when unchecked). */
 function stabilitySummary(stability: Stability): { words: string; drawn: ReactElement } {
   const word = stabilityWord(stability)
+  if (stability.confidence === "none") return { words: word, drawn: <Quiet>{word}</Quiet> }
   const n = stability.incidents7d
   const suffix = n !== null && n > 0 ? ` (${count(n)} ${n === 1 ? "failure" : "failures"}, 7d)` : ""
   return {
@@ -134,7 +136,7 @@ function stabilitySummary(stability: Stability): { words: string; drawn: ReactEl
     drawn: (
       <span className="inline-flex items-center gap-1.5">
         <StabilityMark stability={stability} />
-        <span className={cn(stability.confidence === "none" && "text-muted-foreground")}>
+        <span>
           {word}{suffix && <Quiet>{suffix}</Quiet>}
         </span>
       </span>

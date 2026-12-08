@@ -302,13 +302,11 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
   const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={wide ? undefined : "hidden"} />
   const status = offlineStatusLine(server, now)
   if (status !== null) {
-    const pingText = pingPair(health)
     const lastOnline = lastOnlineWords(health, now)
     const measured = age !== null && age !== lastOnline ? age : null
     const lines: Line[] = [
       { name: "Status", words: status, drawn: <Toned tone="bad">{status}</Toned> },
       { name: "Last online", words: lastOnline },
-      { name: "Last ping", words: pingText, drawn: <span className="text-muted-foreground line-through">{pingText}</span> },
       ...(measured ? [{ name: "Measured", words: measured }] : []),
       ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
     ]

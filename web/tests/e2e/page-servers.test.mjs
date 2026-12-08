@@ -824,7 +824,7 @@ describe("the Servers table at rest", () => {
       await down.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
       await dialog.locator(".line-through").waitFor()
-      await dialog.getByText("before it went offline").waitFor()
+      await dialog.getByText("Last online").waitFor()
     } finally {
       await close()
     }
@@ -1635,7 +1635,7 @@ describe("a pasted source's servers one at a time", () => {
       const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Last online" })
       await card.waitFor()
       const cardText = await card.innerText()
-      assert.match(cardText, /Status\s+Offline[\s\S]*Last online\s+\S+[\s\S]*Last ping\s+19 \/ 27 ms/, "offline PingCell shows complete consistent entity summary")
+      assert.match(cardText, /Status\s+Offline[\s\S]*Last online\s+\S+/, "offline PingCell shows status and last online without repeating struck ping")
       assert.equal(await card.locator("svg.lucide-history").count(), 0, "offline PingCell never emits an unlabeled clock row duplicating Last online")
       await rowOf(page, "Paris").locator("[data-slot=server-name]").click()
       const details = page.getByRole("dialog", { name: "Paris" })
