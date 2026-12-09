@@ -104,8 +104,8 @@ type ProfileRead struct {
 }
 
 // Fetcher is safe for a fixed pool of workers. It holds no state of any source. Its heavy gate lets
-// one decoding of a bundle or compiled rule-set run at a time, whoever asked for it, so the gateway's
-// memory holds one at most.
+// one decoding of a bundle, a compiled rule-set or a large list run at a time, whoever asked for it, so
+// the gateway's memory holds one at most.
 type Fetcher struct {
 	client *http.Client
 	now    func() time.Time
@@ -127,10 +127,16 @@ func (f *Fetcher) decoding(ctx context.Context) (func(), error) {
 }
 
 // Read reads a feed once, for every slice of it. A URL that holds another kind than asked fails
-// FailFormatChanged. A 304 is Unchanged only to a conditional read. It never returns the location, a
-// header, or body text in any outcome.
-func (f *Fetcher) Read(ctx context.Context, req SourceRequest) SourceRead {
+// FailFormatChanged. A 304 is Unchanged only to a conditional read. A panic while it reads, a fault a
+// hostile body met in a decoder, fails it FailMalformed. It never returns the location, a header, or
+// body text in any outcome.
+func (f *Fetcher) Read(ctx context.Context, req SourceRequest) (got SourceRead) {
 	now := f.now()
+	defer func() {
+		if recover() != nil {
+			got = SourceRead{Basis: req.Basis, Outcome: fetch.FetchFailed, Next: failed(req.State, nil, fetch.FailMalformed, now)}
+		}
+	}()
 	out := SourceRead{Basis: req.Basis}
 	fail := func(resp *http.Response, err error) SourceRead {
 		code, missing := readFailure(err), []string(nil)
@@ -360,8 +366,9 @@ func open(resp *http.Response, limits bodyLimits) (*bufio.Reader, bool, fetch.Fa
 }
 
 // single reads a body that is no bundle whole, within MaxRemoteBytes: one list, or a routing profile,
-// its JSON or a deeplink that embeds it, whose buckets are read of it later. A compiled rule-set, known by its first bytes, is read and
-// decoded through the heavy gate, so one waiting for it holds none of its body.
+// its JSON or a deeplink that embeds it, whose buckets are read of it later. A compiled rule-set, known
+// by its first bytes, is read and decoded through the heavy gate, so one waiting for it holds none of its
+// body. Any other body past MaxProfileBytes, which no profile is, is parsed through the gate once read.
 func (f *Fetcher) single(ctx context.Context, body *bufio.Reader) (Parsed, *Profile, error) {
 	head, _ := body.Peek(len(zstdMagic))
 	if compiledHead(head) {
@@ -372,15 +379,22 @@ func (f *Fetcher) single(ctx context.Context, body *bufio.Reader) (Parsed, *Prof
 	if err != nil {
 		return Parsed{}, nil, err
 	}
-	profile, err := servedProfile(raw)
-	switch {
-	case err == nil:
-		return Parsed{}, &profile, ctx.Err()
-	case !errors.Is(err, ErrNotProfile):
+	var profile *Profile
+	decode := func() (Parsed, error) {
+		p, held, err := parseAny(ctx, raw, false, true)
+		profile = held
+		return p, err
+	}
+	var p Parsed
+	if len(raw) > MaxProfileBytes {
+		p, err = f.heavily(ctx, decode)
+	} else if p, err = decode(); err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
 		return Parsed{}, nil, err
 	}
-	p, err := parseList(ctx, raw)
-	return p, nil, err
+	return p, profile, nil
 }
 
 // readAll reads a body within MaxRemoteBytes.
