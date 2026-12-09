@@ -121,6 +121,9 @@ func (s *FetchState) UnmarshalBinary(data []byte) error {
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
+	// A v0.1.0 daemon stored counts up to 2^63-1.
+	q := &w.Metadata.Quota
+	q.Upload, q.Download, q.Limit = safeCount(q.Upload), safeCount(q.Download), safeCount(q.Limit)
 	*s = FetchState{
 		etag: w.ETag, lastModified: w.LastModified, checkedAt: w.CheckedAt, updatedAt: w.UpdatedAt,
 		failures: w.Failures, failure: w.Failure, retryAfter: w.RetryAfter, metadata: w.Metadata,
@@ -400,7 +403,18 @@ func unixTime(seconds uint64) *time.Time {
 	return &t
 }
 
-// userinfoValue reads one key of "upload=1; download=2; total=3; expire=4".
+// maxSafeCount is the largest count the page reads exactly, JavaScript's Number.MAX_SAFE_INTEGER.
+// Panels send a larger one for unlimited.
+const maxSafeCount = 1<<53 - 1
+
+func safeCount(n *uint64) *uint64 {
+	if n == nil || *n <= maxSafeCount {
+		return n
+	}
+	return new(uint64(maxSafeCount))
+}
+
+// userinfoValue reads one key of "upload=1; download=2; total=3; expire=4", clamped to maxSafeCount.
 // Zero is a value except for total and expire, where panels use it for none.
 func userinfoValue(info, key string, zeroIsNone bool) *uint64 {
 	for part := range strings.SplitSeq(info, ";") {
@@ -408,11 +422,11 @@ func userinfoValue(info, key string, zeroIsNone bool) *uint64 {
 		if !ok || !strings.EqualFold(strings.TrimSpace(k), key) {
 			continue
 		}
-		n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 63)
+		n, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64)
 		if err != nil || (zeroIsNone && n == 0) {
 			return nil
 		}
-		return &n
+		return safeCount(&n)
 	}
 	return nil
 }

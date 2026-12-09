@@ -47,7 +47,7 @@ func b06Insert(t *testing.T, st *store, source string, at int64, outcome fetch.O
 	}
 }
 
-func deref(v *uint64) any {
+func b06Deref(v *uint64) any {
 	if v == nil {
 		return nil
 	}
@@ -91,7 +91,7 @@ func TestB06StoredQuotaPastSafeIntegerServesSafe(t *testing.T) {
 		found = true
 		q := s.Origin.Provider.Quota
 		if q.Upload == nil || *q.Upload > b06MaxSafeInteger || q.Limit == nil || *q.Limit > b06MaxSafeInteger || q.Download == nil || *q.Download != 2 {
-			t.Errorf("quota upload=%v download=%v limit=%v, want upload and limit at most %d and download 2", deref(q.Upload), deref(q.Download), deref(q.Limit), b06MaxSafeInteger)
+			t.Errorf("quota upload=%v download=%v limit=%v, want upload and limit at most %d and download 2", b06Deref(q.Upload), b06Deref(q.Download), b06Deref(q.Limit), b06MaxSafeInteger)
 		}
 	}
 	if !found {

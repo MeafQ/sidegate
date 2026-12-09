@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"sidegate/internal/domain"
 )
@@ -36,6 +37,22 @@ type Reconciliation struct {
 type Replaced struct {
 	Lineage         domain.LineageID
 	Label, Previous string
+}
+
+// maxReplacedLabel bounds each label a Replaced names, in bytes: refresh history keeps them for its
+// whole retention.
+const maxReplacedLabel = 256
+
+// replacedLabel is label cut to maxReplacedLabel bytes on a rune boundary.
+func replacedLabel(label string) string {
+	if len(label) <= maxReplacedLabel {
+		return label
+	}
+	end := maxReplacedLabel
+	for end > 0 && !utf8.RuneStart(label[end]) {
+		end--
+	}
+	return label[:end]
 }
 
 // tier is one identity key, strongest first. A tie key may split a group the
@@ -154,7 +171,7 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 			next := update(l, homed(j), now)
 			next.Seen = seen(j)
 			if connected[i] < 0 && news[j].Identity.Strong != l.Identity.Strong {
-				r.Replaced = append(r.Replaced, Replaced{Lineage: l.ID, Label: next.Label, Previous: l.Label})
+				r.Replaced = append(r.Replaced, Replaced{Lineage: l.ID, Label: replacedLabel(next.Label), Previous: replacedLabel(l.Label)})
 			}
 			switch {
 			case !sameLineage(next, l):

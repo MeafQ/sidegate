@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -101,6 +102,15 @@ func (d eraseDebt) String() string {
 const eraseOwedKey = "erase_owed"
 
 type queries struct{ reader *sql.DB }
+
+// maxEventEntries bounds the diagnostics and the replaced servers one refresh_events row keeps, and
+// maxSourceEvents the rows a source keeps inside the retention window besides its last Updated one,
+// which lastDiffs reads. Together they bound what a source's history holds whatever its feed sends.
+// maxSourceEvents covers what GET api/sources/{id}/refreshes and GET api/replaced list.
+const (
+	maxEventEntries = 200
+	maxSourceEvents = 200
+)
 
 // refreshEvent is one fetch outcome, committed with the lineage changes it caused.
 // A failure the WAN explains is kept but never counted against the provider.
@@ -803,6 +813,7 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	}
 	for _, id := range tx.DeletedSources {
 		exec(`DELETE FROM sources WHERE id=?`, string(id))
+		exec(`DELETE FROM refresh_events WHERE source=?`, string(id))
 	}
 	for id, fs := range tx.Fetches {
 		body, merr := fs.MarshalBinary()
@@ -838,13 +849,13 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 		exec(`DELETE FROM groups WHERE id=?`, string(id))
 	}
 	for _, e := range tx.RefreshEvents {
-		diagnostics, jerr := json.Marshal(e.Diagnostics)
+		diagnostics, jerr := json.Marshal(e.Diagnostics[:min(len(e.Diagnostics), maxEventEntries)])
 		if jerr != nil {
 			return jerr
 		}
 		var replaced []byte
 		if len(e.Replaced) > 0 {
-			if replaced, jerr = json.Marshal(e.Replaced); jerr != nil {
+			if replaced, jerr = json.Marshal(e.Replaced[:min(len(e.Replaced), maxEventEntries)]); jerr != nil {
 				return jerr
 			}
 		}
@@ -1019,8 +1030,8 @@ func readReceipt(ctx context.Context, db *sql.DB, request domain.RequestID) (Rec
 	return r, digest, true, nil
 }
 
-// trimEvents deletes events older than before in small batches, and receipts past the
-// page's retry horizon. A landing older than before goes once a later one at or before it takes
+// trimEvents deletes events older than before in small batches, refresh events past maxSourceEvents a
+// source, and receipts past the page's retry horizon. A landing older than before goes once a later one at or before it takes
 // the route elsewhere, and an end once nothing before it is left, so each route keeps where it was at
 // before. A switch goes once no route owes it and no landing names it. It never vacuums on the control path.
 func (s *store) trimEvents(ctx context.Context, before time.Time) error {
@@ -1028,17 +1039,21 @@ func (s *store) trimEvents(ctx context.Context, before time.Time) error {
 	cut := before.UnixMilli()
 	for _, q := range []struct {
 		query string
-		cut   int64
+		arg   int64
 	}{
 		{`DELETE FROM landings WHERE seq IN (SELECT seq FROM landings l WHERE at<?1 AND (event IS NULL AND NOT EXISTS (SELECT 1 FROM landings o WHERE o.slot=l.slot AND o.rule=l.rule AND o.seq<l.seq)
 			OR EXISTS (SELECT 1 FROM landings n WHERE n.slot=l.slot AND n.rule=l.rule AND n.seq>l.seq AND n.at<=?1)) LIMIT ?2)`, cut},
 		{`DELETE FROM switch_events WHERE id IN (SELECT id FROM switch_events WHERE requested_at<?1 AND id NOT IN (SELECT event FROM pending)
 			AND id NOT IN (SELECT event FROM rule_pending) AND id NOT IN (SELECT event FROM landings WHERE event IS NOT NULL) LIMIT ?2)`, cut},
 		{`DELETE FROM refresh_events WHERE id IN (SELECT id FROM refresh_events WHERE at<?1 LIMIT ?2)`, cut},
+		{fmt.Sprintf(`DELETE FROM refresh_events WHERE id IN (SELECT id FROM (SELECT id, outcome,
+			ROW_NUMBER() OVER (PARTITION BY source ORDER BY at DESC, id DESC) AS newer,
+			ROW_NUMBER() OVER (PARTITION BY source, outcome=%[1]d ORDER BY at DESC, id DESC) AS newer_alike FROM refresh_events)
+			WHERE newer>?1 AND NOT (outcome=%[1]d AND newer_alike=1) LIMIT ?2)`, fetch.Updated), maxSourceEvents},
 		{`DELETE FROM request_receipts WHERE request IN (SELECT request FROM request_receipts WHERE at<?1 LIMIT ?2)`, time.Now().Add(-48 * time.Hour).UnixMilli()},
 	} {
 		for {
-			r, err := s.writer.ExecContext(ctx, q.query, q.cut, batch)
+			r, err := s.writer.ExecContext(ctx, q.query, q.arg, batch)
 			if err != nil {
 				return err
 			}
@@ -1230,11 +1245,12 @@ func landingsSince(ctx context.Context, db querier, since time.Time) ([]landing,
 	return out, err
 }
 
-// lastDiffs reads what each source's last refresh with a new body changed.
+// lastDiffs reads what each source's last refresh with a new body changed. One sort ranks every
+// source's rows at once, since the only index is on at.
 func (q *queries) lastDiffs(ctx context.Context) (map[domain.SourceID]refreshEvent, error) {
 	out := map[domain.SourceID]refreshEvent{}
-	err := scanAll(ctx, q.reader, `SELECT source, at, added, changed, missing, diagnostics FROM refresh_events e
-		WHERE outcome=? AND at=(SELECT MAX(at) FROM refresh_events WHERE source=e.source AND outcome=e.outcome)`, func(r *sql.Rows) error {
+	err := scanAll(ctx, q.reader, `SELECT source, at, added, changed, missing, diagnostics FROM refresh_events WHERE id IN (SELECT id FROM
+		(SELECT id, ROW_NUMBER() OVER (PARTITION BY source ORDER BY at DESC, id DESC) AS newer FROM refresh_events WHERE outcome=?) WHERE newer=1)`, func(r *sql.Rows) error {
 		var e refreshEvent
 		var id string
 		var at int64
@@ -1273,26 +1289,37 @@ func (q *queries) refreshes(ctx context.Context, source domain.SourceID, limit i
 	return out, err
 }
 
-// replaced lists the servers refreshes replaced, newest first.
+// replaced lists the first limit servers refreshes replaced, newest first. It decodes a row's list one
+// server at a time and stops at limit, since a row v0.1.0 stored may name 2000 by labels of any length.
 func (q *queries) replaced(ctx context.Context, limit int) ([]ReplacedEvent, error) {
-	out := []ReplacedEvent{}
-	err := scanAll(ctx, q.reader, `SELECT source, at, replaced FROM refresh_events WHERE replaced IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?`, func(r *sql.Rows) error {
+	rows, err := q.reader.QueryContext(ctx, `SELECT source, at, replaced FROM refresh_events WHERE replaced IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ReplacedEvent, 0, limit)
+	for len(out) < limit && rows.Next() {
 		var source string
 		var at int64
-		var body []byte
-		if err := r.Scan(&source, &at, &body); err != nil {
-			return err
+		var body sql.RawBytes
+		if err := rows.Scan(&source, &at, &body); err != nil {
+			return nil, err
 		}
-		var replaced []catalogue.Replaced
-		if err := json.Unmarshal(body, &replaced); err != nil {
-			return err
+		list := json.NewDecoder(bytes.NewReader(body))
+		if open, err := list.Token(); err != nil {
+			return nil, err
+		} else if open != json.Delim('[') {
+			return nil, fmt.Errorf("refresh_events replaced opens with %v, want a list", open)
 		}
-		for _, e := range replaced {
+		for len(out) < limit && list.More() {
+			var e catalogue.Replaced
+			if err := list.Decode(&e); err != nil {
+				return nil, err
+			}
 			out = append(out, ReplacedEvent{Source: domain.SourceID(source), Server: e.Lineage, Label: catalogue.PlainLabel(e.Label), PreviousLabel: catalogue.PlainLabel(e.Previous), At: time.UnixMilli(at).UTC()})
 		}
-		return nil
-	}, limit)
-	return out[:min(len(out), limit)], err
+	}
+	return out, rows.Err()
 }
 
 // lineagePage reads one page of the catalogue in ID order.
