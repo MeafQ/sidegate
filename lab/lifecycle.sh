@@ -95,7 +95,8 @@ snapshot() {
   { ip rule; ip -6 rule; } >"$d/rules"
   ip -o link show | awk '{print $2, $3}' | sed 's/@[^:]*//' | sort >"$d/links"
   # A rebuilt link gets a random MAC, and so a random link-local address. Its device name stays.
-  { ip route show table all; ip -6 route show table all; } | sed -E 's/fe80::[0-9a-f:]+ dev/fe80:: dev/' | sort >"$d/routes"
+  # step_connect updates UniFi's wgclt1 address to match the slot's C07-allocated /30; normalize it in the route snapshot.
+  { ip route show table all; ip -6 route show table all; } | sed -E 's/fe80::[0-9a-f:]+ dev/fe80:: dev/; s/^local 10\.70\.[0-9]+\.2 dev wgclt1 (.*) src 10\.70\.[0-9]+\.2/local 10.70.X.2 dev wgclt1 \1 src 10.70.X.2/' | sort >"$d/routes"
   # LIMADNS is Lima's own, and its guest agent adds it some seconds after boot.
   # One table at a time, since a whole save prints them in the order their modules loaded.
   firewall iptables-save | grep -v LIMADNS >"$d/iptables"
@@ -186,6 +187,7 @@ step_prepare() {
   systemctl stop lab-control lab-nginx lab-echo $CORE $DAEMON $LAUNCHER $JOB 2>/dev/null
   # A run killed after install leaves the daemon enabled, and its link would sit in the pre-install snapshot.
   rm -f /etc/systemd/system/$CORE.service /etc/systemd/system/$DAEMON.service /etc/systemd/system/multi-user.target.wants/$DAEMON.service /etc/systemd/system/$LAUNCHER.service
+  rm -rf "$RUN_DIR" "$(dirname "$SOCKET")"
   systemctl daemon-reload
   systemctl reset-failed 2>/dev/null
   remove_stand_ins
@@ -1144,7 +1146,7 @@ step_configure() {
   expect "a source through the hook" "$(mutate PUT sources/good lab-source-1 'If-None-Match: *' "$(jq -n --arg url "$FEED" '{name: "good", origin: {kind: "remote", url: $url, userAgent: "Happ/3.0.0", refreshEverySeconds: 3600, paused: false}}')")" 200
   wait_for "its servers arrive" 40 servers_present
   expect "a group through the hook" "$(mutate PUT groups/lab-eu lab-group-1 'If-None-Match: *' '{"name":"EU","members":{"sources":{"not":false,"values":[]},"countries":{"not":false,"values":["DE"]},"protocols":{"not":false,"values":[]},"include":"","exclude":"","box":null},"ticked":[]}')" 200
-  expect "a slot through the hook" "$(mutate PUT slots/eu lab-slot-1 'If-None-Match: *' '{"name":"EU","exit":{"kind":"group","group":"lab-eu"},"rules":[]}')" 200
+  expect "a slot through the hook" "$(mutate PUT slots/eu lab-slot-1 'If-None-Match: *' '{"name":"EU","exit":{"kind":"group","group":"lab-eu"}}')" 200
   wait_for "the slot opens" 90 slot_ready
   local forged; forged=$(sudo -u www-data curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "$AUTH_HEADER: 200" -H 'Idempotency-Key: forged' -H "$CSRF_HEADER: $(curl -s -H "$LOGIN" "$URL${BASE_PATH}api/session" | jq -r .csrf)" --unix-socket "$SOCKET" http://x${BASE_PATH}api/sources/good)
   expect "the reviewer's forged delete" "$forged" 401

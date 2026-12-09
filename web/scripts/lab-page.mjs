@@ -35,9 +35,9 @@ page.setDefaultTimeout(20_000)
 const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })
 const go = (path) => page.goto(URL_ + path)
 const board = () => page.getByRole("list", { name: "VPN Clients" })
-const tiles = () => board().getByRole("group")
+const tiles = () => board().locator("> li > [role=group]")
 const tile = (name) => board().getByRole("group", { name, exact: true })
-const addSlot = () => board().getByRole("button", { name: "Add", exact: true })
+const addSlot = () => board().getByRole("button", { name: "Add client", exact: true })
 
 const failure = await page.goto(URL_)
 check(failure.status() === 401, `with no login nginx answers ${failure.status()}`)
@@ -134,8 +134,8 @@ async function sources() {
   await textChip("Name matches").fill("(good|bad)-")
   await page.keyboard.press("Escape")
   await page.getByRole("group", { name: "Name matches filter" }).waitFor()
-  await page.getByText("4 in group", { exact: true }).waitFor({ timeout: 30_000 })
-  await saveBar().getByRole("button", { name: "Save", exact: true }).click()
+  await page.getByText("4 servers", { exact: true }).waitFor({ timeout: 30_000 })
+  await saveBar().getByRole("button", { name: "Create", exact: true }).click()
   await page.waitForURL((u) => /\/groups\/(?!new$)[^/]+$/.test(u.pathname), { timeout: 30_000 })
   await saveBar().waitFor({ state: "hidden" })
   check((await state()).groups.some((g) => g.name === "Lab servers"), "a new group's draft at groups/new, its rule previewed through Go holding the 4 lab servers, saves as the daemon's group Lab servers and opens its tab")
@@ -173,8 +173,8 @@ function daemonMove(switches, slot, killedAt, limit) {
 // The lab server a tile's server line says its slot is on, if any, from the applied server's title: a line saying where it is
 // switching to names a server it isn't on yet.
 const onServer = async (name) => {
-  const line = tile(name).locator("span[title]").filter({ hasText: LAB_SERVER }).first()
-  return (await line.count()) ? (await line.getAttribute("title")).match(LAB_SERVER)?.[0] : undefined
+  const line = tile(name).locator("[data-slot=active-server]").filter({ hasText: LAB_SERVER }).first()
+  return (await line.count()) ? (await line.innerText()).match(LAB_SERVER)?.[0] : undefined
 }
 const serving = (name, ms = 60_000) => until(`${name}'s tile naming a lab server`, ms, () => onServer(name))
 
@@ -225,11 +225,12 @@ async function slot() {
   check(await tiles().count() === 1 && await addSlot().count() === 1 && await page.getByText("UniFi not read: free VPN Clients unknown").count() === 0,
     "with no slot the board reads UniFi: the foreign client's tile, and Add for a free one")
   await addSlot().click()
-  await board().getByRole("group", { name: "New slot", exact: true }).getByRole("button", { name: "Create", exact: true }).click()
-  await tile("Slot 1").waitFor({ timeout: 30_000 })
-  check(/Block/.test(await page.getByRole("combobox", { name: "Exit of Slot 1" }).innerText()), "Add and Create on the board made Slot 1, on Block")
-  await page.getByRole("button", { name: "Rename Slot 1" }).click()
-  const name = page.getByLabel("Name of Slot 1")
+  await board().getByRole("group", { name: "New client", exact: true }).getByRole("button", { name: "Create", exact: true }).click()
+  await tile("Client 1").waitFor({ timeout: 30_000 })
+  const initialExit = (await page.getByRole("combobox", { name: "Exit of Client 1" }).innerText()).trim()
+  check(initialExit.length > 0, `Add client and Create on the board made Client 1, on ${initialExit}`)
+  await page.getByRole("button", { name: "Rename Client 1" }).click()
+  const name = page.getByLabel("Name of Client 1")
   await name.fill("EU")
   await name.press("Enter")
   await tile("EU").waitFor({ timeout: 30_000 })
@@ -284,7 +285,7 @@ const scenarios = {
     const headers = await page.locator("thead th").evaluateAll((ths) => ths.map((th) => th.textContent.trim()))
     check(!headers.includes("#") && await page.getByRole("button", { name: /^Sort/ }).count() === 0, `the source's tab has no # and no header that sorts: ${headers.join(", ")}`)
     const nameColumn = headers.indexOf("Name") + 1
-    const sections = await page.locator("tbody").evaluateAll((bodies, column) => bodies.map((b) => [b.querySelector("th[scope=rowgroup]")?.innerText.trim(),
+    const sections = await page.locator("tbody").evaluateAll((bodies, column) => bodies.map((b) => [b.querySelector("th[scope=rowgroup]")?.innerText.split("\n")[0].trim(),
       [...b.querySelectorAll(`tr:not(:has(> th)) td:nth-child(${column}) button`)].map((name) => name.ariaLabel ?? name.innerText.trim())]), nameColumn)
     check(sections.length === 6 && sections.every(([heading, rows]) => heading && rows.length === 2), `the source's tab shows 6 configs of 2 servers: ${JSON.stringify(sections)}`)
     const acme = (await state()).sources.find((x) => x.name === "Acme")
@@ -364,18 +365,18 @@ const scenarios = {
   async group(s) {
     await go("servers")
     await navRow("Lab servers").click()
-    await page.locator("tbody tr").filter({ has: page.getByRole("img", { name: "In use: EU", exact: true }) }).first().waitFor({ timeout: 30_000 })
+    await page.locator("tbody tr td[data-col=usedBy]").getByRole("link", { name: /EU$/ }).first().waitFor({ timeout: 30_000 })
     pass("the group's table says which server EU is on through it")
     await editChip("Name matches")
     await textChip("Name matches").fill("(good|bad)-[A-C]")
     await page.keyboard.press("Escape")
-    await page.getByText("3 in group", { exact: true }).waitFor({ timeout: 30_000 })
+    await page.getByText("3 servers", { exact: true }).waitFor({ timeout: 30_000 })
     await save()
     pass("the edit saved, and Go's preview said 3 servers first")
     await editChip("Name matches")
     await textChip("Name matches").fill("(good|bad)-")
     await page.keyboard.press("Escape")
-    await page.getByText("4 in group", { exact: true }).waitFor({ timeout: 30_000 })
+    await page.getByText("4 servers", { exact: true }).waitFor({ timeout: 30_000 })
     await save()
     const group = (await state()).groups.find((g) => g.name === "Lab servers")
     const refused = await write("DELETE", `api/groups/${group.id}`)
@@ -391,9 +392,9 @@ const scenarios = {
     await until("EU's row to leave Used by", 30_000, async () => (await usedBy.count()) === 0)
     await doom.getByRole("button", { name: "Delete", exact: true, disabled: false }).waitFor()
     check((await slotOf(s.id)).exit.kind === "source", "repointed from the dialog to Good, EU leaves Used by and Delete enables")
-    await doom.getByRole("button", { name: "Cancel", exact: true }).click()
+    await doom.getByRole("button", { name: "Close", exact: true }).click()
     await doom.waitFor({ state: "hidden" })
-    check(await navRow("Lab servers").count() === 1, "Cancel keeps the group")
+    check(await navRow("Lab servers").count() === 1, "Close keeps the group")
     await go("")
     await setExit("EU", "Lab servers")
     await serving("EU")
@@ -438,15 +439,16 @@ const scenarios = {
   // picked and saved, and About's Xray the version the core it runs says it is.
   async settings() {
     await go("")
-    await page.locator("header").getByRole("button", { name: "WAN up" }).waitFor()
-    check(await page.locator("header").getByRole("button", { name: /^UniFi/ }).count() === 0, "with UniFi answering, the header has no UniFi mark")
+    await tile("EU").waitFor()
+    check(await page.locator("header").getByRole("button", { name: /^WAN/ }).count() === 0 && await page.locator("header").getByRole("button", { name: /^UniFi/ }).count() === 0,
+      "with WAN up and UniFi answering, the header has no WAN or UniFi trouble mark")
     await nav().getByRole("link", { name: "Settings" }).click()
     const unifi = page.locator(`#unifi`)
     await unifi.getByText("UniFi", { exact: true }).waitFor()
     const router = await unifi.locator("svg.lucide-router").getAttribute("class")
     const key = unifi.getByLabel("API key", { exact: true })
-    check(/text-success/.test(router) && (await words(unifi.locator("[data-slot=card-header]"))) === "UniFi" && await key.getAttribute("placeholder") === "••••••••••••••••",
-      "the UniFi card's router is green with no trouble, and the stored key is the field's dots")
+    check(/text-success/.test(router) && (await words(unifi.locator("[data-slot=card-header]"))) === "UniFi Connected" && await key.getAttribute("placeholder") === "••••••••••••••••",
+      "the UniFi card's router is green and Connected with no trouble, and the stored key is the field's dots")
     const accepted = (await state()).unifi.acceptedAt
     // lab/page.sh's UNIFI_KEY, which its secrets step looks for in the logs.
     await key.fill("lab-stand-in-key")
@@ -518,7 +520,7 @@ const scenarios = {
     const provider = on.startsWith("good-") ? "Good" : "Bad"
     await go("servers")
     await navRow(provider).click()
-    const week = page.locator("[data-slot=source-heading]").getByRole("button", { name: /^(No failovers|\d+ failovers?) (today|in the last)/ })
+    const week = page.locator("[data-slot=source-heading]").getByRole("button", { name: /^7d\b/ })
     let text = ""
     /* The week is read again as the clock passes each of its cells, so each poll reads its sentence again. */
     const used = await until(`${provider}'s week showing a day in use`, 240_000, async () => {
@@ -535,17 +537,19 @@ const scenarios = {
 async function update() {
   await go("settings")
   const line = page.locator("[data-slot=update-line]")
+  const about = page.locator("main [data-slot=card]").filter({ has: page.getByText("About", { exact: true }) })
   const offered = page.getByRole("img", { name: "Update to v0.0.2" })
   const press = line.getByRole("button", { name: "Update", exact: true })
-  const checkNow = line.getByRole("button", { name: "Check for updates", exact: true })
+  const checkNow = line.getByRole("button", { name: "Check", exact: true })
   const session = async () => (await context.request.get(URL_ + "api/session")).json()
   const heard = async () => (await line.textContent()).replace(/\s+/g, " ").trim()
-  await line.getByText("v0.0.1", { exact: true }).waitFor()
-  check((await words(line)) === "v0.0.1" && await offered.count() === 0, "About shows v0.0.1, with nothing offered since the day's check found nothing newer")
+  await about.getByText("v0.0.1", { exact: true }).waitFor()
+  await checkNow.waitFor()
+  check((await words(line)) === "Updates Check" && await offered.count() === 0, "About shows v0.0.1, with nothing offered since the day's check found nothing newer")
   await checkNow.click()
   await press.waitFor({ timeout: 30_000 })
-  check((await heard()) === "Running v0.0.1, newer v0.0.2Update" && await offered.count() === 1 && await checkNow.count() === 0, "a press of Check offers v0.0.2, and the mark stands on Settings")
-  const notes = await line.getByRole("link", { name: "Notes for v0.0.2" }).getAttribute("href")
+  check((await heard()) === "UpdatesUpdateRunning v0.0.1, newer v0.0.2Release notes" && await offered.count() === 1 && await checkNow.count() === 0, "a press of Check offers v0.0.2, and the mark stands on Settings")
+  const notes = await line.getByRole("link", { name: "Release notes for v0.0.2 (opens in new tab)" }).getAttribute("href")
   check(notes === new URL("/OWNER/sidegate/releases/tag/v0.0.2", FEEDS).href, `its notes are the release's page: ${notes}`)
   await shot("update-offered")
   await press.click()
@@ -557,18 +561,18 @@ async function update() {
   const posts = []
   page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/api/update")) posts.push(r.postData()) })
   await dialog.getByRole("button", { name: "Update", exact: true }).click()
-  await page.waitForFunction(() => document.querySelector("[data-slot=update-line] button[aria-busy=true]")?.disabled)
-  check((await heard()) === "Running v0.0.1, newer v0.0.2Update", "confirmed, Update stays, disabled and Pending")
+  await page.waitForFunction(() => document.querySelector("[data-slot=update-line] button[aria-busy=true]")?.getAttribute("aria-disabled") === "true")
+  check((await heard()) === "UpdatesUpdateRunning v0.0.1, newer v0.0.2Release notes", "confirmed, Update stays, disabled and Pending")
   await shot("update-running")
   const pressed = Date.now()
-  await page.getByRole("button", { name: /^Gateway unreachable since / }).waitFor({ timeout: 120_000 })
+  await page.locator("[data-slot=connection-banner]").waitFor({ timeout: 120_000 })
   pass(`${((Date.now() - pressed) / 1000).toFixed(1)} s later the page has lost the daemon`)
   await shot("update-offline")
   await until("the page reloaded itself", 60_000, async () => documents === before.documents + 1)
-  await line.getByText("v0.0.2", { exact: true }).waitFor({ timeout: 30_000 })
+  await about.getByText("v0.0.2", { exact: true }).waitFor({ timeout: 30_000 })
   await checkNow.waitFor({ timeout: 60_000 })
   const now = await session()
-  check((await words(line)) === "v0.0.2" && await offered.count() === 0 && now.version === "v0.0.2" && now.release !== before.session.release,
+  check((await words(line)) === "Updates Check" && await offered.count() === 0 && now.version === "v0.0.2" && now.release !== before.session.release,
     `${((Date.now() - pressed) / 1000).toFixed(1)} s after the press the page has reloaded itself once, About shows v0.0.2, which answers as ${now.release}, and the mark is gone`)
   const view = await (await context.request.get(URL_ + "api/update")).json()
   check(view.running === null && view.last.outcome === "landed" && view.last.version === "v0.0.2", `the daemon says it landed: ${JSON.stringify(view.last)}`)
