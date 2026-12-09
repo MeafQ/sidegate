@@ -20,7 +20,8 @@ import (
 
 // localPrefixes is every network the gateway's own interfaces hold, loopback aside, so a new slot's
 // tunnel lands on none of them. Each UniFi LAN and VLAN is its ip_subnet on a bridge of the gateway's,
-// so this holds those too. A read that fails avoids nothing. Tests replace it.
+// so this holds those too. A read that fails avoids nothing, and so does an address whose mask isn't
+// a prefix length, rather than every tunnel. Tests replace it.
 var localPrefixes = func() []netip.Prefix {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
@@ -32,10 +33,9 @@ var localPrefixes = func() []netip.Prefix {
 		if !ok {
 			continue
 		}
-		addr, ok := netip.AddrFromSlice(ipNet.IP)
-		ones, _ := ipNet.Mask.Size()
-		if addr = addr.Unmap(); ok && !addr.IsLoopback() {
-			out = append(out, netip.PrefixFrom(addr, min(ones, addr.BitLen())).Masked())
+		prefix, err := netip.ParsePrefix(ipNet.String())
+		if err == nil && prefix.Bits() > 0 && !prefix.Addr().IsLoopback() {
+			out = append(out, prefix.Masked())
 		}
 	}
 	return out

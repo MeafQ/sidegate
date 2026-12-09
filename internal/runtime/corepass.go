@@ -85,6 +85,12 @@ func (c *corePass) inventory(ctx context.Context) (coreObservation, error) {
 // observe reads the unit and, when it is active, the API. want only says which
 // balancers to read back; nothing from it enters the observation.
 func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation, error) {
+	return c.observeCore(ctx, want, true)
+}
+
+// observeCore is observe. adopt lets a running core read as listening elsewhere; a start this pass made
+// listens where this daemon dials, so its read is only the API's answer.
+func (c *corePass) observeCore(ctx context.Context, want corePlan, adopt bool) (coreObservation, error) {
 	obs, err := c.unit(ctx)
 	if err != nil {
 		return obs, err
@@ -96,13 +102,13 @@ func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation,
 	// A core an older unit started, or one that never bound the API's socket, listens where this daemon
 	// never dials. It reads as holding nothing, which closes every gate it serves, and reconcile restarts
 	// it.
-	if obs.staleEnv && !c.x.envRestarted {
+	if adopt && obs.staleEnv && !c.x.startedHere {
 		obs.elsewhere = true
 		c.hear(goodRead{obs: obs})
 		return obs, nil
 	}
 	obs.inbounds, err = c.listInbounds(ctx)
-	if c.x.unreached(startedCore{obs.Epoch, obs.PID}, err) {
+	if adopt && c.x.unreached(startedCore{obs.Epoch, obs.PID}, err) {
 		obs.elsewhere = true
 		c.hear(goodRead{obs: obs})
 		return obs, nil
@@ -316,6 +322,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		if err := c.systemctl(ctx, "start"); err != nil {
 			return obs, nil, err
 		}
+		c.x.startedHere = true
 		steps = append(steps, coreStartStep)
 		if obs, err = c.awaitAPI(ctx, want); err != nil {
 			return obs, steps, err
@@ -331,7 +338,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		if err := c.systemctl(ctx, "restart"); err != nil {
 			return obs, nil, err
 		}
-		c.x.envRestarted = c.x.envRestarted || obs.staleEnv
+		c.x.startedHere = true
 		steps = append(steps, coreRestartStep)
 		if obs, err = c.awaitAPI(ctx, want); err != nil {
 			return obs, steps, err
@@ -356,10 +363,12 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 	return obs, steps, nil
 }
 
+// awaitAPI waits for a core this pass just started to answer at the API's socket, and fails once
+// apiTimeout passes without an answer.
 func (c *corePass) awaitAPI(ctx context.Context, want corePlan) (coreObservation, error) {
 	deadline := time.Now().Add(apiTimeout)
 	for {
-		obs, err := c.observe(ctx, want)
+		obs, err := c.observeCore(ctx, want, false)
 		if err == nil && obs.Running {
 			return obs, nil
 		}

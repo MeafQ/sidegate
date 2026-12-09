@@ -815,7 +815,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	problems = append(problems, err)
 
 	// The core runs only while its guards read back first in OUTPUT.
-	if !cp.empty() && !guarded(spec, have) {
+	if (!cp.empty() || core.Running) && !guarded(spec, have) {
 		problems = append(problems, w.holdCore(ctx, c, cp, &core, &report))
 	} else if core.readErr == nil {
 		problems = append(problems, w.repairCore(ctx, c, plan, cp, &core, &report, wanted, now)...)

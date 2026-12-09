@@ -185,12 +185,14 @@ func (s unitState) stopped() bool { return s == unitInactive || s == unitFailed 
 func (s unitState) changing() bool { return s == unitActivating || s == unitDeactivating }
 
 const (
-	apiTag     = "api"
-	blockTag   = "block"
-	directTag  = "direct"
-	probeTag   = "probe"
-	apiTimeout = 10 * time.Second
+	apiTag    = "api"
+	blockTag  = "block"
+	directTag = "direct"
+	probeTag  = "probe"
 )
+
+// apiTimeout is the wait a core gets to answer at the API's socket once started. Tests shorten it.
+var apiTimeout = 10 * time.Second
 
 // The API and the probe inbound listen on filesystem sockets in the run dir's core directory, which
 // only root may enter, so no other user can reach them or take their place while the core is down: a
@@ -256,9 +258,9 @@ type xray struct {
 	learned    func() // Wakes a pass once a version read lands.
 	rendered   rendered
 
-	// envRestarted is set once this runtime restarted a core an older unit started, so a unit systemd
-	// still holds without the asset environment costs one restart, not one a pass.
-	envRestarted bool
+	// startedHere is set once this runtime started or restarted the core, so a unit systemd still holds
+	// without the asset environment costs one restart, not one a pass.
+	startedHere bool
 	// missing is the start whose API socket a read last found nothing listening on, and since when.
 	missing struct {
 		core  startedCore
@@ -336,7 +338,7 @@ type startedCore struct {
 	pid   int
 }
 
-// heard records the start a unit read names. Another than the API's connections were made to drops
+// heard records the start a unit read names, as every read of the unit's properties does. Another than the API's connections were made to drops
 // them, so no call rides a connection to a listener the core now running doesn't hold.
 func (x *xray) heard(now startedCore) {
 	x.mu.Lock()
@@ -1195,6 +1197,8 @@ func (x *xray) unitProps(ctx context.Context) (map[string]string, error) {
 		k, v, _ := strings.Cut(l, "=")
 		props[k] = v
 	}
+	pid, _ := strconv.Atoi(props["MainPID"])
+	x.heard(startedCore{running(props), pid})
 	return props, nil
 }
 
@@ -1216,7 +1220,6 @@ func (x *xray) unit(ctx context.Context) (coreObservation, error) {
 	}
 	obs.state = unitState(props["ActiveState"])
 	obs.PID, _ = strconv.Atoi(props["MainPID"])
-	x.heard(startedCore{running(props), obs.PID})
 	pinned, readable := x.pinned()
 	if readable {
 		obs.Versions.Release = x.version(ctx, pinned, pinned)

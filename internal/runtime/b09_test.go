@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"sidegate/internal/domain"
 )
@@ -384,6 +385,17 @@ func TestB09_W07_ANewCoreDropsTheIdleAPIConnection(t *testing.T) {
 	if n := accepted(); n != 3 {
 		t.Errorf("a new main process and then a new start took %d connections in all, want a fresh one each: 3", n)
 	}
+	// An add's read of the start before it hears a new one as well.
+	start("e3", 4003)
+	if _, err := c.start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.listInbounds(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := accepted(); n != 4 {
+		t.Errorf("a list after a start read named a new core took %d connections in all, want 4", n)
+	}
 }
 
 // W07: a core an older unit started listens where this daemon never dials, so it is restarted once on
@@ -484,8 +496,10 @@ func TestB09_C07_TheKernelReadsTheGatewaysOwnAddresses(t *testing.T) {
 
 // W07: a core the installer restarted onto a config an older daemon wrote runs with this unit but listens
 // on loopback, never on the socket. Once it has held nothing there for the wait a start gets, it is
-// restarted onto this config; within the wait it is only unread.
+// restarted onto this config; within the wait it is only unread. A restart that still binds nothing
+// fails the pass once the wait runs out, and never reads as an API that came up.
 func TestB09_W07_ACoreThatNeverBindsTheSocketIsRestarted(t *testing.T) {
+	shortWait(t)
 	x, calls := envCore(t, "")
 	x.api = newCoreAPI(closedSocket(t))
 	cp := corePlan{Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Direct()}}}
@@ -499,8 +513,81 @@ func TestB09_W07_ACoreThatNeverBindsTheSocketIsRestarted(t *testing.T) {
 	if err != nil || !obs.elsewhere {
 		t.Fatalf("a core that never bound its socket reads elsewhere %v, error %v", obs.elsewhere, err)
 	}
-	p.reconcile(ctx, cp, obs, false)
-	if raw, _ := os.ReadFile(calls); strings.Count(string(raw), "restart "+CoreUnitName) != 1 {
-		t.Errorf("the core wasn't restarted onto this config:\n%s", raw)
+	began := time.Now()
+	obs, steps, err := p.reconcile(ctx, cp, obs, false)
+	if err == nil || obs.elsewhere || !slices.Equal(steps, []string{coreRestartStep}) {
+		t.Errorf("a restart that never bound its socket reconciles to steps %q, elsewhere %v, error %v; want the restart alone and an error", steps, obs.elsewhere, err)
 	}
+	if waited := time.Since(began); waited < apiTimeout {
+		t.Errorf("gave the restarted core %v, want the whole wait %v", waited, apiTimeout)
+	}
+	if raw, _ := os.ReadFile(calls); strings.Count(string(raw), "restart "+CoreUnitName) != 1 {
+		t.Errorf("the core wasn't restarted onto this config once:\n%s", raw)
+	}
+}
+
+// W07: a core this daemon starts under a unit still without the asset environment listens on the
+// socket all the same. The start waits for its API to answer there rather than reading it as listening
+// elsewhere, and neither that pass nor the next restarts it.
+func TestB09_W07_ACoreStartedUnderAnOlderUnitIsAwaitedOnItsSocket(t *testing.T) {
+	x, calls := envCore(t, "PATH=/usr/bin\x00")
+	dir := filepath.Dir(calls)
+	started := filepath.Join(dir, "started")
+	systemctl := "#!/bin/sh\necho \"$*\" >>'" + calls + "'\ncase \"$1\" in\n" +
+		"show) if [ -e '" + started + "' ]; then printf 'ActiveState=active\\nMainPID=4242\\nInvocationID=e1\\n'; " +
+		"else printf 'ActiveState=inactive\\nMainPID=0\\nInvocationID=\\n'; fi;;\n" +
+		"start) touch '" + started + "';;\nesac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(dir, "bin", "systemctl"), []byte(systemctl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	socket := closedSocket(t)
+	x.api = newCoreAPI(socket)
+	cp := corePlan{Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Direct()}}}
+	p := passOn(x)
+	ctx := context.Background()
+	obs, err := p.observe(ctx, cp)
+	if err != nil || obs.Running {
+		t.Fatalf("a stopped core reads running %v, error %v", obs.Running, err)
+	}
+	type result struct {
+		obs   coreObservation
+		steps []string
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		obs, steps, err := p.reconcile(ctx, cp, obs, false)
+		done <- result{obs, steps, err}
+	}()
+	for deadline := time.Now().Add(apiTimeout); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the core was never started")
+		}
+	}
+	select {
+	case r := <-done:
+		t.Fatalf("the start returned before its socket answered: steps %q, elsewhere %v, error %v", r.steps, r.obs.elsewhere, r.err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	accepted := socketCore(t, socket, func(string, []byte) ([]byte, string) { return nil, "0" })
+	r := <-done
+	if r.err != nil || r.obs.elsewhere || !r.obs.Running || len(r.steps) == 0 || r.steps[0] != coreStartStep || accepted() == 0 {
+		t.Errorf("the start reconciles to steps %q, running %v, elsewhere %v, error %v, %d API connections", r.steps, r.obs.Running, r.obs.elsewhere, r.err, accepted())
+	}
+	if obs, err = p.observe(ctx, cp); err != nil || obs.elsewhere {
+		t.Errorf("the core this daemon started reads elsewhere %v, error %v", obs.elsewhere, err)
+	}
+	if raw, _ := os.ReadFile(calls); strings.Contains(string(raw), "restart") {
+		t.Errorf("the core this daemon started was restarted:\n%s", raw)
+	}
+}
+
+// shortWait shortens the wait a started core gets to answer for one test.
+func shortWait(t *testing.T) {
+	saved := apiTimeout
+	apiTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { apiTimeout = saved })
 }
