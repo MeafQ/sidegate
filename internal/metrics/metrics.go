@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -529,7 +530,8 @@ func (w *Writer) rollUp(ctx context.Context, now time.Time) error {
 	}
 	defer tx.Rollback()
 	start, end := from*time.Hour.Milliseconds(), closed*time.Hour.Milliseconds()
-	series, err := readRaw(ctx, tx, start, end, nil, time.Hour)
+	// The rollup is the writer's own, written whole, and no page waits on it: MaxHeld bounds reads.
+	series, err := readRaw(ctx, tx, start, end, nil, time.Hour, math.MaxInt)
 	if err != nil {
 		return err
 	}
@@ -635,6 +637,15 @@ type Series struct {
 
 const maxBuckets = 4096
 
+// MaxHeld is the most buckets, probe and traffic together, one Series holds, and the most an analytics
+// report answers: room for one server's every step with its purposes and targets. Buckets are one per
+// stored row's step, lineage, purpose and target, so a fine read of every lineage in a full metrics.db
+// would hold hundreds of MiB; past MaxHeld Series stops reading and answers ErrTooMany instead.
+const MaxHeld = 1 << 15
+
+// ErrTooMany is a window whose buckets Series won't hold: it asks fewer lineages, a shorter range or a wider step.
+var ErrTooMany = errors.New("the window holds too many buckets")
+
 type querier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
@@ -668,13 +679,13 @@ func (r *Reader) Series(ctx context.Context, w Window, lineages []domain.Lineage
 	from, to := w.From.UnixMilli(), w.To.UnixMilli()
 
 	out := Series{}
-	raw, err := readRaw(ctx, tx, max(from, rawFrom), to, lineages, w.Step)
+	raw, err := readRaw(ctx, tx, max(from, rawFrom), to, lineages, w.Step, MaxHeld)
 	if err != nil {
 		return Series{}, err
 	}
 	out.Buckets, out.Traffic = raw.Buckets, raw.Traffic
 	if from < rawFrom {
-		old, err := readRollup(ctx, tx, from, min(to, rawFrom), lineages, w.Step)
+		old, err := readRollup(ctx, tx, from, min(to, rawFrom), lineages, w.Step, MaxHeld-len(raw.Buckets)-len(raw.Traffic))
 		if err != nil {
 			return Series{}, err
 		}
@@ -740,8 +751,8 @@ func within(column string, from, to int64, lineages []domain.LineageID) (string,
 	return where, args
 }
 
-// readRaw aggregates raw rows in Go, since SQLite has no median.
-func readRaw(ctx context.Context, q querier, from, to int64, lineages []domain.LineageID, step time.Duration) (Series, error) {
+// readRaw aggregates raw rows in Go, since SQLite has no median, into at most room buckets.
+func readRaw(ctx context.Context, q querier, from, to int64, lineages []domain.LineageID, step time.Duration, room int) (Series, error) {
 	if from >= to {
 		return Series{}, nil
 	}
@@ -766,6 +777,9 @@ func readRaw(ctx context.Context, q querier, from, to int64, lineages []domain.L
 		k := bucketKey{ts / stepMs * stepMs, id, domain.ProbePurpose(purpose), domain.TargetID(target)}
 		b := buckets[k]
 		if b == nil {
+			if len(buckets) >= room {
+				return Series{}, ErrTooMany
+			}
 			b = &Bucket{Start: time.UnixMilli(k.start).UTC(), Lineage: id, Purpose: k.purpose, Target: k.target}
 			buckets[k] = b
 		}
@@ -806,15 +820,6 @@ func readRaw(ctx context.Context, q querier, from, to int64, lineages []domain.L
 	sortBuckets(out.Buckets)
 
 	traffic := map[trafficKey]*TrafficBucket{}
-	at := func(ts int64, id domain.LineageID) *TrafficBucket {
-		k := trafficKey{ts / stepMs * stepMs, id}
-		t := traffic[k]
-		if t == nil {
-			t = &TrafficBucket{Start: time.UnixMilli(k.start).UTC(), Lineage: id}
-			traffic[k] = t
-		}
-		return t
-	}
 	where, args = within("minute", from/60000, to/60000, lineages)
 	tr, err := q.QueryContext(ctx, `SELECT minute, lineage, up, down FROM traffic`+where, args...)
 	if err != nil {
@@ -827,7 +832,15 @@ func readRaw(ctx context.Context, q querier, from, to int64, lineages []domain.L
 		if err := tr.Scan(&minute, &lineage, &up, &down); err != nil {
 			return Series{}, err
 		}
-		t := at(minute*60000, domain.LineageID(lineage))
+		k := trafficKey{minute * 60000 / stepMs * stepMs, domain.LineageID(lineage)}
+		t := traffic[k]
+		if t == nil {
+			if len(out.Buckets)+len(traffic) >= room {
+				return Series{}, ErrTooMany
+			}
+			t = &TrafficBucket{Start: time.UnixMilli(k.start).UTC(), Lineage: k.lineage}
+			traffic[k] = t
+		}
 		t.Up += uint64(up)
 		t.Down += uint64(down)
 	}
@@ -841,10 +854,10 @@ func readRaw(ctx context.Context, q querier, from, to int64, lineages []domain.L
 	return out, nil
 }
 
-// readRollup folds hourly rows into step-wide buckets. A step wider than an hour takes
+// readRollup folds hourly rows into at most room step-wide buckets. A step wider than an hour takes
 // the sample-weighted median of the hourly medians, which is close enough for a page
 // that compares providers over days.
-func readRollup(ctx context.Context, q querier, from, to int64, lineages []domain.LineageID, step time.Duration) (Series, error) {
+func readRollup(ctx context.Context, q querier, from, to int64, lineages []domain.LineageID, step time.Duration, room int) (Series, error) {
 	hour, stepMs := time.Hour.Milliseconds(), step.Milliseconds()
 	where, args := within("hour", from/hour, (to+hour-1)/hour, lineages)
 	rows, err := q.QueryContext(ctx, `SELECT hour, lineage, purpose, target, attempts, successes, wan_excluded, unknown,
@@ -866,10 +879,14 @@ func readRollup(ctx context.Context, q querier, from, to int64, lineages []domai
 		}
 		id := domain.LineageID(lineage)
 		start := h * hour / stepMs * stepMs
+		full := len(buckets)+len(traffic) >= room
 		if purpose == 0 {
 			k := trafficKey{start, id}
 			t := traffic[k]
 			if t == nil {
+				if full {
+					return Series{}, ErrTooMany
+				}
 				t = &TrafficBucket{Start: time.UnixMilli(start).UTC(), Lineage: id}
 				traffic[k] = t
 			}
@@ -880,6 +897,9 @@ func readRollup(ctx context.Context, q querier, from, to int64, lineages []domai
 		k := bucketKey{start, id, domain.ProbePurpose(purpose), domain.TargetID(target)}
 		b := buckets[k]
 		if b == nil {
+			if full {
+				return Series{}, ErrTooMany
+			}
 			b = &Bucket{Start: time.UnixMilli(start).UTC(), Lineage: id, Purpose: k.purpose, Target: k.target}
 			buckets[k] = b
 		}

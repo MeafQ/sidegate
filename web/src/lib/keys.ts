@@ -1,5 +1,5 @@
 import type { QueryKey } from "@tanstack/react-query"
-import type { AnalyticsQuery, LineageId, ListId, MatchInput, Members, SourceId } from "./schema.ts"
+import type { AnalyticsQuery, LineageId, ListId, MatchInput, Members, SourceId, SourceQuery } from "./schema.ts"
 
 export const keys = {
   state: ["state"],
@@ -13,6 +13,7 @@ export const keys = {
   update: ["update"],
   groupPreview: (members: Members, list: number) => ["groupPreview", members, list],
   analytics: (q: AnalyticsQuery) => ["analytics", q],
+  sourceAnalytics: (q: SourceQuery) => ["analytics", "sources", q],
   listText: (id: ListId, revision: number) => ["listText", id, revision],
   listUrl: (id: ListId, revision: number) => ["listUrl", id, revision],
   /** A bundle's catalog at the list's revision. A list event makes every catalog stale, a refresh too. */

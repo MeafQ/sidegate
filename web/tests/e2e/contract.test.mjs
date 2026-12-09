@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { AnalyticsReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
@@ -139,6 +139,9 @@ contract("reads answer in the page's schema", async (step) => {
   await step({ path: `api/analytics?from=${from}&to=${to}&bucket=300s&source=aurora&lineage=l-ams` }, { status: 200, schema: AnalyticsReport })
   await step({ path: `api/analytics?from=${to}&to=${from}&bucket=300s` }, { status: 400, kind: "validation" })
   await step({ path: `api/analytics?from=${from}&to=${to}&bucket=7s` }, { status: 400, kind: "validation" })
+  await step({ path: `api/analytics/sources?from=${from}&to=${to}&bucket=900s` }, { status: 200, schema: SourceReport })
+  await step({ path: `api/analytics/sources?from=${to}&to=${from}&bucket=900s` }, { status: 400, kind: "validation" })
+  await step({ path: `api/analytics/sources?from=${from}&to=${to}&bucket=7s` }, { status: 400, kind: "validation" })
   await step({ path: "api/switches" }, { status: 200, schema: z.array(SwitchEvent) })
   await step({ path: "api/settings" }, { status: 200, schema: SettingsView })
   await step({ path: "api/update" }, { status: 200, schema: UpdateView })

@@ -1,0 +1,10 @@
+{
+  "buckets": [
+    {
+      "start": "2026-11-04T12:00:00Z",
+      "source": "s",
+      "forcedSwitchAways": 2,
+      "servedSeconds": 60
+    }
+  ]
+}

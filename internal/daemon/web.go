@@ -223,6 +223,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	read("api/state", func(*http.Request) (any, *Answer) { return a.Snapshot(), nil })
 	read("api/servers", w.servers)
 	read("api/analytics", w.analytics)
+	read("api/analytics/sources", w.sourceAnalytics)
 	read("api/switches", w.switches)
 	read("api/replaced", w.replaced)
 	read("api/sources/{id}/refreshes", w.refreshes)
@@ -416,27 +417,36 @@ func (w *web) servers(r *http.Request) (any, *Answer) {
 	return out, nil
 }
 
-func (w *web) analytics(r *http.Request) (any, *Answer) {
-	refuse := func(message string) (any, *Answer) {
-		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedBadQuery, message)
-	}
-	query := r.URL.Query()
+func badQuery(message string) *Answer {
+	return webRefusal(http.StatusBadRequest, "validation", RefusedBadQuery, message)
+}
+
+// analyticsWindow is an analytics read's from, to and bucket.
+func analyticsWindow(query url.Values) (AnalyticsQuery, *Answer) {
 	from, err := time.Parse(time.RFC3339Nano, query.Get("from"))
 	if err != nil {
-		return refuse("from must be a time.")
+		return AnalyticsQuery{}, badQuery("from must be a time.")
 	}
 	to, err := time.Parse(time.RFC3339Nano, query.Get("to"))
 	if err != nil {
-		return refuse("to must be a time.")
+		return AnalyticsQuery{}, badQuery("to must be a time.")
 	}
 	bucket, err := time.ParseDuration(query.Get("bucket"))
 	if err != nil {
-		return refuse("bucket must be a duration such as 300s.")
+		return AnalyticsQuery{}, badQuery("bucket must be a duration such as 300s.")
 	}
 	if (metrics.Window{From: from, To: to, Step: bucket}).Validate() != nil {
-		return refuse("That range can't be charted: from before to, in steps of 5 minutes, and not too many of them.")
+		return AnalyticsQuery{}, badQuery("That range can't be charted: from before to, in steps of 5 minutes, and not too many of them.")
 	}
-	q := AnalyticsQuery{From: from, To: to, Bucket: bucket}
+	return AnalyticsQuery{From: from, To: to, Bucket: bucket}, nil
+}
+
+func (w *web) analytics(r *http.Request) (any, *Answer) {
+	query := r.URL.Query()
+	q, refused := analyticsWindow(query)
+	if refused != nil {
+		return nil, refused
+	}
 	for _, id := range query["source"] {
 		q.Sources = append(q.Sources, domain.SourceID(id))
 	}
@@ -444,8 +454,27 @@ func (w *web) analytics(r *http.Request) (any, *Answer) {
 		q.Lineages = append(q.Lineages, domain.LineageID(id))
 	}
 	report, err := w.app.Analytics(r.Context(), q, w.app.control.now())
+	if errors.Is(err, metrics.ErrTooMany) {
+		return nil, badQuery("That read holds too many buckets: name fewer servers, or ask a shorter range or a wider bucket.")
+	}
 	if err != nil {
 		log.Printf("analytics: %v", err)
+		return nil, unavailable()
+	}
+	return report, nil
+}
+
+func (w *web) sourceAnalytics(r *http.Request) (any, *Answer) {
+	q, refused := analyticsWindow(r.URL.Query())
+	if refused != nil {
+		return nil, refused
+	}
+	report, err := w.app.SourceAnalytics(r.Context(), q, w.app.control.now())
+	if errors.Is(err, metrics.ErrTooMany) {
+		return nil, badQuery("That read holds too many buckets: ask a shorter range or a wider bucket.")
+	}
+	if err != nil {
+		log.Printf("source analytics: %v", err)
 		return nil, unavailable()
 	}
 	return report, nil

@@ -883,7 +883,7 @@ func TestAnalyticsJoin(t *testing.T) {
 		{Owner: domain.GroupOwner("g"), Slots: []domain.SlotID{"eu"}, From: domain.Serving(ref("bad")), To: domain.Serving(ref("good1")), Reason: domain.FailureMove, AppliedAt: ptr(start.Add(2 * time.Minute))},
 	}
 	served := usageOf(switches, shown(switches...), start.Add(4*time.Minute))
-	report := analyticsReport(series, dims, events, served, AnalyticsQuery{From: start, To: start.Add(time.Hour), Bucket: 5 * time.Minute})
+	report, _ := analyticsReport(series, dims, events, served, AnalyticsQuery{From: start, To: start.Add(time.Hour), Bucket: 5 * time.Minute})
 	by := map[domain.LineageID]AnalyticsBucket{}
 	for _, b := range report.Buckets {
 		by[b.Lineage] = b
@@ -900,7 +900,7 @@ func TestAnalyticsJoin(t *testing.T) {
 	if b := by["good1"]; b.ServedSeconds != 120 || b.Incidents != 0 {
 		t.Fatalf("good1 served %v s, %d incidents", b.ServedSeconds, b.Incidents)
 	}
-	filtered := analyticsReport(series, dims, events, served, AnalyticsQuery{From: start, To: start.Add(time.Hour), Bucket: 5 * time.Minute, Sources: []domain.SourceID{"good"}})
+	filtered, _ := analyticsReport(series, dims, events, served, AnalyticsQuery{From: start, To: start.Add(time.Hour), Bucket: 5 * time.Minute, Sources: []domain.SourceID{"good"}})
 	for _, b := range filtered.Buckets {
 		if b.Source != "good" {
 			t.Fatalf("filter let through %+v", b)

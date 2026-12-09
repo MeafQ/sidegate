@@ -144,7 +144,7 @@ func TestABucketCountsServedTimeOnce(t *testing.T) {
 	series := metrics.Series{Buckets: []metrics.Bucket{{Start: t0, Lineage: "a", Purpose: domain.Heartbeat, Attempts: 360, Successes: 359}}}
 	dims := map[domain.LineageID]dimension{"a": {Source: "s", Country: "NL"}}
 	week := lastWeek(now)
-	report := analyticsReport(series, dims, eventCounts{}, served, AnalyticsQuery{From: week.from, To: week.to, Bucket: 6 * time.Hour})
+	report, _ := analyticsReport(series, dims, eventCounts{}, served, AnalyticsQuery{From: week.from, To: week.to, Bucket: 6 * time.Hour})
 	got := map[time.Time]float64{}
 	for _, b := range report.Buckets {
 		got[b.Start] = b.ServedSeconds

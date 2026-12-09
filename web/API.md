@@ -11,7 +11,8 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `GET api/session` | | `Session`: the user, the CSRF token, the daemon's `version`, a tag such as `v0.1.0` or `dev-…` from a checkout, and `release`, the name of the release under `releases/` it runs from, `null` outside one |
 | `GET api/state` | | `View`: slots, sources, groups, routes, lists and their revisions, and the built-in Exits |
 | `GET api/servers?limit=&cursor=&source=&country=` | | `ServerPage`: `next` is empty on the last page |
-| `GET api/analytics?from=&to=&bucket=&source=&lineage=` | `bucket` as `300s`; the last two repeat | `AnalyticsReport` |
+| `GET api/analytics?from=&to=&bucket=&source=&lineage=` | `bucket` as `300s`; the last two repeat | `AnalyticsReport`, one bucket per server and step. `400 badQuery` for a read past 32768 of the daemon's buckets (a server's step holds one per probe purpose and target): name fewer servers, or ask a shorter range or a wider bucket |
+| `GET api/analytics/sources?from=&to=&bucket=` | `bucket` as `300s` | `SourceReport`: per source and step, its servers' `forcedSwitchAways` and `servedSeconds` summed as `api/analytics` counts them, from no measurement, so its size is sources by steps. `400 badQuery` for a read past 32768 of them: ask a shorter range or a wider bucket. The source list and each source's heading draw their week from this one read |
 | `GET api/switches` | | `SwitchEvent[]` |
 | `GET api/replaced` | | `ReplacedEvent[]`, newest first: servers a refresh kept across a changed connection on a credential or name match. Moves no slot |
 | `GET api/settings` | | `SettingsView` |

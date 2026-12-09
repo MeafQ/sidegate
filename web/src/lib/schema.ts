@@ -703,6 +703,21 @@ export type AnalyticsReport = z.infer<typeof AnalyticsReport>
 
 export type AnalyticsQuery = { from: string; to: string; bucketSeconds: number; lineages?: LineageId[] }
 
+/** GET api/analytics/sources: one source's servers in one bucket, their forced switch-aways and served time summed. */
+export const SourceBucket = z.strictObject({
+  start: Time,
+  source: SourceId,
+  forcedSwitchAways: Count,
+  /** How long slots used any of the source's servers in the bucket, each server's time added. */
+  servedSeconds: Seconds,
+})
+export type SourceBucket = z.infer<typeof SourceBucket>
+
+export const SourceReport = z.strictObject({ buckets: z.array(SourceBucket) })
+export type SourceReport = z.infer<typeof SourceReport>
+
+export type SourceQuery = Omit<AnalyticsQuery, "lineages">
+
 export const SwitchReason = z.enum([
   "initialSelection", "failureMove", "slownessMove", "improvementMove", "exitChanged", "serverLeftFeed", "serverRefused",
   "revisionChanged", "recovery", "udpMove",
