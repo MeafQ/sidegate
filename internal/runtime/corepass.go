@@ -19,7 +19,7 @@ type corePass struct {
 	x        *xray
 	view     *view
 	gates    *gates
-	verified map[domain.SlotID][]shownList // See Worker.verified.
+	verified map[domain.SlotID]slotShown // See Worker.verified.
 }
 
 func (w *Worker) corePass() *corePass {
@@ -454,7 +454,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			if _, ok := obs.Applied[s.ID]; ok {
 				continue
 			}
-			did, _ := c.point(ctx, s, domain.Selection.IsDownBlocked) // Tried again below, once every balancer is there.
+			did, _ := c.point(ctx, s, domain.Selection.IsDownBlocked, nil) // Tried again below, once every balancer is there.
 			steps = append(steps, did...)
 		}
 		if err := c.addConfig(ctx, everySlot, "adrules", obj{"routing": renderRouting(want)}); err != nil {
@@ -475,7 +475,13 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		if _, ok := obs.Applied[s.ID]; ok && len(steps) == 0 && !rewriting {
 			continue
 		}
-		did, err := c.point(ctx, s, every)
+		// Unless this pass's rewrite landed, the core may still feed a rule's balancer an older list,
+		// which must not leave by an exit planned for a newer one.
+		var lagging map[domain.RuleID]bool
+		if !rewriting || !rewritten {
+			lagging = s.lagging(ownRules(s.ID, obs.rules), c.verified[s.ID])
+		}
+		did, err := c.point(ctx, s, every, lagging)
 		steps = append(steps, did...)
 		errs = append(errs, err)
 	}
@@ -544,8 +550,8 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 }
 
 // point overrides each of s's routes that only says to what it serves, where its balancer names
-// anything else.
-func (c *corePass) point(ctx context.Context, s coreSlot, only func(domain.Selection) bool) ([]string, error) {
+// anything else. A lagging rule goes to block instead: its list may not be the one its exit is for.
+func (c *corePass) point(ctx context.Context, s coreSlot, only func(domain.Selection) bool, lagging map[domain.RuleID]bool) ([]string, error) {
 	var steps []string
 	var errs []error
 	for _, r := range s.routes() {
@@ -553,6 +559,9 @@ func (c *corePass) point(ctx context.Context, s coreSlot, only func(domain.Selec
 			continue
 		}
 		target := servedTag(r.selection)
+		if lagging[r.key.Rule] {
+			target = blockTag
+		}
 		info, err := c.balancer(ctx, r.key)
 		if err == nil && info.Override != target {
 			if err = c.override(ctx, r.key, target); err == nil {
@@ -576,7 +585,7 @@ func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservati
 		if !slices.Contains(obs.inbounds, old) {
 			continue
 		}
-		if _, held := s.held(ownRules(s.ID, obs.rules), nil); !landed && !held {
+		if _, held := s.held(ownRules(s.ID, obs.rules), slotShown{}); !landed && !held {
 			continue
 		}
 		if err := c.removeInbound(ctx, old); err != nil {
@@ -619,7 +628,8 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 		}
 	}
 	if len(stale) > 0 {
-		args := append([]string{"api", "rmrules", c.x.apiServer()}, stale...)
+		// A tag is another writer's choice, so `--` keeps one that begins with a dash from reading as a flag.
+		args := append([]string{"api", "rmrules", c.x.apiServer(), "--"}, stale...)
 		if _, err := c.x.run(ctx, nil, c.x.binary, args...); err != nil {
 			return steps, err
 		}

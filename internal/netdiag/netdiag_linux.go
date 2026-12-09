@@ -85,7 +85,8 @@ func dumpSockets(fd int, family, ext uint8, states uint32) ([]TCPSocket, error) 
 
 // CloseFlows destroys the established TCP sockets the core holds with this mark. The client gets a
 // RST, the core's read fails, and the core drops its upstream socket for that flow. A half-closed
-// flow counts, since a download can outlive the client's FIN. Slot inbounds listen on IPv4 only.
+// flow counts, since a download can outlive the client's FIN. Slot inbounds listen on IPv4 only. Every
+// socket is tried, whichever fails before it.
 func CloseFlows(pid int, mark uint32) (int, error) {
 	core, err := CoreSockets(pid)
 	if err != nil {
@@ -100,16 +101,23 @@ func CloseFlows(pid int, mark uint32) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	return destroyEach(flowsOf(sockets, mark, core), func(s TCPSocket) error { return destroySocket(fd, s) })
+}
+
+// destroyEach destroys every socket of sockets, and returns how many it destroyed and every failure but
+// a socket that closed on its own since the dump.
+func destroyEach(sockets []TCPSocket, destroy func(TCPSocket) error) (int, error) {
 	closed := 0
-	for _, s := range flowsOf(sockets, mark, core) {
-		switch err := destroySocket(fd, s); {
+	var errs []error
+	for _, s := range sockets {
+		switch err := destroy(s); {
 		case err == nil:
 			closed++
-		case !errors.Is(err, syscall.ENOENT): // It closed on its own since the dump.
-			return closed, err
+		case !errors.Is(err, syscall.ENOENT):
+			errs = append(errs, err)
 		}
 	}
-	return closed, nil
+	return closed, errors.Join(errs...)
 }
 
 func destroySocket(fd int, s TCPSocket) error {

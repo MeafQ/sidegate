@@ -29,7 +29,8 @@ func streamPath(stream obj, path string) string {
 	return fmt.Sprint(at)
 }
 
-const sentinelNumber = 7919
+// sentinelNumber is within every bound a render puts on a number, so it renders as it is.
+const sentinelNumber = 1021
 
 // sentinelFor returns a value for a field that shows up wherever it renders.
 func sentinelFor(field reflect.Value, name string) reflect.Value {

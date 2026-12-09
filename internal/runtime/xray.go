@@ -100,21 +100,58 @@ func (s coreSlot) lists() []shownList {
 	return lists
 }
 
-// held reads which lists own, the slot's rules in the core, hold: each rule's planned one, or the one of
-// verified. It is false for any other rule, order or count.
-func (s coreSlot) held(own []routeRule, verified []shownList) ([]shownList, bool) {
+// held reads which lists own, the slot's rules in the core, hold: each rule's planned one, or the one
+// verified shows it on the exit planned. It is false for any other rule, order or count.
+func (s coreSlot) held(own []routeRule, verified slotShown) ([]shownList, bool) {
 	var lists []shownList
-	for _, l := range s.lists() {
+	for i, l := range s.lists() {
 		if !leads(own, l.tags) {
-			i := slices.IndexFunc(verified, func(v shownList) bool { return v.rule == l.rule })
-			if i < 0 || !leads(own, verified[i].tags) {
+			was, ok := s.verifiedOn(i, verified)
+			if !ok || !leads(own, was.tags) {
 				return nil, false
 			}
-			l = verified[i]
+			l = was
 		}
 		lists, own = append(lists, l), own[len(l.tags):]
 	}
 	return lists, slices.Equal(own, unclaimed.rules(s.ID))
+}
+
+// verifiedOn is the list verified, the slot as it last read back, shows s's rule i holding, if it showed
+// that list on the exit s plans for the rule. A list verified on another exit isn't one the planned exit
+// was ever given.
+func (s coreSlot) verifiedOn(i int, verified slotShown) (shownList, bool) {
+	rule := s.Rules[i].ID
+	on, served := verified.routes[rule]
+	was := slices.IndexFunc(verified.lists, func(v shownList) bool { return v.rule == rule })
+	if !served || was < 0 || servedTag(on) != servedTag(s.Rules[i].Selection) {
+		return shownList{}, false
+	}
+	return verified.lists[was], true
+}
+
+// lagging is the rules of s whose balancers own, the slot's rules in the core, feed from neither their
+// planned lists nor, on the exit planned, the ones verified, the slot as it last read back, shows them
+// on. A list that changed alone serves on, as verified, until its rewrite lands; any other list, or
+// none, could leave by an exit it was never given.
+func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID]bool {
+	fed := map[domain.RuleID][]string{}
+	for _, r := range own {
+		if rest, ok := strings.CutPrefix(r.RuleTag, "r."+string(s.ID)+"."); ok && r.Outbound == "" {
+			rule, _, _ := strings.Cut(rest, ".")
+			fed[domain.RuleID(rule)] = append(fed[domain.RuleID(rule)], r.RuleTag)
+		}
+	}
+	lagging := map[domain.RuleID]bool{}
+	for i, l := range s.lists() {
+		if slices.Equal(fed[l.rule], l.tags) {
+			continue
+		}
+		if was, ok := s.verifiedOn(i, verified); !ok || !slices.Equal(fed[l.rule], was.tags) {
+			lagging[l.rule] = true
+		}
+	}
+	return lagging
 }
 
 // leads says rules begin with tags, each feeding a balancer.
@@ -687,7 +724,8 @@ type rendered struct {
 	sum    [sha256.Size]byte
 }
 
-// config is render(want). A ServerRef's server never changes, so its tag stands for it.
+// config is render(want). A ServerRef's server never changes, so its tag stands for it, with whether
+// it is pasted, which says the mark it dials with.
 func (x *xray) config(want corePlan) (rendered, error) {
 	h := sha256.New()
 	fmt.Fprintln(h, fullKey(want))
@@ -695,7 +733,7 @@ func (x *xray) config(want corePlan) (rendered, error) {
 		fmt.Fprintln(h, s.ID, s.Port, s.Mark)
 	}
 	for _, ref := range want.installed() {
-		fmt.Fprintln(h, outboundTag(ref))
+		fmt.Fprintln(h, outboundTag(ref), want.Pasted[ref])
 	}
 	for _, ref := range want.probeUsers() {
 		fmt.Fprintln(h, probeEmail(ref))
@@ -982,7 +1020,11 @@ func renderTCPMasks(masks []domain.TCPMask) []obj {
 	for _, m := range masks {
 		settings := obj{}
 		if f := m.Fragment; f != nil {
-			settings = nonZero(obj{"packets": f.Packets, "length": f.Length, "delay": f.Delay, "lengths": f.Lengths, "delays": f.Delays, "maxSplit": f.MaxSplit})
+			var delays []string
+			for _, d := range f.Delays {
+				delays = append(delays, boundDelay(d))
+			}
+			settings = nonZero(obj{"packets": f.Packets, "length": f.Length, "delay": boundDelay(f.Delay), "lengths": f.Lengths, "delays": delays, "maxSplit": f.MaxSplit})
 		}
 		if c := m.HeaderCustom; c != nil {
 			settings = obj{"clients": renderSequences(c.Clients), "servers": renderSequences(c.Servers), "errors": renderSequences(c.Errors)}
@@ -997,7 +1039,7 @@ func renderSequences(sequences [][]domain.CustomTCPItem) [][]obj {
 	for _, items := range sequences {
 		sequence := make([]obj, 0, len(items))
 		for _, i := range items {
-			o := nonZero(obj{"delay": i.Delay, "rand": i.Rand, "randRange": i.RandRange, "capture": i.Capture, "reuse": i.Reuse})
+			o := nonZero(obj{"delay": boundDelay(i.Delay), "rand": i.Rand, "randRange": i.RandRange, "capture": i.Capture, "reuse": i.Reuse})
 			if len(i.Packet) > 0 {
 				o["type"], o["packet"] = "base64", base64.StdEncoding.EncodeToString(i.Packet)
 			}
@@ -1008,7 +1050,45 @@ func renderSequences(sequences [][]domain.CustomTCPItem) [][]obj {
 	return out
 }
 
+// What a feed's hop may make the core hold, which the domain bounds only from below. A receive window is
+// what a server may make the core buffer for it, and each stream it opens one more; a delay holds a
+// write, with its connection, for as long as it says. The server keeps what it was given, which its
+// identity hashes, and only what the core is told is bounded.
+const (
+	maxReceiveWindow   = 64 << 20
+	maxIncomingStreams = 1024
+	maxMaskDelay       = 5000 // Milliseconds.
+)
+
+// boundDelay is a mask's delay, "n" or "a-b" in milliseconds as the domain checked it, with each end
+// within maxMaskDelay.
+func boundDelay(r string) string {
+	lo, hi, isRange := strings.Cut(r, "-")
+	bound := func(n string) string {
+		if v, err := strconv.ParseUint(n, 10, 64); err == nil && v > maxMaskDelay {
+			return strconv.Itoa(maxMaskDelay)
+		}
+		return n
+	}
+	if !isRange {
+		return bound(lo)
+	}
+	return bound(lo) + "-" + bound(hi)
+}
+
+// renderQuicParams is q with each receive window within maxReceiveWindow and its initial one within its
+// max, which the core otherwise raises to the initial one, and the peer's streams within
+// maxIncomingStreams.
 func renderQuicParams(q domain.QuicParams) obj {
+	windows := func(initial, limit *uint64) {
+		*initial, *limit = min(*initial, maxReceiveWindow), min(*limit, maxReceiveWindow)
+		if *limit != 0 {
+			*initial = min(*initial, *limit)
+		}
+	}
+	windows(&q.InitStreamReceiveWindow, &q.MaxStreamReceiveWindow)
+	windows(&q.InitConnectionReceiveWindow, &q.MaxConnectionReceiveWindow)
+	q.MaxIncomingStreams = min(q.MaxIncomingStreams, maxIncomingStreams)
 	return nonZero(obj{
 		"congestion": q.Congestion, "bbrProfile": q.BBRProfile, "brutalUp": q.BrutalUp, "brutalDown": q.BrutalDown,
 		"brutalDisableLossCompensation": q.BrutalDisableLossCompensation,

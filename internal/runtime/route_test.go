@@ -448,8 +448,8 @@ func TestAnAnswerRulesOutTheRouteItIsOf(t *testing.T) {
 	}
 }
 
-// A slot's rules hold its planned lists or the ones last verified. Nothing else passes for them, so a
-// list this Worker never verified owes a rewrite.
+// A slot's rules hold its planned lists or the ones last verified on the exits planned. Nothing else
+// passes for them, so a list this Worker never verified, or verified on another exit, owes a rewrite.
 func TestOnlyThePlannedListsOrTheLastVerifiedOnesPass(t *testing.T) {
 	slot := func(head1, head2 string) coreSlot {
 		return coreSlot{ID: "slot1", Rules: []coreRule{
@@ -461,19 +461,24 @@ func TestOnlyThePlannedListsOrTheLastVerifiedOnesPass(t *testing.T) {
 	inCore := func(s coreSlot) []routeRule { return s.shown(s.lists()).rules("slot1") }
 	swapped := slot("cccccccc", "dddddddd")
 	slices.Reverse(swapped.Rules)
+	verified := was.shown(was.lists())
+	elsewhere := was.shown(was.lists())
+	elsewhere.routes = maps.Clone(elsewhere.routes)
+	elsewhere.routes["r2"] = domain.Direct()
 	for _, c := range []struct {
 		name     string
 		own      []routeRule
-		verified []shownList
+		verified slotShown
 		digests  map[domain.RuleID]string
 	}{
-		{"the planned lists", inCore(now), nil, map[domain.RuleID]string{"r1": digestOf("cccccccc"), "r2": digestOf("dddddddd")}},
-		{"the last verified", inCore(was), was.lists(), map[domain.RuleID]string{"r1": digestOf("aaaaaaaa"), "r2": digestOf("bbbbbbbb")}},
-		{"the last verified, unremembered", inCore(was), nil, nil},
-		{"some other list", inCore(slot("eeeeeeee", "bbbbbbbb")), was.lists(), nil},
-		{"the planned lists out of order", inCore(swapped), was.lists(), nil},
-		{"no rule but the default", inCore(coreSlot{ID: "slot1"}), was.lists(), nil},
-		{"nothing", nil, was.lists(), nil},
+		{"the planned lists", inCore(now), slotShown{}, map[domain.RuleID]string{"r1": digestOf("cccccccc"), "r2": digestOf("dddddddd")}},
+		{"the last verified", inCore(was), verified, map[domain.RuleID]string{"r1": digestOf("aaaaaaaa"), "r2": digestOf("bbbbbbbb")}},
+		{"the last verified, unremembered", inCore(was), slotShown{}, nil},
+		{"the last verified, on another exit", inCore(was), elsewhere, nil},
+		{"some other list", inCore(slot("eeeeeeee", "bbbbbbbb")), verified, nil},
+		{"the planned lists out of order", inCore(swapped), verified, nil},
+		{"no rule but the default", inCore(coreSlot{ID: "slot1"}), verified, nil},
+		{"nothing", nil, verified, nil},
 	} {
 		lists, held := now.held(c.own, c.verified)
 		if held != (c.digests != nil) {
@@ -536,6 +541,7 @@ func TestAnUnchangedPlanRendersItsConfigOnce(t *testing.T) {
 		"a mark":      func(p *corePlan) { p.Slots[0].Mark++ },
 		"a probe":     func(p *corePlan) { p.Probes = p.Probes[:1] },
 		"a drain":     func(p *corePlan) { p.Probes, p.Draining = p.Probes[:0], p.Probes[:1] },
+		"a pasted":    func(p *corePlan) { p.Pasted = map[domain.ServerRef]bool{p.Probes[0]: true} },
 		"a list": func(p *corePlan) {
 			p.Slots[0].Rules = []coreRule{{ID: "r1", Digest: digestOf("aa"), Domains: []string{"domain:a.example"}}}
 		},
@@ -691,10 +697,10 @@ func TestARuleTagHoldsTheWholeDigest(t *testing.T) {
 		}
 	}
 	own = append(own, unclaimed.rules("slot1")...)
-	if _, ok := held.held(own, nil); !ok {
+	if _, ok := held.held(own, slotShown{}); !ok {
 		t.Fatal("a core holding a list's own rules doesn't read back as holding it")
 	}
-	if _, ok := plan.held(own, nil); ok {
+	if _, ok := plan.held(own, slotShown{}); ok {
 		t.Error("a core holding one list's rules reads back as holding another whose digest shares their prefix")
 	}
 }

@@ -394,25 +394,29 @@ func TestANewerListThatCantLandKeepsTheSlotOnItsLastOne(t *testing.T) {
 		t.Fatalf("wrote links %v", r.flagWrites())
 	}
 
-	// A switch meanwhile moves by its override, past the hold.
+	// A switch meanwhile never takes the old list to the new exit: the rule goes to block until the list
+	// lands (C14).
 	p = r.ruled(3, onSrv, ruleOn("r1", "bbbbbbbb", domain.Direct()))
 	p.slots[0].CloseOps = []domain.EventID{"edit"}
 	report, _ := r.pass(p)
-	if one := r.slot(report, "slot1"); one.Phase != Ready || !one.Rules["r1"].IsDirect() || one.AppliedDigests["r1"] != was {
-		t.Fatalf("a switch while the list lags: %+v", one)
+	if one := r.slot(report, "slot1"); one.Phase == Ready || r.override("slot1.r1") != blockTag {
+		t.Fatalf("a switch while the list lags: %+v on %q", one, r.override("slot1.r1"))
 	}
 
 	r.failRewrites(false)
-	for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) < 2 && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
+	rewrites := len(r.rewrites())
+	for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) == rewrites && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
 		r.pass(p)
 	}
+	r.w.poll = 10 * time.Millisecond // The slot opens a poll after its last failed check.
+	time.Sleep(r.w.poll)
 	report, err := r.pass(p)
 	one := r.slot(report, "slot1")
 	if err != nil || one.Phase != Ready || one.AppliedDigests["r1"] != now || !slices.Equal(one.FlowsClosed, []domain.EventID{"edit"}) || len(r.destroyed) != 1 {
 		t.Fatalf("once it lands: %+v, destroyed %v, error %v", one, r.destroyed, err)
 	}
-	if len(r.flagWrites()) != 0 {
-		t.Errorf("wrote links %v", r.flagWrites())
+	if got := r.flagWrites(); !slices.Equal(got, []string{"pxa1 down", "pxa1 up"}) {
+		t.Errorf("wrote links %v, want slot1 closed while blocked and opened once its list landed", got)
 	}
 	if !slices.Contains(r.rulesNow(), "r.slot1.r1.d.bbbbbbbb00000000000000000000000000000000000000000000000000000000") {
 		t.Errorf("rules %v", r.rulesNow())
@@ -508,7 +512,9 @@ func TestACutoverWaitsForRulesThatAreHeld(t *testing.T) {
 	}
 }
 
-// A rule that goes down is dropped even where the rewrite beside it can't land.
+// A rule that goes down is dropped even where the rewrite beside it can't land. Its new list hasn't
+// landed and its old one was verified on another exit, so the slot isn't Ready on it (C14); the move
+// keeps its gate.
 func TestADownRuleIsDroppedThoughTheRewriteFails(t *testing.T) {
 	r := newCoreRig(t)
 	dying := ruleOn("r1", "aaaaaaaa", onSrv)
@@ -517,7 +523,7 @@ func TestADownRuleIsDroppedThoughTheRewriteFails(t *testing.T) {
 	dying = ruleOn("r1", "bbbbbbbb", down)
 	dying.Passage = MoveFrom(testRef("srv"), time.Now().Add(30*time.Second))
 	report, err := r.pass(r.ruled(2, onSrv, dying))
-	if one := r.slot(report, "slot1"); err == nil || one.Phase != Ready || one.Rules["r1"] != dropped || r.override("slot1.r1") != blockTag || len(r.flagWrites()) != 0 {
+	if one := r.slot(report, "slot1"); err == nil || one.Phase == Ready || r.override("slot1.r1") != blockTag || len(r.flagWrites()) != 0 {
 		t.Errorf("slot1 reports %+v, override %q, writes %v, error %v", one, r.override("slot1.r1"), r.flagWrites(), err)
 	}
 }
