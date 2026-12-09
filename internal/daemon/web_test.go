@@ -1012,6 +1012,52 @@ func TestWithNoProofTheSocketStaysRootsAndAnswersNobody(t *testing.T) {
 	}
 }
 
+func TestAnUnknownListenGroupKeepsTheSocketRootsAndServes(t *testing.T) {
+	h, _ := newPageDaemon(t)
+	app, _ := h.current()
+	app.bootstrap.ListenGroup = "sidegate-no-such-group"
+	client, socket := serveOnSocket(t, app)
+
+	info, err := os.Stat(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o600 {
+		t.Errorf("socket mode %o with an unknown group", mode)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "http://daemon"+DefaultBasePath+"api/session", nil)
+	req.Header.Set(AuthHeader, "204")
+	req.Header.Set(ProofHeader, harnessProof)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("a session read on the kept socket: HTTP %d", resp.StatusCode)
+	}
+}
+
+func TestAnnouncementLengthCountsRunesNotBytes(t *testing.T) {
+	parse := func(seen string) *Answer {
+		t.Helper()
+		body, _ := json.Marshal(map[string]string{"seen": seen})
+		req := httptest.NewRequest(http.MethodPut, "/api/sources/acme/announcement/seen", nil)
+		req.SetPathValue("id", "acme")
+		_, refused := parseMarkAnnouncement(req, body)
+		return refused
+	}
+	if refused := parse(strings.Repeat("я", maxAnnouncementSeen)); refused != nil {
+		t.Errorf("%d Cyrillic runes: HTTP %d %s", maxAnnouncementSeen, refused.Status, refused.Body)
+	}
+	if refused := parse(strings.Repeat("界", maxAnnouncementSeen)); refused != nil {
+		t.Errorf("%d CJK runes: HTTP %d %s", maxAnnouncementSeen, refused.Status, refused.Body)
+	}
+	if refused := parse(strings.Repeat("я", maxAnnouncementSeen+1)); refused == nil || refused.Status != http.StatusUnprocessableEntity {
+		t.Errorf("%d runes: %+v, want 422", maxAnnouncementSeen+1, refused)
+	}
+}
+
 func TestLoadProofRefusesAFileOthersCanRead(t *testing.T) {
 	dir := t.TempDir()
 	if proof := loadProof(dir); proof != nil {
