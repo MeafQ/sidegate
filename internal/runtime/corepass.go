@@ -176,7 +176,7 @@ func (p corePlan) others(rules []routeRule) others {
 // than planned, or beside stale rules, serves on and owes a rewrite. What a slot's TCP listens as before
 // a cutover says where its connections go meanwhile, and applies nothing.
 func (c *corePass) slot(ctx context.Context, s coreSlot, obs *coreObservation, outbounds map[string]bool, others others) error {
-	lists, held := s.held(ownRules(s.ID, obs.rules), c.verified[s.ID].lists)
+	lists, held := s.held(ownRules(s.ID, obs.rules), c.verified[s.ID])
 	held = held && !others.foreign
 	as, listens := obs.listens(s.ID, s.sniffs())
 	if !listens {
@@ -585,7 +585,7 @@ func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservati
 		if !slices.Contains(obs.inbounds, old) {
 			continue
 		}
-		if _, held := s.held(ownRules(s.ID, obs.rules), nil); !landed && !held {
+		if _, held := s.held(ownRules(s.ID, obs.rules), slotShown{}); !landed && !held {
 			continue
 		}
 		if err := c.removeInbound(ctx, old); err != nil {

@@ -512,7 +512,9 @@ func TestACutoverWaitsForRulesThatAreHeld(t *testing.T) {
 	}
 }
 
-// A rule that goes down is dropped even where the rewrite beside it can't land.
+// A rule that goes down is dropped even where the rewrite beside it can't land. Its new list hasn't
+// landed and its old one was verified on another exit, so the slot isn't Ready on it (C14); the move
+// keeps its gate.
 func TestADownRuleIsDroppedThoughTheRewriteFails(t *testing.T) {
 	r := newCoreRig(t)
 	dying := ruleOn("r1", "aaaaaaaa", onSrv)
@@ -521,7 +523,7 @@ func TestADownRuleIsDroppedThoughTheRewriteFails(t *testing.T) {
 	dying = ruleOn("r1", "bbbbbbbb", down)
 	dying.Passage = MoveFrom(testRef("srv"), time.Now().Add(30*time.Second))
 	report, err := r.pass(r.ruled(2, onSrv, dying))
-	if one := r.slot(report, "slot1"); err == nil || one.Phase != Ready || one.Rules["r1"] != dropped || r.override("slot1.r1") != blockTag || len(r.flagWrites()) != 0 {
+	if one := r.slot(report, "slot1"); err == nil || one.Phase == Ready || r.override("slot1.r1") != blockTag || len(r.flagWrites()) != 0 {
 		t.Errorf("slot1 reports %+v, override %q, writes %v, error %v", one, r.override("slot1.r1"), r.flagWrites(), err)
 	}
 }

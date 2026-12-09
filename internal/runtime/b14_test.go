@@ -187,3 +187,47 @@ func TestB14AStaleRuleTagIsNeverAFlag(t *testing.T) {
 		t.Fatalf("removals %q, want %q", removals, want)
 	}
 }
+
+// C14, an exit to block: an edit that moves a rule to Blocked or DownBlocked with a new list, while the
+// rewrite can't land, leaves the old list on block, which the readback of a planned block can't tell
+// from the new one. The slot still isn't Applied on the old list: its gate closes, what it last verified
+// stays, and the rule's close waits until the new list lands.
+func TestB14AListVerifiedOnAnotherExitIsNotHeldOnBlock(t *testing.T) {
+	for name, exit := range map[string]domain.Selection{"Blocked": domain.Blocked(), "DownBlocked": domain.DownBlocked(domain.ConfirmedDead)} {
+		t.Run(name, func(t *testing.T) {
+			r := newCoreRig(t)
+			r.adopted(r.ruled(1, onSrv, ruleOn("r1", "aaaaaaaa", onNext)))
+			before := r.w.verified["slot1"]
+			r.failRewrites(true)
+			rule := ruleOn("r1", "bbbbbbbb", exit)
+			rule.CloseFlows = "op1"
+			edited := r.ruled(2, onSrv, rule)
+			for pass := range 2 {
+				report, err := r.pass(edited)
+				one := r.slot(report, "slot1")
+				if err == nil || one.Phase == Ready || r.up("pxa1") || len(one.FlowsClosed) != 0 || len(r.destroyed) != 0 {
+					t.Fatalf("pass %d: %+v, destroyed %v, error %v", pass, one, r.destroyed, err)
+				}
+				if got := r.override("slot1.r1"); got != blockTag {
+					t.Fatalf("pass %d: r1 on %q", pass, got)
+				}
+				if !r.w.verified["slot1"].equal(before) {
+					t.Fatalf("pass %d: verified %+v, want what it was %+v", pass, r.w.verified["slot1"], before)
+				}
+			}
+
+			r.failRewrites(false)
+			rewrites := len(r.rewrites())
+			for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) == rewrites && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
+				r.pass(edited)
+			}
+			r.w.poll = 10 * time.Millisecond
+			time.Sleep(r.w.poll)
+			report, err := r.pass(edited)
+			one := r.slot(report, "slot1")
+			if err != nil || one.Phase != Ready || one.AppliedDigests["r1"] != digestOf("bbbbbbbb") || !slices.Equal(one.FlowsClosed, []domain.EventID{"op1"}) {
+				t.Fatalf("once it lands: %+v, error %v", one, err)
+			}
+		})
+	}
+}

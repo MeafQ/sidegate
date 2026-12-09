@@ -100,21 +100,34 @@ func (s coreSlot) lists() []shownList {
 	return lists
 }
 
-// held reads which lists own, the slot's rules in the core, hold: each rule's planned one, or the one of
-// verified. It is false for any other rule, order or count.
-func (s coreSlot) held(own []routeRule, verified []shownList) ([]shownList, bool) {
+// held reads which lists own, the slot's rules in the core, hold: each rule's planned one, or the one
+// verified shows it on the exit planned. It is false for any other rule, order or count.
+func (s coreSlot) held(own []routeRule, verified slotShown) ([]shownList, bool) {
 	var lists []shownList
-	for _, l := range s.lists() {
+	for i, l := range s.lists() {
 		if !leads(own, l.tags) {
-			i := slices.IndexFunc(verified, func(v shownList) bool { return v.rule == l.rule })
-			if i < 0 || !leads(own, verified[i].tags) {
+			was, ok := s.verifiedOn(i, verified)
+			if !ok || !leads(own, was.tags) {
 				return nil, false
 			}
-			l = verified[i]
+			l = was
 		}
 		lists, own = append(lists, l), own[len(l.tags):]
 	}
 	return lists, slices.Equal(own, unclaimed.rules(s.ID))
+}
+
+// verifiedOn is the list verified, the slot as it last read back, shows s's rule i holding, if it showed
+// that list on the exit s plans for the rule. A list verified on another exit isn't one the planned exit
+// was ever given.
+func (s coreSlot) verifiedOn(i int, verified slotShown) (shownList, bool) {
+	rule := s.Rules[i].ID
+	on, served := verified.routes[rule]
+	was := slices.IndexFunc(verified.lists, func(v shownList) bool { return v.rule == rule })
+	if !served || was < 0 || servedTag(on) != servedTag(s.Rules[i].Selection) {
+		return shownList{}, false
+	}
+	return verified.lists[was], true
 }
 
 // lagging is the rules of s whose balancers own, the slot's rules in the core, feed from neither their
@@ -124,7 +137,7 @@ func (s coreSlot) held(own []routeRule, verified []shownList) ([]shownList, bool
 func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID]bool {
 	fed := map[domain.RuleID][]string{}
 	for _, r := range own {
-		if rest, ok := strings.CutPrefix(r.RuleTag, "r."+string(s.ID)+"."); ok {
+		if rest, ok := strings.CutPrefix(r.RuleTag, "r."+string(s.ID)+"."); ok && r.Outbound == "" {
 			rule, _, _ := strings.Cut(rest, ".")
 			fed[domain.RuleID(rule)] = append(fed[domain.RuleID(rule)], r.RuleTag)
 		}
@@ -134,9 +147,7 @@ func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID
 		if slices.Equal(fed[l.rule], l.tags) {
 			continue
 		}
-		on, served := verified.routes[l.rule]
-		was := slices.IndexFunc(verified.lists, func(v shownList) bool { return v.rule == l.rule })
-		if !served || was < 0 || servedTag(on) != servedTag(s.Rules[i].Selection) || !slices.Equal(fed[l.rule], verified.lists[was].tags) {
+		if was, ok := s.verifiedOn(i, verified); !ok || !slices.Equal(fed[l.rule], was.tags) {
 			lagging[l.rule] = true
 		}
 	}
