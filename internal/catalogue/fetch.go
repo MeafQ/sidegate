@@ -84,6 +84,13 @@ func (s FetchState) Unapplied(prev FetchState) FetchState {
 		metadata: mergeMetadata(prev.metadata, s.metadata)}
 }
 
+// WithoutValidators is s with no ETag or Last-Modified: the provider gave them to a request that is
+// no longer the one sent, as when the User-Agent changes. Everything else it remembers stays.
+func (s FetchState) WithoutValidators() FetchState {
+	s.etag, s.lastModified = "", ""
+	return s
+}
+
 // Provider is the metadata from the last 200 or 304.
 func (s FetchState) Provider() domain.ProviderMetadata { return s.metadata }
 

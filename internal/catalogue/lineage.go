@@ -434,10 +434,8 @@ func newMatcher(olds []domain.Lineage, news []Entry) *matcher {
 }
 
 // run accepts every edge of one tier whose key is unique both ways among the
-// entries still unmatched. A group's present lineages go first: missing ones of
-// its key join only a group with none present, so a twin left missing by an
-// earlier refresh never makes a present lineage's match ambiguous. Groups are
-// disjoint, so the result does not depend on the order they are visited in.
+// entries still unmatched. Groups are disjoint, so the result does not depend on
+// the order they are visited in.
 func (m *matcher) run(t tier) {
 	oldBy, newBy := map[string][]int{}, map[string][]int{}
 	for i, l := range m.olds {
@@ -455,11 +453,8 @@ func (m *matcher) run(t tier) {
 		if len(ns) == 0 {
 			continue
 		}
-		if present := slices.DeleteFunc(slices.Clone(os), func(i int) bool { return m.olds[i].Presence != domain.Present }); len(present) > 0 {
-			os = present
-		}
 		if len(os) == 1 && len(ns) == 1 || t.tie == nil {
-			m.pair(os, ns)
+			m.match(os, ns)
 			continue
 		}
 		oldTie, newTie := map[string][]int{}, map[string][]int{}
@@ -471,7 +466,7 @@ func (m *matcher) run(t tier) {
 		}
 		for tk, tos := range oldTie {
 			if tns := newTie[tk]; len(tns) > 0 {
-				m.pair(tos, tns)
+				m.match(tos, tns)
 			}
 		}
 		for _, i := range os {
@@ -481,6 +476,20 @@ func (m *matcher) run(t tier) {
 			m.newAmbiguous[j] = m.newAmbiguous[j] || m.newTo[j] < 0
 		}
 	}
+}
+
+// match pairs the lineages and entries of one key, or of one key and tie. One
+// present lineage and one entry pair whatever missing twins share them, so a twin
+// left missing by an earlier refresh never makes a listed server's match
+// ambiguous. Otherwise the group pairs whole, missing lineages with present ones.
+func (m *matcher) match(os, ns []int) {
+	present := slices.DeleteFunc(slices.Clone(os), func(i int) bool { return m.olds[i].Presence != domain.Present })
+	if len(present) == 1 && len(ns) == 1 && len(os) > 1 {
+		if m.pair(present, ns); m.newTo[ns[0]] >= 0 {
+			return
+		}
+	}
+	m.pair(os, ns)
 }
 
 // pair links a one-to-one group and flags any larger group as ambiguous.

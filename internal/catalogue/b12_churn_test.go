@@ -172,3 +172,42 @@ func TestReconcileCapsMissingLineages(t *testing.T) {
 		t.Errorf("missing = %d, want the %d missing least long", missing, limit)
 	}
 }
+
+// Two Reality servers on one host, told apart only by their keys, one of them missing. A refresh
+// that reaches the host key keeps each lineage on its own key: the present one never takes the
+// missing one's server, and the missing one comes back on its own.
+func TestReconcileRealityTieSeesMissingLineages(t *testing.T) {
+	one, two := vless("R", "id", uuid(1), "pbk", "key-one"), vless("⭐ R", "id", uuid(1), "pbk", "key-two")
+	cases := []struct {
+		name  string
+		after []string
+		kept  map[string]string // The label before each lineage, by its label after.
+	}{
+		{"both listed with swapped labels",
+			[]string{vless("R", "id", uuid(2), "pbk", "key-two", "fp", "safari"), vless("⭐ R", "id", uuid(2), "pbk", "key-one", "fp", "safari")},
+			map[string]string{"R": "⭐ R", "⭐ R": "R"}},
+		{"only the missing one listed",
+			[]string{vless("⭐ R", "id", uuid(2), "pbk", "key-two", "fp", "safari")},
+			map[string]string{"⭐ R": "⭐ R"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sim := newSim(t, one, two)
+			before := sim.present()
+			sim.refresh(one)
+			if sim.presence(before["⭐ R"]) != domain.Missing {
+				t.Fatal("setup: ⭐ R is not missing")
+			}
+			sim.refresh(c.after...)
+			after := sim.present()
+			for now, old := range c.kept {
+				if after[now] != before[old] {
+					t.Errorf("%q: lineage %s, want %q's %s", now, after[now], old, before[old])
+				}
+			}
+			if len(after) != len(c.kept) {
+				t.Errorf("present %v, want only %v", after, c.kept)
+			}
+		})
+	}
+}

@@ -70,13 +70,6 @@ func (c *controller) applyDocument(s *stage, source *domain.Source, doc catalogu
 // array, so the last refresh the controller holds is no bigger than the row state.db keeps.
 func firstEntries[T any](list []T) []T { return slices.Clone(list[:min(len(list), maxEventEntries)]) }
 
-// withoutValidators is state with no validator: one the provider gave another request, which must not
-// stand for this one. The failures it counted go with them, and the provider's word and its
-// Retry-After stay.
-func withoutValidators(state catalogue.FetchState) catalogue.FetchState {
-	return state.Unapplied(state)
-}
-
 // endedSubscription reports a refresh to decline: the provider says the source has expired, and
 // rec, its document's reconciliation, keeps none of the source's present servers on a connection it
 // had. Each would go missing, or keep its identity at a new address, as when a panel answers an
@@ -133,7 +126,7 @@ func (cmd RefreshSource) perform(c *controller, s *stage) error {
 		remote.UserAgent = cmd.UserAgent
 		source.Origin = domain.RemoteOrigin(remote)
 		source.Revision++
-		state := withoutValidators(c.state.fetches[cmd.ID])
+		state := c.state.fetches[cmd.ID].WithoutValidators()
 		s.tx.Sources = append(s.tx.Sources, source)
 		s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: state}
 		s.then(func() {
@@ -247,7 +240,7 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 			remote.SeenAnnouncement = ""
 			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: {}}
 		case exists && agentMoved:
-			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: withoutValidators(c.state.fetches[cmd.ID])}
+			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: c.state.fetches[cmd.ID].WithoutValidators()}
 		}
 		if remote.HWID == "" {
 			replace(&remote.HWID, "hwid", newDeviceID())

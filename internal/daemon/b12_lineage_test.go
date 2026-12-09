@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -82,8 +83,50 @@ func TestAURLChangeForgetsTheOldHostsFetchState(t *testing.T) {
 	}
 }
 
+// C59: the page's save of another URL answers, and keeps as its receipt, the source with nothing the
+// old host said: no provider's word, no last check, no failures, a name that follows the new host,
+// and a fetch due at once.
+func TestAURLChangeAnswersWithTheNewHostsFetchState(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t, t.TempDir())
+	remoteSource(t, r, "acme")
+	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443"), fetchStateOf(t, map[string]any{
+		"checked_at": r.clock, "updated_at": r.clock, "failures": 2, "failure": fetch.HTTPFailure(503), "retry_after": r.clock.Add(24 * time.Hour),
+		"metadata": map[string]any{"Title": "OldProvider", "Announcement": "Moving hosts", "SupportURL": "https://old.example/help"},
+	}))
+	r.clock = r.clock.Add(time.Minute)
+	body, err := json.Marshal(map[string]any{"name": "", "origin": map[string]any{"kind": "remote", "url": "https://new.example.org/f",
+		"userAgent": "", "refreshEverySeconds": 21600, "paused": false}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := r.write(http.MethodPut, "api/sources/acme", "rotate", sourceMatch(r.c.state.sources["acme"].Revision), string(body))
+	if answer.status != http.StatusOK {
+		t.Fatalf("answered %d %s", answer.status, answer.body)
+	}
+	receipt, _, found, err := r.c.store.receipt(ctx, "rotate")
+	if err != nil || !found || receipt.Answer == nil || string(receipt.Answer.Body) != answer.body {
+		t.Fatalf("receipt %+v (found %v, %v), want the answer %s", receipt.Answer, found, err, answer.body)
+	}
+	var view SourceView
+	if err := json.Unmarshal(receipt.Answer.Body, &view); err != nil {
+		t.Fatal(err)
+	}
+	remote := view.Origin.RemoteOriginDTO
+	if view.Name != "new.example.org" || remote.Provider.Title != "" || remote.Provider.Announcement != "" || remote.Provider.SupportURL != "" {
+		t.Errorf("name %q, provider %+v, want the new host's name and no provider's word", view.Name, remote.Provider)
+	}
+	if f := remote.Fetch; f.CheckedAt != nil || f.UpdatedAt != nil || f.Failures != 0 || f.FailureCode != nil {
+		t.Errorf("fetch %+v, want none", f)
+	}
+	if remote.DueAt.After(r.clock) {
+		t.Errorf("due at %s, want at once", remote.DueAt)
+	}
+}
+
 // C59: another User-Agent drops the validators the old one was answered with, so a panel that picks
-// its format by agent answers in full, and keeps the rest of what the host said.
+// its format by agent answers in full. Everything else the host said stays: a failing source keeps
+// its failures, their backoff and the provider's Retry-After.
 func TestAUserAgentChangeDropsTheValidators(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -107,16 +150,24 @@ func TestAUserAgentChangeDropsTheValidators(t *testing.T) {
 			r := newRig(t, t.TempDir())
 			remoteSource(t, r, "acme")
 			start := r.clock
-			refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443"), providerState(t, start, start, start.Add(30*24*time.Hour), ""))
+			failing := map[string]any{
+				"etag": `"v"`, "last_modified": "Tue, 03 Nov 2026 10:00:00 GMT", "checked_at": start, "updated_at": start.Add(-time.Hour),
+				"failures": 4, "failure": fetch.HTTPFailure(503), "retry_after": start.Add(30 * time.Minute),
+				"metadata": map[string]any{"Title": "Provider", "Announcement": "Maintenance"},
+			}
+			refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443"), fetchStateOf(t, failing))
+			delete(failing, "etag")
+			delete(failing, "last_modified")
+			want := storedFetch(t, fetchStateOf(t, failing))
 			r.clock = start.Add(time.Minute)
 			tc.change(t, r)
 			check := func(state catalogue.FetchState) {
 				t.Helper()
-				if body := storedFetch(t, state); strings.Contains(body, "etag") || strings.Contains(body, "last_modified") {
-					t.Errorf("state = %s, want no validators", body)
+				if got := storedFetch(t, state); got != want {
+					t.Errorf("state = %s, want %s", got, want)
 				}
-				if s := state.Status(); !s.CheckedAt.Equal(start) || state.Provider().Title != "Provider" {
-					t.Errorf("status %+v, provider %+v, want the last check and the provider's word kept", s, state.Provider())
+				if s := state.Status(); s.Failures != 4 || s.FailureCode != fetch.HTTPFailure(503) {
+					t.Errorf("status %+v, want the four failures kept", s)
 				}
 			}
 			check(r.c.state.fetches["acme"])
