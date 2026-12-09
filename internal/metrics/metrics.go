@@ -530,7 +530,7 @@ func (w *Writer) rollUp(ctx context.Context, now time.Time) error {
 	}
 	defer tx.Rollback()
 	start, end := from*time.Hour.Milliseconds(), closed*time.Hour.Milliseconds()
-	// The rollup is the writer's own, written whole, and no page waits on it: maxHeld bounds reads.
+	// The rollup is the writer's own, written whole, and no page waits on it: MaxHeld bounds reads.
 	series, err := readRaw(ctx, tx, start, end, nil, time.Hour, math.MaxInt)
 	if err != nil {
 		return err
@@ -637,11 +637,11 @@ type Series struct {
 
 const maxBuckets = 4096
 
-// maxHeld is the most buckets, probe and traffic together, one Series holds: room for one server's every
-// step with its purposes and targets. Buckets are one per stored row's step, lineage, purpose and target,
-// so a fine read of every lineage in a full metrics.db would hold hundreds of MiB; past maxHeld Series
-// stops reading and answers ErrTooMany instead.
-const maxHeld = 1 << 15
+// MaxHeld is the most buckets, probe and traffic together, one Series holds, and the most an analytics
+// report answers: room for one server's every step with its purposes and targets. Buckets are one per
+// stored row's step, lineage, purpose and target, so a fine read of every lineage in a full metrics.db
+// would hold hundreds of MiB; past MaxHeld Series stops reading and answers ErrTooMany instead.
+const MaxHeld = 1 << 15
 
 // ErrTooMany is a window whose buckets Series won't hold: it asks fewer lineages, a shorter range or a wider step.
 var ErrTooMany = errors.New("the window holds too many buckets")
@@ -679,13 +679,13 @@ func (r *Reader) Series(ctx context.Context, w Window, lineages []domain.Lineage
 	from, to := w.From.UnixMilli(), w.To.UnixMilli()
 
 	out := Series{}
-	raw, err := readRaw(ctx, tx, max(from, rawFrom), to, lineages, w.Step, maxHeld)
+	raw, err := readRaw(ctx, tx, max(from, rawFrom), to, lineages, w.Step, MaxHeld)
 	if err != nil {
 		return Series{}, err
 	}
 	out.Buckets, out.Traffic = raw.Buckets, raw.Traffic
 	if from < rawFrom {
-		old, err := readRollup(ctx, tx, from, min(to, rawFrom), lineages, w.Step, maxHeld-len(raw.Buckets)-len(raw.Traffic))
+		old, err := readRollup(ctx, tx, from, min(to, rawFrom), lineages, w.Step, MaxHeld-len(raw.Buckets)-len(raw.Traffic))
 		if err != nil {
 			return Series{}, err
 		}

@@ -470,6 +470,9 @@ func (w *web) sourceAnalytics(r *http.Request) (any, *Answer) {
 		return nil, refused
 	}
 	report, err := w.app.SourceAnalytics(r.Context(), q, w.app.control.now())
+	if errors.Is(err, metrics.ErrTooMany) {
+		return nil, badQuery("That read holds too many buckets: ask a shorter range or a wider bucket.")
+	}
 	if err != nil {
 		log.Printf("source analytics: %v", err)
 		return nil, unavailable()

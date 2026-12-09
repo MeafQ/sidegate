@@ -1201,12 +1201,13 @@ func (q *Queries) Analytics(ctx context.Context, query AnalyticsQuery, now time.
 	if err != nil {
 		return AnalyticsReport{}, err
 	}
-	return analyticsReport(series, dimensions, events, served, query), nil
+	return analyticsReport(series, dimensions, events, served, query)
 }
 
 // SourceAnalytics is Analytics' forced switch-aways and served time summed by source, from state.db
-// alone: it reads no measurement, so it answers sources x steps however many servers they list. The
-// page's week asks it for every source at once, so the source list and each heading count alike.
+// alone: it reads no measurement, so it answers sources x steps however many servers they list, and
+// ErrTooMany past metrics.MaxHeld of them. The page's week asks it for every source at once, so the
+// source list and each heading count alike.
 func (q *Queries) SourceAnalytics(ctx context.Context, query AnalyticsQuery, now time.Time) (SourceReport, error) {
 	dimensions, err := q.state.dimensions(ctx, nil)
 	if err != nil {
@@ -1220,35 +1221,46 @@ func (q *Queries) SourceAnalytics(ctx context.Context, query AnalyticsQuery, now
 	if err != nil {
 		return SourceReport{}, err
 	}
-	return sourceReport(dimensions, events, served, query), nil
+	return sourceReport(dimensions, events, served, query)
 }
 
-// sourceReport is the pure join, by the lineages analyticsReport counts.
-func sourceReport(dimensions map[domain.LineageID]dimension, events eventCounts, served usage, query AnalyticsQuery) SourceReport {
+// sourceReport is the pure join, by the lineages analyticsReport counts, of at most metrics.MaxHeld buckets.
+func sourceReport(dimensions map[domain.LineageID]dimension, events eventCounts, served usage, query AnalyticsQuery) (SourceReport, error) {
 	rows := map[eventKey[domain.SourceID]]*SourceBucket{}
-	row := func(start int64, id domain.LineageID) *SourceBucket {
+	row := func(start int64, id domain.LineageID) (*SourceBucket, error) {
 		d, ok := dimensions[id]
 		if !ok {
-			return nil
+			return nil, nil
 		}
 		k := eventKey[domain.SourceID]{start, d.Source}
 		r := rows[k]
 		if r == nil {
+			if len(rows) >= metrics.MaxHeld {
+				return nil, metrics.ErrTooMany
+			}
 			r = &SourceBucket{Start: time.UnixMilli(start).UTC(), Source: d.Source}
 			rows[k] = r
 		}
-		return r
+		return r, nil
 	}
 	window := interval{query.From, query.To}
 	for id, intervals := range served.servers {
 		for start, t := range steps(intervals, window, query.Bucket) {
-			if r := row(start, id); r != nil {
+			r, err := row(start, id)
+			if err != nil {
+				return SourceReport{}, err
+			}
+			if r != nil {
 				r.ServedSeconds += t.Seconds()
 			}
 		}
 	}
 	for k, n := range events.ForcedSwitchAways {
-		if r := row(k.start, k.id); r != nil {
+		r, err := row(k.start, k.id)
+		if err != nil {
+			return SourceReport{}, err
+		}
+		if r != nil {
 			r.ForcedSwitchAways += n
 		}
 	}
@@ -1259,7 +1271,7 @@ func sourceReport(dimensions map[domain.LineageID]dimension, events eventCounts,
 	slices.SortFunc(report.Buckets, func(a, b SourceBucket) int {
 		return cmp.Or(a.Start.Compare(b.Start), cmp.Compare(a.Source, b.Source))
 	})
-	return report
+	return report, nil
 }
 
 func minTime(a, b time.Time) time.Time {
@@ -1274,8 +1286,8 @@ type rowKey struct {
 	lineage domain.LineageID
 }
 
-// analyticsReport is the pure join.
-func analyticsReport(series metrics.Series, dimensions map[domain.LineageID]dimension, events eventCounts, served usage, query AnalyticsQuery) AnalyticsReport {
+// analyticsReport is the pure join, of at most metrics.MaxHeld buckets from both stores together.
+func analyticsReport(series metrics.Series, dimensions map[domain.LineageID]dimension, events eventCounts, served usage, query AnalyticsQuery) (AnalyticsReport, error) {
 	report := AnalyticsReport{Buckets: []AnalyticsBucket{}, CoveredUntil: series.CoveredUntil, GapCount: series.Gaps}
 	wanted := func(id domain.LineageID) (dimension, bool) {
 		d, ok := dimensions[id]
@@ -1286,14 +1298,17 @@ func analyticsReport(series metrics.Series, dimensions map[domain.LineageID]dime
 		return d, true
 	}
 	rows := map[rowKey]*AnalyticsBucket{}
-	row := func(start time.Time, id domain.LineageID, d dimension) *AnalyticsBucket {
+	row := func(start time.Time, id domain.LineageID, d dimension) (*AnalyticsBucket, error) {
 		k := rowKey{start.UnixMilli(), id}
 		r := rows[k]
 		if r == nil {
+			if len(rows) >= metrics.MaxHeld {
+				return nil, metrics.ErrTooMany
+			}
 			r = &AnalyticsBucket{Start: start, Source: d.Source, Lineage: id, Country: d.Country}
 			rows[k] = r
 		}
-		return r
+		return r, nil
 	}
 
 	medians, p95s, newConns := map[rowKey][]float64{}, map[rowKey][]float64{}, map[rowKey][]float64{}
@@ -1302,7 +1317,10 @@ func analyticsReport(series metrics.Series, dimensions map[domain.LineageID]dime
 		if !ok {
 			continue
 		}
-		r := row(b.Start, b.Lineage, d)
+		r, err := row(b.Start, b.Lineage, d)
+		if err != nil {
+			return AnalyticsReport{}, err
+		}
 		if b.Purpose == domain.Heartbeat {
 			r.ProbeAttempts += b.Attempts
 			r.ProbeSuccesses += b.Successes
@@ -1331,27 +1349,42 @@ func analyticsReport(series metrics.Series, dimensions map[domain.LineageID]dime
 	for id := range served.servers {
 		if d, ok := wanted(id); ok {
 			for start, t := range steps(served.servers[id], window, query.Bucket) {
-				row(time.UnixMilli(start).UTC(), id, d).ServedSeconds += t.Seconds()
+				r, err := row(time.UnixMilli(start).UTC(), id, d)
+				if err != nil {
+					return AnalyticsReport{}, err
+				}
+				r.ServedSeconds += t.Seconds()
 			}
 		}
 	}
 	for id := range served.incidents {
 		if d, ok := wanted(id); ok {
 			for start, n := range served.incidentSteps(id, window, query.Bucket) {
-				row(time.UnixMilli(start).UTC(), id, d).Incidents += n
+				r, err := row(time.UnixMilli(start).UTC(), id, d)
+				if err != nil {
+					return AnalyticsReport{}, err
+				}
+				r.Incidents += n
 			}
 		}
 	}
 	for _, t := range series.Traffic {
 		if d, ok := wanted(t.Lineage); ok {
-			r := row(t.Start, t.Lineage, d)
+			r, err := row(t.Start, t.Lineage, d)
+			if err != nil {
+				return AnalyticsReport{}, err
+			}
 			r.Uploaded += t.Up
 			r.Downloaded += t.Down
 		}
 	}
 	for k, n := range events.ForcedSwitchAways {
 		if d, ok := wanted(k.id); ok {
-			row(time.UnixMilli(k.start).UTC(), k.id, d).ForcedSwitchAways += n
+			r, err := row(time.UnixMilli(k.start).UTC(), k.id, d)
+			if err != nil {
+				return AnalyticsReport{}, err
+			}
+			r.ForcedSwitchAways += n
 		}
 	}
 	for _, r := range rows {
@@ -1366,7 +1399,7 @@ func analyticsReport(series metrics.Series, dimensions map[domain.LineageID]dime
 		}
 		return 1
 	})
-	return report
+	return report, nil
 }
 
 func medianOf(values []float64) *float64 {
