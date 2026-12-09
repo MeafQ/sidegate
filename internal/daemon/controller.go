@@ -1048,12 +1048,20 @@ func replace[T any](ch chan T, value T) {
 
 // desired turns the window's probe routes and each route's selection into the runtime plan. Each route's
 // current server, its exact prior and each server a Test holds join the routes, so a serving server is
-// never dropped and a Test has a route for its length.
+// never dropped and a Test has a route for its length. The plan names the servers of a pasted source,
+// which may dial the LAN; a feed's reach public addresses alone.
 func (c *controller) desired() (gateway.Plan, string, error) {
 	routes := c.probeRoutes()
 	servers := make(map[domain.ServerRef]domain.Server, len(routes))
-	for ref, l := range routes {
+	pasted := map[domain.ServerRef]bool{}
+	add := func(ref domain.ServerRef, l domain.Lineage) {
 		servers[ref] = l.Server
+		if _, manual := c.state.sources[l.Source].Origin.Manual(); manual {
+			pasted[ref] = true
+		}
+	}
+	for ref, l := range routes {
+		add(ref, l)
 	}
 	include := func(ref domain.ServerRef) bool {
 		if _, have := servers[ref]; have {
@@ -1063,7 +1071,7 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 		if !ok || l.Ref != ref || l.Presence == domain.Tombstone {
 			return false
 		}
-		servers[ref] = l.Server
+		add(ref, l)
 		return true
 	}
 	for _, ref := range c.tests {
@@ -1120,11 +1128,11 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 		targets = append(targets, target)
 	}
 	for _, ref := range slices.SortedFunc(mapKeys(servers), compareRefs) {
-		fmt.Fprintf(&key, "server %s.%x\n", ref.Lineage, ref.Digest[:6])
+		fmt.Fprintf(&key, "server %s.%x pasted=%t\n", ref.Lineage, ref.Digest[:6], pasted[ref])
 	}
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan, key.String(), err
+	return plan.WithPasted(pasted), key.String(), err
 }
 
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.

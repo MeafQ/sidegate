@@ -16,6 +16,8 @@ func TestB05PlanNamesPastedServersApartFromAFeeds(t *testing.T) {
 	fromFeed, pasted := lineage(t, "f1", "feed", "DE", "192.168.1.20"), lineage(t, "m1", "own", "DE", "192.168.1.10")
 	r.storeLineages(transaction{Sources: []domain.Source{feed}, Lineages: []domain.Lineage{fromFeed}})
 	r.seed(pasted)
+	r.putSlot("eu", elected(t, "feed"))
+	r.putSlot("us", electedAs(t, "US", "own"))
 	r.frame(domain.WANUp)
 
 	plan, _, err := r.c.desired()

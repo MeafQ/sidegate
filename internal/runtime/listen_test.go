@@ -44,10 +44,7 @@ type coreState struct {
 	Narrowed bool // Its routing matches only the sampled ports, until a routing replace.
 }
 
-const (
-	apiTag      = "api"
-	fakeXrayEnv = "SIDEGATE_FAKE_XRAY"
-)
+const fakeXrayEnv = "SIDEGATE_FAKE_XRAY"
 
 func (st *coreState) bind(tag, network string, port uint16) {
 	st.Inode++

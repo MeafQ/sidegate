@@ -96,6 +96,7 @@ type Plan struct {
 	generation uint64
 	slots      []SlotTarget
 	servers    map[domain.ServerRef]domain.Server
+	pasted     map[domain.ServerRef]bool
 	removals   []domain.Slot
 }
 
@@ -151,6 +152,13 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 	return Plan{generation: generation, slots: copied, servers: maps.Clone(servers), removals: slices.Clone(removals)}, nil
 }
 
+// WithPasted is p with the servers the owner pasted, which may dial the LAN. Every other server is a
+// feed's, which reaches public addresses alone.
+func (p Plan) WithPasted(pasted map[domain.ServerRef]bool) Plan {
+	p.pasted = maps.Clone(pasted)
+	return p
+}
+
 // admit refuses a route a plan of servers can't hold. ruled says its slot has rules.
 func (r route) admit(servers map[domain.ServerRef]domain.Server, ruled bool) error {
 	server, serving := r.selection.Server()
@@ -184,11 +192,14 @@ func tunnelAlive(l link, now time.Time) bool {
 	return l.up && !l.handshake.IsZero() && now.Sub(l.handshake) < 3*time.Minute
 }
 
-// Generation, Slots, Removals and Servers read a plan back.
+// Generation, Slots, Removals, Servers and Pasted read a plan back.
 func (p Plan) Generation() uint64          { return p.generation }
 func (p Plan) Slots() []SlotTarget         { return slices.Clone(p.slots) }
 func (p Plan) Removals() []domain.Slot     { return slices.Clone(p.removals) }
 func (p Plan) Servers() []domain.ServerRef { return p.probes() }
+func (p Plan) Pasted() []domain.ServerRef {
+	return slices.DeleteFunc(p.probes(), func(ref domain.ServerRef) bool { return !p.pasted[ref] })
+}
 
 // closing names the links this plan closes as of now: every slot's that may not be up, given what
 // readback last showed, and every removal's. A later pass opens only what the move asked for, since
@@ -373,35 +384,36 @@ func (c *readClock) expired(err error, now time.Time) bool {
 // drains keeps each probe root that left the plan installed, with its outbound and user but outside
 // Topology, until drainInterval has passed or the plan holds it again.
 type drains struct {
-	last    map[domain.ServerRef]domain.Server // The last plan's probe roots.
+	last    Plan // The last plan, whose servers are its probe roots.
 	leaving map[domain.ServerRef]drained
 }
 
 type drained struct {
 	until  time.Time
 	server domain.Server
+	pasted bool // It keeps its mark while it drains.
 }
 
-// step moves the drains on to a plan of servers at now, and returns the servers still draining.
-func (d *drains) step(servers map[domain.ServerRef]domain.Server, now time.Time) map[domain.ServerRef]domain.Server {
+// step moves the drains on to plan at now, and returns the servers still draining.
+func (d *drains) step(plan Plan, now time.Time) map[domain.ServerRef]drained {
 	if d.leaving == nil {
 		d.leaving = map[domain.ServerRef]drained{}
 	}
-	for ref, server := range d.last {
-		if _, kept := servers[ref]; !kept {
+	for ref, server := range d.last.servers {
+		if _, kept := plan.servers[ref]; !kept {
 			if _, draining := d.leaving[ref]; !draining {
-				d.leaving[ref] = drained{until: now.Add(drainInterval), server: server}
+				d.leaving[ref] = drained{until: now.Add(drainInterval), server: server, pasted: d.last.pasted[ref]}
 			}
 		}
 	}
-	d.last = servers
-	out := map[domain.ServerRef]domain.Server{}
+	d.last = plan
+	out := map[domain.ServerRef]drained{}
 	for ref, l := range d.leaving {
-		if _, back := servers[ref]; back || now.After(l.until) {
+		if _, back := plan.servers[ref]; back || now.After(l.until) {
 			delete(d.leaving, ref)
 			continue
 		}
-		out[ref] = l.server
+		out[ref] = l
 	}
 	return out
 }
@@ -1151,10 +1163,11 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 // in the core while its slot has one that isn't. A slot with none stays out, so it stays closed. A nil
 // book means nothing could be read, and then the plan stands as it is.
 func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
-	cp := corePlan{Servers: maps.Clone(plan.servers), Probes: plan.probes()}
-	for ref, server := range w.drain.step(plan.servers, now) {
+	cp := corePlan{Servers: maps.Clone(plan.servers), Probes: plan.probes(), Pasted: map[domain.ServerRef]bool{}}
+	maps.Copy(cp.Pasted, plan.pasted)
+	for ref, l := range w.drain.step(plan, now) {
 		cp.Draining = append(cp.Draining, ref)
-		cp.Servers[ref] = server
+		cp.Servers[ref], cp.Pasted[ref] = l.server, l.pasted
 	}
 	slices.SortFunc(cp.Draining, func(a, b domain.ServerRef) int { return cmp.Compare(outboundTag(a), outboundTag(b)) })
 	kept := func(ref domain.ServerRef) bool { _, held := cp.Servers[ref]; return held }

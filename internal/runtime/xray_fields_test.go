@@ -183,7 +183,11 @@ func TestEveryTLSFieldRendersOrRefusesTheServer(t *testing.T) {
 			continue
 		}
 		r := domain.Reality{}
-		reflect.ValueOf(&r).Elem().Field(i).SetString("sentinel" + name)
+		value := "sentinel" + name
+		if name == "SpiderX" {
+			value = "/" + value // The core gets spiderX only as a path.
+		}
+		reflect.ValueOf(&r).Elem().Field(i).SetString(value)
 		stream, err := renderStream(vlessHopWith(t, domain.Transport{Kind: domain.TCP}, domain.TLS{Enabled: true, Reality: &r}))
 		if err != nil {
 			t.Errorf("Reality %s: %v", name, err)

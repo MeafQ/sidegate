@@ -66,6 +66,7 @@ func TestDiffFromNothingBuildsGuardBeforeListenersAndOpensLast(t *testing.T) {
 		"iptables filter sidegate-input write",
 		"iptables filter sidegate-output write",
 		"ip6tables filter sidegate-input write",
+		"ip6tables filter sidegate-output write",
 		"ip rule add 99: from all fwmark 0x169 lookup 100 proto 85",
 		"ip rule add 100: from all iif pxa1 unreachable proto 85",
 		"ip route add local default dev lo proto 85 scope 254 table 100",
@@ -210,6 +211,7 @@ func TestEmptySpecRemovesOnlyWhatWeOwn(t *testing.T) {
 		"iptables filter sidegate-input write",
 		"iptables filter sidegate-output write",
 		"ip6tables filter sidegate-input write",
+		"ip6tables filter sidegate-output write",
 		"ip route delete local default dev lo proto 85 scope 254 table 100",
 	}
 	if !slices.Equal(got, want) {
@@ -486,7 +488,7 @@ func TestWhileTheCoreRunsOnlyRootReachesItsListeners(t *testing.T) {
 	k := &kernel{}
 	output := ownedChains[3]
 	probesOnly := k.render(kernelWant{core: true})
-	if want := []string{"-A sidegate-output -d 127.0.0.1/32 -o lo -p tcp -m multiport --dports 10085,10086 -m owner --uid-owner 1-4294967294 -j REJECT --reject-with tcp-reset"}; !slices.Equal(probesOnly.chains[output], want) {
+	if want := append([]string{"-A sidegate-output -d 127.0.0.1/32 -o lo -p tcp -m multiport --dports 10085,10086 -m owner --uid-owner 1-4294967294 -j REJECT --reject-with tcp-reset"}, markGuard("iptables", nil)...); !slices.Equal(probesOnly.chains[output], want) {
 		t.Errorf("a core with no slots guards %q", probesOnly.chains[output])
 	}
 	if len(probesOnly.links) != 0 || len(probesOnly.rules) != 0 || len(probesOnly.routes) != 0 {

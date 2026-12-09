@@ -44,7 +44,13 @@ const (
 	marker = 85
 	// tproxyMark is set with a full mask, so it can't alias UniFi's 0x7e0000
 	// route marks or the 0x10000 kill-switch bit.
-	tproxyMark  = 0x169
+	tproxyMark = 0x169
+	// feedMark and pastedMark are the SO_MARK on every socket the core opens to a server, a feed's or one
+	// the owner pasted, and the kernel filters by them after DNS (markGuard). They are full-mask values
+	// like tproxyMark, past every slot's flowMark and clear of UniFi's route marks and kill-switch bit, so
+	// these sockets route as unmarked ones do.
+	feedMark    = 0x1fe
+	pastedMark  = 0x1ff
 	localTable  = 100
 	markPref    = 99
 	ingressPref = 100 // Unmarked packets from a pxa link: unreachable, never WAN.
@@ -74,6 +80,7 @@ var ownedChains = []chainRef{
 	// WireGuard listens on the IPv6 wildcard too, so the LAN could reach a pxa
 	// port over IPv6 without this.
 	{"ip6tables", "filter", "INPUT", "sidegate-input"},
+	{"ip6tables", "filter", "OUTPUT", "sidegate-output"},
 }
 
 // kernelWant is what the kernel should hold.
@@ -186,7 +193,8 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		spec.chains[ref] = []string{}
 	}
 	if want.core {
-		spec.chains[ownedChains[3]] = coreGuard(desired)
+		spec.chains[ownedChains[3]] = append(coreGuard(desired), markGuard("iptables", desired)...)
+		spec.chains[ownedChains[5]] = markGuard("ip6tables", desired)
 	}
 	if len(desired) > 0 {
 		spec.rules = []string{markRule()}
@@ -242,16 +250,49 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 // control socket, and rejecting those strands the core's side of root's own
 // connections.
 func coreGuard(slots []plumbing) []string {
-	tcp := []string{strconv.Itoa(int(apiAddr.Port())), strconv.Itoa(int(probeAddr.Port()))}
-	var udp []string
-	for _, p := range slots {
-		port := strconv.Itoa(int(p.Allocation.TPROXYPort))
-		tcp, udp = append(tcp, port), append(udp, port)
-	}
+	tcp, udp := controlPorts(slots)
 	const loopback, notRoot = "-A sidegate-output -d 127.0.0.1/32 -o lo -p ", " -m owner --uid-owner 1-4294967294 -j REJECT --reject-with "
 	lines := []string{loopback + "tcp -m multiport --dports " + strings.Join(tcp, ",") + notRoot + "tcp-reset"}
 	if len(udp) > 0 {
 		lines = append(lines, loopback+"udp -m multiport --dports "+strings.Join(udp, ",")+notRoot+"icmp-port-unreachable")
+	}
+	return lines
+}
+
+// controlPorts are the core's loopback listeners: the API, the probe inbound and each slot's TPROXY port.
+func controlPorts(slots []plumbing) (tcp, udp []string) {
+	tcp = []string{strconv.Itoa(int(apiAddr.Port())), strconv.Itoa(int(probeAddr.Port()))}
+	for _, p := range slots {
+		port := strconv.Itoa(int(p.Allocation.TPROXYPort))
+		tcp, udp = append(tcp, port), append(udp, port)
+	}
+	return tcp, udp
+}
+
+// markGuard is tool's filter on the core's server sockets, by their mark, once DNS has named the
+// address: a hostname resolving to loopback or the LAN is judged where it lands. A feed's server reaches
+// only public addresses, never the gateway, its networks, link-local or multicast. A server the owner
+// pasted may be on the LAN, so it is kept only from the core's own listeners. The core's DNS sockets
+// carry no mark and resolve as before.
+func markGuard(tool string, slots []plumbing) []string {
+	private, reject := []string{"::1/128", "fc00::/7", "fe80::/10", "ff00::/8"}, "icmp6-port-unreachable"
+	if tool == "iptables" {
+		private, reject = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+			"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"}, "icmp-port-unreachable"
+	}
+	feed, pasted := fmt.Sprintf("-m mark --mark %#x", feedMark), fmt.Sprintf("-m mark --mark %#x", pastedMark)
+	refuse := " -j REJECT --reject-with " + reject
+	lines := []string{
+		"-A sidegate-output -o lo " + feed + refuse,
+		"-A sidegate-output " + feed + " -m addrtype --dst-type LOCAL" + refuse,
+	}
+	for _, cidr := range private {
+		lines = append(lines, "-A sidegate-output -d "+cidr+" "+feed+refuse)
+	}
+	tcp, udp := controlPorts(slots)
+	lines = append(lines, "-A sidegate-output -o lo -p tcp "+pasted+" -m multiport --dports "+strings.Join(tcp, ",")+" -j REJECT --reject-with tcp-reset")
+	if len(udp) > 0 {
+		lines = append(lines, "-A sidegate-output -o lo -p udp "+pasted+" -m multiport --dports "+strings.Join(udp, ",")+refuse)
 	}
 	return lines
 }
