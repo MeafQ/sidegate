@@ -394,12 +394,13 @@ func TestANewerListThatCantLandKeepsTheSlotOnItsLastOne(t *testing.T) {
 		t.Fatalf("wrote links %v", r.flagWrites())
 	}
 
-	// A switch meanwhile moves by its override, past the hold.
+	// A switch meanwhile never takes the old list to the new exit: the rule goes to block until the list
+	// lands (C14).
 	p = r.ruled(3, onSrv, ruleOn("r1", "bbbbbbbb", domain.Direct()))
 	p.slots[0].CloseOps = []domain.EventID{"edit"}
 	report, _ := r.pass(p)
-	if one := r.slot(report, "slot1"); one.Phase != Ready || !one.Rules["r1"].IsDirect() || one.AppliedDigests["r1"] != was {
-		t.Fatalf("a switch while the list lags: %+v", one)
+	if one := r.slot(report, "slot1"); one.Phase == Ready || r.override("slot1.r1") != blockTag {
+		t.Fatalf("a switch while the list lags: %+v on %q", one, r.override("slot1.r1"))
 	}
 
 	r.failRewrites(false)
