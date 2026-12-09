@@ -61,11 +61,12 @@ func FuzzRW1TextAndJSON(f *testing.F) {
 
 func FuzzRW1GeoDat(f *testing.F) {
 	f.Add([]byte{0x0a, 0x0c, 0x0a, 0x02, 't', '1', 0x12, 0x06, 0x08, 0x02, 0x12, 0x02, 'a', 'b'})
+	f.Add(bundleOf(sites(), geoSite("T1", site{geoRootDomain, "t1.example"})))
+	f.Add(ips())
 	f.Fuzz(func(t *testing.T, body []byte) {
 		if len(body) > 4096 {
 			return
 		}
-		_, _ = InspectGeoDat(context.Background(), bytes.NewReader(body))
-		_, _ = ParseGeoDat(context.Background(), bytes.NewReader(body), []string{"t1", "T1"})
+		fuzzCollectGeoDat(t, body, "t1")
 	})
 }
