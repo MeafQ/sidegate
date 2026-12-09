@@ -360,43 +360,6 @@ type SlotRuleView struct {
 	EntriesPending bool              `json:"entriesPending"`
 }
 
-// drawnRoute is what the page reads of one route to draw where it is.
-type drawnRoute struct {
-	status          string
-	pending         bool
-	server, applied *domain.LineageID
-	phase           string
-}
-
-func (v SlotView) drawn() drawnRoute {
-	return drawnRoute{v.Status, v.Pending, v.Server, v.AppliedServer, v.Runtime.Phase}
-}
-
-func (v SlotView) appliedOn() (domain.LineageID, bool) { return v.drawn().appliedOn() }
-
-func (v SlotView) drawnServer() *domain.LineageID { return v.drawn().on() }
-
-// appliedOn is the server the route's box draws as applied, at any revision of it: the server it draws
-// while the route serves, its move no longer pending, and that server is the one it is on. Every other
-// state the box draws as Switching to, Checking or its trouble. slots.ts's appliedOn is the same.
-func (r drawnRoute) appliedOn() (domain.LineageID, bool) {
-	drawn := r.on()
-	if r.status != "serving" || r.pending || drawn == nil || r.server == nil || *drawn != *r.server {
-		return "", false
-	}
-	return *drawn, true
-}
-
-// on is the server the route's box draws it on: the one the runtime reports, or, after a pass
-// that could vouch for no server and with no move pending, the one the daemon has it on, which its last
-// landing showed. slots.ts's drawnServer is the same.
-func (r drawnRoute) on() *domain.LineageID {
-	if r.applied == nil && r.phase == phaseNames[gateway.Unknown] && !r.pending {
-		return r.server
-	}
-	return r.applied
-}
-
 // UsageRef is schema.ts's UsageRef: a direct slot (kind="slot"), a slot whose timed switch returns to it
 // (kind="slotRevert"), or a route's default (kind="route", rule=null) or rule (kind="route", rule=<id>).
 type UsageRef struct {

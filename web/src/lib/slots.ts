@@ -395,7 +395,7 @@ export function ruleSummary(rule: Pick<RouteRuleView, "inline" | "refs">, lists:
  * no move is pending, so the route is where its last landing showed it. */
 export const lastKnown = (slot: Route): boolean => slot.appliedServer === null && slot.runtime.phase === "unknown" && !slot.pending
 
-/** The server a route's line draws it on: the one the runtime reports, or its last known one. Go's `drawnRoute.on` is the same. */
+/** The server a route's line draws it on: the one the runtime reports, or its last known one. */
 export const drawnServer = (slot: Route): LineageId | null => slot.appliedServer ?? (lastKnown(slot) ? slot.server : null)
 
 /** What stands beside a route rule's Exit, read-only, at its row's end: nothing, for Direct, Block, an idle route or a changed
