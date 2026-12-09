@@ -867,10 +867,7 @@ func (d *decoder) mapping(n *Node, out reflect.Value) (good bool) {
 // mapKey fails on a key no map can hold. Upstream checked only after using the key
 // in mergedFields, which panicked on it.
 func mapKey(k reflect.Value) {
-	if k.Kind() == reflect.Interface {
-		k = k.Elem()
-	}
-	if k.IsValid() && !k.Type().Comparable() {
+	if k.IsValid() && !k.Comparable() {
 		failf("invalid map key: %#v", k.Interface())
 	}
 }

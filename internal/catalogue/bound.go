@@ -16,10 +16,10 @@ import (
 // Xray routing and sing-box route rules, are not counted.
 var jsonConfigKeys = [][]byte{[]byte("remarks"), []byte("outbounds"), []byte("servers"), []byte("proxies")}
 
-// jsonListKeys are the config keys that list servers. A root object listing none of
-// them, or with one null, is one outbound alone, which the Xray and sing-box
-// parsers read whole.
-var jsonListKeys = jsonConfigKeys[1:]
+// jsonListKey is the one key that keeps the Xray and sing-box parsers from reading a
+// root object whole as one outbound alone. Servers and proxies do not: those parsers
+// ignore them, SIP008 has no other section, and Clash JSON is bounded whole.
+var jsonListKey = jsonConfigKeys[1]
 
 // jsonMaxDepth is encoding/json's nesting limit; deeper documents fail to decode.
 const jsonMaxDepth = 10000
@@ -28,8 +28,8 @@ const jsonMaxDepth = 10000
 // value or key outside strings, skipping unread keys of each config object (the
 // root object, or each object in a root array). A key that carries an escape is
 // counted, since the decoder may match it after unescaping. A root object counts
-// every key unless it has a list key and no null one, nor a null under a key that
-// may unescape to one. It reports false for a document nested deeper than
+// every key unless it has outbounds and no null one, nor a null under a key that may
+// unescape to one. It reports false for a document nested deeper than
 // encoding/json accepts.
 func jsonValueBound(data []byte) (int, bool) {
 	configDepth := 1
@@ -40,8 +40,8 @@ func jsonValueBound(data []byte) (int, bool) {
 	var stack []byte
 	inString, escaped, candidate, keyEscaped := false, false, false, false
 	expectKey, skipping := false, false
-	// pending is whose value comes next at the root: a list key's ('l'), or an
-	// escaped key's ('e'), which may be one.
+	// pending is whose value comes next at the root: outbounds' ('l'), or an
+	// escaped key's ('e'), which may be it.
 	var pending byte
 	listed, nulled := false, false
 	var key []byte
@@ -108,7 +108,7 @@ func jsonValueBound(data []byte) (int, bool) {
 				case configDepth > 1:
 				case keyEscaped:
 					pending = 'e'
-				case matchKey(key, jsonListKeys):
+				case bytes.EqualFold(key, jsonListKey):
 					pending = 'l'
 				}
 			}
