@@ -762,7 +762,10 @@ func TestAReadTakesTheFilesAsOneMomentsOwn(t *testing.T) {
 				return
 			}
 			change()
-			fifo.WriteString(text)
+			// Exceed the 64 KiB FIFO buffer with JSON-harmless trailing spaces so Write blocks until
+			// os.ReadFile has exited open(O_RDONLY) and is actively reading; closing earlier hits
+			// Darwin's fifo_open/fifo_close EOF race and hangs read().
+			fifo.WriteString(text + strings.Repeat(" ", 128<<10))
 			fifo.Close()
 		}()
 	}
