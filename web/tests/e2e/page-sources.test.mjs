@@ -303,12 +303,27 @@ describe("a source's page", () => {
         await url.fill(MINE)
         await url.fill(how === "put back" ? "https://aurora.example/sub" : "")
         if (how === "emptied") assert.equal(await url.inputValue(), "", "masked again")
+        const stepNoAnswer = async () => {
+          for (const ms of [1_000, 1_000, 2_000, 4_000, 7_000]) {
+            const before = sent.length
+            await page.clock.fastForward(ms)
+            await until(() => sent.length > before, `${how}: resend after +${ms}ms`)
+          }
+          await page.clock.fastForward(16_000)
+          const line = dialog.locator(':has(> [id$="-no-answer"])')
+          await line.waitFor()
+          assert.equal(await page.locator('[data-sonner-toast][data-removed="false"]').filter({ hasText: "timed out" }).count(), 0, "no toast while the settings say it")
+          return line
+        }
         await refreshRadio(page, "Off").click()
         await sourceSave(page).click()
-        const said = await noAnswer(page)
+        await until(() => sent.length === 1, `${how}: first attempt`)
+        const said = await stepNoAnswer()
+        const beforeRetry = sent.length
         await said.getByRole("button", { name: "Retry" }).click()
-        await noAnswer(page)
-        await until(() => sent.length > 6, `${how}: every attempt and the Retry's`)
+        await until(() => sent.length > beforeRetry, `${how}: Retry's first attempt`)
+        await stepNoAnswer()
+        assert.equal(sent.length, 12, `${how}: every attempt and the Retry's`)
         assert.deepEqual([...new Set(sent.map((w) => w.body.origin.url))], [null], `${how}: no PUT sends a URL`)
       } finally {
         await close()

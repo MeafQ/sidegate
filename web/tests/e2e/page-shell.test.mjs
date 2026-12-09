@@ -376,7 +376,7 @@ describe("waiting, a failed read and an empty list", () => {
       const [inner, outer] = [await frame.getByRole("alert").boundingBox(), await frame.boundingBox()]
       assert.ok(Math.abs(inner.x + inner.width / 2 - (outer.x + 56 + (outer.width - 56) / 2)) < 2, "on a centred line in the frame")
       assert.equal(await readoutOf(dialog), "7d", "a week not read brings no count: its keys' line is held unseen over the frame")
-      const parts = () => ({ dialog, chart: dialog.locator("[data-slot=chart-frame], [data-slot=chart]").first(), country: dialog.getByText("Country", { exact: true }) })
+      const parts = () => ({ dialog, chart: dialog.locator("[data-slot=chart-frame], [data-slot=chart]").first(), ping: dialog.getByText("Ping p50 / p95", { exact: true }) })
       const before = await boxesOf(parts())
       let answer
       await page.route((url) => url.pathname.startsWith(BASE + "api/analytics"), (route) => { answer = route })

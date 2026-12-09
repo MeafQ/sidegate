@@ -43,7 +43,7 @@ async function until(check, message, timeout = 10_000) {
   }
 }
 
-const toasts = (page) => page.locator("[data-sonner-toast]")
+const toasts = (page) => page.locator("[data-sonner-toast]:not([data-removed=true])")
 const toastSaying = (page, text) => toasts(page).filter({ hasText: text })
 const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim()
 const putsTo = (prefix) => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + prefix))

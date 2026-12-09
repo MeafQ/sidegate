@@ -146,9 +146,16 @@ async function run(daemon, browser, name, sequence, mode) {
   /** D's attempts, held at the door until the press after theirs has ended. */
   let late = []
   const land = async (routes) => {
+    if (routes.length === 0) return
+    const readsBefore = daemon.log().filter((r) => r.method === "GET" && r.path === BASE + "api/state" && r.status === 200).length
+    const okBefore = daemon.log().filter((r) => r.method === "PUT" && r.status === 200).length
     for (const route of routes) {
       await route.fetch().catch(() => null)
       await route.abort().catch(() => {})
+    }
+    if (daemon.log().filter((r) => r.method === "PUT" && r.status === 200).length > okBefore) {
+      await until(() => daemon.log().filter((r) => r.method === "GET" && r.path === BASE + "api/state" && r.status === 200).length > readsBefore, "the state read after a held attempt landed").catch(() => {})
+      await sleep(60)
     }
   }
   /** What the page's field held at the daemon when the third writer wrote, if it did. */
@@ -192,7 +199,7 @@ async function run(daemon, browser, name, sequence, mode) {
     await editor.ready(page)
     const save = editor.save(page)
     const gone = async () => editor.closes && !(await page.getByRole("dialog").count())
-    const noAnswer = async () => (await toasts("timed out").count()) > 0
+    const noAnswer = async () => (await page.locator('[id$="-no-answer"]').count()) > 0 || (await toasts(/timed out|HTTP 502/).count()) > 0
     /** How the press ended, by what the page says: nothing on a yes, a toast or the reason under the field otherwise. */
     const ending = async () => {
       if (await gone()) return "yes"
@@ -280,7 +287,7 @@ async function run(daemon, browser, name, sequence, mode) {
       if (code === "l") return leave()
       if (code === "a") {
         return leave(async () => {
-          const said = toasts("timed out").getByRole("button", { name: "Retry" })
+          const said = toasts(/timed out|HTTP 502/).getByRole("button", { name: "Retry" })
           if (!(await said.count())) return
           fate = "Y"
           pressing = "retry"

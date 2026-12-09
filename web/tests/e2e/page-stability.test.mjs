@@ -297,7 +297,7 @@ describe("the Stability column", () => {
     }
   })
 
-  test("17. in the 358 px menu a phone gets, a name keeps a readable width with the entity icon on the left and the current check on the right", async () => {
+  test("17. in the 358 px menu a phone gets, a name keeps a readable width with the entity icon on the left and the leading active bar", async () => {
     const LONG = "Northwind Networks Premium Unlimited"
     daemon.set({ sources: new Map([["aurora", { ...daemon.source("aurora"), name: LONG }]]) })
     const { page, close } = await open("", { width: 390 })
@@ -312,10 +312,11 @@ describe("the Stability column", () => {
       const kept = (await name.locator("xpath=..").boundingBox()).width
       assert.ok(kept >= 150, `the name, with its count, keeps ${kept}px`)
       const picked = menu.getByRole("option", { name: "All Aurora" })
+      assert.equal(await picked.getAttribute("data-current"), "true", "the picked option is marked current")
       assert.equal(await picked.locator("[data-entity=group]").count(), 1, "the picked option keeps its unified entity icon on the left")
-      const icon = await picked.locator("[data-entity=group]").first().boundingBox()
-      const check = await picked.locator("svg.lucide-check").first().boundingBox()
-      assert.ok(check.x > icon.x + 100, "the check sits in the trailing slot on the right")
+      assert.equal(await picked.evaluate((r) => getComputedStyle(r, "::before").content !== "none"), true, "the picked option draws its leading accent bar")
+      assert.equal(await option.evaluate((r) => getComputedStyle(r, "::before").content === "none"), true, "an unpicked option draws no leading accent bar")
+      assert.equal(await picked.locator("svg.lucide-check").count(), 0, "no trailing check icon")
       const servers = await menu.locator("[data-slot=option-name]").all()
       assert.ok(servers.length > 0, "the menu lists servers")
       for (const words of servers) assert.ok(await words.evaluate((el) => el.scrollWidth <= el.clientWidth), `a server's name is cut by the source after it: ${await words.innerText()}`)

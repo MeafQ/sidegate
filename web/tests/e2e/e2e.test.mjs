@@ -949,7 +949,7 @@ describe("the page on the fake daemon's seeds", () => {
 
   test("10. a screen reader hears each Stability cell as its level and its card, and the keyboard reaches each cell's card, whose lines have no full stop", async () => {
     const { page, close } = await open(daemon.url + "servers")
-    const SENTENCE = /^Stability [0-4] of 4\. (No failure|\d[\d,]* failures?|Not checked) .+\.$/
+    const SENTENCE = /^(?:(?:Stability [0-4] of 4|Limited history)\. (?:No failure|\d[\d,]* failures?) .+|Stability not checked (?:yet|in the last 7 days)(?:\. Last failure .+)?)\.$/
     try {
       await page.locator("tbody [data-slot=bars]").first().waitFor()
       const heard = await page.locator("tbody [data-slot=bars]").evaluateAll((els) => els.map((el) => el.closest("button")?.getAttribute("aria-label") ?? ""))

@@ -45,7 +45,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. Used by links the slot and the pool it reaches a server through, except on that source's or group's own tab, a press on a link opening no details", async () => {
+  test("17. Used by links the slot and the group it reaches a server through consistently across every tab, and never names a source, a press on a link opening no details", async () => {
     seedGroups()
     /** Amsterdam's Used by cell on `path`: each link's name and where it goes. */
     const inUse = async (path, exit) => {
@@ -64,9 +64,9 @@ describe("a group's page", () => {
     assert.deepEqual(await inUse("servers"), pool, "All servers")
     assert.deepEqual(await inUse("groups/mine"), pool, "another group's tab")
     assert.deepEqual(await inUse("sources/aurora"), pool, "the source the group reaches it through")
-    assert.deepEqual(await inUse("groups/all-aurora"), [["EU", "/"]], "the group's own tab names no pool")
+    assert.deepEqual(await inUse("groups/all-aurora"), pool, "the group's own tab shows the same Used by")
     assert.deepEqual(await inUse("sources/aurora", { kind: "source", source: "aurora" }), [["EU", "/"]], "the source's own tab")
-    assert.deepEqual(await inUse("groups/all-aurora", { kind: "source", source: "aurora" }), [["EU", "/"], ["Aurora", "/sources/aurora"]], "a group's tab, for a slot on a source")
+    assert.deepEqual(await inUse("groups/all-aurora", { kind: "source", source: "aurora" }), [["EU", "/"]], "a slot on a source names the client alone, never the source")
     assert.deepEqual(await inUse("servers", { kind: "server", server: "l-ams" }), [["EU", "/"]], "a slot straight on the server")
     daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "group", group: "all-aurora" } })]]) })
     const { page, close } = await open("servers")

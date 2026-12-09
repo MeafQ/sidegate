@@ -124,11 +124,14 @@ describe("Settings", () => {
         await part.getByLabel("API key", { exact: true }).fill("k3y-one")
         const release = daemon.holdReads("api/state")
         daemon.changeSlot("eu", { name: "EU 2" }, { announce: false })
+        const readsBefore = requests("GET", "api/state").length
         await part.getByRole("button", { name: "Save", exact: true }).click()
         await until(() => requests("PUT", "api/unifi/key").some((r) => r.status === 422), "UniFi's answer, at a revision the view hasn't reached")
+        await until(() => requests("GET", "api/state").length > readsBefore, "the catch-up state read")
         assert.equal(await part.getByRole("button", { name: "Save", exact: true }).getAttribute("aria-busy"), "true", "the field waits for the view")
         await nav(page).getByRole("link", { name: /All servers/ }).click()
         await page.waitForURL(/\/servers$/)
+        await part.waitFor({ state: "detached" })
         release()
         const said = page.locator("[data-sonner-toast]").filter({ hasText: /^API key/ })
         await said.waitFor()
@@ -899,7 +902,7 @@ describe("Updates", () => {
 
   test("17. while an update runs Update stays, disabled, its spinner in its icon's place, on whichever tab it is come back to, and the view is read every 2 s; at rest it isn't", async () => {
     updater({ found: FOUND })
-    const { page, close } = await open("settings", { clock: true })
+    const { page, close } = await open("settings", { clock: true, noCheck: true })
     const reads = () => requests("GET", "api/update").length
     try {
       await updateButton(page).waitFor()
