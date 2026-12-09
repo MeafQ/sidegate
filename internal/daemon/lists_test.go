@@ -369,38 +369,49 @@ func TestAMissingSoleTagKeepsFetchHealthyAndValidators(t *testing.T) {
 	}
 }
 
-// throttled lands a read of id that the host refused with a week's Retry-After, its third failure.
+// throttled lands a read of id that the host refused with a week's Retry-After, its third failure. As
+// rulelist's failed does, it keeps what the last body left: its validators, WorkedAt and UpdatedAt.
 func (r *rig) throttled(id domain.MatchSourceID) domain.FeedFetch {
 	r.t.Helper()
-	r.applyRead(id, rulelist.SourceRead{Outcome: fetch.FetchFailed, Next: domain.FeedFetch{CheckedAt: r.clock, Failures: 3,
-		Failure: string(fetch.HTTPFailure(http.StatusServiceUnavailable)), RetryAfter: r.clock.Add(7 * 24 * time.Hour), Outcome: domain.OutcomeFailed}})
+	next := r.c.state.lists[id].Fetch
+	next.ETag, next.LastModified = `"old-host"`, "Mon, 07 Dec 2026 00:00:00 GMT"
+	next.CheckedAt, next.Failures, next.Failure, next.Outcome = r.clock, 3, string(fetch.HTTPFailure(http.StatusServiceUnavailable)), domain.OutcomeFailed
+	next.RetryAfter = r.clock.Add(7 * 24 * time.Hour)
+	r.applyRead(id, rulelist.SourceRead{Outcome: fetch.FetchFailed, Next: next})
 	f := r.c.state.lists[id].Fetch
-	if f.Failures != 3 || !f.RetryAfter.Equal(r.clock.Add(7*24*time.Hour)) {
+	if f.Failures != 3 || !f.RetryAfter.Equal(next.RetryAfter) || f.ETag == "" || f.LastModified == "" || f.UpdatedAt.IsZero() || f.WorkedAt.IsZero() {
 		r.t.Fatalf("the refusal left %+v", f)
 	}
 	return f
 }
 
 // What a host said holds for that host alone: a feed's new URL, written through the page or handed to
-// the controller, is read and kept without the old host's Retry-After or failures. An edit that keeps
-// the URL, a name's or a schedule's, keeps both.
+// the controller, is read and kept without the old host's Retry-After, failures or validators, while
+// its entries keep when they last changed. An edit that keeps the URL, a name's or a schedule's, keeps
+// all of it.
 func TestAFeedsNewURLForgetsTheOldHostsWord(t *testing.T) {
 	keeps := func(t *testing.T, r *rig, what string, was domain.FeedFetch) {
 		t.Helper()
-		if f := r.c.state.lists["ads"].Fetch; f.Failures != was.Failures || !f.RetryAfter.Equal(was.RetryAfter) {
+		if f := r.c.state.lists["ads"].Fetch; f.Failures != was.Failures || !f.RetryAfter.Equal(was.RetryAfter) || f.ETag != was.ETag ||
+			f.LastModified != was.LastModified || !f.UpdatedAt.Equal(was.UpdatedAt) {
 			t.Errorf("%s dropped the host's word: %+v", what, f)
 		}
 	}
-	forgets := func(t *testing.T, r *rig, what string) {
+	forgets := func(t *testing.T, r *rig, what string, updated time.Time, outcome domain.FetchOutcome) {
 		t.Helper()
-		if f := r.c.state.lists["ads"].Fetch; f.Failures != 0 || !f.RetryAfter.IsZero() {
+		f := r.c.state.lists["ads"].Fetch
+		if f.Failures != 0 || !f.RetryAfter.IsZero() || f.ETag != "" || f.LastModified != "" {
 			t.Errorf("%s kept the old host's word: %+v", what, f)
+		}
+		if f.UpdatedAt.IsZero() || !f.UpdatedAt.Equal(updated) || f.Outcome != outcome {
+			t.Errorf("%s says its entries changed at %v (%s), not %v (%s)", what, f.UpdatedAt, f.Outcome, updated, outcome)
 		}
 	}
 	t.Run("page", func(t *testing.T) {
 		r := newRig(t, t.TempDir())
 		r.single("ads", "Ads", "https://lists.example/ads.txt", "ads.example")
 		was := r.throttled("ads")
+		r.clock = r.clock.Add(time.Hour)
 		var asked []rulelist.SourceRequest
 		r.app.sourceRead = func(_ context.Context, req rulelist.SourceRequest) rulelist.SourceRead {
 			asked = append(asked, req)
@@ -422,26 +433,39 @@ func TestAFeedsNewURLForgetsTheOldHostsWord(t *testing.T) {
 			t.Errorf("an edit that keeps the URL read it: %+v", asked)
 		}
 		put("rotate", feedBody("Ad servers", "https://mirror.example/ads.txt"))
-		if len(asked) != 1 || asked[0].State.Failures != 0 || !asked[0].State.RetryAfter.IsZero() || asked[0].State.ETag != "" || asked[0].Conditional {
-			t.Errorf("the new URL was read on the old host's word: %+v", asked)
+		if len(asked) != 1 {
+			t.Fatalf("the new URL was read %d times", len(asked))
 		}
-		forgets(t, r, "a new URL")
+		if s := asked[0].State; s.Failures != 0 || !s.RetryAfter.IsZero() || s.ETag != "" || s.LastModified != "" || asked[0].Conditional {
+			t.Errorf("the new URL was read on the old host's word: %+v", asked[0])
+		}
+		forgets(t, r, "a new URL with the same entries", was.UpdatedAt, domain.OutcomeUnchanged)
 	})
 	t.Run("controller", func(t *testing.T) {
 		r := newRig(t, t.TempDir())
 		r.single("ads", "Ads", "https://lists.example/ads.txt", "ads.example")
 		was := r.throttled("ads")
+		r.clock = r.clock.Add(time.Hour)
 		same := mustURL(t, "https://lists.example/ads.txt")
 		r.putList("ads", PutList{Name: "Ad servers", Feed: &ListFeedInput{URL: &same, RefreshEvery: time.Hour}})
 		keeps(t, r, "a rename", was)
 		r.putList("ads", PutList{Name: "Ad servers", Feed: &ListFeedInput{URL: &same, RefreshEvery: 2 * time.Hour}})
 		keeps(t, r, "a new schedule", was)
-		moved := mustURL(t, "https://mirror.example/ads.txt")
-		read := withBasis(r.singleRead("ads.example"), "ads", r.c.state.lists["ads"].Revision)
-		r.putList("ads", PutList{Name: "Ad servers", Feed: &ListFeedInput{URL: &moved, RefreshEvery: 2 * time.Hour, Read: &read}})
-		forgets(t, r, "a new URL")
+		// A read handed in still on the old host's word.
+		rotate := func(url, text string) {
+			t.Helper()
+			moved := mustURL(t, url)
+			read := withBasis(r.singleRead(text), "ads", r.c.state.lists["ads"].Revision)
+			read.Next.RetryAfter, read.Next.Failures = was.RetryAfter, was.Failures
+			r.putList("ads", PutList{Name: "Ad servers", Feed: &ListFeedInput{URL: &moved, RefreshEvery: 2 * time.Hour, Read: &read}})
+		}
+		rotate("https://mirror.example/ads.txt", "ads.example")
+		forgets(t, r, "a new URL with the same entries", was.UpdatedAt, domain.OutcomeUnchanged)
 		if due := r.c.state.lists["ads"].due(); !due.Before(was.RetryAfter) {
 			t.Errorf("a new URL is next read at %v, after the old host's Retry-After", due)
 		}
+		r.clock = r.clock.Add(time.Hour)
+		rotate("https://other.example/ads.txt", "ads.example\ntracker.example")
+		forgets(t, r, "a new URL with new entries", r.clock, domain.OutcomeOK)
 	})
 }

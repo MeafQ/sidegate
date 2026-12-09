@@ -668,10 +668,12 @@ func (c *controller) putFeed(s *stage, cmd PutList, current listState, exists bo
 			}
 		}
 	}
-	// A new URL starts on no fetch state: the old host's Retry-After and failures hold for it alone.
-	l := listState{MatchSource: domain.FeedSource(cmd.ID, revision, name, next)}
+	// A new URL starts on none of the old host's word, its Retry-After, failures or validators, but the
+	// entries keep when they last changed: the same entries from a mirror leave UpdatedAt as it was.
+	l := listState{MatchSource: domain.FeedSource(cmd.ID, revision, name, next), Fetch: domain.FeedFetch{UpdatedAt: current.Fetch.UpdatedAt}}
 	used := referenced(c.world.routes)
 	ch := c.readInto(l, *read, used, readUse{now: s.now, forced: exists})
+	ch.list.Fetch.RetryAfter, ch.list.Fetch.Failures = time.Time{}, 0
 	if exists {
 		if kind, _, ok := was.Holds.GeoDat(); ok {
 			if got, _, _ := ch.list.feedHolds().GeoDat(); got != kind {
