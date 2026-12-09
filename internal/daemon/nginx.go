@@ -172,7 +172,7 @@ func (k *nginxKeeper) refusedAgo(hook []byte) (time.Duration, bool) {
 	}
 	digest, err := os.ReadFile(path)
 	ago := time.Since(info.ModTime())
-	return ago, err == nil && bytes.Equal(digest, hookDigest(hook)) && ago < hookRetryEvery
+	return ago, err == nil && bytes.Equal(digest, hookDigest(hook)) && ago >= 0 && ago < hookRetryEvery
 }
 
 // ensureNginx converges the hook. It changes nothing while the hook is right. A changed

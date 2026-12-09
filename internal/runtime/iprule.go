@@ -107,7 +107,7 @@ const (
 // know. Routing on input has no output device, so an oif never matches.
 func (r ipRule) selects(link string, tunnel netip.Prefix, mark uint32) match {
 	m := always
-	if r.iif != "" && r.iif != link || r.oif != "" || r.marked && mark&r.mask != r.mark {
+	if r.iif != "" && r.iif != link || r.oif != "" || r.marked && (mark^r.mark)&r.mask != 0 {
 		return never
 	}
 	if r.packetOnly || r.to != "all" {

@@ -364,3 +364,24 @@ func TestALockWhoseFileWasReplacedReopens(t *testing.T) {
 		t.Errorf("another command took the replaced lock while it was held: %v", err)
 	}
 }
+
+// A clock stepped back leaves the refusal's time ahead of now. That is no refusal within the hour,
+// or the hook would stay out until the clock caught up.
+func TestARefusalFromTheFutureIsNoRefusal(t *testing.T) {
+	k := nginxKeeper{dataDir: t.TempDir()}
+	hook := []byte("hook")
+	path := refusedPath(k.dataDir)
+	if err := os.WriteFile(path, hookDigest(hook), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, refused := k.refusedAgo(hook); !refused {
+		t.Fatal("a refusal just now didn't count")
+	}
+	ahead := time.Now().Add(2 * hookRetryEvery)
+	if err := os.Chtimes(path, ahead, ahead); err != nil {
+		t.Fatal(err)
+	}
+	if ago, refused := k.refusedAgo(hook); refused {
+		t.Errorf("a refusal stamped %v ahead counted as refused", -ago)
+	}
+}
