@@ -3,7 +3,9 @@ package metrics
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -390,14 +392,38 @@ func TestRunFlushesOnCancel(t *testing.T) {
 	}
 }
 
-func TestOtherSchemaVersionsAreRefused(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "metrics.db")
+func userVersion(t *testing.T, path string) int {
+	t.Helper()
+	db, err := open(path, "mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return version
+}
+
+func openFresh(t *testing.T, path string) {
+	t.Helper()
 	w, err := OpenWriter(path, DefaultOptions())
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.Close()
-	for _, version := range []int{1, 3, 4, 99} {
+	if v := userVersion(t, path); v != schemaVersion {
+		t.Fatalf("fresh file at schema %d", v)
+	}
+}
+
+// A file at another schema version, older or newer, is moved aside and replaced by a fresh one, each time
+// replacing the last one moved aside.
+func TestOtherSchemaVersionsStartFresh(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metrics.db")
+	openFresh(t, path)
+	for _, version := range []int{1, 3, 4, 999} {
 		db, err := open(path, "_pragma=busy_timeout(5000)")
 		if err != nil {
 			t.Fatal(err)
@@ -406,10 +432,96 @@ func TestOtherSchemaVersionsAreRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		db.Close()
-		_, err = OpenWriter(path, DefaultOptions())
-		if err == nil || !strings.Contains(err.Error(), "delete "+path) {
-			t.Fatalf("schema %d: %v", version, err)
+		openFresh(t, path)
+		if v := userVersion(t, path+".bad"); v != version {
+			t.Fatalf("schema %d: metrics.db.bad holds schema %d", version, v)
 		}
+	}
+}
+
+// A file that is not a database, or whose first page is corrupt, is moved aside with its stale WAL and shared
+// memory, replacing an earlier metrics.db.bad, and a fresh file opens in its place.
+func TestUnreadableFilesStartFresh(t *testing.T) {
+	valid := filepath.Join(t.TempDir(), "valid.db")
+	openFresh(t, valid)
+	good, err := os.ReadFile(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := slices.Clone(good)
+	copy(header, "not a database!!")
+	btree := slices.Clone(good)
+	for i := 100; i < 112; i++ { // Page 1's b-tree header, under the 100-byte file header.
+		btree[i] = 0xff
+	}
+	for name, bytes := range map[string][]byte{
+		"garbage": []byte(strings.Repeat("garbage ", 1024)),
+		"header":  header,
+		"btree":   btree,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "metrics.db")
+			stale := []byte(strings.Repeat("stale ", 1024))
+			for file, content := range map[string][]byte{path: bytes, path + "-wal": stale, path + "-shm": stale, path + ".bad": []byte("earlier")} {
+				if err := os.WriteFile(file, content, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			openFresh(t, path)
+			if moved, err := os.ReadFile(path + ".bad"); err != nil || !slices.Equal(moved, bytes) {
+				t.Fatalf("metrics.db.bad is not the unreadable file: %v", err)
+			}
+			for _, suffix := range []string{"-wal", "-shm"} {
+				if content, err := os.ReadFile(path + suffix); err == nil && slices.Equal(content, stale) {
+					t.Errorf("the stale %s stayed", suffix)
+				}
+			}
+		})
+	}
+}
+
+// When the unreadable file cannot be moved aside, it stays where it is and opening fails, with no advice to delete it.
+func TestUnreadableFileStaysWhenItCannotMove(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "metrics.db")
+	garbage := []byte(strings.Repeat("garbage ", 1024))
+	if err := os.WriteFile(path, garbage, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path+".bad", "full"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := OpenWriter(path, DefaultOptions())
+	if err == nil || strings.Contains(err.Error(), "delete") {
+		t.Fatalf("OpenWriter: %v", err)
+	}
+	if kept, err := os.ReadFile(path); err != nil || !slices.Equal(kept, garbage) {
+		t.Fatalf("the unreadable file was not kept: %v", err)
+	}
+}
+
+// Any failure that says nothing about the file itself leaves it, and no metrics.db.bad, behind.
+func TestOtherFailuresKeepTheFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a read-only file")
+	}
+	path := filepath.Join(t.TempDir(), "metrics.db")
+	openFresh(t, path)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if w, err := OpenWriter(path, DefaultOptions()); err == nil {
+		w.Close()
+		t.Fatal("a read-only metrics.db opened, so this test proves nothing")
+	}
+	if after, err := os.ReadFile(path); err != nil || !slices.Equal(after, before) {
+		t.Fatalf("metrics.db changed: %v", err)
+	}
+	if _, err := os.Stat(path + ".bad"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("metrics.db.bad: %v", err)
 	}
 }
 

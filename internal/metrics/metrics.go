@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -36,7 +37,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	_ "modernc.org/sqlite" // Pure Go; builds with CGO_ENABLED=0 for linux/arm64.
+	"modernc.org/sqlite" // Pure Go; builds with CGO_ENABLED=0 for linux/arm64.
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"sidegate/internal/domain"
 )
@@ -122,12 +124,32 @@ func open(path, query string) (*sql.DB, error) {
 	return sql.Open("sqlite", "file:"+path+"?"+query)
 }
 
-// OpenWriter opens or creates metrics.db, root-only next to state.db. A file at another schema
-// version is refused.
+// OpenWriter opens or creates metrics.db, root-only next to state.db. The file holds only
+// measurements, so one that is not a database, is corrupt, or is at another schema version is
+// moved aside to metrics.db.bad and replaced by a fresh one, once. Any other failure, such as a
+// full disk or a refused write, leaves the file where it is and fails.
 func OpenWriter(path string, options Options) (*Writer, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
+	w, err := openWriter(path, options)
+	if err == nil {
+		return w, nil
+	}
+	if !disposable(err) {
+		return nil, fmt.Errorf("metrics.db: %w", err)
+	}
+	if moveErr := moveAside(path); moveErr != nil {
+		return nil, fmt.Errorf("metrics.db: %v, and moving it aside failed: %w", err, moveErr)
+	}
+	log.Printf("metrics.db: %v; moved %s to %s.bad and started a fresh one", err, path, path)
+	if w, err = openWriter(path, options); err != nil {
+		return nil, fmt.Errorf("metrics.db: a fresh file, after moving the old one to %s.bad: %w", path, err)
+	}
+	return w, nil
+}
+
+func openWriter(path string, options Options) (*Writer, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
@@ -141,16 +163,50 @@ func OpenWriter(path string, options Options) (*Writer, error) {
 	w := &Writer{in: make(chan domain.Signal, inbox), gaps: make(chan string, 16), db: db, options: options,
 		marks: map[markKey]mark{}, now: time.Now}
 	w.rollup.Store(int64(options.Rollup))
-	if err := w.ensureSchema(path); err != nil {
+	if err := w.ensureSchema(); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("metrics.db: %w", err)
+		return nil, err
 	}
 	return w, nil
 }
 
+// errSchema is a file at a schema version this build does not read.
+var errSchema = errors.New("schema version")
+
+// disposable reports whether err says the file itself is unreadable: not a database, corrupt, or
+// at another schema version. An I/O, permission, or full-disk error says nothing about the file.
+func disposable(err error) bool {
+	if errors.Is(err, errSchema) {
+		return true
+	}
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return false
+	}
+	switch e.Code() & 0xff {
+	case sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB:
+		return true
+	}
+	return false
+}
+
+// moveAside renames path to path.bad, replacing an earlier one, and removes its WAL and shared
+// memory, which belong to the file moved aside.
+func moveAside(path string) error {
+	if err := os.Rename(path, path+".bad"); err != nil {
+		return err
+	}
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(path + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 // ensureSchema sets the pragmas, then creates an empty file's tables, or the indexes an existing
 // file lacks. auto_vacuum must be set before the first table exists.
-func (w *Writer) ensureSchema(path string) error {
+func (w *Writer) ensureSchema() error {
 	for _, p := range []string{"PRAGMA auto_vacuum=INCREMENTAL", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
 		"PRAGMA cache_size=-512", "PRAGMA journal_size_limit=4194304", "PRAGMA wal_autocheckpoint=256"} {
 		if _, err := w.db.Exec(p); err != nil {
@@ -166,7 +222,7 @@ func (w *Writer) ensureSchema(path string) error {
 		return err
 	}
 	if version != 0 {
-		return fmt.Errorf("schema version %d, this build needs %d: delete %s to start fresh", version, schemaVersion, path)
+		return fmt.Errorf("%w %d, this build needs %d", errSchema, version, schemaVersion)
 	}
 	tx, err := w.db.Begin()
 	if err != nil {
