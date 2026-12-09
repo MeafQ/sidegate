@@ -16,30 +16,9 @@ import (
 	"sidegate/internal/rulelist"
 )
 
-// The earlier schemas this build upgrades: v0.1.0's (15), whose rule lists each held a URL of their own;
-// the release of rule sources (16), whose groups, sources and All servers took a server picked by hand;
-// and the release of split routes, rule sources and the rule lists picked of them (17).
-const oldestUpgradableVersion, newestUpgradableVersion = 15, 17
-
-// upgrade takes a file at an earlier schema, version, to stateSchemaVersion within tx, one step after
-// another, and stamps the new version last, so a step that fails rolls back a file still at version.
-func upgrade(ctx context.Context, tx *sql.Tx, version int, now time.Time) error {
-	if version < 16 {
-		if err := upgradeRuleSources(ctx, tx); err != nil {
-			return err
-		}
-	}
-	if version < 17 {
-		if err := upgradeRetiredPreference(ctx, tx); err != nil {
-			return err
-		}
-	}
-	if err := upgradeToLists(ctx, tx, now); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion))
-	return err
-}
+// upgradableVersion is the one earlier schema this build upgrades: the release of split routes, rule
+// sources and the rule lists picked of them.
+const upgradableVersion = 17
 
 // v17Source is a schema 17 rule source with its fetches, as the feed it becomes.
 type v17Source struct{ listState }
@@ -99,7 +78,7 @@ func init() {
 	}
 }
 
-// upgradeToLists takes a schema 17 file to stateSchemaVersion's tables within tx, keeping every route ID and rule
+// upgradeToLists takes a schema 17 file to stateSchemaVersion within tx, keeping every route ID and rule
 // ID, so what slots carry, owe and landed, and their owners, stay as they were:
 //
 //   - A rule source is a feed of the same ID, its URL's secret where it was. Its name is freed of every
@@ -319,6 +298,7 @@ func upgradeToLists(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	for _, table := range []string{"rule_list_states", "rule_list_snapshots", "rule_lists", "rule_source_fetches", "rule_sources", "split_routes"} {
 		exec(`DROP TABLE ` + table)
 	}
+	exec(fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion))
 	return werr
 }
 

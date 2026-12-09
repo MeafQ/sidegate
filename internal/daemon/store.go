@@ -348,7 +348,7 @@ func openQueries(dir string) (*queries, error) {
 	return &queries{reader: reader}, nil
 }
 
-// migrate makes a new file at stateSchemaVersion, upgrades one at an earlier schema it knows in one
+// migrate makes a new file at stateSchemaVersion, upgrades one at upgradableVersion in one
 // transaction or not at all, and refuses any other.
 func (s *store) migrate(ctx context.Context) error {
 	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512"} {
@@ -360,23 +360,21 @@ func (s *store) migrate(ctx context.Context) error {
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	upgradable := version >= oldestUpgradableVersion && version <= newestUpgradableVersion
-	if version != 0 && !upgradable && version != stateSchemaVersion {
-		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d to %d: delete the file",
-			version, stateSchemaVersion, oldestUpgradableVersion, newestUpgradableVersion)
+	if version != 0 && version != upgradableVersion && version != stateSchemaVersion {
+		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d: delete the file", version, stateSchemaVersion, upgradableVersion)
 	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	switch {
-	case version == 0:
+	switch version {
+	case 0:
 		if _, err := tx.ExecContext(ctx, stateSchema+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
 			return err
 		}
-	case upgradable:
-		if err := upgrade(ctx, tx, version, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
+	case upgradableVersion:
+		if err := upgradeToLists(ctx, tx, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
 			return err
 		}
 	}
