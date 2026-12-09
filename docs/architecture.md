@@ -72,10 +72,10 @@ Target SLA: with WAN up and at least one of the next three candidates healthy, n
 
 ## Authentication and security
 
-sidegate has no separate user accounts — anyone authorized by UniFi's login can manage all settings and trigger updates.
+sidegate has no separate user accounts — UniFi OS Owner and Super Admin sessions can manage all settings and trigger updates; non-admin roles (View-Only, member, custom), API keys, and peer tokens are refused (`403`).
 
-- **Nginx auth hook:** Mounted inside UniFi's server block using UniFi's own `auth_request` include. If UniFi changes its auth contract, sidegate fails closed (`401`).
-- **Local proof:** Nginx forwards `X-Sidegate-Auth` and a random root-only `X-Sidegate-Proof` token checked in constant time over a restricted Unix socket (`root` + nginx group).
+- **Nginx auth hook:** Mounted inside UniFi's server block using UniFi's own `auth_request` include. If UniFi changes its auth contract, sidegate fails closed (`401`/`403`).
+- **Local proof & role check:** Nginx forwards `X-Sidegate-Auth`, `X-Sidegate-Role` (from UniFi's `X-UserRole`), and a random root-only `X-Sidegate-Proof` token checked in constant time over a restricted Unix socket (`root` + nginx group); only `owner` and `admin` roles are admitted.
 - **Dual CSRF protection:** Writes must pass UniFi's `X-Csrf-Token` check in nginx and sidegate's per-process `X-Sidegate-Csrf` header. Cookies and UniFi tokens are stripped before reaching the daemon.
 - **Credentials & ports:** The UniFi API key is stored at `/data/sidegate/network-key` (`0600`) and scrubbed from all responses, logs, and errors. Firewall rules block non-root access to Xray's loopback ports.
 - **Updates:** Release authenticity relies on HTTPS to the pinned GitHub repository plus SHA-256 verification (no separate offline signing key).

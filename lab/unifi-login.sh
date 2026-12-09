@@ -12,10 +12,19 @@ def unifi_csrf(token):
     return "unifi-" + hashlib.sha256(token.encode()).hexdigest()[:16]
 def unifi_auth(h):
     token = h.headers.get("X-Token", "")
+    role = None
     if token.startswith("lab-login"):
+        role = "owner"
+    elif token.startswith("lab-viewer"):
+        role = "viewer"
+    elif token.startswith("lab-apikey"):
+        role = ""
+    if role is not None:
         expected, provided = unifi_csrf(token), h.headers.get("X-Provided-Csrf-Token", "")
         safe = h.headers.get("X-Original-Method", "") in ("GET", "HEAD", "OPTIONS")
         h.send_response(200 if expected == provided or safe else 403)
+        if role:
+            h.send_header("X-UserRole", role)
         h.send_header("X-Expected-Csrf-Token", expected)
         if provided:
             h.send_header("X-Provided-Csrf-Token", provided)
@@ -67,6 +76,8 @@ CONF
 unifi_auth_conf() {
   cat <<CONF
 auth_request $1;
+auth_request_set \$user_role \$sent_http_x_userrole;
+proxy_set_header X-UserRole \$user_role;
 auth_request_set \$expected_csrf_token \$sent_http_x_expected_csrf_token;
 proxy_set_header X-Expected-Csrf-Token \$expected_csrf_token;
 auth_request_set \$provided_csrf_token \$sent_http_x_provided_csrf_token;

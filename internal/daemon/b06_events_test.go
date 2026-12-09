@@ -28,6 +28,7 @@ func b06Get(t *testing.T, r *rig, path string) *httptest.ResponseRecorder {
 	}
 	req := httptest.NewRequest(http.MethodGet, DefaultBasePath+path, nil)
 	req.Header.Set(AuthHeader, "200")
+	req.Header.Set(RoleHeader, "owner")
 	req.Header.Set(ProofHeader, "proof")
 	rec := httptest.NewRecorder()
 	r.page.ServeHTTP(rec, req)
@@ -176,7 +177,7 @@ func b06ReplacedHeap(t *testing.T, pad, rows int) {
 	goruntime.KeepAlive(events)
 }
 
-// W23: GET api/replaced over v0.1.0's rows stays under 16 MiB of live heap.
+// W23: GET api/replaced over large stored refresh rows stays under 16 MiB of live heap.
 func TestB06ReplacedLiveHeap(t *testing.T) { b06ReplacedHeap(t, 200, 40) }
 
 func TestB06ReplacedLiveHeapLongLabels(t *testing.T) { b06ReplacedHeap(t, 3500, 4) }

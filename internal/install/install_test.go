@@ -362,7 +362,7 @@ func TestInstallPutsEverythingInPlaceInOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"include /data/unifi-core/config/http/auth.conf;", daemon.ProofHeader + ` "` + string(proof) + `"`} {
+	for _, want := range []string{"include /data/unifi-core/config/http/auth.conf;", daemon.RoleHeader, daemon.ProofHeader + ` "` + string(proof) + `"`} {
 		if !strings.Contains(string(hook), want) {
 			t.Errorf("hook lacks %q:\n%s", want, hook)
 		}

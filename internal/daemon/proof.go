@@ -71,6 +71,7 @@ func VouchLocally(dataDir string, h http.Header) error {
 		return err
 	}
 	h.Set(AuthHeader, "local")
+	h.Set(RoleHeader, "owner")
 	h.Set(ProofHeader, string(proof))
 	return nil
 }

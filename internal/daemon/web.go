@@ -40,19 +40,24 @@ import (
 // whatever the browser sent and sets it from the auth subrequest, so it is empty if that
 // subrequest never ran: a changed auth contract closes the page rather than opening it.
 //
+// RoleHeader is UniFi's X-UserRole from that same auth subrequest, also replaced by the
+// hook. UniFi's auth_request passes every logged-in account (including View-Only and
+// member roles), API keys, and peer tokens; only owner and admin roles are admitted.
+//
 // ProofHeader says the speaker is that hook, since a process allowed on the socket, such
 // as any of nginx's user, could send AuthHeader itself. Its value is ProofPath's, which
 // only root can read, in a hook file only nginx's master can read.
 //
 // CSRFHeader carries the daemon's own CSRF token on a write. UniFi's login runs a CSRF
 // check of its own in front, on X-Csrf-Token, which the hook clears before the daemon. Ours
-// stays, since UniFi's doesn't run for an API key or on a console with it turned off.
+// stays, since UniFi's doesn't run on a console with it turned off.
 //
 // RevisionHeader is on every answer to a write that takes a key: the view revision the
 // write was committed at, which every command that runs moves, and the first
 // answer's on a replay. The page settles a write once api/state's revision reaches it.
 const (
 	AuthHeader     = "X-Sidegate-Auth"
+	RoleHeader     = "X-Sidegate-Role"
 	ProofHeader    = "X-Sidegate-Proof"
 	CSRFHeader     = "X-Sidegate-Csrf"
 	RevisionHeader = "Sidegate-Revision"
@@ -297,6 +302,10 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 			http.Error(rw, "not authenticated", http.StatusUnauthorized)
 			return
 		}
+		if !adminRole(r.Header.Get(RoleHeader)) {
+			http.Error(rw, "admin role required", http.StatusForbidden)
+			return
+		}
 		mux.ServeHTTP(rw, r)
 	})
 }
@@ -306,6 +315,12 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 func (a *App) vouchedFor(r *http.Request) bool {
 	return len(a.proof) > 0 && r.Header.Get(AuthHeader) != "" &&
 		subtle.ConstantTimeCompare([]byte(r.Header.Get(ProofHeader)), a.proof) == 1
+}
+
+// adminRole matches UniFi OS's own admin check: only owner and admin (Super Admin) sessions
+// carry full console access; viewer, member, custom, API-key, and peer-token callers do not.
+func adminRole(role string) bool {
+	return role == "owner" || role == "admin"
 }
 
 func webRefusal(status int, kind string, reason Reason, message string) *Answer {

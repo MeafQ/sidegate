@@ -97,8 +97,8 @@ func RemoveHook(ctx context.Context, hookDir string, out io.Writer) error {
 
 func renderHook(authInclude string, proof []byte) []byte {
 	return []byte(strings.NewReplacer("@AUTH_INCLUDE@", authInclude, "@PROOF@", string(proof),
-		"@AUTH_HEADER@", AuthHeader, "@PROOF_HEADER@", ProofHeader, "@SOCKET@", DefaultListenSocket,
-		"@PAGE@", strings.TrimSuffix(DefaultBasePath, "/")).Replace(deploy.NginxHook))
+		"@AUTH_HEADER@", AuthHeader, "@ROLE_HEADER@", RoleHeader, "@PROOF_HEADER@", ProofHeader,
+		"@SOCKET@", DefaultListenSocket, "@PAGE@", strings.TrimSuffix(DefaultBasePath, "/")).Replace(deploy.NginxHook))
 }
 
 // runNginx runs nginx with the proof kept out of whatever it prints.

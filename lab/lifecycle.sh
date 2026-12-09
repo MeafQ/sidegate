@@ -1118,7 +1118,10 @@ step_forged() {
   expect "nobody else can connect" "$(sudo -u nobody curl -s -o /dev/null -w '%{http_code}' --unix-socket "$SOCKET" http://x${BASE_PATH}api/session)" 000
   expect "nginx's user reads the proof file" "$(sudo -u www-data cat "$DATA/$NGINX_PROOF" >/dev/null 2>&1; echo $?)" 1
   expect "nginx's user reads the hook" "$(sudo -u www-data cat "$HOOK" >/dev/null 2>&1; echo $?)" 1
-  expect "root with the real proof, so a 401 above is the proof's doing" "$(curl -s -o /dev/null -w '%{http_code}' -H "$AUTH_HEADER: local" -H "$PROOF_HEADER: $proof" --unix-socket "$SOCKET" http://x${BASE_PATH}api/session)" 200
+  expect "a View-Only login is refused with 403" "$(status_of -H 'Cookie: UNIFI_TOKEN=lab-viewer' "$URL${BASE_PATH}api/state")" 403
+  expect "a View-Only login with a forged role header is still refused" "$(status_of -H 'Cookie: UNIFI_TOKEN=lab-viewer' -H "$ROLE_HEADER: owner" "$URL${BASE_PATH}api/state")" 403
+  expect "an API key with no role is refused with 403" "$(status_of -H 'Cookie: UNIFI_TOKEN=lab-apikey' "$URL${BASE_PATH}api/state")" 403
+  expect "root with the real proof, so a 401 above is the proof's doing" "$(curl -s -o /dev/null -w '%{http_code}' -H "$AUTH_HEADER: local" -H "$ROLE_HEADER: owner" -H "$PROOF_HEADER: $proof" --unix-socket "$SOCKET" http://x${BASE_PATH}api/session)" 200
 }
 
 # The hook with its login include gone, as a changed UniFi could leave it.

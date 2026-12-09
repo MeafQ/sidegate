@@ -53,6 +53,7 @@ func (r *rig) requestWith(method, path, key string, headers map[string]string, b
 		req.Header.Set(k, v)
 	}
 	req.Header.Set(AuthHeader, "200")
+	req.Header.Set(RoleHeader, "owner")
 	req.Header.Set(ProofHeader, "proof")
 	req.Header.Set(CSRFHeader, "token")
 	req.Header.Set("Idempotency-Key", key)

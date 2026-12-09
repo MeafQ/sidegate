@@ -48,7 +48,7 @@ step_nginx() {
   rm -rf "$AUTH_CACHE"
   unifi_auth_conf /__auth >"$HTTP/auth.conf"
   [ -s "$PROOF_FILE" ] || (umask 077; head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' >"$PROOF_FILE")
-  render() { sed "s|@AUTH_INCLUDE@|$1|; s|@PROOF@|$(cat "$PROOF_FILE")|; s|@AUTH_HEADER@|$AUTH_HEADER|; s|@PROOF_HEADER@|$PROOF_HEADER|; s|@SOCKET@|$SOCKET|; s|@PAGE@|$2|" "$HOOK"; }
+  render() { sed "s|@AUTH_INCLUDE@|$1|; s|@PROOF@|$(cat "$PROOF_FILE")|; s|@AUTH_HEADER@|$AUTH_HEADER|; s|@ROLE_HEADER@|$ROLE_HEADER|; s|@PROOF_HEADER@|$PROOF_HEADER|; s|@SOCKET@|$SOCKET|; s|@PAGE@|$2|" "$HOOK"; }
   render "include $HTTP/auth.conf;" "${BASE_PATH%/}" >"$HTTP/$HOOK_NAME"
   # The same hook, aimed at a server that echoes what it was sent: once as it is, and once
   # with the login include gone, as a changed UniFi could leave it.
@@ -140,6 +140,10 @@ step_auth() {
   expect "the API with no login and forged headers" "$(status_of -H "$AUTH_HEADER: 200" -H "$PROOF_HEADER: $(cat "$PROOF_FILE")" "$URL${BASE_PATH}api/state")" 401
   expect "a login with a forged proof, which nginx replaces" "$(status_of -H "$LOGIN" -H "$PROOF_HEADER: forged" "$URL${BASE_PATH}api/state")" 200
   expect "the API with a bad login" "$(status_of -H 'Cookie: UNIFI_TOKEN=wrong' "$URL${BASE_PATH}api/state")" 401
+  expect "the page with a View-Only login" "$(status_of -H 'Cookie: UNIFI_TOKEN=lab-viewer' "$URL$BASE_PATH")" 403
+  expect "the API with a View-Only login" "$(status_of -H 'Cookie: UNIFI_TOKEN=lab-viewer' "$URL${BASE_PATH}api/state")" 403
+  expect "a View-Only login with a forged role header, which nginx replaces" "$(status_of -H 'Cookie: UNIFI_TOKEN=lab-viewer' -H "$ROLE_HEADER: owner" "$URL${BASE_PATH}api/state")" 403
+  expect "the API with an API-key login carrying no role" "$(status_of -H 'Cookie: UNIFI_TOKEN=lab-apikey' "$URL${BASE_PATH}api/state")" 403
   expect "the API with a login" "$(status_of -H "$LOGIN" "$URL${BASE_PATH}api/state")" 200
   expect "the page with a login" "$(status_of -H "$LOGIN" "$URL$BASE_PATH")" 200
   expect "a deep link with a login" "$(status_of -H "$LOGIN" "$URL${BASE_PATH}slots/eu")" 200
@@ -161,7 +165,7 @@ step_auth() {
 # run uses a login of its own, so its first request is the cache's first sight of it.
 step_cache() {
   local page asset login vouch vouched
-  page=$(curl -s --unix-socket "$SOCKET" -H "$AUTH_HEADER: lab" -H "$PROOF_HEADER: $(cat "$PROOF_FILE")" "http://x$BASE_PATH")
+  page=$(curl -s --unix-socket "$SOCKET" -H "$AUTH_HEADER: lab" -H "$ROLE_HEADER: owner" -H "$PROOF_HEADER: $(cat "$PROOF_FILE")" "http://x$BASE_PATH")
   asset=$(grep -o 'assets/[^"]*\.js' <<<"$page" | head -1)
   [ -n "$asset" ] || { fail "the page names no script: ${page:0:120}"; return; }
   vouch() { curl -s -H "$1" "$URL/echo/x" | jq -r --arg h "${AUTH_HEADER,,}" '.headers[$h] // ""'; }

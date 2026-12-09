@@ -10,6 +10,7 @@ DAEMON_BIN=sidegated
 CORE_UNIT=sidegate-core.service
 HOOK_NAME=shared-runnable-sidegate.conf
 AUTH_HEADER=X-Sidegate-Auth
+ROLE_HEADER=X-Sidegate-Role
 PROOF_HEADER=X-Sidegate-Proof
 CSRF_HEADER=X-Sidegate-Csrf
 STATE_DB=state.db

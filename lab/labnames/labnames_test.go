@@ -30,6 +30,7 @@ func TestTheScriptsNamesAgree(t *testing.T) {
 		"HTTP_SOCKET":  daemon.DefaultListenSocket,
 		"BASE_PATH":    daemon.DefaultBasePath,
 		"AUTH_HEADER":  daemon.AuthHeader,
+		"ROLE_HEADER":  daemon.RoleHeader,
 		"PROOF_HEADER": daemon.ProofHeader,
 		"CSRF_HEADER":  daemon.CSRFHeader,
 		"CORE_UNIT":    gateway.CoreUnitName,

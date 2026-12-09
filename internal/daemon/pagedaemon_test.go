@@ -600,6 +600,7 @@ func (h *pageDaemon) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.Header.Set(AuthHeader, "200")
+	r.Header.Set(RoleHeader, "owner")
 	r.Header.Set(ProofHeader, harnessProof)
 	if h.isBadShape() && r.URL.Path == h.base+"api/state" {
 		view := app.Snapshot()

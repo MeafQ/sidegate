@@ -939,11 +939,14 @@ func TestAProcessOnTheSocketCannotForgeTheLogin(t *testing.T) {
 	const proof = harnessProof
 	client, _ := serveOnSocket(t, app)
 
-	get := func(auth, sentProof string) int {
+	get := func(auth, role, sentProof string) (int, string) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, "http://daemon"+DefaultBasePath+"api/session", nil)
 		if auth != "" {
 			req.Header.Set(AuthHeader, auth)
+		}
+		if role != "" {
+			req.Header.Set(RoleHeader, role)
 		}
 		if sentProof != "" {
 			req.Header.Set(ProofHeader, sentProof)
@@ -952,26 +955,38 @@ func TestAProcessOnTheSocketCannotForgeTheLogin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return resp.StatusCode
+		return resp.StatusCode, string(body)
 	}
 	for _, c := range []struct {
-		name, auth, proof string
-		want              int
+		name, auth, role, proof string
+		want                    int
 	}{
-		{"a forged login and no proof", "200", "", http.StatusUnauthorized},
-		{"a forged login and a wrong proof", "200", "guess", http.StatusUnauthorized},
-		{"a forged login and a proof one byte off", "200", proof[:len(proof)-1] + "X", http.StatusUnauthorized},
-		{"the proof with no auth subrequest", "", proof, http.StatusUnauthorized},
-		{"the hook's two headers", "204", proof, http.StatusOK},
+		{"a forged login and no proof", "200", "owner", "", http.StatusUnauthorized},
+		{"a forged login and a wrong proof", "200", "owner", "guess", http.StatusUnauthorized},
+		{"a forged login and a proof one byte off", "200", "owner", proof[:len(proof)-1] + "X", http.StatusUnauthorized},
+		{"the proof with no auth subrequest", "", "owner", proof, http.StatusUnauthorized},
+		{"a viewer login", "200", "viewer", proof, http.StatusForbidden},
+		{"a member login", "200", "member", proof, http.StatusForbidden},
+		{"a custom-role login", "200", "custom", proof, http.StatusForbidden},
+		{"an API key or peer token with no role", "200", "", proof, http.StatusForbidden},
+		{"a wrong-case role", "200", "OWNER", proof, http.StatusForbidden},
+		{"an admin login", "200", "admin", proof, http.StatusOK},
+		{"the hook's owner headers", "204", "owner", proof, http.StatusOK},
 	} {
-		if got := get(c.auth, c.proof); got != c.want {
+		got, body := get(c.auth, c.role, c.proof)
+		if got != c.want {
 			t.Errorf("%s: HTTP %d, want %d", c.name, got, c.want)
+		}
+		if c.want != http.StatusOK && strings.Contains(body, "kind") {
+			t.Errorf("%s: a refusal in front of the API must carry no kind: %s", c.name, body)
 		}
 	}
 
 	req, _ := http.NewRequest(http.MethodDelete, "http://daemon"+DefaultBasePath+"api/sources/aurora", nil)
 	req.Header.Set(AuthHeader, "anything")
+	req.Header.Set(RoleHeader, "owner")
 	req.Header.Set(CSRFHeader, "token-1")
 	req.Header.Set("Idempotency-Key", "forged-delete")
 	resp, err := client.Do(req)
@@ -1027,6 +1042,7 @@ func TestAnUnknownListenGroupKeepsTheSocketRootsAndServes(t *testing.T) {
 	}
 	req, _ := http.NewRequest(http.MethodGet, "http://daemon"+DefaultBasePath+"api/session", nil)
 	req.Header.Set(AuthHeader, "204")
+	req.Header.Set(RoleHeader, "owner")
 	req.Header.Set(ProofHeader, harnessProof)
 	resp, err := client.Do(req)
 	if err != nil {
