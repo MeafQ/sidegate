@@ -158,16 +158,20 @@ export function refConflict(ref: SliceRef, taken: readonly SliceRef[]): "inRoute
   return taken.some((t) => sameRef(t, ref)) ? "inRoute" : null
 }
 
+/** A profile's action as a route's Exit: Block and Direct taken, a proxy's the owner's to pick. */
+const actionExit = (action: string): LeafExit | null => (action === "block" ? { kind: "block" } : action === "direct" ? { kind: "direct" } : null)
+
 /** The rules a profile becomes in a route's draft: one a list that holds entries and is still upstream, in `profileBuckets` order, Block
  * and Direct taken, a proxy's Exit the owner's to pick. */
 export function profileRules(list: MatchSourceView): { refs: SliceRef[]; exit: LeafExit | null }[] {
   return bucketsOf(list)
     .filter((s) => s.domains + s.ips > 0 && s.failure !== "missing_upstream")
-    .map((s) => {
-      const action = s.slice.split(":")[0]
-      return { refs: [{ source: list.id, slice: s.slice }], exit: action === "block" ? { kind: "block" } : action === "direct" ? { kind: "direct" } : null }
-    })
+    .map((s) => ({ refs: [{ source: list.id, slice: s.slice }], exit: actionExit(s.slice.split(":")[0] ?? "") }))
 }
+
+/** The Everything else a route of `list` starts at: a profile's default as its rules take theirs, else Direct. */
+export const profileDefault = (list: MatchSourceView): LeafExit | null =>
+  list.kind === "feed" && list.holds.kind === "profile" ? actionExit(list.holds.defaultExit) : { kind: "direct" }
 
 /* ── A rule's own entries ── */
 
