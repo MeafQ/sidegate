@@ -1,5 +1,6 @@
 // Modified for sidegate: the parser charges an allocation budget (see limit.go),
-// and duplicate-key checks stop at the first duplicate.
+// duplicate-key checks stop at the first duplicate, and a key no map can hold
+// fails before a merge uses it.
 //
 // Copyright (c) 2011-2019 Canonical Ltd
 //
@@ -838,19 +839,13 @@ func (d *decoder) mapping(n *Node, out reflect.Value) (good bool) {
 		}
 		k := reflect.New(kt).Elem()
 		if d.unmarshal(n.Content[i], k) {
+			mapKey(k)
 			if mergedFields != nil {
 				ki := k.Interface()
 				if mergedFields[ki] {
 					continue
 				}
 				mergedFields[ki] = true
-			}
-			kkind := k.Kind()
-			if kkind == reflect.Interface {
-				kkind = k.Elem().Kind()
-			}
-			if kkind == reflect.Map || kkind == reflect.Slice {
-				failf("invalid map key: %#v", k.Interface())
 			}
 			e := reflect.New(et).Elem()
 			if d.unmarshal(n.Content[i+1], e) || n.Content[i+1].ShortTag() == nullTag && (mapIsNew || !out.MapIndex(k).IsValid()) {
@@ -867,6 +862,17 @@ func (d *decoder) mapping(n *Node, out reflect.Value) (good bool) {
 	d.stringMapType = stringMapType
 	d.generalMapType = generalMapType
 	return true
+}
+
+// mapKey fails on a key no map can hold. Upstream checked only after using the key
+// in mergedFields, which panicked on it.
+func mapKey(k reflect.Value) {
+	if k.Kind() == reflect.Interface {
+		k = k.Elem()
+	}
+	if k.IsValid() && !k.Type().Comparable() {
+		failf("invalid map key: %#v", k.Interface())
+	}
 }
 
 func isStringMap(n *Node) bool {
@@ -971,6 +977,7 @@ func (d *decoder) merge(parent *Node, merge *Node, out reflect.Value) {
 		for i := 0; i < len(parent.Content); i += 2 {
 			k := reflect.New(ifaceType).Elem()
 			if d.unmarshal(parent.Content[i], k) {
+				mapKey(k)
 				d.mergedFields[k.Interface()] = true
 			}
 		}

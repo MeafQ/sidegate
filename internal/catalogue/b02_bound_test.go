@@ -337,6 +337,8 @@ func TestB02C33SingleOutboundBounded(t *testing.T) {
 		{"xray vnext", repeated(`{"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
 		{"xray vnext with remarks", repeated(`{"remarks":"r","protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
 		{"xray vnext with null outbounds", repeated(`{"outbounds":null,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
+		{"xray vnext with outbounds listed, then null", repeated(`{"outbounds":[],"outbounds":null,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
+		{"xray vnext with outbounds listed, then null escaped", repeated(`{"outbounds":[],"outbounds":null,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
 		{"sing-box headers", b02SingBoxHeaders(4 << 20)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
