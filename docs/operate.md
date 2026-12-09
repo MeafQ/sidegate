@@ -15,7 +15,15 @@ You can run the same update over SSH (dry-run plan first):
 /data/sidegate/current/sidegated update --yes
 ```
 
-Inspect update logs with `journalctl -u sidegate-update`. To downgrade to an older version, [install its bundle manually](build.md#manual-installation).
+Inspect update logs with `journalctl -u sidegate-update`.
+
+To upgrade manually, run the new bundle's own `./sidegated upgrade` as in [manual installation](build.md#manual-installation), never the installed `/data/sidegate/current/sidegated`: `upgrade --bundle` refuses a bundle whose `sidegated` isn't the binary running it.
+
+To downgrade to an older version with the same database schema, [install its bundle manually](build.md#manual-installation). Downgrading across a schema change is unsupported: the older release refuses the newer `state.db`, and the switch rolls back to the release you had.
+
+### From v0.1.0
+
+`v0.2.0` changed the `state.db` schema from 15 to 20 and doesn't migrate a `v0.1.0` file, so moving from `v0.1.0` to `v0.2.0` requires a clean install. An update or `upgrade` from `v0.1.0` to `v0.2.0` rolls back to `v0.1.0`. Note your sources, groups, and slots, [uninstall with `--purge`](#uninstall), then install `v0.2.0` as on a new gateway.
 
 ## Recovering from a failed update
 
@@ -29,7 +37,14 @@ If an update is interrupted mid-switch (for example, by a power loss), **About**
 
 Recovery succeeded once the UI responds and shows either the previous version (**Rolled back**) or the new version (if the switch had already completed). **Stopped** means nothing had been switched yet. If `/data/sidegate/rollback/sidegated` does not exist, no rollback is pending. If another lifecycle command holds the lock, wait a moment and retry.
 
-If the page still doesn't respond or reports **Recovery needed**, [install a known-good bundle manually](build.md#manual-installation). If `upgrade` reports that the rollback record is unreadable due to disk corruption, move it aside (giving up automatic rollback) and re-run `upgrade`:
+`/data/sidegate/current/sidegated status` shows an unfinished switch: the release it came from, the one it goes to, and whether the new release has answered. Once the new release has answered, `recover` keeps it and the `state.db` written under it instead of putting the old one back.
+
+If the page still doesn't respond or reports **Recovery needed**, run `/data/sidegate/rollback/sidegated recover --yes` first. If that doesn't recover, upgrade with a bundle of the **same or a newer** release, running that bundle's own `./sidegated upgrade` as in [manual installation](build.md#manual-installation).
+
+- **Never run an older release's bundle while `/data/sidegate/rollback/` exists.** It replaces the journal's `sidegated` with its own, which can't put back the newer `state.db`.
+- **Never follow a schema version error that says to "delete the file".** `rollback/state.db` holds the state from before the switch. When the daemon migrates an older schema without that copy, it first saves one at `/data/sidegate/state.db.v<old>.bak`. `uninstall --yes` without `--purge` keeps it, and it stays as a manual restore point until you remove it.
+
+If `upgrade` reports that the rollback record is unreadable due to disk corruption, move it aside (giving up automatic rollback) and re-run `upgrade`:
 
 ```sh
 mv /data/sidegate/rollback /data/sidegate/rollback.damaged
