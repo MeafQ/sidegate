@@ -246,7 +246,8 @@ func soleTag(counts map[string]int) string {
 }
 
 // number gives the later servers of a label, in identity order, a number from 2. A number never lands
-// on a label another server already asks for.
+// on a label another server already asks for. A label's numbers are tried once each: one passed over
+// stays taken.
 func number(servers []named, identities []domain.Identity) {
 	asked := map[string]bool{}
 	order := make([]int, len(servers))
@@ -255,13 +256,18 @@ func number(servers []named, identities []domain.Identity) {
 		order[i] = i
 	}
 	slices.SortFunc(order, func(a, b int) int { return compareIdentities(identities[a], identities[b]) })
-	used := map[string]bool{}
+	used, tried := map[string]bool{}, map[string]int{}
 	for _, i := range order {
 		n := &servers[i]
-		for next := 2; used[n.numbered()]; next++ {
-			if candidate := (named{name: n.name, number: next}).numbered(); !asked[candidate] && !used[candidate] {
-				n.number = next
+		if label := n.label(); used[label] {
+			next := max(tried[label], 1)
+			for used[n.numbered()] {
+				next++
+				if candidate := (named{name: n.name, number: next}).numbered(); !asked[candidate] && !used[candidate] {
+					n.number = next
+				}
 			}
+			tried[label] = next
 		}
 		used[n.numbered()] = true
 	}
