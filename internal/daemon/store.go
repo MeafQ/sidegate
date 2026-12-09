@@ -359,7 +359,7 @@ func (s *store) migrate(ctx context.Context, dir string) error {
 		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d only: this release installs clean from older ones, so run sidegated uninstall --purge and install it fresh", version, stateSchemaVersion, upgradableVersion)
 	}
 	if version > stateSchemaVersion {
-		return fmt.Errorf("schema version %d, this build reads %d: a newer release wrote the file, so run sidegated recover to roll back to it, or install that release", version, stateSchemaVersion)
+		return fmt.Errorf("schema version %d, this build reads %d: a newer release wrote the file, so run rollback/sidegated recover if a switch to it is unfinished, or install that release", version, stateSchemaVersion)
 	}
 	if version == upgradableVersion {
 		if err := s.keepOlder(ctx, dir, version); err != nil {
