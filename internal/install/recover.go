@@ -786,7 +786,9 @@ func confirmPutBack(dataDir, lockPath string, running *string) (err error) {
 	if err != nil {
 		return err
 	}
-	if running != nil && *running == record.candidate() && record.answered(dataDir) {
+	// A keep cut after its record said committed still owes saying so and forgetting the switch.
+	kept := record.Phase == phaseCommitted && daemon.CurrentRelease(dataDir) == record.candidate()
+	if running != nil && *running == record.candidate() && (record.answered(dataDir) || kept) {
 		if err := record.end(dataDir, phaseCommitted); err != nil {
 			return owedError{err}
 		}

@@ -56,6 +56,14 @@ const (
 // and WireGuard keys in state.db, and the API key.
 var keptWithoutPurge = []string{daemon.StateName, daemon.StateName + "-wal", daemon.StateName + "-shm", daemon.NetworkKeyName}
 
+// keptBackups are the copies of state.db a daemon takes before it migrates the file, which are saved work too.
+const keptBackups = daemon.StateName + ".v*.bak"
+
+func keptOnUninstall(name string) bool {
+	backup, _ := filepath.Match(keptBackups, name)
+	return backup || slices.Contains(keptWithoutPurge, name)
+}
+
 // pinnedCore is a variable only so a test can bundle a stand-in core.
 var pinnedCore = deploy.XraySHA256
 
@@ -871,6 +879,10 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 			if err := remember(record.Links, filepath.Join(dataDir, "current")); err != nil {
 				return err
 			}
+			// A journal there is of a switch that never began: its copy of state.db and its answer aren't this one's.
+			if err := errors.Join(daemon.RemoveIfPresent(journalState(dataDir)), daemon.RemoveIfPresent(answeredMark(dataDir))); err != nil {
+				return err
+			}
 			if err := recordSwitch(dataDir, request.recoveryBinary, record); err != nil {
 				return err
 			}
@@ -1054,9 +1066,15 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	if link, err := os.Readlink(filepath.Join(dataDir, "current", bundleCore)); err == nil {
 		coreLive = filepath.Join(daemon.ReleaseDir(dataDir, installed), link) == core
 	}
+	// An answered switch this upgrade hasn't kept yet stays for its daemon or the next start to keep.
+	keptEarlier := false
 	if earlier := base.answered; earlier != nil {
 		plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("keep release %s, which answered since its switch: say landed, then forget the switch", earlier.candidate()), func(context.Context) error {
-			return earlier.end(dataDir, phaseCommitted)
+			if err := earlier.end(dataDir, phaseCommitted); err != nil {
+				return err
+			}
+			keptEarlier = true
+			return nil
 		}})
 	}
 	room := roomFor(dataDir, request.recoveryBinary, from)
@@ -1114,6 +1132,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		case unparsed:
 		case kept != nil:
 			errs = append(errs, daemon.WriteFileAtomic(journalRecord(dataDir), kept, 0o600))
+		case base.answered != nil && !keptEarlier:
 		default:
 			errs = append(errs, dropJournal(dataDir))
 		}
@@ -1360,7 +1379,7 @@ func removeFiles(request LifecycleRequest, b daemon.Bootstrap) error {
 		return err
 	}
 	for _, entry := range entries {
-		if slices.Contains(keptWithoutPurge, entry.Name()) {
+		if keptOnUninstall(entry.Name()) {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(request.DataDir, entry.Name())); err != nil {

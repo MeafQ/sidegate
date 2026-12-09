@@ -387,3 +387,100 @@ func TestAuditRW3TakeoverRollbackStillRestoresPriorState(t *testing.T) {
 		t.Fatalf("prior is back on state.db marked %d, want the 1 it left", got)
 	}
 }
+
+// C20: a keep cut after the record says committed, and before landed is said and the journal goes, is
+// finished by the release that answers: it says landed and forgets the switch.
+func TestAKeepCutAfterItsRecordIsFinishedByTheReleaseThatAnswers(t *testing.T) {
+	r := newInstallRig(t)
+	_, two := r.answeredSwitch()
+	record, err := readRecord(r.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record.enter(r.data, phaseCommitted); err != nil {
+		t.Fatal(err)
+	}
+	running := two
+	if err := confirmPutBack(r.data, r.lockPath(), &running); err != nil {
+		t.Fatal(err)
+	}
+	if !r.journalGone() {
+		t.Error("the committed switch's journal stayed")
+	}
+	if ended := r.readOutcome(); ended.Outcome != outcomeLanded {
+		t.Errorf("the kept switch said %+v", ended)
+	}
+}
+
+// C20: an upgrade over an answered switch that stops before it has kept that switch leaves its journal,
+// so the switch is still kept and said later, not forgotten unsaid.
+func TestAnUpgradeStoppedBeforeItKeptAnAnsweredSwitchLeavesIt(t *testing.T) {
+	for name, stop := range map[string]func(plan LifecyclePlan, at int) context.Context{
+		"a term before it": func(LifecyclePlan, int) context.Context {
+			ctx, term := context.WithCancel(context.Background())
+			term()
+			return ctx
+		},
+		"its keep fails": func(plan LifecyclePlan, at int) context.Context {
+			plan.steps[at].do = func(context.Context) error { return errors.New("a disk fault") }
+			return context.Background()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newInstallRig(t)
+			_, two := r.answeredSwitch()
+			lock := r.holdLock()
+			running := two
+			confirmPutBack(r.data, r.lockPath(), &running)
+			if err := daemon.DropLifecycle(lock, r.lockPath()); err != nil {
+				t.Fatal(err)
+			}
+			plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("three")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := stop(plan, stepAt(t, plan, "keep release"))
+			if err := applyLifecycle(ctx, plan, &strings.Builder{}); outcomeOf(err) != outcomeRefused {
+				t.Fatalf("the upgrade: %v", err)
+			}
+			if record, err := readRecord(r.data); err != nil || !record.answered(r.data) {
+				t.Fatalf("the answered switch's journal: %+v %v", record, err)
+			}
+			if out, err := r.recover(); err != nil {
+				t.Fatalf("recover: %v\n%s", err, out)
+			}
+			if ended := r.readOutcome(); ended.Outcome != outcomeLanded || daemon.CurrentRelease(r.data) != two || !r.journalGone() {
+				t.Errorf("the answered switch ended %+v with release %s current", ended, daemon.CurrentRelease(r.data))
+			}
+		})
+	}
+}
+
+// An install that journals over a record whose switch never began takes nothing of that journal's: no
+// copy of state.db to put back and no word of an answer.
+func TestAnInstallJournalsNothingOfAnEarlierRecord(t *testing.T) {
+	r := newInstallRig(t)
+	r.mustRun(r.request(Install, r.release("one")))
+	r.cutBeforeTheSwitch(r.request(Upgrade, r.release("two")))
+	os.WriteFile(journalState(r.data), []byte("stale"), 0o600)
+	os.WriteFile(answeredMark(r.data), []byte(r.releaseOf("broken")), 0o600)
+	os.Remove(filepath.Join(r.data, "current", bundleDaemon))
+	r.cutAfter(r.request(Install, r.release("broken")), "record what current names")
+	for _, path := range []string{journalState(r.data), answeredMark(r.data)} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the install's journal holds %s from the earlier one: %v", filepath.Base(path), err)
+		}
+	}
+}
+
+// Uninstall without --purge keeps the copies of state.db a daemon took before it migrated the file.
+func TestUninstallKeepsTheStateBackups(t *testing.T) {
+	r := newInstallRig(t)
+	r.mustRun(r.request(Install, r.release("one")))
+	backup := filepath.Join(r.data, daemon.StateName+".v15.bak")
+	os.WriteFile(backup, []byte("saved"), 0o600)
+	r.mustRun(r.request(Uninstall, ""))
+	if _, err := os.Stat(backup); err != nil {
+		t.Errorf("uninstall removed the backup: %v", err)
+	}
+}
