@@ -1035,8 +1035,7 @@ func describeEvidence(evidence []domain.EvidenceSummary) string {
 // channels hold the newest only, since a plan replaces the last one whole. The newest
 // plan's generation is durable before the runtime sees it.
 func (c *controller) sendPlans(ctx context.Context) error {
-	c.turnWindow()
-	plan, key, err := c.desired()
+	plan, key, err := c.nextPlan()
 	if err != nil {
 		return err
 	}
@@ -1066,6 +1065,12 @@ func replace[T any](ch chan T, value T) {
 	default:
 	}
 	ch <- value
+}
+
+// nextPlan brings the window to now and plans from it.
+func (c *controller) nextPlan() (gateway.Plan, string, error) {
+	c.turnWindow()
+	return c.desired()
 }
 
 // desired turns the window's probe routes and each route's selection into the runtime plan. Each route's
