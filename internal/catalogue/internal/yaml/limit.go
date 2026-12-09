@@ -6,9 +6,11 @@ import "errors"
 // that the parser charges where it allocates for what it reads: each node it
 // builds, each comment it keeps, each document, and each %TAG directive. A
 // decoder with a budget stops at the first charge past it, before allocating,
-// so what one stream may cost is bounded by the parser that builds it rather
-// than by a separate reading of the input. The duplicate-key check in decode.go also
-// differs from upstream. Every other line is upstream's.
+// so what parsing one stream may cost is bounded as the parser builds it. What a
+// decode of the tree expands beyond that, aliases and !!binary, is its caller's
+// to bound (catalogue's withinBudget). In decode.go, the duplicate-key check and
+// mapKey, which fails on a key no map can hold before mergedFields uses it, also
+// differ from upstream. Every other line is upstream's.
 
 // ErrBudget reports a stream that would cost more than its decoder's budget.
 var ErrBudget = errors.New("yaml: document exceeds the budget")

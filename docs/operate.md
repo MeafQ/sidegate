@@ -50,7 +50,7 @@ If the page still doesn't respond or reports **Recovery needed**, run recovery a
 If that doesn't recover, upgrade with a bundle of the **same or a newer** release, running that bundle's own `./sidegated upgrade` as in [manual installation](build.md#manual-installation).
 
 - **Never run an older release's bundle while `/data/sidegate/rollback/` exists.** It replaces `rollback/sidegated` with its older binary, which can't restore `rollback/state.db`, the state from before the switch, over the newer `state.db`.
-- **Never follow a schema version error that says to "delete the file".** `rollback/state.db` holds the state from before the switch. When the daemon migrates an older schema without that copy, it first saves one at `/data/sidegate/state.db.v<old>.bak`. `uninstall --yes` without `--purge` keeps it, and it stays as a manual restore point until you remove it.
+- **Never follow a schema version error that says to "delete the file".** `rollback/state.db` holds the state from before the switch.
 
 If `upgrade` reports that the rollback record is unreadable due to disk corruption, move it aside (giving up automatic rollback) and re-run `upgrade`:
 

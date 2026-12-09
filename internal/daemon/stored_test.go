@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -82,26 +83,22 @@ func TestTheCoreIsNeededByWhatTheSlotsAsk(t *testing.T) {
 	}
 }
 
-// What an upgrade's plan reads of state.db is a copy, so an older release's file stays as that release
-// left it, and the switch keeps it to put back.
-func TestCoreNeededLeavesAnOlderStateAsItWas(t *testing.T) {
-	dir := v17State(t)
+// What an upgrade's plan reads of state.db is a copy, beside it and gone after, so the file stays as the
+// release it replaces left it, and the switch keeps it to put back.
+func TestCoreNeededLeavesTheStateAsItWas(t *testing.T) {
+	dir := t.TempDir()
+	storeSlot(t, dir, domain.BlockExit(), domain.Blocked())
 	before, err := os.ReadFile(StatePath(dir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CoreNeeded(context.Background(), dir); err != nil {
-		t.Fatal(err)
+	if needed, err := CoreNeeded(context.Background(), dir); err != nil || !needed {
+		t.Fatalf("needed %t, %v", needed, err)
 	}
 	if after, err := os.ReadFile(StatePath(dir)); err != nil || !bytes.Equal(before, after) {
 		t.Errorf("reading it changed state.db: %v", err)
 	}
-	db, err := openState(StatePath(dir), "mode=ro")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if v := schemaVersion(t, db); v != upgradableVersion {
-		t.Errorf("state.db is at version %d, want the %d it was", v, upgradableVersion)
+	if copies, err := filepath.Glob(filepath.Join(dir, ".state-copy-*")); err != nil || len(copies) != 0 {
+		t.Errorf("copies left behind: %v %v", copies, err)
 	}
 }

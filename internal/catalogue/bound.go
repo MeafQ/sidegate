@@ -1,15 +1,13 @@
 package catalogue
 
-import (
-	"bytes"
-	"math"
-)
+import "bytes"
 
 // jsonValueBound reads a JSON document without building it, so an oversized one
 // fails before encoding/json allocates for it. It is an upper bound on what the
 // decoders build and is exact enough that legitimate routing sections do not
-// count against the entries. YAML needs no such reading: the parser itself
-// charges what it builds against the budget (internal/yaml/limit.go).
+// count against the entries. YAML's parser charges what it builds against the
+// budget itself (internal/yaml/limit.go), and withinBudget (clash.go) then walks
+// the tree to charge what aliases and !!binary expand to before any decode.
 
 // jsonConfigKeys are the top-level keys any JSON parser here reads. encoding/json
 // skips every other key of a config without allocating, so their values, such as
@@ -135,14 +133,4 @@ func matchKey(key []byte, keys [][]byte) bool {
 		}
 	}
 	return false
-}
-
-// MigrationLimits are DefaultLimits for reading a paste v0.1.0 stored. v0.1.0 read
-// it before what aliases expand to and what each server's text takes counted against
-// DecodedBytes, so these lift DecodedBytes: text v0.1.0 kept is never lost to a
-// bound it never had. Only the owner's own stored text is read with them.
-func MigrationLimits() Limits {
-	l := DefaultLimits()
-	l.DecodedBytes = math.MaxInt64
-	return l
 }

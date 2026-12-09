@@ -283,29 +283,6 @@ func TestB02C32ClashRawWriterBounded(t *testing.T) {
 	}
 }
 
-// C42: the migration of a v0.1.0 paste, read before aliases were charged and before each server
-// kept its text, lifts both, so text v0.1.0 kept still parses.
-func TestB02C42MigrationLimitsLiftAliasCharge(t *testing.T) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "note: &note %s\nproxies:\n", strings.Repeat("n", 64<<10))
-	for i := range 200 {
-		fmt.Fprintf(&b, "  - {name: p%d, type: trojan, server: h%d.example.net, port: 443, password: pw, x-note: *note}\n", i, i)
-	}
-	text := b.String()
-	if _, err := ParsePasted(text, DefaultLimits()); !errors.Is(err, ErrTooLarge) {
-		t.Fatalf("DefaultLimits: err = %v, want %v", err, ErrTooLarge)
-	}
-	doc, err := ParsePasted(text, MigrationLimits())
-	if err != nil || len(doc.entries) != 200 {
-		t.Fatalf("MigrationLimits: err = %v, entries = %d, want 200", err, len(doc.entries))
-	}
-	for _, e := range doc.entries {
-		if !strings.Contains(e.Raw, strings.Repeat("n", 64<<10)) {
-			t.Fatalf("%s: raw lacks the aliased note", e.Label)
-		}
-	}
-}
-
 // b02SingBoxHeaders is S08's single sing-box outbound whose ws headers map fills size.
 func b02SingBoxHeaders(size int) []byte {
 	var b bytes.Buffer

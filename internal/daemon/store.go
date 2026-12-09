@@ -327,7 +327,7 @@ func openStore(ctx context.Context, dir string) (*store, *queries, error) {
 	}
 	writer.SetMaxOpenConns(1)
 	s := &store{writer: writer}
-	if err := s.migrate(ctx, dir); err != nil {
+	if err := s.migrate(ctx); err != nil {
 		writer.Close()
 		return nil, nil, fmt.Errorf("state.db: %w", err)
 	}
@@ -348,83 +348,36 @@ func openQueries(dir string) (*queries, error) {
 	return &queries{reader: reader}, nil
 }
 
-// migrate makes a new file at stateSchemaVersion, upgrades one at upgradableVersion in one
-// transaction or not at all, once keepOlder has kept it, and refuses any other.
-func (s *store) migrate(ctx context.Context, dir string) error {
+// migrate makes a new file at stateSchemaVersion in one transaction, opens one already there, and
+// refuses any other version.
+func (s *store) migrate(ctx context.Context) error {
 	var version int
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != upgradableVersion && version < stateSchemaVersion {
-		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d only: this release installs clean from older ones, so run sidegated uninstall --purge and install it fresh", version, stateSchemaVersion, upgradableVersion)
+	if version != 0 && version < stateSchemaVersion {
+		return fmt.Errorf("schema version %d, this build reads %d: this release installs clean from older ones, so run sidegated uninstall --purge and install it fresh", version, stateSchemaVersion)
 	}
 	if version > stateSchemaVersion {
 		return fmt.Errorf("schema version %d, this build reads %d: a newer release wrote the file, so run rollback/sidegated recover if a switch to it is unfinished, or install that release", version, stateSchemaVersion)
-	}
-	if version == upgradableVersion {
-		if err := s.keepOlder(ctx, dir, version); err != nil {
-			return fmt.Errorf("keeping schema %d before upgrading it: %w", version, err)
-		}
 	}
 	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512", "PRAGMA journal_size_limit=4194304"} {
 		if _, err := s.writer.ExecContext(ctx, p); err != nil {
 			return err
 		}
 	}
+	if version != 0 {
+		return nil
+	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	switch version {
-	case 0:
-		if _, err := tx.ExecContext(ctx, stateSchema+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
-			return err
-		}
-	case upgradableVersion:
-		if err := upgradeToLists(ctx, tx, time.Now().UTC().Truncate(time.Millisecond)); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// OlderStatePath is state.db as a release of schema version left it, which the daemon keeps before
-// upgrading the file, beside it in dir.
-func OlderStatePath(dir string, version int) string {
-	return filepath.Join(dir, fmt.Sprintf("%s.v%d.bak", StateName, version))
-}
-
-// keepOlder copies state.db into OlderStatePath before an upgrade changes it, unless a copy is there:
-// the journal's, which a switch took of the release it replaces, or one an upgrade retried kept
-// already. VACUUM INTO reads through the WAL and writes one file whole, which goes into place by a
-// rename, so a kill leaves no half copy under the name.
-func (s *store) keepOlder(ctx context.Context, dir string, version int) error {
-	kept := OlderStatePath(dir, version)
-	for _, path := range []string{filepath.Join(JournalDir(dir), StateName), kept} {
-		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	staged := kept + ".new"
-	if err := RemoveIfPresent(staged); err != nil {
+	if _, err := tx.ExecContext(ctx, stateSchema+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
 		return err
 	}
-	if _, err := s.writer.ExecContext(ctx, `VACUUM INTO ?`, staged); err != nil {
-		return errors.Join(err, RemoveIfPresent(staged))
-	}
-	file, err := os.OpenFile(staged, os.O_RDWR, 0)
-	if err != nil {
-		return errors.Join(err, RemoveIfPresent(staged))
-	}
-	err = errors.Join(file.Chmod(0o600), file.Sync(), file.Close())
-	if err == nil {
-		err = os.Rename(staged, kept)
-	}
-	if err != nil {
-		return errors.Join(err, RemoveIfPresent(staged))
-	}
-	return SyncDir(dir)
+	return tx.Commit()
 }
 
 // recover loads desired state and allocations, not an assertion that runtime is ready.
@@ -1334,7 +1287,8 @@ func (q *queries) refreshes(ctx context.Context, source domain.SourceID, limit i
 }
 
 // replaced lists the first limit servers refreshes replaced, newest first. It decodes a row's list one
-// server at a time and stops at limit, since a row v0.1.0 stored may name 2000 by labels of any length.
+// server at a time and stops at limit, since a row this build didn't write may name any number of servers
+// by labels of any length.
 func (q *queries) replaced(ctx context.Context, limit int) ([]ReplacedEvent, error) {
 	rows, err := q.reader.QueryContext(ctx, `SELECT source, at, replaced FROM refresh_events WHERE replaced IS NOT NULL ORDER BY at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {

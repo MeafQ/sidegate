@@ -4,13 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
@@ -312,66 +310,6 @@ func TestServerWritesNeedAPastedSource(t *testing.T) {
 	}
 }
 
-// A schema 17 pasted source kept its whole text as one secret. The upgrade gives it an item of each
-// present server the text lists, each with its own text, and erases the whole text.
-func TestTheUpgradeSplitsAPastedSourcesText(t *testing.T) {
-	dir := t.TempDir()
-	r := newRig(t, dir)
-	a, b, gone := trojanLink("a.example.net", 443, "A"), trojanLink("b.example.net", 443, "B"), trojanLink("g.example.net", 443, "G")
-	r.pasteServers("m", gone+"\n"+a+"\n"+b)
-	r.pasteServers("m", a+"\n"+b) // G is missing now: the old text still lists it, and it keeps no item.
-	want, now := r.c.state.sources["m"], r.c.now()
-	r.close()
-
-	db, err := openState(StatePath(dir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	whole := gone + "\n" + a + "\n" + b
-	legacy := fmt.Sprintf(`{"revision":%d,"name":"m","manual":{"Text":"source/m/text/0123"}}`, want.Revision)
-	for _, q := range []struct {
-		query string
-		args  []any
-	}{
-		{`DELETE FROM secrets`, nil},
-		{`INSERT INTO secrets VALUES('source/m/text/0123', ?)`, []any{whole}},
-		{`UPDATE sources SET body=? WHERE id='m'`, []any{legacy}},
-	} {
-		if _, err := db.Exec(q.query, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := upgradeManualSources(context.Background(), tx, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	var owed int
-	if err := db.QueryRow(`SELECT value FROM meta WHERE key=?`, eraseOwedKey).Scan(&owed); err != nil || owed != 1 {
-		t.Errorf("the upgrade owes no erase: %d %v", owed, err)
-	}
-	db.Close()
-
-	r = newRig(t, dir)
-	source := r.c.state.sources["m"]
-	got, _ := source.Origin.Manual()
-	wantItems, _ := want.Origin.Manual()
-	if !slices.Equal(got.Items, wantItems.Items) || source.Revision != want.Revision {
-		t.Fatalf("items = %+v, want %+v", got.Items, wantItems.Items)
-	}
-	if _, kept := r.c.state.secrets["source/m/text/0123"]; kept || len(r.c.state.secrets) != 2 {
-		t.Errorf("secrets after the upgrade: %v", slices.Collect(maps.Keys(r.c.state.secrets)))
-	}
-	if text := r.c.state.secrets[got.Items[1].Text].Reveal(); text != b {
-		t.Errorf("B's text = %q", text)
-	}
-}
-
 // living is every lineage of source that isn't a tombstone, by label.
 func (r *rig) living(source domain.SourceID) map[string]domain.Lineage {
 	r.t.Helper()
@@ -528,63 +466,5 @@ func TestAMixedSourcesTextListsEveryServer(t *testing.T) {
 	app, _ := h.current()
 	if err != nil || len(doc.Entries()) != len(byLabel(t, app, "m")) || !strings.Contains(whole, `"password": "x"`) {
 		t.Fatalf("mixed text = %v, %d servers:\n%s", err, len(doc.Entries()), whole)
-	}
-}
-
-// A schema 17 text that lists no longer every present server of its source leaves those it doesn't
-// list without text, and they go missing at the upgrade, as a paste without them makes them.
-func TestTheUpgradeMissesAServerTheTextDoesntList(t *testing.T) {
-	dir := t.TempDir()
-	r := newRig(t, dir)
-	a, b := trojanLink("a.example.net", 443, "A"), trojanLink("b.example.net", 443, "B")
-	r.pasteServers("m", a+"\n"+b)
-	r.pasteServers("n", trojanLink("n.example.net", 443, "N"))
-	idA, idB, idN := r.lineageLabelled("m", "A").ID, r.lineageLabelled("m", "B").ID, r.lineageLabelled("n", "N").ID
-	now := r.c.now().Add(time.Hour)
-	r.close()
-
-	db, err := openState(StatePath(dir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []struct {
-		query string
-		args  []any
-	}{
-		{`DELETE FROM secrets`, nil},
-		{`INSERT INTO secrets VALUES('source/m/text/0123', ?), ('source/n/text/0123', 'not a server')`, []any{a}},
-		{`UPDATE sources SET body='{"revision":1,"name":"m","manual":{"Text":"source/m/text/0123"}}' WHERE id='m'`, nil},
-		{`UPDATE sources SET body='{"revision":1,"name":"n","manual":{"Text":"source/n/text/0123"}}' WHERE id='n'`, nil},
-	} {
-		if _, err := db.Exec(q.query, q.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := upgradeManualSources(context.Background(), tx, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	r = newRig(t, dir)
-	if manual, _ := r.c.state.sources["m"].Origin.Manual(); len(manual.Items) != 1 || manual.Items[0].Lineage != idA {
-		t.Fatalf("m's items = %+v", manual.Items)
-	}
-	if manual, _ := r.c.state.sources["n"].Origin.Manual(); len(manual.Items) != 0 {
-		t.Fatalf("n's items = %+v", manual.Items)
-	}
-	for _, id := range []domain.LineageID{idB, idN} {
-		if l, _ := r.c.world.catalogue.Lookup(id); l.Presence != domain.Missing || !l.MissingSince.Equal(now) {
-			t.Errorf("%s after the upgrade: %v since %v", l.Label, l.Presence, l.MissingSince)
-		}
-	}
-	if l, _ := r.c.world.catalogue.Lookup(idA); l.Presence != domain.Present {
-		t.Errorf("A after the upgrade: %v", l.Presence)
 	}
 }

@@ -41,23 +41,6 @@ func TestB06UserinfoPastSafeIntegerClamps(t *testing.T) {
 	safeQuota(t, res.Next.Provider().Quota)
 }
 
-// A quota a v0.1.0 daemon stored past 2^53-1 reads back clamped, and a safe one as it was.
-func TestB06StoredQuotaPastSafeIntegerClamps(t *testing.T) {
-	var fs FetchState
-	if err := fs.UnmarshalBinary([]byte(`{"checked_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z",
-		"metadata":{"Quota":{"Upload":9223372036854775807,"Download":18446744073709551615,"Limit":9223372036854775807,"ObservedAt":"2026-01-01T00:00:00Z"}}}`)); err != nil {
-		t.Fatal(err)
-	}
-	safeQuota(t, fs.Provider().Quota)
-
-	if err := fs.UnmarshalBinary([]byte(`{"metadata":{"Quota":{"Upload":1,"Download":2,"Limit":9007199254740991}}}`)); err != nil {
-		t.Fatal(err)
-	}
-	if q := fs.Provider().Quota; *q.Upload != 1 || *q.Download != 2 || *q.Limit != maxSafeInteger {
-		t.Errorf("quota = %d/%d/%d, want 1/2/%d unchanged", *q.Upload, *q.Download, *q.Limit, maxSafeInteger)
-	}
-}
-
 // b06Moving lists servers that keep their names while every address moves, so a reconcile records
 // each as Replaced. Their names run past 256 bytes and split a rune there.
 func b06Moving(t *testing.T, servers, nonce int) Document {

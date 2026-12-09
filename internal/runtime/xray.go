@@ -186,8 +186,8 @@ type coreObservation struct {
 	Outdated     bool                         // The core isn't the pinned binary, or runs without the environment its unit gives it now.
 	Versions     CoreVersions
 
-	// staleEnv says an older unit started it: without XRAY_LOCATION_ASSET, so it can't load the rule assets,
-	// and on the loopback API v0.1.0 rendered, which this daemon never dials.
+	// staleEnv says a unit another release rendered started it, without the environment this one's
+	// gives it, such as XRAY_LOCATION_ASSET, so it can't load the rule assets.
 	staleEnv bool
 	// elsewhere says it runs but listens where this daemon never dials, so only a restart reaches it.
 	elsewhere bool

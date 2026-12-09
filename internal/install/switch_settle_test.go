@@ -472,15 +472,3 @@ func TestAnInstallJournalsNothingOfAnEarlierRecord(t *testing.T) {
 		}
 	}
 }
-
-// Uninstall without --purge keeps the copies of state.db a daemon took before it migrated the file.
-func TestUninstallKeepsTheStateBackups(t *testing.T) {
-	r := newInstallRig(t)
-	r.mustRun(r.request(Install, r.release("one")))
-	backup := filepath.Join(r.data, daemon.StateName+".v15.bak")
-	os.WriteFile(backup, []byte("saved"), 0o600)
-	r.mustRun(r.request(Uninstall, ""))
-	if _, err := os.Stat(backup); err != nil {
-		t.Errorf("uninstall removed the backup: %v", err)
-	}
-}

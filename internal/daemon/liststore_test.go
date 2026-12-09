@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,237 +24,6 @@ func schemaVersion(t *testing.T, db *sql.DB) int {
 	return version
 }
 
-func tableCounts(t *testing.T, db *sql.DB, tables ...string) map[string]int {
-	t.Helper()
-	out := map[string]int{}
-	for _, table := range tables {
-		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		out[table] = n
-	}
-	return out
-}
-
-// kept are the tables of a schema 17 file the upgrade keeps every row of.
-var kept = []string{"slots", "owners", "pending", "landings", "switch_events", "lineages", "groups", "sources", "fetch_state", "records", "rule_routes", "rule_pending", "secrets"}
-
-// v17Lists is a data dir holding testdata/schema17.lists.state.db.gz, unpacked: a schema 17 file the
-// release of it wrote, of these, the names of two rule sources then set as that release never set them:
-//
-//   - Pasted lists streaming and community. Rule source ads, renamed "Ads", whose list ads-list holds
-//     it whole.
-//   - Rule source geo, a geosite bundle renamed "streaming", whose lists are video of tags netflix and
-//     youtube, games of steam, gaming of epic and steam, social of facebook and twitter, and retro of
-//     oldtag, which the bundle's last read lacked.
-//   - Rule source roscom, a routing profile renamed "Ads", whose lists are its Proxy sites, Block sites
-//     and Direct IPs, which the profile has since dropped.
-//   - Slot tv on split route sr-tv, whose rules match streaming, community, video, games, gaming,
-//     ads-list, Proxy sites, Direct IPs and retro, in that order. Slot kids on Direct for an hour, then
-//     back to split route sr-kids, whose rule matches streaming.
-//   - Retired: a pasted list gone, a split route sr-old, and rule-source/ads at 7 and list/ads at 9; and
-//     one stored request's answer.
-func v17Lists(t *testing.T) string { return unpackedState(t, "schema17.lists.state.db.gz") }
-
-// v17Digests is each schema 17 list's digest, by its id.
-func v17Digests(t *testing.T, db *sql.DB) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	if err := scanAll(context.Background(), db, `SELECT list_id, digest FROM rule_list_snapshots`, func(r *sql.Rows) error {
-		var id, digest string
-		err := r.Scan(&id, &digest)
-		out[id] = digest
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-// v17BucketList is the id of roscom's list of a bucket.
-func v17BucketList(t *testing.T, db *sql.DB, bucket domain.ProfileBucket) string {
-	t.Helper()
-	var id string
-	if err := db.QueryRow(`SELECT id FROM rule_lists WHERE source_id='roscom' AND bucket=?`, string(bucket)).Scan(&id); err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
-// A schema 17 file of split routes, rule sources and their lists upgrades in one transaction to routes
-// and lists, with every route, rule, slot and what they carry and owe kept, and every rule matching what
-// it did: a rule of one list on the very union it had, digest and all, and a rule of a list of several
-// tags on seeds of that list's union until the bundle is read again, which then gives each tag its own.
-func TestAStoreOfSplitRoutesUpgradesToLists(t *testing.T) {
-	dir := v17Lists(t)
-	old, err := openState(StatePath(dir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if v := schemaVersion(t, old); v != upgradableVersion {
-		t.Fatalf("the stored file is at version %d", v)
-	}
-	digests := v17Digests(t, old)
-	proxy, direct := v17BucketList(t, old, domain.ProxySites), v17BucketList(t, old, domain.DirectIP)
-	before := tableCounts(t, old, kept...)
-	if before["rule_routes"] == 0 || before["owners"] == 0 {
-		t.Fatalf("the stored file carries %v", before)
-	}
-	var gamingOwner int
-	if err := old.QueryRow(`SELECT count(*) FROM owners WHERE id='rule/tv/r-gaming'`).Scan(&gamingOwner); err != nil || gamingOwner != 1 {
-		t.Fatalf("the stored file has %d owners of rule r-gaming, %v", gamingOwner, err)
-	}
-	old.Close()
-
-	r := newRigAt(t, dir, t0.Add(2*time.Hour))
-	db := r.c.store.writer
-	if v := schemaVersion(t, db); v != stateSchemaVersion {
-		t.Errorf("the upgraded file is at version %d", v)
-	}
-	if got := tableCounts(t, db, kept...); !reflect.DeepEqual(got, before) {
-		t.Errorf("rows %v, had %v", got, before)
-	}
-	for _, table := range []string{"rule_sources", "rule_source_fetches", "rule_lists", "rule_list_snapshots", "rule_list_states", "split_routes"} {
-		var n int
-		if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, table).Scan(&n); err != nil || n != 0 {
-			t.Errorf("%s is still there", table)
-		}
-	}
-	if n := countRows(t, r, `SELECT count(*) FROM request_receipts`); n != 0 {
-		t.Errorf("%d stored answers kept", n)
-	}
-
-	names := map[domain.MatchSourceID]string{}
-	for id, l := range r.c.state.lists {
-		names[id] = l.Name
-	}
-	if want := map[domain.MatchSourceID]string{"ads": "Ads", "community": "community", "geo": "streaming", "roscom": "Ads (2)", "streaming": "streaming (2)"}; !reflect.DeepEqual(names, want) {
-		t.Errorf("lists %v, want %v", names, want)
-	}
-	ads, _ := r.c.state.lists["ads"].Feed()
-	if ads.Location != feedRef("ads") || r.c.state.secrets[ads.Location].Reveal() != "https://lists.example/ads.txt" || ads.Holds.Kind() != domain.HoldsSingle {
-		t.Errorf("ads is %+v", ads)
-	}
-	geo := r.c.state.lists["geo"]
-	if kind, _, ok := geo.feedHolds().GeoDat(); !ok || kind != domain.BundleGeoSite || geo.Fetch.ETag != "" || !geo.Fetch.CheckedAt.IsZero() || !geo.due().IsZero() {
-		t.Errorf("geo is %+v, due %v", geo, geo.due())
-	}
-	if p, ok := r.c.state.lists["roscom"].feedHolds().Profile(); !ok || p.Name != "Roscom" {
-		t.Errorf("roscom holds %+v", p)
-	}
-	slice := func(source domain.MatchSourceID, name string) domain.Slice {
-		t.Helper()
-		s, ok := r.slice(source, name)
-		if !ok {
-			t.Fatalf("no slice %s %q", source, name)
-		}
-		return s
-	}
-	for _, c := range []struct {
-		source  domain.MatchSourceID
-		slice   string
-		loaded  bool
-		failure string
-	}{
-		{"streaming", "", true, ""}, {"community", "", true, ""}, {"ads", "", true, ""},
-		{"geo", "netflix", false, ""}, {"geo", "youtube", false, ""}, {"geo", "steam", true, ""}, {"geo", "epic", false, ""}, {"geo", "oldtag", true, string(rulelist.FailMissingTag)},
-		{"roscom", "proxy:domains", true, ""}, {"roscom", "block:domains", true, ""}, {"roscom", "direct:ips", true, string(rulelist.FailMissingUpstream)},
-	} {
-		if s := slice(c.source, c.slice); s.Loaded() != c.loaded || s.Failure != c.failure || s.Entries.Empty() {
-			t.Errorf("%s %q is %+v", c.source, c.slice, s)
-		}
-	}
-	for _, tag := range []string{"facebook", "twitter"} {
-		if _, kept := r.slice("geo", tag); kept {
-			t.Errorf("the tag %s of a list no rule matched was kept", tag)
-		}
-	}
-	if len(r.c.state.slices) != 11 {
-		t.Errorf("%d slices", len(r.c.state.slices))
-	}
-
-	tv := r.c.world.routes["sr-tv"]
-	ref := func(source domain.MatchSourceID, slice string) domain.SliceRef {
-		return domain.SliceRef{Source: source, Slice: slice}
-	}
-	want := map[domain.RuleID][]domain.SliceRef{"r-streaming": {ref("streaming", "")}, "r-community": {ref("community", "")}, "r-video": {ref("geo", "netflix"), ref("geo", "youtube")},
-		"r-games": {ref("geo", "steam")}, "r-gaming": {ref("geo", "epic")}, "r-ads-list": {ref("ads", "")}, domain.RuleID("r-" + proxy): {ref("roscom", "proxy:domains")},
-		domain.RuleID("r-" + direct): {ref("roscom", "direct:ips")}, "r-retro": {ref("geo", "oldtag")}}
-	if tv.Name != "tv" || len(tv.Rules) != len(want) {
-		t.Fatalf("sr-tv is %+v", tv)
-	}
-	for _, rule := range tv.Rules {
-		if !slices.Equal(rule.Refs, want[rule.ID]) || len(rule.Inline) != 0 {
-			t.Errorf("rule %s refers to %v, want %v", rule.ID, rule.Refs, want[rule.ID])
-		}
-	}
-	for rule, list := range map[domain.RuleID]string{"r-streaming": "streaming", "r-community": "community", "r-video": "video", "r-games": "games",
-		"r-ads-list": "ads-list", domain.RuleID("r-" + proxy): proxy, domain.RuleID("r-" + direct): direct, "r-retro": "retro"} {
-		if got := r.ruleTarget("tv", rule).ListDigest; got != digests[list] {
-			t.Errorf("rule %s matches %s, which had %s", rule, got, digests[list])
-		}
-	}
-	if kids := r.c.world.routes["sr-kids"]; len(kids.Rules) != 1 || !slices.Equal(kids.Rules[0].Refs, []domain.SliceRef{ref("streaming", "")}) {
-		t.Errorf("sr-kids is %+v", kids)
-	}
-	if exit := r.c.state.slots["tv"].Slot.Intent.Exit(); exit != domain.RouteExit("sr-tv") {
-		t.Errorf("tv is on %+v", exit)
-	}
-	if back, armed := r.c.state.slots["kids"].Slot.Intent.Revert(); !armed || back.Exit != domain.RouteExit("sr-kids") {
-		t.Errorf("kids returns to %+v", back)
-	}
-	if n := countRows(t, r, `SELECT count(*) FROM owners WHERE id='rule/tv/r-gaming'`); n != 1 {
-		t.Errorf("the rule that kept a tag of its own lost its owner: %d", n)
-	}
-	for key, want := range map[string]uint64{"match-source/ads": 9, "match-source/gone": 1, "route/sr-old": 1, "match-source/video": 1, "match-source/social": 1} {
-		if got := r.c.state.retired[key]; got != want {
-			t.Errorf("retired %s at %d, want %d", key, got, want)
-		}
-	}
-	for _, key := range []string{"rule-source/ads", "list/ads", "list/gone", "split/sr-old"} {
-		if _, kept := r.c.state.retired[key]; kept {
-			t.Errorf("retired %s is still kept", key)
-		}
-	}
-
-	r.applyRead("geo", r.bundleRead([]string{"epic", "netflix", "oldtag", "steam", "youtube"}, map[string]rulelist.ListRead{"netflix": r.took("netflix.example"),
-		"youtube": r.took("youtube.example"), "steam": r.took("steam.example"), "epic": r.took("epic.example"), "oldtag": r.took("oldtag.example")}))
-	for _, tag := range []string{"netflix", "youtube", "epic"} {
-		if s := slice("geo", tag); !s.Loaded() || !slices.Equal(s.Entries.Domains, []string{"domain:" + tag + ".example"}) {
-			t.Errorf("after a read %s is %+v", tag, s)
-		}
-	}
-	if _, catalog, _ := r.c.state.lists["geo"].feedHolds().GeoDat(); len(catalog) != 5 {
-		t.Errorf("the catalog after a read is %v", catalog)
-	}
-	if got := r.ruleTarget("tv", "r-video").Domains; !slices.Equal(got, []string{"domain:netflix.example", "domain:youtube.example"}) {
-		t.Errorf("the video rule matches %v", got)
-	}
-}
-
-// A schema 17 file whose split route matches one tag in two of its rules keeps it in the first, which
-// took its traffic, and drops a rule left with none, with what its slot carried and owed of it.
-func TestAnUpgradeDropsARuleOfNothingButRepeats(t *testing.T) {
-	dir := v17Lists(t)
-	old, err := openState(StatePath(dir), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, old, `UPDATE rule_lists SET tags='["steam"]' WHERE id='gaming'`)
-	mustExec(t, old, `INSERT INTO rule_pending VALUES('tv', 'r-gaming', 'e')`)
-	old.Close()
-	r := newRigAt(t, dir, t0.Add(2*time.Hour))
-	if slices.ContainsFunc(r.c.world.routes["sr-tv"].Rules, func(rule domain.RouteRule) bool { return rule.ID == "r-gaming" }) {
-		t.Error("the rule of a repeated tag alone was kept")
-	}
-	for _, q := range []string{`SELECT count(*) FROM owners WHERE id='rule/tv/r-gaming'`, `SELECT count(*) FROM rule_routes WHERE rule='r-gaming'`, `SELECT count(*) FROM rule_pending WHERE rule='r-gaming'`} {
-		if n := countRows(t, r, q); n != 0 {
-			t.Errorf("%s: %d", q, n)
-		}
-	}
-}
-
 // schemaOf is every table and index a file holds, by name, with what made it.
 func schemaOf(t *testing.T, db *sql.DB) string {
 	t.Helper()
@@ -271,9 +39,8 @@ func schemaOf(t *testing.T, db *sql.DB) string {
 	return strings.Join(out, "\n")
 }
 
-// A new file and an upgraded one hold the same tables and indexes, and opening either again changes
-// neither.
-func TestAnUpgradedStoreIsANewOne(t *testing.T) {
+// A new file opened again holds the same tables and indexes, at the same version.
+func TestANewStoreOpensAgainUnchanged(t *testing.T) {
 	ctx := context.Background()
 	open := func(dir string) string {
 		t.Helper()
@@ -288,31 +55,10 @@ func TestAnUpgradedStoreIsANewOne(t *testing.T) {
 		}
 		return schemaOf(t, st.writer)
 	}
-	tables := func(schema string) string {
-		var names []string
-		for _, line := range strings.Split(schema, "\n") {
-			name, _, _ := strings.Cut(line, ":")
-			names = append(names, name)
-		}
-		return strings.Join(names, " ")
-	}
 	fresh := t.TempDir()
 	want := open(fresh)
 	if again := open(fresh); again != want {
 		t.Errorf("a new file opened again:\n%s\nwant\n%s", again, want)
-	}
-	upgraded := v17Lists(t)
-	got := open(upgraded)
-	if tables(got) != tables(want) {
-		t.Errorf("an upgraded file holds\n%s\nwant\n%s", tables(got), tables(want))
-	}
-	for _, line := range strings.Split(want, "\n") {
-		if (strings.HasPrefix(line, "rule_") || strings.HasPrefix(line, "match_") || strings.HasPrefix(line, "routes") || strings.HasPrefix(line, "switch_events")) && !strings.Contains(got, line) {
-			t.Errorf("the upgrade made %s otherwise", line)
-		}
-	}
-	if again := open(upgraded); again != got {
-		t.Error("an upgraded file changed when opened again")
 	}
 }
 
