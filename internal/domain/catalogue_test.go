@@ -152,3 +152,22 @@ func TestOrphanedKeepsWhenALineageWentMissing(t *testing.T) {
 		t.Fatalf("orphaned: %v since %s, want a tombstone since %s", got.Presence, got.MissingSince, deleted)
 	}
 }
+
+// A buried lineage is a tombstone like an orphaned one: its server bare and no identity, since the
+// server held its credentials and a tombstone never matches again.
+func TestBuriedKeepsNoCredentials(t *testing.T) {
+	server, err := NewServer("a", []Hop{vlessHop(t, "a", "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	went := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	missing := Lineage{ID: "a", Label: "DE", Server: server, Identity: Identity{ProviderID: "p", Strong: Digest{1}}, Presence: Missing,
+		MissingSince: went, GraceUntil: went.Add(time.Hour)}
+	got, ok := missing.Buried(went.Add(time.Hour))
+	if !ok || got.Presence != Tombstone || !got.MissingSince.Equal(went) || got.Label != "DE" {
+		t.Fatalf("buried: %v since %s labelled %q, want a tombstone since %s", got.Presence, got.MissingSince, got.Label, went)
+	}
+	if _, hops := got.Server.Closure(); len(hops) > 0 || got.Identity != (Identity{}) || got.Server.Kind() != server.Kind() {
+		t.Fatalf("buried keeps %d hops and identity %+v", len(hops), got.Identity)
+	}
+}
