@@ -15,7 +15,7 @@ import (
 // itself would migrate it, and a switch keeps state.db as the release it replaces left it. The copy goes
 // beside the file, on the filesystem whose room an upgrade checks, not in a temporary directory that may
 // be small, held in memory, or missing.
-func storedState(ctx context.Context, dataDir string) (durableState, world, error) {
+func storedState(ctx context.Context, dataDir string, t timings) (durableState, world, error) {
 	if _, err := os.Stat(StatePath(dataDir)); errors.Is(err, os.ErrNotExist) {
 		return durableState{}, world{}, nil
 	} else if err != nil {
@@ -35,13 +35,13 @@ func storedState(ctx context.Context, dataDir string) (durableState, world, erro
 	}
 	defer st.close()
 	defer q.close()
-	return st.recover(ctx, time.Now(), defaultTimings())
+	return st.recover(ctx, time.Now(), t)
 }
 
 // StoredSlots is best effort: without state.db, teardown still removes whatever is in
 // our link group.
 func StoredSlots(ctx context.Context, dataDir string) []domain.Slot {
-	state, _, err := storedState(ctx, dataDir)
+	state, _, err := storedState(ctx, dataDir, defaultTimings())
 	if err != nil {
 		return nil
 	}
@@ -63,31 +63,22 @@ func CopyState(ctx context.Context, dataDir, path string) error {
 	return errors.Join(err, db.Close())
 }
 
-// CoreNeeded says whether the stored slots and sources give the core anything to run, as
-// controller.desired plans it: a probe route of an Exit in use, a server a route still serves on, or a
-// route off the VPN whose slot's VPN Client is there when UniFi makes them.
+// CoreNeeded says whether the stored state gives the core anything to run: the plan a daemon that
+// starts on it would first send, as sendPlans makes it, needs the core as the runtime judges it.
 func CoreNeeded(ctx context.Context, dataDir string) (bool, error) {
 	b, err := LoadBootstrap(dataDir)
 	if err != nil {
 		return false, err
 	}
-	state, world, err := storedState(ctx, dataDir)
-	if err != nil || len(world.probes) > 0 {
-		return len(world.probes) > 0, err
+	state, world, err := storedState(ctx, dataDir, b.Timings.apply())
+	if err != nil {
+		return false, err
 	}
-	syncer, _ := OpenSyncer(b)
-	for _, row := range state.slots {
-		for _, use := range row.uses(world.routes) {
-			selection := row.route(use.Rule).Selection
-			ref, serving := selection.Server()
-			l, known := world.catalogue.Lookup(ref.Lineage)
-			switch {
-			case serving && known && l.Ref == ref && l.Presence != domain.Tombstone:
-				return true, nil
-			case selection.OffVPN() && (syncer == nil || row.Slot.Allocation.NetworkID != ""):
-				return true, nil
-			}
-		}
+	c := newController(nil, state, world, &App{bootstrap: b}, targetsOf(b.ProbeTargets))
+	c.key.syncer, _ = OpenSyncer(b)
+	plan, _, err := c.nextPlan()
+	if err != nil {
+		return false, err
 	}
-	return false, nil
+	return plan.NeedsCore(c.now()), nil
 }

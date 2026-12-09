@@ -1208,15 +1208,27 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 	return want
 }
 
-// corePlan derives the core's target, with the probe roots still draining. A server with no verdict
-// or a refusal gets no route, and a route that selects one serves its live prior if the plan still
-// holds that server, so a move onto it stays pending with its gate up. Any other such route is dropped
-// in the core while its slot has one that isn't. A slot with none stays out, so it stays closed. A nil
-// book means nothing could be read, and then the plan stands as it is.
+// NeedsCore says the plan gives a core that starts afresh something to run: the core's target it
+// derives, with nothing draining and no verdict read yet, isn't empty. It is the test the Worker's
+// pass makes of whether the core runs.
+func (p Plan) NeedsCore(now time.Time) bool {
+	return !p.core(now, nil, nil).empty()
+}
+
+// corePlan derives the core's target, with the probe roots still draining.
 func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
-	cp := corePlan{Servers: maps.Clone(plan.servers), Probes: plan.probes(), Pasted: map[domain.ServerRef]bool{}}
-	maps.Copy(cp.Pasted, plan.pasted)
-	for ref, l := range w.drain.step(plan, now) {
+	return plan.core(now, w.drain.step(plan, now), book)
+}
+
+// core is the core's target, with draining the probe roots that left the plan and still drain. A
+// server with no verdict or a refusal gets no route, and a route that selects one serves its live prior
+// if the plan still holds that server, so a move onto it stays pending with its gate up. Any other such
+// route is dropped in the core while its slot has one that isn't. A slot with none stays out, so it
+// stays closed. A nil book means nothing could be read, and then the plan stands as it is.
+func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *verdicts) corePlan {
+	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes(), Pasted: map[domain.ServerRef]bool{}}
+	maps.Copy(cp.Pasted, p.pasted)
+	for ref, l := range draining {
 		cp.Draining = append(cp.Draining, ref)
 		cp.Servers[ref], cp.Pasted[ref] = l.server, l.pasted
 	}
@@ -1238,7 +1250,7 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 		cp.Probes = slices.DeleteFunc(cp.Probes, gone)
 		cp.Draining = slices.DeleteFunc(cp.Draining, gone)
 	}
-	for _, t := range plan.slots {
+	for _, t := range p.slots {
 		if t.closed() {
 			continue
 		}
