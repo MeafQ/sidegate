@@ -1873,7 +1873,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (unread) return fail(unread)
       if (!goDecode({ seen: "string" }, value) || typeof value?.seen !== "string") return fail(UNFORMED)
       const seen = value.seen.trim()
-      if (seen.length > 4096) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Announcement text is too long." })
+      if ([...seen].length > 4096) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Announcement text is too long." })
       const next = target.origin.seenAnnouncement === seen ? target : { ...target, origin: { ...target.origin, seenAnnouncement: seen } }
       s.sources.set(target.id, next)
       emit("source", { source: target.id })

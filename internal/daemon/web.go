@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
@@ -1109,7 +1110,7 @@ func parseMarkAnnouncement(r *http.Request, body []byte) (Command, *Answer) {
 		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "seen is required.")
 	}
 	seen := strings.TrimSpace(*dto.Seen)
-	if len(seen) > maxAnnouncementSeen {
+	if utf8.RuneCountInString(seen) > maxAnnouncementSeen {
 		return nil, invalid(RefusedMalformed, "Announcement text is too long.")
 	}
 	return MarkAnnouncement{ID: domain.SourceID(r.PathValue("id")), Seen: seen}, nil
@@ -1298,9 +1299,22 @@ func (w *web) page(rw http.ResponseWriter, r *http.Request) {
 	rw.Write(data)
 }
 
+// chownGroup hands the socket to the named group.
+func chownGroup(socket, name string) error {
+	group, err := user.LookupGroup(name)
+	if err != nil {
+		return err
+	}
+	gid, err := strconv.Atoi(group.Gid)
+	if err != nil {
+		return err
+	}
+	return os.Chown(socket, 0, gid)
+}
+
 // serveHTTP binds the Unix socket and serves until ctx ends. The directory is ours and
 // open to enter; the socket's own mode decides who may connect. With no proof it stays
-// root's alone, and a missing proof costs the page without stopping the data path.
+// root's alone, and a missing proof or group costs the page without stopping the data path.
 func (a *App) serveHTTP(ctx context.Context) error {
 	socket := a.bootstrap.ListenSocket
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil {
@@ -1319,16 +1333,9 @@ func (a *App) serveHTTP(ctx context.Context) error {
 	case name != "" && len(a.proof) == 0:
 		log.Printf("no nginx proof at %s: the socket stays root's and the page stays closed", ProofPath(a.bootstrap.DataDir))
 	case name != "":
-		group, err := user.LookupGroup(name)
-		if err != nil {
-			return fmt.Errorf("listen group: %w", err)
-		}
-		gid, err := strconv.Atoi(group.Gid)
-		if err != nil {
-			return fmt.Errorf("listen group: %w", err)
-		}
-		if err := os.Chown(socket, 0, gid); err != nil {
-			return err
+		if err := chownGroup(socket, name); err != nil {
+			log.Printf("listen group %q: %v: the socket stays root's and the page stays closed", name, err)
+			break
 		}
 		mode = 0o660
 	}
