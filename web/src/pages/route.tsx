@@ -29,7 +29,7 @@ import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
 import { counted, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
-import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileRules, refKey } from "@/lib/lists"
+import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefault, profileRules, refKey } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
 import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
@@ -129,6 +129,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const box = useRef<HTMLDivElement>(null)
   const saveButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLDivElement>(null)
+  const fallback = useRef<HTMLElement>(null)
   /* A new route's name as typed in its open field, null while it is closed: what Create and leaving go by, as a new group's Create
    * does. A Cancel draws the name afresh. */
   const [typing, setTyping] = useState<string | null>(null)
@@ -173,7 +174,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     const slotRule = sameExitAsStored && live ? live.rules.find((r) => r.id === rule.id) : undefined
     return segmentOf(rule.exit, live && slotRule ? ruleRoute(live, slotRule) : null, !isNew && !sameExitAsStored)
   })
-  const defSame = stored !== null && sameExit(stored.default, defaultExit)
+  const defSame = stored !== null && defaultExit !== null && sameExit(stored.default, defaultExit)
   const defSegment = segmentOf(defaultExit, live && defSame ? defaultRoute(live, view.routes) : null, !isNew && !defSame)
 
   /* What the daemon refused of the last Save: a new route's name field says a name's refusal, a rule a refusal it pinned there, the
@@ -285,13 +286,13 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     }
   }, [ruleKeys])
 
-  const missing = missingOf(rules)
+  const missing = missingOf(form.shown)
   /* A Save or Create pressed while a rule is incomplete, until none is: it cues every incomplete rule. */
   const [tried, setTried] = useState(false)
   if (tried && missing === null) setTried(false)
-  /* A rule Save waits for says so on its own empty control, its match box and its Exit: once a Save was pressed for it, or, on a
-   * stored route, as soon as the draft has it and its matches aren't open. A new route starts calm. */
-  const cued = (rule: DraftRule) => missing !== null && (tried || (!isNew && form.dirty && editing !== rule.key))
+  /* A rule Save waits for says so on its own empty control, its match box and its Exit, as Everything else does on its Exit: once a
+   * Save was pressed for it, or, on a stored route, as soon as the draft has it and its matches aren't open. A new route starts calm. */
+  const cued = (key: string | null) => missing !== null && (tried || (!isNew && form.dirty && editing !== key))
   const nameTyped = typedName !== name
   const canSave = (isNew || form.dirty) && !out && !nameBlocked && rules.length > 0
   /* Create takes the name as typed in its open field, as Enter would. An incomplete rule takes the press instead: it opens. */
@@ -308,10 +309,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }
   const toMissing = () => {
     if (missing === null) return
-    const rule = rules[missing.at] as DraftRule
-    const card = box.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.key)}"]`)
+    const rule = missing.at === "default" ? null : rules[missing.at] as DraftRule
+    const card = rule ? box.current?.querySelector<HTMLElement>(`[data-rule="${CSS.escape(rule.key)}"]`) : fallback.current
     card?.scrollIntoView({ block: "nearest" })
-    if (missing.what === "matches") setEditing(rule.key)
+    if (rule && missing.what === "matches") setEditing(rule.key)
     else {
       const exit = card?.querySelector<HTMLElement>("[role=combobox]")
       exit?.focus({ preventScroll: true })
@@ -387,9 +388,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
                 <ol aria-label="Rules" className="flex flex-col gap-2 [overflow-anchor:none]">
                   {rules.map((rule, i) => (
-                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={cued(rule) && matchless(rule)}
+                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={cued(rule.key) && matchless(rule)}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
-                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule) && rule.exit === null)}
+                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule.key) && rule.exit === null)}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
                       onChange={(patch) => changeRule(rule.key, patch)} onMoveRef={(ref, fromIndex) => moveRef(fromIndex, rule.key, ref)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
@@ -409,7 +410,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
             </button>
           )}
 
-          <section aria-label="Everything else" data-match={defState ?? undefined}
+          <section ref={fallback} aria-label="Everything else" data-match={defState ?? undefined}
             className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : [FALLBACK, defSegment.down && DOWN], defState === "missed" && DIM)}>
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @min-[52rem]/main:block" /></span>
@@ -422,7 +423,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <NarrowExitLead />
               <div className={RIGHT}>
                 <ExitLead />
-                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, `Everything else exit${stored ? ` of ${stored.name}` : ""}`, defSegment.down, (exit) => edit({ default: exit }))}</div>
+                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, `Everything else exit${stored ? ` of ${stored.name}` : ""}`, defSegment.down, (exit) => edit({ default: exit }), cued(null) && defaultExit === null)}</div>
                 <span className={LATENCY}>{defSegment.node}</span>
               </div>
               <span aria-hidden className={CONTROLS} />
@@ -541,7 +542,7 @@ function StoredRoute({ route, view, servers, list }: { route: RouteView; view: V
 }
 
 /** A new route at /route/new, of a routing profile at `?fromProfile=<list id>`: one blank rule to fill, or a rule of each of the
- * profile's actions in its order, Block and Direct taken and a proxy's Exit the owner's to pick. */
+ * profile's actions in its order and Everything else its default, Block and Direct taken and a proxy's Exit the owner's to pick. */
 function NewRoute({ view, servers, list, from }: { view: View; servers: Servers; list: Read<unknown>; from: string | null }) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -551,7 +552,7 @@ function NewRoute({ view, servers, list, from }: { view: View; servers: Servers;
     const seeded = profile ? profileRules(profile).slice(0, MAX_RULES).map((r): DraftRule => ({ ...blankRule(), refs: r.refs, exit: r.exit })) : []
     return {
       name: freeName(profile?.name ?? "New route", view.routes.map((r) => r.name)),
-      default: profile?.kind === "feed" && profile.holds.kind === "profile" && profile.holds.defaultExit === "block" ? { kind: "block" } : { kind: "direct" },
+      default: profile ? profileDefault(profile) : { kind: "direct" },
       rules: seeded.length > 0 ? seeded : [blankRule()],
     }
   })

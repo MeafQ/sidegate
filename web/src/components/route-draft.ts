@@ -10,32 +10,37 @@ import { sameExit } from "@/lib/slots"
  * until it names the rule. */
 export type DraftRule = { readonly key: string; readonly id: RuleId | null; readonly inline: readonly string[]; readonly refs: readonly SliceRef[]; readonly exit: LeafExit | null }
 
-export type RouteDraft = { readonly name: string; readonly default: LeafExit; readonly rules: readonly DraftRule[] }
+/** `default` is Everything else's Exit, null until picked: a new route of a profile whose default is a proxy waits for the owner's. */
+export type RouteDraft = { readonly name: string; readonly default: LeafExit | null; readonly rules: readonly DraftRule[] }
 
 /** The rule as sent: the daemon names one sent with no id. */
 export const ruleInput = (r: DraftRule & { exit: LeafExit }): RouteRuleInput => ({ ...(r.id && { id: r.id }), inline: [...r.inline], refs: [...r.refs], exit: r.exit })
 
-export const bodyOf = (draft: RouteDraft): RouteInput => ({
-  name: draft.name.trim(),
-  default: draft.default,
-  rules: draft.rules.map((r) => {
-    if (r.exit === null) throw new Error("Save waits for every rule's Exit")
-    return ruleInput({ ...r, exit: r.exit })
-  }),
-})
+export const bodyOf = (draft: RouteDraft): RouteInput => {
+  if (draft.default === null) throw new Error("Save waits for Everything else's Exit")
+  return {
+    name: draft.name.trim(),
+    default: draft.default,
+    rules: draft.rules.map((r) => {
+      if (r.exit === null) throw new Error("Save waits for every rule's Exit")
+      return ruleInput({ ...r, exit: r.exit })
+    }),
+  }
+}
 
-/** What a draft still lacks before it can be saved, the first one: a rule with nothing to match, or with no Exit. */
-export type Missing = { readonly at: number; readonly what: "matches" | "exit" } | null
+/** What a draft still lacks before it can be saved, the first one down the page: a rule with nothing to match, or with no Exit, or
+ * Everything else with no Exit. */
+export type Missing = { readonly at: number; readonly what: "matches" | "exit" } | { readonly at: "default"; readonly what: "exit" } | null
 
 /** A rule with nothing to match yet. */
 export const matchless = (r: DraftRule) => r.inline.length === 0 && r.refs.length === 0
 
-export function missingOf(rules: readonly DraftRule[]): Missing {
+export function missingOf({ rules, default: fallback }: Pick<RouteDraft, "rules" | "default">): Missing {
   for (const [at, r] of rules.entries()) {
     if (matchless(r)) return { at, what: "matches" }
     if (r.exit === null) return { at, what: "exit" }
   }
-  return null
+  return fallback === null ? { at: "default", what: "exit" } : null
 }
 
 /** Whether a rule's own entries are within what one rule holds. */
