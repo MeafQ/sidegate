@@ -1022,7 +1022,7 @@ slot1_serves_srvA() {
   expect "$1: slot1 exit" "$(exit_ip $SLOT1 3)" $SRV_A
 }
 
-# step_orphan kills a runtime while its `xray api bo` child for a switch
+# step_orphan kills a runtime while its `xray api adrules` child for a switch
 # to srvB is still running, then runs the next runtime with slot1 on srvA. The
 # orphan must land before that runtime observes, never after it converged.
 step_orphan() {
@@ -1030,7 +1030,7 @@ step_orphan() {
   S=$(mktemp -d)
   cat >"$S/xray" <<SHIM
 #!/bin/bash
-if [ "\$2" = bo ] && [ -e $S/slow ]; then
+if [ "\$2" = adrules ] && [ -e $S/slow ]; then
   rm $S/slow; touch $S/inflight; sleep 2
   /usr/local/bin/xray "\$@"; rc=\$?; touch $S/landed; exit \$rc
 fi
@@ -1038,11 +1038,13 @@ exec /usr/local/bin/xray "\$@"
 SHIM
   chmod +x "$S/xray"; ln -sfn "$S/xray" "$X"
   touch "$S/slow"
+  # Closing pxa1 forces a routing rewrite (xray api adrules) when the runtime reopens it.
+  ip link set pxa1 down
   "$RL" once --select slot1=srvB >/dev/null 2>&1 & p=$!
   for _ in $(seq 300); do [ -e "$S/inflight" ] && break; sleep 0.01; done
   kill -9 $p; wait $p 2>/dev/null
   ln -sfn /usr/local/bin/xray "$X"
-  note "runtime switching slot1 to srvB killed while its override child runs: $(pgrep -fc 'xray api bo') orphan(s)"
+  note "runtime switching slot1 to srvB killed while its adrules child runs: $(pgrep -fc 'xray api adrules') orphan(s)"
   t0=$(date +%s.%N)
   out=$("$RL" once 2>&1); rc=$?
   note "next runtime, slot1 on srvA, finished after $(echo "$(date +%s.%N) - $t0" | bc | cut -c1-4) s: $(grep -E 'pass [0-9]+:' <<<"$out" | tail -1)"
@@ -1057,7 +1059,7 @@ SHIM
   S=$(mktemp -d)
   cat >"$S/xray" <<SHIM
 #!/bin/bash
-if [ "\$1 \$2" = "api bo" ]; then
+if [ "\$1 \$2" = "api adrules" ]; then
   touch $S/paused
   while [ ! -e $S/release ]; do sleep 0.02; done
   /usr/local/bin/xray "\$@"; rc=\$?; touch $S/landed; exit \$rc
@@ -1067,10 +1069,11 @@ SHIM
   printf '#!/bin/bash\n/sbin/iptables-restore "$@"; rc=$?\nln -sfn %s/xray %s\nexit $rc\n' "$S" "$X" >"$S/iptables-restore"
   chmod +x "$S/xray" "$S/iptables-restore"
   iptables -t filter -F sidegate-output
-  note "sidegate-output flushed, so the switching runtime repairs plumbing first, then pauses in bo"
+  ip link set pxa1 down
+  note "sidegate-output flushed, so the switching runtime repairs plumbing first, then pauses in adrules"
   PATH=$S:$PATH "$RL" once --select slot1=srvB >/dev/null 2>&1 & p=$!
   for _ in $(seq 300); do [ -e "$S/paused" ] && break; sleep 0.02; done
-  [ -e "$S/paused" ] && pass "repair orphan: the switching runtime is paused in its override child" || fail "repair orphan: no override child paused"
+  [ -e "$S/paused" ] && pass "repair orphan: the switching runtime is paused in its adrules child" || fail "repair orphan: no adrules child paused"
   kill -9 $p; wait $p 2>/dev/null
   ln -sfn /usr/local/bin/xray "$X"
   (sleep 2; touch "$S/release") &

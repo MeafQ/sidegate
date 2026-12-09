@@ -266,11 +266,36 @@ func prepareSockets(dir string) error {
 	return removeSockets(dir)
 }
 
-// removeSockets takes the core's sockets out of dir.
+// removeSockets takes away each core socket in dir that no live core holds.
+// Xray holds an advisory flock on <socket>.lock while its listener is alive;
+// skipping any locked socket keeps CloseGates safe to run while a core is live,
+// while still removing stale sockets left behind after a crash.
 func removeSockets(dir string) error {
 	var errs []error
 	for _, name := range []string{apiSocket, probeSocket} {
-		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		path := filepath.Join(dir, name)
+		lock, err := os.Open(path + ".lock")
+		switch {
+		case err == nil:
+			err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			if errors.Is(err, syscall.EWOULDBLOCK) {
+				lock.Close()
+				continue
+			}
+			if err != nil {
+				lock.Close()
+				errs = append(errs, err)
+				continue
+			}
+			if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				errs = append(errs, rmErr)
+			}
+			lock.Close()
+		case errors.Is(err, os.ErrNotExist):
+			if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				errs = append(errs, rmErr)
+			}
+		default:
 			errs = append(errs, err)
 		}
 	}

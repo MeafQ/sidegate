@@ -292,7 +292,7 @@ func converge(ctx context.Context, p gateway.Plan, telemetry chan gateway.Teleme
 // the runner, until its deadline.
 func restarting(err string) bool {
 	return strings.Contains(err, "core unit is activating") || strings.Contains(err, "core unit is deactivating") ||
-		strings.Contains(err, "core API: ") && strings.Contains(err, "connection refused")
+		strings.Contains(err, "core API: ") && (strings.Contains(err, "connection refused") || strings.Contains(err, "connect: no such file or directory"))
 }
 
 // judged says the core has answered for every plan server: a route is up, or it was refused. Judging

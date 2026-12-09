@@ -111,9 +111,9 @@ func freeTCPPort(t *testing.T) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-func parsedServer(t *testing.T, feed []byte, format catalogue.Format) domain.Server {
+func parsedServer(t *testing.T, feed []byte, _ catalogue.Format) domain.Server {
 	t.Helper()
-	d, err := catalogue.Parse(feed, format, catalogue.Limits{})
+	d, err := catalogue.ParsePasted(string(feed), catalogue.Limits{})
 	if err != nil || len(d.Entries()) != 1 {
 		t.Fatalf("catalogue: %v, diagnostics %+v", err, d.Diagnostics())
 	}

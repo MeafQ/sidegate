@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -453,6 +454,59 @@ func TestB09_W07_TheStopHookRemovesTheSocketsADeadCoreLeft(t *testing.T) {
 	for _, name := range []string{"api.sock", "probe.sock"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
 			t.Errorf("%s outlived the stop hook: %v", name, err)
+		}
+	}
+}
+
+// W07: CloseGates run while a core is still live must not unlink sockets whose Xray lock file is held.
+func TestB09_W07_CloseGatesKeepsLiveCoreSockets(t *testing.T) {
+	run := t.TempDir()
+	saved := sysNet
+	sysNet = t.TempDir()
+	t.Cleanup(func() { sysNet = saved })
+	dir := filepath.Join(run, "core")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var held []*os.File
+	for _, name := range []string{"api.sock", "probe.sock"} {
+		sock := filepath.Join(dir, name)
+		if err := os.WriteFile(sock, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lock, err := os.OpenFile(sock+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			lock.Close()
+			t.Fatal(err)
+		}
+		held = append(held, lock)
+	}
+	t.Cleanup(func() {
+		for _, f := range held {
+			f.Close()
+		}
+	})
+	if err := CloseGates(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"api.sock", "probe.sock"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s was removed while its lock was held: %v", name, err)
+		}
+	}
+	for _, f := range held {
+		f.Close()
+	}
+	held = nil
+	if err := CloseGates(context.Background(), run); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"api.sock", "probe.sock"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Errorf("%s outlived CloseGates after lock release: %v", name, err)
 		}
 	}
 }
