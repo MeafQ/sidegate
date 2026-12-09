@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import {
-  entryKind, entryText, fitName, freeName, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeAddress, looksLikeDestination, nameTooLong, pickable, profileRules, refConflict, refCounts,
+  entryKind, entryText, fitName, freeName, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeAddress, looksLikeDestination, nameTooLong, pickable, profileDefault, profileRules, refConflict, refCounts,
   refKindCount, refLabel, refLoaded, refMeta, refTrouble, refUses, splitEntries, typedEntry, usesByRoute,
 } from "./lists.ts"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchSourceView, type RouteView, type SliceRef } from "./schema.ts"
@@ -62,6 +62,14 @@ describe("a ref", () => {
     assert.deepEqual(profileRules(both).map((r) => [r.refs[0]?.slice, r.exit]), [["direct:domains", { kind: "direct" }], ["direct:ips", { kind: "direct" }], ["proxy:ips", null]])
     assert.deepEqual(profileRules(profile).map((r) => [r.refs[0]?.slice, r.exit]), [["block:domains", { kind: "block" }]], "a list removed upstream makes no rule")
     assert.deepEqual(pickable(ads).map((r) => r.slice), [""])
+  })
+
+  test("a profile's Everything else starts as its default, Block and Direct taken, a proxy's Exit the owner's to pick", () => {
+    const withDefault = (defaultExit: "block" | "direct" | "proxy"): FeedView => ({ ...profile, holds: { ...profile.holds, defaultExit } as FeedView["holds"] })
+    assert.equal(profileDefault(profile), null, "a proxy default waits for the owner's pick, as Direct would send it out the WAN")
+    assert.deepEqual(profileDefault(withDefault("block")), { kind: "block" })
+    assert.deepEqual(profileDefault(withDefault("direct")), { kind: "direct" })
+    assert.deepEqual(profileDefault(bundle), { kind: "direct" }, "a list that is no profile names no default")
   })
 
   test("a tag its bundle dropped, or a list its profile dropped, is offered no more", () => {

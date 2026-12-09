@@ -636,6 +636,38 @@ describe("Saving a route", () => {
       await close()
     }
   })
+
+  test("a new route of a profile whose default is a proxy waits for Everything else's Exit: Create opens it, and writes only once one is picked", async () => {
+    seed()
+    const { page, close } = await open("route/new?fromProfile=roscom")
+    try {
+      const create = page.getByRole("group", { name: "New route" }).getByRole("button", { name: "Create" })
+      await create.waitFor()
+      const fallback = page.getByRole("combobox", { name: "Everything else exit" })
+      assert.match(await fallback.innerText(), /^Select exit$/, "a proxy default is the owner's to pick, not Direct")
+      assert.doesNotMatch(await fallback.getAttribute("class"), /border-warning/, "a new route opens calm")
+      /* Every proxy bucket's rule takes an Exit, so Everything else is all Create waits for. */
+      for (let n = 1; n <= await cards(page).count(); n++) {
+        const exit = card(page, n).getByRole("combobox", { name: `Exit of rule ${n}` })
+        if (!/^Select exit$/.test(await exit.innerText())) continue
+        await exit.click()
+        await opened(page).getByRole("option", { name: /^Block/ }).click()
+      }
+      await create.click()
+      await opened(page).getByRole("option", { name: /^Direct/ }).waitFor()
+      assert.equal(await focusedIs(page, "[cmdk-input]"), true, "a press on Create opens Everything else's Exit on its search")
+      assert.match(await fallback.getAttribute("class"), /border-warning\/60/, "the unset Exit on the warning's edge")
+      assert.equal(daemon.log().filter((r) => r.method === "PUT" && r.path.includes("/api/routes/")).length, 0, "nothing written before an Exit is picked")
+      await opened(page).getByRole("option", { name: /^Direct/ }).click()
+      assert.doesNotMatch(await fallback.getAttribute("class"), /border-warning/, "an Exit picked clears its edge")
+      await create.click()
+      await page.waitForURL(/\/routes\/(?!new)[^/]+$/)
+      const made = daemon.log().find((r) => r.method === "PUT" && r.path.includes("/api/routes/") && r.ifNoneMatch === "*")
+      assert.deepEqual(bodyOf(made).default, { kind: "direct" }, "the Exit picked, Direct only when chosen")
+    } finally {
+      await close()
+    }
+  })
 })
 
 describe("Opening a route", () => {
