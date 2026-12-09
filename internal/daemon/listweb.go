@@ -357,7 +357,11 @@ func (w *web) tryList(r *http.Request, body []byte, create bool) pageDecision {
 	}
 	req := rulelist.SourceRequest{Basis: rulelist.SourceBasis{Source: cmd.ID}, Location: domain.NewSecret(u.String())}
 	if exists {
-		req = feedRequest(current, pub.fetchGens[cmd.ID], domain.NewSecret(u.String()), pub.slices, true)
+		// Only a new URL gets here: nothing the old host said, its Retry-After, failures or validators,
+		// holds for this one.
+		fresh := current
+		fresh.Fetch = domain.FeedFetch{}
+		req = feedRequest(fresh, pub.fetchGens[cmd.ID], domain.NewSecret(u.String()), pub.slices, true)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), syncReadTimeout)
 	defer cancel()
