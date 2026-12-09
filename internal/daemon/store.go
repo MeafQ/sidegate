@@ -327,7 +327,7 @@ func openStore(ctx context.Context, dir string) (*store, *queries, error) {
 	}
 	writer.SetMaxOpenConns(1)
 	s := &store{writer: writer}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.migrate(ctx, dir); err != nil {
 		writer.Close()
 		return nil, nil, fmt.Errorf("state.db: %w", err)
 	}
@@ -349,19 +349,24 @@ func openQueries(dir string) (*queries, error) {
 }
 
 // migrate makes a new file at stateSchemaVersion, upgrades one at upgradableVersion in one
-// transaction or not at all, and refuses any other.
-func (s *store) migrate(ctx context.Context) error {
-	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512"} {
-		if _, err := s.writer.ExecContext(ctx, p); err != nil {
-			return err
-		}
-	}
+// transaction or not at all, once keepOlder has kept it, and refuses any other.
+func (s *store) migrate(ctx context.Context, dir string) error {
 	var version int
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
 	if version != 0 && version != upgradableVersion && version != stateSchemaVersion {
 		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d: delete the file", version, stateSchemaVersion, upgradableVersion)
+	}
+	if version == upgradableVersion {
+		if err := s.keepOlder(ctx, dir, version); err != nil {
+			return fmt.Errorf("keeping schema %d before upgrading it: %w", version, err)
+		}
+	}
+	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512"} {
+		if _, err := s.writer.ExecContext(ctx, p); err != nil {
+			return err
+		}
 	}
 	tx, err := s.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -379,6 +384,44 @@ func (s *store) migrate(ctx context.Context) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// OlderStatePath is state.db as a release of schema version left it, which the daemon keeps before
+// upgrading the file, beside it in dir.
+func OlderStatePath(dir string, version int) string {
+	return filepath.Join(dir, fmt.Sprintf("%s.v%d.bak", StateName, version))
+}
+
+// keepOlder copies state.db into OlderStatePath before an upgrade changes it, unless a copy is there:
+// the journal's, which a switch took of the release it replaces, or one an upgrade retried kept
+// already. VACUUM INTO reads through the WAL and writes one file whole, which goes into place by a
+// rename, so a kill leaves no half copy under the name.
+func (s *store) keepOlder(ctx context.Context, dir string, version int) error {
+	kept := OlderStatePath(dir, version)
+	for _, path := range []string{filepath.Join(JournalDir(dir), StateName), kept} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	staged := kept + ".new"
+	if err := RemoveIfPresent(staged); err != nil {
+		return err
+	}
+	if _, err := s.writer.ExecContext(ctx, `VACUUM INTO ?`, staged); err != nil {
+		return errors.Join(err, RemoveIfPresent(staged))
+	}
+	file, err := os.OpenFile(staged, os.O_RDWR, 0)
+	if err != nil {
+		return errors.Join(err, RemoveIfPresent(staged))
+	}
+	err = errors.Join(file.Chmod(0o600), file.Sync(), file.Close())
+	if err == nil {
+		err = os.Rename(staged, kept)
+	}
+	if err != nil {
+		return errors.Join(err, RemoveIfPresent(staged))
+	}
+	return SyncDir(dir)
 }
 
 // recover loads desired state and allocations, not an assertion that runtime is ready.
