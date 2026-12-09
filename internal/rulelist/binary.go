@@ -21,6 +21,11 @@ const maxDecodedBinary = 32 << 20
 // key repeated counts once.
 const maxKeys = 3 * MaxEntries
 
+// maxKeyBytes bounds the bytes of the names one rule-set stores: a suffix stores its name twice, exact
+// and as the names below it, so no more than two text lists as long as one may be. A trie's keys share
+// their prefixes, so it would otherwise spell out far more than it decodes to.
+const maxKeyBytes = 2 * MaxRemoteBytes
+
 // maxDepth bounds a trie path: the longest name and a two-byte marker.
 const maxDepth = maxDomain + 2
 
@@ -81,6 +86,7 @@ type collector struct {
 	suffixes, below, exact map[string]bool
 	ips                    map[string]bool
 	keys, skipped          int
+	bytes                  int // Of the names stored.
 	ctx                    context.Context
 	ticks                  int
 	shared                 *inflight // What the collectors of one read hold together, or nil for one alone.
@@ -132,7 +138,7 @@ func (c *collector) tick() error {
 }
 
 func (c *collector) key() error {
-	if c.keys++; c.keys > maxKeys {
+	if c.keys++; c.keys >= maxKeys {
 		return ErrTooManyEntries
 	}
 	if err := c.shared.hold(1); err != nil {
@@ -141,11 +147,18 @@ func (c *collector) key() error {
 	return c.tick()
 }
 
-// store adds name to set, counting it as a key only the first time.
+// store adds name to set, counting it as a key only the first time. A name that is no host name is
+// never stored, as no entry stands for it.
 func (c *collector) store(set map[string]bool, name string) error {
 	name = strings.ToLower(name)
-	if set[name] {
+	switch {
+	case set[name]:
 		return c.tick()
+	case !hostname(name):
+		return c.unmatched()
+	}
+	if c.bytes += len(name); c.bytes > maxKeyBytes {
+		return ErrTooLarge
 	}
 	set[name] = true
 	return c.key()
@@ -232,35 +245,34 @@ func routable(lo, hi uint64) (public [][2]uint64, trimmed bool) {
 // finish folds and checks the domains. A suffix is any DNS name, a single label too, since its syntax
 // says it is one; so is a name stored exact beside the names below it. An exact name alone needs a dot,
 // as a pasted one does. The names below one not stored exact have no entry that leaves the name out.
+// Every name stored is a host name. The entries are counted before any of them is written out.
 func (c *collector) finish() (Parsed, error) {
-	domains := make(map[string]bool, len(c.suffixes)+len(c.exact))
-	for name := range c.suffixes {
-		if hostname(name) {
-			domains["domain:"+name] = true
-		} else {
-			c.skipped++
-		}
-	}
 	for name := range c.below {
 		switch {
-		case c.exact[name] && hostname(name):
-			domains["domain:"+name] = true
-		case domains["domain:"+name]:
-		default:
+		case c.exact[name]:
+			c.suffixes[name] = true
+		case !c.suffixes[name]:
 			c.skipped++
 		}
 	}
 	for name := range c.exact {
 		switch {
-		case domains["domain:"+name]:
-		case dottedHost(name):
-			domains["full:"+name] = true
-		default:
+		case c.suffixes[name]:
+			delete(c.exact, name)
+		case !strings.Contains(name, "."):
+			delete(c.exact, name)
 			c.skipped++
 		}
 	}
-	if len(domains)+len(c.ips) > MaxEntries {
+	if len(c.suffixes)+len(c.exact)+len(c.ips) > MaxEntries {
 		return Parsed{}, ErrTooManyEntries
+	}
+	domains := make(map[string]bool, len(c.suffixes)+len(c.exact))
+	for name := range c.suffixes {
+		domains["domain:"+name] = true
+	}
+	for name := range c.exact {
+		domains["full:"+name] = true
 	}
 	p, err := finish(domains, c.ips, c.skipped)
 	if err != nil {

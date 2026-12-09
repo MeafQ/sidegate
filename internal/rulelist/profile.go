@@ -190,8 +190,17 @@ func ParseProfile(text string) (Profile, error) {
 	if !strings.HasPrefix(body, "{") {
 		return Profile{}, ErrNotProfile
 	}
-	switch shape, ok := shapeOf(body); {
-	case !ok || !shape.profile:
+	shape, ok := shapeOf(body)
+	if !ok {
+		return Profile{}, ErrNotProfile
+	}
+	return shapedProfile(text, body, shape)
+}
+
+// shapedProfile is ParseProfile of text, whose JSON object body has been found to be of shape.
+func shapedProfile(text, body string, shape jsonShape) (Profile, error) {
+	switch {
+	case !shape.profile:
 		return Profile{}, ErrNotProfile
 	case shape.ruleSet:
 		return Profile{}, ErrAmbiguousJSON
