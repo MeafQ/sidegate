@@ -15,7 +15,8 @@
 //
 // Every command takes --data-dir (default /data/sidegate), and no flag or word it doesn't list.
 // Lifecycle commands print their plan and change nothing without --yes. Run them with the sidegated from the
-// bundle in hand, and update with the installed one. install with no --bundle puts back what a firmware update removed.
+// bundle in hand, and update with the installed one. Each runs to its own end, where its rollback is, through
+// a hangup of the session that started it and a terminal that is gone. install with no --bundle puts back what a firmware update removed.
 package main
 
 import (
@@ -55,6 +56,9 @@ var (
 
 var build = daemon.Build{Version: version, Releases: releases}
 
+// lifecycleCommands change or put back what the gateway runs, and a stop part way would skip their rollback.
+var lifecycleCommands = map[string]bool{"install": true, "upgrade": true, "uninstall": true, "recover": true, "update": true}
+
 func builtPage() (fs.FS, error) { return fs.Sub(pageFiles, "page") }
 
 func main() {
@@ -68,6 +72,11 @@ func main() {
 	// Each command defines only its own flags and takes no other argument, so a stray word, which
 	// would end parsing and drop every flag after it, or another command's flag is refused.
 	command := os.Args[1]
+	if lifecycleCommands[command] {
+		// An SSH session that drops hangs up, and what the command prints next meets a closed pipe. Ignored,
+		// the one ends nothing and the other only loses the text.
+		signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
+	}
 	flags := flag.NewFlagSet(command, flag.ExitOnError)
 	dataDir := flags.String("data-dir", "/data/sidegate", "persistent state and releases")
 	bundle := func() *string { return flags.String("bundle", "", "staged release for install or upgrade") }

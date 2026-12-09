@@ -237,9 +237,11 @@ func TestEachUpgradeOutcomeIsWritten(t *testing.T) {
 		}, ""},
 		"refused": {outcomeRefused, func(r *installRig, request *LifecycleRequest) {
 			request.BundlePath = r.bundle("bad-core", map[string][]byte{bundleDaemon: []byte("d"), bundleCore: []byte("not pinned")})
+			request.recoveryBinary = r.own(request.BundlePath)
 		}, "this build pins"},
 		"rolledBack": {outcomeRolledBack, func(r *installRig, request *LifecycleRequest) {
 			request.BundlePath = r.release("broken")
+			request.recoveryBinary = r.own(request.BundlePath)
 		}, "is back and answers"},
 		"putBackFailed": {outcomePutBackFailed, func(r *installRig, _ *LifecycleRequest) {
 			os.WriteFile(filepath.Join(r.root, "restart-fails"), nil, 0o644)
@@ -269,6 +271,7 @@ func TestEachUpgradeOutcomeIsWritten(t *testing.T) {
 		"planChanged, a core restart nobody confirmed": {outcomePlanChanged, func(r *installRig, request *LifecycleRequest) {
 			newCore(r)
 			request.BundlePath, request.RestartsCore = r.release("two"), &no
+			request.recoveryBinary = r.own(request.BundlePath)
 		}, "restarts the core now"},
 		"planChanged, a core restart that no longer happens": {outcomePlanChanged, func(r *installRig, request *LifecycleRequest) {
 			request.RestartsCore = &yes
@@ -415,11 +418,11 @@ func TestAnOutcomeIsNeverTheLock(t *testing.T) {
 	}
 }
 
-// liveAt is where the plan first changes what the gateway runs or selects: the release current
-// names, or current.
+// liveAt is where the plan first changes what the gateway runs or selects: the daemon it stops, the
+// release current names, or current.
 func liveAt(plan LifecyclePlan) int {
 	for i, s := range plan.steps {
-		if strings.HasPrefix(s.say, "make release") || strings.HasPrefix(s.say, "put release") || strings.HasPrefix(s.say, "put core") {
+		if strings.HasPrefix(s.say, "stop "+daemonUnitName) || strings.HasPrefix(s.say, "make release") || strings.HasPrefix(s.say, "put release") || strings.HasPrefix(s.say, "put core") {
 			return i
 		}
 	}
@@ -438,7 +441,7 @@ func (r *installRig) pointCoreElsewhere() string {
 
 // A SIGTERM before the switch ends the upgrade as a refusal with nothing changed, whether it lands
 // before the first step or while any step before the switch runs: no release is made current or
-// put right, no unit written, and the daemon isn't restarted. That holds for a retry of the bundle
+// put right, no unit written, and the daemon isn't stopped or restarted. That holds for a retry of the bundle
 // current names too, whose core link points elsewhere: the link stays as it was. And it holds for a
 // new release whose core current's link already names: a binary that went missing there goes back
 // only past the switch, since a running core's restart would start it.

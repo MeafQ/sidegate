@@ -405,9 +405,11 @@ func rollBack(ctx context.Context, plan LifecyclePlan, out io.Writer, failed err
 // bundle is an inspected tarball. A release's name comes from its contents, so the same
 // bundle is the same release, and installing it twice changes nothing.
 type bundle struct {
-	path      string
-	daemonSHA string
-	coreSHA   string
+	path       string
+	daemonSHA  string
+	coreSHA    string
+	daemonSize int64
+	coreSize   int64
 }
 
 func (b bundle) release() string {
@@ -447,17 +449,20 @@ func walkBundle(path string, visit func(name string, content io.Reader) error) e
 	}
 }
 
-func inspectBundle(path string) (bundle, error) {
+// inspectBundle reads the bundle that self, the sidegated running, is the daemon of. Another sidegated would
+// write its own units for the bundle's release and journal itself as the binary that puts the switch back.
+func inspectBundle(path, self string) (bundle, error) {
 	b := bundle{path: path}
 	err := walkBundle(path, func(name string, content io.Reader) error {
 		hash := sha256.New()
-		if _, err := io.Copy(hash, content); err != nil {
+		size, err := io.Copy(hash, content)
+		if err != nil {
 			return err
 		}
 		if name == bundleDaemon {
-			b.daemonSHA = hex.EncodeToString(hash.Sum(nil))
+			b.daemonSHA, b.daemonSize = hex.EncodeToString(hash.Sum(nil)), size
 		} else {
-			b.coreSHA = hex.EncodeToString(hash.Sum(nil))
+			b.coreSHA, b.coreSize = hex.EncodeToString(hash.Sum(nil)), size
 		}
 		return nil
 	})
@@ -468,6 +473,8 @@ func inspectBundle(path string) (bundle, error) {
 		return bundle{}, fmt.Errorf("%s needs both %s and %s", path, bundleDaemon, bundleCore)
 	case b.coreSHA != pinnedCore:
 		return bundle{}, fmt.Errorf("%s carries core %s, and this build pins %s. Run the bundle's own sidegated", path, b.coreSHA, pinnedCore)
+	case fileSHA(self) != b.daemonSHA:
+		return bundle{}, fmt.Errorf("%s carries sidegated %s, and this is %s. Run the bundle's own sidegated", path, short(b.daemonSHA), self)
 	}
 	return b, nil
 }
@@ -783,15 +790,11 @@ func waitAnswering(ctx context.Context, dataDir, release string, limit time.Dura
 }
 
 // installedOther is install's refusal over another release, in versions and the command that works: a newer
-// release is update's, and anything else is the bundle's own upgrade. A sidegated that isn't the bundle's
-// own can't say the bundle's version.
-func installedOther(request LifecycleRequest, installed string, from bundle) error {
-	is, this := daemon.Build{Version: "release " + installed}, daemon.Build{Version: "release " + from.release()}
+// release is update's, and anything else is the bundle's own upgrade.
+func installedOther(request LifecycleRequest, installed string) error {
+	is, this := daemon.Build{Version: "release " + installed}, request.Build
 	if said, err := daemon.VersionOf(context.Background(), filepath.Join(daemon.ReleaseDir(request.DataDir, installed), bundleDaemon)); err == nil {
 		is = said
-	}
-	if fileSHA(request.recoveryBinary) == from.daemonSHA {
-		this = request.Build
 	}
 	says := fmt.Sprintf("sidegate %s is installed, and this is %s.", is.Version, this.Version)
 	if this.Supersedes(is) {
@@ -806,12 +809,12 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 	var from bundle
 	if request.BundlePath != "" {
 		var err error
-		if from, err = inspectBundle(request.BundlePath); err != nil {
+		if from, err = inspectBundle(request.BundlePath, request.recoveryBinary); err != nil {
 			return plan, err
 		}
 		plan.Release = from.release()
 		if installed != "" && installed != plan.Release {
-			return plan, installedOther(request, installed, from)
+			return plan, installedOther(request, installed)
 		}
 	} else if installed == "" {
 		return plan, errors.New("nothing is installed yet, so install needs --bundle")
@@ -939,9 +942,10 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 type switchBase struct {
 	prior     string
 	record    rollbackRecord
-	kept      []byte // The earlier record's bytes.
-	unparsed  bool   // They aren't a record.
-	takenOver bool   // They are one whose switch began, and goes on under this upgrade.
+	kept      []byte          // The earlier record's bytes.
+	unparsed  bool            // They aren't a record.
+	takenOver bool            // They are one whose switch began, and goes on under this upgrade.
+	answered  *rollbackRecord // They are one whose candidate answered, which this upgrade keeps first.
 	live      liveCore
 	running   liveCore
 	staleEnv  bool // The core runs without the environment its unit gives it now, so the switch restarts it.
@@ -949,8 +953,9 @@ type switchBase struct {
 
 // readSwitchBase reads what the journal and the core's process say. A journal a kill left once its switch
 // began names the release that last answered, so it stays and this switch adds its candidate, and takes
-// over a put-back it began. One that ended is a switch whose release answered, and that release is prior.
-// One whose switch never began is a plan nobody carried out, and nothing of it stands. One whose bytes
+// over a put-back it began. One that ended, or whose candidate answered, is a switch whose release
+// answered, and that release is prior: what was written under it is the state to keep. One whose switch
+// never began is a plan nobody carried out, and nothing of it stands. One whose bytes
 // don't parse says nothing, so what is current is prior. One whose bytes can't be read may say anything,
 // so nothing goes past it.
 func readSwitchBase(ctx context.Context, dataDir, proc string, state installation) (switchBase, error) {
@@ -963,7 +968,10 @@ func readSwitchBase(ctx context.Context, dataDir, proc string, state installatio
 		base.kept = kept
 		earlier, err := parseRecord(dataDir, kept)
 		base.unparsed = err != nil
-		if base.takenOver = !base.unparsed && !earlier.Phase.ended() && earlier.began(dataDir); base.takenOver {
+		if !base.unparsed && earlier.answered(dataDir) {
+			base.answered, base.kept = &earlier, nil
+		}
+		if base.takenOver = !base.unparsed && base.answered == nil && !earlier.Phase.ended() && earlier.began(dataDir); base.takenOver {
 			if base.prior = earlier.prior(dataDir); base.prior == "" {
 				return base, errors.New("an install was cut short before its daemon answered; run install again")
 			}
@@ -1006,7 +1014,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	if installed == "" {
 		return LifecyclePlan{}, errors.New("nothing is installed; use install")
 	}
-	from, err := inspectBundle(request.BundlePath)
+	from, err := inspectBundle(request.BundlePath, request.recoveryBinary)
 	if err != nil {
 		return LifecyclePlan{}, err
 	}
@@ -1046,6 +1054,15 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	if link, err := os.Readlink(filepath.Join(dataDir, "current", bundleCore)); err == nil {
 		coreLive = filepath.Join(daemon.ReleaseDir(dataDir, installed), link) == core
 	}
+	if earlier := base.answered; earlier != nil {
+		plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("keep release %s, which answered since its switch: say landed, then forget the switch", earlier.candidate()), func(context.Context) error {
+			return earlier.end(dataDir, phaseCommitted)
+		}})
+	}
+	room := roomFor(dataDir, request.recoveryBinary, from)
+	plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("check %s has %s free: the release's binaries, the journal's sidegated, and three times state.db with its WAL", dataDir, mib(room)), func(context.Context) error {
+		return hasRoom(dataDir, room)
+	}})
 	if !placedLive {
 		plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("unpack release %s beside %s", plan.Release, installed), func(context.Context) error { return from.place(dataDir, !coreLive) }})
 	}
@@ -1069,8 +1086,8 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 				errs = append(errs, remember(record.Units, filepath.Join(request.unitDir, name)))
 			}
 			if !takenOver {
-				// A copy of state.db only a switch under this record may put back.
-				errs = append(errs, daemon.RemoveIfPresent(journalState(dataDir)))
+				// A copy of state.db only a switch under this record may put back, and an answer only its own.
+				errs = append(errs, daemon.RemoveIfPresent(journalState(dataDir)), daemon.RemoveIfPresent(answeredMark(dataDir)))
 			}
 			if err := errors.Join(errs...); err != nil {
 				return err
@@ -1110,10 +1127,15 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		_, err := daemon.RunTool(ctx, "systemctl", "restart", daemonUnitName)
 		return err
 	}
+	stop := func(ctx context.Context) error {
+		_, err := daemon.RunTool(ctx, "systemctl", "stop", daemonUnitName)
+		return err
+	}
 	// Each daemon starts on its own release's state.db: the candidate once the journal has a copy of what
-	// the prior release left, and the prior release on that copy again.
+	// the prior release left, taken before current names the candidate, so no start of the daemon systemd
+	// had pending can run it first, and the prior release on that copy again.
 	stopped := func(ctx context.Context, between func(context.Context, string) error) error {
-		if _, err := daemon.RunTool(ctx, "systemctl", "stop", daemonUnitName); err != nil {
+		if err := stop(ctx); err != nil {
 			return err
 		}
 		if err := between(ctx, dataDir); err != nil {
@@ -1125,6 +1147,12 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		return func(ctx context.Context) error { return waitAnswering(ctx, dataDir, release, request.answering) }
 	}
 	plan.boundary = len(plan.steps)
+	plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("stop %s, and keep a copy of state.db as release %s left it", daemonUnitName, prior), func(ctx context.Context) error {
+		if err := stop(ctx); err != nil {
+			return err
+		}
+		return keepState(ctx, dataDir)
+	}})
 	switch {
 	case placedLive:
 		plan.steps = append(plan.steps, place)
@@ -1135,9 +1163,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		lifecycleStep{fmt.Sprintf("make release %s current", plan.Release), func(context.Context) error { return setCurrent(dataDir, plan.Release) }},
 		lifecycleStep{"rewrite the units", func(ctx context.Context) error { return writeUnits(ctx, request) }},
 		lifecycleStep{"forget that nginx refused the hook, if it did, so the new daemon tries it again at once", func(context.Context) error { return daemon.ForgetHookRefusal(dataDir) }},
-		lifecycleStep{fmt.Sprintf("restart %s only, keeping a copy of state.db as release %s left it once it stops. It adopts the running core and its gates, and puts the hook right", daemonUnitName, prior), func(ctx context.Context) error {
-			return stopped(ctx, keepState)
-		}},
+		lifecycleStep{fmt.Sprintf("restart %s only. It adopts the running core and its gates, and puts the hook right", daemonUnitName), restart},
 		lifecycleStep{fmt.Sprintf("wait for release %s to answer on its socket", plan.Release), answers(plan.Release)},
 	)
 	sayCore := fmt.Sprintf("restart the core onto core %s if it runs another or lacks the environment its unit gives it now. None had to run before, so none is waited for", short(from.coreSHA))
@@ -1165,18 +1191,18 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	// Past the boundary nothing is judged by how it looks: systemd may have restarted the daemon on
 	// its own, or still hold units its files no longer show, so every step runs. Only the core's
 	// restart reads what runs, since restarting a core that runs the right binary drops every flow.
-	// The core is waited for last, since until the old daemon is back the new one may still be what
-	// keeps it from staying up.
+	// The core is put back once the old daemon answers, so it never starts on the configuration the new
+	// one left, and waited for last, since until then the new one may still be what keeps it from staying up.
 	plan.rollback = []lifecycleStep{
 		{fmt.Sprintf("put back all the record holds, current first: current names release %s, its core link and the units as they were", prior), func(context.Context) error { return putBack(dataDir) }},
 		{"reload systemd's units", reloadUnits},
-		{fmt.Sprintf("put the core back on release %s's core: restart it if it runs another, start it if it was required and runs no more", prior), func(ctx context.Context) error {
-			return coreBack(ctx, dataDir, request.proc)
-		}},
 		{fmt.Sprintf("restart %s on release %s, whether or not it runs, with state.db put back as it left it once it stops", daemonUnitName, prior), func(ctx context.Context) error {
 			return stopped(ctx, restoreState)
 		}},
 		{fmt.Sprintf("wait for release %s to answer on its socket", prior), answers(prior)},
+		{fmt.Sprintf("put the core back on release %s's core: restart it if it runs another, start it if it was required and runs no more", prior), func(ctx context.Context) error {
+			return coreBack(ctx, dataDir, request.proc, true)
+		}},
 		{"wait for a core that was required to stay up", func(ctx context.Context) error {
 			return waitCoreBack(ctx, dataDir, request.proc, request.steady)
 		}},
@@ -1395,6 +1421,7 @@ func Status(ctx context.Context, dataDir string, out io.Writer) {
 		release = "none"
 	}
 	fmt.Fprintf(out, "release %s\n", release)
+	fmt.Fprintln(out, journalStatus(dataDir))
 	for _, unit := range []string{daemonUnitName, gateway.CoreUnitName} {
 		enabled, _ := daemon.RunTool(ctx, "systemctl", "is-enabled", unit)
 		active, _ := daemon.RunTool(ctx, "systemctl", "is-active", unit)
@@ -1418,3 +1445,63 @@ func firstLine(text string) string {
 	line, _, _ := strings.Cut(text, "\n")
 	return line
 }
+
+// journalStatus says what switch the journal holds open, if any, and what owns it next.
+func journalStatus(dataDir string) string {
+	if _, err := os.Stat(journalDir(dataDir)); errors.Is(err, os.ErrNotExist) {
+		return "switch: none unfinished"
+	}
+	record, err := readRecord(dataDir)
+	if err != nil {
+		return fmt.Sprintf("switch: unfinished, and its record can't be read: %v", err)
+	}
+	from := "no release"
+	if prior := record.prior(dataDir); prior != "" {
+		from = "release " + prior
+	}
+	said := fmt.Sprintf("switch: from %s to release %s, %s", from, record.candidate(), record.Phase)
+	if record.answered(dataDir) {
+		said += ", and release " + record.candidate() + " answered: its daemon or the next start keeps it"
+	}
+	return fmt.Sprintf("%s. %s recover finishes it", said, journalBinary(dataDir))
+}
+
+// roomFor is what an upgrade from b writes to the data dir at most: the release's daemon, its core unless
+// one is there, the journal's copy of this sidegated, and for state.db with its WAL the journal's copy, the
+// candidate's migration and its WAL.
+func roomFor(dataDir, self string, b bundle) uint64 {
+	size := func(path string) uint64 {
+		if info, err := os.Stat(path); err == nil {
+			return uint64(info.Size())
+		}
+		return 0
+	}
+	need := uint64(b.daemonSize) + size(self)
+	if _, err := os.Stat(filepath.Join(coreDir(dataDir, b.coreSHA), bundleCore)); err != nil {
+		need += uint64(b.coreSize)
+	}
+	state := daemon.StatePath(dataDir)
+	return need + 3*(size(state)+size(state+"-wal"))
+}
+
+func hasRoom(dataDir string, need uint64) error {
+	free, err := freeSpace(dataDir)
+	if err != nil {
+		return err
+	}
+	if free < need {
+		return fmt.Errorf("%s has %s free, and this upgrade needs %s", dataDir, mib(free), mib(need))
+	}
+	return nil
+}
+
+// freeSpace is the room on the filesystem that holds path, beyond the blocks it keeps for root alone.
+func freeSpace(path string) (uint64, error) {
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(path, &fs); err != nil {
+		return 0, err
+	}
+	return uint64(fs.Bavail) * uint64(fs.Bsize), nil
+}
+
+func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }

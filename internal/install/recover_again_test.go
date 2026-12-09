@@ -589,7 +589,9 @@ func TestARestoredReleaseFailsOnlyOnceItWasStarted(t *testing.T) {
 }
 
 // A recovery cut after it restarted the old core, and before that core had stayed up, owes the wait
-// again: with the old core exiting over and over, no run says all of it is back.
+// again. A core that then keeps exiting runs on the configuration the candidate left, which the old
+// release's daemon hasn't rewritten yet (W14): the recovery stops it for that daemon to start, rather
+// than call the put-back failed, and the put-back is said once that daemon answers.
 func TestARecoveryCutInItsWaitForTheCoreOwesIt(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
@@ -622,20 +624,13 @@ func TestARecoveryCutInItsWaitForTheCoreOwesIt(t *testing.T) {
 	}
 	os.Remove(r.outcomeFile())
 
-	flaps := filepath.Join(r.root, "core-flaps")
-	os.WriteFile(flaps, nil, 0o644)
-	if out, err := r.recover(); err == nil {
-		t.Errorf("recover says a core that keeps exiting is back:\n%s", out)
-	}
-	if err := confirmPutBack(r.data, r.lockPath(), &one); err != nil {
-		t.Fatal(err)
-	}
-	if ended := r.readOutcome(); ended.Outcome != outcomePutBackFailed || r.journalGone() {
-		t.Errorf("over a core that keeps exiting it said %+v, its journal gone %v", ended, r.journalGone())
-	}
-	os.Remove(flaps)
+	os.WriteFile(filepath.Join(r.root, "core-flaps"), nil, 0o644)
+	r.clearCalls()
 	if out, err := r.recover(); err != nil {
-		t.Fatalf("recover once the core stays up: %v\n%s", err, out)
+		t.Fatalf("recover over a core that keeps exiting: %v\n%s", err, out)
+	}
+	if !strings.Contains(r.callLog(), "systemctl stop "+gateway.CoreUnitName) {
+		t.Errorf("a core that keeps exiting was left running:\n%s", r.callLog())
 	}
 	r.wantPutBack(one, oldCore, units)
 }

@@ -141,14 +141,29 @@ func (r *installRig) release(daemon string) string {
 	return r.bundle(daemon, map[string][]byte{bundleDaemon: []byte(daemon), bundleCore: r.coreBytes})
 }
 
+// request is run by the bundle's own sidegated, or with no bundle by the rig's recovery binary.
 func (r *installRig) request(action Action, bundle string) LifecycleRequest {
 	return LifecycleRequest{Action: action, DataDir: r.data, BundlePath: bundle, unitDir: r.units, hookDir: r.hooks, syncer: r.syncer, proc: filepath.Join(r.root, "proc"), lockPath: r.lockPath(),
 		teardown: func(context.Context, daemon.Bootstrap) error { r.tornDown++; return nil }, coreNeeded: r.coreNeeded, answering: 50 * time.Millisecond,
-		steady: steadiness{settle: 20 * time.Millisecond, limit: 200 * time.Millisecond}, recoveryBinary: r.recoveryBinary()}
+		steady: steadiness{settle: 20 * time.Millisecond, limit: 200 * time.Millisecond}, recoveryBinary: r.own(bundle)}
 }
 
 // recoveryBinary stands in for the sidegated a journal carries.
 func (r *installRig) recoveryBinary() string { return filepath.Join(r.root, "recovery-sidegated") }
+
+// own is the bundle's own sidegated, unpacked as the owner runs it from the tarball. A path that holds no
+// bundle's has none, and the rig's recovery binary runs it.
+func (r *installRig) own(bundle string) string {
+	r.t.Helper()
+	path := filepath.Join(r.root, "own-sidegated", filepath.Base(bundle))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		r.t.Fatal(err)
+	}
+	if bundle == "" || (Installer{}).UnpackDaemon(bundle, path) != nil {
+		return r.recoveryBinary()
+	}
+	return path
+}
 
 func (r *installRig) lockPath() string { return filepath.Join(r.root, "lifecycle.lock") }
 
@@ -905,6 +920,7 @@ func TestAKillWhileKeepingTheNewReleaseKeepsIt(t *testing.T) {
 				t.Errorf("the journal outlived the recovery: %v", err)
 			}
 			request.BundlePath = r.release("broken")
+			request.recoveryBinary = r.own(request.BundlePath)
 			_, out, err := r.run(request)
 			if err == nil || !strings.Contains(err.Error(), "Release "+r.releaseOf("two")+" is back and answers") {
 				t.Fatalf("the next upgrade, whose daemon doesn't answer: %v\n%s", err, out)
@@ -916,7 +932,8 @@ func TestAKillWhileKeepingTheNewReleaseKeepsIt(t *testing.T) {
 
 func (r *installRig) releaseOf(daemon string) string {
 	r.t.Helper()
-	b, err := inspectBundle(r.release(daemon))
+	bundle := r.release(daemon)
+	b, err := inspectBundle(bundle, r.own(bundle))
 	if err != nil {
 		r.t.Fatal(err)
 	}

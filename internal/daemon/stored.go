@@ -12,14 +12,16 @@ import (
 // What the installer reads of state.db while no daemon may run on it.
 
 // storedState reads state.db, and is empty where there is none. It reads a copy: opening the file
-// itself would migrate it, and a switch keeps state.db as the release it replaces left it.
+// itself would migrate it, and a switch keeps state.db as the release it replaces left it. The copy goes
+// beside the file, on the filesystem whose room an upgrade checks, not in a temporary directory that may
+// be small, held in memory, or missing.
 func storedState(ctx context.Context, dataDir string) (durableState, world, error) {
 	if _, err := os.Stat(StatePath(dataDir)); errors.Is(err, os.ErrNotExist) {
 		return durableState{}, world{}, nil
 	} else if err != nil {
 		return durableState{}, world{}, err
 	}
-	dir, err := os.MkdirTemp("", "sidegate-state-")
+	dir, err := os.MkdirTemp(dataDir, ".state-copy-")
 	if err != nil {
 		return durableState{}, world{}, err
 	}

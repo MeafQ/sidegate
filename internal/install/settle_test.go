@@ -222,7 +222,7 @@ func TestAnInstallOverAnotherReleaseSaysHowToMove(t *testing.T) {
 		"newer":                      {"v0.0.1\n" + address, "v0.0.2", true, "sidegate v0.0.1 is installed, and this is v0.0.2. Update it: %s update --yes"},
 		"older":                      {"v0.0.2\n" + address, "v0.0.1", true, "sidegate v0.0.2 is installed, and this is v0.0.1. To change to it, run upgrade --bundle with the bundle's own sidegated"},
 		"over a checkout":            {"dev-1234", "v0.0.1", true, "sidegate dev-1234 is installed, and this is v0.0.1. To change to it, run upgrade --bundle with the bundle's own sidegated"},
-		"not the bundle's own":       {"v0.0.1\n" + address, "v0.0.2", false, "sidegate v0.0.1 is installed, and this is release "},
+		"not the bundle's own":       {"v0.0.1\n" + address, "v0.0.2", false, "Run the bundle's own sidegated"},
 		"a daemon that says nothing": {"", "v0.0.2", true, "sidegate release "},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -231,9 +231,8 @@ func TestAnInstallOverAnotherReleaseSaysHowToMove(t *testing.T) {
 			r.mustRun(r.request(Install, r.bundle("installed", map[string][]byte{bundleDaemon: []byte(script), bundleCore: r.coreBytes})))
 			request := r.request(Install, r.release("next"))
 			request.Build = daemon.Build{Version: c.this, Releases: address}
-			if c.own {
-				request.recoveryBinary = filepath.Join(r.root, "own")
-				os.WriteFile(request.recoveryBinary, []byte("next"), 0o755)
+			if !c.own {
+				request.recoveryBinary = r.recoveryBinary()
 			}
 			before := r.tree()
 			err := RunLifecycle(context.Background(), request)
