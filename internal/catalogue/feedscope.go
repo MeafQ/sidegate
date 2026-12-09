@@ -30,11 +30,22 @@ func feedRefusal(hops []domain.Hop) (rejection, bool) {
 	return rejection{}, false
 }
 
-// publicHost reports whether the core would dial host on the internet. Xray strips brackets and spaces
-// from an address and reads a literal IP, else a name; a name starting with / or @ is a Unix socket, and
-// one starting with env: is read from its environment. localhost names are loopback by definition.
+// publicHost reports whether the core would dial host on the internet. Xray strips one pair of brackets
+// and outer spaces from an address and reads a literal IP, else a name; a name starting with / or @ is a
+// Unix socket, and one starting with env: is read from its environment. An empty name dials the gateway
+// itself, and a name holding brackets, a zone or a space can reach the dialer as a literal, so none of
+// them is a public host. localhost names are loopback by definition, and a name whose last label is a
+// number is an IPv4 address to a resolver that reads one the way inet_aton does.
 func publicHost(host string) bool {
-	host = strings.TrimFunc(host, func(r rune) bool { return r == '[' || r == ']' || unicode.IsSpace(r) })
+	host = strings.TrimSpace(host)
+	if len(host) >= 2 && host[0] == '[' && host[len(host)-1] == ']' {
+		host = host[1 : len(host)-1]
+	}
+	if host == "" || strings.IndexFunc(host, func(r rune) bool {
+		return r == '[' || r == ']' || r == '%' || unicode.IsSpace(r) || unicode.IsControl(r)
+	}) >= 0 {
+		return false
+	}
 	name := strings.ToLower(strings.TrimSuffix(host, "."))
 	switch {
 	case strings.HasPrefix(host, "/"), strings.HasPrefix(host, "@"), strings.HasPrefix(name, "env:"),
@@ -43,7 +54,7 @@ func publicHost(host string) bool {
 	}
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
-		return true
+		return !numericLabel(name[strings.LastIndexByte(name, '.')+1:])
 	}
 	return ip.Zone() == "" && publicIP(ip.Unmap())
 }
@@ -62,6 +73,15 @@ func publicIP(ip netip.Addr) bool {
 		return publicIP(netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}))
 	}
 	return true
+}
+
+// numericLabel reports a label inet_aton reads as a number: decimal, octal, or hex after 0x.
+func numericLabel(label string) bool {
+	digits := strings.TrimPrefix(label, "0x")
+	hex := len(digits) < len(label)
+	return (hex || digits != "") && strings.IndexFunc(digits, func(r rune) bool {
+		return !('0' <= r && r <= '9' || hex && 'a' <= r && r <= 'f')
+	}) < 0
 }
 
 func inAny(ip netip.Addr, prefixes []netip.Prefix) bool {

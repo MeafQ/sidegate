@@ -83,11 +83,19 @@ var b13NonPublic = []string{
 	"2002:7f00:1::1", "2002:c0a8:101::1",
 	"localhost", "LOCALHOST.", "api.localhost",
 	"/run/sidegate/xray.sock", " /tmp/x", "@xray-api", "env:HOME",
+	// Empty once trimmed: Xray dials ":port", the gateway itself.
+	" ", "\t", "[]", "[ ]",
+	// A zone of spaces, or brackets inside brackets, reach the dialer as a loopback or LAN literal.
+	" [::ffff:127.0.0.1% ] ", "[[::ffff:127.0.0.1% ]]", " [::1% ] ", "[[::1% ]]", " [::ffff:192.168.1.1% ] ", " [fc00::1% ] ",
+	"[::1%]", "[[1.1.1.1]]", "b.example\t.net", "b.example .net",
+	// Numbers a resolver reading addresses as inet_aton does takes for 127.0.0.1.
+	"2130706433", "0x7f000001", "127.1", "0177.0.0.1", "0x7f.0.0.1", "127.0.0.1.", "a.0x7f",
 }
 
 // b13Public routes out the WAN, documentation space among it.
 var b13Public = []string{"1.1.1.1", "8.8.8.8", "100.128.0.1", "172.32.0.1", "192.0.2.1", "198.51.100.7", "203.0.113.9",
-	"[2606:4700:4700::1111]", "2a00:1450:4001::64", "2001:db8::1", "2002:101:101::1", "b.example.net", "localhost.example.net"}
+	"[2606:4700:4700::1111]", " [2606:4700::1] ", "1.1.1.1 ", "2a00:1450:4001::64", "2001:db8::1", "2002:101:101::1", "b.example.net",
+	"localhost.example.net", "1.example.net", "0x7f.example.net", "xn--80ak6aa92e.com", "abc.0xg"}
 
 // TestB13FeedRefusesNonPublicAddresses is C12: a hostile feed's server at the core's own API, or a
 // LAN host, must not be dialed by the root core when it probes the server.
