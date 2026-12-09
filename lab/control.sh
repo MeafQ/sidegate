@@ -54,7 +54,7 @@ expect() {
 
 now_iso() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
 exit_ip() { $LAN curl -s -m "${2:-3}" "http://$1/ip"; }
-exit_of() { local ip; ip=$(exit_ip "$1"); echo "${SRV[$ip]:-none}"; }
+exit_of() { local ip; ip=$(exit_ip "$1"); [ -n "$ip" ] && echo "${SRV[$ip]:-none}" || echo none; }
 link_up() { [ $(( $(cat "/sys/class/net/$1/flags" 2>/dev/null || echo 0) & 1 )) -eq 1 ] && echo up || echo down; }
 view() { jq -r "$1" "$RUN_DIR/view.json"; }
 slot_field() { view ".slots[] | select(.id == \"$1\") | $2"; }
@@ -472,12 +472,18 @@ apply_world() {
   return $rc
 }
 
-# client_sync plays UniFi's part: its VPN Client takes the keys the daemon generated.
+# client_sync plays UniFi's part: its VPN Client takes the keys and tunnel address the daemon generated.
 client_sync() {
-  local slot=$1 n=$2 old private hostPublic endpoint
+  local slot=$1 n=$2 old private hostPublic endpoint address cur
   private=$(jq -r --arg s "$slot" '.[$s].private' "$RUN_DIR/clients.json")
   hostPublic=$(jq -r --arg s "$slot" '.[$s].hostPublic' "$RUN_DIR/clients.json")
   endpoint=$(jq -r --arg s "$slot" '.[$s].endpoint' "$RUN_DIR/clients.json")
+  address=$(jq -r --arg s "$slot" '.[$s].address' "$RUN_DIR/clients.json")
+  ip addr replace "$address/32" dev "wgclt$n"
+  for cur in $(ip -4 -o addr show dev "wgclt$n" | awk '{print $4}'); do
+    [ "$cur" = "$address/32" ] || ip addr del "$cur" dev "wgclt$n"
+  done
+  ip route replace default dev "wgclt$n" table "18$n"
   for old in $(wg show "wgclt$n" peers); do wg set "wgclt$n" peer "$old" remove; done
   wg set "wgclt$n" private-key <(echo "$private") peer "$hostPublic" endpoint "$endpoint" allowed-ips 0.0.0.0/0 persistent-keepalive 25
 }

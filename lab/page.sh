@@ -245,17 +245,22 @@ step_status() {
 # step_connect plays UniFi's part with the lab's wgclt1, from the keys the daemon stored,
 # as a real VPN Client would hold them. It proves the tunnel and what crosses it.
 step_connect() {
-  local keys private public port before after
+  local keys private public port address cur before after
   keys=$(python3 - "$LAB_HOME/$STATE_DB" "$2" <<'PY'
-import json, sqlite3, sys
+import ipaddress, json, sqlite3, sys
 db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
 a = json.loads(db.execute("SELECT allocation FROM slots WHERE id=?", (sys.argv[2],)).fetchone()[0])
 k = a["keys"]
 secret = db.execute("SELECT value FROM secrets WHERE ref=?", (k["ClientPrivate"],)).fetchone()[0]
-print(secret, k["HostPublic"], a["peerPort"])
+print(secret, k["HostPublic"], a["peerPort"], ipaddress.ip_network(a["tunnel"])[2])
 PY
   ) || { fail "couldn't read the slot's keys"; return; }
-  read -r private public port <<<"$keys"
+  read -r private public port address <<<"$keys"
+  ip addr replace "$address/32" dev wgclt1
+  for cur in $(ip -4 -o addr show dev wgclt1 | awk '{print $4}'); do
+    [ "$cur" = "$address/32" ] || ip addr del "$cur" dev wgclt1
+  done
+  ip route replace default dev wgclt1 table 181
   for old in $(wg show wgclt1 peers); do wg set wgclt1 peer "$old" remove; done
   wg set wgclt1 private-key <(echo "$private") peer "$public" endpoint "127.0.0.1:$port" allowed-ips 0.0.0.0/0 persistent-keepalive 25
   unset private keys
