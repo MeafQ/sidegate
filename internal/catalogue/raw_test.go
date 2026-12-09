@@ -273,6 +273,9 @@ func TestEveryFixtureFileIsCovered(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range files {
+		if f.IsDir() {
+			continue
+		}
 		if _, ok := rawFixtures[f.Name()]; !ok {
 			t.Errorf("testdata/%s has no round trip", f.Name())
 		}
