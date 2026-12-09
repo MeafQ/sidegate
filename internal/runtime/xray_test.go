@@ -72,7 +72,7 @@ func decode(t *testing.T, b []byte) map[string]any {
 
 func TestRenderFailsClosedAndPinsEachSlotToItsSelection(t *testing.T) {
 	plan := labCorePlan(t)
-	b, err := render(plan)
+	b, err := render(plan, testSockets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestRenderFailsClosedAndPinsEachSlotToItsSelection(t *testing.T) {
 
 func TestProbeUsersRouteToTheirOwnOutbound(t *testing.T) {
 	plan := labCorePlan(t)
-	config := decode(t, must(render(plan)))
+	config := decode(t, must(render(plan, testSockets)))
 	var probe map[string]any
 	for _, in := range config["inbounds"].([]any) {
 		if in.(map[string]any)["tag"] == probeTag {
@@ -337,7 +337,7 @@ func TestRenderEveryProtocolPassesXray(t *testing.T) {
 	add("http", domain.HTTPConnect, "", "", "", "", domain.Transport{Kind: domain.TCP}, domain.TLS{})
 	add("hysteria2", domain.Hysteria2, "secret", "", "", "", domain.Transport{Kind: domain.Hysteria, Salamander: domain.NewSecret("obfs")},
 		domain.TLS{Enabled: true, ServerName: "x.example", PinnedCertSHA256: []string{pin}})
-	b, err := render(corePlan{Servers: servers, Probes: probes})
+	b, err := render(corePlan{Servers: servers, Probes: probes}, testSockets)
 	if err != nil {
 		t.Fatal(err)
 	}

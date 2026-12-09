@@ -304,7 +304,7 @@ func (h *pageDaemon) seed(app *App) {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	allocation, err := domain.Allocate(nil, keys)
+	allocation, err := domain.Allocate(nil, nil, keys)
 	if err != nil {
 		h.t.Fatal(err)
 	}

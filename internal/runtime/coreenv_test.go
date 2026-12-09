@@ -83,35 +83,24 @@ func TestACoreWithoutTheAssetEnvironmentIsOutdated(t *testing.T) {
 }
 
 // A core without the asset environment is restarted once a plan routes by rules, so it starts on the
-// unit systemd holds now, and only once in a runtime's life however its unit reads after. A plan without
-// rules leaves it running.
+// unit systemd holds now, and only once in a runtime's life however its unit reads after.
 func TestACoreWithoutTheAssetEnvironmentRestartsOnceForRules(t *testing.T) {
 	rule := coreRule{ID: "r1", Digest: strings.Repeat("ab", 32), Domains: []string{"domain:example.com"}}
-	for name, c := range map[string]struct {
-		slot     coreSlot
-		restarts int
-	}{
-		"rules":    {coreSlot{ID: "slot1", Port: 12341, Selection: domain.Direct(), Rules: []coreRule{rule}}, 1},
-		"no rules": {coreSlot{ID: "slot1", Port: 12341, Selection: domain.Direct()}, 0},
-	} {
-		t.Run(name, func(t *testing.T) {
-			x, calls := envCore(t, "PATH=/usr/bin\x00")
-			cp := corePlan{Slots: []coreSlot{c.slot}}
-			p := passOn(x)
-			ctx := context.Background()
-			var steps []string
-			for range 2 {
-				_, did, _ := p.reconcile(ctx, cp, p.read(ctx, cp), false)
-				steps = append(steps, did...)
-			}
-			raw, _ := os.ReadFile(calls)
-			if n := strings.Count(string(raw), "restart "+CoreUnitName); n != c.restarts {
-				t.Errorf("two passes restarted the core %d times, want %d:\n%s", n, c.restarts, raw)
-			}
-			if n := strings.Count(strings.Join(steps, "\n"), coreRestartStep); n != c.restarts {
-				t.Errorf("two passes report %v, want %d restarts", steps, c.restarts)
-			}
-		})
+	x, calls := envCore(t, "PATH=/usr/bin\x00")
+	cp := corePlan{Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Direct(), Rules: []coreRule{rule}}}}
+	p := passOn(x)
+	ctx := context.Background()
+	var steps []string
+	for range 2 {
+		_, did, _ := p.reconcile(ctx, cp, p.read(ctx, cp), false)
+		steps = append(steps, did...)
+	}
+	raw, _ := os.ReadFile(calls)
+	if n := strings.Count(string(raw), "restart "+CoreUnitName); n != 1 {
+		t.Errorf("two passes restarted the core %d times, want 1:\n%s", n, raw)
+	}
+	if n := strings.Count(strings.Join(steps, "\n"), coreRestartStep); n != 1 {
+		t.Errorf("two passes report %v, want 1 restart", steps)
 	}
 }
 

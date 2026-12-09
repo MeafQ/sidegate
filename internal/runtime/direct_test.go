@@ -27,7 +27,7 @@ func TestADirectSlotTakesTheCoreWithNoServer(t *testing.T) {
 
 func TestTheCoreSendsADirectSlotToTheWAN(t *testing.T) {
 	want := corePlan{Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Direct()}}}
-	config := decode(t, must(render(want)))
+	config := decode(t, must(render(want, testSockets)))
 	outbounds := config["outbounds"].([]any)
 	if first := outbounds[0].(map[string]any); first["tag"] != blockTag {
 		t.Fatalf("first outbound %v: a routing miss must stay blocked, not reach the WAN", first)
@@ -108,7 +108,7 @@ func TestTheCoreDropsABlockedSlotsTraffic(t *testing.T) {
 	if len(cp.Slots) != 1 || !cp.Slots[0].Selection.IsBlocked() {
 		t.Fatalf("slots %+v: a blocked slot keeps its inbound, so its tunnel stays up and drops", cp.Slots)
 	}
-	config := decode(t, must(render(cp)))
+	config := decode(t, must(render(cp, testSockets)))
 	balancers := config["routing"].(map[string]any)["balancers"].([]any)
 	if got := toStrings(balancers[0].(map[string]any)["selector"]); !slices.Equal(got, []string{blockTag}) {
 		t.Errorf("selector %v, want the blackhole", got)

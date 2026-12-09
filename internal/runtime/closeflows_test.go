@@ -181,7 +181,7 @@ func TestEachSlotInboundCarriesItsOwnMark(t *testing.T) {
 		workerTarget(workerSlot("slot1", 1), domain.Serving(server), Passage{}), workerTarget(workerSlot("slot2", 2), domain.Direct(), Passage{}),
 	}}
 	marks := map[string]any{}
-	for _, in := range renderInbounds(w.corePlan(plan, backoffStart, nil)) {
+	for _, in := range renderInbounds(w.corePlan(plan, backoffStart, nil), testSockets) {
 		if stream, ok := in["streamSettings"].(obj); ok {
 			tag := in["tag"].(string)
 			marks[tag] = stream["sockopt"].(obj)["mark"]

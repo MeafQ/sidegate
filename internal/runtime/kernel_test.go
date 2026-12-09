@@ -488,15 +488,15 @@ func TestWhileTheCoreRunsOnlyRootReachesItsListeners(t *testing.T) {
 	k := &kernel{}
 	output := ownedChains[3]
 	probesOnly := k.render(kernelWant{core: true})
-	if want := append([]string{"-A sidegate-output -d 127.0.0.1/32 -o lo -p tcp -m multiport --dports 10085,10086 -m owner --uid-owner 1-4294967294 -j REJECT --reject-with tcp-reset"}, markGuard("iptables", nil)...); !slices.Equal(probesOnly.chains[output], want) {
-		t.Errorf("a core with no slots guards %q", probesOnly.chains[output])
+	if want := markGuard("iptables", nil); !slices.Equal(probesOnly.chains[output], want) {
+		t.Errorf("a core with no slots guards %q, want its marks' guard alone: its API and probe are sockets only root reaches", probesOnly.chains[output])
 	}
 	if len(probesOnly.links) != 0 || len(probesOnly.rules) != 0 || len(probesOnly.routes) != 0 {
 		t.Error("a core with no slots got slot plumbing")
 	}
 	slots := k.render(kernelWant{slots: []plumbing{labPlumbing(2, true), labPlumbing(1, true)}, core: true})
 	guard := slots.chains[output][:2]
-	if !strings.Contains(guard[0], "-p tcp -m multiport --dports 10085,10086,12341,12342 ") ||
+	if !strings.Contains(guard[0], "-p tcp -m multiport --dports 12341,12342 ") ||
 		!strings.Contains(guard[1], "-p udp -m multiport --dports 12341,12342 ") {
 		t.Errorf("guard %q", guard)
 	}

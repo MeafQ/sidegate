@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -135,11 +135,6 @@ func (p corePlan) empty() bool {
 	return len(p.Slots) == 0 && len(p.Probes) == 0 && len(p.Draining) == 0 && len(p.Waiting) == 0
 }
 
-// ruled says a slot of the plan routes by rules, whose assets the core loads from XRAY_LOCATION_ASSET.
-func (p corePlan) ruled() bool {
-	return slices.ContainsFunc(p.Slots, func(s coreSlot) bool { return len(s.Rules) > 0 })
-}
-
 // coreObservation is read back from the unit and the API; nothing in it is
 // copied from a plan.
 type coreObservation struct {
@@ -154,7 +149,11 @@ type coreObservation struct {
 	Outdated     bool                         // The core isn't the pinned binary, or runs without the environment its unit gives it now.
 	Versions     CoreVersions
 
-	staleEnv bool // An older unit started it without XRAY_LOCATION_ASSET, so it can't load the rule assets.
+	// staleEnv says an older unit started it: without XRAY_LOCATION_ASSET, so it can't load the rule assets,
+	// and on the loopback API v0.1.0 rendered, which this daemon never dials.
+	staleEnv bool
+	// elsewhere says it runs but listens where this daemon never dials, so only a restart reaches it.
+	elsewhere bool
 
 	state     unitState
 	checks    map[domain.SlotID]check
@@ -186,17 +185,60 @@ func (s unitState) stopped() bool { return s == unitInactive || s == unitFailed 
 func (s unitState) changing() bool { return s == unitActivating || s == unitDeactivating }
 
 const (
-	apiTag     = "api"
-	blockTag   = "block"
-	directTag  = "direct"
-	probeTag   = "probe"
-	apiTimeout = 10 * time.Second
+	apiTag    = "api"
+	blockTag  = "block"
+	directTag = "direct"
+	probeTag  = "probe"
 )
 
-var (
-	apiAddr   = netip.MustParseAddrPort("127.0.0.1:10085")
-	probeAddr = netip.MustParseAddrPort("127.0.0.1:10086")
+// apiTimeout is the wait a core gets to answer at the API's socket once started. Tests shorten it.
+var apiTimeout = 10 * time.Second
+
+// The API and the probe inbound listen on filesystem sockets in the run dir's core directory, which
+// only root may enter, so no other user can reach them or take their place while the core is down: a
+// loopback port is anyone's to bind then. Xray creates each with the mode its listen address names.
+// Never an abstract socket, which has no permissions and anyone can bind first.
+const (
+	apiSocket   = "api.sock"
+	probeSocket = "probe.sock"
 )
+
+// coreSockets is the directory under runDir that holds the core's sockets.
+func coreSockets(runDir string) string { return filepath.Join(runDir, "core") }
+
+// listenOn is Xray's listen address for a socket at path, which it creates mode 0600.
+func listenOn(path string) string { return path + ",0600" }
+
+// prepareSockets makes dir root's alone and takes away the sockets a core that died left in it, which
+// would keep the next one from binding. It runs before every start the daemon makes; the core's stop hook
+// takes them away too, before systemd restarts a core that died.
+func prepareSockets(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !info.IsDir() || !ok || int(st.Uid) != os.Geteuid() {
+		return fmt.Errorf("%s isn't a directory of ours alone", dir)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	return removeSockets(dir)
+}
+
+// removeSockets takes the core's sockets out of dir.
+func removeSockets(dir string) error {
+	var errs []error
+	for _, name := range []string{apiSocket, probeSocket} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // xray drives the pinned Xray build running in its own systemd unit. The daemon
 // is not its parent: a daemon restart or upgrade leaves it serving, and the next
@@ -208,6 +250,7 @@ type xray struct {
 	binary     string                             // DataDir/current/xray, the release's pinned core.
 	configPath string                             // RunDir/xray.json, rewritten after every applied change.
 	geoDir     string                             // RunDir/geo, content-addressed .dat rule assets for XRAY_LOCATION_ASSET.
+	sockets    string                             // RunDir/core, the API's and the probe inbound's sockets.
 	freeSpace  func(dir string) (diskSpace, bool) // The space free beside dir, and false where unknown. Nil is diskFree.
 	proc       string                             // Where a running core's binary is found: /proc, so a core whose file is gone still answers.
 	api        coreAPI
@@ -215,11 +258,17 @@ type xray struct {
 	learned    func() // Wakes a pass once a version read lands.
 	rendered   rendered
 
-	// envRestarted is set once this runtime restarted a core an older unit started, so a unit systemd
-	// still holds without the asset environment costs one restart, not one a pass.
-	envRestarted bool
+	// startedHere is set once this runtime started or restarted the core, so a unit systemd still holds
+	// without the asset environment costs one restart, not one a pass.
+	startedHere bool
+	// missing is the start whose API socket a read last found nothing listening on, and since when.
+	missing struct {
+		core  startedCore
+		since time.Time
+	}
 
 	mu       sync.Mutex
+	dialed   startedCore       // The start the API's kept connections were made to.
 	versions map[string]string // The one read of `xray version`, by pinned path or by core epoch; empty while it runs.
 	reads    sync.WaitGroup    // The reads out, which hold the runtime lock, so Run waits for them before it lets go.
 }
@@ -252,14 +301,51 @@ const (
 )
 
 func newXray(options Options) *xray {
+	sockets := coreSockets(options.RunDir)
 	return &xray{
 		binary:     filepath.Join(options.DataDir, "current", "xray"),
 		configPath: filepath.Join(options.RunDir, "xray.json"),
 		geoDir:     filepath.Join(options.RunDir, "geo"),
+		sockets:    sockets,
 		proc:       "/proc",
-		api:        newCoreAPI(apiAddr),
+		api:        newCoreAPI(filepath.Join(sockets, apiSocket)),
 		learned:    func() {},
 		versions:   map[string]string{},
+	}
+}
+
+// apiServer is the API as `xray api --server` dials it.
+func (x *xray) apiServer() string { return "--server=unix://" + filepath.Join(x.sockets, apiSocket) }
+
+// unreached says core, running, holds nothing at the API's socket, as err from a dial there shows, and
+// has held nothing there for apiTimeout, the wait the daemon gives a core it starts. Such a core was
+// started from a config an older daemon wrote, by a restart that isn't this daemon's, so it listens where
+// this one never dials. A start still within the wait is only unread.
+func (x *xray) unreached(core startedCore, err error) bool {
+	if !errors.Is(err, syscall.ENOENT) && !errors.Is(err, syscall.ECONNREFUSED) {
+		x.missing.core = startedCore{}
+		return false
+	}
+	if x.missing.core != core {
+		x.missing.core, x.missing.since = core, time.Now()
+	}
+	return time.Since(x.missing.since) >= apiTimeout
+}
+
+// startedCore is one start of the core: its unit's invocation and main process.
+type startedCore struct {
+	epoch domain.CoreEpoch
+	pid   int
+}
+
+// heard records the start a unit read names, as every read of the unit's properties does. Another than the API's connections were made to drops
+// them, so no call rides a connection to a listener the core now running doesn't hold.
+func (x *xray) heard(now startedCore) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.dialed != now {
+		x.dialed = now
+		x.api.closeIdle()
 	}
 }
 
@@ -447,30 +533,30 @@ type obj = map[string]any
 // payloads of hot adds, so a restart from the file and a hot apply agree.
 //
 //	log:        warnings to the journal, access off
-//	api:        HandlerService, RoutingService, StatsService on apiAddr
+//	api:        HandlerService, RoutingService, StatsService on the API socket in sockets
 //	stats:      per-outbound uplink/downlink; no observatory
 //	inbounds:   per slot, two tunnel (dokodemo) inbounds on 127.0.0.1:Port, one tcp and one udp, each
 //	            with tproxy sockopt and the slot's mark, followRedirect, and sniffing only on the TCP of a
 //	            slot with rules, for routing alone, so a connection still goes where it was addressed;
-//	            one VLESS probe inbound on probeAddr, one user per probe root
+//	            one VLESS probe inbound on the probe socket in sockets, one user per probe root
 //	outbounds:  "block" first, so it is the default for any routing miss and an
 //	            override naming a missing tag fails closed; "direct", the WAN; then
 //	            "o.<ref>" per root and "h.<ref>.<hop>" per dependency hop
 //	routing:    inbound slot -> its rules' balancers in order, then its own; probe user -> its root
 //	balancers:  random over exactly the selected root, direct or block, also pinned by override.
 //	            No fallbackTag: with random it needs an observatory.
-func render(want corePlan) ([]byte, error) {
+func render(want corePlan, sockets string) ([]byte, error) {
 	outbounds, err := renderOutbounds(want, want.installed())
 	if err != nil {
 		return nil, err
 	}
 	config := obj{
 		"log": obj{"loglevel": "warning", "access": "none"},
-		"api": obj{"tag": apiTag, "listen": apiAddr.String(),
+		"api": obj{"tag": apiTag, "listen": listenOn(filepath.Join(sockets, apiSocket)),
 			"services": []string{"HandlerService", "RoutingService", "StatsService"}},
 		"stats":     obj{},
 		"policy":    obj{"system": obj{"statsOutboundUplink": true, "statsOutboundDownlink": true}},
-		"inbounds":  renderInbounds(want),
+		"inbounds":  renderInbounds(want, sockets),
 		"outbounds": append([]obj{{"tag": blockTag, "protocol": "blackhole"}, directOutbound()}, outbounds...),
 		"routing":   renderRouting(want),
 	}
@@ -503,7 +589,7 @@ func slotInbound(s coreSlot, network string) obj {
 	return in
 }
 
-func renderInbounds(want corePlan) []obj {
+func renderInbounds(want corePlan, sockets string) []obj {
 	var inbounds []obj
 	for _, s := range want.Slots {
 		for _, n := range slotNetworks {
@@ -515,7 +601,7 @@ func renderInbounds(want corePlan) []obj {
 		clients = append(clients, obj{"id": uuidString(probeUser(ref)), "email": probeEmail(ref)})
 	}
 	return append(inbounds, obj{
-		"tag": probeTag, "listen": probeAddr.Addr().String(), "port": probeAddr.Port(), "protocol": "vless",
+		"tag": probeTag, "listen": listenOn(filepath.Join(sockets, probeSocket)), "protocol": "vless",
 		"settings": obj{"decryption": "none", "clients": clients},
 	})
 }
@@ -618,7 +704,7 @@ func (x *xray) config(want corePlan) (rendered, error) {
 	if x.rendered.key == key {
 		return x.rendered, nil
 	}
-	config, err := render(want)
+	config, err := render(want, x.sockets)
 	if err != nil {
 		return rendered{}, err
 	}
@@ -1111,6 +1197,8 @@ func (x *xray) unitProps(ctx context.Context) (map[string]string, error) {
 		k, v, _ := strings.Cut(l, "=")
 		props[k] = v
 	}
+	pid, _ := strconv.Atoi(props["MainPID"])
+	x.heard(startedCore{running(props), pid})
 	return props, nil
 }
 

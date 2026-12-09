@@ -28,22 +28,50 @@ type Allocation struct {
 }
 
 // Allocate reserves the lowest ordinal no allocation in taken holds, including
-// those of slots still being deleted, and derives the tunnel /30, pxa name, and ports from
-// it. The controller calls it inside the transaction that creates the slot.
-func Allocate(taken []Allocation, keys SlotKeys) (Allocation, error) {
+// those of slots still being deleted, and derives the pxa name and ports from it. Its
+// tunnel is 10.70.<ordinal>.0/30 unless that /30 is another allocation's or overlaps
+// avoid, the gateway's own addresses and networks; then it is the lowest 10.70.k.0/30
+// that is neither, so the slot's DROPs never cover traffic the gateway sends from an
+// address of its own. Nothing in taken changes: a slot made earlier keeps its tunnel
+// whatever overlaps it now. The controller calls it inside the transaction that
+// creates the slot.
+func Allocate(taken []Allocation, avoid []netip.Prefix, keys SlotKeys) (Allocation, error) {
 	for ordinal := uint8(1); ordinal <= MaxSlots; ordinal++ {
 		if slices.ContainsFunc(taken, func(a Allocation) bool { return a.Ordinal == ordinal }) {
 			continue
 		}
+		tunnel, ok := freeTunnel(ordinal, taken, avoid)
+		if !ok {
+			return Allocation{}, ErrNoAllocation
+		}
 		return Allocation{
 			Ordinal:        ordinal,
-			Tunnel:         netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 70, ordinal, 0}), 30),
+			Tunnel:         tunnel,
 			PeerListenPort: 51830 + uint16(ordinal),
 			TPROXYPort:     12340 + uint16(ordinal),
 			Keys:           keys,
 		}, nil
 	}
 	return Allocation{}, ErrNoAllocation
+}
+
+// freeTunnel is ordinal's own /30 when it is free, else the lowest 10.70.k.0/30 that is.
+func freeTunnel(ordinal uint8, taken []Allocation, avoid []netip.Prefix) (netip.Prefix, bool) {
+	free := func(k uint8) (netip.Prefix, bool) {
+		p := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 70, k, 0}), 30)
+		held := func(q netip.Prefix) bool { return q.Overlaps(p) }
+		inUse := slices.ContainsFunc(taken, func(a Allocation) bool { return held(a.Tunnel) })
+		return p, !inUse && !slices.ContainsFunc(avoid, held)
+	}
+	if p, ok := free(ordinal); ok {
+		return p, true
+	}
+	for k := 1; k <= 255; k++ {
+		if p, ok := free(uint8(k)); ok {
+			return p, true
+		}
+	}
+	return netip.Prefix{}, false
 }
 
 // MaxSlots is UniFi's VPN Client cap, the most this product could ever bind.

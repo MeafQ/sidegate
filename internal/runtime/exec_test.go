@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,8 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeXrayAPI(dir, os.Args[1:], os.Stdin))
 	}
 	linkDump = sysLinks
+	// The host's own addresses say nothing about a test's slots; a test that reads them names its own.
+	interfaceAddrs = func() (map[string][]netip.Prefix, error) { return nil, nil }
 	if goruntime.GOOS == "darwin" {
 		dir, err := os.MkdirTemp("", "timeout")
 		if err != nil {

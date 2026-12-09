@@ -283,7 +283,7 @@ func TestEveryProtocolAndTransportLoadsInXray(t *testing.T) {
 				}
 				parsed := parsedServer(t, xrayFeed(t, obj{"protocol": protocol, "settings": settings, "streamSettings": stream}), catalogue.XrayJSON)
 				ref := testRef("matrix")
-				config, err := render(corePlan{Servers: map[domain.ServerRef]domain.Server{ref: parsed}, Probes: []domain.ServerRef{ref}})
+				config, err := render(corePlan{Servers: map[domain.ServerRef]domain.Server{ref: parsed}, Probes: []domain.ServerRef{ref}}, testSockets)
 				if err != nil {
 					t.Fatal(err)
 				}

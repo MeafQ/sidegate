@@ -266,9 +266,9 @@ func (c *inboundCore) change(f func(*coreState)) {
 func (c *inboundCore) started(old coreState, pid int, tags ...string) coreState {
 	st := old
 	st.PID, st.Listed, st.Own, st.Next = pid, slices.Clone(tags), map[string]fakeSocket{}, nil
-	st.bind(apiTag, "tcp", apiAddr.Port())
+	st.bind(apiTag, "unix", 0)
 	for _, tag := range tags {
-		network, port := "tcp", probeAddr.Port()
+		network, port := "unix", uint16(0)
 		if id, ok := inboundSlot(tag); ok {
 			_, network, _ = strings.Cut(strings.TrimPrefix(tag, "s."), ".")
 			port = c.cp.Slots[slices.IndexFunc(c.cp.Slots, func(s coreSlot) bool { return s.ID == id })].Port

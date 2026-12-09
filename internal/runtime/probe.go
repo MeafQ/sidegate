@@ -13,9 +13,9 @@ import (
 	"sync"
 )
 
-// Dial opens a stream to address through the probe inbound, so the core routes it
-// out through r.Server's outbound. network is "tcp" or "udp"; a UDP stream frames
-// each datagram with a two-byte length, as VLESS does. The loopback hop has no
+// Dial opens a stream to address through the probe inbound's socket, so the core
+// routes it out through r.Server's outbound. network is "tcp" or "udp"; a UDP stream frames
+// each datagram with a two-byte length, as VLESS does. The hop to the core has no
 // TLS. The response header is read lazily on the first Read, so a dial costs no
 // round trip.
 func (r ProbeRoute) Dial(ctx context.Context, network, address string) (net.Conn, error) {
@@ -24,7 +24,7 @@ func (r ProbeRoute) Dial(ctx context.Context, network, address string) (net.Conn
 		return nil, err
 	}
 	var d net.Dialer
-	conn, err := d.DialContext(ctx, "tcp", r.inbound.String())
+	conn, err := d.DialContext(ctx, "unix", r.inbound)
 	if err != nil {
 		return nil, err
 	}

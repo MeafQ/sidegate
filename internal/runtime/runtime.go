@@ -289,13 +289,13 @@ type Upstream struct {
 // probe inbound. The route is a VLESS user whose ID is derived from Server, and a
 // routing rule on that user selects Server's outbound. A user ID never names a
 // different server, so a stale route cannot be misattributed. Dial is a pure
-// client of the loopback inbound and is safe from any goroutine; the wire
+// client of the inbound's socket and is safe from any goroutine; the wire
 // protocol stays private to this package.
 type ProbeRoute struct {
 	Server     domain.ServerRef
 	Epoch      domain.CoreEpoch
 	Generation uint64
-	inbound    netip.AddrPort
+	inbound    string // The probe inbound's socket.
 	user       [16]byte
 }
 
@@ -801,22 +801,30 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	w.gated(plan, have)
 
-	// The core's listeners stay guarded while it may run, until teardown has stopped it.
-	guarded := func() bool { return !cp.empty() || core.Running || core.readErr != nil }
-	spec = w.kernel.render(plan.kernel(func(t SlotTarget) bool { return gateOf(t).keep() }, guarded()))
+	// The core's listeners stay guarded while it may run, until teardown has stopped it. A slot's DROPs
+	// spare the gateway's own addresses as the newest kernel read names them.
+	wantOf := func(open func(SlotTarget) bool) kernelWant {
+		want := plan.kernel(open, !cp.empty() || core.Running || core.readErr != nil)
+		want.local = have.local
+		return want
+	}
+	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).keep() }))
 	have, steps, err := w.kernel.converge(ctx, spec, have, nil)
 	w.gated(plan, have)
 	report.Steps = steps
 	problems = append(problems, err)
 
-	if core.readErr == nil {
+	// The core runs only while its guards read back first in OUTPUT.
+	if (!cp.empty() || core.Running) && !guarded(spec, have) {
+		problems = append(problems, w.holdCore(ctx, c, cp, &core, &report))
+	} else if core.readErr == nil {
 		problems = append(problems, w.repairCore(ctx, c, plan, cp, &core, &report, wanted, now)...)
 	}
 	if core.readErr == nil {
 		w.gates.publish(c.view.claims())
 	}
 
-	spec = w.kernel.render(plan.kernel(func(t SlotTarget) bool { return gateOf(t).open() }, guarded()))
+	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).open() }))
 	have, steps, err = w.kernel.converge(ctx, spec, have, w.opening(c, planned, cp, core))
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
@@ -1001,6 +1009,23 @@ func (w *Worker) opening(c *corePass, planned *Plan, cp corePlan, verified coreO
 	}
 }
 
+// errUnguarded is why a core whose guards don't read back neither runs nor starts.
+var errUnguarded = errors.New("the core's guards don't read back first in OUTPUT, so the core stays stopped")
+
+// holdCore keeps the core stopped while its guards don't read back: one that may run is stopped, and
+// one stopped isn't started. It leaves the core as last read in core.
+func (w *Worker) holdCore(ctx context.Context, c *corePass, cp corePlan, core *coreObservation, report *Report) error {
+	if core.readErr == nil && core.state.stopped() {
+		return errUnguarded
+	}
+	if err := c.systemctl(ctx, "stop"); err != nil {
+		return errors.Join(errUnguarded, err)
+	}
+	report.Steps = append(report.Steps, "core stop")
+	*core = c.read(ctx, cp)
+	return errUnguarded
+}
+
 // repairCore asks the core for the rewrites each slot's backoff allows and converges
 // it on cp, leaving the core as last read in core. A rewrite is of every slot's rules,
 // so one that lands answers each slot that owes one, whichever asked.
@@ -1149,7 +1174,9 @@ func (w *Worker) gated(plan Plan, have kernelObs) {
 func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 	want := kernelWant{core: core}
 	for _, t := range p.slots {
-		want.slots = append(want.slots, plumbing{Slot: t.Slot.ID, Allocation: t.Slot.Allocation, HostKey: t.Keys.Host, Open: open(t)})
+		reason, down := t.Selection.Down()
+		want.slots = append(want.slots, plumbing{Slot: t.Slot.ID, Allocation: t.Slot.Allocation, HostKey: t.Keys.Host, Open: open(t),
+			Refused: down && reason == domain.PlumbingUnavailable})
 	}
 	for _, r := range p.removals {
 		want.retired = append(want.retired, linkName(r.Allocation))
@@ -1262,7 +1289,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		}
 		for _, ref := range core.Probes {
 			topology.Probes = append(topology.Probes, ProbeRoute{
-				Server: ref, Epoch: core.Epoch, Generation: plan.generation, inbound: probeAddr, user: probeUser(ref),
+				Server: ref, Epoch: core.Epoch, Generation: plan.generation, inbound: filepath.Join(w.core.sockets, probeSocket), user: probeUser(ref),
 			})
 		}
 	}
@@ -1328,14 +1355,15 @@ func lockWithin(ctx context.Context, path string, within time.Duration) (*os.Fil
 
 func gateLock(runDir string) string { return filepath.Join(runDir, "gates.lock") }
 
-// CloseGates sets every pxa link of ours down and touches nothing else. The
-// core unit runs it as ExecStopPost, so a core that stops or crashes while the
-// daemon is down never leaves a gate open with no listener behind it. It is
+// CloseGates is the core unit's stop hook. It sets every pxa link of ours down,
+// so a core that stops or crashes while the daemon is down never leaves a gate
+// open with no listener behind it, and takes away the sockets the core leaves,
+// which would keep the next start from binding; it touches nothing else. It is
 // idempotent and safe to run concurrently with a Worker, which re-verifies and
 // reopens after the core is back. It closes at once, whatever anyone holds, then
 // closes again under the gate lock in runDir, so a Worker that confirmed the core
 // just before it died has its link up closed too.
 func CloseGates(ctx context.Context, runDir string) error {
 	k := &kernel{gateLock: gateLock(runDir)}
-	return k.closeAll(ctx)
+	return errors.Join(k.closeAll(ctx), removeSockets(coreSockets(runDir)))
 }
