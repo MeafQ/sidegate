@@ -9,7 +9,7 @@ Run the [install command](../README.md#install) over SSH as `root` on your gatew
 - One nginx drop-in: `/data/unifi-core/config/http/shared-runnable-sidegate.conf`, which mounts `/sidegate/` behind UniFi's login and reloads nginx. If the UniFi web UI ever fails to load, see [Removing the nginx hook](operate.md#remove-the-nginx-hook).
 - UniFi VPN Clients: sidegate only creates, updates, and deletes the VPN Clients it owns. It reads Policy Table routes to prevent deleting active clients and never modifies routes.
 
-Each slot (1–8) maps to one VPN Client using WireGuard interface `pxaN`, tunnel subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. All slots share loopback ports `10085`–`10086`, `ip rule` preferences `99`–`100`, routing table `100`, and iptables chains prefixed with `sidegate-`. Make sure no other custom software on your gateway uses these.
+Each slot (1–8) maps to one VPN Client using WireGuard interface `pxaN`, tunnel subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. All slots share `ip rule` preferences `99`–`100`, routing table `100`, and iptables chains prefixed with `sidegate-`. Make sure no other custom software on your gateway uses these.
 
 ## Verify the installation
 

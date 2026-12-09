@@ -32,7 +32,9 @@ link_up() { [ $(( $(cat "/sys/class/net/$1/flags" 2>/dev/null || echo 0) & 1 )) 
 carrier() { cat "/sys/class/net/$1/carrier_changes"; }
 unit_prop() { systemctl show -p "$2" --value "$1"; }
 pkts() { tcpdump -r "$1" -nn 2>/dev/null | wc -l; }
-API=127.0.0.1:10085
+# The core's API and probe inbound are sockets in a directory only root enters (internal/runtime/xray.go).
+API=unix://$RUN_DIR/core/api.sock
+PROBE_SOCK=$RUN_DIR/core/probe.sock
 tag_of() { /usr/local/bin/xray api lso --server=$API | jq -r --arg p "o.$1." '.outbounds[].tag | select(startswith($p))'; }
 rule_target() { /usr/local/bin/xray api lsrules --server=$API | jq -r --arg r "$1" '.rules[] | select(.ruleTag == $r) | .tag // "balancer"'; }
 
@@ -116,7 +118,7 @@ step_idempotent() {
 }
 
 step_env() {
-  echo "export GW_UNIT=$CORE_UNIT XRAY_API=127.0.0.1:10085 BAL1=b.slot1 OUT_A=$(tag_of srvA) OUT_B=$(tag_of srvB) GUARD_MATCH=dpt:51831"
+  echo "export GW_UNIT=$CORE_UNIT XRAY_API=$API BAL1=b.slot1 OUT_A=$(tag_of srvA) OUT_B=$(tag_of srvB) GUARD_MATCH=dpt:51831"
 }
 
 step_egress() {
@@ -133,34 +135,50 @@ step_egress() {
 }
 
 connects() { timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$1" 2>/dev/null; }
+uconnects() { timeout 2 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$1" 2>/dev/null; }
+# linked counts the core's open connections on its Unix socket $1.
+linked() { ss -Hx state connected src "$1" | wc -l; }
 
 step_localguard() {
-  local port
-  for port in 10085 10086 12341; do
-    if runuser -u nobody -- bash -c "$(declare -f connects); connects $port"; then
-      fail "uid nobody connects to the core's 127.0.0.1:$port"
+  expect "core socket directory owner and mode" "$(stat -c '%U %a' "$RUN_DIR/core")" "root 700"
+  local sock
+  for sock in "${API#unix://}" "$PROBE_SOCK"; do
+    if runuser -u nobody -- bash -c "$(declare -f uconnects); uconnects $sock"; then
+      fail "uid nobody connects to the core's $sock"
     else
-      pass "uid nobody cannot connect to the core's 127.0.0.1:$port"
+      pass "uid nobody cannot connect to the core's $sock"
     fi
-    connects $port && pass "root connects to 127.0.0.1:$port" || fail "root cannot connect to 127.0.0.1:$port"
+    uconnects "$sock" && pass "root connects to $sock" || fail "root cannot connect to $sock"
   done
+  if runuser -u nobody -- bash -c "$(declare -f connects); connects 12341"; then
+    fail "uid nobody connects to the core's 127.0.0.1:12341"
+  else
+    pass "uid nobody cannot connect to the core's 127.0.0.1:12341"
+  fi
+  connects 12341 && pass "root connects to 127.0.0.1:12341" || fail "root cannot connect to 127.0.0.1:12341"
   runuser -u nobody -- /usr/local/bin/xray api lso --server=$API >/dev/null 2>&1 &&
     fail "uid nobody reads the core API" || pass "uid nobody cannot read the core API"
   /usr/local/bin/xray api lso --server=$API >/dev/null 2>&1 && pass "root reads the core API" || fail "root cannot read the core API"
-  local stuck; stuck=$(ss -Htan state last-ack '( sport = :10086 )' | wc -l)
-  for _ in $(seq 20); do connects 10086; done
+  local stuck; stuck=$(ss -Htan state last-ack '( sport = :12341 )' | wc -l)
+  for _ in $(seq 20); do connects 12341; done
   sleep 1
-  expect "core sockets newly stuck in LAST-ACK after 20 root connections closed" \
-    "$(( $(ss -Htan state last-ack '( sport = :10086 )' | wc -l) - stuck ))" 0
+  expect "core sockets newly stuck in LAST-ACK after 20 root connections to 127.0.0.1:12341 closed" \
+    "$(( $(ss -Htan state last-ack '( sport = :12341 )' | wc -l) - stuck ))" 0
+  local open; open=$(linked "$PROBE_SOCK")
+  for _ in $(seq 20); do uconnects "$PROBE_SOCK"; done
+  sleep 1
+  expect "core connections newly left open on $PROBE_SOCK after 20 root connections closed" \
+    "$(( $(linked "$PROBE_SOCK") - open ))" 0
 }
 
 # h2_client runs as the user it is started as. On one HTTP/2 connection to the
-# core API it overrides slot1 to $2, writes how that went to $1/first, waits for
-# $1/go, then overrides slot1 to $3 and writes $1/second.
+# core API's socket $2 it overrides slot1 to $3, writes how that went to $1/first,
+# waits for $1/go, then overrides slot1 to $4 and writes $1/second. A connect the
+# socket's directory refuses writes denied to $1/first and stops.
 h2_client() {
   python3 - "$@" <<'PY'
 import os, socket, struct, sys, time
-d, first, second = sys.argv[1:4]
+d, path, first, second = sys.argv[1:5]
 def frame(kind, flags, stream, payload=b""):
     return struct.pack(">I", len(payload))[1:] + bytes([kind, flags]) + struct.pack(">I", stream) + payload
 def literal(name, value):
@@ -168,7 +186,7 @@ def literal(name, value):
 def override(stream, target):
     head = b"".join(literal(k, v) for k, v in [(b":method", b"POST"), (b":scheme", b"http"),
         (b":path", b"/xray.app.router.command.RoutingService/OverrideBalancerTarget"),
-        (b":authority", b"127.0.0.1:10085"), (b"content-type", b"application/grpc"), (b"te", b"trailers")])
+        (b":authority", b"localhost"), (b"content-type", b"application/grpc"), (b"te", b"trailers")])
     msg = b"\x0a\x07b.slot1\x12" + bytes([len(target)]) + target.encode()
     return frame(1, 4, stream, head) + frame(0, 1, stream, b"\0" + struct.pack(">I", len(msg)) + msg)
 def call(stream, target, name):
@@ -193,8 +211,13 @@ def call(stream, target, name):
     except OSError as e:
         result = repr(e)
     open(d + "/" + name, "w").write(result)
-s = socket.create_connection(("127.0.0.1", 10085), timeout=5)
-open(d + "/port", "w").write(str(s.getsockname()[1]))
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(5)
+try:
+    s.connect(path)
+except PermissionError:
+    open(d + "/first", "w").write("denied")
+    sys.exit()
 s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(4, 0, 0))
 call(1, first, "first")
 while not os.path.exists(d + "/go"):
@@ -203,27 +226,31 @@ call(3, second, "second")
 PY
 }
 
-# step_established opens a non-root API connection while the owner guard is
-# missing, lets the runtime restore the guard, and checks the connection can do
-# nothing more while root's connections still close cleanly.
+# step_established removes the owner guard and checks the API never leaned on it:
+# uid nobody still cannot reach the API's socket, the runtime restores the guard,
+# and root's raw HTTP/2 calls on one connection land and leave none open behind.
 step_established() {
-  local dir a b; dir=$(mktemp -d); chmod 777 "$dir"; a=$(tag_of srvA); b=$(tag_of srvB)
+  local dir a b sock=${API#unix://}; dir=$(mktemp -d); chmod 777 "$dir"; a=$(tag_of srvA); b=$(tag_of srvB)
   iptables -S sidegate-output | grep -e '-m owner' | sed 's/^-A /-D /' | while read -r r; do iptables $r; done
-  note "owner guard removed; uid nobody connects to the core API and overrides slot1 to its planned srvA"
-  runuser -u nobody -- bash -c "$(declare -f h2_client); h2_client $dir $a $b" &
-  local client=$!
-  for _ in $(seq 100); do [ -s "$dir/first" ] && break; sleep 0.05; done
-  expect "uid nobody's call before the repair" "$(cat "$dir/first" 2>/dev/null)" answered
+  note "owner guard removed; uid nobody tries the core API's socket to override slot1 to srvB"
+  timeout 10 runuser -u nobody -- bash -c "$(declare -f h2_client); h2_client $dir $sock $b $b"
+  expect "uid nobody's call with the owner guard missing" "$(cat "$dir/first" 2>/dev/null)" denied
   local out; out=$("$RL" once 2>&1); echo "$out" | indent
   grep -q 'iptables filter sidegate-output write' <<<"$out" && pass "reconcile restored the owner guard" || fail "reconcile left the guard out"
+  expect "slot1 override after uid nobody's call" "$(override_of b.slot1)" "$a"
+  rm -f "$dir/first"
+  local open; open=$(linked "$sock")
+  h2_client "$dir" "$sock" "$b" "$a" &
+  local client=$!
+  for _ in $(seq 100); do [ -s "$dir/first" ] && break; sleep 0.05; done
+  expect "root's raw override to srvB" "$(cat "$dir/first" 2>/dev/null)" answered
+  expect "slot1 override after root's first call" "$(override_of b.slot1)" "$b"
   touch "$dir/go"; wait $client
-  expect "uid nobody's override to srvB on the same connection after the repair" "$(cat "$dir/second")" reset
-  expect "slot1 override after that call" "$(/usr/local/bin/xray api bi --server=$API b.slot1 | awk '/Override/ {getline; print $2}')" "$a"
-  note "the core's half of that connection: $(ss -Htn state all "( sport = :10085 and dport = :$(cat "$dir/port") )" | awk '{print $1}' | grep . || echo gone); it closes on the core's next write or keepalive"
-  local stuck; stuck=$(ss -Htan state last-ack '( sport = :10085 )' | wc -l)
+  expect "root's raw override back to srvA on the same connection" "$(cat "$dir/second" 2>/dev/null)" answered
+  expect "slot1 override after root's second call" "$(override_of b.slot1)" "$a"
   for _ in $(seq 20); do /usr/local/bin/xray api lso --server=$API >/dev/null; done
   sleep 1
-  expect "core API sockets newly stuck in LAST-ACK after 20 root calls" "$(( $(ss -Htan state last-ack '( sport = :10085 )' | wc -l) - stuck ))" 0
+  expect "core API connections newly left open after root's raw client and 20 root calls" "$(( $(linked "$sock") - open ))" 0
   rm -rf "$dir"
 }
 
@@ -891,7 +918,7 @@ step_corestop() {
   done
   [ "$e1" != "$e0" ] && pass "systemd restarted the killed core (new epoch)" || fail "core did not come back after SIGKILL"
   expect "core crashed: pxa1 closed by ExecStopPost" "$(link_up pxa1)" down
-  local bi; bi=$(/usr/local/bin/xray api bi --server=127.0.0.1:10085 b.slot1)
+  local bi; bi=$(/usr/local/bin/xray api bi --server=$API b.slot1)
   grep -q Selects <<<"$bi" && expect "restarted core: slot1 override" "$(awk '/Override/ {getline; print $2}' <<<"$bi")" "" ||
     fail "balancer readback failed: $bi"
   log=$(daemon_start); echo "$log" | indent
