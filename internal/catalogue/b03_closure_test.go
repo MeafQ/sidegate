@@ -137,6 +137,9 @@ func TestB03_FeedClosureBudgetRefusesSharedHopAmplification(t *testing.T) {
 		items = append(items, fmt.Sprintf(`{"type":"str","packet":%q}`, strings.Repeat("A", 4096)))
 	}
 	mask := fmt.Sprintf(`{"tcp":[{"type":"header-custom","settings":{"clients":[[%s]]}}]}`, strings.Join(items, ","))
+	ranges := `["1000-2000"` + strings.Repeat(`,"1000-2000"`, 15) + `]`
+	fragment := `{"type":"fragment","settings":{"lengths":` + ranges + `,"delays":` + ranges + `}}`
+	fragments := `{"tcp":[` + strings.Join([]string{fragment, fragment, fragment, fragment}, ",") + `]}`
 	hdr := b03Headers(1000)
 	var clash strings.Builder
 	clash.WriteString("proxies:\n")
@@ -153,6 +156,7 @@ func TestB03_FeedClosureBudgetRefusesSharedHopAmplification(t *testing.T) {
 	for r := 1; r <= 200; r++ {
 		fmt.Fprintf(&clash, "  - name: r%d\n    type: trojan\n    server: 2.2.%d.%d\n    port: %d\n    password: p\n    sni: r.example\n    dialer-proxy: h1\n", r, (r>>8)&0xff, r&0xff, 10000+r)
 	}
+	const w03 = "W03 xray finalmask"
 	for _, c := range []struct {
 		name string
 		raw  []byte
@@ -163,7 +167,9 @@ func TestB03_FeedClosureBudgetRefusesSharedHopAmplification(t *testing.T) {
 		{"W02 xray headers", b03Xray(7, 200, fmt.Sprintf(`"network":"ws","wsSettings":{"path":"/","headers":%s},"security":"tls","tlsSettings":{"serverName":"a.example"}`, hdr))},
 		{"W02 sing-box headers", b03SingBox(7, 200, fmt.Sprintf(`"tls":{"enabled":true,"server_name":"a.example"},"transport":{"type":"ws","path":"/","headers":%s}`, hdr))},
 		{"W02 clash headers", []byte(clash.String())},
-		{"W03 xray finalmask", b03Xray(7, 200, fmt.Sprintf(`"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com"},"finalmask":%s`, mask))},
+		{w03, b03Xray(7, 200, fmt.Sprintf(`"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com"},"finalmask":%s`, mask))},
+		// Fragment masks a feed may carry, which only their TCPMasks cost puts over the budget.
+		{"W03 xray fragment finalmask", b03Xray(7, 1000, fmt.Sprintf(`"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com"},"finalmask":%s`, fragments))},
 		{"W04 xray path", b03Xray(7, 200, fmt.Sprintf(`"network":"ws","wsSettings":{"path":%q},"security":"tls","tlsSettings":{"serverName":"a.example"}`, "/"+strings.Repeat("p", 16<<10-1)))},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -176,9 +182,13 @@ func TestB03_FeedClosureBudgetRefusesSharedHopAmplification(t *testing.T) {
 			r := fetchSource(t, f, srv.URL+"/sub/token", "", FetchState{})
 			live := b03Live() - before
 			runtime.KeepAlive(r)
-			if r.Outcome != fetch.FetchFailed || r.Next.Status().FailureCode != fetch.FailTooLarge {
-				t.Fatalf("outcome=%v failure=%q entries=%d live=%d MiB, want refused as too large",
-					r.Outcome, r.Next.Status().FailureCode, len(r.Document.Entries()), live>>20)
+			want := fetch.FailTooLarge
+			if c.name == w03 { // B13 refuses a feed's header-custom before the budget counts it.
+				want = fetch.FailNoUsableEntries
+			}
+			if r.Outcome != fetch.FetchFailed || r.Next.Status().FailureCode != want {
+				t.Fatalf("outcome=%v failure=%q entries=%d live=%d MiB, want refused as %s",
+					r.Outcome, r.Next.Status().FailureCode, len(r.Document.Entries()), live>>20, want)
 			}
 			if live > 64<<20 {
 				t.Fatalf("refusing held %d MiB live", live>>20)
