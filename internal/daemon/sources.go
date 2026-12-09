@@ -48,8 +48,7 @@ func (c *controller) applyDocument(s *stage, source *domain.Source, doc catalogu
 	next = append(next, rec.Restated...)
 	feed := rec.Feed
 	source.Feed = &feed
-	event.Diagnostics = doc.Diagnostics()
-	event.Replaced = rec.Replaced
+	event.Diagnostics, event.Replaced = firstEntries(doc.Diagnostics()), firstEntries(rec.Replaced)
 	s.tx.Lineages = next
 	if len(introduced) > 0 {
 		s.tx.Records = introduced
@@ -65,6 +64,17 @@ func (c *controller) applyDocument(s *stage, source *domain.Source, doc catalogu
 			c.change("catalogue", "", "")
 		}
 	})
+}
+
+// firstEntries is what a refresh event keeps of a list: its first maxEventEntries, in their own
+// array, so the last refresh the controller holds is no bigger than the row state.db keeps.
+func firstEntries[T any](list []T) []T { return slices.Clone(list[:min(len(list), maxEventEntries)]) }
+
+// withoutValidators is state with no validator: one the provider gave another request, which must not
+// stand for this one. The failures it counted go with them, and the provider's word and its
+// Retry-After stay.
+func withoutValidators(state catalogue.FetchState) catalogue.FetchState {
+	return state.Unapplied(state)
 }
 
 // endedSubscription reports a refresh to decline: the provider says the source has expired, and
@@ -123,8 +133,13 @@ func (cmd RefreshSource) perform(c *controller, s *stage) error {
 		remote.UserAgent = cmd.UserAgent
 		source.Origin = domain.RemoteOrigin(remote)
 		source.Revision++
+		state := withoutValidators(c.state.fetches[cmd.ID])
 		s.tx.Sources = append(s.tx.Sources, source)
-		s.then(func() { c.state.sources[cmd.ID] = source })
+		s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: state}
+		s.then(func() {
+			c.state.sources[cmd.ID] = source
+			c.state.fetches[cmd.ID] = state
+		})
 	}
 	s.then(func() { c.queue.Set(source.ID, c.state.fetches[source.ID].ManualDue(s.now)) })
 	return nil
@@ -215,13 +230,24 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 			return refuse(KindValidation, RefusedNoURL, "A new source needs a URL.")
 		}
 		agent := cmp.Or(in.Remote.UserAgent, catalogue.DefaultUserAgent)
-		fetchNow = !exists || agent != remote.UserAgent
+		agentMoved := agent != remote.UserAgent
 		remote.UserAgent, remote.RefreshEvery, remote.Paused = agent, in.Remote.RefreshEvery, in.Remote.Paused
+		moved := false
 		if !in.Remote.URL.IsZero() {
-			fetchNow = replace(&remote.Location, "url", in.Remote.URL) || fetchNow
+			moved = replace(&remote.Location, "url", in.Remote.URL)
 			if u, err := url.Parse(in.Remote.URL.Reveal()); err == nil {
 				remote.Host = u.Hostname()
 			}
+		}
+		fetchNow = !exists || agentMoved || moved
+		// Nothing another host said holds for this one: its Retry-After, its validators, its provider's
+		// word and the announcement marked read go. Another agent's request drops the validators alone.
+		switch {
+		case exists && moved:
+			remote.SeenAnnouncement = ""
+			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: {}}
+		case exists && agentMoved:
+			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: withoutValidators(c.state.fetches[cmd.ID])}
 		}
 		if remote.HWID == "" {
 			replace(&remote.HWID, "hwid", newDeviceID())
@@ -243,8 +269,10 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 	}
 	s.tx.Sources = append(s.tx.Sources, source)
 	s.tx.Secrets, s.tx.DeletedSecrets, s.tx.OwesErase = secrets, dropped, len(dropped) > 0
+	fetches := s.tx.Fetches
 	s.then(func() {
 		c.state.sources[cmd.ID] = source
+		maps.Copy(c.state.fetches, fetches)
 		for ref, s := range secrets {
 			c.state.secrets[ref] = s
 		}

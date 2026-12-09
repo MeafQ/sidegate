@@ -195,7 +195,7 @@ func TestABuriedServerNeverProbedIsCollected(t *testing.T) {
 // C67: however many probed servers a churning feed buries, a source keeps at most maxTombstones of
 // them, the ones gone least long.
 func TestASourceKeepsBoundedTombstones(t *testing.T) {
-	const limit, per = 2000, 600
+	const limit, per = maxTombstones, 600
 	r := newRig(t, t.TempDir())
 	remoteSource(t, r, "acme")
 	var gone []time.Time
@@ -239,10 +239,11 @@ func TestTheLastRefreshKeepsBoundedDiagnosticsAndReplaced(t *testing.T) {
 	}
 	refreshed(t, r.c, "acme", moved, r.clock)
 	diff := r.c.diffs["acme"]
-	if len(diff.Replaced) != maxEventEntries || cap(diff.Replaced) > maxEventEntries {
+	// A capacity of n would be the whole list's array, kept alive by the first entries.
+	if len(diff.Replaced) != maxEventEntries || cap(diff.Replaced) >= n {
 		t.Errorf("replaced = %d (cap %d), want %d", len(diff.Replaced), cap(diff.Replaced), maxEventEntries)
 	}
-	if len(diff.Diagnostics) != maxEventEntries || cap(diff.Diagnostics) > maxEventEntries {
+	if len(diff.Diagnostics) != maxEventEntries || cap(diff.Diagnostics) >= n {
 		t.Errorf("diagnostics = %d (cap %d), want %d", len(diff.Diagnostics), cap(diff.Diagnostics), maxEventEntries)
 	}
 	if diff.Changed != n {

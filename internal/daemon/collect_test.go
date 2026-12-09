@@ -38,13 +38,13 @@ func TestADeletedServerNothingNamesIsCollectedAfterTheRetention(t *testing.T) {
 		return l
 	}
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.1"), deleted("gone", long), deleted("picked", long), deleted("switched", long),
-		deleted("young", recent), deleted("probed", long))
+		deleted("young", recent), deleted("probed", long), deleted("unprobed", recent))
 	ctx := context.Background()
 	if err := r.c.store.commit(ctx, transaction{
 		Groups: []domain.Group{{ID: "picks", Revision: 1, Name: "Picks", Members: domain.Members{Box: domain.BoxTicked}, Ticked: []domain.LineageID{"picked"}}},
 		Switches: []domain.Switch{{ID: "slot/eu-1-1", Owner: domain.SlotOwner("eu"), Slots: []domain.SlotID{"eu"}, Intent: 1,
 			From: domain.Serving(domain.ServerRef{Lineage: "switched", Digest: domain.Digest{1}}), Reason: domain.FailureMove, RequestedAt: t0}},
-		Records: map[domain.LineageID]record{"gone": {Last: long}, "probed": {Last: recent}},
+		Records: map[domain.LineageID]record{"gone": {Last: long}, "young": {Last: long}, "probed": {Last: recent}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -52,14 +52,14 @@ func TestADeletedServerNothingNamesIsCollectedAfterTheRetention(t *testing.T) {
 
 	r = newRigAt(t, dir, t0)
 	r.settle()
-	wants := map[domain.LineageID]string{"gone": "", "a": "present", "picked": "a group's pick",
+	wants := map[domain.LineageID]string{"gone": "", "unprobed": "", "a": "present", "picked": "a group's pick",
 		"switched": "a switch event", "young": "deleted inside the retention", "probed": "a result inside the retention"}
 	for id, why := range wants {
 		_, inCatalogue := r.c.world.catalogue.Lookup(id)
 		row, _ := stored(t, r, id)
 		switch {
 		case why == "" && (inCatalogue || row):
-			t.Errorf("%s, deleted long ago and named by nothing, stayed: catalogue %v, row %v", id, inCatalogue, row)
+			t.Errorf("%s, deleted long ago or never probed and named by nothing, stayed: catalogue %v, row %v", id, inCatalogue, row)
 		case why != "" && (!inCatalogue || !row):
 			t.Errorf("%s went, though %s names it", id, why)
 		}

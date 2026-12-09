@@ -94,8 +94,8 @@ var replacementTiers = []tier{
 // Each tier matches globally: an edge is accepted only when its key is unique
 // among the still-unmatched old and new entries on both sides, so no early weak
 // match can take an entry a stronger tier would claim. Entries left over are new
-// lineages; old lineages left over go missing, and missing ones past their grace
-// become tombstones that never match again. After matching it assigns config keys,
+// lineages; old lineages left over go missing, and missing ones past their grace,
+// or past the maxMissing a source keeps, become tombstones that never match again. After matching it assigns config keys,
 // because a new lineage has no ID before then, and fills Seen. A document that is neither non-empty nor explicitly empty changes nothing.
 func Reconcile(previous []domain.Lineage, incoming Document, source domain.SourceID,
 	version domain.SourceRevision, at domain.CatalogueRevision, now time.Time, grace time.Duration) Reconciliation {
@@ -166,6 +166,7 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 		return e
 	}
 
+	var left []domain.Lineage
 	for i, l := range olds {
 		if j := m.oldTo[i]; j >= 0 {
 			next := update(l, homed(j), now)
@@ -184,10 +185,9 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 		if m.oldAmbiguous[i] {
 			r.Ambiguous = append(r.Ambiguous, l.ID)
 		}
-		if missed, ok := l.Unlisted(now, grace); ok {
-			r.changed(missed, l)
-		}
+		left = append(left, l)
 	}
+	r.unlisted(left, now, grace)
 	for _, j := range fresh {
 		l := revise(domain.Lineage{ID: ids[j], Source: source}, homed(j))
 		l.Seen = seen(j)
@@ -201,6 +201,32 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 	slices.Sort(r.Ambiguous)
 	slices.SortFunc(r.Replaced, func(a, b Replaced) int { return cmp.Compare(a.Lineage, b.Lineage) })
 	return r
+}
+
+// maxMissing is how many missing lineages a source keeps: a whole document's worth, so a feed that
+// drops every server and lists them again within grace keeps them all.
+var maxMissing = DefaultLimits().Entries
+
+// unlisted moves the lineages a refresh left unmatched to missing. A source keeps maxMissing of them,
+// the ones missing least long, and buries the rest at once, so a feed listing new servers on every
+// refresh holds no more than that matchable.
+func (r *Reconciliation) unlisted(left []domain.Lineage, now time.Time, grace time.Duration) {
+	since := func(l domain.Lineage) time.Time {
+		if l.Presence == domain.Present {
+			return now
+		}
+		return l.MissingSince
+	}
+	slices.SortFunc(left, func(a, b domain.Lineage) int { return cmp.Or(since(b).Compare(since(a)), cmp.Compare(a.ID, b.ID)) })
+	for rank, l := range left {
+		next, _ := l.Unlisted(now, grace)
+		if rank >= maxMissing {
+			next, _ = next.Buried(next.GraceUntil)
+		}
+		if next.Presence != l.Presence {
+			r.changed(next, l)
+		}
+	}
 }
 
 func feed(configs []config, keys []domain.LineageID) domain.Feed {
@@ -408,8 +434,10 @@ func newMatcher(olds []domain.Lineage, news []Entry) *matcher {
 }
 
 // run accepts every edge of one tier whose key is unique both ways among the
-// entries still unmatched. Groups are disjoint, so the result does not depend on
-// the order they are visited in.
+// entries still unmatched. A group's present lineages go first: missing ones of
+// its key join only a group with none present, so a twin left missing by an
+// earlier refresh never makes a present lineage's match ambiguous. Groups are
+// disjoint, so the result does not depend on the order they are visited in.
 func (m *matcher) run(t tier) {
 	oldBy, newBy := map[string][]int{}, map[string][]int{}
 	for i, l := range m.olds {
@@ -426,6 +454,9 @@ func (m *matcher) run(t tier) {
 		ns := newBy[k]
 		if len(ns) == 0 {
 			continue
+		}
+		if present := slices.DeleteFunc(slices.Clone(os), func(i int) bool { return m.olds[i].Presence != domain.Present }); len(present) > 0 {
+			os = present
 		}
 		if len(os) == 1 && len(ns) == 1 || t.tie == nil {
 			m.pair(os, ns)

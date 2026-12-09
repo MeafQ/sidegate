@@ -140,7 +140,7 @@ func TestReconcileMissingTwinNeverVetoesAPresentMatch(t *testing.T) {
 // C67: a feed that lists new servers each refresh keeps at most a whole document of them missing;
 // past that the ones missing longest are buried at once, with no server and no identity.
 func TestReconcileCapsMissingLineages(t *testing.T) {
-	limit := DefaultLimits().Entries
+	limit := maxMissing
 	batch := func(round, n int) string {
 		lines := make([]string, n)
 		for i := range lines {
