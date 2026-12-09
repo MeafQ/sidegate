@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -112,8 +113,8 @@ func b07UnfilteredFineSeriesIsBounded(t *testing.T, hours int) {
 	var s Series
 	peak := b07Peak(func() { s, err = r.Series(ctx, window, nil) })
 	t.Logf("rows=%d buckets=%d peak=%d MiB err=%v", rows, len(s.Buckets), peak>>20, err)
-	if err == nil {
-		t.Errorf("an unfiltered 5 m read of %d rows answered %d buckets, past any bound", rows, len(s.Buckets))
+	if !errors.Is(err, ErrTooMany) {
+		t.Errorf("an unfiltered 5 m read of %d rows answered %d buckets and %v, want ErrTooMany", rows, len(s.Buckets), err)
 	}
 	if len(s.Buckets)+len(s.Traffic) > 1<<15 {
 		t.Errorf("one Series held %d buckets", len(s.Buckets)+len(s.Traffic))

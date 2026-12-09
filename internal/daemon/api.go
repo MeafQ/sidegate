@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -926,6 +927,19 @@ type AnalyticsReport struct {
 	GapCount     uint64            `json:"gapCount"`
 }
 
+// SourceBucket is schema.ts's SourceBucket: one source's servers in one bucket, summed.
+type SourceBucket struct {
+	Start             time.Time       `json:"start"`
+	Source            domain.SourceID `json:"source"`
+	ForcedSwitchAways uint64          `json:"forcedSwitchAways"`
+	ServedSeconds     float64         `json:"servedSeconds"`
+}
+
+// SourceReport is schema.ts's SourceReport.
+type SourceReport struct {
+	Buckets []SourceBucket `json:"buckets"`
+}
+
 type Cursor string
 
 type PageQuery struct {
@@ -1188,6 +1202,64 @@ func (q *Queries) Analytics(ctx context.Context, query AnalyticsQuery, now time.
 		return AnalyticsReport{}, err
 	}
 	return analyticsReport(series, dimensions, events, served, query), nil
+}
+
+// SourceAnalytics is Analytics' forced switch-aways and served time summed by source, from state.db
+// alone: it reads no measurement, so it answers sources x steps however many servers they list. The
+// page's week asks it for every source at once, so the source list and each heading count alike.
+func (q *Queries) SourceAnalytics(ctx context.Context, query AnalyticsQuery, now time.Time) (SourceReport, error) {
+	dimensions, err := q.state.dimensions(ctx, nil)
+	if err != nil {
+		return SourceReport{}, err
+	}
+	events, err := q.state.events(ctx, query.From, query.To, query.Bucket)
+	if err != nil {
+		return SourceReport{}, err
+	}
+	served, err := usageSince(ctx, q.state.reader, query.From, minTime(query.To, now))
+	if err != nil {
+		return SourceReport{}, err
+	}
+	return sourceReport(dimensions, events, served, query), nil
+}
+
+// sourceReport is the pure join, by the lineages analyticsReport counts.
+func sourceReport(dimensions map[domain.LineageID]dimension, events eventCounts, served usage, query AnalyticsQuery) SourceReport {
+	rows := map[eventKey[domain.SourceID]]*SourceBucket{}
+	row := func(start int64, id domain.LineageID) *SourceBucket {
+		d, ok := dimensions[id]
+		if !ok {
+			return nil
+		}
+		k := eventKey[domain.SourceID]{start, d.Source}
+		r := rows[k]
+		if r == nil {
+			r = &SourceBucket{Start: time.UnixMilli(start).UTC(), Source: d.Source}
+			rows[k] = r
+		}
+		return r
+	}
+	window := interval{query.From, query.To}
+	for id, intervals := range served.servers {
+		for start, t := range steps(intervals, window, query.Bucket) {
+			if r := row(start, id); r != nil {
+				r.ServedSeconds += t.Seconds()
+			}
+		}
+	}
+	for k, n := range events.ForcedSwitchAways {
+		if r := row(k.start, k.id); r != nil {
+			r.ForcedSwitchAways += n
+		}
+	}
+	report := SourceReport{Buckets: make([]SourceBucket, 0, len(rows))}
+	for _, r := range rows {
+		report.Buckets = append(report.Buckets, *r)
+	}
+	slices.SortFunc(report.Buckets, func(a, b SourceBucket) int {
+		return cmp.Or(a.Start.Compare(b.Start), cmp.Compare(a.Source, b.Source))
+	})
+	return report
 }
 
 func minTime(a, b time.Time) time.Time {

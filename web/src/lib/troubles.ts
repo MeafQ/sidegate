@@ -1,7 +1,7 @@
 import { counted, DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
 import { DEEPLINK_WORDS } from "./rule-text.ts"
-import { MAX_NAME_LENGTH, type AnalyticsBucket, type AnalyticsQuery, type ClientTrouble, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SourceView, type UnifiTrouble } from "./schema.ts"
+import { MAX_NAME_LENGTH, type ClientTrouble, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SourceBucket, type SourceQuery, type SourceView, type UnifiTrouble } from "./schema.ts"
 import { listsAttention } from "./lists.ts"
 
 /** Amber or red. */
@@ -488,16 +488,17 @@ const edgesOf = (day: number) => [...PLACE_HOURS.map((h) => new Date(day).setHou
 const STEP = 900
 const STEP_MS = STEP * 1000
 
-/** The read behind every source's week, all sources at once, so the list and each heading count the same failovers: steps from
- * the first of its days to the end of the place now is in, so its key stays the same within a place. */
-export function weekRead(now = Date.now()): AnalyticsQuery {
+/** The read behind every source's week, all sources at once and each summed over its servers by the daemon, so the list and each
+ * heading count the same failovers: steps from the first of its days to the end of the place now is in, so its key stays the same
+ * within a place. */
+export function weekRead(now = Date.now()): SourceQuery {
   const to = edgesOf(midnight(now)).find((e) => e > now) ?? now
   return { from: new Date(weekStarts(now)[0]).toISOString(), to: new Date(to).toISOString(), bucketSeconds: STEP }
 }
 
 /** One source's week from the read of every source's, answered at `at`. A source whose added time isn't known counts the whole
  * week. */
-export function weekOf(buckets: readonly AnalyticsBucket[], { id, addedAt }: Pick<SourceView, "id" | "addedAt">, at: number): Week {
+export function weekOf(buckets: readonly SourceBucket[], { id, addedAt }: Pick<SourceView, "id" | "addedAt">, at: number): Week {
   const days = weekStarts(at).map((start) => ({ start, end: daysAfter(start, 1) }))
   const added = addedAt === null ? null : Date.parse(addedAt)
   const places: Place[] = days.flatMap(({ start }) => {

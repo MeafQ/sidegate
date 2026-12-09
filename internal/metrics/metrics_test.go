@@ -469,10 +469,10 @@ func TestAFewLineagesAreReadThroughTheirIndexes(t *testing.T) {
 	} {
 		p := &planner{db: w.db}
 		from, to := t0.Add(-time.Hour).UnixMilli(), t0.UnixMilli()
-		if _, err := readRaw(ctx, p, from, to, c.lineages, time.Hour); err != nil {
+		if _, err := readRaw(ctx, p, from, to, c.lineages, time.Hour, maxHeld); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readRollup(ctx, p, from, to, c.lineages, time.Hour); err != nil {
+		if _, err := readRollup(ctx, p, from, to, c.lineages, time.Hour, maxHeld); err != nil {
 			t.Fatal(err)
 		}
 		if len(p.plans) != len(c.want) {

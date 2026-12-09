@@ -525,7 +525,7 @@ describe("a source's heading", () => {
 
   test("17. the week's card is its readout, 7d over Failovers and In use each after its mark, over the strip's line with the seven days' letters, today's bold and last, the readout reading the six hours under the pointer and the band through the letters; a week never used opens its own; and its place is Pending until the read lands", async () => {
     seedTroubled()
-    daemon.set({ readDelay: { "api/analytics": 1500 } })
+    daemon.set({ readDelay: { "api/analytics/sources": 1500 } })
     const { page, close } = await open("sources/steady", { width: 1280 })
     try {
       const heading = headingOf(page)
@@ -869,7 +869,7 @@ describe("a source's heading", () => {
 
   test("17. until the week is read, the dot and the list count no failovers, so they never show the daemon's own count first", async () => {
     const t = seedTroubled()
-    daemon.set({ sources: new Map(t.sources.map((x) => [x.id, x.id === "steady" ? { ...x, moves7d: 30 } : x])), readDelay: { "api/analytics": 1500 } })
+    daemon.set({ sources: new Map(t.sources.map((x) => [x.id, x.id === "steady" ? { ...x, moves7d: 30 } : x])), readDelay: { "api/analytics/sources": 1500 } })
     const { page, close } = await open("sources/steady", { width: 1280 })
     try {
       const entry = nav(page).locator('a[href$="/sources/steady"]')

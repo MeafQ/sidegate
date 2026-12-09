@@ -679,6 +679,22 @@ export const XRAY = "26.10.31"
 const GB = 1024 ** 3
 const SIX_HOURS = 21600e3
 
+/** api/analytics/sources from every server's buckets: each source's forced switch-aways and served seconds per bucket, summed. */
+function bySource(buckets, bucketSeconds) {
+  const size = bucketSeconds * 1000
+  const sums = new Map()
+  for (const b of buckets) {
+    const start = Math.floor(Date.parse(b.start) / size) * size
+    const key = `${start}/${b.source}`
+    const sum = sums.get(key) ?? { start, source: b.source, forcedSwitchAways: 0, servedSeconds: 0 }
+    sum.forcedSwitchAways += b.forcedSwitchAways
+    sum.servedSeconds += b.servedSeconds
+    sums.set(key, sum)
+  }
+  return [...sums.values()].toSorted((a, b) => a.start - b.start || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0))
+    .map((sum) => ({ ...sum, start: new Date(sum.start).toISOString() }))
+}
+
 /** The daemon's analytics step: it keeps 15-minute steps and sums them into the buckets a read asks for. */
 export const STEP_MS = 900e3
 
@@ -1336,13 +1352,14 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (limit !== null && !(Number(limit) >= 1)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "limit must be a positive number." })
       return json(200, { items: s.catalogue, next: "" })
     }
-    if (GET && rel === "api/analytics") {
+    if (GET && (rel === "api/analytics" || rel === "api/analytics/sources")) {
       /* As the gateway's nginx answers for a daemon that fails the read. */
       if (s.analyticsFails) { res.writeHead(502, { "Content-Type": "text/html" }); return res.end("<h1>502 Bad Gateway</h1>") }
       const from = Date.parse(url.searchParams.get("from") ?? "")
       const to = Date.parse(url.searchParams.get("to") ?? "")
       const bucket = /^(\d+)s$/.exec(url.searchParams.get("bucket") ?? "")
       if (!(from < to) || !bucket || Number(bucket[1]) % 300 !== 0 || Number(bucket[1]) === 0) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "That range can't be charted." })
+      if (rel === "api/analytics/sources") return json(200, { buckets: bySource(s.analytics?.(from, to, Number(bucket[1]), [], []) ?? [], Number(bucket[1])) })
       return json(200, { buckets: s.analytics?.(from, to, Number(bucket[1]), url.searchParams.getAll("lineage"), url.searchParams.getAll("source")) ?? [], coveredUntil: now(), gapCount: 0 })
     }
     if (GET && rel === "api/switches") return json(200, s.switches)

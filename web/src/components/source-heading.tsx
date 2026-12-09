@@ -20,7 +20,7 @@ import { useNow } from "@/lib/clock"
 import { focusBack, focusLost } from "@/lib/focus"
 import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, monthDay, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
-import { analyticsRead, useRefreshes } from "@/lib/queries"
+import { sourceAnalyticsRead, useRefreshes } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
 import { isPending, useControl, useControls } from "@/lib/use-write"
 import type { Shown } from "@/lib/write"
@@ -121,7 +121,7 @@ const answered = new WeakMap<object, number>()
  * so a read the clock has passed never draws an idle tail it didn't measure. */
 export function useWeekRead() {
   const now = useNow()
-  const asked = analyticsRead(weekRead(now))
+  const asked = sourceAnalyticsRead(weekRead(now))
   const read = useQuery(asked)
   if (read.data && !read.isPlaceholderData) answered.set(read.data, read.dataUpdatedAt)
   const at = read.data && answered.get(read.data)
@@ -210,7 +210,7 @@ function WeekCard({ week, trouble, children }: { week: Week; trouble: Trouble | 
 }
 
 /** "7d" muted, the week's 100px strip, and when disrupted past threshold, its normalized drop rate in the trouble's colour. */
-function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnType<typeof analyticsRead>; trouble: Trouble | null }) {
+function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnType<typeof sourceAnalyticsRead>; trouble: Trouble | null }) {
   const failed = failureOf(useRead(asked))
   if (!week) {
     if (failed) return <span className={ON_LINE}><Quiet>7d</Quiet><Unread words="Week unavailable" className={cn(STRIP, "flex items-center justify-center")} /></span>

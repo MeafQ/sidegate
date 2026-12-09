@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
-import { api, read, type AnalyticsQuery, type LineageId, type ServerView } from "@/lib/api"
+import { api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
 import { keys, STALE_BY_KIND } from "@/lib/keys"
-import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, or disconnected since the feed first failed. A
  * disconnected page knows whether the feed is back, and is connected again once a read of the state lands after that. */
@@ -86,8 +86,10 @@ async function allServers(signal: AbortSignal): Promise<ServerView[]> {
   return items
 }
 
+const windowParams = (q: SourceQuery) => new URLSearchParams({ from: q.from, to: q.to, bucket: `${q.bucketSeconds}s` })
+
 function analyticsPath(q: AnalyticsQuery): string {
-  const params = new URLSearchParams({ from: q.from, to: q.to, bucket: `${q.bucketSeconds}s` })
+  const params = windowParams(q)
   q.lineages?.forEach((l) => params.append("lineage", l))
   return `api/analytics?${params}`
 }
@@ -104,6 +106,9 @@ export const updateRead = queryOptions({ ...READ, queryKey: keys.update, queryFn
 export const switchesRead = queryOptions({ ...READ, queryKey: keys.switches, queryFn: ({ signal }) => read(z.array(SwitchEvent), "api/switches", signal) })
 export const analyticsRead = (q: AnalyticsQuery, enabled = true) =>
   queryOptions({ ...READ, queryKey: keys.analytics(q), queryFn: ({ signal }) => read(AnalyticsReport, analyticsPath(q), signal), placeholderData: (prev) => prev, enabled })
+/** Every source's buckets, each summed over its servers by the daemon, so its size is sources by steps however many servers they list. */
+export const sourceAnalyticsRead = (q: SourceQuery) =>
+  queryOptions({ ...READ, queryKey: keys.sourceAnalytics(q), queryFn: ({ signal }) => read(SourceReport, `api/analytics/sources?${windowParams(q)}`, signal), placeholderData: (prev) => prev })
 
 export const useView = () => useQuery(stateRead)
 export const useServers = () => useQuery(serversRead)

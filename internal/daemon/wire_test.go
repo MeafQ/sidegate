@@ -272,6 +272,8 @@ func wireSamples(t *testing.T) map[string]any {
 	onPresent.AppliedAt = &at
 	week := usageOf([]domain.Switch{onPresent}, shown(onPresent), at.Add(time.Minute))
 	samples["AnalyticsReport.one"] = analyticsReport(series, dims, eventCounts{}, week, AnalyticsQuery{From: at, To: at.Add(5 * time.Minute), Bucket: 5 * time.Minute})
+	failovers := eventCounts{ForcedSwitchAways: map[eventKey[domain.LineageID]]uint64{{at.UnixMilli(), "a"}: 2}}
+	samples["SourceReport.week"] = sourceReport(dims, failovers, week, AnalyticsQuery{From: at, To: at.Add(15 * time.Minute), Bucket: 15 * time.Minute})
 
 	samples["SlotUnifi.unknown"] = SlotUnifi{Name: "Client", Interface: "pxa1", Client: "none"}
 	samples["VpnClients.unknown"] = vpnClientsDTO()
