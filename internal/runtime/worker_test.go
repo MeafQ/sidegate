@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"errors"
-	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -184,6 +183,7 @@ func upgradedCore(t *testing.T, plan Plan, pinned string, restartAt int) *Worker
 	if err := os.Symlink(old, filepath.Join(w.core.proc, "4242", "exe")); err != nil {
 		t.Fatal(err)
 	}
+	guardedKernel(t, plan)
 	outbounds, inbounds := []string{blockTag, directTag}, listeners("slot1", false)
 	for ref := range plan.servers {
 		outbounds = append(outbounds, outboundTag(ref))
@@ -487,6 +487,31 @@ func fakeTools(t *testing.T, systemctl string, poll time.Duration) (*Worker, fun
 	}
 }
 
+// guardedKernel is a kernel with no links of ours whose chains hold plan's guards for a running core, so a
+// pass may run and start the core whatever else it can't do there.
+func guardedKernel(t *testing.T, plan Plan) {
+	t.Helper()
+	bin := t.TempDir()
+	spec := (&kernel{}).render(plan.kernel(func(SlotTarget) bool { return false }, true))
+	for name, body := range map[string]string{
+		"iptables-save": saveOf(spec, "iptables"), "ip6tables-save": saveOf(spec, "ip6tables"),
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name+".out"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\ncat "+filepath.Join(bin, name+".out")+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"ip", "wg", "iptables-restore", "ip6tables-restore"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\ncat >/dev/null 2>&1 </dev/null\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	fakeLinks(t, nil)
+}
+
 // fakeLinks points link reads at a directory holding these links in these groups.
 func fakeLinks(t *testing.T, groups map[string]int) {
 	t.Helper()
@@ -529,16 +554,10 @@ func TestRemovingASlotLeavesAForeignLinkAtItsName(t *testing.T) {
 
 const activeCore = "#!/bin/sh\nprintf 'ActiveState=active\\nMainPID=4242\\nInvocationID=e1\\n'\n"
 
-// closedAddr is a port nothing listens on. The core's real API port won't do, because a lab VM's
-// port forward can answer on it.
-func closedAddr(t *testing.T) netip.AddrPort {
+// closedSocket is an API socket nothing listens on.
+func closedSocket(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	return netip.MustParseAddrPort(l.Addr().String())
+	return filepath.Join(shortDir(t), apiSocket)
 }
 
 // One read that fails says nothing about the core. The signal loop's routes, and through them the
@@ -554,7 +573,7 @@ func TestAFailedCoreReadKeepsTheLastTopology(t *testing.T) {
 	for name, systemctl := range map[string]string{"systemctl show fails": "#!/bin/sh\nexit 1\n", "the core API fails": activeCore} {
 		t.Run(name, func(t *testing.T) {
 			w, _ := fakeTools(t, systemctl, time.Hour)
-			w.core.api = newCoreAPI(closedAddr(t))
+			w.core.api = newCoreAPI(closedSocket(t))
 			w.adopted = true
 			judged := w.core.current()
 			judged.of[server] = verdict{state: verdictAccepted}

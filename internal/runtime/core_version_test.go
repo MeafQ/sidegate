@@ -71,7 +71,7 @@ func TestTheRunningAndThePinnedCoreEachNameTheirVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := newXray(Options{DataDir: data, RunDir: filepath.Join(dir, "run")})
-	x.proc, x.api = proc, newCoreAPI(closedAddr(t))
+	x.proc, x.api = proc, newCoreAPI(closedSocket(t))
 
 	for range 2 {
 		obs, _ := settledUnit(t, x)
@@ -137,7 +137,7 @@ func TestAFailedReadOfTheRunningVersionIsAskedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	x := newXray(Options{DataDir: data, RunDir: filepath.Join(dir, "run")})
-	x.proc, x.api = filepath.Join(dir, "proc"), newCoreAPI(closedAddr(t))
+	x.proc, x.api = filepath.Join(dir, "proc"), newCoreAPI(closedSocket(t))
 	read := func() string {
 		obs, _ := settledUnit(t, x)
 		return obs.Versions.Running

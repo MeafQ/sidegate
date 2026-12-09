@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/netip"
 	"strings"
 	"time"
 )
@@ -17,22 +17,27 @@ import (
 // telemetry make: listings, balancer readback, routing tests, probe users and stats. A pass's
 // writes go through corePass, which sends them with call. It speaks HTTP/2 without TLS through
 // net/http and encodes the small protobuf messages by hand, so the daemon links no gRPC or
-// protobuf runtime and spawns no process per read.
+// protobuf runtime and spawns no process per read. It dials the API's socket, whatever the URL
+// names, and keeps a connection until closeIdle.
 type coreAPI struct {
-	base   string
 	client *http.Client
 }
 
 const apiCallTimeout = 3 * time.Second
 
-func newCoreAPI(addr netip.AddrPort) coreAPI {
+// apiBase is the URL every call is made under. Only its path reaches the core.
+const apiBase = "http://core/"
+
+func newCoreAPI(socket string) coreAPI {
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)
-	return coreAPI{
-		base:   "http://" + addr.String() + "/",
-		client: &http.Client{Transport: &http.Transport{Protocols: &protocols, DisableCompression: true}},
-	}
+	var d net.Dialer
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", socket) }
+	return coreAPI{client: &http.Client{Transport: &http.Transport{Protocols: &protocols, DisableCompression: true, DialContext: dial}}}
 }
+
+// closeIdle drops every connection no call is using.
+func (a coreAPI) closeIdle() { a.client.CloseIdleConnections() }
 
 type grpcError struct {
 	code    string
@@ -50,7 +55,7 @@ func (a coreAPI) call(ctx context.Context, method string, request []byte) ([]byt
 	body := make([]byte, 5, 5+len(request))
 	binary.BigEndian.PutUint32(body[1:], uint32(len(request)))
 	body = append(body, request...)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.base+method, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiBase+method, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

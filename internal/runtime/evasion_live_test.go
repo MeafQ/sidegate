@@ -76,7 +76,7 @@ func TestEveryEvasionOptionLoadsInXray(t *testing.T) {
 	for ref := range servers {
 		plan.Probes = append(plan.Probes, ref)
 	}
-	config, err := render(plan)
+	config, err := render(plan, testSockets)
 	if err != nil {
 		t.Fatal(err)
 	}

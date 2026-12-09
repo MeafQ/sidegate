@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +17,29 @@ import (
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
+
+// localPrefixes is every network the gateway's own interfaces hold, loopback aside, so a new slot's
+// tunnel lands on none of them. Each UniFi LAN and VLAN is its ip_subnet on a bridge of the gateway's,
+// so this holds those too. A read that fails avoids nothing. Tests replace it.
+var localPrefixes = func() []netip.Prefix {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, a := range addrs {
+		ipNet, ok := a.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		addr, ok := netip.AddrFromSlice(ipNet.IP)
+		ones, _ := ipNet.Mask.Size()
+		if addr = addr.Unmap(); ok && !addr.IsLoopback() {
+			out = append(out, netip.PrefixFrom(addr, min(ones, addr.BitLen())).Masked())
+		}
+	}
+	return out
+}
 
 // Command is one owner write. It knows its idempotency key, what makes it the same request again,
 // how it stages itself, and what it answers from that stage.
@@ -396,7 +421,7 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		if err != nil {
 			return err
 		}
-		allocation, err := domain.Allocate(taken, keys)
+		allocation, err := domain.Allocate(taken, localPrefixes(), keys)
 		if errors.Is(err, domain.ErrNoAllocation) {
 			return refuse(KindCapacity, RefusedSlotsFull, "Every slot is taken.")
 		}

@@ -32,7 +32,9 @@ SOLO=203.0.113.82
 EXTRA="srvC srvD srvE srvF srvG"
 SHIM=$LAB/shim
 SHIM_FLAGS=/run/lab-shim
-API=127.0.0.1:10085
+# The core's API and probe inbound are sockets in a directory only root enters (internal/runtime/xray.go).
+API=unix://$RUN_DIR/core/api.sock
+PROBE_SOCK=$RUN_DIR/core/probe.sock
 # A silent idle server's worst case is a 60 s heartbeat, its 4 s, and two 4 s rounds 1 s apart: 73 s.
 LIMIT=80
 WAN_IP=192.168.100.10
@@ -1796,7 +1798,7 @@ step_storm() {
   note "slots serve:$killed"
   peaks=$(mktemp)
   ( while :; do
-      echo "$(ss -Htn state established '( dport = :10086 )' | wc -l) $(ss -Htn state established state syn-sent '( dport = :443 )' dst 198.51.100.0/24 | wc -l)" >>"$peaks"
+      echo "$(ss -Hx state connected src "$PROBE_SOCK" | wc -l) $(ss -Htn state established state syn-sent '( dport = :443 )' dst 198.51.100.0/24 | wc -l)" >>"$peaks"
       sleep 0.1
     done ) &
   sampler=$!
@@ -2278,7 +2280,8 @@ plumbing_down() {
   done
   ip route flush table 100 proto 85 2>/dev/null
   for ref in iptables:raw:PREROUTING:sidegate-prerouting iptables:mangle:PREROUTING:sidegate-prerouting \
-    iptables:filter:INPUT:sidegate-input iptables:filter:OUTPUT:sidegate-output ip6tables:filter:INPUT:sidegate-input; do
+    iptables:filter:INPUT:sidegate-input iptables:filter:OUTPUT:sidegate-output ip6tables:filter:INPUT:sidegate-input \
+    ip6tables:filter:OUTPUT:sidegate-output; do
     IFS=: read -r tool table builtin chain <<<"$ref"
     while "$tool" -t "$table" -D "$builtin" -j "$chain" 2>/dev/null; do :; done
     "$tool" -t "$table" -F "$chain" 2>/dev/null

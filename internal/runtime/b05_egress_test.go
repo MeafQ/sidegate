@@ -35,7 +35,7 @@ func TestB05EveryPhysicalHopCarriesAnEgressMark(t *testing.T) {
 		chain:  testServer(t, vlessHop(t, "exit", "exit.example", "entry"), vlessHop(t, "entry", "127.0.0.1", "")),
 		single: testServer(t, vlessHop(t, "root", "localhost", "")),
 	}, Probes: []domain.ServerRef{chain, single}}
-	cfg := decode(t, must(render(plan)))
+	cfg := decode(t, must(render(plan, testSockets)))
 	marks := map[string]any{}
 	for _, raw := range cfg["outbounds"].([]any) {
 		o := raw.(map[string]any)
@@ -175,7 +175,7 @@ func TestB05FeedAndPastedHopsDialWithTwoMarksClearOfEveryOther(t *testing.T) {
 		pasted: testServer(t, vlessHop(t, "exit", "192.168.1.10", "entry"), vlessHop(t, "entry", "nas.lan", "")),
 	}, Probes: []domain.ServerRef{feed, pasted}, Pasted: map[domain.ServerRef]bool{pasted: true}}
 	marks := map[string]any{}
-	for _, raw := range decode(t, must(render(plan)))["outbounds"].([]any) {
+	for _, raw := range decode(t, must(render(plan, testSockets)))["outbounds"].([]any) {
 		o := raw.(map[string]any)
 		marks[o["tag"].(string)] = sockMark(o)
 	}
@@ -250,7 +250,7 @@ func TestB05EgressRulesForFeedAndPastedMarks(t *testing.T) {
 	}
 	port := slot.Allocation.TPROXYPort
 	wantV4 = append(wantV4,
-		fmt.Sprintf("-A sidegate-output -o lo -p tcp %s -m multiport --dports 10085,10086,%d -j REJECT --reject-with tcp-reset", pasted, port),
+		fmt.Sprintf("-A sidegate-output -o lo -p tcp %s -m multiport --dports %d -j REJECT --reject-with tcp-reset", pasted, port),
 		fmt.Sprintf("-A sidegate-output -o lo -p udp %s -m multiport --dports %d %s", pasted, port, v4))
 	wantV6 := []string{
 		"-A sidegate-output -o lo " + feed + " " + v6,
@@ -260,7 +260,7 @@ func TestB05EgressRulesForFeedAndPastedMarks(t *testing.T) {
 		wantV6 = append(wantV6, "-A sidegate-output -d "+cidr+" "+feed+" "+v6)
 	}
 	wantV6 = append(wantV6,
-		fmt.Sprintf("-A sidegate-output -o lo -p tcp %s -m multiport --dports 10085,10086,%d -j REJECT --reject-with tcp-reset", pasted, port),
+		fmt.Sprintf("-A sidegate-output -o lo -p tcp %s -m multiport --dports %d -j REJECT --reject-with tcp-reset", pasted, port),
 		fmt.Sprintf("-A sidegate-output -o lo -p udp %s -m multiport --dports %d %s", pasted, port, v6))
 
 	for ref, want := range map[chainRef][]string{outputV4: wantV4, outputV6: wantV6} {

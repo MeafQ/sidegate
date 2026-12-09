@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -72,6 +73,9 @@ var localRoute = fmt.Sprintf("local default dev lo proto %d scope %d", marker, s
 // tool family, iptables or ip6tables, that saves and restores it.
 type chainRef struct{ tool, table, builtin, chain string }
 
+// guards says the chain holds the core's guards, coreGuard and markGuard: it is a family's filter OUTPUT.
+func (r chainRef) guards() bool { return r.table == "filter" && r.builtin == "OUTPUT" }
+
 var ownedChains = []chainRef{
 	{"iptables", "raw", "PREROUTING", "sidegate-prerouting"},
 	{"iptables", "mangle", "PREROUTING", "sidegate-prerouting"},
@@ -86,8 +90,9 @@ var ownedChains = []chainRef{
 // kernelWant is what the kernel should hold.
 type kernelWant struct {
 	slots   []plumbing
-	retired []string // Link names of slots being removed, whose rules are still ours once the link is gone.
-	core    bool     // The core may be running, so its loopback listeners need the owner guard.
+	retired []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
+	core    bool         // The core may be running, so its loopback listeners need the owner guard.
+	local   []netip.Addr // The gateway's own addresses, as the last kernel read named them.
 }
 
 type plumbing struct {
@@ -95,6 +100,14 @@ type plumbing struct {
 	Allocation domain.Allocation
 	HostKey    domain.Secret
 	Open       bool
+	Refused    bool // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
+}
+
+// fenced says p's /30 and listener port are ours to drop: UniFi holds its client, and no address of
+// the gateway's own is in it. Otherwise the DROPs would cut off traffic the gateway sends from that
+// address, a LAN's DHCP, DNS and UI, or a listener of UniFi's on the port.
+func (p plumbing) fenced(local []netip.Addr) bool {
+	return !p.Refused && !slices.ContainsFunc(local, p.Allocation.Tunnel.Masked().Contains)
 }
 
 // link is one WireGuard peer link as desired or as read back.
@@ -124,6 +137,7 @@ const peerKeepalive = "25"
 // kernelSpec is the owned kernel state, rendered from desired plumbing alone.
 // An empty spec owns nothing: no links, chains, jumps, rules, or routes.
 type kernelSpec struct {
+	core      bool // The guard chains hold the core's guards; see kernelWant.
 	links     map[string]link
 	chains    map[chainRef][]string                   // iptables-save lines; absent key = no chain.
 	slotLines map[domain.SlotID]map[chainRef][]string // Each slot's contiguous run in chains.
@@ -135,7 +149,11 @@ type kernelSpec struct {
 // kernelObs is what inspection read back. Only owned links are kept; a link is
 // owned when its group is linkGroup.
 type kernelObs struct {
-	readErr       error // Why the read stopped short; then only each link's up flag is known.
+	readErr error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
+	// chainsRead says chains and jumps were read whole, which a read does before anything that can stall
+	// on one link, so the core's guard can be judged and repaired while the rest can't.
+	chainsRead    bool
+	local         []netip.Addr // The gateway's own addresses: every interface's but loopback, our links' and the VPN Clients'.
 	links         map[string]link
 	foreign       []string // Link names we want but someone else holds.
 	chains        map[chainRef][]string
@@ -182,6 +200,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		chains:    map[chainRef][]string{},
 		slotLines: map[domain.SlotID]map[chainRef][]string{},
 		retired:   want.retired,
+		core:      want.core,
 	}
 	if len(want.slots) == 0 && !want.core {
 		return spec
@@ -219,17 +238,19 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 				"-A sidegate-prerouting " + in + " -p udp " + tproxy,
 				"-A sidegate-prerouting " + in + " -j DROP",
 			},
-			ownedChains[2]: {listener},
-			ownedChains[4]: {listener},
+		}
+		if p.fenced(want.local) {
+			lines[ownedChains[2]] = []string{listener}
+			lines[ownedChains[4]] = []string{listener}
 			// The reply shortcut leans on UniFi's masquerade conntrack entry. A core
 			// packet for a flow whose entry is gone is delivered to the VPN client's
 			// own address, and the kernel answers with a RST toward the target that
 			// routes out the WAN unNATed. Packets from the tunnel leave only by the
 			// VPN client or loopback.
-			ownedChains[3]: {
+			lines[ownedChains[3]] = []string{
 				"-A sidegate-output -s " + tunnel + " -o wgclt+ -j RETURN",
 				"-A sidegate-output -s " + tunnel + " ! -o lo -j DROP",
-			},
+			}
 		}
 		spec.slotLines[p.Slot] = lines
 		for ref, l := range lines {
@@ -240,33 +261,35 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	return spec
 }
 
-// coreGuard keeps the core's loopback listeners to root, which runs the daemon
-// and the core. Without it any local user could re-point routing through the
-// API, or send traffic through our servers by the probe and slot inbounds. It
-// rejects every packet from another user's socket, so a connection opened while
-// the guard was missing dies on its next packet. It names uids 1 and up rather
-// than negating uid 0: on 5.4 a negated owner match, with or without
-// --socket-exists, also matches the RSTs and ACKs the kernel sends from its
-// control socket, and rejecting those strands the core's side of root's own
-// connections.
+// coreGuard keeps the slots' TPROXY listeners on loopback to root, which runs the
+// daemon and the core. Without it any local user could send traffic through our
+// servers by a slot's inbound. The API and the probe inbound are sockets in a
+// directory only root may enter, so no port of theirs needs it. It rejects every
+// packet from another user's socket, so a connection opened while the guard was
+// missing dies on its next packet. It names uids 1 and up rather than negating
+// uid 0: on 5.4 a negated owner match, with or without --socket-exists, also
+// matches the RSTs and ACKs the kernel sends from its control socket, and
+// rejecting those strands the core's side of root's own connections.
 func coreGuard(slots []plumbing) []string {
-	tcp, udp := controlPorts(slots)
-	const loopback, notRoot = "-A sidegate-output -d 127.0.0.1/32 -o lo -p ", " -m owner --uid-owner 1-4294967294 -j REJECT --reject-with "
-	lines := []string{loopback + "tcp -m multiport --dports " + strings.Join(tcp, ",") + notRoot + "tcp-reset"}
-	if len(udp) > 0 {
-		lines = append(lines, loopback+"udp -m multiport --dports "+strings.Join(udp, ",")+notRoot+"icmp-port-unreachable")
+	ports := controlPorts(slots)
+	if ports == "" {
+		return nil
 	}
-	return lines
+	const loopback, notRoot = "-A sidegate-output -d 127.0.0.1/32 -o lo -p ", " -m owner --uid-owner 1-4294967294 -j REJECT --reject-with "
+	return []string{
+		loopback + "tcp -m multiport --dports " + ports + notRoot + "tcp-reset",
+		loopback + "udp -m multiport --dports " + ports + notRoot + "icmp-port-unreachable",
+	}
 }
 
-// controlPorts are the core's loopback listeners: the API, the probe inbound and each slot's TPROXY port.
-func controlPorts(slots []plumbing) (tcp, udp []string) {
-	tcp = []string{strconv.Itoa(int(apiAddr.Port())), strconv.Itoa(int(probeAddr.Port()))}
+// controlPorts are the core's loopback listeners, each slot's TPROXY port for TCP and UDP alike, as a
+// multiport list; empty with no slot.
+func controlPorts(slots []plumbing) string {
+	var ports []string
 	for _, p := range slots {
-		port := strconv.Itoa(int(p.Allocation.TPROXYPort))
-		tcp, udp = append(tcp, port), append(udp, port)
+		ports = append(ports, strconv.Itoa(int(p.Allocation.TPROXYPort)))
 	}
-	return tcp, udp
+	return strings.Join(ports, ",")
 }
 
 // markGuard is tool's filter on the core's server sockets, by their mark, once DNS has named the
@@ -289,10 +312,9 @@ func markGuard(tool string, slots []plumbing) []string {
 	for _, cidr := range private {
 		lines = append(lines, "-A sidegate-output -d "+cidr+" "+feed+refuse)
 	}
-	tcp, udp := controlPorts(slots)
-	lines = append(lines, "-A sidegate-output -o lo -p tcp "+pasted+" -m multiport --dports "+strings.Join(tcp, ",")+" -j REJECT --reject-with tcp-reset")
-	if len(udp) > 0 {
-		lines = append(lines, "-A sidegate-output -o lo -p udp "+pasted+" -m multiport --dports "+strings.Join(udp, ",")+refuse)
+	if ports := controlPorts(slots); ports != "" {
+		lines = append(lines, "-A sidegate-output -o lo -p tcp "+pasted+" -m multiport --dports "+ports+" -j REJECT --reject-with tcp-reset",
+			"-A sidegate-output -o lo -p udp "+pasted+" -m multiport --dports "+ports+refuse)
 	}
 	return lines
 }
@@ -367,12 +389,8 @@ func diff(want kernelSpec, have kernelObs) []change {
 		}
 	}
 	for _, ref := range ownedChains {
-		lines, wanted := want.chains[ref]
-		got, exists := have.chains[ref]
-		jumps := have.jumps[ref]
-		if wanted && (!exists || !slices.Equal(lines, got) || !slices.Equal(jumps, []int{0})) ||
-			!wanted && (exists || len(jumps) > 0) {
-			out = append(out, change{kind: chainWrite, chain: ref, text: restorePayload(ref, lines, wanted, exists, len(jumps))})
+		if c, ok := chainChange(want, have, ref); ok {
+			out = append(out, c)
 		}
 	}
 	for _, r := range have.rules {
@@ -420,6 +438,43 @@ func diff(want kernelSpec, have kernelObs) []change {
 	}
 	slices.SortStableFunc(out, func(a, b change) int { return cmp.Compare(a.kind, b.kind) })
 	return out
+}
+
+// chainChange is the write that takes ref's chain and jump in have to want's, if they differ.
+func chainChange(want kernelSpec, have kernelObs, ref chainRef) (change, bool) {
+	lines, wanted := want.chains[ref]
+	got, exists := have.chains[ref]
+	jumps := have.jumps[ref]
+	if wanted && (!exists || !slices.Equal(lines, got) || !slices.Equal(jumps, []int{0})) ||
+		!wanted && (exists || len(jumps) > 0) {
+		return change{kind: chainWrite, chain: ref, text: restorePayload(ref, lines, wanted, exists, len(jumps))}, true
+	}
+	return change{}, false
+}
+
+// guardWrites are the writes that put the core's guards in place while it may run, which converge makes
+// whatever else it can't: through a conflict, and through a read that failed once the chains were read.
+// They touch the guard chains and their jumps alone.
+func guardWrites(want kernelSpec, have kernelObs) []change {
+	if !want.core || !have.chainsRead {
+		return nil
+	}
+	var out []change
+	for _, ref := range ownedChains {
+		if c, ok := chainChange(want, have, ref); ok && ref.guards() {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// guarded says have reads the core's guards back as want has them: each guard chain whole, and its jump
+// first in OUTPUT. A read that stopped short of the chains shows nothing guarded.
+func guarded(want kernelSpec, have kernelObs) bool {
+	return have.chainsRead && !slices.ContainsFunc(ownedChains, func(ref chainRef) bool {
+		lines, wanted := want.chains[ref]
+		return ref.guards() && wanted && (!slices.Equal(have.chains[ref], lines) || !slices.Equal(have.jumps[ref], []int{0}))
+	})
 }
 
 // ruleLink names the link one of our rules belongs to, if any.
@@ -527,7 +582,8 @@ func (k *kernel) observe(ctx context.Context, want kernelSpec) kernelObs {
 }
 
 // read fills obs. It reads every link's up flag first, from /sys with no tool, so a
-// wedged tool cannot hide which gates are open.
+// wedged tool cannot hide which gates are open, then the gateway's own addresses and
+// the chains, so a link whose read stalls leaves the core's guard judged.
 func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) error {
 	names, err := k.ownedLinks()
 	if err != nil {
@@ -542,6 +598,19 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 			obs.links[name] = link{up: up}
 		}
 	}
+	if obs.local, err = localAddrs(); err != nil {
+		return err
+	}
+	for _, tool := range []string{"iptables", "ip6tables"} {
+		save, err := k.run(ctx, nil, tool+"-save")
+		if err != nil {
+			return err
+		}
+		chains, jumps := parseSave(save, tool)
+		maps.Copy(obs.chains, chains)
+		maps.Copy(obs.jumps, jumps)
+	}
+	obs.chainsRead = true
 	reach := map[string]netip.Prefix{}
 	for name, owned := range names {
 		if owned {
@@ -570,16 +639,6 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 	}
 	slices.Sort(obs.foreign)
 
-	for _, tool := range []string{"iptables", "ip6tables"} {
-		save, err := k.run(ctx, nil, tool+"-save")
-		if err != nil {
-			return err
-		}
-		chains, jumps := parseSave(save, tool)
-		maps.Copy(obs.chains, chains)
-		maps.Copy(obs.jumps, jumps)
-	}
-
 	rules, err := k.run(ctx, nil, "ip", "-N", "rule", "show")
 	if err != nil {
 		return err
@@ -604,6 +663,48 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 	}
 	obs.allRPFilter = readSysctl("all", "rp_filter")
 	return nil
+}
+
+// interfaceAddrs is every interface's addresses, by name. Tests replace it.
+var interfaceAddrs = func() (map[string][]netip.Prefix, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]netip.Prefix{}
+	for _, i := range ifaces {
+		addrs, err := i.Addrs()
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range addrs {
+			if p, err := netip.ParsePrefix(a.String()); err == nil {
+				out[i.Name] = append(out[i.Name], p)
+			}
+		}
+	}
+	return out, nil
+}
+
+// localAddrs are the gateway's own addresses, those a slot's DROPs must never cover: every interface's
+// but loopback, our links' and the VPN Clients', whose address is in its own slot's /30 by design.
+func localAddrs() ([]netip.Addr, error) {
+	byName, err := interfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if strings.HasPrefix(name, linkPrefix) || strings.HasPrefix(name, "wgclt") {
+			continue
+		}
+		for _, p := range byName[name] {
+			if a := p.Addr().Unmap(); !a.IsLoopback() {
+				out = append(out, a)
+			}
+		}
+	}
+	return out, nil
 }
 
 // sysNet is where links are read, and procConf where their IPv4 settings are. Tests point them at
@@ -777,19 +878,20 @@ func sortRules(rules []ipRule, reach map[string]netip.Prefix, retired []string) 
 // converge applies diff(want, have) and reads the result back. With nothing to
 // change it returns have untouched, so a steady-state pass costs one inspection.
 // When have could not be read whole it can only close the gates want no longer
-// holds open. When foreign software holds state at our names or preferences, it
-// changes nothing of theirs: it closes our open gates, since nothing behind them
-// can be proven, and reports the conflict. A gate opens only through open; with no
-// open, none does.
+// holds open, and put the core's guards back once the chains were read. When
+// foreign software holds state at our names or preferences, it changes nothing of
+// theirs: it closes our open gates, since nothing behind them can be proven, puts
+// the core's guards back, which are ours alone, and reports the conflict. A gate
+// opens only through open; with no open, none does.
 func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, open openFunc) (kernelObs, []string, error) {
 	if have.readErr != nil {
-		var closes []change
+		var changes []change
 		for _, name := range slices.Sorted(maps.Keys(have.links)) {
 			if have.links[name].up && !want.links[name].up {
-				closes = append(closes, change{kind: linkDown, link: name})
+				changes = append(changes, change{kind: linkDown, link: name})
 			}
 		}
-		return k.applyAll(ctx, closes, want, have, nil)
+		return k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
 	}
 	changes := diff(want, have)
 	if c := conflicts(have); len(c) > 0 {
@@ -799,6 +901,7 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 				changes = append(changes, change{kind: linkDown, link: name})
 			}
 		}
+		changes = append(changes, guardWrites(want, have)...)
 		after, done, err := k.applyAll(ctx, changes, want, have, nil)
 		return after, done, errors.Join(fmt.Errorf("kernel conflicts: %s", strings.Join(c, "; ")), err)
 	}

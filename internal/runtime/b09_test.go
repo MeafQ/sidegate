@@ -33,8 +33,9 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-// socketCore serves an h2c gRPC core at path, answering each call as answer does, and counts the
-// connections it accepts.
+// socketCore serves an h2c gRPC core at path the way Xray's API does, a length-prefixed protobuf body
+// and grpc-status in the trailers, answering each call as answer does. It counts the connections it
+// accepts.
 func socketCore(t *testing.T, path string, answer func(method string, req []byte) ([]byte, string)) func() int {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -58,6 +59,9 @@ func socketCore(t *testing.T, path string, answer func(method string, req []byte
 		w.Header().Set("Trailer", "Grpc-Status, Grpc-Message")
 		w.Write(append(binary.BigEndian.AppendUint32([]byte{0}, uint32(len(resp))), resp...))
 		w.Header().Set("Grpc-Status", status)
+		if status != "0" {
+			w.Header().Set("Grpc-Message", "app/router: cannot find tag")
+		}
 	})}
 	srv.Protocols = new(http.Protocols)
 	srv.Protocols.SetUnencryptedHTTP2(true)
@@ -475,5 +479,28 @@ func TestB09_C07_TheKernelReadsTheGatewaysOwnAddresses(t *testing.T) {
 	have := k.observe(context.Background(), spec)
 	if !slices.Equal(have.local, []netip.Addr{netip.MustParseAddr("10.70.1.1"), netip.MustParseAddr("fd00::1")}) {
 		t.Errorf("local addresses %v, read error %v", have.local, have.readErr)
+	}
+}
+
+// W07: a core the installer restarted onto a config an older daemon wrote runs with this unit but listens
+// on loopback, never on the socket. Once it has held nothing there for the wait a start gets, it is
+// restarted onto this config; within the wait it is only unread.
+func TestB09_W07_ACoreThatNeverBindsTheSocketIsRestarted(t *testing.T) {
+	x, calls := envCore(t, "")
+	x.api = newCoreAPI(closedSocket(t))
+	cp := corePlan{Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Direct()}}}
+	p := passOn(x)
+	ctx := context.Background()
+	if _, err := p.observe(ctx, cp); err == nil {
+		t.Fatal("a core still within its wait reads")
+	}
+	x.missing.since = x.missing.since.Add(-apiTimeout)
+	obs, err := p.observe(ctx, cp)
+	if err != nil || !obs.elsewhere {
+		t.Fatalf("a core that never bound its socket reads elsewhere %v, error %v", obs.elsewhere, err)
+	}
+	p.reconcile(ctx, cp, obs, false)
+	if raw, _ := os.ReadFile(calls); strings.Count(string(raw), "restart "+CoreUnitName) != 1 {
+		t.Errorf("the core wasn't restarted onto this config:\n%s", raw)
 	}
 }

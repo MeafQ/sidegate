@@ -150,7 +150,7 @@ func TestADownRouteTheCoreDropsIsItsOwnSelection(t *testing.T) {
 func TestAllocateTakesTheLowestFreeOrdinal(t *testing.T) {
 	var taken []Allocation
 	for want := uint8(1); want <= MaxSlots; want++ {
-		a, err := Allocate(taken, SlotKeys{})
+		a, err := Allocate(taken, nil, SlotKeys{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,10 +159,10 @@ func TestAllocateTakesTheLowestFreeOrdinal(t *testing.T) {
 		}
 		taken = append(taken, a)
 	}
-	if _, err := Allocate(taken, SlotKeys{}); !errors.Is(err, ErrNoAllocation) {
+	if _, err := Allocate(taken, nil, SlotKeys{}); !errors.Is(err, ErrNoAllocation) {
 		t.Fatalf("ninth allocation: %v", err)
 	}
-	a, err := Allocate(taken[1:], SlotKeys{})
+	a, err := Allocate(taken[1:], nil, SlotKeys{})
 	if err != nil || a.Ordinal != 1 || a.Tunnel.String() != "10.70.1.0/30" {
 		t.Fatalf("freed ordinal: %+v, %v", a, err)
 	}

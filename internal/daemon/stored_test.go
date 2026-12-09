@@ -24,7 +24,7 @@ func storeSlot(t *testing.T, dataDir string, exit domain.Exit, selection domain.
 	if err != nil {
 		t.Fatal(err)
 	}
-	allocation, err := domain.Allocate(nil, domain.SlotKeys{})
+	allocation, err := domain.Allocate(nil, nil, domain.SlotKeys{})
 	if err != nil {
 		t.Fatal(err)
 	}

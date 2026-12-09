@@ -114,7 +114,7 @@ func TestOnlyASlotWithRulesSniffs(t *testing.T) {
 	rule := coreRule{ID: "r1", Digest: digestOf("aa"), Domains: []string{"domain:a.example"}, Selection: domain.Blocked()}
 	want := corePlan{Slots: []coreSlot{{ID: "plain", Port: 12341, Selection: domain.Direct()}, {ID: "ruled", Port: 12342, Selection: domain.Direct(), Rules: []coreRule{rule}}}}
 	sniffing := map[string]any{}
-	for _, in := range renderInbounds(want) {
+	for _, in := range renderInbounds(want, testSockets) {
 		sniffing[in["tag"].(string)] = in["sniffing"]
 	}
 	for _, tag := range []string{"s.plain.tcp", "s.plain.udp", "s.ruled.udp", probeTag} {
@@ -178,7 +178,7 @@ func TestARouteWithNothingToServeOnIsDroppedAndItsSlotStays(t *testing.T) {
 				t.Errorf("with no rules: %+v", alone.Slots)
 			}
 			for _, cp := range []corePlan{asRule, asDefault} {
-				if _, err := render(cp); err != nil {
+				if _, err := render(cp, testSockets); err != nil {
 					t.Errorf("its config: %v", err)
 				}
 			}
@@ -540,12 +540,12 @@ func TestAnUnchangedPlanRendersItsConfigOnce(t *testing.T) {
 			p.Slots[0].Rules = []coreRule{{ID: "r1", Digest: digestOf("aa"), Domains: []string{"domain:a.example"}}}
 		},
 	} {
-		x := &xray{}
+		x := &xray{sockets: testSockets}
 		x.config(labCorePlan(t))
 		changed := labCorePlan(t)
 		change(&changed)
 		got, err := x.config(changed)
-		if fresh := must(render(changed)); err != nil || string(got.config) != string(fresh) {
+		if fresh := must(render(changed, testSockets)); err != nil || string(got.config) != string(fresh) {
 			t.Errorf("%s changed and the config is the last one: %v", name, err)
 		}
 		if got.in(path) {

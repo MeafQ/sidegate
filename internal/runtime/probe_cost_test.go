@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -47,7 +48,11 @@ func probeRouteCost(t *testing.T, bin string, n, cycles int) {
 	extra := refs[n]
 	base := corePlan{Servers: servers, Probes: refs[:n]}
 	with := corePlan{Servers: servers, Probes: refs}
-	config, err := render(base)
+	sockets := filepath.Join(shortDir(t), "core")
+	if err := prepareSockets(sockets); err != nil {
+		t.Fatal(err)
+	}
+	config, err := render(base, sockets)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +61,7 @@ func probeRouteCost(t *testing.T, bin string, n, cycles int) {
 		t.Fatal(err)
 	}
 	core := startXray(t, parsed)
-	x := &xray{binary: bin, api: newCoreAPI(apiAddr)}
+	x := &xray{binary: bin, sockets: sockets, api: newCoreAPI(filepath.Join(sockets, apiSocket))}
 	if got := readCore(t, x); len(got.rules) != n || len(got.users) != n {
 		t.Fatalf("the core came up with %d rules and %d probe users, want %d", len(got.rules), len(got.users), n)
 	}
@@ -115,7 +120,7 @@ func probeRouteCost(t *testing.T, bin string, n, cycles int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := "--server=" + apiAddr.String()
+	server := x.apiServer()
 	oneRule := obj{"routing": obj{"rules": []obj{renderRouting(with)["rules"].([]obj)[n]}}}
 	addOutbound := func() error { return passOn(x).addConfig(ctx, noSlot, "ado", obj{"outbounds": outbounds}) }
 	removeOutbound := func() error { return passOn(x).removeOutbound(ctx, outboundTag(extra)) }

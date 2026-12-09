@@ -38,20 +38,20 @@ func decision(t *testing.T, api coreAPI, inbound, domain string, addr string) st
 }
 
 // rulesCore starts a core with want's routing and no listener but its API.
-func rulesCore(t *testing.T, want corePlan) (coreAPI, netip.AddrPort, string) {
+func rulesCore(t *testing.T, want corePlan) (coreAPI, string, string) {
 	t.Helper()
 	geoDir := filepath.Join(t.TempDir(), "geo")
 	if err := (&xray{geoDir: geoDir}).syncGeo(want); err != nil {
 		t.Fatal(err)
 	}
-	addr := netip.MustParseAddrPort(fmt.Sprintf("127.0.0.1:%d", freeTCPPort(t)))
+	socket := filepath.Join(shortDir(t), apiSocket)
 	outbounds := []obj{{"tag": blockTag, "protocol": "blackhole"}, directOutbound()}
 	for _, ref := range want.installed() {
 		outbounds = append(outbounds, obj{"tag": outboundTag(ref), "protocol": "freedom"})
 	}
-	startXrayEnv(t, obj{"log": obj{"loglevel": "warning"}, "api": obj{"tag": "api", "listen": addr.String(), "services": []string{"HandlerService", "RoutingService"}},
+	startXrayEnv(t, obj{"log": obj{"loglevel": "warning"}, "api": obj{"tag": "api", "listen": listenOn(socket), "services": []string{"HandlerService", "RoutingService"}},
 		"outbounds": outbounds, "routing": renderRouting(want)}, []string{"XRAY_LOCATION_ASSET=" + geoDir})
-	return newCoreAPI(addr), addr, geoDir
+	return newCoreAPI(socket), socket, geoDir
 }
 
 // The pinned core reads a slot's rules as the plan means them: the first that matches a name or an
@@ -75,7 +75,7 @@ func TestRulesRouteOnTheRealCoreLive(t *testing.T) {
 	api, _, geoDir := rulesCore(t, want)
 	test := exec.Command(xrayBin(t), "run", "-test", "-config", "stdin:", "-format", "json")
 	test.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+geoDir)
-	test.Stdin = bytes.NewReader(must(render(want)))
+	test.Stdin = bytes.NewReader(must(render(want, testSockets)))
 	if out, err := test.CombinedOutput(); err != nil {
 		t.Fatalf("the core refuses the config: %v: %s", err, out)
 	}
@@ -137,12 +137,12 @@ func TestLargeSharedListsLandLive(t *testing.T) {
 		slots = append(slots, target)
 	}
 	want := (&Worker{}).corePlan(Plan{slots: slots}, time.Now(), nil)
-	api, addr, geoDir := rulesCore(t, corePlan{})
+	api, socket, geoDir := rulesCore(t, corePlan{})
 	if err := (&xray{geoDir: geoDir}).syncGeo(want); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()
-	cmd := exec.Command(bin, "api", "adrules", "--server="+addr.String(), rulesTimeout, "stdin:")
+	cmd := exec.Command(bin, "api", "adrules", "--server=unix://"+socket, rulesTimeout, "stdin:")
 	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+geoDir)
 	cmd.Stdin = bytes.NewReader(marshal(obj{"routing": renderRouting(want)}))
 	if out, err := cmd.CombinedOutput(); err != nil {

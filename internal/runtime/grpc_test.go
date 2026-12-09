@@ -3,40 +3,21 @@ package runtime
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"net/netip"
+	"path/filepath"
 	"slices"
 	"testing"
 )
 
-// fakeCore answers unary gRPC calls the way Xray's API does: a length-prefixed
-// protobuf body and grpc-status in the trailers.
+// testSockets is the core's socket directory in configs a test renders and no core reads.
+const testSockets = "/run/sidegate/core"
+
+// fakeCore answers unary gRPC calls on a socket of its own the way Xray's API does: a
+// length-prefixed protobuf body and grpc-status in the trailers.
 func fakeCore(t *testing.T, answer func(method string, req []byte) ([]byte, string)) coreAPI {
 	t.Helper()
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if r.ProtoMajor != 2 || r.Header.Get("Content-Type") != "application/grpc" || len(body) < 5 {
-			http.Error(w, "not grpc", http.StatusBadRequest)
-			return
-		}
-		resp, status := answer(r.URL.Path[1:], body[5:])
-		w.Header().Set("Content-Type", "application/grpc")
-		w.Header().Set("Trailer", "Grpc-Status, Grpc-Message")
-		frame := binary.BigEndian.AppendUint32([]byte{0}, uint32(len(resp)))
-		w.Write(append(frame, resp...))
-		w.Header().Set("Grpc-Status", status)
-		if status != "0" {
-			w.Header().Set("Grpc-Message", "app/router: cannot find tag")
-		}
-	}))
-	srv.Config.Protocols = new(http.Protocols)
-	srv.Config.Protocols.SetUnencryptedHTTP2(true)
-	srv.Start()
-	t.Cleanup(srv.Close)
-	return newCoreAPI(netip.MustParseAddrPort(srv.Listener.Addr().String()))
+	socket := filepath.Join(shortDir(t), apiSocket)
+	socketCore(t, socket, answer)
+	return newCoreAPI(socket)
 }
 
 func TestBalancerReadbackOverH2C(t *testing.T) {

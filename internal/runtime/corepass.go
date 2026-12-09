@@ -93,8 +93,21 @@ func (c *corePass) observe(ctx context.Context, want corePlan) (coreObservation,
 		c.hear(goodRead{obs: obs})
 		return obs, nil
 	}
-
-	if obs.inbounds, err = c.listInbounds(ctx); err != nil {
+	// A core an older unit started, or one that never bound the API's socket, listens where this daemon
+	// never dials. It reads as holding nothing, which closes every gate it serves, and reconcile restarts
+	// it.
+	if obs.staleEnv && !c.x.envRestarted {
+		obs.elsewhere = true
+		c.hear(goodRead{obs: obs})
+		return obs, nil
+	}
+	obs.inbounds, err = c.listInbounds(ctx)
+	if c.x.unreached(startedCore{obs.Epoch, obs.PID}, err) {
+		obs.elsewhere = true
+		c.hear(goodRead{obs: obs})
+		return obs, nil
+	}
+	if err != nil {
 		return obs, fmt.Errorf("core API: %w", err)
 	}
 	if obs.outbounds, err = c.x.api.listOutbounds(ctx); err != nil {
@@ -297,7 +310,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		if obs.state.changing() {
 			return obs, nil, fmt.Errorf("core unit is %s", obs.state)
 		}
-		if err := writeAtomic(c.x.configPath, config.config); err != nil {
+		if err := errors.Join(writeAtomic(c.x.configPath, config.config), prepareSockets(c.x.sockets)); err != nil {
 			return obs, nil, err
 		}
 		if err := c.systemctl(ctx, "start"); err != nil {
@@ -308,16 +321,17 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 			return obs, steps, err
 		}
 		rewrite = false // The core just read its routing from the plan.
-	} else if obs.staleEnv && want.ruled() && !c.x.envRestarted {
-		// An older unit started this core without the asset environment, so it can't load a rule's
-		// assets. One restart puts it on the unit systemd holds now.
-		if err := writeAtomic(c.x.configPath, config.config); err != nil {
+	} else if obs.elsewhere {
+		// The core listens where this daemon never dials: an older unit started it, without the asset
+		// environment a rule's assets need, or a config an older daemon wrote. One restart puts it on
+		// the unit systemd holds now and on this config.
+		if err := errors.Join(writeAtomic(c.x.configPath, config.config), prepareSockets(c.x.sockets)); err != nil {
 			return obs, nil, err
 		}
 		if err := c.systemctl(ctx, "restart"); err != nil {
 			return obs, nil, err
 		}
-		c.x.envRestarted = true
+		c.x.envRestarted = c.x.envRestarted || obs.staleEnv
 		steps = append(steps, coreRestartStep)
 		if obs, err = c.awaitAPI(ctx, want); err != nil {
 			return obs, steps, err
@@ -393,7 +407,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			leaving[tcpListener(s.ID, s.sniffs())], leaving[other] = true, true // cutOver's.
 		}
 	}
-	for _, in := range renderInbounds(want) {
+	for _, in := range renderInbounds(want, c.x.sockets) {
 		if tag := in["tag"].(string); !listed[tag] && !leaving[tag] {
 			inbounds = append(inbounds, in)
 		}
@@ -596,7 +610,7 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 		}
 	}
 	if len(stale) > 0 {
-		args := append([]string{"api", "rmrules", "--server=" + apiAddr.String()}, stale...)
+		args := append([]string{"api", "rmrules", c.x.apiServer()}, stale...)
 		if _, err := c.x.run(ctx, nil, c.x.binary, args...); err != nil {
 			return steps, err
 		}
@@ -764,7 +778,7 @@ func (c *corePass) addConfig(ctx context.Context, scope wrote, command string, p
 		return err
 	}
 	c.hearWrite(scope)
-	args := slices.Concat([]string{"api", command}, flags, []string{"--server=" + apiAddr.String()})
+	args := slices.Concat([]string{"api", command}, flags, []string{c.x.apiServer()})
 	var env []string
 	if command == "adrules" {
 		args = append(args, rulesTimeout)

@@ -6,7 +6,7 @@ import (
 	"context"
 	"io"
 	"net"
-	"net/netip"
+	"path/filepath"
 	"testing"
 )
 
@@ -71,7 +71,8 @@ func TestVLESSDatagramsAreLengthFramed(t *testing.T) {
 }
 
 func TestDialUDPFramesADatagramThroughTheInbound(t *testing.T) {
-	inbound, err := net.Listen("tcp", "127.0.0.1:0")
+	socket := filepath.Join(shortDir(t), probeSocket)
+	inbound, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +91,7 @@ func TestDialUDPFramesADatagramThroughTheInbound(t *testing.T) {
 		heard <- buf
 		conn.Write([]byte{0, 0, 0, 2, 'o', 'k'})
 	}()
-	route := ProbeRoute{inbound: netip.MustParseAddrPort(inbound.Addr().String())}
+	route := ProbeRoute{inbound: socket}
 	route.user[0] = 0xaa
 	conn, err := route.Dial(context.Background(), "udp", "8.8.8.8:53")
 	if err != nil {
