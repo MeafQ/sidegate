@@ -316,14 +316,17 @@ func TestB03_NumberIsLinear(t *testing.T) {
 	}
 }
 
-const b03PanicBody = "proxies:\n  - [a]: b\n    <<: {}\n"
+const b03PanicBody = "trojan://p@1.2.3.4:443#Edge"
 
-// W05: a document that panics a parser is malformed, on a feed and on a paste alike.
+// W05: a document that panics a parser is malformed, on a feed and on a paste alike. A country rule
+// with no pattern panics inside parse, past its recover, once the document has an entry to name.
 func TestB03_ParsePanicIsMalformed(t *testing.T) {
-	for _, run := range []func() error{
-		func() error { _, err := Parse([]byte(b03PanicBody), Detect, Limits{}); return err },
-		func() error { _, err := ParsePasted(b03PanicBody, Limits{}); return err },
-	} {
+	for _, pasted := range []bool{false, true} {
+		if _, err := parse([]byte(b03PanicBody), Detect, Limits{}, &countryResolver{}, pasted); err != nil {
+			t.Fatalf("pasted=%v: body without the broken rule: err=%v, want nil", pasted, err)
+		}
+		countries := &countryResolver{rules: []countryRule{{code: "DE"}}}
+		run := func() error { _, err := parse([]byte(b03PanicBody), Detect, Limits{}, countries, pasted); return err }
 		var err error
 		func() {
 			defer func() {
@@ -334,7 +337,7 @@ func TestB03_ParsePanicIsMalformed(t *testing.T) {
 			err = run()
 		}()
 		if !errors.Is(err, ErrMalformed) {
-			t.Fatalf("err=%v, want ErrMalformed", err)
+			t.Fatalf("pasted=%v: err=%v, want ErrMalformed", pasted, err)
 		}
 	}
 }
