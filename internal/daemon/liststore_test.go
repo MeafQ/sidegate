@@ -93,7 +93,7 @@ func TestAStoreOfSplitRoutesUpgradesToLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := schemaVersion(t, old); v != upgradableVersion {
+	if v := schemaVersion(t, old); v != newestUpgradableVersion {
 		t.Fatalf("the stored file is at version %d", v)
 	}
 	digests := v17Digests(t, old)

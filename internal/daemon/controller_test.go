@@ -770,7 +770,7 @@ func TestAStoredNameKeepsItsRemarksAndTagAcrossARestart(t *testing.T) {
 // A state.db from an older or a newer build is refused and left as it is, with word to delete it.
 func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 	ctx := context.Background()
-	for _, version := range []int{15, 19, 99} {
+	for _, version := range []int{14, 18, 19, 99} {
 		dir := t.TempDir()
 		st, q, err := openStore(ctx, dir)
 		if err != nil {

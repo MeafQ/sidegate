@@ -101,7 +101,7 @@ func TestCoreNeededLeavesAnOlderStateAsItWas(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if v := schemaVersion(t, db); v != upgradableVersion {
-		t.Errorf("state.db is at version %d, want the %d it was", v, upgradableVersion)
+	if v := schemaVersion(t, db); v != newestUpgradableVersion {
+		t.Errorf("state.db is at version %d, want the %d it was", v, newestUpgradableVersion)
 	}
 }
