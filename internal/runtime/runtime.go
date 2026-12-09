@@ -40,7 +40,7 @@ type SlotTarget struct {
 	Passage   Passage
 	Operation domain.EventID
 	// CloseFlows names the default route's operation whose open connections must end, once readback shows
-	// Selection. The controller names it until a report's FlowsClosed shows it attempted, whichever move
+	// Selection. The controller names it until a report's FlowsClosed shows it spent, whichever move
 	// the slot is on by then, so a move that supersedes one owing a close inherits it.
 	CloseFlows domain.EventID
 	Rules      []RuleTarget
@@ -266,7 +266,7 @@ type SlotReport struct {
 	NetworkEstablished bool
 	CoreEpoch          domain.CoreEpoch
 	ErrorCode          string
-	FlowsClosed        []domain.EventID // The closes this Worker has attempted, of those the plan names for the slot.
+	FlowsClosed        []domain.EventID // The closes this Worker has spent, of those the plan names for the slot.
 }
 
 // RefusedServer is a plan server the core cannot be given. It costs the plan only
@@ -433,9 +433,10 @@ type Worker struct {
 	// check whether or not that writer has stopped, so a closed gate waits a poll
 	// for a check that proves more: a writer faster than the poll keeps it closed.
 	drifted map[domain.SlotID]time.Time
-	// verified is the lists each slot's rules last read back with. A slot whose core still holds them
-	// passes while a rewrite onto newer ones hasn't landed.
-	verified map[domain.SlotID][]shownList
+	// verified is each slot as it last read back: its rules' lists, and the routes they served. A slot
+	// whose core still holds those lists passes while a rewrite onto newer ones hasn't landed, and a rule
+	// moves only to the exit its list was verified on.
+	verified map[domain.SlotID]slotShown
 	topology atomic.Pointer[Topology]
 	gates    *gates
 
@@ -444,10 +445,15 @@ type Worker struct {
 	adopted bool          // The first read of the core has happened.
 
 	destroyFlows func(pid int, mark uint32) (int, error)
-	// flowsClosed is the operations closed per slot, of those the plan names, so a repeated plan or pass
-	// can't close twice.
-	flowsClosed map[domain.SlotID]map[domain.EventID]bool
+	// flowsClosed is the tries of each operation per slot, of those the plan names. One is spent at
+	// closeTries, which a try that fails nothing reaches at once, so a repeated plan or pass can't close
+	// twice.
+	flowsClosed map[domain.SlotID]map[domain.EventID]int
 }
+
+// closeTries bounds the tries of one close. A try resets every connection the slot holds, those that
+// already reconnected on the new path among them, so a close that keeps failing is given up.
+const closeTries = 3
 
 type Options struct {
 	DataDir string        // /data/sidegate; holds the release with the pinned core.
@@ -473,13 +479,13 @@ func Open(options Options) (*Worker, error) {
 		poll:     cmp.Or(options.Poll, defaultPoll),
 		backoff:  backoffs{},
 		drifted:  map[domain.SlotID]time.Time{},
-		verified: map[domain.SlotID][]shownList{},
+		verified: map[domain.SlotID]slotShown{},
 		gates:    g,
 		wake:     make(chan struct{}, 1),
 		jobs:     make(chan job, 1),
 
 		destroyFlows: options.CloseFlows,
-		flowsClosed:  map[domain.SlotID]map[domain.EventID]bool{},
+		flowsClosed:  map[domain.SlotID]map[domain.EventID]int{},
 	}
 	w.core.learned = w.nudge
 	return w, nil
@@ -853,11 +859,23 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	return w.finish(report, plan, cp, refused, core, have, c.view, links, coreBlind), joinOnce(problems)
 }
 
+// spentCloses is the operations of slot whose close is spent, in order.
+func (w *Worker) spentCloses(slot domain.SlotID) []domain.EventID {
+	var spent []domain.EventID
+	for op, tries := range w.flowsClosed[slot] {
+		if tries >= closeTries {
+			spent = append(spent, op)
+		}
+	}
+	slices.Sort(spent)
+	return spent
+}
+
 // removedFlows is the operation a removal closes under. A removal has no event of its own.
 const removedFlows domain.EventID = "removed"
 
 // forgetClosed drops the closes the plan no longer names. A controller names one until a report shows it
-// attempted, so one that is gone comes back under another operation.
+// spent, so one that is gone comes back under another operation.
 func (w *Worker) forgetClosed(plan Plan) {
 	named := map[domain.SlotID][]domain.EventID{}
 	for _, t := range plan.slots {
@@ -867,23 +885,23 @@ func (w *Worker) forgetClosed(plan Plan) {
 		named[r.ID] = []domain.EventID{removedFlows}
 	}
 	for id, closed := range w.flowsClosed {
-		maps.DeleteFunc(closed, func(op domain.EventID, _ bool) bool { return !slices.Contains(named[id], op) })
+		maps.DeleteFunc(closed, func(op domain.EventID, _ int) bool { return !slices.Contains(named[id], op) })
 		if len(closed) == 0 {
 			delete(w.flowsClosed, id)
 		}
 	}
 }
 
-// verify keeps the lists each slot's rules hold, as the pass can still claim them.
+// verify keeps each slot as it reads back, as the pass can still claim it.
 func (w *Worker) verify(plan Plan, v *view) {
 	planned := map[domain.SlotID]bool{}
 	for _, t := range plan.slots {
 		planned[t.Slot.ID] = true
 		if v.claim(t.Slot.ID) == claimShown {
-			w.verified[t.Slot.ID] = v.read.Applied[t.Slot.ID].lists
+			w.verified[t.Slot.ID] = v.read.Applied[t.Slot.ID]
 		}
 	}
-	maps.DeleteFunc(w.verified, func(id domain.SlotID, _ []shownList) bool { return !planned[id] })
+	maps.DeleteFunc(w.verified, func(id domain.SlotID, _ slotShown) bool { return !planned[id] })
 }
 
 // closeFlows ends the open connections of each slot its plan asks about, once per operation and only
@@ -896,7 +914,8 @@ func (w *Worker) verify(plan Plan, v *view) {
 // judged again on what that read leaves, so a close is spent only on the start its claim stands on. Its
 // UDP sessions end with their inbound, and its TCP connections by their mark, on the process the view
 // read. A crash before this leaves flows draining or, while the move is still pending, closes them on
-// restart. A failure isn't retried: a second try would reset what already reconnected.
+// restart. A try that fails anything is made again by a later pass that finds the operation landed,
+// until closeTries spends it.
 func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp corePlan, have kernelObs) ([]string, []error) {
 	v := c.view
 	var steps []string
@@ -905,7 +924,7 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 		due := func() []domain.EventID {
 			up := have.links[linkName(a)].up
 			ops := landed(up && v.claim(id) == claimShown, !up && v.since == nil && v.read != nil)
-			return slices.DeleteFunc(ops, func(op domain.EventID) bool { return w.flowsClosed[id][op] })
+			return slices.DeleteFunc(ops, func(op domain.EventID) bool { return w.flowsClosed[id][op] >= closeTries })
 		}
 		ops := due()
 		if len(ops) == 0 {
@@ -921,27 +940,32 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 			}
 		}
 		if w.flowsClosed[id] == nil {
-			w.flowsClosed[id] = map[domain.EventID]bool{}
+			w.flowsClosed[id] = map[domain.EventID]int{}
 		}
 		var names []string
 		for _, op := range ops {
-			w.flowsClosed[id][op] = true
 			names = append(names, string(op))
 		}
 		named := strings.Join(names, ",")
+		failed := len(errs)
 		if i >= 0 {
 			if err := c.relisten(ctx, cp.Slots[i], before); err != nil {
 				errs = append(errs, fmt.Errorf("relisten %s for %s: %w", id, named, err))
 			}
 		}
-		if !v.read.Running || w.destroyFlows == nil {
-			return
+		if v.read.Running && w.destroyFlows != nil {
+			n, err := w.destroyFlows(v.read.PID, flowMark(a))
+			if err != nil {
+				errs = append(errs, fmt.Errorf("close flows of %s for %s: %w", id, named, err))
+			}
+			steps = append(steps, fmt.Sprintf("closed flows slot=%s op=%s tcp=%d udp=%t", id, named, n, i >= 0))
 		}
-		n, err := w.destroyFlows(v.read.PID, flowMark(a))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("close flows of %s for %s: %w", id, named, err))
+		for _, op := range ops {
+			w.flowsClosed[id][op]++
+			if len(errs) == failed {
+				w.flowsClosed[id][op] = closeTries
+			}
 		}
-		steps = append(steps, fmt.Sprintf("closed flows slot=%s op=%s tcp=%d udp=%t", id, named, n, i >= 0))
 	}
 	for _, t := range plan.slots {
 		closeOne(t.Slot.ID, t.Slot.Allocation, func(shown, ended bool) []domain.EventID {
@@ -1269,7 +1293,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 			Applied: applied.routes[""], Rules: applied.rulesOn(), AppliedDigests: applied.digests(),
 			CoreEpoch: epoch, ErrorCode: code,
 			NetworkEstablished: tunnelAlive(have.links[linkName(t.Slot.Allocation)], report.At),
-			FlowsClosed:        slices.Sorted(maps.Keys(w.flowsClosed[t.Slot.ID])),
+			FlowsClosed:        w.spentCloses(t.Slot.ID),
 		})
 	}
 	for _, r := range plan.removals {

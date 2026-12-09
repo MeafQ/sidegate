@@ -76,37 +76,38 @@ func TestB14RenderBoundsQuicWindowsStreamsAndMaskDelays(t *testing.T) {
 
 // C14: an edit that changes a rule's list and its exit together, while the rewrite that carries the list
 // can't land, never moves the old list onto the new exit: the rule goes to block, and the slot isn't
-// Ready on it, through the failed rewrite and the backoff after. Once the rewrite lands the rule moves.
+// Ready on it, for as long as the rewrite fails. Once it lands the rule moves, and the slot opens again
+// a poll after its last failed check.
 func TestB14AnExitNeverMovesOntoAListTheCoreMayNotHold(t *testing.T) {
 	r := newCoreRig(t)
 	old, now := digestOf("aaaaaaaa"), digestOf("bbbbbbbb")
 	r.adopted(r.ruled(1, onSrv, ruleOn("r1", "aaaaaaaa", onNext)))
 	r.failRewrites(true)
 	edited := r.ruled(2, onSrv, ruleOn("r1", "bbbbbbbb", domain.Direct()))
-	for _, pass := range []string{"the failed rewrite", "the backoff's hold"} {
+	for pass := range 3 {
 		report, err := r.pass(edited)
 		one := r.slot(report, "slot1")
 		if err == nil {
-			t.Fatalf("%s: no error", pass)
+			t.Fatalf("pass %d: no error", pass)
 		}
 		if got := r.override("slot1.r1"); got != blockTag {
-			t.Fatalf("%s: r1 on %q over list %s, want %q", pass, got, one.AppliedDigests["r1"][:8], blockTag)
+			t.Fatalf("pass %d: r1 on %q over list %s, want %q", pass, got, one.AppliedDigests["r1"][:8], blockTag)
 		}
-		if one.Phase == Ready {
-			t.Fatalf("%s: slot1 Ready on %+v", pass, one)
+		if one.Phase == Ready || r.up("pxa1") {
+			t.Fatalf("pass %d: slot1 open on %+v", pass, one)
 		}
 		if two := r.slot(report, "slot2"); two.Phase != Ready {
-			t.Fatalf("%s: slot2 %+v", pass, two)
+			t.Fatalf("pass %d: slot2 %+v", pass, two)
 		}
-	}
-	if got := r.rewrites(); len(got) != 1 {
-		t.Fatalf("%d rewrites, want one and a hold", len(got))
 	}
 
 	r.failRewrites(false)
-	for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) < 2 && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
+	rewrites := len(r.rewrites())
+	for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) == rewrites && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
 		r.pass(edited)
 	}
+	r.w.poll = 10 * time.Millisecond
+	time.Sleep(r.w.poll)
 	report, err := r.pass(edited)
 	one := r.slot(report, "slot1")
 	if err != nil || one.Phase != Ready || one.AppliedDigests["r1"] != now || !one.Rules["r1"].IsDirect() || r.override("slot1.r1") != directTag {

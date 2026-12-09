@@ -404,16 +404,19 @@ func TestANewerListThatCantLandKeepsTheSlotOnItsLastOne(t *testing.T) {
 	}
 
 	r.failRewrites(false)
-	for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) < 2 && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
+	rewrites := len(r.rewrites())
+	for limit := time.Now().Add(5 * time.Second); len(r.rewrites()) == rewrites && time.Now().Before(limit); time.Sleep(50 * time.Millisecond) {
 		r.pass(p)
 	}
+	r.w.poll = 10 * time.Millisecond // The slot opens a poll after its last failed check.
+	time.Sleep(r.w.poll)
 	report, err := r.pass(p)
 	one := r.slot(report, "slot1")
 	if err != nil || one.Phase != Ready || one.AppliedDigests["r1"] != now || !slices.Equal(one.FlowsClosed, []domain.EventID{"edit"}) || len(r.destroyed) != 1 {
 		t.Fatalf("once it lands: %+v, destroyed %v, error %v", one, r.destroyed, err)
 	}
-	if len(r.flagWrites()) != 0 {
-		t.Errorf("wrote links %v", r.flagWrites())
+	if got := r.flagWrites(); !slices.Equal(got, []string{"pxa1 down", "pxa1 up"}) {
+		t.Errorf("wrote links %v, want slot1 closed while blocked and opened once its list landed", got)
 	}
 	if !slices.Contains(r.rulesNow(), "r.slot1.r1.d.bbbbbbbb00000000000000000000000000000000000000000000000000000000") {
 		t.Errorf("rules %v", r.rulesNow())
