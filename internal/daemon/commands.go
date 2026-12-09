@@ -353,7 +353,12 @@ func (c *controller) sourceAnswer(s *stage) (int, any) {
 }
 
 func (c *controller) sourceAnswerFor(s *stage, source domain.Source) (int, any) {
-	fs := c.state.fetches[source.ID]
+	fetches := c.state.fetches
+	if len(s.tx.Fetches) > 0 {
+		fetches = maps.Clone(fetches)
+		maps.Copy(fetches, s.tx.Fetches)
+	}
+	fs := fetches[source.ID]
 	var diff *refreshEvent
 	if d, ok := c.diffs[source.ID]; ok {
 		diff = &d
@@ -363,7 +368,7 @@ func (c *controller) sourceAnswerFor(s *stage, source domain.Source) (int, any) 
 	}
 	sources := maps.Clone(c.state.sources)
 	sources[source.ID] = source
-	return http.StatusOK, sourceView(source, sourceNames(sources, c.state.fetches)[source.ID], fs, s.next, c.due(source, fs), diff, c.facts(domain.SourceOwner(source.ID), domain.SourceExit(source.ID), s.next, s.now))
+	return http.StatusOK, sourceView(source, sourceNames(sources, fetches)[source.ID], fs, s.next, c.due(source, fs), diff, c.facts(domain.SourceOwner(source.ID), domain.SourceExit(source.ID), s.next, s.now))
 }
 
 func (cmd PutGroup) answer(c *controller, s *stage) (int, any) {

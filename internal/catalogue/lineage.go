@@ -94,8 +94,8 @@ var replacementTiers = []tier{
 // Each tier matches globally: an edge is accepted only when its key is unique
 // among the still-unmatched old and new entries on both sides, so no early weak
 // match can take an entry a stronger tier would claim. Entries left over are new
-// lineages; old lineages left over go missing, and missing ones past their grace
-// become tombstones that never match again. After matching it assigns config keys,
+// lineages; old lineages left over go missing, and missing ones past their grace,
+// or past the maxMissing a source keeps, become tombstones that never match again. After matching it assigns config keys,
 // because a new lineage has no ID before then, and fills Seen. A document that is neither non-empty nor explicitly empty changes nothing.
 func Reconcile(previous []domain.Lineage, incoming Document, source domain.SourceID,
 	version domain.SourceRevision, at domain.CatalogueRevision, now time.Time, grace time.Duration) Reconciliation {
@@ -166,6 +166,7 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 		return e
 	}
 
+	var left []domain.Lineage
 	for i, l := range olds {
 		if j := m.oldTo[i]; j >= 0 {
 			next := update(l, homed(j), now)
@@ -184,10 +185,9 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 		if m.oldAmbiguous[i] {
 			r.Ambiguous = append(r.Ambiguous, l.ID)
 		}
-		if missed, ok := l.Unlisted(now, grace); ok {
-			r.changed(missed, l)
-		}
+		left = append(left, l)
 	}
+	r.unlisted(left, now, grace)
 	for _, j := range fresh {
 		l := revise(domain.Lineage{ID: ids[j], Source: source}, homed(j))
 		l.Seen = seen(j)
@@ -201,6 +201,32 @@ func reconcile(previous []domain.Lineage, incoming Document, source domain.Sourc
 	slices.Sort(r.Ambiguous)
 	slices.SortFunc(r.Replaced, func(a, b Replaced) int { return cmp.Compare(a.Lineage, b.Lineage) })
 	return r
+}
+
+// maxMissing is how many missing lineages a source keeps: a whole document's worth, so a feed that
+// drops every server and lists them again within grace keeps them all.
+var maxMissing = DefaultLimits().Entries
+
+// unlisted moves the lineages a refresh left unmatched to missing. A source keeps maxMissing of them,
+// the ones missing least long, and buries the rest at once, so a feed listing new servers on every
+// refresh holds no more than that matchable.
+func (r *Reconciliation) unlisted(left []domain.Lineage, now time.Time, grace time.Duration) {
+	since := func(l domain.Lineage) time.Time {
+		if l.Presence == domain.Present {
+			return now
+		}
+		return l.MissingSince
+	}
+	slices.SortFunc(left, func(a, b domain.Lineage) int { return cmp.Or(since(b).Compare(since(a)), cmp.Compare(a.ID, b.ID)) })
+	for rank, l := range left {
+		next, _ := l.Unlisted(now, grace)
+		if rank >= maxMissing {
+			next, _ = next.Buried(next.GraceUntil)
+		}
+		if next.Presence != l.Presence {
+			r.changed(next, l)
+		}
+	}
 }
 
 func feed(configs []config, keys []domain.LineageID) domain.Feed {
@@ -428,7 +454,7 @@ func (m *matcher) run(t tier) {
 			continue
 		}
 		if len(os) == 1 && len(ns) == 1 || t.tie == nil {
-			m.pair(os, ns)
+			m.match(os, ns)
 			continue
 		}
 		oldTie, newTie := map[string][]int{}, map[string][]int{}
@@ -440,7 +466,7 @@ func (m *matcher) run(t tier) {
 		}
 		for tk, tos := range oldTie {
 			if tns := newTie[tk]; len(tns) > 0 {
-				m.pair(tos, tns)
+				m.match(tos, tns)
 			}
 		}
 		for _, i := range os {
@@ -450,6 +476,20 @@ func (m *matcher) run(t tier) {
 			m.newAmbiguous[j] = m.newAmbiguous[j] || m.newTo[j] < 0
 		}
 	}
+}
+
+// match pairs the lineages and entries of one key, or of one key and tie. One
+// present lineage and one entry pair whatever missing twins share them, so a twin
+// left missing by an earlier refresh never makes a listed server's match
+// ambiguous. Otherwise the group pairs whole, missing lineages with present ones.
+func (m *matcher) match(os, ns []int) {
+	present := slices.DeleteFunc(slices.Clone(os), func(i int) bool { return m.olds[i].Presence != domain.Present })
+	if len(present) == 1 && len(ns) == 1 && len(os) > 1 {
+		if m.pair(present, ns); m.newTo[ns[0]] >= 0 {
+			return
+		}
+	}
+	m.pair(os, ns)
 }
 
 // pair links a one-to-one group and flags any larger group as ambiguous.

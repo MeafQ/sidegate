@@ -104,7 +104,8 @@ func TestAServerDeletedByAnEarlierBuildLosesItsCredentialAtTheNextStart(t *testi
 	l := lineage(t, "a", "old", "DE", "198.51.100.1")
 	r.seed(l)
 	l.Presence, l.MissingSince = domain.Tombstone, r.clock
-	if err := r.c.store.commit(context.Background(), transaction{Lineages: []domain.Lineage{l}, DeletedSources: []domain.SourceID{"old"}}); err != nil {
+	probed := map[domain.LineageID]record{"a": {Last: r.clock}}
+	if err := r.c.store.commit(context.Background(), transaction{Lineages: []domain.Lineage{l}, DeletedSources: []domain.SourceID{"old"}, Records: probed}); err != nil {
 		t.Fatal(err)
 	}
 	r.close()

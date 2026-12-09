@@ -559,18 +559,22 @@ func (l Lineage) Buried(now time.Time) (Lineage, bool) {
 	if l.Presence != Missing || now.Before(l.GraceUntil) {
 		return l, false
 	}
-	l.Presence = Tombstone
-	return l, true
+	return l.tombstone(), true
 }
 
-// Orphaned is l once its source is deleted, at the deletion: a tombstone that keeps what names it
-// in events and analytics, with its server bare and no identity. The server held its credentials,
-// and the identity digests them and could only match it again, which a tombstone never is. One
-// already missing stays missing since it went.
+// Orphaned is l once its source is deleted, at the deletion. One already missing stays missing
+// since it went.
 func (l Lineage) Orphaned(at time.Time) Lineage {
 	if l.Presence == Present {
 		l.MissingSince = at
 	}
+	return l.tombstone()
+}
+
+// tombstone is l never to be matched again: it keeps what names it in events and analytics, with its
+// server bare and no identity. The server held its credentials, and the identity digests them and
+// could only match it again, which a tombstone never is.
+func (l Lineage) tombstone() Lineage {
 	l.Presence = Tombstone
 	l.Server, l.Identity, l.GraceUntil = l.Server.Bare(), Identity{}, time.Time{}
 	return l

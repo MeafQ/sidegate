@@ -4,6 +4,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
@@ -735,7 +736,7 @@ func (c *controller) upkeep(ctx context.Context, now time.Time) error {
 		if err := c.store.trimEvents(ctx, now.Add(-days)); err != nil {
 			return err
 		}
-		if err := c.collect(ctx, now.Add(-days)); err != nil {
+		if err := c.collect(ctx, c.world.catalogue.All(), now.Add(-days)); err != nil {
 			return err
 		}
 		c.lastTrim = now
@@ -746,14 +747,35 @@ func (c *controller) upkeep(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// collect deletes the servers deleted before cut, with their records, once nothing names them: no
-// row of state.db, no result since cut, and no sample metrics.db retains, which analytics still shows.
-// A failed read of metrics.db only defers that to the next trim, since metrics.db is measurements.
-func (c *controller) collect(ctx context.Context, cut time.Time) error {
+// maxTombstones is how many deleted servers a source keeps for history, besides those state.db names.
+const maxTombstones = 2000
+
+// collect deletes the deleted servers of lineages, with their records, once nothing names them: no
+// row of state.db, and no sample metrics.db retains, which analytics still shows. One goes once it
+// was deleted before cut with no result since, or at once when it never had a result, since nothing
+// measured it. Past maxTombstones a source's longest gone go too, whatever metrics.db samples, so a
+// feed that lists new servers on every refresh holds no more. A failed read of metrics.db only
+// defers that to the next pass, since metrics.db is measurements.
+func (c *controller) collect(ctx context.Context, lineages []domain.Lineage, cut time.Time) error {
 	var old []domain.LineageID
-	for _, l := range c.world.catalogue.All() {
-		if l.Presence == domain.Tombstone && !l.MissingSince.After(cut) && !c.evidence.book.records[l.ID].Last.After(cut) {
+	kept := map[domain.SourceID][]domain.Lineage{}
+	for _, l := range lineages {
+		if l.Presence != domain.Tombstone {
+			continue
+		}
+		if last := c.evidence.book.records[l.ID].Last; last.IsZero() || !l.MissingSince.After(cut) && !last.After(cut) {
 			old = append(old, l.ID)
+		} else {
+			kept[l.Source] = append(kept[l.Source], l)
+		}
+	}
+	over := map[domain.LineageID]bool{}
+	for _, ls := range kept {
+		slices.SortFunc(ls, func(a, b domain.Lineage) int {
+			return cmp.Or(b.MissingSince.Compare(a.MissingSince), cmp.Compare(a.ID, b.ID))
+		})
+		for _, l := range ls[min(len(ls), maxTombstones):] {
+			old, over[l.ID] = append(old, l.ID), true
 		}
 	}
 	if len(old) == 0 {
@@ -768,7 +790,7 @@ func (c *controller) collect(ctx context.Context, cut time.Time) error {
 		log.Printf("deleted servers are collected at the next trim, since metrics.db couldn't say which it names: %v", err)
 		return nil
 	}
-	gone := slices.DeleteFunc(old, func(id domain.LineageID) bool { return named[id] || sampled[id] })
+	gone := slices.DeleteFunc(old, func(id domain.LineageID) bool { return named[id] || sampled[id] && !over[id] })
 	if len(gone) == 0 {
 		return nil
 	}
@@ -1507,6 +1529,10 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 		c.state.sources[id] = source
 		c.setWorld(st.next)
 		st.finish()
+		// The servers this refresh buried go now if never probed, as do any past maxTombstones.
+		if err := c.collect(ctx, c.world.catalogue.Source(id), time.Time{}); err != nil {
+			return err
+		}
 	}
 	c.queue.Set(id, c.due(source, r.Next))
 	c.publish(now)
