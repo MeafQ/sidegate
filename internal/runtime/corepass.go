@@ -477,14 +477,16 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	did, err = c.cutOver(ctx, want, obs, rewriting)
 	steps = append(steps, did...)
 	errs = append(errs, err)
-	keepIn := map[string]bool{probeTag: true}
+	// Whatever else the core holds is no plan's: a hostile write, or a leftover of another version. It
+	// goes whatever its tag.
+	keepIn := map[string]bool{apiTag: true, probeTag: true}
 	for _, s := range want.Slots {
 		for _, t := range listeners(s.ID, s.sniffs()) {
 			keepIn[t] = true
 		}
 	}
 	for _, t := range obs.inbounds {
-		if strings.HasPrefix(t, "s.") && !keepIn[t] && !leaving[t] {
+		if !keepIn[t] && !leaving[t] {
 			if err := c.removeInbound(ctx, t); err != nil {
 				errs = append(errs, err)
 				continue
@@ -492,7 +494,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			steps = append(steps, "core remove inbound "+t)
 		}
 	}
-	keepOut := map[string]bool{}
+	keepOut := map[string]bool{apiTag: true, blockTag: true, directTag: true}
 	outbounds, err := renderOutbounds(want, installed)
 	if err != nil {
 		return steps, errors.Join(append(errs, err)...)
@@ -507,7 +509,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		}
 	}
 	for _, t := range obs.outbounds {
-		if (strings.HasPrefix(t, "o.") || strings.HasPrefix(t, "h.")) && !keepOut[t] {
+		if !keepOut[t] {
 			if err := c.removeOutbound(ctx, t); err != nil {
 				errs = append(errs, err)
 				continue
@@ -567,17 +569,25 @@ func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservati
 }
 
 // probeRules adds the probe rules want has and the core lacks, and removes the ones it holds that want
-// doesn't, each by its tag, so nothing else in the routing moves. A plan's changes go in one call each
-// way. A stale rule goes first, since one of the same tag may be what replaces it.
+// doesn't, each by its tag, so nothing else in the routing moves. Every other rule but a planned slot's,
+// which a rewrite owns, goes too: it is no plan's. One with no tag can't be named, and the rewrite its
+// slots then owe drops it. A plan's changes go in one call each way. A stale rule goes first, since one
+// of the same tag may be what replaces it.
 func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObservation) ([]string, error) {
 	var steps, stale []string
 	var missing []obj
 	wanted, held, leaving := setOf(want.rules()), setOf(obs.rules), map[string]bool{}
+	planned := map[domain.SlotID]bool{}
+	for _, s := range want.Slots {
+		planned[s.ID] = true
+	}
 	for _, r := range obs.rules {
-		if isProbeRule(r.RuleTag) && !wanted[r] {
-			stale = append(stale, r.RuleTag)
-			leaving[r.RuleTag] = true
+		id, slots := ruleSlot(r.RuleTag)
+		if r.RuleTag == "" || wanted[r] || slots && planned[id] || leaving[r.RuleTag] {
+			continue
 		}
+		stale = append(stale, r.RuleTag)
+		leaving[r.RuleTag] = true
 	}
 	for _, r := range renderProbeRules(want) {
 		tag, outbound := r["ruleTag"].(string), r["outboundTag"].(string)
@@ -591,7 +601,11 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 			return steps, err
 		}
 		for _, tag := range stale {
-			steps = append(steps, "core remove probe rule "+tag)
+			if isProbeRule(tag) {
+				steps = append(steps, "core remove probe rule "+tag)
+			} else {
+				steps = append(steps, "core remove rule "+tag)
+			}
 		}
 	}
 	if len(missing) > 0 {

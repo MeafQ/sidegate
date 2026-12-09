@@ -128,6 +128,7 @@ type corePlan struct {
 	Probes   []domain.ServerRef                 // Installed and published in Topology.
 	Draining []domain.ServerRef                 // Installed but withdrawn from Topology until the drain ends.
 	Waiting  map[domain.ServerRef]domain.Server // No verdict yet: no route, but a live outbound stays.
+	Pasted   map[domain.ServerRef]bool          // The owner's, which dial with pastedMark. Any other dials with feedMark.
 }
 
 func (p corePlan) empty() bool {
@@ -185,6 +186,7 @@ func (s unitState) stopped() bool { return s == unitInactive || s == unitFailed 
 func (s unitState) changing() bool { return s == unitActivating || s == unitDeactivating }
 
 const (
+	apiTag     = "api"
 	blockTag   = "block"
 	directTag  = "direct"
 	probeTag   = "probe"
@@ -464,7 +466,7 @@ func render(want corePlan) ([]byte, error) {
 	}
 	config := obj{
 		"log": obj{"loglevel": "warning", "access": "none"},
-		"api": obj{"tag": "api", "listen": apiAddr.String(),
+		"api": obj{"tag": apiTag, "listen": apiAddr.String(),
 			"services": []string{"HandlerService", "RoutingService", "StatsService"}},
 		"stats":     obj{},
 		"policy":    obj{"system": obj{"statsOutboundUplink": true, "statsOutboundDownlink": true}},
@@ -671,7 +673,11 @@ func renderOutbounds(want corePlan, refs []domain.ServerRef) ([]obj, error) {
 			return nil, fmt.Errorf("server %s is not in the plan", refTag(ref))
 		}
 		root, _ := server.Closure()
-		outbounds, err := closureOutbounds(server, func(id domain.HopID) string { return hopTag(ref, root, id) }, renderHop)
+		mark := uint32(feedMark)
+		if want.Pasted[ref] {
+			mark = pastedMark
+		}
+		outbounds, err := closureOutbounds(server, func(id domain.HopID) string { return hopTag(ref, root, id) }, renderHop, mark)
 		if err != nil {
 			return nil, fmt.Errorf("server %s %w", refTag(ref), err)
 		}
@@ -685,10 +691,12 @@ func renderOutbounds(want corePlan, refs []domain.ServerRef) ([]obj, error) {
 // hop's ID and dialing the next through its sockopt, in dial order from the root. It is text to read and
 // edit, not a config the core runs, so it writes a server the core would fail to dial as it is.
 func ServerOutbounds(server domain.Server) ([]map[string]any, error) {
-	return closureOutbounds(server, func(id domain.HopID) string { return string(id) }, renderOutbound)
+	return closureOutbounds(server, func(id domain.HopID) string { return string(id) }, renderOutbound, 0)
 }
 
-func closureOutbounds(server domain.Server, tag func(domain.HopID) string, render func(string, domain.Hop) (obj, error)) ([]obj, error) {
+// closureOutbounds renders server's hops, each dialing the next through its sockopt. A hop that opens
+// a socket of its own carries mark, which markGuard filters on; a zero mark sets none.
+func closureOutbounds(server domain.Server, tag func(domain.HopID) string, render func(string, domain.Hop) (obj, error), mark uint32) ([]obj, error) {
 	_, hops := server.Closure()
 	out := make([]obj, 0, len(hops))
 	for _, h := range hops {
@@ -696,8 +704,11 @@ func closureOutbounds(server domain.Server, tag func(domain.HopID) string, rende
 		if err != nil {
 			return nil, fmt.Errorf("hop %s: %w", h.ID, err)
 		}
-		if h.DialVia != "" {
+		switch {
+		case h.DialVia != "":
 			o["streamSettings"].(obj)["sockopt"] = obj{"dialerProxy": tag(h.DialVia)}
+		case mark != 0:
+			o["streamSettings"].(obj)["sockopt"] = obj{"mark": mark}
 		}
 		out = append(out, o)
 	}
@@ -832,8 +843,11 @@ func renderStream(h domain.Hop) (obj, error) {
 	case tls.Reality != nil:
 		r := obj{"serverName": tls.ServerName, "fingerprint": cmp.Or(tls.Fingerprint, "chrome"),
 			"publicKey": tls.Reality.PublicKey, "shortId": tls.Reality.ShortID}
-		if tls.Reality.SpiderX != "" {
-			r["spiderX"] = tls.Reality.SpiderX
+		// The core reads spiderX's query as its spider's padding, count and delays, uncapped, and a padding
+		// past the allocator's limit panics it. Only the path is sent; the server keeps what it was
+		// given, which its identity hashes.
+		if path, _, _ := strings.Cut(tls.Reality.SpiderX, "?"); strings.HasPrefix(path, "/") {
+			r["spiderX"] = path
 		}
 		if tls.Reality.MLDSA65Verify != "" {
 			r["mldsa65Verify"] = tls.Reality.MLDSA65Verify
