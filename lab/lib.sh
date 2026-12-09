@@ -42,10 +42,11 @@ page_install() {
 # lifecycle_bundles builds the lifecycle suite's bundles on the Mac into $STATE/bundles: one and two by
 # scripts/build-bundle.sh, and three and four with cores of their own, each this checkout's daemon
 # built with a pin on its core. Three's core is the pinned Xray with bytes after its end, which still
-# runs, and four's exits at once. v0.0.1 and v0.0.2 are releases as a tag builds them, at the stand-in's
-# address. v0.0.3 is one whose daemon hangs: its sidegated is a script that serves nothing and gives every
-# other command to the real one, hang/, beside it in the VM. v0.0.4 is one with three's core. Call it bare, as
-# page_lab.
+# runs, and four's exits at once. bad-exit and bad-hang are checkout builds whose serve subcommand exits
+# 3 or execs sleep 1000, while upgrade/recover are the real binary so each passes W12's daemon digest
+# check. v0.0.1 and v0.0.2 are releases as a tag builds them, at the stand-in's address. v0.0.3 is one
+# whose daemon hangs on serve (built the same way as bad-hang). v0.0.4 is one with three's core. Call it
+# bare, as page_lab.
 lifecycle_bundles() {
   local root dir name core
   root=$(cd "$LAB_DIR/.." && pwd)
@@ -72,13 +73,28 @@ lifecycle_bundles() {
     (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -trimpath -ldflags "-X main.version=$name" -o "$dir/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
     COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STATE/bundles/$name.tar.gz" -C "$dir" "$DAEMON_BIN" xray
   done
-  dir=$STATE/bundles/hang
-  mkdir -p "$dir/bundle"
-  (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=v0.0.3 -X main.releases=$RELEASES" -o "$dir/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
-  printf '#!/bin/sh\n[ "$1" = serve ] && exec sleep 1000\nexec %s "$@"\n' "$LIFECYCLE_WORK/hang/$DAEMON_BIN" >"$dir/bundle/$DAEMON_BIN"
-  cp "$root/dist/xray-$XRAY_VERSION/xray" "$dir/bundle/xray"
-  chmod 755 "$dir/bundle/"*
-  COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STATE/bundles/sidegate-v0.0.3-arm64.tar.gz" -C "$dir/bundle" "$DAEMON_BIN" xray
+  for name in bad-exit bad-hang v0.0.3; do
+    dir=$STATE/bundles/$name
+    mkdir -p "$dir"
+    if [ "$name" = bad-exit ]; then
+      sed 's/return serve(ctx, \*dataDir)/os.Exit(3); return nil/' "$root/cmd/$DAEMON_BIN/main.go" >"$dir/main.go"
+    else
+      sed 's/return serve(ctx, \*dataDir)/return syscall.Exec("\/bin\/sleep", []string{"sleep", "1000"}, os.Environ())/' "$root/cmd/$DAEMON_BIN/main.go" >"$dir/main.go"
+    fi
+    printf '{"Replace":{"%s":"%s"}}' "$root/cmd/$DAEMON_BIN/main.go" "$dir/main.go" >"$dir/overlay.json"
+    if [ "$name" = v0.0.3 ]; then
+      (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -trimpath -ldflags "-X main.version=v0.0.3 -X main.releases=$RELEASES" -o "$dir/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
+    else
+      (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -trimpath -ldflags "-X main.version=$name" -o "$dir/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
+    fi
+    cp "$root/dist/xray-$XRAY_VERSION/xray" "$dir/xray"
+    chmod 755 "$dir/$DAEMON_BIN" "$dir/xray"
+    if [ "$name" = v0.0.3 ]; then
+      COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STATE/bundles/sidegate-v0.0.3-arm64.tar.gz" -C "$dir" "$DAEMON_BIN" xray
+    else
+      COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STATE/bundles/$name.tar.gz" -C "$dir" "$DAEMON_BIN" xray
+    fi
+  done
   dir=$STATE/bundles/three
   (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -trimpath -ldflags "-X main.version=v0.0.4 -X main.releases=$RELEASES" -o "$dir/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
   COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STATE/bundles/sidegate-v0.0.4-arm64.tar.gz" -C "$dir" "$DAEMON_BIN" xray
@@ -91,12 +107,11 @@ lifecycle_copy() {
   local name
   sync_guest
   COPYFILE_DISABLE=1 tar --no-xattrs -C "$LAB_DIR" -cf - names.sh unifi-login.sh lifecycle.sh | vm_root tar -C "$GUEST_DIR" -xf -
-  for name in one two three four; do
+  for name in one two three four bad-exit bad-hang; do
     vm_root sh -c "mkdir -p $LIFECYCLE_WORK/$name && cat >$LIFECYCLE_WORK/$name.tar.gz && tar -C $LIFECYCLE_WORK/$name -xzf $LIFECYCLE_WORK/$name.tar.gz $DAEMON_BIN" <"$STATE/bundles/$name.tar.gz"
   done
   vm_root sh -c "cat >$LIFECYCLE_WORK/xray.pin" <"$LAB_DIR/../deploy/xray.pin"
-  vm_root rm -rf "$LIFECYCLE_WORK/repo" "$LIFECYCLE_WORK/repo4" "$LIFECYCLE_WORK/release"
-  COPYFILE_DISABLE=1 tar --no-xattrs -C "$STATE/bundles" -cf - "hang/$DAEMON_BIN" | vm_root tar -C "$LIFECYCLE_WORK" -xf -
+  vm_root rm -rf "$LIFECYCLE_WORK/repo" "$LIFECYCLE_WORK/repo4" "$LIFECYCLE_WORK/release" "$LIFECYCLE_WORK/hang"
   COPYFILE_DISABLE=1 tar --no-xattrs -C "$LAB_DIR/.." -cf - scripts/release-files.sh scripts/release-version.sh deploy/xray.pin deploy/install.sh deploy/XRAY-LICENSE \
     -C "$STATE/bundles" sidegate-v0.0.1-arm64.tar.gz sidegate-v0.0.2-arm64.tar.gz sidegate-v0.0.3-arm64.tar.gz sidegate-v0.0.4-arm64.tar.gz |
     vm_root sh -c "mkdir -p $LIFECYCLE_WORK/repo $LIFECYCLE_WORK/release && tar -C $LIFECYCLE_WORK/repo -xf - && cp -R $LIFECYCLE_WORK/repo $LIFECYCLE_WORK/repo4"

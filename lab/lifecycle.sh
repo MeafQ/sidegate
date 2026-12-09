@@ -34,6 +34,8 @@ ONE=$WORK/one/$DAEMON_BIN
 TWO=$WORK/two/$DAEMON_BIN
 THREE=$WORK/three/$DAEMON_BIN
 FOUR=$WORK/four/$DAEMON_BIN
+BAD_EXIT=$WORK/bad-exit/$DAEMON_BIN
+BAD_HANG=$WORK/bad-hang/$DAEMON_BIN
 OUTCOME=$WORK/outcome.json
 JOURNAL=$DATA/rollback
 JOB=sidegate-update
@@ -1276,13 +1278,9 @@ step_upgrade() {
 
 # An upgrade to a bundle whose daemon exits at once, so it never answers.
 step_rollback() {
-  local core_pid out rc bad=$WORK/bad
+  local core_pid out rc
   core_pid=$(pid_of $CORE)
-  rm -rf "$bad"; mkdir -p "$bad"
-  tar -C "$bad" -xzf "$WORK/two.tar.gz"
-  printf '#!/bin/sh\nexit 3\n' >"$bad/$DAEMON_BIN"; chmod 755 "$bad/$DAEMON_BIN"
-  tar -C "$bad" -czf "$WORK/bad.tar.gz" "$DAEMON_BIN" xray
-  out=$("$TWO" upgrade --bundle "$WORK/bad.tar.gz" --yes 2>&1); rc=$?
+  out=$("$BAD_EXIT" upgrade --bundle "$WORK/bad-exit.tar.gz" --yes 2>&1); rc=$?
   echo "$out" | tail -7 | cut -c1-200 | indent
   [ "$rc" -ne 0 ] && pass "an upgrade whose daemon doesn't answer exits $rc" || fail "the upgrade passed"
   grep -q 'is back and answers' <<<"$out" && pass "it says the old release is back" || fail "it doesn't say what it put back"
@@ -1293,7 +1291,6 @@ step_rollback() {
   expect "the releases left" "$(ls "$DATA/releases" | wc -l)" 1
   [ ! -e "$DATA/rollback" ] && pass "no rollback record is left" || fail "the rollback record stayed"
   wait_for "the slot serves after the rollback" 30 slot_ready
-  rm -rf "$bad" "$WORK/bad.tar.gz"
 }
 
 # An unfinished switch goes back by itself: each case below cuts an upgrade from two short, or
@@ -1310,16 +1307,6 @@ core_digest() { basename "$(dirname "$(readlink "/proc/$(pid_of $CORE)/exe" 2>/d
 core_on() { [ "$(core_digest)" = "$1" ]; }
 said() { grep -q -- "^- $1" "$WORK/upgrade.out"; }
 bundle_core() { tar -xzOf "$1" xray | sha256sum | cut -d' ' -f1; }
-
-# A copy of two's bundle whose daemon is the script given.
-bad_bundle() {
-  local name=$1 dir=$WORK/$1
-  rm -rf "$dir"; mkdir -p "$dir"
-  tar -C "$dir" -xzf "$WORK/two.tar.gz"
-  printf '#!/bin/sh\n%s\n' "$2" >"$dir/$DAEMON_BIN"; chmod 755 "$dir/$DAEMON_BIN"
-  tar -C "$dir" -czf "$WORK/$name.tar.gz" "$DAEMON_BIN" xray
-  rm -rf "$dir"
-}
 
 # Runs an upgrade with --outcome and kills it with SIGKILL once the test after the third word holds,
 # as a power cut or the OOM killer would, so nothing of its own rollback runs.
@@ -1371,14 +1358,13 @@ back_on_two() {
 }
 
 step_cut() {
-  local how=$2 core core_pid three_core bin
+  local how=$2 core core_pid three_core three_release bin
   TWO_RELEASE=$(release_now)
   echo "$TWO_RELEASE" >"$WORK/two-release"
   core=$(core_digest); core_pid=$(pid_of $CORE)
   case $how in
     kill)
-      bad_bundle bad-exit 'exit 3'
-      kill_upgrade_when "$TWO" "$WORK/bad-exit.tar.gz" "it waits for the daemon that exits" said "wait for release" || return
+      kill_upgrade_when "$BAD_EXIT" "$WORK/bad-exit.tar.gz" "it waits for the daemon that exits" said "wait for release" || return
       # Units another release wrote can differ from two's, and systemd holds what it wrote.
       sed -i 's/^Description=.*/& (a candidate)/' /etc/systemd/system/$DAEMON.service /etc/systemd/system/$CORE.service
       systemctl daemon-reload
@@ -1390,16 +1376,14 @@ step_cut() {
       expect "the core's PID, since its binary never changed" "$(pid_of $CORE)" "$core_pid"
       ;;
     missing)
-      bad_bundle bad-hang 'exec sleep 1000'
-      kill_upgrade_when "$TWO" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
+      kill_upgrade_when "$BAD_HANG" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
       rm -f "$DATA/current/$DAEMON_BIN"
       pass "the candidate's daemon is gone from the release current names"
       systemctl restart $DAEMON
       back_on_two rolledBack
       ;;
     gone)
-      bad_bundle bad-hang 'exec sleep 1000'
-      kill_upgrade_when "$TWO" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
+      kill_upgrade_when "$BAD_HANG" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
       rm -rf -- "$DATA/releases/$(release_now)"
       [ ! -e "$DATA/current/" ] && pass "the candidate's directory is gone, and current names it" || fail "current names $(release_now), which is there"
       systemctl restart $DAEMON
@@ -1407,8 +1391,7 @@ step_cut() {
       expect "the core's PID, since its binary never changed" "$(pid_of $CORE)" "$core_pid"
       ;;
     prior)
-      bad_bundle bad-hang 'exec sleep 1000'
-      kill_upgrade_when "$TWO" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
+      kill_upgrade_when "$BAD_HANG" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
       bin=$DATA/releases/$TWO_RELEASE/$DAEMON_BIN
       mv "$bin" "$WORK/two-daemon.real"
       printf '#!/bin/sh\nexit 3\n' >"$bin"; chmod 755 "$bin"
@@ -1429,33 +1412,43 @@ step_cut() {
       back_on_two -
       ;;
     core)
+      # C20: three's daemon answers before switchCore restarts the core, so killing upgrade while
+      # switchCore waits settles forward (landed) rather than rolling back state.db over three.
       three_core=$(bundle_core "$WORK/three.tar.gz")
       kill_upgrade_when "$THREE" "$WORK/three.tar.gz" "the core runs three's core" core_on "$three_core" || return
+      three_release=$(release_now)
       note "the core ran $core, and runs $(core_digest) as PID $(pid_of $CORE)"
       systemctl restart $DAEMON
-      back_on_two rolledBack
+      wait_for "the signed-in page answers" 90 page_up
+      wait_for "release three stays on it" 30 answers_as "$three_release"
+      expect "the selected daemon's version" "$(running_version)" three
+      wait_for "the outcome says landed" 30 outcome_is landed
+      wait_for "the journal is gone" 30 journal_gone
+      wait_for "the slot serves" 120 slot_ready
+      servers_present && pass "the source's servers are there" || fail "the source has $(state_field '.sources[]? | select(.id == "good") | .stored') servers"
+      wait_for "a LAN client's traffic exits through the slot" 40 through_slot
+      expect "the core stays on three's core" "$(core_digest)" "$three_core"
+      land "$TWO" "$WORK/two.tar.gz" "the downgrade back to two"
+      back_on_two -
       expect "the core runs two's core again" "$(core_digest)" "$core"
       ;;
     recovery)
-      three_core=$(bundle_core "$WORK/three.tar.gz")
-      kill_upgrade_when "$THREE" "$WORK/three.tar.gz" "the core runs three's core" core_on "$three_core" || return
+      kill_upgrade_when "$BAD_HANG" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
       sed -i 's/^Description=.*/& (a candidate)/' /etc/systemd/system/$DAEMON.service /etc/systemd/system/$CORE.service
       systemctl daemon-reload
       systemctl stop $DAEMON
       kill_at systemctl daemon-reload "$JOURNAL/$DAEMON_BIN" recover --yes || return
       expect "the recovery killed half way put back current" "$(release_now)" "$TWO_RELEASE"
-      expect "and neither the units systemd holds" "$(systemctl show -p Description --value $DAEMON)" "sidegate gateway daemon (a candidate)"
-      expect "nor the core" "$(core_digest)" "$three_core"
+      expect "and not the units systemd holds" "$(systemctl show -p Description --value $DAEMON)" "sidegate gateway daemon (a candidate)"
       [ -d "$JOURNAL" ] && ! outcome_is rolledBack && pass "it left its journal, and said no rolledBack" || fail "journal $(ls -d "$JOURNAL" 2>/dev/null), outcome $(cat "$OUTCOME" 2>/dev/null)"
       systemctl start $DAEMON
       back_on_two rolledBack
-      expect "the core runs two's core again" "$(core_digest)" "$core"
+      expect "the core's PID, since its binary never changed" "$(pid_of $CORE)" "$core_pid"
       expect "systemd holds two's daemon unit" "$(systemctl show -p Description --value $DAEMON)" "sidegate gateway daemon"
       expect "and two's core unit" "$(systemctl show -p Description --value $CORE)" "sidegate proxy core (Xray)"
       ;;
     reboot)
-      bad_bundle bad-hang 'exec sleep 1000'
-      kill_upgrade_when "$TWO" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
+      kill_upgrade_when "$BAD_HANG" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
       expect "the daemon that hangs is what runs" "$(active $DAEMON)" active
       ;;
     *) fail "no such cut: $how" ;;
@@ -1482,7 +1475,7 @@ step_deadcore() {
 
 core_down() { [ "$(pid_of $CORE)" = 0 ]; }
 slot_field() { state_field ".slots[]? | select(.id == \"eu\") | .$1"; }
-put_slot() { expect "the slot's Exit becomes $1" "$(mutate PUT slots/eu "lab-slot-$(date +%s%N)" "If-Match: \"$(slot_field version)\"" "$(jq -n --argjson exit "$2" '{name: "EU", exit: $exit}')")" 200; }
+put_slot() { expect "the slot's Exit becomes $1" "$(mutate PUT slots/eu "lab-slot-$(date +%s%N)" "If-Match: \"$(slot_field version)\"" "$(jq -n --argjson exit "$2" '{kind: "setExit", exit: $exit, duration: "always"}')")" 200; }
 refused_present() { [ "$(state_field '.sources[]? | select(.id == "refused") | .stored')" = 1 ]; }
 # An upgrade, its outcome file and its exit 0.
 land() {
@@ -1533,8 +1526,7 @@ step_downcore() {
 step_deliberate() {
   local out
   TWO_RELEASE=$(release_now)
-  bad_bundle bad-hang 'exec sleep 1000'
-  kill_upgrade_when "$TWO" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
+  kill_upgrade_when "$BAD_HANG" "$WORK/bad-hang.tar.gz" "it waits for the daemon that hangs" said "wait for release" || return
   out=$("$THREE" upgrade --bundle "$WORK/three.tar.gz" --yes 2>&1); expect "the owner's upgrade to three over it" "$?" 0
   echo "$out" | tail -3 | cut -c1-200 | indent
   journal_gone && pass "it leaves no journal" || fail "the journal stayed"
@@ -1625,8 +1617,7 @@ step_paths() {
     TWO_RELEASE=$(release_now)
     wait_for "release two answers the signed-in page" 30 answers_as "$TWO_RELEASE"
     expect "the daemon's command" "$(argv_of "$(pid_of $DAEMON)")" "$dir/current/$DAEMON_BIN|serve|--data-dir|$dir"
-    bad_bundle bad-exit 'exit 3'
-    kill_upgrade_when "$TWO" "$WORK/bad-exit.tar.gz" "it waits for the daemon that exits" said "wait for release" || return
+    kill_upgrade_when "$BAD_EXIT" "$WORK/bad-exit.tar.gz" "it waits for the daemon that exits" said "wait for release" || return
     wait_for "systemd's own restart of that daemon puts two back" 60 current_is "$TWO_RELEASE"
     wait_for "release two answers" 60 answers_as "$TWO_RELEASE"
     wait_for "the outcome says rolledBack" 30 outcome_is rolledBack
