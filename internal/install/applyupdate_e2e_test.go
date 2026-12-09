@@ -128,7 +128,7 @@ func TestTheUpdateJobsCandidateLandsItsRelease(t *testing.T) {
 	if err != nil || ended.Outcome != outcomeLanded || ended.Message != nil {
 		t.Fatalf("ended %q %v: %v\n%s", ended.Outcome, ended.Message, err, out)
 	}
-	b, err := inspectBundle(bundle)
+	b, err := inspectBundle(bundle, r.own(bundle))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestTheUpdateJobsCandidateCutShortInItsSwitchIsRolledBackOnceTheOldReleaseA
 	r.mustRun(r.request(Install, r.candidate("one", "v0.0.1")))
 	one := daemon.CurrentRelease(r.data)
 	bundle := r.candidate("two", "v0.0.2")
-	b, err := inspectBundle(bundle)
+	b, err := inspectBundle(bundle, r.own(bundle))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -289,7 +289,7 @@ func TestRecoverPutsBackOnlyWhatTheJournalSelected(t *testing.T) {
 		if record, err := readRecord(r.data); err != nil || record.candidate() != r.releaseOf("two") || record.prior(r.data) != one {
 			t.Fatalf("the journal before the switch: %+v %v", record, err)
 		}
-		if raw, _ := os.ReadFile(journalBinary(r.data)); string(raw) != "the recovery sidegated" {
+		if raw, _ := os.ReadFile(journalBinary(r.data)); string(raw) != "two" {
 			t.Errorf("the journal carries %q, not the sidegated that wrote it", raw)
 		}
 		if out, err := r.recover(); err != nil {
@@ -320,7 +320,7 @@ func TestRecoverPutsBackOnlyWhatTheJournalSelected(t *testing.T) {
 		r.recover()
 		// The owner deliberately makes two current by hand, while the put-back waits on one's answer.
 		two := r.release("two")
-		b, _ := inspectBundle(two)
+		b, _ := inspectBundle(two, r.own(two))
 		b.place(r.data, true)
 		setCurrent(r.data, b.release())
 		before := r.tree()
@@ -438,8 +438,8 @@ func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	}
 }
 
-// The wait for an answer wants the release it switched to: the old daemon still answering is not
-// the new one answering.
+// The wait for an answer wants the release it switched to: the old daemon still answering, as one
+// systemd started again before the switch made the new one current, is not the new one answering.
 func TestAnAnswerFromAnotherReleaseIsNoAnswer(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
@@ -448,6 +448,14 @@ func TestAnAnswerFromAnotherReleaseIsNoAnswer(t *testing.T) {
 	plan, err := PlanLifecycle(context.Background(), request)
 	if err != nil {
 		t.Fatal(err)
+	}
+	stops := plan.steps[plan.boundary].do
+	plan.steps[plan.boundary].do = func(ctx context.Context) error {
+		if err := stops(ctx); err != nil {
+			return err
+		}
+		_, err := daemon.RunTool(ctx, "systemctl", "restart", daemonUnitName)
+		return err
 	}
 	at := stepAt(t, plan, "restart "+daemonUnitName)
 	plan.steps[at].do = func(context.Context) error { return nil }

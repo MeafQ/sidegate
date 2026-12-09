@@ -36,6 +36,11 @@ func asideJournal(dataDir string) string { return journalDir(dataDir) + ".unread
 // The recovery entry point, which the unit's pre-start and the owner over SSH both run.
 func journalBinary(dataDir string) string { return filepath.Join(journalDir(dataDir), bundleDaemon) }
 
+// answeredMark names the candidate whose daemon answered while its switch was open. The daemon writes it
+// before it takes the lock to keep the switch, since a command that holds the lock may die without keeping
+// it, so a start after that keeps the switch too, and never puts back the state.db written under it.
+func answeredMark(dataDir string) string { return filepath.Join(journalDir(dataDir), "answered") }
+
 // startedMark is there once systemd has started the daemon since the put-back was restored. The
 // unit's main process makes it, since nothing that runs before that can say it happened.
 func startedMark(dataDir string) string { return filepath.Join(journalDir(dataDir), "started") }
@@ -171,6 +176,16 @@ func switchBegan(dataDir string) bool {
 }
 
 func (r rollbackRecord) candidate() string { return r.Selected[len(r.Selected)-1] }
+
+// answered says the switch took: its candidate is current and its daemon answered, so keeping it is all
+// that is owed.
+func (r rollbackRecord) answered(dataDir string) bool {
+	if r.Phase != phaseSwitching || daemon.CurrentRelease(dataDir) != r.candidate() {
+		return false
+	}
+	raw, err := os.ReadFile(answeredMark(dataDir))
+	return err == nil && string(raw) == r.candidate()
+}
 
 // back says current is what the record holds for it.
 func (r rollbackRecord) back(dataDir string) bool {
@@ -564,9 +579,10 @@ func coreRequired(ctx context.Context, coreNeeded func(context.Context, string) 
 }
 
 // coreBack makes the core run the core current names again, within the boot the record was written in:
-// one running another core restarts, and a required one that runs no more starts. After a reboot nothing
-// of then runs, and the daemon starts the one it needs.
-func coreBack(ctx context.Context, dataDir, proc string) error {
+// one running another core restarts. A required one that runs no more may have failed into its start
+// limit, which is cleared, and with start it starts. After a reboot nothing of then runs, and the daemon
+// starts the one it needs.
+func coreBack(ctx context.Context, dataDir, proc string, start bool) error {
 	record, err := readRecord(dataDir)
 	if err != nil || record.Boot != bootID(proc) {
 		return err
@@ -575,8 +591,10 @@ func coreBack(ctx context.Context, dataDir, proc string) error {
 	if err != nil || runs != coreStopped || !record.CoreRequired {
 		return err
 	}
-	// A core that kept failing may have reached its start limit.
 	daemon.RunTool(ctx, "systemctl", "reset-failed", gateway.CoreUnitName)
+	if !start {
+		return nil
+	}
 	_, err = daemon.RunTool(ctx, "systemctl", "start", gateway.CoreUnitName)
 	return err
 }
@@ -591,15 +609,41 @@ func waitCoreBack(ctx context.Context, dataDir, proc string, steady steadiness) 
 	return waitCoreSteady(ctx, proc, currentCore(dataDir), steady)
 }
 
+// coreToDaemon is a recovery's wait for a required core. It runs before the put-back release's daemon
+// has written the core's configuration, so the core runs on what the candidate left, which may be what
+// keeps it from staying up: rules on lists the put-back unit gives it no way to find. One that doesn't
+// stay up is stopped, as one that runs no more is left, for that daemon to start on its own.
+func coreToDaemon(ctx context.Context, dataDir, proc string, steady steadiness) error {
+	record, err := readRecord(dataDir)
+	if err != nil || record.Boot != bootID(proc) || !record.CoreRequired {
+		return err
+	}
+	if pid, _, err := coreProcess(ctx, proc); err != nil || pid == 0 {
+		return err
+	}
+	if err := waitCoreSteady(ctx, proc, currentCore(dataDir), steady); err == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, err := daemon.RunTool(ctx, "systemctl", "stop", gateway.CoreUnitName); err != nil {
+		return err
+	}
+	daemon.RunTool(ctx, "systemctl", "reset-failed", gateway.CoreUnitName)
+	return nil
+}
+
 // planRecover is what the unit's pre-start runs at every start, and the owner over SSH: it finishes
 // what the journal says an install or upgrade cut short left. It never restarts or waits for the
 // daemon it runs before, and does nothing under a lifecycle command, which owns its own rollback.
 //
 //   - A switch that ended, on either release, says so again, and the record goes.
+//   - A switch whose candidate answered took, and is kept: state.db holds what was written under it.
 //   - A switch whose current names one of its candidates goes back: current first, then every link and
-//     unit as it was, a reload, and the core back within the same boot. A put-back that began and
-//     didn't finish does all of it again, whatever current names, and is restored only once all of it
-//     has run. The put-back release's daemon says rolledBack once it runs, so the record stays for it.
+//     unit as it was, a reload, state.db as the put-back release left it, and the core back within the
+//     same boot. That release's daemon hasn't written the core's configuration yet, so a core is neither
+//     started nor waited out on the candidate's: one that doesn't stay up stops, for that daemon to start.
+//     A put-back that began and didn't finish does all of it again, whatever current names, and is
+//     restored only once all of it has run. The put-back release's daemon says rolledBack once it runs,
+//     so the record stays for it.
 //   - A restored release owes only its answer. Once systemd has started its daemon, another start
 //     before that answer says putBackFailed. Until then nothing has failed, and nothing is said.
 //   - A switch that never began changed nothing the gateway runs from: refused, and the record goes.
@@ -624,6 +668,10 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 		plan.steps = []lifecycleStep{{fmt.Sprintf("say how the switch to release %s ended: %s. Then forget it", candidate, record.Phase), func(context.Context) error {
 			return record.end(dataDir, record.Phase)
 		}}}
+	case record.answered(dataDir):
+		plan.steps = []lifecycleStep{{fmt.Sprintf("keep release %s, which answered since its switch: say landed, then forget the switch and its copy of state.db", candidate), func(context.Context) error {
+			return record.end(dataDir, phaseCommitted)
+		}}}
 	case !record.began(dataDir):
 		plan.steps = []lifecycleStep{tell(outcomeRefused, fmt.Sprintf("the upgrade to release %s stopped before its switch, and changed nothing the gateway runs from", candidate)), forget}
 	case record.Phase == phaseRestored && record.back(dataDir):
@@ -645,16 +693,18 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 		plan.steps = []lifecycleStep{
 			{fmt.Sprintf("put back all the record holds, current first: %s, with its core link and the units", goes), func(context.Context) error { return putBack(dataDir) }},
 			{"reload systemd's units", reloadUnits},
-			{"put the core back on the core current names, in the boot of the switch: restart it if it runs another, start it if the switch required it and it runs no more", func(ctx context.Context) error {
-				return coreBack(ctx, dataDir, request.proc)
-			}},
-			{"wait for a core the switch required to stay up", func(ctx context.Context) error {
-				return waitCoreBack(ctx, dataDir, request.proc, request.steady)
-			}},
 		}
 		if _, err := os.Stat(journalState(dataDir)); err == nil {
 			plan.steps = append(plan.steps, restoringState(dataDir, prior))
 		}
+		plan.steps = append(plan.steps,
+			lifecycleStep{"put the core back on the core current names, in the boot of the switch: restart it if it runs another. One the switch required that runs no more is left for the daemon to start", func(ctx context.Context) error {
+				return coreBack(ctx, dataDir, request.proc, false)
+			}},
+			lifecycleStep{"wait for a core the switch required to stay up. One that doesn't, on the configuration the candidate left, stops for the daemon to start", func(ctx context.Context) error {
+				return coreToDaemon(ctx, dataDir, request.proc, request.steady)
+			}},
+		)
 		if prior == "" {
 			plan.steps = append(plan.steps, forget)
 		} else {
@@ -688,10 +738,10 @@ func restoringState(dataDir, prior string) lifecycleStep {
 	}}
 }
 
-// ConfirmPutBack is the put-back release's daemon saying it answers, once its socket listens: a switch
-// recover put back is rolledBack only then. No other process says it, so it is owed until it is said or
-// another command ends the switch: a try that met the lock held, as the update's stop-post holds it to look
-// at the record, or that couldn't write, is made again until ctx ends.
+// ConfirmPutBack is a release's daemon saying it answers, once its socket listens: a switch recover put
+// back is rolledBack only then, and a switch to this release took, and is kept. No other process says it,
+// so it is owed until it is said or another command ends the switch: a try that met the lock held, as the
+// update's stop-post holds it to look at the record, or that couldn't write, is made again until ctx ends.
 func (Installer) ConfirmPutBack(ctx context.Context, dataDir, lockPath string, running *string) {
 	for logged := ""; ; {
 		err := confirmPutBack(dataDir, lockPath, running)
@@ -718,10 +768,14 @@ type owedError struct{ err error }
 func (e owedError) Error() string { return e.err.Error() }
 func (e owedError) Unwrap() error { return e.err }
 
-// confirmPutBack is one try. Under a lifecycle command it says nothing, since that command owns the record.
+// confirmPutBack is one try. Under a lifecycle command it says nothing, since that command owns the record,
+// but a candidate leaves word that it answered first.
 func confirmPutBack(dataDir, lockPath string, running *string) (err error) {
 	if _, err := os.Stat(journalDir(dataDir)); err != nil {
 		return nil
+	}
+	if err := markAnswered(dataDir, running); err != nil {
+		return owedError{err}
 	}
 	lock, err := daemon.HoldLifecycle(lockPath, 0)
 	if err != nil {
@@ -732,6 +786,14 @@ func confirmPutBack(dataDir, lockPath string, running *string) (err error) {
 	if err != nil {
 		return err
 	}
+	// A keep cut after its record said committed still owes saying so and forgetting the switch.
+	kept := record.Phase == phaseCommitted && daemon.CurrentRelease(dataDir) == record.candidate()
+	if running != nil && *running == record.candidate() && (record.answered(dataDir) || kept) {
+		if err := record.end(dataDir, phaseCommitted); err != nil {
+			return owedError{err}
+		}
+		return nil
+	}
 	prior := record.prior(dataDir)
 	answers := record.Phase == phaseRestored || record.Phase == phaseRolledBack // An earlier try may have got that far.
 	if !answers || prior == "" || !record.back(dataDir) || running == nil || *running != prior {
@@ -741,4 +803,17 @@ func confirmPutBack(dataDir, lockPath string, running *string) (err error) {
 		return owedError{err}
 	}
 	return nil
+}
+
+// markAnswered writes that running answers, when it is the candidate of a switch still open and current
+// names it. It reads the record without the lock, and writes only the mark beside it.
+func markAnswered(dataDir string, running *string) error {
+	record, err := readRecord(dataDir)
+	if err != nil || running == nil || record.Phase != phaseSwitching || *running != record.candidate() || daemon.CurrentRelease(dataDir) != *running {
+		return nil
+	}
+	if raw, err := os.ReadFile(answeredMark(dataDir)); err == nil && string(raw) == *running {
+		return nil
+	}
+	return daemon.WriteFileAtomic(answeredMark(dataDir), []byte(*running), 0o600)
 }
