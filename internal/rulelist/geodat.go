@@ -234,36 +234,6 @@ func catalogOf(counts map[string]*TagInfo) []TagInfo {
 	return out
 }
 
-// ParseGeoDat reads the tags pick names from a bundle into one list. A tag the bundle lacks fails it as
-// a MissingTagError. Keywords, regular expressions, IPv6, and inverted lists are skipped and counted.
-func ParseGeoDat(ctx context.Context, r io.Reader, pick []string) (Parsed, error) {
-	want := map[string]bool{}
-	for _, name := range pick {
-		want[TagKey(name)] = false
-	}
-	c := newCollector(ctx)
-	if _, err := walkGeoDat(ctx, r, func(name string) geoVisitor {
-		if _, picked := want[name]; !picked {
-			return skipTag{}
-		}
-		want[name] = true
-		return &tagCollector{c: c, prefixes: map[netip.Prefix]bool{}}
-	}); err != nil {
-		return Parsed{}, err
-	}
-	var missing []string
-	for name, found := range want {
-		if !found {
-			missing = append(missing, name)
-		}
-	}
-	if len(missing) > 0 {
-		slices.Sort(missing)
-		return Parsed{}, MissingTagError{Tags: missing}
-	}
-	return c.finish()
-}
-
 // collectGeoDat reads, in one pass through a bundle, the tags each list picks of it into that list's
 // collector, counting every tag into counts when it is given, and says the bundle's format, the picked
 // tags it lacks, and each list that failed apart from the rest: a collector that refuses an item takes

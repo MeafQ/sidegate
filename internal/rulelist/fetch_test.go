@@ -483,7 +483,7 @@ func TestABundleFramedWrongInAnUnpickedTagFails(t *testing.T) {
 	if got.Outcome != fetch.FetchFailed || got.Next.Failure != string(fetch.FailUnknownFormat) || got.Tags != nil {
 		t.Errorf("a bundle framed wrong past its picked tag: %+v", got)
 	}
-	if _, err := ParseGeoDat(context.Background(), bytes.NewReader(body), []string{"picked"}); !errors.Is(err, ErrBinaryFormat) {
+	if _, err := parseGeoDat(context.Background(), bytes.NewReader(body), []string{"picked"}); !errors.Is(err, ErrBinaryFormat) {
 		t.Errorf("parsed it: %v", err)
 	}
 }

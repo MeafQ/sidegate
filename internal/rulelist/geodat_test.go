@@ -85,6 +85,35 @@ func ips() []byte {
 	)
 }
 
+// parseGeoDat reads the tags pick names from a bundle into one list, through collectGeoDat as a lone
+// list is read.
+func parseGeoDat(ctx context.Context, r io.Reader, pick []string) (Parsed, error) {
+	c := newCollector(ctx)
+	_, missing, broken, err := collectGeoDat(ctx, r, map[int][]string{0: pick}, map[int]*collector{0: c}, nil)
+	if err != nil {
+		return Parsed{}, err
+	}
+	return listOf(c, pick, missing, broken[0])
+}
+
+// listOf is what one list of a pass through collectGeoDat reads: its refusal, else a MissingTagError
+// naming the tags of pick the bundle lacks, else its entries.
+func listOf(c *collector, pick, missing []string, broken error) (Parsed, error) {
+	if broken != nil {
+		return Parsed{}, broken
+	}
+	var lacks []string
+	for _, name := range missing {
+		if slices.ContainsFunc(pick, func(p string) bool { return TagKey(p) == name }) {
+			lacks = append(lacks, name)
+		}
+	}
+	if len(lacks) > 0 {
+		return Parsed{}, MissingTagError{Tags: lacks}
+	}
+	return c.finish()
+}
+
 func TestABundleOfSitesSaysWhatEachTagHolds(t *testing.T) {
 	got, err := InspectGeoDat(context.Background(), bytes.NewReader(sites()))
 	if err != nil {
@@ -101,7 +130,7 @@ func TestABundleOfSitesSaysWhatEachTagHolds(t *testing.T) {
 }
 
 func TestPickedSitesAreOneList(t *testing.T) {
-	got, err := ParseGeoDat(context.Background(), bytes.NewReader(sites()), []string{"YouTube", " xbox "})
+	got, err := parseGeoDat(context.Background(), bytes.NewReader(sites()), []string{"YouTube", " xbox "})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +138,7 @@ func TestPickedSitesAreOneList(t *testing.T) {
 	if !slices.Equal(got.Domains, wantDomains) || len(got.IPs) != 0 || got.Skipped != 3 || got.Digest == "" {
 		t.Errorf("picked %+v", got)
 	}
-	both, err := ParseGeoDat(context.Background(), bytes.NewReader(sites()), []string{"google", "youtube"})
+	both, err := parseGeoDat(context.Background(), bytes.NewReader(sites()), []string{"google", "youtube"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +148,7 @@ func TestPickedSitesAreOneList(t *testing.T) {
 }
 
 func TestAPickedTagTheBundleLacksFailsIt(t *testing.T) {
-	_, err := ParseGeoDat(context.Background(), bytes.NewReader(sites()), []string{"youtube", "Nope", "zed"})
+	_, err := parseGeoDat(context.Background(), bytes.NewReader(sites()), []string{"youtube", "Nope", "zed"})
 	missing, ok := errors.AsType[MissingTagError](err)
 	if !errors.Is(err, ErrMissingTag) || !ok || !slices.Equal(missing.Tags, []string{"nope", "zed"}) {
 		t.Errorf("a missing tag: %v", err)
@@ -139,14 +168,14 @@ func TestABundleOfIPsTakesPublicIPv4Alone(t *testing.T) {
 	if got.Format != FormatGeoIP || !slices.Equal(got.Tags, want) {
 		t.Errorf("inspected %+v", got)
 	}
-	picked, err := ParseGeoDat(context.Background(), bytes.NewReader(ips()), []string{"cn", "inverted", "telegram"})
+	picked, err := parseGeoDat(context.Background(), bytes.NewReader(ips()), []string{"cn", "inverted", "telegram"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(picked.IPs, []string{"1.0.0.0/24", "192.169.0.0/16", "91.108.4.0/22"}) || len(picked.Domains) != 0 || picked.Skipped != 5 {
 		t.Errorf("picked %+v", picked)
 	}
-	if _, err := ParseGeoDat(context.Background(), bytes.NewReader(ips()), []string{"inverted"}); !errors.Is(err, ErrNoEntries) {
+	if _, err := parseGeoDat(context.Background(), bytes.NewReader(ips()), []string{"inverted"}); !errors.Is(err, ErrNoEntries) {
 		t.Errorf("an inverted list alone: %v, want no entries: it is never routed inverted", err)
 	}
 }
@@ -172,7 +201,7 @@ func padded(code string, n int64) io.Reader {
 
 func TestABundleIsBoundedWhole(t *testing.T) {
 	big := io.MultiReader(bytes.NewReader(sites()), padded("a", 15<<20), padded("b", 15<<20), padded("c", 15<<20))
-	if _, err := ParseGeoDat(context.Background(), big, []string{"youtube"}); !errors.Is(err, ErrTooLarge) {
+	if _, err := parseGeoDat(context.Background(), big, []string{"youtube"}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a 45 MiB bundle: %v", err)
 	}
 	if _, err := InspectGeoDat(context.Background(), padded("huge", 17<<20)); !errors.Is(err, ErrTooLarge) {
@@ -196,7 +225,7 @@ func TestUnpickedTagsAreNeverHeld(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	got, err := ParseGeoDat(context.Background(), io.MultiReader(parts...), []string{"xbox"})
+	got, err := parseGeoDat(context.Background(), io.MultiReader(parts...), []string{"xbox"})
 	runtime.ReadMemStats(&after)
 	if err != nil || len(got.Domains) != 2 {
 		t.Fatalf("picked %+v, %v", got, err)
@@ -256,7 +285,7 @@ func malformedItems() map[string][]byte {
 // one framed wrong fails the bundle, while one framed right but too large to hold is read past.
 func TestAMalformedItemNobodyPickedFailsTheBundle(t *testing.T) {
 	for name, item := range malformedItems() {
-		if got, err := ParseGeoDat(context.Background(), bytes.NewReader(pickedBeside(item)), []string{"picked"}); !errors.Is(err, ErrBinaryFormat) {
+		if got, err := parseGeoDat(context.Background(), bytes.NewReader(pickedBeside(item)), []string{"picked"}); !errors.Is(err, ErrBinaryFormat) {
 			t.Errorf("%s: picked %d names, %v", name, len(got.Domains), err)
 		}
 		if _, err := InspectGeoDat(context.Background(), bytes.NewReader(pickedBeside(item))); !errors.Is(err, ErrBinaryFormat) {
@@ -264,7 +293,7 @@ func TestAMalformedItemNobodyPickedFailsTheBundle(t *testing.T) {
 		}
 	}
 	huge := pbLen(2, bytes.Repeat([]byte("a"), maxGeoItem+1))
-	got, err := ParseGeoDat(context.Background(), bytes.NewReader(pickedBeside(huge)), []string{"picked"})
+	got, err := parseGeoDat(context.Background(), bytes.NewReader(pickedBeside(huge)), []string{"picked"})
 	if err != nil || len(got.Domains) != 25 {
 		t.Errorf("an item too large to hold: picked %d names, %v", len(got.Domains), err)
 	}
@@ -324,13 +353,13 @@ func cidrItem(p string) []byte {
 // MaxEntries counts what a bundle's picked tags give once repeats fold, not the items they repeat.
 func TestRepeatsInABundleFoldBeforeTheCap(t *testing.T) {
 	cidrs := repeatedTag("dup", cidrItem("1.1.1.0/24"), MaxEntries+1)
-	got, err := ParseGeoDat(context.Background(), bytes.NewReader(cidrs), []string{"dup"})
+	got, err := parseGeoDat(context.Background(), bytes.NewReader(cidrs), []string{"dup"})
 	if err != nil || !slices.Equal(got.IPs, []string{"1.1.1.0/24"}) {
 		t.Errorf("%d copies of one CIDR: %v, %v", MaxEntries+1, got.IPs, err)
 	}
 	domain := slices.Concat(pbVar(1, geoRootDomain), pbLen(2, []byte("example.com")))
 	names := repeatedTag("dup", domain, 3*MaxEntries+1)
-	got, err = ParseGeoDat(context.Background(), bytes.NewReader(names), []string{"dup"})
+	got, err = parseGeoDat(context.Background(), bytes.NewReader(names), []string{"dup"})
 	if err != nil || !slices.Equal(got.Domains, []string{"domain:example.com"}) {
 		t.Errorf("%d copies of one domain: %v, %v", 3*MaxEntries+1, got.Domains, err)
 	}
@@ -341,11 +370,11 @@ func TestRepeatsInABundleFoldBeforeTheCap(t *testing.T) {
 		distinct = append(distinct, pbLen(2, cidrItem(netip.AddrFrom4([4]byte{11, byte(i >> 16), byte(i >> 8), byte(i)}).String()+"/32"))...)
 	}
 	many := pbLen(1, slices.Concat(pbLen(1, []byte("many")), distinct))
-	if _, err := ParseGeoDat(context.Background(), bytes.NewReader(many), []string{"many"}); !errors.Is(err, ErrTooManyEntries) {
+	if _, err := parseGeoDat(context.Background(), bytes.NewReader(many), []string{"many"}); !errors.Is(err, ErrTooManyEntries) {
 		t.Errorf("%d distinct CIDRs: %v", MaxEntries+1, err)
 	}
 	inverted := bundleOf(pbLen(1, slices.Concat(pbLen(1, []byte("many")), distinct, pbVar(3, 1))), geoIP("telegram", false, "91.108.4.0/22"))
-	got, err = ParseGeoDat(context.Background(), bytes.NewReader(inverted), []string{"many", "telegram"})
+	got, err = parseGeoDat(context.Background(), bytes.NewReader(inverted), []string{"many", "telegram"})
 	if err != nil || !slices.Equal(got.IPs, []string{"91.108.4.0/22"}) || got.Skipped != MaxEntries+1 {
 		t.Errorf("%d distinct CIDRs inverted: %v, skipped %d, %v", MaxEntries+1, got.IPs, got.Skipped, err)
 	}
@@ -358,7 +387,7 @@ func TestAnInvertedTagSkipsAlikeInspectedOrPicked(t *testing.T) {
 	if err != nil || inspected.Tags[0] != (TagInfo{Name: "inv", Skipped: 4}) {
 		t.Fatalf("inspected %+v, %v", inspected, err)
 	}
-	picked, err := ParseGeoDat(context.Background(), bytes.NewReader(body), []string{"inv", "telegram"})
+	picked, err := parseGeoDat(context.Background(), bytes.NewReader(body), []string{"inv", "telegram"})
 	if err != nil || picked.Skipped != inspected.Tags[0].Skipped {
 		t.Errorf("picked skipped %d, inspected %d, %v", picked.Skipped, inspected.Tags[0].Skipped, err)
 	}
@@ -387,7 +416,7 @@ func TestADecodingStopsWithItsContext(t *testing.T) {
 	}{"small": {sites(), "xbox"}, "large": {big, "dup"}} {
 		body := c.body
 		ctx, cancel := context.WithCancel(context.Background())
-		if _, err := ParseGeoDat(ctx, endCancel{bytes.NewReader(body), cancel}, []string{c.pick}); !errors.Is(err, context.Canceled) {
+		if _, err := parseGeoDat(ctx, endCancel{bytes.NewReader(body), cancel}, []string{c.pick}); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: picked as it was cancelled: %v", name, err)
 		}
 		ctx, cancel = context.WithCancel(context.Background())
@@ -397,7 +426,7 @@ func TestADecodingStopsWithItsContext(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := ParseGeoDat(cancelled, bytes.NewReader(big), []string{"dup"}); !errors.Is(err, context.Canceled) {
+	if _, err := parseGeoDat(cancelled, bytes.NewReader(big), []string{"dup"}); !errors.Is(err, context.Canceled) {
 		t.Errorf("a bundle picked once cancelled: %v", err)
 	}
 	for name, text := range map[string]string{
@@ -430,7 +459,7 @@ func TestABundleWithTooManyListsOfOneNameIsRefused(t *testing.T) {
 // A varint past 64 bits is malformed, never zero.
 func TestAnOverflowingVarintIsRefused(t *testing.T) {
 	overflow := append([]byte{1<<3 | wireLen}, append(bytes.Repeat([]byte{0x80}, 9), 0x02)...)
-	if _, err := ParseGeoDat(context.Background(), bytes.NewReader(bundleOf(sites(), overflow)), []string{"xbox"}); !errors.Is(err, ErrBinaryFormat) {
+	if _, err := parseGeoDat(context.Background(), bytes.NewReader(bundleOf(sites(), overflow)), []string{"xbox"}); !errors.Is(err, ErrBinaryFormat) {
 		t.Errorf("a length past 64 bits: %v", err)
 	}
 	inner := pbLen(1, slices.Concat(pbLen(1, []byte("x")), []byte{3<<3 | wireVarint}, bytes.Repeat([]byte{0xff}, 9), []byte{0x7f}))
@@ -548,7 +577,7 @@ func TestADecodingCancelledAtItsLastLookFails(t *testing.T) {
 	mrs := mrsDomains("remote.example", "+.remote.example")
 	for name, decode := range map[string]func(context.Context) error{
 		"picked": func(ctx context.Context) error {
-			_, err := ParseGeoDat(ctx, bytes.NewReader(big), []string{"many"})
+			_, err := parseGeoDat(ctx, bytes.NewReader(big), []string{"many"})
 			return err
 		},
 		"inspected": func(ctx context.Context) error {

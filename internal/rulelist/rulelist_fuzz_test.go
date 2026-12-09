@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net/netip"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -330,6 +332,7 @@ func FuzzGeoDat(f *testing.F) {
 	f.Add(sites(), "missing")
 	f.Add(ips(), "cn")
 	f.Add(ips(), "inverted")
+	f.Add(bundleOf(sites(), geoSite("cn", site{geoRootDomain, "cn.example"})), "cn")
 	f.Add(bundleOf(geoIP("inv", true, "0.0.0.0/0", "1.1.1.0/24")), "inv")
 	f.Add(pbLen(1, pbLen(1, []byte("empty"))), "empty")
 	f.Add([]byte("example.com\n1.1.1.1\n"), "example")
@@ -341,21 +344,146 @@ func FuzzGeoDat(f *testing.F) {
 		}
 		_ = IsGeoDat(data[:min(len(data), headBytes)], len(data) <= headBytes)
 
-		ctx1, cancel1 := context.WithTimeout(context.Background(), fuzzDeadline)
-		start1 := time.Now()
-		_, _ = InspectGeoDat(ctx1, bytes.NewReader(data))
-		cancel1()
-		assertDeadlineHonored(t, start1)
-
-		ctx2, cancel2 := context.WithTimeout(context.Background(), fuzzDeadline)
-		start2 := time.Now()
-		p, err := ParseGeoDat(ctx2, bytes.NewReader(data), []string{tag})
-		cancel2()
-		assertDeadlineHonored(t, start2)
+		ctx, cancel := context.WithTimeout(context.Background(), fuzzDeadline)
+		start := time.Now()
+		p, err := parseGeoDat(ctx, bytes.NewReader(data), []string{tag})
+		cancel()
+		assertDeadlineHonored(t, start)
 		if err == nil {
 			assertParsedInvariants(t, p)
 		}
+
+		lists := fuzzCollectGeoDat(t, data, tag)
+		if alone, ok := lists["alone"]; ok && !timedOut(err) && !timedOut(alone.err) && !sameRead(alone, listRead{p, err}) {
+			t.Fatalf("a tag picked beside other lists read %+v, %v; alone %+v, %v", alone.parsed, alone.err, p, err)
+		}
 	})
+}
+
+// listRead is what one list of a pass through collectGeoDat read.
+type listRead struct {
+	parsed Parsed
+	err    error
+}
+
+func sameRead(a, b listRead) bool {
+	return reflect.DeepEqual(a.parsed, b.parsed) && fmt.Sprint(a.err) == fmt.Sprint(b.err)
+}
+
+func timedOut(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// fuzzCollectGeoDat reads data once through collectGeoDat as readBundle does, with lists picking tag
+// alone, under other spellings, beside others, and lists disjoint from it, their collectors sharing one
+// budget, and counts every tag. The list "full" picks what "beside" picks into a collector already
+// holding all the bytes of names it may, so it fails apart from the rest. It checks that the pass's
+// catalog is InspectGeoDat's, its missing tags those picked and never read, that each list fails alone,
+// and that lists picking the same tags read the same. It returns each list's read, or nil if the pass
+// failed whole.
+func fuzzCollectGeoDat(t *testing.T, data []byte, tag string) map[string]listRead {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), fuzzDeadline)
+	defer cancel()
+
+	start := time.Now()
+	inspected, inspectErr := InspectGeoDat(ctx, bytes.NewReader(data))
+	assertDeadlineHonored(t, start)
+
+	picks := map[string][]string{
+		"alone":      {tag},
+		"twin":       {strings.ToUpper(tag), " " + tag + " "},
+		"beside":     {tag, "youtube", "cn"},
+		"besideToo":  {"CN", " YouTube", tag},
+		"full":       {tag, "youtube", "cn"},
+		"sites":      {"youtube", "xbox", "google"},
+		"ips":        {"cn", "telegram", "inverted"},
+		"unpickable": {"missing-tag"},
+	}
+	keys := map[string][]string{}
+	picked := map[string]bool{}
+	for list, tags := range picks {
+		for _, name := range tags {
+			keys[list] = append(keys[list], TagKey(name))
+			picked[TagKey(name)] = true
+		}
+		slices.Sort(keys[list])
+		keys[list] = slices.Compact(keys[list])
+	}
+	shared := &inflight{}
+	into := map[string]*collector{}
+	for list := range picks {
+		into[list] = newCollector(ctx).sharing(shared)
+	}
+	into["full"].bytes = maxKeyBytes
+	counts := map[string]*TagInfo{}
+
+	start = time.Now()
+	format, missing, broken, err := collectGeoDat(ctx, bytes.NewReader(data), picks, into, counts)
+	assertDeadlineHonored(t, start)
+	if err != nil {
+		if errors.Is(err, ErrOverBudget) || timedOut(err) || timedOut(inspectErr) {
+			return nil
+		}
+		if inspectErr == nil {
+			t.Fatalf("the pass failed (%v) where InspectGeoDat read %+v", err, inspected)
+		}
+		return nil
+	}
+
+	switch {
+	case timedOut(inspectErr):
+	case format == "" && !errors.Is(inspectErr, ErrNoEntries):
+		t.Fatalf("a pass of no format inspected as %+v, %v", inspected, inspectErr)
+	case format != "" && (inspectErr != nil || inspected.Format != format || !slices.Equal(inspected.Tags, catalogOf(counts))):
+		t.Fatalf("the pass read %s %+v; InspectGeoDat %+v, %v", format, catalogOf(counts), inspected, inspectErr)
+	}
+	if !slices.IsSorted(missing) || len(slices.Compact(slices.Clone(missing))) != len(missing) {
+		t.Fatalf("missing tags not sorted once each: %q", missing)
+	}
+	for name := range picked {
+		if lacks := slices.Contains(missing, name); lacks == (counts[name] != nil) {
+			t.Fatalf("picked tag %q: missing %t, counted %+v", name, lacks, counts[name])
+		}
+	}
+	for _, name := range missing {
+		if !picked[name] {
+			t.Fatalf("missing tag %q was never picked", name)
+		}
+	}
+	for list, e := range broken {
+		if _, ok := picks[list]; !ok || e == nil || errors.Is(e, ErrOverBudget) || timedOut(e) {
+			t.Fatalf("list %q broken apart from the rest with %v", list, e)
+		}
+	}
+	if e := broken["full"]; e != nil && !errors.Is(e, ErrTooLarge) {
+		t.Fatalf("a list holding all the bytes it may failed with %v", e)
+	}
+
+	out := map[string]listRead{}
+	for list, tags := range picks {
+		p, err := listOf(into[list], tags, missing, broken[list])
+		if list == "full" && broken[list] == nil && err == nil {
+			p, err = Parsed{}, nil // Its collector's bytes are made up; only its failing alone counts.
+		} else if err == nil {
+			assertParsedInvariants(t, p)
+		}
+		out[list] = listRead{p, err}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if beside := out["beside"]; len(beside.parsed.Domains) > 0 && broken["full"] == nil {
+		t.Fatalf("a list holding all the bytes it may took the names %q beside it", beside.parsed.Domains)
+	}
+	for a := range picks {
+		for b := range picks {
+			if a < b && a != "full" && b != "full" && slices.Equal(keys[a], keys[b]) && !sameRead(out[a], out[b]) {
+				t.Fatalf("lists %q and %q pick %q and read %+v, %v and %+v, %v", a, b, keys[a], out[a].parsed, out[a].err, out[b].parsed, out[b].err)
+			}
+		}
+	}
+	return out
 }
 
 func FuzzParseText(f *testing.F) {
