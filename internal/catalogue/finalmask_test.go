@@ -23,7 +23,18 @@ const echList = "AEX+DQBB/zAAIAAg"
 
 func oneHop(t *testing.T, body string) domain.Hop {
 	t.Helper()
-	e, diags, err := parseOne(t, body)
+	return soleHop(t, parseOne, body)
+}
+
+// pastedHop is oneHop of pasted text, which may carry what a feed may not.
+func pastedHop(t *testing.T, body string) domain.Hop {
+	t.Helper()
+	return soleHop(t, pastedOne, body)
+}
+
+func soleHop(t *testing.T, parse func(*testing.T, string) (Entry, []Diagnostic, error), body string) domain.Hop {
+	t.Helper()
+	e, diags, err := parse(t, body)
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("err = %v, diagnostics = %+v", err, diags)
 	}
@@ -145,8 +156,8 @@ func TestParseTCPMasks(t *testing.T) {
 			"xray": xrayVLESS(`"network":"raw","security":"tls","tlsSettings":{"serverName":"a.example.net"},"finalmask":` + finalmask),
 			"link": vlessLink("security=tls&sni=a.example.net&fm=" + url.QueryEscape(finalmask)),
 		} {
-			t.Run(c.name+"/"+form, func(t *testing.T) {
-				if got := oneHop(t, body).Transport.TCPMasks; !reflect.DeepEqual(got, c.want) {
+			t.Run(c.name+"/"+form, func(t *testing.T) { // Pasted: a feed may not carry header-custom.
+				if got := pastedHop(t, body).Transport.TCPMasks; !reflect.DeepEqual(got, c.want) {
 					t.Errorf("masks = %+v, want %+v", got, c.want)
 				}
 			})
@@ -352,7 +363,7 @@ func TestParseECH(t *testing.T) {
 	if h := oneHop(t, "hy2://pw@hy.example.net?sni=hy.example.net&ech="+q+"#x"); h.TLS.ECHConfigList != echList {
 		t.Errorf("hysteria2: tls = %+v", h.TLS)
 	}
-	if h := oneHop(t, vlessLink("security=tls&ech="+url.QueryEscape("example.com+https://1.1.1.1/dns-query"))); h.TLS.ECHConfigList != "example.com+https://1.1.1.1/dns-query" {
+	if h := pastedHop(t, vlessLink("security=tls&ech="+url.QueryEscape("example.com+https://1.1.1.1/dns-query"))); h.TLS.ECHConfigList != "example.com+https://1.1.1.1/dns-query" {
 		t.Errorf("a resolver: tls = %+v", h.TLS)
 	}
 	for name, body := range map[string]string{"clash off": clash(`{enable: false, config: ` + echList + `}`), "sing-box off": singBox(`{"enabled":false,"config":5}`)} {
@@ -403,6 +414,7 @@ func TestParseVLESSEncryption(t *testing.T) {
 }
 
 // Every new option tells servers apart, and a key its provider rotates leaves the endpoint's identity alone.
+// Pasted: a feed may not carry header-custom or a short ECH value.
 func TestEvasionOptionsAreIdentity(t *testing.T) {
 	tcp := func(settings string) string {
 		return vlessLink("security=tls&sni=s&fm=" + url.QueryEscape(`{"tcp":[`+settings+`]}`))
@@ -433,7 +445,7 @@ func TestEvasionOptionsAreIdentity(t *testing.T) {
 	}
 	strong, endpoint := map[domain.Digest]string{}, map[domain.Digest]string{}
 	for _, body := range bodies {
-		id := identityOf(t, body)
+		id := pastedIdentityOf(t, body)
 		if other, ok := strong[id.Strong]; ok {
 			t.Errorf("one strong identity for\n%s\n%s", other, body)
 		}
@@ -446,7 +458,7 @@ func TestEvasionOptionsAreIdentity(t *testing.T) {
 		"ech":        {vlessLink("security=tls&sni=s&ech=AEX"), vlessLink("security=tls&sni=s&ech=AEY")},
 		"encryption": {vlessLink("security=tls&sni=s&encryption=" + vlessEncrypted), vlessLink("security=tls&sni=s&encryption=" + strings.Replace(vlessEncrypted, "CQ", "Cg", 1))},
 	} {
-		a, b := identityOf(t, pair[0]), identityOf(t, pair[1])
+		a, b := pastedIdentityOf(t, pair[0]), pastedIdentityOf(t, pair[1])
 		if a.Strong == b.Strong || a.Endpoint != b.Endpoint {
 			t.Errorf("%s: a rotated key is a new revision of one endpoint, got strong same %v, endpoint same %v", name, a.Strong == b.Strong, a.Endpoint == b.Endpoint)
 		}

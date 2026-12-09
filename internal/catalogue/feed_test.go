@@ -189,11 +189,12 @@ func TestPlaceholderNoticesAreNoServers(t *testing.T) {
 	}
 }
 
+// Pasted, so loopback and LAN servers stay servers: a feed's are refused (B13).
 func TestPlaceholderNoticesBesideServers(t *testing.T) {
 	data := []byte(`[{"remarks":"🚨 Expires soon","outbounds":[` + trojanAt("notice", "0.0.0.0", 1) + `]},
 		{"remarks":"Sweden","outbounds":[` + trojanAt("proxy", "s.example.net", 443) + `,` + trojanAt("notice", "[::]", 1) + `]},
 		{"remarks":"Local","outbounds":[` + trojanAt("loop", "127.0.0.1", 1080) + `,` + trojanAt("loop6", "::1", 1080) + `,` + trojanAt("lan", "192.168.1.2", 1080) + `]}]`)
-	doc, err := Parse(data, Detect, Limits{})
+	doc, err := ParsePasted(string(data), Limits{})
 	if err != nil {
 		t.Fatal(err)
 	}

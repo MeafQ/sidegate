@@ -188,8 +188,9 @@ func ParsePasted(text string, limits Limits) (Document, error) {
 
 // parse reads data, and with pasted gives each entry its Raw. A server keeps every hop it dials
 // through, so many servers through one large hop would hold that hop many times. Raws together may
-// take no more than DecodedBytes; a feed's closures, ClosureBytes. Pasted text has no closure bound,
-// so a paste that parsed before still does. A parser's panic makes the document malformed.
+// take no more than DecodedBytes; a feed's closures, ClosureBytes. A feed's server is refused for what
+// feedRefusal names. Pasted text has neither, so a paste that parsed before still does. A parser's panic
+// makes the document malformed.
 func parse(data []byte, format Format, limits Limits, countries *countryResolver, pasted bool) (doc Document, err error) {
 	defer func() {
 		if recover() != nil {
@@ -468,6 +469,9 @@ func (b *builder) add(at int, d draft, err error) error {
 		return refuse(rejection{code: CodeInvalidServer, field: "depth"})
 	}
 	if b.feed { // Before NewServer copies the hops: each server keeps, and stores, its own copy.
+		if r, refused := feedRefusal(d.hops); refused {
+			return refuse(r)
+		}
 		cost := closureCost(d.hops)
 		if cost > b.closureBytes {
 			return ErrTooLarge
@@ -568,7 +572,8 @@ func label(name string) string {
 }
 
 // placeholder reports a hop at an unspecified address, which panels send to show a notice, such as
-// an expired subscription, as a server's name. Loopback and private addresses stay servers.
+// an expired subscription, as a server's name. Loopback and private addresses stay servers of pasted
+// text; feedRefusal refuses a feed's.
 func placeholder(h domain.Hop) bool {
 	ip, err := netip.ParseAddr(strings.Trim(strings.TrimSpace(h.Endpoint.Host), "[]"))
 	return err == nil && ip.Unmap().IsUnspecified()

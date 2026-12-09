@@ -193,6 +193,17 @@ func TestParseSIP008KeepsProviderID(t *testing.T) {
 func parseOne(t *testing.T, body string) (Entry, []Diagnostic, error) {
 	t.Helper()
 	doc, err := Parse([]byte(body), Detect, Limits{})
+	return soleEntry(doc, err)
+}
+
+// pastedOne is parseOne of pasted text, which may carry what a feed may not.
+func pastedOne(t *testing.T, body string) (Entry, []Diagnostic, error) {
+	t.Helper()
+	doc, err := ParsePasted(body, Limits{})
+	return soleEntry(doc, err)
+}
+
+func soleEntry(doc Document, err error) (Entry, []Diagnostic, error) {
 	var e Entry
 	if entries := doc.Entries(); len(entries) == 1 {
 		e = entries[0]

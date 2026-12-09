@@ -18,7 +18,18 @@ const (
 
 func identityOf(t *testing.T, body string) domain.Identity {
 	t.Helper()
-	e, diags, err := parseOne(t, body)
+	return soleIdentity(t, parseOne, body)
+}
+
+// pastedIdentityOf is identityOf of pasted text, which may carry what a feed may not.
+func pastedIdentityOf(t *testing.T, body string) domain.Identity {
+	t.Helper()
+	return soleIdentity(t, pastedOne, body)
+}
+
+func soleIdentity(t *testing.T, parse func(*testing.T, string) (Entry, []Diagnostic, error), body string) domain.Identity {
+	t.Helper()
+	e, diags, err := parse(t, body)
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("err = %v, diagnostics = %+v", err, diags)
 	}
