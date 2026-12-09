@@ -29,7 +29,7 @@ After publishing, verify:
 
 - The release is marked **Latest** and contains the tarball, `sidegate.json`, `SHA256SUMS`, `install.sh`, and `XRAY-LICENSE`.
 - The one-line install command installs Latest cleanly on a fresh lab VM.
-- Starting with the second release, an older gateway detects the update in **Settings → About** and upgrades cleanly.
+- From the first release after `v0.2.0`, a gateway on `v0.2.0` or later detects the update in **Settings → About** and upgrades cleanly (for example `v0.2.0` → `v0.3.0`). Moving from `v0.1.0` to `v0.2.0` requires a [clean install](operate.md#from-v010) instead.
 
 ## Compatibility contract
 

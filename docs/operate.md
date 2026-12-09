@@ -23,7 +23,9 @@ To downgrade to an older version with the same database schema, [install its bun
 
 ### From v0.1.0
 
-`v0.2.0` changed the `state.db` schema from 15 to 20 and doesn't migrate a `v0.1.0` file, so moving from `v0.1.0` to `v0.2.0` requires a clean install. An update or `upgrade` from `v0.1.0` to `v0.2.0` rolls back to `v0.1.0`. Note your sources, groups, and slots, [uninstall with `--purge`](#uninstall), then install `v0.2.0` as on a new gateway.
+`v0.2.0` changed the `state.db` schema from 15 to 20 and doesn't migrate a `v0.1.0` file, so moving from `v0.1.0` to `v0.2.0` requires a clean install. While Xray is running, an in-app or CLI `update` from `v0.1.0` refuses before it switches (`planChanged`). With Xray stopped it switches and rolls back, as does a manual `./sidegated upgrade`. Either way, `v0.1.0` stays in place.
+
+To move to `v0.2.0`, note your sources, groups, and slots, and move or remove any UniFi Policy Table routes pointing to sidegate VPN Clients, as in [Uninstall](#uninstall). Then run `/data/sidegate/current/sidegated uninstall --purge --yes`, which deletes `/data/sidegate`, including your UniFi API key, and install `v0.2.0` as on a new gateway.
 
 ## Recovering from a failed update
 
@@ -39,9 +41,15 @@ Recovery succeeded once the UI responds and shows either the previous version (*
 
 `/data/sidegate/current/sidegated status` shows an unfinished switch: the release it came from, the one it goes to, and whether the new release has answered. Once the new release has answered, `recover` keeps it and the `state.db` written under it instead of putting the old one back.
 
-If the page still doesn't respond or reports **Recovery needed**, run `/data/sidegate/rollback/sidegated recover --yes` first. If that doesn't recover, upgrade with a bundle of the **same or a newer** release, running that bundle's own `./sidegated upgrade` as in [manual installation](build.md#manual-installation).
+If the page still doesn't respond or reports **Recovery needed**, run recovery again first:
 
-- **Never run an older release's bundle while `/data/sidegate/rollback/` exists.** It replaces the journal's `sidegated` with its own, which can't put back the newer `state.db`.
+```sh
+/data/sidegate/rollback/sidegated recover --yes && systemctl restart sidegated.service
+```
+
+If that doesn't recover, upgrade with a bundle of the **same or a newer** release, running that bundle's own `./sidegated upgrade` as in [manual installation](build.md#manual-installation).
+
+- **Never run an older release's bundle while `/data/sidegate/rollback/` exists.** It replaces `rollback/sidegated` with its older binary, which can't restore `rollback/state.db`, the state from before the switch, over the newer `state.db`.
 - **Never follow a schema version error that says to "delete the file".** `rollback/state.db` holds the state from before the switch. When the daemon migrates an older schema without that copy, it first saves one at `/data/sidegate/state.db.v<old>.bak`. `uninstall --yes` without `--purge` keeps it, and it stays as a manual restore point until you remove it.
 
 If `upgrade` reports that the rollback record is unreadable due to disk corruption, move it aside (giving up automatic rollback) and re-run `upgrade`:
