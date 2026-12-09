@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
@@ -41,11 +42,12 @@ const (
 // by the parser as it builds them, since it builds the whole document.
 // Entries bounds its servers, and Entries times GraphDepth bounds the outbounds,
 // proxies, and configs it may list, since each server's closure has at most
-// GraphDepth hops.
+// GraphDepth hops. ClosureBytes bounds what a feed's servers keep of their hops, as
+// closureCost counts it: a hop many servers dial through counts in each.
 type Limits struct {
-	CompressedBytes, DecodedBytes         int64
-	Entries, GraphDepth, Nodes, Redirects int
-	Timeout                               time.Duration
+	CompressedBytes, DecodedBytes, ClosureBytes int64
+	Entries, GraphDepth, Nodes, Redirects       int
+	Timeout                                     time.Duration
 }
 
 // DefaultLimits bounds one feed. Any zero field passed to Parse or NewFetcher
@@ -54,6 +56,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		CompressedBytes: 4 << 20,
 		DecodedBytes:    8 << 20,
+		ClosureBytes:    16 << 20,
 		Entries:         2000,
 		GraphDepth:      domain.MaxHops,
 		Nodes:           200_000,
@@ -69,6 +72,9 @@ func (l Limits) withDefaults() Limits {
 	}
 	if l.DecodedBytes <= 0 {
 		l.DecodedBytes = d.DecodedBytes
+	}
+	if l.ClosureBytes <= 0 {
+		l.ClosureBytes = d.ClosureBytes
 	}
 	if l.Entries <= 0 {
 		l.Entries = d.Entries
@@ -180,10 +186,16 @@ func ParsePasted(text string, limits Limits) (Document, error) {
 	return parse([]byte(text), Detect, limits, &countryResolver{}, true)
 }
 
-// parse reads data, and with pasted gives each entry its Raw. Raws together may take no more than
-// DecodedBytes, since a server's text repeats every hop it dials through: many servers through one
-// large hop would hold that hop many times.
-func parse(data []byte, format Format, limits Limits, countries *countryResolver, pasted bool) (Document, error) {
+// parse reads data, and with pasted gives each entry its Raw. A server keeps every hop it dials
+// through, so many servers through one large hop would hold that hop many times. Raws together may
+// take no more than DecodedBytes; a feed's closures, ClosureBytes. Pasted text has no closure bound,
+// so a paste that parsed before still does. A parser's panic makes the document malformed.
+func parse(data []byte, format Format, limits Limits, countries *countryResolver, pasted bool) (doc Document, err error) {
+	defer func() {
+		if recover() != nil {
+			doc, err = Document{}, ErrMalformed
+		}
+	}()
 	limits = limits.withDefaults()
 	if int64(len(data)) > limits.DecodedBytes {
 		return Document{}, ErrTooLarge
@@ -191,6 +203,8 @@ func parse(data []byte, format Format, limits Limits, countries *countryResolver
 	b := &builder{limits: limits, elements: limits.Entries * limits.GraphDepth}
 	if pasted {
 		b.rawBytes = limits.DecodedBytes
+	} else {
+		b.feed, b.closureBytes = true, limits.ClosureBytes
 	}
 	if err := b.parse(data, format, true); err != nil {
 		return Document{}, err
@@ -348,11 +362,13 @@ func decodeBase64(data []byte) ([]byte, bool) {
 // one place. Every occurrence costs one entry, so a document holds at most Limits.Entries
 // of them, however few servers they merge into.
 type builder struct {
-	limits   Limits
-	doc      Document
-	seen     int
-	elements int   // List items the document may still build.
-	rawBytes int64 // Bytes of Raw the entries may still take; zero builds none.
+	limits       Limits
+	doc          Document
+	seen         int
+	elements     int   // List items the document may still build.
+	rawBytes     int64 // Bytes of Raw the entries may still take; zero builds none.
+	feed         bool
+	closureBytes int64 // Of a feed, the closureCost its servers may still take.
 }
 
 func (b *builder) charge(n int) error {
@@ -409,7 +425,7 @@ func (b *builder) next() (int, error) {
 
 // openConfig reports the config at place, and add then takes its roots in provider order.
 func (b *builder) openConfig(name string, place int) int {
-	b.doc.configs = append(b.doc.configs, config{name: strings.TrimSpace(name), place: place})
+	b.doc.configs = append(b.doc.configs, config{name: label(name), place: place})
 	return len(b.doc.configs) - 1
 }
 
@@ -430,10 +446,10 @@ func (b *builder) add(at int, d draft, err error) error {
 	}
 	c := &b.doc.configs[at]
 	c.roots++
-	position := c.roots
+	position, tag := c.roots, label(d.label)
 	refuse := func(r rejection) error {
 		b.doc.diagnostics = append(b.doc.diagnostics, Diagnostic{Entry: index, Code: r.code, Field: r.field})
-		c.skipped = append(c.skipped, domain.Skip{Index: max(d.index, 1), Tag: strings.TrimSpace(d.label), Reason: domain.SkipRefused,
+		c.skipped = append(c.skipped, domain.Skip{Index: max(d.index, 1), Tag: tag, Reason: domain.SkipRefused,
 			Position: position, Code: string(r.code), Field: r.field})
 		return nil
 	}
@@ -445,11 +461,18 @@ func (b *builder) add(at int, d draft, err error) error {
 		return refuse(r)
 	}
 	if slices.ContainsFunc(d.hops, placeholder) {
-		c.skipped = append(c.skipped, domain.Skip{Index: max(d.index, 1), Tag: strings.TrimSpace(d.label), Reason: domain.SkipPlaceholder})
+		c.skipped = append(c.skipped, domain.Skip{Index: max(d.index, 1), Tag: tag, Reason: domain.SkipPlaceholder})
 		return nil
 	}
 	if len(d.hops) > b.limits.GraphDepth {
 		return refuse(rejection{code: CodeInvalidServer, field: "depth"})
+	}
+	if b.feed { // Before NewServer copies the hops: each server keeps, and stores, its own copy.
+		cost := closureCost(d.hops)
+		if cost > b.closureBytes {
+			return ErrTooLarge
+		}
+		b.closureBytes -= cost
 	}
 	server, err := domain.NewServer(d.root, d.hops)
 	if err != nil {
@@ -464,8 +487,84 @@ func (b *builder) add(at int, d draft, err error) error {
 	}
 	c.servers++
 	b.doc.entries = append(b.doc.entries, Entry{Identity: identify(server, d.providerID), Server: server, Raw: raw,
-		Seen: []Sighting{{Config: at, ConfigName: c.name, ConfigPlace: c.place, Tag: strings.TrimSpace(d.label), Position: position}}})
+		Seen: []Sighting{{Config: at, ConfigName: c.name, ConfigPlace: c.place, Tag: tag, Position: position}}})
 	return nil
+}
+
+// itemCost is what a hop's list item or map entry costs beyond its bytes, about the header that
+// holds it, so a list of empty items costs its length.
+const itemCost = 32
+
+// closureCost is what a closure's hops take: their text, and itemCost for each list item and map
+// entry. A hop shared between closures counts in each.
+func closureCost(hops []domain.Hop) int64 {
+	var n int
+	text := func(values ...string) {
+		for _, v := range values {
+			n += len(v)
+		}
+	}
+	list := func(values []string) {
+		for _, v := range values {
+			n += itemCost + len(v)
+		}
+	}
+	for _, h := range hops {
+		_, credential, username, cipher, flow := h.Protocol.Fields()
+		text(string(h.ID), string(h.DialVia), h.Endpoint.Host, credential.Reveal(), username, cipher, flow, h.Protocol.VLESSEncryption().Reveal())
+		t := h.Transport
+		text(t.Path, t.Host, t.Service, t.Mode, t.Salamander.Reveal())
+		for k, v := range t.Headers {
+			n += itemCost + len(k) + len(v)
+		}
+		if q := t.QuicParams; q != nil {
+			text(q.Congestion, q.BBRProfile, q.BrutalUp, q.BrutalDown)
+		}
+		for _, m := range t.TCPMasks {
+			n += itemCost + len(m.Type)
+			if f := m.Fragment; f != nil {
+				text(f.Packets, f.Length, f.Delay, f.MaxSplit)
+				list(f.Lengths)
+				list(f.Delays)
+			}
+			if c := m.HeaderCustom; c != nil {
+				for _, sequences := range [][][]domain.CustomTCPItem{c.Clients, c.Servers, c.Errors} {
+					for _, items := range sequences {
+						n += itemCost
+						for _, item := range items {
+							n += itemCost + len(item.Packet)
+							text(item.Delay, item.RandRange, item.Capture, item.Reuse)
+						}
+					}
+				}
+			}
+		}
+		text(h.TLS.ServerName, h.TLS.Fingerprint, h.TLS.ECHConfigList)
+		list(h.TLS.ALPN)
+		list(h.TLS.PinnedCertSHA256)
+		list(h.TLS.VerifyNames)
+		if r := h.TLS.Reality; r != nil {
+			text(r.PublicKey, r.ShortID, r.SpiderX, r.MLDSA65Verify)
+		}
+	}
+	return int64(n)
+}
+
+// maxLabel bounds a name the document keeps: remarks, a tag, a share link's name. A longer one is cut,
+// never refused, so text that parsed before still does.
+const maxLabel = 256
+
+// label is name trimmed and cut to maxLabel bytes on a rune boundary, in a copy that frees the rest.
+func label(name string) string {
+	name = strings.TrimSpace(name)
+	if len(name) <= maxLabel {
+		return name
+	}
+	end := maxLabel
+	for end > maxLabel-utf8.UTFMax && !utf8.RuneStart(name[end]) {
+		end--
+	}
+	return strings.Clone(name[:end])
 }
 
 // placeholder reports a hop at an unspecified address, which panels send to show a notice, such as
@@ -481,7 +580,7 @@ func (c *config) sortSkipped() {
 
 // skip lists an outbound of a config that is no proxy root.
 func (b *builder) skip(at int, s domain.Skip) {
-	s.Tag = strings.TrimSpace(s.Tag)
+	s.Tag = label(s.Tag)
 	b.doc.configs[at].skipped = append(b.doc.configs[at].skipped, s)
 }
 
