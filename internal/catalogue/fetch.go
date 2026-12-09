@@ -128,9 +128,6 @@ func (s *FetchState) UnmarshalBinary(data []byte) error {
 	if err := json.Unmarshal(data, &w); err != nil {
 		return err
 	}
-	// A v0.1.0 daemon stored counts up to 2^63-1.
-	q := &w.Metadata.Quota
-	q.Upload, q.Download, q.Limit = safeCount(q.Upload), safeCount(q.Download), safeCount(q.Limit)
 	*s = FetchState{
 		etag: w.ETag, lastModified: w.LastModified, checkedAt: w.CheckedAt, updatedAt: w.UpdatedAt,
 		failures: w.Failures, failure: w.Failure, retryAfter: w.RetryAfter, metadata: w.Metadata,

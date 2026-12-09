@@ -1,11 +1,7 @@
 package daemon
 
 import (
-	"compress/gzip"
 	"context"
-	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -193,77 +189,6 @@ func TestAnEmptyReportAfterARestartKeepsTheAcknowledgment(t *testing.T) {
 	}
 	w.pass("eu", true, true)
 	w.closedOnce("eu", op)
-}
-
-// W23. state.db at schema 17, as the release before this one wrote it: slot eu on a, then a failure move
-// to b still pending, its close unattempted. Its row names no debt, so the plan closes under the pending
-// move as that release's did. A report of the attempt outlasts a restart, so the close is attempted once
-// in all; and a debt a later switch inherits from that row outlasts one too.
-func TestAnUpgradeKeepsAPendingForcedClose(t *testing.T) {
-	t.Run("acknowledged once", func(t *testing.T) {
-		r := newRigAt(t, v17State(t), t0.Add(10*time.Minute))
-		p, pending := r.c.state.pending[defaultOf("eu")]
-		if !pending || p.Reason != domain.FailureMove {
-			t.Fatalf("pending %+v", p)
-		}
-		if got := r.targetOf("eu").CloseFlows; got != p.ID {
-			t.Fatalf("the plan closes under %q, not the pending failure move %q", got, p.ID)
-		}
-		w := r.closer()
-		w.pass("eu", true, false)
-		w = w.restart()
-		if got := w.r.targetOf("eu").CloseFlows; got != "" {
-			t.Fatalf("after a restart the plan closes under %q again", got)
-		}
-		w.pass("eu", true, true)
-		w.pass("eu", true, true)
-		w.closedOnce("eu", p.ID)
-	})
-	t.Run("inherited", func(t *testing.T) {
-		r := newRigAt(t, v17State(t), t0.Add(10*time.Minute))
-		first := r.operation("eu")
-		rotated := lineage(t, "b", "good", "DE", "198.51.100.20")
-		rotated.Ref.Digest = domain.Digest{9, 9}
-		r.seed(rotated)
-		r.settle()
-		if r.operation("eu") == first {
-			t.Fatal("no switch superseded the failure move")
-		}
-		w := r.reopened().closer()
-		if got := w.r.targetOf("eu").CloseFlows; got != first {
-			t.Fatalf("after a restart the plan closes under %q, not the inherited %q", got, first)
-		}
-		w.pass("eu", true, true)
-		w.closedOnce("eu", first)
-	})
-}
-
-// v17State is a data dir holding testdata/schema17.state.db.gz, unpacked: the schema 16 file of slot eu
-// on group all-good, which landed on b, then on a picked by hand, and owes a failure move back to b, as
-// the release of schema 17 upgraded it.
-func v17State(t *testing.T) string { return unpackedState(t, "schema17.state.db.gz") }
-
-// unpackedState is a data dir holding testdata's name, unpacked.
-func unpackedState(t *testing.T, name string) string {
-	t.Helper()
-	packed, err := os.Open(filepath.Join("testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer packed.Close()
-	unpacked, err := gzip.NewReader(packed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := io.ReadAll(unpacked)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	if err := os.WriteFile(StatePath(dir), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dir
 }
 
 // failureMove takes slot eu from a to b in two failed rounds of a, and leaves that unapplied.

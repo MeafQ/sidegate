@@ -56,14 +56,6 @@ const (
 // and WireGuard keys in state.db, and the API key.
 var keptWithoutPurge = []string{daemon.StateName, daemon.StateName + "-wal", daemon.StateName + "-shm", daemon.NetworkKeyName}
 
-// keptBackups are the copies of state.db a daemon takes before it migrates the file, which are saved work too.
-const keptBackups = daemon.StateName + ".v*.bak"
-
-func keptOnUninstall(name string) bool {
-	backup, _ := filepath.Match(keptBackups, name)
-	return backup || slices.Contains(keptWithoutPurge, name)
-}
-
 // pinnedCore is a variable only so a test can bundle a stand-in core.
 var pinnedCore = deploy.XraySHA256
 
@@ -1379,7 +1371,7 @@ func removeFiles(request LifecycleRequest, b daemon.Bootstrap) error {
 		return err
 	}
 	for _, entry := range entries {
-		if keptOnUninstall(entry.Name()) {
+		if slices.Contains(keptWithoutPurge, entry.Name()) {
 			continue
 		}
 		if err := os.RemoveAll(filepath.Join(request.DataDir, entry.Name())); err != nil {

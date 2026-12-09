@@ -776,6 +776,7 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 		want    string
 	}{
 		{15, "uninstall --purge"},
+		{17, "uninstall --purge"},
 		{19, "uninstall --purge"},
 		{99, "rollback/sidegated recover"},
 	} {

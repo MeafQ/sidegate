@@ -23,8 +23,8 @@ import (
 )
 
 // p1Case is one paste of P1's corpus (testdata/p1-v010-corpus.json.gz): its text, whether v0.1.0
-// (0ee42e30) accepted it, and each server v0.1.0 stored for it, encoded by encodeLineage, whose
-// codec is unchanged since.
+// (0ee42e30) accepted it, and each server v0.1.0 kept of it as an encodeLineage body, which the test
+// decodes only to sort the servers it expects a paste and a feed to keep.
 type p1Case struct {
 	Name     string `json:"name"`
 	Text     string `json:"text"`
@@ -225,6 +225,6 @@ func TestB17SharedHopFeedPersistsAndBootsSmall(t *testing.T) {
 	goruntime.KeepAlive(again)
 }
 
-// W23 at RW5's own scale: GET api/replaced over all 200 rows v0.1.0 kept, each naming 2,000 replaced
-// servers with 200-byte labels (RW5: +387 MiB live).
+// W23 at RW5's own scale: GET api/replaced over 200 rows, each naming 2,000 replaced servers with
+// 200-byte labels (RW5: +387 MiB live).
 func TestB17ReplacedLiveHeapAtAuditScale(t *testing.T) { b06ReplacedHeap(t, 200, maxSwitchEvents) }

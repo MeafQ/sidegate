@@ -19,8 +19,6 @@ import (
 	"sidegate/internal/fetch"
 )
 
-const b06MaxSafeInteger uint64 = 1<<53 - 1
-
 func b06Get(t *testing.T, r *rig, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	if r.app.commands == nil {
@@ -47,13 +45,6 @@ func b06Insert(t *testing.T, st *store, source string, at int64, outcome fetch.O
 	}
 }
 
-func b06Deref(v *uint64) any {
-	if v == nil {
-		return nil
-	}
-	return *v
-}
-
 func b06Rows(t *testing.T, st *store, source string) int {
 	t.Helper()
 	var n int
@@ -61,42 +52,6 @@ func b06Rows(t *testing.T, st *store, source string) int {
 		t.Fatal(err)
 	}
 	return n
-}
-
-// C55: a quota a v0.1.0 daemon stored past 2^53-1 reaches GET api/state as a count the page reads.
-func TestB06StoredQuotaPastSafeIntegerServesSafe(t *testing.T) {
-	r := newRig(t, t.TempDir())
-	remoteSource(t, r, "acme")
-	refreshed(t, r.c, "acme", parsedAcme(t, acmeText(t)), r.clock)
-	at := r.clock.Format(time.RFC3339)
-	body := fmt.Sprintf(`{"checked_at":%q,"updated_at":%q,"retry_after":"0001-01-01T00:00:00Z","metadata":{"Quota":{"Upload":9223372036854775807,"Download":2,"Limit":9223372036854775807,"ObservedAt":%q}}}`, at, at, at)
-	if _, err := r.c.store.writer.Exec(`UPDATE fetch_state SET body=? WHERE source='acme'`, []byte(body)); err != nil {
-		t.Fatal(err)
-	}
-	r = r.reopened()
-
-	rec := b06Get(t, r, "api/state")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET api/state: %d %s", rec.Code, rec.Body.String())
-	}
-	var view View
-	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, s := range view.Sources {
-		if s.ID != "acme" || s.Origin.RemoteOriginDTO == nil {
-			continue
-		}
-		found = true
-		q := s.Origin.Provider.Quota
-		if q.Upload == nil || *q.Upload > b06MaxSafeInteger || q.Limit == nil || *q.Limit > b06MaxSafeInteger || q.Download == nil || *q.Download != 2 {
-			t.Errorf("quota upload=%v download=%v limit=%v, want upload and limit at most %d and download 2", b06Deref(q.Upload), b06Deref(q.Download), b06Deref(q.Limit), b06MaxSafeInteger)
-		}
-	}
-	if !found {
-		t.Fatal("GET api/state has no remote source acme")
-	}
 }
 
 // b06MovingDoc lists servers whose names stay while every address moves, so a refresh replaces each.
@@ -145,8 +100,8 @@ func b06HeapObjects() uint64 {
 	return s[0].Value.Uint64()
 }
 
-// b06ReplacedHeap stores rows as v0.1.0 did, each naming 2000 replaced servers with labels of pad
-// bytes, and reads GET api/replaced's events from them.
+// b06ReplacedHeap stores rows past what this build writes, each naming 2000 replaced servers with
+// labels of pad bytes, and reads GET api/replaced's events from them.
 func b06ReplacedHeap(t *testing.T, pad, rows int) {
 	ctx := context.Background()
 	st, q, err := openStore(ctx, t.TempDir())
