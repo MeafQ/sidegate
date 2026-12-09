@@ -94,14 +94,24 @@ func b02Fetch(t *testing.T, body []byte) Refresh {
 // b02Parse parses body and fails when it panics or allocates past the ceiling.
 func b02Parse(t *testing.T, body []byte, pasted bool) (doc Document, err error) {
 	t.Helper()
+	if pasted {
+		return b02ParseWith(t, body, func() (Document, error) { return ParsePasted(string(body), DefaultLimits()) })
+	}
+	return b02ParseAs(t, body, Detect)
+}
+
+// b02ParseAs is b02Parse of a feed read as format.
+func b02ParseAs(t *testing.T, body []byte, format Format) (Document, error) {
+	t.Helper()
+	return b02ParseWith(t, body, func() (Document, error) { return Parse(body, format, DefaultLimits()) })
+}
+
+func b02ParseWith(t *testing.T, body []byte, parse func() (Document, error)) (doc Document, err error) {
+	t.Helper()
 	var recovered any
 	total, _, _ := b02Measure(func() {
 		defer func() { recovered = recover() }()
-		if pasted {
-			doc, err = ParsePasted(string(body), DefaultLimits())
-		} else {
-			doc, err = Parse(body, Detect, DefaultLimits())
-		}
+		doc, err = parse()
 	})
 	if recovered != nil {
 		t.Fatalf("parse panicked on a %d-byte document: %v", len(body), recovered)
@@ -338,7 +348,7 @@ func TestB02C33SingleOutboundBounded(t *testing.T) {
 		{"xray vnext with remarks", repeated(`{"remarks":"r","protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
 		{"xray vnext with null outbounds", repeated(`{"outbounds":null,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
 		{"xray vnext with outbounds listed, then null", repeated(`{"outbounds":[],"outbounds":null,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
-		{"xray vnext with outbounds listed, then null escaped", repeated(`{"outbounds":[],"outbounds":null,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
+		{"xray vnext with outbounds listed, then null escaped", repeated(`{"outbounds":[],"\u006futbounds":null,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)},
 		{"sing-box headers", b02SingBoxHeaders(4 << 20)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -363,6 +373,68 @@ func TestB02C33ListedRootsSkipUnreadKeys(t *testing.T) {
 	for _, body := range []string{
 		`{"protocol":"trojan","settings":{"servers":[{"address":"a.example.net","port":443,"password":"pw"}]}}`,
 		`{"type":"trojan","server":"a.example.net","server_port":443,"password":"pw","tls":{"enabled":true}}`,
+	} {
+		if doc, err := b02Parse(t, []byte(body), false); err != nil || len(doc.entries) != 1 {
+			t.Fatalf("%s: err = %v, entries = %d", body, err, len(doc.entries))
+		}
+	}
+}
+
+// C33: only outbounds keeps the Xray and sing-box parsers from reading the root as one outbound
+// alone, so a root listing servers or proxies beside one still counts every key.
+func b02ListedElsewhere(key string) []byte {
+	return repeated(`{"`+key+`":[],"type":1,"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)
+}
+
+func TestB02C33FetchServersOrProxiesBesideOutboundRefused(t *testing.T) {
+	for _, key := range []string{"servers", "proxies"} {
+		t.Run(key, func(t *testing.T) {
+			if r := b02Fetch(t, b02ListedElsewhere(key)); r.Next.Status().FailureCode != fetch.FailTooLarge {
+				t.Fatalf("outcome = %v, failure = %q, want %q", r.Outcome, r.Next.Status().FailureCode, fetch.FailTooLarge)
+			}
+		})
+	}
+}
+
+func TestB02C33ServersOrProxiesBesideOutboundBounded(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		body   []byte
+		format Format
+	}{
+		{"xray servers", repeated(`{"servers":[],"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20), XrayJSON},
+		{"xray proxies", repeated(`{"proxies":[],"protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20), XrayJSON},
+		{"sing-box servers", append([]byte(`{"servers":[],`), b02SingBoxHeaders(4 << 20)[1:]...), SingBoxJSON},
+		{"sing-box proxies", append([]byte(`{"proxies":[],`), b02SingBoxHeaders(4 << 20)[1:]...), SingBoxJSON},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if n, ok := jsonValueBound(c.body); !ok || n <= DefaultLimits().Nodes {
+				t.Errorf("jsonValueBound = (%d, %v), want past %d", n, ok, DefaultLimits().Nodes)
+			}
+			if _, err := b02ParseAs(t, c.body, c.format); !errors.Is(err, ErrTooLarge) {
+				t.Fatalf("err = %v, want %v", err, ErrTooLarge)
+			}
+		})
+	}
+}
+
+// C33: outbounds of any other value is no list, and the parsers read nothing else of the root.
+func TestB02C33OutboundsNotAListFailsCheaply(t *testing.T) {
+	for _, value := range []string{`{}`, `"x"`, `1`, `true`} {
+		for _, format := range []Format{XrayJSON, SingBoxJSON} {
+			body := repeated(`{"outbounds":`+value+`,"type":"vless","protocol":"vless","settings":{"vnext":[`, "0", ",", `]}}`, 8<<20)
+			if _, err := b02ParseAs(t, body, format); !errors.Is(err, ErrMalformed) {
+				t.Errorf("outbounds %s as %v: err = %v, want %v", value, format, err, ErrMalformed)
+			}
+		}
+	}
+}
+
+// C33: SIP008 and Clash JSON feeds still pass the bound.
+func TestB02C33ServersAndProxiesFeedsParse(t *testing.T) {
+	for _, body := range []string{
+		`{"version":1,"servers":[{"server":"a.example.net","server_port":8388,"password":"pw","method":"aes-256-gcm"}],"bytes_used":1}`,
+		`{"proxies":[{"name":"a","type":"trojan","server":"a.example.net","port":443,"password":"pw"}],"rules":["MATCH,DIRECT"]}`,
 	} {
 		if doc, err := b02Parse(t, []byte(body), false); err != nil || len(doc.entries) != 1 {
 			t.Fatalf("%s: err = %v, entries = %d", body, err, len(doc.entries))
