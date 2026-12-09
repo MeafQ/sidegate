@@ -77,9 +77,59 @@ func TestReconcileCrasher5b6c1fd0IsIdempotent(t *testing.T) {
 	}
 }
 
+// Fuzz crasher 88d4c9c610c1066f: a provider reusing one ID across two different servers while also
+// listing one of those connections without an ID. Neither ProviderID alone nor Strong alone is
+// unique, so exact {Strong, ProviderID} matching keeps every lineage stable on re-refresh.
+func TestReconcileDuplicateProviderIDWithUnkeyedTwinIsIdempotent(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	doc := sip008Of(t, []byte("100001000000100000"))
+	state := committed(map[domain.LineageID]domain.Lineage{}, Reconcile(nil, doc, source, 1, 1, now, grace))
+	again := Reconcile(slices.Collect(maps.Values(state)), doc, source, 2, 2, now.Add(time.Minute), grace)
+	if len(again.Changes) != 0 || len(again.Restated) != 0 || len(again.Ambiguous) != 0 {
+		t.Fatalf("the same document again: %d changes, %d restated, ambiguous %v, want none", len(again.Changes), len(again.Restated), again.Ambiguous)
+	}
+}
+
+// Fuzz crasher 3de9a02724a46914: four identical SIP008 entries collapse to one server seen under
+// four configs. Re-reconciling the same document, or dropping one of the duplicates and refreshing
+// again, must keep each duplicate config on its own key instead of permuting them by key hash.
+func TestReconcileDuplicateConfigsKeepTheirKeys(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	four := sip008Of(t, []byte("000000000000000000000000"))
+	state := committed(map[domain.LineageID]domain.Lineage{}, Reconcile(nil, four, source, 1, 1, now, grace))
+	again := Reconcile(slices.Collect(maps.Values(state)), four, source, 2, 2, now.Add(time.Minute), grace)
+	if len(again.Changes) != 0 || len(again.Restated) != 0 || len(again.Ambiguous) != 0 {
+		t.Fatalf("the same four configs again: %d changes, %d restated, ambiguous %v, want none", len(again.Changes), len(again.Restated), again.Ambiguous)
+	}
+	three := sip008Of(t, []byte("000000000000000000"))
+	state = committed(state, Reconcile(slices.Collect(maps.Values(state)), three, source, 3, 3, now.Add(2*time.Minute), grace))
+	again3 := Reconcile(slices.Collect(maps.Values(state)), three, source, 4, 4, now.Add(3*time.Minute), grace)
+	if len(again3.Changes) != 0 || len(again3.Restated) != 0 || len(again3.Ambiguous) != 0 {
+		t.Fatalf("the same three configs again: %d changes, %d restated, ambiguous %v, want none", len(again3.Changes), len(again3.Restated), again3.Ambiguous)
+	}
+}
+
+// A provider reusing one ID across two connections: dropping h1 then switching back to h1 revives
+// h1's own missing lineage by exact {Strong, ProviderID} match instead of reassigning h2 onto h1.
+func TestReconcileDuplicateProviderIDRevivesExactConnection(t *testing.T) {
+	h1 := `{"id":"id-1","remarks":"A","server":"h1.example.net","server_port":443,"password":"pw","method":"aes-128-gcm"}`
+	h2 := `{"id":"id-1","remarks":"B","server":"h2.example.net","server_port":443,"password":"pw","method":"aes-128-gcm"}`
+	sim := &catalogueSim{t: t, lineages: map[domain.LineageID]domain.Lineage{}, now: t0}
+	sim.apply(docOf(t, `{"servers":[`+h1+`,`+h2+`]}`))
+	id1, id2 := sim.present()["A"], sim.present()["B"]
+	sim.apply(docOf(t, `{"servers":[`+h2+`]}`))
+	if sim.presence(id1) != domain.Missing || sim.presence(id2) != domain.Present {
+		t.Fatalf("after dropping h1: id1=%v id2=%v", sim.presence(id1), sim.presence(id2))
+	}
+	sim.apply(docOf(t, `{"servers":[`+h1+`]}`))
+	if got := sim.present()["A"]; got != id1 || sim.presence(id2) != domain.Missing {
+		t.Fatalf("after switching back to h1: present A=%s (want %s), id2=%v (want Missing)", got, id1, sim.presence(id2))
+	}
+}
+
 // R06's C34 shape: a server two provider IDs listed is listed with none, hourly. The first such
 // refresh can't tell which lineage it is, and every refresh after it keeps the one it made: a
-// missing twin never takes a present lineage's match.
+// missing twin with the same connection never takes a present lineage's match.
 func TestReconcileIdenticalRefreshesKeepOneLineage(t *testing.T) {
 	const grace = 72 * time.Hour
 	initial := docOf(t, `{"servers":[

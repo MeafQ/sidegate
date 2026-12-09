@@ -69,7 +69,19 @@ func digestKey(pick func(domain.Identity) domain.Digest) func(domain.Identity) (
 	}
 }
 
+// exactKey is the pair Parse merges entries by: the fixed-width strong digest followed by the
+// provider ID (which may be empty). Running it ahead of ProviderID and Strong alone matches
+// every unchanged entry 1:1 even when a provider reuses one ID across different servers or lists
+// the same connection both with and without an ID.
+func exactKey(id domain.Identity) (string, bool) {
+	if id.Strong == (domain.Digest{}) {
+		return "", false
+	}
+	return string(id.Strong[:]) + id.ProviderID, true
+}
+
 var connectionTiers = []tier{
+	{key: exactKey},
 	{key: func(id domain.Identity) (string, bool) { return id.ProviderID, id.ProviderID != "" }},
 	{key: digestKey(func(id domain.Identity) domain.Digest { return id.Strong })},
 	{key: digestKey(func(id domain.Identity) domain.Digest { return id.Endpoint })},
@@ -259,7 +271,8 @@ func occurrences(e Entry, keys []domain.LineageID) []domain.Occurrence {
 // takes its key. A config claims a key with its distinct roots seen under it, so repeating a root adds
 // nothing. The most such roots wins, then a config of the name seen under the key, so it survives a
 // changed root, then the fewest roots the key never held, so a newcomer that adds roots to the
-// same ones loses to the config that kept them. Document order decides only between configs no part
+// same ones loses to the config that kept them, then a key already at the same place, so identical
+// duplicate configs keep their own keys across refreshes. Document order decides only between configs no part
 // of that tells apart. Otherwise a config takes the least lineage ID among its roots that no other
 // config's key holds, so two configs sharing a root never merge, and last a key of its own.
 func configKeys(olds []domain.Lineage, newTo []int, news []Entry, configs []config, ids []domain.LineageID,
@@ -274,13 +287,14 @@ func configKeys(olds []domain.Lineage, newTo []int, news []Entry, configs []conf
 		config         int
 		key            domain.LineageID
 		shared, others int
-		named          bool
+		named, placed  bool
 	}
 	var claims []claim
 	for ci, c := range configs {
 		distinct := slices.Compact(slices.Sorted(slices.Values(roots[ci])))
 		shared := map[domain.LineageID]int{}
 		named := map[domain.LineageID]bool{}
+		placed := map[domain.LineageID]bool{}
 		for _, j := range distinct {
 			i := newTo[j]
 			if i < 0 {
@@ -293,15 +307,16 @@ func configKeys(olds []domain.Lineage, newTo []int, news []Entry, configs []conf
 					shared[o.Config]++
 				}
 				named[o.Config] = named[o.Config] || o.ConfigName == c.name
+				placed[o.Config] = placed[o.Config] || o.ConfigPlace == c.place
 			}
 		}
 		for key, n := range shared {
-			claims = append(claims, claim{ci, key, n, len(distinct) - n, named[key]})
+			claims = append(claims, claim{ci, key, n, len(distinct) - n, named[key], placed[key]})
 		}
 	}
 	slices.SortFunc(claims, func(a, b claim) int {
 		return cmp.Or(cmp.Compare(b.shared, a.shared), cmp.Compare(boolBit(b.named), boolBit(a.named)), cmp.Compare(a.others, b.others),
-			cmp.Compare(a.key, b.key), cmp.Compare(a.config, b.config))
+			cmp.Compare(boolBit(b.placed), boolBit(a.placed)), cmp.Compare(a.key, b.key), cmp.Compare(a.config, b.config))
 	})
 	keys := make([]domain.LineageID, len(configs))
 	taken := map[domain.LineageID]bool{}
