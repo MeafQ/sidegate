@@ -411,7 +411,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   const typed = readSourceText(draft.text)
   const pasted = typed.kind === "pasted"
   const taken = pasted && nameInUse(view.data, draft.name, null)
-  const added = !out && form.made !== null && view.data?.sources.some((s) => s.id === form.made) === true ? form.made : undefined
+  const added = !isPending(form.phase) && form.made !== null && view.data?.sources.some((s) => s.id === form.made) === true ? form.made : undefined
   useEffect(() => {
     if (added === undefined) return
     onClose()

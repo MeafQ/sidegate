@@ -571,7 +571,7 @@ function NewRoute({ view, servers, list, from }: { view: View; servers: Servers;
   }
   const form = useForm(def) as unknown as FormOf
   const out = form.phase === "out"
-  const made = !out && form.made !== null && view.routes.some((r) => r.id === form.made) ? form.made : undefined
+  const made = !isPending(form.phase) && form.made !== null && view.routes.some((r) => r.id === form.made) ? form.made : undefined
   useEffect(() => { if (made !== undefined) void navigate(routeAt(made), { replace: true }) }, [made, navigate])
   const cancel = () => {
     if (out) return

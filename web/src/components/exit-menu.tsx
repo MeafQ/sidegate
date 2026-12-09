@@ -45,7 +45,6 @@ function Head({ title }: { title: ReactNode }) {
           </Fact>
         </span>
       </span>
-      <span className="ml-2 w-4 shrink-0" aria-hidden />
     </span>
   )
 }

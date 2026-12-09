@@ -272,7 +272,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
     else change(next.length === 0 && tickedAlone ? { ticked: next, box: null, byTick: false } : { ticked: next })
   }
   const edit = (patch: Partial<NewDraft>) => change("box" in patch ? { ...patch, byTick: false } : patch)
-  const made = !out && form.made !== null && view.groups.some((g) => g.id === form.made) ? form.made : undefined
+  const made = !isPending(form.phase) && form.made !== null && view.groups.some((g) => g.id === form.made) ? form.made : undefined
   useEffect(() => { if (made !== undefined) navigate(`/groups/${made}`, { replace: true }) }, [made, navigate])
   const edited = RULE.some((k) => !sameJson(draft[k], blank[k])) || draft.ticked.length > 0
   /* Leaving asks while the name differs from the one the page opened with, or a filter or a tick is set. */

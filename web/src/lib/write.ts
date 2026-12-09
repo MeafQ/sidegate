@@ -354,9 +354,14 @@ function refuse<B>(record: Pending<B>, ending: Ending, lost: boolean): Step<B> {
 /** A refusal the form draws is also said when it comes while the form is closed, so the reader hears of it where they are. */
 const said = <B>(record: Pending<B>, ending: Ending): Effect[] => (record.how.away?.() === true ? [{ kind: "say", ending }] : [])
 
-/** Ends a write whose fate is unknown: the toast now, the control on a read that begins after this. */
-function abandon<B>(record: Pending<B>, ending: Ending, at: Seq): Step<B> {
+/** Ends a write whose fate is unknown: the toast now, the control on a read that begins after this. A create the read already
+ * lists has landed, so it settles at once without saying it failed. */
+function abandon<B>(record: Pending<B>, ending: Ending, at: Seq, reads: Reads): Step<B> {
   if (record.action.settles === "none") return refuse(record, ending, true)
+  const data = reads[record.action.settles].data
+  if (record.write.made !== null && data !== undefined && record.action.creates?.listed(data).some((item) => item.id === record.write.made)) {
+    return { next: null, effects: [{ kind: "stop" }, ...listed(record.write, record.how)] }
+  }
   return {
     next: { ...record, phase: { kind: "unanswered", since: at } },
     effects: [{ kind: "stop" }, { kind: "lost", kept: { write: record.write, unanswered: true, status: record.phase.kind === "out" ? record.phase.status : null } }, { kind: "say", ending }, { kind: "refetch", read: record.action.settles }],
@@ -409,24 +414,24 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
         if (phase.attempts > 1) return { next: { ...record, phase: { ...phase, front: phase.front + 1 } }, effects: [] }
         return { next: { ...record, phase: { ...phase, attempts: 2, front: phase.front + 1 } }, effects: [{ kind: "send", attempt: 2, heal: true }] }
       }
-      return front(record, phase, { kind: "unifi", status: answer.status }, event.at)
+      return front(record, phase, { kind: "unifi", status: answer.status }, event.at, reads)
     case "front":
-      return front(record, phase, { kind: "front", status: answer.status, retry: answer.retry }, event.at)
+      return front(record, phase, { kind: "front", status: answer.status, retry: answer.retry }, event.at, reads)
     case "unknown": {
       /* An answer with a server error's status is kept for the ending's words: one that came back with none, or a 2xx the page
        * can't read, says nothing of what failed. */
       const next: Out = { ...phase, failed: phase.failed + 1, status: answer.status >= 500 ? answer.status : phase.status }
       /* Every resend is out and every attempt came back: none is left to answer, so the write ends now, not at its end. */
-      if (next.resent === SCHEDULE_MS.length && next.failed + next.front >= next.attempts) return abandon({ ...record, phase: next }, { kind: "noAnswer", status: next.status }, event.at)
+      if (next.resent === SCHEDULE_MS.length && next.failed + next.front >= next.attempts) return abandon({ ...record, phase: next }, { kind: "noAnswer", status: next.status }, event.at, reads)
       return { next: { ...record, phase: next }, effects: [] }
     }
   }
 }
 
 /** A refusal from in front speaks for its own attempt alone. Settled now when no other attempt can have landed. */
-function front<B>(record: Pending<B>, phase: Out, ending: Ending, at: Seq): Step<B> {
+function front<B>(record: Pending<B>, phase: Out, ending: Ending, at: Seq, reads: Reads): Step<B> {
   const mayHaveLanded = phase.unsure || phase.attempts > phase.front + 1
-  if (mayHaveLanded) return abandon(record, ending, at)
+  if (mayHaveLanded) return abandon(record, ending, at, reads)
   return refuse(record, ending, ending.kind === "front" && ending.retry)
 }
 
@@ -447,7 +452,7 @@ export function step<B>(record: Pending<B> | null, event: Event<B>, reads: Reads
         const attempt = record.phase.attempts + 1
         return { next: { ...record, phase: { ...record.phase, attempts: attempt, resent: record.phase.resent + 1 } }, effects: [{ kind: "send", attempt, heal: true }] }
       }
-      return abandon(record, { kind: "noAnswer", status: record.phase.status }, event.at)
+      return abandon(record, { kind: "noAnswer", status: record.phase.status }, event.at, reads)
     }
     case "slow":
       if (record === null || record.startedAt !== event.of || record.slow) return same(record)

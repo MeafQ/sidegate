@@ -1681,6 +1681,42 @@ describe("a create, at an id the store picks", () => {
     assert.notEqual(w.sent.at(-1)?.write.path, first.path, "the group made is never made again at its id")
     assert.notEqual(w.sent.at(-1)?.write.key, first.key)
   })
+
+  test("a create whose read already lists it when an attempt abandons settles as landed with no error toast", async () => {
+    {
+      const w = world()
+      w.press(make, { name: "A" }, how)
+      await w.lose(0)
+      await w.read()
+      await w.wait(1_000)
+      assert.equal(w.sent.length, 2, "resend is out")
+      await w.refuse(1, { kind: "token", status: 403 })
+      assert.deepEqual([w.writes.shown(make.control).phase, w.writes.shown(make.control).kept, w.writes.shown(make.control).landings], ["idle", null, 1])
+      assert.deepEqual(w.toasts(), [], "no UniFi refused toast when the read already listed the create")
+    }
+    {
+      const w = world()
+      w.press(make, { name: "B" }, how)
+      await w.lose(0)
+      await w.read()
+      await w.wait(30_000)
+      assert.deepEqual([w.writes.shown(make.control).phase, w.writes.shown(make.control).kept, w.writes.shown(make.control).landings], ["idle", null, 1])
+      assert.deepEqual(w.toasts(), [], "no timed-out toast at 30 s when the read already listed the create")
+    }
+    {
+      const w = world()
+      w.press(make, { name: "C" }, how)
+      w.lose(0)
+      await w.refuse(0, NO_CONNECTION)
+      await w.read()
+      for (const [i, ms] of [1_000, 1_000, 2_000, 4_000, 7_000].entries()) {
+        await w.wait(ms)
+        await w.refuse(i + 1, { kind: "unknown", status: 503 })
+      }
+      assert.deepEqual([w.writes.shown(make.control).phase, w.writes.shown(make.control).kept, w.writes.shown(make.control).landings], ["idle", null, 1])
+      assert.deepEqual(w.toasts(), [], "no 503 toast on the final unknown answer when the read already listed the create")
+    }
+  })
 })
 
 describe("asking a read again", () => {
