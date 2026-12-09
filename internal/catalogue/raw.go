@@ -3,6 +3,8 @@ package catalogue
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"math"
 	"slices"
 	"strings"
 
@@ -49,24 +51,49 @@ type sip008Text struct {
 
 func sip008Raw(servers []json.RawMessage) string { return indentJSON(sip008Text{1, servers}) }
 
-// clashRaw is a proxies list of these proxies alone, in block style.
-func clashRaw(proxies []*yaml.Node) string {
+// clashRaw is a proxies list of these proxies alone, in block style. It writes no more than limit
+// bytes and one: text past limit comes back one byte longer than it, for the caller to refuse,
+// since expanding aliases may make it far longer than the document it came from.
+func clashRaw(proxies []*yaml.Node, limit int64) string {
 	seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	for _, p := range proxies {
 		seq.Content = append(seq.Content, standalone(p))
 	}
 	doc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map",
 		Content: []*yaml.Node{{Kind: yaml.ScalarNode, Tag: "!!str", Value: "proxies"}, seq}}}}
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
+	w := &cappedWriter{left: limit}
+	enc := yaml.NewEncoder(w)
 	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
+	err := enc.Encode(doc)
+	if err == nil {
+		err = enc.Close()
+	}
+	if err != nil && !w.past {
 		panic(err) // Every node here is one the decoder built.
 	}
-	if err := enc.Close(); err != nil {
-		panic(err)
+	return w.buf.String()
+}
+
+var errPastLimit = errors.New("catalogue: text past its limit")
+
+// cappedWriter keeps what is written up to left bytes, and one byte past them before it fails.
+type cappedWriter struct {
+	buf  bytes.Buffer
+	left int64
+	past bool
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	if w.past {
+		return 0, errPastLimit
 	}
-	return buf.String()
+	if int64(len(p)) > w.left {
+		n, _ := w.buf.Write(p[:w.left+1])
+		w.left, w.past = 0, true
+		return n, errPastLimit
+	}
+	w.left -= int64(len(p))
+	return w.buf.Write(p)
 }
 
 // standalone copies n with every alias expanded, since its anchor may be elsewhere in the document, and
@@ -237,7 +264,7 @@ func combineClash(docs [][]byte) (string, bool) {
 			if i == 0 {
 				roots[named.Name] = true
 			}
-			text := clashRaw([]*yaml.Node{n})
+			text := clashRaw([]*yaml.Node{n}, math.MaxInt64) // Raws are clashRaw's own text, so nothing expands.
 			if was, ok := seen[named.Name]; ok {
 				if was != text {
 					return "", false
@@ -253,5 +280,5 @@ func combineClash(docs [][]byte) (string, bool) {
 			return "", false
 		}
 	}
-	return clashRaw(proxies), true
+	return clashRaw(proxies, math.MaxInt64), true
 }

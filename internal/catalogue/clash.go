@@ -2,6 +2,7 @@ package catalogue
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"io"
 	"strings"
@@ -85,8 +86,9 @@ func (b *builder) parseClash(data []byte) error {
 			return ErrMalformed
 		}
 	}
-	budget := b.limits.Nodes
-	if !withinBudget(&root, &budget, 0) {
+	// One walk of the whole document bounds what every proxy's decode below may expand, together.
+	nodes, size := b.limits.Nodes, b.limits.DecodedBytes
+	if !withinBudget(&root, &nodes, &size, false, 0) {
 		return ErrTooLarge
 	}
 	list, ok := proxyList(&root)
@@ -166,17 +168,27 @@ func proxyList(root *yaml.Node) ([]*yaml.Node, bool) {
 }
 
 // withinBudget counts nodes with aliases expanded, so an alias bomb exhausts the
-// budget before any decode expands it.
-func withinBudget(n *yaml.Node, budget *int, depth int) bool {
-	*budget--
-	if *budget < 0 || depth > 128 {
+// budget before any decode expands it. size takes the bytes a decode holds beyond
+// the document's own: each scalar reached through an alias, which every decode of
+// it may copy, and each !!binary, decoded into a copy of its own.
+func withinBudget(n *yaml.Node, nodes *int, size *int64, aliased bool, depth int) bool {
+	*nodes--
+	if n.Kind == yaml.ScalarNode {
+		if aliased {
+			*size -= int64(len(n.Value))
+		}
+		if n.Tag != "" && n.ShortTag() == "!!binary" {
+			*size -= int64(base64.StdEncoding.DecodedLen(len(n.Value)))
+		}
+	}
+	if *nodes < 0 || *size < 0 || depth > 128 {
 		return false
 	}
 	if n.Kind == yaml.AliasNode && n.Alias != nil {
-		return withinBudget(n.Alias, budget, depth+1)
+		return withinBudget(n.Alias, nodes, size, true, depth+1)
 	}
 	for _, c := range n.Content {
-		if !withinBudget(c, budget, depth+1) {
+		if !withinBudget(c, nodes, size, aliased, depth+1) {
 			return false
 		}
 	}
@@ -197,7 +209,7 @@ func (b *builder) clashClosure(i int, list []*yaml.Node, proxies []clashProxy, v
 		}
 		d.hops, closure = append(d.hops, hop), append(closure, list[i])
 		if p.DialerProxy == "" {
-			d.raw = func() string { return clashRaw(closure) }
+			d.raw = func() string { return clashRaw(closure, b.rawBytes) }
 			return d, nil
 		}
 		if repeated[p.DialerProxy] {
