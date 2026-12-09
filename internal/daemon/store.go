@@ -355,15 +355,18 @@ func (s *store) migrate(ctx context.Context, dir string) error {
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version != upgradableVersion && version != stateSchemaVersion {
-		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d: delete the file", version, stateSchemaVersion, upgradableVersion)
+	if version != 0 && version != upgradableVersion && version < stateSchemaVersion {
+		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d only: this release installs clean from older ones, so run sidegated uninstall --purge and install it fresh", version, stateSchemaVersion, upgradableVersion)
+	}
+	if version > stateSchemaVersion {
+		return fmt.Errorf("schema version %d, this build reads %d: a newer release wrote the file, so run sidegated recover to roll back to it, or install that release", version, stateSchemaVersion)
 	}
 	if version == upgradableVersion {
 		if err := s.keepOlder(ctx, dir, version); err != nil {
 			return fmt.Errorf("keeping schema %d before upgrading it: %w", version, err)
 		}
 	}
-	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512"} {
+	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512", "PRAGMA journal_size_limit=4194304"} {
 		if _, err := s.writer.ExecContext(ctx, p); err != nil {
 			return err
 		}
