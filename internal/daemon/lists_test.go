@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -366,4 +367,81 @@ func TestAMissingSoleTagKeepsFetchHealthyAndValidators(t *testing.T) {
 	if !req.Conditional {
 		t.Error("never-loaded slice with a body-decided failure disabled conditional requests")
 	}
+}
+
+// throttled lands a read of id that the host refused with a week's Retry-After, its third failure.
+func (r *rig) throttled(id domain.MatchSourceID) domain.FeedFetch {
+	r.t.Helper()
+	r.applyRead(id, rulelist.SourceRead{Outcome: fetch.FetchFailed, Next: domain.FeedFetch{CheckedAt: r.clock, Failures: 3,
+		Failure: string(fetch.HTTPFailure(http.StatusServiceUnavailable)), RetryAfter: r.clock.Add(7 * 24 * time.Hour), Outcome: domain.OutcomeFailed}})
+	f := r.c.state.lists[id].Fetch
+	if f.Failures != 3 || !f.RetryAfter.Equal(r.clock.Add(7*24*time.Hour)) {
+		r.t.Fatalf("the refusal left %+v", f)
+	}
+	return f
+}
+
+// What a host said holds for that host alone: a feed's new URL, written through the page or handed to
+// the controller, is read and kept without the old host's Retry-After or failures. An edit that keeps
+// the URL, a name's or a schedule's, keeps both.
+func TestAFeedsNewURLForgetsTheOldHostsWord(t *testing.T) {
+	keeps := func(t *testing.T, r *rig, what string, was domain.FeedFetch) {
+		t.Helper()
+		if f := r.c.state.lists["ads"].Fetch; f.Failures != was.Failures || !f.RetryAfter.Equal(was.RetryAfter) {
+			t.Errorf("%s dropped the host's word: %+v", what, f)
+		}
+	}
+	forgets := func(t *testing.T, r *rig, what string) {
+		t.Helper()
+		if f := r.c.state.lists["ads"].Fetch; f.Failures != 0 || !f.RetryAfter.IsZero() {
+			t.Errorf("%s kept the old host's word: %+v", what, f)
+		}
+	}
+	t.Run("page", func(t *testing.T) {
+		r := newRig(t, t.TempDir())
+		r.single("ads", "Ads", "https://lists.example/ads.txt", "ads.example")
+		was := r.throttled("ads")
+		var asked []rulelist.SourceRequest
+		r.app.sourceRead = func(_ context.Context, req rulelist.SourceRequest) rulelist.SourceRead {
+			asked = append(asked, req)
+			read := r.singleRead("ads.example")
+			read.Basis, read.Next.RetryAfter = req.Basis, fetch.Floor(req.State.RetryAfter, r.clock) // As rulelist's Fetcher keeps it.
+			return read
+		}
+		put := func(key, body string) {
+			t.Helper()
+			if a := r.write(http.MethodPut, "api/lists/ads", key, at(r.c.state.lists["ads"].Revision), body); a.status != http.StatusOK {
+				t.Fatalf("%s answered %d %s", key, a.status, a.body)
+			}
+		}
+		put("rename", feedBody("Ad servers", "https://lists.example/ads.txt"))
+		keeps(t, r, "a rename", was)
+		put("schedule", `{"kind":"feed","name":"Ad servers","url":"https://lists.example/ads.txt","refreshEverySeconds":7200}`)
+		keeps(t, r, "a new schedule", was)
+		if len(asked) != 0 {
+			t.Errorf("an edit that keeps the URL read it: %+v", asked)
+		}
+		put("rotate", feedBody("Ad servers", "https://mirror.example/ads.txt"))
+		if len(asked) != 1 || asked[0].State.Failures != 0 || !asked[0].State.RetryAfter.IsZero() || asked[0].State.ETag != "" || asked[0].Conditional {
+			t.Errorf("the new URL was read on the old host's word: %+v", asked)
+		}
+		forgets(t, r, "a new URL")
+	})
+	t.Run("controller", func(t *testing.T) {
+		r := newRig(t, t.TempDir())
+		r.single("ads", "Ads", "https://lists.example/ads.txt", "ads.example")
+		was := r.throttled("ads")
+		same := mustURL(t, "https://lists.example/ads.txt")
+		r.putList("ads", PutList{Name: "Ad servers", Feed: &ListFeedInput{URL: &same, RefreshEvery: time.Hour}})
+		keeps(t, r, "a rename", was)
+		r.putList("ads", PutList{Name: "Ad servers", Feed: &ListFeedInput{URL: &same, RefreshEvery: 2 * time.Hour}})
+		keeps(t, r, "a new schedule", was)
+		moved := mustURL(t, "https://mirror.example/ads.txt")
+		read := withBasis(r.singleRead("ads.example"), "ads", r.c.state.lists["ads"].Revision)
+		r.putList("ads", PutList{Name: "Ad servers", Feed: &ListFeedInput{URL: &moved, RefreshEvery: 2 * time.Hour, Read: &read}})
+		forgets(t, r, "a new URL")
+		if due := r.c.state.lists["ads"].due(); !due.Before(was.RetryAfter) {
+			t.Errorf("a new URL is next read at %v, after the old host's Retry-After", due)
+		}
+	})
 }

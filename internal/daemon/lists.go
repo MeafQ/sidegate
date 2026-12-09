@@ -668,7 +668,8 @@ func (c *controller) putFeed(s *stage, cmd PutList, current listState, exists bo
 			}
 		}
 	}
-	l := listState{MatchSource: domain.FeedSource(cmd.ID, revision, name, next), Fetch: current.Fetch}
+	// A new URL starts on no fetch state: the old host's Retry-After and failures hold for it alone.
+	l := listState{MatchSource: domain.FeedSource(cmd.ID, revision, name, next)}
 	used := referenced(c.world.routes)
 	ch := c.readInto(l, *read, used, readUse{now: s.now, forced: exists})
 	if exists {
