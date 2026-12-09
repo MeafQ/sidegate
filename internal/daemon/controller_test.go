@@ -767,10 +767,19 @@ func TestAStoredNameKeepsItsRemarksAndTagAcrossARestart(t *testing.T) {
 	}
 }
 
-// A state.db from an older or a newer build is refused and left as it is, with word to delete it.
+// A state.db from an older or a newer build is refused and left as it is, with word of the way back:
+// a clean install for an older one, recover or that release for a newer one, and never to delete it.
 func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 	ctx := context.Background()
-	for _, version := range []int{15, 19, 99} {
+	for _, c := range []struct {
+		version int
+		want    string
+	}{
+		{15, "uninstall --purge"},
+		{19, "uninstall --purge"},
+		{99, "rollback/sidegated recover"},
+	} {
+		version := c.version
 		dir := t.TempDir()
 		st, q, err := openStore(ctx, dir)
 		if err != nil {
@@ -780,8 +789,11 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 		st.close()
 		q.close()
 		_, _, err = openStore(ctx, dir)
-		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("schema version %d", version)) || !strings.Contains(err.Error(), "delete the file") {
-			t.Fatalf("version %d opened with %v, want a refusal that says to delete the file", version, err)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("schema version %d", version)) || !strings.Contains(err.Error(), c.want) {
+			t.Fatalf("version %d opened with %v, want a refusal that says %q", version, err, c.want)
+		}
+		if strings.Contains(err.Error(), "delete") {
+			t.Errorf("version %d refusal %q says to delete the file", version, err)
 		}
 		db, err := openState(StatePath(dir), "")
 		if err != nil {
@@ -792,6 +804,21 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 			t.Errorf("the refused file reads version %d (%v), want %d", stored, err, version)
 		}
 		db.Close()
+	}
+}
+
+// state.db caps the WAL a checkpoint leaves behind, as metrics.db does.
+func TestStoreCapsItsJournal(t *testing.T) {
+	ctx := context.Background()
+	st, q, err := openStore(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.close()
+	defer st.close()
+	var limit int64
+	if err := st.writer.QueryRowContext(ctx, "PRAGMA journal_size_limit").Scan(&limit); err != nil || limit != 4194304 {
+		t.Errorf("journal_size_limit reads %d (%v), want 4194304", limit, err)
 	}
 }
 
