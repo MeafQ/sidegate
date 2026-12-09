@@ -1804,7 +1804,8 @@ step_storm() {
   note "slots serve:$killed"
   peaks=$(mktemp)
   ( while :; do
-      echo "$(ss -Hx state connected src "$PROBE_SOCK" | wc -l) $(ss -Htn state established state syn-sent '( dport = :443 )' dst 198.51.100.0/24 | wc -l)" >>"$peaks"
+      # Filter out peer inode 0: an accepted Unix socket stays ESTAB on Xray's side after the daemon closed its end.
+      echo "$(ss -Hx state connected src "$PROBE_SOCK" | awk '$NF != 0 { n++ } END { print n + 0 }') $(ss -Htn state established state syn-sent '( dport = :443 )' dst 198.51.100.0/24 | wc -l)" >>"$peaks"
       sleep 0.1
     done ) &
   sampler=$!
