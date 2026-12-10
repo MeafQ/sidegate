@@ -40,8 +40,8 @@ const DOT: Record<SlotView["status"], string> = { serving: "bg-success", checkin
 
 /** A slot's state as one dot. Colour alone can't say it, so its words are its label. Serving, it is the dot of the worst server its
  * routes are drawn on. `decorative` where the slot's state is said beside it, or by a label over it: the dot is then not heard. */
-export function SlotDot({ slot, servers, decorative = false }: { slot: SlotView; servers: Map<ServerView["id"], ServerView>; decorative?: boolean }) {
-  return <DotMark look={slotDot(slot, servers)} decorative={decorative} />
+export function SlotDot({ slot, servers, connecting = false, decorative = false }: { slot: SlotView; servers: Map<ServerView["id"], ServerView>; connecting?: boolean; decorative?: boolean }) {
+  return <DotMark look={slotDot(slot, servers, connecting)} decorative={decorative} />
 }
 
 /** A slot's dot from its look, as `slotDot` has it. */

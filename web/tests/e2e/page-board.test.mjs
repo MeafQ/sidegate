@@ -2224,7 +2224,7 @@ describe("a routed tile's routes on the board", () => {
       const rows = await routes(page).locator("[data-slot=route-row]").evaluateAll((all) => all.map((r) => r.textContent.replace(/\s+/g, " ").trim()))
       assert.deepEqual(rows, ["1US streamingAll Aurora15 ms", "2AdsBlock", "Everything elseDirect"], "every rule by its number, then Everything else, each with its Exit and, on a pool, its ping: Block and Direct say no more")
       assert.equal(await routeRow(page, "US streaming").locator("img").getAttribute("alt"), "Netherlands", "its flag in the row")
-      /* Pool Exit is a clickable link, live server opens ServerFact on hover, and matches open a Fact card. */
+      /* Pool Exit is a clickable link, live server opens ServerFact on hover, and untruncated single-item rules stay plain text. */
       assert.equal(await routeRow(page, "US streaming").getByRole("link", { name: "All Aurora" }).count(), 1, "pool Exit is a link")
       const srv = routeRow(page, "US streaming").locator("[data-slot=route-server]")
       assert.match(await srv.getAttribute("aria-label"), /^Server: Amsterdam\. Ping 15/, "live server opens its ServerFact card")
@@ -2232,7 +2232,7 @@ describe("a routed tile's routes on the board", () => {
       await until(async () => (await page.locator("[role=tooltip]").innerText().catch(() => "")).includes("Amsterdam"), "hovering the live server shows its ServerFact card")
       await page.mouse.move(0, 0)
       await page.locator("[role=tooltip]").waitFor({ state: "detached" })
-      assert.equal(await routeRow(page, "US streaming").getByRole("button", { name: "US streaming" }).count(), 1, "matches open a Fact card")
+      assert.equal(await routeRow(page, "US streaming").getByRole("button", { name: "US streaming" }).count(), 0, "an untruncated single-item rule needs no redundant hover card")
       assert.equal(await routes(page).locator("svg.lucide-chevron-right").count(), 0, "no row has a chevron")
       assert.equal(await routes(page).getAttribute("tabindex"), "0", "the list takes the keys, so they scroll it")
       await page.keyboard.press("Escape")
@@ -2249,6 +2249,57 @@ describe("a routed tile's routes on the board", () => {
       await page.waitForURL(/\/groups\/all-aurora$/)
       await routes(page).waitFor({ state: "detached" })
       assert.equal(requests("POST", "api/groups/all-aurora/preferred/l-par").length, 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a multi-item rule in RouteRows opens a Fact card listing every match, while a single-item rule stays plain", async () => {
+    const home = homeOf([rule("r1", { kind: "group", group: "all-aurora" }, { refs: [US, ADS] }), rule("r2", { kind: "block" }, { refs: [ADS] })])
+    daemon.set({ ...home, slots: new Map([["tv", slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "sr-tv" } }, home.routes)]]) })
+    const { page, close } = await open("")
+    try {
+      await splitLine(page).click()
+      await routes(page).waitFor()
+      const multi = routeRow(page, "US streaming +1").getByRole("button", { name: /US streaming \+1/ })
+      assert.equal(await multi.count(), 1, "multi-item rule opens a Fact card")
+      await multi.hover()
+      await until(async () => {
+        const tip = await page.locator("[role=tooltip]").innerText().catch(() => "")
+        return tip.includes("US streaming") && tip.includes("Ads")
+      }, "hovering multi-item summary lists all matches")
+      assert.equal(await routeRow(page, "Ads").getByRole("button", { name: "Ads" }).count(), 0, "untruncated single-item rule has no redundant hover card")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a routed slot waiting for its handshake keeps its rule count inline (Checking -> Connecting -> Not connected -> else Direct) and never shows a green dot while disconnected", async () => {
+    const home = homeOf([rule("r1", { kind: "group", group: "all-aurora" }, { refs: [US] }), rule("r2", { kind: "block" }, { refs: [ADS] })])
+    const base = slotView("tv", 1, { name: "Apple TV", exit: { kind: "route", route: "sr-tv" } }, home.routes)
+    const unest = { ...base.runtime, networkEstablished: false }
+    const checkingRules = base.rules.map((r, i) => (i === 0 ? { ...r, status: "checking", server: null, appliedServer: null } : r))
+    daemon.set({ ...home, slots: new Map([["tv", { ...base, createdAt: new Date(Date.now() - 3_600_000).toISOString(), rules: checkingRules, runtime: unest }]]) })
+    const { page, close } = await open("", { clock: true })
+    try {
+      const box = tile(page, "Apple TV")
+      await box.locator("[data-slot=route-state]").waitFor()
+      await until(async () => (await shownWords(splitLine(page))) === "2 rules Checking…", "rules checking stays inline")
+      daemon.changeSlot("tv", { rules: base.rules, runtime: unest })
+      await until(async () => (await shownWords(splitLine(page))) === "2 rules Connecting…", "transitions cleanly to inline Connecting… without skeleton regression")
+      assert.equal(await box.locator("[data-slot=pending-value]").count(), 0, "no skeleton bar on routed tile")
+      await box.getByRole("img", { name: "Connecting" }).waitFor()
+      await page.clock.fastForward(15_500)
+      await until(async () => (await shownWords(splitLine(page))) === "2 rules Not connected", "after 15s grace shows inline Not connected")
+      assert.equal(await toneOf(splitLine(page).getByText("Not connected", { exact: true })), "warn")
+      await box.getByRole("img", { name: "Not connected" }).waitFor()
+      await splitLine(page).click()
+      await routes(page).waitFor()
+      await page.keyboard.press("Escape")
+      await routes(page).waitFor({ state: "detached" })
+      daemon.changeSlot("tv", { runtime: { ...unest, networkEstablished: true } })
+      await until(async () => (await shownWords(splitLine(page))) === "2 rules · else Direct", "handshake settles to healthy summary")
+      await box.getByRole("img", { name: /^Serving/ }).waitFor()
     } finally {
       await close()
     }

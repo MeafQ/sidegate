@@ -45,25 +45,23 @@ const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 not-poin
 /** A tile's dot. A slot on a server is a dot in its rating's colour, and one that failed a red dot; a slot in any of its grey
  * states, Direct, Block, checking or with no VPN Client, is a ring, so it reads apart from green by its shape as well as its
  * colour, faint while it waits for its first check or its VPN Client. Its words are its label. */
-function TileDot({ slot, servers }: { slot: SlotView; servers: Map<ServerView["id"], ServerView> }) {
-  const { fill, words, pulse } = slotDot(slot, servers)
-  if (fill.kind === "rated" || (fill.kind === "status" && (fill.status === "serving" || fill.status === "failed"))) return <SlotDot slot={slot} servers={servers} />
+function TileDot({ slot, servers, connecting = false }: { slot: SlotView; servers: Map<ServerView["id"], ServerView>; connecting?: boolean }) {
+  const { fill, words, pulse } = slotDot(slot, servers, connecting)
+  if (fill.kind === "rated" || (fill.kind === "status" && (fill.status === "serving" || fill.status === "failed"))) return <SlotDot slot={slot} servers={servers} connecting={connecting} />
   const quiet = fill.kind === "noClient" || fill.status === "checking"
   return <span role="img" aria-label={words} title={words} className={cn("size-2 shrink-0 rounded-full border-[1.5px]", quiet ? "border-muted-foreground/40" : "border-muted-foreground", pulse && "motion-safe:animate-pulse")} />
 }
 
 /** The tile's last line, in the state `slotLine` names. What UniFi couldn't do stands in Trouble words, with its fix where the page
  * has one, and anything else is the default route's line. */
-function SlotState({ slot, view, servers, list, out, rename }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; rename: () => void }) {
+function SlotState({ slot, view, servers, list, out, connecting, rename }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; connecting: boolean; rename: () => void }) {
   /* Enable and Recreate are one control, the VPN Client's, bodiless, so whether its write is out is `pending`. Remove is the
    * slot's own, as its Exit and name are, so it waits on `out` with them. */
   const controls = useControls()
   const client = controls.shown(actions.enableClient(slot.id))
   const press = (action: typeof actions.enableClient) => controls.press(action(slot.id), undefined, { what: slot.name })
-  const facts: LineFacts = { ...useRouteFacts(view, servers, list)(slot, out === "exit"), unifiTrouble: view.unifiTrouble }
-  /* Every wait on the line, a pick or a move or a check, comes before the missing handshake, so the grace starts as the last one ends. */
-  const connecting = useConnectingGrace(slot.createdAt, slotLine(slot, facts).kind === "notConnected")
-  const state = slotLine(slot, { ...facts, connecting })
+  const facts: LineFacts = { ...useRouteFacts(view, servers, list)(slot, out === "exit"), unifiTrouble: view.unifiTrouble, connecting }
+  const state = slotLine(slot, facts)
   /* A failed route says its reason in the badge and opens `ServerFact` or `PoolFact` on hover/tap/focus, mirroring active tiles. */
   if (state.kind === "ownerOffline") {
     const owner = ownerOf(state.exit, view)
@@ -203,26 +201,28 @@ export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], Serv
   }
 }
 
-/** The question before a slot's delete: not asked, asked, or answered with its Delete, which keeps it open until the write ends. */
-type DeleteQuestion = "none" | "asked" | "answered"
+/** The question before a slot's delete: not asked, asked, or answered with its Delete (keeping the control's landings at press
+ * so a landed delete holds the dialog open and busy until the tile unmounts with the updated view, while a refusal closes it). */
+type DeleteQuestion = { readonly kind: "none" } | { readonly kind: "asked" } | { readonly kind: "answered"; readonly landings: number }
 
-/** Deletes a slot, its VPN Client in UniFi with it, so it asks first. Delete is the slot's own write, Pending on its button, and the
- * dialog closes once it ends, however it ended: a landing takes the tile, and a refusal, as while UniFi routes point at the slot, is
- * its toast. It takes no press while any write of the slot or its VPN Client is out. */
+/** Deletes a slot, its VPN Client in UniFi with it, so it asks first. Delete is the slot's own write, Pending on its button; on
+ * landing the dialog stays open and busy until the tile unmounts atomically with the view, and on refusal (as while UniFi routes
+ * point at the slot) it closes with its toast. It takes no press while any write of the slot or its VPN Client is out. */
 function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: boolean }) {
-  const controls = useControls()
-  const [question, setQuestion] = useState<DeleteQuestion>("none")
+  const deletion = useControl(actions.deleteSlot(slot.id), "delete")
+  const [question, setQuestion] = useState<DeleteQuestion>({ kind: "none" })
   const trigger = useRef<HTMLButtonElement>(null)
-  const removing = out === "remove"
-  if (question === "answered" && !removing) setQuestion("none")
+  const landed = question.kind === "answered" && deletion.landings > question.landings
+  const removing = out === "remove" || landed
+  if (question.kind === "answered" && !removing) setQuestion({ kind: "none" })
   const remove = () => {
-    controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete" })
-    setQuestion("answered")
+    setQuestion({ kind: "answered", landings: deletion.landings })
+    deletion.press(undefined, { what: slot.name })
   }
   return (
     <>
-      <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="not-pointer-coarse:-my-0.5" onDelete={() => setQuestion("asked")} />
-      <AlertDialog open={question !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? "asked" : "none") }}>
+      <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="not-pointer-coarse:-my-0.5" onDelete={() => setQuestion({ kind: "asked" })} />
+      <AlertDialog open={question.kind !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? { kind: "asked" } : { kind: "none" }) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {slot.name}?</AlertDialogTitle>
@@ -313,8 +313,42 @@ function routeRows(slot: SlotView, view: View): RouteRow[] {
 const ROUTE_COLUMNS = "@min-[30rem]/menu:grid @min-[30rem]/menu:min-h-9 @min-[30rem]/menu:grid-cols-[1.25rem_minmax(0,1.5fr)_auto_minmax(0,0.9fr)_minmax(5.5rem,max-content)] @min-[30rem]/menu:items-center @min-[30rem]/menu:gap-x-2 @min-[30rem]/menu:px-3 @min-[30rem]/menu:py-2"
 const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 @min-[30rem]/menu:size-3.5"
 
+/** A rule's match summary in `RouteRows`: opens a `Fact` card when multiple items hide behind `+N` or when a single item's label
+ * actually truncates; an untruncated single item stays plain text so hovering never pops up identical words. */
+function RuleListName({ name, items, fallback }: { name: string; items: readonly string[]; fallback: boolean }) {
+  const textRef = useRef<HTMLSpanElement>(null)
+  const [cut, setCut] = useState(false)
+  const single = items.length === 1
+  useLayoutEffect(() => {
+    const el = single ? textRef.current : null
+    if (!el) return
+    const obs = new ResizeObserver(() => setCut(el.scrollWidth > el.clientWidth + 1))
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [single, name])
+  if (items.length > 1) {
+    return (
+      <span className="flex min-w-0 flex-1">
+        <Fact lines={items.map((words) => ({ words }))} label={`${name}: ${items.join(", ")}`} side="bottom" align="start" className="min-h-6 max-w-full min-w-0 flex-row items-center">
+          <span className="truncate">{name}</span>
+        </Fact>
+      </span>
+    )
+  }
+  if (single && cut) {
+    return (
+      <span className="flex min-w-0 flex-1">
+        <Fact lines={[{ words: items[0] }]} label={items[0]} side="bottom" align="start" className="min-h-6 max-w-full min-w-0 flex-row items-center">
+          <span ref={textRef} className="truncate">{name}</span>
+        </Fact>
+      </span>
+    )
+  }
+  return <span ref={single ? textRef : undefined} className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{name}</span>
+}
+
 /** The tile's routes, in the popover its last line opens: the route's name linking to its page, then every rule and Everything else
- * with hover cards for full match lists and live servers plus clickable pool Exits. The list scrolls by the keys too. */
+ * with hover cards for multi-match/truncated rules and live servers plus clickable pool Exits. The list scrolls by the keys too. */
 function RouteRows({ slot, rows, name, view, servers, onClose }: {
   slot: SlotView; rows: readonly RouteRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; onClose: () => void
 }) {
@@ -349,15 +383,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
           const mark = fallback
             ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
             : <span className="text-muted-foreground w-4 shrink-0 text-2xs pointer-coarse:text-xs font-medium tabular-nums @min-[30rem]/menu:w-auto">{i + 1}</span>
-          const list = row.items.length > 0 ? (
-            <span className="flex min-w-0 flex-1">
-              <Fact lines={row.items.map((words) => ({ words }))} label={row.items.length > 1 ? `${row.name}: ${row.items.join(", ")}` : row.items.join(", ")} side="bottom" align="start" className="min-h-6 max-w-full min-w-0 flex-row items-center">
-                <span className="truncate">{row.name}</span>
-              </Fact>
-            </span>
-          ) : (
-            <span className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{row.name}</span>
-          )
+          const list = <RuleListName name={row.name} items={row.items} fallback={fallback} />
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 @min-[30rem]/menu:ml-0 @min-[30rem]/menu:justify-end">{status}</span>
           const body = flat ? (
             <>
@@ -388,20 +414,19 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
   )
 }
 
-/** Row 3 on a routed tile: VPN Client troubles first; otherwise a clear route summary (active/offline rule counts, or rule count +
- * fallback exit when healthy) that opens the full per-rule breakdown popover. */
-function RoutedState({ slot, view, servers, list, out, rename }: {
-  slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; rename: () => void
+/** Row 3 on a routed tile: VPN Client troubles first; otherwise a clear route summary (rule count + inline status like offline,
+ * switching, checking, connecting, or not connected — or fallback exit when healthy) that opens the full per-rule breakdown
+ * popover without regressing into a skeleton bar while waiting for the WireGuard handshake. */
+function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
+  slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; connecting: boolean; rename: () => void
 }) {
   const splitId = slot.exit.kind === "route" ? slot.exit.route : null
   const client = clientLine(slot, view.unifiTrouble)
-  const quiet = client === null && unestablished(slot)
-  const connecting = useConnectingGrace(slot.createdAt, quiet)
   const [open, setOpen] = useState(false)
   if (out === "exit") return <Pending words="Switching…" />
-  if (client !== null || quiet || connecting || splitId === null) {
+  if (client !== null || splitId === null) {
     const resolved = { ...slot, exit: slotDefaultExit(slot, view.routes) }
-    return <SlotState slot={resolved} view={view} servers={servers} list={list} out={out} rename={rename} />
+    return <SlotState slot={resolved} view={view} servers={servers} list={list} out={out} connecting={connecting} rename={rename} />
   }
   const routes = routesOf(slot, view.routes)
   const defRoute = routes[0]
@@ -411,15 +436,22 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
   const name = view.routes.find((r) => r.id === splitId)?.name ?? "Route"
   const words = routeNoteWords(note)
   const defFailed = slot.status === "failed"
+  const tunnel = unestablished(slot) ? (connecting ? "connecting" : "notConnected") : null
   const rulesText = counted(totalRules, "rule")
+  const healthy = !defFailed && note.kind === "rules" && tunnel === null
   const leftText = totalRules > 0
-    ? (!defFailed && note.kind === "rules" ? `${rulesText} · else ${defExitWords}` : rulesText)
+    ? (healthy ? `${rulesText} · else ${defExitWords}` : rulesText)
     : (defFailed ? "Everything else offline" : `Else ${defExitWords}`)
   const rightText = defFailed
     ? (totalRules > 0 ? "Default offline" : null)
     : note.kind === "offline" || note.kind === "switching" || note.kind === "checking"
       ? words
+      : tunnel === "connecting" ? "Connecting…"
+      : tunnel === "notConnected" ? "Not connected"
       : null
+  const rightTone = defFailed || note.kind === "offline" ? "bad"
+    : tunnel === "notConnected" && note.kind === "rules" ? "warn"
+    : null
   const spoken = [leftText, rightText].filter(Boolean).join(", ")
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -433,7 +465,7 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
               {totalRules > 0 ? (
                 <span className="min-w-0 truncate tabular-nums">
                   {rulesText}
-                  {!defFailed && note.kind === "rules" && <Quiet> · else {defExitWords}</Quiet>}
+                  {healthy && <Quiet> · else {defExitWords}</Quiet>}
                 </span>
               ) : defFailed ? (
                 <Toned tone="bad" className="min-w-0 truncate">Everything else offline</Toned>
@@ -442,8 +474,8 @@ function RoutedState({ slot, view, servers, list, out, rename }: {
               )}
             </span>
             {rightText !== null && (
-              defFailed || note.kind === "offline"
-                ? <Toned tone="bad" className="shrink-0">{rightText}</Toned>
+              rightTone !== null
+                ? <Toned tone={rightTone} className="shrink-0">{rightText}</Toned>
                 : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{rightText}</Quiet>
             )}
           </span>
@@ -525,6 +557,13 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   const client = useControl(actions.enableClient(slot.id))
   const split = slot.exit.kind === "route"
   const failed = slot.status === "failed"
+  /* Every wait on the line (creating client, picking, switching, checking) comes before the missing handshake, so one grace timer
+   * serves both the status line and the tile dot without resetting on branch transitions. */
+  const facts: LineFacts = { ...useRouteFacts(view, servers, list)(slot, write.out === "exit"), unifiTrouble: view.unifiTrouble }
+  const waitingForHandshake = split
+    ? clientLine(slot, view.unifiTrouble) === null && write.out !== "exit" && !routesOf(slot, view.routes).some((r) => r.pending || r.status === "checking") && unestablished(slot)
+    : slotLine(slot, facts).kind === "notConnected"
+  const connecting = useConnectingGrace(slot.createdAt, waitingForHandshake)
   /* A tile that is down takes the keys from the sidebar's Dashboard entry and the phone's summary, which bring it into view. */
   const down = outageOf(slot) !== null
   const openRename = () => rename.current?.open()
@@ -533,7 +572,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       className={cn("@container/tile min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", failed && "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
       <div className="group/tile-header flex min-h-6 items-start gap-2">
-        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} /></span>
+        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} connecting={connecting} /></span>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? NAME_IN_USE : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden">
@@ -548,8 +587,8 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
       <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
-        {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={openRename} />
-          : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} rename={openRename} />}
+        {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />
+          : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />}
       </div>
     </Card>
   )

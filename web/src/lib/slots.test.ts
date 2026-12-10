@@ -185,6 +185,13 @@ describe("slotDot", () => {
     for (const client of ["disabled", "deleted", "none"] as const) assert.deepEqual(slotDot({ ...SLOT, pending: true, unifi: { ...SLOT.unifi, client } }, servers), { fill: { kind: "noClient" }, words: words[client], pulse: false }, client)
   })
 
+  test("an unestablished tunnel pulses Connecting during grace or a move, and turns amber Not connected after", () => {
+    const unest = inState("direct", [ruleOf("serving")], { runtime: { ...SLOT.runtime, networkEstablished: false } })
+    assert.deepEqual(slotDot(unest, servers, true), { fill: { kind: "status", status: "checking" }, words: "Connecting", pulse: true })
+    assert.deepEqual(slotDot(unest, servers, false), { fill: { kind: "rated", rating: "unstable" }, words: "Not connected", pulse: false })
+    assert.deepEqual(slotDot({ ...unest, pending: true }, servers, false), { fill: { kind: "status", status: "checking" }, words: "Connecting", pulse: true })
+  })
+
   test("with no rules it is its one route's", () => {
     assert.deepEqual(dot(inState("serving")), { fill: { kind: "rated", rating: "good" }, words: "Serving", pulse: false })
     assert.deepEqual(dot(inState("serving", [], on("bad"))), { fill: { kind: "rated", rating: "bad" }, words: "Serving · Offline", pulse: false })

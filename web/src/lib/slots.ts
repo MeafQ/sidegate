@@ -118,7 +118,7 @@ export type SlotDotLook = { readonly fill: SlotDotFill; readonly words: string; 
 /** A slot's dot's words while UniFi has no client of it present: the client's state, as its tile says it, never what it served. */
 const NO_CLIENT_WORDS: Record<Exclude<SlotView["unifi"]["client"], "present">, string> = { disabled: "VPN Client disabled", deleted: "VPN Client deleted", none: "No VPN Client" }
 
-export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>): SlotDotLook {
+export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, connecting = false): SlotDotLook {
   if (slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
   const routes = routesOf(slot)
   const rules = routes.slice(1)
@@ -142,6 +142,11 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
   }
   if (failedRules > 0) return said({ kind: "rated", rating: worst?.rating === "bad" ? "bad" : "unstable" }, dotWords(slot), `${counted(failedRules, "rule")} offline`)
   if (!serving && checking) return slot.status === "checking" ? said(status("checking"), "Checking") : said(status("checking"), dotWords(slot), "Checking rules")
+  if (unestablished(slot)) {
+    return connecting || pulse
+      ? { fill: status("checking"), words: "Connecting", pulse: true }
+      : { fill: { kind: "rated", rating: "unstable" }, words: "Not connected", pulse: false }
+  }
   if (slot.status === "checking") return said(onServer, "Checking default", `${counted(having(rules, "serving"), "rule")} active`, ...reasons)
   if (serving) return said(onServer, slot.status === "serving" ? "Serving" : `Serving (${counted(having(rules, "serving"), "rule")})`, ...reasons, ...(checking ? ["Checking rules"] : []))
   return said(status(slot.status), dotWords(slot))
