@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, slotView } from "./fake-daemon.mjs"
-import { board, daemon, open as openPage, opened, requests, servePage, tile, toast, until } from "./page-harness.mjs"
+import { board, daemon, nav, open as openPage, opened, requests, servePage, tile, toast, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -141,12 +141,73 @@ describe("Gateway services", () => {
       assert.match(await dialog.innerText(), /15–30 seconds/)
       assert.equal(requests("POST", "api/gateway/restart-os").length, 0, "asks first")
       await dialog.getByRole("button", { name: "Restart", exact: true }).click()
+      await toast(page, "Restart UniFi OS").getByText(/Restarting/).waitFor()
       await card(page).getByText("Active", { exact: true }).waitFor()
       const [restart] = requests("POST", "api/gateway/restart-os")
       assert.equal(restart.idempotencyKey, null, "a bare press")
       assert.equal(restart.body, "")
     } finally {
       await close()
+    }
+  })
+
+  test("Turn off ends a draft of its services: the card is off and clean, and leaving asks nothing", async () => {
+    seedGateway()
+    const { page, close } = await open("settings")
+    try {
+      await card(page).getByRole("switch", { name: "Protect" }).click()
+      await card(page).getByRole("button", { name: "Discard", exact: true }).waitFor()
+      await card(page).getByRole("button", { name: "Turn off", exact: true }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Turn off", exact: true }).click()
+      await card(page).getByText("Off", { exact: true }).waitFor()
+      assert.equal(await card(page).getByRole("button", { name: "Discard", exact: true }).count(), 0, "no draft left")
+      assert.equal(await card(page).getByRole("switch", { name: "Protect" }).getAttribute("aria-checked"), "false")
+      assert.equal(await card(page).getByRole("switch", { name: "Apps & package updates" }).getAttribute("aria-checked"), "true", "its first services")
+      assert.equal(await card(page).getByRole("button", { name: "Turn on", exact: true }).isDisabled(), false)
+      assert.equal(await toast(page, "Gateway services").count(), 0, "nothing to say")
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await board(page).waitFor()
+      assert.equal(await page.getByRole("alertdialog", { name: "Discard changes?" }).count(), 0, "no leave ask")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a service the gateway lacks now but stored on stays on and switches off; off, the card offers the first service it has, or says it has none", async () => {
+    seedGateway({ scope: { apps: true, protect: false, os: true }, available: { apps: true, protect: true, os: false }, placed: true, live: true })
+    const { page, close } = await open("settings")
+    try {
+      const os = card(page).getByRole("switch", { name: "UniFi OS" })
+      assert.equal(await os.getAttribute("aria-checked"), "true")
+      assert.equal(await os.isDisabled(), false)
+      await card(page).getByText("Not available on this gateway", { exact: true }).waitFor()
+      await os.click()
+      await card(page).getByRole("button", { name: "Save", exact: true }).click()
+      await until(() => daemon.gateway().row?.scope.os === false, "UniFi OS off")
+      assert.deepEqual(JSON.parse(puts().at(-1).body), { enabled: true, scope: { apps: true, protect: false, os: false } })
+      await until(async () => await os.isDisabled(), "lacked and off, it is disabled")
+    } finally {
+      await close()
+    }
+
+    daemon.setGateway({ available: { apps: false, protect: true, os: true } })
+    const second = await open("settings")
+    try {
+      await card(second.page).getByText("Off", { exact: true }).waitFor()
+      assert.equal(await card(second.page).getByRole("switch", { name: "Protect" }).getAttribute("aria-checked"), "true", "Protect, where Apps is lacking")
+      assert.equal(await card(second.page).getByRole("switch", { name: "Apps & package updates" }).getAttribute("aria-checked"), "false")
+    } finally {
+      await second.close()
+    }
+
+    daemon.setGateway({ available: { apps: false, protect: false, os: false } })
+    const none = await open("settings")
+    try {
+      await card(none.page).getByText("No supported UniFi services found on this gateway.", { exact: true }).waitFor()
+      assert.doesNotMatch(await card(none.page).innerText(), /turn Gateway services off/)
+      assert.equal(await card(none.page).getByRole("button", { name: "Turn on", exact: true }).isDisabled(), true)
+    } finally {
+      await none.close()
     }
   })
 
@@ -162,6 +223,28 @@ describe("Gateway services", () => {
       const [reapply] = puts()
       assert.deepEqual(JSON.parse(reapply.body), { enabled: true, scope: { apps: false, protect: false, os: true } })
       assert.deepEqual(daemon.gateway().row.revert?.exit, AURORA, "the timed switch holds")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a group's delete lists its timed switch back to the group, whose Keep holds its Exit for good, then Delete takes the group", async () => {
+    daemon.set({ groups: new Map([["mine", groupView("mine", 1, { name: "Mine", members: { sources: among(), countries: among(), protocols: among(), include: "", exclude: "", box: "ticked" }, ticked: ["l-ams"] })], ["all-aurora", daemon.group("all-aurora")]]) })
+    seedGateway({ exit: DIRECT, revert: { exit: { kind: "group", group: "mine" }, at: new Date(Date.now() + HOUR).toISOString() } })
+    const { page, close } = await open("groups/mine")
+    try {
+      await page.getByRole("button", { name: "Delete Mine" }).click()
+      const dialog = page.getByRole("alertdialog")
+      const row = dialog.getByRole("region", { name: "Used by" }).getByRole("listitem")
+      await row.waitFor()
+      assert.match(await row.innerText(), new RegExp(`^${TITLE}\\s*· reverts in`))
+      await row.getByRole("button", { name: `Keep Direct on ${TITLE}` }).click()
+      await until(() => patches().length === 1, "kept")
+      assert.deepEqual(patches()[0], { kind: "keep" })
+      await until(() => daemon.gateway().row.revert === null, "no way back")
+      await dialog.getByRole("button", { name: "Delete", exact: true }).click()
+      await until(() => daemon.group("mine") === undefined, "Mine deleted")
+      assert.deepEqual(daemon.gateway().row.exit, DIRECT)
     } finally {
       await close()
     }

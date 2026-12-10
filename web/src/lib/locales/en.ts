@@ -963,8 +963,12 @@ export const en = {
   "gateway.restartTitle": "Restart UniFi OS?",
   "gateway.restartDesc": "UniFi OS and this page disconnect for about 15–30 seconds while unifi-core restarts. VPN Clients keep carrying traffic.",
   "gateway.restart": "Restart",
+  "gateway.restarting": "Restarting. This page reconnects once UniFi OS is back.",
+  "gateway.restartUnheard": "No answer: UniFi OS may already be restarting.",
   "gateway.reapply": "Re-apply",
   "gateway.guidance": "Domain rules in routes don't match UDP (STUN/TURN). If the exit goes offline, this traffic falls back to the WAN instead of being blocked.",
+  "gateway.scopeChoose": "Choose at least one service.",
+  "gateway.noneAvailable": "No supported UniFi services found on this gateway.",
   "gateway.scopeEmptyHint": "Choose at least one service, or turn Gateway services off.",
   "gateway.changes": "Gateway services changes",
   "gateway.turnOn": "Turn on",
@@ -973,7 +977,6 @@ export const en = {
   "gateway.turnOffDesc": "The gateway's own traffic goes direct via WAN again, and UniFi OS's drop-in is removed.",
   "gateway.configure": "Configure Gateway services",
   "gateway.failOpen": "Exit offline · direct via WAN",
-  "gateway.viaWan": "Direct via WAN",
 } as const
 
 export type MessageKey = keyof typeof en

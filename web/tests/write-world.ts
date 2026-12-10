@@ -75,6 +75,11 @@ export class ModelDaemon {
       this.items.delete(write.path)
       return { kind: "yes", revision: ++this.revision, body: {} }
     }
+    /* Turning the Gateway services exit off ends it: its next Turn on is a create, a making of its own. */
+    if (write.path === "api/gateway" && (JSON.parse(write.bytes ?? "{}") as { enabled?: boolean }).enabled === false) {
+      this.items.delete(write.path)
+      return { kind: "yes", revision: ++this.revision, body: {} }
+    }
     const next = { revision: (item?.revision ?? 0) + 1, value: { ...item?.value, ...(JSON.parse(write.bytes ?? "{}") as Record<string, unknown>) } }
     this.items.set(write.path, next)
     return { kind: "yes", revision: ++this.revision, body: { ...next.value, revision: next.revision } }
@@ -94,7 +99,9 @@ export class ModelDaemon {
     }
     /* The sources as the page's view lists them, each made when its stored value's addedAt says. */
     const sources = [...this.items].filter(([path]) => /^api\/sources\/[^/]+$/.test(path)).map(([path, item]) => ({ id: path.slice("api/sources/".length), addedAt: item.value.addedAt ?? null }))
-    return { revision: this.revision, items: Object.fromEntries(this.items), sources } as unknown as View
+    /* The Gateway services exit as the view has it: on while stored, made when its stored value's createdAt says. */
+    const gateway = this.items.get("api/gateway")
+    return { revision: this.revision, items: Object.fromEntries(this.items), sources, gateway: gateway ? { enabled: true, createdAt: gateway.value.createdAt ?? "" } : { enabled: false } } as unknown as View
   }
 }
 

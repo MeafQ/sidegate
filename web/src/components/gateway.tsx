@@ -6,11 +6,12 @@
  * Turn on]; the guidance under it all.
  * Variant predicate: off, the card is a draft the Exit and the services make, Turn on saving both; on, the Exit is saved at once, and
  * the services are a draft Save sends without the Exit, so a timed switch holds; with no service picked Save takes no press and a
- * hint says to turn the exit off instead; a service the gateway lacks is a disabled switch with its muted note.
+ * hint says to pick one, or, on, to turn the exit off instead; Turn off ends the draft; a service the gateway lacks is a disabled
+ * switch with its muted note, unless it is stored on.
  * Worst-case fit: each service's words wrap beside its switch; the status line's button goes under its words on a narrow card. */
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useLocation } from "react-router"
-import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { PowerIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
@@ -32,8 +33,8 @@ import { t } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
 import { serversRead, useServerIndex } from "@/lib/queries"
 import type { Exit, GatewayInput, GatewayOn, GatewayOsStatus, GatewayScope, GatewayView, ServerView, View } from "@/lib/schema"
-import { failsOpen, GATEWAY_TIERS, gatewayInput, gatewayOn, tierWords, type GatewayTier } from "@/lib/slots"
-import { ending } from "@/lib/use-update"
+import { failsOpen, GATEWAY_TIERS, gatewayInput, gatewayOn, offScope, tierWords, turnOffConflict, type GatewayTier } from "@/lib/slots"
+import { ending, unsure } from "@/lib/use-update"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -102,7 +103,7 @@ export function TurnOffGateway({ gateway, surface, className }: { gateway: Gatew
     write.press({ enabled: false }, {
       what: t("gateway.title"),
       precondition: { kind: "replace", revision: gateway.version },
-      conflict: (data) => ((data as View).gateway.enabled ? null : { kind: "agreed" }),
+      conflict: turnOffConflict,
     })
   }
   const button = surface === "tile"
@@ -137,9 +138,27 @@ export function TurnOffGateway({ gateway, surface, className }: { gateway: Gatew
 // ───── UniFi OS ─────
 
 const RESTART = ["gateway", "restart-os"]
+/** How long Restart UniFi OS stays busy after its press while the view still asks for the restart: unifi-core is back in 15–30 s. */
+const RESTARTING_MS = 90_000
 
-/** Restart UniFi OS, once, as a bare press: its answer is only that the restart was asked, so the view, read again, says how
- * unifi-core stands once it is back. A refusal or no answer is its toast. */
+/** Waits until the view asks for UniFi OS's restart no more, or `ms` have gone by. */
+function restarted(qc: QueryClient, ms: number): Promise<void> {
+  const done = () => (qc.getQueryData<View>(keys.state)?.gateway.osStatus ?? "restartRequired") !== "restartRequired"
+  return new Promise((resolve) => {
+    if (done()) return resolve()
+    const end = () => {
+      clearTimeout(timer)
+      stop()
+      resolve()
+    }
+    const timer = setTimeout(end, ms)
+    const stop = qc.getQueryCache().subscribe(() => { if (done()) end() })
+  })
+}
+
+/** Restart UniFi OS, once, as a bare press: its answer is only that the restart was asked, so its toast says it is restarting and
+ * the press stays busy until the view, read again, says unifi-core is back, or for RESTARTING_MS. No answer is what a restart that
+ * began looks like, so it says so, and only a refusal is its failure toast. */
 function useRestartOs(): { readonly out: boolean; readonly press: () => void } {
   const qc = useQueryClient()
   const out = useIsMutating({ mutationKey: RESTART }) > 0
@@ -147,12 +166,20 @@ function useRestartOs(): { readonly out: boolean; readonly press: () => void } {
     mutationKey: RESTART, networkMode: "always",
     mutationFn: async () => {
       dismiss(GATEWAY_RESTART)
+      const restarting = (mark: "ok" | "warning", why: string) => say({ id: GATEWAY_RESTART, mark, what: t("gateway.restartOs"), why, muted: null, button: null, stays: false }, () => {})
       try {
         await api.restartGatewayOs()
+        restarting("ok", t("gateway.restarting"))
       } catch (error) {
-        say(ending(GATEWAY_RESTART, t("gateway.restartOs"), error), signIn)
+        if (!unsure(error)) {
+          say(ending(GATEWAY_RESTART, t("gateway.restartOs"), error), signIn)
+          await qc.invalidateQueries({ queryKey: keys.state })
+          return
+        }
+        restarting("warning", t("gateway.restartUnheard"))
       }
-      await qc.invalidateQueries({ queryKey: keys.state })
+      void qc.invalidateQueries({ queryKey: keys.state })
+      await restarted(qc, RESTARTING_MS)
     },
   })
   return { out, press: () => { if (!out) mutate() } }
@@ -251,7 +278,7 @@ function GatewayForm({ view, onDraft }: { view: View; onDraft: (discard: (() => 
   const list = useRead(serversRead)
   const gateway = gatewayOn(view.gateway)
   const { available } = view.gateway
-  const form = useForm(gatewayForm({ exit: startExit(view, servers), apps: available.apps, protect: false, os: false }))
+  const form = useForm(gatewayForm({ exit: startExit(view, servers), ...offScope(available) }))
   const out = form.phase === "out"
   const lost = noAnswer(form.phase)
   const leaves = form.dirty && !out && !lost
@@ -287,7 +314,7 @@ function GatewayForm({ view, onDraft }: { view: View; onDraft: (discard: (() => 
       </FieldSet>
       {(gateway === null || form.dirty || out || lost) && (
         <div className="flex flex-col items-start gap-2">
-          {empty && <Toned tone="warn" className="whitespace-normal">{t("gateway.scopeEmptyHint")}</Toned>}
+          {empty && <Toned tone="warn" className="whitespace-normal">{emptyWords(gateway !== null, available)}</Toned>}
           {lost && <NoAnswerRetry status={form.failedWith} onRetry={() => { save.current?.focus(); form.retry() }} />}
           <div className="flex flex-wrap items-center gap-2">
             <DraftActions label={t("gateway.changes")} saveRef={save} busy={out} slow={out && form.slow} canSave={canSave} control={actions.gateway.control}
@@ -301,12 +328,17 @@ function GatewayForm({ view, onDraft }: { view: View; onDraft: (discard: (() => 
   )
 }
 
-/** A service: its switch, what it carries, and under it what stands of it. One the gateway lacks is a disabled switch and its note. */
+/** Why a scope with no service takes no Save: on, it says Turn off is the way to none; off, to pick one, or that the gateway has none. */
+const emptyWords = (on: boolean, available: GatewayScope): string =>
+  on ? t("gateway.scopeEmptyHint") : anyTier(available) ? t("gateway.scopeChoose") : t("gateway.noneAvailable")
+
+/** A service: its switch, what it carries, and under it what stands of it. One the gateway lacks is a disabled switch and its note;
+ * one it lacks now but stored on stays on, so it can be switched off. */
 function Tier({ tier, on, available, disabled, onToggle, children }: { tier: GatewayTier; on: boolean; available: boolean; disabled: boolean; onToggle: (on: boolean) => void; children?: ReactNode }) {
   const id = `gateway-${tier}`
   return (
-    <Field orientation="horizontal" data-disabled={!available || undefined} className="items-start">
-      <Switch id={id} checked={on && available} disabled={!available} aria-disabled={disabled || undefined} onCheckedChange={(next) => { if (!disabled) onToggle(next) }} className="mt-1" />
+    <Field orientation="horizontal" data-disabled={(!available && !on) || undefined} className="items-start">
+      <Switch id={id} checked={on} disabled={!available && !on} aria-disabled={disabled || undefined} onCheckedChange={(next) => { if (!disabled) onToggle(next) }} className="mt-1" />
       <FieldContent>
         <FieldLabel htmlFor={id}>{tierWords(tier)}</FieldLabel>
         <FieldDescription>{TIER_DESC[tier]()}</FieldDescription>

@@ -249,7 +249,7 @@ export const ru = {
   "refusal.badPattern": "Неверный шаблон",
   "refusal.reservedId": "Занято службами шлюза",
   "refusal.gatewayOff": "Службы шлюза выключены",
-  "refusal.gatewayBlock": "Службам шлюза нельзя блокировку",
+  "refusal.gatewayBlock": "Для служб шлюза нельзя выбрать выход «Блокировка»",
   "refusal.scopeEmpty": "Выберите хотя бы одну службу",
   "refusal.osUnavailable": "Нет группы unifi-core",
   "refusal.osTierOff": "UniFi OS не направляется",
@@ -944,7 +944,7 @@ export const ru = {
   "gateway.off": "Выключено",
   "gateway.intro": "Направляет собственный трафик шлюза (обновления приложений и прошивки, Protect, UniFi OS) через выход. Место VPN-клиента UniFi не занимает.",
   "gateway.exit": "Выход",
-  "gateway.exitHelp": "Любой выход, кроме блокировки. Временное переключение выбирается на плитке в панели.",
+  "gateway.exitHelp": "Любой выход, кроме блокировки. Временное переключение выбирается на плитке в разделе «Обзор».",
   "gateway.services": "Службы",
   "gateway.tier.apps": "Приложения и обновления пакетов",
   "gateway.tier.protect": "Protect",
@@ -964,8 +964,12 @@ export const ru = {
   "gateway.restartTitle": "Перезапустить UniFi OS?",
   "gateway.restartDesc": "UniFi OS и эта страница отключатся примерно на 15–30 секунд, пока перезапускается unifi-core. VPN-клиенты продолжат передавать трафик.",
   "gateway.restart": "Перезапустить",
+  "gateway.restarting": "Перезапускается. Страница переподключится, когда UniFi OS вернётся.",
+  "gateway.restartUnheard": "Нет ответа: возможно, UniFi OS уже перезапускается.",
   "gateway.reapply": "Применить снова",
   "gateway.guidance": "Доменные правила в маршрутах не срабатывают для UDP (STUN/TURN). Если выход недоступен, этот трафик идёт через WAN, а не блокируется.",
+  "gateway.scopeChoose": "Выберите хотя бы одну службу.",
+  "gateway.noneAvailable": "На этом шлюзе не найдено поддерживаемых служб UniFi.",
   "gateway.scopeEmptyHint": "Выберите хотя бы одну службу или выключите службы шлюза.",
   "gateway.changes": "Изменения служб шлюза",
   "gateway.turnOn": "Включить",
@@ -974,7 +978,6 @@ export const ru = {
   "gateway.turnOffDesc": "Собственный трафик шлюза снова пойдёт напрямую через WAN, а drop-in UniFi OS будет удалён.",
   "gateway.configure": "Настроить службы шлюза",
   "gateway.failOpen": "Выход не в сети · напрямую через WAN",
-  "gateway.viaWan": "Напрямую через WAN",
 } as const satisfies Record<MessageKey, string>
 
 export const ruPlurals = {

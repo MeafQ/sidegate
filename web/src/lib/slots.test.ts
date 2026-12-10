@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, Exit, GatewayOn, GatewayView, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { failsOpen, GATEWAY_ID, gatewayDot, gatewaySlot, gatewayUse, routeUses, scopeWords } from "./slots.ts"
+import type { BuiltInExitView, Exit, GatewayOn, GatewayView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { failsOpen, GATEWAY_ID, gatewayDot, gatewaySlot, gatewayUse, offScope, removalReach, routeUses, scopeWords, turnOffConflict } from "./slots.ts"
 import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -751,5 +751,29 @@ describe("the Gateway services exit", () => {
     assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: back }, servers).map(usageWords), ["Gateway services (reverts)"])
     assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: GATEWAY_OFF }, servers), [])
     assert.equal(gatewayUse(GATEWAY, servers).name, "Gateway services")
+  })
+
+  test("off, the card offers the first service the gateway has, Protect where it lacks Apps, and none where it has none", () => {
+    assert.deepEqual(offScope({ apps: true, protect: true, os: true }), { apps: true, protect: false, os: false })
+    assert.deepEqual(offScope({ apps: false, protect: true, os: true }), { apps: false, protect: true, os: false })
+    assert.deepEqual(offScope({ apps: false, protect: false, os: true }), { apps: false, protect: false, os: true })
+    assert.deepEqual(offScope({ apps: false, protect: false, os: false }), { apps: false, protect: false, os: false })
+  })
+
+  test("Turn off's conflict: still on, it was changed elsewhere and not deleted, so its services' draft stays; off already, it agrees", () => {
+    const read = (gateway: GatewayView) => ({ gateway }) as unknown as Parameters<typeof turnOffConflict>[0]
+    assert.equal(turnOffConflict(read(GATEWAY)), undefined, "never null, which would say it was deleted")
+    assert.deepEqual(turnOffConflict(read(GATEWAY_OFF)), { kind: "agreed" })
+  })
+
+  test("a pasted server's removal reaches the exit where it names the server, reverts to it, or carries it now", () => {
+    const ams = "l-ams" as LineageId
+    const view = (gateway: GatewayView) => ({ slots: [], routes: [], groups: [], sources: [], gateway }) as unknown as Parameters<typeof removalReach>[0]
+    const words = (reach: ReturnType<typeof removalReach>) => ({ pinned: reach.pinned.map(usageWords), carried: reach.carried.map(usageWords) })
+    assert.deepEqual(words(removalReach(view({ ...GATEWAY, exit: { kind: "server", server: ams } }), servers, ams)), { pinned: ["Gateway services"], carried: [] })
+    const back: GatewayOn = { ...GATEWAY, revert: { exit: { kind: "server", server: ams }, at: "2026-11-04T12:00:00Z" } }
+    assert.deepEqual(words(removalReach(view(back), servers, ams)), { pinned: ["Gateway services (reverts)"], carried: [] })
+    assert.deepEqual(words(removalReach(view({ ...GATEWAY, appliedServer: ams }), servers, ams)), { pinned: [], carried: ["Gateway services"] })
+    assert.deepEqual(removalReach(view(GATEWAY_OFF), servers, ams), { pinned: [], carried: [] })
   })
 })

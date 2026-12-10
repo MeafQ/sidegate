@@ -334,6 +334,12 @@ const sourceMade = (id: SourceId) => (data: ReadData) => {
   const source = (data as View).sources.find((s) => s.id === id)
   return source === undefined ? null : (source.addedAt ?? "")
 }
+/** Which making of the Gateway services exit the view lists: each Turn on makes it anew, and Turn off ends it, with what was held
+ * for it, its services' draft too. */
+const gatewayMade = (data: ReadData) => {
+  const gateway = (data as View).gateway
+  return gateway.enabled ? gateway.createdAt : null
+}
 
 /** The ways into a slot's one write: its tile, a delete dialog's blocker row, and Delete. */
 const SLOT_WAYS = ["tile", "repoint", "delete"] as const
@@ -363,8 +369,8 @@ export const actions = {
   newSlot: { control: control("slot:new"), method: "PUT", path: "api/slots", creates: SLOTS, body: whole<SlotInput>, settles: "state", answer: SlotView } satisfies Action<SlotInput, SlotView>,
   /** The Gateway services exit on, its scope, or off: an Exit sent is its own for good, so a scope's save leaves it out and keeps a
    * timed switch. Its PATCH is one SlotEdit but a rename, on the same control. */
-  gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: "api/gateway", body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,
-  gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: "api/gateway", body: whole<SlotEdit>, settles: "state", answer: GatewayView } satisfies Action<SlotEdit, GatewayView, GatewayWay>,
+  gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: "api/gateway", creation: gatewayMade, body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,
+  gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: "api/gateway", creation: gatewayMade, body: whole<SlotEdit>, settles: "state", answer: GatewayView } satisfies Action<SlotEdit, GatewayView, GatewayWay>,
   enableClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/enable`, body: none, settles: "state", answer: accepted }),
   recreateClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/recreate`, body: none, settles: "state", answer: accepted }),
   /** A stored source's settings and its rename. */

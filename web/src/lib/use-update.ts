@@ -34,7 +34,7 @@ async function reread(qc: QueryClient, answered?: UpdateView): Promise<UpdateVie
 }
 
 /** No answer came, the daemon couldn't say, or the page can't read what it said: the press may have started something. */
-const unsure = (error: unknown): boolean => !(error instanceof ApiError) || error.kind === "network" || error.kind === "mismatch" || error.status >= 500
+export const unsure = (error: unknown): boolean => !(error instanceof ApiError) || error.kind === "network" || error.kind === "mismatch" || error.status >= 500
 
 /** What a press that did nothing says, in the words a write's ending has. */
 export function ending(id: ControlKey, what: string, error: unknown): Said {

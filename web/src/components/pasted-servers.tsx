@@ -22,8 +22,8 @@ import { actions, type ServerWay } from "@/lib/api"
 import { counted } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { serverTextRead, useServerIndex, useView } from "@/lib/queries"
-import type { Exit, ServerView, SourceView, View } from "@/lib/schema"
-import { clientUse, routeUse, type Use } from "@/lib/slots"
+import type { ServerView, SourceView, View } from "@/lib/schema"
+import { removalReach } from "@/lib/slots"
 import { readSourceText } from "@/lib/source-text"
 import { refusalWords } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
@@ -142,21 +142,6 @@ function useServerText(source: SourceView, server: ServerView) {
   const [kept, setKept] = useState(fresh)
   if (fresh !== undefined && (kept === undefined || fresh.text !== kept.text || fresh.revision !== kept.revision)) setKept(fresh)
   return { read: kept, failed: failureOf(read) }
-}
-
-/** Who the server's removal reaches, as a Used by names them: the clients and routes that name it as their Exit, which keep the
- * daemon from removing it, and otherwise the clients whose traffic it carries now through a group or a source, which switch to
- * another of its servers. */
-function removalReach(view: View | undefined, servers: Map<ServerView["id"], ServerView>, id: ServerView["id"]): { pinned: Use[]; carried: Use[] } {
-  if (!view) return { pinned: [], carried: [] }
-  const names = (exit: Exit | undefined) => exit?.kind === "server" && exit.server === id
-  const pinning = view.slots.filter((s) => names(s.exit) || names(s.revert?.exit) || s.rules.some((r) => names(r.exit)))
-  const pinned = [
-    ...pinning.map((s) => clientUse(s, servers, !names(s.exit) && !s.rules.some((r) => names(r.exit)))),
-    ...view.routes.filter((r) => names(r.default) || r.rules.some((rule) => names(rule.exit))).map((r) => routeUse(r, view)),
-  ]
-  const carried = view.slots.filter((s) => !pinning.includes(s) && (s.appliedServer === id || s.rules.some((r) => r.appliedServer === id))).map((s) => clientUse(s, servers))
-  return { pinned, carried }
 }
 
 /** What Remove's ask says will happen, past the link and credentials going, before who it reaches. */

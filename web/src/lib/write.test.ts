@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { after, afterEach, beforeEach, describe, mock, test } from "node:test"
 import type { Exit, GatewayInput, GatewayScope, GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
-import { gatewayInput } from "./slots.ts"
+import { gatewayInput, turnOffConflict } from "./slots.ts"
 import { IDLE, NO_FLIGHT, READ_TIMEOUT_MS, REREAD_MS, chased, flown, formConflict, isPending, moved, noAnswer, formDirty, step, toastOf, type Action, type Answer, type Conflicted, type ControlKey, type Ending, type Form, type Pending, type PressHow, type ReadName, type Reads, type Seq, type Write } from "./write.ts"
 import { actions, closeModules, viewOf, world, type Fetch, type ModelDaemon } from "../../tests/write-world.ts"
 
@@ -2218,5 +2218,44 @@ describe("the Gateway services exit's form", () => {
     await w.read()
     assert.deepEqual(viewOf(w.cached())?.items[PATH]?.value.revert, TIMED.revert)
     assert.equal(w.writes.form(form).dirty, false)
+  })
+
+  /** Turn off as its dialog presses it, over the version shown. */
+  const turnOff = (w: ReturnType<typeof world>, revision: number) =>
+    w.press(actions.gateway, { enabled: false }, { what: "Gateway services", way: "off", precondition: { kind: "replace", revision }, conflict: turnOffConflict })
+  const ON = { ...TIMED, createdAt: "2026-11-01T00:00:00Z" }
+
+  test("Turn off ends a draft of its services: the card is off with its first services, nothing unsaved, and Turn on starts over", async () => {
+    const w = world((d) => d.items.set(PATH, { revision: 7, value: ON }))
+    w.writes.form(form)
+    w.writes.edit(form.action, "settings", { apps: false })
+    assert.equal(w.writes.form(form).dirty, true)
+    assert.equal(w.writes.unsaved(), true)
+    turnOff(w, 7)
+    await w.land(0)
+    await w.read()
+    const off = w.writes.form(form)
+    assert.equal(off.dirty, false)
+    assert.deepEqual(off.shown, form.blank)
+    assert.equal(w.writes.unsaved(), false, "nothing for a leave to ask about")
+    assert.equal(w.writes.dirty(), false)
+    assert.deepEqual(w.toasts(), [])
+    w.writes.pressForm(form)
+    assert.deepEqual(JSON.parse(w.sent[1].write.bytes ?? "null"), { enabled: true, exit: { kind: "group", group: EU }, scope: { apps: true, protect: false, os: false } })
+  })
+
+  test("Turn off over a version another writer moved, still on: changed elsewhere, never deleted, and the services' draft stays", async () => {
+    const w = world((d) => d.items.set(PATH, { revision: 7, value: ON }))
+    w.writes.form(form)
+    w.writes.edit(form.action, "settings", { protect: true })
+    w.daemon.other(PATH, { exit: { kind: "direct" } })
+    turnOff(w, 7)
+    await w.land(0)
+    await w.read()
+    assert.deepEqual(w.toasts(), ["Gateway services · changed elsewhere"])
+    const kept = w.writes.form(form)
+    assert.equal(kept.dirty, true)
+    assert.equal(kept.shown.protect, true)
+    assert.equal(w.writes.unsaved(), true)
   })
 })

@@ -166,8 +166,9 @@ export type Refused = { readonly what: string; readonly open: string | undefined
 export type PressHow<B, W extends string = string> = {
   readonly what: string
   readonly precondition?: Precondition
-  /** The conflict's words. Null: the item is gone from the data, so it was deleted elsewhere. Absent: "changed elsewhere". */
-  readonly conflict?: (data: ReadData) => Conflicted<B> | null
+  /** The conflict's words. Null: the item is gone from the data, so it was deleted elsewhere. Absent, or undefined for this data:
+   * "changed elsewhere". */
+  readonly conflict?: (data: ReadData) => Conflicted<B> | null | undefined
   /** What a daemon refusal is about when it isn't what the press names: an Exit refused as it is picked. Its name is the
    * toast's what, and its page, where it is fixed, the route of Open. Undefined: the refusal names `what`, with no button. */
   readonly refused?: (refusal: Refusal) => Refused | undefined

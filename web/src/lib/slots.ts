@@ -3,6 +3,7 @@ import { t, tp } from "./i18n.ts"
 import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GatewayInput, GatewayOn, GatewayScope, GatewayView, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, UnifiTrouble, View, VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
 import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
+import type { Conflicted, ReadData } from "./write.ts"
 
 /** The address of a new route before its Create: apart from every stored one's, which can be at any id, "new" too. */
 export const NEW_ROUTE = "/route/new"
@@ -64,6 +65,16 @@ export const tierWords = (tier: GatewayTier): string => TIER_WORDS[tier]
 /** What the exit takes, in a few words: "Apps · Protect · UniFi OS". */
 export const scopeWords = (scope: GatewayScope): string =>
   GATEWAY_TIERS.filter((tier) => scope[tier]).map((tier) => (tier === "apps" ? t("gateway.short.apps") : tierWords(tier))).join(" · ")
+
+/** The services the card offers first while the exit is off: the first tier the gateway has, else none. */
+export function offScope(available: GatewayScope): GatewayScope {
+  const first = GATEWAY_TIERS.find((tier) => available[tier])
+  return { apps: first === "apps", protect: first === "protect", os: first === "os" }
+}
+
+/** Turn off's conflict, read at the version past the one it was pressed over: off already is what it asked; still on, another writer
+ * moved the exit, which is changed elsewhere, and what is held for it stays. */
+export const turnOffConflict = (data: ReadData): Conflicted<GatewayInput> | undefined => ((data as View).gateway.enabled ? undefined : { kind: "agreed" })
 
 /** What turning the Gateway services exit on, or saving its services, sends: on, its services alone, since an Exit sent again would
  * end a timed switch, which only its own PATCH sets or keeps; off, the Exit it starts on with them. */
@@ -676,6 +687,27 @@ export function usageWords(use: Use): string {
     case "route": return use.rule ? (use.rule.n === null ? `${use.name} · ${ruleWordsOf(use.rule)}` : `${use.name} ${ruleWordsOf(use.rule)}`) : use.name
     case "pool": return use.name
   }
+}
+
+/** Who a pasted server's removal reaches, as a Used by names them: the clients, the Gateway services exit among them, and routes that
+ * name it as their Exit, which keep the daemon from removing it, and otherwise the clients whose traffic it carries now through a
+ * group or a source, which switch to another of its servers. */
+export function removalReach(view: View | undefined, servers: ReadonlyMap<LineageId, ServerView>, id: LineageId): { pinned: Use[]; carried: Use[] } {
+  if (!view) return { pinned: [], carried: [] }
+  const names = (exit: Exit | undefined) => exit?.kind === "server" && exit.server === id
+  const gw = gatewayOn(view.gateway)
+  const clients = [
+    ...view.slots.map((slot) => ({ slot, use: (reverts?: boolean): Use => clientUse(slot, servers, reverts) })),
+    ...(gw ? [{ slot: gatewaySlot(gw), use: (reverts?: boolean): Use => gatewayUse(gw, servers, reverts) }] : []),
+  ]
+  const ruled = (s: SlotView) => s.rules.some((r) => names(r.exit))
+  const pinning = clients.filter(({ slot: s }) => names(s.exit) || names(s.revert?.exit) || ruled(s))
+  const pinned = [
+    ...pinning.map(({ slot: s, use }) => use(!names(s.exit) && !ruled(s))),
+    ...view.routes.filter((r) => names(r.default) || r.rules.some((rule) => names(rule.exit))).map((r) => routeUse(r, view)),
+  ]
+  const carried = clients.filter((c) => !pinning.includes(c) && (c.slot.appliedServer === id || c.slot.rules.some((r) => r.appliedServer === id))).map(({ use }) => use())
+  return { pinned, carried }
 }
 
 /** A pool's or a route's clients: each on it, then each whose timed switch returns to it, the Gateway services exit last of each, as
