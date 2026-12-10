@@ -63,6 +63,31 @@ describe("EN/RU localization and header polish", () => {
     }
   })
 
+  test("switching language updates Settings and Dashboard body content immediately without reloading", async () => {
+    seedFull()
+    const { page, close } = await open("settings")
+    try {
+      const content = page.locator("[data-scroller]")
+      const trigger = page.locator("[data-slot=locale-toggle]")
+      await until(async () => /Gateway services/.test(await content.innerText()), "EN settings")
+      assert.match(await content.innerText(), /Updates/)
+
+      await trigger.click()
+      await page.getByRole("menuitemradio", { name: /Русский/ }).click()
+      await until(async () => /Службы шлюза/.test(await content.innerText()), "RU settings live")
+      assert.match(await content.innerText(), /Обновления/)
+
+      // Switch back to English on Dashboard
+      await page.getByRole("link", { name: /^Обзор$/ }).click()
+      await until(async () => /Добавить клиента/.test(await content.innerText()), "RU dashboard")
+      await trigger.click()
+      await page.getByRole("menuitemradio", { name: /English/ }).click()
+      await until(async () => /Add client/.test(await content.innerText()), "EN dashboard live")
+    } finally {
+      await close()
+    }
+  })
+
   test("browser locale ru-RU auto-selects Russian when localStorage is empty", async () => {
     seedFull()
     const { page, close } = await open("", { locale: "ru-RU" })
