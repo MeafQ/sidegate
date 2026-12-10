@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"syscall"
@@ -104,6 +105,42 @@ func TestOnlyTheExactHostRuleIsOurs(t *testing.T) {
 	src[2] = 24
 	if isHostRule(src) {
 		t.Error("a rule with a source reads as ours")
+	}
+}
+
+// Linux 5.4 (5.4.213-ui-ipq5322) dumps FRA_SUPPRESS_PREFIXLEN on every rule, unasked. This is the body
+// 10.0.10.1 dumped of `98: from all fwmark 0x1fd/0xffff lookup 100 proto 85`, little-endian as the
+// gateway and every test host are.
+func TestA54DumpOfTheHostRuleIsOurs(t *testing.T) {
+	body, err := hex.DecodeString("02000000640000010000000008000f006400000008000e00ffffffff0500150055000000" +
+		"080006006200000008000a00fd01000008001000ffff0000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isHostRule(body) {
+		t.Error("the host rule as Linux 5.4 dumps it isn't ours")
+	}
+	if open, err := parseHostRuleDump(slices.Concat(netlinkMessage(rtmNewRule, 0, body), doneMessage(0))); !open || err != nil {
+		t.Errorf("a 5.4 dump of the host rule read open %t, error %v", open, err)
+	}
+}
+
+// FRA_SUPPRESS_PREFIXLEN is the kernel's own only while it suppresses nothing, and only once.
+func TestASuppressingRuleIsNotOurs(t *testing.T) {
+	if !isHostRule(ruleBody(frActToTbl, 0, ourAttrs(ruleAttr(fraSuppressPL, u32(suppressNone)))...)) {
+		t.Fatal("hostRule with the kernel's suppress_prefixlength -1 isn't ours")
+	}
+	for name, extra := range map[string][][]byte{
+		"suppress_prefixlength 0":  {ruleAttr(fraSuppressPL, u32(0))},
+		"suppress_prefixlength 24": {ruleAttr(fraSuppressPL, u32(24))},
+		"a repeated suppress_prefixlength": {
+			ruleAttr(fraSuppressPL, u32(suppressNone)), ruleAttr(fraSuppressPL, u32(suppressNone)),
+		},
+		"a short suppress_prefixlength": {ruleAttr(fraSuppressPL, []byte{0xff})},
+	} {
+		if isHostRule(ruleBody(frActToTbl, 0, ourAttrs(extra...)...)) {
+			t.Errorf("a rule with %s reads as ours", name)
+		}
 	}
 }
 

@@ -363,8 +363,10 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 // mangle OUTPUT takes a new connection to a public IPv4 address of a user or group the scope names by
 // its connmark, then marks each of its original packets of TCP or UDP. It accepts nothing, so UniFi's
 // own mangle OUTPUT still sets its WAN failover bits on the packet, and with the gate closed it routes
-// as if no slot existed. It names root neither by uid nor by gid, so neither this daemon, the core, nor
-// anything else of root's is ever taken, and the core's own connections can't loop back into it.
+// as if no slot existed. It never names uid 0 or gid 0. The OS tier's gid, hostGID, does take processes
+// of uid 0: unifi-core.service runs as root tagged with that group, so its connections are claimed.
+// sidegated and sidegate-core run as root in group 0, so neither is taken, and the core's own
+// connections can't loop back into it.
 //
 // The core takes only IPv4, so the same users' IPv6 to a global address is refused at once, for them
 // to fall back to IPv4 rather than leave by the WAN. The ip6tables OUTPUT chain is the core's guard
@@ -761,7 +763,8 @@ func (k *kernel) observe(ctx context.Context, want kernelSpec) kernelObs {
 
 // read fills obs. It reads every gate first, each link's up flag from /sys and the host's rule from
 // rtnetlink, with no tool, so a wedged tool cannot hide which gates are open, then the gateway's own addresses and
-// the chains, so a link whose read stalls leaves the core's guard judged.
+// the chains, so a link whose read stalls leaves the core's guard judged. A host rule it can't read stops
+// the read only once the chains are read, so the guard is judged then too.
 func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) error {
 	names, err := k.ownedLinks()
 	if err != nil {
@@ -776,23 +779,24 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 			obs.links[name] = link{up: up}
 		}
 	}
-	if obs.hostUp, err = readHostRule(); err != nil {
-		return err
-	}
-	obs.hostRead = true
+	hostUp, hostErr := readHostRule()
+	obs.hostUp, obs.hostRead = hostUp && hostErr == nil, hostErr == nil
 	if obs.local, err = localAddrs(); err != nil {
-		return err
+		return errors.Join(hostErr, err)
 	}
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		save, err := k.run(ctx, nil, tool+"-save")
 		if err != nil {
-			return err
+			return errors.Join(hostErr, err)
 		}
 		chains, jumps := parseSave(save, tool)
 		maps.Copy(obs.chains, chains)
 		maps.Copy(obs.jumps, jumps)
 	}
 	obs.chainsRead = true
+	if hostErr != nil {
+		return hostErr
+	}
 	reach := map[string]netip.Prefix{}
 	for name, owned := range names {
 		if owned {
@@ -1075,7 +1079,8 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 				changes = append(changes, change{kind: linkDown, link: name})
 			}
 		}
-		if have.hostUp && !want.hostUp {
+		// An unread host gate is closed too: its delete finds nothing to take when it was closed.
+		if (have.hostUp || !have.hostRead) && !want.hostUp {
 			changes = append(changes, change{kind: linkDown, link: hostGate})
 		}
 		return k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)

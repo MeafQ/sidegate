@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -464,5 +465,47 @@ func TestTheCoreServesTheHostSlotOnItsPort(t *testing.T) {
 	}
 	if served != 2 {
 		t.Errorf("%d inbounds on 12349, want tcp and udp", served)
+	}
+}
+
+// failHostRead makes every read of the host's rule fail until the test ends.
+func failHostRead(t *testing.T) {
+	saved := readHostRule
+	readHostRule = func() (bool, error) { return false, errors.New("netlink: wedged") }
+	t.Cleanup(func() { readHostRule = saved })
+}
+
+// A host rule that can't be read still leaves the chains read, so the core's guard is judged and put back,
+// and a VPN Client slot alone never waits on the host's gate.
+func TestAnUnreadHostRuleLeavesTheGuardJudged(t *testing.T) {
+	k, spec, dir := guardKernel(t)
+	k.gates.rule = func(bool) error { return nil }
+	failHostRead(t)
+	have := k.observe(context.Background(), spec)
+	if have.readErr == nil || have.hostRead || !have.chainsRead {
+		t.Fatalf("read error %v, host read %t, chains read %t", have.readErr, have.hostRead, have.chainsRead)
+	}
+	_, steps, _ := k.converge(context.Background(), spec, have, nil)
+	if restored, _ := os.ReadFile(filepath.Join(dir, "restored")); !slices.Contains(steps, "iptables filter sidegate-output write") ||
+		!strings.Contains(string(restored), ":sidegate-output - [0:0]\n") {
+		t.Errorf("the core runs with no owner guard: steps %q, restored %q", steps, restored)
+	}
+}
+
+// A pass that couldn't read the host's rule closes it all the same unless it is to be open: a delete of a
+// rule that isn't there succeeds.
+func TestAnUnreadHostGateIsClosed(t *testing.T) {
+	for _, wantUp := range []bool{false, true} {
+		k, spec, _ := guardKernel(t)
+		var rules []bool
+		k.gates.rule = func(up bool) error { rules = append(rules, up); return nil }
+		failHostRead(t)
+		spec.hostUp = wantUp
+		have := k.observe(context.Background(), spec)
+		_, steps, _ := k.converge(context.Background(), spec, have, nil)
+		closed := slices.Contains(steps, "ip rule delete "+hostRule())
+		if wantUp && (closed || len(rules) != 0) || !wantUp && (!closed || !slices.Equal(rules, []bool{false})) {
+			t.Errorf("an unread host gate wanted up %t: rule writes %v, steps %q", wantUp, rules, steps)
+		}
 	}
 }

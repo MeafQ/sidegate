@@ -29,14 +29,15 @@ const (
 	frActToTbl    = 1
 	fraPriority   = 6
 	fraFwmark     = 10
+	fraSuppressPL = 14 // FRA_SUPPRESS_PREFIXLEN.
 	fraTable      = 15
 	fraFwmask     = 16
 	fraProtocol   = 21
 	afInet        = 2
 )
 
-// hostRuleAttrs is every attribute the kernel dumps of hostRule, and so every one a request names: a
-// delete then removes only a rule that carries marker.
+// hostRuleAttrs is every attribute the kernel dumps of hostRule that a request can name, and so every
+// one it names: a delete then removes only a rule that carries marker.
 var hostRuleAttrs = []struct {
 	kind  uint16
 	value uint32
@@ -74,9 +75,13 @@ func hostRuleMessage(kind, flags uint16, seq uint32) []byte {
 	return b
 }
 
+// suppressNone is FRA_SUPPRESS_PREFIXLEN when nothing is suppressed. Linux 5.4's fib_nl_fill_rule dumps
+// it on every rule, a request or not; later kernels leave it out.
+const suppressNone = 0xffffffff
+
 // isHostRule says one RTM_NEWRULE body is hostRule exactly: IPv4, no source, destination or tos, not
-// inverted, a table lookup, and hostRuleAttrs with nothing else. A rule with any other selector is
-// another rule, whoever wrote it.
+// inverted, a table lookup, and hostRuleAttrs with nothing else but, at most once, a suppressNone the
+// kernel added. A rule with any other selector is another rule, whoever wrote it.
 func isHostRule(body []byte) bool {
 	order := binary.NativeEndian
 	if len(body) < fibRuleHeader {
@@ -92,7 +97,7 @@ func isHostRule(body []byte) bool {
 			return false
 		}
 		value := attrs[4:size]
-		matched := false
+		matched := kind == fraSuppressPL && len(value) == 4 && order.Uint32(value) == suppressNone
 		for _, a := range hostRuleAttrs {
 			if a.kind != kind || len(value) != a.size {
 				continue
@@ -109,6 +114,7 @@ func isHostRule(body []byte) bool {
 		seen[kind] = true
 		attrs = attrs[min(align4(size), len(attrs)):]
 	}
+	delete(seen, fraSuppressPL)
 	return len(seen) == len(hostRuleAttrs)
 }
 
