@@ -4,9 +4,9 @@ Run all CLI commands over SSH on the gateway as `root`.
 
 ## Update
 
-When a newer version is available, an **Update** button appears in **Settings → About**. Click it and confirm; the page reloads automatically once the new version is running (if you have unsaved edits, a **Reload** prompt appears instead).
+When a newer version is available, an **Update** button appears in **Settings → Updates**. Click it and confirm; the page reloads automatically once the new version is running (if you have unsaved edits, a **Reload** prompt appears instead).
 
-Opening the web UI checks for updates at most once every 24 hours unless you uncheck **Check for updates** in **Settings → About**. Details on what the check sends are in [web/API.md](../web/API.md#updates).
+Opening the web UI checks for updates at most once every 24 hours unless you turn off **Automatic checks** in **Settings → Updates**. Details on what the check sends are in [web/API.md](../web/API.md#updates).
 
 You can run the same update over SSH (dry-run plan first):
 
@@ -29,9 +29,9 @@ To move to `v0.2.0`, note your sources, groups, and slots, and move or remove an
 
 ## Recovering from a failed update
 
-If the new release fails to start or cannot keep Xray running, the updater automatically rolls back and **Settings → About** reports **Rolled back**.
+If the new release fails to start or cannot keep Xray running, the updater automatically rolls back and **Settings → Updates** reports **Rolled back**.
 
-If an update is interrupted mid-switch (for example, by a power loss), **About** may show **Interrupted** or the page may stop responding. Recovery runs automatically the next time `sidegated` starts. To trigger it immediately:
+If an update is interrupted mid-switch (for example, by a power loss), **Updates** may show **Interrupted** or the page may stop responding. Recovery runs automatically the next time `sidegated` starts. To trigger it immediately:
 
 ```sh
 /data/sidegate/rollback/sidegated recover --yes && systemctl restart sidegated.service

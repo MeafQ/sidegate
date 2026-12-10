@@ -25,6 +25,22 @@ UniFi Policy Table
 - **Xray routing.** Each slot gets dedicated TCP/UDP inbounds, per-rule balancers evaluated top to bottom (matching TLS/HTTP hostnames on TCP and IPv4 CIDRs on TCP/UDP with `routeOnly` sniffing, compiled to content-addressed `.dat` files under `/run/sidegate/geo` and shared across slots via `XRAY_LOCATION_ASSET`), and a default balancer locked to its active server. **Direct** and **Block** route to Xray's `freedom` (blocking private/loopback targets) and `blackhole` outbounds so the tunnel stays up.
 - **Scope.** IPv4 only.
 
+### UniFi OS host slot
+
+An optional singleton slot (port `12349`, no WireGuard interface or UniFi VPN Client) routes the gateway's own UniFi services directly from `OUTPUT`:
+
+```text
+Claimed UniFi process (UID or unifi-core GID)
+  → mangle OUTPUT (sidegate-output): CONNMARK 0x400 + MARK 0x1fd/0xffff
+  → ip rule 98 (fwmark 0x1fd/0xffff → table 100 local lo)
+  → mangle PREROUTING (-i lo) TPROXY → 127.0.0.1:12349 (mark 0x169)
+  → Xray → proxy server (over WAN)
+```
+
+- **Positive owner selection.** Only non-root UniFi UIDs (`unifi`, `unifi-protect`, `unifi-drive`, etc.) and `unifi-core` (tagged via `/etc/systemd/system/unifi-core.service.d/sidegate.conf` setting `Group=unifi-core`, `SupplementaryGroups=root`) are claimed. `uid 0` and `gid 0` are never claimed, keeping Xray, `sidegated`, and system daemons loop-free. Local (`--dst-type LOCAL`) and non-public IPv4 CIDRs bypass untouched.
+- **Full-cone UDP & IPv6.** `raw OUTPUT` marks Xray's host-slot UDP replies (`0x172/0xffff`) `CT --notrack` so forged full-cone replies over `lo` don't flip conntrack direction. `ip6tables` rejects global unicast (`2000::/3`, `! -o lo`) for claimed owners so dual-stack services fall back cleanly to proxied IPv4.
+- **Fail-open gate.** Unlike `pxaN` slots, the host slot's gate is `ip rule 98` (added/deleted via netlink). When its exit is offline or Xray stops, `ip rule 98` is removed so gateway services fall back to WAN instead of locking out remote access.
+
 ## Fail-closed gates
 
 A slot's **gate** is its `pxaN` interface (`UP` = open, `DOWN` = closed). The core invariant is that **a gate only opens after the runtime Worker verifies both Xray routing and kernel plumbing.**

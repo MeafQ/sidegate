@@ -25,8 +25,8 @@
 
   <br />
 
-  <img src="docs/img/hero-en.png" alt="sidegate Dashboard in Dark and Light themes showing VPN Clients and assigned exits" width="100%" />
-  <p><sub>Up to 8 simultaneous WireGuard VPN Clients · Dark &amp; Light · English &amp; Russian · Behind UniFi's login</sub></p>
+  <img src="docs/img/hero-en.png" alt="sidegate Dashboard in Dark and Light themes showing the UniFi OS client, VPN Clients, and assigned exits" width="100%" />
+  <p><sub>Up to 8 WireGuard VPN Clients + UniFi OS client · Dark &amp; Light · English &amp; Russian · Behind UniFi's login</sub></p>
 </div>
 
 > [!NOTE]
@@ -35,6 +35,27 @@
 ---
 
 ## Features
+
+### UniFi OS client
+
+<table>
+  <tr>
+    <td width="56%" valign="top">
+      <p>Route the gateway's own services — <strong>UniFi OS &amp; Network</strong> (remote access, app and firmware updates) plus optional installed apps like <strong>Protect</strong>, <strong>Drive</strong>, <strong>Access</strong>, <strong>Talk</strong>, and <strong>Connect</strong> — through any exit or split route without using one of UniFi's 8 VPN Client spots.</p>
+      <ul>
+        <li><strong>Fail-open to WAN</strong> if the exit goes offline, so gateway access isn't locked out</li>
+        <li><strong>Local &amp; LAN traffic stays direct</strong> — only public IPv4 destinations are proxied</li>
+        <li><strong>Per-app toggles</strong> for installed UniFi apps in the tile's settings popover</li>
+        <li>Transparent <strong>TCP &amp; UDP</strong> routing (including STUN / TURN for remote console and Protect access)</li>
+      </ul>
+    </td>
+    <td width="44%" align="center" valign="middle">
+      <img src="docs/img/unifi-os-en.png" alt="UniFi OS tile on the Dashboard with its Settings popover open showing UniFi OS & Network, Protect, and Drive toggles" width="100%" />
+    </td>
+  </tr>
+</table>
+
+---
 
 ### Split routes & live match test
 
@@ -106,7 +127,7 @@ curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh
 3. **Add client** on the **Dashboard** and assign an exit or split route.
 4. Route devices, VLANs, or domains through that VPN Client in UniFi's **Policy Table**.
 
-Updates appear directly in **Settings → About**. Full walkthrough: [First steps](docs/install.md#first-steps).
+Updates appear directly in **Settings → Updates**. Full walkthrough: [First steps](docs/install.md#first-steps).
 
 ---
 
@@ -122,9 +143,9 @@ Updates appear directly in **Settings → About**. Full walkthrough: [First step
 
 ## Limitations
 
-- **IPv4 only.** Routed devices' IPv6 traffic may still exit via WAN.
-- **8 VPN Client cap.** Won't create a new client if UniFi already has 8 configured (including disabled ones).
-- **No separate permissions.** Anyone signed into UniFi has full access to sidegate, including updates.
+- **IPv4 only.** Routed devices' IPv6 traffic may still exit via WAN (the UniFi OS client rejects public IPv6 for claimed services so they fall back to proxied IPv4).
+- **8 VPN Client cap.** Won't create a new WireGuard client if UniFi already has 8 configured (including disabled ones). The **UniFi OS** client uses no VPN Client spot.
+- **No separate permissions.** Any UniFi OS Owner or Super Admin signed into the gateway has full access to sidegate, including updates (non-admin roles are refused).
 
 ---
 
