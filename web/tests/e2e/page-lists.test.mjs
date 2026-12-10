@@ -210,10 +210,7 @@ describe("Rulesets", () => {
       const lit = await table(page).locator("tbody tr[data-list]").evaluateAll((rows) => rows.map((r) => r.hasAttribute("data-hit")))
       assert.equal(ids[0], "geosite", "the list a winning rule takes it through leads")
       assert.equal(lit.indexOf(false), lit.filter(Boolean).length, `the lit rows before the dim ones: ${ids}`)
-      const verdict = await verdictOver(page)
-      const held = lit.filter(Boolean).length
-      assert.equal(verdict?.words, `${held} ${held === 1 ? "ruleset matches" : "rulesets match"} youtube.com`)
-      assert.equal(verdict.above, true, "the verdict over the table")
+      assert.equal(await verdictOver(page), null, "matching rows speak for themselves without a redundant match-count line")
 
       await expand(page, "geosite", "geosite.dat")
       const detail = detailOf(page)

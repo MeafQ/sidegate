@@ -50,8 +50,8 @@ const BAND = {
   plain: "bg-muted/40 dark:bg-muted/30 border-border",
   failed: "bg-destructive/[0.09] dark:bg-destructive/[0.18] border-destructive/25",
   quiet: "bg-transparent border-border/70",
-  hatched: "bg-muted/45 dark:bg-muted/35 hatch border-border",
-  warn: "bg-warning/[0.07] dark:bg-warning/[0.12] hatch-warn border-warning/25",
+  hatched: "bg-muted/65 dark:bg-muted/50 hatch border-border",
+  warn: "bg-warning/[0.10] dark:bg-warning/[0.15] hatch-warn border-warning/30",
 } as const
 
 /** A tile's card: its header band runs edge to edge, and its body holds the rest. */
@@ -134,7 +134,8 @@ function SlotState({ slot, view, servers, list, out, connecting, rename }: { slo
     }
     case "creatingClient": return <Pending words={t("slots.creatingClient")} />
     case "noClient": return <Toned tone="warn" className="min-w-0 truncate">{t("slot.noClient.none")}</Toned>
-    case "connecting": return <Pending words={t("slots.connectingEllipsis")} />
+    case "connecting":
+      return <Pending words={t("slots.connectingEllipsis")} value={state.server && slot.exit.kind !== "server" ? <ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /> : undefined} />
     case "notConnected": return <Toned tone="warn" className="min-w-0 truncate">{t("slot.notConnected")}</Toned>
     default: return <RouteState route={slot} line={state} view={view} servers={servers} list={list} />
   }

@@ -34,13 +34,13 @@ import { exitWords, gatewayDot, gatewayOn, routeTone, ruleWords } from "@/lib/sl
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
-export function DeleteButton({ name, surface = "bar", disabled = false, className, ref, onDelete }: {
-  name: string; surface?: "bar" | "tile"; disabled?: boolean; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
+export function DeleteButton({ name, surface = "bar", disabled = false, tip, label, className, ref, onDelete }: {
+  name: string; surface?: "bar" | "tile"; disabled?: boolean; tip?: string; label?: string; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
 }) {
   const ghost = surface === "tile"
   return (
-    <Tip lines={[{ words: t("commit.delete") }]}>
-      <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={t("delete.buttonLabel", { name })} aria-haspopup="dialog" disabled={disabled}
+    <Tip lines={[{ words: tip ?? t("commit.delete") }]}>
+      <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={label ?? t("delete.buttonLabel", { name })} aria-haspopup="dialog" disabled={disabled}
         className={cn(
           ghost
             ? "text-muted-foreground hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20 shrink-0"

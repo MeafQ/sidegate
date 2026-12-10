@@ -559,7 +559,7 @@ function Lists({ view }: { view: View }) {
               {t("lists.filterByName")}
             </Button>
           </SearchLine>
-        ) : test !== null && matched !== null && <SearchLine><TestNote host={test.normalized} matched={matched} /></SearchLine>}
+        ) : test !== null && matched === 0 && <SearchLine><TestNote host={test.normalized} matched={0} /></SearchLine>}
         {nameCollision && !destination && (
           <SearchLine role="status" data-slot="name-filter-note">
             <span>{t("lists.filteredByName")}</span>

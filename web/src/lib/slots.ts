@@ -264,7 +264,7 @@ type ClientLine =
 
 /** A slot's tile's last line: its default route's, but its VPN Client's after a pick out, and a tunnel that carries a route with no
  * handshake, connecting and then not connected, in place of where its default settled. */
-type SlotLine = RouteLine | ClientLine | { kind: "connecting" } | { kind: "notConnected" }
+type SlotLine = RouteLine | ClientLine | { kind: "connecting"; server: ServerView | null } | { kind: "notConnected" }
 
 /** What a route's line reads beside the route: whether an Exit pick of it is out, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
  * last over what it shows included), and how many servers the source, group or All servers its Exit is resolves to, null when its
@@ -300,7 +300,10 @@ export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
   if (client) return client
   switch (line.kind) {
     case "switching": case "checking": case "ownerEmpty": case "ownerOffline": case "failed": return line
-    case "readingServer": case "serverUnread": case "unplaced": case "on": return unestablished(slot) ? { kind: f.connecting ? "connecting" : "notConnected" } : line
+    case "readingServer": case "serverUnread": case "unplaced": case "on":
+      return unestablished(slot)
+        ? (f.connecting ? { kind: "connecting", server: line.kind === "on" ? line.server : null } : { kind: "notConnected" })
+        : line
   }
 }
 

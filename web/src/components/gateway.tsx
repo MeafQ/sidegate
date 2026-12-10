@@ -9,7 +9,7 @@
  * Worst-case fit: the popover's status words go under the name past its 18rem; the card's boxes wrap. */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { PowerIcon, Settings2Icon } from "lucide-react"
+import { Settings2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -18,6 +18,7 @@ import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tip } from "@/components/card"
 import { BoxMark, BusyButton, DraftActions, NoAnswerRetry, TickBox } from "@/components/commit"
+import { DeleteButton } from "@/components/delete-dialog"
 import { EntityMark } from "@/components/entity"
 import { ExitMenu } from "@/components/exit-menu"
 import { type Read } from "@/components/page"
@@ -61,12 +62,7 @@ export function TurnOffGateway({ gateway, className }: { gateway: GatewayOn; cla
   }
   return (
     <>
-      <Tip lines={[{ words: t("gateway.turnOff") }]}>
-        <Button ref={trigger} size="icon" variant="ghost" aria-label={t("gateway.turnOff")} aria-haspopup="dialog" aria-disabled={busy || undefined}
-          className={cn("text-muted-foreground hover:text-foreground shrink-0", className)} onClick={() => { if (!busy) setAsked("open") }}>
-          <PowerIcon />
-        </Button>
-      </Tip>
+      <DeleteButton ref={trigger} surface="tile" name={t("gateway.title")} tip={t("gateway.turnOff")} label={t("gateway.turnOff")} disabled={busy} className={className} onDelete={() => { if (!busy) setAsked("open") }} />
       <AlertDialog open={asked !== null} onOpenChange={(open) => { if (!turning) setAsked(open ? "open" : null) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
