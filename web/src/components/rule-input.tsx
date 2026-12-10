@@ -200,7 +200,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
         const canMove = elsewhere !== null && !row.full && onMoveRef !== undefined
         const isArmed = armed === row.value && elsewhere !== null
         const aside = isArmed ? (
-          <span className="flex shrink-0 items-center gap-1.5 pl-3">
+          <span className="-my-1 flex shrink-0 items-center gap-1.5 pl-3">
             <Quiet className="whitespace-nowrap">Move from rule {elsewhere.n}?</Quiet>
             <Button type="button" size="xs" variant="outline"
               onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}

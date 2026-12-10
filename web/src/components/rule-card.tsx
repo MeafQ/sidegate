@@ -266,11 +266,11 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
   }
   return (
     <div ref={(el) => { root.current = el; if (typeof ref === "function") ref(el); else if (ref) ref.current = el }} {...anchor} data-slot="match-box" data-needs={needs || undefined}
-      className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", needs && NEEDS, className)}>
+      className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", needs && NEEDS, className)}>
       {sorted.length === 0 ? (
         <PopoverTrigger asChild>
           <button type="button" data-part="matches" aria-label={`Matches of rule ${n}`} aria-disabled={locked || undefined}
-            className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex min-h-10 w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
+            className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
             <span className="truncate">Add domains, IPs, or rulesets…</span>
             <PlusIcon aria-hidden className="size-3.5 shrink-0" />
           </button>
