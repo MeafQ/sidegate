@@ -1,9 +1,17 @@
 name: ci
 on:
-  # Branches only: a tag runs these through release.yml.
+  # Code pushes and PRs only (skip pure doc edits); tags run this via release.yml.
   push:
     branches: ["**"]
+    paths-ignore:
+      - "README.md"
+      - "README.ru.md"
+      - "docs/**"
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "README.ru.md"
+      - "docs/**"
   # release.yml runs these before it publishes anything.
   workflow_call:
 permissions:
