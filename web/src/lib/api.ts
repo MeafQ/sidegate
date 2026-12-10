@@ -475,6 +475,9 @@ export const actions = {
 export const GATEWAY_RESTART = control("gateway-restart")
 export const updateControls = { update: control("update"), check: control("update-check"), release: control("release") } as const
 
+/** UniFi OS console's root, opened in a new tab from the top bar. */
+export const UNIFI_HOME = "/"
+
 /** Network's Settings root, where UniFi edits routes and makes API keys. The exact pages aren't verified, and firmware moves them,
  * so the slot boxes and Settings' UniFi card both open the root. */
 export const UNIFI_SETTINGS = "/network/default/settings"

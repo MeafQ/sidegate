@@ -391,6 +391,7 @@ export const ru = {
   "shell.theme.dark": "Тёмная",
   "shell.theme.system": "Системная",
   "shell.language": "Язык",
+  "shell.openUnifi": "Открыть UniFi",
   "shell.wan": "WAN",
   "shell.wanDown": "WAN недоступен",
   "shell.wanState.down": "Недоступен",

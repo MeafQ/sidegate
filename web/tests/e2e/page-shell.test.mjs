@@ -1627,4 +1627,23 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       }
     }
   })
+
+  test("the top bar holds an external UniFi link that opens the console root in a new tab and fits on a 360 px phone", async () => {
+    for (const width of [360, 1280]) {
+      const { page, close } = await open("", { width })
+      try {
+        const header = page.locator("[data-slot=main] > header")
+        const link = header.getByRole("link", { name: "Open UniFi (opens in new tab)", exact: true })
+        await link.waitFor()
+        assert.equal(await link.getAttribute("href"), "/")
+        assert.equal(await link.getAttribute("target"), "_blank")
+        assert.equal(await link.getAttribute("rel"), "noreferrer")
+        assert.equal((await link.innerText()).trim(), "UniFi")
+        const [hb, lb] = [await header.boundingBox(), await link.boundingBox()]
+        assert.ok(lb.x >= hb.x && lb.x + lb.width <= hb.x + hb.width + 1, `fits inside header at ${width} px`)
+      } finally {
+        await close()
+      }
+    }
+  })
 })

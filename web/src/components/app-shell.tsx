@@ -12,7 +12,7 @@ import { GlobeIcon, GlobeOffIcon, LanguagesIcon, LogInIcon, MenuIcon, MinusIcon,
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { ActionCard, Fact, type Line } from "@/components/card"
+import { ActionCard, ExternalLink, Fact, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
@@ -21,7 +21,7 @@ import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
-import { signIn } from "@/lib/api"
+import { signIn, UNIFI_HOME } from "@/lib/api"
 import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { LOCALES, t, type Locale } from "@/lib/i18n"
@@ -403,6 +403,9 @@ export function AppShell() {
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}
             <LanguageMenu />
             <ModeToggle />
+            <Button asChild variant="outline" className="shrink-0">
+              <ExternalLink href={UNIFI_HOME} label={t("shell.openUnifi")}>UniFi</ExternalLink>
+            </Button>
           </span>
         </header>
         <ConnectionBanner {...live} />

@@ -390,6 +390,7 @@ export const en = {
   "shell.theme.dark": "Dark",
   "shell.theme.system": "System",
   "shell.language": "Language",
+  "shell.openUnifi": "Open UniFi",
   "shell.wan": "WAN",
   "shell.wanDown": "WAN down",
   "shell.wanState.down": "Down",
