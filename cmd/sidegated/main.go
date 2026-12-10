@@ -2,7 +2,7 @@
 // proxy exit.
 //
 //	sidegated serve        what sidegated.service runs
-//	sidegated close-gates --run-dir DIR  the core unit's ExecStopPost; downs our pxa links
+//	sidegated close-gates --run-dir DIR  the core unit's ExecStopPost; downs our pxa links and the host's rule
 //	sidegated status       what is installed, then GET /api/state over the daemon socket
 //	sidegated install [--bundle TARBALL] [--api-key-stdin] [--yes]
 //	sidegated upgrade --bundle TARBALL [--yes] [--expect RELEASE] [--restarts-core=yes|no] [--lock-fd N] [--outcome FILE]

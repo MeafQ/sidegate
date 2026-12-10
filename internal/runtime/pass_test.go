@@ -169,7 +169,10 @@ func saveOf(spec kernelSpec, tool string) string {
 		}
 	}
 	for _, table := range tables {
-		refs := slices.DeleteFunc(slices.Clone(ownedChains), func(ref chainRef) bool { return ref.tool != tool || ref.table != table })
+		refs := slices.DeleteFunc(slices.Clone(ownedChains), func(ref chainRef) bool {
+			_, held := spec.chains[ref]
+			return ref.tool != tool || ref.table != table || !held
+		})
 		fmt.Fprintf(&b, "*%s\n", table)
 		for _, ref := range refs {
 			fmt.Fprintf(&b, ":%s - [0:0]\n", ref.chain)

@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,16 +99,19 @@ type Plan struct {
 	servers    map[domain.ServerRef]domain.Server
 	pasted     map[domain.ServerRef]bool
 	removals   []domain.Slot
+	host       domain.HostScope // Whose connections the host slot takes, when the plan holds it.
 }
 
 // NewPlan checks that every selection has a server, that every passage has a deadline and somewhere to
 // stay other than the selection's own server, that every rule holds a list, and that no two slots share
-// an ID, ordinal, or port. A move's server needs no server in the plan: a rotated prior's closure is no
+// an ID, ordinal, or port. Of the slots, one at most is the host's, on HostAllocation and with no keys;
+// every other is a VPN Client's, with its tunnel, its keys and its peer port. A move's server needs no server in the plan: a rotated prior's closure is no
 // longer in the catalogue, and the Worker's drain map holds it for the same 30 s. An empty plan with
 // removals is uninstall's teardown.
 func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef]domain.Server,
 	removals []domain.Slot) (Plan, error) {
 	ids, ordinals, ports := map[domain.SlotID]bool{}, map[uint8]bool{}, map[uint16]bool{}
+	hosted := false
 	copied := make([]SlotTarget, 0, len(slots))
 	for _, t := range slots {
 		a := t.Slot.Allocation
@@ -116,6 +120,14 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 			return Plan{}, fmt.Errorf("slot %q is malformed or repeated", t.Slot.ID)
 		case ordinals[a.Ordinal]:
 			return Plan{}, fmt.Errorf("slot %s: ordinal %d is taken", t.Slot.ID, a.Ordinal)
+		case a.Host && hosted:
+			return Plan{}, fmt.Errorf("slot %s: a plan holds one host slot at most", t.Slot.ID)
+		case a.Host && (!hostAllocation(a) || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
+			return Plan{}, fmt.Errorf("slot %s: a host slot is on ordinal %d and port %d alone, with nothing of a VPN Client's",
+				t.Slot.ID, domain.HostOrdinal, domain.HostTPROXYPort)
+		case a.Host && ports[a.TPROXYPort]:
+			return Plan{}, fmt.Errorf("slot %s: port %d is taken", t.Slot.ID, a.TPROXYPort)
+		case a.Host:
 		case a.PeerListenPort == 0 || a.TPROXYPort == 0 || a.PeerListenPort == a.TPROXYPort ||
 			ports[a.PeerListenPort] || ports[a.TPROXYPort]:
 			return Plan{}, fmt.Errorf("slot %s: ports %d/%d are missing or taken", t.Slot.ID, a.PeerListenPort, a.TPROXYPort)
@@ -125,7 +137,10 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 			return Plan{}, fmt.Errorf("slot %s: missing WireGuard keys", t.Slot.ID)
 		}
 		ids[t.Slot.ID], ordinals[a.Ordinal] = true, true
-		ports[a.PeerListenPort], ports[a.TPROXYPort] = true, true
+		ports[a.TPROXYPort], hosted = true, hosted || a.Host
+		if !a.Host {
+			ports[a.PeerListenPort] = true
+		}
 		rules := map[domain.RuleID]bool{}
 		for _, r := range t.Rules {
 			switch {
@@ -150,6 +165,62 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 		}
 	}
 	return Plan{generation: generation, slots: copied, servers: maps.Clone(servers), removals: slices.Clone(removals)}, nil
+}
+
+// hostAllocation says a is HostAllocation, whatever a pass last read of its route.
+func hostAllocation(a domain.Allocation) bool {
+	a.Unrouted = false
+	return a == domain.HostAllocation()
+}
+
+// WithHost is p with whose connections its host slot takes. A plan with no host slot takes none.
+func (p Plan) WithHost(scope domain.HostScope) Plan {
+	p.host = scope
+	return p
+}
+
+// HostScope is whose connections the plan's host slot takes.
+func (p Plan) HostScope() domain.HostScope { return p.host }
+
+// passwdFile names each user the host slot's scope takes. Tests point it at a file of their own.
+var passwdFile = "/etc/passwd"
+
+// hostOwners is whose connections the plan's host slot takes, as passwdFile names its scope's users on
+// this pass: a user the gateway lacks is skipped, and root is never one. A plan with no host slot takes
+// none. A passwd that can't be read takes none of its users, and says why.
+func (p Plan) hostOwners() (hostOwners, error) {
+	if !slices.ContainsFunc(p.slots, func(t SlotTarget) bool { return t.Slot.Allocation.Host }) {
+		return hostOwners{}, nil
+	}
+	var o hostOwners
+	if p.host.OS {
+		o.gid = hostGID
+	}
+	users := p.host.Users()
+	if len(users) == 0 {
+		return o, nil
+	}
+	passwd, err := os.ReadFile(passwdFile)
+	if err != nil {
+		return o, fmt.Errorf("host slot: its users are unread: %w", err)
+	}
+	o.uids = passwdUIDs(passwd, users)
+	return o, nil
+}
+
+// passwdUIDs is the uid of each of users that passwd holds, in passwd's order, root's never.
+func passwdUIDs(passwd []byte, users []string) []uint32 {
+	var uids []uint32
+	for _, line := range lines(passwd) {
+		fields := strings.Split(line, ":")
+		if len(fields) < 3 || !slices.Contains(users, fields[0]) {
+			continue
+		}
+		if uid, err := strconv.ParseUint(fields[2], 10, 32); err == nil && uid != 0 {
+			uids = append(uids, uint32(uid))
+		}
+	}
+	return uids
 }
 
 // WithPasted is p with the servers the owner pasted, which may dial the LAN. Every other server is a
@@ -201,20 +272,20 @@ func (p Plan) Pasted() []domain.ServerRef {
 	return slices.DeleteFunc(p.probes(), func(ref domain.ServerRef) bool { return !p.pasted[ref] })
 }
 
-// closing names the links this plan closes as of now: every slot's that may not be up, given what
+// closing names the gates this plan closes as of now: every slot's that may not be up, given what
 // readback last showed, and every removal's. A later pass opens only what the move asked for, since
 // a prior past its deadline no longer counts as passing.
 func (p Plan) closing(now time.Time, landed map[domain.SlotID]slotShown) []string {
-	var links []string
+	var gates []string
 	for _, t := range p.slots {
 		if !t.mayBeUp(now, landed[t.Slot.ID]) {
-			links = append(links, linkName(t.Slot.Allocation))
+			gates = append(gates, gateName(t.Slot.Allocation))
 		}
 	}
 	for _, r := range p.removals {
-		links = append(links, linkName(r.Allocation))
+		gates = append(gates, gateName(r.Allocation))
 	}
-	return links
+	return gates
 }
 
 // nextDeadline is when the earliest passage in this plan ends. A bridge closes then, and a move
@@ -246,12 +317,12 @@ func (p Plan) probes() []domain.ServerRef {
 	})
 }
 
-// Phase is what the pass's final sample of a slot's pxa link showed.
+// Phase is what the pass's final sample of a slot's gate showed: its pxa link, or the host's rule.
 type Phase uint8
 
 const (
 	Closed  Phase = iota // Absent, down, or not in our group.
-	Ready                // Ours and up.
+	Ready                // Ours and up: the host's rule in place.
 	Unknown              // The sample wasn't whole.
 )
 
@@ -263,7 +334,7 @@ type SlotReport struct {
 	Applied            domain.Selection                   // The default route's.
 	Rules              map[domain.RuleID]domain.Selection // Each rule's. A down one the core drops is DownBlocked.
 	AppliedDigests     map[domain.RuleID]string           // The list each rule holds in the core.
-	NetworkEstablished bool
+	NetworkEstablished bool                               // A VPN Client's handshake is fresh, or the host's gate is open.
 	CoreEpoch          domain.CoreEpoch
 	ErrorCode          string
 	FlowsClosed        []domain.EventID // The closes this Worker has spent, of those the plan names for the slot.
@@ -471,7 +542,7 @@ func Open(options Options) (*Worker, error) {
 	case options.DataDir == "" || options.RunDir == "":
 		return nil, errors.New("runtime needs a data dir and a run dir")
 	}
-	g := &gates{write: writeLink}
+	g := &gates{write: writeLink, rule: writeHostRule}
 	w := &Worker{
 		core:     newXray(options),
 		kernel:   &kernel{gateLock: gateLock(options.RunDir), gates: g},
@@ -772,6 +843,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		}
 	}
 
+	owners, ownersErr := plan.hostOwners()
 	spec := w.kernel.render(plan.kernel(func(SlotTarget) bool { return false }, !cp.empty()))
 	have := w.kernel.observe(ctx, spec)
 	core := coreObservation{readErr: adoptErr}
@@ -780,7 +852,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	read := time.Now()
 	kernelBlind, coreBlind := w.kernelRead.expired(have.readErr, read), w.coreRead.expired(core.readErr, read)
-	problems := []error{judgeErr, have.readErr, core.readErr}
+	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr}
 	if kernelBlind || coreBlind {
 		problems = append(problems, fmt.Errorf("every gate closed: state unread for over %s", readBound))
 	}
@@ -788,7 +860,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		return slices.ContainsFunc(cp.Slots, func(s coreSlot) bool { return s.ID == t.Slot.ID })
 	}
 	gateOf := func(t SlotTarget) gate {
-		link := linkName(t.Slot.Allocation)
+		a := t.Slot.Allocation
+		up, _ := have.gate(a)
 		kernelRead := have.readErr == nil
 		// A slot an add failed on is read, whatever its tags say: nothing may be bound behind them.
 		refuted := c.view.claim(t.Slot.ID) == claimRefuted
@@ -796,8 +869,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		// A pass can outlast a deadline, so the deadline is read when the gate is.
 		at := time.Now()
 		return gate{
-			up: have.links[link].up, wanted: wanted(t), blind: kernelBlind || coreBlind, coreRead: coreRead || refuted, kernelRead: kernelRead,
-			ingress: kernelRead && slices.Contains(have.rules, ingressRule(link)), passed: coreRead && passedNow(t, core, at), routine: routine,
+			up: up, wanted: wanted(t), blind: kernelBlind || coreBlind, coreRead: coreRead || refuted, kernelRead: kernelRead,
+			ingress: kernelRead && (a.Host || slices.Contains(have.rules, ingressRule(linkName(a)))), passed: coreRead && passedNow(t, core, at), routine: routine,
 			onInstalled: coreRead && onInstalled(t, core, at, routine), moving: t.moving(at), stays: t.mayBeUp(at, w.gates.vouches(t.Slot.ID)),
 			plumbed: kernelRead && ready(spec, have, t.Slot.ID), settled: now.Sub(w.drifted[t.Slot.ID]) >= w.poll,
 		}
@@ -811,7 +884,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// spare the gateway's own addresses as the newest kernel read names them.
 	wantOf := func(open func(SlotTarget) bool) kernelWant {
 		want := plan.kernel(open, !cp.empty() || core.Running || core.readErr != nil)
-		want.local = have.local
+		want.local, want.owners = have.local, owners
 		return want
 	}
 	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).keep() }))
@@ -849,7 +922,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// A slot an add failed on closes in this pass, whatever its last read showed.
 	for _, t := range plan.slots {
 		if c.view.claim(t.Slot.ID) == claimRefuted {
-			problems = append(problems, w.gates.close(linkName(t.Slot.Allocation)))
+			problems = append(problems, w.gates.close(gateName(t.Slot.Allocation)))
 		}
 	}
 	links, err := w.kernel.sample()
@@ -922,7 +995,7 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 	var errs []error
 	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
 		due := func() []domain.EventID {
-			up := have.links[linkName(a)].up
+			up, _ := have.gate(a)
 			ops := landed(up && v.claim(id) == claimShown, !up && v.since == nil && v.read != nil)
 			return slices.DeleteFunc(ops, func(op domain.EventID) bool { return w.flowsClosed[id][op] >= closeTries })
 		}
@@ -1179,7 +1252,7 @@ func (w *Worker) observeChecks(plan Plan, wanted func(SlotTarget) bool, routing 
 // shows ours. A sample that wasn't whole records nothing.
 func (w *Worker) sampled(plan Plan, links map[string]linkSample) {
 	for _, t := range plan.slots {
-		if l := links[linkName(t.Slot.Allocation)]; l.ours {
+		if l := links[gateName(t.Slot.Allocation)]; l.ours {
 			w.backoff.gated(t.Slot.ID, l.up)
 		}
 	}
@@ -1189,8 +1262,8 @@ func (w *Worker) sampled(plan Plan, links map[string]linkSample) {
 // stopped short of is unknown, and records nothing.
 func (w *Worker) gated(plan Plan, have kernelObs) {
 	for _, t := range plan.slots {
-		if l, read := have.links[linkName(t.Slot.Allocation)]; read {
-			w.backoff.gated(t.Slot.ID, l.up)
+		if up, read := have.gate(t.Slot.Allocation); read {
+			w.backoff.gated(t.Slot.ID, up)
 		}
 	}
 }
@@ -1291,7 +1364,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 			applied = v.read.Applied[t.Slot.ID]
 		}
 		phase := Unknown
-		if l := links[linkName(t.Slot.Allocation)]; links != nil && (!l.ours || !l.up) {
+		if l := links[gateName(t.Slot.Allocation)]; links != nil && (!l.ours || !l.up) {
 			phase = Closed
 		} else if links != nil && shown {
 			phase = Ready
@@ -1300,16 +1373,20 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		if server, serving := t.Selection.Server(); serving && refused[server] {
 			code = ErrorCodeServerRefused
 		}
+		established := tunnelAlive(have.links[linkName(t.Slot.Allocation)], report.At)
+		if t.Slot.Allocation.Host {
+			established = have.hostUp
+		}
 		report.Slots = append(report.Slots, SlotReport{
 			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase,
 			Applied: applied.routes[""], Rules: applied.rulesOn(), AppliedDigests: applied.digests(),
 			CoreEpoch: epoch, ErrorCode: code,
-			NetworkEstablished: tunnelAlive(have.links[linkName(t.Slot.Allocation)], report.At),
+			NetworkEstablished: established,
 			FlowsClosed:        w.spentCloses(t.Slot.ID),
 		})
 	}
 	for _, r := range plan.removals {
-		if _, ok := have.links[linkName(r.Allocation)]; !ok && have.readErr == nil {
+		if have.readErr == nil && !have.holds(r.Allocation) {
 			report.Deleted = append(report.Deleted, r.ID)
 		}
 	}
@@ -1391,14 +1468,15 @@ func lockWithin(ctx context.Context, path string, within time.Duration) (*os.Fil
 
 func gateLock(runDir string) string { return filepath.Join(runDir, "gates.lock") }
 
-// CloseGates is the core unit's stop hook. It sets every pxa link of ours down,
-// so a core that stops or crashes while the daemon is down never leaves a gate
-// open with no listener behind it, and takes away the sockets the core leaves,
-// which would keep the next start from binding; it touches nothing else. It is
-// idempotent and safe to run concurrently with a Worker, which re-verifies and
-// reopens after the core is back. It closes at once, whatever anyone holds, then
-// closes again under the gate lock in runDir, so a Worker that confirmed the core
-// just before it died has its link up closed too.
+// CloseGates is the core unit's stop hook. It sets every pxa link of ours down and
+// deletes the host's rule, so a core that stops or crashes while the daemon is down
+// never leaves a gate open with no listener behind it: the gateway's own traffic
+// then leaves by the WAN, as it would with no host slot. It also takes away the
+// sockets the core leaves, which would keep the next start from binding; it touches
+// nothing else. It is idempotent and safe to run concurrently with a Worker, which
+// re-verifies and reopens after the core is back. It closes at once, whatever anyone
+// holds, then closes again under the gate lock in runDir, so a Worker that confirmed
+// the core just before it died has its gate up closed too.
 func CloseGates(ctx context.Context, runDir string) error {
 	k := &kernel{gateLock: gateLock(runDir)}
 	return errors.Join(k.closeAll(ctx), removeSockets(coreSockets(runDir)))

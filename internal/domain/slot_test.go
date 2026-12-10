@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +207,51 @@ func TestATimedIntentReturnsElsewhereAtASetTime(t *testing.T) {
 	back.Exit = GroupExit("g")
 	if r, _ := intent.Revert(); r.Exit != BlockExit() {
 		t.Error("the intent shares the Revert it was built from")
+	}
+}
+
+// The host slot sits past every VPN Client's ordinal and port, so it neither takes one nor is handed one.
+func TestTheHostSlotIsNoClientsAllocation(t *testing.T) {
+	host := HostAllocation()
+	if !host.Host || host.Ordinal != 9 || host.TPROXYPort != 12349 {
+		t.Fatalf("host allocation = %+v", host)
+	}
+	if host.Tunnel.IsValid() || host.PeerListenPort != 0 || host.Keys != (SlotKeys{}) || host.NetworkID != "" {
+		t.Fatalf("the host slot holds a client's resources: %+v", host)
+	}
+	taken := []Allocation{host}
+	for range MaxSlots {
+		a, err := Allocate(taken, nil, SlotKeys{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Host || a.Ordinal > MaxSlots || a.TPROXYPort == HostTPROXYPort {
+			t.Fatalf("Allocate handed a client %+v", a)
+		}
+		taken = append(taken, a)
+	}
+	if _, err := Allocate(taken, nil, SlotKeys{}); !errors.Is(err, ErrNoAllocation) {
+		t.Fatalf("a ninth client got %v, want ErrNoAllocation", err)
+	}
+}
+
+func TestAHostScopeNamesItsTiersUsers(t *testing.T) {
+	if (HostScope{}).Any() || len((HostScope{}).Users()) != 0 {
+		t.Fatal("an empty scope takes something")
+	}
+	if !(HostScope{OS: true}).Any() || len((HostScope{OS: true}).Users()) != 0 {
+		t.Fatal("the OS tier is a group, not users")
+	}
+	apps, protect := (HostScope{Apps: true}).Users(), (HostScope{Protect: true}).Users()
+	if len(apps) != 22 || !slices.Contains(apps, "_apt") || slices.Contains(apps, "unifi-protect") {
+		t.Fatalf("apps = %v", apps)
+	}
+	if !slices.Equal(protect, []string{"unifi-protect", "unifi-protect-ai"}) {
+		t.Fatalf("protect = %v", protect)
+	}
+	for _, u := range (HostScope{Apps: true, Protect: true, OS: true}).Users() {
+		if u == "root" {
+			t.Fatal("a tier names root")
+		}
 	}
 }

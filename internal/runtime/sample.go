@@ -15,8 +15,20 @@ type linkSample struct{ up, ours bool }
 // sysNet directory instead.
 var linkDump = dumpLinks
 
-// sample is the final sample: every link from one dump, after the pass's last write.
-func (k *kernel) sample() (map[string]linkSample, error) { return linkDump() }
+// sample is the final sample, after the pass's last write: every link from one dump, and the host's gate
+// from one more under hostGate, ours and up while hostRule is in place.
+func (k *kernel) sample() (map[string]linkSample, error) {
+	links, err := linkDump()
+	if err != nil {
+		return nil, err
+	}
+	up, err := readHostRule()
+	if err != nil {
+		return nil, err
+	}
+	links[hostGate] = linkSample{up: up, ours: true}
+	return links, nil
+}
 
 // Netlink's numbers this parse reads (linux/netlink.h, linux/rtnetlink.h, linux/if_link.h).
 const (
@@ -31,44 +43,58 @@ const (
 	iflaGroup    = 27
 )
 
-// parseLinkDump reads an RTM_GETLINK dump as NetlinkRIB returns it. Three dumps are no sample: one
-// with a message marked NLM_F_DUMP_INTR, since the link list changed between its batches; one with an
-// error message; and one that doesn't end on an NLMSG_DONE whose status is zero or more. NetlinkRIB
-// stops at NLMSG_DONE whatever its status says, so the status is read here.
+// parseLinkDump reads an RTM_GETLINK dump as NetlinkRIB returns it, by walkDump's rules.
 func parseLinkDump(dump []byte) (map[string]linkSample, error) {
 	links := map[string]linkSample{}
+	err := walkDump("link dump", dump, rtmNewLink, func(body []byte) error {
+		name, l, err := parseLink(body)
+		if err == nil {
+			links[name] = l
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return links, nil
+}
+
+// walkDump calls each with the body of every message of kind in an rtnetlink dump as NetlinkRIB
+// returns it. Three dumps are no read: one with a message marked NLM_F_DUMP_INTR, since what it lists
+// changed between its batches; one with an error message; and one that doesn't end on an NLMSG_DONE
+// whose status is zero or more. NetlinkRIB stops at NLMSG_DONE whatever its status says, so the status
+// is read here. what names the dump in errors.
+func walkDump(what string, dump []byte, kind uint16, each func(body []byte) error) error {
 	order := binary.NativeEndian
 	for len(dump) > 0 {
 		if len(dump) < nlmsgHeader {
-			return nil, errors.New("link dump: a message shorter than its header")
+			return errors.New(what + ": a message shorter than its header")
 		}
 		size := int(order.Uint32(dump))
-		kind, flags := order.Uint16(dump[4:]), order.Uint16(dump[6:])
+		got, flags := order.Uint16(dump[4:]), order.Uint16(dump[6:])
 		if size < nlmsgHeader || size > len(dump) {
-			return nil, fmt.Errorf("link dump: a message of %d bytes in %d", size, len(dump))
+			return fmt.Errorf("%s: a message of %d bytes in %d", what, size, len(dump))
 		}
 		body := dump[nlmsgHeader:size]
 		if flags&nlmFDumpIntr != 0 {
-			return nil, errors.New("link dump: interrupted, the links changed while it ran")
+			return errors.New(what + ": interrupted, what it lists changed while it ran")
 		}
-		switch kind {
+		switch got {
 		case nlmsgDone:
 			if len(body) < 4 || int32(order.Uint32(body)) < 0 {
-				return nil, errors.New("link dump: ended on an error")
+				return errors.New(what + ": ended on an error")
 			}
-			return links, nil
+			return nil
 		case nlmsgError:
-			return nil, errors.New("link dump: an error message")
-		case rtmNewLink:
-			name, l, err := parseLink(body)
-			if err != nil {
-				return nil, err
+			return errors.New(what + ": an error message")
+		case kind:
+			if err := each(body); err != nil {
+				return err
 			}
-			links[name] = l
 		}
 		dump = dump[min(align4(size), len(dump)):]
 	}
-	return nil, errors.New("link dump: no NLMSG_DONE")
+	return errors.New(what + ": no NLMSG_DONE")
 }
 
 // parseLink reads one RTM_NEWLINK body: its ifinfomsg, then its attributes.

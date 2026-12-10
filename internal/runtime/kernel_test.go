@@ -92,7 +92,7 @@ func TestForeignFlushRewritesOnlyOurChainAndClosesNothingItCanRepair(t *testing.
 	k := &kernel{}
 	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}})
 	have := observed(spec)
-	mangle := ownedChains[1]
+	mangle := manglePrerouting
 	delete(have.jumps, mangle)
 	have.rules = have.rules[1:]
 
@@ -118,7 +118,7 @@ func TestMisplacedOrDuplicatedJumpIsReinsertedFirst(t *testing.T) {
 	k := &kernel{}
 	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}})
 	have := observed(spec)
-	have.jumps[ownedChains[1]] = []int{1, 3}
+	have.jumps[manglePrerouting] = []int{1, 3}
 	got := diff(spec, have)
 	if len(got) != 1 {
 		t.Fatalf("changes %v", kinds(got))
@@ -156,7 +156,7 @@ func egressGuard(tunnel string) []string {
 func TestEachSlotsTunnelLeavesOnlyByAClientOrLoopback(t *testing.T) {
 	k := &kernel{}
 	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), labPlumbing(2, false)}})
-	output := ownedChains[3]
+	output := filterOutput
 	chain := spec.chains[output]
 	for _, tunnel := range []string{"10.70.1.0/30", "10.70.2.0/30"} {
 		if !containsRun(chain, egressGuard(tunnel)) {
@@ -177,7 +177,7 @@ func TestEachSlotsTunnelLeavesOnlyByAClientOrLoopback(t *testing.T) {
 func TestASlotIsNotReadyWithoutItsEgressGuard(t *testing.T) {
 	k := &kernel{}
 	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), labPlumbing(2, true)}})
-	output := ownedChains[3]
+	output := filterOutput
 	for _, line := range egressGuard("10.70.1.0/30") {
 		have := observed(spec)
 		i := slices.Index(have.chains[output], line)
@@ -249,17 +249,17 @@ COMMIT
 COMMIT
 `
 	chains, jumps := parseSave([]byte(save), "iptables")
-	mangle := ownedChains[1]
+	mangle := manglePrerouting
 	if !slices.Equal(chains[mangle], []string{"-A sidegate-prerouting -i pxa1 -j DROP"}) {
 		t.Errorf("mangle chain %q", chains[mangle])
 	}
 	if !slices.Equal(jumps[mangle], []int{1}) {
 		t.Errorf("mangle jumps %v, want [1]", jumps[mangle])
 	}
-	if _, ok := chains[ownedChains[2]]; ok {
+	if _, ok := chains[filterInput]; ok {
 		t.Error("filter chain reported without a declaration")
 	}
-	if _, ok := chains[ownedChains[0]]; ok {
+	if _, ok := chains[rawPrerouting]; ok {
 		t.Error("raw chain reported for a table iptables-save did not print")
 	}
 	if v6, _ := parseSave([]byte(save), "ip6tables"); len(v6) != 0 {
@@ -553,7 +553,7 @@ func TestOneLinksFailureStopsOnlyWhatDependsOnIt(t *testing.T) {
 
 func TestWhileTheCoreRunsOnlyRootReachesItsListeners(t *testing.T) {
 	k := &kernel{}
-	output := ownedChains[3]
+	output := filterOutput
 	probesOnly := k.render(kernelWant{core: true})
 	if want := markGuard("iptables", nil); !slices.Equal(probesOnly.chains[output], want) {
 		t.Errorf("a core with no slots guards %q, want its marks' guard alone: its API and probe are sockets only root reaches", probesOnly.chains[output])

@@ -28,7 +28,9 @@ import (
 // and using the same tools UniFi provisions with keeps us on its backend. Links,
 // rules, and peers could use netlink, but a second mechanism would add a
 // dependency and code for a few calls per pass; the steady-state pass is a
-// handful of short execs plus /sys and /proc reads.
+// handful of short execs plus /sys and /proc reads. Gates are the exception:
+// every gate write is a syscall, a link's flag by ioctl and the host's rule by
+// raw rtnetlink (hostrule.go), so nothing wedged can hold one open.
 
 const (
 	linkPrefix = "pxa"
@@ -60,7 +62,25 @@ const (
 	localTable  = 100
 	markPref    = 99
 	ingressPref = 100 // Unmarked packets from a pxa link: unreachable, never WAN.
+	// hostConntrackMark is the connmark bit the host's mangle OUTPUT sets on a new connection of a user it
+	// takes, so the connection's every original packet is taken, whoever sends it later. It is clear of
+	// the low 16 bits of the packet marks above.
+	hostConntrackMark = 0x400
+	// hostRouteMark is the packet mark of such a packet, under markMask, which hostRule routes to table
+	// 100 while the host's gate is open. UniFi's mangle OUTPUT then still sets its own bits above it.
+	hostRouteMark = 0x1fd
+	// hostRulePref is hostRule's preference, before markRule.
+	hostRulePref = 98
+	// hostGID is the group of unifi-core.service, which the OS tier takes.
+	hostGID = domain.HostGID
 )
+
+// hostFlowMark is the host slot's flowMark, on the core's host inbound.
+var hostFlowMark = flowMark(domain.HostAllocation())
+
+// hostGate names the host slot's gate wherever a pxa link names a VPN Client slot's. No link can take
+// the name: every one of ours starts with linkPrefix.
+const hostGate = "host"
 
 // Rules and routes are read with `ip -N`, so a name in /etc/iproute2 for our
 // protocol, table, or scope changes nothing we read. It numbers rule and route
@@ -81,16 +101,20 @@ type chainRef struct{ tool, table, builtin, chain string }
 // guards says the chain holds the core's guards, coreGuard and markGuard: it is a family's filter OUTPUT.
 func (r chainRef) guards() bool { return r.table == "filter" && r.builtin == "OUTPUT" }
 
-var ownedChains = []chainRef{
-	{"iptables", "raw", "PREROUTING", "sidegate-prerouting"},
-	{"iptables", "mangle", "PREROUTING", "sidegate-prerouting"},
-	{"iptables", "filter", "INPUT", "sidegate-input"},
-	{"iptables", "filter", "OUTPUT", "sidegate-output"},
+var (
+	rawPrerouting    = chainRef{"iptables", "raw", "PREROUTING", "sidegate-prerouting"}
+	manglePrerouting = chainRef{"iptables", "mangle", "PREROUTING", "sidegate-prerouting"}
+	// mangleOutput takes the host slot's users' connections. Nothing else is in it.
+	mangleOutput = chainRef{"iptables", "mangle", "OUTPUT", "sidegate-output"}
+	filterInput  = chainRef{"iptables", "filter", "INPUT", "sidegate-input"}
+	filterOutput = chainRef{"iptables", "filter", "OUTPUT", "sidegate-output"}
 	// WireGuard listens on the IPv6 wildcard too, so the LAN could reach a pxa
 	// port over IPv6 without this.
-	{"ip6tables", "filter", "INPUT", "sidegate-input"},
-	{"ip6tables", "filter", "OUTPUT", "sidegate-output"},
-}
+	filterInput6  = chainRef{"ip6tables", "filter", "INPUT", "sidegate-input"}
+	filterOutput6 = chainRef{"ip6tables", "filter", "OUTPUT", "sidegate-output"}
+)
+
+var ownedChains = []chainRef{rawPrerouting, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6}
 
 // kernelWant is what the kernel should hold.
 type kernelWant struct {
@@ -98,7 +122,24 @@ type kernelWant struct {
 	retired []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
 	core    bool         // The core may be running, so its loopback listeners need the owner guard.
 	local   []netip.Addr // The gateway's own addresses, as the last kernel read named them.
+	owners  hostOwners   // Whose connections the host slot takes, when it is planned.
 }
+
+// hostOwners is whose connections the host slot takes: users by uid, and a group by gid, zero for none.
+// Root is never one of them, whatever these hold: render drops uid 0 and gid 0.
+type hostOwners struct {
+	uids []uint32
+	gid  uint32
+}
+
+// claims is the owners render may write a claim for: the uids sorted, once each, and none of them, nor
+// the gid, root's.
+func (o hostOwners) claims() hostOwners {
+	uids := slices.Compact(slices.Sorted(slices.Values(slices.DeleteFunc(slices.Clone(o.uids), func(uid uint32) bool { return uid == 0 }))))
+	return hostOwners{uids: uids, gid: o.gid}
+}
+
+func (o hostOwners) empty() bool { return len(o.uids) == 0 && o.gid == 0 }
 
 type plumbing struct {
 	Slot       domain.SlotID
@@ -142,7 +183,9 @@ const peerKeepalive = "25"
 // kernelSpec is the owned kernel state, rendered from desired plumbing alone.
 // An empty spec owns nothing: no links, chains, jumps, rules, or routes.
 type kernelSpec struct {
-	core      bool // The guard chains hold the core's guards; see kernelWant.
+	core      bool          // The guard chains hold the core's guards; see kernelWant.
+	host      domain.SlotID // The host slot, if planned. Its gate is hostRule, not a link.
+	hostUp    bool          // The host's gate is to be open.
 	links     map[string]link
 	chains    map[chainRef][]string                   // iptables-save lines; absent key = no chain.
 	slotLines map[domain.SlotID]map[chainRef][]string // Each slot's contiguous run in chains.
@@ -168,6 +211,28 @@ type kernelObs struct {
 	routes        []string           // Ours only.
 	foreignRoutes []string           // Anyone else's in table localTable.
 	allRPFilter   string
+	// hostRead says hostUp was read: whether hostRule, the host's gate, is in place. It is read with the
+	// links' flags, before any tool.
+	hostRead, hostUp bool
+}
+
+// holds says the read showed a's gate still there: its link, of any flags, or the host's rule.
+func (o kernelObs) holds(a domain.Allocation) bool {
+	if a.Host {
+		return o.hostUp
+	}
+	_, held := o.links[linkName(a)]
+	return held
+}
+
+// gate is what the read showed of the gate of a slot of allocation a, its link or the host's rule: up,
+// and whether the read reached it. An unread link reads as down.
+func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
+	if a.Host {
+		return o.hostUp, o.hostRead
+	}
+	l, read := o.links[linkName(a)]
+	return l.up, read
 }
 
 type kernel struct {
@@ -186,6 +251,14 @@ type openFunc func(ctx context.Context, slot domain.SlotID) error
 
 func linkName(a domain.Allocation) string { return fmt.Sprintf("%s%d", linkPrefix, a.Ordinal) }
 
+// gateName names the gate of a slot of allocation a: its pxa link, or hostGate.
+func gateName(a domain.Allocation) string {
+	if a.Host {
+		return hostGate
+	}
+	return linkName(a)
+}
+
 // flowMark is the SO_MARK on a slot's inbound. Its accepted sockets inherit it, whatever the kernel's
 // tcp_fwmark_accept says, and it is the one thing that names their slot: a peer in the tunnel holds
 // only while UniFi masquerades. Like tproxyMark it stays clear of UniFi's route marks.
@@ -197,6 +270,11 @@ func markRule() string {
 
 func ingressRule(link string) string {
 	return fmt.Sprintf("%d: from all iif %s unreachable proto %d", ingressPref, link, marker)
+}
+
+// hostRule is the host's gate as `ip -N rule show` prints it.
+func hostRule() string {
+	return fmt.Sprintf("%d: from all fwmark %#x/%#x lookup %d proto %d", hostRulePref, hostRouteMark, markMask, localTable, marker)
 }
 
 func (k *kernel) render(want kernelWant) kernelSpec {
@@ -217,16 +295,28 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		spec.chains[ref] = []string{}
 	}
 	if want.core {
-		spec.chains[ownedChains[3]] = append(coreGuard(desired), markGuard("iptables", desired)...)
-		spec.chains[ownedChains[5]] = markGuard("ip6tables", desired)
+		spec.chains[filterOutput] = append(coreGuard(desired), markGuard("iptables", desired)...)
+		spec.chains[filterOutput6] = markGuard("ip6tables", desired)
 	}
 	if len(desired) > 0 {
 		spec.rules = []string{markRule()}
 		spec.routes = []string{localRoute}
 	}
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
+	owners := want.owners.claims()
+	if !slices.ContainsFunc(desired, func(p plumbing) bool { return p.Allocation.Host }) || owners.empty() {
+		delete(spec.chains, mangleOutput)
+	}
 	for _, p := range desired {
 		a := p.Allocation
+		if a.Host {
+			spec.host, spec.hostUp = p.Slot, p.Open
+			spec.slotLines[p.Slot] = hostLines(a, mark, owners)
+			for ref, l := range spec.slotLines[p.Slot] {
+				spec.chains[ref] = append(spec.chains[ref], l...)
+			}
+			continue
+		}
 		name, tunnel := linkName(a), a.Tunnel.Masked().String()
 		spec.links[name] = link{
 			slot: p.Slot, tunnel: a.Tunnel.Masked(), up: p.Open, listenPort: a.PeerListenPort, privateKey: p.HostKey.Reveal(),
@@ -236,8 +326,8 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		in, listener := "-i "+name, fmt.Sprintf("-A sidegate-input ! -i lo -p udp -m udp --dport %d -j DROP", a.PeerListenPort)
 		tproxy := fmt.Sprintf("-j TPROXY --on-port %d --on-ip 127.0.0.1 --tproxy-mark %s", a.TPROXYPort, mark)
 		lines := map[chainRef][]string{
-			ownedChains[0]: {"-A sidegate-prerouting " + in + " -j CT --notrack"},
-			ownedChains[1]: {
+			rawPrerouting: {"-A sidegate-prerouting " + in + " -j CT --notrack"},
+			manglePrerouting: {
 				"-A sidegate-prerouting " + in + " -p udp -m udp --dport 443 -j DROP",
 				"-A sidegate-prerouting " + in + " -p tcp " + tproxy,
 				"-A sidegate-prerouting " + in + " -p udp " + tproxy,
@@ -245,14 +335,14 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 			},
 		}
 		if p.fenced(want.local) {
-			lines[ownedChains[2]] = []string{listener}
-			lines[ownedChains[4]] = []string{listener}
+			lines[filterInput] = []string{listener}
+			lines[filterInput6] = []string{listener}
 			// The reply shortcut leans on UniFi's masquerade conntrack entry. A core
 			// packet for a flow whose entry is gone is delivered to the VPN client's
 			// own address, and the kernel answers with a RST toward the target that
 			// routes out the WAN unNATed. Packets from the tunnel leave only by the
 			// VPN client or loopback.
-			lines[ownedChains[3]] = []string{
+			lines[filterOutput] = []string{
 				"-A sidegate-output -s " + tunnel + " -o wgclt+ -j RETURN",
 				"-A sidegate-output -s " + tunnel + " ! -o lo -j DROP",
 			}
@@ -265,6 +355,69 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	return spec
 }
+
+// hostLines is the host slot's run in each chain. Its gate is hostRule, which routes what mangle OUTPUT
+// marks to loopback, where mangle PREROUTING hands it to the core's TPROXY port and filter INPUT lets both
+// legs past UniFi's loopback filters. owners is what claims allows.
+//
+// mangle OUTPUT takes a new connection to a public IPv4 address of a user or group the scope names by
+// its connmark, then marks each of its original packets of TCP or UDP. It accepts nothing, so UniFi's
+// own mangle OUTPUT still sets its WAN failover bits on the packet, and with the gate closed it routes
+// as if no slot existed. It names root neither by uid nor by gid, so neither this daemon, the core, nor
+// anything else of root's is ever taken, and the core's own connections can't loop back into it.
+//
+// The core takes only IPv4, so the same users' IPv6 to a global address is refused at once, for them
+// to fall back to IPv4 rather than leave by the WAN. The ip6tables OUTPUT chain is the core's guard
+// too, so nothing here returns from it.
+func hostLines(a domain.Allocation, mark string, owners hostOwners) map[chainRef][]string {
+	marked := markMatch(hostRouteMark)
+	tproxy := fmt.Sprintf("-j TPROXY --on-port %d --on-ip 127.0.0.1 --tproxy-mark %s", a.TPROXYPort, mark)
+	lines := map[chainRef][]string{
+		manglePrerouting: {
+			"-A sidegate-prerouting -i lo " + marked + " -m addrtype --dst-type LOCAL -j RETURN",
+			"-A sidegate-prerouting -i lo -p tcp " + marked + " " + tproxy,
+			"-A sidegate-prerouting -i lo -p udp " + marked + " " + tproxy,
+		},
+		filterInput: {
+			fmt.Sprintf("-A sidegate-input -i lo -m mark --mark %#x -j ACCEPT", tproxyMark),
+			"-A sidegate-input -i lo " + markMatch(hostFlowMark) + " -j ACCEPT",
+		},
+	}
+	if owners.empty() {
+		return lines
+	}
+	var selectors []string
+	for _, uid := range owners.uids {
+		selectors = append(selectors, fmt.Sprintf("-m owner --uid-owner %d", uid))
+	}
+	if owners.gid != 0 {
+		selectors = append(selectors, fmt.Sprintf("-m owner --gid-owner %d", owners.gid))
+	}
+	out := []string{"-A sidegate-output -m addrtype --dst-type LOCAL -j RETURN"}
+	for _, cidr := range privateIPv4 {
+		out = append(out, "-A sidegate-output -d "+cidr+" -j RETURN")
+	}
+	claim := fmt.Sprintf(" -j CONNMARK --set-xmark %#x/%#x", hostConntrackMark, hostConntrackMark)
+	for _, s := range selectors {
+		out = append(out, "-A sidegate-output -m conntrack --ctstate NEW "+s+claim)
+	}
+	for _, proto := range []string{"tcp", "udp"} {
+		out = append(out, fmt.Sprintf("-A sidegate-output -p %s -m connmark --mark %#x/%#x -m conntrack --ctdir ORIGINAL -j MARK --set-xmark %#x/%#x",
+			proto, hostConntrackMark, hostConntrackMark, hostRouteMark, markMask))
+	}
+	lines[mangleOutput] = out
+	for _, s := range selectors {
+		lines[filterOutput6] = append(lines[filterOutput6],
+			"-A sidegate-output -d 2000::/3 ! -o lo -p tcp "+s+" -j REJECT --reject-with tcp-reset",
+			"-A sidegate-output -d 2000::/3 ! -o lo "+s+" -j REJECT --reject-with icmp6-port-unreachable")
+	}
+	return lines
+}
+
+// privateIPv4 is every IPv4 range that isn't a public address: the gateway's, its networks', loopback,
+// link-local, multicast and reserved.
+var privateIPv4 = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+	"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"}
 
 // coreGuard keeps the slots' TPROXY listeners on loopback to root, which runs the
 // daemon and the core. Without it any local user could send traffic through our
@@ -306,8 +459,7 @@ func controlPorts(slots []plumbing) string {
 func markGuard(tool string, slots []plumbing) []string {
 	private, reject := []string{"::1/128", "fc00::/7", "fe80::/10", "ff00::/8"}, "icmp6-port-unreachable"
 	if tool == "iptables" {
-		private, reject = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-			"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"}, "icmp-port-unreachable"
+		private, reject = privateIPv4, "icmp-port-unreachable"
 	}
 	feed, pasted := markMatch(feedMark), markMatch(pastedMark)
 	refuse := " -j REJECT --reject-with " + reject
@@ -357,6 +509,12 @@ type change struct {
 }
 
 func (c change) String() string {
+	switch {
+	case c.link == hostGate && c.kind == linkDown:
+		return "ip rule delete " + hostRule()
+	case c.link == hostGate && c.kind == linkUp:
+		return "ip rule add " + hostRule()
+	}
 	switch c.kind {
 	case linkDown:
 		return "link " + c.link + " down"
@@ -396,6 +554,9 @@ func diff(want kernelSpec, have kernelObs) []change {
 		if !ok {
 			out = append(out, change{kind: linkDelete, link: name})
 		}
+	}
+	if have.hostUp && !want.hostUp {
+		out = append(out, change{kind: linkDown, link: hostGate})
 	}
 	for _, ref := range ownedChains {
 		if c, ok := chainChange(want, have, ref); ok {
@@ -444,6 +605,9 @@ func diff(want kernelSpec, have kernelObs) []change {
 		if w.up && !got.up {
 			out = append(out, change{kind: linkUp, link: name})
 		}
+	}
+	if want.hostUp && !have.hostUp {
+		out = append(out, change{kind: linkUp, link: hostGate})
 	}
 	slices.SortStableFunc(out, func(a, b change) int { return cmp.Compare(a.kind, b.kind) })
 	return out
@@ -525,6 +689,9 @@ func restorePayload(ref chainRef, lines []string, wanted, exists bool, jumps int
 // configured, every shared jump, rule, and route is in place, and its own rules
 // sit in our chains as one contiguous run. A gate opens only when ready.
 func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
+	if slot != "" && slot == want.host {
+		return slices.Contains(have.rules, markRule()) && slices.Contains(have.routes, localRoute) && holdsRuns(want, have, slot)
+	}
 	var name string
 	for n, l := range want.links {
 		if l.slot == slot {
@@ -545,9 +712,11 @@ func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
 			return false
 		}
 	}
-	if !slices.Contains(have.routes, localRoute) {
-		return false
-	}
+	return slices.Contains(have.routes, localRoute) && holdsRuns(want, have, slot)
+}
+
+// holdsRuns says slot's own lines sit in each of our chains as one contiguous run, each chain's jump first.
+func holdsRuns(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
 	for ref, lines := range want.slotLines[slot] {
 		if !slices.Equal(have.jumps[ref], []int{0}) || !containsRun(have.chains[ref], lines) {
 			return false
@@ -590,8 +759,8 @@ func (k *kernel) observe(ctx context.Context, want kernelSpec) kernelObs {
 	return obs
 }
 
-// read fills obs. It reads every link's up flag first, from /sys with no tool, so a
-// wedged tool cannot hide which gates are open, then the gateway's own addresses and
+// read fills obs. It reads every gate first, each link's up flag from /sys and the host's rule from
+// rtnetlink, with no tool, so a wedged tool cannot hide which gates are open, then the gateway's own addresses and
 // the chains, so a link whose read stalls leaves the core's guard judged.
 func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) error {
 	names, err := k.ownedLinks()
@@ -607,6 +776,10 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 			obs.links[name] = link{up: up}
 		}
 	}
+	if obs.hostUp, err = readHostRule(); err != nil {
+		return err
+	}
+	obs.hostRead = true
 	if obs.local, err = localAddrs(); err != nil {
 		return err
 	}
@@ -870,11 +1043,13 @@ func lines(b []byte) []string {
 // know it; retired holds the names of slots being removed that no link holds now. A
 // rule is ours only in the exact shape render writes, marker included, and with an
 // iif in one of those; only ours are ever deleted. Any other rule is foreign, marker
-// or no marker, and a conflict only if it can match.
+// or no marker, and a conflict only if it can match. hostRule is ours too, but it is the host's gate,
+// which only that gate opens and closes, so it is in neither list.
 func sortRules(rules []ipRule, reach map[string]netip.Prefix, retired []string) (ours, foreign []string) {
 	for _, r := range rules {
 		_, reached := reach[r.iif]
 		switch {
+		case r.text == hostRule():
 		case r.text == markRule() || (reached || slices.Contains(retired, r.iif)) && r.text == ingressRule(r.iif):
 			ours = append(ours, r.text)
 		case r.canMatch(reach):
@@ -900,6 +1075,9 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 				changes = append(changes, change{kind: linkDown, link: name})
 			}
 		}
+		if have.hostUp && !want.hostUp {
+			changes = append(changes, change{kind: linkDown, link: hostGate})
+		}
 		return k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
 	}
 	changes := diff(want, have)
@@ -909,6 +1087,9 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 			if have.links[name].up {
 				changes = append(changes, change{kind: linkDown, link: name})
 			}
+		}
+		if have.hostUp {
+			changes = append(changes, change{kind: linkDown, link: hostGate})
 		}
 		changes = append(changes, guardWrites(want, have)...)
 		after, done, err := k.applyAll(ctx, changes, want, have, nil)
@@ -952,7 +1133,11 @@ func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open open
 	case linkDown:
 		err = k.gates.close(c.link)
 	case linkUp:
-		err = k.open(ctx, want.links[c.link].slot, open)
+		slot := want.links[c.link].slot
+		if c.link == hostGate {
+			slot = want.host
+		}
+		err = k.open(ctx, slot, open)
 	case linkDelete:
 		_, err = k.run(ctx, nil, "ip", "link", "del", "dev", c.link)
 	case linkCreate:
@@ -1011,8 +1196,8 @@ func (k *kernel) open(ctx context.Context, slot domain.SlotID, open openFunc) er
 // systemd's 90 s stop timeout, which would kill close-gates.
 const closeWait = 3 * commandTimeout
 
-// closeAll sets down every pxa link in linkGroup. It reads nothing else and writes
-// nothing else, so it is safe outside the Worker. It closes first, with no tool
+// closeAll sets down every pxa link in linkGroup and deletes hostRule. It reads nothing else and
+// writes nothing else, so it is safe outside the Worker. It closes first, with no tool
 // and no lock, so nothing wedged can keep a gate up over a dead core. It closes
 // again once it has the gate lock, which an opener holds from its confirmation
 // until its link up has landed.
@@ -1027,11 +1212,11 @@ func (k *kernel) closeAll(ctx context.Context) error {
 }
 
 func (k *kernel) closeOwned() error {
+	errs := []error{writeHostRule(false)}
 	names, err := k.ownedLinks()
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
-	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if names[name] {
 			errs = append(errs, setFlag(name, false))

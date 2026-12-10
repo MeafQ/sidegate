@@ -9,15 +9,17 @@ import (
 	"sidegate/internal/domain"
 )
 
-// gates is the one writer of this process's pxa link flags. The newest plan, the claims, and every up
-// and down this process writes change under mu, so an opening that began before a plan or a deadline
-// closed its slot cannot land after the close. Nothing under mu runs a tool, and no caller holds mu
-// across a core call, so intake waits at most one flag write or one event heard.
+// gates is the one writer of this process's gates: each VPN Client slot's pxa link flag, and the host
+// slot's rule. A gate is named as gateName names it. The newest plan, the claims, and every up and down
+// this process writes change under mu, so an opening that began before a plan or a deadline closed its
+// slot cannot land after the close. Nothing under mu runs a tool, and no caller holds mu across a core
+// call, so intake waits at most one flag or rule write or one event heard.
 type gates struct {
 	mu     sync.Mutex
 	plan   *Plan
 	claims claims
 	write  func(link string, up bool) error // SIOCSIFFLAGS. Tests and the lab wrap it.
+	rule   func(up bool) error              // RTM_NEWRULE and RTM_DELRULE of hostRule. Tests wrap it.
 }
 
 // claims is what the gates trust across passes. of is what the last good read after repair showed
@@ -60,13 +62,13 @@ func (g *gates) take(p *Plan) time.Time {
 	return next
 }
 
-// closeForbidden closes every owned link the newest plan refuses at now under the claims. mu is held.
+// closeForbidden closes every owned gate the newest plan refuses at now under the claims. mu is held.
 func (g *gates) closeForbidden(now time.Time) {
 	if g.plan == nil {
 		return
 	}
-	for _, link := range g.plan.closing(now, g.claims.of) {
-		_ = g.set(link, false)
+	for _, gate := range g.plan.closing(now, g.claims.of) {
+		_ = g.set(gate, false)
 	}
 }
 
@@ -145,7 +147,7 @@ func (g *gates) stale(planned *Plan, slot domain.SlotID) error {
 }
 
 // open is an opening's last step, taken under the gate lock once its confirmation has read fresh. It
-// sets slot's link up only while planned is the newest plan and lets slot be up on fresh. A move past
+// sets slot's gate up only while planned is the newest plan and lets slot be up on fresh. A move past
 // its deadline may still open on its Selection, because only an open gate on its server can report that
 // move applied.
 func (g *gates) open(planned *Plan, slot domain.SlotID, fresh slotShown) error {
@@ -155,7 +157,7 @@ func (g *gates) open(planned *Plan, slot domain.SlotID, fresh slotShown) error {
 		return err
 	}
 	t, _ := planned.target(slot)
-	return g.set(linkName(t.Slot.Allocation), true)
+	return g.set(gateName(t.Slot.Allocation), true)
 }
 
 // refuses says why slot's link may not come up for planned now, on a read that showed shown. mu is held.
@@ -172,18 +174,22 @@ func (g *gates) refuses(planned *Plan, slot domain.SlotID, shown slotShown) erro
 	return nil
 }
 
-// close sets link down. It is every down a pass writes.
-func (g *gates) close(link string) error {
+// close sets gate down. It is every down a pass writes.
+func (g *gates) close(gate string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.set(link, false)
+	return g.set(gate, false)
 }
 
-// set is every flag write. It reads link's group just before the ioctl and writes only a link in ours:
-// another program can take the name between the pass's read and the write. mu is held.
-func (g *gates) set(link string, up bool) error {
-	if !linkOwned(link) {
-		return fmt.Errorf("link %s isn't in our group, so its flag is left as it is", link)
+// set is every gate write. The host's is its rule, which names marker, so a delete takes no rule but
+// ours. A link's reads its group just before the ioctl and writes only a link in ours: another program
+// can take the name between the pass's read and the write. mu is held.
+func (g *gates) set(gate string, up bool) error {
+	if gate == hostGate {
+		return g.rule(up)
 	}
-	return g.write(link, up)
+	if !linkOwned(gate) {
+		return fmt.Errorf("link %s isn't in our group, so its flag is left as it is", gate)
+	}
+	return g.write(gate, up)
 }

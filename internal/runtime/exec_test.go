@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeXrayAPI(dir, os.Args[1:], os.Stdin))
 	}
 	linkDump = sysLinks
+	readHostRule, writeHostRule = sysHostRule, setSysHostRule
 	// The host's own addresses say nothing about a test's slots; a test that reads them names its own.
 	interfaceAddrs = func() (map[string][]netip.Prefix, error) { return nil, nil }
 	if goruntime.GOOS == "darwin" {
@@ -39,6 +41,25 @@ func TestMain(m *testing.M) {
 		os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	m.Run()
+}
+
+// sysHostRule is hostRule as a test keeps it: a file beside its sysNet, there while the rule is.
+func sysHostRule() (bool, error) {
+	_, err := os.Stat(sysNet + ".rule98")
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func setSysHostRule(open bool) error {
+	if open {
+		return os.WriteFile(sysNet+".rule98", nil, 0o644)
+	}
+	if err := os.Remove(sysNet + ".rule98"); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // sysLinks is the final sample as a test's sysNet holds its links: each one's flags and its group.

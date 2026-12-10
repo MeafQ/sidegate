@@ -243,8 +243,8 @@ func TestB09_C07_ASlotUniFiRefusedWritesNoDrop(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Contains(spec.chains[ownedChains[3]], "-A sidegate-output -s "+plumbed.Allocation.Tunnel.String()+" ! -o lo -j DROP") {
-		t.Errorf("a plumbed slot lost its egress DROP: %q", spec.chains[ownedChains[3]])
+	if !slices.Contains(spec.chains[filterOutput], "-A sidegate-output -s "+plumbed.Allocation.Tunnel.String()+" ! -o lo -j DROP") {
+		t.Errorf("a plumbed slot lost its egress DROP: %q", spec.chains[filterOutput])
 	}
 }
 
@@ -419,14 +419,14 @@ func TestB09_W07_ACoreAnOlderUnitStartedRestartsOnce(t *testing.T) {
 func TestB09_W07_TheGuardKeepsOnlyTheTPROXYPorts(t *testing.T) {
 	k := &kernel{}
 	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}, core: true})
-	guard := spec.chains[ownedChains[3]][:2]
+	guard := spec.chains[filterOutput][:2]
 	if want := "-A sidegate-output -d 127.0.0.1/32 -o lo -p tcp -m multiport --dports 12341 -m owner --uid-owner 1-4294967294 -j REJECT --reject-with tcp-reset"; guard[0] != want {
 		t.Errorf("guard %q, want %q", guard[0], want)
 	}
 	if !strings.Contains(guard[1], "-p udp -m multiport --dports 12341 ") {
 		t.Errorf("guard %q", guard[1])
 	}
-	for _, line := range slices.Concat(k.render(kernelWant{core: true}).chains[ownedChains[3]], spec.chains[ownedChains[3]]) {
+	for _, line := range slices.Concat(k.render(kernelWant{core: true}).chains[filterOutput], spec.chains[filterOutput]) {
 		if strings.Contains(line, "10085") || strings.Contains(line, "10086") || strings.Contains(line, "--dports  ") || strings.HasSuffix(line, "--dports") {
 			t.Errorf("the guard names a port nothing listens on, or none: %q", line)
 		}
@@ -523,8 +523,8 @@ func TestB09_C07_ASlotOverTheGatewaysOwnAddressWritesNoDrop(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Contains(spec.chains[ownedChains[3]], "-A sidegate-output -s 10.70.2.0/30 ! -o lo -j DROP") {
-		t.Errorf("the other slot lost its DROP: %q", spec.chains[ownedChains[3]])
+	if !slices.Contains(spec.chains[filterOutput], "-A sidegate-output -s 10.70.2.0/30 ! -o lo -j DROP") {
+		t.Errorf("the other slot lost its DROP: %q", spec.chains[filterOutput])
 	}
 }
 

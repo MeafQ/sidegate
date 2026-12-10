@@ -25,9 +25,61 @@ type Allocation struct {
 	// Unrouted is true once a pass found no route to NetworkID, or found it gone. Until then it is false,
 	// which counts as routed, so a binding no pass has read can't pass a delete as free.
 	Unrouted bool
+	// Host is the arm of the gateway's own traffic: the slot takes what the gateway's services open, not
+	// what a UniFi VPN Client sends, so it has no tunnel, keys, peer port or network. Only HostAllocation
+	// sets it.
+	Host bool
 }
 
-// Allocate reserves the lowest ordinal no allocation in taken holds, including
+// The host slot's fixed allocation. Its ordinal is past MaxSlots, so Allocate never hands it to a VPN
+// Client, and its TPROXY port follows the clients' 12340+ordinal.
+const (
+	HostOrdinal    = MaxSlots + 1
+	HostTPROXYPort = 12340 + HostOrdinal
+)
+
+// HostAllocation is the one allocation of the host slot.
+func HostAllocation() Allocation {
+	return Allocation{Ordinal: HostOrdinal, TPROXYPort: HostTPROXYPort, Host: true}
+}
+
+// HostGID is the group unifi-core.service runs as, which the OS tier claims by number: the unit's
+// user is root, so no user can name it.
+const HostGID = 59900
+
+// HostScope is which of the gateway's own services the host slot takes, by the mechanism that names
+// them: Apps and Protect by their users, OS by HostGID. Root is never among them.
+type HostScope struct {
+	Apps    bool // The UniFi apps' own users, and package updates.
+	Protect bool // UniFi Protect.
+	OS      bool // unifi-core.service.
+}
+
+// Any says the scope takes anything.
+func (s HostScope) Any() bool { return s.Apps || s.Protect || s.OS }
+
+// hostApps and hostProtect are the users of the Apps and Protect tiers. A gateway that lacks one skips it.
+var (
+	hostApps = []string{"_apt", "unifi", "ulp-go", "ucs-update", "unifi-access", "unifi-talk", "unifi-connect",
+		"unifi-drive", "unifi-drive-backup", "unifi-drive-no-samba", "unifi-drive-no-policy", "unifi-drive-samba-admin",
+		"unifi-drive-nfs", "unifi-drive-ssh", "unifi-drive-rsync", "unifi-drive-admin", "unifi-innerspace",
+		"unifi-homekit", "unifi-directory", "unifi-base", "unifi-credential-server", "unifi-user-assets"}
+	hostProtect = []string{"unifi-protect", "unifi-protect-ai"}
+)
+
+// Users is the user names the scope's tiers take, Apps' and then Protect's.
+func (s HostScope) Users() []string {
+	var users []string
+	if s.Apps {
+		users = append(users, hostApps...)
+	}
+	if s.Protect {
+		users = append(users, hostProtect...)
+	}
+	return users
+}
+
+// Allocate reserves a VPN Client's slot: the lowest ordinal no allocation in taken holds, including
 // those of slots still being deleted, and derives the pxa name and ports from it. Its
 // tunnel is 10.70.<ordinal>.0/30 unless that /30 is another allocation's or overlaps
 // avoid, the gateway's own addresses and networks; then it is the lowest 10.70.k.0/30
