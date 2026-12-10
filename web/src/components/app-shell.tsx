@@ -161,15 +161,24 @@ export function UnifiMark({ trouble, answered, stale = false }: { trouble: Unifi
 
 function LanguageMenu() {
   const [locale, setLocale] = useLocale()
+  const [open, setOpen] = useState(false)
+  const [instant, setInstant] = useState(false)
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={(next) => { if (next) setInstant(false); setOpen(next) }}>
       <DropdownMenuTrigger asChild>
         <Button variant="outline" size="icon" data-slot="locale-toggle" aria-label={t("shell.language")} className="shrink-0">
           <LanguagesIcon />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuRadioGroup value={locale} onValueChange={(v) => setLocale(v as Locale)}>
+      <DropdownMenuContent align="end" className={cn(instant && "data-closed:animate-none")}>
+        <DropdownMenuRadioGroup value={locale} onValueChange={(v) => {
+          const next = v as Locale
+          if (next === locale) return
+          /* Skip the close zoom animation while the whole page swaps language so the closing menu never stutters mid-frame. */
+          setInstant(true)
+          setOpen(false)
+          setLocale(next)
+        }}>
           {LOCALES.map((item) => (
             <DropdownMenuRadioItem key={item.code} value={item.code}>
               <span className="flex flex-1 items-center justify-between gap-4">

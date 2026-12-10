@@ -636,7 +636,7 @@ export const ru = {
   "exit.always": "Всегда",
   "exit.exits": "Выходы",
   "exit.serverList": "Список серверов",
-  "exit.timedHint": "Выберите выход · затем вернётся {base}",
+  "exit.timedHint": "затем вернётся {base}",
 
   // Slot board & route line
   "routeLine.checkingServers": "Проверка серверов…",

@@ -459,13 +459,13 @@ function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert
 function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string | null; onHold: (hold: Hold) => void }) {
   const label = t("exit.switchFor")
   return (
-    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs pointer-coarse:text-sm">
+    <div className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs pointer-coarse:text-sm @max-[24rem]/menu:flex-wrap">
       <Quiet className="shrink-0">{label}</Quiet>
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={label} value={String(hold)} className="w-fit shrink-0"
         onValueChange={(value) => { const h = HOLDS.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
         {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
-      {hint && <Quiet className="min-w-0 truncate" title={hint}>{hint}</Quiet>}
+      {hint && <Quiet className="min-w-0 flex-1 truncate @max-[24rem]/menu:basis-full" title={hint}>{hint}</Quiet>}
     </div>
   )
 }

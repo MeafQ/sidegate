@@ -144,12 +144,18 @@ type Facet = {
 
 export const STATUSES = ["good", "bad", "none"] as const satisfies readonly ServerRating[]
 
+const COLLATOR: Partial<Record<Locale, Intl.Collator>> = {}
+const collator = () => {
+  const locale = getLocale()
+  return (COLLATOR[locale] ??= new Intl.Collator(intlLocale()))
+}
+
 const COUNTRIES_SORTED: Partial<Record<Locale, readonly string[]>> = {}
 function sortedCountries(): readonly string[] {
   const locale = getLocale()
   const cached = COUNTRIES_SORTED[locale]
   if (cached) return cached
-  const compare = new Intl.Collator(intlLocale()).compare
+  const compare = collator().compare
   const sorted = ALL_COUNTRIES.toSorted((a, b) => compare(countryName(a), countryName(b)))
   COUNTRIES_SORTED[locale] = sorted
   return sorted
@@ -201,7 +207,7 @@ export function tallied({ values }: Facet, servers: ServerView[], n: Names): Fac
   const counts = new Map<string, number>()
   for (const s of servers) for (const value of new Set(values.of(s, n))) counts.set(value, (counts.get(value) ?? 0) + 1)
   const all = values.all
-  const compare = new Intl.Collator(intlLocale()).compare
+  const compare = collator().compare
   const offered = values.offered?.(servers, n)
     ?? [...new Set([...[...counts.keys()].toSorted((a, b) => compare(values.draw(a, n).words, values.draw(b, n).words)), ...all ?? []])]
   return offered.map((value) => ({ value, drawing: values.draw(value, n), aside: counts.get(value) ?? 0, other: all !== undefined && !counts.has(value) }))
