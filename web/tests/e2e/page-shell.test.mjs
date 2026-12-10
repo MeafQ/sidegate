@@ -249,6 +249,41 @@ describe("an unreachable gateway", () => {
     }
   })
 
+  test("17. a stream dropped by 401 switches the banner to Session expired with Sign in, stops retrying, and reconnects once focus returns with a valid session", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      let expired = false
+      let eventTries = 0
+      await page.route("**/api/session", (route) => (expired
+        ? route.fulfill({ status: 401, contentType: "application/json", body: '{"code":"UNAUTHORIZED"}' })
+        : route.continue().catch(() => {})))
+      await page.route("**/api/events", (route) => {
+        if (!expired) return route.continue().catch(() => {})
+        eventTries++
+        return route.fulfill({ status: 401, contentType: "application/json", body: '{"code":"UNAUTHORIZED"}' })
+      })
+      expired = true
+      daemon.stop()
+      daemon.start()
+      const mark = unreachable(page)
+      await mark.getByText("Session expired", { exact: true }).waitFor({ timeout: 10_000 })
+      await mark.getByRole("button", { name: "Sign in", exact: true }).waitFor()
+      const triesAfterAuth = eventTries
+      await page.waitForTimeout(1500)
+      assert.equal(eventTries, triesAfterAuth, "signed-out page stops hammering api/events")
+
+      expired = false
+      daemon.renameSlot("eu", "Back")
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await mark.waitFor({ state: "detached", timeout: 10_000 })
+      await tile(page, "Back").waitFor()
+    } finally {
+      daemon.start()
+      await close()
+    }
+  })
+
   test("17. a first state read asked before the stream dropped and answered after it is back clears no banner: the page reads the state again and shows the change made meanwhile", async () => {
     const { page, close } = await open("")
     try {

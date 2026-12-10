@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
-import { GlobeIcon, GlobeOffIcon, LanguagesIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
+import { GlobeIcon, GlobeOffIcon, LanguagesIcon, LogInIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -21,6 +21,7 @@ import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
+import { signIn } from "@/lib/api"
 import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { LOCALES, t, type Locale } from "@/lib/i18n"
@@ -85,14 +86,16 @@ function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean 
   )
 }
 
-/** Nothing while connected. Disconnected, a strip under the top bar, outside the page it dims: the unplug mark, since when, and
- * Reconnect, which tries the feed now and spins until the try is lost or the state read after it lands. */
+/** Nothing while connected. Disconnected, a strip under the top bar, outside the page it dims: either unreachable with Reconnect,
+ * or signed out with Sign in. */
 function ConnectionBanner({ connection, ...live }: LiveUpdates) {
-  return connection.kind === "connected" ? null : <Unreachable since={connection.since} {...live} />
+  if (connection.kind === "connected") return null
+  if (connection.kind === "signedOut") return <SignedOut status={connection.status} />
+  return <Unreachable since={connection.since} {...live} />
 }
 
-/** The banner, which hands the keys to the page's heading as it goes, so a Reconnect that worked leaves them on the page. */
-function Unreachable({ since, reconnect, reconnecting }: { since: string } & Omit<LiveUpdates, "connection">) {
+/** Hands focus back to the page's heading when a connection banner leaves while holding focus. */
+function useBannerFocusBack() {
   const box = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = box.current
@@ -101,11 +104,29 @@ function Unreachable({ since, reconnect, reconnecting }: { since: string } & Omi
       if (el?.contains(document.activeElement) && heading) focusQuietly(heading)
     }
   }, [])
+  return box
+}
+
+/** The banner while the gateway is unreachable, with Reconnect. */
+function Unreachable({ since, reconnect, reconnecting }: { since: string } & Omit<LiveUpdates, "connection">) {
+  const box = useBannerFocusBack()
   return (
     <div ref={box} role="status" data-slot="connection-banner" className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
       <UnplugIcon aria-hidden className="text-warning size-3.5 shrink-0" />
       <span className="min-w-0 flex-1">{t("shell.unreachableSince", { time: clock(since) })}</span>
       <BusyButton size="sm" variant="outline" className="shrink-0" busy={reconnecting} icon={<RotateCcwIcon />} onClick={reconnect}>{t("shell.reconnect")}</BusyButton>
+    </div>
+  )
+}
+
+/** The banner once UniFi's auth stops the stream (401/403), with Sign in. */
+function SignedOut({ status }: { status: 401 | 403 }) {
+  const box = useBannerFocusBack()
+  return (
+    <div ref={box} role="status" data-slot="connection-banner" className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
+      <LogInIcon aria-hidden className="text-warning size-3.5 shrink-0" />
+      <span className="min-w-0 flex-1">{status === 401 ? t("shell.sessionExpired") : t("shell.unifiRefused")}</span>
+      <Button size="sm" variant="outline" className="shrink-0" onClick={signIn}><LogInIcon />{t("write.button.signIn")}</Button>
     </div>
   )
 }
@@ -297,7 +318,7 @@ export function AppShell() {
   const { connection } = live
   useUpdateWatch()
   const offered = useOffered()
-  const stale = connection.kind === "disconnected"
+  const stale = connection.kind !== "connected"
   const adding = useSourceAdding()
   const newGroup = useGroupAdding()
   /* The sheet is open on the page it was opened over, so a page opened from it, a new group's draft too, is in sight. */

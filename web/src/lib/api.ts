@@ -32,10 +32,10 @@ export interface Api {
   update(confirmed: { version: string; restartsCore: boolean }): Promise<UpdateView>
   /** One press of Restart UniFi OS, sent once: what became of it is read from the view's `gateway.osStatus`. */
   restartGatewayOs(): Promise<unknown>
-  /** Calls `change` for each change, `lost` each time the stream fails, and `resync` after a reconnect, when changes may
-   * have been missed. Returns `close`, the unsubscribe, and `reconnect`, which tries the stream now instead of after its wait, or,
-   * open already, resyncs. */
-  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; resync: () => void }): { close: () => void; reconnect: () => void }
+  /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
+   * 401 or 403 (stopping retries until `reconnect`), and `resync` after a reconnect, when changes may have been missed. Returns
+   * `close`, the unsubscribe, and `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs. */
+  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }): { close: () => void; reconnect: () => void }
 }
 
 /** `login`: a 401 or 403 that names no kind, so the login stopped the request: UniFi's in front of the daemon, or the
@@ -269,15 +269,36 @@ function liveApi(): Api & {
      * stream and a new one opens after a wait that doubles to 30 s. The wait starts over only once a connection has
      * stayed up for 30 s: a feed that opens and drops at once is failing too, and each of its opens costs a resync.
      * Any connection that follows a failure, the first included, resyncs, since changes may have gone by unseen. */
-    events({ change, lost, resync }) {
+    events({ change, lost, signedOut, resync }) {
       let source: EventSource | undefined
       let retry: ReturnType<typeof setTimeout> | undefined
       let healthy: ReturnType<typeof setTimeout> | undefined
+      let probe: AbortController | undefined
       let failures = 0
+      let authLost = false
+      let closed = false
+      const probeAuth = async (): Promise<"ok" | "down" | "aborted" | 401 | 403> => {
+        probe?.abort()
+        const ac = new AbortController()
+        probe = ac
+        const timer = setTimeout(() => ac.abort(), READ_TIMEOUT_MS)
+        try {
+          const res = await fetch(BASE + "api/session", { headers: { Accept: "application/json" }, signal: ac.signal })
+          if (closed || ac.signal.aborted) return "aborted"
+          if (res.status === 401 || res.status === 403) return res.status
+          return res.ok ? "ok" : "down"
+        } catch {
+          return closed || ac.signal.aborted ? "aborted" : "down"
+        } finally {
+          clearTimeout(timer)
+          if (probe === ac) probe = undefined
+        }
+      }
       const connect = () => {
         const current = new EventSource(BASE + "api/events")
         source = current
         current.onopen = () => {
+          authLost = false
           if (failures > 0) resync()
           healthy = setTimeout(() => { failures = 0 }, 30_000)
         }
@@ -292,19 +313,43 @@ function liveApi(): Api & {
           clearTimeout(healthy)
           current.close()
           retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** failures++))
+          void probeAuth().then((status) => {
+            if (closed || source !== current) return
+            if (status === 401 || status === 403) {
+              authLost = true
+              clearTimeout(retry)
+              signedOut(status)
+            }
+          })
         }
       }
       connect()
       return {
         close: () => {
+          closed = true
           clearTimeout(retry)
           clearTimeout(healthy)
+          probe?.abort()
           source?.close()
         },
         reconnect: () => {
+          if (authLost) {
+            void probeAuth().then((status) => {
+              if (closed || !authLost) return
+              if (status === "ok") {
+                authLost = false
+                failures = Math.max(failures, 1)
+                connect()
+              } else if (status === 401 || status === 403) {
+                signedOut(status)
+              }
+            })
+            return
+          }
           if (source?.readyState === EventSource.OPEN) return resync()
           if (source?.readyState === EventSource.CONNECTING) return
           clearTimeout(retry)
+          probe?.abort()
           connect()
         },
       }

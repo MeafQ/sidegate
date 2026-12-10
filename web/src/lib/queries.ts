@@ -1,22 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
-import { api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
+import { ApiError, api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
 import { keys, STALE_BY_KIND } from "@/lib/keys"
 import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
-/** Whether what the page shows is the daemon's now: connected, or disconnected since the feed first failed. A
- * disconnected page knows whether the feed is back, and is connected again once a read of the state lands after that. */
-export type Connection = { kind: "connected" } | { kind: "disconnected"; since: string; streamBack: boolean }
+/** Whether what the page shows is the daemon's now: connected, disconnected since the feed first failed, or signed out once a
+ * failed feed's session check answered 401 or 403. A disconnected or signed-out page is connected again once the feed is back
+ * and a read of the state lands after that. */
+export type Connection =
+  | { kind: "connected" }
+  | { kind: "disconnected"; since: string; streamBack: boolean }
+  | { kind: "signedOut"; status: 401 | 403; streamBack: boolean }
 
-/** What moves the connection: the feed lost at a moment, the feed back, and a read of the state that landed. */
-type FeedEvent = { kind: "lost"; at: string } | { kind: "back" } | { kind: "read" }
+/** What moves the connection: the feed lost at a moment, signed out by UniFi, the feed back, and a read of the state that landed. */
+type FeedEvent = { kind: "lost"; at: string } | { kind: "signedOut"; status: 401 | 403 } | { kind: "back" } | { kind: "read" }
 
 function connectionAfter(c: Connection, e: FeedEvent): Connection {
   switch (e.kind) {
     case "lost": return { kind: "disconnected", since: c.kind === "disconnected" ? c.since : e.at, streamBack: false }
-    case "back": return c.kind === "disconnected" ? { ...c, streamBack: true } : c
-    case "read": return c.kind === "disconnected" && c.streamBack ? { kind: "connected" } : c
+    case "signedOut": return { kind: "signedOut", status: e.status, streamBack: false }
+    case "back": return c.kind === "connected" ? c : { ...c, streamBack: true }
+    case "read": return c.kind !== "connected" && c.streamBack ? { kind: "connected" } : c
   }
 }
 
@@ -40,7 +45,14 @@ export function useLiveUpdates(): LiveUpdates {
      * ends a Reconnect too, which leaves the page disconnected. */
     const unwatch = qc.getQueryCache().subscribe((event) => {
       if (event.type !== "updated" || event.query.queryHash !== STATE_HASH) return
-      if (event.action.type === "error") return setReconnecting(false)
+      if (event.action.type === "error") {
+        setReconnecting(false)
+        const err = event.action.error
+        if (err instanceof ApiError && err.kind === "login" && (err.status === 401 || err.status === 403)) {
+          step({ kind: "signedOut", status: err.status })
+        }
+        return
+      }
       if (event.action.type !== "success" || event.action.manual) return
       setReconnecting(false)
       step({ kind: "read" })
@@ -55,6 +67,10 @@ export function useLiveUpdates(): LiveUpdates {
         setReconnecting(false)
         step({ kind: "lost", at: new Date().toISOString() })
       },
+      signedOut: (status) => {
+        setReconnecting(false)
+        step({ kind: "signedOut", status })
+      },
       resync: () => {
         step({ kind: "back" })
         void qc.cancelQueries().then(() => qc.invalidateQueries())
@@ -63,6 +79,18 @@ export function useLiveUpdates(): LiveUpdates {
     feed.current = events
     return () => { unwatch(); events.close(); feed.current = null }
   }, [qc])
+  /* While signed out, signing in from another tab reconnects automatically as soon as this tab regains focus. */
+  const isSignedOut = connection.kind === "signedOut"
+  useEffect(() => {
+    if (!isSignedOut) return
+    const check = () => { if (document.visibilityState === "visible") feed.current?.reconnect() }
+    window.addEventListener("focus", check)
+    document.addEventListener("visibilitychange", check)
+    return () => {
+      window.removeEventListener("focus", check)
+      document.removeEventListener("visibilitychange", check)
+    }
+  }, [isSignedOut])
   const reconnect = () => {
     if (reconnecting) return
     setReconnecting(true)
