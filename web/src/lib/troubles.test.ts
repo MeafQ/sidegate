@@ -54,10 +54,12 @@ describe("a source's failovers in a week", () => {
     assert.equal(weekFailoverTrouble({ failovers: 80, inUse: 100 * HR }), null, "0.8/h normal hostile churn stays calm")
     assert.equal(weekFailoverTrouble({ failovers: 12, inUse: 10 * HR })?.words, "1.2/h drops")
   })
-  test("pool reachability warns when fewer than half of checked servers are up (with at least 2 checked)", () => {
-    assert.deepEqual(troubles(sub(), [server("a"), down("b"), down("c")]), ["warn 1/3 up"])
-    assert.deepEqual(troubles(sub(), [server("a"), down("b")]), [], "50% up is not degraded")
-    assert.deepEqual(troubles(sub(), [server("a"), server("b"), down("c")]), [], "2/3 up is not degraded")
+  test("pool reachability warns only when confirmed-down servers exceed half of the listed pool, ignoring lazy-probed subsets", () => {
+    assert.deepEqual(troubles(sub(), [server("a"), down("b"), down("c")]), ["warn 2/3 down"])
+    assert.deepEqual(troubles(sub(), [server("a"), down("b"), down("c"), unchecked("d"), unchecked("e")]), [], "2/5 down with 2 unchecked stays calm")
+    assert.deepEqual(troubles(sub(), [server("a"), down("b"), down("c"), down("d"), unchecked("e")]), ["warn 3/5 down"])
+    assert.deepEqual(troubles(sub(), [server("a"), down("b")]), [], "50% down is not degraded")
+    assert.deepEqual(troubles(sub(), [server("a"), server("b"), down("c")]), [], "1/3 down is not degraded")
   })
 })
 

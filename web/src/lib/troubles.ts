@@ -104,15 +104,15 @@ const INITIAL_FAILED = "Initial refresh failed"
 const emptyWords = (missing: number) => (missing === 0 ? NO_SERVERS : missing === 1 ? "1 server missing" : `All ${missing} missing`)
 
 /** Every trouble there is, in the one order the list and the heading both give them. A server not rated lately is neither up nor
- * down, since the daemon probes only when it needs the answer, so only every server down is "No server up". */
+ * down, since the daemon probes only when it needs the answer, so only every server down is "No server up", and a pool warning
+ * fires only when confirmed-down servers exceed half of all listed servers (never from a small lazy-probed subset). */
 const TROUBLES = [
   { kind: "initial", of: ({ initial }: Readings): [Tone, string] | null => (initial ? ["bad", INITIAL_FAILED] : null) },
   { kind: "empty", of: ({ servers: s }: Readings): [Tone, string] | null => (s?.listed === 0 ? ["bad", emptyWords(s.missing)] : null) },
   { kind: "servers", of: ({ servers: s }: Readings): [Tone, string] | null => (s && s.listed > 0 && s.down === s.listed ? ["bad", "No server up"] : null) },
   { kind: "pool", of: ({ servers: s }: Readings): [Tone, string] | null => {
-    if (!s || s.listed === 0 || s.down === s.listed) return null
-    const checked = s.up + s.down
-    return checked >= 2 && s.up > 0 && s.up / checked < 0.5 ? ["warn", `${s.up}/${checked} up`] : null
+    if (!s || s.listed < 2 || s.down === 0 || s.down === s.listed) return null
+    return s.down / s.listed > 0.5 ? ["warn", `${s.down}/${s.listed} down`] : null
   } },
   { kind: "expiry", of: ({ expiry: e }: Readings): [Tone, string] | null =>
     e?.kind === "expired" ? ["bad", expiryWords(e)] : e?.kind === "expires" && e.soon ? ["warn", expiryWords(e)] : null },
