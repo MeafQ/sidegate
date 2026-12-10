@@ -48,10 +48,9 @@ async function inMoscow(run) {
   }
 }
 
-/** How a chart's readout in `scope`, a dialog, stands: from each key's last name to its value on the first line,
- * from p50's name to p95's key, the tops of each line's names and values, how far the window's left edge stands from Ping's and
- * the Failovers value's right edge from the pair's, each key's left edge, how far it reaches past the content's right edge, the
- * plot's top, the tone of each dash in it and whether any stands outside a value. */
+/** How a chart's single-line readout in `scope`, a dialog, stands: the gap from Failovers' name to its value, the mark-to-label
+ * gap in the p50/p95 legend at rest, the tops of every item on the one line, Failovers' right edge, how far anything reaches past
+ * the content's right edge, the plot's top, the tone of each dash in it and whether any stands outside a value. */
 const readoutBoxes = (scope) => scope.evaluate((el) => {
   const box = (n) => n.getBoundingClientRect()
   const readout = el.querySelector("[data-slot=chart-readout]")
@@ -59,27 +58,23 @@ const readoutBoxes = (scope) => scope.evaluate((el) => {
   const keys = [...readout.querySelectorAll("[data-slot=chart-key]")]
   const names = (k) => [...k.querySelectorAll("[data-slot=chart-name]")]
   const ping = readout.querySelector("[data-key=ping]")
+  const failovers = readout.querySelector("[data-key=failovers]")
   const edge = box(el).right - parseFloat(getComputedStyle(el).paddingRight)
   const dashes = [...ping.querySelectorAll("*")].filter((n) => [...n.childNodes].some((c) => c.nodeType === 3 && c.textContent.includes("—")))
-  const muted = getComputedStyle(legend.querySelector("[data-slot=chart-name]")).color
-  const tops = (scope, ...more) => [...new Set([...more, ...scope.querySelectorAll("[data-slot=chart-name], [data-slot=chart-value]")].map((n) => Math.round(box(n).top)))]
-  const failovers = legend.querySelector("[data-slot=chart-value]")
+  const muted = getComputedStyle(failovers.querySelector("[data-slot=chart-name]")).color
+  const tops = [...new Set([readout.querySelector("[data-slot=chart-window]"), ...readout.querySelectorAll("[data-slot=chart-name], [data-slot=chart-value]")].map((n) => Math.round(box(n).top)))]
   return {
-    gaps: [...legend.querySelectorAll("[data-slot=chart-key]")].map((k) => Math.round(box(k.querySelector("[data-slot=chart-value]")).left - box(names(k).at(-1)).right)),
-    marks: names(ping).slice(1).map((n) => { const mark = n.previousElementSibling; return { own: Math.round(box(n).left - box(mark).right), before: Math.round(box(mark).left - box(n.parentElement.previousElementSibling).right) } }),
-    rows: [tops(legend, readout.querySelector("[data-slot=chart-window]")), tops(ping)],
-    left: Math.round(box(names(ping)[0]).left - box(readout.querySelector("[data-slot=chart-window]")).left),
-    right: Math.round(box(ping.querySelector("[data-slot=chart-value]")).right - box(failovers).right),
-    lefts: keys.map((k) => Math.round(box(k).left)),
-    past: Math.round(Math.max(...keys.map((k) => box(k).right)) - edge),
+    gap: Math.round(box(failovers.querySelector("[data-slot=chart-value]")).left - box(names(failovers).at(-1)).right),
+    marks: names(ping).map((n) => { const mark = n.previousElementSibling; return Math.round(box(n).left - box(mark).right) }),
+    tops,
+    failoversLeft: Math.round(box(failovers).left),
+    failoversRight: Math.round(box(failovers).right),
+    past: Math.round(Math.max(...keys.map((k) => box(k).right), box(legend).right) - edge),
     top: Math.round(box(el.querySelector("[data-slot=chart]")).top),
     dashes: dashes.map((d) => (getComputedStyle(d).color === muted ? "muted" : "plain")),
     bare: dashes.filter((d) => !d.closest("[data-slot=chart-value]")).length,
   }
 })
-
-/** A readout's two lines, each one line, the first over the second: the window and Failovers, then Ping and its pair. */
-const twoLines = ({ rows: [first, second] }) => first.length === 1 && second.length === 1 && first[0] < second[0]
 
 describe("a long list of servers", () => {
   test("17. 358 servers on All servers cost one screen-width listener, no popover at rest and no week read until a name opens its details", async () => {
@@ -409,7 +404,7 @@ describe("the Servers table", () => {
     return readoutOf(scope)
   }
 
-  test("17. a server's readout holds its two lines through rest, a place, one with no reading, 1204 / 3980 ms and 1204 / — ms, in the details at 1280 px and 390 px: the window over Ping at the left edge, Failovers' value over the pair at the right, no key moves, Failovers' value 4 px after its name, each line's mark 4 px before its name and 8 px after the name before it, nothing leaves the card, the chart's top stays, and a missing figure is the muted dash", async () => {
+  test("17. a server's readout holds its single line through rest, a place, one with no reading, 1204 / 3980 ms and 1204 / — ms, in the details at 1280 px and 390 px: window and p50/p95 legend at rest, bucket hours and pair while scrubbing, Failovers pinned at right, nothing leaves the card, the chart's top stays, and a missing figure is the muted dash", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: slowWeek })
     await inMoscow(async () => {
       for (const width of [1280, 390]) {
@@ -420,17 +415,16 @@ describe("the Servers table", () => {
           await scope.locator("svg.recharts-surface").waitFor()
           await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
           const label = `details at ${width} px`
-          assert.equal(await readoutOf(scope), "7d Failovers 2 Ping p50 p95", `${label}: at rest`)
+          assert.equal(await readoutOf(scope), "7d p50 p95 Failovers 2", `${label}: at rest`)
           const rest = await readoutBoxes(scope)
-          assert.deepEqual({ gaps: rest.gaps, marks: rest.marks, left: rest.left, right: rest.right, bare: rest.bare }, { gaps: [4], marks: [{ own: 4, before: 8 }, { own: 4, before: 8 }], left: 0, right: 0, bare: 0 }, `${label}: at rest`)
-          assert.ok(twoLines(rest), `${label}: two lines at rest, ${JSON.stringify(rest.rows)}`)
+          assert.deepEqual({ gap: rest.gap, marks: rest.marks, lines: rest.tops.length, bare: rest.bare }, { gap: 4, marks: [4, 4], lines: 1, bare: 0 }, `${label}: at rest`)
           assert.ok(rest.past <= 0, `${label}: the line inside the card at rest, ${rest.past} px past`)
-          for (const [back, want, dashes] of [[3, "Failovers 0 Ping p50 p95 70 / 104 ms", []], [2, "Failovers 0 Ping p50 p95", []], [0, "Failovers 2 Ping p50 p95 1204 / 3980 ms", []], [1, "Failovers 0 Ping p50 p95 1204 / — ms", ["muted"]]]) {
+          for (const [back, want, dashes] of [[3, "70 / 104 ms Failovers 0", []], [2, "Failovers 0", []], [0, "1204 / 3980 ms Failovers 2", []], [1, "1204 / — ms Failovers 0", ["muted"]]]) {
             const words = await placeAt(page, scope, back)
             assert.match(words, new RegExp(`^\\w{3} \\d\\d:\\d\\d–\\d\\d:\\d\\d ${want.replace(/[/]/g, "\\/")}$`), `${label}: ${words}`)
             const now = await readoutBoxes(scope)
-            assert.deepEqual({ gaps: now.gaps, marks: now.marks, rows: now.rows, left: now.left, right: now.right, lefts: now.lefts, top: now.top, dashes: now.dashes, bare: now.bare },
-              { gaps: [4], marks: [{ own: 4, before: 8 }, { own: 4, before: 8 }], rows: rest.rows, left: 0, right: 0, lefts: rest.lefts, top: rest.top, dashes, bare: 0 }, `${label}, ${want}`)
+            assert.deepEqual({ gap: now.gap, tops: now.tops, failoversLeft: now.failoversLeft, failoversRight: now.failoversRight, top: now.top, dashes: now.dashes, bare: now.bare },
+              { gap: 4, tops: rest.tops, failoversLeft: rest.failoversLeft, failoversRight: rest.failoversRight, top: rest.top, dashes, bare: 0 }, `${label}, ${want}`)
             assert.ok(now.past <= 0, `${label}, ${want}: nothing leaves the card, ${now.past} px past`)
           }
         } finally {
@@ -442,7 +436,7 @@ describe("the Servers table", () => {
 
   test("17. on a phone a tap on a server's chart in details reads its place and keeps it after the finger lifts, and a tap off the plot returns to 7d", async () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
-    const pinged = /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 0 Ping p50 p95 9 \/ 13 ms$/
+    const pinged = /^\w{3} \d\d:\d\d–\d\d:\d\d 9 \/ 13 ms Failovers 0$/
     const { page, close } = await open("servers", { width: 390, touch: true })
     try {
       await page.getByRole("button", { name: "Frankfurt", exact: true }).tap()
@@ -497,11 +491,11 @@ describe("the Servers table", () => {
         await chart.focus()
         const window = dialog.locator("[data-slot=chart-window]")
         await page.keyboard.press("ArrowLeft")
-        await until(async () => /1204 \/ 3980 ms$/.test(await readoutOf(dialog)), "from the week, ArrowLeft takes the last place")
+        await until(async () => /1204 \/ 3980 ms Failovers 2$/.test(await readoutOf(dialog)), "from the week, ArrowLeft takes the last place")
         await page.keyboard.press("ArrowLeft")
-        await until(async () => /1204 \/ — ms$/.test(await readoutOf(dialog)), "and the one before it")
+        await until(async () => /1204 \/ — ms Failovers 0$/.test(await readoutOf(dialog)), "and the one before it")
         await page.keyboard.press("ArrowRight")
-        await until(async () => /1204 \/ 3980 ms$/.test(await readoutOf(dialog)), "ArrowRight moves back")
+        await until(async () => /1204 \/ 3980 ms Failovers 2$/.test(await readoutOf(dialog)), "ArrowRight moves back")
         await page.keyboard.press("Home")
         const first = await window.innerText()
         await page.keyboard.press("ArrowLeft")
@@ -769,7 +763,7 @@ describe("the Servers table", () => {
       }))
       spans.slice(1).forEach((s, i) => assert.ok(s.top >= spans[i].bottom - 0.5, `row ${i + 2} starts below row ${i + 1}: ${s.top} < ${spans[i].bottom}`))
       const readout = await readoutOf(dialog)
-      assert.equal(readout, "7d Failovers 0 Ping p50 p95", "the readout, its window once")
+      assert.equal(readout, "7d p50 p95 Failovers 0", "the readout, its window once")
       assert.equal(await toneOf(dialog.locator("[data-slot=chart-window]")), "muted")
       assert.doesNotMatch(words, /Incidents|Up 7d/)
       const days = await dialog.locator(".recharts-xAxis text").evaluateAll((ticks) => ticks.map((t) => t.textContent))

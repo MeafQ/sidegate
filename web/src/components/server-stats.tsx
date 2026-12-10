@@ -78,37 +78,50 @@ export function Readout({ window, keys, held = false, children }: { window: stri
 const LineKey = ({ series }: { series: "pingMs" | "pingP95Ms" }) =>
   <span className="inline-flex items-center gap-1"><MarkSlot><LineMark series={series} /></MarkSlot><span data-slot="chart-name" className="text-muted-foreground">{PING[series].label}</span></span>
 
-/** The server chart's ping keys, the readout's second line: the muted "Ping" and the p50 and p95 keys 8px apart at the left, under
- * the window, each mark 4px before its own name and so nearer it than the name before, and their one value at the right, under
- * Failovers, in a room as wide as "0000 / 0000 ms" that it ends, so at rest it is the line's own space. A figure the place lacks is
- * the muted dash, "76 / — ms". */
-function PingKeys({ point, held }: { point: ServerPoint | null; held: boolean }) {
-  const pair = point ? placePair(point.pingMs, point.pingP95Ms) : ""
-  return (
-    <span data-slot="chart-key" data-key="ping" className={cn("flex w-full items-center justify-between gap-2 leading-tight whitespace-nowrap", held && "invisible")}>
-      <span className="inline-flex items-center gap-2">
-        <span data-slot="chart-name" className="text-muted-foreground">Ping</span><LineKey series="pingMs" /><LineKey series="pingP95Ms" />
-      </span>
-      <Fitted fit="0000 / 0000 ms" end>{pair.split("—").flatMap((part, i) => (i === 0 ? [part] : [<Quiet key={i}>—</Quiet>, part]))}</Fitted>
-    </span>
-  )
-}
-
 /** What of a server's readout is seen: all of it over a plot, Failovers alone over the frame of a week with failovers and no reading,
  * and none over the frame of a week with nothing or one not read, which keeps the line's room. */
 type Seen = "all" | "failovers" | "none"
 
-/** A server's readout: "7d" and the week's failovers, or a place's six hours and its failovers and pair. The failover mark follows
- * the week, not the place. */
+/** A server's readout in one separated line over its plot: at rest, "7d" and the p50/p95 legend at the left and Failovers at the
+ * right; while scrubbing a 6-hour bucket, the bucket's hours at the left and its ping pair + Failovers at the right, keeping
+ * Failovers pinned to the right edge and the line height constant so nothing moves. */
 function ServerReadout({ points, place, seen }: { points: readonly ServerPoint[]; place: number | null; seen: Seen }) {
   const week = points.reduce((n, p) => n + p.forced, 0)
   const at = place === null ? null : points[place]
   const start = at && Date.parse(at.start)
+  const pair = at ? placePair(at.pingMs, at.pingP95Ms) : ""
+  const pairDrawn = pair.split("—").flatMap((part, i) => (i === 0 ? [part] : [<Quiet key={i}>—</Quiet>, part]))
   return (
-    <Readout window={start ? hoursWords(start, start + BUCKET_SECONDS * 1000) : "7d"} held={seen === "none"}
-      keys={[{ name: "Failovers", mark: week > 0 && <FailoverMark />, value: at ? at.forced : week, fit: "00" }]}>
-      <PingKeys point={at} held={seen !== "all"} />
-    </Readout>
+    <div data-slot="chart-readout" aria-live="polite" className="@container/readout flex items-center justify-between gap-2 leading-tight whitespace-nowrap tabular-nums">
+      <div className="flex min-w-0 items-center gap-2">
+        <span data-slot="chart-window" className="text-muted-foreground whitespace-nowrap">{start ? hoursWords(start, start + BUCKET_SECONDS * 1000) : "7d"}</span>
+        {at === null && seen === "all" && (
+          <>
+            <span aria-hidden className="bg-border h-3 w-px shrink-0" />
+            <span data-slot="chart-key" data-key="ping" className="inline-flex items-center gap-2 whitespace-nowrap">
+              <LineKey series="pingMs" /><LineKey series="pingP95Ms" />
+            </span>
+          </>
+        )}
+      </div>
+      <div data-slot="chart-legend" className={cn("ml-auto flex shrink-0 items-center gap-x-1.5 whitespace-nowrap", seen === "none" && "invisible")}>
+        {at !== null && seen === "all" && (
+          <>
+            <span data-slot="chart-key" data-key="ping" className="inline-flex items-center whitespace-nowrap">
+              <Fitted fit="0000 / 0000 ms" end>{pairDrawn}</Fitted>
+            </span>
+            <span aria-hidden className={cn("bg-border h-3 w-px shrink-0", !pair && "invisible")} />
+          </>
+        )}
+        <span data-slot="chart-key" data-key="failovers" className="inline-flex items-center gap-1">
+          {week > 0 && <MarkSlot><FailoverMark /></MarkSlot>}
+          <span className="inline-flex items-center gap-1">
+            <span data-slot="chart-name" className="text-muted-foreground">Failovers</span>
+            <Fitted fit="00">{at ? at.forced : week}</Fitted>
+          </span>
+        </span>
+      </div>
+    </div>
   )
 }
 
@@ -273,7 +286,7 @@ function WeekPlot({ points }: { points: ServerPoint[] }) {
 export function ServerStats({ server, week, retry }: { server: ServerView; week: ServerWeek; retry: { retry: () => void; retrying: boolean } }) {
   const { from, to } = useMemo(() => lastWeek(), [])
   const none = useMemo(() => serverHistory([], server.id, from, to, BUCKET_SECONDS), [server.id, from, to])
-  const block = (inside: ReactNode) => <div className="flex flex-col gap-2">{inside}</div>
+  const block = (inside: ReactNode) => <div data-slot="server-stats" className="border-border/70 flex flex-col gap-2.5 border-t pt-3">{inside}</div>
   const framed = (points: ServerPoint[], seen: Seen, inside: ReactNode) => block(<><ServerReadout points={points} place={null} seen={seen} /><EmptyChart points={points}>{inside}</EmptyChart></>)
   const noReading = <Quiet aria-label="No reading in 7 days">—</Quiet>
   if (week.state === "loading") return framed(none, "none", <Spinner aria-label="Loading 7-day history" className="text-muted-foreground" />)
