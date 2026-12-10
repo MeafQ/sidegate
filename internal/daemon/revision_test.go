@@ -140,7 +140,7 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a feed deleted", command: func() Command { return DeleteList{ID: "fetched"} }},
 		{name: "a profile deleted", command: func() Command { return DeleteList{ID: "profile"} }},
 		{name: "the gateway turned on", command: func() Command {
-			exit, scope := domain.DirectExit(), domain.HostScope{Apps: true}
+			exit, scope := domain.DirectExit(), domain.HostScope{Talk: true}
 			return PutGateway{Enabled: true, Exit: &exit, Scope: &scope}
 		}},
 		{name: "the gateway switched", command: func() Command {

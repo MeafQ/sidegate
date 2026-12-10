@@ -357,11 +357,12 @@ func writeTestFile(t *testing.T, name, body string) string {
 	return path
 }
 
-// Each pass names the scope's users from passwd, and the OS tier's gid from group: a user the gateway
-// lacks is skipped and root never taken.
+// Each pass names the core's users and the scope's apps' from passwd, and unifi-core's gid from group: a
+// user the gateway lacks is skipped and root never taken.
 func TestTheHostSlotsOwnersComeFromPasswdAndGroup(t *testing.T) {
 	passwd := writeTestFile(t, "passwd", "root:x:0:0:root:/root:/bin/sh\n_apt:x:0:65534::/nonexistent:/usr/sbin/nologin\n"+
-		"unifi:x:999:999::/var/lib/unifi:/usr/sbin/nologin\nunifi-protect:x:1001:1001::/srv:/bin/false\nnobody:x:65534:65534::/:/bin/false\n")
+		"unifi:x:999:999::/var/lib/unifi:/usr/sbin/nologin\nunifi-protect:x:1001:1001::/srv:/bin/false\n"+
+		"unifi-drive:x:1002:1002::/srv:/bin/false\nnobody:x:65534:65534::/:/bin/false\n")
 	group := writeTestFile(t, "group", "root:x:0:\nunifi:x:999:\nunifi-core:x:998:\n")
 	savedPasswd, savedGroup := passwdFile, groupFile
 	t.Cleanup(func() { passwdFile, groupFile = savedPasswd, savedGroup })
@@ -370,29 +371,26 @@ func TestTheHostSlotsOwnersComeFromPasswdAndGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owners, err := plan.WithHost(domain.HostScope{Apps: true, Protect: true, OS: true}).hostOwners()
-	if err != nil || !slices.Equal(owners.uids, []uint32{999, 1001}) || owners.gid != osGID {
+	if owners, err := plan.hostOwners(); err != nil || !slices.Equal(owners.uids, []uint32{999}) || owners.gid != osGID {
+		t.Errorf("the core alone takes %+v, error %v", owners, err)
+	}
+	owners, err := plan.WithHost(domain.HostScope{Protect: true, Drive: true}).hostOwners()
+	if err != nil || !slices.Equal(owners.uids, []uint32{999, 1001, 1002}) || owners.gid != osGID {
 		t.Errorf("owners %+v, error %v", owners, err)
 	}
-	if owners, _ := plan.WithHost(domain.HostScope{Apps: true}).hostOwners(); !slices.Equal(owners.uids, []uint32{999}) || owners.gid != 0 {
-		t.Errorf("apps alone take %+v", owners)
-	}
-	if owners, err := plan.hostOwners(); !owners.empty() || err != nil {
-		t.Errorf("an empty scope takes %+v, error %v", owners, err)
+	if owners, _ := plan.WithHost(domain.HostScope{Protect: true}).hostOwners(); !slices.Equal(owners.uids, []uint32{999, 1001}) {
+		t.Errorf("protect takes %+v", owners)
 	}
 	none, err := NewPlan(1, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if owners, _ := none.WithHost(domain.HostScope{Apps: true, OS: true}).hostOwners(); !owners.empty() {
-		t.Errorf("a plan with no host slot takes %+v", owners)
+	if owners, err := none.WithHost(domain.HostScope{Protect: true}).hostOwners(); !owners.empty() || err != nil {
+		t.Errorf("a plan with no host slot takes %+v, error %v", owners, err)
 	}
 	passwdFile = filepath.Join(t.TempDir(), "missing")
-	if owners, err := plan.WithHost(domain.HostScope{OS: true}).hostOwners(); err != nil || owners.gid != osGID {
-		t.Errorf("the OS tier read passwd: %+v, %v", owners, err)
-	}
-	if _, err := plan.WithHost(domain.HostScope{Apps: true}).hostOwners(); err == nil {
-		t.Error("an unread passwd went unreported")
+	if owners, err := plan.hostOwners(); err == nil || owners.gid != osGID || len(owners.uids) != 0 {
+		t.Errorf("an unread passwd: %+v, %v", owners, err)
 	}
 
 	// A group missing, root's, or unread takes nothing by gid, says why, and leaves the users taken.
@@ -403,18 +401,18 @@ func TestTheHostSlotsOwnersComeFromPasswdAndGroup(t *testing.T) {
 		"garbled": "unifi-core:x:core:\n",
 	} {
 		groupFile = writeTestFile(t, "group", body)
-		owners, err := plan.WithHost(domain.HostScope{Apps: true, OS: true}).hostOwners()
-		if !errors.Is(err, ErrHostOSGroup) || owners.gid != 0 || !slices.Equal(owners.uids, []uint32{999}) {
+		owners, err := plan.WithHost(domain.HostScope{Protect: true}).hostOwners()
+		if !errors.Is(err, ErrHostOSGroup) || owners.gid != 0 || !slices.Equal(owners.uids, []uint32{999, 1001}) {
 			t.Errorf("a group %s: owners %+v, error %v", name, owners, err)
 		}
 	}
 	groupFile = filepath.Join(t.TempDir(), "missing")
-	if owners, err := plan.WithHost(domain.HostScope{OS: true}).hostOwners(); err == nil || owners.gid != 0 {
+	if owners, err := plan.hostOwners(); err == nil || owners.gid != 0 || !slices.Equal(owners.uids, []uint32{999}) {
 		t.Errorf("an unread group: owners %+v, error %v", owners, err)
 	}
 }
 
-// The OS tier's gid is UniFi OS's own unifi-core group, read by name: never a number of ours, never root's.
+// unifi-core's gid is UniFi OS's own unifi-core group, read by name: never a number of ours, never root's.
 func TestHostOSGIDReadsUniFiOSsGroup(t *testing.T) {
 	if gid, err := HostOSGID(writeTestFile(t, "group", "# comment\nroot:x:0:\nunifi-core:x:998:\n")); gid != 998 || err != nil {
 		t.Errorf("gid %d, %v", gid, err)
@@ -466,12 +464,13 @@ func TestCloseGatesDeletesTheHostRule(t *testing.T) {
 	}
 }
 
-// newHostPassRig is a passRig whose slot1 is the host slot, taking the OS tier: no pxa link, and its
+// newHostPassRig is a passRig whose slot1 is the host slot, taking unifi-core: no pxa link, and its
 // chains, rule 99 and table 100 already in place, and unifi-core's group at osGID.
 func newHostPassRig(t *testing.T) *passRig {
-	saved := groupFile
-	t.Cleanup(func() { groupFile = saved })
+	savedGroup, savedPasswd := groupFile, passwdFile
+	t.Cleanup(func() { groupFile, passwdFile = savedGroup, savedPasswd })
 	groupFile = writeTestFile(t, "group", "root:x:0:\nunifi-core:x:998:\n")
+	passwdFile = writeTestFile(t, "passwd", "root:x:0:0:root:/root:/bin/sh\n")
 	r := newPassRig(t, false)
 	if err := os.RemoveAll(filepath.Join(r.dir, "sys", "pxa1")); err != nil {
 		t.Fatal(err)
@@ -493,7 +492,6 @@ func (r *passRig) hostPlan(generation uint64, selection domain.Selection) *Plan 
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	p = p.WithHost(domain.HostScope{OS: true})
 	return &p
 }
 

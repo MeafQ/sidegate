@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -10,7 +9,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,14 +17,14 @@ import (
 	gateway "sidegate/internal/runtime"
 )
 
-// The OS tier takes unifi-core.service's connections by the group it runs in, domain.HostOSGroup. Its
+// The host slot takes unifi-core.service's connections by the group it runs in, domain.HostOSGroup. Its
 // user is root, so only a drop-in of ours can give it that group: by name, UniFi OS's own group, which
 // systemd always resolves, with root's group kept as a supplementary one so nothing it reads as group 0
 // changes. systemd runs a unit's processes in the drop-in's group only from the unit's next start.
 const (
 	hostUnit       = "unifi-core.service"
 	hostDropInName = "90-sidegate.conf"
-	// hostInspectEvery is how often the page's view of unifi-core and the tiers is read again.
+	// hostInspectEvery is how often the page's view of unifi-core and the apps is read again.
 	hostInspectEvery = 30 * time.Second
 	// hostUndoLimit bounds taking away a drop-in whose load failed.
 	hostUndoLimit = 15 * time.Second
@@ -34,9 +32,9 @@ const (
 
 var hostDropInBody = fmt.Appendf(nil, "[Service]\nGroup=%s\nSupplementaryGroups=root\n", domain.HostOSGroup)
 
-// OS tier statuses, as GatewayView.osStatus names them.
+// unifi-core's statuses, as GatewayView.osStatus names them.
 const (
-	osInactive        = "inactive"        // The OS tier is off.
+	osInactive        = "inactive"        // The exit is off, or the gateway has no unifi-core.service.
 	osActive          = "active"          // unifi-core runs in HostOSGroup now.
 	osRestartRequired = "restartRequired" // systemd has the drop-in, and unifi-core still runs as it started.
 	osMissing         = "missing"         // The drop-in isn't on disk as written, or systemd hasn't loaded it.
@@ -46,13 +44,12 @@ const (
 type hostDropIn struct {
 	unitDir string // /etc/systemd/system.
 	group   string // /etc/group.
-	passwd  string // /etc/passwd.
 	proc    string // /proc.
 	run     func(ctx context.Context, name string, args ...string) (string, error)
 }
 
 func gatewayHostDropIn() hostDropIn {
-	return hostDropIn{unitDir: "/etc/systemd/system", group: "/etc/group", passwd: "/etc/passwd", proc: "/proc", run: RunTool}
+	return hostDropIn{unitDir: "/etc/systemd/system", group: "/etc/group", proc: "/proc", run: RunTool}
 }
 
 // HostDropInPath is the drop-in in unitDir.
@@ -102,7 +99,7 @@ func (h hostDropIn) install(ctx context.Context) error {
 
 // remove takes the drop-in away, with its directory once that is empty, and has systemd forget it. A
 // drop-in already gone is reloaded away too while systemd still runs the unit in its group, as after a
-// reload that failed. It restarts nothing: the OS tier's claim went with the plan, so unifi-core's group
+// reload that failed. It restarts nothing: the claim on unifi-core's group went with the plan, so it
 // takes nothing now.
 func (h hostDropIn) remove(ctx context.Context) error {
 	err := os.Remove(h.path())
@@ -207,46 +204,65 @@ func (h hostDropIn) live(ctx context.Context) bool {
 // in its group.
 func (h hostDropIn) inForce(ctx context.Context) bool { return h.placed() && h.loaded(ctx) }
 
-// users is every user name /etc/passwd holds.
-func (h hostDropIn) users() map[string]bool {
-	f, err := os.Open(h.passwd)
+// The optional apps' units, whose LoadState says the app is installed: UniFi OS keeps every app's user
+// in /etc/passwd whether the app is installed or not.
+const (
+	protectUnit = "unifi-protect.service"
+	driveUnit   = "unifi-drive.service"
+	accessUnit  = "unifi-access.service"
+	talkUnit    = "unifi-talk.service"
+	connectUnit = "unifi-connect.service"
+)
+
+// hostUnits is which of unifi-core and the apps systemd has loaded.
+type hostUnits struct {
+	available domain.HostScope // The apps installed.
+	core      bool             // unifi-core.service is loaded.
+}
+
+// units reads unifi-core's and the apps' LoadState in one systemctl call, which prints a block of Id and
+// LoadState for each unit. A read that fails finds none.
+func (h hostDropIn) units(ctx context.Context) hostUnits {
+	out, err := h.run(ctx, "systemctl", "show", "-p", "Id", "-p", "LoadState", hostUnit, protectUnit, driveUnit, accessUnit, talkUnit, connectUnit)
 	if err != nil {
-		return nil
+		return hostUnits{}
 	}
-	defer f.Close()
-	users := map[string]bool{}
-	lines := bufio.NewScanner(f)
-	for lines.Scan() {
-		if name, _, ok := strings.Cut(lines.Text(), ":"); ok && name != "" {
-			users[name] = true
+	loaded := map[string]bool{}
+	for block := range strings.SplitSeq(out, "\n\n") {
+		var id, state string
+		for line := range strings.Lines(block) {
+			switch key, value, _ := strings.Cut(strings.TrimSpace(line), "="); key {
+			case "Id":
+				id = value
+			case "LoadState":
+				state = value
+			}
 		}
+		loaded[id] = state == "loaded"
 	}
-	return users
-}
-
-// hostInspection is what the gateway shows of the host slot's tiers and of unifi-core's group, read
-// with no write. A read that fails shows nothing there.
-type hostInspection struct {
-	available domain.HostScope // The tiers this gateway has: a user of each, or unifi-core's unit and group.
-	placed    bool             // The drop-in is on disk as written.
-	loaded    bool             // systemd runs the unit in HostOSGroup.
-	live      bool             // unifi-core's main process runs in HostOSGroup.
-}
-
-// inspect reads it all. unifi-core's group is read only while the OS tier is on, since nothing else asks.
-func (h hostDropIn) inspect(ctx context.Context, osOn bool) hostInspection {
-	users := h.users()
-	has := func(scope domain.HostScope) bool {
-		return slices.ContainsFunc(scope.Users(), func(user string) bool { return users[user] })
-	}
-	i := hostInspection{available: domain.HostScope{
-		Apps: has(domain.HostScope{Apps: true}), Protect: has(domain.HostScope{Protect: true}),
-		OS: h.show(ctx, "LoadState") == "loaded",
+	return hostUnits{core: loaded[hostUnit], available: domain.HostScope{
+		Protect: loaded[protectUnit], Drive: loaded[driveUnit], Access: loaded[accessUnit], Talk: loaded[talkUnit], Connect: loaded[connectUnit],
 	}}
-	if _, err := h.gid(); err != nil {
-		i.available.OS = false
-	}
-	if osOn {
+}
+
+// hostInspection is what the gateway shows of its apps and of unifi-core's group, read with no write.
+// A read that fails shows nothing there.
+type hostInspection struct {
+	hostUnits
+	placed bool // The drop-in is on disk as written.
+	loaded bool // systemd runs the unit in HostOSGroup.
+	live   bool // unifi-core's main process runs in HostOSGroup.
+}
+
+// inspect reads it all. unifi-core's group is read only while the exit is on, since nothing else asks.
+func (h hostDropIn) inspect(ctx context.Context, on bool) hostInspection {
+	return h.inspectUnits(ctx, on, h.units(ctx))
+}
+
+// inspectUnits is inspect on units already read.
+func (h hostDropIn) inspectUnits(ctx context.Context, on bool, units hostUnits) hostInspection {
+	i := hostInspection{hostUnits: units}
+	if on && units.core {
 		i.placed = h.placed()
 		i.loaded = i.placed && h.loaded(ctx)
 		i.live = i.loaded && h.live(ctx)
@@ -254,10 +270,11 @@ func (h hostDropIn) inspect(ctx context.Context, osOn bool) hostInspection {
 	return i
 }
 
-// osStatus is the OS tier's status while it is on, or off.
+// osStatus is unifi-core's status while the exit is on, or off. A gateway with no unifi-core.service
+// has none to take.
 func (i hostInspection) osStatus(on bool) string {
 	switch {
-	case !on:
+	case !on || !i.core:
 		return osInactive
 	case !i.placed || !i.loaded:
 		return osMissing
@@ -267,7 +284,7 @@ func (i hostInspection) osStatus(on bool) string {
 	return osActive
 }
 
-// watchHost reads the gateway's tiers and unifi-core's group every hostInspectEvery, and at once when
+// watchHost reads the gateway's apps and unifi-core's group every hostInspectEvery, and at once when
 // nudged, and hands each read to the controller, the first as the daemon starts. Each read first takes
 // away a drop-in the exit as published doesn't take, whatever left it: a load whose undo failed too, or a
 // daemon that stopped mid-write.
@@ -290,14 +307,13 @@ func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 func (a *App) readHost(ctx context.Context) hostInspection {
 	a.hostWrite.Lock()
 	defer a.hostWrite.Unlock()
-	g := a.Snapshot().Gateway
-	osOn := g.Enabled && g.Scope.OS
-	if !osOn {
+	on := a.Snapshot().Gateway.Enabled
+	if !on {
 		if err := a.dropIn.remove(ctx); err != nil {
 			log.Printf("gateway: removing unifi-core's drop-in: %v", err)
 		}
 	}
-	return a.dropIn.inspect(ctx, osOn)
+	return a.dropIn.inspect(ctx, on)
 }
 
 // nudgeHost asks watchHost to read again now.

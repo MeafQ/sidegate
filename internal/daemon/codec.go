@@ -667,9 +667,11 @@ type hostAllocationWire struct {
 }
 
 type scopeWire struct {
-	Apps    bool `json:"apps"`
 	Protect bool `json:"protect"`
-	OS      bool `json:"os"`
+	Drive   bool `json:"drive"`
+	Access  bool `json:"access"`
+	Talk    bool `json:"talk"`
+	Connect bool `json:"connect"`
 }
 
 // encodeAllocation is a slot's allocation, and with the host slot's the scope it takes, which a VPN

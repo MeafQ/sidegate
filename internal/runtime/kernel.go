@@ -370,7 +370,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 // mangle OUTPUT takes a new connection to a public IPv4 address of a user or group the scope names by
 // its connmark, then marks each of its original packets of TCP or UDP. It accepts nothing, so UniFi's
 // own mangle OUTPUT still sets its WAN failover bits on the packet, and with the gate closed it routes
-// as if no slot existed. It never names uid 0 or gid 0. The OS tier's gid, domain.HostOSGroup's, does take
+// as if no slot existed. It never names uid 0 or gid 0. unifi-core's gid, domain.HostOSGroup's, does take
 // processes of uid 0: unifi-core.service runs as root in that group, so its connections are claimed.
 // sidegated and sidegate-core run as root in group 0, so neither is taken, and the core's own
 // connections can't loop back into it.

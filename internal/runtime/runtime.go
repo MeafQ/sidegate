@@ -182,15 +182,15 @@ func (p Plan) WithHost(scope domain.HostScope) Plan {
 // HostScope is whose connections the plan's host slot takes.
 func (p Plan) HostScope() domain.HostScope { return p.host }
 
-// passwdFile names each user the host slot's scope takes, and groupFile the OS tier's group. Tests point
-// each at a file of their own.
+// passwdFile names each user the host slot takes, and groupFile unifi-core's group. Tests point each at a
+// file of their own.
 var (
 	passwdFile = "/etc/passwd"
 	groupFile  = "/etc/group"
 )
 
-// ErrHostOSGroup is a gateway whose /etc/group has no domain.HostOSGroup, or gives it root's gid: the OS
-// tier can take nothing there.
+// ErrHostOSGroup is a gateway whose /etc/group has no domain.HostOSGroup, or gives it root's gid: the
+// host slot can't take unifi-core by group there.
 var ErrHostOSGroup = fmt.Errorf("group %s is missing or root's", domain.HostOSGroup)
 
 // HostOSGID is the gid group gives domain.HostOSGroup, never 0: a group that is missing, or root's, is
@@ -213,30 +213,26 @@ func HostOSGID(group string) (uint32, error) {
 	return 0, ErrHostOSGroup
 }
 
-// hostOwners is whose connections the plan's host slot takes, as passwdFile names its scope's users and
-// groupFile the OS tier's group on this pass: a user the gateway lacks is skipped, and root is never one.
-// A plan with no host slot takes none. A file that can't be read, or a group HostOSGID refuses, takes
-// none of what it names, and says why.
+// hostOwners is whose connections the plan's host slot takes on this pass: the users passwdFile names of
+// its scope, UniFi OS's and Network's always among them, and HostOSGroup's gid as groupFile names it. A
+// user the gateway lacks is skipped, and root is never one. A plan with no host slot takes none. A file
+// that can't be read, or a group HostOSGID refuses, takes none of what it names, and says why.
 func (p Plan) hostOwners() (hostOwners, error) {
 	if !slices.ContainsFunc(p.slots, func(t SlotTarget) bool { return t.Slot.Allocation.Host }) {
 		return hostOwners{}, nil
 	}
 	var o hostOwners
 	var errs []error
-	if p.host.OS {
-		gid, err := HostOSGID(groupFile)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("host slot: UniFi OS is untaken: %w", err))
-		}
-		o.gid = gid
+	gid, err := HostOSGID(groupFile)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("host slot: unifi-core is untaken: %w", err))
 	}
-	if users := p.host.Users(); len(users) > 0 {
-		passwd, err := os.ReadFile(passwdFile)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("host slot: its users are unread: %w", err))
-		}
-		o.uids = passwdUIDs(passwd, users)
+	o.gid = gid
+	passwd, err := os.ReadFile(passwdFile)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("host slot: its users are unread: %w", err))
 	}
+	o.uids = passwdUIDs(passwd, p.host.Users())
 	return o, errors.Join(errs...)
 }
 

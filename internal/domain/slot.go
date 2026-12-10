@@ -43,39 +43,44 @@ func HostAllocation() Allocation {
 	return Allocation{Ordinal: HostOrdinal, TPROXYPort: HostTPROXYPort, Host: true}
 }
 
-// HostOSGroup is the group unifi-core.service runs in while the OS tier takes it: the unit's user is
+// HostOSGroup is the group unifi-core.service runs in while the host slot takes it: the unit's user is
 // root, so no user can name it. UniFi OS ships the group, with no members and no process of its own, so
 // a unit naming it always starts: systemd fails a start on a group /etc/group lacks.
 const HostOSGroup = "unifi-core"
 
-// HostScope is which of the gateway's own services the host slot takes, by the mechanism that names
-// them: Apps and Protect by their users, OS by HostOSGroup. Root is never among them.
+// HostScope is which of the optional UniFi apps the host slot takes besides UniFi OS and Network, which it
+// always takes: their users by hostCoreUsers and unifi-core.service by HostOSGroup. Root is never among them.
 type HostScope struct {
-	Apps    bool // The UniFi apps' own users, and package updates.
-	Protect bool // UniFi Protect.
-	OS      bool // unifi-core.service.
+	Protect bool
+	Drive   bool
+	Access  bool
+	Talk    bool
+	Connect bool
 }
 
-// Any says the scope takes anything.
-func (s HostScope) Any() bool { return s.Apps || s.Protect || s.OS }
-
-// hostApps and hostProtect are the users of the Apps and Protect tiers. A gateway that lacks one skips it.
+// hostCoreUsers are UniFi OS's and Network's users, which the host slot always takes, and the rest each
+// app's. A gateway that lacks a user skips it.
 var (
-	hostApps = []string{"_apt", "unifi", "ulp-go", "ucs-update", "unifi-access", "unifi-talk", "unifi-connect",
-		"unifi-drive", "unifi-drive-backup", "unifi-drive-no-samba", "unifi-drive-no-policy", "unifi-drive-samba-admin",
-		"unifi-drive-nfs", "unifi-drive-ssh", "unifi-drive-rsync", "unifi-drive-admin", "unifi-innerspace",
-		"unifi-homekit", "unifi-directory", "unifi-base", "unifi-credential-server", "unifi-user-assets"}
+	hostCoreUsers = []string{"_apt", "unifi", "ulp-go", "ucs-update", "unifi-innerspace", "unifi-homekit",
+		"unifi-directory", "unifi-base", "unifi-credential-server"}
 	hostProtect = []string{"unifi-protect", "unifi-protect-ai"}
+	hostDrive   = []string{"unifi-drive", "unifi-drive-backup", "unifi-drive-no-samba", "unifi-drive-no-policy",
+		"unifi-drive-samba-admin", "unifi-drive-nfs", "unifi-drive-ssh", "unifi-drive-rsync", "unifi-drive-admin"}
+	hostAccess  = []string{"unifi-access", "unifi-user-assets"}
+	hostTalk    = []string{"unifi-talk"}
+	hostConnect = []string{"unifi-connect"}
 )
 
-// Users is the user names the scope's tiers take, Apps' and then Protect's.
+// Users is the user names the host slot takes: the core's, then each app's the scope takes.
 func (s HostScope) Users() []string {
-	var users []string
-	if s.Apps {
-		users = append(users, hostApps...)
-	}
-	if s.Protect {
-		users = append(users, hostProtect...)
+	users := slices.Clone(hostCoreUsers)
+	for _, app := range []struct {
+		on    bool
+		users []string
+	}{{s.Protect, hostProtect}, {s.Drive, hostDrive}, {s.Access, hostAccess}, {s.Talk, hostTalk}, {s.Connect, hostConnect}} {
+		if app.on {
+			users = append(users, app.users...)
+		}
 	}
 	return users
 }

@@ -54,11 +54,11 @@ func wireRig(t *testing.T) *rig {
 	ads := on("ads", domain.BlockExit())
 	ads.Inline = []string{"full:tracker.example", "192.0.2.0/24"}
 	r.putSplit("split", domain.AllExit(), on("streaming", domain.GroupExit("mine")), on("community", domain.ServerExit("d")), ads)
-	hostExit, hostScope := domain.GroupExit("mine"), domain.HostScope{Apps: true, OS: true}
+	hostExit, hostScope := domain.GroupExit("mine"), domain.HostScope{Protect: true}
 	if _, err := r.take(PutGateway{Enabled: true, Exit: &hostExit, Scope: &hostScope}); err != nil {
 		t.Fatal(err)
 	}
-	r.c.host = hostInspection{available: domain.HostScope{Apps: true, Protect: true, OS: true}, placed: true, loaded: true}
+	r.c.host = hostInspection{hostUnits: hostUnits{available: domain.HostScope{Protect: true, Access: true}, core: true}, placed: true, loaded: true}
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20), r.probe("d", domain.Failed, 0))
 	r.reportApplied("block")
 	r.reportApplied("direct")
@@ -112,8 +112,8 @@ func wireSamples(t *testing.T) map[string]any {
 		samples["BuiltInExitView."+string(b.ID)] = b
 	}
 	samples["GatewayView.on"] = view.Gateway
-	samples["GatewayView.off"] = GatewayView{Available: HostScopeDTO{Apps: true, Protect: true}, OSStatus: osInactive}
-	samples["GatewayInput.on"] = GatewayInputDTO{Enabled: ptr(true), Exit: &ExitDTO{Kind: "group", Group: "mine"}, Scope: &HostScopeDTO{Apps: true, Protect: true}}
+	samples["GatewayView.off"] = GatewayView{Available: HostScopeDTO{Protect: true, Talk: true}, OSStatus: osInactive}
+	samples["GatewayInput.on"] = GatewayInputDTO{Enabled: ptr(true), Exit: &ExitDTO{Kind: "group", Group: "mine"}, Scope: &HostScopeDTO{Protect: true, Drive: true}}
 	samples["GatewayInput.off"] = GatewayInputDTO{Enabled: ptr(false)}
 
 	ms := func(n int) *time.Duration {

@@ -1,14 +1,18 @@
 {
   "enabled": true,
   "scope": {
-    "apps": true,
-    "protect": false,
-    "os": true
+    "protect": true,
+    "drive": false,
+    "access": false,
+    "talk": false,
+    "connect": false
   },
   "available": {
-    "apps": true,
     "protect": true,
-    "os": true
+    "drive": false,
+    "access": true,
+    "talk": false,
+    "connect": false
   },
   "osStatus": "restartRequired",
   "createdAt": "2026-11-04T12:00:00Z",

@@ -5,8 +5,10 @@
     "group": "mine"
   },
   "scope": {
-    "apps": true,
     "protect": true,
-    "os": false
+    "drive": true,
+    "access": false,
+    "talk": false,
+    "connect": false
   }
 }

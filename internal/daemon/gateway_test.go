@@ -40,7 +40,7 @@ func (r *rig) gatewayOff() {
 func TestTheGatewayIsARowWhileItIsOn(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
-	scope := domain.HostScope{Apps: true, OS: true}
+	scope := domain.HostScope{Protect: true, Drive: true}
 	if err := r.putGateway(domain.ServerExit("a"), scope); err != nil {
 		t.Fatal(err)
 	}
@@ -86,18 +86,25 @@ func TestTheGatewayIsARowWhileItIsOn(t *testing.T) {
 	}
 }
 
-// The exit is never Block, and takes something while it is on. A route on it may block what a rule
-// matches, and Direct, a server, a group, a source and All servers are its own.
+// The exit is never Block, and turning it on names its Exit; with no scope it takes UniFi OS and Network
+// alone. A route on it may block what a rule matches, and Direct, a server, a group, a source and All
+// servers are its own.
 func TestTheGatewaysExitAndScope(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.putPicked("g", "G", "a")
-	apps := domain.HostScope{Apps: true}
+	apps := domain.HostScope{Protect: true}
 	wantRefusal(t, "on Block", r.putGateway(domain.BlockExit(), apps), KindValidation, RefusedGatewayBlock)
-	wantRefusal(t, "taking nothing", r.putGateway(domain.DirectExit(), domain.HostScope{}), KindValidation, RefusedScopeEmpty)
-	_, err := r.take(PutGateway{Enabled: true, Exit: ptr(domain.DirectExit())})
-	wantRefusal(t, "on with no scope", err, KindValidation, RefusedScopeEmpty)
-	_, err = r.take(EditGateway{Expected: 1, Edit: SetSlotExit(domain.DirectExit(), 0)})
+	_, err := r.take(PutGateway{Enabled: true, Scope: &apps})
+	wantRefusal(t, "on with no Exit", err, KindValidation, RefusedMalformed)
+	if _, err := r.take(PutGateway{Enabled: true, Exit: ptr(domain.DirectExit())}); err != nil {
+		t.Fatalf("on with no scope: %v", err)
+	}
+	if row, _ := r.c.gateway(); row.Scope != (domain.HostScope{}) {
+		t.Errorf("on with no scope takes %+v", row.Scope)
+	}
+	r.gatewayOff()
+	_, err = r.take(EditGateway{Expected: 2, Edit: SetSlotExit(domain.DirectExit(), 0)})
 	wantRefusal(t, "an edit while off", err, KindNotFound, RefusedGatewayOff)
 
 	r.paste("ads", "ads.example")
@@ -118,18 +125,16 @@ func TestTheGatewaysExitAndScope(t *testing.T) {
 	wantRefusal(t, "a timed Block", err, KindValidation, RefusedGatewayBlock)
 	_, err = r.take(EditGateway{Expected: row.Slot.Version, Edit: RenameSlot("Mine")})
 	wantRefusal(t, "a rename", err, KindValidation, RefusedMalformed)
-	_, err = r.take(PutGateway{Expected: row.Slot.Version, Enabled: true, Scope: &domain.HostScope{}})
-	wantRefusal(t, "every tier off while on", err, KindValidation, RefusedScopeEmpty)
 	_, err = r.take(PutGateway{Expected: row.Slot.Version + 1, Enabled: true, Scope: &apps})
 	wantRefusal(t, "a stale write", err, KindStale, RefusedStale)
 
 	// A scope change alone moves the version and leaves the Exit and its owner as they are.
 	owner, _ := r.ownerOf(hostSlotID)
-	if _, err := r.take(PutGateway{Expected: row.Slot.Version, Enabled: true, Scope: &domain.HostScope{Apps: true, Protect: true}}); err != nil {
+	if _, err := r.take(PutGateway{Expected: row.Slot.Version, Enabled: true, Scope: &domain.HostScope{Protect: true, Talk: true}}); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := r.c.gateway()
-	if now, _ := r.ownerOf(hostSlotID); after.Slot.Version != row.Slot.Version+1 || !after.Scope.Protect || after.Slot.Intent != row.Slot.Intent || now != owner {
+	if now, _ := r.ownerOf(hostSlotID); after.Slot.Version != row.Slot.Version+1 || !after.Scope.Talk || after.Slot.Intent != row.Slot.Intent || now != owner {
 		t.Errorf("a scope change: %+v, owner %v", after, now)
 	}
 }
@@ -146,7 +151,7 @@ func TestADownGatewayRouteGoesOutTheWAN(t *testing.T) {
 	if err := r.saveRoute("sr-gw", "Gateway split", domain.ServerExit("d"), nil, on("ads", domain.BlockExit()), on("video", domain.ServerExit("d"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.putGateway(domain.RouteExit("sr-gw"), domain.HostScope{Apps: true}); err != nil {
+	if err := r.putGateway(domain.RouteExit("sr-gw"), domain.HostScope{Protect: true}); err != nil {
 		t.Fatal(err)
 	}
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("d", domain.Failed, 0))
@@ -219,7 +224,7 @@ func TestTheHostSlotHoldsNoVPNClient(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	r.c.clientsKnown = true
 	r.c.key.syncer = &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}
-	if err := r.putGateway(domain.DirectExit(), domain.HostScope{Apps: true}); err != nil {
+	if err := r.putGateway(domain.DirectExit(), domain.HostScope{Protect: true}); err != nil {
 		t.Fatal(err)
 	}
 	for i := 1; i <= domain.MaxSlots; i++ {
@@ -256,7 +261,7 @@ func TestTheGatewayIsNamedWhereItsExitIsUsed(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.putPicked("g", "G", "a")
-	if err := r.putGateway(domain.GroupExit("g"), domain.HostScope{Apps: true}); err != nil {
+	if err := r.putGateway(domain.GroupExit("g"), domain.HostScope{Protect: true}); err != nil {
 		t.Fatal(err)
 	}
 	row, _ := r.c.gateway()
@@ -282,12 +287,12 @@ func TestTheGatewayIsNamedWhereItsExitIsUsed(t *testing.T) {
 }
 
 func TestTheHostAllocationRoundTrips(t *testing.T) {
-	scope := domain.HostScope{Apps: true, Protect: false, OS: true}
+	scope := domain.HostScope{Protect: true, Access: true}
 	body, err := encodeAllocation(domain.HostAllocation(), scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(body) != `{"host":true,"scope":{"apps":true,"protect":false,"os":true}}` {
+	if string(body) != `{"host":true,"scope":{"protect":true,"drive":false,"access":true,"talk":false,"connect":false}}` {
 		t.Errorf("encoded %s", body)
 	}
 	a, back, err := decodeAllocation(body)
@@ -301,11 +306,13 @@ func TestTheHostAllocationRoundTrips(t *testing.T) {
 	}
 }
 
-// fakeSystemctl plays systemctl for a hostDropIn: show answers what it holds, and every call is kept.
-// fails fails every call, and failReload daemon-reload alone.
+// fakeSystemctl plays systemctl for a hostDropIn: show answers what it holds of unifi-core, and of a list
+// of units the LoadState units holds, or not-found; every call is kept. fails fails every call, and
+// failReload daemon-reload alone.
 type fakeSystemctl struct {
 	calls      []string
 	show       map[string]string
+	units      map[string]string
 	fails      bool
 	failReload bool
 }
@@ -316,6 +323,17 @@ func (f *fakeSystemctl) run(_ context.Context, name string, args ...string) (str
 	if f.fails || f.failReload && call == "systemctl daemon-reload" {
 		return "", errors.New("systemctl: wedged")
 	}
+	if len(args) >= 5 && args[0] == "show" && args[2] == "Id" {
+		var blocks []string
+		for _, unit := range args[5:] {
+			state := f.units[unit]
+			if state == "" {
+				state = "not-found"
+			}
+			blocks = append(blocks, fmt.Sprintf("Id=%s\nLoadState=%s\n", unit, state))
+		}
+		return strings.Join(blocks, "\n"), nil
+	}
 	if len(args) >= 3 && args[0] == "show" {
 		return f.show[args[2]] + "\n", nil
 	}
@@ -325,23 +343,18 @@ func (f *fakeSystemctl) run(_ context.Context, name string, args ...string) (str
 const (
 	reload    = "systemctl daemon-reload"
 	showGroup = "systemctl show -p Group --value unifi-core.service"
+	showUnits = "systemctl show -p Id -p LoadState unifi-core.service unifi-protect.service unifi-drive.service unifi-access.service unifi-talk.service unifi-connect.service"
 	// osGID is unifi-core's gid in these tests, as UniFi OS ships it.
 	osGID = 998
 )
 
-// newDropIn is a hostDropIn in dir with UniFi OS's unifi-core group, the users given, and fake's systemctl.
-func newDropIn(t *testing.T, fake *fakeSystemctl, users ...string) hostDropIn {
+// newDropIn is a hostDropIn in dir with UniFi OS's unifi-core group and fake's systemctl.
+func newDropIn(t *testing.T, fake *fakeSystemctl) hostDropIn {
 	t.Helper()
 	dir := t.TempDir()
-	h := hostDropIn{unitDir: filepath.Join(dir, "units"), group: filepath.Join(dir, "group"), passwd: filepath.Join(dir, "passwd"), proc: filepath.Join(dir, "proc"), run: fake.run}
-	var passwd strings.Builder
-	for i, user := range users {
-		fmt.Fprintf(&passwd, "%s:x:%d:%d::/:/usr/sbin/nologin\n", user, 900+i, 900+i)
-	}
-	for path, body := range map[string]string{h.group: fmt.Sprintf("root:x:0:\nunifi-core:x:%d:\n", osGID), h.passwd: "root:x:0:0::/root:/bin/sh\n" + passwd.String()} {
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+	h := hostDropIn{unitDir: filepath.Join(dir, "units"), group: filepath.Join(dir, "group"), proc: filepath.Join(dir, "proc"), run: fake.run}
+	if err := os.WriteFile(h.group, fmt.Appendf(nil, "root:x:0:\nunifi-core:x:%d:\n", osGID), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	return h
 }
@@ -431,21 +444,18 @@ func TestTheDropInIsInstalledAndRemoved(t *testing.T) {
 	}
 }
 
-// A gateway with no unifi-core group, or one at root's gid, has no OS tier: install refuses and writes
-// nothing, since systemd fails a unit's start on a group it can't resolve (216/GROUP).
+// On a gateway with no unifi-core group, or one at root's gid, install refuses and writes nothing, since
+// systemd fails a unit's start on a group it can't resolve (216/GROUP).
 func TestTheDropInNeedsUniFiOSsGroup(t *testing.T) {
 	ctx := context.Background()
 	for name, group := range map[string]string{"missing": "root:x:0:\nmedia:x:59900:\n", "root's": "root:x:0:\nunifi-core:x:0:\n"} {
-		fake := &fakeSystemctl{show: map[string]string{"LoadState": "loaded"}}
-		h := newDropIn(t, fake, "unifi")
+		fake := &fakeSystemctl{show: map[string]string{}}
+		h := newDropIn(t, fake)
 		if err := os.WriteFile(h.group, []byte(group), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := h.install(ctx); !errors.Is(err, gateway.ErrHostOSGroup) || onDisk(h) || slices.Contains(fake.calls, reload) {
 			t.Errorf("a group %s: %v, on disk %t, calls %v", name, err, onDisk(h), fake.calls)
-		}
-		if got := h.inspect(ctx, false).available; got != (domain.HostScope{Apps: true}) {
-			t.Errorf("a group %s: available %+v", name, got)
 		}
 	}
 }
@@ -478,15 +488,18 @@ func TestRemoveReloadsADropInSystemdStillHolds(t *testing.T) {
 	}
 }
 
-// The OS tier reads inactive while off, missing without the drop-in as written and loaded, restartRequired
-// while unifi-core still runs in its old group, and active once it runs in unifi-core's gid. The tiers
-// available are the users passwd holds, and unifi-core's unit with its group.
-func TestTheOSTiersStatus(t *testing.T) {
+// unifi-core reads inactive while the exit is off or the gateway has no unifi-core.service, missing
+// without the drop-in as written and loaded, restartRequired while unifi-core still runs in its old group,
+// and active once it runs in unifi-core's gid. The apps available are the units systemd has loaded, read
+// in one call.
+func TestUniFiOSsStatus(t *testing.T) {
 	ctx := context.Background()
-	fake := &fakeSystemctl{show: map[string]string{"LoadState": "loaded", "MainPID": "4242"}}
-	h := newDropIn(t, fake, "unifi", "unifi-protect")
-	if got := h.inspect(ctx, false); got.osStatus(false) != osInactive || got.available != (domain.HostScope{Apps: true, Protect: true, OS: true}) {
-		t.Errorf("off: %+v %s", got, got.osStatus(false))
+	fake := &fakeSystemctl{show: map[string]string{"MainPID": "4242"},
+		units: map[string]string{"unifi-core.service": "loaded", "unifi-protect.service": "loaded", "unifi-talk.service": "masked"}}
+	h := newDropIn(t, fake)
+	got := h.inspect(ctx, false)
+	if got.osStatus(false) != osInactive || got.available != (domain.HostScope{Protect: true}) || !got.core || !slices.Equal(fake.calls, []string{showUnits}) {
+		t.Errorf("off: %+v %s, calls %v", got, got.osStatus(false), fake.calls)
 	}
 	if got := h.inspect(ctx, true).osStatus(true); got != osMissing {
 		t.Errorf("with no drop-in: %s", got)
@@ -517,9 +530,13 @@ func TestTheOSTiersStatus(t *testing.T) {
 		t.Errorf("with the drop-in changed: %s", got)
 	}
 
-	bare := newDropIn(t, &fakeSystemctl{show: map[string]string{"LoadState": "not-found"}})
-	if got := bare.inspect(ctx, false).available; got != (domain.HostScope{}) {
-		t.Errorf("a gateway with none of the tiers has %+v", got)
+	bare := newDropIn(t, &fakeSystemctl{show: map[string]string{}})
+	if got := bare.inspect(ctx, true); got.available != (domain.HostScope{}) || got.core || got.osStatus(true) != osInactive {
+		t.Errorf("a gateway with none of the units: %+v %s", got, got.osStatus(true))
+	}
+	wedged := newDropIn(t, &fakeSystemctl{fails: true})
+	if got := wedged.inspect(ctx, true); got.available != (domain.HostScope{}) || got.core {
+		t.Errorf("a systemctl that fails: %+v", got)
 	}
 }
 
@@ -541,36 +558,39 @@ func gatewayAnswered(t *testing.T, what string, a pageAnswer) GatewayView {
 	return view
 }
 
-const osOnBody = `{"enabled":true,"exit":{"kind":"server","server":"a"},"scope":{"apps":true,"protect":false,"os":true}}`
+const onBody = `{"enabled":true,"exit":{"kind":"server","server":"a"}}`
 
-// gatewayRig is a rig with server a, whose drop-in is fake's, with unifi-core loaded at pid 7 in group 0.
+// gatewayRig is a rig with server a, whose drop-in is fake's, with unifi-core and Protect installed and
+// unifi-core at pid 7 in group 0.
 func gatewayRig(t *testing.T) (*rig, *fakeSystemctl) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
-	fake := &fakeSystemctl{show: map[string]string{"LoadState": "loaded", "MainPID": "7"}}
-	r.app.dropIn = newDropIn(t, fake, "unifi")
+	fake := &fakeSystemctl{show: map[string]string{"MainPID": "7"},
+		units: map[string]string{"unifi-core.service": "loaded", "unifi-protect.service": "loaded"}}
+	r.app.dropIn = newDropIn(t, fake)
 	setProcGID(t, r.app.dropIn, "7", 0)
 	return r, fake
 }
 
-// PUT api/gateway puts the drop-in in place before a write that takes the OS tier, refuses on a gateway
-// with no unifi-core group, and takes it away once a write leaves the tier off. PATCH edits the Exit.
-// restart-os runs only with the tier on and the drop-in in place, without waiting. View.slots never holds
-// the exit.
+// PUT api/gateway puts the drop-in in place before a write that leaves the exit on, refuses on a gateway
+// with no unifi-core group, and takes it away once the exit is off. PATCH edits the Exit. restart-os runs
+// only while the exit takes unifi-core and the drop-in is in place, without waiting. View.slots never
+// holds the exit.
 func TestTheGatewaysRoutes(t *testing.T) {
 	r, fake := gatewayRig(t)
 	fake.show["Group"] = "unifi-core"
 
 	wantAnswer(t, "restart while off", r.write(http.MethodPost, "api/gateway/restart-os", "k0", nil, ""), http.StatusConflict, RefusedOSTierOff)
-	wantAnswer(t, "Block", r.write(http.MethodPut, "api/gateway", "k1", creates, `{"enabled":true,"exit":{"kind":"block"},"scope":{"apps":true,"protect":false,"os":true}}`),
+	wantAnswer(t, "Block", r.write(http.MethodPut, "api/gateway", "k1", creates, `{"enabled":true,"exit":{"kind":"block"}}`),
 		http.StatusUnprocessableEntity, RefusedGatewayBlock)
 	if onDisk(r.app.dropIn) {
 		t.Error("a refused write left the drop-in")
 	}
 
-	on := r.write(http.MethodPut, "api/gateway", "k2", creates, osOnBody)
+	on := r.write(http.MethodPut, "api/gateway", "k2", creates, onBody)
 	view := gatewayAnswered(t, "on", on)
-	if !view.Enabled || !view.Scope.OS || view.OSStatus != osRestartRequired || view.GatewaySlotView == nil || view.Version != 1 || view.Exit.Server != "a" {
+	if !view.Enabled || view.Scope != (HostScopeDTO{}) || view.Available != (HostScopeDTO{Protect: true}) || view.OSStatus != osRestartRequired ||
+		view.GatewaySlotView == nil || view.Version != 1 || view.Exit.Server != "a" {
 		t.Errorf("on answered %s", on.body)
 	}
 	// The view at the answer's revision shows the drop-in as the write left it, not missing.
@@ -605,25 +625,55 @@ func TestTheGatewaysRoutes(t *testing.T) {
 		t.Errorf("restart answered %d %s, calls %v", restart.status, restart.body, fake.calls)
 	}
 
-	osOff := r.write(http.MethodPut, "api/gateway", "k7", at(2), `{"enabled":true,"scope":{"apps":true,"protect":false,"os":false}}`)
-	if osOff.status != http.StatusOK || onDisk(r.app.dropIn) {
-		t.Errorf("the OS tier off: %d %s, drop-in on disk %t", osOff.status, osOff.body, onDisk(r.app.dropIn))
+	protect := r.write(http.MethodPut, "api/gateway", "k7", at(2), `{"enabled":true,"scope":{"protect":true,"drive":false,"access":false,"talk":false,"connect":false}}`)
+	if g := gatewayAnswered(t, "Protect", protect); !g.Scope.Protect || g.Version != 3 || g.OSStatus != osRestartRequired || !r.app.dropIn.placed() {
+		t.Errorf("Protect on answered %s, drop-in placed %t", protect.body, r.app.dropIn.placed())
 	}
-	wantAnswer(t, "restart with the tier off", r.write(http.MethodPost, "api/gateway/restart-os", "k8", nil, ""), http.StatusConflict, RefusedOSTierOff)
 
 	if err := os.WriteFile(r.app.dropIn.group, []byte("root:x:0:\nmedia:x:59900:\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantAnswer(t, "no unifi-core group", r.write(http.MethodPut, "api/gateway", "k9", at(3), `{"enabled":true,"scope":{"apps":true,"protect":false,"os":true}}`),
+	wantAnswer(t, "no unifi-core group", r.write(http.MethodPut, "api/gateway", "k8", at(3), `{"enabled":true,"scope":{"protect":false,"drive":false,"access":false,"talk":false,"connect":false}}`),
 		http.StatusConflict, RefusedOSUnavailable)
-	if row, _ := r.c.gateway(); row.Scope.OS || onDisk(r.app.dropIn) {
-		t.Errorf("no unifi-core group: OS tier %t, drop-in on disk %t", row.Scope.OS, onDisk(r.app.dropIn))
+	if row, _ := r.c.gateway(); !row.Scope.Protect || row.Slot.Version != 3 {
+		t.Errorf("no unifi-core group changed the exit: %+v", row)
 	}
 
-	off := r.write(http.MethodPut, "api/gateway", "k10", at(3), `{"enabled":false}`)
+	// A gateway with no unifi-core.service takes no drop-in, and has nothing to restart.
+	delete(fake.units, "unifi-core.service")
+	fake.calls = nil
+	bare := r.write(http.MethodPut, "api/gateway", "k9", at(3), `{"enabled":true}`)
+	if g := gatewayAnswered(t, "no unifi-core", bare); g.OSStatus != osInactive || slices.Contains(fake.calls, reload) {
+		t.Errorf("no unifi-core answered %s, calls %v", bare.body, fake.calls)
+	}
+	wantAnswer(t, "restart with no unifi-core", r.write(http.MethodPost, "api/gateway/restart-os", "k10", nil, ""), http.StatusConflict, RefusedOSTierOff)
+
+	off := r.write(http.MethodPut, "api/gateway", "k11", at(3), `{"enabled":false}`)
 	view = GatewayView{}
-	if err := json.Unmarshal([]byte(off.body), &view); err != nil || off.status != http.StatusOK || view.Enabled || view.GatewaySlotView != nil {
-		t.Errorf("off answered %d %s", off.status, off.body)
+	if err := json.Unmarshal([]byte(off.body), &view); err != nil || off.status != http.StatusOK || view.Enabled || view.GatewaySlotView != nil || onDisk(r.app.dropIn) {
+		t.Errorf("off answered %d %s, drop-in on disk %t", off.status, off.body, onDisk(r.app.dropIn))
+	}
+}
+
+// Re-apply is the same PUT again while on: it puts back a drop-in that went missing, moves no version,
+// and the view at its answer shows unifi-core as the write left it.
+func TestReapplyPutsTheDropInBack(t *testing.T) {
+	r, fake := gatewayRig(t)
+	fake.show["Group"] = "unifi-core"
+	gatewayAnswered(t, "on", r.write(http.MethodPut, "api/gateway", "k1", creates, onBody))
+	if err := os.Remove(r.app.dropIn.path()); err != nil {
+		t.Fatal(err)
+	}
+	r.c.sawHost(r.app.readHost(context.Background()))
+	if g := r.app.Snapshot().Gateway; g.OSStatus != osMissing {
+		t.Fatalf("with the drop-in gone: %s", g.OSStatus)
+	}
+	again := r.write(http.MethodPut, "api/gateway", "k2", at(1), `{"enabled":true}`)
+	if g := gatewayAnswered(t, "re-apply", again); g.OSStatus != osRestartRequired || g.Version != 1 || !r.app.dropIn.placed() {
+		t.Errorf("re-apply answered %s, drop-in placed %t", again.body, r.app.dropIn.placed())
+	}
+	if g := again.view.Gateway; g.OSStatus != osRestartRequired {
+		t.Errorf("the view at re-apply's answer: %s", g.OSStatus)
 	}
 }
 
@@ -648,21 +698,21 @@ func leaveMidWrite(t *testing.T, r *rig, key string, headers map[string]string, 
 	return rec.answer()
 }
 
-// A client that leaves mid-write never parts the commit from the drop-in: turning UniFi OS on keeps the
+// A client that leaves mid-write never parts the commit from the drop-in: turning the exit on keeps the
 // drop-in it committed, turning the exit off takes it away, and a resend under the key replays an answer
 // the drop-in on disk agrees with.
 func TestAClientLeavingMidWriteKeepsTheDropInWithTheCommit(t *testing.T) {
 	r, fake := gatewayRig(t)
 	fake.show["Group"] = "unifi-core"
 
-	on := leaveMidWrite(t, r, "on", creates, osOnBody)
-	if g := gatewayAnswered(t, "on", on); !g.Scope.OS || g.OSStatus != osRestartRequired {
+	on := leaveMidWrite(t, r, "on", creates, onBody)
+	if g := gatewayAnswered(t, "on", on); g.OSStatus != osRestartRequired {
 		t.Errorf("on answered %s", on.body)
 	}
-	if row, _ := r.c.gateway(); !row.Scope.OS || !r.app.dropIn.placed() {
-		t.Fatalf("after on: OS tier %t, drop-in placed %t", row.Scope.OS, r.app.dropIn.placed())
+	if _, on := r.c.gateway(); !on || !r.app.dropIn.placed() {
+		t.Fatalf("after on: on %t, drop-in placed %t", on, r.app.dropIn.placed())
 	}
-	again := r.write(http.MethodPut, "api/gateway", "on", creates, osOnBody)
+	again := r.write(http.MethodPut, "api/gateway", "on", creates, onBody)
 	if g := gatewayAnswered(t, "on again", again); again.body != on.body || g.OSStatus != osRestartRequired || !r.app.dropIn.placed() {
 		t.Errorf("the resend replayed %s with the drop-in placed %t", again.body, r.app.dropIn.placed())
 	}
@@ -684,14 +734,14 @@ func TestAClientLeavingMidWriteKeepsTheDropInWithTheCommit(t *testing.T) {
 func TestAFailedLoadRefusesTheWriteAndLeavesNoDropIn(t *testing.T) {
 	r, fake := gatewayRig(t)
 	fake.failReload = true
-	wantAnswer(t, "a failed load", r.write(http.MethodPut, "api/gateway", "k1", creates, osOnBody), http.StatusServiceUnavailable, RefusedUnavailable)
+	wantAnswer(t, "a failed load", r.write(http.MethodPut, "api/gateway", "k1", creates, onBody), http.StatusServiceUnavailable, RefusedUnavailable)
 	if _, on := r.c.gateway(); on || onDisk(r.app.dropIn) {
 		t.Errorf("after a failed load: on %t, drop-in on disk %t", on, onDisk(r.app.dropIn))
 	}
 }
 
-// watchHost's read takes away a drop-in the exit as published doesn't take, with the exit off or its OS
-// tier off, and one systemd still holds once the file is gone. A drop-in the exit takes stays.
+// watchHost's read takes away a drop-in while the exit as published is off, and one systemd still holds
+// once the file is gone. A drop-in the exit takes stays.
 func TestTheHostReadTakesAwayAStrayDropIn(t *testing.T) {
 	r, fake := gatewayRig(t)
 	ctx := context.Background()
@@ -706,16 +756,7 @@ func TestTheHostReadTakesAwayAStrayDropIn(t *testing.T) {
 		t.Errorf("a drop-in systemd still holds: calls %v", fake.calls)
 	}
 
-	if err := r.putGateway(domain.DirectExit(), domain.HostScope{Apps: true}); err != nil {
-		t.Fatal(err)
-	}
-	placeDropIn(t, r.app.dropIn)
-	if r.app.readHost(ctx); onDisk(r.app.dropIn) {
-		t.Error("a drop-in the exit's scope doesn't take stayed")
-	}
-
-	row, _ := r.c.gateway()
-	if _, err := r.take(PutGateway{Expected: row.Slot.Version, Enabled: true, Scope: &domain.HostScope{Apps: true, OS: true}}); err != nil {
+	if err := r.putGateway(domain.DirectExit(), domain.HostScope{}); err != nil {
 		t.Fatal(err)
 	}
 	placeDropIn(t, r.app.dropIn)
@@ -730,7 +771,7 @@ func TestTheHostReadTakesAwayAStrayDropIn(t *testing.T) {
 func TestRestartOSNeedsTheDropInLoaded(t *testing.T) {
 	r, fake := gatewayRig(t)
 	fake.show["Group"] = "unifi-core"
-	gatewayAnswered(t, "on", r.write(http.MethodPut, "api/gateway", "k1", creates, osOnBody))
+	gatewayAnswered(t, "on", r.write(http.MethodPut, "api/gateway", "k1", creates, onBody))
 	fake.show["Group"], fake.calls = "", nil
 	wantAnswer(t, "a drop-in unloaded", r.write(http.MethodPost, "api/gateway/restart-os", "k2", nil, ""), http.StatusConflict, RefusedDropInMissing)
 	if slices.ContainsFunc(fake.calls, func(call string) bool { return strings.Contains(call, "restart") }) {
@@ -747,13 +788,12 @@ func TestRestartOSNeedsTheDropInLoaded(t *testing.T) {
 // does; a PUT of the scope alone keeps the timed switch.
 func TestAPutNamingTheExitEndsATimedSwitch(t *testing.T) {
 	r, _ := gatewayRig(t)
-	apps := `{"enabled":true,"exit":{"kind":"server","server":"a"},"scope":{"apps":true,"protect":false,"os":false}}`
-	gatewayAnswered(t, "on", r.write(http.MethodPut, "api/gateway", "k1", creates, apps))
+	gatewayAnswered(t, "on", r.write(http.MethodPut, "api/gateway", "k1", creates, onBody))
 	timed := gatewayAnswered(t, "a timed switch", r.write(http.MethodPatch, "api/gateway", "k2", at(1), `{"kind":"setExit","exit":{"kind":"direct"},"duration":{"seconds":3600}}`))
 	if timed.Revert == nil {
 		t.Fatalf("no timed switch: %+v", timed)
 	}
-	scoped := gatewayAnswered(t, "a scope", r.write(http.MethodPut, "api/gateway", "k3", at(2), `{"enabled":true,"scope":{"apps":true,"protect":true,"os":false}}`))
+	scoped := gatewayAnswered(t, "a scope", r.write(http.MethodPut, "api/gateway", "k3", at(2), `{"enabled":true,"scope":{"protect":true,"drive":false,"access":false,"talk":false,"connect":false}}`))
 	if scoped.Revert == nil || scoped.Exit.Kind != "direct" {
 		t.Errorf("a scope alone ended the timed switch: %+v", scoped)
 	}

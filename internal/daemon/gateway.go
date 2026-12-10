@@ -14,8 +14,8 @@ import (
 	gateway "sidegate/internal/runtime"
 )
 
-// The Gateway services exit is the host slot: it takes the gateway's own traffic, by the users and the
-// group its scope names, through the core like a VPN Client's slot, and its row is in state's slots
+// The Gateway services exit is the host slot: it takes the gateway's own traffic, by UniFi OS's and
+// Network's users and unifi-core's group, and the users of the apps its scope names, through the core like a VPN Client's slot, and its row is in state's slots
 // exactly while it is on. It has no UniFi VPN Client, keys or tunnel, takes none of UniFi's VPN Client
 // slots, and is never in View.slots. Wherever a slot is named, in an owner, a route or an event, its ID
 // is hostSlotID, which no VPN Client's slot may take.
@@ -35,13 +35,6 @@ func (c *controller) gateway() (slotRow, bool) {
 func admitHostExit(exit domain.Exit) error {
 	if exit.Block() {
 		return refuse(KindValidation, RefusedGatewayBlock, "The Gateway services exit can't be Block: choose Direct, or turn it off.")
-	}
-	return nil
-}
-
-func admitScope(scope domain.HostScope) error {
-	if !scope.Any() {
-		return refuse(KindValidation, RefusedScopeEmpty, "The Gateway services exit takes at least one of Apps, Protect and UniFi OS. To take nothing, turn it off.")
 	}
 	return nil
 }
@@ -137,12 +130,9 @@ func (cmd PutGateway) perform(c *controller, s *stage) error {
 	if cmd.Scope != nil {
 		scope = *cmd.Scope
 	}
-	if err := admitScope(scope); err != nil {
-		return err
-	}
 	if !on {
-		if cmd.Exit == nil || cmd.Scope == nil {
-			return refuse(KindValidation, RefusedMalformed, "Turning the Gateway services exit on names its Exit and what it takes.")
+		if cmd.Exit == nil {
+			return refuse(KindValidation, RefusedMalformed, "Turning the Gateway services exit on names its Exit.")
 		}
 		return c.enableGateway(s, *cmd.Exit, scope)
 	}
@@ -254,18 +244,21 @@ func planHost(row slotRow, selection domain.Selection) domain.Selection {
 	return selection
 }
 
-// HostScopeDTO is schema.ts's HostScope: the Gateway services exit's tiers.
+// HostScopeDTO is schema.ts's GatewayScope: the optional apps the Gateway services exit takes besides
+// UniFi OS and Network, or the ones this gateway has installed.
 type HostScopeDTO struct {
-	Apps    bool `json:"apps"`
 	Protect bool `json:"protect"`
-	OS      bool `json:"os"`
+	Drive   bool `json:"drive"`
+	Access  bool `json:"access"`
+	Talk    bool `json:"talk"`
+	Connect bool `json:"connect"`
 }
 
 func (s HostScopeDTO) scope() domain.HostScope { return domain.HostScope(s) }
 
 // GatewayView is schema.ts's GatewayView: the Gateway services exit, beside the VPN Client slots. Scope
-// is what it takes while on, and nothing while off. Available is the tiers this gateway has, and
-// osStatus how unifi-core stands with the OS tier. While on it carries the host slot as a SlotView does
+// is the apps it takes while on, and none while off. Available is the apps this gateway has installed,
+// and osStatus how unifi-core stands with the exit. While on it carries the host slot as a SlotView does
 // a VPN Client's, but for the name, UniFi and the tunnel, which it has none of.
 type GatewayView struct {
 	Enabled   bool         `json:"enabled"`
@@ -301,7 +294,7 @@ type GatewayReportDTO struct {
 }
 
 func (c *controller) gatewayView(row slotRow, on bool, seen hostInspection, owners map[domain.Owner]policyMemory, report gateway.SlotReport, now time.Time, w world) GatewayView {
-	view := GatewayView{Enabled: on, Available: HostScopeDTO(seen.available), OSStatus: seen.osStatus(on && row.Scope.OS)}
+	view := GatewayView{Enabled: on, Available: HostScopeDTO(seen.available), OSStatus: seen.osStatus(on)}
 	if !on {
 		return view
 	}
@@ -322,7 +315,7 @@ func (c *controller) publishedGateway(now time.Time) GatewayView {
 	return c.gatewayView(row, on, c.host, c.state.owners, c.reportOf(hostSlotID), now, c.world)
 }
 
-// sawHost takes a read of the tiers and unifi-core, and publishes one that changes the view.
+// sawHost takes a read of the apps and unifi-core, and publishes one that changes the view.
 func (c *controller) sawHost(seen hostInspection) {
 	if seen == c.host {
 		return
@@ -331,8 +324,8 @@ func (c *controller) sawHost(seen hostInspection) {
 	c.publish(c.now())
 }
 
-// GatewayInputDTO is schema.ts's GatewayInput. Turning the exit on names its Exit and scope; while on,
-// either left out keeps what it is, and turning it off needs neither.
+// GatewayInputDTO is schema.ts's GatewayInput. Turning the exit on names its Exit, and its scope or none;
+// while on, either left out keeps what it is, and turning it off needs neither.
 type GatewayInputDTO struct {
 	Enabled *bool         `json:"enabled"`
 	Exit    *ExitDTO      `json:"exit,omitempty"`
@@ -366,9 +359,6 @@ func parsePutGateway(r *http.Request, body []byte) (PutGateway, *Answer) {
 	}
 	if dto.Scope != nil {
 		scope := dto.Scope.scope()
-		if err := admitScope(scope); err != nil {
-			return PutGateway{}, admission(err)
-		}
 		cmd.Scope = &scope
 	}
 	return cmd, nil
@@ -399,25 +389,15 @@ func parseEditGateway(r *http.Request, body []byte) (Command, *Answer) {
 	return EditGateway{Expected: replaceable(r, expected), Edit: edit}, nil
 }
 
-// wantsOS says the write leaves the OS tier on, as the exit stands in g.
-func (cmd PutGateway) wantsOS(g GatewayView) bool {
-	if !cmd.Enabled {
-		return false
-	}
-	if cmd.Scope != nil {
-		return cmd.Scope.OS
-	}
-	return g.Enabled && g.Scope.OS
-}
-
 // hostWriteLimit bounds each step of a gateway write that runs systemctl: putting the drop-in in place and
 // reading it, and settling it once the controller has answered.
 const hostWriteLimit = 15 * time.Second
 
 // putGateway decides a GatewayInput outside the controller, since the drop-in it may need runs
-// systemctl. A write that leaves the OS tier on puts the drop-in in place first, and refuses on a gateway
-// with no unifi-core group. Once the controller has answered, whatever it decided, the drop-in goes if the
-// exit as it then stands doesn't take the OS tier, so a refused write leaves none behind. None of it
+// systemctl. A write that leaves the exit on, on a gateway with unifi-core.service, puts the drop-in in
+// place first, and refuses on one with no unifi-core group; one already on puts it back, so the page's
+// Re-apply is that write again. Once the controller has answered, whatever it decided, the drop-in goes if
+// the exit as it then stands is off, so a refused write leaves none behind. None of it
 // stops for a client that leaves: the write holds the drop-in's lock from its install to that settle, and
 // runs each step on its own deadline.
 func (w *web) putGateway() http.Handler {
@@ -430,8 +410,8 @@ func (w *web) putGateway() http.Handler {
 		a.hostWrite.Lock()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), hostWriteLimit)
 		defer cancel()
-		osOn := cmd.wantsOS(a.Snapshot().Gateway)
-		if osOn {
+		units := a.dropIn.units(ctx)
+		if cmd.Enabled && units.core {
 			switch err := a.dropIn.install(ctx); {
 			case errors.Is(err, gateway.ErrHostOSGroup):
 				a.hostWrite.Unlock()
@@ -444,7 +424,7 @@ func (w *web) putGateway() http.Handler {
 				return nil
 			}
 		}
-		seen := a.dropIn.inspect(ctx, osOn)
+		seen := a.dropIn.inspectUnits(ctx, cmd.Enabled, units)
 		cmd.Seen = &seen
 		return held{pageDecision: runs{cmd}, release: func() {
 			defer a.hostWrite.Unlock()
@@ -453,13 +433,12 @@ func (w *web) putGateway() http.Handler {
 	})
 }
 
-// settleDropIn takes the drop-in away unless the exit as published takes the OS tier, then asks for a
-// read. The view a write's answer is published with already holds its revision, so this settles on what
+// settleDropIn takes the drop-in away unless the exit as published is on, then asks for a read. The view a write's answer is published with already holds its revision, so this settles on what
 // the controller committed. Its caller holds hostWrite.
 func (a *App) settleDropIn(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, hostWriteLimit)
 	defer cancel()
-	if g := a.Snapshot().Gateway; !g.Enabled || !g.Scope.OS {
+	if !a.Snapshot().Gateway.Enabled {
 		if err := a.dropIn.remove(ctx); err != nil {
 			log.Printf("gateway: removing unifi-core's drop-in: %v", err)
 		}
@@ -467,16 +446,16 @@ func (a *App) settleDropIn(ctx context.Context) {
 	a.nudgeHost()
 }
 
-// restartOS restarts unifi-core onto the drop-in's group, at the owner's press, while the OS tier is on
+// restartOS restarts unifi-core onto the drop-in's group, at the owner's press, while the exit takes it
 // and the drop-in is in place and loaded: a restart on a drop-in systemd hasn't loaded changes nothing.
 // It answers before unifi-core goes down.
 func (w *web) restartOS(r *http.Request, _ []byte) (any, *Answer) {
 	a := w.app
 	switch g := a.Snapshot().Gateway; {
-	case !g.Enabled || !g.Scope.OS:
+	case !g.Enabled || g.OSStatus == osInactive:
 		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedOSTierOff, "The Gateway services exit doesn't take UniFi OS.")
 	case !a.dropIn.inForce(r.Context()):
-		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedDropInMissing, "unifi-core's drop-in isn't in place and loaded. Turn UniFi OS on again to put it back.")
+		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedDropInMissing, "unifi-core's drop-in isn't in place and loaded. Re-apply Gateway services to put it back.")
 	}
 	if err := a.dropIn.restartOS(r.Context()); err != nil {
 		log.Printf("gateway: restarting unifi-core: %v", err)

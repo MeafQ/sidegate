@@ -82,8 +82,7 @@ const (
 	// The Gateway services exit.
 	RefusedGatewayOff    Reason = "gatewayOff"    // An edit of the exit while it is off.
 	RefusedGatewayBlock  Reason = "gatewayBlock"  // Block as the exit's own Exit.
-	RefusedScopeEmpty    Reason = "scopeEmpty"    // The exit on, taking none of its tiers.
-	RefusedOSUnavailable Reason = "osUnavailable" // The gateway has no unifi-core group for the OS tier to take.
+	RefusedOSUnavailable Reason = "osUnavailable" // The gateway has unifi-core.service but no unifi-core group to take it by.
 	RefusedOSTierOff     Reason = "osTierOff"     // A restart of UniFi OS while the exit doesn't take it.
 	RefusedDropInMissing Reason = "dropInMissing" // A restart of UniFi OS with unifi-core's drop-in not in place.
 	RefusedReservedID    Reason = "reservedId"    // A VPN Client's slot at the exit's own ID.

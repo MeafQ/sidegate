@@ -235,23 +235,25 @@ func TestTheHostSlotIsNoClientsAllocation(t *testing.T) {
 	}
 }
 
-func TestAHostScopeNamesItsTiersUsers(t *testing.T) {
-	if (HostScope{}).Any() || len((HostScope{}).Users()) != 0 {
-		t.Fatal("an empty scope takes something")
+func TestAHostScopeNamesTheCoresUsersAndItsApps(t *testing.T) {
+	core := (HostScope{}).Users()
+	if len(core) != 9 || !slices.Contains(core, "_apt") || slices.Contains(core, "unifi-protect") || slices.Contains(core, "unifi-drive") {
+		t.Fatalf("core = %v", core)
 	}
-	if !(HostScope{OS: true}).Any() || len((HostScope{OS: true}).Users()) != 0 {
-		t.Fatal("the OS tier is a group, not users")
-	}
-	apps, protect := (HostScope{Apps: true}).Users(), (HostScope{Protect: true}).Users()
-	if len(apps) != 22 || !slices.Contains(apps, "_apt") || slices.Contains(apps, "unifi-protect") {
-		t.Fatalf("apps = %v", apps)
-	}
-	if !slices.Equal(protect, []string{"unifi-protect", "unifi-protect-ai"}) {
+	protect := (HostScope{Protect: true}).Users()
+	if !slices.Equal(protect[len(core):], []string{"unifi-protect", "unifi-protect-ai"}) || !slices.Equal(protect[:len(core)], core) {
 		t.Fatalf("protect = %v", protect)
 	}
-	for _, u := range (HostScope{Apps: true, Protect: true, OS: true}).Users() {
+	if access := (HostScope{Access: true}).Users(); !slices.Equal(access[len(core):], []string{"unifi-access", "unifi-user-assets"}) {
+		t.Fatalf("access = %v", access)
+	}
+	all := (HostScope{Protect: true, Drive: true, Access: true, Talk: true, Connect: true}).Users()
+	if len(all) != 9+2+9+2+1+1 || !slices.Contains(all, "unifi-talk") || !slices.Contains(all, "unifi-connect") || !slices.Contains(all, "unifi-drive-admin") {
+		t.Fatalf("all = %v", all)
+	}
+	for _, u := range all {
 		if u == "root" {
-			t.Fatal("a tier names root")
+			t.Fatal("the scope names root")
 		}
 	}
 }
