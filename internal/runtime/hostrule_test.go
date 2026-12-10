@@ -109,7 +109,7 @@ func TestOnlyTheExactHostRuleIsOurs(t *testing.T) {
 }
 
 // Linux 5.4 (5.4.213-ui-ipq5322) dumps FRA_SUPPRESS_PREFIXLEN on every rule, unasked. This is the body
-// 10.0.10.1 dumped of `98: from all fwmark 0x1fd/0xffff lookup 100 proto 85`, little-endian as the
+// a UniFi OS gateway dumped of `98: from all fwmark 0x1fd/0xffff lookup 100 proto 85`, little-endian as the
 // gateway and every test host are.
 func TestA54DumpOfTheHostRuleIsOurs(t *testing.T) {
 	body, err := hex.DecodeString("02000000640000010000000008000f006400000008000e00ffffffff0500150055000000" +

@@ -58,7 +58,7 @@ Install it: SSH into the gateway as root and run
 curl --proto '=https' --tlsv1.2 -fsSL $releases/latest/download/install.sh | sh
 \`\`\`
 
-Update an installed sidegate in Settings, About.
+Update an installed sidegate in Settings, Updates.
 
 The bundle carries [Xray $XRAY_VERSION](https://github.com/XTLS/Xray-core/tree/$XRAY_VERSION), under the Mozilla Public License 2.0 in XRAY-LICENSE.
 EOF
