@@ -25,11 +25,12 @@ import { cn } from "@/lib/utils"
 
 /** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
  * reaches into the row above or below it. Under a finger, `min-h-7` with padded rows keeps adjacent 44px `tap` areas clear. */
-const FACT_IN_ROW = "min-h-6 py-0 inline-flex flex-row items-center justify-center align-middle pointer-coarse:min-h-7"
+const FACT_IN_ROW = "min-w-0 min-h-6 py-0 inline-flex flex-row items-center justify-center align-middle pointer-coarse:min-h-7"
 
 /** A Dot and its word, with the reason in its card under the Dot, where there is one. */
 function DotWord({ rating, words, reason }: { rating: ServerRating; words: string; reason: Line[] }) {
-  const drawn = <span className="inline-flex items-center gap-1.5"><RatingMark rating={rating} />{words}</span>
+  /* A word too long for its place ends in an ellipsis, whole in its card and label, rather than push the dot out of its cell. */
+  const drawn = <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap"><RatingMark rating={rating} /><span className="truncate">{words}</span></span>
   if (reason.length === 0) return drawn
   return <Fact lines={reason} label={`${words}: ${reason.map((l) => l.words).join(", ")}`} className={FACT_IN_ROW}>{drawn}</Fact>
 }

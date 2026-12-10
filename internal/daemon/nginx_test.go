@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestEnsureNginxPutsTheHookBack(t *testing.T) {
 	}
 	inOrder(t, r.callLog(), "nginx -t", "nginx -s reload")
 	hook, _ := os.ReadFile(path)
-	if !strings.Contains(string(hook), "location ^~ "+DefaultBasePath+" {") || strings.Contains(string(hook), "@") {
+	if !strings.Contains(string(hook), "location ^~ "+DefaultBasePath+" {") || regexp.MustCompile(`@[A-Z_]+@`).Match(hook) {
 		t.Errorf("the hook doesn't serve %s, or keeps a placeholder:\n%s", DefaultBasePath, hook)
 	}
 
@@ -120,6 +121,24 @@ func TestEnsureNginxPutsTheHookBack(t *testing.T) {
 	}
 	if mode := r.mode(path); mode != 0o600 {
 		t.Errorf("a hook others could read stayed at %o", mode)
+	}
+}
+
+// A logged-out browser opening the page goes to UniFi's login; everything else that isn't an
+// HTML navigation keeps nginx's 401.
+func TestTheHookSendsALoggedOutBrowserToTheLogin(t *testing.T) {
+	hook := string(renderHook("include auth.conf;", []byte("p")))
+	page := hook[strings.Index(hook, "location ^~ "+DefaultBasePath+" {"):]
+	page = page[:strings.Index(page, "\n}\n")]
+	if !strings.Contains(page, "error_page 401 = @sidegate_login;") {
+		t.Errorf("the page's location doesn't hand its 401 to the login:\n%s", page)
+	}
+	login := regexp.MustCompile(`(?s)location @sidegate_login \{\s*if \(\$http_accept ~\* "text/html"\) \{\s*return 302 /login;\s*\}\s*return 401;\s*\}`)
+	if !login.MatchString(hook) {
+		t.Errorf("the hook has no login location that sends only HTML navigations to /login:\n%s", hook)
+	}
+	if regexp.MustCompile(`(?m)^\s*proxy_intercept_errors\s`).MatchString(page) {
+		t.Error("the page intercepts the daemon's own errors")
 	}
 }
 

@@ -282,7 +282,7 @@ function CardContent({ scope, lines, side = "bottom", align, level = false, dial
     <P.Portal {...scope}>
       <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={isDialog ? undefined : true}
         role={isDialog && !props["aria-hidden"] ? "dialog" : "tooltip"}
-        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed pointer-coarse:text-sm/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
+        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed pointer-coarse:text-sm/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
         {lines.map((line, i) => line.name !== undefined

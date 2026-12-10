@@ -32,7 +32,7 @@ const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foregrou
 
 /** Ping column header card explaining the p50 / p95 figure pair (or p50 alone on narrow widths where p95 hides). */
 function PingHeaderFact() {
-  const wide = useMainWide(46.5)
+  const wide = useMainWide(49)
   const lines: Line[] = wide
     ? [{ name: "p50", words: t("server.ping.p50Desc") }, { name: "p95", words: t("server.ping.p95Desc") }]
     : [{ name: "p50", words: t("server.ping.p50Desc") }]
@@ -328,7 +328,7 @@ function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
  * `Last online`, `Measured`, `Last failure`), matching `ServerFact` and `ExitMenu`. */
 function PingCell({ server, now }: { server: ServerView; now: number }) {
   const { health } = server
-  const wide = useMainWide(46.5)
+  const wide = useMainWide(49)
   const age = pingAge(health, now)
   if (health.pingP50Ms === null || health.pingP95Ms === null) return <Quiet>—</Quiet>
   const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={wide ? undefined : "hidden"} />
@@ -373,19 +373,19 @@ export const COLUMNS: Column[] = [
     width: "w-7", head: "px-0.5 @max-[30rem]/main:pl-1.5", cell: "pl-1.5 pr-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", get label() { return t("server.col.name") }, filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[54rem]/main:hidden", width: "w-28 @min-[58rem]/main:w-36 @min-[66rem]/main:w-44 @min-[76rem]/main:w-52",
+  { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[56rem]/main:hidden", width: "w-28 @min-[60rem]/main:w-36 @min-[68rem]/main:w-44 @min-[78rem]/main:w-52",
     cell: "text-muted-foreground", render: (s, r) => <SourceCell id={s.source} sources={r.sources} /> },
   /* Protocol stays visible across all desktop and tablet widths; only narrow phone widths hide it (still filterable via + Filter). */
   { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[31.375rem]/main:hidden", width: "w-27", head: "pr-1",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
-  { key: "ping", get label() { return t("server.col.ping") }, width: "w-25 @max-[46.5rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
+  { key: "ping", get label() { return t("server.col.ping") }, width: "w-25 @max-[49rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
     render: (s, r) => <PingCell server={s} now={r.now} /> },
   { key: "stability", get label() { return t("server.col.stability") }, get about() { return stabilityHeader() }, width: "w-21", head: "text-right pl-1 @max-[38rem]/main:pr-3", cell: "@max-[38rem]/main:pr-3",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
-  { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[38rem]/main:hidden", width: "w-25", head: "pl-2 @max-[43.5rem]/main:pr-3", cell: "pl-2 @max-[43.5rem]/main:pr-3",
+  { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[38rem]/main:hidden", width: "w-25", head: "pl-2 @max-[45.5rem]/main:pr-3", cell: "pl-2 @max-[45.5rem]/main:pr-3",
     render: (_, r) => <UsedByCell carries={r.uses} /> },
-  { key: "test", get label() { return t("server.col.test") }, hide: "@max-[43.5rem]/main:hidden", width: "w-22", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  { key: "test", get label() { return t("server.col.test") }, hide: "@max-[45.5rem]/main:hidden", width: "w-30", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
   /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
   { key: "edit", get label() { return t("server.col.edit") }, has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
 ]

@@ -891,11 +891,11 @@ describe("a group's ticks", () => {
       await page.unroute("**/api/state")
       await page.clock.fastForward(10_000)
       await until(async () => (await boxLooks(page, "Amsterdam")) === SETTLED_TICKED, "a read that lands settles it on the daemon's tick")
-      await page.route("**/login?**", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>UniFi</title>" }))
+      await page.route("**/login", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>UniFi</title>" }))
       await said.getByRole("button", { name: "Sign in" }).click()
-      await page.waitForURL("**/login?**")
-      const back = new URL(page.url())
-      assert.deepEqual([back.pathname, back.searchParams.get("redirect")], ["/login", new URL(daemon.url).pathname + "groups/all"], "Sign in opens UniFi's login, which comes back here")
+      await page.waitForURL("**/login")
+      const login = new URL(page.url())
+      assert.deepEqual([login.pathname, login.search], ["/login", ""], "Sign in opens UniFi's login, with no redirect its router would trap the page in")
     } finally {
       await close()
     }

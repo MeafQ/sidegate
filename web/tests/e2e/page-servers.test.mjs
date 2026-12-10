@@ -230,6 +230,39 @@ describe("the Servers table", () => {
     }
   })
 
+  test("17. a Test's Failed or Not run, its dot, word and gauge, stay inside the Test cell in either language, at the narrowest page that shows it", async () => {
+    for (const [locale, test, words] of [["en-US", "Test", ["Failed", "Not run"]], ["ru-RU", "Тест", ["Ошибка", "Не выполнен"]]]) {
+      const answer = { verdict: "failed" }
+      const { page, close } = await open("servers", { width: 1280, locale })
+      await page.route((url) => url.pathname.endsWith("/probe"), (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "Sidegate-Revision": "1" },
+        body: JSON.stringify({ lineage: "l-fra", verdict: answer.verdict, pingMs: null, newConnectionMs: null, at: new Date().toISOString() }) }))
+      try {
+        const row = rowOf(page, "Frankfurt")
+        await row.waitFor()
+        /* The page's main at 45.5rem, the narrowest that still shows Test. */
+        const main = await page.locator("[data-slot=main]").evaluate((m) => m.getBoundingClientRect().width)
+        await page.setViewportSize({ width: 1280 - Math.round(main) + 728, height: 900 })
+        await until(async () => Math.round(await page.locator("[data-slot=main]").evaluate((m) => m.getBoundingClientRect().width)) === 728, "main at 45.5rem")
+        const cell = row.locator("td[data-col=test]")
+        assert.ok(await cell.isVisible(), `${locale}: Test shows at 45.5rem`)
+        for (const [verdict, word] of [["failed", words[0]], ["unknown", words[1]]]) {
+          answer.verdict = verdict
+          await row.getByRole("button", { name: test, exact: true }).click()
+          await cell.getByText(word, { exact: true }).waitFor()
+          const fits = await cell.evaluate((td, test) => {
+            const box = td.getBoundingClientRect()
+            const dot = td.querySelector("span.rounded-full").getBoundingClientRect()
+            const gauge = td.querySelector(`button[aria-label="${test}"]`).getBoundingClientRect()
+            return { cell: [box.left, box.right], dot: [dot.left, dot.width], gauge: gauge.right }
+          }, test)
+          assert.ok(fits.dot[1] === 8 && fits.dot[0] >= fits.cell[0] && fits.gauge <= fits.cell[1], `${locale} ${word}: its dot and gauge inside the cell, ${JSON.stringify(fits)}`)
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("17. a Test with no answer for 30 s is its toast over the open details, whose Retry takes the press, and the details stay to show the answer", async () => {
     const { page, close } = await open("servers", { width: 1280, clock: true })
     try {
