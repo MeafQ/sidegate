@@ -1,4 +1,5 @@
-import { DAY, count, day, span, spanOf, spanSpoken, time, weekday } from "./format.ts"
+import { DAY, count, day, span, spanOf, spanSpoken, spanWords, time, weekday } from "./format.ts"
+import { t, tp } from "./i18n.ts"
 import type { ServerView } from "./schema.ts"
 
 const HOUR = DAY / 24
@@ -30,22 +31,22 @@ export type StabilityMarked = Pick<Stability, "confidence" | "bars">
 
 /** Plain-language label matching the stability bars scale (`MARKS_NAMED`). */
 export function stabilityWord({ confidence, bars }: StabilityMarked): string {
-  if (confidence === "none") return "Not checked"
-  if (confidence === "low") return LIMITED_HISTORY
-  return bars >= 3 ? "High" : bars === 2 ? "Moderate" : "Low"
+  if (confidence === "none") return t("stability.notChecked")
+  if (confidence === "low") return limitedHistory()
+  return bars >= 3 ? t("stability.high") : bars === 2 ? t("stability.moderate") : t("stability.low")
 }
 
 /** What a server with little on record is called, over its card and in the header's. */
-export const LIMITED_HISTORY = "Limited history"
+export const limitedHistory = () => t("stability.limitedHistory")
 
 /** The header's card, in the table and over the same column in the Exit menu: the top, the start and the bottom, by their bars, then
  * the two marks that are no level. */
-export const MARKS_NAMED: readonly { mark: StabilityMarked; name: string }[] = [
-  { mark: { confidence: "measured", bars: 4 }, name: "High" },
-  { mark: { confidence: "measured", bars: 2 }, name: "Moderate" },
-  { mark: { confidence: "measured", bars: 0 }, name: "Low" },
-  { mark: { confidence: "low", bars: 2 }, name: LIMITED_HISTORY },
-  { mark: { confidence: "none", bars: 2 }, name: "Not checked" },
+export const MARKS_NAMED: readonly { mark: StabilityMarked; readonly name: string }[] = [
+  { mark: { confidence: "measured", bars: 4 }, get name() { return t("stability.high") } },
+  { mark: { confidence: "measured", bars: 2 }, get name() { return t("stability.moderate") } },
+  { mark: { confidence: "measured", bars: 0 }, get name() { return t("stability.low") } },
+  { mark: { confidence: "low", bars: 2 }, get name() { return limitedHistory() } },
+  { mark: { confidence: "none", bars: 2 }, get name() { return t("stability.notChecked") } },
 ]
 
 /** "today 09:20", "Thu 14:10" within the week, "Nov 2, 21:15" before it, in local time. */
@@ -53,7 +54,7 @@ export function failedAt(iso: string, now: number): string {
   const at = new Date(iso)
   const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   const days = Math.round((midnight(new Date(now)) - midnight(at)) / DAY)
-  if (days === 0) return `today ${time(iso)}`
+  if (days === 0) return t("format.today", { time: time(iso) })
   if (days > 0 && days < 7) return `${weekday(at)} ${time(iso)}`
   return `${day(iso, now)}, ${time(iso)}`
 }
@@ -78,25 +79,25 @@ export function stabilityOf(health: ServerView["health"] | null, now: number): S
   const bars = barsOf(health?.factor ?? STARTING_FACTOR)
   const incidents7d = !health || confidence === "none" ? null : health.incidents7d
   const lines = linesOf(health, confidence, now)
-  const level = confidence === "measured" ? [`Stability ${bars} of ${MOST_BARS}`] : confidence === "low" ? [LIMITED_HISTORY] : []
+  const level = confidence === "measured" ? [t("stability.level", { bars, max: MOST_BARS })] : confidence === "low" ? [limitedHistory()] : []
   return { confidence, bars, incidents7d, lines, heard: [...level, ...lines.map((l) => l.heard).filter(Boolean)].join(". ") + "." }
 }
 
 /** A dash where there is no reading: a server never checked, or not in the week, has no failures or time to count. */
 function linesOf(health: ServerView["health"] | null, confidence: Confidence, now: number): Line[] {
   const at = health?.lastFailureAt ? failedAt(health.lastFailureAt, now) : null
-  const last = at === null ? [] : [line("Last failure", at, `Last failure ${at}`)]
+  const last = at === null ? [] : [line(t("stability.lastFailure"), at, t("stability.lastFailureHeard", { at }))]
   if (!health || confidence === "none") {
     const never = !health || health.checkedAt === null
-    return [line("Failures (7d)", "—", `Stability not checked ${never ? "yet" : "in the last 7 days"}`), line("Active (7d)", "—", ""), ...last]
+    return [line(t("stability.failures7d"), "—", never ? t("stability.notCheckedYet") : t("stability.notChecked7d")), line(t("stability.active7d"), "—", ""), ...last]
   }
   const { seenWorking7dMs: worked, incidents7d: n } = health
-  const failures = n === 0 ? "No failure" : `${count(n)} ${n === 1 ? "failure" : "failures"}`
+  const failuresHeard = n === 0 ? t("stability.noFailureIn7d") : t("stability.failuresIn7d", { failures: tp("count.failure", n, { count: count(n) }) })
   return [
-    line("Failures (7d)", count(n), `${failures} in the last 7 days`),
-    worked === null ? line("Active (7d)", "—", "Active time not known")
-      : worked === 0 ? line("Active (7d)", "0m", "Not seen active in the last 7 days")
-      : line("Active (7d)", span(worked), `Active ${spanSpoken(spanOf(worked))} in the last 7 days`),
+    line(t("stability.failures7d"), count(n), failuresHeard),
+    worked === null ? line(t("stability.active7d"), "—", t("stability.activeUnknown"))
+      : worked === 0 ? line(t("stability.active7d"), spanWords({ n: 0, unit: "m" }), t("stability.notSeenActive7d"))
+      : line(t("stability.active7d"), span(worked), t("stability.activeIn7d", { span: spanSpoken(spanOf(worked)) })),
     ...last,
   ]
 }

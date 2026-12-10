@@ -4,6 +4,7 @@ import { CancelledError, useIsMutating, useMutation, useQuery, useQueryClient, t
 import { dismiss, say, type Said } from "@/components/toast"
 import { ApiError, api, signIn, updateControls, type UpdateView } from "@/lib/api"
 import { httpStatus } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
 import { sessionRead, updateRead } from "@/lib/queries"
 import { refusalWords, toastWhy } from "@/lib/troubles"
@@ -38,8 +39,8 @@ const unsure = (error: unknown): boolean => !(error instanceof ApiError) || erro
 /** What a press that did nothing says, in the words a write's ending has. */
 function ending(id: ControlKey, what: string, error: unknown): Said {
   const danger = (why: string, button: Said["button"] = null): Said => ({ id, mark: "danger", what, why, muted: null, button, stays: button !== null })
-  if (!(error instanceof ApiError) || unsure(error)) return danger("timed out")
-  if (error.kind === "login") return danger(error.status === 401 ? "session expired" : "UniFi refused", { word: "Sign in" })
+  if (!(error instanceof ApiError) || unsure(error)) return danger(t("write.timedOut"))
+  if (error.kind === "login") return danger(error.status === 401 ? t("write.sessionExpired") : t("write.unifiRefused"), { word: t("write.button.signIn"), icon: "signIn" })
   if (error.reason === null) return danger(httpStatus(error.status))
   return danger(toastWhy(refusalWords({ reason: error.reason, detail: error.detail, message: error.message })))
 }
@@ -63,7 +64,7 @@ export function useCheck(): { readonly out: boolean; readonly upToDate: boolean;
         const answered = await api.checkForUpdate(false)
         return await reread(qc, answered).catch(() => answered)
       } catch (error) {
-        say(ending(updateControls.check, "Update check", error), signIn)
+        say(ending(updateControls.check, t("update.toast.updateCheck"), error), signIn)
         return null
       }
     },
@@ -92,7 +93,7 @@ export function useUpdate(): { readonly out: boolean; readonly press: (offer: Of
       } catch (error) {
         const after = await reread(qc).catch(() => null)
         if (unsure(error) && after && pressedSince(before, after)) return
-        say(ending(updateControls.update, "Update", error), signIn)
+        say(ending(updateControls.update, t("update.toast.update"), error), signIn)
       }
     },
   })
@@ -118,7 +119,7 @@ export function useUpdateWatch(): void {
     dismiss(updateControls.release)
     if (release === known.loaded) return
     const reload = () => window.location.reload()
-    if (writesFor(qc).unsaved()) say({ id: updateControls.release, mark: "ok", what: `Updated to ${version}`, why: "· save your changes first", muted: null, button: { word: "Reload" }, stays: true }, reload)
+    if (writesFor(qc).unsaved()) say({ id: updateControls.release, mark: "ok", what: t("update.toast.updatedTo", { version }), why: t("update.toast.saveFirst"), muted: null, button: { word: t("update.toast.reload"), icon: "retry" }, stays: true }, reload)
     else reload()
   }, [session, qc])
 }

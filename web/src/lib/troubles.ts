@@ -1,6 +1,7 @@
-import { counted, DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
+import { DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
-import { DEEPLINK_WORDS } from "./rule-text.ts"
+import { t, tp } from "./i18n.ts"
+import { deeplinkWords } from "./rule-text.ts"
 import { MAX_NAME_LENGTH, type ClientTrouble, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SourceBucket, type SourceQuery, type SourceView, type UnifiTrouble } from "./schema.ts"
 import { listsAttention } from "./lists.ts"
 
@@ -25,7 +26,8 @@ const READING_OLD_MS = DAY
 export const dropRate = (failovers: number, inUseMs: number): number | null => (inUseMs >= HOUR_MS ? failovers / (inUseMs / HOUR_MS) : null)
 
 /** Concise rate string for headings and cards: "<0.1/h", "0.9/h", "12/h". */
-export const formatDropRate = (rate: number): string => (rate < 0.1 ? "<0.1/h" : rate < 10 ? `${rate.toFixed(1)}/h` : `${Math.round(rate)}/h`)
+export const formatDropRate = (rate: number): string =>
+  (rate < 0.1 ? t("trouble.dropRateLess") : t("trouble.dropRate", { value: rate < 10 ? rate.toFixed(1) : String(Math.round(rate)) }))
 
 /** Whether a refresh failure code is transient (likely self-healing in a hostile network) vs permanent (auth/format/404). */
 export const isTransientRefresh = (code: Failure | null): boolean =>
@@ -64,7 +66,7 @@ type Readings = {
 }
 
 export const expiryWords = (e: Extract<Expiry, { kind: "expires" | "expired" }>) =>
-  e.kind === "expired" ? `Expired ${spanWords(e.ago)} ago` : `Expires in ${spanWords(e.in)}`
+  e.kind === "expired" ? t("trouble.expiredAgo", { span: spanWords(e.ago) }) : t("trouble.expiresIn", { span: spanWords(e.in) })
 
 type Left = Pick<Extract<Traffic, { kind: "left" }>, "left" | "limit">
 
@@ -72,53 +74,50 @@ type Left = Pick<Extract<Traffic, { kind: "left" }>, "left" | "limit">
 export const leftAmount = ({ left, limit }: Left) => (left > 0 ? size(left) : noSize(limit))
 
 /** "100 GB left", the list's trouble words. */
-export const leftWords = (t: Left) => `${leftAmount(t)} left`
+export const leftWords = (tLeft: Left) => t("trouble.left", { amount: leftAmount(tLeft) })
 
 export const failoverTone = (n: number): Tone | null => (n >= FAILOVERS_WARN ? "warn" : null)
 export const weekFailoverTrouble = (week: { failovers: number; inUse: number } | null): { tone: Tone; words: string; rate: number } | null => {
   if (week === null || week.failovers < 3) return null
   const r = dropRate(week.failovers, week.inUse)
   if (r === null || r < DROP_RATE_WARN) return null
-  return { tone: "warn", words: `${formatDropRate(r)} drops`, rate: r }
+  return { tone: "warn", words: t("trouble.drops", { rate: formatDropRate(r) }), rate: r }
 }
-export const trafficTone = (t: Extract<Traffic, { kind: "left" }>): Tone | null => (t.left <= 0 ? "bad" : t.share < TRAFFIC_LOW ? "warn" : null)
+export const trafficTone = (tLeft: Extract<Traffic, { kind: "left" }>): Tone | null => (tLeft.left <= 0 ? "bad" : tLeft.share < TRAFFIC_LOW ? "warn" : null)
 
 /** One thing wrong with a source or a group: its words in its tone's colour, the same in the list and the heading. `lists` is
  * Rulesets' own, a list's trouble in the sidebar, and `clients` the Dashboard's, its clients that are down. */
 export type Trouble = { kind: (typeof TROUBLES)[number]["kind"] | "lists" | "clients"; tone: Tone; words: string }
 
-const NO_SERVERS = "No servers"
-
 /** What a field says of a name another one already has, whether the page or the daemon finds it. */
-export const NAME_IN_USE = "Name in use"
+export const nameInUse = () => t("common.nameInUse")
 
 /** What a field says of a route or ruleset name past MAX_NAME_LENGTH characters. */
-export const NAME_TOO_LONG = `At most ${MAX_NAME_LENGTH} characters`
+export const nameTooLongWords = () => t("trouble.nameTooLong", { max: MAX_NAME_LENGTH })
 
 /** What a field says while it is empty and must not be, whether the page or the daemon finds it. */
-export const REQUIRED = "Required"
-export const REFRESH_FAILING = "Refresh failing"
-const INITIAL_FAILED = "Initial refresh failed"
+export const requiredWords = () => t("common.required")
+export const refreshFailingWords = () => t("trouble.refreshFailing")
 
 /** No server present: "No servers", or the missing ones it still shows, which the table right under it draws. */
-const emptyWords = (missing: number) => (missing === 0 ? NO_SERVERS : missing === 1 ? "1 server missing" : `All ${missing} missing`)
+const emptyWords = (missing: number) => (missing === 0 ? t("common.noServers") : missing === 1 ? t("trouble.oneServerMissing") : t("trouble.allMissing", { n: missing }))
 
 /** Every trouble there is, in the one order the list and the heading both give them. A server not rated lately is neither up nor
  * down, since the daemon probes only when it needs the answer, so only every server down is "No server up", and a pool warning
  * fires only when confirmed-down servers exceed half of all listed servers (never from a small lazy-probed subset). */
 const TROUBLES = [
-  { kind: "initial", of: ({ initial }: Readings): [Tone, string] | null => (initial ? ["bad", INITIAL_FAILED] : null) },
+  { kind: "initial", of: ({ initial }: Readings): [Tone, string] | null => (initial ? ["bad", t("trouble.initialFailed")] : null) },
   { kind: "empty", of: ({ servers: s }: Readings): [Tone, string] | null => (s?.listed === 0 ? ["bad", emptyWords(s.missing)] : null) },
-  { kind: "servers", of: ({ servers: s }: Readings): [Tone, string] | null => (s && s.listed > 0 && s.down === s.listed ? ["bad", "No server up"] : null) },
+  { kind: "servers", of: ({ servers: s }: Readings): [Tone, string] | null => (s && s.listed > 0 && s.down === s.listed ? ["bad", t("trouble.noServerUp")] : null) },
   { kind: "pool", of: ({ servers: s }: Readings): [Tone, string] | null => {
     if (!s || s.listed < 2 || s.down === 0 || s.down === s.listed) return null
-    return s.down / s.listed > 0.5 ? ["warn", `${s.down}/${s.listed} down`] : null
+    return s.down / s.listed > 0.5 ? ["warn", t("trouble.downRatio", { down: s.down, total: s.listed })] : null
   } },
   { kind: "expiry", of: ({ expiry: e }: Readings): [Tone, string] | null =>
     e?.kind === "expired" ? ["bad", expiryWords(e)] : e?.kind === "expires" && e.soon ? ["warn", expiryWords(e)] : null },
-  { kind: "traffic", of: ({ traffic: t }: Readings): [Tone, string] | null => {
-    const tone = t?.kind === "left" ? trafficTone(t) : null
-    return t?.kind === "left" && tone ? [tone, leftWords(t)] : null
+  { kind: "traffic", of: ({ traffic: tr }: Readings): [Tone, string] | null => {
+    const tone = tr?.kind === "left" ? trafficTone(tr) : null
+    return tr?.kind === "left" && tone ? [tone, leftWords(tr)] : null
   } },
   { kind: "failovers", of: ({ failovers, week }: Readings): [Tone, string] | null => {
     if (week !== undefined) {
@@ -127,9 +126,9 @@ const TROUBLES = [
     }
     if (failovers === null) return null
     const tone = failoverTone(failovers)
-    return tone && [tone, `${counted(failovers, "failover")} in 7d`]
+    return tone && [tone, t("trouble.failoversIn7d", { failovers: tp("count.failover", failovers) })]
   } },
-  { kind: "refresh", of: ({ refresh }: Readings): [Tone, string] | null => (refresh?.failing ? ["warn", REFRESH_FAILING] : null) },
+  { kind: "refresh", of: ({ refresh }: Readings): [Tone, string] | null => (refresh?.failing ? ["warn", refreshFailingWords()] : null) },
 ] as const
 
 /** Which troubles earn a second line under a sidebar entry: live outages (`bad`) and persistent refresh failures (`refresh`).
@@ -159,10 +158,10 @@ function troublesOf(readings: Readings): Trouble[] {
 
 /** UniFi's troubles, each of which keeps it from making any VPN Client: red where only the owner can end it, amber where UniFi
  * may come back by itself. */
-export const UNIFI_TROUBLES: Record<UnifiTrouble, { tone: Tone; words: string }> = {
-  noKey: { tone: "bad", words: "No API key" },
-  keyRefused: { tone: "bad", words: "Key refused" },
-  notAnswering: { tone: "warn", words: "Not answering" },
+export const UNIFI_TROUBLES: Record<UnifiTrouble, { readonly tone: Tone; readonly words: string }> = {
+  noKey: { tone: "bad", get words() { return t("unifiTrouble.noKey") } },
+  keyRefused: { tone: "bad", get words() { return t("unifiTrouble.keyRefused") } },
+  notAnswering: { tone: "warn", get words() { return t("unifiTrouble.notAnswering") } },
 }
 
 /** UniFi as the daemon last found it: in trouble, with when it last answered the key since the daemon started; or able to make
@@ -178,115 +177,115 @@ export const unifiStanding = ({ unifiTrouble, unifi }: { unifiTrouble: UnifiTrou
 
 /** What UniFi couldn't do for one VPN Client of ours, in its box: each waits on the owner, in the page or in UniFi, while the slot
  * keeps serving. */
-export const CLIENT_TROUBLES: Record<ClientTrouble, { tone: Tone; words: string }> = {
-  nameTaken: { tone: "warn", words: NAME_IN_USE },
-  limitReached: { tone: "warn", words: "Limit reached" },
-  refused: { tone: "warn", words: "UniFi refused" },
-  routed: { tone: "warn", words: "Still routed" },
+export const CLIENT_TROUBLES: Record<ClientTrouble, { readonly tone: Tone; readonly words: string }> = {
+  nameTaken: { tone: "warn", get words() { return nameInUse() } },
+  limitReached: { tone: "warn", get words() { return t("clientTrouble.limitReached") } },
+  refused: { tone: "warn", get words() { return t("clientTrouble.refused") } },
+  routed: { tone: "warn", get words() { return t("clientTrouble.routed") } },
 }
 
 /** Why the daemon refused, in the page's words, one entry per reason Go gives (`Reason` in internal/daemon/refusals.go;
  * wire.test.ts holds the two lists equal). A reason that is a state the page already names takes that state's words. */
 export const REFUSAL_WORDS = {
-  noRoute: "Invalid request",
-  badQuery: "Bad query",
-  keyMissing: "Missing request key",
-  keyReused: "Duplicate request",
-  tokenExpired: "Token expired",
-  tooLarge: "Too large",
-  notJSON: "Invalid request",
-  malformed: "Invalid request",
-  preconditionMissing: "Out of date",
-  stale: "Changed elsewhere",
-  unavailable: "Unavailable",
-  busy: "Busy",
-  notSaved: "Not saved",
-  probeUnfinished: "Test unfinished",
-  badId: "Bad ID",
-  badUserAgent: "Bad User-Agent",
-  badRefresh: "Invalid refresh interval",
-  notHttps: "Must start with https://",
-  slotGone: "Client gone",
-  groupGone: "Group gone",
-  sourceGone: "Source gone",
-  serverGone: "Server gone",
-  notTestable: "Can't test",
-  groupEmpty: NO_SERVERS,
-  sourceEmpty: NO_SERVERS,
-  builtInEmpty: NO_SERVERS,
-  routeGone: "Route gone",
-  listGone: "Ruleset gone",
-  sliceEmpty: "Holds nothing",
-  repeatedRef: "Already in this route",
-  ruleEmpty: "Rule matches nothing",
-  tooManyRules: "At most 32 rules per route",
-  tooManyEntries: "At most 250,000 entries",
-  noUsableEntries: "No domains or IPs",
-  badRuleEntry: "Invalid entry",
-  unsupportedFormat: "Not a readable ruleset",
-  fetchFailed: "Fetch failed",
-  badSelection: "Invalid tag selection",
-  missingTag: "Tag not in the bundle",
-  duplicateUrl: "URL already added",
-  formatChanged: "URL format changed",
-  bucketRemoved: "Not in profile",
-  badDestination: "Enter a domain or IPv4 address",
-  ipv6Destination: "IPv6 is not supported",
-  privateDestination: "Private IPs never match rulesets",
-  budgetExceeded: "Rulesets too big for the gateway",
-  deeplinkNotSupported: DEEPLINK_WORDS,
-  inUse: "In use",
-  routed: CLIENT_TROUBLES.routed.words,
-  sourcesGone: "Sources gone",
-  clientsFull: CLIENT_TROUBLES.limitReached.words,
-  slotsFull: "No free client",
-  clientNotDisabled: "Not disabled",
-  clientPresent: "Still in UniFi",
-  noReleases: "Development build",
-  nothingNewer: "Nothing newer",
-  offerChanged: "Release changed",
-  lifecycleRunning: "Busy",
-  nameMissing: REQUIRED,
-  nameTooLong: NAME_TOO_LONG,
-  nameTaken: NAME_IN_USE,
-  urlMissing: REQUIRED,
-  textMissing: REQUIRED,
-  ruleMissing: "Add a filter or select servers",
-  notRemote: "No URL",
-  notManual: "Not a custom source",
-  tooManyServers: "Enter one server at a time",
-  alreadyListed: "Already in this source",
-  mixedFormats: "Edit servers one at a time",
-  originFixed: "Cannot change source type",
-  retentionRange: "1d to 365d",
-  noUsableServers: "No usable servers",
-  unreadableText: "Unknown format",
-  badPattern: "Bad pattern",
-  keyRefused: UNIFI_TROUBLES.keyRefused.words,
-  notAnswering: UNIFI_TROUBLES.notAnswering.words,
-} as const
+  get noRoute() { return t("refusal.noRoute") },
+  get badQuery() { return t("refusal.badQuery") },
+  get keyMissing() { return t("refusal.keyMissing") },
+  get keyReused() { return t("refusal.keyReused") },
+  get tokenExpired() { return t("refusal.tokenExpired") },
+  get tooLarge() { return t("refusal.tooLarge") },
+  get notJSON() { return t("refusal.notJSON") },
+  get malformed() { return t("refusal.malformed") },
+  get preconditionMissing() { return t("refusal.preconditionMissing") },
+  get stale() { return t("refusal.stale") },
+  get unavailable() { return t("refusal.unavailable") },
+  get busy() { return t("refusal.busy") },
+  get notSaved() { return t("refusal.notSaved") },
+  get probeUnfinished() { return t("refusal.probeUnfinished") },
+  get badId() { return t("refusal.badId") },
+  get badUserAgent() { return t("refusal.badUserAgent") },
+  get badRefresh() { return t("refusal.badRefresh") },
+  get notHttps() { return t("refusal.notHttps") },
+  get slotGone() { return t("refusal.slotGone") },
+  get groupGone() { return t("refusal.groupGone") },
+  get sourceGone() { return t("refusal.sourceGone") },
+  get serverGone() { return t("refusal.serverGone") },
+  get notTestable() { return t("refusal.notTestable") },
+  get groupEmpty() { return t("common.noServers") },
+  get sourceEmpty() { return t("common.noServers") },
+  get builtInEmpty() { return t("common.noServers") },
+  get routeGone() { return t("refusal.routeGone") },
+  get listGone() { return t("refusal.listGone") },
+  get sliceEmpty() { return t("refusal.sliceEmpty") },
+  get repeatedRef() { return t("refusal.repeatedRef") },
+  get ruleEmpty() { return t("refusal.ruleEmpty") },
+  get tooManyRules() { return t("refusal.tooManyRules") },
+  get tooManyEntries() { return t("refusal.tooManyEntries") },
+  get noUsableEntries() { return t("refusal.noUsableEntries") },
+  get badRuleEntry() { return t("refusal.badRuleEntry") },
+  get unsupportedFormat() { return t("refusal.unsupportedFormat") },
+  get fetchFailed() { return t("refusal.fetchFailed") },
+  get badSelection() { return t("refusal.badSelection") },
+  get missingTag() { return t("refusal.missingTag") },
+  get duplicateUrl() { return t("refusal.duplicateUrl") },
+  get formatChanged() { return t("refusal.formatChanged") },
+  get bucketRemoved() { return t("refusal.bucketRemoved") },
+  get badDestination() { return t("refusal.badDestination") },
+  get ipv6Destination() { return t("refusal.ipv6Destination") },
+  get privateDestination() { return t("refusal.privateDestination") },
+  get budgetExceeded() { return t("refusal.budgetExceeded") },
+  get deeplinkNotSupported() { return deeplinkWords() },
+  get inUse() { return t("refusal.inUse") },
+  get routed() { return CLIENT_TROUBLES.routed.words },
+  get sourcesGone() { return t("refusal.sourcesGone") },
+  get clientsFull() { return CLIENT_TROUBLES.limitReached.words },
+  get slotsFull() { return t("refusal.slotsFull") },
+  get clientNotDisabled() { return t("refusal.clientNotDisabled") },
+  get clientPresent() { return t("refusal.clientPresent") },
+  get noReleases() { return t("refusal.noReleases") },
+  get nothingNewer() { return t("refusal.nothingNewer") },
+  get offerChanged() { return t("refusal.offerChanged") },
+  get lifecycleRunning() { return t("refusal.busy") },
+  get nameMissing() { return requiredWords() },
+  get nameTooLong() { return nameTooLongWords() },
+  get nameTaken() { return nameInUse() },
+  get urlMissing() { return requiredWords() },
+  get textMissing() { return requiredWords() },
+  get ruleMissing() { return t("refusal.ruleMissing") },
+  get notRemote() { return t("refusal.notRemote") },
+  get notManual() { return t("refusal.notManual") },
+  get tooManyServers() { return t("refusal.tooManyServers") },
+  get alreadyListed() { return t("refusal.alreadyListed") },
+  get mixedFormats() { return t("refusal.mixedFormats") },
+  get originFixed() { return t("refusal.originFixed") },
+  get retentionRange() { return t("refusal.retentionRange") },
+  get noUsableServers() { return t("refusal.noUsableServers") },
+  get unreadableText() { return t("refusal.unreadableText") },
+  get badPattern() { return t("refusal.badPattern") },
+  get keyRefused() { return UNIFI_TROUBLES.keyRefused.words },
+  get notAnswering() { return UNIFI_TROUBLES.notAnswering.words },
+}
 
 /** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a
  * bundle lacks, or the daemon's own message for a reason the page doesn't know. */
 export function refusalWords(refusal: { readonly reason: string; readonly detail: string | null; readonly message: string; readonly existing?: { readonly name: string } | null }): string {
-  if (refusal.reason === "duplicateUrl" && refusal.existing) return `Already added as ${refusal.existing.name}`
+  if (refusal.reason === "duplicateUrl" && refusal.existing) return t("refusal.alreadyAddedAs", { name: refusal.existing.name })
   if (refusal.reason === "badPattern" && refusal.detail) return refusal.detail.charAt(0).toUpperCase() + refusal.detail.slice(1)
   if ((refusal.reason === "badRuleEntry" || refusal.reason === "fetchFailed") && refusal.detail) return refusal.detail
-  if (refusal.reason === "missingTag" && refusal.detail) return `Not in the bundle: ${refusal.detail}`
+  if (refusal.reason === "missingTag" && refusal.detail) return t("refusal.notInBundle", { detail: refusal.detail })
   return Object.hasOwn(REFUSAL_WORDS, refusal.reason) ? REFUSAL_WORDS[refusal.reason as keyof typeof REFUSAL_WORDS] : refusal.message
 }
 
 /** What a route's refusal says: a route has no filter or servers, so a missing rule asks for a rule. */
 export const routeRefusalWords = (refusal: Parameters<typeof refusalWords>[0]): string =>
-  (refusal.reason === "ruleMissing" ? "Add at least one rule" : refusalWords(refusal))
+  (refusal.reason === "ruleMissing" ? t("refusal.routeRuleMissing") : refusalWords(refusal))
 
 /** A toast's why starts small, as each of its endings does ("timed out", "was deleted"), a name such as UniFi kept. */
-export const toastWhy = (words: string) => (/^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)
+export const toastWhy = (words: string) => (/^[A-ZА-ЯЁ][a-zа-яё]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words)
 
 /** Rulesets' trouble, as its entry in the sidebar says it: how many lists need attention, at the worst tone among them. */
 export function listsTrouble(lists: readonly MatchSourceView[]): Trouble[] {
   const attention = listsAttention(lists)
-  return attention === null ? [] : [{ kind: "lists", tone: attention.tone, words: `${attention.count} need${attention.count === 1 ? "s" : ""} attention` }]
+  return attention === null ? [] : [{ kind: "lists", tone: attention.tone, words: tp("count.listNeedsAttention", attention.count) }]
 }
 
 /** The worst of some troubles, red before amber, each tone's first: what one mark stands for. */
@@ -304,7 +303,7 @@ export const UNRATED: Dot = { kind: "rated", rating: "none", why: [] }
 
 /** What a dot says: its reasons, which are a source's or group's own and never a server's Unstable or Offline; with none, its
  * rating's word; and Refreshing… while the first refresh runs. */
-export const dotWords = (dot: Dot) => (dot.kind === "first" ? "Refreshing…" : dot.why.length > 0 ? dot.why.join(" · ") : RATING_WORDS[dot.rating])
+export const dotWords = (dot: Dot) => (dot.kind === "first" ? t("common.refreshingEllipsis") : dot.why.length > 0 ? dot.why.join(" · ") : RATING_WORDS[dot.rating])
 
 function dotOf(troubles: readonly Trouble[], up: boolean): Dot {
   const why = troubles.map((t) => t.words)
@@ -438,7 +437,7 @@ export function groupState(group: Pick<GroupView, "resolved" | "firstChoice" | "
   const own: Extract<Dot, { kind: "rated" }> = { kind: "rated", rating: troubles.some((t) => t.tone === "bad") ? "bad" : troubles.length > 0 ? "unstable" : "none", why: troubles.map((t) => t.words) }
   const row = first ? rate(first) : null
   const ownWins = row && WORSE[own.rating] > WORSE.good && WORSE[own.rating] >= WORSE[row.rating]
-  const firstWhy = row && (row.rating === "good" && row.why.length === 0 ? [] : [`First choice: ${[RATING_WORDS[row.rating], ...row.why].join(" · ")}`])
+  const firstWhy = row && (row.rating === "good" && row.why.length === 0 ? [] : [t("trouble.firstChoice", { state: [RATING_WORDS[row.rating], ...row.why].join(" · ") })])
   const judged = !row || ownWins ? own : { kind: "rated" as const, rating: row.rating, why: [...own.why, ...(firstWhy ?? [])] }
   return { first, up, total, ...judged, troubles }
 }
@@ -563,9 +562,9 @@ export function weekLayout(week: Week, width: number, gap: number) {
 
 /** The week as a screen reader hears it: "2 failovers in the last 7 days, in use on 6 of them". */
 export function weekSpoken({ used, counted: days, failovers }: Pick<Week, "used" | "counted" | "failovers">): string {
-  const when = days === 1 ? "today" : `in the last ${days} days`
-  const use = used === 0 ? "not in use" : days === 1 ? "in use" : `in use on ${used} of them`
-  return `${failovers === 0 ? "No failovers" : counted(failovers, "failover")} ${when}, ${use}`
+  const when = days === 1 ? t("trouble.weekToday") : t("trouble.weekLastDays", { days })
+  const use = used === 0 ? t("trouble.weekNotInUse") : days === 1 ? t("trouble.weekInUse") : t("trouble.weekInUseOn", { used })
+  return `${failovers === 0 ? t("trouble.noFailovers") : tp("count.failover", failovers)} ${when}, ${use}`
 }
 
 /** When a failing source's refresh last worked, as far as the daemon's reads prove it: at a time, before one, or never. */
@@ -589,8 +588,8 @@ export type WorkedMark = { shown: string; heard: string }
 export function workedMark(lastWorked: LastWorked, now = Date.now()): WorkedMark {
   const over = lastWorked?.kind === "before" ? spanUnder(now - lastWorked.at) : null
   const exact = lastWorked?.kind === "at" ? spanOf(Math.max(0, now - lastWorked.at)) : null
-  return exact ? { shown: `${spanWords(exact)} ago`, heard: `${spanSpoken(exact)} ago` }
-    : over ? { shown: `${spanWords(over)}+ ago`, heard: `over ${spanSpoken(over)} ago` }
-    : lastWorked?.kind === "never" ? { shown: "—", heard: "never" }
-    : { shown: "—", heard: "not known" }
+  return exact ? { shown: t("trouble.workedAgo", { span: spanWords(exact) }), heard: t("trouble.workedAgo", { span: spanSpoken(exact) }) }
+    : over ? { shown: t("trouble.workedOverShown", { span: spanWords(over) }), heard: t("trouble.workedOverHeard", { span: spanSpoken(over) }) }
+    : lastWorked?.kind === "never" ? { shown: "—", heard: t("trouble.workedNever") }
+    : { shown: "—", heard: t("trouble.workedUnknown") }
 }

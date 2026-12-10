@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { countEntries, DEEPLINK_WORDS, isDeeplink, pastedName, readRuleText, startsList } from "./rule-text.ts"
+import { countEntries, deeplinkWords, isDeeplink, pastedName, readRuleText, startsList } from "./rule-text.ts"
 
 describe("Add rule list's one field", () => {
   test("is a URL when it is one https line, its space dropped", () => {
@@ -19,7 +19,7 @@ describe("Add rule list's one field", () => {
   })
   test("refuses a Happ or INCY deeplink at once, whatever its case, and takes none for an https URL that names one", () => {
     for (const text of ["happ://routing/onadd/eyJOYW1lIjoiUiJ9", " INCY://routing/add/x\n", "\uFEFFhapp://x"]) {
-      assert.deepEqual(readRuleText(text), { kind: "refused", reason: DEEPLINK_WORDS }, text)
+      assert.deepEqual(readRuleText(text), { kind: "refused", reason: deeplinkWords() }, text)
       assert.equal(isDeeplink(text), true, text)
     }
     assert.equal(isDeeplink("https://lists.example/happ://x"), false)

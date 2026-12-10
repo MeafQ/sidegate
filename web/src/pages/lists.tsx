@@ -46,7 +46,7 @@ import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
 import { fromProfileAt, type Use } from "@/lib/slots"
 import { useMainWide } from "@/lib/main-width"
-import { NAME_IN_USE, workedMark } from "@/lib/troubles"
+import { nameInUse, workedMark } from "@/lib/troubles"
 import { isPending, useControl } from "@/lib/use-write"
 import { cn } from "@/lib/utils"
 
@@ -140,7 +140,7 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
       <NameEdit trigger="pencil" as="span" mono={mono} maxLength={MAX_NAME_LENGTH}
         shown={shown} start={list.name}
         pending={renamingOut} waits={pending} refusal={rename.refusal}
-        refuse={(text) => (listNameTaken(text, view.lists, list.id) ? NAME_IN_USE : null)} onCommit={press} />
+        refuse={(text) => (listNameTaken(text, view.lists, list.id) ? nameInUse() : null)} onCommit={press} />
     </span>
   )
 }

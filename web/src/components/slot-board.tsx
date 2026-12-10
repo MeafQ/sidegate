@@ -32,7 +32,7 @@ import { serversRead, useServerIndex, useView } from "@/lib/queries"
 import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
-import { CLIENT_TROUBLES, NAME_IN_USE, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
+import { CLIENT_TROUBLES, nameInUse, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
 import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, isNameTaken, lastKnown, nextSlotName, outageOf, ownerOf, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -574,7 +574,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       <div className="group/tile-header flex min-h-6 items-start gap-2">
         <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} connecting={connecting} /></span>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
-          refuse={(text) => (isNameTaken(text, view, slot.id) ? NAME_IN_USE : null)} refusal={write.refusal} onCommit={write.rename} />
+          refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden">
           <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
         </span>
@@ -697,7 +697,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
       shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && held.current,
     })
   }
-  return <NewSlotCard adding={adding} creating={creating} slow={add.slow} taken={taken} error={taken ? NAME_IN_USE : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
+  return <NewSlotCard adding={adding} creating={creating} slow={add.slow} taken={taken} error={taken ? nameInUse() : refused && refusalWords(refused)} edit={(patch) => setAdding({ ...adding, ...patch, pressedAt: null })} cancel={() => setAdding(null)} create={create} view={view} servers={servers} list={list} />
 }
 
 /** The new slot's card, in a tile's shape: a muted dot in the status dot's place, its name ready to type over where the tile has its

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { httpStatus } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
@@ -58,7 +59,7 @@ export class ApiError extends Error {
 export const errorWords = (error: ApiError) => (error.reason === null ? error.message : refusalWords({ reason: error.reason, detail: error.detail, message: error.message }))
 
 /** Why a destination test failed, beside its search on Rulesets and a route alike: the daemon's refusal, its status, or no answer. */
-export const testFailedWords = (error: unknown) => (error instanceof ApiError ? errorWords(error) : "Couldn't test")
+export const testFailedWords = (error: unknown) => (error instanceof ApiError ? errorWords(error) : t("api.couldntTest"))
 
 /** The page's prefix, e.g. "/sidegate/": Vite's `base`, set from BASE_PATH at build time. */
 export const BASE = import.meta.env.BASE_URL
@@ -67,7 +68,6 @@ export const BASE = import.meta.env.BASE_URL
 const CSRF_HEADER = "X-Sidegate-Csrf"
 /** The view revision a write's answer was committed at, internal/daemon's RevisionHeader. */
 const REVISION_HEADER = "Sidegate-Revision"
-const NO_ANSWER = "Gateway not answering"
 /** A check answers in 15 s at most, and 20 s leaves its way there and back. */
 const CHECK_MS = 20_000
 /** A feed's read before its write, an inspection, or a route's save that loads a bundle's tag ends in 45 s at most, a multi-MB bundle's
@@ -81,9 +81,6 @@ const ErrorBody = z.object({
   existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(),
   ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), fault: EntryFault.optional(), ref: SliceRef.optional(),
 })
-const MISMATCH = "Bad answer from the gateway: page and daemon may differ in version"
-const SIGNED_OUT = "Signed out of UniFi. Sign in again."
-const REFUSED = "Refused by UniFi. Sign in again."
 const KINDS: readonly ApiErrorKind[] = ["validation", "staleRevision", "unsupported", "capacity", "referenced", "conflict", "unavailable", "retryable", "csrf"]
 const isKind = (k: string): k is ApiErrorKind => (KINDS as readonly string[]).includes(k)
 
@@ -162,7 +159,7 @@ function liveApi(): Api & {
       heard(res)
       return res
     } catch {
-      throw new ApiError({ status: 0, kind: "network", message: NO_ANSWER })
+      throw new ApiError({ status: 0, kind: "network", message: t("api.noAnswer") })
     }
   }
 
@@ -172,8 +169,8 @@ function liveApi(): Api & {
       const { kind, reason, message, detail = null } = parsed.data
       return new ApiError({ status: res.status, kind: isKind(kind) ? kind : "unknown", reason, detail, message })
     }
-    if (res.status === 401) return new ApiError({ status: 401, kind: "login", message: SIGNED_OUT })
-    if (res.status === 403) return new ApiError({ status: 403, kind: "login", message: REFUSED })
+    if (res.status === 401) return new ApiError({ status: 401, kind: "login", message: t("api.signedOut") })
+    if (res.status === 403) return new ApiError({ status: 403, kind: "login", message: t("api.refused") })
     return new ApiError({ status: res.status, kind: "unknown", message: httpStatus(res.status) })
   }
 
@@ -192,13 +189,13 @@ function liveApi(): Api & {
   async function get<T>(schema: z.ZodType<T>, req: Request): Promise<T> {
     const res = await request(req)
     /* A body cut off on the way, as a page leaving mid-read cuts it, is no answer, not an answer of another version. */
-    const text = await res.text().catch(() => { throw new ApiError({ status: 0, kind: "network", message: NO_ANSWER }) })
+    const text = await res.text().catch(() => { throw new ApiError({ status: 0, kind: "network", message: t("api.noAnswer") }) })
     let body: unknown
     try { body = JSON.parse(text) } catch { body = undefined }
     const parsed = schema.safeParse(body)
     if (parsed.success) return parsed.data
     console.error(`${req.method ?? "GET"} ${req.path}: the answer doesn't match the page's schema\n${z.prettifyError(parsed.error)}`)
-    throw new ApiError({ status: res.status, kind: "mismatch", message: MISMATCH })
+    throw new ApiError({ status: res.status, kind: "mismatch", message: t("api.mismatch") })
   }
 
   /** Reads api/session again, which brings both tokens anew, and gives the daemon's. The one place a held token is dropped: a
@@ -234,7 +231,7 @@ function liveApi(): Api & {
     try {
       return await send(signal ? AbortSignal.any([signal, limit.signal]) : limit.signal)
     } catch (error) {
-      throw limit.signal.aborted ? new ApiError({ status: 0, kind: "network", message: NO_ANSWER }) : error
+      throw limit.signal.aborted ? new ApiError({ status: 0, kind: "network", message: t("api.noAnswer") }) : error
     } finally {
       clearTimeout(timer)
     }

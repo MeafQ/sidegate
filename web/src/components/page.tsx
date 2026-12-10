@@ -16,7 +16,7 @@ import { ActionCard, Fact } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { FaultIcon, Quiet, TONE_TEXT } from "@/components/status"
 import { ApiError } from "@/lib/api"
-import { httpStatus, TIMEOUT } from "@/lib/format"
+import { httpStatus, timeoutWords } from "@/lib/format"
 import type { Tone } from "@/lib/troubles"
 import { focusLost, focusQuietly, usable, useHoldsKeys } from "@/lib/focus"
 import { cn } from "@/lib/utils"
@@ -44,7 +44,7 @@ export function Toolbar({ className, ...props }: ComponentProps<"div">) {
 export function failedWords(error: unknown): string {
   if (!(error instanceof ApiError)) return "Failed to load"
   if (error.kind === "mismatch") return "Page out of date"
-  return error.kind === "network" ? TIMEOUT : httpStatus(error.status)
+  return error.kind === "network" ? timeoutWords() : httpStatus(error.status)
 }
 
 /** Which place's Retry was pressed for a failed read, by the error it answers, so one read's other Retries know it wasn't theirs. */

@@ -25,7 +25,7 @@ import { counted, DEFAULT_REFRESH } from "@/lib/format"
 import { fitName, listNameTaken, nameTooLong, subscriptionHosts, urlName } from "@/lib/lists"
 import { pastedName, readRuleText } from "@/lib/rule-text"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type ListInspection, type ListRead, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
-import { NAME_IN_USE, NAME_TOO_LONG, REQUIRED, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
+import { nameInUse, nameTooLongWords, requiredWords, refusalWords, type REFUSAL_WORDS } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useControls, useForm } from "@/lib/use-write"
 import type { Action } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -190,7 +190,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   })
 
   const refusedAt = (...fields: (string | null)[]) => (form.refusal && fields.includes(form.refusal.field) ? refusalWords(form.refusal) : null)
-  const nameError = draft.name !== null && name.trim() === "" ? REQUIRED : nameTooLong(name) ? NAME_TOO_LONG : listNameTaken(name, view.lists) ? NAME_IN_USE : refusedAt("name")
+  const nameError = draft.name !== null && name.trim() === "" ? requiredWords() : nameTooLong(name) ? nameTooLongWords() : listNameTaken(name, view.lists) ? nameInUse() : refusedAt("name")
   const textError = typed.kind === "refused" ? typed.reason : refusedAt("text", null)
   const ready = form.refusal === null && name.trim() !== "" && nameError === null && textError === null
     && (typed.kind === "pasted" || (url !== null && read !== null))

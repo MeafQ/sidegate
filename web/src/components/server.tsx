@@ -7,7 +7,7 @@ import { LAST_KNOWN, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { lastOnlineWords, pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
-import { failedAt, LIMITED_HISTORY, MARKS_NAMED, MOST_BARS, stabilityOf, stabilityWord, type Stability, type StabilityMarked } from "@/lib/failures"
+import { failedAt, limitedHistory, MARKS_NAMED, MOST_BARS, stabilityOf, stabilityWord, type Stability, type StabilityMarked } from "@/lib/failures"
 import { useMainWide } from "@/lib/main-width"
 import { exitWords, ownerOf, poolOnline, type OwnerExit } from "@/lib/slots"
 import { dotWords, type Dot } from "@/lib/troubles"
@@ -95,7 +95,7 @@ export const STABILITY_HEADER: Line[] = MARKS_NAMED.map(({ mark, name }) => ({
 
 /** The card's rows, under what a server with little on record is called. */
 export const cardLines = (stability: Stability): Line[] => [
-  ...(stability.confidence === "low" ? [{ words: LIMITED_HISTORY, drawn: <Quiet>{LIMITED_HISTORY}</Quiet> }] : []),
+  ...(stability.confidence === "low" ? [{ words: limitedHistory(), drawn: <Quiet>{limitedHistory()}</Quiet> }] : []),
   ...stability.lines.map(({ name, value }) => ({ name, words: value })),
 ]
 

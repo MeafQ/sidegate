@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -606,7 +606,7 @@ describe("the Servers table's Used by cell", () => {
   const eu = { kind: "pool", exit: { kind: "group", group: "eu" } as Exit, name: "EU", pool: "group" } as const
   const carry = (slot: string, how: Carry["how"] = null, via: Carry["via"] = null): Carry => ({ client: client(slot), how, via })
   test("a single server's route is a Single server's, never Direct, the WAN's Exit", () => {
-    assert.equal(SINGLE_SERVER, "Single server")
+    assert.equal(singleServer(), "Single server")
     assert.equal(carryExit(carry("Slot 1")), "Single server")
     assert.equal(carryExit(carry("Slot 1", eu, eu)), "EU")
   })

@@ -33,7 +33,7 @@ import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefaul
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
 import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
-import { NAME_IN_USE, NAME_TOO_LONG, refusalWords, routeRefusalWords } from "@/lib/troubles"
+import { nameInUse, nameTooLongWords, refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
 import type { Form, Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -354,10 +354,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 {rename !== null ? (
                   /* A rename saves at once, and carries none of the rules' edits along. */
                   <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} shown={rename.shown} start={rename.start} pending={rename.pending} waits={rename.waits} refusal={rename.refusal}
-                    refuse={(text) => (nameTooLong(text) ? NAME_TOO_LONG : nameTaken(text, view.routes, stored?.id) ? NAME_IN_USE : null)} onCommit={rename.onCommit} />
+                    refuse={(text) => (nameTooLong(text) ? nameTooLongWords() : nameTaken(text, view.routes, stored?.id) ? nameInUse() : null)} onCommit={rename.onCommit} />
                 ) : (
                   <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} commit="form" autoOpen shown={name} waits={out} refusal={form.refusal}
-                    refuse={(text) => (nameTooLong(text) ? NAME_TOO_LONG : nameTaken(text, view.routes) ? NAME_IN_USE : null)}
+                    refuse={(text) => (nameTooLong(text) ? nameTooLongWords() : nameTaken(text, view.routes) ? nameInUse() : null)}
                     onDraft={setTyping} onCommit={(next) => edit({ name: next })} />
                 )}
               </span>

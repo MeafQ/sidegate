@@ -6,13 +6,15 @@ import { MarkIcon } from "@/components/status"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import { focusLost, focusQuietly } from "@/lib/focus"
+import { t } from "@/lib/i18n"
+import { useLocale } from "@/lib/use-locale"
 import type { ControlKey, Toast } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
-const ICONS = { Retry: <RotateCcwIcon />, Reload: <RotateCcwIcon />, "Sign in": <LogInIcon />, Undo: <Undo2Icon />, "Keep mine": null, Open: null } as const
+const ICONS = { retry: <RotateCcwIcon />, signIn: <LogInIcon />, undo: <Undo2Icon /> } as const
 
 /** A toast to say: a write's own, or the page's over another release, whose button reloads. `act` is what the button does. */
-export type Said = Omit<Toast, "button"> & { readonly button: { readonly word: keyof typeof ICONS } | null }
+export type Said = Omit<Toast, "button"> & { readonly button: { readonly word: string; readonly icon?: keyof typeof ICONS } | null }
 
 /** The toast each control has on screen. Each toast gets an id of its own: sonner removes a dismissed id a frame or two
  * later, so a toast said again under the id its control's press just dismissed would be taken with the old one. */
@@ -64,6 +66,7 @@ export function dismiss(control: ControlKey): void {
 }
 
 function ToastBody({ toast, act, close }: { toast: Said; act: () => void; close: () => void }) {
+  useLocale()
   const lines = toast.muted !== null
   const text = useRef<HTMLDivElement>(null)
   const [cut, setCut] = useState(false)
@@ -103,10 +106,10 @@ function ToastBody({ toast, act, close }: { toast: Said; act: () => void; close:
       className="bg-popover text-popover-foreground flex w-full min-w-0 items-center gap-2.5 rounded-lg border py-2 pr-2.5 pl-3 text-xs/relaxed shadow-lg">
       <MarkIcon mark={toast.mark} />
       <div className="min-w-0 flex-1">{cut ? <Fact lines={whole} className="min-h-0 w-[calc(100%+0.75rem)]">{words}</Fact> : words}</div>
-      {toast.button && <Button size="sm" variant="outline" onClick={act}>{ICONS[toast.button.word]}{toast.button.word}</Button>}
+      {toast.button && <Button size="sm" variant="outline" onClick={act}>{toast.button.icon ? ICONS[toast.button.icon] : null}{toast.button.word}</Button>}
       {toast.stays && (
         /* The standard icon button: 28px, and 40px on a phone. */
-        <Button type="button" size="icon" variant="ghost" aria-label="Dismiss" onClick={close} className="text-muted-foreground -my-1 -mr-1 shrink-0">
+        <Button type="button" size="icon" variant="ghost" aria-label={t("common.dismiss")} onClick={close} className="text-muted-foreground -my-1 -mr-1 shrink-0">
           <XIcon />
         </Button>
       )}

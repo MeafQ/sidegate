@@ -1,5 +1,5 @@
-import { counted } from "./format.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
+import { t, tp } from "./i18n.ts"
 import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, UnifiTrouble, View, VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
 import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
@@ -62,31 +62,37 @@ export function boardBoxes(slots: readonly SlotView[], clients: VpnClients): Boa
 }
 
 /** Why a failed route carries nothing, as its tile says it now. A failed route never has the reasons of a slot with no route (`RouteDown`). */
-const DOWN_WORDS = {
-  noUsableServer: "No servers",
-  serverMissing: "Server missing",
-  serverRefused: "Server unsupported",
-  confirmedDead: "Offline",
-  plumbingUnavailable: "Tunnel down",
-} as const satisfies Record<NonNullable<Route["downReason"]>, string>
+const DOWN_WORDS: Record<NonNullable<Route["downReason"]>, string> = {
+  get noUsableServer() { return t("slot.down.noUsableServer") },
+  get serverMissing() { return t("slot.down.serverMissing") },
+  get serverRefused() { return t("slot.down.serverRefused") },
+  get confirmedDead() { return t("slot.down.confirmedDead") },
+  get plumbingUnavailable() { return t("slot.down.plumbingUnavailable") },
+}
 
 /** Why a slot carried nothing at a moment that is over, as the Events timeline says it: each a state it was in, never one still
  * under way. */
-const PAST_DOWN_WORDS = {
-  unselected: "No VPN exit",
-  deleting: "Removed",
-  noUsableServer: "No server available",
-  serverMissing: "Server missing",
-  serverRefused: "Server refused",
-  confirmedDead: "Server failed",
-  plumbingUnavailable: "Tunnel down",
+const PAST_DOWN_WORDS: Record<DownReason, string> = {
+  get unselected() { return t("slot.pastDown.unselected") },
+  get deleting() { return t("slot.pastDown.deleting") },
+  get noUsableServer() { return t("slot.pastDown.noUsableServer") },
+  get serverMissing() { return t("slot.pastDown.serverMissing") },
+  get serverRefused() { return t("slot.pastDown.serverRefused") },
+  get confirmedDead() { return t("slot.pastDown.confirmedDead") },
+  get plumbingUnavailable() { return t("slot.pastDown.plumbingUnavailable") },
   /* A switch off Direct or Block names it: the slot was back on the VPN with no server ready yet. */
-  noExit: "No VPN exit",
-} as const satisfies Record<DownReason, string>
+  get noExit() { return t("slot.pastDown.noExit") },
+}
 
 export const pastDownWords = (reason: DownReason): string => PAST_DOWN_WORDS[reason]
 
-const STATUS_WORDS = { serving: "Serving", checking: "Checking", failed: "Offline", direct: "Direct", block: "Block" } as const satisfies Record<SlotView["status"], string>
+const STATUS_WORDS: Record<SlotView["status"], string> = {
+  get serving() { return t("slot.status.serving") },
+  get checking() { return t("slot.status.checking") },
+  get failed() { return t("slot.status.failed") },
+  get direct() { return t("slot.status.direct") },
+  get block() { return t("slot.status.block") },
+}
 
 /** One route of a slot, its default or one of its rules: what decides where its traffic goes, and how far that has come. */
 export type Route = Pick<SlotView, "exit" | "status" | "downReason" | "server" | "appliedServer" | "leavingBy" | "pending"> & { readonly runtime: Pick<SlotView["runtime"], "phase"> }
@@ -116,7 +122,11 @@ type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { 
 export type SlotDotLook = { readonly fill: SlotDotFill; readonly words: string; readonly pulse: boolean }
 
 /** A slot's dot's words while UniFi has no client of it present: the client's state, as its tile says it, never what it served. */
-const NO_CLIENT_WORDS: Record<Exclude<SlotView["unifi"]["client"], "present">, string> = { disabled: "VPN Client disabled", deleted: "VPN Client deleted", none: "No VPN Client" }
+const NO_CLIENT_WORDS: Record<Exclude<SlotView["unifi"]["client"], "present">, string> = {
+  get disabled() { return t("slot.noClient.disabled") },
+  get deleted() { return t("slot.noClient.deleted") },
+  get none() { return t("slot.noClient.none") },
+}
 
 export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, connecting = false): SlotDotLook {
   if (slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
@@ -137,18 +147,18 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
   const said = (fill: SlotDotFill, ...words: string[]) => ({ fill, words: words.join(" · "), pulse })
 
   if (slot.status === "failed") {
-    if (active) return said(status("failed"), "Everything else offline", `${counted(having(rules, "serving", "direct", "block"), "rule")} active`)
-    return checking ? said(status("failed"), "Everything else offline", "Checking rules") : said(status("failed"), dotWords(slot))
+    if (active) return said(status("failed"), t("slot.everythingElseOffline"), t("slot.rulesActive", { rules: tp("count.rule", having(rules, "serving", "direct", "block")) }))
+    return checking ? said(status("failed"), t("slot.everythingElseOffline"), t("slot.checkingRules")) : said(status("failed"), dotWords(slot))
   }
-  if (failedRules > 0) return said({ kind: "rated", rating: worst?.rating === "bad" ? "bad" : "unstable" }, dotWords(slot), `${counted(failedRules, "rule")} offline`)
-  if (!serving && checking) return slot.status === "checking" ? said(status("checking"), "Checking") : said(status("checking"), dotWords(slot), "Checking rules")
+  if (failedRules > 0) return said({ kind: "rated", rating: worst?.rating === "bad" ? "bad" : "unstable" }, dotWords(slot), t("slot.rulesOffline", { rules: tp("count.rule", failedRules) }))
+  if (!serving && checking) return slot.status === "checking" ? said(status("checking"), t("slot.status.checking")) : said(status("checking"), dotWords(slot), t("slot.checkingRules"))
   if (unestablished(slot)) {
     return connecting || pulse
-      ? { fill: status("checking"), words: "Connecting", pulse: true }
-      : { fill: { kind: "rated", rating: "unstable" }, words: "Not connected", pulse: false }
+      ? { fill: status("checking"), words: t("slot.connecting"), pulse: true }
+      : { fill: { kind: "rated", rating: "unstable" }, words: t("slot.notConnected"), pulse: false }
   }
-  if (slot.status === "checking") return said(onServer, "Checking default", `${counted(having(rules, "serving"), "rule")} active`, ...reasons)
-  if (serving) return said(onServer, slot.status === "serving" ? "Serving" : `Serving (${counted(having(rules, "serving"), "rule")})`, ...reasons, ...(checking ? ["Checking rules"] : []))
+  if (slot.status === "checking") return said(onServer, t("slot.checkingDefault"), t("slot.rulesActive", { rules: tp("count.rule", having(rules, "serving")) }), ...reasons)
+  if (serving) return said(onServer, slot.status === "serving" ? t("slot.status.serving") : t("slot.servingRules", { rules: tp("count.rule", having(rules, "serving")) }), ...reasons, ...(checking ? [t("slot.checkingRules")] : []))
   return said(status(slot.status), dotWords(slot))
 }
 
@@ -167,8 +177,8 @@ export function boardOutages(slots: readonly SlotView[]): { offline: SlotView[];
   const board = onBoard(slots)
   const offline = board.filter((s) => outageOf(s) === "offline")
   const degraded = board.filter((s) => outageOf(s) === "degraded")
-  const trouble = offline.length > 0 ? { tone: "bad" as const, words: `${offline.length} offline` }
-    : degraded.length > 0 ? { tone: "warn" as const, words: `${degraded.length} degraded` } : null
+  const trouble = offline.length > 0 ? { tone: "bad" as const, words: t("slot.countOffline", { n: offline.length }) }
+    : degraded.length > 0 ? { tone: "warn" as const, words: t("slot.countDegraded", { n: degraded.length }) } : null
   return { offline, degraded, trouble }
 }
 
@@ -269,9 +279,6 @@ export function exitServers(servers: Iterable<ServerView>): ServerView[] {
   return [...servers].filter((s) => s.presence !== "tombstone")
 }
 
-/** The built-in Exit's name, the same whatever the view holds. */
-const ALL_SERVERS = "All servers"
-
 /** The effective leaf Exit of a slot's default route: the route's default when on a route, else the slot's own Exit. */
 export function slotDefaultExit(slot: Pick<SlotView, "exit">, routes?: readonly Pick<RouteView, "id" | "default">[]): Exit {
   const { exit } = slot
@@ -285,13 +292,13 @@ export const defaultRoute = (slot: SlotView, routes?: readonly Pick<RouteView, "
 /** An Exit in words: the group's, source's or route's name, or the server's label. */
 export function exitWords(exit: Exit, groups: Pick<GroupView, "id" | "name">[], sources: Pick<SourceView, "id" | "name">[], servers: Map<ServerView["id"], ServerView>, routes?: readonly Pick<RouteView, "id" | "name">[]): string {
   switch (exit.kind) {
-    case "direct": return "Direct"
-    case "block": return "Block"
-    case "all": return ALL_SERVERS
-    case "group": return groups.find((g) => g.id === exit.group)?.name ?? "Removed group"
-    case "source": return sources.find((x) => x.id === exit.source)?.name ?? "Removed source"
-    case "route": return routes?.find((s) => s.id === exit.route)?.name ?? "Removed route"
-    case "server": return servers.get(exit.server)?.label ?? "Unknown server"
+    case "direct": return t("common.direct")
+    case "block": return t("common.block")
+    case "all": return t("common.allServers")
+    case "group": return groups.find((g) => g.id === exit.group)?.name ?? t("slot.removedGroup")
+    case "source": return sources.find((x) => x.id === exit.source)?.name ?? t("slot.removedSource")
+    case "route": return routes?.find((s) => s.id === exit.route)?.name ?? t("slot.removedRoute")
+    case "server": return servers.get(exit.server)?.label ?? t("slot.unknownServer")
   }
 }
 
@@ -321,7 +328,7 @@ export function switchingTo(slot: Route, groups: Pick<GroupView, "id" | "name" |
   const server = chosen === null ? null : servers.get(chosen) ?? null
   const unread = slot.exit.kind === "server" && !servers.has(slot.exit.server)
   const to = server?.label ?? (unread ? null : exitWords(slot.exit, groups, sources, servers))
-  return { server, words: to === null ? "Switching" : `Switching to ${to}` }
+  return { server, words: to === null ? t("slot.switching") : t("slot.switchingTo", { to }) }
 }
 
 /** The names of the board's VPN Clients, whatever the case of their letters. */
@@ -382,7 +389,7 @@ export const ruleNumber = (rules: readonly { readonly id: RuleId }[], rule: Rule
 }
 export const ruleWords = (rules: readonly { readonly id: RuleId }[], rule: RuleId): string => {
   const n = ruleNumber(rules, rule)
-  return n === null ? "removed rule" : `rule ${n}`
+  return n === null ? t("slot.removedRule") : t("slot.ruleN", { n })
 }
 
 /** Every match in a rule, in order: its refs' labels then its inline entries. */
@@ -393,7 +400,7 @@ export function ruleItems(rule: Pick<RouteRuleView, "inline" | "refs">, lists: r
 /** A rule in a few words: its first ref or entry, and how many more it holds, "geosite.dat:youtube +4". */
 export function ruleSummary(rule: Pick<RouteRuleView, "inline" | "refs">, lists: readonly MatchSourceView[]): string {
   const items = ruleItems(rule, lists)
-  return items.length > 1 ? `${items[0]} +${items.length - 1}` : (items[0] ?? "Nothing yet")
+  return items.length > 1 ? `${items[0]} +${items.length - 1}` : (items[0] ?? t("slot.nothingYet"))
 }
 
 /** Whether a route's line draws its server from the daemon's word alone: the runtime's last pass could vouch for no server, and
@@ -447,10 +454,10 @@ export function routeNote(routes: readonly Route[]): RouteNote {
 
 export const routeNoteWords = (note: RouteNote): string => {
   switch (note.kind) {
-    case "offline": return `${note.count} offline`
-    case "switching": return "Switching…"
-    case "checking": return "Checking…"
-    case "rules": return counted(note.count, "rule")
+    case "offline": return t("slot.countOffline", { n: note.count })
+    case "switching": return t("common.switchingEllipsis")
+    case "checking": return t("common.checkingEllipsis")
+    case "rules": return tp("count.rule", note.count)
   }
 }
 
@@ -468,7 +475,7 @@ export function poolKind(exit: Exit, sources: readonly Pick<SourceView, "id" | "
 }
 
 /** What a route straight on one server says its Exit is in the Servers table: never Direct, which is the Exit to the WAN. */
-export const SINGLE_SERVER = "Single server"
+export const singleServer = () => t("common.singleServer")
 
 /** One route a server carries: its client, as a Used by names it; how it reaches the server, the route it is on with its rule's place,
  * or else the pool it goes through where that says more than the server; and `via`, the pool a route's rule goes through (clickable
@@ -479,8 +486,8 @@ export type Carry = {
   readonly via: Extract<Use, { kind: "pool" }> | null
 }
 
-/** A carry's Exit in words: a route straight on the server says `SINGLE_SERVER`. */
-export const carryExit = ({ via }: Pick<Carry, "via">): string => via?.name ?? SINGLE_SERVER
+/** A carry's Exit in words: a route straight on the server says `singleServer()`. */
+export const carryExit = ({ via }: Pick<Carry, "via">): string => via?.name ?? singleServer()
 
 /** A carry by name: its client's, then how it reaches the server, "Apple TV · Home #2". */
 export const carryName = ({ client, how }: Pick<Carry, "client" | "how">): string => (how ? `${client.name} · ${usageWords(how)}` : client.name)
@@ -549,16 +556,16 @@ export type RouteReading = Parameters<typeof ownerOf>[1] & { slots: readonly Slo
 export function routeTroubles(sr: RouteView, view: RouteReading): Trouble[] {
   const using = view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
   if (using.some((s) => s.status === "failed" || s.rules.some((r) => r.status === "failed"))) {
-    return [{ kind: "servers", tone: "bad", words: "Exit offline" }]
+    return [{ kind: "servers", tone: "bad", words: t("slot.exitOffline") }]
   }
   const exits: Exit[] = [sr.default, ...sr.rules.map((r) => r.exit)]
-  if (exits.some((e) => ownerOf(e, view)?.view.resolved.length === 0)) return [{ kind: "empty", tone: "bad", words: "No servers" }]
+  if (exits.some((e) => ownerOf(e, view)?.view.resolved.length === 0)) return [{ kind: "empty", tone: "bad", words: t("common.noServers") }]
   const { lists } = view
   if (lists) {
-    const refs = sr.rules.flatMap((r) => r.refs.flatMap((ref) => { const t = refTrouble(ref, lists); return t ? [t] : [] }))
+    const refs = sr.rules.flatMap((r) => r.refs.flatMap((ref) => { const tr = refTrouble(ref, lists); return tr ? [tr] : [] }))
     if (refs.length > 0) {
-      const tone: Tone = refs.some((t) => t.tone === "bad") ? "bad" : "warn"
-      const words = refs.length === 1 ? (refs[0] as (typeof refs)[number]).words : `${refs.length} rulesets need attention`
+      const tone: Tone = refs.some((tr) => tr.tone === "bad") ? "bad" : "warn"
+      const words = refs.length === 1 ? (refs[0] as (typeof refs)[number]).words : tp("count.rulesetsNeedAttention", refs.length)
       return [{ kind: "lists", tone, words }]
     }
   }
@@ -588,7 +595,7 @@ export function routeRuleTone(sr: RouteView, ruleId: RuleId, view: RouteReading)
 type UsedRule = { readonly id: RuleId; readonly n: number | null }
 
 /** A used rule in words: "#2", or "removed rule". */
-export const ruleWordsOf = ({ n }: UsedRule): string => (n === null ? "removed rule" : `#${n}`)
+export const ruleWordsOf = ({ n }: UsedRule): string => (n === null ? t("slot.removedRule") : `#${n}`)
 
 /** One reference in a Used by run, as plain data, so a row that holds it draws again only when what it says moves: a client, by its
  * dot, opening its tile on the Dashboard, `reverts` where its timed switch returns to what the run is of; a route, by its trouble's
@@ -611,7 +618,7 @@ export const poolUse = (exit: Exit, view: Pick<View, "groups" | "sources" | "rou
 /** A reference's words, as a search and a screen reader read them: "Apple TV (reverts)", "Home #2", "EU". */
 export function usageWords(use: Use): string {
   switch (use.kind) {
-    case "client": return use.reverts ? `${use.name} (reverts)` : use.name
+    case "client": return use.reverts ? t("slot.reverts", { name: use.name }) : use.name
     case "route": return use.rule ? (use.rule.n === null ? `${use.name} · ${ruleWordsOf(use.rule)}` : `${use.name} ${ruleWordsOf(use.rule)}`) : use.name
     case "pool": return use.name
   }

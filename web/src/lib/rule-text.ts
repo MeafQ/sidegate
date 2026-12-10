@@ -1,3 +1,5 @@
+import { t } from "./i18n.ts"
+
 /** What Add rule list's one field holds, read as Add source's is: text that is one line and an https URL is a list to fetch, and one line
  * that is an http URL, or text that is a Happ or INCY deeplink, is refused. Anything else is pasted, counted by its lines that say something, for the daemon to read or refuse. */
 export type RuleText =
@@ -7,7 +9,7 @@ export type RuleText =
   | { kind: "refused"; reason: string }
 
 /** What the page says of a Happ or INCY deeplink where a URL belongs: it pins the lists it names, so it never refreshes. */
-export const DEEPLINK_WORDS = "Deeplinks can't auto-update — paste the raw JSON profile URL instead"
+export const deeplinkWords = () => t("refusal.deeplinkNotSupported")
 
 /** Whether text is a Happ or INCY deeplink, as internal/rulelist's IsDeeplink reads it. */
 export const isDeeplink = (text: string) => /^(happ|incy):\/\//i.test(text.replace(/^\uFEFF/, "").trim())
@@ -41,13 +43,13 @@ export const countEntries = (text: string) => {
 
 export function readRuleText(text: string): RuleText {
   const trimmed = text.replace(/^\uFEFF/, "").trim()
-  if (isDeeplink(trimmed)) return { kind: "refused", reason: DEEPLINK_WORDS }
+  if (isDeeplink(trimmed)) return { kind: "refused", reason: deeplinkWords() }
   if (trimmed.startsWith("{")) return { kind: "pasted", entries: jsonEntryCount(trimmed) }
   const lines = entryLines(trimmed)
   if (lines.length === 0) return { kind: "empty" }
   if (lines.length === 1) {
     const [line] = lines
-    if (/^http:\/\//i.test(line)) return { kind: "refused", reason: "Must start with https://" }
+    if (/^http:\/\//i.test(line)) return { kind: "refused", reason: t("refusal.notHttps") }
     if (/^https:\/\//i.test(line) && URL.canParse(line) && new URL(line).hostname) return { kind: "url", url: line }
   }
   return { kind: "pasted", entries: lines.length }

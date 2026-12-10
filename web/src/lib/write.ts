@@ -3,6 +3,7 @@
 import type { ZodType } from "zod"
 import type { SettingsView, View } from "./schema.ts"
 import { httpStatus } from "./format.ts"
+import { t } from "./i18n.ts"
 import { refusalWords, toastWhy } from "./troubles.ts"
 
 /** A control's identity across mounts. Built only by `actions.*` in api.ts, so one control is never named two ways. */
@@ -821,14 +822,9 @@ export type Toast = {
   readonly what: string
   readonly why: string | null
   readonly muted: string | null
-  readonly button: { readonly word: "Retry" | "Sign in" | "Keep mine" | "Open"; readonly act: Act } | null
+  readonly button: { readonly word: string; readonly icon?: "retry" | "signIn" | "undo"; readonly act: Act } | null
   readonly stays: boolean
 }
-
-/** A conflict's why: the item moved since the page read it, in this tab's view or not. */
-const CHANGED_ELSEWHERE = "changed elsewhere"
-/** What fixes a form's conflict, whose draft stays. */
-const SAVE_AGAIN = "Save again to apply"
 
 /** The toast for an ending of `write`. Pure, so a table test reads every toast the page can say. */
 export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "refused" | "resentWhy">, ending: Ending, write: Write<unknown>): Toast {
@@ -838,27 +834,27 @@ export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "r
   const warning = said("warning")
   switch (ending.kind) {
     case "noAnswer":
-      return danger(ending.status === null ? "timed out" : httpStatus(ending.status), { word: "Retry", act: { kind: "retry", write } })
+      return danger(ending.status === null ? t("write.timedOut") : httpStatus(ending.status), { word: t("write.button.retry"), icon: "retry", act: { kind: "retry", write } })
     case "front":
-      return danger(httpStatus(ending.status), ending.retry ? { word: "Retry", act: { kind: "retry", write } } : null)
+      return danger(httpStatus(ending.status), ending.retry ? { word: t("write.button.retry"), icon: "retry", act: { kind: "retry", write } } : null)
     case "refused": {
       const about = how.refused?.(ending.refusal)
-      const button: Toast["button"] = about?.open === undefined ? null : { word: "Open", act: { kind: "open", route: about.open } }
+      const button: Toast["button"] = about?.open === undefined ? null : { word: t("write.button.open"), act: { kind: "open", route: about.open } }
       return danger(toastWhy(refusalWords(ending.refusal)), button, null, button !== null, about?.what ?? what)
     }
     case "unifi":
-      return danger(ending.status === 401 ? "session expired" : "UniFi refused", { word: "Sign in", act: { kind: "signIn" } })
+      return danger(ending.status === 401 ? t("write.sessionExpired") : t("write.unifiRefused"), { word: t("write.button.signIn"), icon: "signIn", act: { kind: "signIn" } })
     case "gone":
-      return danger("was deleted")
+      return danger(t("write.wasDeleted"))
     case "conflict": {
       const c = ending.conflicted
-      if (c === undefined) return warning(CHANGED_ELSEWHERE)
+      if (c === undefined) return warning(t("write.changedElsewhere"))
       /* The draft stays over what is stored now, so its own Save is the fix: the toast says so after what moved. */
-      if (c.kind === "form") return warning(ending.resent && how.resentWhy !== undefined ? how.resentWhy : CHANGED_ELSEWHERE, null, [c.stored, SAVE_AGAIN].filter((w) => w !== null).join(" · "), true)
-      return warning(`changed to ${c.theirs}`, { word: "Keep mine", act: { kind: "useMine", pressed: c.again.pressed, precondition: c.again.precondition } }, `Your value: ${c.mine}`)
+      if (c.kind === "form") return warning(ending.resent && how.resentWhy !== undefined ? how.resentWhy : t("write.changedElsewhere"), null, [c.stored, t("write.saveAgain")].filter((w) => w !== null).join(" · "), true)
+      return warning(t("write.changedTo", { value: c.theirs }), { word: t("write.button.keepMine"), act: { kind: "useMine", pressed: c.again.pressed, precondition: c.again.precondition } }, t("write.yourValue", { value: c.mine }))
     }
     case "landed":
-      return { id, mark: "ok", what, why: null, muted: null, button: { word: "Open", act: { kind: "open", route: ending.route } }, stays: true }
+      return { id, mark: "ok", what, why: null, muted: null, button: { word: t("write.button.open"), act: { kind: "open", route: ending.route } }, stays: true }
     case "failed":
       return danger(toastWhy(ending.failed.words), null, ending.failed.reason)
   }

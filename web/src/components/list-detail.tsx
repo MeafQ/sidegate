@@ -26,9 +26,9 @@ import { actions, type ItemWay } from "@/lib/api"
 import { count, counted, refreshWords, sliceFailureWords } from "@/lib/format"
 import { bucketLabel, bucketsOf, countWords, maskedUrl, refUses } from "@/lib/lists"
 import { catalogRead, listTextRead, useListUrl } from "@/lib/queries"
-import { countEntries, DEEPLINK_WORDS, isDeeplink } from "@/lib/rule-text"
+import { countEntries, deeplinkWords, isDeeplink } from "@/lib/rule-text"
 import type { CatalogTag, FeedView, ListId, MatchSourceInput, MatchSourceView, SliceView, View } from "@/lib/schema"
-import { REQUIRED, refusalWords } from "@/lib/troubles"
+import { requiredWords, refusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 
@@ -171,7 +171,7 @@ function FeedUrlField({ id, feed, value, disabled, refused, onType, onKeep }: {
   const shows = eye === feed.revision && !disabled
   const read = useListUrl(feed.id, feed.revision, plain === null && shows && value === null)
   const checked = checkUrl(value ?? "")
-  const error = value === null ? refused : isDeeplink(value) ? DEEPLINK_WORDS : checked.kind === "invalid" ? checked.reason : checked.kind === "empty" && plain !== null ? REQUIRED : refused
+  const error = value === null ? refused : isDeeplink(value) ? deeplinkWords() : checked.kind === "invalid" ? checked.reason : checked.kind === "empty" && plain !== null ? requiredWords() : refused
   /* A URL in the draft is the reader's own and always shown. */
   const shown = value !== null ? value : plain ?? (shows ? (read.data ?? "") : "")
   const type = (next: string) => {

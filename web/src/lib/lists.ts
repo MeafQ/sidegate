@@ -1,4 +1,5 @@
 import { count, listFailureWords, sliceFailureWords } from "./format.ts"
+import { t, tp } from "./i18n.ts"
 import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceFailureCode, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
 
 /* Rulesets as the page names, counts and rates them, and the slices of them a route's rules refer to. A list is pasted text or a
@@ -11,18 +12,30 @@ export type ListKind = "manual" | "single" | "geosite" | "geoip" | "profile"
 export const kindOf = (list: MatchSourceView): ListKind =>
   (list.kind === "manual" ? "manual" : list.holds.kind === "single" ? "single" : list.holds.kind === "geodat" ? list.holds.format : "profile")
 
-const KIND_WORDS: Record<ListKind, string> = { manual: "Manual", single: "Feed · single", geosite: "Feed · bundle", geoip: "Feed · bundle", profile: "Feed · profile" }
+const KIND_WORDS: Record<ListKind, string> = {
+  get manual() { return t("list.kind.manual") },
+  get single() { return t("list.kind.single") },
+  get geosite() { return t("list.kind.bundle") },
+  get geoip() { return t("list.kind.bundle") },
+  get profile() { return t("list.kind.profile") },
+}
 export const kindWords = (list: MatchSourceView) => KIND_WORDS[kindOf(list)]
 
-const ACTION_WORDS: Record<ProfileAction, string> = { block: "Block", proxy: "Proxy", direct: "Direct" }
 /** The order a profile's actions match in, block-proxy-direct where it says none. */
 const actionOrder = (order: readonly ProfileAction[]): readonly ProfileAction[] => (order.length > 0 ? order : ["block", "proxy", "direct"])
 
+const BUCKET_KEY = {
+  "block:domains": "list.bucket.block.domains",
+  "block:ips": "list.bucket.block.ips",
+  "proxy:domains": "list.bucket.proxy.domains",
+  "proxy:ips": "list.bucket.proxy.ips",
+  "direct:domains": "list.bucket.direct.domains",
+  "direct:ips": "list.bucket.direct.ips",
+} as const
+
 /** A profile's list by its slice, `proxy:domains`, in words: "Proxy sites". Null for a slice no profile holds. */
 export function bucketLabel(slice: string): string | null {
-  const [action, kind] = slice.split(":")
-  if ((action !== "block" && action !== "proxy" && action !== "direct") || (kind !== "domains" && kind !== "ips")) return null
-  return `${ACTION_WORDS[action]} ${kind === "ips" ? "IPs" : "sites"}`
+  return Object.hasOwn(BUCKET_KEY, slice) ? t(BUCKET_KEY[slice as keyof typeof BUCKET_KEY]) : null
 }
 
 /** A profile's lists in the order its rules match them: its sites in its actions' order, then its IPs in that order. */
@@ -53,7 +66,7 @@ export function refKind(ref: SliceRef, lists: readonly MatchSourceView[]): RefKi
  * of a profile's lists. */
 export function refLabel(ref: SliceRef, lists: readonly MatchSourceView[]): string {
   const list = listOf(ref, lists)
-  if (list === null) return ref.slice === "" ? "Removed ruleset" : `Removed ruleset:${ref.slice}`
+  if (list === null) return ref.slice === "" ? t("list.removedRuleset") : t("list.removedRulesetSlice", { slice: ref.slice })
   if (ref.slice === "") return list.name
   if (list.kind === "feed" && list.holds.kind === "profile") return `${list.name}:${bucketLabel(ref.slice) ?? ref.slice}`
   return `${list.name}:${ref.slice}`
@@ -76,10 +89,16 @@ export function refCounts(ref: SliceRef, lists: readonly MatchSourceView[]): { d
 
 /** "412", "9,340 ranges", "1,906 + 12 ranges": entries in their own units. */
 export const countWords = ({ domains, ips }: { domains: number; ips: number }) =>
-  (ips === 0 ? count(domains) : domains === 0 ? `${count(ips)} ${ips === 1 ? "range" : "ranges"}` : `${count(domains)} + ${count(ips)} ${ips === 1 ? "range" : "ranges"}`)
+  (ips === 0 ? count(domains) : domains === 0 ? tp("count.range", ips, { count: count(ips) }) : `${count(domains)} + ${tp("count.range", ips, { count: count(ips) })}`)
 
 /** A ref's kind in words, as a rule's chip's card says it. */
-const REF_KIND_WORDS = { manual: "Manual", single: "Feed", tag: "Bundle tag", profile: "Profile", gone: "Removed ruleset" } as const satisfies Record<RefKind, string>
+const REF_KIND_WORDS: Record<RefKind, string> = {
+  get manual() { return t("list.refKind.manual") },
+  get single() { return t("list.refKind.single") },
+  get tag() { return t("list.refKind.tag") },
+  get profile() { return t("list.refKind.profile") },
+  get gone() { return t("list.refKind.gone") },
+}
 
 /** What a ref is, beside its count: a list's or a profile's kind, nothing for a bundle's tag, whose label says it. */
 export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): string {
@@ -96,15 +115,15 @@ export function refMeta(ref: SliceRef, lists: readonly MatchSourceView[]): strin
 export function refKindCount(ref: SliceRef, lists: readonly MatchSourceView[]): string {
   const counts = refCounts(ref, lists)
   const rawKind = refKind(ref, lists)
-  const kind = rawKind === "manual" ? "Manual ruleset" : REF_KIND_WORDS[rawKind]
+  const kind = rawKind === "manual" ? t("list.refKind.manualFull") : REF_KIND_WORDS[rawKind]
   if (counts === null) return kind
   const held = heldWords(counts)
-  return `${kind} · ${held || "0 entries"}`
+  return `${kind} · ${held || t("list.zeroEntries")}`
 }
 
 /** "14 domains", "1 IP range", "1,906 domains, 12 IP ranges": what a frozen slice still holds, every count with its unit. */
 const heldWords = ({ domains, ips }: { domains: number; ips: number }) =>
-  [domains > 0 ? `${count(domains)} ${domains === 1 ? "domain" : "domains"}` : null, ips > 0 ? `${count(ips)} ${ips === 1 ? "IP range" : "IP ranges"}` : null]
+  [domains > 0 ? tp("count.domain", domains, { count: count(domains) }) : null, ips > 0 ? tp("count.ipRange", ips, { count: count(ips) }) : null]
     .filter((w) => w !== null).join(", ")
 
 /** Why a ref needs attention on a route: its list is gone, its slice is frozen on a cached snapshot (warn while it holds entries, bad
@@ -114,27 +133,28 @@ const heldWords = ({ domains, ips }: { domains: number; ips: number }) =>
 type RefTrouble = { readonly tone: "bad" | "warn"; readonly words: string; readonly reason: string; readonly meta: string; readonly count: string | null }
 
 /** A tag a bundle dropped, or a list a profile dropped: frozen on what was cached. */
-const REMOVED: Partial<Record<SliceFailureCode, { words: string; reason: string }>> = {
-  missing_tag: { words: "Removed from ruleset", reason: "Removed from bundle" },
-  missing_upstream: { words: "Removed from ruleset", reason: "Removed from profile" },
+function removedWords(code: SliceFailureCode): { words: string; reason: string } | null {
+  if (code === "missing_tag") return { words: t("list.removedFromRuleset"), reason: t("list.removedFromBundle") }
+  if (code === "missing_upstream") return { words: t("list.removedFromRuleset"), reason: t("list.removedFromProfile") }
+  return null
 }
 
 export function refTrouble(ref: SliceRef, lists: readonly MatchSourceView[]): RefTrouble | null {
   const list = listOf(ref, lists)
-  if (list === null) return { tone: "bad", words: "Gone", reason: "Ruleset deleted", meta: "Gone", count: null }
+  if (list === null) return { tone: "bad", words: t("list.gone"), reason: t("list.rulesetDeleted"), meta: t("list.gone"), count: null }
   const slices = slicesOf(ref, lists)
   const failed = slices.find((s) => s.failure !== null)
   if (failed?.failure) {
     const held = { domains: slices.reduce((a, s) => a + s.domains, 0), ips: slices.reduce((a, s) => a + s.ips, 0) }
     const count = held.domains + held.ips > 0 ? heldWords(held) : null
     const tone = count === null ? "bad" : "warn"
-    const removed = REMOVED[failed.failure]
-    if (removed) return { tone, ...removed, meta: count === null ? "Removed" : `Removed · ${count} cached`, count }
+    const removed = removedWords(failed.failure)
+    if (removed) return { tone, ...removed, meta: count === null ? t("list.removed") : t("list.removedCached", { count }), count }
     const words = sliceFailureWords(failed.failure)
     return { tone, words, reason: words, meta: words, count }
   }
   if (list.kind === "feed" && list.holds.kind === "single" && list.fetch.workedAt === null && refreshTroubled(list)) {
-    const words = `${whyFailed(list)} · No snapshot yet`
+    const words = t("list.noSnapshotYet", { why: whyFailed(list) })
     return { tone: "bad", words, reason: words, meta: words, count: null }
   }
   return null
@@ -179,12 +199,12 @@ export const profileDefault = (list: MatchSourceView): LeafExit | null =>
 export const entryText = (entry: string) => entry.replace(/^domain:/, "").replace(/\/32$/, "")
 
 /** What an entry is, in a word. */
-export function entryKind(entry: string): "Domain" | "Exact domain" | "IP" | "IP range" {
-  if (entry.startsWith("full:")) return "Exact domain"
+export function entryKind(entry: string): string {
+  if (entry.startsWith("full:")) return t("list.entryKind.exactDomain")
   const bare = entryText(entry)
-  if (IPV4.test(bare)) return "IP"
-  if (CIDR.test(bare)) return "IP range"
-  return "Domain"
+  if (IPV4.test(bare)) return t("list.entryKind.ip")
+  if (CIDR.test(bare)) return t("list.entryKind.ipRange")
+  return t("list.entryKind.domain")
 }
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
@@ -219,7 +239,11 @@ export function typedEntry(raw: string): Typed {
   return DOMAIN.test(bare) ? { kind: "domain", text } : { kind: "fault", fault: "invalid", text }
 }
 
-export const FAULT_WORDS = { invalid: "Not a domain or IPv4 range", private: "Private IP range", ipv6: "IPv6 is not supported" } as const
+export const FAULT_WORDS: Record<"invalid" | "private" | "ipv6", string> = {
+  get invalid() { return t("list.fault.invalid") },
+  get private() { return t("list.fault.private") },
+  get ipv6() { return t("list.fault.ipv6") },
+}
 
 /** What a paste holds: one entry a line, or several split by commas or spaces, each once, in the order typed. */
 export const splitEntries = (text: string): string[] => [...new Set(text.split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean))]
@@ -260,8 +284,8 @@ export const firstReadRuns = (feed: FeedView) => feed.fetch.workedAt === null &&
 
 /** Why a feed's last read failed, in words: a profile's missing tags by name. */
 export function whyFailed({ fetch: { failureCode, missingTags } }: FeedView): string {
-  if (missingTags.length > 0) return missingTags.length === 1 ? `Missing tag: ${missingTags[0]}` : `Missing tags: ${missingTags.join(", ")}`
-  return failureCode ? listFailureWords(failureCode) : "Failed"
+  if (missingTags.length > 0) return missingTags.length === 1 ? t("list.missingTag", { tag: missingTags[0] }) : t("list.missingTags", { tags: missingTags.join(", ") })
+  return failureCode ? listFailureWords(failureCode) : t("common.failed")
 }
 
 /** What is wrong with a list on Rulesets: it holds nothing, or its feed's reads fail. Frozen slices belong to the routes that use them. */
@@ -270,7 +294,7 @@ type ListTrouble = { readonly kind: "empty" | "failing"; readonly tone: "bad" | 
 export function listTrouble(list: MatchSourceView): ListTrouble | null {
   const loaded = list.slices.filter((s) => s.updatedAt !== null)
   const read = list.kind === "manual" || list.fetch.workedAt !== null
-  if (read && list.slices.length > 0 && loaded.length > 0 && loaded.every((s) => s.domains + s.ips === 0)) return { kind: "empty", tone: "bad", words: "No entries" }
+  if (read && list.slices.length > 0 && loaded.length > 0 && loaded.every((s) => s.domains + s.ips === 0)) return { kind: "empty", tone: "bad", words: t("list.noEntries") }
   if (list.kind === "feed" && refreshTroubled(list)) return { kind: "failing", tone: list.fetch.workedAt === null ? "bad" : "warn", words: whyFailed(list) }
   return null
 }

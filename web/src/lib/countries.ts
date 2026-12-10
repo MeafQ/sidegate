@@ -1,3 +1,5 @@
+import { t } from "./i18n.ts"
+
 const codes = (list: string): readonly string[] => list.trim().split(/\s+/)
 
 /** Every country and territory ISO 3166-1 assigns a two-letter code, and Kosovo's XK. Each has a name and a flag of its own. */
@@ -23,33 +25,33 @@ export type CountryRegion = { readonly label: string; readonly codes: readonly s
 /** In the order a filter offers them. But for EU in Europe, no country is in two. Central Asia and the Caucasus are in none, so Asia is the
  * East, South and Southeast alone. */
 export const COUNTRY_REGIONS: readonly CountryRegion[] = [
-  { label: "EU", codes: codes(`
+  { get label() { return t("region.eu") }, codes: codes(`
     AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT
     NL PL PT RO SE SI SK
   `) },
-  { label: "Europe", codes: codes(`
+  { get label() { return t("region.europe") }, codes: codes(`
     AD AL AT BA BE BG BY CH CY CZ DE DK EE ES FI FR GB GR HR HU
     IE IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU SE
     SI SK SM UA VA XK
   `) },
-  { label: "North America", codes: codes(`
+  { get label() { return t("region.northAmerica") }, codes: codes(`
     AG BB BS BZ CA CR CU DM DO GD GT HN HT JM KN LC MX NI PA SV
     TT US VC
   `) },
-  { label: "South America", codes: codes(`
+  { get label() { return t("region.southAmerica") }, codes: codes(`
     AR BO BR CL CO EC GY PE PY SR UY VE
   `) },
-  { label: "Asia", codes: codes(`
+  { get label() { return t("region.asia") }, codes: codes(`
     AF BD BN BT CN HK ID IN JP KH KP KR LA LK MM MN MO MV MY NP
     PH PK SG TH TL TW VN
   `) },
-  { label: "Middle East", codes: codes(`
+  { get label() { return t("region.middleEast") }, codes: codes(`
     AE BH IL IQ IR JO KW LB OM PS QA SA SY TR YE
   `) },
-  { label: "Oceania", codes: codes(`
+  { get label() { return t("region.oceania") }, codes: codes(`
     AU FJ FM KI MH NR NZ PG PW SB TO TV VU WS
   `) },
-  { label: "Africa", codes: codes(`
+  { get label() { return t("region.africa") }, codes: codes(`
     AO BF BI BJ BW CD CF CG CI CM CV DJ DZ EG ER ET GA GH GM GN
     GQ GW KE KM LR LS LY MA MG ML MR MU MW MZ NA NE NG RW SC SD
     SL SN SO SS ST SZ TD TG TN TZ UG ZA ZM ZW

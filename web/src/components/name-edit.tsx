@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { focusLost } from "@/lib/focus"
 import { cutToLines } from "@/lib/format"
-import { refusalWords, REQUIRED } from "@/lib/troubles"
+import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -207,7 +207,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
   const text = naming.kind === "naming" ? naming.text : served !== null ? sent : null
   const editing = text !== null
   const refused = text === null ? null
-    : placeholder === undefined && text.trim() === "" ? REQUIRED : refuse?.(text) ?? (served && refusalWords(served))
+    : placeholder === undefined && text.trim() === "" ? requiredWords() : refuse?.(text) ?? (served && refusalWords(served))
 
   /* Focused once its effects run, not as it mounts, so a closing sheet's focus trap, which ends in the same commit, can't take the
    * focus back. A refusal comes when it comes, so its field takes the keys only from nothing. */

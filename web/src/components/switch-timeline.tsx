@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { EntityMark, UseLink, UseRun } from "@/components/entity"
 import { DotMark, MarkIcon, Quiet, RatingMark, type Mark } from "@/components/status"
-import { REASON_WORDS, REPLACED_WORDS, SIGNAL_WORDS, ago, clock, ms } from "@/lib/format"
+import { REASON_WORDS, replacedWords, SIGNAL_WORDS, ago, clock, ms } from "@/lib/format"
 import type { LineageId, ReplacedEvent, ServerView, Selection, SourceView, SwitchEvent, SwitchReason, Verdict, View } from "@/lib/schema"
 import type { ServerRating } from "@/lib/health"
 import { clientUse, pastDownWords, routeUse, ruleNumber, usageWords, type Use } from "@/lib/slots"
@@ -255,7 +255,7 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
       <div className={cn(CARD, "flex-1", !last && "mb-1")}>
         <div className={cn(LINES, "row-span-2 grid-rows-subgrid")}>
           <div className={FIRST}>
-            <span className="font-medium">{REPLACED_WORDS}</span>
+            <span className="font-medium">{replacedWords()}</span>
             {source && <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} className="text-muted-foreground hover:text-foreground" />}
           </div>
           <span className={SECOND}>{twoLines ? <Moved from={<span className="min-w-0">{event.previousLabel}</span>} to={<span>{event.label}</span>} /> : <span>{event.label}</span>}</span>

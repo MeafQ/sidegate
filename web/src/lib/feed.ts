@@ -1,7 +1,13 @@
-import { counted, DIAGNOSTIC_WORDS } from "./format.ts"
+import { DIAGNOSTIC_WORDS } from "./format.ts"
+import { t, tp } from "./i18n.ts"
 import type { CountrySource, DiagnosticCode, LineageId, SourceView } from "./schema.ts"
 
-export const COUNTRY_SOURCE_WORDS: Record<CountrySource, string> = { rule: "From a rule", tagFlag: "From the tag's flag", configFlag: "From the config's flag", unknown: "Unknown" }
+export const COUNTRY_SOURCE_WORDS: Record<CountrySource, string> = {
+  get rule() { return t("countrySource.rule") },
+  get tagFlag() { return t("countrySource.tagFlag") },
+  get configFlag() { return t("countrySource.configFlag") },
+  get unknown() { return t("countrySource.unknown") },
+}
 
 /** Why an entry was refused, with the field it failed on where that says more: an unsupported option or protocol, other than a protocol
  * that is only other, and a malformed entry's. */
@@ -27,7 +33,7 @@ export function skippedOf({ feed, diagnostics }: Pick<SourceView, "feed" | "diag
     const refused = config.skipped.flatMap((skip) => (skip.reason === "refused" ? [skip] : []))
     const entries = refused.map((skip) => {
       listed.add(`${roots + skip.position - 1} ${skip.code}`)
-      return { config: config.name || "Unnamed", name: skip.tag || `#${skip.position}`, reason: skipReason(skip.code, skip.field) }
+      return { config: config.name || t("feed.unnamed"), name: skip.tag || `#${skip.position}`, reason: skipReason(skip.code, skip.field) }
     })
     const placeholders = config.skipped.filter((skip) => skip.reason === "placeholder").length
     roots += config.servers + refused.length + placeholders
@@ -36,10 +42,10 @@ export function skippedOf({ feed, diagnostics }: Pick<SourceView, "feed" | "diag
     else byConfig.set(config.key, entries)
   }
   for (const d of diagnostics) {
-    if (!listed.has(`${d.entry} ${d.code}`)) loose.push({ config: null, name: `Entry ${d.entry}`, reason: skipReason(d.code, d.field) })
+    if (!listed.has(`${d.entry} ${d.code}`)) loose.push({ config: null, name: t("feed.entryN", { n: d.entry }), reason: skipReason(d.code, d.field) })
   }
   return { byConfig, loose }
 }
 
 /** "1 entry skipped", "3 entries skipped". */
-export const skippedWords = (n: number) => counted(n, "entry skipped", "entries skipped")
+export const skippedWords = (n: number) => tp("count.entrySkipped", n)

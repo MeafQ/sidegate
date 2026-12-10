@@ -1,39 +1,40 @@
 /* The updater as About draws it, pure: what stands after the version, from the daemon's one view. */
+import { t } from "./i18n.ts"
 import type { CheckFailure, UpdateOutcome, UpdateReason, UpdateView } from "./schema.ts"
 import { REFUSAL_WORDS } from "./troubles.ts"
 
 export type Offer = NonNullable<UpdateView["offered"]>
 
 /** Why the last check learned nothing. */
-export const CHECK_WORDS = {
-  unreachable: "Could not reach GitHub",
-  clockWrong: "Clock is wrong",
-  filesUnavailable: "Release files unavailable",
-  malformed: REFUSAL_WORDS.unreadableText,
-} as const satisfies Record<CheckFailure, string>
+export const CHECK_WORDS: Record<CheckFailure, string> = {
+  get unreachable() { return t("update.check.unreachable") },
+  get clockWrong() { return t("update.check.clockWrong") },
+  get filesUnavailable() { return t("update.check.filesUnavailable") },
+  get malformed() { return REFUSAL_WORDS.unreadableText },
+}
 
 /** Why an update failed. */
-export const REASON_WORDS = {
-  noStart: "Failed to start",
-  stopped: "Stopped",
-  interrupted: "Interrupted",
-  moved: REFUSAL_WORDS.stale,
-  offerChanged: REFUSAL_WORDS.offerChanged,
-  planChanged: REFUSAL_WORDS.offerChanged,
-  notNewer: REFUSAL_WORDS.nothingNewer,
-  noRoom: "Not enough space on /data",
-  downloadFailed: "Download failed",
-  checksum: "Checksum mismatch",
-  wrongRelease: "Wrong release",
-} as const satisfies Record<UpdateReason, string>
+export const REASON_WORDS: Record<UpdateReason, string> = {
+  get noStart() { return t("update.reason.noStart") },
+  get stopped() { return t("update.reason.stopped") },
+  get interrupted() { return t("update.reason.interrupted") },
+  get moved() { return REFUSAL_WORDS.stale },
+  get offerChanged() { return REFUSAL_WORDS.offerChanged },
+  get planChanged() { return REFUSAL_WORDS.offerChanged },
+  get notNewer() { return REFUSAL_WORDS.nothingNewer },
+  get noRoom() { return t("update.reason.noRoom") },
+  get downloadFailed() { return t("update.reason.downloadFailed") },
+  get checksum() { return t("update.reason.checksum") },
+  get wrongRelease() { return t("update.reason.wrongRelease") },
+}
 
 /** How an update that didn't end as `failed` ended. Landed is the new version alone, so it has no words. */
-export const OUTCOME_WORDS = {
-  landedWithError: "Cleanup failed",
-  refused: "Refused",
-  rolledBack: "Rolled back",
-  putBackFailed: "Recovery needed",
-} as const satisfies Record<Exclude<UpdateOutcome, "landed" | "failed">, string>
+export const OUTCOME_WORDS: Record<Exclude<UpdateOutcome, "landed" | "failed">, string> = {
+  get landedWithError() { return t("update.outcome.landedWithError") },
+  get refused() { return t("update.outcome.refused") },
+  get rolledBack() { return t("update.outcome.rolledBack") },
+  get putBackFailed() { return t("update.outcome.putBackFailed") },
+}
 
 /** What the last update left to say. `failed`: the old release runs, untouched or put back, and another try is all there is to do.
  * `interrupted`: what it switched is still to be put back, or the put-back release is still to say it answers, so the view is read
