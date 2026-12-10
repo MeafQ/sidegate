@@ -1,7 +1,7 @@
 <div align="center">
   <img src="web/public/favicon.svg" width="60" height="60" alt="sidegate logo" />
   <h1>sidegate</h1>
-  <p><strong>Xray for ARM64 UniFi OS gateways — exposed as native UniFi WireGuard VPN Clients.</strong></p>
+  <p><strong>Xray for ARM64 UniFi OS gateways, integrated as native WireGuard VPN Clients.</strong></p>
 
   <p>
     <a href="README.md"><img src="https://img.shields.io/badge/English-7552db?style=for-the-badge" alt="English" /></a>
