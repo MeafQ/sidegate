@@ -147,7 +147,7 @@ page_lab() {
 # browser runs the page's scenarios against nginx in the VM, in $1's world.
 browser() {
   local tunnel
-  ssh -F "$HOME/.lima/$VM/ssh.config" -N -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -L "$port:127.0.0.1:8080" "lima-$VM" &
+  ssh -F "${LIMA_HOME:-$HOME/.lima}/$VM/ssh.config" -N -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -L "$port:127.0.0.1:8080" "lima-$VM" &
   tunnel=$!
   sleep 2
   echo "--- browser, $1 $(date +%T)" | tee -a "$log"

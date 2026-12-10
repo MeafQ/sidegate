@@ -43,7 +43,7 @@ trap 'kill $tunnel $proxy 2>/dev/null || true; wait 2>/dev/null || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
-ssh -F "$HOME/.lima/$VM/ssh.config" -N -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=30 \
+ssh -F "${LIMA_HOME:-$HOME/.lima}/$VM/ssh.config" -N -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=30 \
   -o ExitOnForwardFailure=yes -L "127.0.0.1:$tunnel_port:127.0.0.1:8080" "lima-$VM" &
 tunnel=$!
 until curl -s -o /dev/null -m 1 "http://127.0.0.1:$tunnel_port/"; do
