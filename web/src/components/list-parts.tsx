@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { FaultIcon, TONE_CHIP } from "@/components/status"
+import { t } from "@/lib/i18n"
 import { bucketLabel, countWords, kindOf } from "@/lib/lists"
 import type { MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
 import { routeAt, routeUse, ruleAt, type RouteReading, type Use } from "@/lib/slots"
@@ -36,7 +37,7 @@ export const Flag = ({ tone, className, children }: { tone: Tone; className?: st
 export const sliceTone = ({ domains, ips }: { domains: number; ips: number }): Tone => (domains + ips > 0 ? "warn" : "bad")
 
 /** A slice by its own name: a tag, a profile's list in words, or the whole ruleset. */
-const sliceWords = (slice: string): string => (slice === "" ? "whole ruleset" : bucketLabel(slice) ?? slice)
+const sliceWords = (slice: string): string => (slice === "" ? t("lists.wholeRuleset") : bucketLabel(slice) ?? slice)
 
 /** One matched slice of a list, with its count, and whether a route's winning rule takes the destination through it. */
 export type FoundSlice = { readonly slice: string; readonly count: string | null; readonly wins: boolean }

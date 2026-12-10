@@ -1,5 +1,6 @@
 import { routeOf } from "@/components/route-line"
 import { actions } from "@/lib/api"
+import { t } from "@/lib/i18n"
 import { refLabel } from "@/lib/lists"
 import { useView } from "@/lib/queries"
 import type { Exit, LeafExit, ListId, RouteInput, RouteView, RuleId, ServerView, View } from "@/lib/schema"
@@ -60,7 +61,7 @@ export function useRouteRepoint(route: RouteView, servers: Servers) {
         return {
           kind: "control",
           theirs: `${ruleWords(now.rules, edit.rule)} → ${words(theirs.exit)}`,
-          mine: edit.kind === "unref" ? (mine ? `${ruleWords(now.rules, edit.rule)} without it` : "Remove rule") : mine ? words(mine.exit) : "",
+          mine: edit.kind === "unref" ? (mine ? t("rule.withoutIt", { rule: ruleWords(now.rules, edit.rule) }) : t("delete.removeRule")) : mine ? words(mine.exit) : "",
           again: { pressed: rebuilt(edit, input, now), precondition: { kind: "replace", revision: now.revision } },
         }
       },

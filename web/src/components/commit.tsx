@@ -23,11 +23,12 @@ import { Switch } from "@/components/ui/switch"
 import { MarkIcon } from "@/components/status"
 import { useKeysBack } from "@/lib/focus"
 import { httpStatus } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** Beside a Save whose write has been out a second or more, its retries included: it is still at it, not stuck. */
 export const StillSaving = ({ slow, className }: { slow: boolean; className?: string }) =>
-  slow ? <span role="status" className={cn("text-muted-foreground text-xs pointer-coarse:text-sm", className)}>Still saving…</span> : null
+  slow ? <span role="status" className={cn("text-muted-foreground text-xs pointer-coarse:text-sm", className)}>{t("commit.stillSaving")}</span> : null
 
 type ButtonSize = NonNullable<ComponentProps<typeof Button>["size"]>
 
@@ -63,7 +64,7 @@ export function BusyButton({ busy, spinning = busy, disabled = false, icon, size
  * back once its write ends with it still on screen and enabled, as after a refusal. With no `onDiscard` there is nothing to put
  * back; with no `onSave` the row holds Discard alone, as a guard bar's while its Save isn't offered. `closes` makes Discard the
  * dialog's own close, so it asks as × does, and needs no `onDiscard`. A `label` makes the row a group a screen reader names. */
-export function DraftActions({ busy, spinning = busy, slow = false, canSave, onSave, onDiscard, saveLabel = "Save", discardLabel = "Discard", closes = false, size, label, control, saveRef, className }: {
+export function DraftActions({ busy, spinning = busy, slow = false, canSave, onSave, onDiscard, saveLabel = t("commit.save"), discardLabel = t("commit.discard"), closes = false, size, label, control, saveRef, className }: {
   busy: boolean; spinning?: boolean; slow?: boolean; canSave: boolean
   onSave?: () => void; onDiscard?: () => void
   saveLabel?: string; discardLabel?: string; closes?: boolean
@@ -126,13 +127,13 @@ export function DraftBar({ status, actions, className }: { status: ReactNode; ac
 /** The last state of a write with no answer, under the field it was for: the no-answer toast's mark and its words, which name the
  * server error its attempts last came back with, `status`, where one did. `id` is what the field's `aria-describedby` names. */
 export const NoAnswer = ({ id, status = null }: { id?: string; status?: number | null }) => (
-  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed"><MarkIcon mark="danger" />{status === null ? "Request timed out" : `Server error (${httpStatus(status)})`}</p>
+  <p id={id} role="alert" className="text-muted-foreground flex items-center gap-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed"><MarkIcon mark="danger" />{status === null ? t("commit.requestTimedOut") : t("commit.serverError", { status: httpStatus(status) })}</p>
 )
 
 /** Retry for a write or a read, which sends it again. `busy` while what it resends is out, where its failure stays on screen, and
  * `spinning` when the press that sent it was this one's. */
 export function RetryButton({ busy = false, spinning = busy, size = "sm", className, ...props }: Omit<ComponentProps<typeof BusyButton>, "busy" | "icon" | "children"> & { busy?: boolean }) {
-  return <BusyButton {...props} size={size} variant="outline" icon={<RotateCcwIcon />} busy={busy} spinning={spinning} className={cn("shrink-0", className)}>Retry</BusyButton>
+  return <BusyButton {...props} size={size} variant="outline" icon={<RotateCcwIcon />} busy={busy} spinning={spinning} className={cn("shrink-0", className)}>{t("commit.retry")}</BusyButton>
 }
 
 /** A write's no answer and its Retry, where its Save stands. `onRetry` hands the keys to where the write keeps them before it resends. */

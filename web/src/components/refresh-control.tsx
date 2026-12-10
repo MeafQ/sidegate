@@ -11,6 +11,7 @@ import { BusyButton, RetryButton } from "@/components/commit"
 import { FaultIcon, Quiet, ToneNote, TONE_TEXT } from "@/components/status"
 import { comesBack } from "@/lib/focus"
 import { refreshWords, spanWords, type Span } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import type { WorkedMark } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -25,8 +26,8 @@ const Reason = ({ reason, tone }: { reason: string; tone: RefreshTone }) =>
 function failureRows(worked: WorkedMark, nextIn: Span, paused: boolean): Line[] {
   const last = <><span aria-hidden>{worked.shown}</span><span className="sr-only">{worked.heard}</span></>
   return [
-    { name: "Last worked", words: worked.heard, drawn: worked.shown === "—" ? <Quiet>{last}</Quiet> : last },
-    paused ? { name: "Refresh", words: "Off" } : { name: "Next", words: `in ${spanWords(nextIn)}` },
+    { name: t("refresh.lastWorked"), words: worked.heard, drawn: worked.shown === "—" ? <Quiet>{last}</Quiet> : last },
+    paused ? { name: t("refresh.label"), words: t("refresh.off") } : { name: t("refresh.next"), words: t("format.in", { span: spanWords(nextIn) }) },
   ]
 }
 
@@ -82,8 +83,8 @@ export function RefreshControl({
   /* The card goes with the failure, so the next failure's opens only at a click. */
   if (!failure && open) setOpen(false)
   const next: Line[] = paused
-    ? [{ name: "Refresh", words: "Off" }]
-    : [{ name: "Next", words: `in ${spanWords(nextIn)}` }, { name: "Refresh", words: `every ${refreshWords(intervalSeconds)}` }]
+    ? [{ name: t("refresh.label"), words: t("refresh.off") }]
+    : [{ name: t("refresh.next"), words: t("format.in", { span: spanWords(nextIn) }) }, { name: t("refresh.label"), words: t("refresh.every", { interval: refreshWords(intervalSeconds) }) }]
   /* A failing refresh swaps its refresh icon for its fault mark, so its tone never rests on colour alone while keeping one icon. */
   const failing = tone
   const button = (onClick?: () => void) => (
@@ -93,10 +94,10 @@ export function RefreshControl({
         showReduced && !shown && "motion-reduce:w-auto motion-reduce:gap-1 motion-reduce:px-2")}
       aria-label={heard} icon={failing ? <FaultIcon tone={failing} /> : <RefreshCwIcon />} busy={turning} spinning={spinning} onClick={onClick}>
       {shown && <span aria-hidden className={cn(showReduced && "motion-reduce:hidden")}>{shown}</span>}
-      {showReduced && <span aria-hidden className="hidden motion-reduce:inline">Refreshing…</span>}
+      {showReduced && <span aria-hidden className="hidden motion-reduce:inline">{t("common.refreshingEllipsis")}</span>}
     </BusyButton>
   )
-  const off = autoOff && <Quiet className="whitespace-nowrap">Auto-refresh off</Quiet>
+  const off = autoOff && <Quiet className="whitespace-nowrap">{t("refresh.autoOff")}</Quiet>
   if (!failure) return <>{off}<Tip lines={next}>{button(onRefresh)}</Tip></>
   return (
     <>

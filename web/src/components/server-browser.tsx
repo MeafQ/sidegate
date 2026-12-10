@@ -14,6 +14,8 @@ import { useCoarseNow } from "@/lib/clock"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, counted } from "@/lib/format"
 import { skippedOf, skippedWords } from "@/lib/feed"
 import { RATING_WORDS, STANDING_WORDS, rate, serverStanding } from "@/lib/health"
+import { t, tp } from "@/lib/i18n"
+import { useLocale } from "@/lib/use-locale"
 import { feedOrder } from "@/lib/outbound"
 import { useServerIndex } from "@/lib/queries"
 import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
@@ -142,6 +144,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /** A pasted source's Add, at the toolbar's end after its server count. */
   add?: ReactNode
 }) {
+  const locale = useLocale()
   /* All servers holds its search with its filters, where the address keeps them; a tab's own is its own. */
   const own = useState("")
   const [search, setSearch] = filters?.kind === "view" ? [filters.search.value, filters.search.onChange] : own
@@ -177,7 +180,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const ofManual = source?.origin.kind === "manual"
   const columns = useMemo(() => COLUMNS.filter((col) => col.has?.({ ofSource, ofGroup, ofManual }) ?? true), [ofSource, ofGroup, ofManual])
   const filtered = filters !== undefined
-  const tallies = useMemo(() => new Map(filtered ? [...FACET_OF.values()].map((facet) => [facet.key, tallied(facet, pool, names)]) : []), [filtered, pool, names])
+  const tallies = useMemo(() => {
+    void locale
+    return new Map(filtered ? [...FACET_OF.values()].map((facet) => [facet.key, tallied(facet, pool, names)]) : [])
+  }, [filtered, pool, names, locale])
   const allFields: FilterField[] = (filters?.fields ?? []).map((field: FieldValue) => {
     const facet = FACET_OF.get(field.key) ?? { key: field.key, label: field.key }
     const tally = tallies.get(field.key) ?? NO_OPTIONS
@@ -194,10 +200,11 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const uses = useKeptCarries(useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, index)])), [pool, view, index]))
   const words = useDeferredValue(search.trim().toLowerCase())
   const found = useMemo(() => {
+    void locale
     /* Each word narrows further. */
     const each = words.split(/\s+/).filter(Boolean)
     return each.length === 0 ? ordered : ordered.filter((s) => { const text = searchText(s, sources, uses.get(s.id) ?? []); return each.every((word) => text.includes(word)) })
-  }, [ordered, words, sources, uses])
+  }, [ordered, words, sources, uses, locale])
   /* A rule's filters only dim what they leave out, so its rows stay in sight to be picked. */
   const hiding = filters?.kind === "view" ? filters.fields : []
   const named = filters?.kind === "view" ? filters.named : null
@@ -215,12 +222,12 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const emptiedBy = (): { label: string; clear: () => void } | undefined => {
     const searched = search !== ""
     const unsearch = () => { setSearch(""); setRefocus({ to: "search" }) }
-    if (!anySet(hiding)) return searched ? { label: "Clear search", clear: unsearch } : undefined
+    if (!anySet(hiding)) return searched ? { label: t("server.clearSearch"), clear: unsearch } : undefined
     const unfilter = () => { clearFields(hiding); setRefocus({ to: "filter" }) }
-    if (!searched) return { label: "Clear filters", clear: unfilter }
-    if (ordered.some(filterPasses)) return { label: "Clear search", clear: unsearch }
-    if (found.length > 0) return { label: "Clear filters", clear: unfilter }
-    return { label: "Clear search & filters", clear: () => { setSearch(""); unfilter() } }
+    if (!searched) return { label: t("server.clearFilters"), clear: unfilter }
+    if (ordered.some(filterPasses)) return { label: t("server.clearSearch"), clear: unsearch }
+    if (found.length > 0) return { label: t("server.clearFilters"), clear: unfilter }
+    return { label: t("server.clearBoth"), clear: () => { setSearch(""); unfilter() } }
   }
   const emptied = list.state === "read" && shown.length === 0 ? emptiedBy() : undefined
 
@@ -254,12 +261,12 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} edit={edit} />
     )
   }
-  const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label="Search servers" placeholder="Search" className={SERVER_SEARCH} />
+  const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={SERVER_SEARCH} />
   return (
     <>
       {filters ? (
         <FilterLine search={searchField} fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? (
-          <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}>
+          <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : t("server.shownOf", { shown: shown.length, total: counted(pool.length, "server") })}>
             {filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null)}
           </LineEnd>
         ) : filters.end} />
@@ -270,7 +277,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           {ofSource && (
             <span className={cn("ml-auto flex shrink-0 items-center gap-2", TOOLBAR_FIELDS)}>
               {(list.state === "read" || unheaded.length > 0) && (
-                <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : `${shown.length} of ${counted(pool.length, "server")}`}
+                <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : t("server.shownOf", { shown: shown.length, total: counted(pool.length, "server") })}
                   entries={unheaded} withConfig fix={skipped?.fix} />
               )}
               {add}
@@ -280,10 +287,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
       )}
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
         line={list.state === "failed" ? <ReadFailed place="row" {...list} />
-          : list.state === "read" && shown.length === 0 ? <NoMatch title="No servers match" onClear={emptied?.clear} label={emptied?.label} /> : undefined}
+          : list.state === "read" && shown.length === 0 ? <NoMatch title={t("server.noServersMatch")} onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
           <Button type="button" variant="ghost" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>
-            {showOthers ? "Hide" : "Show"} {others} other {others === 1 ? "server" : "servers"}
+            {showOthers ? tp("count.otherServerHide", others) : tp("count.otherServerShow", others)}
           </Button>
         )}>
           {list.state === "waiting" ? <PendingRows columns={columns} />
@@ -293,10 +300,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
               <HeadingRow columns={columns}>
                 {section.heading.kind === "config" ? (
                   <span className="flex items-center gap-2">
-                    {section.heading.name || "Unnamed"}
+                    {section.heading.name || t("feed.unnamed")}
                     <span className="font-normal"><SkippedCount count={counted(headed.get(section.heading.key) ?? section.rows.length, "server")} entries={skipped?.byConfig.get(section.heading.key) ?? []} fix={skipped?.fix} /></span>
                   </span>
-                ) : "Other servers"}
+                ) : t("server.otherServers")}
               </HeadingRow>
               {section.rows.map(row)}
             </TableBody>

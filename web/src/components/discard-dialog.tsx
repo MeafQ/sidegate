@@ -10,6 +10,7 @@ import { useBlocker, type Blocker, type Location } from "react-router"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { focusQuietly, usable } from "@/lib/focus"
+import { t } from "@/lib/i18n"
 
 /** The one ask before unsaved changes go, naming what they are to where the caller knows it, in the same words wherever they are: Keep editing, the safe way, first on a phone as on a
  * wide screen, then Discard. Where the focus goes as it closes is the caller's. */
@@ -20,12 +21,12 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
-          <AlertDialogTitle className="[overflow-wrap:anywhere]">{name ? `Discard changes to ${name}?` : "Discard changes?"}</AlertDialogTitle>
-          <AlertDialogDescription>Your unsaved changes will be lost.</AlertDialogDescription>
+          <AlertDialogTitle className="[overflow-wrap:anywhere]">{name ? t("discard.titleNamed", { name }) : t("discard.title")}</AlertDialogTitle>
+          <AlertDialogDescription>{t("discard.description")}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Keep editing</AlertDialogCancel>
-          <Button variant="destructive" onClick={onDiscard}>Discard</Button>
+          <AlertDialogCancel>{t("discard.keepEditing")}</AlertDialogCancel>
+          <Button variant="destructive" onClick={onDiscard}>{t("commit.discard")}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

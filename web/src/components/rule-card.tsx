@@ -28,6 +28,7 @@ import { FaultIcon, TONE_CHIP, TONE_TEXT } from "@/components/status"
 import { itemsOf, type DraftRule, type Item, type RuleVerdict } from "@/components/route-draft"
 import { Found, litOf, MatchMenu, withoutItem, type Lit, type Pin } from "@/components/rule-input"
 import { focusBack } from "@/lib/focus"
+import { t } from "@/lib/i18n"
 import { refKindCount } from "@/lib/lists"
 import type { MatchSourceView, SliceRef } from "@/lib/schema"
 import { listAt } from "@/lib/slots"
@@ -109,20 +110,20 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   onMove: (by: -1 | 1) => void
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.key, disabled: still })
-  const named = `rule ${n}`
+  const named = t("slot.ruleN", { n })
   const verdict = search?.verdict ?? null
   const state = verdict?.state ?? null
   const lit: Lit = state === "won" ? "won" : state === "shadowed" ? "shadowed" : null
   /* A refusal pinned to the rule as a whole, or to an item of it, said under its row too, so it shows with the popover shut. */
   return (
-    <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} data-dragging={isDragging || undefined} aria-label={`Rule ${n}`}
+    <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} data-dragging={isDragging || undefined} aria-label={t("rule.numbered", { n })}
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
       className={cn(CARD, "outline-none", down && DOWN, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim && DIM, isDragging && HELD)}>
       <div className={RULE_BODY}>
         <div className={RULE_ROW}>
           <span className={LEAD}>
-            <Tip lines={[{ words: still ? `Rule ${n}` : "Drag to reorder" }]} held={isDragging ? SHUT : undefined}>
-              <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={`Move ${named}`}
+            <Tip lines={[{ words: still ? t("rule.numbered", { n }) : t("rule.dragToReorder") }]} held={isDragging ? SHUT : undefined}>
+              <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={t("rule.moveRule", { name: named })}
                 aria-disabled={still || undefined}
                 className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
                 <GripVerticalIcon aria-hidden />
@@ -195,7 +196,7 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
       : [detail]
   }
   const body = to ? (
-    <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={`${item.label}, open in Rulesets`} aria-describedby={trouble ? why : undefined}
+    <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={t("rule.openInRulesets", { label: item.label })} aria-describedby={trouble ? why : undefined}
       className="group/link focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-inset">
       {mark}
       <span ref={labelRef} className={labelClass}>
@@ -209,7 +210,7 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
     </span>
   )
   const removeButton = (
-    <button type="button" data-part="remove-match" aria-label={`Remove ${item.label}`} aria-describedby={trouble ? why : undefined} disabled={locked} onClick={onRemove}
+    <button type="button" data-part="remove-match" aria-label={t("rule.removeMatch", { label: item.label })} aria-describedby={trouble ? why : undefined} disabled={locked} onClick={onRemove}
       className={cn(REMOVE,
         trouble ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
         "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
@@ -221,13 +222,13 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
       className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble ? TONE_CHIP[trouble.tone] : manual && CHIP_MANUAL)}>
       {manual ? body : <Tip lines={lines}>{body}</Tip>}
       {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
-      {trouble ? removeButton : <Tip lines={[{ words: "Remove" }]}>{removeButton}</Tip>}
+      {trouble ? removeButton : <Tip lines={[{ words: t("commit.remove") }]}>{removeButton}</Tip>}
     </span>
   )
 }
 
 /** A troubled chip's reason, and what the rule still matches of its last snapshot: "Removed from bundle · using cached snapshot (14 domains)". */
-const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count === null ? trouble.reason : `${trouble.reason} · using cached snapshot (${trouble.count})`)
+const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count === null ? trouble.reason : t("rule.cachedSnapshot", { reason: trouble.reason, count: trouble.count }))
 
 /** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
  * to the right edge that stretches as the box grows. Clicking empty space in the well also opens the match popover (clicking a
@@ -269,9 +270,9 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
       className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", needs && NEEDS, className)}>
       {sorted.length === 0 ? (
         <PopoverTrigger asChild>
-          <button type="button" data-part="matches" aria-label={`Matches of rule ${n}`} aria-disabled={locked || undefined}
+          <button type="button" data-part="matches" aria-label={t("rule.matchesOf", { n })} aria-disabled={locked || undefined}
             className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
-            <span className="truncate">Add domains, IPs, or rulesets…</span>
+            <span className="truncate">{t("rule.addPlaceholder")}</span>
             <PlusIcon aria-hidden className="size-3.5 shrink-0" />
           </button>
         </PopoverTrigger>
@@ -290,9 +291,9 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
               {sorted.map(({ item, meta, lit }, place) => <Chip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => remove(item, place)} />)}
             </div>
           </div>
-          <Tip lines={[{ words: "Add match" }]}>
+          <Tip lines={[{ words: t("rule.addMatch") }]}>
             <PopoverTrigger asChild>
-              <button type="button" data-part="matches" aria-label={`Add match to rule ${n}`}
+              <button type="button" data-part="matches" aria-label={t("rule.addMatchTo", { n })}
                 aria-disabled={locked || undefined}
                 className="tap-none border-foreground/[0.08] text-muted-foreground hover:bg-foreground/[0.06] dark:border-border/60 dark:hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
                 <PlusIcon aria-hidden className="size-4" />
@@ -326,18 +327,18 @@ function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
   }
   return (
     <DropdownMenu>
-      <Tip lines={[{ words: "More" }]}>
+      <Tip lines={[{ words: t("commit.more") }]}>
         <DropdownMenuTrigger asChild>
-          <Button ref={trigger} type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={`More for ${named}`}>
+          <Button ref={trigger} type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={t("rule.moreFor", { name: named })}>
             <EllipsisIcon />
           </Button>
         </DropdownMenuTrigger>
       </Tip>
       <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
-        <DropdownMenuItem disabled={locked} onSelect={() => { chosen.current = "edit" }}><ListPlusIcon />Edit matches</DropdownMenuItem>
-        <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />Move up</DropdownMenuItem>
-        <DropdownMenuItem disabled={locked || last} onSelect={() => { chosen.current = "down" }}><ChevronDownIcon />Move down</DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => { chosen.current = "remove" }}><Trash2Icon />Remove</DropdownMenuItem>
+        <DropdownMenuItem disabled={locked} onSelect={() => { chosen.current = "edit" }}><ListPlusIcon />{t("rule.editMatches")}</DropdownMenuItem>
+        <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />{t("rule.moveUp")}</DropdownMenuItem>
+        <DropdownMenuItem disabled={locked || last} onSelect={() => { chosen.current = "down" }}><ChevronDownIcon />{t("rule.moveDown")}</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => { chosen.current = "remove" }}><Trash2Icon />{t("commit.remove")}</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

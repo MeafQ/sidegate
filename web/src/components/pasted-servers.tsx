@@ -20,6 +20,7 @@ import { failureOf, ReadFailed, useRead } from "@/components/page"
 import { TextMark } from "@/components/source-details"
 import { actions, type ServerWay } from "@/lib/api"
 import { counted } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { serverTextRead, useServerIndex, useView } from "@/lib/queries"
 import type { Exit, ServerView, SourceView, View } from "@/lib/schema"
 import { clientUse, routeUse, type Use } from "@/lib/slots"
@@ -29,14 +30,12 @@ import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
-const PLACEHOLDER = "vless://…\nhysteria2://…\nor Xray / sing-box / Clash JSON"
-
 /** Pasted text's mark in its field's corner: the links it counts, or that it is text. */
 function PastedMark({ text }: { text: string }) {
   const typed = readSourceText(text)
   if (typed.kind === "empty") return null
   const links = typed.kind === "pasted" ? typed.links : null
-  return <TextMark kind="pasted" label={links === null ? "Pasted text" : counted(links, "link")} count={links} />
+  return <TextMark kind="pasted" label={links === null ? t("source.pastedText") : counted(links, "link")} count={links} />
 }
 
 /** The source as the view has it now, and its revision. */
@@ -59,7 +58,7 @@ function addForm(source: SourceView): Form<AddDraft, { text: string }, SourceVie
     print: () => null,
     shows: () => true,
     fieldOf: () => "text",
-    resentWhy: "changed since this Add",
+    resentWhy: t("source.changedSinceAdd"),
     ownsNoAnswer: true,
   }
 }
@@ -81,12 +80,12 @@ function AddServers({ source, onClose }: { source: SourceView; onClose: () => vo
     else form.press()
   }
   return (
-    <FormDialog title="Add servers" description={source.name} described held={out} dirty={form.dirty} kept={out || unanswered} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title={t("source.addServers")} description={source.name} described held={out} dirty={form.dirty} kept={out || unanswered} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <Field>
           <InputGroup className="relative">
-            <InputGroupTextarea ref={field} id={`${f}-text`} aria-label="Servers" className={cn("read-only:text-muted-foreground max-h-80 min-h-32 pr-10 font-mono", text !== "" && "min-h-0")} value={text}
-              placeholder={PLACEHOLDER} spellCheck={false} readOnly={out} aria-invalid={problem !== null || undefined}
+            <InputGroupTextarea ref={field} id={`${f}-text`} aria-label={t("server.tableLabel")} className={cn("read-only:text-muted-foreground max-h-80 min-h-32 pr-10 font-mono", text !== "" && "min-h-0")} value={text}
+              placeholder={t("source.pastedPlaceholder")} spellCheck={false} readOnly={out} aria-invalid={problem !== null || undefined}
               aria-describedby={problem !== null ? `${f}-error` : unanswered ? `${f}-no-answer` : undefined}
               onChange={(e) => form.edit({ text: e.target.value })} />
             <PastedMark text={text} />
@@ -94,7 +93,7 @@ function AddServers({ source, onClose }: { source: SourceView; onClose: () => vo
           {problem !== null && <FieldError id={`${f}-error`}>{problem}</FieldError>}
           {problem === null && unanswered && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={() => { field.current?.focus(); form.retry() }} />}
         </Field>
-        <DraftActions closes busy={out} slow={form.slow} canSave={canAdd} discardLabel="Cancel" saveLabel="Add" control={actions.addServers(source.id).control} onSave={add} className="justify-end" />
+        <DraftActions closes busy={out} slow={form.slow} canSave={canAdd} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} control={actions.addServers(source.id).control} onSave={add} className="justify-end" />
       </div>
     </FormDialog>
   )
@@ -107,7 +106,7 @@ export function useServerAdding(source: SourceView) {
   const [opening, setOpening] = useState<number | null>(null)
   const open = () => setOpening(added.landings)
   const dialog = opening !== null && opening === added.landings && <AddServers source={source} onClose={() => setOpening(null)} />
-  const button = <Button className="shrink-0" onClick={open}><PlusIcon />Add</Button>
+  const button = <Button className="shrink-0" onClick={open}><PlusIcon />{t("commit.add")}</Button>
   return { open, button, dialog }
 }
 
@@ -131,7 +130,7 @@ function editForm(source: SourceView, server: ServerView, read: { text: string; 
     print: () => null,
     shows: () => true,
     fieldOf: () => "text",
-    resentWhy: "changed since this Save",
+    resentWhy: t("source.changedSinceSave"),
     ownsNoAnswer: true,
   }
 }
@@ -162,9 +161,9 @@ function removalReach(view: View | undefined, servers: Map<ServerView["id"], Ser
 
 /** What Remove's ask says will happen, past the link and credentials going, before who it reaches. */
 function removalWords(source: SourceView, reach: ReturnType<typeof removalReach>): string {
-  const goes = `Its link and credentials go from ${source.name}.`
-  if (reach.pinned.length > 0) return `${goes} Directly used by:`
-  if (reach.carried.length > 0) return `${goes} These switch to another server:`
+  const goes = t("source.removeServerGoes", { source: source.name })
+  if (reach.pinned.length > 0) return t("source.removeServerPinned", { goes })
+  if (reach.carried.length > 0) return t("source.removeServerCarried", { goes })
   return goes
 }
 
@@ -196,19 +195,19 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
   return (
     <AlertDialog open={asked} onOpenChange={ask}>
       <AlertDialogTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive mr-auto" disabled={disabled || removing}><Trash2Icon />Remove</Button>
+        <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive mr-auto" disabled={disabled || removing}><Trash2Icon />{t("commit.remove")}</Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle className="[overflow-wrap:anywhere]">Remove {server.label}?</AlertDialogTitle>
+          <AlertDialogTitle className="[overflow-wrap:anywhere]">{t("source.removeServerTitle", { name: server.label })}</AlertDialogTitle>
           <AlertDialogDescription>{removalWords(source, reach)}</AlertDialogDescription>
           {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
           {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
         </AlertDialogHeader>
         {refused !== null && <FieldError>{refused.reason === "inUse" ? refused.message : refusalWords(refused)}</FieldError>}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
-          <BusyButton variant="destructive" busy={removing} data-control={actions.removeServer(source.id, server.id).control} onClick={press}>Remove</BusyButton>
+          <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>
+          <BusyButton variant="destructive" busy={removing} data-control={actions.removeServer(source.id, server.id).control} onClick={press}>{t("commit.remove")}</BusyButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -245,13 +244,13 @@ export function EditServer({ source, server, from, onClose }: { source: SourceVi
     else form.press()
   }
   return (
-    <FormDialog title="Edit server" description={server.label} described held={saving} from={from} dirty={form.dirty} kept={out || form.unheard} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title={t("source.editServer")} description={server.label} described held={saving} from={from} dirty={form.dirty} kept={out || form.unheard} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <Field>
           {failed && <ReadFailed {...failed} place="row" />}
-          {text === null ? (!failed && <span role="status" aria-label="Loading server…"><Skeleton className="h-40 w-full rounded-md" /></span>) : (
+          {text === null ? (!failed && <span role="status" aria-label={t("server.loadingServer")}><Skeleton className="h-40 w-full rounded-md" /></span>) : (
             <InputGroup className="relative">
-              <InputGroupTextarea ref={field} id={`${f}-text`} aria-label="Server" className="read-only:text-muted-foreground max-h-80 min-h-40 pr-10 font-mono" value={text} placeholder={PLACEHOLDER} spellCheck={false}
+              <InputGroupTextarea ref={field} id={`${f}-text`} aria-label={t("server.label")} className="read-only:text-muted-foreground max-h-80 min-h-40 pr-10 font-mono" value={text} placeholder={t("source.pastedPlaceholder")} spellCheck={false}
                 readOnly={out} aria-invalid={problem !== null || undefined} aria-describedby={problem !== null ? `${f}-error` : form.unheard ? `${f}-no-answer` : undefined}
                 onChange={(e) => form.edit({ text: e.target.value })} />
               <PastedMark text={text} />
@@ -262,7 +261,7 @@ export function EditServer({ source, server, from, onClose }: { source: SourceVi
         </Field>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <RemoveServer source={source} server={server} disabled={out} />
-          <DraftActions closes busy={saving} slow={form.slow} canSave={canSave} discardLabel="Cancel" control={actions.server(source.id, server.id).control} onSave={save} />
+          <DraftActions closes busy={saving} slow={form.slow} canSave={canSave} discardLabel={t("commit.cancel")} control={actions.server(source.id, server.id).control} onSave={save} />
         </div>
       </div>
     </FormDialog>

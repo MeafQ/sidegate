@@ -11,6 +11,7 @@ import { Toolbar } from "@/components/page"
 import { CLOSING_TAKES_NOTHING, menuKeyHandOff, takeKeys } from "@/components/pickers"
 import { Quiet } from "@/components/status"
 import { hasRegion, matchedRegion, toggleRegion, type CountryRegion } from "@/lib/countries"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** One saved condition. Is any of nothing isn't set. Is none of nothing is, and passes everything. */
@@ -48,10 +49,15 @@ export type FilterField =
   | PatternValue<FieldKey> & { label: string }
 
 type Side = keyof Pattern
-const SIDE_WORDS: Record<Side, string> = { include: "matches", exclude: "doesn't match" }
+const SIDE_WORDS: Record<Side, string> = {
+  get include() { return t("filter.matches") },
+  get exclude() { return t("filter.doesntMatch") },
+}
 
 /** Is none of nothing excludes nothing, so it says it lets everything through until a value is picked. */
-const verbOf = ({ not, values }: Among) => (not ? (values.length === 0 ? "is any" : values.length === 1 ? "is not" : "is none of") : values.length > 1 ? "is any of" : "is")
+const verbOf = ({ not, values }: Among) => (not
+  ? (values.length === 0 ? t("filter.verb.isAny") : values.length === 1 ? t("filter.verb.isNot") : t("filter.verb.isNoneOf"))
+  : values.length > 1 ? t("filter.verb.isAnyOf") : t("filter.verb.is"))
 
 function isSet(field: FieldValue): boolean {
   switch (field.kind) {
@@ -87,13 +93,13 @@ function SetEditor({ field, search, setSearch }: { field: Extract<FilterField, {
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={field.value.not ? "none" : "any"} className="mx-2.5 shrink-0"
+      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={t("filter.conditionLabel", { label })} value={field.value.not ? "none" : "any"} className="mx-2.5 shrink-0"
         onValueChange={(v) => { if (v) field.onChange({ ...field.value, not: v === "none" }) }}>
-        <ToggleGroupItem value="any">is any of</ToggleGroupItem>
-        <ToggleGroupItem value="none">is none of</ToggleGroupItem>
+        <ToggleGroupItem value="any">{t("filter.verb.isAnyOf")}</ToggleGroupItem>
+        <ToggleGroupItem value="none">{t("filter.verb.isNoneOf")}</ToggleGroupItem>
       </ToggleGroup>
       {visiblePresets.length > 0 && (
-        <div role="group" aria-label="Regions" className="mx-2.5 flex shrink-0 flex-wrap gap-1">
+        <div role="group" aria-label={t("filter.regions")} className="mx-2.5 flex shrink-0 flex-wrap gap-1">
           {visiblePresets.map((preset) => {
             const active = hasRegion(field.value.values, preset)
             return (
@@ -132,11 +138,11 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
   }
   return (
     <div className="flex flex-col gap-2 px-2.5 pb-2.5">
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={`${label} condition`} value={side} onValueChange={(v) => { if (v) turn(v as Side) }}>
+      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={t("filter.conditionLabel", { label })} value={side} onValueChange={(v) => { if (v) turn(v as Side) }}>
         <ToggleGroupItem value="include">{SIDE_WORDS.include}</ToggleGroupItem>
         <ToggleGroupItem value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
       </ToggleGroup>
-      <Input data-picker-focus className="h-7 font-mono" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder="Text or regex" spellCheck={false}
+      <Input data-picker-focus className="h-7 font-mono" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder={t("filter.placeholderRegex")} spellCheck={false}
         aria-invalid={field.refusal ? true : undefined} aria-describedby={field.refusal ? `${field.key}-refused` : undefined}
         value={value[side]} onChange={(e) => onChange({ ...value, [side]: e.target.value })} />
       {field.refusal && <FieldError id={`${field.key}-refused`} className="-mt-1">{field.refusal}</FieldError>}
@@ -152,10 +158,10 @@ function Editors({ fields, search, setSearch }: { fields: FilterField[] } & Sear
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 pt-2.5">
       {fields.length > 1 && (
-        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Filter" value={field.key} className="mx-2.5 max-w-[calc(100%-1.25rem)] shrink-0" onValueChange={(v) => { if (v) { setOpen(v); setSearch("") } }}>
+        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={t("filter.title")} value={field.key} className="mx-2.5 max-w-[calc(100%-1.25rem)] shrink-0" onValueChange={(v) => { if (v) { setOpen(v); setSearch("") } }}>
           {/* A set filter's dot stands under its word, inside the tab, so five tabs fit the popover with any dots. Where they don't, as
             * under large text, each word gives way and is cut, so no tab stands past the popover's edge. */}
-          {fields.map((f) => <ToggleGroupItem key={f.key} aria-description={isSet(f) ? "Active filter" : undefined} className="relative min-w-0 shrink" value={f.key}><span className="truncate">{f.label}</span>{isSet(f) && <span aria-hidden className="bg-brand absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full" />}</ToggleGroupItem>)}
+          {fields.map((f) => <ToggleGroupItem key={f.key} aria-description={isSet(f) ? t("filter.activeFilter") : undefined} className="relative min-w-0 shrink" value={f.key}><span className="truncate">{f.label}</span>{isSet(f) && <span aria-hidden className="bg-brand absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full" />}</ToggleGroupItem>)}
         </ToggleGroup>
       )}
       {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />}
@@ -193,7 +199,7 @@ export function FilterHeader({ label, fields, icon: Icon }: { label: string; fie
   const on = anySet(fields)
   const Mark = Icon ?? ListFilterIcon
   const button = (
-    <Button variant="ghost" data-active={on || undefined} aria-description={on ? "Active filter" : undefined} className={cn(Icon ? "gap-0 px-[1px] @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" data-active={on || undefined} aria-description={on ? t("filter.activeFilter") : undefined} className={cn(Icon ? "gap-0 px-[1px] @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={t("filter.filterServersBy", { label })} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && <span className="truncate">{label}</span>}<Mark className={cn("size-3.5", on ? "text-foreground" : "text-muted-foreground")} />
       {Icon && <ListFilterIcon aria-hidden className={cn("size-2", on ? "text-foreground" : "text-muted-foreground")} />}
@@ -224,8 +230,8 @@ function readout(field: FilterField, side?: Side): ReactNode {
   if (field.kind === "one") return <Drawn facet={field.key} drawing={oneDrawing(field)} />
   const preset = field.presets && matchedRegion(field.value.values)
   if (preset) return <><span className="text-muted-foreground">{field.label} {verbOf(field.value)}</span> {preset.label}</>
-  const chosen = field.value.values.map((v) => <Drawn key={v} facet={field.key} drawing={field.options.find((x) => x.value === v)?.drawing ?? { words: "Removed" }} />)
-  return <><span className="text-muted-foreground">{field.label} {verbOf(field.value)}</span> {chosen.length > 2 ? `${chosen.length} selected` : chosen}</>
+  const chosen = field.value.values.map((v) => <Drawn key={v} facet={field.key} drawing={field.options.find((x) => x.value === v)?.drawing ?? { words: t("filter.removed") }} />)
+  return <><span className="text-muted-foreground">{field.label} {verbOf(field.value)}</span> {chosen.length > 2 ? t("filter.nSelected", { n: chosen.length }) : chosen}</>
 }
 
 /** Every one of the filters takes no edit now. */
@@ -280,26 +286,27 @@ export function FilterLine({ search, fields, end, filterRef }: { search: ReactNo
     to?.focus()
   })
   return (
-    <Toolbar ref={line} role="group" aria-label="Filters" className="@max-row/main:[&>[data-slot=input-group]]:-order-3 @max-row/main:[&>[data-slot=input-group]]:-mb-2" onFocusCapture={() => { keyed.current = null }}>
+    <Toolbar ref={line} role="group" aria-label={t("filter.filters")} className="@max-row/main:[&>[data-slot=input-group]]:-order-3 @max-row/main:[&>[data-slot=input-group]]:-mb-2" onFocusCapture={() => { keyed.current = null }}>
       {search}
       <span aria-hidden className="hidden @max-row/main:-order-1 @max-row/main:block @max-row/main:h-0 @max-row/main:basis-full" />
-      {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />Filter</Button> : (
+      {fields.length === 0 ? <Button ref={filterRef} variant="outline" className="shrink-0" aria-disabled tabIndex={-1}><PlusIcon />{t("filter.title")}</Button> : (
         <EditorPopover fields={fields}>
-          <Button ref={filterRef} data-filter-add variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />Filter</Button>
+          <Button ref={filterRef} data-filter-add variant="outline" className="shrink-0" disabled={held(fields)}><PlusIcon />{t("filter.title")}</Button>
         </EditorPopover>
       )}
       {chips.map((chip) => {
         /* A refused chip takes the stock invalid ring, the whole chip, its × too. */
         const refused = chip.field.kind === "pattern" && chip.field.refusal ? true : undefined
+        const chipLabel = `${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""}`
         return (
-          <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
+          <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={t("filter.chipLabel", { label: chipLabel })}>
             <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${oneDrawing(chip.field).words}` : ""}`}>
+              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={chip.field.kind === "one" ? t("filter.editChipOneLabel", { label: chipLabel, value: oneDrawing(chip.field).words }) : t("filter.editChipLabel", { label: chipLabel })}>
                 <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
               </Button>
             </EditorPopover>
             {/* Joined to its chip: on touch its hit area grows up and down, never into the chip's. */}
-            <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0" aria-label={`Remove ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
+            <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0" aria-label={t("filter.removeChipLabel", { label: chipLabel })} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
           </ButtonGroup>
         )
       })}

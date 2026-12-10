@@ -12,6 +12,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import { ExternalLinkIcon } from "lucide-react"
 import { Popover as P, Slot } from "radix-ui"
 import { focusCameBack } from "@/lib/focus"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** How a card opens. A fact that does nothing else opens on hover, keyboard focus, click and tap, and clicking/tapping it again,
@@ -442,12 +443,12 @@ export function TextLink({ asChild = false, className, ...props }: ComponentProp
  * a menu's item draws it with `asChild`, which sizes its marks. */
 export function ExternalLink({ href, label, icon, children, ...props }: Omit<ComponentProps<"a">, "href" | "target" | "rel" | "title" | "aria-label"> & { href: string; label?: string; icon?: ReactNode }) {
   return (
-    <a {...props} href={href} target="_blank" rel="noreferrer" aria-label={label === undefined ? undefined : `${label} (opens in new tab)`}>
+    <a {...props} href={href} target="_blank" rel="noreferrer" aria-label={label === undefined ? undefined : t("card.opensInNewTabLabel", { label })}>
       {children === undefined ? icon ?? <ExternalLinkIcon aria-hidden /> : (
         <>
           {children}
           {label === undefined
-            ? <ExternalLinkIcon role="img" aria-label="(opens in new tab)" data-slot="external-mark" className="text-muted-foreground ml-auto" />
+            ? <ExternalLinkIcon role="img" aria-label={t("card.opensInNewTab")} data-slot="external-mark" className="text-muted-foreground ml-auto" />
             : <ExternalLinkIcon aria-hidden data-slot="external-mark" className="text-muted-foreground ml-auto" />}
         </>
       )}

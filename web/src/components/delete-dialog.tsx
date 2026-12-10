@@ -27,7 +27,8 @@ import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
-import { counted, listed, timeLeft } from "@/lib/format"
+import { listed, timeLeft } from "@/lib/format"
+import { t, tp } from "@/lib/i18n"
 import { exitWords, routeTone, ruleWords } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -37,8 +38,8 @@ export function DeleteButton({ name, surface = "bar", disabled = false, classNam
 }) {
   const ghost = surface === "tile"
   return (
-    <Tip lines={[{ words: "Delete" }]}>
-      <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={`Delete ${name}`} aria-haspopup="dialog" disabled={disabled}
+    <Tip lines={[{ words: t("commit.delete") }]}>
+      <Button ref={ref} size="icon" variant={ghost ? "ghost" : "outline"} aria-label={t("delete.buttonLabel", { name })} aria-haspopup="dialog" disabled={disabled}
         className={cn(
           ghost
             ? "text-muted-foreground hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20 shrink-0"
@@ -56,8 +57,8 @@ export function RemoveButton({ name, disabled = false, className, onRemove, part
   name: string; disabled?: boolean; className?: string; onRemove: () => void; part?: string
 }) {
   return (
-    <Tip lines={[{ words: "Remove" }]}>
-      <Button type="button" size="icon" variant="ghost" data-part={part} aria-label={`Remove ${name}`} disabled={disabled}
+    <Tip lines={[{ words: t("commit.remove") }]}>
+      <Button type="button" size="icon" variant="ghost" data-part={part} aria-label={t("delete.removeButtonLabel", { name })} disabled={disabled}
         className={cn("text-muted-foreground hover:bg-destructive/10 hover:text-destructive dark:hover:bg-destructive/20 shrink-0", className)} onClick={onRemove}>
         <Trash2Icon />
       </Button>
@@ -93,7 +94,7 @@ function deleteOf(doomed: Doomed): Action<unknown, unknown, ItemWay> {
 
 /** What a list's delete takes with it: a feed's URL, and every slice stored of it. */
 const takesWords = (doomed: Doomed): string | null =>
-  (doomed.kind !== "list" ? null : doomed.list.kind === "feed" ? "Removes its URL and stored entries." : null)
+  (doomed.kind !== "list" ? null : doomed.list.kind === "feed" ? t("delete.listTakes") : null)
 
 /** A route that would refuse the delete: a slot on it, a slot on another Exit whose timed switch returns to it, or a route's default
  * (`rule: null`) or rule. A slot on it whose switch also returns to it is one row: a new Exit for good ends both. */
@@ -147,11 +148,11 @@ function movedOf(b: Blocking, doomed: Doomed, view: View, servers: Map<ServerVie
   }
   const route = view.routes.find((s) => s.id === b.route.id)
   const routeName = route?.name ?? b.route.name
-  if (b.rule === null) return { name: `${routeName} · Everything else`, to: route ? words(route.default) : null }
+  if (b.rule === null) return { name: `${routeName} · ${t("delete.everythingElse")}`, to: route ? words(route.default) : null }
   const ruleId = b.rule.id
   const rule = route?.rules.find((r) => r.id === ruleId)
   const name = `${routeName} · ${ruleWords(b.route.rules, ruleId)}`
-  if (doomed.kind === "list" && rule) return { name: `${name} without ${doomed.list.name}`, to: words(rule.exit) }
+  if (doomed.kind === "list" && rule) return { name: t("delete.withoutList", { name, list: doomed.list.name }), to: words(rule.exit) }
   return { name, to: rule ? words(rule.exit) : null }
 }
 
@@ -162,7 +163,7 @@ function MovedLine({ name, to }: { name: string; to: string | null }) {
       <CheckIcon aria-hidden className="text-success size-3.5 shrink-0" />
       <span className="min-w-0 [overflow-wrap:anywhere]">
         {name}
-        {to === null ? " removed" : <>{" "}<ArrowRightIcon aria-label="to" className="inline size-3 align-[-1px]" />{" "}<span className="text-foreground">{to}</span></>}
+        {to === null ? t("delete.removedSuffix") : <>{" "}<ArrowRightIcon aria-label={t("delete.toArrow")} className="inline size-3 align-[-1px]" />{" "}<span className="text-foreground">{to}</span></>}
       </span>
     </span>
   )
@@ -231,13 +232,13 @@ function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: Slo
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <SlotDot slot={slot} servers={servers} />
         {/* A new Exit is for good, so it ends a timed switch, and with it any way back to what is deleted. */}
-        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{via && <Quiet> · on {via}</Quiet>}{slot.revert !== null && <Quiet> · ends its timed switch</Quiet>}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{via && <Quiet> · {t("delete.onVia", { via })}</Quiet>}{slot.revert !== null && <Quiet> · {t("delete.endsTimedSwitch")}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" allowRoute routes={view.routes} lists={view.lists} slots={view.slots} exclude={exclude}
+        <ExitMenu value={needsPick ? null : current} placeholder={t("delete.selectNewExit")} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} exclude={exclude}
           onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-          label={`Exit of ${slot.name}`} className="w-full sm:w-44" />
-        <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${slot.name}`} className="text-muted-foreground size-3.5" />}</span>
+          label={t("delete.exitOf", { name: slot.name })} className="w-full sm:w-44" />
+        <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={t("delete.repointing", { name: slot.name })} className="text-muted-foreground size-3.5" />}</span>
       </span>
     </li>
   )
@@ -252,13 +253,13 @@ function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view:
   const left = slot.revert && timeLeft(slot.revert.at, now)
   return (
     <li className={ROW}>
-      <span className="flex min-w-0 flex-1 items-center gap-2" title={`${slot.name} reverts to this after its timed switch`}>
+      <span className="flex min-w-0 flex-1 items-center gap-2" title={t("delete.revertsTitle", { name: slot.name })}>
         <SlotDot slot={slot} servers={servers} />
-        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · reverts in {left.shown}</Quiet>}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · {t("delete.revertsIn", { left: left.shown })}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <BusyButton size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={`Keep ${current} on ${slot.name}`} busy={write.pending} spinning={here} onClick={() => { onPress(); write.keep() }}>
-          <span className="block truncate">Keep {current}</span>
+        <BusyButton size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={t("delete.keepCurrentOn", { exit: current, name: slot.name })} busy={write.pending} spinning={here} onClick={() => { onPress(); write.keep() }}>
+          <span className="block truncate">{t("delete.keepCurrent", { exit: current })}</span>
         </BusyButton>
       </span>
     </li>
@@ -274,7 +275,7 @@ function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
   const [acting, setActing] = useState(false)
   if (acting && !write.pending) setActing(false)
   const at = rule ? route.rules.findIndex((r) => r.id === rule.id) : -1
-  const of = rule ? `rule ${at + 1}` : "Everything else"
+  const of = rule ? t("slot.ruleN", { n: at + 1 }) : t("delete.everythingElse")
   const named = `${route.name} (${of})`
   const unref = doomed.kind === "list" && rule !== null ? doomed.list.id : null
   const via = rule && doomed.kind === "source" && rule.exit.kind === "server" ? ` (${exitWords(rule.exit, view.groups, view.sources, servers, view.routes)})` : ""
@@ -292,15 +293,15 @@ function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
       </span>
       <span className={CONTROL}>
         {unref !== null && rule ? (
-          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={`${takes ? "Remove" : "Remove from"} rule ${at + 1} of ${route.name}`} busy={write.pending} spinning={here}
-            onClick={() => { setActing(true); onPress(); write.unref(rule.id, unref) }}>{takes ? "Remove rule" : "Remove from rule"}</BusyButton>
+          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={takes ? t("delete.removeRuleOf", { n: at + 1, route: route.name }) : t("delete.removeFromRuleOf", { n: at + 1, route: route.name })} busy={write.pending} spinning={here}
+            onClick={() => { setActing(true); onPress(); write.unref(rule.id, unref) }}>{takes ? t("delete.removeRule") : t("delete.removeFromRule")}</BusyButton>
         ) : (
           <>
-            <ExitMenu value={needsPick ? null : current} placeholder="Select new exit" exclude={exclude}
+            <ExitMenu value={needsPick ? null : current} placeholder={t("delete.selectNewExit")} exclude={exclude}
               onChange={(exit) => { setActing(true); onPress(); if (rule) write.pickRule(rule.id, exit); else write.pickDefault(exit) }} busy={write.pending}
               groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-              label={`Exit of ${named}`} className="w-full sm:w-44" />
-            <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={`Repointing ${named}`} className="text-muted-foreground size-3.5" />}</span>
+              label={t("delete.exitOf", { name: named })} className="w-full sm:w-44" />
+            <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={t("delete.repointing", { name: named })} className="text-muted-foreground size-3.5" />}</span>
           </>
         )}
       </span>
@@ -389,21 +390,21 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const takes = takesWords(doomed)
   const slots = blockers.filter((b) => b.kind !== "route").length
   const routeBlockers = blockers.filter((b) => b.kind === "route")
-  const routeNoun = routeBlockers.every((b) => b.rule !== null) ? "rule" : "route"
+  const allRules = routeBlockers.every((b) => b.rule !== null)
   const usedBy = slots > 0 && routeBlockers.length > 0
-    ? `${counted(slots, "client")} and ${counted(routeBlockers.length, routeNoun)}`
-    : counted(blockers.length, slots > 0 ? "client" : routeNoun)
-  const target = blockers.length === 1 ? `this ${slots > 0 ? "client" : routeNoun}` : "each"
-  const change = blockers.length === 1 ? "this change" : "each change"
+    ? t("delete.andJoin", { a: tp("count.client", slots), b: tp(allRules ? "count.rule" : "count.route", routeBlockers.length) })
+    : tp(slots > 0 ? "count.client" : allRules ? "count.rule" : "count.route", blockers.length)
+  const target = blockers.length === 1 ? (slots > 0 ? t("delete.thisClient") : allRules ? t("delete.thisRule") : t("delete.thisRoute")) : t("delete.each")
+  const change = blockers.length === 1 ? t("delete.thisChange") : t("delete.eachChange")
   const reverts = blockers.filter((b) => b.kind === "slotRevert").length
-  const fix = reverts === 0 ? "Choose a new exit for"
-    : reverts === blockers.length ? "Keep the current exit of"
-    : "Choose a new exit or keep the current exit for"
+  const fix = reverts === 0 ? t("delete.fixChoose")
+    : reverts === blockers.length ? t("delete.fixKeep")
+    : t("delete.fixBoth")
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
   /* A route's fix saves it at once, which interrupts the VPN Clients UniFi has on it now. */
   const routes = new Set(blockers.flatMap((b) => (b.kind === "route" ? [b.route.id] : [])))
   const interrupted = view.slots.filter((s) => s.exit.kind === "route" && routes.has(s.exit.route) && s.unifi.client === "present").map((s) => s.name)
-  const interrupts = interrupted.length > 0 ? ` and interrupts ${listed(interrupted)}` : ""
+  const interrupts = interrupted.length > 0 ? t("delete.interrupts", { names: listed(interrupted) }) : ""
   const [pressedAt, setPressedAt] = useState<number | null>(null)
   const landed = pressedAt !== null && remove.landings > pressedAt
   const failed = failureOf(useRead(stateRead))
@@ -439,15 +440,15 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
       <AlertDialogContent className={cn("flex flex-col", (blocked || moved.length > 0) && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
         onCloseAutoFocus={(e) => { e.preventDefault(); giveFocusBack(opener) }}>
         <AlertDialogHeader className="shrink-0">
-          <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
+          <AlertDialogTitle>{t("delete.title", { name })}</AlertDialogTitle>
         </AlertDialogHeader>
         {blocked && (
-          <section aria-label="Used by" className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 text-xs/relaxed">
+          <section aria-label={t("delete.usedBySection")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 text-xs/relaxed">
             {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. */}
             <Quiet className="shrink-0">
-              {blockers.length === 0 ? "Used by active routes — checking…"
-                : ofList ? `Used by ${counted(blockers.length, "rule")}. Remove it from ${blockers.length === 1 ? "this rule" : "each"} to enable Delete; ${change} saves immediately${interrupts}.`
-                : `Used by ${usedBy}. ${fix} ${target} to enable Delete; ${change} saves immediately${interrupts}.`}
+              {blockers.length === 0 ? t("delete.checkingActiveRoutes")
+                : ofList ? t("delete.usedByList", { rules: tp("count.rule", blockers.length), target: blockers.length === 1 ? t("delete.thisRule") : t("delete.each"), change, interrupts })
+                : t("delete.usedByOther", { usedBy, fix, target, change, interrupts })}
             </Quiet>
             {/* As tall as a routed tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
             <ul ref={listRef} style={{ maskImage: fadeMask }}
@@ -468,20 +469,20 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             </ul>
           </section>
         )}
-        {!blocked && moved.length > 0 && <section aria-label="Moved" className="text-xs/relaxed"><Moved moved={moved} /></section>}
+        {!blocked && moved.length > 0 && <section aria-label={t("delete.movedSection")} className="text-xs/relaxed"><Moved moved={moved} /></section>}
         {!blocked && takes !== null && <Quiet className="text-xs/relaxed">{takes}</Quiet>}
         {!blocked && source && (
-          <section aria-label="Removes" className="flex flex-col gap-1 text-xs/relaxed">
-            <Quiet>Removes</Quiet>
+          <section aria-label={t("delete.removesSection")} className="flex flex-col gap-1 text-xs/relaxed">
+            <Quiet>{t("delete.removesSection")}</Quiet>
             <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <Signed icon={ServerIcon}><span aria-label={`${source.stored} servers`}>{source.stored}</span></Signed>
+              <Signed icon={ServerIcon}><span aria-label={tp("count.server", source.stored)}>{source.stored}</span></Signed>
               {groups.map((g) => <span key={g.id} className="flex items-center gap-1 whitespace-nowrap"><EntityMark kind="group" className="size-3" />{g.name}</span>)}
             </span>
           </section>
         )}
         <AlertDialogFooter className="shrink-0">
-          <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
-          <BusyButton variant="destructive" busy={isPending(remove.phase) || landed} spinning={busy} disabled={blockers.length > 0} onClick={press}>Delete</BusyButton>
+          <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? t("commit.close") : t("commit.cancel")}</AlertDialogCancel>
+          <BusyButton variant="destructive" busy={isPending(remove.phase) || landed} spinning={busy} disabled={blockers.length > 0} onClick={press}>{t("commit.delete")}</BusyButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

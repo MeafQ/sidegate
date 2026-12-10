@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { CommandEmpty, CommandGroup, CommandSeparator } from "@/components/ui/command"
 import { NoMatch } from "@/components/page"
 import { PickerItem, PickerList } from "@/components/pickers"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** How a value looks wherever it shows: a table cell, a filter's option, a chip. Its words also sort and search it. */
@@ -33,7 +34,7 @@ const found = (options: FacetOption[], search: string) =>
 
 /** A filter's footer, while it is set, whatever it ticks: Is none of nothing is set too. */
 function ClearFilter({ onClear }: { onClear: () => void }) {
-  return <Button variant="ghost" className="w-full shrink-0" onClick={onClear}>Clear filter</Button>
+  return <Button variant="ghost" className="w-full shrink-0" onClick={onClear}>{t("filter.clearFilter")}</Button>
 }
 
 /** A set's tick list: its search, and a stock checkbox per value. A search nothing matches is a muted "No match" with no button,

@@ -20,6 +20,7 @@ import { useNow } from "@/lib/clock"
 import { focusBack, focusLost } from "@/lib/focus"
 import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, monthDay, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
+import { t } from "@/lib/i18n"
 import { sourceAnalyticsRead, useRefreshes } from "@/lib/queries"
 import type { Failure, ServerView, SourceView } from "@/lib/schema"
 import { isPending, useControl, useControls } from "@/lib/use-write"
@@ -50,7 +51,7 @@ const ON_LINE = "flex h-7 flex-row items-center gap-2 whitespace-nowrap"
 function ExpiryFact({ expiry, trouble }: { expiry: Extract<Expiry, { kind: "expires" | "expired" }>; trouble: Trouble | null }) {
   return (
     <Fact lines={[{ words: moment(expiry.at) }]} className={ON_LINE}>
-      {trouble ? <Toned tone={trouble.tone}>{trouble.words}</Toned> : <span><Quiet>Expires in</Quiet> {expiry.kind === "expires" && spanWords(expiry.in)}</span>}
+      {trouble ? <Toned tone={trouble.tone}>{trouble.words}</Toned> : <span><Quiet>{t("source.expiresIn")}</Quiet> {expiry.kind === "expires" && spanWords(expiry.in)}</span>}
     </Fact>
   )
 }
@@ -70,20 +71,20 @@ const leftInk = (t: Extract<Traffic, { kind: "left" }>, trouble: Trouble | null)
 
 /** The traffic's card: a long bar with "100 / 100 GB", then sent, received and the refill's date on one line, and the reading's age
  * once it is over a day old. The figure takes the heading's ink. */
-function trafficLines(t: Extract<Traffic, { kind: "left" }>, trouble: Trouble | null): Line[] {
-  const refillDay = t.refill && t.refills ? day(t.refills) : null
+function trafficLines(traffic: Extract<Traffic, { kind: "left" }>, trouble: Trouble | null): Line[] {
+  const refillDay = traffic.refill && traffic.refills ? day(traffic.refills) : null
   const moved = [
-    t.upload !== null && { icon: ArrowUpIcon, words: `sent ${size(t.upload)}`, shown: size(t.upload) },
-    t.download !== null && { icon: ArrowDownIcon, words: `received ${size(t.download)}`, shown: size(t.download) },
-    refillDay !== null && { icon: RepeatIcon, words: `resets ${refillDay}`, shown: refillDay },
+    traffic.upload !== null && { icon: ArrowUpIcon, words: t("source.sent", { size: size(traffic.upload) }), shown: size(traffic.upload) },
+    traffic.download !== null && { icon: ArrowDownIcon, words: t("source.received", { size: size(traffic.download) }), shown: size(traffic.download) },
+    refillDay !== null && { icon: RepeatIcon, words: t("source.resets", { day: refillDay }), shown: refillDay },
   ].filter((m) => m !== false)
   return [
-    { words: `${sizeOf(t.left, t.limit)} left`, drawn: <span className="flex items-center gap-2"><TrafficBar share={t.share} tone={trafficTone(t)} long /><span className={leftInk(t, trouble)}>{sizeOf(t.left, t.limit, "/")}</span></span> },
+    { words: t("source.sizeLeft", { size: sizeOf(traffic.left, traffic.limit) }), drawn: <span className="flex items-center gap-2"><TrafficBar share={traffic.share} tone={trafficTone(traffic)} long /><span className={leftInk(traffic, trouble)}>{sizeOf(traffic.left, traffic.limit, "/")}</span></span> },
     ...(moved.length > 0 ? [{
       words: moved.map((m) => m.words).join(", "),
       drawn: <span className="flex items-center gap-3">{moved.map(({ icon, shown, words }) => <span key={words} className="flex items-center gap-1"><Sign icon={icon} />{shown}</span>)}</span>,
     }] : []),
-    ...(t.old ? [ageLine(`Read ${spanWords(t.old)} ago`, `${spanWords(t.old)} ago`)] : []),
+    ...(traffic.old ? [ageLine(t("source.readAgo", { span: spanWords(traffic.old) }), t("format.ago", { span: spanWords(traffic.old) }))] : []),
   ]
 }
 
@@ -94,10 +95,10 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
   if (traffic.kind === "unknown") {
     const due = day(traffic.due)
     return (
-      <Fact label={`Traffic unknown: reset was due ${monthDay(traffic.due)}`}
+      <Fact label={t("source.trafficUnknown", { day: monthDay(traffic.due) })}
         lines={[{
-          words: `Reset was due ${due}, read ${spanWords(traffic.read)} ago`,
-          drawn: <span className="flex items-center gap-3"><Signed icon={RepeatIcon}><Quiet>{due}</Quiet></Signed><Signed icon={HistoryIcon}>{spanWords(traffic.read)} ago</Signed></span>,
+          words: t("source.resetDueRead", { day: due, span: spanWords(traffic.read) }),
+          drawn: <span className="flex items-center gap-3"><Signed icon={RepeatIcon}><Quiet>{due}</Quiet></Signed><Signed icon={HistoryIcon}>{t("format.ago", { span: spanWords(traffic.read) })}</Signed></span>,
         }]}
         className={ON_LINE}>
         <Quiet>— {unitOf(traffic.limit)}</Quiet>
@@ -108,8 +109,8 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
     <Fact lines={trafficLines(traffic, trouble)} className={ON_LINE}>
       <TrafficBar share={traffic.share} tone={trafficTone(traffic)} />
       <span className={leftInk(traffic, trouble)}>{leftAmount(traffic)}</span>
-      <span className="sr-only">left</span>
-      {traffic.refill && <span className="flex items-center gap-1"><Sign icon={RepeatIcon} className="size-3.5" /><span className="sr-only">resets in </span><span>{spanWords(traffic.refill)}</span></span>}
+      <span className="sr-only">{t("source.leftSr")}</span>
+      {traffic.refill && <span className="flex items-center gap-1"><Sign icon={RepeatIcon} className="size-3.5" /><span className="sr-only">{t("source.resetsInSr")}</span><span>{spanWords(traffic.refill)}</span></span>}
     </Fact>
   )
 }
@@ -190,33 +191,35 @@ function WeekCard({ week, trouble, children }: { week: Week; trouble: Trouble | 
   const [open, setOpen] = useState(false)
   const at = place === null ? null : layout.places[place] ?? null
   const rate = dropRate(week.failovers, week.inUse)
+  const sevenDay = t("chart.7d")
   const keys: ChartKey[] = [
-    { name: "Failovers", mark: week.failovers > 0 && <FailoverMark />, value: at ? at.place.failovers : rate !== null ? `${week.failovers} (${formatDropRate(rate)})` : week.failovers, fit: "00" },
-    { name: "In use", mark: week.runs.length > 0 && <UseMark />, value: inUseWords(at ? at.place.inUse : week.inUse), fit: "00h" },
+    { name: t("chart.failovers"), mark: week.failovers > 0 && <FailoverMark />, value: at ? at.place.failovers : rate !== null ? `${week.failovers} (${formatDropRate(rate)})` : week.failovers, fit: "00" },
+    { name: t("chart.inUse"), mark: week.runs.length > 0 && <UseMark />, value: inUseWords(at ? at.place.inUse : week.inUse), fit: "00h" },
   ]
   const lines: Line[] = [{
-    words: `Failovers ${week.failovers}, In use ${inUseWords(week.inUse)}`,
+    words: t("chart.weekSummary", { failovers: week.failovers, inUse: inUseWords(week.inUse) }),
     drawn: (
       <span className={cn("flex flex-col gap-2", WEEK_CARD)}>
-        <Readout window={at ? hoursWords(at.place.start, at.place.end) : "7d"} keys={keys} />
+        <Readout window={at ? hoursWords(at.place.start, at.place.end) : sevenDay} keys={keys} />
         <WeekChart week={week} layout={layout} at={at} plot={plotProps} />
       </span>
     ),
   }]
   const held = { open, onOpenChange: (on: boolean) => { setOpen(on); if (!on) setPlace(null) } }
   /* Its label starts with "7d" (and the trouble rate when drawn) so visible text stands in the accessible name. */
-  const prefix = trouble && rate !== null ? `7d ${formatDropRate(rate)}` : "7d"
+  const prefix = trouble && rate !== null ? `${sevenDay} ${formatDropRate(rate)}` : sevenDay
   return <Fact label={`${prefix}: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
 }
 
 /** "7d" muted, the week's 100px strip, and when disrupted past threshold, its normalized drop rate in the trouble's colour. */
 function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnType<typeof sourceAnalyticsRead>; trouble: Trouble | null }) {
   const failed = failureOf(useRead(asked))
+  const sevenDay = t("chart.7d")
   if (!week) {
-    if (failed) return <span className={ON_LINE}><Quiet>7d</Quiet><Unread words="Week unavailable" className={cn(STRIP, "flex items-center justify-center")} /></span>
+    if (failed) return <span className={ON_LINE}><Quiet>{sevenDay}</Quiet><Unread words={t("chart.weekUnavailable")} className={cn(STRIP, "flex items-center justify-center")} /></span>
     return (
-      <span role="status" aria-label="Loading history…" className={ON_LINE}>
-        <Quiet>7d</Quiet>
+      <span role="status" aria-label={t("chart.loadingHistory")} className={ON_LINE}>
+        <Quiet>{sevenDay}</Quiet>
         <Skeleton className={cn("h-2 rounded-full", STRIP)} />
         <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" />
       </span>
@@ -225,7 +228,7 @@ function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnTy
   const rate = dropRate(week.failovers, week.inUse)
   const strip = (
     <>
-      <Quiet>7d</Quiet>
+      <Quiet>{sevenDay}</Quiet>
       <svg data-slot="week-strip" aria-hidden width={STRIP_WIDTH} height={10} viewBox={`0 0 ${STRIP_WIDTH} 10`} className="shrink-0 overflow-visible">
         <WeekLine week={week} width={STRIP_WIDTH} gap={STRIP_GAP} height={10} />
       </svg>
@@ -236,7 +239,7 @@ function WeekFact({ week, asked, trouble }: { week: Week | null; asked: ReturnTy
 }
 
 /** Why a source's refresh failed, in words. */
-const failedWhy = (refresh: Extract<Refresh, { failing: true }>) => (refresh.code ? failureWords(refresh.code) : "Failed")
+const failedWhy = (refresh: Extract<Refresh, { failing: true }>) => (refresh.code ? failureWords(refresh.code) : t("common.failed"))
 
 /** The failure's card: the reason, then rows of when a refresh last worked and the next try, or Refresh Off while paused, and
  * Retry. A refusal a User-Agent can answer puts the agents beside Retry, showing the stored one. A pick is this card's own, so it
@@ -366,11 +369,11 @@ function RefreshControl({ r, listsNone, expired, autoOff }: { r: Refreshing; lis
     : ago(checkedAt, now)
   const shown = age !== null && <>{age}</>
   /* Its name says the age it shows, as a list's Refresh does on Rulesets. */
-  const heard = amber ? (age !== null ? `Refresh, ${age}, failing` : "Refresh failing")
-    : turning || checkedAt === null ? "Refreshing…"
-    : autoOff ? (failing ? "Refresh, auto-refresh off, last refresh failed" : "Refresh, auto-refresh off")
-    : worked ? `Refresh, last worked ${worked.heard}`
-    : now - Date.parse(checkedAt) < 60_000 ? "Refresh, last worked just now" : `Refresh, last worked ${spanSpoken(spanOf(now - Date.parse(checkedAt)))} ago`
+  const heard = amber ? (age !== null ? t("source.refreshFailingAge", { age }) : t("trouble.refreshFailing"))
+    : turning || checkedAt === null ? t("common.refreshingEllipsis")
+    : autoOff ? (failing ? t("source.refreshAutoOffFailed") : t("source.refreshAutoOff"))
+    : worked ? t("source.refreshLastWorked", { when: worked.heard })
+    : now - Date.parse(checkedAt) < 60_000 ? t("source.refreshLastWorkedJustNow") : t("source.refreshLastWorked", { when: t("format.ago", { span: spanSpoken(spanOf(now - Date.parse(checkedAt))) }) })
   const tone: RefreshTone = amber ? "warn" : null
   return (
     <SharedRefreshControl
@@ -396,7 +399,7 @@ type Link = { label: string; href: string; icon: LucideIcon }
  * opens a plain card holding only the message text (no border chrome, footer label, or Mark unread action). */
 function ReadAnnouncementFact({ text }: { text: string }) {
   return (
-    <Fact asChild label={`Provider message: ${text}`} side="bottom" align="start"
+    <Fact asChild label={t("source.providerMessage", { text })} side="bottom" align="start"
       lines={[{ words: text, drawn: <span className="whitespace-pre-line break-words">{text}</span> }]}>
       <button type="button" data-slot="announcement-trigger"
         className={cn("tap text-muted-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -mx-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors outline-none", HOVER_GROUND)}>
@@ -412,12 +415,12 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: {
   source: SourceView; remote: Remote | null; openSettings: () => void; onDelete: () => void; deleteWaits: boolean
 }) {
   const opening = useRef(false)
-  const settings = <Tip lines={[{ words: "Settings" }]}><Button size="icon" variant="outline" aria-label={`Settings for ${source.name}`} onClick={openSettings}><Settings2Icon /></Button></Tip>
+  const settings = <Tip lines={[{ words: t("nav.settings") }]}><Button size="icon" variant="outline" aria-label={t("source.settingsFor", { name: source.name })} onClick={openSettings}><Settings2Icon /></Button></Tip>
   const remove = <DeleteButton name={source.name} disabled={deleteWaits} onDelete={onDelete} />
   if (!remote) return <>{settings}{remove}</>
   const links: Link[] = [
-    remote.provider.profileUrl && { label: "Account", href: remote.provider.profileUrl, icon: UserIcon },
-    remote.provider.supportUrl && { label: "Support", href: remote.provider.supportUrl, icon: LifeBuoyIcon },
+    remote.provider.profileUrl && { label: t("source.account"), href: remote.provider.profileUrl, icon: UserIcon },
+    remote.provider.supportUrl && { label: t("source.support"), href: remote.provider.supportUrl, icon: LifeBuoyIcon },
   ].filter((l): l is Link => l !== "")
   return (
     <>
@@ -432,15 +435,15 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: {
         {remove}
       </span>
       <DropdownMenu>
-        <Tip lines={[{ words: "More" }]}>
-          <DropdownMenuTrigger asChild><Button size="icon" variant="outline" aria-label={`More for ${source.name}`} className="@min-[55rem]/main:hidden"><EllipsisIcon /></Button></DropdownMenuTrigger>
+        <Tip lines={[{ words: t("commit.more") }]}>
+          <DropdownMenuTrigger asChild><Button size="icon" variant="outline" aria-label={t("source.moreFor", { name: source.name })} className="@min-[55rem]/main:hidden"><EllipsisIcon /></Button></DropdownMenuTrigger>
         </Tip>
         <DropdownMenuContent align="end" onCloseAutoFocus={(e) => { if (opening.current) { e.preventDefault(); opening.current = false } }}>
-          <DropdownMenuItem onSelect={() => { opening.current = true; openSettings() }}><Settings2Icon />Settings</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { opening.current = true; openSettings() }}><Settings2Icon />{t("nav.settings")}</DropdownMenuItem>
           {links.map(({ label, href, icon: Icon }) => (
             <DropdownMenuItem key={label} asChild><ExternalLink href={href}><Icon />{label}</ExternalLink></DropdownMenuItem>
           ))}
-          <DropdownMenuItem variant="destructive" disabled={deleteWaits} onSelect={() => { opening.current = true; onDelete() }}><Trash2Icon />Delete</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" disabled={deleteWaits} onSelect={() => { opening.current = true; onDelete() }}><Trash2Icon />{t("commit.delete")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </>
@@ -467,7 +470,7 @@ function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boole
         </span>
         {cut ? <Fact lines={[{ words: text }]} label={text} className="min-h-0 min-w-0 max-w-full flex-1 py-0">{line}</Fact> : <p className="min-w-0 flex-1">{line}</p>}
       </div>
-      <BusyButton size="sm" variant="outline" busy={busy} icon={<CheckIcon />} className="ml-auto shrink-0" onClick={onMarkRead}>Mark read</BusyButton>
+      <BusyButton size="sm" variant="outline" busy={busy} icon={<CheckIcon />} className="ml-auto shrink-0" onClick={onMarkRead}>{t("source.markRead")}</BusyButton>
     </div>
   )
 }
@@ -558,15 +561,15 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
     nameDrawn: <span>{withConfig && e.config ? <>{e.config}<Quiet> · {e.name}</Quiet></> : e.name}</span>,
     words: e.reason, drawn: <Quiet>{e.reason}</Quiet>,
   }))
-  const lines: Line[] = [{ name: "Skipped", words: String(entries.length) }, ...named]
+  const lines: Line[] = [{ name: t("source.skipped"), words: String(entries.length) }, ...named]
   /* Its name starts with the count it shows. */
   const said = skippedWords(entries.length)
   const label = [count, ...(count === said ? [] : [said]), ...named.map((l) => `${l.name}: ${l.words}`)].join(". ")
   const words = <Dotted>{count}</Dotted>
   const action = fix
     ? fix.kind === "support"
-      ? <Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={fix.href}><LifeBuoyIcon />Support</ExternalLink></Button>
-      : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />Add</Button>
+      ? <Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={fix.href}><LifeBuoyIcon />{t("source.support")}</ExternalLink></Button>
+      : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />{t("commit.add")}</Button>
     : undefined
   return <ActionCard lines={lines} label={label} className={cn(quiet, HOVER_GROUND, "hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
 }

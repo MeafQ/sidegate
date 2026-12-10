@@ -18,6 +18,7 @@ import { NumberChoices } from "@/components/pickers"
 import { FaultIcon, Quiet } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { sourceTextRead, useSourceUrl, useView } from "@/lib/queries"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
@@ -65,8 +66,8 @@ export type UrlCheck = { kind: "empty" } | { kind: "ok"; url: string } | { kind:
 export function checkUrl(text: string): UrlCheck {
   const trimmed = text.trim()
   if (!trimmed) return { kind: "empty" }
-  if (!/^https:\/\//i.test(trimmed)) return { kind: "invalid", reason: "Must start with https://" }
-  if (!URL.canParse(trimmed) || !new URL(trimmed).hostname) return { kind: "invalid", reason: "No host" }
+  if (!/^https:\/\//i.test(trimmed)) return { kind: "invalid", reason: t("refusal.notHttps") }
+  if (!URL.canParse(trimmed) || !new URL(trimmed).hostname) return { kind: "invalid", reason: t("source.noHost") }
   return { kind: "ok", url: trimmed }
 }
 
@@ -83,15 +84,16 @@ const nameInUse = (view: View | undefined, name: string, self: SourceId | null) 
 export function RefreshField({ id, value, provider, disabled, refused = null, onChange }: { id: string; value: Refresh; provider: number | null; disabled: boolean; refused?: string | null; onChange: (refresh: Refresh) => void }) {
   const fallback = provider ?? DEFAULT_REFRESH
   const shown = value.seconds === 0 ? fallback : value.seconds
+  const refreshLabel = t("refresh.label")
   return (
     <Field>
-      <FieldLabel>Refresh<Quiet className="inline-flex items-center gap-1 font-normal"><DefaultMark />Default</Quiet></FieldLabel>
-      <NumberChoices label="Refresh" offered={REFRESH_CHOICES} kept={[fallback, shown]} value={value.paused ? REFRESH_OFF : String(shown)} disabled={disabled}
+      <FieldLabel>{refreshLabel}<Quiet className="inline-flex items-center gap-1 font-normal"><DefaultMark />{t("source.default")}</Quiet></FieldLabel>
+      <NumberChoices label={refreshLabel} offered={REFRESH_CHOICES} kept={[fallback, shown]} value={value.paused ? REFRESH_OFF : String(shown)} disabled={disabled}
         invalid={refused !== null} describedBy={refused !== null ? `${id}-error` : undefined}
         word={(s) => <>{refreshWords(s)}{s === fallback && <DefaultMark />}</>}
-        title={(s) => (s !== fallback ? undefined : provider !== null ? "Default: the provider's interval" : "Default")}
+        title={(s) => (s !== fallback ? undefined : provider !== null ? t("source.defaultProviderTitle") : t("source.default"))}
         onPick={(v) => onChange(v === REFRESH_OFF ? { ...value, paused: true } : { paused: false, seconds: Number(v) === fallback ? 0 : Number(v) })}>
-        <ToggleGroupItem className="min-w-10 justify-center px-2" value={REFRESH_OFF} aria-invalid={refused !== null || undefined}>Off</ToggleGroupItem>
+        <ToggleGroupItem className="min-w-10 justify-center px-2" value={REFRESH_OFF} aria-invalid={refused !== null || undefined}>{t("refresh.off")}</ToggleGroupItem>
       </NumberChoices>
       {refused !== null && <FieldError id={`${id}-error`}>{refused}</FieldError>}
     </Field>
@@ -110,10 +112,10 @@ function UserAgentField({ id, value, disabled, refused = null, onChange }: { id:
           aria-describedby={refused !== null && choice !== UA_CUSTOM ? `${id}-error` : undefined}><SelectValue /></SelectTrigger>
         <SelectContent>
           {USER_AGENTS.map((ua) => <SelectItem key={ua} value={ua} className="font-mono">{ua}</SelectItem>)}
-          <SelectItem value={UA_CUSTOM}>Custom</SelectItem>
+          <SelectItem value={UA_CUSTOM}>{t("source.custom")}</SelectItem>
         </SelectContent>
       </Select>
-      {choice === UA_CUSTOM && <Input className="font-mono" aria-label="Custom User-Agent" value={value} placeholder="App/1.0" readOnly={disabled} onChange={(e) => onChange(e.target.value)}
+      {choice === UA_CUSTOM && <Input className="font-mono" aria-label={t("source.customUa")} value={value} placeholder="App/1.0" readOnly={disabled} onChange={(e) => onChange(e.target.value)}
         aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? `${id}-error` : undefined} />}
       {refused !== null && <FieldError id={`${id}-error`}>{refused}</FieldError>}
     </Field>
@@ -143,11 +145,11 @@ const storedDraft = (source: SourceView, pasted?: PastedText): SourceDraft => {
 function printSource(field: keyof SourceDraft, value: SourceDraft[keyof SourceDraft]): string | null {
   switch (field) {
     case "url": case "text": return null
-    case "name": return `Name ${value as string}`
-    case "userAgent": return `User-Agent ${value as string}`
+    case "name": return t("source.printName", { value: value as string })
+    case "userAgent": return t("source.printUa", { value: value as string })
     case "refresh": {
       const { seconds, paused } = value as Refresh
-      return `Refresh ${paused ? "off" : seconds === 0 ? "default" : refreshWords(seconds)}`
+      return paused ? t("source.printRefreshOff") : seconds === 0 ? t("source.printRefreshDefault") : t("source.printRefresh", { value: refreshWords(seconds) })
     }
   }
 }
@@ -176,7 +178,7 @@ function sourceForm(source: SourceView, pasted?: PastedText): Form<SourceDraft, 
      * under it; one that changed several is a toast, and the form stays as typed. */
     shows: (_, changed) => changed.size === 1,
     fieldOf: (_, changed) => (changed.size === 1 ? [...changed][0] : undefined),
-    resentWhy: "changed since this Save",
+    resentWhy: t("source.changedSinceSave"),
     /* Its no answer is the dialog's line, with its Retry, while the dialog is open. */
     ownsNoAnswer: true,
   }
@@ -197,12 +199,13 @@ export function UrlReveal({ shown, reveal, read, disabled, onReveal }: { shown: 
   if (reveal && read.isError && !read.isFetching) {
     const words = failedWords(read.error)
     return (
-      <InputGroupButton size="icon-xs" aria-label={`URL: ${words}. Retry`} title={words} disabled={disabled} onClick={() => void read.refetch()}><FaultIcon tone="bad" muted /></InputGroupButton>
+      <InputGroupButton size="icon-xs" aria-label={t("source.urlRetry", { words })} title={words} disabled={disabled} onClick={() => void read.refetch()}><FaultIcon tone="bad" muted /></InputGroupButton>
     )
   }
   const reading = reveal && read.isFetching
+  const toggleLabel = shown ? t("source.hideUrl") : t("source.showUrl")
   return (
-    <InputGroupButton size="icon-xs" aria-label={shown ? "Hide URL" : "Show URL"} title={shown ? "Hide URL" : "Show URL"} disabled={reading || disabled} aria-busy={reading || undefined}
+    <InputGroupButton size="icon-xs" aria-label={toggleLabel} title={toggleLabel} disabled={reading || disabled} aria-busy={reading || undefined}
       onClick={() => onReveal(!shown)}>
       {reading ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : shown ? <EyeOffIcon /> : <EyeIcon />}
     </InputGroupButton>
@@ -278,7 +281,7 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
   }
   const f = `source-${source.id}`
   return (
-    <FormDialog title="Settings" description={source.name} described held={state === "sending"} dirty={form.dirty} kept={state !== "editing"} onClose={close}>
+    <FormDialog title={t("nav.settings")} description={source.name} described held={state === "sending"} dirty={form.dirty} kept={state !== "editing"} onClose={close}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           {remote && (
@@ -301,7 +304,7 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
             </>
           )}
           {remote && (
-            <Fold label="Advanced" open={advanced || refusedAt === "userAgent"} disabled={out} onOpenChange={setAdvanced}>
+            <Fold label={t("source.advanced")} open={advanced || refusedAt === "userAgent"} disabled={out} onOpenChange={setAdvanced}>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} refused={refusal("userAgent")} onChange={(userAgent) => set({ userAgent })} />
               </div>
@@ -309,11 +312,11 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
           )}
           {pasted && (
             <Field>
-              <FieldLabel htmlFor={`${f}-text`}>Servers</FieldLabel>
+              <FieldLabel htmlFor={`${f}-text`}>{t("server.tableLabel")}</FieldLabel>
               {servers.failed && <ReadFailed {...servers.failed} place="row" />}
-              {servers.read === undefined ? (!servers.failed && <span role="status" aria-label="Loading servers…"><Skeleton className="h-40 w-full rounded-md" /></span>) : (
+              {servers.read === undefined ? (!servers.failed && <span role="status" aria-label={t("server.loadingServers")}><Skeleton className="h-40 w-full rounded-md" /></span>) : (
                 <InputGroup>
-                  <InputGroupTextarea id={`${f}-text`} className="read-only:text-muted-foreground max-h-80 min-h-40 font-mono" value={draft.text} placeholder="Paste links or JSON" spellCheck={false} readOnly={out}
+                  <InputGroupTextarea id={`${f}-text`} className="read-only:text-muted-foreground max-h-80 min-h-40 font-mono" value={draft.text} placeholder={t("source.pasteLinksOrJson")} spellCheck={false} readOnly={out}
                     aria-invalid={refusal("text") !== null || undefined} aria-describedby={refusal("text") !== null ? `${f}-text-error ${f}-text-about` : `${f}-text-about`}
                     onChange={(e) => set({ text: e.target.value })} />
                 </InputGroup>
@@ -324,8 +327,8 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
         </FieldGroup>
         {state === "unheard" && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-          {pasted && <FieldDescription id={`${f}-text-about`} className="mr-auto text-xs">Links or JSON for all servers in this source.</FieldDescription>}
-          <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel="Cancel" onSave={save} />
+          {pasted && <FieldDescription id={`${f}-text-about`} className="mr-auto text-xs">{t("source.pastedDescription")}</FieldDescription>}
+          <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel={t("commit.cancel")} onSave={save} />
         </div>
       </div>
     </FormDialog>
@@ -400,7 +403,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   const navigate = useNavigate()
   const view = useView()
   const form = useForm<AddDraft, SourceInput, SourceView>({
-    action: actions.addSource(opening), what: "Source", blank: BLANK_ADD,
+    action: actions.addSource(opening), what: t("shell.title.source"), blank: BLANK_ADD,
     stored: () => null, body: addBody, print: () => null, shows: () => true, fieldOf: (reason) => ADD_FIELDS[reason as keyof typeof REFUSAL_WORDS],
     /* Its no answer is the dialog's line, with its Retry, while the dialog is open. */
     ownsNoAnswer: true,
@@ -426,17 +429,17 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   useEffect(() => { if (unanswered) field.current?.focus() }, [unanswered])
   const f = `add-${opening}`
   return (
-    <FormDialog title="Add source" description="A URL, or servers pasted as links or text" held={out} dirty={form.dirty} givesBack={added === undefined} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title={t("source.addTitle")} description={t("source.addDescription")} held={out} dirty={form.dirty} givesBack={added === undefined} onClose={() => { form.discard(); onClose() }}>
       <div className="flex flex-col gap-4">
         <FieldGroup className="gap-4">
           <Field>
             <InputGroup className="relative">
-              <InputGroupTextarea ref={field} id={`${f}-source`} aria-label="Source" className={cn("read-only:text-muted-foreground max-h-48 pr-10 font-mono", draft.text !== "" && "min-h-0")} value={draft.text} placeholder={"https://…\nvless:// ss:// trojan:// …"} spellCheck={false}
+              <InputGroupTextarea ref={field} id={`${f}-source`} aria-label={t("shell.title.source")} className={cn("read-only:text-muted-foreground max-h-48 pr-10 font-mono", draft.text !== "" && "min-h-0")} value={draft.text} placeholder={"https://…\nvless:// ss:// trojan:// …"} spellCheck={false}
                 readOnly={out} aria-invalid={problem !== null || undefined}
                 aria-describedby={problem !== null ? `${f}-source-error` : unanswered ? `${f}-no-answer` : undefined}
                 onChange={(e) => form.edit({ text: e.target.value })} />
               {typed.kind === "url" ? <TextMark kind="url" label="URL" />
-                : typed.kind === "pasted" ? <TextMark kind="pasted" label={typed.links === null ? "Pasted text" : counted(typed.links, "link")} count={typed.links} /> : null}
+                : typed.kind === "pasted" ? <TextMark kind="pasted" label={typed.links === null ? t("source.pastedText") : counted(typed.links, "link")} count={typed.links} /> : null}
             </InputGroup>
             {problem !== null && <FieldError id={`${f}-source-error`}>{problem}</FieldError>}
             {/* The field keeps the keys while the add is out again, as it does while it waits. */}
@@ -444,14 +447,14 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
           </Field>
           {pasted && (
             <Field className="max-w-60">
-              <FieldLabel htmlFor={`${f}-name`}>Name</FieldLabel>
+              <FieldLabel htmlFor={`${f}-name`}>{t("server.col.name")}</FieldLabel>
               <Input id={`${f}-name`} className="read-only:text-muted-foreground" value={draft.name} readOnly={out} aria-invalid={taken || undefined} aria-describedby={taken ? `${f}-name-error` : undefined}
                 onChange={(e) => form.edit({ name: e.target.value })} />
               {taken && <FieldError id={`${f}-name-error`}>{nameInUseWords()}</FieldError>}
             </Field>
           )}
           {typed.kind === "url" && (
-            <Fold label="Advanced" open={advanced} disabled={out} onOpenChange={setAdvanced}>
+            <Fold label={t("source.advanced")} open={advanced} disabled={out} onOpenChange={setAdvanced}>
               <FieldGroup className="gap-4">
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <UserAgentField id={`${f}-ua`} value={draft.userAgent} disabled={out} onChange={(userAgent) => form.edit({ userAgent })} />
@@ -461,7 +464,7 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
             </Fold>
           )}
         </FieldGroup>
-        <DraftActions closes busy={out} canSave={canAdd} discardLabel="Cancel" saveLabel="Add" onSave={add} className="justify-end" />
+        <DraftActions closes busy={out} canSave={canAdd} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} onSave={add} className="justify-end" />
       </div>
     </FormDialog>
   )

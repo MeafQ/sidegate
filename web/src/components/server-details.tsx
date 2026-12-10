@@ -15,6 +15,7 @@ import { COUNTRY_SOURCE_WORDS } from "@/lib/feed"
 import { Drawn } from "@/components/facet"
 import { countryDrawing } from "@/components/flag"
 import { ago, countryName, ms, protocolWords } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { useNow } from "@/lib/clock"
 import { focusBack } from "@/lib/focus"
 import { isPending, useControl } from "@/lib/use-write"
@@ -43,15 +44,15 @@ function headerStatus(server: ServerView): ReactNode | null {
   const standing = serverStanding(server)
   if (standing === "unsupported") {
     return (
-      <Fact lines={[{ words: "Xray can't run it" }]} label="Unsupported: Xray can't run it" className={cn(FACT_IN_ROW, "text-muted-foreground text-xs font-normal")}>
-        <span>Unsupported</span>
+      <Fact lines={[{ words: t("server.xrayCantRun") }]} label={t("server.unsupportedLabel")} className={cn(FACT_IN_ROW, "text-muted-foreground text-xs font-normal")}>
+        <span>{t("standing.unsupported")}</span>
       </Fact>
     )
   }
   if (standing !== "usable") {
-    const reason = server.missingSince ? [{ name: "Since", words: ago(server.missingSince) }] : []
-    const words = <span className="text-muted-foreground text-xs font-normal">Missing</span>
-    return reason.length > 0 ? <Fact lines={reason} label={`Missing: Since ${ago(server.missingSince!)}`} className={FACT_IN_ROW}>{words}</Fact> : words
+    const reason = server.missingSince ? [{ name: t("server.since"), words: ago(server.missingSince) }] : []
+    const words = <span className="text-muted-foreground text-xs font-normal">{t("standing.missing")}</span>
+    return reason.length > 0 ? <Fact lines={reason} label={t("server.missingSinceLabel", { ago: ago(server.missingSince!) })} className={FACT_IN_ROW}>{words}</Fact> : words
   }
   const { rating } = rate(server)
   return rating === "bad" ? <Toned tone="bad" className="text-xs font-normal">{RATING_WORDS[rating]}</Toned> : null
@@ -86,9 +87,9 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
   const mark = testing ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={worded ? "size-3" : "size-3.5"} /> : <GaugeIcon />
   return (
     <span data-slot="server-test" className={cn("flex items-center justify-end gap-1.5", worded ? "min-h-7" : "h-6")} data-control={actions.probe(server.id).control}>
-      {testing ? <span className="sr-only" role="status" aria-label="Testing">Testing</span> : result && <TestAnswer result={result} />}
-      {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}>{mark}Test</Button>
-        : <Tip lines={[{ words: "Test" }]}><Button size="icon" variant="ghost" aria-label="Test" {...waits} className={cn(HOVER_GROUND, "-my-0.5", waits.className)} onClick={run}>{mark}</Button></Tip>}
+      {testing ? <span className="sr-only" role="status" aria-label={t("server.testing")}>{t("server.testing")}</span> : result && <TestAnswer result={result} />}
+      {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}>{mark}{t("server.col.test")}</Button>
+        : <Tip lines={[{ words: t("server.col.test") }]}><Button size="icon" variant="ghost" aria-label={t("server.col.test")} {...waits} className={cn(HOVER_GROUND, "-my-0.5", waits.className)} onClick={run}>{mark}</Button></Tip>}
     </span>
   )
 }
@@ -156,7 +157,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
           </div>
           <div data-slot="details-source-bar" className="flex min-h-7 items-center justify-between gap-3">
             <span className="text-muted-foreground flex min-w-0 flex-1 items-center text-xs/relaxed pointer-coarse:text-sm/relaxed">
-              {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>Removed</span>}
+              {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>{t("filter.removed")}</span>}
             </span>
             {serverStanding(server) === "usable" && <span className="shrink-0"><ServerTest server={server} worded /></span>}
           </div>
@@ -170,10 +171,10 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
                 </span>
                 <span className={META_ITEM}>{protocolWords(server.protocol, server.transport)}</span>
                 {server.udp === "passed" && <span className={META_ITEM}>UDP</span>}
-                {server.udp === "failed" && <span className={META_ITEM}><Toned tone="warn">No UDP</Toned></span>}
+                {server.udp === "failed" && <span className={META_ITEM}><Toned tone="warn">{t("server.noUdp")}</Toned></span>}
                 {h.checkedAt && (
                   <span className={META_ITEM}>
-                    <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>
+                    <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">{t("server.checkedSr")}</span>{ago(h.checkedAt, now)}</Signed>
                   </span>
                 )}
               </div>
@@ -182,14 +183,14 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
         </DialogHeader>
         {/* Not separate Country, Health, UDP, or Connect rows (settled L1: Country/Health/UDP live in the header; Connect shares Ping's probe sample and doesn't drive routing). */}
         <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 pointer-coarse:gap-y-5 tabular-nums">
-          {offline && <Detail label="Last online">{lastOnlineWords(h, now)}</Detail>}
-          <Detail label="Ping p50 / p95">
+          {offline && <Detail label={t("server.lastOnline")}>{lastOnlineWords(h, now)}</Detail>}
+          <Detail label={t("server.pingPairLabel")}>
             {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
             {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span></Quiet>
-              : old ? <Fact lines={[ageLine(`Measured ${old}`, old)]} label={`${pingPair(h)}, measured ${old}`} className={cn("text-muted-foreground", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
+              : old ? <Fact lines={[ageLine(t("server.measuredAge", { age: old }), old)]} label={t("server.measuredLabel", { ping: pingPair(h), age: old })} className={cn("text-muted-foreground", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
           </Detail>
-          <Detail label="Stability"><StabilityCell stability={stabilityOf(h, now)} worded className="-ml-1.5 mr-0 justify-start" /></Detail>
-          <Detail label="Used by">
+          <Detail label={t("server.col.stability")}><StabilityCell stability={stabilityOf(h, now)} worded className="-ml-1.5 mr-0 justify-start" /></Detail>
+          <Detail label={t("entity.usedBy")}>
             {carries.length === 0 ? <Quiet>—</Quiet> : <CarryGroups groups={groupCarries(carries)} onFollow={onClose} />}
           </Detail>
         </div>

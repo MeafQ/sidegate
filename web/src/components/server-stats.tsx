@@ -9,7 +9,8 @@ import { Quiet } from "@/components/status"
 import { cn } from "@/lib/utils"
 import { BUCKET_SECONDS, dayTicks, lastWeek, serverHistory, serverWeek, type DayTick, type ServerPoint } from "@/lib/analytics"
 import { useNow } from "@/lib/clock"
-import { dayLetter, hoursWords, ms, placePair } from "@/lib/format"
+import { dayLetter, hoursWords, ms, msUnit, placePair } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { useAnalytics } from "@/lib/queries"
 import { keys } from "@/lib/keys"
 import type { ServerView } from "@/lib/schema"
@@ -32,7 +33,7 @@ function DayTick({ x, y, payload, textAnchor, days }: {
 /** A tick on the server chart's ms axis, on one line however many digits it has, "4000 ms", 6px before the plot. */
 function MsTick({ x, y, payload, unit = false }: { x?: number; y?: number; payload?: { value: number }; unit?: boolean }) {
   if (!payload) return null
-  const words = unit ? (payload.value === 1 ? "ms" : "") : ms(payload.value)
+  const words = unit ? (payload.value === 1 ? msUnit() : "") : ms(payload.value)
   return <text x={x} y={y} dy="0.355em" textAnchor="end" className="fill-muted-foreground">{words}</text>
 }
 
@@ -94,7 +95,7 @@ function ServerReadout({ points, place, seen }: { points: readonly ServerPoint[]
   return (
     <div data-slot="chart-readout" aria-live="polite" className="@container/readout flex items-center justify-between gap-2 leading-tight whitespace-nowrap tabular-nums">
       <div className="flex min-w-0 items-center gap-2">
-        <span data-slot="chart-window" className="text-muted-foreground whitespace-nowrap">{start ? hoursWords(start, start + BUCKET_SECONDS * 1000) : "7d"}</span>
+        <span data-slot="chart-window" className="text-muted-foreground whitespace-nowrap">{start ? hoursWords(start, start + BUCKET_SECONDS * 1000) : t("chart.7d")}</span>
         {at === null && seen === "all" && (
           <>
             <span aria-hidden className="bg-border h-3 w-px shrink-0" />
@@ -108,7 +109,7 @@ function ServerReadout({ points, place, seen }: { points: readonly ServerPoint[]
         {at !== null && seen === "all" && (
           <>
             <span data-slot="chart-key" data-key="ping" className="inline-flex items-center whitespace-nowrap">
-              <Fitted fit="0000 / 0000 ms" end>{pairDrawn}</Fitted>
+              <Fitted fit={`0000 / 0000 ${msUnit()}`} end>{pairDrawn}</Fitted>
             </span>
             <span aria-hidden className={cn("bg-border h-3 w-px shrink-0", !pair && "invisible")} />
           </>
@@ -116,7 +117,7 @@ function ServerReadout({ points, place, seen }: { points: readonly ServerPoint[]
         <span data-slot="chart-key" data-key="failovers" className="inline-flex items-center gap-1">
           {week > 0 && <MarkSlot><FailoverMark /></MarkSlot>}
           <span className="inline-flex items-center gap-1">
-            <span data-slot="chart-name" className="text-muted-foreground">Failovers</span>
+            <span data-slot="chart-name" className="text-muted-foreground">{t("chart.failovers")}</span>
             <Fitted fit="00">{at ? at.forced : week}</Fitted>
           </span>
         </span>
@@ -262,7 +263,7 @@ function WeekPlot({ points }: { points: ServerPoint[] }) {
       <ServerReadout points={points} place={place} seen="all" />
       {/* Recharts draws each mark, the axes' too, in a focusable layer over the plot's area, so the pointer passes through all it
         * draws: a press on a dot would take focus from the chart and count as off the plot. */}
-      <ChartContainer config={PING} className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aspect-auto h-32 w-full rounded-md outline-none focus-visible:ring-2 [&_svg]:pointer-events-none" tabIndex={0} role="group" aria-label="The week by six hours" onKeyDown={onKeyDown} onBlur={() => setPlace(null)}>
+      <ChartContainer config={PING} className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 aspect-auto h-32 w-full rounded-md outline-none focus-visible:ring-2 [&_svg]:pointer-events-none" tabIndex={0} role="group" aria-label={t("chart.weekAria")} onKeyDown={onKeyDown} onBlur={() => setPlace(null)}>
         <LineChart data={points} margin={{ left: 0, right: 4, top: 8 }} accessibilityLayer={false}>
           <CartesianGrid vertical={false} />
           <XAxis dataKey="start" {...AXIS} tickFormatter={dayLetter} scale="band" tick={<DayTick days={new Map(days.map((d) => [d.start, d]))} />} ticks={days.map((d) => d.start)} interval={0} />
@@ -288,8 +289,8 @@ export function ServerStats({ server, week, retry }: { server: ServerView; week:
   const none = useMemo(() => serverHistory([], server.id, from, to, BUCKET_SECONDS), [server.id, from, to])
   const block = (inside: ReactNode) => <div data-slot="server-stats" className="border-border/70 flex flex-col gap-2.5 border-t pt-3">{inside}</div>
   const framed = (points: ServerPoint[], seen: Seen, inside: ReactNode) => block(<><ServerReadout points={points} place={null} seen={seen} /><EmptyChart points={points}>{inside}</EmptyChart></>)
-  const noReading = <Quiet aria-label="No reading in 7 days">—</Quiet>
-  if (week.state === "loading") return framed(none, "none", <Spinner aria-label="Loading 7-day history" className="text-muted-foreground" />)
+  const noReading = <Quiet aria-label={t("chart.noReading7d")}>—</Quiet>
+  if (week.state === "loading") return framed(none, "none", <Spinner aria-label={t("chart.loading7d")} className="text-muted-foreground" />)
   if (week.state === "failed") return framed(none, "none", <ReadFailed place="frame" error={week.error} retry={retry.retry} retrying={retry.retrying} />)
   if (week.state === "empty") return framed(none, "none", noReading)
   if (week.state === "facts") return framed(week.points, "failovers", noReading)

@@ -8,6 +8,7 @@ import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { Quiet, ToneNote } from "@/components/status"
 import { actions, ApiError, errorWords, newId, type ItemWay } from "@/lib/api"
 import { counted } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { useGroupPreview, useSettled } from "@/lib/queries"
 import { bare, conditioned, isMember } from "@/lib/membership"
 import { isPending, noAnswer, useControl, useControls, useForm } from "@/lib/use-write"
@@ -31,7 +32,13 @@ const membersOf = (d: GroupDraft): Members => ({
 })
 const BLANK: GroupDraft = draftOf({ name: "", members: NO_MEMBERS } as GroupView)
 /** A filter is named in a conflict by its column, never by its chips. */
-const FILTER_WORDS: Record<Exclude<keyof GroupDraft, "name">, string> = { pattern: "Name filter", country: "Country filter", source: "Source filter", protocol: "Protocol filter", box: "Selection filter" }
+const FILTER_WORDS: Record<Exclude<keyof GroupDraft, "name">, string> = {
+  get pattern() { return t("group.filter.name") },
+  get country() { return t("group.filter.country") },
+  get source() { return t("group.filter.source") },
+  get protocol() { return t("group.filter.protocol") },
+  get box() { return t("group.filter.box") },
+}
 
 /** A group's rule as one form of the write path, over what is stored. Its name is in the form's body as stored: a rename is a
  * single control of its own. */
@@ -45,7 +52,7 @@ const groupForm = (id: GroupId, what: string): Form<GroupDraft, GroupInput, Grou
     return group ? { value: draftOf(group), revision: group.revision } : null
   },
   body: (shown) => ({ name: shown.name.trim(), members: membersOf(shown) }),
-  print: (field, value) => (field === "name" ? `Name ${value as string}` : FILTER_WORDS[field]),
+  print: (field, value) => (field === "name" ? t("source.printName", { value: value as string }) : FILTER_WORDS[field]),
   shows: () => false,
   ownsNoAnswer: true,
 })
@@ -135,7 +142,7 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
   /* Leaving with the rule's filters edited asks first. A tick saves at once, so it leaves nothing to ask about. */
   const { blocker, asks, drafts } = useLeaveBlocker({ leaves: (current, next) => otherEdits && !out && next.pathname !== current.pathname })
   const box = useRef<HTMLDivElement>(null)
-  const saveButton = () => box.current?.querySelector<HTMLElement>("[role=group][aria-label='Unsaved changes'] button:last-child") ?? null
+  const saveButton = () => box.current?.querySelector<HTMLElement>(`[role=group][aria-label="${t("group.unsavedChanges")}"] button:last-child`) ?? null
   /* A pasted server's Edit, from its details in the table, holds the leave as the rule's edits do. */
   return (
     <DialogDrafts.Provider value={drafts}>
@@ -154,8 +161,8 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
         {/* The rule's Discard and Save stand in the page's draft bar, so the chip line above the rows never moves as they come; a
             Save with no answer says so there, with its Retry. */}
         {(otherEdits || out || form.unheard) && (
-          <DraftBar status={form.unheard ? <NoAnswerRetry status={form.failedWith} onRetry={form.retry} /> : <Quiet>Unsaved changes</Quiet>} actions={(
-            <DraftActions label="Unsaved changes" busy={out} spinning={form.way === "save"} slow={form.slow} canSave={canSave} onDiscard={form.discard} onSave={save}
+          <DraftBar status={form.unheard ? <NoAnswerRetry status={form.failedWith} onRetry={form.retry} /> : <Quiet>{t("group.unsavedChanges")}</Quiet>} actions={(
+            <DraftActions label={t("group.unsavedChanges")} busy={out} spinning={form.way === "save"} slow={form.slow} canSave={canSave} onDiscard={form.discard} onSave={save}
               control={actions.group(group.id).control} />
           )} />
         )}
@@ -219,8 +226,8 @@ const newGroupForm = (opening: string, blank: NewDraft, what: string): Form<NewD
 /** The first "New group" name no group has, nor any of `kept`. */
 function freeName(groups: readonly GroupView[], kept: readonly string[] = []) {
   const taken = new Set([...groups.map((g) => g.name), ...kept].map((name) => name.toLowerCase()))
-  let name = "New group"
-  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `New group ${n}`
+  let name = t("group.newGroup")
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = t("group.newGroupN", { n })
   return name
 }
 
@@ -313,7 +320,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
         })}
         <DraftBar status={form.unheard ? <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />
           : !out && bare(members, ticked.size) ? <ToneNote tone="warn">{REFUSAL_WORDS.ruleMissing}</ToneNote> : null} actions={(
-          <DraftActions label="Unsaved changes" busy={out} slow={form.slow} canSave={canSave} discardLabel="Cancel" saveLabel="Create" onDiscard={cancel} onSave={create}
+          <DraftActions label={t("group.unsavedChanges")} busy={out} slow={form.slow} canSave={canSave} discardLabel={t("commit.cancel")} saveLabel={t("commit.create")} onDiscard={cancel} onSave={create}
             control={actions.createGroup(opening).control} />
         )} />
         <LeaveDialog open={asks} blocker={blocker} back={() => null} onDiscard={form.discard} />

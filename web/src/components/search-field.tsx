@@ -8,6 +8,7 @@
 import { useRef, type ComponentProps, type ReactElement, type ReactNode, type Ref } from "react"
 import { SearchIcon, XIcon } from "lucide-react"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 type Props = Omit<ComponentProps<"input">, "ref" | "type" | "value" | "onChange" | "onKeyDown" | "className" | "disabled" | "placeholder"> & {
@@ -36,7 +37,7 @@ type Props = Omit<ComponentProps<"input">, "ref" | "type" | "value" | "onChange"
 
 /** Search and filter: the one field every list narrows by. Its × empties the text and leaves the keys in it, wherever the press
  * came from; Escape does the same. */
-export function SearchField({ value, onValueChange, onClear, hasValue, icon = <SearchIcon />, label, placeholder, clearLabel = "Clear search",
+export function SearchField({ value, onValueChange, onClear, hasValue, icon = <SearchIcon />, label, placeholder, clearLabel = t("search.clear"),
   disabled = false, escapeClears = true, className, renderInput = (input) => input, ref, ...props }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const point = (el: HTMLInputElement | null) => {

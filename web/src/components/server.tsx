@@ -3,11 +3,12 @@ import { Fact, type Align, type Line, type Side } from "@/components/card"
 import { Flag } from "@/components/flag"
 import { Unread, failureOf, type Read } from "@/components/page"
 import { Skeleton } from "@/components/ui/skeleton"
-import { LAST_KNOWN, Quiet, RatingMark, Toned } from "@/components/status"
+import { lastKnownWords, Quiet, RatingMark, Toned } from "@/components/status"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { lastOnlineWords, pingPair, pingSpoken, RATING_WORDS, rate, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { failedAt, limitedHistory, MARKS_NAMED, MOST_BARS, stabilityOf, stabilityWord, type Stability, type StabilityMarked } from "@/lib/failures"
+import { t } from "@/lib/i18n"
 import { useMainWide } from "@/lib/main-width"
 import { exitWords, ownerOf, poolOnline, type OwnerExit } from "@/lib/slots"
 import { dotWords, type Dot } from "@/lib/troubles"
@@ -23,9 +24,9 @@ export function ServerName({ id, servers, sources, withProvider = true, titled =
 }) {
   const server = servers.get(id)
   const failed = list && failureOf(list)
-  if (!server && failed) return <Unread words="Server unavailable" />
-  if (!server && list?.state === "waiting") return <span role="status" aria-label="Loading servers…" className="inline-flex"><ServerNameWaiting /></span>
-  if (!server) return <Quiet>Unknown server</Quiet>
+  if (!server && failed) return <Unread words={t("server.unavailable")} />
+  if (!server && list?.state === "waiting") return <span role="status" aria-label={t("server.loadingServers")} className="inline-flex"><ServerNameWaiting /></span>
+  if (!server) return <Quiet>{t("slot.unknownServer")}</Quiet>
   const provider = sources.find((s) => s.id === server.source)
   const standing = STANDING_WORDS[serverStanding(server)]
   return (
@@ -88,8 +89,8 @@ export function StabilityMark({ stability: { confidence, bars } }: { stability: 
 }
 
 /** The one Stability card, wherever it opens: the table's header and the Exit menu's. */
-export const STABILITY_HEADER: Line[] = MARKS_NAMED.map(({ mark, name }) => ({
-  words: mark.confidence === "measured" ? `${mark.bars} of ${MOST_BARS}: ${name}` : name,
+export const stabilityHeader = (): Line[] => MARKS_NAMED.map(({ mark, name }) => ({
+  words: mark.confidence === "measured" ? t("server.stabilityHeaderBars", { bars: mark.bars, max: MOST_BARS, name }) : name,
   drawn: <span className="flex items-center gap-1.5 whitespace-nowrap"><StabilityMark stability={mark} />{name}</span>,
 }))
 
@@ -115,11 +116,11 @@ export function StabilityCell({ stability, worded = false, side = "bottom", alig
  * plain `"Offline"` when probes fail, or `"Offline · Missing since …"` / `"Offline · Xray can't run it"` when a distinct cause applies.
  * Returns `null` when online. */
 export function offlineStatusLine(server: ServerView, now: number, offline: string | null = null): string | null {
-  const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
+  const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? t("rating.bad") : null
   if (statusWords === null) return null
   const standing = serverStanding(server)
-  const detail = standing === "unsupported" ? "Xray can't run it"
-    : standing === "missing" ? (server.missingSince ? `Missing since ${ago(server.missingSince, now)}` : "Removed from source")
+  const detail = standing === "unsupported" ? t("server.xrayCantRun")
+    : standing === "missing" ? (server.missingSince ? t("server.missingSince", { ago: ago(server.missingSince, now) }) : t("server.removedFromSource"))
     : null
   return detail && detail !== statusWords ? `${statusWords} · ${detail}` : statusWords
 }
@@ -150,34 +151,34 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const wide = useMainWide(40) && !compact
   const stability = stabilityOf(server.health, now)
   const summary = stabilitySummary(stability)
-  const named = lastKnown ? LAST_KNOWN : "Server"
-  const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? "Offline" : null
+  const named = lastKnown ? lastKnownWords() : t("server.label")
+  const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? t("rating.bad") : null
   const statusLine = offlineStatusLine(server, now, offline)
   const isBad = statusLine !== null
   const lastOnline = isBad ? lastOnlineWords(server.health, now) : null
-  const lastOnlinePhrase = lastOnline === null ? null : lastOnline === "Never" ? "never online" : `last online ${lastOnline}`
+  const lastOnlinePhrase = lastOnline === null ? null : server.health.lastOnlineAt === null ? t("server.neverOnline") : t("server.lastOnlineLower", { when: lastOnline })
   const pingText = pingPair(server.health)
   const lines = (): Line[] => [
     { name: named, words: server.label },
     ...(isBad ? [{
-      name: "Status",
+      name: t("server.col.status"),
       words: lastOnlinePhrase ? `${statusLine} · ${lastOnlinePhrase}` : statusLine,
       drawn: <span><Toned tone="bad">{statusLine}</Toned>{lastOnlinePhrase && <Quiet> · {lastOnlinePhrase}</Quiet>}</span>,
     }] : [{
-      name: "Ping",
+      name: t("server.col.ping"),
       words: pingText,
     }]),
-    { name: "Stability", words: summary.words, drawn: summary.drawn },
+    { name: t("server.col.stability"), words: summary.words, drawn: summary.drawn },
   ]
   const prefix = statusWords !== null ? `${statusWords}. ` : ""
-  const onlineLabel = lastOnline !== null ? ` Last online ${lastOnline}.` : ""
-  const pingLabel = isBad ? "" : ` Ping ${pingSpoken(server.health, wide)}.`
-  return <Fact asChild lines={lines} label={`${prefix}${named}: ${server.label}.${onlineLabel}${pingLabel} ${stability.heard}`} side={side} align={align}>{children}</Fact>
+  const onlineLabel = lastOnline !== null ? t("server.serverFactLastOnline", { when: lastOnline }) : ""
+  const pingLabel = isBad ? "" : t("server.serverFactPing", { ping: pingSpoken(server.health, wide) })
+  return <Fact asChild lines={lines} label={t("server.serverFactLabel", { prefix, named, label: server.label, online: onlineLabel, ping: pingLabel, stability: stability.heard })} side={side} align={align}>{children}</Fact>
 }
 
 /** The one card of an offline pool (group, source, or All servers), across the Route page, Dashboard tiles, and Route popovers:
  * the pool's name, its status, how many of its servers are online, and the most recent failure across its members. */
-export function PoolFact({ exit, view, servers, reason = "Offline", side = "bottom", align, children }: {
+export function PoolFact({ exit, view, servers, reason = t("rating.bad"), side = "bottom", align, children }: {
   exit: OwnerExit; view: Pick<View, "groups" | "sources" | "builtIns">; servers: ReadonlyMap<LineageId, ServerView>; reason?: string; side?: Side; align?: Align; children: ReactElement
 }) {
   const now = useNow()
@@ -190,11 +191,11 @@ export function PoolFact({ exit, view, servers, reason = "Offline", side = "bott
     return at && (best === null || at > best) ? at : best
   }, null)
   const lines = (): Line[] => [
-    { name: "Pool", words: name },
-    { name: "Status", words: reason, drawn: <Toned tone="bad">{reason}</Toned> },
-    { name: "Online", words: `${online} of ${of}` },
-    ...(latestFail ? [{ name: "Last failure", words: failedAt(latestFail, now) }] : []),
+    { name: t("server.pool"), words: name },
+    { name: t("server.col.status"), words: reason, drawn: <Toned tone="bad">{reason}</Toned> },
+    { name: t("server.online"), words: t("server.onlineRatio", { online, total: of }) },
+    ...(latestFail ? [{ name: t("stability.lastFailure"), words: failedAt(latestFail, now) }] : []),
   ]
-  const failPart = latestFail ? ` Last failure ${failedAt(latestFail, now)}.` : ""
-  return <Fact asChild lines={lines} label={`${reason}, ${online} of ${of} online. Pool: ${name}.${failPart}`} side={side} align={align}>{children}</Fact>
+  const failPart = latestFail ? t("server.poolFactFail", { at: failedAt(latestFail, now) }) : ""
+  return <Fact asChild lines={lines} label={`${t("server.poolFactLabel", { reason, online, total: of, name })}${failPart}`} side={side} align={align}>{children}</Fact>
 }

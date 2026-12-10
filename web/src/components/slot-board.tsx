@@ -27,6 +27,7 @@ import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { rate, serverStanding } from "@/lib/health"
+import { t } from "@/lib/i18n"
 import { useNow } from "@/lib/clock"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
 import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
@@ -69,8 +70,8 @@ function SlotState({ slot, view, servers, list, out, connecting, rename }: { slo
     return (
       <PoolFact exit={state.exit} view={view} servers={servers}>
         <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
-          <span className="flex min-w-0 flex-1"><OfflineBadge words="Offline" /></span>
-          {pool && <>{" "}<Quiet className="shrink-0 whitespace-nowrap tabular-nums">{pool.online} of {pool.of} online</Quiet></>}
+          <span className="flex min-w-0 flex-1"><OfflineBadge words={t("rating.bad")} /></span>
+          {pool && <>{" "}<Quiet className="shrink-0 whitespace-nowrap tabular-nums">{t("server.onlineRatioText", { online: pool.online, total: pool.of })}</Quiet></>}
         </button>
       </PoolFact>
     )
@@ -90,15 +91,15 @@ function SlotState({ slot, view, servers, list, out, connecting, rename }: { slo
   }
   switch (state.kind) {
     case "clientDisabled":
-      return <><Toned tone="warn" className="min-w-0 flex-1 truncate">VPN Client disabled</Toned><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>Enable</ActionButton></>
+      return <><Toned tone="warn" className="min-w-0 flex-1 truncate">{t("slot.noClient.disabled")}</Toned><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>{t("slots.enable")}</ActionButton></>
     case "clientDeleted": {
       /* Remove asks nothing: UniFi already took the client and its routes, so nothing is left to lose. */
       const busy = isPending(client.phase) || out !== null
       return (
         <>
-          <Fact lines={[{ words: "Deleted in UniFi, with its routes" }]} className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><span className="truncate">Deleted</span></Fact>
-          <ActionButton pending={isPending(client.phase)} disabled={busy} onClick={() => press(actions.recreateClient)}>Recreate</ActionButton>
-          <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete" })}>Remove</ActionButton>
+          <Fact lines={[{ words: t("slots.deletedInUnifi") }]} className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><span className="truncate">{t("slots.deleted")}</span></Fact>
+          <ActionButton pending={isPending(client.phase)} disabled={busy} onClick={() => press(actions.recreateClient)}>{t("slots.recreate")}</ActionButton>
+          <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete" })}>{t("commit.remove")}</ActionButton>
         </>
       )
     }
@@ -107,14 +108,14 @@ function SlotState({ slot, view, servers, list, out, connecting, rename }: { slo
       return (
         <>
           <Toned tone={tone} className="min-w-0 flex-1 truncate">{words}</Toned>
-          {state.trouble === "nameTaken" && <Button size="sm" variant="outline" disabled={out !== null} onClick={rename}>Rename</Button>}
+          {state.trouble === "nameTaken" && <Button size="sm" variant="outline" disabled={out !== null} onClick={rename}>{t("slots.rename")}</Button>}
         </>
       )
     }
-    case "creatingClient": return <Pending words="Creating VPN Client…" />
-    case "noClient": return <Toned tone="warn" className="min-w-0 truncate">No VPN Client</Toned>
-    case "connecting": return <Pending words="Connecting…" />
-    case "notConnected": return <Toned tone="warn" className="min-w-0 truncate">Not connected</Toned>
+    case "creatingClient": return <Pending words={t("slots.creatingClient")} />
+    case "noClient": return <Toned tone="warn" className="min-w-0 truncate">{t("slot.noClient.none")}</Toned>
+    case "connecting": return <Pending words={t("slots.connectingEllipsis")} />
+    case "notConnected": return <Toned tone="warn" className="min-w-0 truncate">{t("slot.notConnected")}</Toned>
     default: return <RouteState route={slot} line={state} view={view} servers={servers} list={list} />
   }
 }
@@ -143,15 +144,15 @@ function editedOf(slot: SlotView, edit: SlotEdit | null): { name: string; exit: 
 
 /** A slot's Exit as a conflict names it: with its timed switch's way back, when it has one. */
 const heldWords = (slot: SlotView, words: (exit: Exit) => string) =>
-  slot.revert === null ? words(slot.exit) : `${words(slot.exit)}, back to ${words(slot.revert.exit)} at ${time(slot.revert.at)}`
+  slot.revert === null ? words(slot.exit) : t("slots.backToAt", { current: words(slot.exit), back: words(slot.revert.exit), time: time(slot.revert.at) })
 
 /** What the reader's edit asked for, as a conflict names it: a name, an Exit for good or for a while, a Keep or a Revert now. */
 function editWords(edit: SlotEdit, slot: SlotView, words: (exit: Exit) => string): string {
   switch (edit.kind) {
     case "rename": return edit.name
-    case "setExit": return edit.duration === "always" ? words(edit.exit) : `${words(edit.exit)} for ${holdWords(edit.duration.seconds)}`
-    case "keep": return `Keep ${words(slot.exit)}`
-    case "revertNow": return `Back to ${words(slot.revert?.exit ?? slot.exit)}`
+    case "setExit": return edit.duration === "always" ? words(edit.exit) : t("slots.forDuration", { exit: words(edit.exit), duration: holdWords(edit.duration.seconds) })
+    case "keep": return t("delete.keepCurrent", { exit: words(slot.exit) })
+    case "revertNow": return t("slots.backTo", { exit: words(slot.revert?.exit ?? slot.exit) })
   }
 }
 
@@ -225,12 +226,12 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
       <AlertDialog open={question.kind !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? { kind: "asked" } : { kind: "none" }) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete {slot.name}?</AlertDialogTitle>
-            <AlertDialogDescription>Removes the VPN Client from UniFi. Move any Policy Table routes off it first.</AlertDialogDescription>
+            <AlertDialogTitle>{t("delete.title", { name: slot.name })}</AlertDialogTitle>
+            <AlertDialogDescription>{t("slots.deleteDesc")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
-            <BusyButton variant="destructive" busy={removing} onClick={remove}>Delete</BusyButton>
+            <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>
+            <BusyButton variant="destructive" busy={removing} onClick={remove}>{t("commit.delete")}</BusyButton>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -244,13 +245,13 @@ const ROUTE_SERVER_BTN = cn("-mx-1.5 inline-flex min-h-6 items-center gap-1.5 ro
  * pool, the flag and ping of the server it is on (opening `ServerFact`); on a server, its ping (`ServerFact`); or
  * Offline (opening `ServerFact` or `PoolFact`), No servers, or Checking. Block and Direct have nothing here. */
 function routeNow(route: Route, view: View, servers: Map<ServerView["id"], ServerView>) {
-  if (route.pending) return <Quiet className="whitespace-nowrap">Switching…</Quiet>
+  if (route.pending) return <Quiet className="whitespace-nowrap">{t("common.switchingEllipsis")}</Quiet>
   if (route.exit.kind === "block" || route.exit.kind === "direct") return null
   switch (route.status) {
     case "failed": {
       const owner = ownerOf(route.exit, view)
-      if (owner && owner.view.resolved.length === 0) return <Toned tone="bad" className="whitespace-nowrap">No servers</Toned>
-      const reason = owner && (route.downReason === null || route.downReason === "confirmedDead" || route.downReason === "noUsableServer") ? "Offline" : failedReason(route)
+      if (owner && owner.view.resolved.length === 0) return <Toned tone="bad" className="whitespace-nowrap">{t("common.noServers")}</Toned>
+      const reason = owner && (route.downReason === null || route.downReason === "confirmedDead" || route.downReason === "noUsableServer") ? t("rating.bad") : failedReason(route)
       const note = <Toned tone="bad" className="whitespace-nowrap">{reason}</Toned>
       if (route.exit.kind === "server") {
         const server = servers.get(route.exit.server)
@@ -259,7 +260,7 @@ function routeNow(route: Route, view: View, servers: Map<ServerView["id"], Serve
       if (owner) return <PoolFact exit={owner.exit} view={view} servers={servers} reason={reason} side="right"><button type="button" data-slot="route-server" className={ROUTE_SERVER_BTN}>{note}</button></PoolFact>
       return note
     }
-    case "checking": return <Quiet>Checking…</Quiet>
+    case "checking": return <Quiet>{t("common.checkingEllipsis")}</Quiet>
     case "serving": {
       const on = drawnServer(route)
       const server = on === null ? undefined : servers.get(on)
@@ -286,7 +287,7 @@ function RouteExit({ route, view, servers, onFollow }: { route: Route; view: Vie
   const { exit } = route
   if (exit.kind === "block" || exit.kind === "direct") {
     const Icon = exit.kind === "block" ? BanIcon : GlobeIcon
-    return <span className="text-muted-foreground flex min-w-0 items-center gap-1.5"><Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{exit.kind === "block" ? "Block" : "Direct"}</span></span>
+    return <span className="text-muted-foreground flex min-w-0 items-center gap-1.5"><Icon className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{exit.kind === "block" ? t("common.block") : t("common.direct")}</span></span>
   }
   if (exit.kind === "server") return <span className="flex min-w-0"><ServerName id={exit.server} servers={servers} sources={view.sources} withProvider={false} /></span>
   return <UseLink use={poolUse(exit, view)} onFollow={onFollow} />
@@ -301,9 +302,9 @@ function routeRows(slot: SlotView, view: View): RouteRow[] {
   return [
     ...slot.rules.map((rule, i) => {
       const of = stored?.rules.find((r) => r.id === rule.id)
-      return { key: rule.id, name: of ? ruleSummary(of, view.lists) : "Removed rule", items: of ? ruleItems(of, view.lists) : [], route: rules[i] }
+      return { key: rule.id, name: of ? ruleSummary(of, view.lists) : t("slots.removedRuleTitle"), items: of ? ruleItems(of, view.lists) : [], route: rules[i] }
     }),
-    { key: "default", name: "Everything else", items: [], route: def },
+    { key: "default", name: t("delete.everythingElse"), items: [], route: def },
   ]
 }
 
@@ -359,7 +360,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
       <div className="flex min-w-0 shrink-0 border-b p-1">
         {routeId ? (
           <Button asChild variant="ghost" size="sm" className="h-8 w-full min-w-0 justify-between gap-2 px-2 font-medium">
-            <Link to={routeAt(routeId)} state={{ inApp: true }} onClick={onClose} title={`Open ${name}`}>
+            <Link to={routeAt(routeId)} state={{ inApp: true }} onClick={onClose} title={t("slots.openRoute", { name })}>
               <span className="flex min-w-0 items-center gap-2">
                 <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} surface="popover" />
                 <span className="truncate">{name}</span>
@@ -374,7 +375,7 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
           </div>
         )}
       </div>
-      <div data-slot="route-rows" role="list" aria-label={`Routes of ${slot.name}`} tabIndex={0}
+      <div data-slot="route-rows" role="list" aria-label={t("slots.routesOf", { name: slot.name })} tabIndex={0}
         className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col divide-y overflow-y-auto overscroll-contain focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset">
         {rows.map((row, i) => {
           const fallback = i === rows.length - 1
@@ -423,7 +424,7 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
   const splitId = slot.exit.kind === "route" ? slot.exit.route : null
   const client = clientLine(slot, view.unifiTrouble)
   const [open, setOpen] = useState(false)
-  if (out === "exit") return <Pending words="Switching…" />
+  if (out === "exit") return <Pending words={t("common.switchingEllipsis")} />
   if (client !== null || splitId === null) {
     const resolved = { ...slot, exit: slotDefaultExit(slot, view.routes) }
     return <SlotState slot={resolved} view={view} servers={servers} list={list} out={out} connecting={connecting} rename={rename} />
@@ -433,21 +434,21 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
   const totalRules = routes.slice(1).length
   const note = routeNote(routes)
   const defExitWords = exitWords(defRoute.exit, view.groups, view.sources, servers)
-  const name = view.routes.find((r) => r.id === splitId)?.name ?? "Route"
+  const name = view.routes.find((r) => r.id === splitId)?.name ?? t("shell.title.route")
   const words = routeNoteWords(note)
   const defFailed = slot.status === "failed"
   const tunnel = unestablished(slot) ? (connecting ? "connecting" : "notConnected") : null
   const rulesText = counted(totalRules, "rule")
   const healthy = !defFailed && note.kind === "rules" && tunnel === null
   const leftText = totalRules > 0
-    ? (healthy ? `${rulesText} · else ${defExitWords}` : rulesText)
-    : (defFailed ? "Everything else offline" : `Else ${defExitWords}`)
+    ? (healthy ? t("exit.rulesElse", { rules: rulesText, def: defExitWords }) : rulesText)
+    : (defFailed ? t("slot.everythingElseOffline") : t("slots.elseDef", { def: defExitWords }))
   const rightText = defFailed
-    ? (totalRules > 0 ? "Default offline" : null)
+    ? (totalRules > 0 ? t("slots.defaultOffline") : null)
     : note.kind === "offline" || note.kind === "switching" || note.kind === "checking"
       ? words
-      : tunnel === "connecting" ? "Connecting…"
-      : tunnel === "notConnected" ? "Not connected"
+      : tunnel === "connecting" ? t("slots.connectingEllipsis")
+      : tunnel === "notConnected" ? t("slot.notConnected")
       : null
   const rightTone = defFailed || note.kind === "offline" ? "bad"
     : tunnel === "notConnected" && note.kind === "rules" ? "warn"
@@ -457,7 +458,7 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" data-slot="route-state"
-          aria-label={`${spoken} — routing status for ${slot.name}`}
+          aria-label={t("slots.routingStatusFor", { spoken, name: slot.name })}
           className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
           {/* Visible text leads the accessible name (WCAG 2.5.3). */}
           <span aria-hidden className="contents">
@@ -465,12 +466,12 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
               {totalRules > 0 ? (
                 <span className="min-w-0 truncate tabular-nums">
                   {rulesText}
-                  {healthy && <Quiet> · else {defExitWords}</Quiet>}
+                  {healthy && <Quiet>{t("slots.elseInline", { def: defExitWords })}</Quiet>}
                 </span>
               ) : defFailed ? (
-                <Toned tone="bad" className="min-w-0 truncate">Everything else offline</Toned>
+                <Toned tone="bad" className="min-w-0 truncate">{t("slot.everythingElseOffline")}</Toned>
               ) : (
-                <Quiet className="truncate">Else {defExitWords}</Quiet>
+                <Quiet className="truncate">{t("slots.elseDef", { def: defExitWords })}</Quiet>
               )}
             </span>
             {rightText !== null && (
@@ -511,25 +512,27 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
   const [temporary, back, at] = [words(slot.exit), words(revert.exit), time(revert.at)]
   const left = timeLeft(revert.at, now)
   const lines: Line[] = [
-    { name: "Temporary", words: temporary },
-    { name: "Reverts", words: `${at} · in ${left.shown}` },
-    { name: "Back to", words: back },
+    { name: t("slots.temporary"), words: temporary },
+    { name: t("slots.reverts"), words: t("slots.revertsAtIn", { at, left: left.shown }) },
+    { name: t("slots.backToLabel"), words: back },
   ]
+  const keepLabel = t("delete.keepCurrent", { exit: temporary })
+  const revertLabel = t("exit.revertTo", { back })
   const action = (
     <span className="flex flex-wrap gap-1.5 border-t pt-2"
       onFocusCapture={() => { inCard.current = true }}
       onBlurCapture={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inCard.current = false }}>
-      <Button type="button" size="sm" variant="outline" data-close disabled={busy} className="max-w-full min-w-0" title={`Keep ${temporary}`} onClick={onKeep}><span className="truncate">Keep {temporary}</span></Button>
-      <Button type="button" size="sm" variant="secondary" data-close disabled={busy} className="max-w-full min-w-0" title={`Revert to ${back}`} onClick={onRevertNow}>
-        <Undo2Icon aria-hidden /><span className="truncate">Revert to {back}</span>
+      <Button type="button" size="sm" variant="outline" data-close disabled={busy} className="max-w-full min-w-0" title={keepLabel} onClick={onKeep}><span className="truncate">{keepLabel}</span></Button>
+      <Button type="button" size="sm" variant="secondary" data-close disabled={busy} className="max-w-full min-w-0" title={revertLabel} onClick={onRevertNow}>
+        <Undo2Icon aria-hidden /><span className="truncate">{revertLabel}</span>
       </Button>
     </span>
   )
   return (
-    <ActionCard lines={lines} action={action} slot="timer-segment" label={`Temporary switch: reverts to ${back} in ${left.heard}`}
+    <ActionCard lines={lines} action={action} slot="timer-segment" label={t("slots.temporarySwitchAria", { back, left: left.heard })}
       className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums")}>
       <TimerIcon className="size-3.5 shrink-0" aria-hidden />
-      <span ref={mark}>{left.shown} left</span>
+      <span ref={mark}>{t("slots.leftBadge", { left: left.shown })}</span>
       <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
     </ActionCard>
   )
@@ -583,7 +586,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       <ButtonGroup className="w-full min-w-0">
         <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
-          label={`Exit of ${slot.name}`} quietTrouble={saysDown(slot, view)} className="min-w-0 flex-1" />
+          label={t("delete.exitOf", { name: slot.name })} quietTrouble={saysDown(slot, view)} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
       <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
@@ -604,14 +607,14 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className="ml-auto flex shrink-0">
-          <Tip lines={[{ words: "Open UniFi settings" }]}>
+          <Tip lines={[{ words: t("slots.openUnifiSettings") }]}>
             <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
-              <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
+              <ExternalLink href={UNIFI_SETTINGS} label={t("slots.openUnifiSettings")} />
             </Button>
           </Tip>
         </span>
       </div>
-      {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>Managed in UniFi</Quiet>}
+      {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>{t("slots.managedInUnifi")}</Quiet>}
     </Card>
   )
 }
@@ -624,13 +627,13 @@ const ADD_BOX = "bg-muted/50 text-foreground/70 border-muted-foreground/35 inlin
 function AddBox({ view, servers, list }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const trouble = view.unifiTrouble
   if (trouble === "noKey") {
-    return <Link to={{ pathname: "/settings", hash: UNIFI_PART }} className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none focus-visible:ring-2")}><KeyRoundIcon />Add API key</Link>
+    return <Link to={{ pathname: "/settings", hash: UNIFI_PART }} className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none focus-visible:ring-2")}><KeyRoundIcon />{t("slots.addApiKey")}</Link>
   }
   if (trouble) {
     return (
-      <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={`Add client: UniFi ${UNIFI_TROUBLES[trouble].words}`}
+      <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={t("slots.addClientUnifi", { words: UNIFI_TROUBLES[trouble].words })}
         className={cn(ADD_BOX, "cursor-not-allowed flex-row items-center opacity-50")}>
-        <span className="flex items-center gap-1"><PlusIcon />Add client</span>
+        <span className="flex items-center gap-1"><PlusIcon />{t("slots.addClient")}</span>
       </UnifiCard>
     )
   }
@@ -680,7 +683,7 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
       <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50")}
         aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
         onClick={() => { if (creating) return; const start = startExit(view, servers); setAdding({ offered, name: offered, start, exit: start, pressedAt: null }) }}>
-        {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}Add client
+        {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}{t("slots.addClient")}
       </button>
     )
   }
@@ -717,14 +720,14 @@ function NewSlotCard({ adding, creating, slow, taken, error, edit, cancel, creat
     if (e.key === "Escape" && !creating) cancel()
   }
   return (
-    <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label="New client" data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
+    <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label={t("slots.newClient")} data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
       <div className="flex h-6 items-center gap-2">
         <RatingMark rating="none" />
-        <Input autoFocus aria-label="New client name" className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
+        <Input autoFocus aria-label={t("slots.newClientName")} className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
       </div>
       {error !== null && <FieldError id={errorId}>{error}</FieldError>}
-      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label="Exit of new client" className="w-full" />
-      <DraftActions size="sm" busy={creating} slow={slow} canSave={!taken && adding.name.trim() !== ""} discardLabel="Cancel" saveLabel="Create" onDiscard={cancel} onSave={create} className="min-h-6 self-end" />
+      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={t("slots.exitOfNewClient")} className="w-full" />
+      <DraftActions size="sm" busy={creating} slow={slow} canSave={!taken && adding.name.trim() !== ""} discardLabel={t("commit.cancel")} saveLabel={t("commit.create")} onDiscard={cancel} onSave={create} className="min-h-6 self-end" />
     </Card>
   )
 }
@@ -743,10 +746,10 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
   return (
     <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] text-destructive-strong flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed nav-beside:hidden">
       <FaultIcon tone="bad" />
-      <span className="font-medium">{counted(failed.length, "client")} offline:</span>
+      <span className="font-medium">{t("slots.clientsOffline", { clients: counted(failed.length, "client") })}</span>
       {failed.map((slot, i) => (
         <span key={slot.id} className="inline-flex min-w-0 items-center">
-          <TextLink aria-label={`Show ${slot.name}`} className="text-current font-medium" onClick={() => showTile(slot.id)}>
+          <TextLink aria-label={t("slots.showClient", { name: slot.name })} className="text-current font-medium" onClick={() => showTile(slot.id)}>
             <LinkWords className="truncate">{slot.name}</LinkWords>
           </TextLink>
           {i < failed.length - 1 && <span aria-hidden>,</span>}
@@ -760,7 +763,7 @@ function OfflineSummary({ failed }: { failed: readonly SlotView[] }) {
  * keys to the board's first control as it lands, and leaves each tile's server at a dash. */
 export function Board({ data }: { data: View }) {
   const list = useRead(serversRead)
-  const recovered = useRecovered(list.state, ({ parent }) => firstControl(parent?.querySelector("[aria-label='VPN Clients']")))
+  const recovered = useRecovered(list.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot='vpn-clients']")))
   const servers = useServerIndex()
   const board = boardBoxes(data.slots, data.vpnClients)
   const { offline } = boardOutages(data.slots)
@@ -779,13 +782,13 @@ export function Board({ data }: { data: View }) {
     <>
       {offline.length > 0 && <OfflineSummary failed={offline} />}
       {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
-      <ul className={BOARD_GRID} aria-label="VPN Clients">
+      <ul data-slot="vpn-clients" className={BOARD_GRID} aria-label={t("slots.vpnClients")}>
         {board.boxes.map((box) => box.kind === "slot"
           ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>
           : box.kind === "foreign" ? <li key={box.id} className={BOARD_ITEM}><OccupiedTile name={box.name} trouble={box.trouble} /></li> : null)}
         {(!known || board.free > 0) && <li className={BOARD_ITEM}><AddBox view={data} servers={servers} list={list} /></li>}
       </ul>
-      {full && <p data-slot="client-limit" className="text-muted-foreground">UniFi VPN Client limit reached ({board.used} of {limit}).</p>}
+      {full && <p data-slot="client-limit" className="text-muted-foreground">{t("slots.limitReached", { used: board.used, limit })}</p>}
     </>
   )
 }
@@ -794,7 +797,7 @@ export function Board({ data }: { data: View }) {
  * select's frame and chevron with its value's place, and the server line Pending. */
 export function BoardWaiting() {
   return (
-    <div className={BOARD_GRID} aria-label="VPN Clients">
+    <div data-slot="vpn-clients" className={BOARD_GRID} aria-label={t("slots.vpnClients")}>
       {["w-20", "w-14"].map((width) => (
         <Card key={width} size="sm" className="min-w-0 gap-2 p-3">
           <div className="flex h-6 items-center gap-2">
@@ -805,7 +808,7 @@ export function BoardWaiting() {
             <Skeleton className="h-2 w-1/3 rounded-full" />
             <ChevronsUpDownIcon className="text-muted-foreground" />
           </span>
-          <div data-slot="slot-line" className="flex h-7 items-center gap-1.5"><Pending words="Loading VPN Clients…" /></div>
+          <div data-slot="slot-line" className="flex h-7 items-center gap-1.5"><Pending words={t("slots.loadingClients")} /></div>
         </Card>
       ))}
     </div>
@@ -815,8 +818,8 @@ export function BoardWaiting() {
 /** An address the page doesn't have. The top bar names it, so the block holds the mark and the way out. */
 export function NotFound() {
   return (
-    <EmptyState icon={<FileQuestionIcon aria-label="Not found" />} title="This page doesn't exist or was removed.">
-      <Button asChild variant="outline"><Link to="/">Back to Dashboard</Link></Button>
+    <EmptyState icon={<FileQuestionIcon aria-label={t("shell.title.notFound")} />} title={t("slots.notFoundTitle")}>
+      <Button asChild variant="outline"><Link to="/">{t("slots.backToDashboard")}</Link></Button>
     </EmptyState>
   )
 }

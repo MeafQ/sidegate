@@ -12,7 +12,7 @@ import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, Ro
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { ActionCard, Fact, type Line } from "@/components/card"
+import { ActionCard, Fact, Tip, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
@@ -23,9 +23,11 @@ import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { useLiveUpdates, useOffered, useView, type LiveUpdates } from "@/lib/queries"
 import type { UnifiTrouble } from "@/lib/schema"
 import { UNIFI_TROUBLES, type Tone } from "@/lib/troubles"
+import { useLocale } from "@/lib/use-locale"
 import { useUpdateWatch } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
@@ -43,9 +45,9 @@ function CornerCue({ tone, slot, className }: { tone: Tone; slot: string; classN
 
 /** The WAN's globe in its tone's colour while it is not up, with its corner cue: down, red; unknown, amber. */
 const WAN_STATES = {
-  down: { words: "Down", tone: "bad", icon: <GlobeOffIcon aria-hidden className="text-destructive" /> },
-  unknown: { words: "Unknown", tone: "warn", icon: <GlobeIcon aria-hidden className="text-warning" /> },
-} as const satisfies Record<string, { words: string; tone: Tone; icon: ReactNode }>
+  down: { get words() { return t("shell.wanState.down") }, tone: "bad" as Tone, icon: <GlobeOffIcon aria-hidden className="text-destructive" /> },
+  unknown: { get words() { return t("shell.wanState.unknown") }, tone: "warn" as Tone, icon: <GlobeIcon aria-hidden className="text-warning" /> },
+}
 
 /** What the page shows while it has lost the daemon: kept in place, at half strength. */
 const STALE = "opacity-50"
@@ -72,12 +74,12 @@ function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean 
   }, [])
   return (
     <span ref={box} className="contents">
-      <Fact label={`WAN ${words.toLowerCase()}`} lines={[{ name: "WAN", words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", wan === "down" && "sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
+      <Fact label={t("shell.wanLabel", { state: words.toLowerCase() })} lines={[{ name: t("shell.wan"), words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", wan === "down" && "sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
         <span className="relative inline-flex">
           {icon}
           <CornerCue tone={tone} slot="wan-cue" />
         </span>
-        {wan === "down" && <span aria-hidden className="text-destructive text-xs font-medium whitespace-nowrap max-sm:hidden">WAN down</span>}
+        {wan === "down" && <span aria-hidden className="text-destructive text-xs font-medium whitespace-nowrap max-sm:hidden">{t("shell.wanDown")}</span>}
       </Fact>
     </span>
   )
@@ -102,8 +104,8 @@ function Unreachable({ since, reconnect, reconnecting }: { since: string } & Omi
   return (
     <div ref={box} role="status" data-slot="connection-banner" className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
       <UnplugIcon aria-hidden className="text-warning size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1">Gateway unreachable since {clock(since)}</span>
-      <BusyButton size="sm" variant="outline" className="shrink-0" busy={reconnecting} icon={<RotateCcwIcon />} onClick={reconnect}>Reconnect</BusyButton>
+      <span className="min-w-0 flex-1">{t("shell.unreachableSince", { time: clock(since) })}</span>
+      <BusyButton size="sm" variant="outline" className="shrink-0" busy={reconnecting} icon={<RotateCcwIcon />} onClick={reconnect}>{t("shell.reconnect")}</BusyButton>
     </div>
   )
 }
@@ -121,21 +123,25 @@ export function UnifiCard({ trouble, answered, label, className, disabled, child
   if (trouble === "notAnswering") {
     const last = answered && clock(answered)
     return (
-      <Fact lines={last ? [named, { name: "Last answered", words: last }] : [named]} label={last ? `${label}. Last answered ${last}` : label} cue="box" className={className} disabled={disabled}>
+      <Fact lines={last ? [named, { name: t("shell.lastAnswered"), words: last }] : [named]} label={last ? t("shell.lastAnsweredLabel", { label, time: last }) : label} cue="box" className={className} disabled={disabled}>
         {children}
       </Fact>
     )
   }
   return (
     <ActionCard label={label} lines={[named]} className={className} disabled={disabled}
-      action={<Button asChild size="sm" variant="outline" className="shrink-0"><Link to={{ pathname: "/settings", hash: UNIFI_PART }}><SettingsIcon />Settings</Link></Button>}>
+      action={<Button asChild size="sm" variant="outline" className="shrink-0"><Link to={{ pathname: "/settings", hash: UNIFI_PART }}><SettingsIcon />{t("nav.settings")}</Link></Button>}>
       {children}
     </ActionCard>
   )
 }
 
 /** The UniFi mark's words beside its router, where the bar has room, as WAN down's are. */
-const UNIFI_SAID = { noKey: "UniFi: No API key", keyRefused: "UniFi: Key refused", notAnswering: "UniFi not answering" } as const satisfies Record<UnifiTrouble, string>
+const UNIFI_SAID: Record<UnifiTrouble, string> = {
+  get noKey() { return t("shell.unifiSaid.noKey") },
+  get keyRefused() { return t("shell.unifiSaid.keyRefused") },
+  get notAnswering() { return t("shell.unifiSaid.notAnswering") },
+}
 
 /** Nothing while UniFi can make VPN Clients. In trouble, a router in the trouble's colour, whose card is UniFi's, and from 640px the
  * trouble in words beside it; narrower, where its words hide, its corner cue says its tone by its shape, as the WAN's does. */
@@ -143,7 +149,7 @@ export function UnifiMark({ trouble, answered, stale = false }: { trouble: Unifi
   if (trouble === null) return null
   const { tone, words } = UNIFI_TROUBLES[trouble]
   return (
-    <UnifiCard trouble={trouble} answered={answered} label={`UniFi: ${words}`} className={cn(TOP_MARK, "transition-opacity sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
+    <UnifiCard trouble={trouble} answered={answered} label={t("shell.unifiLabel", { words })} className={cn(TOP_MARK, "transition-opacity sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
       <span className="relative inline-flex">
         <RouterIcon aria-hidden className={TONE_TEXT[tone]} />
         <CornerCue tone={tone} slot="unifi-cue" className="sm:hidden" />
@@ -153,21 +159,35 @@ export function UnifiMark({ trouble, answered, stale = false }: { trouble: Unifi
   )
 }
 
+function LanguageToggle() {
+  const [locale, setLocale] = useLocale()
+  const next = locale === "en" ? "ru" : "en"
+  const tip = t("shell.switchToOther")
+  return (
+    <Tip lines={[{ words: tip }]}>
+      <Button type="button" variant="outline" size="icon" data-slot="locale-toggle" aria-label={`${t("shell.language")}: ${locale.toUpperCase()} — ${tip}`}
+        className="shrink-0 font-mono text-2xs font-medium uppercase" onClick={() => setLocale(next)}>
+        {locale.toUpperCase()}
+      </Button>
+    </Tip>
+  )
+}
+
 function ModeToggle() {
   const { theme, setTheme } = useTheme()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" aria-label="Theme" className="relative shrink-0">
+        <Button variant="outline" size="icon" aria-label={t("shell.theme")} className="relative shrink-0">
           <SunIcon className="scale-100 rotate-0 transition-all dark:scale-0 dark:-rotate-90" />
           <MoonIcon className="absolute scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         <DropdownMenuRadioGroup value={theme} onValueChange={setTheme}>
-          <DropdownMenuRadioItem value="light"><SunIcon />Light</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="dark"><MoonIcon />Dark</DropdownMenuRadioItem>
-          <DropdownMenuRadioItem value="system"><MonitorIcon />System</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="light"><SunIcon />{t("shell.theme.light")}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="dark"><MoonIcon />{t("shell.theme.dark")}</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="system"><MonitorIcon />{t("shell.theme.system")}</DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -236,10 +256,21 @@ function useArrivalFocus(at: string, noKey: boolean, linked: boolean) {
 /** The API key's field, which Settings' UniFi part holds. */
 const UNIFI_KEY = "unifi-key"
 
-const TITLES: [RegExp, string][] = [[/^\/$/, "Dashboard"], [/^\/servers$/, "All servers"], [/^\/sources\//, "Source"], [/^\/groups\//, "Group"], [/^\/routes\//, "Route"], [/^\/route\/new$/, "New route"], [/^\/rulesets$/, "Rulesets"], [/^\/events$/, "Events"], [/^\/settings$/, "Settings"]]
+const TITLES: readonly [RegExp, () => string][] = [
+  [/^\/$/, () => t("shell.title.dashboard")],
+  [/^\/servers$/, () => t("shell.title.servers")],
+  [/^\/sources\//, () => t("shell.title.source")],
+  [/^\/groups\//, () => t("shell.title.group")],
+  [/^\/routes\//, () => t("shell.title.route")],
+  [/^\/route\/new$/, () => t("shell.title.newRoute")],
+  [/^\/rulesets$/, () => t("shell.title.rulesets")],
+  [/^\/events$/, () => t("shell.title.events")],
+  [/^\/settings$/, () => t("shell.title.settings")],
+]
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
 export function AppShell() {
+  useLocale()
   const { pathname, hash, search } = useLocation()
   const view = useView()
   const live = useLiveUpdates()
@@ -274,7 +305,7 @@ export function AppShell() {
   /* An address that names no source, group, route or list the view holds is no page, as an address the page doesn't have. */
   const named = !view.data || !/^\/(sources|groups|routes)\//.test(pathname) || pathname === NEW_GROUP
     || rows.some((r) => r.to === pathname) || view.data.routes.some((sr) => routeAt(sr.id) === pathname)
-  const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]) || "Not found"
+  const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]()) || t("shell.title.notFound")
   /* The tab says the page, by the name of what it is of where it is one, after the Dashboard's bare name. */
   const entity = named ? (rows.find((r) => r.to === pathname)?.name ?? view.data?.routes.find((sr) => routeAt(sr.id) === pathname)?.name) : undefined
   const tab = pathname === "/" ? APP : `${entity ?? title} · ${APP}`
@@ -288,7 +319,7 @@ export function AppShell() {
     <div className="bg-sidebar text-sidebar-foreground flex h-svh overflow-hidden">
       {/* The keyboard's first stop, shown only while it has the keys: past the list, to the page. */}
       <a href={`#${CONTENT}`} className={cn(buttonVariants({ variant: "outline" }), "bg-background fixed top-2 left-2 z-50 transition-none not-focus:sr-only")}
-        onClick={(e) => { e.preventDefault(); skipToContent() }}>Skip to content</a>
+        onClick={(e) => { e.preventDefault(); skipToContent() }}>{t("shell.skipToContent")}</a>
       <aside className="w-64 shrink-0 max-md:hidden">{nav}</aside>
       <Sheet open={menu} onOpenChange={setMenu}>
         {/* It opens on the page it was opened over, as its link stands in the list. Closed with no other page opened, it gives the keys
@@ -310,8 +341,8 @@ export function AppShell() {
             const at = document.activeElement
             if (stayed && menuButton.current && (focusLost() || (at !== null && sheet.current?.contains(at)))) focusBack(menuButton.current, { preventScroll: true })
           }}>
-          <SheetTitle className="sr-only">Menu</SheetTitle>
-          <SheetDescription className="sr-only">Pages, sources, groups, and routes</SheetDescription>
+          <SheetTitle className="sr-only">{t("shell.menu")}</SheetTitle>
+          <SheetDescription className="sr-only">{t("shell.menuDescription")}</SheetDescription>
           {/* Following a link closes the sheet, so the page it opened is in sight. */}
           <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav}</div>
         </SheetContent>
@@ -320,7 +351,7 @@ export function AppShell() {
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
           {/* Folded away, the list still says its worst dot. A newer release's mark has the other
               corner, on a disc of the ground that cuts it out of the lines. */}
-          <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? `Menu, update to ${offered.version}` : "Menu"} onClick={() => setMenu(true)}>
+          <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? t("shell.menuUpdate", { version: offered.version }) : t("shell.menu")} onClick={() => setMenu(true)}>
             <MenuIcon />
             {offered && <span className="bg-background absolute right-0.5 bottom-0.5 flex size-3 items-center justify-center rounded-full"><UpdateMark version={offered.version} className="size-2.5" /></span>}
             {worst && <RatingMark rating={worst} className="absolute top-1 right-1 size-1.5" />}
@@ -329,6 +360,7 @@ export function AppShell() {
           <span className="ml-auto flex items-center gap-2">
             {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}
+            <LanguageToggle />
             <ModeToggle />
           </span>
         </header>

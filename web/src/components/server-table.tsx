@@ -11,7 +11,7 @@ import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
-import { offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
+import { offlineStatusLine, stabilityHeader, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { CarryGroups, EntityMark, USED_BY_MORE_TRIGGER } from "@/components/entity"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
@@ -19,6 +19,8 @@ import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countr
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { failedAt, stabilityOf } from "@/lib/failures"
 import { lastOnlineWords, RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
+import { intlLocale, t, tp } from "@/lib/i18n"
+import { useLocale } from "@/lib/use-locale"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
 import { carryGroupWords, exitAt, groupCarries, type Carry } from "@/lib/slots"
@@ -30,17 +32,15 @@ const ownPress = { onClick: (e: MouseEvent) => e.stopPropagation() }
 const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foreground size-3 shrink-0" />
 
 /** Ping column header card explaining the p50 / p95 figure pair (or p50 alone on narrow widths where p95 hides). */
-const PING_HEADER_WIDE: Line[] = [
-  { name: "p50", words: "Median latency" },
-  { name: "p95", words: "95th percentile" },
-]
-const PING_HEADER_NARROW: Line[] = [{ name: "p50", words: "Median latency" }]
-
 function PingHeaderFact() {
   const wide = useMainWide(43.5)
+  const lines: Line[] = wide
+    ? [{ name: "p50", words: t("server.ping.p50Desc") }, { name: "p95", words: t("server.ping.p95Desc") }]
+    : [{ name: "p50", words: t("server.ping.p50Desc") }]
+  const label = t("server.col.ping")
   return (
-    <Fact lines={wide ? PING_HEADER_WIDE : PING_HEADER_NARROW} label="Ping" side="bottom" align="end" className="inline-flex justify-center align-middle">
-      Ping
+    <Fact lines={lines} label={label} side="bottom" align="end" className="inline-flex justify-center align-middle">
+      {label}
     </Fact>
   )
 }
@@ -52,7 +52,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   const groups = groupCarries(carries)
   if (groups.length === 0) return <Quiet>—</Quiet>
   const count = groups.length
-  const summary = `${count} ${count === 1 ? "exit" : "exits"}`
+  const summary = tp("count.exit", count)
   const label = `${summary}: ${groups.map(carryGroupWords).join(", ")}`
   return (
     <span {...ownPress} className="inline-flex">
@@ -64,7 +64,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
             {MORE_CHEVRON}
           </button>
         </PopoverTrigger>
-        <PopoverContent side="bottom" align="end" aria-label={`Used by ${summary}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
+        <PopoverContent side="bottom" align="end" aria-label={t("server.usedByPopover", { summary })} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
           <CarryGroups groups={groups} surface="popover" onFollow={() => setOpen(false)} />
         </PopoverContent>
       </Popover>
@@ -76,7 +76,7 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
  * the Source filter dropdown and chips keep the icon). A source no longer listed is its word. */
 function SourceCell({ id, sources }: { id: string; sources: readonly SourceView[] }) {
   const source = sources.find((x) => x.id === id)
-  if (!source) return <Quiet>Removed</Quiet>
+  if (!source) return <Quiet>{t("filter.removed")}</Quiet>
   const to = exitAt({ kind: "source", source: source.id })
   const drawing = SOURCE.values!.draw(id, { sources, ticked: null })
   return (
@@ -145,20 +145,20 @@ type Facet = {
 
 export const STATUSES = ["good", "bad", "none"] as const satisfies readonly ServerRating[]
 
-const NAME: Facet = { key: "name", label: "Name" }
-const STATUS: Facet = { key: "status", label: "Status", values: {
+const NAME: Facet = { key: "name", get label() { return t("server.col.name") } }
+const STATUS: Facet = { key: "status", get label() { return t("server.col.status") }, values: {
   of: (s) => [rate(s).rating],
   draw: (rating) => ({ words: RATING_WORDS[rating as Rating], mark: <RatingMark rating={rating as Rating} /> }),
   offered: () => [...STATUSES],
   searched: false,
 } }
-const COUNTRY: Facet = { key: "country", label: "Country", values: {
+const COUNTRY: Facet = { key: "country", get label() { return t("server.col.country") }, values: {
   of: (s) => (s.country.code ? [s.country.code] : []),
   draw: (code) => countryDrawing(code || null),
-  all: ALL_COUNTRIES.toSorted((a, b) => countryName(a).localeCompare(countryName(b))),
+  get all() { return ALL_COUNTRIES.toSorted((a, b) => countryName(a).localeCompare(countryName(b), intlLocale())) },
   presets: COUNTRY_REGIONS,
 } }
-const SOURCE: Facet = { key: "source", label: "Source", values: {
+const SOURCE: Facet = { key: "source", get label() { return t("server.col.source") }, values: {
   of: (s) => [s.source],
   draw: (id, n) => {
     const origin = n.sources.find((x) => x.id === id)?.origin.kind
@@ -167,16 +167,19 @@ const SOURCE: Facet = { key: "source", label: "Source", values: {
   /* Every source, so a group's rule can name one that has no server now. */
   offered: (_, n) => n.sources.map((x) => x.id as string),
 } }
-const PROTOCOL: Facet = { key: "protocol", label: "Protocol", values: {
+const PROTOCOL: Facet = { key: "protocol", get label() { return t("server.col.protocol") }, values: {
   of: (s) => [s.protocol],
   draw: (protocol) => ({ words: PROTOCOL_WORDS[protocol as Protocol] }),
   all: Protocol.options.toSorted((a, b) => PROTOCOL_WORDS[a].localeCompare(PROTOCOL_WORDS[b])),
 } }
 /** A box's two values, as the box column's filter offers them, each drawn as its box: ticked, or empty. */
-const BOX_WORDS = { ticked: "Selected", unticked: "Not selected" } as const satisfies Record<NonNullable<BoxCondition>, string>
+const BOX_WORDS: Record<NonNullable<BoxCondition>, string> = {
+  get ticked() { return t("server.box.selected") },
+  get unticked() { return t("server.box.notSelected") },
+}
 const boxValue = (ticked: boolean): NonNullable<BoxCondition> => (ticked ? "ticked" : "unticked")
 
-const BOX: Facet = { key: "box", label: "Selection", values: {
+const BOX: Facet = { key: "box", get label() { return t("server.col.selection") }, values: {
   of: (s, n) => (n.ticked ? [boxValue(n.ticked.has(s.id))] : []),
   draw: (value) => ({ words: BOX_WORDS[value as NonNullable<BoxCondition>], mark: <BoxMark ticked={value === "ticked"} /> }),
   offered: () => ["ticked", "unticked"],
@@ -188,7 +191,7 @@ export function tallied({ values }: Facet, servers: ServerView[], n: Names): Fac
   const counts = new Map<string, number>()
   for (const s of servers) for (const value of new Set(values.of(s, n))) counts.set(value, (counts.get(value) ?? 0) + 1)
   const offered = values.offered?.(servers, n)
-    ?? [...new Set([...[...counts.keys()].toSorted((a, b) => values.draw(a, n).words.localeCompare(values.draw(b, n).words)), ...values.all ?? []])]
+    ?? [...new Set([...[...counts.keys()].toSorted((a, b) => values.draw(a, n).words.localeCompare(values.draw(b, n).words, intlLocale())), ...values.all ?? []])]
   return offered.map((value) => ({ value, drawing: values.draw(value, n), aside: counts.get(value) ?? 0, other: values.all !== undefined && !counts.has(value) }))
 }
 
@@ -234,7 +237,7 @@ export type Column = {
   render: (s: ServerView, r: Row) => ReactNode
 }
 
-const sourceName = (sources: readonly SourceView[], id: string) => sources.find((x) => x.id === id)?.name ?? "Removed"
+const sourceName = (sources: readonly SourceView[], id: string) => sources.find((x) => x.id === id)?.name ?? t("filter.removed")
 /** Draws a value as `facet` does. Every cell of a filterable column goes through here. */
 const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wordsClassName?: string, titled = true) =>
   facet.values && <Drawn facet={facet.key} drawing={facet.values.draw(value, { sources, ticked: null })} wordsClassName={wordsClassName} titled={titled} />
@@ -242,7 +245,7 @@ const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wo
 /** The box: a server's tick in the group, saved at once (`TickBox`). It says nothing of membership, which the rows' dimming does. Its
  * 44px coarse hit area fits the row, which is as tall under a finger. */
 function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: ServerView; box: RowBox; tick: (s: ServerView) => void }) {
-  return <TickBox ticked={ticked} waits={waits} aria-label={`Select ${server.label}`} data-control={control} onToggle={() => tick(server)} />
+  return <TickBox ticked={ticked} waits={waits} aria-label={t("server.selectLabel", { name: server.label })} data-control={control} onToggle={() => tick(server)} />
 }
 
 /** The dot: a server's rating now, its word for a screen reader and on hover. A dormant one is greyed, and says how old its last result is. */
@@ -272,7 +275,7 @@ const isOffline = (server: ServerView) => rate(server).rating === "bad"
  * on the row it takes the ink, and on itself it takes the rounded hover ground shared by all popup/detail triggers (no solid
  * underline, reserving underlines for page navigation links). */
 function NameCell({ server, r }: { server: ServerView; r: Row }) {
-  const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? "UDP failed" : null].filter((w) => w !== null)
+  const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? t("server.udpFailed") : null].filter((w) => w !== null)
   const { underHome } = r
   return (
     <span className="flex min-w-0 items-center gap-2">
@@ -293,8 +296,8 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
 /** A pasted server's Edit: the pencil alone, its word in its card. A press on it opens the Edit and not the row's details. */
 function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
   return (
-    <Tip lines={[{ words: "Edit" }]}>
-      <Button size="icon" variant="ghost" aria-label={`Edit ${server.label}`} className={cn(HOVER_GROUND, "-my-0.5")} onClick={(e) => edit(server, e.currentTarget)}><PencilIcon /></Button>
+    <Tip lines={[{ words: t("commit.edit") }]}>
+      <Button size="icon" variant="ghost" aria-label={t("server.editLabel", { name: server.label })} className={cn(HOVER_GROUND, "-my-0.5")} onClick={(e) => edit(server, e.currentTarget)}><PencilIcon /></Button>
     </Tip>
   )
 }
@@ -313,19 +316,22 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
     const lastOnline = lastOnlineWords(health, now)
     const measured = age !== null && age !== lastOnline ? age : null
     const lines: Line[] = [
-      { name: "Status", words: status, drawn: <Toned tone="bad">{status}</Toned> },
-      { name: "Last online", words: lastOnline },
-      ...(measured ? [{ name: "Measured", words: measured }] : []),
-      ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
+      { name: t("server.col.status"), words: status, drawn: <Toned tone="bad">{status}</Toned> },
+      { name: t("server.lastOnline"), words: lastOnline },
+      ...(measured ? [{ name: t("server.measured"), words: measured }] : []),
+      ...(health.lastFailureAt ? [{ name: t("stability.lastFailure"), words: failedAt(health.lastFailureAt, now) }] : []),
     ]
+    const label = measured
+      ? t("server.offlinePingMeasuredLabel", { ping: pingSpoken(health, wide), status, lastOnline, measured })
+      : t("server.offlinePingLabel", { ping: pingSpoken(health, wide), status, lastOnline })
     return (
-      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}, last online ${lastOnline}${measured ? `, measured ${measured}` : ""}`} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7">
+      <Fact lines={lines} label={label} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7">
         <span aria-hidden className="whitespace-nowrap line-through">{words}</span>
       </Fact>
     )
   }
   if (!age) return <span title={pingPair(health)}>{words}</span>
-  return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
+  return <Fact lines={[ageLine(t("server.measuredAge", { age }), age)]} label={t("server.measuredLabel", { ping: pingSpoken(health, wide), age })} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
 }
 
 /* Leading compact columns (`box`, `status`, `country`) keep a tight, uniform 14 px mark-to-mark gap into `Name` with consistent
@@ -333,34 +339,34 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
  * - Group tab: edge 12 -> box (16, cell 30) -> 14 -> dot (8, cell 28) -> 14 -> flag (16, cell 28) -> 14 -> Name (pl-2).
  * - Servers / Source tab: edge 12 -> dot (8, cell 28) -> 14 -> flag (16, cell 28) -> 14 -> Name (pl-2). */
 export const COLUMNS: Column[] = [
-  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon },
+  { key: "box", get label() { return t("server.col.selection") }, has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon },
     width: "w-8", head: "first:pl-1.5 pr-0 @max-[30rem]/main:first:pl-3",
     /* Its box's tap area reaches past the cell, which clips it as every cell clips its own, 20px out: a cell that clips nothing
      * would draw a tinted row's hairline under itself alone. */
     cell: "pl-3 pr-0 overflow-clip [overflow-clip-margin:1.25rem]", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
-  { key: "status", label: "Status", filters: [STATUS], compact: { icon: CircleDotIcon },
+  { key: "status", get label() { return t("server.col.status") }, filters: [STATUS], compact: { icon: CircleDotIcon },
     width: "w-7", head: "px-0.5 first:pl-0.5 first:pr-0 @max-[30rem]/main:first:pl-3", cell: "pl-[11px] pr-[9px] first:pl-3 first:pr-2",
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon },
+  { key: "country", get label() { return t("server.col.country") }, filters: [COUNTRY], compact: { icon: FlagIcon },
     width: "w-7", head: "px-0.5 @max-[30rem]/main:pl-1.5", cell: "pl-1.5 pr-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
-  { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[50rem]/main:hidden", width: "w-24 @min-[54.5rem]/main:w-28 @min-[70rem]/main:w-34",
+  { key: "name", get label() { return t("server.col.name") }, filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
+  { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[50rem]/main:hidden", width: "w-24 @min-[54.5rem]/main:w-28 @min-[70rem]/main:w-34",
     cell: "text-muted-foreground", render: (s, r) => <SourceCell id={s.source} sources={r.sources} /> },
   /* Protocol stays visible across all desktop and tablet widths; only narrow phone widths hide it (still filterable via + Filter). */
-  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[31rem]/main:hidden", width: "w-26",
+  { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[31rem]/main:hidden", width: "w-26",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
-  { key: "ping", label: "Ping", width: "w-25 @max-[43.5rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
+  { key: "ping", get label() { return t("server.col.ping") }, width: "w-25 @max-[43.5rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
     render: (s, r) => <PingCell server={s} now={r.now} /> },
-  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-17", head: "text-right pl-1 @max-[35rem]/main:pr-3", cell: "@max-[35rem]/main:pr-3",
+  { key: "stability", get label() { return t("server.col.stability") }, get about() { return stabilityHeader() }, width: "w-17", head: "text-right pl-1 @max-[35rem]/main:pr-3", cell: "@max-[35rem]/main:pr-3",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
-  { key: "usedBy", label: "Used by", hide: "@max-[35rem]/main:hidden", width: "w-18", head: "pl-3 @max-[40.5rem]/main:pr-3", cell: "pl-3 @max-[40.5rem]/main:pr-3",
+  { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[35rem]/main:hidden", width: "w-18", head: "pl-3 @max-[40.5rem]/main:pr-3", cell: "pl-3 @max-[40.5rem]/main:pr-3",
     render: (_, r) => <UsedByCell carries={r.uses} /> },
-  { key: "test", label: "Test", hide: "@max-[40.5rem]/main:hidden", width: "w-22", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  { key: "test", get label() { return t("server.col.test") }, hide: "@max-[40.5rem]/main:hidden", width: "w-22", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
   /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
-  { key: "edit", label: "Edit", has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
+  { key: "edit", get label() { return t("server.col.edit") }, has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
 ]
 export const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
 
@@ -403,7 +409,7 @@ export function ServerTable({ columns, header, line, foot, children }: { columns
   return (
     <div className="overflow-hidden rounded-lg border">
       {/* 19rem keeps Name readable at 150% text scale inside table-container's horizontal scroll while staying flush at 360px normal scale. */}
-      <Table aria-label="Servers" className="min-w-[19rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
+      <Table aria-label={t("server.tableLabel")} className="min-w-[19rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
         <TableHeader>
           <TableRow>
             {/* As tall as a finger's press, so a header's press never reaches into the first row. */}
@@ -432,7 +438,7 @@ export function PendingRows({ columns, count = 3 }: { columns: Column[]; count?:
     stability: <span className="flex justify-end"><Skeleton className="h-2.5 w-[18px] rounded-[2px]" /></span>,
   }
   return (
-    <TableBody role="rowgroup" aria-label="Loading servers…" aria-busy>
+    <TableBody role="rowgroup" aria-label={t("server.loadingServers")} aria-busy>
       {Array.from({ length: count }, (_, i) => (
         <TableRow key={i} data-slot="pending-row" className="hover:bg-transparent">
           {columns.map((col) => <TableCell key={col.key} className={cn("h-[2.3125rem]", col.cell, col.hide)}>{place[col.key]}</TableCell>)}
@@ -449,6 +455,7 @@ const OWN_PRESS = "button, a, input, label, select, textarea, [role=checkbox], [
  * a control opens its details, as its name does, and as its hover says; one that ends a text selection selects. An offline row
  * is tinted, in use or not, so it stands out before its dot is read. */
 export const ServerRow = memo(function ServerRow({ server, columns, ticked, waits = null, dimmed = false, control = "", ...read }: { server: ServerView; columns: Column[] } & Omit<Row, "box"> & Partial<RowBox>) {
+  useLocale()
   const r: Row = { ...read, box: ticked === undefined ? null : { ticked, waits, dimmed, control } }
   /* A press in a card the row holds lands outside its element, though React bubbles it here. */
   const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()

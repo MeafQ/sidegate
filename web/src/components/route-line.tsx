@@ -12,6 +12,7 @@ import { Pending, PingFigures, Quiet, Toned } from "@/components/status"
 import { focusLost } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { pingPair } from "@/lib/health"
+import { t } from "@/lib/i18n"
 import { useMainWide } from "@/lib/main-width"
 import type { Exit, ServerView, View } from "@/lib/schema"
 import { exitAt, exitWords, ownerOf, poolOnline, type ExitSegment, type Route, type RouteFacts, type RouteLine } from "@/lib/slots"
@@ -57,7 +58,7 @@ export function useRouteFacts(view: View, servers: Servers, list: Read<unknown>)
 }
 
 /** When a running handover closes, or the server's ping: a move in progress is what matters then, and a narrow line has room for one. */
-const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? `Switching by ${clock(route.leavingBy)}` : pingPair(server.health))
+const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? t("routeLine.switchingBy", { time: clock(route.leavingBy) }) : pingPair(server.health))
 
 /** A route's line, in the state `routeLine` names, read-only: the daemon picks the server, and the Exit above is where the route is
  * changed. The Exit names where the route is going, so the line names only the server the daemon chose. On a group, a source or All
@@ -66,18 +67,18 @@ const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? `Swit
  * No servers and opens its page. */
 export function RouteState({ route, line: state, view, servers, list }: { route: Route; line: RouteLine; view: View; servers: Servers; list: Read<unknown> }) {
   switch (state.kind) {
-    case "picking": return <Pending words="Switching…" />
+    case "picking": return <Pending words={t("common.switchingEllipsis")} />
     case "switching": {
       const { server, words } = state.switching
       return <Pending words={words} value={server && <ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} />} />
     }
-    case "checking": return <Pending words="Checking servers…" />
+    case "checking": return <Pending words={t("routeLine.checkingServers")} />
     case "ownerEmpty": {
       const to = routeOf(state.exit)
       return (
         <>
-          <Toned tone="bad" className="min-w-0 flex-1 truncate">No servers</Toned>
-          {to && <Button asChild size="sm" variant="outline"><Link to={to}>Open</Link></Button>}
+          <Toned tone="bad" className="min-w-0 flex-1 truncate">{t("common.noServers")}</Toned>
+          {to && <Button asChild size="sm" variant="outline"><Link to={to}>{t("commit.open")}</Link></Button>}
         </>
       )
     }
@@ -87,8 +88,8 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
       return (
         <PoolFact exit={state.exit} view={view} servers={servers}>
           <button type="button" data-slot="active-server" className={ACTIVE_ROW}>
-            <Toned tone="bad" className="min-w-0 flex-1 truncate">Offline</Toned>{" "}
-            <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{online} of {of} online</Quiet>
+            <Toned tone="bad" className="min-w-0 flex-1 truncate">{t("rating.bad")}</Toned>{" "}
+            <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{t("server.onlineRatioText", { online, total: of })}</Quiet>
           </button>
         </PoolFact>
       )
@@ -104,9 +105,9 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
         </ServerFact>
       )
     }
-    case "readingServer": return <Pending words="Loading servers…" />
+    case "readingServer": return <Pending words={t("server.loadingServers")} />
     case "serverUnread": return <ServerName id={state.server} servers={servers} sources={view.sources} list={list} />
-    case "unplaced": return <Quiet>{route.exit.kind === "direct" ? "Direct to WAN" : route.exit.kind === "block" ? "Traffic dropped" : "—"}</Quiet>
+    case "unplaced": return <Quiet>{route.exit.kind === "direct" ? t("routeLine.directToWan") : route.exit.kind === "block" ? t("routeLine.trafficDropped") : "—"}</Quiet>
     case "on": {
       const single = route.exit.kind === "server"
       /* One ServerFact row whether the Exit is a pool or a single server: a pool names the server it chose on the left, while a
@@ -115,7 +116,7 @@ export function RouteState({ route, line: state, view, servers, list }: { route:
         <ServerFact server={state.server} lastKnown={state.lastKnown} align={single && !state.lastKnown ? "end" : "center"}>
           <button type="button" data-slot="active-server" className={cn(ACTIVE_ROW, state.lastKnown && "text-muted-foreground")}>
             {single
-              ? state.lastKnown && <Quiet className="truncate">Last active</Quiet>
+              ? state.lastKnown && <Quiet className="truncate">{t("routeLine.lastActive")}</Quiet>
               : <span aria-hidden className="flex min-w-0 flex-1"><ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} titled={false} /></span>}
             <Quiet className="ml-auto shrink-0 whitespace-nowrap tabular-nums">{readingOf(route, state.server)}</Quiet>
           </button>
@@ -158,16 +159,16 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
     case "none": return null
     case "noServers": {
       const to = routeOf(segment.exit)
-      if (!to) return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>No servers</span>
+      if (!to) return <span data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive")}>{t("common.noServers")}</span>
       return (
         <Button asChild variant="ghost" data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-destructive hover:text-destructive")}>
-          <Link to={to} title={`No servers: open ${exitWords(segment.exit, view.groups, view.sources, servers)}`}>No servers<ChevronRightIcon aria-hidden /></Link>
+          <Link to={to} title={t("routeLine.noServersOpen", { name: exitWords(segment.exit, view.groups, view.sources, servers) })}>{t("common.noServers")}<ChevronRightIcon aria-hidden /></Link>
         </Button>
       )
     }
-    case "offline": return <OfflineSegment exit={exit} reason="Offline" kind={segment.kind} servers={servers} view={view} className={at} />
+    case "offline": return <OfflineSegment exit={exit} reason={t("rating.bad")} kind={segment.kind} servers={servers} view={view} className={at} />
     case "poolChecking":
-      return <span role="status" aria-label="Checking servers…" title="Checking servers…" data-slot="route-segment" data-segment={segment.kind} className={at}><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></span>
+      return <span role="status" aria-label={t("routeLine.checkingServers")} title={t("routeLine.checkingServers")} data-slot="route-segment" data-segment={segment.kind} className={at}><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></span>
     case "server": {
       if (segment.line.kind === "failed") return <OfflineSegment exit={exit} reason={segment.line.reason} kind={segment.kind} servers={servers} view={view} className={at} />
       const { server } = segment.line
@@ -187,7 +188,7 @@ export function RouteSegment({ segment, exit, servers, view, className }: { segm
         return (
           <span role="status" aria-label={line.switching.words} title={line.switching.words} data-slot="route-segment" data-segment={segment.kind} className={cn(at, "text-muted-foreground")}>
             {to ? <Flag code={to.country.code} className="opacity-50" /> : <Spinner role={undefined} aria-label={undefined} aria-hidden className="size-3.5" />}
-            <span className="truncate">Switching…</span>
+            <span className="truncate">{t("common.switchingEllipsis")}</span>
           </span>
         )
       }

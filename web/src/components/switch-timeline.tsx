@@ -11,6 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { EntityMark, UseLink, UseRun } from "@/components/entity"
 import { DotMark, MarkIcon, Quiet, RatingMark, type Mark } from "@/components/status"
 import { REASON_WORDS, replacedWords, SIGNAL_WORDS, ago, clock, ms } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import type { LineageId, ReplacedEvent, ServerView, Selection, SourceView, SwitchEvent, SwitchReason, Verdict, View } from "@/lib/schema"
 import type { ServerRating } from "@/lib/health"
 import { clientUse, pastDownWords, routeUse, ruleNumber, usageWords, type Use } from "@/lib/slots"
@@ -27,7 +28,9 @@ export function ReasonMark({ reason }: { reason: SwitchReason }) {
 }
 
 const RESULT: Record<Verdict, { rating: ServerRating; words: string }> = {
-  succeeded: { rating: "good", words: "Passed" }, failed: { rating: "bad", words: "Failed" }, unknown: { rating: "none", words: "Unknown" },
+  succeeded: { rating: "good", get words() { return t("timeline.passed") } },
+  failed: { rating: "bad", get words() { return t("common.failed") } },
+  unknown: { rating: "none", get words() { return t("common.unknown") } },
 }
 
 /** What names a server: the server list, the sources, and the list's read. */
@@ -37,8 +40,8 @@ type Names = { servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "i
  * "· Acme" before "Netherlands". */
 function SelectionWords({ selection, names }: { selection: Selection; names: Names }) {
   if (selection.kind === "down") return <Quiet>{pastDownWords(selection.reason)}</Quiet>
-  if (selection.kind === "direct") return <span>Direct</span>
-  if (selection.kind === "block") return <span>Block</span>
+  if (selection.kind === "direct") return <span>{t("common.direct")}</span>
+  if (selection.kind === "block") return <span>{t("common.block")}</span>
   const source = names.sources.find((s) => s.id === names.servers.get(selection.server)?.source)
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5">
@@ -53,11 +56,11 @@ type Signal = SwitchEvent["evidence"][number]
 /** A column a narrow table can do without, in the order they go: what its header says and how its cell draws a signal. */
 type Optional = { key: string; name: string; right?: boolean; mono?: boolean; words: (e: Signal) => string }
 const OPTIONAL: Optional[] = [
-  { key: "newConnection", name: "Connect", right: true, words: (e) => ms(e.newConnectionMs) },
-  { key: "target", name: "Target", mono: true, words: (e) => e.target },
-  { key: "round", name: "Round", right: true, words: (e) => (e.round ? String(e.round) : "—") },
-  { key: "ping", name: "Ping", right: true, words: (e) => ms(e.pingMs) },
-  { key: "signal", name: "Signal", words: (e) => SIGNAL_WORDS[e.kind] },
+  { key: "newConnection", get name() { return t("timeline.col.connect") }, right: true, words: (e) => ms(e.newConnectionMs) },
+  { key: "target", get name() { return t("timeline.col.target") }, mono: true, words: (e) => e.target },
+  { key: "round", get name() { return t("timeline.col.round") }, right: true, words: (e) => (e.round ? String(e.round) : "—") },
+  { key: "ping", get name() { return t("server.col.ping") }, right: true, words: (e) => ms(e.pingMs) },
+  { key: "signal", get name() { return t("timeline.col.signal") }, words: (e) => SIGNAL_WORDS[e.kind] },
 ]
 
 /** How many of the optional columns the table hides: as few as let it fit its frame without scrolling. It is measured whenever the
@@ -135,10 +138,10 @@ function Evidence({ event, names }: { event: SwitchEvent; names: Names }) {
           <TableHeader>
             <TableRow>
               {head(signal)}
-              <TableHead>Server</TableHead>
+              <TableHead>{t("server.label")}</TableHead>
               {rest.map((key) => <Fragment key={key}>{head(key)}</Fragment>)}
-              <TableHead>Result</TableHead>
-              <TableHead className="text-right">At</TableHead>
+              <TableHead>{t("timeline.col.result")}</TableHead>
+              <TableHead className="text-right">{t("timeline.col.at")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -165,7 +168,7 @@ function Moved({ from, to }: { from: ReactNode; to: ReactNode }) {
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
       <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
         {from}
-        <ArrowRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-label="to" />
+        <ArrowRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-label={t("delete.toArrow")} />
       </span>
       {to}
     </span>
@@ -212,7 +215,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
     <li className="relative flex gap-3">
       <div className="flex flex-col items-center pt-2.5">
         {/* Until the runtime applies the move its mark is Pending, then its reason's. */}
-        {event.appliedAt === null ? <Spinner aria-label="Applying" className="text-muted-foreground size-3.5" /> : <ReasonMark reason={event.reason} />}
+        {event.appliedAt === null ? <Spinner aria-label={t("timeline.applying")} className="text-muted-foreground size-3.5" /> : <ReasonMark reason={event.reason} />}
         {!last && <span className="bg-border mt-1 w-px flex-1" aria-hidden />}
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
@@ -313,7 +316,7 @@ export function SwitchTimeline({ events, replaced = [], names, view, limit }: { 
           ? <Row key={e.key} event={e.event} names={names} moved={movedOf(e.event, view, names.servers)} last={i === visible.length - 1} />
           : <ReplacedRow key={e.key} event={e.replaced} names={names} last={i === visible.length - 1} />)}
       </ol>
-      {shown < entries.length && <Button variant="ghost" size="sm" className="self-start" onClick={() => setShown(entries.length)}>Show all {entries.length}</Button>}
+      {shown < entries.length && <Button variant="ghost" size="sm" className="self-start" onClick={() => setShown(entries.length)}>{t("timeline.showAll", { n: entries.length })}</Button>}
     </div>
   )
 }
@@ -324,7 +327,7 @@ export function TimelineWaiting() {
   const server = (width: string) => <ServerNameWaiting width={width} />
   const rows = [["w-36", "w-28", "w-32"], ["w-28", "w-24", "w-36"]]
   return (
-    <ol className="flex flex-col" aria-label="Loading events">
+    <ol className="flex flex-col" aria-label={t("timeline.loadingEvents")}>
       {rows.map(([reason, from, to], i) => (
         <li key={reason + from} className="relative flex gap-3">
           <div className="flex flex-col items-center pt-2.5">

@@ -12,12 +12,13 @@ import { NoMatch, ReadFailed, Unread, failureOf, type FailedRead, type Read } fr
 import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
-import { cardLines, offlineStatusLine, RatingDot, STABILITY_HEADER, StabilityMark } from "@/components/server"
+import { cardLines, offlineStatusLine, RatingDot, stabilityHeader, StabilityMark } from "@/components/server"
 import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
 import { Fact, OptionFact, type Line, type OptionHeld } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { lastOnlineWords, pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
+import { t } from "@/lib/i18n"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
@@ -34,14 +35,15 @@ const CELLS = "flex shrink-0 items-center justify-end text-right whitespace-nowr
 /** A section's header: its name, and Ping and Stability over their cells. A name that wraps keeps them on its last line. Stability's
  * card, as every option's, opens beside its own trigger, and flips to its left where the screen has no room on its right. */
 function Head({ title }: { title: ReactNode }) {
+  const stabilityLabel = t("server.col.stability")
   return (
     <span className="flex items-end">
       <span className="flex-1 self-center">{title}</span>
       <span className={CELLS}>
-        <span className={COL.ping}>Ping</span>
+        <span className={COL.ping}>{t("server.col.ping")}</span>
         <span className={cn(COL.stability, "flex justify-end")}>
-          <Fact lines={STABILITY_HEADER} label="Stability" side="right" tabIndex={-1} className="-my-1.5 flex-row items-center gap-1">
-            Stability<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[24rem]/menu:hidden" />
+          <Fact lines={stabilityHeader()} label={stabilityLabel} side="right" tabIndex={-1} className="-my-1.5 flex-row items-center gap-1">
+            {stabilityLabel}<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[24rem]/menu:hidden" />
           </Fact>
         </span>
       </span>
@@ -72,17 +74,17 @@ function Stats({ health, age, stability, offlineStatus = null, lastOnline = null
   const p95 = health?.pingP95Ms ?? null
   const hasPing = p50 !== null && p95 !== null
   const lines: Line[] = [
-    ...(offlineStatus !== null ? [{ name: "Status", words: offlineStatus, drawn: <Toned tone="bad">{offlineStatus}</Toned> }] : []),
-    ...(offline && lastOnline !== null ? [{ name: "Last online", words: lastOnline }] : []),
+    ...(offlineStatus !== null ? [{ name: t("server.col.status"), words: offlineStatus, drawn: <Toned tone="bad">{offlineStatus}</Toned> }] : []),
+    ...(offline && lastOnline !== null ? [{ name: t("server.lastOnline"), words: lastOnline }] : []),
     ...cardLines(stability),
-    ...(!offline && age ? [ageLine(`Ping measured ${age}`, age)] : []),
+    ...(!offline && age ? [ageLine(t("exit.pingMeasured", { age }), age)] : []),
   ]
-  const ping = offline ? <Toned tone="bad">Offline</Toned> : !hasPing ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
+  const ping = offline ? <Toned tone="bad">{t("rating.bad")}</Toned> : !hasPing ? "—" : <PingFigures p50={p50} p95={p95} p95ClassName={PING_WIDE} />
   return (
     <OptionFact lines={lines} side="right" {...hover} className={cn(CELLS, "-my-1.5 py-1.5")}>
       <span className={cn(COL.ping, !offline && (age !== null || ping === "—") && "text-muted-foreground")}>{ping}</span>
       <span className={cn(COL.stability, "flex justify-end")}><StabilityMark stability={stability} /></span>
-      <span className="sr-only">{offlineStatus !== null ? `${offlineStatus}.${lastOnline !== null ? ` Last online ${lastOnline}.` : ""} ${stability.heard}` : stability.heard}</span>
+      <span className="sr-only">{offlineStatus !== null ? `${offlineStatus}.${lastOnline !== null ? t("server.serverFactLastOnline", { when: lastOnline }) : ""} ${stability.heard}` : stability.heard}</span>
     </OptionFact>
   )
 }
@@ -107,14 +109,11 @@ const PendingStats = () => (
   </span>
 )
 
-/** The heading of the servers a route can be put on alone, which no other takes over for. */
-const SINGLE_SERVERS = "Single servers · No failover"
-
 /** Server options on their way: each keeps a server row's places, its faint dot, its name's and its numbers'. They stand whatever
  * the search holds, since what it will match isn't known yet. */
 function PendingOptions() {
   return (
-    <CommandGroup forceMount heading={<Head title={SINGLE_SERVERS} />}>
+    <CommandGroup forceMount heading={<Head title={t("exit.singleServers")} />}>
       {["w-28", "w-20", "w-24"].map((width) => (
         <PickerItem key={width} forceMount disabled value={`reading:${width}`} lead={<RatingMark rating="none" />} aside={<PendingStats />}>
           <Skeleton className={cn("h-2 rounded-full", width)} />
@@ -162,7 +161,7 @@ function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltIn
       aside={empty ? null : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}>
       <span className="flex min-w-0 flex-1 flex-col">
         <PoolName name={all.name} held={all.resolved.length} muted={empty} />
-        {empty && <Toned tone="bad">No servers</Toned>}
+        {empty && <Toned tone="bad">{t("common.noServers")}</Toned>}
       </span>
     </PickerItem>
   )
@@ -193,7 +192,7 @@ function ExitOption({ row, standing, chosen, stats, onPick, onOpen, list }: {
       onSelect={() => { if (!empty) onPick() }} lead={<EntityMark kind={iconKind} tone={tone} surface="popover" />}
       aside={empty ? (
         <Button asChild size="sm" variant="outline" className="self-center">
-          <Link to={row.to} onClick={(e) => { e.stopPropagation(); onOpen() }}>Open</Link>
+          <Link to={row.to} onClick={(e) => { e.stopPropagation(); onOpen() }}>{t("commit.open")}</Link>
         </Button>
       ) : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -260,17 +259,17 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   hover: OptionHeld; onPick: () => void
 }) {
   const defaultWords = exitWords(route.default, groups, sources, servers)
-  const summary = route.rules.length > 0 ? `${counted(route.rules.length, "rule")} · else ${defaultWords}` : defaultWords
+  const summary = route.rules.length > 0 ? t("exit.rulesElse", { rules: counted(route.rules.length, "rule"), def: defaultWords }) : defaultWords
   const lines = () => [
     ...route.rules.slice(0, MOST_ROUTE_PREVIEW).map((rule) => {
       const [list, exit] = [ruleSummary(rule, lists), exitWords(rule.exit, groups, sources, servers)]
       return { words: `${list} → ${exit}`, drawn: <span>{list}<Quiet> → </Quiet>{exit}</span> }
     }),
-    ...(route.rules.length > MOST_ROUTE_PREVIEW ? [{ words: `+ ${route.rules.length - MOST_ROUTE_PREVIEW} more`, drawn: <Quiet>+ {route.rules.length - MOST_ROUTE_PREVIEW} more</Quiet> }] : []),
-    { words: `Everything else → ${defaultWords}`, drawn: <span><Quiet>Everything else → </Quiet>{defaultWords}</span> },
+    ...(route.rules.length > MOST_ROUTE_PREVIEW ? [{ words: t("exit.plusMore", { n: route.rules.length - MOST_ROUTE_PREVIEW }), drawn: <Quiet>{t("exit.plusMore", { n: route.rules.length - MOST_ROUTE_PREVIEW })}</Quiet> }] : []),
+    { words: t("exit.everythingElseTo", { def: defaultWords }), drawn: <span><Quiet>{t("exit.everythingElseArrow")}</Quiet>{defaultWords}</span> },
   ]
   return (
-    <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, "route", defaultWords]} onSelect={onPick}
+    <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, t("shell.title.route"), "route", defaultWords]} onSelect={onPick}
       lead={<EntityMark kind="route" tone={trouble?.tone ?? null} surface="popover" />}
       aside={(
         /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
@@ -303,7 +302,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   const all = builtIns.find((b) => b.id === "all")
   const allShown = all && kept(ALL) && (onAll || (sources.length >= 2 && all.resolved.length > 0)) ? all : null
   const standingOf = (row: Exitable): Standing => standings.get(row.id) ?? { dot: UNRATED, troubles: [] }
-  const sourceName = (s: ServerView) => sources.find((x) => x.id === s.source)?.name ?? "Removed"
+  const sourceName = (s: ServerView) => sources.find((x) => x.id === s.source)?.name ?? t("filter.removed")
   const capped = offered.length > MOST_SERVERS && !showAll
   /* cmdk ranks only what is drawn, so a capped search is ranked here first, by cmdk's own score. */
   const matching = !capped || search === "" ? offered
@@ -312,15 +311,15 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   return (
     <>
       {!serverOnly && <CommandGroup>
-        <PickerItem current={value?.kind === "direct"} value="direct" keywords={["Direct"]} onSelect={() => pick({ kind: "direct" })} lead={<GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
-          <span className="flex-1">Direct</span>
+        <PickerItem current={value?.kind === "direct"} value="direct" keywords={[t("common.direct"), "Direct"]} onSelect={() => pick({ kind: "direct" })} lead={<GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
+          <span className="flex-1">{t("common.direct")}</span>
         </PickerItem>
-        <PickerItem current={value?.kind === "block"} value="block" keywords={["Block"]} onSelect={() => pick({ kind: "block" })} lead={<BanIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
-          <span className="flex-1">Block</span>
+        <PickerItem current={value?.kind === "block"} value="block" keywords={[t("common.block"), "Block"]} onSelect={() => pick({ kind: "block" })} lead={<BanIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
+          <span className="flex-1">{t("common.block")}</span>
         </PickerItem>
       </CommandGroup>}
       {splitRows.length > 0 && (
-        <CommandGroup heading="Routes">
+        <CommandGroup heading={t("nav.routes")}>
           {splitRows.map((sr) => (
             <RouteOption key={sr.id} route={sr} chosen={value?.kind === "route" && value.route === sr.id}
               trouble={worstTrouble(routeTroubles(sr, { slots, builtIns, groups, sources, lists }))} groups={groups} sources={sources} servers={servers} lists={lists}
@@ -329,7 +328,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
         </CommandGroup>
       )}
       {groupRows.length > 0 && (
-        <CommandGroup heading={<Head title="Groups" />}>
+        <CommandGroup heading={<Head title={t("nav.groups")} />}>
           {groupRows.map((row) => (
             <ExitOption key={row.id} row={row} standing={standingOf(row)} chosen={value?.kind === "group" && value.group === row.group.id} onOpen={close} list={list}
               onPick={() => pick({ kind: "group", group: row.group.id })} stats={<GroupStats group={row.group} servers={servers} now={now} hover={held(row.id)} />} />
@@ -337,7 +336,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
         </CommandGroup>
       )}
       {(allShown || sourceRows.length > 0) && (
-        <CommandGroup heading={<Head title="Sources" />}>
+        <CommandGroup heading={<Head title={t("nav.sources")} />}>
           {allShown && (
             <AllOption all={allShown} chosen={onAll} onPick={() => pick(ALL)} list={list} servers={servers} stats={<GroupStats group={allShown} servers={servers} now={now} hover={held("all")} />} />
           )}
@@ -350,12 +349,12 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
       )}
       {list.state === "waiting" && <PendingOptions />}
       {offered.length > 0 && (
-        <CommandGroup heading={<Head title={SINGLE_SERVERS} />}>
+        <CommandGroup heading={<Head title={t("exit.singleServers")} />}>
           {drawn.map((s) => (
             <ServerOption key={s.id} server={s} source={sourceName(s)} chosen={value?.kind === "server" && value.server === s.id} disabled={serverStanding(s) === "unsupported"} onSelect={() => pick({ kind: "server", server: s.id })}>
               {serverStanding(s) !== "usable" ? <Quiet>{STANDING_WORDS[serverStanding(s)]}</Quiet> : (
                 <>
-                  {s.udp === "failed" && <Quiet className="shrink-0">UDP failed</Quiet>}
+                  {s.udp === "failed" && <Quiet className="shrink-0">{t("server.udpFailed")}</Quiet>}
                   <ServerStats server={s} now={now} hover={held(optionValue(s))} />
                 </>
               )}
@@ -369,7 +368,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
               setShowAll(true)
               setHighlighted(next ? optionValue(next) : "")
             }}>
-              Show all {matching.length} servers
+              {t("exit.showAllServers", { n: matching.length })}
             </CommandItem>
           )}
         </CommandGroup>
@@ -436,17 +435,19 @@ const noRepeat = (e: KeyEvent) => { if (e.key === "Enter" && e.repeat) e.prevent
  * the slot, in the order and the words of the timer's card on the tile. */
 function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert: SlotRevert; current: string; back: string; now: number; onKeep: () => void; onRevertNow: () => void }) {
   const left = timeLeft(revert.at, now)
+  const keepLabel = t("delete.keepCurrent", { exit: current })
+  const revertLabel = t("exit.revertTo", { back })
   /* In the menu a phone gets, Keep and Revert take a line of their own under how long is left, and a line each where they don't fit
    * side by side. */
   return (
     <div data-slot="timed-band" className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3 @max-[24rem]/menu:h-auto @max-[24rem]/menu:flex-col @max-[24rem]/menu:items-stretch @max-[24rem]/menu:py-2">
-      <span className="shrink-0 text-xs pointer-coarse:text-sm font-medium whitespace-nowrap tabular-nums" aria-label={`Temporary, reverts in ${left.heard}`}>Temporary · {left.shown} left</span>
+      <span className="shrink-0 text-xs pointer-coarse:text-sm font-medium whitespace-nowrap tabular-nums" aria-label={t("exit.temporaryAria", { left: left.heard })}>{t("exit.temporaryLeft", { left: left.shown })}</span>
       <span className="ml-auto flex min-w-0 items-center gap-1 @max-[24rem]/menu:ml-0 @max-[24rem]/menu:flex-wrap @max-[24rem]/menu:*:flex-auto">
-        <Button type="button" size="sm" variant="outline" className="min-w-0" title={`Keep ${current}`} onKeyDown={noRepeat} onClick={onKeep}>
-          <span className="truncate">Keep {current}</span>
+        <Button type="button" size="sm" variant="outline" className="min-w-0" title={keepLabel} onKeyDown={noRepeat} onClick={onKeep}>
+          <span className="truncate">{keepLabel}</span>
         </Button>
-        <Button type="button" size="sm" variant="secondary" className="min-w-0" title={`Revert to ${back}`} onKeyDown={noRepeat} onClick={onRevertNow}>
-          <Undo2Icon aria-hidden /><span className="truncate">Revert to {back}</span>
+        <Button type="button" size="sm" variant="secondary" className="min-w-0" title={revertLabel} onKeyDown={noRepeat} onClick={onRevertNow}>
+          <Undo2Icon aria-hidden /><span className="truncate">{revertLabel}</span>
         </Button>
       </span>
     </div>
@@ -456,10 +457,11 @@ function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert
 /** The line under a slot's menu that says how long its next pick holds: Switch for. A hold writes nothing: the pick after it does.
  * `hint` says where a pick for a while goes back to. */
 function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string | null; onHold: (hold: Hold) => void }) {
+  const label = t("exit.switchFor")
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 px-1.5 py-0.5 text-xs pointer-coarse:text-sm">
-      <Quiet className="shrink-0">Switch for</Quiet>
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label="Switch for" value={String(hold)} className="w-fit shrink-0"
+      <Quiet className="shrink-0">{label}</Quiet>
+      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={label} value={String(hold)} className="w-fit shrink-0"
         onValueChange={(value) => { const h = HOLDS.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
         {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
@@ -468,13 +470,13 @@ function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string |
   )
 }
 
-const holdName = (hold: Hold) => (hold === "always" ? "Always" : holdWords(hold))
+const holdName = (hold: Hold) => (hold === "always" ? t("exit.always") : holdWords(hold))
 
 /** Assigns an Exit: a route (on slots), a group, a source, All servers, one server, Direct or Block, which a proxy's menu leaves out.
  * A slot's tile passes `timed`: a footer then offers a pick for a while, and a band over the search, while one holds, Keep and the way
  * back. A pick of the Exit a timed switch returns to goes back now; of the Exit it is on, Always keeps it and a hold starts it again. */
 export function ExitMenu(props: ExitMenuProps) {
-  const { value, groups, servers, sources, routes = [], list, label, placeholder = "Select exit", busy = false, pending = false, variant = "outline", quietTrouble = false, className } = props
+  const { value, groups, servers, sources, routes = [], list, label, placeholder = t("exit.selectExit"), busy = false, pending = false, variant = "outline", quietTrouble = false, className } = props
   const failed = failureOf(list)
   const exits = useStandings()
   const trouble = exitTrouble(value, props, exits.standings)
@@ -494,8 +496,8 @@ export function ExitMenu(props: ExitMenuProps) {
           {value?.kind === "route" && <EntityMark kind="route" tone={tone} surface="card" />}{pool !== null && <EntityMark kind={pool} tone={tone} surface="card" />}
           {value?.kind === "server" && servers.get(value.server) && <Flag code={(servers.get(value.server) as ServerView).country.code} />}
           {value === null ? <Quiet className="truncate">{placeholder}</Quiet>
-            : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label="Loading server…" className="h-2 w-20 rounded-full" />
-            : value.kind === "server" && !servers.has(value.server) && failed ? <Unread words="Server unavailable" />
+            : value.kind === "server" && list.state === "waiting" ? <Skeleton aria-label={t("server.loadingServer")} className="h-2 w-20 rounded-full" />
+            : value.kind === "server" && !servers.has(value.server) && failed ? <Unread words={t("server.unavailable")} />
             : <span className="truncate" title={tone && trouble ? `${words(value)} · ${trouble.words}` : words(value)}>{words(value)}</span>}
         </span>
       </PickerTrigger>
@@ -517,7 +519,7 @@ function exitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [
     }
     case "group": return actionable(standings.get(`group:${value.group}`)?.troubles ?? [])
     case "source": return actionable(standings.get(`source:${value.source}`)?.troubles ?? [])
-    case "all": return builtIns.find((b) => b.id === "all")?.resolved.length === 0 ? { kind: "empty", tone: "bad", words: "No servers" } : null
+    case "all": return builtIns.find((b) => b.id === "all")?.resolved.length === 0 ? { kind: "empty", tone: "bad", words: t("common.noServers") } : null
     default: return null
   }
 }
@@ -554,12 +556,12 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
     else if (exit.kind !== "route") props.onChange(exit)
   }
   return (
-    <PickerList label="Exits" onKeyDown={() => setOpened(null)} onPointerDown={() => setOpened(null)}
+    <PickerList label={t("exit.exits")} onKeyDown={() => setOpened(null)} onPointerDown={() => setOpened(null)}
       header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
-      failed={failed && <FailedList what="Server list" read={failed} />}
+      failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
       empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
-      footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? `Pick an exit · then back to ${words(base)}` : null} />}>
+      footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? t("exit.timedHint", { base: words(base) }) : null} />}>
       <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
     </PickerList>
   )

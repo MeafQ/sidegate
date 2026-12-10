@@ -6,7 +6,8 @@ import { Fact, type Line } from "@/components/card"
 import type { Rating } from "@/lib/health"
 import type { Tone } from "@/lib/troubles"
 import type { ServerView, SlotView } from "@/lib/schema"
-import { msFigure } from "@/lib/format"
+import { msFigure, msUnit } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { slotDot, type SlotDotLook } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -54,7 +55,7 @@ export function DotMark({ look: { fill, words, pulse }, decorative = false }: { 
 }
 
 /** The card's name for a server the box draws from the daemon's word alone, since no pass vouches for it now. */
-export const LAST_KNOWN = "Last active server"
+export const lastKnownWords = () => t("status.lastActiveServer")
 
 /** A quiet fact: muted text. */
 export function Quiet({ children, className, title, "aria-label": label }: { children: ReactNode; className?: string; title?: string; "aria-label"?: string }) {
@@ -63,7 +64,7 @@ export function Quiet({ children, className, title, "aria-label": label }: { chi
 
 /** "25 / 35 ms" as a column draws it, with the p95 in `p95ClassName` so a narrow column can hide it. */
 export function PingFigures({ p50, p95, p95ClassName }: { p50: number; p95: number; p95ClassName?: string }) {
-  return <>{msFigure(p50)}<span className={p95ClassName}> / {msFigure(p95)}</span> ms</>
+  return <>{msFigure(p50)}<span className={p95ClassName}> / {msFigure(p95)}</span> {msUnit()}</>
 }
 
 /** A trouble's colour, in the heading and the list alike. */

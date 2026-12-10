@@ -17,6 +17,7 @@ import { BusyButton } from "@/components/commit"
 import { FaultIcon, Quiet, TONE_TEXT } from "@/components/status"
 import { ApiError } from "@/lib/api"
 import { httpStatus, timeoutWords } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import type { Tone } from "@/lib/troubles"
 import { focusLost, focusQuietly, usable, useHoldsKeys } from "@/lib/focus"
 import { cn } from "@/lib/utils"
@@ -42,8 +43,8 @@ export function Toolbar({ className, ...props }: ComponentProps<"div">) {
  * for the status the answer had, and for an answer the page can't read, that the page is out of date. Anything else is a bug in the
  * page: the reader gets a word and the console the error. */
 export function failedWords(error: unknown): string {
-  if (!(error instanceof ApiError)) return "Failed to load"
-  if (error.kind === "mismatch") return "Page out of date"
+  if (!(error instanceof ApiError)) return t("page.failedToLoad")
+  if (error.kind === "mismatch") return t("page.pageOutOfDate")
   return error.kind === "network" ? timeoutWords() : httpStatus(error.status)
 }
 
@@ -62,7 +63,7 @@ export function RetryRead({ error, retry, retrying, place }: { error: unknown; r
   const press = () => { if (key) pressedAt.set(key, place); retry() }
   return (
     <BusyButton size="sm" variant="outline" className="shrink-0" busy={retrying} spinning={spinning} icon={<RotateCcwIcon />} onClick={stale ? () => window.location.reload() : press}>
-      {stale ? "Reload" : "Retry"}
+      {stale ? t("page.reload") : t("commit.retry")}
     </BusyButton>
   )
 }
@@ -205,7 +206,7 @@ export function EmptyState({ icon, title, className, children }: { icon?: ReactN
 
 /** A list emptied by a search or filter: inside a popover (no `onClear`), muted "No match"; in a table or list (with `onClear`), a
  * centered shadcn `Empty` block with its clear button directly beneath. */
-export function NoMatch({ onClear, label = "Clear", title = "No match" }: { onClear?: () => void; label?: string; title?: string }) {
+export function NoMatch({ onClear, label = t("commit.clear"), title = t("page.noMatch") }: { onClear?: () => void; label?: string; title?: string }) {
   if (!onClear) {
     return (
       <span className="flex min-h-7 w-full items-center justify-between gap-2">

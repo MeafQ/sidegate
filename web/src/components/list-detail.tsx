@@ -24,6 +24,7 @@ import { SearchField } from "@/components/search-field"
 import { Quiet } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { count, counted, refreshWords, sliceFailureWords } from "@/lib/format"
+import { t, tp } from "@/lib/i18n"
 import { bucketLabel, bucketsOf, countWords, maskedUrl, refUses } from "@/lib/lists"
 import { catalogRead, listTextRead, useListUrl } from "@/lib/queries"
 import { countEntries, deeplinkWords, isDeeplink } from "@/lib/rule-text"
@@ -31,8 +32,6 @@ import type { CatalogTag, FeedView, ListId, MatchSourceInput, MatchSourceView, S
 import { requiredWords, refusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
-
-const many = (k: number, one: string) => `${count(k)} ${k === 1 ? one : `${one}s`}`
 
 /** A destination test's hit: the brand's tint, as its row's. */
 const HIT = "data-[hit]:bg-brand/8"
@@ -79,7 +78,7 @@ function textForm(list: MatchSourceView, text: { text: string; revision: number 
     print: () => null,
     shows: () => true,
     fieldOf: () => "text",
-    resentWhy: "changed since this Save",
+    resentWhy: t("source.changedSinceSave"),
     ownsNoAnswer: true,
   }
 }
@@ -104,20 +103,20 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
     <div data-slot="entries" className="flex min-w-0 flex-col gap-2" data-control={actions.list(list.id).control}>
       <Field className="gap-1.5">
         <div className="flex items-baseline justify-between gap-2">
-          <FieldLabel htmlFor={`${id}-text`}>Entries</FieldLabel>
+          <FieldLabel htmlFor={`${id}-text`}>{t("lists.entries")}</FieldLabel>
           {/* At rest its row says the count already; an edit's live count, or none, is the detail's own. */}
           {entries !== null && (form.dirty || entries === 0) && <Quiet className="tabular-nums">{counted(entries, "entry", "entries")}</Quiet>}
         </div>
         {failed && <ReadFailed {...failed} place="row" />}
-        {draft === null ? (!failed && <span role="status" aria-label="Loading entries…"><Skeleton className="h-40 w-full rounded-md" /></span>) : (
+        {draft === null ? (!failed && <span role="status" aria-label={t("lists.loadingEntries")}><Skeleton className="h-40 w-full rounded-md" /></span>) : (
           <InputGroup>
             <InputGroupTextarea id={`${id}-text`} className="read-only:text-muted-foreground max-h-80 min-h-40 font-mono" value={draft} spellCheck={false} readOnly={saving}
               aria-invalid={refused !== null || entries === 0 || undefined} aria-describedby={refused !== null || entries === 0 ? `${id}-text-error` : `${id}-text-hint`}
               onChange={(e) => form.edit({ text: e.target.value })} />
           </InputGroup>
         )}
-        {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? "A ruleset needs at least one entry"}</FieldError>
-          : <p id={`${id}-text-hint`} className="text-muted-foreground text-2xs pointer-coarse:text-xs">One domain (matches subdomains) or IPv4 CIDR per line</p>}
+        {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? t("lists.needsAtLeastOne")}</FieldError>
+          : <p id={`${id}-text-hint`} className="text-muted-foreground text-2xs pointer-coarse:text-xs">{t("lists.entryHint")}</p>}
       </Field>
       {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
       <div data-slot="entries-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -153,11 +152,11 @@ function feedForm(feed: FeedView): Form<FeedDraft, MatchSourceInput, MatchSource
     print: (field, value) => {
       if (field !== "refresh") return null
       const { seconds, paused } = value as Refresh
-      return `Refresh ${paused ? "off" : refreshWords(seconds)}`
+      return paused ? t("source.printRefreshOff") : t("source.printRefresh", { value: refreshWords(seconds) })
     },
     shows: () => true,
     fieldOf: (reason) => (reason === "badRefresh" ? "refresh" : "url"),
-    resentWhy: "changed since this Save",
+    resentWhy: t("source.changedSinceSave"),
     ownsNoAnswer: true,
   }
 }
@@ -254,40 +253,40 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
   const shown = found.slice(0, SHOWN_TAGS)
   return (
     <div data-slot="tags" className="flex min-w-0 flex-col gap-2">
-      {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>Pinned matches for</TestNote>}
+      {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>{t("lists.pinnedMatchesFor")}</TestNote>}
       <div className="flex min-w-0 items-center gap-2">
-        <SearchField value={search} onValueChange={setSearch} label="Search tags" placeholder="Search tags…" className="min-w-0 flex-1" />
-        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{count(found.length)} of {many(tags.length, "tag")}</Quiet>}
+        <SearchField value={search} onValueChange={setSearch} label={t("lists.searchTags")} placeholder={t("lists.searchTagsPlaceholder")} className="min-w-0 flex-1" />
+        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{t("server.shownOf", { shown: count(found.length), total: tp("count.tag", tags.length, { count: count(tags.length) }) })}</Quiet>}
       </div>
       {catalog.state === "failed" ? <ReadFailed {...catalog} place="row" />
-        : catalog.state === "waiting" ? <span role="status" aria-label="Loading tags…"><Skeleton className="h-40 w-full rounded-lg" /></span>
+        : catalog.state === "waiting" ? <span role="status" aria-label={t("lists.loadingTags")}><Skeleton className="h-40 w-full rounded-lg" /></span>
         : shown.length === 0 ? (
-          <div className="flex min-h-10 items-center rounded-lg border px-3">{text === "" ? <Quiet>No tags</Quiet> : <NoMatch onClear={() => setSearch("")} />}</div>
+          <div className="flex min-h-10 items-center rounded-lg border px-3">{text === "" ? <Quiet>{t("lists.noTags")}</Quiet> : <NoMatch onClear={() => setSearch("")} />}</div>
         ) : (
           <div data-slot="tags-frame" className="max-h-80 overflow-y-auto rounded-lg border">
             <Table className="table-fixed">
               <colgroup><col /><col className="w-20 @row/main:w-28" /><col className="w-[28%] @row/main:w-[32%]" /></colgroup>
-              <TableHeader className="bg-background sticky top-0 z-10"><TableRow><TableHead>Tag</TableHead><TableHead className="text-right">Entries</TableHead><TableHead>Used by</TableHead></TableRow></TableHeader>
+              <TableHeader className="bg-background sticky top-0 z-10"><TableRow><TableHead>{t("lists.col.tag")}</TableHead><TableHead className="text-right">{t("lists.entries")}</TableHead><TableHead>{t("entity.usedBy")}</TableHead></TableRow></TableHeader>
               <TableBody>
-                {shown.map((t) => (
-                  <TableRow key={t.name} data-tag={t.name} data-hit={hit.has(t.name) || undefined} className={HIT}>
+                {shown.map((tag) => (
+                  <TableRow key={tag.name} data-tag={tag.name} data-hit={hit.has(tag.name) || undefined} className={HIT}>
                     <TableCell className="whitespace-normal">
                       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="min-w-0 truncate font-mono" title={t.name}>{t.name}</span>
-                        {t.failure !== null && <Flag tone={sliceTone(t)}>{sliceFailureWords(t.failure)}</Flag>}
+                        <span className="min-w-0 truncate font-mono" title={tag.name}>{tag.name}</span>
+                        {tag.failure !== null && <Flag tone={sliceTone(tag)}>{sliceFailureWords(tag.failure)}</Flag>}
                       </span>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {t.domains + t.ips > 0 ? countWords(t) : <Quiet>—</Quiet>}
+                      {tag.domains + tag.ips > 0 ? countWords(tag) : <Quiet>—</Quiet>}
                     </TableCell>
-                    <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: t.name }, view.routes), view)} /></TableCell>
+                    <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: tag.name }, view.routes), view)} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
           </div>
         )}
-      {found.length > SHOWN_TAGS && <Quiet className="text-2xs pointer-coarse:text-xs">Showing {SHOWN_TAGS} of {count(found.length)} · search to narrow</Quiet>}
+      {found.length > SHOWN_TAGS && <Quiet className="text-2xs pointer-coarse:text-xs">{t("lists.showingOf", { shown: SHOWN_TAGS, total: count(found.length) })}</Quiet>}
     </div>
   )
 }
@@ -297,7 +296,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
 /** "743 domains", "36,912 IPs", "12 domains · 3 IPs", "0": a list's entries in their own units. */
 function bucketWords({ domains, ips }: Pick<SliceView, "domains" | "ips">): string {
   if (domains === 0 && ips === 0) return "0"
-  const words = [domains > 0 && many(domains, "domain"), ips > 0 && `${count(ips)} ${ips === 1 ? "IP" : "IPs"}`].filter(Boolean)
+  const words = [domains > 0 && tp("count.domain", domains, { count: count(domains) }), ips > 0 && tp("count.ip", ips, { count: count(ips) })].filter(Boolean)
   return words.join(" · ")
 }
 
@@ -305,12 +304,12 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
   const buckets = bucketsOf(list)
   return (
     <div data-slot="profile" className="flex min-w-0 flex-col gap-2">
-      {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>Matches</TestNote>}
-      {buckets.length === 0 ? <Quiet>No rulesets yet</Quiet> : (
+      {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>{t("lists.matches")}</TestNote>}
+      {buckets.length === 0 ? <Quiet>{t("lists.noRulesetsYet")}</Quiet> : (
         <div className="overflow-hidden rounded-lg border">
           <Table className="table-fixed">
             <colgroup><col /><col className="w-24 @row/main:w-36" /><col className="w-[26%] @row/main:w-[32%]" /></colgroup>
-            <TableHeader><TableRow><TableHead>Ruleset</TableHead><TableHead className="text-right">Entries</TableHead><TableHead>Used by</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>{t("lists.col.ruleset")}</TableHead><TableHead className="text-right">{t("lists.entries")}</TableHead><TableHead>{t("entity.usedBy")}</TableHead></TableRow></TableHeader>
             <TableBody>
               {buckets.map((b) => (
                 <TableRow key={b.slice} data-slice={b.slice} data-hit={hit.has(b.slice) || undefined} className={HIT}>

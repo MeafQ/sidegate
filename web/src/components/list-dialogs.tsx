@@ -22,6 +22,7 @@ import { asked, type Asked } from "@/components/source-heading"
 import { ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords } from "@/lib/api"
 import { counted, DEFAULT_REFRESH } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { fitName, listNameTaken, nameTooLong, subscriptionHosts, urlName } from "@/lib/lists"
 import { pastedName, readRuleText } from "@/lib/rule-text"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type ListInspection, type ListRead, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
@@ -35,17 +36,17 @@ export const everyOf = ({ seconds, paused }: Refresh): Refresh => ({ seconds: se
 
 /** Formats and limits, as Add says them; a pasted list's editor, `manual`, says only what pasted entries take. */
 export const Limits = ({ manual = false }: { manual?: boolean }) => (
-  <Fact label="Formats & limits" lines={manual ? [
-    { name: "Limit", words: "250,000 entries per ruleset" },
-    { name: "Format", words: "One domain (matches subdomains) or IPv4 CIDR per line" },
+  <Fact label={t("lists.formatsAndLimits")} lines={manual ? [
+    { name: t("lists.limit"), words: t("lists.limitValue") },
+    { name: t("lists.format"), words: t("lists.entryHint") },
   ] : [
-    { name: "Limit", words: "250,000 entries per ruleset" },
-    { name: "Formats", words: "Plain, Clash/Mihomo YAML or .mrs, Surge, AdGuard, hosts, sing-box JSON or .srs" },
-    { name: "Bundles", words: "geosite.dat, geoip.dat: one feed; a route loads each tag it refers to" },
-    { name: "Profiles", words: "Happ or INCY routing profile JSON: one feed of its rulesets, refreshed together" },
+    { name: t("lists.limit"), words: t("lists.limitValue") },
+    { name: t("lists.formats"), words: t("lists.formatsValue") },
+    { name: t("lists.bundles"), words: t("lists.bundlesValue") },
+    { name: t("lists.profiles"), words: t("lists.profilesValue") },
   ]} className="text-muted-foreground hover:text-foreground -my-1.5 w-fit flex-row items-center gap-1">
     <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
-    <span>Formats &amp; limits</span>
+    <span>{t("lists.formatsAndLimits")}</span>
   </Fact>
 )
 
@@ -54,7 +55,7 @@ function NameField({ id, value, disabled, error, onChange, inputRef }: {
 }) {
   return (
     <Field>
-      <FieldLabel htmlFor={id}>Name</FieldLabel>
+      <FieldLabel htmlFor={id}>{t("server.col.name")}</FieldLabel>
       <Input ref={inputRef} id={id} className="read-only:text-muted-foreground" maxLength={MAX_NAME_LENGTH} value={value} readOnly={disabled} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? `${id}-error` : undefined}
         onChange={(e) => onChange(e.target.value)} />
       {error !== null && <FieldError id={`${id}-error`}>{error}</FieldError>}
@@ -101,7 +102,7 @@ function useInspection(url: string | null): { inspection: Inspection; retry: () 
       api.inspectList({ url }, controller.signal).then(
         (found) => { if (!controller.signal.aborted) setResult({ run, inspection: { kind: "read", found } }) },
         (error: unknown) => {
-          if (!controller.signal.aborted) setResult({ run, inspection: { kind: "failed", words: error instanceof ApiError ? errorWords(error) : "Inspect failed" } })
+          if (!controller.signal.aborted) setResult({ run, inspection: { kind: "failed", words: error instanceof ApiError ? errorWords(error) : t("lists.inspectFailed") } })
         },
       )
     }, SETTLE_MS)
@@ -124,9 +125,9 @@ const existingOf = (inspection: Inspection) => (inspection.kind === "read" && in
 /** What a read URL holds, in words. */
 function readWords(read: ListRead): string {
   switch (read.format) {
-    case "single": return `Single ruleset · ${counted(read.entries.domains + read.entries.ips, "entry", "entries")}`
-    case "profile": return `Profile · ${read.profile.name.trim() || "Unnamed"} · ${counted(read.profile.buckets.length, "ruleset")}`
-    default: return `${read.format} bundle · ${counted(read.tags.length, "tag")}`
+    case "single": return t("lists.readSingle", { entries: counted(read.entries.domains + read.entries.ips, "entry", "entries") })
+    case "profile": return t("lists.readProfile", { name: read.profile.name.trim() || t("feed.unnamed"), rulesets: counted(read.profile.buckets.length, "ruleset") })
+    default: return t("lists.readBundle", { format: read.format, tags: counted(read.tags.length, "tag") })
   }
 }
 
@@ -152,7 +153,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   const action = actions.addList(opening)
   const adding = useControl(action)
   /* What the toast names the add by, the name as typed, read at the press. */
-  const said = { what: "Ruleset" }
+  const said = { what: t("lists.ruleset") }
   const form = useForm<AddDraft, MatchSourceInput, MatchSourceView>({
     action: action as Action<MatchSourceInput, MatchSourceView>,
     get what() { return said.what }, blank: BLANK_ADD,
@@ -169,7 +170,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   const hosts = subscriptionHosts(view.sources)
   const suggested = fitName(url === null ? pastedName(draft.text) : read?.format === "profile" && read.profile.name.trim() !== "" ? read.profile.name.trim() : urlName(url, hosts))
   const name = draft.name ?? suggested
-  said.what = name.trim() || "Ruleset"
+  said.what = name.trim() || t("lists.ruleset")
   function body(d: AddDraft): MatchSourceInput {
     const named = (d.name ?? suggested).trim()
     if (url === null) return { kind: "manual", name: named, text: d.text }
@@ -217,7 +218,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
   const status = (() => {
     if (textError !== null) return <FieldError id={`${f}-text-error`} className={line}><span className="min-w-0 [overflow-wrap:anywhere]">{textError}</span></FieldError>
     if (url !== null && (inspection.kind === "failed" || (inspection.kind === "running" && inspection.retrying !== null))) {
-      const words = `Couldn't read the URL: ${inspection.kind === "failed" ? inspection.words : inspection.retrying}`
+      const words = t("lists.couldntReadUrl", { why: inspection.kind === "failed" ? inspection.words : inspection.retrying ?? "" })
       return (
         <FieldError className={line}>
           <ToneNote tone="bad"><span className="min-w-0 [overflow-wrap:anywhere]">{words}</span></ToneNote>
@@ -225,18 +226,18 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
         </FieldError>
       )
     }
-    if (url !== null && inspection.kind === "running") return <span role="status" className={cn(line, "text-muted-foreground gap-1.5")}><Spinner aria-hidden />Reading the URL…</span>
-    if (existing !== null) return <ToneNote tone="warn" className={line}><span className="truncate">Already added as {existing.name}</span></ToneNote>
-    const words = read !== null ? readWords(read) : typed.kind === "pasted" ? `Pasted · ${counted(typed.entries, "entry", "entries")}` : null
+    if (url !== null && inspection.kind === "running") return <span role="status" className={cn(line, "text-muted-foreground gap-1.5")}><Spinner aria-hidden />{t("lists.readingUrl")}</span>
+    if (existing !== null) return <ToneNote tone="warn" className={line}><span className="truncate">{t("refusal.alreadyAddedAs", { name: existing.name })}</span></ToneNote>
+    const words = read !== null ? readWords(read) : typed.kind === "pasted" ? t("lists.pastedEntries", { entries: counted(typed.entries, "entry", "entries") }) : null
     return <span role="status" className={cn(line, "text-muted-foreground")}>{words !== null && <span>{words}</span>}</span>
   })()
 
   return (
-    <FormDialog title="Add ruleset" description="A URL of a plain-text ruleset, a geosite/geoip bundle, or a routing profile; or entries pasted, one per line" held={out} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
+    <FormDialog title={t("lists.addTitle")} description={t("lists.addDescription")} held={out} dirty={form.dirty} onClose={() => { form.discard(); onClose() }}>
       <div data-slot="add-list" className="flex min-w-0 flex-col gap-4" data-control={action.control}>
         <FieldGroup className="gap-4">
           <Field className="gap-1.5">
-            <FieldLabel htmlFor={`${f}-text`}>URL or entries</FieldLabel>
+            <FieldLabel htmlFor={`${f}-text`}>{t("lists.urlOrEntries")}</FieldLabel>
             <InputGroup className="relative">
               <InputGroupTextarea ref={field} id={`${f}-text`} className="read-only:text-muted-foreground field-sizing-fixed h-28 min-h-0 overflow-y-auto pr-10 font-mono" value={draft.text}
                 placeholder={"https://…\nexample.com\n1.1.1.1/32"} spellCheck={false} readOnly={out}
@@ -248,7 +249,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
           </Field>
           {existing !== null ? (
             <Button size="sm" variant="outline" className="w-fit" onClick={() => { form.discard(); onClose(); onOpenExisting(existing.existingSourceId) }}>
-              Open {existing.name}<ChevronRightIcon />
+              {t("slots.openRoute", { name: existing.name })}<ChevronRightIcon />
             </Button>
           ) : (
             <>
@@ -260,7 +261,7 @@ export function AddListDialog({ opening, view, onClose, onAdded, onOpenExisting 
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <div data-slot="add-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
           <span className="mr-auto"><Limits /></span>
-          <DraftActions closes busy={out} slow={form.slow} canSave={can} discardLabel="Cancel" saveLabel="Add" onSave={press} />
+          <DraftActions closes busy={out} slow={form.slow} canSave={can} discardLabel={t("commit.cancel")} saveLabel={t("commit.add")} onSave={press} />
         </div>
       </div>
     </FormDialog>

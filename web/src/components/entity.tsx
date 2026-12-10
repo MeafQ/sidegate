@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
+import { t } from "@/lib/i18n"
 import { exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type PoolKind, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
@@ -89,12 +90,12 @@ export function UseLink({ use, wrap = false, aligned = false, surface = "page", 
     case "client": return (
       <>
         <TextLink asChild className={cn(LINK, className)}>
-          <Link to="/" state={revealing(use.id)} onClick={onFollow} title={use.reverts ? `${use.name} reverts to this after its timed switch` : use.name}>
+          <Link to="/" state={revealing(use.id)} onClick={onFollow} title={use.reverts ? t("delete.revertsTitle", { name: use.name }) : use.name}>
             {aligned ? <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span> : <DotMark look={use.dot} decorative />}
             <LinkWords className={nameFit(wrap)}>{use.name}</LinkWords>
           </Link>
         </TextLink>
-        {use.reverts && <span className="ml-1.5 shrink-0">(reverts)</span>}
+        {use.reverts && <span className="ml-1.5 shrink-0">{t("entity.reverts")}</span>}
       </>
     )
     case "route": {
@@ -171,7 +172,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
   uses: readonly Use[]; lead: readonly Use[]; more: number; dense: boolean; open: boolean; onOpenChange: (open: boolean) => void; onFollow?: () => void
 }) {
   const visible = `${lead.map(usageWords).join(" ")} +${more}`
-  const label = `Used by ${visible}: ${uses.map(usageWords).join(", ")}`
+  const label = t("entity.usedByMore", { visible, all: uses.map(usageWords).join(", ") })
   return (
     <span className="flex max-w-full min-w-0" onClick={(e) => e.stopPropagation()}>
       <Popover open={open} onOpenChange={onOpenChange}>
@@ -186,7 +187,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
                     <UseMark use={u} aligned={false} />
                     <span className="min-w-0 truncate">{u.name}</span>
                     {u.kind === "route" && u.rule && <span className="text-muted-foreground shrink-0 whitespace-nowrap tabular-nums">{u.rule.n === null ? `· ${ruleWordsOf(u.rule)}` : ruleWordsOf(u.rule)}</span>}
-                    {u.kind === "client" && u.reverts && <span className="text-muted-foreground shrink-0">(reverts)</span>}
+                    {u.kind === "client" && u.reverts && <span className="text-muted-foreground shrink-0">{t("entity.reverts")}</span>}
                   </span>
                   {i < lead.length - 1 && " "}
                 </span>
@@ -198,7 +199,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
             </span>
           </button>
         </PopoverTrigger>
-        <PopoverContent align="start" aria-label={`Used by ${uses.length}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
+        <PopoverContent align="start" aria-label={t("entity.usedByCount", { n: uses.length })} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
           <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
             {uses.map((u, i) => (
               <li key={usageKey(u, i)} className="min-w-0">
@@ -245,7 +246,7 @@ function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boo
     if (u.kind === "client" && u.reverts) {
       const rev = document.createElement("span")
       rev.className = "shrink-0"
-      rev.textContent = "(reverts)"
+      rev.textContent = t("entity.reverts")
       el.append(rev)
     }
     probe.append(el)
@@ -320,7 +321,7 @@ function SingleLineUseRun({ uses, dense = false, onFollow, className }: {
 }
 
 /** "Used by" before a run, as tall as a link so it stands level with the run's first line. */
-const UsedByLabel = () => <span className="flex min-h-6 shrink-0 items-center pointer-coarse:min-h-7">Used by</span>
+const UsedByLabel = () => <span className="flex min-h-6 shrink-0 items-center pointer-coarse:min-h-7">{t("entity.usedBy")}</span>
 
 /** What takes a thing, the app's one Used by: "Used by" and its run under a heading or in a card (`labelled`), else the run alone, as
  * a table's cell is, a muted dash while nothing takes it. Labelled and empty, nothing. Unless `wrap` is set (inside already-expanded
@@ -351,7 +352,7 @@ export function CarryGroups({ groups, surface = "page", onFollow }: { groups: re
         <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-2.5 pointer-coarse:py-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <UseLink use={g.parent} wrap aligned surface={surface} onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
-            {g.through.length > 0 && <Quiet className="text-2xs pointer-coarse:text-xs">active for</Quiet>}
+            {g.through.length > 0 && <Quiet className="text-2xs pointer-coarse:text-xs">{t("entity.activeFor")}</Quiet>}
           </span>
           {g.through.length > 0 && (
             <span className="pl-5">

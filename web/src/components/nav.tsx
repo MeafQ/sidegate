@@ -17,6 +17,8 @@ import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
+import { t } from "@/lib/i18n"
+import { useLocale } from "@/lib/use-locale"
 import { announcementOf, groupState, listsTrouble, saysEmpty, sidebarTroubles, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble, type Week } from "@/lib/troubles"
 import { scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
@@ -73,6 +75,7 @@ function standing(row: Exitable, servers: Map<ServerView["id"], ServerView> | nu
 /** Every source's and group's standing, by its row's id, from one read of the week: the list, the Menu button and the Exit menu
  * draw this one result. */
 export function useStandings() {
+  const [locale] = useLocale()
   const exitables = useExitables()
   const now = useNow()
   const week = useWeekRead().answer
@@ -82,9 +85,10 @@ export function useStandings() {
   const buckets = week?.buckets ?? null
   const at = week?.at ?? 0
   const standings = useMemo(() => {
+    void locale
     const weeks = buckets ? new Map(rows.filter((r) => r.kind === "source").map((r) => [r.id, weekOf(buckets, r.source, at)])) : null
     return new Map(rows.map((row) => [row.id, standing(row, read ? index : null, weeks?.get(row.id) ?? null, now)]))
-  }, [rows, index, read, buckets, at, now])
+  }, [rows, index, read, buckets, at, now, locale])
   return { ...exitables, standings }
 }
 
@@ -139,7 +143,7 @@ const MEDIA = "h-[1.625em] self-start [&_svg:not([class*='size-'])]:size-3.5"
 /** An unread provider announcement cue on a source's sidebar row: a bare muted megaphone beside the name, apart from its count,
  * so it never reads as the count's unit nor collides with red/amber outage dots. Mirrors `UpdateMark`: `role="img"` + `aria-label`, no native `title` inside the nav link. */
 const AnnouncementMark = () => (
-  <span data-slot="announcement-mark" role="img" aria-label="New provider message" className="text-muted-foreground inline-flex shrink-0 items-center">
+  <span data-slot="announcement-mark" role="img" aria-label={t("nav.newProviderMessage")} className="text-muted-foreground inline-flex shrink-0 items-center">
     <MegaphoneIcon aria-hidden className="size-3.5" />
   </span>
 )
@@ -187,10 +191,10 @@ const CountSpinner = () => <Spinner role={undefined} aria-label={undefined} aria
 function ListWaiting({ failed }: { failed: boolean }) {
   return (
     <>
-      <ListItem to="/servers" at={false} label="All servers" count={failed ? "failed" : "pending"} media={<EntityIcon kind="all" />} />
+      <ListItem to="/servers" at={false} label={t("nav.allServers")} count={failed ? "failed" : "pending"} media={<EntityIcon kind="all" />} />
       {!failed && (
         <div className="flex flex-col gap-0.5">
-          <Quiet className="px-2 pb-1">Sources</Quiet>
+          <Quiet className="px-2 pb-1">{t("nav.sources")}</Quiet>
           {["w-20", "w-28", "w-16"].map((width) => (
             <Item key={width} size="xs" data-slot="list-waiting" aria-hidden>
               <ItemMedia className={MEDIA}><RatingMark rating="none" /></ItemMedia>
@@ -237,24 +241,24 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
     </div>
   )
   return (
-    <nav aria-label="Main" className="flex h-full min-h-0 flex-col gap-3 p-2 text-xs/relaxed pointer-coarse:text-sm/relaxed">
+    <nav aria-label={t("nav.main")} className="flex h-full min-h-0 flex-col gap-3 p-2 text-xs/relaxed pointer-coarse:text-sm/relaxed">
       <Link to="/" className="focus-visible:ring-ring flex items-center gap-2 rounded-md px-2 pt-1.5 pb-1 outline-none focus-visible:ring-2 focus-visible:ring-inset">
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>
       </Link>
-      <ListItem to="/" at={pathname === "/"} label="Dashboard" media={<EntityIcon kind="dashboard" tone={troubleTone(board)} surface="sidebar" />} troubles={sidebarTroubles(board)} rating={troubleRating(board)} />
+      <ListItem to="/" at={pathname === "/"} label={t("nav.dashboard")} media={<EntityIcon kind="dashboard" tone={troubleTone(board)} surface="sidebar" />} troubles={sidebarTroubles(board)} rating={troubleRating(board)} />
       {/* The scrollbar floats over the list and takes no room, so a row here is as wide as Dashboard. The margin and padding leave
           room for a focused entry's ring, and the block display lets a long name be cut where the scroller's table would grow. */}
       <ScrollArea ref={list} style={{ ["--edges" as string]: mask }} className="-mx-2 -my-1 min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]]:[mask-image:var(--edges)] [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div className="flex flex-col gap-3 px-2 py-1">
           {!view.data ? <ListWaiting failed={viewFailed} /> : (
             <>
-              <ListItem to="/servers" at={pathname === "/servers"} label="All servers" count={listed(all.length)} media={<EntityIcon kind="all" />} />
-              {section("Sources", sources)}
-              {section("Groups", groups)}
+              <ListItem to="/servers" at={pathname === "/servers"} label={t("nav.allServers")} count={listed(all.length)} media={<EntityIcon kind="all" />} />
+              {section(t("nav.sources"), sources)}
+              {section(t("nav.groups"), groups)}
               {routes.length > 0 && (
                 <div className="flex flex-col gap-0.5">
-                  <Quiet className="px-2 pb-1">Routes</Quiet>
+                  <Quiet className="px-2 pb-1">{t("nav.routes")}</Quiet>
                   {routes.map((sr) => {
                     const to = routeAt(sr.id)
                     const troubles = routeTroubles(sr, view.data)
@@ -269,18 +273,18 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
       {/* Add stands under the list, never scrolled away. It is a menu trigger, not a page link, so it never highlights as current. */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" disabled={!view.data} className="w-full"><PlusIcon />Add<ChevronDownIcon /></Button>
+          <Button variant="outline" disabled={!view.data} className="w-full"><PlusIcon />{t("nav.add")}<ChevronDownIcon /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" onCloseAutoFocus={(e) => { if (draftTo.current) { e.preventDefault(); navigate(draftTo.current, { state: { inApp: true } }) } draftTo.current = null }}>
-          <DropdownMenuItem onSelect={onAdd}><PlusIcon />Source</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_GROUP }}><EntityIcon kind="group" />Group</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_ROUTE }}><EntityIcon kind="route" />Route</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onAdd}><PlusIcon />{t("nav.addSource")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_GROUP }}><EntityIcon kind="group" />{t("nav.addGroup")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => { draftTo.current = NEW_ROUTE }}><EntityIcon kind="route" />{t("nav.addRoute")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <div className="flex flex-col gap-0.5">
-        <ListItem to={LISTS} at={listsAt} label="Rulesets" count={view.data?.lists.length || undefined} media={<EntityIcon kind="rulesets" tone={troubleTone(lists)} surface="sidebar" />} troubles={sidebarTroubles(lists)} rating={troubleRating(lists)} />
-        <ListItem to="/events" at={pathname === "/events"} label="Events" media={<ActivityIcon />} />
-        <ListItem to="/settings" at={pathname === "/settings"} label="Settings" media={<SettingsIcon />} offered={offered?.version} />
+        <ListItem to={LISTS} at={listsAt} label={t("nav.rulesets")} count={view.data?.lists.length || undefined} media={<EntityIcon kind="rulesets" tone={troubleTone(lists)} surface="sidebar" />} troubles={sidebarTroubles(lists)} rating={troubleRating(lists)} />
+        <ListItem to="/events" at={pathname === "/events"} label={t("nav.events")} media={<ActivityIcon />} />
+        <ListItem to="/settings" at={pathname === "/settings"} label={t("nav.settings")} media={<SettingsIcon />} offered={offered?.version} />
       </div>
     </nav>
   )

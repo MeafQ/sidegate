@@ -11,6 +11,7 @@ import { FaultIcon, Quiet, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { updateRead } from "@/lib/queries"
 import { standingOf, type Ended, type Offer, type Standing } from "@/lib/update"
 import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils"
 /** A newer release is offered, on what leads to it: the picture Update's button has, in brand purple so an available release
  * stands out clearly without reading as an error, warning, or live status dot. */
 export const UpdateMark = ({ version, className }: { version: string; className?: string }) =>
-  <CircleArrowUpIcon role="img" aria-label={`Update to ${version}`} className={cn("text-brand size-3.5 shrink-0", className)} />
+  <CircleArrowUpIcon role="img" aria-label={t("update.markLabel", { version })} className={cn("text-brand size-3.5 shrink-0", className)} />
 
 /** A version's place while what says it is on its way. */
 export const VersionWaiting = () => <span className="flex h-[1.625em] items-center"><Skeleton className="h-2 w-12 rounded-full" /></span>
@@ -30,7 +31,7 @@ export const VersionWaiting = () => <span className="flex h-[1.625em] items-cent
 export function VersionLine({ running, next, heard }: { running: string; next: string; heard: string }) {
   return (
     <span className="flex items-center gap-1.5 tabular-nums">
-      <span><span className="sr-only">Running </span>{running}</span>
+      <span><span className="sr-only">{t("update.runningSr")}</span>{running}</span>
       <ArrowRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
       <Quiet><span className="sr-only">{heard}</span>{next}</Quiet>
     </span>
@@ -43,12 +44,12 @@ function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdat
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <AlertDialogContent onCloseAutoFocus={(e) => { e.preventDefault(); onClosed() }}>
         <AlertDialogHeader>
-          <AlertDialogTitle>{`Update to ${offer.version}?`}</AlertDialogTitle>
-          {offer.restartsCore && <AlertDialogDescription>All clients will disconnect briefly.</AlertDialogDescription>}
+          <AlertDialogTitle>{t("update.confirmTitle", { version: offer.version })}</AlertDialogTitle>
+          {offer.restartsCore && <AlertDialogDescription>{t("update.confirmDisconnect")}</AlertDialogDescription>}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onUpdate}>Update</AlertDialogAction>
+          <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>
+          <AlertDialogAction onClick={onUpdate}>{t("update.action")}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -59,9 +60,9 @@ function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdat
  * card is the words, with the fix there is: Retry, which asks again, or the guide to the recovery over SSH. */
 function EndedMark({ ended, guide, onRetry }: { ended: Ended; guide: string | null; onRetry: (() => void) | null }) {
   const action = ended.kind === "recovery" && guide !== null
-    ? <Button asChild size="sm" variant="outline" className="shrink-0"><ExternalLink href={guide} label="Open recovery guide">Recovery guide</ExternalLink></Button>
+    ? <Button asChild size="sm" variant="outline" className="shrink-0"><ExternalLink href={guide} label={t("update.openRecoveryGuide")}>{t("update.recoveryGuide")}</ExternalLink></Button>
     : onRetry && <RetryButton onClick={onRetry} />
-  return <Cross what="Update" words={ended.words} action={action ?? undefined} tone={ended.kind === "interrupted" ? "warn" : ended.kind === "recovery" ? "bad" : undefined} className="min-w-7 justify-center" />
+  return <Cross what={t("update.action")} words={ended.words} action={action ?? undefined} tone={ended.kind === "interrupted" ? "warn" : ended.kind === "recovery" ? "bad" : undefined} className="min-w-7 justify-center" />
 }
 
 /** Why the last check learned nothing, beside Check, whose press is its fix. */
@@ -69,7 +70,7 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
   const now = useNow()
   const age = at && ago(at, now)
   return (
-    <Fact label={`Check for updates: ${[words, age].filter(Boolean).join(", ")}`} cue="box" className="text-muted-foreground min-w-7 items-center justify-center"
+    <Fact label={t("update.checkForUpdates", { details: [words, age].filter(Boolean).join(", ") })} cue="box" className="text-muted-foreground min-w-7 items-center justify-center"
       lines={[{ words, drawn: <Quiet>{words}</Quiet> }, ...(age ? [ageLine(age, age)] : [])]}>
       <FaultIcon tone="warn" muted />
     </Fact>
@@ -82,9 +83,9 @@ function Check({ keys, unchecked }: { keys: ReturnType<typeof useHoldsKeys>; unc
   const check = useCheck()
   return (
     <>
-      {check.upToDate && <span role="status" className="text-muted-foreground text-xs pointer-coarse:text-sm">Up to date</span>}
+      {check.upToDate && <span role="status" className="text-muted-foreground text-xs pointer-coarse:text-sm">{t("update.upToDate")}</span>}
       {unchecked && <Unchecked {...unchecked} />}
-      <BusyButton variant="outline" size="sm" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys}>Check</BusyButton>
+      <BusyButton variant="outline" size="sm" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys}>{t("update.check")}</BusyButton>
     </>
   )
 }
@@ -118,21 +119,21 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
     <>
       <div data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex flex-col gap-(--card-spacing)">
         <CardHeader className="items-center">
-          <CardTitle>Updates</CardTitle>
+          <CardTitle>{t("update.title")}</CardTitle>
           <CardAction ref={actionsRef} className="flex min-h-7 flex-wrap items-center justify-end gap-2">
             {press?.kind === "check" && <Check keys={checkKeys} unchecked={press.unchecked} />}
             {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
             {drawn === "update" && (
-              <BusyButton ref={updateButton} icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>Update</BusyButton>
+              <BusyButton ref={updateButton} icon={<CircleArrowUpIcon />} busy={pending} disabled={ask === null} onClick={ask ?? undefined}>{t("update.action")}</BusyButton>
             )}
           </CardAction>
         </CardHeader>
         {to && (
           <div className="bg-muted/50 mx-(--card-spacing) flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
-            <VersionLine running={version} next={to.version} heard=", newer " />
+            <VersionLine running={version} next={to.version} heard={t("update.newerSr")} />
             {to.notes && (
               <Button asChild size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 h-6 px-1.5 text-xs">
-                <ExternalLink href={to.notes} label={`Release notes for ${to.version}`}>Release notes</ExternalLink>
+                <ExternalLink href={to.notes} label={t("update.releaseNotesFor", { version: to.version })}>{t("update.releaseNotes")}</ExternalLink>
               </Button>
             )}
           </div>
@@ -158,7 +159,7 @@ export function UpdatesCard({ automatic }: { automatic: ReactNode }) {
       {update.state === "read" ? (
         <UpdatesHeader standing={standingOf(update.data)} />
       ) : (
-        <CardHeader className="items-center"><CardTitle>Updates</CardTitle></CardHeader>
+        <CardHeader className="items-center"><CardTitle>{t("update.title")}</CardTitle></CardHeader>
       )}
       <CardContent>{automatic}</CardContent>
     </Card>
@@ -169,5 +170,5 @@ export function UpdatesCard({ automatic }: { automatic: ReactNode }) {
 export function SidegateVersion() {
   const update = useRead(updateRead)
   if (update.state === "read") return <span className="tabular-nums">{update.data.version}</span>
-  return update.state === "failed" ? <Unread words="Version unavailable" /> : <VersionWaiting />
+  return update.state === "failed" ? <Unread words={t("update.versionUnavailable")} /> : <VersionWaiting />
 }

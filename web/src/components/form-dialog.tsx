@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DiscardDialog } from "@/components/discard-dialog"
 import { fingerPointer, focusBack, focusQuietly, openerOf } from "@/lib/focus"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 const FIELDS = "input:not([type=hidden]), textarea, select, [role=combobox]"
@@ -74,7 +75,7 @@ export function FormDialog({ title, description, described = false, held, dirty 
       <DialogContent ref={content} showCloseButton={!held} onOpenAutoFocus={quietOpen} onEscapeKeyDown={stay} onInteractOutside={stay} onCloseAutoFocus={backToOpener}
         onFocus={(e) => { if (e.target instanceof HTMLElement && e.target.matches(FIELDS)) lastField.current = e.target }}
         className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl", className)}>
-        {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">Close</span></Button>}
+        {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">{t("commit.close")}</span></Button>}
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className={cn(!described && "sr-only")}>{description}</DialogDescription>

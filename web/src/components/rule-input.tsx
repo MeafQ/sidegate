@@ -17,6 +17,7 @@ import { CLOSING_TAKES_NOTHING, ListSearch, Menu, menuKeyHandOff, PickerItem, ta
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { coreEntry, inlineRoom, itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
+import { t } from "@/lib/i18n"
 import { countWords, entryKind, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, splitEntries, typedEntry, type RefKind } from "@/lib/lists"
 import { catalogRead } from "@/lib/queries"
 import { MAX_INLINE_ENTRIES, type MatchSourceView, type SliceRef } from "@/lib/schema"
@@ -51,10 +52,8 @@ type Row = { value: string; ref: SliceRef; label: string; meta: string; tone: "w
 /** A matched row: the winning rule's in the brand's edge, a shadowed rule's in a firmer one. */
 const LIT_ROW = { won: "ring-1 ring-inset ring-brand", shadowed: "ring-1 ring-inset ring-foreground/30" } as const
 
-const ALREADY = "Already in this rule"
-
 /** What a row of the list says of a ref the route already holds in another rule. */
-const heldWords = (held: Held): string | null => (held.kind === "elsewhere" ? `In rule ${held.n}` : null)
+const heldWords = (held: Held): string | null => (held.kind === "elsewhere" ? t("rule.inRuleN", { n: held.n }) : null)
 
 /** What one press adds of typed text: the entries it holds that are entries, and why the rest aren't, or the limit it meets. */
 function adding(text: string, inline: readonly string[]): { add: string[]; refused: string | null } {
@@ -63,8 +62,8 @@ function adding(text: string, inline: readonly string[]): { add: string[]; refus
   const bad = entries.flatMap((e) => { const t = typedEntry(e); return t.kind === "fault" ? [`${e}: ${FAULT_WORDS[t.fault]}`] : [] })
   const good = entries.filter((e) => typedEntry(e).kind !== "fault" && !have.has(coreEntry(e) ?? e))
   const room = inlineRoom(inline)
-  if (good.length > room.entries) return { add: [], refused: `At most ${MAX_INLINE_ENTRIES} entries of its own per rule` }
-  if (new TextEncoder().encode([...inline, ...good].join("\n")).length > 4096) return { add: [], refused: "At most 4 KiB of entries of its own per rule" }
+  if (good.length > room.entries) return { add: [], refused: t("rule.maxEntriesPerRule", { max: MAX_INLINE_ENTRIES }) }
+  if (new TextEncoder().encode([...inline, ...good].join("\n")).length > 4096) return { add: [], refused: t("rule.maxBytesPerRule") }
   return { add: good, refused: bad.length > 0 ? bad.join(" · ") : null }
 }
 
@@ -103,7 +102,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     const unloaded = here && (verdict?.unloaded.has(refKey(ref)) ?? false)
     return {
       value: `ref:${refKey(ref)}`, ref, label: refLabel(ref, lists), kind: kind === "geosite" || kind === "geoip" ? "tag" : kind, held, full: full && !here,
-      meta: pinned ?? (blocked || (trouble ? trouble.meta : unloaded ? "Save to test" : meta ?? refMeta(ref, lists))), tone: pinned ? "bad" : blocked ? null : trouble?.tone ?? null,
+      meta: pinned ?? (blocked || (trouble ? trouble.meta : unloaded ? t("rule.saveToTest") : meta ?? refMeta(ref, lists))), tone: pinned ? "bad" : blocked ? null : trouble?.tone ?? null,
       lit: here && verdict !== null && verdict.refs.has(refKey(ref)) ? lit : null,
     }
   }
@@ -132,7 +131,11 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   const typed = q === "" || searching ? null : adding(text, rule.inline)
   /* Typed entries the rule already holds, every one: nothing to add, and the text stays as typed. */
   const already = typed !== null && typed.add.length === 0 && typed.refused === null
-  const addMeta = one === null ? "this rule only" : one.kind === "fault" ? FAULT_WORDS[one.fault] : `${one.kind === "domain" ? "Domain" : text.includes("/") ? "IP range" : "IP"} · this rule only`
+  const addMeta = one === null
+    ? t("rule.thisRuleOnly")
+    : one.kind === "fault"
+      ? FAULT_WORDS[one.fault]
+      : t("rule.kindThisRuleOnly", { kind: one.kind === "domain" ? t("list.entryKind.domain") : text.includes("/") ? t("list.entryKind.ipRange") : t("list.entryKind.ip") })
 
   const type = (next: string) => {
     setText(next)
@@ -143,7 +146,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   const addText = (from = text) => {
     if (locked) return
     const { add, refused: why } = adding(from, rule.inline)
-    if (add.length === 0 && why === null && splitEntries(from).length > 0) { setRefused(ALREADY); return }
+    if (add.length === 0 && why === null && splitEntries(from).length > 0) { setRefused(t("rule.alreadyInRule")); return }
     if (add.length > 0) onChange({ inline: [...rule.inline, ...add] })
     const left = splitEntries(from).filter((e) => typedEntry(e).kind === "fault")
     setText(left.join(", "))
@@ -201,20 +204,20 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
         const isArmed = armed === row.value && elsewhere !== null
         const aside = isArmed ? (
           <span className="-my-1 flex shrink-0 items-center gap-1.5 pl-3">
-            <Quiet className="whitespace-nowrap">Move from rule {elsewhere.n}?</Quiet>
+            <Quiet className="whitespace-nowrap">{t("rule.moveFromRule", { n: elsewhere.n })}</Quiet>
             <Button type="button" size="xs" variant="outline"
               onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
               onClick={(e) => { e.stopPropagation(); setArmed(null) }}>
-              Cancel
+              {t("commit.cancel")}
             </Button>
             <Button type="button" size="xs"
               onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
               onClick={(e) => { e.stopPropagation(); confirmMove(row, elsewhere.n - 1) }}>
-              Move
+              {t("rule.move")}
             </Button>
           </span>
         ) : (
-          <span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? `${refRoom([])} refs in this rule` : row.meta}</span>
+          <span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? t("rule.refsLimit", { max: refRoom([]) }) : row.meta}</span>
         )
         return (
           <PickerItem key={row.value} value={row.value} checked={here} lead={<EntityMark kind={rulesetKind(row.kind)} />}
@@ -232,7 +235,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
       onEscapeKeyDown={(e) => { if (armed !== null) { e.preventDefault(); setArmed(null) } }}
       onKeyDown={menuKeyHandOff(text, type)} {...CLOSING_TAKES_NOTHING}>
-      <Menu label={`Add to rule ${n}`} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== "" && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
+      <Menu label={t("rule.addToRule", { n })} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== "" && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
         <div data-part="smart-input" className="shrink-0"
           onKeyDown={(e) => {
             /* Enter adds what is typed unless the highlight is on a list to tick, so a refused entry says why under the field. */
@@ -244,25 +247,25 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
             e.preventDefault()
             addText(pasted)
           }}>
-          <ListSearch value={text} onValueChange={type} label={`Add to rule ${n}`} placeholder="Domains, IPs, or search rulesets…" />
+          <ListSearch value={text} onValueChange={type} label={t("rule.addToRule", { n })} placeholder={t("rule.searchPlaceholder")} />
         </div>
         {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
-        <CommandList label={`Rulesets, tags and profiles for rule ${n}`} className="mt-1 max-h-none min-h-0 flex-1 px-1">
+        <CommandList label={t("rule.listLabel", { n })} className="mt-1 max-h-none min-h-0 flex-1 px-1">
           {typed !== null && (
             <CommandItem value="add" disabled={locked || typed.add.length === 0} onSelect={() => addText()}>
               <PlusIcon aria-hidden className="text-muted-foreground" />
-              {already ? <span className="min-w-0 flex-1 truncate">{ALREADY}</span> : <>
-                <span className="min-w-0 flex-1 truncate">{typed.add.length > 1 ? `Add ${typed.add.length} entries` : <>Add <span className="font-mono text-2xs">{text.trim()}</span></>}</span>
+              {already ? <span className="min-w-0 flex-1 truncate">{t("rule.alreadyInRule")}</span> : <>
+                <span className="min-w-0 flex-1 truncate">{typed.add.length > 1 ? t("rule.addNEntries", { n: typed.add.length }) : <>{t("rule.addOne")}<span className="font-mono text-2xs">{text.trim()}</span></>}</span>
                 <span className={cn("shrink-0 pl-3", one?.kind === "fault" ? TONE_TEXT.bad : "text-muted-foreground")}>{typed.add.length === 0 && typed.refused && one === null ? typed.refused : addMeta}</span>
               </>}
             </CommandItem>
           )}
-          {group("Rulesets", plain)}
-          {group("Bundle tags", tags)}
-          {loadingTags && tags.length === 0 && <Quiet className="block px-2.5 py-1.5">Reading tags…</Quiet>}
-          {group("Profiles", profiles)}
+          {group(t("rule.group.rulesets"), plain)}
+          {group(t("rule.group.bundleTags"), tags)}
+          {loadingTags && tags.length === 0 && <Quiet className="block px-2.5 py-1.5">{t("rule.readingTags")}</Quiet>}
+          {group(t("rule.group.profiles"), profiles)}
           {custom.length > 0 && (
-            <CommandGroup heading="Custom">
+            <CommandGroup heading={t("rule.group.custom")}>
               {custom.map((item) => {
                 const entry = rule.inline[item.at] ?? item.label
                 const typedAs = typedEntry(entry)
@@ -280,7 +283,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
             </CommandGroup>
           )}
         </CommandList>
-        <Quiet className="mt-1 block shrink-0 truncate border-t px-2.5 py-1.5">Paste domains or IPs one per line, or comma-separated</Quiet>
+        <Quiet className="mt-1 block shrink-0 truncate border-t px-2.5 py-1.5">{t("rule.pasteHint")}</Quiet>
       </Menu>
     </PopoverContent>
   )

@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { focusLost } from "@/lib/focus"
 import { cutToLines } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
@@ -51,7 +52,7 @@ const heldEnter = (e: { key: string; repeat: boolean; preventDefault: () => void
 type Trigger = { shown: string; pending: boolean; waits: boolean; onOpen: () => void }
 
 const triggerProps = ({ shown, pending, waits, onOpen }: Trigger) => ({
-  type: "button" as const, "aria-label": `Rename ${shown}`, title: shown,
+  type: "button" as const, "aria-label": t("nameEdit.rename", { name: shown }), title: shown,
   "aria-disabled": pending || waits || undefined, "aria-busy": pending || undefined,
   onClick: () => { if (!pending && !waits) onOpen() }, onKeyDown: heldEnter,
 })
@@ -104,10 +105,10 @@ function RenameButtons({ held, onSave, onCancel }: { held: boolean; onSave?: () 
       {onSave && (
         <span className="inline-flex shrink-0" onPointerDown={keep}>
           <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground"
-            aria-label="Save name" title="Save" disabled={held} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>
+            aria-label={t("nameEdit.saveName")} title={t("commit.save")} disabled={held} onPointerDown={keep} onClick={onSave}><CheckIcon className="size-3.5" /></Button>
         </span>
       )}
-      <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Cancel" title="Cancel"
+      <Button size="icon-sm" variant="ghost" className="text-muted-foreground hover:text-foreground shrink-0" aria-label={t("commit.cancel")} title={t("commit.cancel")}
         onPointerDown={keep} onClick={onCancel}><XIcon className="size-3.5" /></Button>
     </>
   )
@@ -293,7 +294,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
           e.stopPropagation()
           finish(false, true)
         }}>
-        <Input ref={field} data-inline aria-label={`Name of ${shown}`} className={cn("min-w-32 flex-1 px-1.5", FIELD[as], mono && "font-mono")} value={text} placeholder={placeholder} maxLength={maxLength}
+        <Input ref={field} data-inline aria-label={t("nameEdit.nameOf", { name: shown })} className={cn("min-w-32 flex-1 px-1.5", FIELD[as], mono && "font-mono")} value={text} placeholder={placeholder} maxLength={maxLength}
           aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
           onFocus={(e) => e.target.select()} onChange={(e) => typed(e.target.value)}
           onKeyDown={(e) => {

@@ -23,6 +23,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { SearchField } from "@/components/search-field"
 import { fingerPointer } from "@/lib/focus"
+import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
 /** A choice of numbers as one outline toggle group, as a source's Refresh and Settings' Retention are: each offered value a button
@@ -336,7 +337,7 @@ export function PickerContent({ floor, align = "start", children }: { floor: key
  * alone gives way to a short screen, so the rest stays whole however the footer wraps. `label` is what it lists, which names the
  * list, and the search after it. Inside a `Picker` it keeps the picker's search and highlight; a list of its own, as a filter's,
  * passes them. `empty` stands in the list before its rows, as cmdk's No match. */
-export function PickerList({ label, placeholder = "Search", header, failed, empty, footer, listRef, search: ownSearch, onSearchChange, highlighted: ownHighlight, onHighlight, children, className, ...props }:
+export function PickerList({ label, placeholder = t("search.placeholder"), header, failed, empty, footer, listRef, search: ownSearch, onSearchChange, highlighted: ownHighlight, onHighlight, children, className, ...props }:
   Omit<ComponentProps<typeof Menu>, "label" | "highlighted" | "onHighlight" | "onType"> & {
     label: string; placeholder?: string
     /** In sight whatever the list scrolls to or the search holds. */
@@ -347,7 +348,7 @@ export function PickerList({ label, placeholder = "Search", header, failed, empt
   const session = useContext(PickerSession)
   const search = ownSearch ?? session?.search ?? ""
   const setSearch = onSearchChange ?? session?.setSearch ?? (() => {})
-  const searchLabel = `Search ${label.toLowerCase()}`
+  const searchLabel = t("picker.searchLabel", { label: label.toLowerCase() })
   return (
     <Menu label={searchLabel} className={cn("min-h-0 flex-1", className)} highlighted={ownHighlight ?? session?.highlighted ?? ""} onHighlight={onHighlight ?? session?.setHighlighted ?? (() => {})}
       onType={(character) => setSearch(search + character)} {...props}>
