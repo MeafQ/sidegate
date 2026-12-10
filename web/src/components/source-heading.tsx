@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowDownIcon, ArrowUpIcon, CheckIcon, HistoryIcon, EllipsisIcon, LifeBuoyIcon, MegaphoneIcon, PlusIcon, RepeatIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, CheckIcon, EllipsisIcon, LifeBuoyIcon, MegaphoneIcon, PlusIcon, RepeatIcon, Settings2Icon, Trash2Icon, UserIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -14,7 +14,7 @@ import { EntityMark } from "@/components/entity"
 import { Unread, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
-import { ageLine, Quiet, Sign, Signed, TONE_TEXT, Toned } from "@/components/status"
+import { Quiet, Sign, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { focusBack, focusLost } from "@/lib/focus"
@@ -56,11 +56,10 @@ function ExpiryFact({ expiry, trouble }: { expiry: Extract<Expiry, { kind: "expi
   )
 }
 
-/** The share left of the limit, 64px wide, or 96px in the traffic's card. Under a tenth it is amber, and with nothing left it is
- * empty with a red mark where it starts. */
-function TrafficBar({ share, tone, long = false }: { share: number; tone: Tone | null; long?: boolean }) {
+/** The share left of the limit, 64px wide. Under a tenth it is amber, and with nothing left it is empty with a red mark where it starts. */
+function TrafficBar({ share, tone }: { share: number; tone: Tone | null }) {
   return (
-    <span aria-hidden className={cn("bg-foreground/10 relative h-1 shrink-0 overflow-hidden rounded-full", long ? "w-24" : "w-16", tone === "bad" && "shadow-[inset_2px_0_0_var(--destructive)]")}>
+    <span aria-hidden className={cn("bg-foreground/10 relative h-1 w-16 shrink-0 overflow-hidden rounded-full", tone === "bad" && "shadow-[inset_2px_0_0_var(--destructive)]")}>
       <span className={cn("block h-full", tone === "warn" ? "bg-warning" : "bg-muted-foreground")} style={{ width: `${share * 100}%` }} />
     </span>
   )
@@ -69,22 +68,23 @@ function TrafficBar({ share, tone, long = false }: { share: number; tone: Tone |
 /** What is left's ink: a trouble's colour, or muted for a reading over a day old with none. */
 const leftInk = (t: Extract<Traffic, { kind: "left" }>, trouble: Trouble | null) => cn(trouble ? TONE_TEXT[trouble.tone] : t.old && "text-muted-foreground")
 
-/** The traffic's card: a long bar with "100 / 100 GB", then sent, received and the refill's date on one line, and the reading's age
- * once it is over a day old. The figure takes the heading's ink. */
+/** The traffic's card: labeled rows adding quota, upload/download split, reset date, and reading age without repeating the trigger's bar. */
 function trafficLines(traffic: Extract<Traffic, { kind: "left" }>, trouble: Trouble | null): Line[] {
   const refillDay = traffic.refill && traffic.refills ? day(traffic.refills) : null
   const moved = [
     traffic.upload !== null && { icon: ArrowUpIcon, words: t("source.sent", { size: size(traffic.upload) }), shown: size(traffic.upload) },
     traffic.download !== null && { icon: ArrowDownIcon, words: t("source.received", { size: size(traffic.download) }), shown: size(traffic.download) },
-    refillDay !== null && { icon: RepeatIcon, words: t("source.resets", { day: refillDay }), shown: refillDay },
   ].filter((m) => m !== false)
+  const ratio = sizeOf(traffic.left, traffic.limit, "/")
   return [
-    { words: t("source.sizeLeft", { size: sizeOf(traffic.left, traffic.limit) }), drawn: <span className="flex items-center gap-2"><TrafficBar share={traffic.share} tone={trafficTone(traffic)} long /><span className={leftInk(traffic, trouble)}>{sizeOf(traffic.left, traffic.limit, "/")}</span></span> },
+    { name: t("source.remaining"), words: ratio, drawn: <span className={leftInk(traffic, trouble)}>{ratio}</span> },
     ...(moved.length > 0 ? [{
+      name: t("source.traffic"),
       words: moved.map((m) => m.words).join(", "),
       drawn: <span className="flex items-center gap-3">{moved.map(({ icon, shown, words }) => <span key={words} className="flex items-center gap-1"><Sign icon={icon} />{shown}</span>)}</span>,
     }] : []),
-    ...(traffic.old ? [ageLine(t("source.readAgo", { span: spanWords(traffic.old) }), t("format.ago", { span: spanWords(traffic.old) }))] : []),
+    ...(refillDay !== null ? [{ name: t("source.resetsLabel"), words: refillDay }] : []),
+    ...(traffic.old ? [{ name: t("source.updatedLabel"), words: t("format.ago", { span: spanWords(traffic.old) }) }] : []),
   ]
 }
 
@@ -96,10 +96,10 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
     const due = day(traffic.due)
     return (
       <Fact label={t("source.trafficUnknown", { day: monthDay(traffic.due) })}
-        lines={[{
-          words: t("source.resetDueRead", { day: due, span: spanWords(traffic.read) }),
-          drawn: <span className="flex items-center gap-3"><Signed icon={RepeatIcon}><Quiet>{due}</Quiet></Signed><Signed icon={HistoryIcon}>{t("format.ago", { span: spanWords(traffic.read) })}</Signed></span>,
-        }]}
+        lines={[
+          { name: t("source.resetsLabel"), words: due, drawn: <Quiet>{due}</Quiet> },
+          { name: t("source.updatedLabel"), words: t("format.ago", { span: spanWords(traffic.read) }) },
+        ]}
         className={ON_LINE}>
         <Quiet>— {unitOf(traffic.limit)}</Quiet>
       </Fact>
