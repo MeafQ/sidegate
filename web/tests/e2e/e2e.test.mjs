@@ -722,7 +722,7 @@ describe("live, against a fake daemon", () => {
       const states = daemon.log().filter((r) => r.path === BASE + "api/state").length
       daemon.renameSlot("eu", "EU renamed")
       await until(() => daemon.log().filter((r) => r.path === BASE + "api/state").length > states, { message: "the view read again" })
-      await page.locator("tbody tr", { hasText: "EU renamed" }).first().waitFor()
+      await page.locator('tbody tr [data-slot=used-by-more][aria-label*="EU renamed"]').first().waitFor()
       assert.match(await rowOf("Amsterdam").innerText(), /111 ms/, "Berlin, best after Frankfurt, now sits where Amsterdam was")
       assert.match(await rowOf("Paris").innerText(), /222 ms/, "Paris, moved down to a row of its own, keeps its answer")
     } finally {
