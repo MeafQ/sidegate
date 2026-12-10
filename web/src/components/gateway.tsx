@@ -197,6 +197,22 @@ const appConflict = (app: GatewayApp, ticked: boolean) => (data: ReadData): Conf
 /** The tile's settings: its icon, and the popover it opens with UniFi OS & Network, always taken, and how unifi-core stands with its
  * fix, then each app installed or still taken, a box that saves at once without the Exit. */
 export function GatewaySettings({ gateway, className }: { gateway: GatewayOn; className?: string }) {
+  return (
+    <Popover>
+      <Tip lines={[{ words: t("gateway.settings") }]}>
+        <PopoverTrigger asChild>
+          <Button size="icon" variant="ghost" aria-label={t("gateway.settings")} className={className}><Settings2Icon /></Button>
+        </PopoverTrigger>
+      </Tip>
+      <PopoverContent align="end" aria-label={t("gateway.settings")} className="gap-2.5 p-3" data-slot="gateway-settings">
+        <GatewaySettingsBody gateway={gateway} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** The popover's body, mounted only while it is open: it owns an app box's no answer, and hands it to the toast once it closes. */
+function GatewaySettingsBody({ gateway }: { gateway: GatewayOn }) {
   const write = useControlOwningNoAnswer(actions.gateway, "scope")
   const out = isPending(write.phase)
   const sent = out && write.sent?.enabled && write.sent.scope ? write.sent.scope : null
@@ -211,35 +227,29 @@ export function GatewaySettings({ gateway, className }: { gateway: GatewayOn; cl
   }
   const id = useId()
   return (
-    <Popover>
-      <Tip lines={[{ words: t("gateway.settings") }]}>
-        <PopoverTrigger asChild>
-          <Button size="icon" variant="ghost" aria-label={t("gateway.settings")} className={className}><Settings2Icon /></Button>
-        </PopoverTrigger>
-      </Tip>
-      <PopoverContent align="end" aria-label={t("gateway.settings")} className="gap-2.5 p-3" data-slot="gateway-settings">
-        <div className="flex flex-col gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <span className="flex size-4 shrink-0 opacity-50"><BoxMark ticked /></span>
-            <span className="min-w-0 flex-1 font-medium">{t("gateway.core")}</span>
-            <OsWords gateway={gateway} className="shrink-0" />
-          </div>
-          <Quiet className="pl-6">{t("gateway.core.desc")}</Quiet>
-          {osWaits(gateway) && <OsFix gateway={gateway} className="mt-1 ml-6 self-start" />}
+    <>
+      <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="flex size-4 shrink-0 opacity-50"><BoxMark ticked /></span>
+          <span className="min-w-0 flex-1 font-medium">{t("gateway.core")}</span>
+          <OsWords gateway={gateway} className="shrink-0" />
         </div>
-        {apps.length > 0 && (
-          <div role="group" aria-label={t("gateway.apps")} className="flex flex-col gap-2 border-t pt-2.5">
-            {apps.map((app) => (
-              <div key={app} className="flex min-h-6 items-center gap-2">
-                <TickBox id={`${id}-${app}`} ticked={shown[app]} waits={waits} data-control={actions.gateway.control} onToggle={() => toggle(app)} />
-                <Label htmlFor={`${id}-${app}`} className="font-normal">{appWords(app)}</Label>
-              </div>
-            ))}
-          </div>
-        )}
-        {noAnswer(write.phase) && write.way === "scope" && <NoAnswerRetry status={write.failedWith} onRetry={write.retry} />}
-      </PopoverContent>
-    </Popover>
+        <Quiet className="pl-6">{t("gateway.core.desc")}</Quiet>
+        {osWaits(gateway) && <OsFix gateway={gateway} className="mt-1 ml-6 self-start" />}
+      </div>
+      {apps.length > 0 && (
+        <div role="group" aria-label={t("gateway.apps")} className="flex flex-col gap-2 border-t pt-2.5">
+          {apps.map((app) => (
+            <div key={app} className="flex min-h-6 items-center gap-2 pointer-coarse:min-h-tap">
+              <TickBox id={`${id}-${app}`} ticked={shown[app]} waits={waits} data-control={actions.gateway.control} onToggle={() => toggle(app)} />
+              <Label htmlFor={`${id}-${app}`} className="font-normal">{appWords(app)}</Label>
+            </div>
+          ))}
+        </div>
+      )}
+      {/* Unanswered, the write is out under whichever way pressed it; lost, it is this way's own and names none. */}
+      {noAnswer(write.phase) && (write.way ?? "scope") === "scope" && <NoAnswerRetry status={write.failedWith} onRetry={write.retry} />}
+    </>
   )
 }
 

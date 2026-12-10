@@ -307,20 +307,21 @@ func TestTheHostAllocationRoundTrips(t *testing.T) {
 }
 
 // fakeSystemctl plays systemctl for a hostDropIn: show answers what it holds of unifi-core, and of a list
-// of units the LoadState units holds, or not-found; every call is kept. fails fails every call, and
-// failReload daemon-reload alone.
+// of units the LoadState units holds, or not-found; every call is kept. fails fails every call,
+// failReload daemon-reload alone, and failUnits the read of the units' LoadState alone.
 type fakeSystemctl struct {
 	calls      []string
 	show       map[string]string
 	units      map[string]string
 	fails      bool
 	failReload bool
+	failUnits  bool
 }
 
 func (f *fakeSystemctl) run(_ context.Context, name string, args ...string) (string, error) {
 	call := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, call)
-	if f.fails || f.failReload && call == "systemctl daemon-reload" {
+	if f.fails || f.failReload && call == reload || f.failUnits && call == showUnits {
 		return "", errors.New("systemctl: wedged")
 	}
 	if len(args) >= 5 && args[0] == "show" && args[2] == "Id" {
@@ -491,52 +492,60 @@ func TestRemoveReloadsADropInSystemdStillHolds(t *testing.T) {
 // unifi-core reads inactive while the exit is off or the gateway has no unifi-core.service, missing
 // without the drop-in as written and loaded, restartRequired while unifi-core still runs in its old group,
 // and active once it runs in unifi-core's gid. The apps available are the units systemd has loaded, read
-// in one call.
+// in one call, and a read that fails says so.
 func TestUniFiOSsStatus(t *testing.T) {
 	ctx := context.Background()
+	inspect := func(h hostDropIn, on bool) hostInspection {
+		t.Helper()
+		got, err := h.inspect(ctx, on)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
 	fake := &fakeSystemctl{show: map[string]string{"MainPID": "4242"},
 		units: map[string]string{"unifi-core.service": "loaded", "unifi-protect.service": "loaded", "unifi-talk.service": "masked"}}
 	h := newDropIn(t, fake)
-	got := h.inspect(ctx, false)
+	got := inspect(h, false)
 	if got.osStatus(false) != osInactive || got.available != (domain.HostScope{Protect: true}) || !got.core || !slices.Equal(fake.calls, []string{showUnits}) {
 		t.Errorf("off: %+v %s, calls %v", got, got.osStatus(false), fake.calls)
 	}
-	if got := h.inspect(ctx, true).osStatus(true); got != osMissing {
+	if got := inspect(h, true).osStatus(true); got != osMissing {
 		t.Errorf("with no drop-in: %s", got)
 	}
 	if err := h.install(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.inspect(ctx, true).osStatus(true); got != osMissing {
+	if got := inspect(h, true).osStatus(true); got != osMissing {
 		t.Errorf("with the drop-in unloaded: %s", got)
 	}
 	fake.show["Group"] = "unifi-core"
 	setProcGID(t, h, "4242", 0)
-	if got := h.inspect(ctx, true).osStatus(true); got != osRestartRequired {
+	if got := inspect(h, true).osStatus(true); got != osRestartRequired {
 		t.Errorf("loaded, before a restart: %s", got)
 	}
 	setProcGID(t, h, "4242", osGID)
-	if got := h.inspect(ctx, true).osStatus(true); got != osActive {
+	if got := inspect(h, true).osStatus(true); got != osActive {
 		t.Errorf("after a restart: %s", got)
 	}
 	fake.show["Group"] = "998"
-	if got := h.inspect(ctx, true).osStatus(true); got != osActive {
+	if got := inspect(h, true).osStatus(true); got != osActive {
 		t.Errorf("with systemd naming the gid: %s", got)
 	}
 	if err := os.WriteFile(h.path(), []byte("[Service]\nGroup=unifi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := h.inspect(ctx, true).osStatus(true); got != osMissing {
+	if got := inspect(h, true).osStatus(true); got != osMissing {
 		t.Errorf("with the drop-in changed: %s", got)
 	}
 
 	bare := newDropIn(t, &fakeSystemctl{show: map[string]string{}})
-	if got := bare.inspect(ctx, true); got.available != (domain.HostScope{}) || got.core || got.osStatus(true) != osInactive {
+	if got := inspect(bare, true); got.available != (domain.HostScope{}) || got.core || got.osStatus(true) != osInactive {
 		t.Errorf("a gateway with none of the units: %+v %s", got, got.osStatus(true))
 	}
 	wedged := newDropIn(t, &fakeSystemctl{fails: true})
-	if got := wedged.inspect(ctx, true); got.available != (domain.HostScope{}) || got.core {
-		t.Errorf("a systemctl that fails: %+v", got)
+	if got, err := wedged.inspect(ctx, true); err == nil {
+		t.Errorf("a systemctl that fails read %+v", got)
 	}
 }
 
@@ -664,7 +673,7 @@ func TestReapplyPutsTheDropInBack(t *testing.T) {
 	if err := os.Remove(r.app.dropIn.path()); err != nil {
 		t.Fatal(err)
 	}
-	r.c.sawHost(r.app.readHost(context.Background()))
+	r.c.sawHost(readHost(t, r))
 	if g := r.app.Snapshot().Gateway; g.OSStatus != osMissing {
 		t.Fatalf("with the drop-in gone: %s", g.OSStatus)
 	}
@@ -730,6 +739,64 @@ func TestAClientLeavingMidWriteKeepsTheDropInWithTheCommit(t *testing.T) {
 	}
 }
 
+// readHost is watchHost's read, which must succeed.
+func readHost(t *testing.T, r *rig) hostInspection {
+	t.Helper()
+	seen, err := r.app.readHost(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seen
+}
+
+// A write that turns the exit on while systemd can't say which units it has loaded answers 503 retryable
+// and commits nothing: it can't tell whether unifi-core needs the drop-in.
+func TestPutGatewayOnAFailedUnitsReadRefuses(t *testing.T) {
+	r, fake := gatewayRig(t)
+	fake.failUnits = true
+	wantAnswer(t, "an unread systemd", r.write(http.MethodPut, "api/gateway", "k1", creates, onBody), http.StatusServiceUnavailable, RefusedUnavailable)
+	if _, on := r.c.gateway(); on || onDisk(r.app.dropIn) || r.app.Snapshot().Gateway.Enabled {
+		t.Errorf("after an unread systemd: on %t, drop-in on disk %t", on, onDisk(r.app.dropIn))
+	}
+	fake.failUnits = false
+	if g := gatewayAnswered(t, "on again", r.write(http.MethodPut, "api/gateway", "k2", creates, onBody)); !g.Enabled || g.OSStatus != osMissing && g.OSStatus != osRestartRequired {
+		t.Errorf("on once systemd answers: %+v", g)
+	}
+}
+
+// A host read that fails on systemd hands watchHost's controller nothing, so the view keeps the apps and
+// unifi-core's status it last saw rather than blanking them.
+func TestAFailedHostReadKeepsTheLastView(t *testing.T) {
+	r, fake := gatewayRig(t)
+	fake.show["Group"] = "unifi-core"
+	gatewayAnswered(t, "on", r.write(http.MethodPut, "api/gateway", "k1", creates, onBody))
+	r.c.sawHost(readHost(t, r))
+	before := r.app.Snapshot().Gateway
+	if !before.Available.Protect || before.OSStatus != osRestartRequired {
+		t.Fatalf("before: %+v", before)
+	}
+
+	// watchHost reads once before it looks at ctx, so a ctx already done runs exactly one read.
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	reads := make(chan hostInspection, 1)
+	fake.failUnits = true
+	if _, err := r.app.readHost(done); err == nil {
+		t.Error("a read on a failing systemd answered no error")
+	}
+	if err := r.app.watchHost(done, reads); err != nil || len(reads) != 0 {
+		t.Fatalf("a failed read handed over %d reads, %v", len(reads), err)
+	}
+	if after := r.app.Snapshot().Gateway; after.Available != before.Available || after.OSStatus != before.OSStatus {
+		t.Errorf("after a failed read: %+v, want %+v", after, before)
+	}
+
+	fake.failUnits = false
+	if err := r.app.watchHost(done, reads); err != nil || len(reads) != 1 {
+		t.Fatalf("a read handed over %d reads, %v", len(reads), err)
+	}
+}
+
 // A write whose daemon-reload fails answers 503 and leaves no drop-in, and nothing is committed.
 func TestAFailedLoadRefusesTheWriteAndLeavesNoDropIn(t *testing.T) {
 	r, fake := gatewayRig(t)
@@ -744,15 +811,14 @@ func TestAFailedLoadRefusesTheWriteAndLeavesNoDropIn(t *testing.T) {
 // once the file is gone. A drop-in the exit takes stays.
 func TestTheHostReadTakesAwayAStrayDropIn(t *testing.T) {
 	r, fake := gatewayRig(t)
-	ctx := context.Background()
 
 	placeDropIn(t, r.app.dropIn)
-	if got := r.app.readHost(ctx); onDisk(r.app.dropIn) || !slices.Contains(fake.calls, reload) || got.osStatus(false) != osInactive {
+	if got := readHost(t, r); onDisk(r.app.dropIn) || !slices.Contains(fake.calls, reload) || got.osStatus(false) != osInactive {
 		t.Errorf("with the exit off: on disk %t, calls %v", onDisk(r.app.dropIn), fake.calls)
 	}
 
 	fake.calls, fake.show["Group"] = nil, "unifi-core"
-	if r.app.readHost(ctx); !slices.Equal(fake.calls[:2], []string{showGroup, reload}) {
+	if readHost(t, r); !slices.Equal(fake.calls[:2], []string{showGroup, reload}) {
 		t.Errorf("a drop-in systemd still holds: calls %v", fake.calls)
 	}
 
@@ -761,7 +827,7 @@ func TestTheHostReadTakesAwayAStrayDropIn(t *testing.T) {
 	}
 	placeDropIn(t, r.app.dropIn)
 	fake.calls = nil
-	if got := r.app.readHost(ctx); !onDisk(r.app.dropIn) || slices.Contains(fake.calls, reload) || got.osStatus(true) != osRestartRequired {
+	if got := readHost(t, r); !onDisk(r.app.dropIn) || slices.Contains(fake.calls, reload) || got.osStatus(true) != osRestartRequired {
 		t.Errorf("the drop-in the exit takes: on disk %t, calls %v, status %s", onDisk(r.app.dropIn), fake.calls, got.osStatus(true))
 	}
 }

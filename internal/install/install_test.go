@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -367,7 +368,7 @@ func TestInstallPutsEverythingInPlaceInOrder(t *testing.T) {
 			t.Errorf("hook lacks %q:\n%s", want, hook)
 		}
 	}
-	if strings.Contains(string(hook), "@") {
+	if regexp.MustCompile(`@[A-Z_]+@`).Match(hook) {
 		t.Errorf("hook has an unfilled placeholder:\n%s", hook)
 	}
 	for _, path := range []string{hookPath, daemon.ProofPath(r.data), filepath.Join(r.data, daemon.NetworkKeyName), filepath.Join(r.data, "bootstrap.json")} {

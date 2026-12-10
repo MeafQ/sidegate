@@ -396,7 +396,8 @@ const hostWriteLimit = 15 * time.Second
 // putGateway decides a GatewayInput outside the controller, since the drop-in it may need runs
 // systemctl. A write that leaves the exit on, on a gateway with unifi-core.service, puts the drop-in in
 // place first, and refuses on one with no unifi-core group; one already on puts it back, so the page's
-// Re-apply is that write again. Once the controller has answered, whatever it decided, the drop-in goes if
+// Re-apply is that write again. A write that leaves the exit on waits for a systemd it can read, so it
+// never commits without the drop-in; turning it off doesn't, and keeps the view's last read. Once the controller has answered, whatever it decided, the drop-in goes if
 // the exit as it then stands is off, so a refused write leaves none behind. None of it
 // stops for a client that leaves: the write holds the drop-in's lock from its install to that settle, and
 // runs each step on its own deadline.
@@ -410,7 +411,13 @@ func (w *web) putGateway() http.Handler {
 		a.hostWrite.Lock()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), hostWriteLimit)
 		defer cancel()
-		units := a.dropIn.units(ctx)
+		units, err := a.dropIn.units(ctx)
+		if err != nil && cmd.Enabled {
+			a.hostWrite.Unlock()
+			log.Printf("gateway: %v", err)
+			writeAnswer(rw, webRefusal(http.StatusServiceUnavailable, "retryable", RefusedUnavailable, "The gateway couldn't read its services. Try again."))
+			return nil
+		}
 		if cmd.Enabled && units.core {
 			switch err := a.dropIn.install(ctx); {
 			case errors.Is(err, gateway.ErrHostOSGroup):
@@ -424,8 +431,10 @@ func (w *web) putGateway() http.Handler {
 				return nil
 			}
 		}
-		seen := a.dropIn.inspectUnits(ctx, cmd.Enabled, units)
-		cmd.Seen = &seen
+		if err == nil {
+			seen := a.dropIn.inspectUnits(ctx, cmd.Enabled, units)
+			cmd.Seen = &seen
+		}
 		return held{pageDecision: runs{cmd}, release: func() {
 			defer a.hostWrite.Unlock()
 			a.settleDropIn(context.WithoutCancel(r.Context()))

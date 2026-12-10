@@ -166,6 +166,38 @@ describe("Gateway services", () => {
     }
   })
 
+  test("an app's box with no answer for 30 s says so with Retry in the settings while they are open, and the toast says it once they close", async () => {
+    seedGateway({ placed: true, live: true })
+    const { page, close } = await openPage("", { locale: "en-US", clock: true })
+    try {
+      let down = true
+      const lost = []
+      await page.route("**/api/gateway", (r) => {
+        if (r.request().method() !== "PUT" || !down) return r.continue()
+        lost.push(r.request().headers()["idempotency-key"])
+        return r.abort()
+      })
+      const popover = await settingsOf(page)
+      const access = popover.getByRole("checkbox", { name: "Access" })
+      await access.click()
+      await until(() => lost.length > 0 && access.getAttribute("aria-disabled"), "the write out")
+      await page.clock.fastForward(31_000)
+      await popover.getByText("Request timed out", { exact: true }).waitFor()
+      const said = toast(page, "timed out")
+      assert.equal(await said.count(), 0, "the settings say it, and no toast does")
+
+      await page.keyboard.press("Escape")
+      await popover.waitFor({ state: "detached" })
+      await said.waitFor()
+      down = false
+      await said.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.gateway().row.scope.access, "Access saved by the toast's Retry")
+      assert.deepEqual(puts().map((r) => r.idempotencyKey), [lost[0]], "Retry sends the same write under its key")
+    } finally {
+      await close()
+    }
+  })
+
   test("UniFi OS waiting on a restart: the tile turns amber with a short Restart, which asks first, then restarts it", async () => {
     seedGateway({ placed: true, live: false })
     const { page, close } = await open("")

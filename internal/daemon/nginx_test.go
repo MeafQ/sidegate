@@ -137,8 +137,8 @@ func TestTheHookSendsALoggedOutBrowserToTheLogin(t *testing.T) {
 	if !login.MatchString(hook) {
 		t.Errorf("the hook has no login location that sends only HTML navigations to /login:\n%s", hook)
 	}
-	if regexp.MustCompile(`(?m)^\s*proxy_intercept_errors\s`).MatchString(page) {
-		t.Error("the page intercepts the daemon's own errors")
+	if !strings.Contains(page, "proxy_intercept_errors off;") || regexp.MustCompile(`(?m)^\s*proxy_intercept_errors\s+on`).MatchString(page) {
+		t.Errorf("the page doesn't keep proxy_intercept_errors off, so a server-level on would take the daemon's own 401s and 403s:\n%s", page)
 	}
 }
 

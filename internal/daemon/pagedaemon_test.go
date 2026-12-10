@@ -164,10 +164,31 @@ func (h *pageDaemon) reset() {
 	h.syncer = &fakeSyncer{routes: map[domain.SlotID][]unifi.Route{}}
 	app.control.key.syncer = h.syncer
 	h.seedUpdates(app)
+	app.dropIn = pageDropIn(h.t)
 	h.seed(app)
 	h.app = app
 	h.handler = app.handler(os.DirFS(h.dist), h.currentToken, h.markReplayed)
 	h.stop = h.start(app)
+}
+
+// pageDropIn is the drop-in in a directory of its own, with a systemctl that has loaded none of unifi-core and the apps: the
+// page daemon runs on no UniFi OS, and a systemctl that fails would refuse turning the exit on.
+func pageDropIn(t *testing.T) hostDropIn {
+	dir, err := os.MkdirTemp("", "page-host-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(_ context.Context, _ string, args ...string) (string, error) {
+		if len(args) < 5 || args[0] != "show" || args[2] != "Id" {
+			return "", nil
+		}
+		var blocks []string
+		for _, unit := range args[5:] {
+			blocks = append(blocks, "Id="+unit+"\nLoadState=not-found\n")
+		}
+		return strings.Join(blocks, "\n"), nil
+	}
+	return hostDropIn{unitDir: filepath.Join(dir, "units"), group: filepath.Join(dir, "group"), proc: filepath.Join(dir, "proc"), run: run}
 }
 
 const (

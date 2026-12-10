@@ -221,11 +221,11 @@ type hostUnits struct {
 }
 
 // units reads unifi-core's and the apps' LoadState in one systemctl call, which prints a block of Id and
-// LoadState for each unit. A read that fails finds none.
-func (h hostDropIn) units(ctx context.Context) hostUnits {
+// LoadState for each unit.
+func (h hostDropIn) units(ctx context.Context) (hostUnits, error) {
 	out, err := h.run(ctx, "systemctl", "show", "-p", "Id", "-p", "LoadState", hostUnit, protectUnit, driveUnit, accessUnit, talkUnit, connectUnit)
 	if err != nil {
-		return hostUnits{}
+		return hostUnits{}, fmt.Errorf("reading the units systemd has loaded: %w", err)
 	}
 	loaded := map[string]bool{}
 	for block := range strings.SplitSeq(out, "\n\n") {
@@ -242,11 +242,10 @@ func (h hostDropIn) units(ctx context.Context) hostUnits {
 	}
 	return hostUnits{core: loaded[hostUnit], available: domain.HostScope{
 		Protect: loaded[protectUnit], Drive: loaded[driveUnit], Access: loaded[accessUnit], Talk: loaded[talkUnit], Connect: loaded[connectUnit],
-	}}
+	}}, nil
 }
 
 // hostInspection is what the gateway shows of its apps and of unifi-core's group, read with no write.
-// A read that fails shows nothing there.
 type hostInspection struct {
 	hostUnits
 	placed bool // The drop-in is on disk as written.
@@ -255,8 +254,12 @@ type hostInspection struct {
 }
 
 // inspect reads it all. unifi-core's group is read only while the exit is on, since nothing else asks.
-func (h hostDropIn) inspect(ctx context.Context, on bool) hostInspection {
-	return h.inspectUnits(ctx, on, h.units(ctx))
+func (h hostDropIn) inspect(ctx context.Context, on bool) (hostInspection, error) {
+	units, err := h.units(ctx)
+	if err != nil {
+		return hostInspection{}, err
+	}
+	return h.inspectUnits(ctx, on, units), nil
 }
 
 // inspectUnits is inspect on units already read.
@@ -287,12 +290,16 @@ func (i hostInspection) osStatus(on bool) string {
 // watchHost reads the gateway's apps and unifi-core's group every hostInspectEvery, and at once when
 // nudged, and hands each read to the controller, the first as the daemon starts. Each read first takes
 // away a drop-in the exit as published doesn't take, whatever left it: a load whose undo failed too, or a
-// daemon that stopped mid-write.
+// daemon that stopped mid-write. A read that fails hands nothing over, so the view keeps the last one.
 func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 	tick := time.NewTicker(hostInspectEvery)
 	defer tick.Stop()
 	for {
-		replace(reads, a.readHost(ctx))
+		if seen, err := a.readHost(ctx); err != nil {
+			log.Printf("gateway: reading the gateway's apps: %v", err)
+		} else {
+			replace(reads, seen)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -304,7 +311,7 @@ func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 
 // readHost settles the drop-in on the exit as published, and reads how it all stands. It holds the
 // drop-in's lock, so it never reads the exit between a write's install and its commit.
-func (a *App) readHost(ctx context.Context) hostInspection {
+func (a *App) readHost(ctx context.Context) (hostInspection, error) {
 	a.hostWrite.Lock()
 	defer a.hostWrite.Unlock()
 	on := a.Snapshot().Gateway.Enabled

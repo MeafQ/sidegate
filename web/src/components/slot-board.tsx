@@ -736,7 +736,7 @@ function AddGateway({ whole, ref, onPress }: { whole: boolean; ref: Ref<HTMLButt
   return (
     <button ref={ref} type="button" data-control={actions.gateway.control} onKeyDown={heldEnter} onClick={onPress}
       className={cn(ADD_PRESS, "text-muted-foreground hover:text-foreground flex w-full items-center justify-center gap-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed font-medium",
-        whole ? "bg-muted/50 flex-1" : "bg-muted/65 hover:bg-muted/90 border-muted-foreground/35 h-9 shrink-0 border-t border-dashed")}>
+        whole ? "bg-muted/50 flex-1" : "bg-muted/65 hover:bg-muted/90 border-muted-foreground/35 h-9 shrink-0 border-t border-dashed pointer-coarse:min-h-tap")}>
       <EntityMark kind="gateway" className="text-current" />{t("gateway.add")}
     </button>
   )
