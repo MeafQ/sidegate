@@ -873,7 +873,18 @@ func renderHop(tag string, h domain.Hop) (obj, error) {
 	if s := h.Transport.Salamander; h.Transport.Kind == domain.Hysteria && !s.IsZero() && len(s.Reveal()) < salamanderMinPassword {
 		return nil, fmt.Errorf("a Salamander password needs %d bytes", salamanderMinPassword)
 	}
-	return renderOutbound(tag, h)
+	o, err := renderOutbound(tag, h)
+	if err != nil {
+		return nil, err
+	}
+	// Vision refuses UDP/443 after the dial unless the flow carries -udp443, which Xray keeps on the client
+	// and strips from the wire, so every Vision server takes it. The pxa slots still drop UDP/443 in the
+	// kernel; the host slot lets it through for TURN and WebRTC. Only the config the core runs says it:
+	// a server's own text, from renderOutbound, keeps the flow it was given.
+	if p, _, _, _, flow := h.Protocol.Fields(); p == domain.VLESS && flow == domain.VisionFlow {
+		o["settings"].(obj)["vnext"].([]obj)[0]["users"].([]obj)[0]["flow"] = domain.VisionFlow + "-udp443"
+	}
+	return o, nil
 }
 
 // renderOutbound is h as an Xray outbound, refusing only what an outbound can't say.

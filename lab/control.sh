@@ -2286,7 +2286,7 @@ plumbing_down() {
     for i in $(seq 16); do ip rule del pref "$pref" proto 85 2>/dev/null || break; done
   done
   ip route flush table 100 proto 85 2>/dev/null
-  for ref in iptables:raw:PREROUTING:sidegate-prerouting iptables:mangle:PREROUTING:sidegate-prerouting \
+  for ref in iptables:raw:PREROUTING:sidegate-prerouting iptables:raw:OUTPUT:sidegate-output iptables:mangle:PREROUTING:sidegate-prerouting \
     iptables:filter:INPUT:sidegate-input iptables:filter:OUTPUT:sidegate-output ip6tables:filter:INPUT:sidegate-input \
     ip6tables:filter:OUTPUT:sidegate-output; do
     IFS=: read -r tool table builtin chain <<<"$ref"

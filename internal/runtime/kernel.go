@@ -100,7 +100,9 @@ type chainRef struct{ tool, table, builtin, chain string }
 func (r chainRef) guards() bool { return r.table == "filter" && r.builtin == "OUTPUT" }
 
 var (
-	rawPrerouting    = chainRef{"iptables", "raw", "PREROUTING", "sidegate-prerouting"}
+	rawPrerouting = chainRef{"iptables", "raw", "PREROUTING", "sidegate-prerouting"}
+	// rawOutput leaves the core's host UDP untracked. Nothing else is in it.
+	rawOutput        = chainRef{"iptables", "raw", "OUTPUT", "sidegate-output"}
 	manglePrerouting = chainRef{"iptables", "mangle", "PREROUTING", "sidegate-prerouting"}
 	// mangleOutput takes the host slot's users' connections. Nothing else is in it.
 	mangleOutput = chainRef{"iptables", "mangle", "OUTPUT", "sidegate-output"}
@@ -112,7 +114,7 @@ var (
 	filterOutput6 = chainRef{"ip6tables", "filter", "OUTPUT", "sidegate-output"}
 )
 
-var ownedChains = []chainRef{rawPrerouting, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6}
+var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6}
 
 // kernelWant is what the kernel should hold.
 type kernelWant struct {
@@ -305,7 +307,11 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
 	owners := want.owners.claims()
-	if !slices.ContainsFunc(desired, func(p plumbing) bool { return p.Allocation.Host }) || owners.empty() {
+	host := slices.ContainsFunc(desired, func(p plumbing) bool { return p.Allocation.Host })
+	if !host {
+		delete(spec.chains, rawOutput)
+	}
+	if !host || owners.empty() {
 		delete(spec.chains, mangleOutput)
 	}
 	for _, p := range desired {
@@ -369,13 +375,23 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 // sidegated and sidegate-core run as root in group 0, so neither is taken, and the core's own
 // connections can't loop back into it.
 //
+// The core's host UDP inbound is full-cone: a peer may send first, or again once Linux's 30s UDP conntrack
+// entry has expired while the core's session lives on. Its forged reply from that peer, which carries
+// hostFlowMark, would then make the entry with the peer as ORIGINAL, and the user's own packets to the
+// peer would match as REPLY, never claimed or marked, and leave by the WAN. So that UDP is untracked in
+// raw OUTPUT, and again in raw PREROUTING as it comes in on lo: loopback_xmit resets the conntrack state
+// but keeps the mark. The core's TCP stays tracked: its replies ride the connection the user opened.
+//
 // The core takes only IPv4, so the same users' IPv6 to a global address is refused at once, for them
 // to fall back to IPv4 rather than leave by the WAN. The ip6tables OUTPUT chain is the core's guard
 // too, so nothing here returns from it.
 func hostLines(a domain.Allocation, mark string, owners hostOwners) map[chainRef][]string {
 	marked := markMatch(hostRouteMark)
 	tproxy := fmt.Sprintf("-j TPROXY --on-port %d --on-ip 127.0.0.1 --tproxy-mark %s", a.TPROXYPort, mark)
+	coreUDP := "-p udp " + markMatch(hostFlowMark) + " -j CT --notrack"
 	lines := map[chainRef][]string{
+		rawPrerouting: {"-A sidegate-prerouting -i lo " + coreUDP},
+		rawOutput:     {"-A sidegate-output " + coreUDP},
 		manglePrerouting: {
 			"-A sidegate-prerouting -i lo " + marked + " -m addrtype --dst-type LOCAL -j RETURN",
 			"-A sidegate-prerouting -i lo -p tcp " + marked + " " + tproxy,

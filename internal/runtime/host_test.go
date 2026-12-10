@@ -26,14 +26,18 @@ func observedHost(spec kernelSpec) kernelObs {
 }
 
 // The host slot alone needs what every slot shares: table 100's route, rule 99, and the core's guards on
-// its listener. It has no link, no tunnel and nothing in raw PREROUTING.
+// its listener. It has no link and no tunnel, and raw holds only the core's untracked UDP.
 func TestTheHostSlotAloneHasTheSharedPlumbing(t *testing.T) {
 	spec := (&kernel{}).render(kernelWant{slots: []plumbing{hostPlumbing(true)}, core: true})
 	if !slices.Equal(spec.rules, []string{markRule()}) || !slices.Equal(spec.routes, []string{localRoute}) {
 		t.Errorf("rules %q, routes %q", spec.rules, spec.routes)
 	}
-	if len(spec.links) != 0 || len(spec.chains[rawPrerouting]) != 0 {
-		t.Errorf("links %v, raw %q", spec.links, spec.chains[rawPrerouting])
+	if len(spec.links) != 0 {
+		t.Errorf("links %v", spec.links)
+	}
+	if !slices.Equal(spec.chains[rawPrerouting], []string{"-A sidegate-prerouting -i lo -p udp -m mark --mark 0x172/0xffff -j CT --notrack"}) ||
+		!slices.Equal(spec.chains[rawOutput], []string{"-A sidegate-output -p udp -m mark --mark 0x172/0xffff -j CT --notrack"}) {
+		t.Errorf("raw PREROUTING %q, raw OUTPUT %q", spec.chains[rawPrerouting], spec.chains[rawOutput])
 	}
 	if spec.host != "host" || !spec.hostUp {
 		t.Errorf("host gate %q up %t", spec.host, spec.hostUp)
@@ -57,6 +61,8 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 	spec := (&kernel{}).render(kernelWant{slots: []plumbing{hostPlumbing(false)}, core: true,
 		owners: hostOwners{uids: []uint32{1000, 999}, gid: osGID}})
 	want := map[chainRef][]string{
+		rawPrerouting: {"-A sidegate-prerouting -i lo -p udp -m mark --mark 0x172/0xffff -j CT --notrack"},
+		rawOutput:     {"-A sidegate-output -p udp -m mark --mark 0x172/0xffff -j CT --notrack"},
 		manglePrerouting: {
 			"-A sidegate-prerouting -i lo -m mark --mark 0x1fd/0xffff -m addrtype --dst-type LOCAL -j RETURN",
 			"-A sidegate-prerouting -i lo -p tcp -m mark --mark 0x1fd/0xffff -j TPROXY --on-port 12349 --on-ip 127.0.0.1 --tproxy-mark 0x169/0xffffffff",
@@ -124,6 +130,57 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 		if c.kind == chainWrite {
 			t.Errorf("written chains read back changed: %s", c)
 		}
+	}
+}
+
+// The core's host UDP is untracked out and back in on lo, so its full-cone replies never make a peer the
+// ORIGINAL side of a user's flow. Its TCP stays tracked. Beside pxa slots the host's run follows
+// theirs, and without the host slot raw OUTPUT is gone and raw PREROUTING holds the pxa links alone.
+func TestTheCoresHostUDPIsUntracked(t *testing.T) {
+	k := &kernel{}
+	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), hostPlumbing(true)}, core: true, owners: hostOwners{gid: osGID}})
+	if want := []string{
+		"-A sidegate-prerouting -i pxa1 -j CT --notrack",
+		"-A sidegate-prerouting -i lo -p udp -m mark --mark 0x172/0xffff -j CT --notrack",
+	}; !slices.Equal(spec.chains[rawPrerouting], want) {
+		t.Errorf("raw PREROUTING:\n%s", strings.Join(spec.chains[rawPrerouting], "\n"))
+	}
+	for _, ref := range []chainRef{rawPrerouting, rawOutput} {
+		for _, line := range spec.chains[ref] {
+			if strings.Contains(line, "-p tcp") {
+				t.Errorf("raw %s leaves TCP untracked: %s", ref.builtin, line)
+			}
+		}
+	}
+	save := saveOf(spec, "iptables")
+	for _, want := range []string{"-A OUTPUT -j sidegate-output", "-A sidegate-output -p udp -m mark --mark 0x172/0xffff -j CT --notrack"} {
+		if !strings.Contains(save, want) {
+			t.Errorf("iptables-save lacks %q:\n%s", want, save)
+		}
+	}
+	have := kernelObs{chains: map[chainRef][]string{}, jumps: map[chainRef][]int{}}
+	chains, jumps := parseSave([]byte(save), "iptables")
+	for ref, lines := range chains {
+		have.chains[ref], have.jumps[ref] = lines, jumps[ref]
+	}
+	if c, ok := chainChange(spec, have, rawOutput); ok {
+		t.Errorf("raw OUTPUT read back changed: %s", c)
+	}
+	if c, ok := chainChange(spec, have, rawPrerouting); ok {
+		t.Errorf("raw PREROUTING read back changed: %s", c)
+	}
+
+	pxaOnly := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}, core: true})
+	if _, held := pxaOnly.chains[rawOutput]; held {
+		t.Errorf("no host slot, yet raw OUTPUT %q", pxaOnly.chains[rawOutput])
+	}
+	if !slices.Equal(pxaOnly.chains[rawPrerouting], []string{"-A sidegate-prerouting -i pxa1 -j CT --notrack"}) {
+		t.Errorf("no host slot, raw PREROUTING %q", pxaOnly.chains[rawPrerouting])
+	}
+	if got := diff(pxaOnly, observedHost(spec)); !slices.ContainsFunc(got, func(c change) bool {
+		return c.kind == chainWrite && c.chain == rawOutput && c.text == "*raw\n-D OUTPUT -j sidegate-output\n-F sidegate-output\n-X sidegate-output\nCOMMIT\n"
+	}) {
+		t.Errorf("dropping the host slot leaves raw OUTPUT: %v", kinds(got))
 	}
 }
 

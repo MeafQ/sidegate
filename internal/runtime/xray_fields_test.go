@@ -360,3 +360,35 @@ func TestSetFieldsNamesNoCredential(t *testing.T) {
 		t.Errorf("names %q", names)
 	}
 }
+
+// The core runs Vision with -udp443, so the host slot's TURN and WebRTC reach the server; no flow and a
+// flow that already says it render as given. A server's own text keeps the flow it was given.
+func TestTheCoreRunsVisionWithUDP443(t *testing.T) {
+	flowOf := func(o obj) any { return o["settings"].(obj)["vnext"].([]obj)[0]["users"].([]obj)[0]["flow"] }
+	for given, want := range map[string]any{
+		"":                            nil,
+		domain.VisionFlow:             "xtls-rprx-vision-udp443",
+		domain.VisionFlow + "-udp443": "xtls-rprx-vision-udp443",
+	} {
+		p, err := domain.NewProtocol(domain.VLESS, domain.NewSecret("6f1c1e52-0d3c-4b8e-9a51-2c1f7c0a5e11"), "", "", given)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := domain.Hop{ID: "root", Endpoint: domain.Endpoint{Host: "x.example", Port: 443}, Protocol: p,
+			Transport: domain.Transport{Kind: domain.TCP}, TLS: domain.TLS{Enabled: true, ServerName: "x.example"}}
+		o, err := renderHop("t", h)
+		if err != nil {
+			t.Fatalf("flow %q: %v", given, err)
+		}
+		if got := flowOf(o); got != want {
+			t.Errorf("flow %q runs as %v, want %v", given, got, want)
+		}
+		text, err := ServerOutbounds(testServer(t, h))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := flowOf(text[0]).(string); got != given {
+			t.Errorf("flow %q reads as %q in the server's text", given, got)
+		}
+	}
+}
