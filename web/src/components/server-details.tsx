@@ -26,6 +26,10 @@ import { cn } from "@/lib/utils"
  * reaches into the row above or below it. Under a finger, `min-h-7` with `gap-y-5` rows keeps adjacent 44px `tap` areas clear. */
 const FACT_IN_ROW = "min-h-6 py-0 inline-flex flex-row items-center justify-center align-middle pointer-coarse:min-h-7"
 
+/** One metadata item in the details header: draws a `·` in the 14px before it so an outer `-left-3.5 overflow-x-clip` wrapper clips
+ * the leading dot on every wrapped line and no line ever starts or ends with a dangling separator. */
+const META_ITEM = "inline-flex min-w-0 shrink-0 items-center before:text-muted-foreground before:inline-flex before:w-3.5 before:shrink-0 before:justify-center before:content-['·'_/_'']"
+
 /** A Dot and its word, with the reason in its card under the Dot, where there is one. */
 function DotWord({ rating, words, reason }: { rating: ServerRating; words: string; reason: Line[] }) {
   const drawn = <span className="inline-flex items-center gap-1.5"><RatingMark rating={rating} />{words}</span>
@@ -33,9 +37,9 @@ function DotWord({ rating, words, reason }: { rating: ServerRating; words: strin
   return <Fact lines={reason} label={`${words}: ${reason.map((l) => l.words).join(", ")}`} className={FACT_IN_ROW}>{drawn}</Fact>
 }
 
-/** Health badge in the dialog header: status dot beside the title and plain status word (`Online`, `Offline`, `Unchecked`,
- * `Unsupported`, `Missing`), opening a card only when standing adds a distinct reason (`Xray can't run it` or `Missing since`). */
-function HeaderStatus({ server }: { server: ServerView }) {
+/** Abnormal or actionable standing beside the dialog title (`Offline`, `Unsupported`, `Missing`). Normal states (`Online` and
+ * `Unchecked`) are carried by the title's status dot alone without duplicating words beside the name. */
+function headerStatus(server: ServerView): ReactNode | null {
   const standing = serverStanding(server)
   if (standing === "unsupported") {
     return (
@@ -50,9 +54,7 @@ function HeaderStatus({ server }: { server: ServerView }) {
     return reason.length > 0 ? <Fact lines={reason} label={`Missing: Since ${ago(server.missingSince!)}`} className={FACT_IN_ROW}>{words}</Fact> : words
   }
   const { rating } = rate(server)
-  return rating === "bad"
-    ? <Toned tone="bad" className="text-xs font-normal">{RATING_WORDS[rating]}</Toned>
-    : <Quiet className="text-xs font-normal">{RATING_WORDS[rating]}</Quiet>
+  return rating === "bad" ? <Toned tone="bad" className="text-xs font-normal">{RATING_WORDS[rating]}</Toned> : null
 }
 
 function headerRating(server: ServerView): ServerRating {
@@ -83,7 +85,7 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
   /* From the press the gauge's place in the button spins, whether the daemon answers, waits or is out of reach. */
   const mark = testing ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={worded ? "size-3" : "size-3.5"} /> : <GaugeIcon />
   return (
-    <span data-slot="server-test" className="flex h-6 items-center justify-end gap-1.5" data-control={actions.probe(server.id).control}>
+    <span data-slot="server-test" className={cn("flex items-center justify-end gap-1.5", worded ? "min-h-7" : "h-6")} data-control={actions.probe(server.id).control}>
       {testing ? <span className="sr-only" role="status" aria-label="Testing">Testing</span> : result && <TestAnswer result={result} />}
       {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}>{mark}Test</Button>
         : <Tip lines={[{ words: "Test" }]}><Button size="icon" variant="ghost" aria-label="Test" {...waits} className={cn(HOVER_GROUND, "-my-0.5", waits.className)} onClick={run}>{mark}</Button></Tip>}
@@ -123,7 +125,10 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
   const week = read.state === "loading" ? last ?? read : read
   const retry = { retry: () => setOpening((n) => n + 1), retrying: read.state === "loading" }
   const old = pingAge(h, now)
-  const offline = rate(server).rating === "bad"
+  const rated = rate(server)
+  const offline = rated.rating === "bad"
+  const status = headerStatus(server)
+  const dotLabel = status === null ? [RATING_WORDS[rated.rating], ...rated.why].join(" · ") : undefined
   return (
     /* It opens at once. The week's block waits in its own frame, so the read that lands doesn't resize it. */
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
@@ -138,29 +143,42 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
         }}
         onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); focusBack(from) } }}
       >
-        <DialogHeader>
+        <DialogHeader className="gap-1.5">
           <div className="flex flex-wrap items-center gap-2 pr-6">
-            <RatingMark rating={headerRating(server)} />
+            <RatingMark rating={headerRating(server)} label={dotLabel} />
             <DialogTitle className="min-w-0 break-words">{server.label}</DialogTitle>
-            <span className="text-muted-foreground text-xs" aria-hidden>·</span>
-            <HeaderStatus server={server} />
+            {status && (
+              <>
+                <span className="text-muted-foreground text-xs" aria-hidden>·</span>
+                {status}
+              </>
+            )}
           </div>
-          <div className="flex min-h-7 items-start justify-between gap-3">
-            <DialogDescription className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
-              <span className="inline-flex min-w-0 items-center gap-1.5">
-                {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>Removed</span>}
-              </span>
-              <span aria-hidden>·</span>
-              <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "text-muted-foreground")}>
-                <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
-              </Fact>
-              <span className="shrink-0">· {protocolWords(server.protocol, server.transport)}</span>
-              {server.udp === "passed" && <span className="shrink-0">· UDP</span>}
-              {server.udp === "failed" && <span className="shrink-0">· <Toned tone="warn">No UDP</Toned></span>}
-              {h.checkedAt && <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>}
-            </DialogDescription>
+          <div data-slot="details-source-bar" className="flex min-h-7 items-center justify-between gap-3">
+            <span className="text-muted-foreground flex min-w-0 flex-1 items-center text-xs/relaxed pointer-coarse:text-sm/relaxed">
+              {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>Removed</span>}
+            </span>
             {serverStanding(server) === "usable" && <span className="shrink-0"><ServerTest server={server} worded /></span>}
           </div>
+          <DialogDescription asChild>
+            <div data-slot="details-meta" className="-mx-1 overflow-x-clip px-1">
+              <div className="relative -left-3.5 flex w-[calc(100%+0.875rem)] flex-wrap items-center gap-y-1">
+                <span className={META_ITEM}>
+                  <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "text-muted-foreground")}>
+                    <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
+                  </Fact>
+                </span>
+                <span className={META_ITEM}>{protocolWords(server.protocol, server.transport)}</span>
+                {server.udp === "passed" && <span className={META_ITEM}>UDP</span>}
+                {server.udp === "failed" && <span className={META_ITEM}><Toned tone="warn">No UDP</Toned></span>}
+                {h.checkedAt && (
+                  <span className={META_ITEM}>
+                    <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">Checked </span>{ago(h.checkedAt, now)}</Signed>
+                  </span>
+                )}
+              </div>
+            </div>
+          </DialogDescription>
         </DialogHeader>
         {/* Not separate Country, Health, UDP, or Connect rows (settled L1: Country/Health/UDP live in the header; Connect shares Ping's probe sample and doesn't drive routing). */}
         <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 pointer-coarse:gap-y-5 tabular-nums">
