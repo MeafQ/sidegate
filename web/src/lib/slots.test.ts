@@ -2,11 +2,14 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import type { BuiltInExitView, Exit, GatewayOn, GatewayView, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { failsOpen, GATEWAY_ID, gatewayDot, gatewaySlot, gatewayUse, routeUses, scopeWords } from "./slots.ts"
 import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
+const GATEWAY_OFF = sample<GatewayView>("GatewayView.off")
+const GATEWAY = sample<GatewayOn>("GatewayView.on")
 const slot = (id: string, minute: number): SlotView => ({ ...SLOT, id: id as SlotView["id"], name: id, createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString() })
 const clients = (known: boolean, ...foreign: string[]): VpnClients => ({ known, limit: 8, foreign: foreign.map((id) => ({ id, name: `client ${id}`, enabled: true, trouble: null })) })
 const shape = (slots: SlotView[], c: VpnClients) => {
@@ -370,15 +373,16 @@ describe("referencedServers", () => {
       slots: [{ ...SLOT, exit: { kind: "server", server: id("a") }, revert: { exit: { kind: "server", server: id("b") }, at: "2026-11-04T12:00:00Z" } }],
       routes: [{ ...route, default: { kind: "server", server: id("c") }, rules: route.rules.map((r, i) => (i === 0 ? { ...r, exit: { kind: "server", server: id("d") } } : r)) }],
       groups: [{ ...group, ticked: [id("e")] }],
+      gateway: { ...GATEWAY, exit: { kind: "server", server: id("f") }, revert: { exit: { kind: "server", server: id("g") }, at: "2026-11-04T12:00:00Z" } },
     })
-    for (const x of ["a", "b", "c", "d", "e"]) assert.ok(named.has(id(x)), x)
-    assert.equal(referencedServers({ slots: [SLOT], routes: [], groups: [] }).size, SLOT.exit.kind === "server" ? 1 : 0)
+    for (const x of ["a", "b", "c", "d", "e", "f", "g"]) assert.ok(named.has(id(x)), x)
+    assert.equal(referencedServers({ slots: [SLOT], routes: [], groups: [], gateway: GATEWAY_OFF }).size, SLOT.exit.kind === "server" ? 1 : 0)
   })
 
   test("names no tick of a group whose box is off, since it holds none of them", () => {
     const id = (x: string) => x as ServerView["id"]
     const group = sample<GroupView>("GroupView.mine")
-    const named = (box: GroupView["members"]["box"]) => referencedServers({ slots: [], routes: [], groups: [{ ...group, members: { ...group.members, box }, ticked: [id("e")] }] })
+    const named = (box: GroupView["members"]["box"]) => referencedServers({ slots: [], routes: [], groups: [{ ...group, members: { ...group.members, box }, ticked: [id("e")] }], gateway: GATEWAY_OFF })
     assert.equal(named(null).has(id("e")), false)
     assert.equal(named("ticked").has(id("e")), true)
     assert.equal(named("unticked").has(id("e")), true, "an unticked box still reads its ticks")
@@ -708,5 +712,44 @@ describe("routeUse", () => {
     assert.equal(routeUse(route, view, { rule: { id: r1, n: 1 } }).tone, null, "healthy rule #1 stays clean")
     assert.equal(routeUse(route, view, { rule: { id: r2, n: 2 } }).tone, "bad", "offline rule #2 shows red")
     assert.equal(routeUse(route, view, { rule: { id: r2, n: null } }).tone, null, "removed rule stays clean")
+  })
+})
+
+describe("the Gateway services exit", () => {
+  const servers = new Map<ServerView["id"], ServerView>()
+
+  test("reads as a slot named by its title at the id gateway, with a tunnel that never waits for a handshake", () => {
+    const slot = gatewaySlot(GATEWAY)
+    assert.equal(slot.id, GATEWAY_ID)
+    assert.equal(slot.name, "Gateway services")
+    assert.equal(slot.runtime.networkEstablished, true)
+    assert.equal(unestablished(slot), false)
+    assert.deepEqual(slot.exit, GATEWAY.exit)
+  })
+
+  test("names the services it takes, Apps short, in their order", () => {
+    assert.equal(scopeWords({ apps: true, protect: true, os: true }), "Apps · Protect · UniFi OS")
+    assert.equal(scopeWords({ apps: false, protect: true, os: false }), "Protect")
+  })
+
+  test("an Exit with nothing up fails open: an amber dot that says its traffic goes direct via WAN, never a blocked one", () => {
+    const down: GatewayOn = { ...GATEWAY, status: "failed", downReason: "noUsableServer", server: null, appliedServer: null }
+    assert.equal(failsOpen(down), true)
+    const look = gatewayDot(down, servers)
+    assert.deepEqual(look.fill, { kind: "rated", rating: "unstable" })
+    assert.equal(look.words, "Exit offline · direct via WAN")
+    assert.doesNotMatch(look.words, /block/i)
+    assert.equal(failsOpen(GATEWAY), false)
+  })
+
+  test("is among a pool's and a route's clients, after the slots, with (reverts) where its timed switch returns there", () => {
+    const route = "r1" as RouteId
+    const gateway: GatewayOn = { ...GATEWAY, exit: { kind: "route", route }, revert: null }
+    const uses = routeUses({ id: route }, { slots: [], gateway }, servers)
+    assert.deepEqual(uses.map((u) => [u.kind, usageWords(u)]), [["gateway", "Gateway services"]])
+    const back: GatewayOn = { ...GATEWAY, revert: { exit: { kind: "route", route }, at: "2026-11-04T12:00:00Z" } }
+    assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: back }, servers).map(usageWords), ["Gateway services (reverts)"])
+    assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: GATEWAY_OFF }, servers), [])
+    assert.equal(gatewayUse(GATEWAY, servers).name, "Gateway services")
   })
 })

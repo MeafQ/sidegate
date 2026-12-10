@@ -4,8 +4,8 @@ import { t } from "@/lib/i18n"
 import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, EntryFault, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
-  type CheckForUpdates, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
+  ChangeEvent, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
+  type CheckForUpdates, type GatewayInput, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -30,6 +30,8 @@ export interface Api {
   checkForUpdate(auto: boolean): Promise<UpdateView>
   /** One press of Update, sent once: what became of it is read from api/update. */
   update(confirmed: { version: string; restartsCore: boolean }): Promise<UpdateView>
+  /** One press of Restart UniFi OS, sent once: what became of it is read from the view's `gateway.osStatus`. */
+  restartGatewayOs(): Promise<unknown>
   /** Calls `change` for each change, `lost` each time the stream fails, and `resync` after a reconnect, when changes may
    * have been missed. Returns `close`, the unsubscribe, and `reconnect`, which tries the stream now instead of after its wait, or,
    * open already, resyncs. */
@@ -261,6 +263,7 @@ function liveApi(): Api & {
     match: (input, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(MatchResponse, "api/match", input, limited), signal),
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
     update: (confirmed) => within(END_MS, (signal) => unkeyed(UpdateView, "api/update", confirmed, signal)),
+    restartGatewayOs: () => within(READ_TIMEOUT_MS, (signal) => unkeyed(z.strictObject({}), "api/gateway/restart-os", undefined, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
      * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure closes the
      * stream and a new one opens after a wait that doubles to 30 s. The wait starts over only once a connection has
@@ -338,6 +341,10 @@ export type SlotWay = (typeof SLOT_WAYS)[number]
 /** The ways into a source's, group's, route's or list's one write: heading rename, Save, delete-dialog repoint, and Delete. */
 const ITEM_WAYS = ["rename", "save", "repoint", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
+/** The ways into the Gateway services exit's one control: its tile's Exit, a delete dialog's blocker row, Settings' scope and turning
+ * it on, and Turn off. */
+const GATEWAY_WAYS = ["tile", "repoint", "exit", "settings", "reapply", "off"] as const
+export type GatewayWay = (typeof GATEWAY_WAYS)[number]
 /** The ways into one pasted server's write: its editor's Save, and Remove. */
 const SERVER_WAYS = ["save", "remove"] as const
 export type ServerWay = (typeof SERVER_WAYS)[number]
@@ -354,6 +361,10 @@ export const actions = {
   deleteSlot: (id: SlotId): Action<void, unknown, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
   /** The board's one Add: a new slot at an id of its own, on one control so a second Add waits for the first. */
   newSlot: { control: control("slot:new"), method: "PUT", path: "api/slots", creates: SLOTS, body: whole<SlotInput>, settles: "state", answer: SlotView } satisfies Action<SlotInput, SlotView>,
+  /** The Gateway services exit on, its scope, or off: an Exit sent is its own for good, so a scope's save leaves it out and keeps a
+   * timed switch. Its PATCH is one SlotEdit but a rename, on the same control. */
+  gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: "api/gateway", body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,
+  gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: "api/gateway", body: whole<SlotEdit>, settles: "state", answer: GatewayView } satisfies Action<SlotEdit, GatewayView, GatewayWay>,
   enableClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/enable`, body: none, settles: "state", answer: accepted }),
   recreateClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/recreate`, body: none, settles: "state", answer: accepted }),
   /** A stored source's settings and its rename. */
@@ -409,6 +420,8 @@ export const actions = {
 
 /** What the page says beside its writes, each under a control of its own: a press of Update, a press of Check, and the release that
  * answers now. */
+/** Restart UniFi OS, a bare POST of its own: no write of the gateway's, so its one toast is its own. */
+export const GATEWAY_RESTART = control("gateway-restart")
 export const updateControls = { update: control("update"), check: control("update-check"), release: control("release") } as const
 
 /** Network's Settings root, where UniFi edits routes and makes API keys. The exact pages aren't verified, and firmware moves them,

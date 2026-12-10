@@ -9,6 +9,7 @@ import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/componen
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
+import { GatewayPart } from "@/components/gateway"
 import { NumberChoices } from "@/components/pickers"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateVersion, UpdatesCard, VersionLine, VersionWaiting } from "@/components/update"
@@ -364,28 +365,30 @@ function About({ state }: { state: Read<View> }) {
 }
 
 /** The key's Save and Retention's, which Keep editing falls back to. */
-const SAVES = [actions.unifiKey.control, actions.settings.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
+const SAVES = [actions.unifiKey.control, actions.gateway.control, actions.settings.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
 
-/** Settings' one leave guard, over the key typed and Retention's pick: Discard drops both, Keep editing goes back to the field or
+/** Settings' one leave guard, over the key typed, Gateway services' draft and Retention's pick: Discard drops both, Keep editing goes back to the field or
  * choice last in, or else a Save. */
 export function SettingsPage() {
   const state = useRead(stateRead)
   /* The state read's failure stands once, over the parts it leaves at a dash, UniFi's and Xray's; its Retry hands the keys to the
    * key field as the read lands. */
   const recovered = useRecovered(state.state, keyFieldBack)
-  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null }>({ key: null, retention: null })
+  const drafts = useRef<{ key: (() => void) | null; gateway: (() => void) | null; retention: (() => void) | null }>({ key: null, gateway: null, retention: null })
   const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
+  const onGateway = useCallback<OnDraft>((discard) => { drafts.current.gateway = discard }, [])
   const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
-  const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => (drafts.current.key !== null || drafts.current.retention !== null) && next.pathname !== current.pathname })
+  const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => Object.values(drafts.current).some((discard) => discard !== null) && next.pathname !== current.pathname })
   const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
   return (
     <>
       {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
       <UnifiPart state={state} onDraft={onKey} />
+      <GatewayPart state={state} onDraft={onGateway} />
       <Analytics onDraft={onRetention} />
       <UpdatesCard automatic={<CheckForUpdatesSwitch />} />
       <About state={state} />
-      <LeaveDialog open={asks} blocker={blocker} back={saves} onDiscard={() => { drafts.current.key?.(); drafts.current.retention?.() }} />
+      <LeaveDialog open={asks} blocker={blocker} back={saves} onDiscard={() => { for (const discard of Object.values(drafts.current)) discard?.() }} />
     </>
   )
 }

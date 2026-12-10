@@ -38,6 +38,8 @@ export const STALE_BY_KIND: Readonly<Record<string, readonly QueryKey[]>> = {
   source: [keys.state, keys.servers, keys.anyRefreshes],
   catalogue: [keys.servers, keys.replaced],
   settings: [keys.settings],
+  /* The Gateway services exit, its osStatus and the tiers this gateway has: all in the state. */
+  gateway: [keys.state],
   /* New measurements: charts, and the Ping and health each server shows. */
   analytics: [["analytics"], keys.servers],
 }

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
   SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
@@ -16,7 +16,7 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && !["enums.json", "limits.json"].includes(f)).map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, GroupCreate, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, ReplacedEvent, RouteInput, RouteView, ServerPage, Session, SettingsView,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, GatewayInput, GatewayView, GroupCreate, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, ReplacedEvent, RouteInput, RouteView, ServerPage, Session, SettingsView,
   SlotEdit, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, UpdateView, View, VpnClients,
 }
 
@@ -84,7 +84,7 @@ test("every union arm has a sample", () => {
   arms(within("SlotInput."), "kind", ["server", "group", "source", "route", "all", "direct", "block"])
   arms(within("RouteView."), "kind", ["all", "group", "server", "block"])
   arms(within("RouteInput."), "kind", ["direct", "group", "all", "block"])
-  arms(within("GroupView."), "kind", ["slot", "slotRevert", "route"])
+  arms(within("GroupView."), "kind", ["slot", "slotRevert", "route", "gateway"])
   arms(within("RouteView."), "kind", ["slot", "slotRevert"])
   arms(within("SlotEdit."), "kind", ["rename", "setExit", "keep", "revertNow"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
@@ -97,6 +97,7 @@ test("every union arm has a sample", () => {
   arms(within("MatchResponse."), "kind", ["domain", "ipv4"])
   arms(within("MatchResponse."), "fault", ["invalid", "private"])
   arms(within("SwitchEvent."), "kind", ["up", "down", "slot", "group", "source", "builtin", "rule"])
+  assert.deepEqual([...new Set(samples.filter((n) => n.startsWith("GatewayView.")).map((n) => (read(`${n}.json`) as { enabled: boolean }).enabled))].toSorted(), [false, true])
   const unread = read("SourceView.unread.json") as { feed: unknown }
   assert.equal(unread.feed, null, "a source before its first parse has no feed")
   const unknown = read("SlotUnifi.unknown.json") as { known: boolean; client: unknown }
@@ -162,4 +163,15 @@ test("every reason the daemon refuses for has the page's words, and the page has
   assert.equal(refusalWords({ reason: "badRuleEntry", detail: "Private IP range on line 2", message: "…" }), "Private IP range on line 2", "a refused entry says its line, as Go gives it")
   assert.equal(refusalWords({ reason: "badRuleEntry", detail: null, message: "…" }), "Invalid entry")
   assert.equal(refusalWords({ reason: "fromTomorrow", detail: null, message: "A sentence." }), "A sentence.", "a reason the page doesn't know is the daemon's message")
+})
+
+test("the Gateway services exit is off with its facts alone, on with a slot's fields, and a write leaves out what it keeps", () => {
+  const on = read("GatewayView.on.json") as Record<string, unknown>
+  const off = read("GatewayView.off.json") as Record<string, unknown>
+  assert.equal(GatewayView.safeParse({ ...off, exit: { kind: "direct" } }).success, false, "an exit that is off carries no slot's fields")
+  assert.equal(GatewayView.safeParse({ ...on, name: "Gateway" }).success, false, "it has no name")
+  assert.equal(GatewayView.safeParse({ ...on, runtime: { ...(on["runtime"] as object), networkEstablished: true } }).success, false, "it has no tunnel")
+  assert.equal(GatewayView.safeParse({ ...on, exit: undefined }).success, false, "on, it has an Exit")
+  assert.ok(GatewayInput.safeParse({ enabled: true, scope: { apps: true, protect: false, os: false } }).success, "a scope's save leaves the Exit out")
+  assert.equal(GatewayInput.safeParse({ exit: { kind: "direct" } }).success, false, "enabled is always sent")
 })

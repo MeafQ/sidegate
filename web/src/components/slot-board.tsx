@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
 import { Link, useLocation } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, TimerIcon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, Settings2Icon, TimerIcon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -22,19 +22,20 @@ import { Flag } from "@/components/flag"
 import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
-import { FaultIcon, Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
-import { actions, UNIFI_SETTINGS, type SlotWay } from "@/lib/api"
+import { DotMark, FaultIcon, Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
+import { GATEWAY_PART, isBlock, osStateWords, TurnOffGateway } from "@/components/gateway"
+import { actions, UNIFI_SETTINGS, type GatewayWay, type SlotWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { useNow } from "@/lib/clock"
 import { serversRead, useServerIndex, useView } from "@/lib/queries"
-import type { ClientTrouble, Exit, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
+import type { ClientTrouble, Exit, GatewayOn, HoldSeconds, ServerView, SlotEdit, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
-import type { Refusal } from "@/lib/write"
+import type { PressHow, Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, nameInUse, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, isNameTaken, lastKnown, nextSlotName, outageOf, ownerOf, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, failsOpen, GATEWAY_ID, gatewayDot, gatewayOn, gatewaySlot, isNameTaken, scopeWords, lastKnown, nextSlotName, outageOf, ownerOf, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -156,35 +157,47 @@ function editWords(edit: SlotEdit, slot: SlotView, words: (exit: Exit) => string
   }
 }
 
+/** What an edit of an Exit's owner presses: one edit of what the page shows, `slot`, at its version. A conflict names what is stored
+ * now, read by `stored`, and what the reader asked for. Keep mine sends a rename or a pick again; a Keep or a Revert now was of the
+ * switch the reader saw, so Keep mine puts it on that Exit for good, whatever happened since. */
+function editPress(write: { press: (edit: SlotEdit, how: Omit<PressHow<SlotEdit>, "way">) => void }, slot: SlotView, servers: Map<ServerView["id"], ServerView>, view: View | undefined, stored: (data: View) => SlotView | null, inDialog: boolean) {
+  return (edit: SlotEdit, shows?: (refusal: Refusal) => boolean) => write.press(edit, {
+    what: slot.name,
+    shows,
+    precondition: { kind: "replace", revision: slot.version },
+    refused: (refusal) => (edit.kind === "setExit" ? refusedExit(refusal.reason, edit.exit, view, servers) : undefined),
+    conflict: (data) => {
+      const { groups, sources, routes } = data as View
+      const now = stored(data as View)
+      if (!now) return null
+      if (edit.kind === "keep" && now.revert === null && sameExit(now.exit, slot.exit)) return { kind: "agreed" }
+      const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
+      if (inDialog) return { kind: "form", stored: now.name !== slot.name ? now.name : heldWords(now, words) }
+      const again: SlotEdit = edit.kind === "keep" || edit.kind === "revertNow" ? { kind: "setExit", exit: editedOf(slot, edit).exit, duration: "always" } : edit
+      return {
+        kind: "control",
+        theirs: edit.kind === "rename" ? now.name : heldWords(now, words),
+        mine: editWords(edit, slot, words),
+        again: { pressed: again, precondition: { kind: "replace", revision: now.version } },
+      }
+    },
+  })
+}
+
+/** An Exit's picks, for good or for a while, and its timed switch's Keep and Revert now, as `press` sends them. */
+const exitEdits = (press: (edit: SlotEdit) => void) => ({
+  pick: (exit: Exit) => press({ kind: "setExit", exit, duration: "always" }),
+  pickTimed: (exit: Exit, seconds: HoldSeconds) => press({ kind: "setExit", exit, duration: { seconds } }),
+  keep: () => press({ kind: "keep" }),
+  revertNow: () => press({ kind: "revertNow" }),
+})
+
 /** A slot's one write, its PUT, as its tile and a delete dialog's blocker row press it, each a way of its own: one edit of the slot as
- * the page shows it. A conflict names what is stored now and what the reader asked for. Keep mine sends a rename or a pick again; a
- * Keep or a Revert now was of the switch the reader saw, so Keep mine puts the slot on that Exit for good, whatever happened since. */
+ * the page shows it. */
 export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], ServerView>, way: Extract<SlotWay, "tile" | "repoint">, inDialog = false) {
   const write = useControl(actions.slot(slot.id), way)
   const view = useView().data
-  const press = (edit: SlotEdit, shows?: (refusal: Refusal) => boolean) => {
-    return write.press(edit, {
-      what: slot.name,
-      shows,
-      precondition: { kind: "replace", revision: slot.version },
-      refused: (refusal) => (edit.kind === "setExit" ? refusedExit(refusal.reason, edit.exit, view, servers) : undefined),
-      conflict: (data) => {
-        const { slots, groups, sources, routes } = data as View
-        const now = slots.find((s) => s.id === slot.id)
-        if (!now) return null
-        if (edit.kind === "keep" && now.revert === null && sameExit(now.exit, slot.exit)) return { kind: "agreed" }
-        const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
-        if (inDialog) return { kind: "form", stored: now.name !== slot.name ? now.name : heldWords(now, words) }
-        const again: SlotEdit = edit.kind === "keep" || edit.kind === "revertNow" ? { kind: "setExit", exit: editedOf(slot, edit).exit, duration: "always" } : edit
-        return {
-          kind: "control",
-          theirs: edit.kind === "rename" ? now.name : heldWords(now, words),
-          mine: editWords(edit, slot, words),
-          again: { pressed: again, precondition: { kind: "replace", revision: now.version } },
-        }
-      },
-    })
-  }
+  const press = editPress(write, slot, servers, view, (data) => data.slots.find((s) => s.id === slot.id) ?? null, inDialog)
   const pending = isPending(write.phase)
   /* The slot's delete is out on the same control, and sends no edit. */
   const out: SlotOut = !pending ? null : !write.sent ? "remove" : write.sent.kind === "rename" ? "name" : "exit"
@@ -193,13 +206,23 @@ export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], Serv
     pending,
     out,
     refusal: write.refusal,
-    pick: (exit: Exit) => press({ kind: "setExit", exit, duration: "always" }),
-    pickTimed: (exit: Exit, seconds: HoldSeconds) => press({ kind: "setExit", exit, duration: { seconds } }),
-    keep: () => press({ kind: "keep" }),
-    revertNow: () => press({ kind: "revertNow" }),
+    ...exitEdits(press),
     /* A refused name is its field's to draw while `draws` says the field can, and otherwise its toast's. */
     rename: (name: string, draws: () => boolean) => press({ kind: "rename", name }, (refusal) => NAME_REFUSALS.has(refusal.reason) && draws()),
   }
+}
+
+/** The Gateway services exit's Exit, its PATCH, as its tile, Settings and a delete dialog's blocker row press it: a slot's edit but a
+ * rename, on the exit's one control, which its scope's save and Turn off share. Only an edit out of these is the Exit's: what Settings
+ * sends of its scope leaves the Exit as it is. */
+export function useGatewayWrite(gateway: GatewayOn, servers: Map<ServerView["id"], ServerView>, way: Extract<GatewayWay, "tile" | "exit" | "repoint">, inDialog = false) {
+  const write = useControl(actions.gatewayEdit, way)
+  const view = useView().data
+  const slot = gatewaySlot(gateway)
+  const press = editPress(write, slot, servers, view, (data) => { const on = gatewayOn(data.gateway); return on && gatewaySlot(on) }, inDialog)
+  const out = isPending(write.phase)
+  const edit = out && write.sent !== null && "kind" in write.sent ? write.sent : null
+  return { slot, shown: editedOf(slot, edit), pending: out, picking: edit !== null && write.way === way, refusal: write.refusal, ...exitEdits(press) }
 }
 
 /** The question before a slot's delete: not asked, asked, or answered with its Delete (keeping the control's landings at press
@@ -607,6 +630,61 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   )
 }
 
+/** The Gateway services exit's dot: a slot's, amber where its Exit carries nothing, since its traffic then fails open to the WAN. */
+function GatewayDot({ gateway, servers }: { gateway: GatewayOn; servers: Map<ServerView["id"], ServerView> }) {
+  if (failsOpen(gateway)) return <DotMark look={gatewayDot(gateway, servers)} />
+  return <TileDot slot={gatewaySlot(gateway)} servers={servers} />
+}
+
+/** The Gateway services exit's tile, pinned first on the board and apart from the VPN Clients: it takes none of UniFi's spots, so it
+ * has no name to change, no delete and nothing of UniFi's. Its Exit is any but Block, for good or for a while, as a tile's is. With
+ * its Exit offline its last line says the traffic goes out the WAN, never that it is dropped. Under it, what it takes, and UniFi OS's
+ * restart or drop-in where either waits, leading to Settings. */
+function GatewayTile({ gateway, view, servers, list }: { gateway: GatewayOn; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
+  const write = useGatewayWrite(gateway, servers, "tile")
+  const { slot } = write
+  const out: SlotOut = write.picking ? "exit" : null
+  const open = failsOpen(gateway)
+  const cue = gateway.osStatus === "restartRequired" || gateway.osStatus === "missing" ? osStateWords(gateway.osStatus) : null
+  return (
+    <Card size="sm" data-tile={GATEWAY_ID} data-fails-open={open || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
+      className={cn("@container/tile min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", open && "ring-warning/45")}>
+      <div className="flex min-h-6 items-center gap-2">
+        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><GatewayDot gateway={gateway} servers={servers} /></span>
+        <EntityMark kind="gateway" />
+        <span className="min-w-0 truncate font-medium" title={slot.name}>{slot.name}</span>
+        <span className="ml-auto flex shrink-0 items-center gap-0.5">
+          <Tip lines={[{ words: t("gateway.configure") }]}>
+            <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
+              <Link to={{ pathname: "/settings", hash: GATEWAY_PART }} aria-label={t("gateway.configure")}><Settings2Icon /></Link>
+            </Button>
+          </Tip>
+          <TurnOffGateway gateway={gateway} surface="tile" className="not-pointer-coarse:-my-0.5" />
+        </span>
+      </div>
+      <ButtonGroup className="w-full min-w-0">
+        <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+          exclude={isBlock} timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
+          label={t("delete.exitOf", { name: slot.name })} quietTrouble={open || saysDown(slot, view)} className="min-w-0 flex-1" />
+        {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
+      </ButtonGroup>
+      <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
+        {open && !write.picking ? <Toned tone="warn" className="min-w-0 truncate" >{t("gateway.failOpen")}</Toned>
+          : slot.exit.kind === "route" ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
+          : <SlotState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />}
+      </div>
+      <div data-slot="gateway-scope" className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2">
+        <Quiet className="min-w-0 truncate">{scopeWords(gateway.scope)}</Quiet>
+        {cue && (
+          <TextLink asChild className="ml-auto text-warning">
+            <Link to={{ pathname: "/settings", hash: GATEWAY_PART }}><FaultIcon tone="warn" /><LinkWords>{t("gateway.osCue", { state: cue })}</LinkWords></Link>
+          </TextLink>
+        )}
+      </div>
+    </Card>
+  )
+}
+
 /** A VPN Client someone else made in UniFi, or ours kept after its slot went. It takes a spot and nothing here touches it, so it
  * rests on a quiet solid edge: the dashed one is Add's alone. A kept one says in Trouble words what keeps it, which only UniFi can end,
  * so its header holds the way to UniFi's settings. */
@@ -776,6 +854,7 @@ export function Board({ data }: { data: View }) {
   const recovered = useRecovered(list.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot='vpn-clients']")))
   const servers = useServerIndex()
   const board = boardBoxes(data.slots, data.vpnClients)
+  const gateway = gatewayOn(data.gateway)
   const { offline } = boardOutages(data.slots)
   const { known, limit } = data.vpnClients
   /* At UniFi's limit there is no box to add with, so its words stand under the board in its place. */
@@ -793,6 +872,7 @@ export function Board({ data }: { data: View }) {
       {offline.length > 0 && <OfflineSummary failed={offline} />}
       {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
       <ul data-slot="vpn-clients" className={BOARD_GRID} aria-label={t("slots.vpnClients")}>
+        {gateway && <li className={BOARD_ITEM}><GatewayTile gateway={gateway} view={data} servers={servers} list={list} /></li>}
         {board.boxes.map((box) => box.kind === "slot"
           ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>
           : box.kind === "foreign" ? <li key={box.id} className={BOARD_ITEM}><OccupiedTile name={box.name} trouble={box.trouble} /></li> : null)}

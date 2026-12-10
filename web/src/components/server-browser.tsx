@@ -20,7 +20,7 @@ import { feedOrder } from "@/lib/outbound"
 import { useServerIndex } from "@/lib/queries"
 import { multiHomes, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, RuleId, ServerView, SlotView, SourceView, View } from "@/lib/schema"
-import { carryExit, carryName, clientUse, defaultRoute, poolUse, routesOf, routeUse, ruleNumber, type Carry } from "@/lib/slots"
+import { carryExit, carryName, clientUse, defaultRoute, gatewayOn, gatewaySlot, gatewayUse, poolUse, routesOf, routeUse, ruleNumber, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Whether an Exit is this source or group. */
@@ -34,8 +34,9 @@ const inUseThrough = (row: Exitable, slots: SlotView[], routes: View["routes"]) 
 /** Which routes a server carries, and through what: each by its client, and how it reaches the server, the route it is on with its
  * rule's place, else the pool it goes through, with its kind. Group or source membership alone isn't use. */
 function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<ServerView["id"], ServerView>): Carry[] {
-  return slots.flatMap((slot) => {
-    const client = clientUse(slot, index)
+  const gateway = gatewayOn(view.gateway)
+  const clients = [...slots.map((slot) => ({ slot, client: clientUse(slot, index) as Carry["client"] })), ...(gateway ? [{ slot: gatewaySlot(gateway), client: gatewayUse(gateway, index) }] : [])]
+  return clients.flatMap(({ slot, client }) => {
     const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
     const on = (rule: { id: RuleId } | null) => stored && routeUse(stored, view, { rule: rule && { id: rule.id, n: ruleNumber(slot.rules, rule.id) } })
     return [{ ...defaultRoute(slot, view.routes), client, route: on(null) ?? null }, ...slot.rules.map((rule) => ({ ...rule, client, route: on(rule) ?? null }))]

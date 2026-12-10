@@ -149,7 +149,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   /* A destination still settling or on its way draws nothing: no rule dims and Everything else wins nothing until its answer lands. */
   const pending = looksLikeDestination(q) && matchError === null && (!testing || match.data === undefined)
 
-  const users = stored ? routeUses(stored, view.slots, servers) : []
+  const users = stored ? routeUses(stored, view, servers) : []
   /* A ruleset's trouble is told on its own chip, tinted with a warning sign; the heading keeps only what the Exit does wrong. The list
    * beside the page still tells them all, so a route with one shows before it is opened. */
   const troubles = stored ? routeTroubles(stored, view).filter((t) => t.kind !== "lists") : []

@@ -37,7 +37,7 @@ async function reread(qc: QueryClient, answered?: UpdateView): Promise<UpdateVie
 const unsure = (error: unknown): boolean => !(error instanceof ApiError) || error.kind === "network" || error.kind === "mismatch" || error.status >= 500
 
 /** What a press that did nothing says, in the words a write's ending has. */
-function ending(id: ControlKey, what: string, error: unknown): Said {
+export function ending(id: ControlKey, what: string, error: unknown): Said {
   const danger = (why: string, button: Said["button"] = null): Said => ({ id, mark: "danger", what, why, muted: null, button, stays: button !== null })
   if (!(error instanceof ApiError) || unsure(error)) return danger(t("write.timedOut"))
   if (error.kind === "login") return danger(error.status === 401 ? t("write.sessionExpired") : t("write.unifiRefused"), { word: t("write.button.signIn"), icon: "signIn" })

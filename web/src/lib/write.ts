@@ -22,7 +22,7 @@ export type Action<B, R, W extends string = string> = {
   readonly control: ControlKey
   /** The ways into the control, each a press of its own that alone spins. */
   readonly ways?: readonly W[]
-  readonly method: "PUT" | "POST" | "DELETE"
+  readonly method: "PUT" | "PATCH" | "POST" | "DELETE"
   readonly path: string
   /** Where a press goes when what was pressed names it under `path`, as a press names the server it prefers. */
   readonly to?: (pressed: B) => string
@@ -78,7 +78,7 @@ export const NO_EDITS: Edits = new Map()
  * a new Write under a new key. */
 export type Write<B> = {
   readonly key: string
-  readonly method: "PUT" | "POST" | "DELETE"
+  readonly method: "PUT" | "PATCH" | "POST" | "DELETE"
   readonly path: string
   readonly bytes: string | null
   readonly precondition: Precondition | null

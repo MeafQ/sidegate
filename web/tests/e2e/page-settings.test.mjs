@@ -1362,6 +1362,8 @@ describe("Updates", () => {
       const cdp = await page.context().newCDPSession(page)
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
       await checkButton(page).waitFor()
+      /* A point off screen hits nothing, so the switch is brought into view first. */
+      await page.locator("#check-for-updates").evaluate((box) => box.scrollIntoView({ block: "center" }))
       const res = await page.evaluate(() => {
         const box = document.querySelector("#check-for-updates")
         const check = document.querySelector("[data-slot=update-line] button")

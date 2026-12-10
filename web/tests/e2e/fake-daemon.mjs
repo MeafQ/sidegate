@@ -871,7 +871,16 @@ const fetchRefusal = (code, missing = []) => {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match"]
+const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/gateway/restart-os"]
+
+/** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
+const GATEWAY = "gateway"
+const GATEWAY_NAME = "Gateway services"
+const NO_SCOPE = { apps: false, protect: false, os: false }
+const SCOPE_EMPTY = { status: 422, kind: "validation", reason: "scopeEmpty", message: "The Gateway services exit takes at least one of Apps, Protect and UniFi OS. To take nothing, turn it off." }
+const GATEWAY_INPUT = { enabled: "*bool", exit: { pointer: EXIT }, scope: { pointer: { apps: "bool", protect: "bool", os: "bool" } } }
+/** The gateway as the fake has it, off: every tier there, unifi-core's drop-in not in place. */
+export const gatewayHost = (rest = {}) => ({ row: null, available: { apps: true, protect: true, os: true }, placed: false, live: false, retired: 0, restarts: 0, ...rest })
 
 const RELEASE = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 /** Go's releaseVersion.above. */
@@ -896,6 +905,9 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       token: "token-1", stopped: false, sessionFails: 0, writeFails: 0, eventsFail: 0, badShape: false, trimNames: false, cursor: 100, revision: 41,
       catalogue,
       slots: new Map([["eu", slotView("eu", 3, slotInput("EU"))]]),
+      /** The Gateway services exit: its row while on, a slot's with its scope, and what the gateway's own read says of its tiers
+       * and unifi-core's drop-in (`placed`, loaded with it, and `live`, unifi-core restarted into its group). */
+      gateway: gatewayHost(),
       groups: new Map([[AURORA_GROUP, auroraGroup(["eu"])]]),
       /** Routes as stored, inline entries in the core's syntax. */
       routes: new Map(),
@@ -966,17 +978,21 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   }
   reset()
 
+  /** Every slot with an Exit of its own, the Gateway services exit's row among them while it is on, in ID order, as Go's world.uses. */
+  const exitOwners = () => [...s.slots.values(), ...(s.gateway.row ? [s.gateway.row] : [])].toSorted((a, b) => bytewise(a.id, b.id))
+  /** A slot's use, or the Gateway services exit's, which names no slot. */
+  const usageOf = (slot, revert) => (slot.id === GATEWAY ? { kind: revert ? "gatewayRevert" : "gateway" } : { kind: revert ? "slotRevert" : "slot", slot: slot.id })
   /** The direct slots and routes whose exits or rules hold, in Go's world.referencing order. `holds` is asked of an Exit, and of a
    * rule too for a route's rule. */
   const usedWhere = (holds) => {
     const out = []
-    const slots = [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))
+    const slots = exitOwners()
     for (const slot of slots) {
-      if (slot.exit.kind !== "route" && holds({ exit: slot.exit, rule: null })) out.push({ kind: "slot", slot: slot.id })
+      if (slot.exit.kind !== "route" && holds({ exit: slot.exit, rule: null })) out.push(usageOf(slot, false))
     }
     /* As Go's world.reverts: where a timed switch returns counts as a use. */
     for (const slot of slots) {
-      if (slot.revert && holds({ exit: slot.revert.exit, rule: null })) out.push({ kind: "slotRevert", slot: slot.id })
+      if (slot.revert && holds({ exit: slot.revert.exit, rule: null })) out.push(usageOf(slot, true))
     }
     for (const route of [...s.routes.values()].toSorted((a, b) => bytewise(a.id, b.id))) {
       if (holds({ exit: route.default, rule: null })) out.push({ kind: "route", route: route.id, rule: null })
@@ -988,9 +1004,9 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   }
   /** As Go's routeUsedBy: the slots on the route, then those whose timed switch returns to it, each in ID order. */
   const routeUsedBy = (id) => {
-    const slots = [...s.slots.values()].toSorted((a, b) => bytewise(a.id, b.id))
+    const slots = exitOwners()
     const on = (exit) => exit?.kind === "route" && exit.route === id
-    return [...slots.filter((slot) => on(slot.exit)).map((slot) => ({ kind: "slot", slot: slot.id })), ...slots.filter((slot) => on(slot.revert?.exit)).map((slot) => ({ kind: "slotRevert", slot: slot.id }))]
+    return [...slots.filter((slot) => on(slot.exit)).map((slot) => usageOf(slot, false)), ...slots.filter((slot) => on(slot.revert?.exit)).map((slot) => usageOf(slot, true))]
   }
   /** As Go's listUsedBy: each rule that refers to the list, by its route in ID order. */
   const listUsedBy = (id) => usedWhere(({ rule: r }) => r !== null && r.refs.some((ref) => ref.source === id)).filter((u) => u.kind === "route")
@@ -1012,6 +1028,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     for (const [sid, slot] of s.slots) {
       if (slot.exit.kind === "route" && slot.exit.route === id && route) s.slots.set(sid, syncSlotToRoute(slot, route))
     }
+    const row = s.gateway.row
+    if (row?.exit.kind === "route" && row.exit.route === id && route) s.gateway.row = syncSlotToRoute(row, route)
   }
 
   /** Every stored slice, as Go's published slices, by source and slice. */
@@ -1107,6 +1125,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   }
   /** Go's refName: a slot's name, or a route's with its rule's place or Default. */
   const routeNames = (routes) => routes.map((ref) => {
+    if (ref.kind === "gateway") return GATEWAY_NAME
+    if (ref.kind === "gatewayRevert") return `${GATEWAY_NAME} (when its timed switch ends)`
     if (ref.kind === "slot") return s.slots.get(ref.slot)?.name ?? ref.slot
     if (ref.kind === "slotRevert") return `${s.slots.get(ref.slot)?.name ?? ref.slot} (when its timed switch ends)`
     const route = s.routes.get(ref.route)
@@ -1192,6 +1212,87 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       editSlot(id, slot, { name: slot.name, exit: slot.revert.exit, revert: null })
       emit("slot", { slot: id })
     }
+    const row = s.gateway.row
+    if (row?.revert && clockNow() >= Date.parse(row.revert.at)) {
+      editGateway(row, { exit: row.revert.exit, revert: null })
+      emit("gateway")
+    }
+  }
+  /** The Gateway services exit's next intent, as a slot's edit is: a new Exit runs as any pick does, a keep or a new scope leaves
+   * its routes as they are. */
+  const editGateway = (existing, { exit = existing.exit, revert = existing.revert, scope = existing.scope }) => {
+    const version = existing.version + 1
+    const next = !sameExit(exit, existing.exit)
+      ? { ...revised(existing, GATEWAY, version, { name: GATEWAY_NAME, exit, revert }, s.routes, s.catalogue), scope }
+      : { ...existing, revert, scope, version }
+    s.gateway.row = next
+    refreshUsedBy()
+    return next
+  }
+  /** As Go's admitExit / admitLeafExit: why a route can't be pointed at an Exit, or null. */
+  const exitRefusalOf = (exit, allowRoute = false) => {
+    const refused = (reason, message) => ({ status: 422, kind: "validation", reason, message })
+    switch (exit.kind) {
+      case "group": {
+        const group = s.groups.get(exit.group)
+        return !group ? refused("groupGone", "That group is gone.") : group.resolved.length === 0 ? refused("groupEmpty", "That group has no servers. Change its filter first.") : null
+      }
+      case "source": return !s.sources.has(exit.source) ? refused("sourceGone", "That source is gone.")
+        : s.catalogue.some((l) => l.source === exit.source && l.presence === "present") ? null : refused("sourceEmpty", "That source has no servers now.")
+      case "route": return !allowRoute ? refused("malformed", "A route can't point at another route.")
+        : s.routes.has(exit.route) ? null : { status: 404, kind: "validation", reason: "routeGone", message: "That route is gone." }
+      case "all": return allServers().length === 0 ? refused("builtInEmpty", "No source has a server now.") : null
+      case "server": return s.catalogue.some((l) => l.id === exit.server) ? null : refused("serverGone", "That server is gone.")
+      default: return null
+    }
+  }
+  /** As Go's PutGateway.perform, under the version `expected` (0 for If-None-Match: *): the refusal, or null once done, which commits
+   * whether or not it changed anything. */
+  const putGateway = (input, expected) => {
+    const row = s.gateway.row
+    const stale = () => ({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: row.version })
+    if (!input.enabled) {
+      if (!row) return null
+      if (expected !== row.version) return stale()
+      s.gateway.retired = row.version
+      s.gateway.row = null
+      refreshUsedBy()
+      return null
+    }
+    if (!row && expected !== 0) return { status: 404, kind: "validation", reason: "gatewayOff", message: "The Gateway services exit is off." }
+    if (row && expected !== row.version) return stale()
+    const scope = input.scope ?? row?.scope ?? NO_SCOPE
+    if (!scope.apps && !scope.protect && !scope.os) return SCOPE_EMPTY
+    if (!row) {
+      if (!input.exit || !input.scope) return { status: 422, kind: "validation", reason: "malformed", message: "Turning the Gateway services exit on names its Exit and what it takes." }
+      const refused = exitRefusalOf(input.exit, true)
+      if (refused) return refused
+      s.gateway.row = { ...revised(undefined, GATEWAY, s.gateway.retired + 1, { name: GATEWAY_NAME, exit: input.exit }, s.routes, s.catalogue), scope: input.scope }
+      refreshUsedBy()
+      return null
+    }
+    /* An Exit named is the exit's for good: it ends a timed switch. A scope alone keeps one. */
+    const exit = input.exit ?? row.exit
+    const revert = input.exit ? null : row.revert
+    if (sameExit(exit, row.exit) && JSON.stringify(revert) === JSON.stringify(row.revert) && JSON.stringify(scope) === JSON.stringify(row.scope)) return null
+    const refused = !sameExit(exit, row.exit) ? exitRefusalOf(exit, true) : null
+    if (refused) return refused
+    editGateway(row, { exit, revert, scope })
+    return null
+  }
+  /** How unifi-core stands, as Go's hostInspection.osStatus: only while the exit takes UniFi OS. */
+  const osStatus = () => {
+    const { row, placed, live } = s.gateway
+    if (!row?.scope.os) return "inactive"
+    return !placed ? "missing" : !live ? "restartRequired" : "active"
+  }
+  /** View.gateway: off, its facts alone; on, its row as a SlotView less its name, UniFi's and the tunnel's network. */
+  const gatewayOut = () => {
+    const { row, available } = s.gateway
+    const facts = { scope: row?.scope ?? NO_SCOPE, available, osStatus: osStatus() }
+    if (!row) return { enabled: false, ...facts }
+    const { name: _name, unifi: _unifi, scope: _scope, runtime: { networkId: _id, networkEstablished: _up, ...runtime }, ...slot } = row
+    return { enabled: true, ...facts, ...slot, runtime }
   }
   const builtInOut = () => {
     const resolved = allServers()
@@ -1218,6 +1319,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
     /* A row a test writes without a trouble has none. */
     vpnClients: { ...s.vpnClients, foreign: s.vpnClients.foreign.map((f) => ({ trouble: null, ...f })) },
+    gateway: gatewayOut(),
   })
 
   /** As Go's: the last update, pressed no earlier than the check, found another release the latest than the one it offers. */
@@ -1432,24 +1534,85 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       req.on("close", () => sse.delete(res))
       return
     }
-    /** As Go's admitExit / admitLeafExit: why a route can't be pointed at an Exit, or null. */
-    const exitRefusal = (exit, allowRoute = false) => {
-      const refused = (reason, message) => ({ status: 422, kind: "validation", reason, message })
-      switch (exit.kind) {
-        case "group": {
-          const group = s.groups.get(exit.group)
-          return !group ? refused("groupGone", "That group is gone.") : group.resolved.length === 0 ? refused("groupEmpty", "That group has no servers. Change its filter first.") : null
-        }
-        case "source": return !s.sources.has(exit.source) ? refused("sourceGone", "That source is gone.")
-          : s.catalogue.some((l) => l.source === exit.source && l.presence === "present") ? null : refused("sourceEmpty", "That source has no servers now.")
-        case "route": return !allowRoute ? refused("malformed", "A route can't point at another route.")
-          : s.routes.has(exit.route) ? null : { status: 404, kind: "validation", reason: "routeGone", message: "That route is gone." }
-        case "all": return allServers().length === 0 ? refused("builtInEmpty", "No source has a server now.") : null
-        case "server": return s.catalogue.some((l) => l.id === exit.server) ? null : refused("serverGone", "That server is gone.")
-        default: return null
+    const exitRefusal = exitRefusalOf
+    /* As Go's putGateway and PutGateway: off, If-None-Match: * with its Exit and scope turns it on; on, If-Match with its version
+     * replaces its scope, its Exit (which ends a timed switch) or both, or turns it off. Never Block, never no scope. A write that
+     * leaves UniFi OS on puts unifi-core's drop-in in place first, on a gateway that has its group. */
+    if (rel === "api/gateway" && req.method === "PUT") {
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const decoded = goDecode(GATEWAY_INPUT, value)
+      if (decoded === undefined) return fail(UNFORMED)
+      /* The Exit as sent: Go's decode fills a field left out with its zero, which no Exit's arm admits. */
+      const input = { ...decoded, exit: decoded.exit && value.exit }
+      if (input.enabled === null) return fail({ status: 400, kind: "validation", reason: "malformed", message: "enabled is true or false." })
+      if (input.exit && badExit(input.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
+      if (input.exit?.kind === "block") return fail({ status: 422, kind: "validation", reason: "gatewayBlock", message: "The Gateway services exit can't be Block: choose Direct, or turn it off." })
+      if (input.scope && !input.scope.apps && !input.scope.protect && !input.scope.os) return fail(SCOPE_EMPTY)
+      const g = s.gateway
+      const wantsOS = input.enabled && (input.scope ? input.scope.os : Boolean(g.row?.scope.os))
+      if (wantsOS && !g.available.os) return fail({ status: 409, kind: "conflict", reason: "osUnavailable", message: "This gateway has no unifi-core group, so the Gateway services exit can't take UniFi OS." })
+      const placed = g.placed
+      if (wantsOS) g.placed = true
+      const refusal = putGateway(input, req.headers["if-none-match"] === "*" ? 0 : Number(String(req.headers["if-match"]).replace(/"/g, "")))
+      /* Whatever came of it, the drop-in goes unless the exit as it then stands takes UniFi OS; one put back for a write refused is
+       * the gateway's read's news, which moves no revision. */
+      if (!g.row?.scope.os) Object.assign(g, { placed: false, live: false })
+      if (refusal) {
+        if (g.placed !== placed) announce("gateway")
+        return fail(refusal)
       }
+      emit("gateway")
+      return json(200, gatewayOut())
+    }
+    /* As Go's EditGateway: a slot's edit of the exit while it is on, never a rename, never to Block. */
+    if (rel === "api/gateway" && req.method === "PATCH") {
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const { edit, refusal } = decodeSlotEdit(value, body)
+      if (refusal) return fail(refusal)
+      if (edit.kind === "rename") return fail({ status: 422, kind: "validation", reason: "malformed", message: "The Gateway services exit has no name to change." })
+      if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
+      if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
+      const BLOCKED = { status: 422, kind: "validation", reason: "gatewayBlock", message: "The Gateway services exit can't be Block: choose Direct, or turn it off." }
+      if (edit.kind === "setExit" && edit.exit.kind === "block") return fail(BLOCKED)
+      const row = s.gateway.row
+      if (!row) return fail({ status: 404, kind: "validation", reason: "gatewayOff", message: "The Gateway services exit is off." })
+      if (req.headers["if-match"] !== `"${row.version}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: row.version })
+      const base = row.revert?.exit ?? row.exit
+      let { exit, revert } = row
+      switch (edit.kind) {
+        case "keep": revert = null; break
+        case "revertNow": exit = base; revert = null; break
+        case "setExit":
+          exit = edit.exit
+          revert = edit.duration !== "always" && !sameExit(edit.exit, base) ? { exit: base, at: new Date(clockNow() + edit.duration.seconds * 1000).toISOString() } : null
+      }
+      if (exit.kind === "block") return fail(BLOCKED)
+      const changes = !sameExit(exit, row.exit) || JSON.stringify(revert) !== JSON.stringify(row.revert)
+      const refusedExit = changes && !sameExit(exit, row.exit) && !sameExit(exit, base) ? exitRefusal(exit, true) : null
+      if (refusedExit) return fail(refusedExit)
+      if (changes) editGateway(row, { exit, revert })
+      emit("gateway")
+      return json(200, gatewayOut())
+    }
+    /* As Go's restartOS: unifi-core restarts into its group while the exit takes UniFi OS and the drop-in is in place. */
+    if (rel === "api/gateway/restart-os" && req.method === "POST") {
+      const g = s.gateway
+      if (!g.row?.scope.os) return fail({ status: 409, kind: "conflict", reason: "osTierOff", message: "The Gateway services exit doesn't take UniFi OS." })
+      if (!g.placed) return fail({ status: 409, kind: "conflict", reason: "dropInMissing", message: "unifi-core's drop-in isn't in place and loaded. Turn UniFi OS on again to put it back." })
+      g.live = true
+      g.restarts++
+      emit("gateway")
+      return json(202, {})
     }
     const slotRoute = rel.match(/^api\/slots\/([^/]+)$/)
+    const RESERVED = { status: 422, kind: "validation", reason: "reservedId", message: "The ID gateway is the Gateway services exit's." }
+    if (slotRoute && decodeURIComponent(slotRoute[1]) === GATEWAY && req.method !== "GET") return fail(RESERVED)
     if (slotRoute && req.method === "PUT" && req.headers["if-none-match"] === "*") {
       const id = decodeURIComponent(slotRoute[1])
       const existing = s.slots.get(id)
@@ -2162,6 +2325,23 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       settings: () => s.settings,
       sseClients: () => sse.size,
       set: (patch) => Object.assign(s, patch),
+      /** The Gateway services exit as the fake holds it: its row while on, and the gateway's tiers and drop-in. */
+      gateway: () => s.gateway,
+      /** Seeds the Gateway services exit, `gatewayHost`'s fields over its own, and what it uses with it. */
+      setGateway(host) {
+        s.gateway = gatewayHost(host)
+        refreshUsedBy()
+      },
+      /** The gateway's own read changes: its tiers, the drop-in placed or gone, unifi-core restarted into its group. */
+      changeHost(patch) {
+        Object.assign(s.gateway, patch)
+        emit("gateway")
+      },
+      /** The daemon's word of the Gateway services exit's row changes: `patch` over it as it stands. */
+      changeGateway(patch) {
+        s.gateway.row = { ...s.gateway.row, ...patch }
+        emit("gateway")
+      },
       /** Holds every GET of `rel` not yet answered until the release, which answers each as things then stand. Held here, where
        * the answer is made, a change made meanwhile is in no answer before the release, whenever the page sent its read. */
       holdReads(rel) {

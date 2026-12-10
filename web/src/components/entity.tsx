@@ -9,13 +9,13 @@
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
 import { useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
-import { ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, PackageIcon, RouterIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
 import { t } from "@/lib/i18n"
-import { exitAt, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type PoolKind, type Use } from "@/lib/slots"
+import { exitAt, GATEWAY_ID, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type PoolKind, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -27,7 +27,8 @@ const ICON = {
   route: SplitIcon,
   rulesets: ListTreeIcon,
   list: ListIcon, feed: RssIcon, tag: TagIcon, profile: PackageIcon,
-} as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile", LucideIcon>
+  gateway: RouterIcon,
+} as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile" | "gateway", LucideIcon>
 
 type EntityKind = keyof typeof ICON
 
@@ -87,10 +88,10 @@ const nameFit = (wrap: boolean) => (wrap ? "min-w-0 whitespace-normal break-word
  * its words. `onFollow` hears a press, as a dialog that closes on one. */
 export function UseLink({ use, wrap = false, aligned = false, surface = "page", onFollow, className }: { use: Use; wrap?: boolean; aligned?: boolean; surface?: BadgeSurface; onFollow?: () => void; className?: string }) {
   switch (use.kind) {
-    case "client": return (
+    case "client": case "gateway": return (
       <>
         <TextLink asChild className={cn(LINK, className)}>
-          <Link to="/" state={revealing(use.id)} onClick={onFollow} title={use.reverts ? t("delete.revertsTitle", { name: use.name }) : use.name}>
+          <Link to="/" state={revealing(use.kind === "gateway" ? GATEWAY_ID : use.id)} onClick={onFollow} title={use.reverts ? t("delete.revertsTitle", { name: use.name }) : use.name}>
             {aligned ? <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span> : <DotMark look={use.dot} decorative />}
             <LinkWords className={nameFit(wrap)}>{use.name}</LinkWords>
           </Link>
@@ -124,7 +125,7 @@ export function UseLink({ use, wrap = false, aligned = false, surface = "page", 
   }
 }
 
-const usageKey = (use: Use, i: number): string => `${i}:${use.kind}:${use.kind === "pool" ? JSON.stringify(use.exit) : use.id}`
+const usageKey = (use: Use, i: number): string => `${i}:${use.kind}:${use.kind === "pool" ? JSON.stringify(use.exit) : use.kind === "gateway" ? GATEWAY_ID : use.id}`
 
 /** An item's dot in a run that wraps: drawn in the 16px before the item (12px in dense table cells), and cut where the item starts a line. */
 const RUN_DOT = "before:text-muted-foreground before:inline-flex before:w-4 before:shrink-0 before:justify-center before:content-['·'_/_'']"
@@ -140,7 +141,7 @@ export const USED_BY_MORE_TRIGGER = "border-border/60 bg-muted/25 hover:border-b
 /** A use's mark alone, for compact single-line summaries inside collapsed `UsedBy` and `UsedByCell` triggers. */
 export function UseMark({ use, aligned = true, surface = "page" }: { use: Use; aligned?: boolean; surface?: BadgeSurface }) {
   switch (use.kind) {
-    case "client": return aligned ? <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span> : <DotMark look={use.dot} decorative />
+    case "client": case "gateway": return aligned ? <span className="inline-flex size-3.5 shrink-0 items-center justify-center"><DotMark look={use.dot} decorative /></span> : <DotMark look={use.dot} decorative />
     case "route": return <EntityMark kind="route" tone={use.tone} surface={surface} />
     case "pool": return use.pool !== null ? <EntityMark kind={use.pool} /> : null
   }
@@ -187,7 +188,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
                     <UseMark use={u} aligned={false} />
                     <span className="min-w-0 truncate">{u.name}</span>
                     {u.kind === "route" && u.rule && <span className="text-muted-foreground shrink-0 whitespace-nowrap tabular-nums">{u.rule.n === null ? `· ${ruleWordsOf(u.rule)}` : ruleWordsOf(u.rule)}</span>}
-                    {u.kind === "client" && u.reverts && <span className="text-muted-foreground shrink-0">{t("entity.reverts")}</span>}
+                    {(u.kind === "client" || u.kind === "gateway") && u.reverts && <span className="text-muted-foreground shrink-0">{t("entity.reverts")}</span>}
                   </span>
                   {i < lead.length - 1 && " "}
                 </span>
@@ -227,7 +228,7 @@ function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boo
   const itemEls = uses.map((u) => {
     const el = document.createElement("span")
     el.className = "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap"
-    const markSize = u.kind === "client" ? "size-2" : u.kind === "route" || u.pool !== null ? "size-3.5" : null
+    const markSize = u.kind === "client" || u.kind === "gateway" ? "size-2" : u.kind === "route" || u.pool !== null ? "size-3.5" : null
     if (markSize) {
       const m = document.createElement("span")
       m.className = `inline-block shrink-0 ${markSize}`
@@ -243,7 +244,7 @@ function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boo
       r.textContent = u.rule.n === null ? `· ${ruleWordsOf(u.rule)}` : ruleWordsOf(u.rule)
       el.append(r)
     }
-    if (u.kind === "client" && u.reverts) {
+    if ((u.kind === "client" || u.kind === "gateway") && u.reverts) {
       const rev = document.createElement("span")
       rev.className = "shrink-0"
       rev.textContent = t("entity.reverts")

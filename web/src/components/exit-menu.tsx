@@ -317,12 +317,12 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   return (
     <>
       {!serverOnly && <CommandGroup>
-        <PickerItem current={value?.kind === "direct"} value="direct" keywords={[t("common.direct"), "Direct"]} onSelect={() => pick({ kind: "direct" })} lead={<GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
+        {kept({ kind: "direct" }) && <PickerItem current={value?.kind === "direct"} value="direct" keywords={[t("common.direct"), "Direct"]} onSelect={() => pick({ kind: "direct" })} lead={<GlobeIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
           <span className="flex-1">{t("common.direct")}</span>
-        </PickerItem>
-        <PickerItem current={value?.kind === "block"} value="block" keywords={[t("common.block"), "Block"]} onSelect={() => pick({ kind: "block" })} lead={<BanIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
+        </PickerItem>}
+        {kept({ kind: "block" }) && <PickerItem current={value?.kind === "block"} value="block" keywords={[t("common.block"), "Block"]} onSelect={() => pick({ kind: "block" })} lead={<BanIcon className="text-muted-foreground -mx-0.5" aria-hidden />}>
           <span className="flex-1">{t("common.block")}</span>
-        </PickerItem>
+        </PickerItem>}
       </CommandGroup>}
       {splitRows.length > 0 && (
         <CommandGroup heading={t("nav.routes")}>

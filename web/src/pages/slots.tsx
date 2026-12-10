@@ -71,7 +71,7 @@ export function SlotsPage() {
     <div className="flex flex-col gap-4">
       <Loaded query={stateRead} skeleton={<BoardWaiting />}>
         {(data) => {
-          const clients = data.slots.length > 0 || (data.vpnClients.known && data.vpnClients.foreign.length > 0)
+          const clients = data.slots.length > 0 || data.gateway.enabled || (data.vpnClients.known && data.vpnClients.foreign.length > 0)
           if (!clients && (data.sources.length === 0 || data.unifiTrouble === "noKey")) return <GetStarted view={data} add={add} />
           return <Board data={data} />
         }}

@@ -263,6 +263,13 @@ export const REFUSAL_WORDS = {
   get badPattern() { return t("refusal.badPattern") },
   get keyRefused() { return UNIFI_TROUBLES.keyRefused.words },
   get notAnswering() { return UNIFI_TROUBLES.notAnswering.words },
+  get reservedId() { return t("refusal.reservedId") },
+  get gatewayOff() { return t("refusal.gatewayOff") },
+  get gatewayBlock() { return t("refusal.gatewayBlock") },
+  get scopeEmpty() { return t("refusal.scopeEmpty") },
+  get osUnavailable() { return t("refusal.osUnavailable") },
+  get osTierOff() { return t("refusal.osTierOff") },
+  get dropInMissing() { return t("refusal.dropInMissing") },
 }
 
 /** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a

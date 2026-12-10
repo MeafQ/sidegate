@@ -1,6 +1,6 @@
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
-import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, UnifiTrouble, View, VpnClients } from "./schema.ts"
+import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GatewayInput, GatewayOn, GatewayScope, GatewayView, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, UnifiTrouble, View, VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
 import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
 
@@ -32,6 +32,53 @@ export function exitAt(exit: Exit): string | null {
 }
 /** The Dashboard's state for a link that names a client: the board brings its tile into view. */
 export const revealing = (slot: string) => ({ revealSlot: slot })
+
+/** The Gateway services exit's id: a slot's on the wire, and its tile's on the Dashboard. */
+export const GATEWAY_ID = "gateway" as SlotId
+
+/** The Gateway services exit while it is on, or null. */
+export const gatewayOn = (gateway: GatewayView): GatewayOn | null => (gateway.enabled ? gateway : null)
+
+/** The Gateway services exit as a slot, so its tile, its dot and its line read as a VPN Client's do: named by its title, with no VPN
+ * Client in UniFi and no tunnel to wait on, both of which it never has. */
+export function gatewaySlot(gateway: GatewayOn): SlotView {
+  const { createdAt, id, version, exit, revert, status, downReason, server, appliedServer, leavingBy, pending, runtime, backups, rules } = gateway
+  return {
+    createdAt, id, version, name: t("gateway.title"), exit, revert, status, downReason, server, appliedServer, leavingBy, pending,
+    runtime: { ...runtime, networkId: null, networkEstablished: true },
+    unifi: { name: "", interface: "", known: false, client: "present", trouble: null },
+    backups, rules,
+  }
+}
+
+/** The tiers in the order Settings lists them. */
+export const GATEWAY_TIERS = ["apps", "protect", "os"] as const satisfies readonly (keyof GatewayScope)[]
+export type GatewayTier = (typeof GATEWAY_TIERS)[number]
+const TIER_WORDS: Record<GatewayTier, string> = {
+  get apps() { return t("gateway.tier.apps") },
+  get protect() { return t("gateway.tier.protect") },
+  get os() { return t("gateway.tier.os") },
+}
+export const tierWords = (tier: GatewayTier): string => TIER_WORDS[tier]
+
+/** What the exit takes, in a few words: "Apps · Protect · UniFi OS". */
+export const scopeWords = (scope: GatewayScope): string =>
+  GATEWAY_TIERS.filter((tier) => scope[tier]).map((tier) => (tier === "apps" ? t("gateway.short.apps") : tierWords(tier))).join(" · ")
+
+/** What turning the Gateway services exit on, or saving its services, sends: on, its services alone, since an Exit sent again would
+ * end a timed switch, which only its own PATCH sets or keeps; off, the Exit it starts on with them. */
+export const gatewayInput = (exit: Exit | null, scope: GatewayScope, on: boolean): GatewayInput =>
+  (on || exit === null ? { enabled: true, scope } : { enabled: true, exit, scope })
+
+/** Whether the exit's own route carries nothing now: its traffic then fails open, out the WAN, and is never dropped. */
+export const failsOpen = (gateway: GatewayOn): boolean => outageOf(gatewaySlot(gateway)) === "offline"
+
+/** The exit's dot: a slot's, but amber where a slot's would be red, since a route of it with no server up sends its traffic out the
+ * WAN instead of dropping it. */
+export function gatewayDot(gateway: GatewayOn, servers: ReadonlyMap<LineageId, ServerView>): SlotDotLook {
+  const look = slotDot(gatewaySlot(gateway), servers)
+  return failsOpen(gateway) ? { fill: { kind: "rated", rating: "unstable" }, words: t("gateway.failOpen"), pulse: look.pulse } : look
+}
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
 export type Box =
@@ -348,10 +395,11 @@ export const isNameTaken = (name: string, view: { slots: readonly Pick<SlotView,
 /** The servers the owner names directly: a slot's Exit or the one its timed switch returns to, a route's Everything else or a rule's
  * Exit, and the ticks of every group whose box is set, since a group whose box is off holds none of its ticks. A missing server none
  * of them names is gone from the page. */
-export function referencedServers({ slots, routes, groups }: { slots: readonly SlotView[]; routes: readonly RouteView[]; groups: readonly GroupView[] }): Set<LineageId> {
+export function referencedServers({ slots, routes, groups, gateway }: { slots: readonly SlotView[]; routes: readonly RouteView[]; groups: readonly GroupView[]; gateway: GatewayView }): Set<LineageId> {
   const named = (exit: Exit | undefined) => (exit?.kind === "server" ? [exit.server] : [])
+  const on = gatewayOn(gateway)
   return new Set([
-    ...slots.flatMap((s) => [...named(s.exit), ...named(s.revert?.exit)]),
+    ...[...slots, ...(on ? [on] : [])].flatMap((s) => [...named(s.exit), ...named(s.revert?.exit)]),
     ...routes.flatMap((r) => [...named(r.default), ...r.rules.flatMap((rule) => named(rule.exit))]),
     ...groups.flatMap((g) => (g.members.box === null ? [] : g.ticked)),
   ])
@@ -481,7 +529,7 @@ export const singleServer = () => t("common.singleServer")
  * or else the pool it goes through where that says more than the server; and `via`, the pool a route's rule goes through (clickable
  * via `UseLink`), null when straight on one server. */
 export type Carry = {
-  readonly client: Extract<Use, { kind: "client" }>
+  readonly client: Extract<Use, { kind: "client" | "gateway" }>
   readonly how: Extract<Use, { kind: "route" | "pool" }> | null
   readonly via: Extract<Use, { kind: "pool" }> | null
 }
@@ -503,6 +551,7 @@ export type CarryGroup = {
 const keyOfUse = (u: Use): string => {
   switch (u.kind) {
     case "client": return `client:${u.id}`
+    case "gateway": return "gateway"
     case "route": return `route:${u.id}:${u.rule?.id ?? ""}`
     case "pool": return `pool:${JSON.stringify(u.exit)}`
   }
@@ -603,10 +652,15 @@ export const ruleWordsOf = ({ n }: UsedRule): string => (n === null ? t("slot.re
  * where a rule before it wins; or a pool by its kind, opening its page. */
 export type Use =
   | { readonly kind: "client"; readonly id: SlotId; readonly name: string; readonly dot: SlotDotLook; readonly reverts?: boolean }
+  /** The Gateway services exit, by its dot, opening its tile on the Dashboard as a client's link does. */
+  | { readonly kind: "gateway"; readonly name: string; readonly dot: SlotDotLook; readonly reverts?: boolean }
   | { readonly kind: "route"; readonly id: RouteView["id"]; readonly name: string; readonly tone: Tone | null; readonly rule?: UsedRule | null; readonly to?: string; readonly wins?: boolean }
   | { readonly kind: "pool"; readonly exit: Exit; readonly name: string; readonly pool: PoolKind | null }
 
 export const clientUse = (slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "client" }> => ({ kind: "client", id: slot.id, name: slot.name, dot: slotDot(slot, servers), reverts })
+
+export const gatewayUse = (gateway: GatewayOn, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "gateway" }> =>
+  ({ kind: "gateway", name: t("gateway.title"), dot: gatewayDot(gateway, servers), reverts })
 
 export const routeUse = (route: RouteView, view: RouteReading, at: { rule?: UsedRule | null; to?: string; wins?: boolean } = {}): Extract<Use, { kind: "route" }> =>
   ({ kind: "route", id: route.id, name: route.name, tone: at.rule ? (at.rule.n === null ? null : routeRuleTone(route, at.rule.id, view)) : routeTone(route, view), ...at })
@@ -618,24 +672,30 @@ export const poolUse = (exit: Exit, view: Pick<View, "groups" | "sources" | "rou
 /** A reference's words, as a search and a screen reader read them: "Apple TV (reverts)", "Home #2", "EU". */
 export function usageWords(use: Use): string {
   switch (use.kind) {
-    case "client": return use.reverts ? t("slot.reverts", { name: use.name }) : use.name
+    case "client": case "gateway": return use.reverts ? t("slot.reverts", { name: use.name }) : use.name
     case "route": return use.rule ? (use.rule.n === null ? `${use.name} · ${ruleWordsOf(use.rule)}` : `${use.name} ${ruleWordsOf(use.rule)}`) : use.name
     case "pool": return use.name
   }
 }
 
-/** A pool's or a route's clients: each on it, then each whose timed switch returns to it. */
-const clientUses = (slots: readonly SlotView[], servers: ReadonlyMap<LineageId, ServerView>, on: (exit: Exit) => boolean): Use[] => [
-  ...slots.filter((slot) => on(slot.exit)).map((slot) => clientUse(slot, servers)),
-  ...slots.filter((slot) => slot.revert !== null && on(slot.revert.exit)).map((slot) => clientUse(slot, servers, true)),
-]
+/** A pool's or a route's clients: each on it, then each whose timed switch returns to it, the Gateway services exit last of each, as
+ * the daemon's `usedBy` lists it. */
+const clientUses = ({ slots, gateway }: Pick<View, "slots" | "gateway">, servers: ReadonlyMap<LineageId, ServerView>, on: (exit: Exit) => boolean): Use[] => {
+  const gw = gatewayOn(gateway)
+  return [
+    ...slots.filter((slot) => on(slot.exit)).map((slot) => clientUse(slot, servers)),
+    ...(gw && on(gw.exit) ? [gatewayUse(gw, servers)] : []),
+    ...slots.filter((slot) => slot.revert !== null && on(slot.revert.exit)).map((slot) => clientUse(slot, servers, true)),
+    ...(gw?.revert && on(gw.revert.exit) ? [gatewayUse(gw, servers, true)] : []),
+  ]
+}
 
 /** What takes a pool: its clients, then each route with a rule or Everything else on it. */
 export const poolUses = (exit: Exit, view: View, servers: ReadonlyMap<LineageId, ServerView>): Use[] => [
-  ...clientUses(view.slots, servers, (e) => sameExit(e, exit)),
+  ...clientUses(view, servers, (e) => sameExit(e, exit)),
   ...view.routes.filter((route) => sameExit(route.default, exit) || route.rules.some((rule) => sameExit(rule.exit, exit))).map((route) => routeUse(route, view)),
 ]
 
 /** What takes a route: its clients. */
-export const routeUses = (route: Pick<RouteView, "id">, slots: readonly SlotView[], servers: ReadonlyMap<LineageId, ServerView>): Use[] =>
-  clientUses(slots, servers, (e) => e.kind === "route" && e.route === route.id)
+export const routeUses = (route: Pick<RouteView, "id">, view: Pick<View, "slots" | "gateway">, servers: ReadonlyMap<LineageId, ServerView>): Use[] =>
+  clientUses(view, servers, (e) => e.kind === "route" && e.route === route.id)

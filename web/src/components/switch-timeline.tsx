@@ -292,7 +292,7 @@ function MovedNames({ moved, linked }: { moved: Moved; linked: boolean }) {
     <Fragment key={i}>
       {i > 0 && " · "}
       <span className="inline-flex items-center gap-1.5">
-        {use.kind === "client" ? <DotMark look={use.dot} decorative /> : use.kind === "route" ? <EntityMark kind="route" tone={use.tone} /> : null}
+        {use.kind === "client" || use.kind === "gateway" ? <DotMark look={use.dot} decorative /> : use.kind === "route" ? <EntityMark kind="route" tone={use.tone} /> : null}
         {usageWords(use)}
       </span>
     </Fragment>

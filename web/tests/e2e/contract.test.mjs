@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { AnalyticsReport, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, GatewayView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
@@ -58,7 +58,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
   return { status: res.status, etag: res.headers.get("etag"), type: res.headers.get("content-type"), revision: res.headers.get("sidegate-revision"), text, json: parsed }
 }
 
-const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match"].includes(request.path)
+const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/gateway/restart-os"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -1170,4 +1170,60 @@ test("a change event arrives over the stream on both, in the same frame form", a
     assert.equal(event.resync, false)
     stream.abort()
   }
+})
+
+contract("the Gateway services exit: on with an Exit and a scope, its Exit edited as a slot's, a scope alone keeping a timed switch, never Block, and off", async (step) => {
+  const PATH = "api/gateway"
+  const [home, direct, block] = [{ kind: "group", group: AURORA }, { kind: "direct" }, { kind: "block" }]
+  const at = (version) => ({ "If-Match": `"${version}"` })
+  const put = (key, body, headers) => step(write(PATH, key, { body, headers }), { status: 200, schema: GatewayView })
+  const patch = (key, body, version) => step({ method: "PATCH", path: PATH, key, body, headers: at(version) }, { status: 200, schema: GatewayView })
+  const refused = (request, status, reason) => step(request, { status }).then(({ real }) => assert.equal(real.json.reason, reason, `${request.method} ${request.path}`))
+  const state = async () => (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
+  const gateway = (answers, label) => {
+    const of = ({ json }) => ({ enabled: json.enabled, scope: json.scope, version: json.version, exit: json.exit, back: json.revert?.exit ?? null })
+    assert.deepEqual(of(answers.real), of(answers.fake), `${label}: the daemons differ`)
+    return of(answers.real)
+  }
+  const APPS = { apps: true, protect: false, os: false }
+
+  assert.equal((await state()).gateway.enabled, false)
+  await refused({ method: "PATCH", path: PATH, key: "g-off-edit", body: setExit(direct), headers: at(1) }, 404, "gatewayOff")
+  await refused(write(PATH, "g-off-scope", { body: { enabled: true, scope: APPS }, headers: at(1) }), 404, "gatewayOff")
+  await refused(write(PATH, "g-block", { body: { enabled: true, exit: block, scope: APPS }, headers: { "If-None-Match": "*" } }), 422, "gatewayBlock")
+  await refused(write(PATH, "g-empty", { body: { enabled: true, exit: home, scope: { apps: false, protect: false, os: false } }, headers: { "If-None-Match": "*" } }), 422, "scopeEmpty")
+  await refused(write(PATH, "g-half", { body: { enabled: true, exit: home }, headers: { "If-None-Match": "*" } }), 422, "scopeEmpty")
+  await refused(write(PATH, "g-no-exit", { body: { enabled: true, scope: APPS }, headers: { "If-None-Match": "*" } }), 422, "malformed")
+  await refused(write("api/slots/gateway", "g-slot", { body: { name: "Gateway", exit: direct }, headers: { "If-None-Match": "*" } }), 422, "reservedId")
+  await refused({ method: "POST", path: "api/gateway/restart-os" }, 409, "osTierOff")
+
+  const on = gateway(await put("g-on", { enabled: true, exit: home, scope: APPS }, { "If-None-Match": "*" }), "on")
+  assert.deepEqual([on.enabled, on.exit, on.scope, on.version], [true, home, APPS, 1])
+  const view = await state()
+  assert.deepEqual(view.groups.find((g) => g.id === AURORA).usedBy, [{ kind: "slot", slot: "eu" }, { kind: "gateway" }], "after the slots by id")
+  assert.equal(view.slots.some((x) => x.id === "gateway"), false, "never among the slots")
+  await refused(write(PATH, "g-on-again", { body: { enabled: true, exit: home, scope: APPS }, headers: { "If-None-Match": "*" } }), 412, "stale")
+
+  const away = gateway(await patch("g-away", setExit(direct, 3600), 1), "for an hour")
+  assert.deepEqual([away.exit, away.back, away.version], [direct, home, 2])
+  assert.deepEqual((await state()).groups.find((g) => g.id === AURORA).usedBy, [{ kind: "slot", slot: "eu" }, { kind: "gatewayRevert" }])
+  await refused({ method: "PATCH", path: PATH, key: "g-patch-block", body: setExit(block), headers: at(2) }, 422, "gatewayBlock")
+  await refused({ method: "PATCH", path: PATH, key: "g-rename", body: rename("Mine"), headers: at(2) }, 422, "malformed")
+  await refused({ method: "PATCH", path: PATH, key: "g-stale", body: { kind: "keep" }, headers: at(1) }, 412, "stale")
+
+  const scoped = gateway(await put("g-scope", { enabled: true, scope: { apps: true, protect: true, os: false } }, at(2)), "a scope alone")
+  assert.deepEqual([scoped.exit, scoped.back, scoped.version, scoped.scope.protect], [direct, home, 3, true], "keeps the timed switch")
+  const same = gateway(await put("g-same", { enabled: true, scope: { apps: true, protect: true, os: false } }, at(3)), "the same scope")
+  assert.equal(same.version, 3, "nothing to change keeps the version")
+  const exit = gateway(await put("g-exit", { enabled: true, exit: direct }, at(3)), "an Exit named")
+  assert.deepEqual([exit.exit, exit.back, exit.version], [direct, null, 4], "ends the timed switch")
+  await refused(write(PATH, "g-scope-empty", { body: { enabled: true, scope: { apps: false, protect: false, os: false } }, headers: at(4) }), 422, "scopeEmpty")
+
+  await refused(write(PATH, "g-off-stale", { body: { enabled: false }, headers: at(3) }), 412, "stale")
+  const off = gateway(await put("g-off", { enabled: false }, at(4)), "off")
+  assert.equal(off.enabled, false)
+  assert.equal((await state()).gateway.enabled, false)
+  gateway(await put("g-off-again", { enabled: false }, at(4)), "off again")
+  const back = gateway(await put("g-back", { enabled: true, exit: home, scope: APPS }, { "If-None-Match": "*" }), "on again")
+  assert.equal(back.version, 5, "its versions go on past the last row's")
 })

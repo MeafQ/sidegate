@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { after, afterEach, beforeEach, describe, mock, test } from "node:test"
-import type { GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
+import type { Exit, GatewayInput, GatewayScope, GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
+import { gatewayInput } from "./slots.ts"
 import { IDLE, NO_FLIGHT, READ_TIMEOUT_MS, REREAD_MS, chased, flown, formConflict, isPending, moved, noAnswer, formDirty, step, toastOf, type Action, type Answer, type Conflicted, type ControlKey, type Ending, type Form, type Pending, type PressHow, type ReadName, type Reads, type Seq, type Write } from "./write.ts"
 import { actions, closeModules, viewOf, world, type Fetch, type ModelDaemon } from "../../tests/write-world.ts"
 
@@ -2176,5 +2177,46 @@ describe("random runs", () => {
     for (const how of ["yes", "refused", "conflict"] as const) {
       assert.ok(ended.racing[how] > 0, `no run closed a form just as its write ended with ${how}: ${JSON.stringify(ended)}`)
     }
+  })
+})
+
+describe("the Gateway services exit's form", () => {
+  type D = { exit: Exit | null } & GatewayScope
+  const PATH = "api/gateway"
+  const form: Form<D, GatewayInput, unknown, "settings"> = {
+    action: actions.gateway as Form<D, GatewayInput, unknown, "settings">["action"], way: "settings", what: "Gateway services",
+    blank: { exit: { kind: "group", group: EU }, apps: true, protect: false, os: false },
+    stored: (data) => {
+      const item = viewOf(data)?.items[PATH]
+      return item ? { value: { exit: item.value.exit as Exit, ...(item.value.scope as GatewayScope) }, revision: item.revision } : null
+    },
+    body: (shown, stored) => gatewayInput(shown.exit, { apps: shown.apps, protect: shown.protect, os: shown.os }, stored !== null),
+    print: () => null,
+    shows: () => false,
+  }
+  const TIMED = { exit: { kind: "server", server: AMS }, revert: { exit: { kind: "group", group: EU }, at: "2026-11-04T12:00:00Z" }, scope: { apps: true, protect: false, os: false } }
+
+  test("turned on, it creates the exit with its Exit and services", async () => {
+    const w = world()
+    w.writes.form(form)
+    w.writes.pressForm(form)
+    assert.deepEqual(w.sent[0].write.precondition, { kind: "create" })
+    assert.equal(w.sent[0].write.method, "PUT")
+    assert.deepEqual(JSON.parse(w.sent[0].write.bytes ?? "null"), { enabled: true, exit: { kind: "group", group: EU }, scope: { apps: true, protect: false, os: false } })
+  })
+
+  test("a save of its services while a timed switch holds sends them alone, over the version shown, so the switch and its way back stay", async () => {
+    const w = world((d) => d.items.set(PATH, { revision: 7, value: TIMED }))
+    w.writes.form(form)
+    w.writes.edit(form.action, "settings", { protect: true })
+    w.writes.pressForm(form)
+    const sent = w.sent[0].write
+    assert.deepEqual(sent.precondition, { kind: "replace", revision: 7 })
+    assert.deepEqual(JSON.parse(sent.bytes ?? "null"), { enabled: true, scope: { apps: true, protect: true, os: false } })
+    assert.doesNotMatch(sent.bytes ?? "", /"exit"/, "no Exit, which would end the timed switch")
+    await w.land(0)
+    await w.read()
+    assert.deepEqual(viewOf(w.cached())?.items[PATH]?.value.revert, TIMED.revert)
+    assert.equal(w.writes.form(form).dirty, false)
   })
 })

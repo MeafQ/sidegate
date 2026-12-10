@@ -5,7 +5,7 @@
  * Cancel or Close and Delete.
  * Variant predicate: blockers left decide Delete's state; once a row's fix saved, Cancel reads Close; a write out holds the dialog.
  * Worst-case fit: the screen less 2rem tall, the blockers' list scrolling with faded edges; a long name wraps anywhere. */
-import { useCallback, useLayoutEffect, useRef, useState, type Ref } from "react"
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -15,13 +15,14 @@ import { Tip } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
-import { useSlotWrite } from "@/components/slot-board"
+import { useGatewayWrite, useSlotWrite } from "@/components/slot-board"
+import { isBlock } from "@/components/gateway"
 import { useRouteRepoint } from "@/components/route-repoint"
 import { EntityMark } from "@/components/entity"
-import { Quiet, RatingMark, Signed, SlotDot } from "@/components/status"
+import { DotMark, Quiet, RatingMark, Signed, SlotDot } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
-import type { Exit, GroupView, MatchSourceView, RouteRuleView, RouteView, ServerView, SlotView, SourceView, UsageRef, View } from "@/lib/schema"
+import type { Exit, GatewayOn, GroupView, MatchSourceView, RouteRuleView, RouteView, ServerView, SlotView, SourceView, UsageRef, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
@@ -29,7 +30,7 @@ import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { listed, timeLeft } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { exitWords, routeTone, ruleWords } from "@/lib/slots"
+import { exitWords, gatewayDot, gatewayOn, routeTone, ruleWords } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
@@ -101,6 +102,8 @@ const takesWords = (doomed: Doomed): string | null =>
 type Blocking =
   | { readonly kind: "slot"; readonly slot: SlotView }
   | { readonly kind: "slotRevert"; readonly slot: SlotView }
+  | { readonly kind: "gateway"; readonly gateway: GatewayOn }
+  | { readonly kind: "gatewayRevert"; readonly gateway: GatewayOn }
   | { readonly kind: "route"; readonly route: RouteView; readonly rule: RouteRuleView | null }
 
 const usedByOf = (doomed: Doomed): readonly UsageRef[] => {
@@ -116,8 +119,11 @@ const usedByOf = (doomed: Doomed): readonly UsageRef[] => {
 function blockersOf(doomed: Doomed, view: View): Blocking[] {
   const refs = usedByOf(doomed)
   const on = new Set(refs.flatMap((ref) => (ref.kind === "slot" ? [ref.slot] : [])))
+  const gateway = gatewayOn(view.gateway)
   return refs.flatMap((ref): Blocking[] => {
     switch (ref.kind) {
+      case "gateway": return gateway ? [{ kind: "gateway", gateway }] : []
+      case "gatewayRevert": return gateway && !refs.some((r) => r.kind === "gateway") ? [{ kind: "gatewayRevert", gateway }] : []
       case "slot": case "slotRevert": {
         const slot = view.slots.find((s) => s.id === ref.slot)
         if (!slot || (ref.kind === "slotRevert" && on.has(ref.slot))) return []
@@ -135,13 +141,17 @@ function blockersOf(doomed: Doomed, view: View): Blocking[] {
 }
 
 /** A blocker's row's key, which outlives the view that drew it. */
-const keyOf = (b: Blocking) => b.kind === "route" ? `route:${b.route.id}/${b.rule?.id ?? ""}` : `${b.kind}:${b.slot.id}`
+const keyOf = (b: Blocking) => b.kind === "route" ? `route:${b.route.id}/${b.rule?.id ?? ""}` : b.kind === "gateway" || b.kind === "gatewayRevert" ? b.kind : `${b.kind}:${b.slot.id}`
 
 /** A blocker the reader fixed, as the view has it now: its name, and the Exit its traffic goes to now, or null for a rule removed,
  * or a slot or route gone from the view, deleted elsewhere, whose old Exit it no longer goes to. A rule a list's delete took the
  * list out of says where it goes still, or that it is removed. */
 function movedOf(b: Blocking, doomed: Doomed, view: View, servers: Map<ServerView["id"], ServerView>): { name: string; to: string | null } {
   const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
+  if (b.kind === "gateway" || b.kind === "gatewayRevert") {
+    const gateway = gatewayOn(view.gateway)
+    return { name: t("gateway.title"), to: gateway ? words(gateway.exit) : null }
+  }
   if (b.kind !== "route") {
     const slot = view.slots.find((s) => s.id === b.slot.id)
     return { name: slot?.name ?? b.slot.name, to: slot ? words(slot.exit) : null }
@@ -220,17 +230,32 @@ function doomedExits(doomed: Doomed, view: View, servers: Map<ServerView["id"], 
   }
 }
 
+/** An Exit's owner's write, as a blocker's row presses it: what it shows, whether it is out, and whether this row pressed it. */
+type RowWrite = { readonly shown: { readonly exit: Exit }; readonly pending: boolean; readonly here: boolean; readonly pick: (exit: Exit) => void; readonly keep: () => void }
+
 function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: SlotView; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void }) {
   const write = useSlotWrite(slot, servers, "repoint")
-  const here = write.out === "exit"
+  return <SlotRow slot={slot} write={{ ...write, here: write.out === "exit" }} exclude={doomedExits(doomed, view, servers)} dot={<SlotDot slot={slot} servers={servers} />} doomed={doomed} view={view} servers={servers} list={list} onPress={onPress} />
+}
+
+/** The Gateway services exit on what is deleted: its new Exit is any but Block, as its own menu's is. */
+function GatewayBlocker({ gateway, doomed, view, servers, list, onPress }: { gateway: GatewayOn; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void }) {
+  const write = useGatewayWrite(gateway, servers, "repoint")
+  const doomedExit = doomedExits(doomed, view, servers)
+  return <SlotRow slot={write.slot} write={{ ...write, here: write.picking }} exclude={(exit) => isBlock(exit) || doomedExit?.(exit) === true} dot={<DotMark look={gatewayDot(gateway, servers)} />} doomed={doomed} view={view} servers={servers} list={list} onPress={onPress} />
+}
+
+function SlotRow({ slot, write, exclude, dot, doomed, view, servers, list, onPress }: {
+  slot: SlotView; write: RowWrite; exclude: ((exit: Exit) => boolean) | undefined; dot: ReactNode; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void
+}) {
+  const { here } = write
   const current = write.shown.exit
-  const exclude = doomedExits(doomed, view, servers)
   const needsPick = exclude !== undefined && exclude(current)
   const via = doomed.kind === "source" && slot.exit.kind !== "source" ? exitWords(slot.exit, view.groups, view.sources, servers, view.routes) : null
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <SlotDot slot={slot} servers={servers} />
+        {dot}
         {/* A new Exit is for good, so it ends a timed switch, and with it any way back to what is deleted. */}
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{via && <Quiet> · {t("delete.onVia", { via })}</Quiet>}{slot.revert !== null && <Quiet> · {t("delete.endsTimedSwitch")}</Quiet>}</span>
       </span>
@@ -247,14 +272,24 @@ function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: Slo
 /** A slot whose timed switch returns to what is deleted: Keep puts it on the Exit it is on now for good, so nothing goes back there. */
 function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; onPress: () => void }) {
   const write = useSlotWrite(slot, servers, "repoint", true)
+  return <RevertRow slot={slot} write={{ ...write, here: write.out === "exit" }} dot={<SlotDot slot={slot} servers={servers} />} view={view} servers={servers} onPress={onPress} />
+}
+
+/** The Gateway services exit whose timed switch returns to what is deleted: Keep, as a slot's. */
+function GatewayRevertBlocker({ gateway, view, servers, onPress }: { gateway: GatewayOn; view: View; servers: Map<ServerView["id"], ServerView>; onPress: () => void }) {
+  const write = useGatewayWrite(gateway, servers, "repoint", true)
+  return <RevertRow slot={write.slot} write={{ ...write, here: write.picking }} dot={<DotMark look={gatewayDot(gateway, servers)} />} view={view} servers={servers} onPress={onPress} />
+}
+
+function RevertRow({ slot, write, dot, view, servers, onPress }: { slot: SlotView; write: RowWrite; dot: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onPress: () => void }) {
   const now = useNow()
-  const here = write.out === "exit"
+  const { here } = write
   const current = exitWords(write.shown.exit, view.groups, view.sources, servers, view.routes)
   const left = slot.revert && timeLeft(slot.revert.at, now)
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2" title={t("delete.revertsTitle", { name: slot.name })}>
-        <SlotDot slot={slot} servers={servers} />
+        {dot}
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · {t("delete.revertsIn", { left: left.shown })}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
@@ -396,7 +431,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
     : tp(slots > 0 ? "count.client" : allRules ? "count.rule" : "count.route", blockers.length)
   const target = blockers.length === 1 ? (slots > 0 ? t("delete.thisClient") : allRules ? t("delete.thisRule") : t("delete.thisRoute")) : t("delete.each")
   const change = blockers.length === 1 ? t("delete.thisChange") : t("delete.eachChange")
-  const reverts = blockers.filter((b) => b.kind === "slotRevert").length
+  const reverts = blockers.filter((b) => b.kind === "slotRevert" || b.kind === "gatewayRevert").length
   const fix = reverts === 0 ? t("delete.fixChoose")
     : reverts === blockers.length ? t("delete.fixKeep")
     : t("delete.fixBoth")
@@ -459,10 +494,12 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
                 if (b === undefined) {
                   const m = movedByKey.get(key)
                   const was = fixing.get(key)
-                  return m && was ? <MovedRow key={key} name={m.name} to={m.to} low={was.kind === "slotRevert" || (ofList && was.kind === "route" && was.rule !== null)} /> : null
+                  return m && was ? <MovedRow key={key} name={m.name} to={m.to} low={was.kind === "slotRevert" || was.kind === "gatewayRevert" || (ofList && was.kind === "route" && was.rule !== null)} /> : null
                 }
                 return b.kind === "slot" ? <SlotBlocker key={key} slot={b.slot} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
                   : b.kind === "slotRevert" ? <RevertBlocker key={key} slot={b.slot} view={view} servers={servers} onPress={fixes(b)} />
+                  : b.kind === "gateway" ? <GatewayBlocker key={key} gateway={b.gateway} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
+                  : b.kind === "gatewayRevert" ? <GatewayRevertBlocker key={key} gateway={b.gateway} view={view} servers={servers} onPress={fixes(b)} />
                   : <RouteBlocker key={key} route={b.route} rule={b.rule} doomed={doomed} view={view} servers={servers} list={list} onPress={fixes(b)} />
               })}
               {deleting.kind === "failed" ? <li className="flex min-h-10 items-center"><ReadFailed {...deleting.failed} place="row" /></li> : deleting.kind === "reading" && <BlockerWaiting />}
