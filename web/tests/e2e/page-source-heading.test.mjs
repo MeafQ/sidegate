@@ -1575,6 +1575,8 @@ describe("a source's heading", () => {
       await loose.click()
       await until(async () => (await said()) === "Skipped 2 Warsaw · proxy Insecure TLS Entry 9 Malformed Support", "clicking opens the skipped card with Support")
       assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 1, "only one popover opens")
+      assert.equal(await card(page).getByRole("dialog").evaluate((el) => getComputedStyle(el).overflowWrap), "break-word", "a reason wraps between words, never mid-word")
+      assert.equal(await card(page).getByTitle("Warsaw · proxy").count(), 1, "a long entry name is cut with its whole name on hover")
       const rows = await rowsOf(card(page))
       assert.deepEqual(new Set(rows.map((r) => Math.round(r.value))).size, 1, "the count and the reasons share one edge")
       assert.deepEqual(new Set(rows.slice(1).map((r) => Math.round(r.nameLeft))).size, 1, "the entries line up with Skipped's name")

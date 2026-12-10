@@ -225,11 +225,6 @@
 [class*="overflow-y-auto"]:not([data-slot$="-content"]) {
   scrollbar-gutter: stable;
 }
-/* A select's option keeps room at its right for its check: the component draws the check over the
-   row's own padding, so a long label, or a hint at the right, ran under it. Unlayered like the rules above. */
-[data-slot="select-item"] {
-  padding-right: 2rem;
-}
 /* Waiting stops moving where motion is reduced: every skeleton and spinner, the stock ones too. A popover, card, menu or dialog
    opens and closes at once, at its final opacity, so a card read in the middle of its fade never shows the page through it. */
 @media (prefers-reduced-motion: reduce) {

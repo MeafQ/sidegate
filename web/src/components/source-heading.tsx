@@ -551,16 +551,23 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
 /** What fixes skipped entries, where something can: the provider's support, or adding the fixed links to the pasted ones. */
 export type SkippedFix = { kind: "support"; href: string } | { kind: "add"; open: () => void }
 
+/** The skipped card's cap: room for an entry's name and its reason side by side, its words wrapped whole. */
+const SKIPPED_CARD = "max-w-[min(32rem,calc(100vw-2rem))] wrap-break-word"
+
 /** A quiet server count, `count` its words, or the skipped entries' own count while the servers are unread. Where the feed listed entries the gateway refused, it is underlined in dots and opens on click/tap with rows: Skipped and their count, then each entry and why, plus its fix (Support or Add) when available. With `withConfig` each names its config, for the count beside Search. */
 export function SkippedCount({ count, entries, withConfig = false, fix }: { count: string; entries: readonly SkippedEntry[]; withConfig?: boolean; fix?: SkippedFix | null }) {
   const quiet = "text-muted-foreground shrink-0 items-center tabular-nums whitespace-nowrap"
   if (entries.length === 0) return <Quiet className={quiet}>{count}</Quiet>
-  /* An entry reads as the table's names do, its tag muted after its config; its reason is muted beside it. */
-  const named: Line[] = entries.map((e) => ({
-    name: withConfig && e.config ? `${e.config} · ${e.name}` : e.name,
-    nameDrawn: <span>{withConfig && e.config ? <>{e.config}<Quiet> · {e.name}</Quiet></> : e.name}</span>,
-    words: e.reason, drawn: <Quiet>{e.reason}</Quiet>,
-  }))
+  /* An entry reads as the table's names do, its tag muted after its config, a long one cut so its reason keeps its room; its reason
+   * is muted beside it, wrapping only between words. */
+  const named: Line[] = entries.map((e) => {
+    const name = withConfig && e.config ? `${e.config} · ${e.name}` : e.name
+    return {
+      name,
+      nameDrawn: <span title={name} className="inline-block max-w-[min(16rem,45vw)] truncate align-bottom">{withConfig && e.config ? <>{e.config}<Quiet> · {e.name}</Quiet></> : e.name}</span>,
+      words: e.reason, drawn: <Quiet>{e.reason}</Quiet>,
+    }
+  })
   const lines: Line[] = [{ name: t("source.skipped"), words: String(entries.length) }, ...named]
   /* Its name starts with the count it shows. */
   const said = skippedWords(entries.length)
@@ -571,5 +578,5 @@ export function SkippedCount({ count, entries, withConfig = false, fix }: { coun
       ? <Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={fix.href}><LifeBuoyIcon />{t("source.support")}</ExternalLink></Button>
       : <Button size="sm" className="self-start" onClick={fix.open}><PlusIcon />{t("commit.add")}</Button>
     : undefined
-  return <ActionCard lines={lines} label={label} className={cn(quiet, HOVER_GROUND, "hover:text-foreground -mx-1.5 px-1.5")} action={action}>{words}</ActionCard>
+  return <ActionCard lines={lines} label={label} className={cn(quiet, HOVER_GROUND, "hover:text-foreground -mx-1.5 px-1.5")} cardClassName={SKIPPED_CARD} action={action}>{words}</ActionCard>
 }

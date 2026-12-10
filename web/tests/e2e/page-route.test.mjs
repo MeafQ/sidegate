@@ -607,15 +607,17 @@ describe("Saving a route", () => {
       assert.equal(await create.getAttribute("aria-disabled"), null, "Create is a plain button while the rule waits")
       assert.equal(await create.isEnabled(), true)
       assert.doesNotMatch(await bar.innerText(), /Add a match|Pick an exit/, "the bar says nothing of the rule")
-      assert.equal(await matchBox.getAttribute("data-needs"), null, "a new route opens calm: no cue before Create")
-      assert.doesNotMatch(await matchBox.getAttribute("class"), /border-warning/)
-      assert.doesNotMatch(await exit.getAttribute("class"), /border-warning/)
+      assert.equal(await matchBox.getAttribute("data-needs"), "true", "a new route cues its empty match box at once, before Create")
+      assert.match(await matchBox.getAttribute("class"), /border-warning\/60/, "the empty match box on the warning's edge")
+      assert.doesNotMatch(await matchBox.getAttribute("class"), /border-dashed/, "the warning's edge is solid, as the Exit's")
+      assert.match(await exit.getAttribute("class"), /border-warning\/60/, "the unset Exit on the warning's edge at once")
+      assert.doesNotMatch(await exit.getAttribute("class"), /border-dashed/)
       await create.click()
       await smart(page, 1).waitFor()
       assert.equal(await focusedIs(page, "[cmdk-input]"), true, "a press on Create opens the rule's matches on their search")
-      assert.equal(await matchBox.getAttribute("data-needs"), "true")
-      assert.match(await matchBox.getAttribute("class"), /border-dashed/)
-      assert.match(await matchBox.getAttribute("class"), /border-warning\/60/, "the empty match box on the warning's dashed edge")
+      assert.equal(await matchBox.getAttribute("data-needs"), "true", "the open rule still cues once Create was pressed")
+      assert.doesNotMatch(await matchBox.getAttribute("class"), /border-dashed/)
+      assert.match(await matchBox.getAttribute("class"), /border-warning\/60/, "the empty match box on the warning's solid edge")
       assert.match(await exit.getAttribute("class"), /border-warning\/60/, "the unset Exit on the warning's edge")
       const emptyCardH = (await card(page, 1).boundingBox()).height
       await smart(page, 1).fill("example.net")
@@ -651,14 +653,22 @@ describe("Saving a route", () => {
       await create.waitFor()
       const fallback = page.getByRole("combobox", { name: "Everything else exit" })
       assert.match(await fallback.innerText(), /^Select exit$/, "a proxy default is the owner's to pick, not Direct")
-      assert.doesNotMatch(await fallback.getAttribute("class"), /border-warning/, "a new route opens calm")
-      /* Every proxy bucket's rule takes an Exit, so Everything else is all Create waits for. */
+      assert.match(await fallback.getAttribute("class"), /border-warning\/60/, "a seeded route cues Everything else's unset Exit at once")
+      assert.doesNotMatch(await fallback.getAttribute("class"), /border-dashed/)
+      /* Every proxy bucket's rule takes an Exit, cued at once on its solid warning edge until one is picked; then Everything else is
+       * all Create waits for. */
+      let unset = 0
       for (let n = 1; n <= await cards(page).count(); n++) {
         const exit = card(page, n).getByRole("combobox", { name: `Exit of rule ${n}` })
         if (!/^Select exit$/.test(await exit.innerText())) continue
+        unset++
+        assert.match(await exit.getAttribute("class"), /border-warning\/60/, `rule ${n}'s unset Exit cued before Create`)
+        assert.doesNotMatch(await exit.getAttribute("class"), /border-dashed/)
         await exit.click()
         await opened(page).getByRole("option", { name: /^Block/ }).click()
+        assert.doesNotMatch(await exit.getAttribute("class"), /border-warning/, `rule ${n}'s Exit picked clears its edge`)
       }
+      assert.ok(unset > 0, "the profile seeds rules whose Exit waits")
       await create.click()
       await opened(page).getByRole("option", { name: /^Direct/ }).waitFor()
       assert.equal(await focusedIs(page, "[cmdk-input]"), true, "a press on Create opens Everything else's Exit on its search")

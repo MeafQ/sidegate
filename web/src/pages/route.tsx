@@ -291,9 +291,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   /* A Save or Create pressed while a rule is incomplete, until none is: it cues every incomplete rule. */
   const [tried, setTried] = useState(false)
   if (tried && missing === null) setTried(false)
-  /* A rule Save waits for says so on its own empty control, its match box and its Exit, as Everything else does on its Exit: once a
-   * Save was pressed for it, or, on a stored route, as soon as the draft has it and its matches aren't open. A new route starts calm. */
-  const cued = (key: string | null) => missing !== null && (tried || (!isNew && form.dirty && editing !== key))
+  /* Every incomplete control says so at once, on a new route as on a stored one: a rule's empty match box and unset Exit, and
+   * Everything else's unset Exit (`key` null). Only a rule whose matches are open waits, until a Save is pressed; each clears once filled. */
+  const cued = (key: string | null) => missing !== null && (tried || key === null || editing !== key)
   const nameTyped = typedName !== name
   const canSave = (isNew || form.dirty) && !out && !nameBlocked && rules.length > 0
   /* Create takes the name as typed in its open field, as Enter would. An incomplete rule takes the press instead: it opens. */

@@ -136,20 +136,11 @@ function DropdownMenuRadioItem({
       data-slot="dropdown-menu-radio-item"
       data-inset={inset}
       className={cn(
-        "relative flex min-h-7 pointer-coarse:min-h-tap cursor-default items-center gap-2 rounded-md py-1.5 pr-8 pl-2 text-xs pointer-coarse:text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7.5 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "relative flex min-h-7 pointer-coarse:min-h-tap cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs pointer-coarse:text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7.5 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-checked:bg-muted/60 data-checked:font-medium data-checked:before:bg-foreground data-checked:before:absolute data-checked:before:inset-y-1.5 data-checked:before:left-0.5 data-checked:before:w-0.5 data-checked:before:rounded-full",
         className
       )}
       {...props}
     >
-      <span
-        className="pointer-events-none absolute right-2 flex items-center justify-center"
-        data-slot="dropdown-menu-radio-item-indicator"
-      >
-        <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon
-          />
-        </DropdownMenuPrimitive.ItemIndicator>
-      </span>
       {children}
     </DropdownMenuPrimitive.RadioItem>
   )

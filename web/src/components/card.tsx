@@ -384,11 +384,14 @@ export function OptionFact({ lines, className, side, children, onEscape, ...held
  * of a link or of a control marked `data-close` in it. Never peeks on hover. A card of one line with an action holds its action at
  * that line's end; a card of several keeps it under them. A screen reader hears it by its trigger's label. Closed, it gives the
  * focus back to its trigger only while nothing else has taken it. */
-export function ActionCard({ lines, label, slot, className, side, action, disabled, children }: {
+export function ActionCard({ lines, label, slot, className, cardClassName, side, action, disabled, children }: {
   lines: readonly Line[]; label: string
   /** The trigger's `data-slot`, as a button group reads its buttons by. */
   slot?: string
-  className?: string; side?: Side; action?: ReactNode
+  className?: string
+  /** The open card's own classes, as a card of wide rows takes a wider cap. */
+  cardClassName?: string
+  side?: Side; action?: ReactNode
   /** A control that can't act now, whose card says why and holds the fix: it still opens its card. */
   disabled?: boolean
   children: ReactNode
@@ -411,7 +414,7 @@ export function ActionCard({ lines, label, slot, className, side, action, disabl
       {/* A link leaves for what it opens, so the card goes with it, as the top bar's stays on every page, and so does a press that ends
         * what the card is of. */}
       {open && (
-        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} dialog id={id} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a, [data-close]")) { if (e.target.closest("a")) left.current = true; setOpen(false) } }}
+        <OpenCard trigger={trigger} onOpenChange={setOpen} lines={only ? [] : lines} side={side} dialog id={id} className={cardClassName} aria-label={label} onClick={(e) => { if (e.target instanceof Element && e.target.closest("a, [data-close]")) { if (e.target.closest("a")) left.current = true; setOpen(false) } }}
           onInteractOutside={(e) => {
             left.current = true
             /* A press on the trigger toggles the card, so it mustn't also count as a press elsewhere. */

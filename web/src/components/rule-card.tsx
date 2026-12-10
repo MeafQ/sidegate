@@ -8,7 +8,7 @@
  * destination test, the brand's edge or a firmer one.
  * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
  * where the winning Exit is offline; a rule whose own Exit can carry nothing now (`down`) keeps a faint red edge at rest; `still` while the grip moves nothing; `locked` while the route's Save is out;
- * `needsMatch` while the draft can't be saved for want of this rule's match, an amber dashed edge on its empty match box. Held by a
+ * `needsMatch` while the draft can't be saved for want of this rule's match, an amber solid edge on its empty match box. Held by a
  * drag, a rule lifts on a firmer neutral edge with a shadow, its grip lit, and the others stay as they are.
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
@@ -81,8 +81,8 @@ export const DIM = "opacity-45"
 const SHUT = { open: false, onOpenChange: () => {} }
 /** The rule a drag holds, lifted over the rest. */
 const HELD = "relative z-20 border-foreground/20 bg-card shadow-md dark:shadow-md"
-/** An empty match box the draft waits for: dashed, as every "add here" is, on the warning's edge. */
-const NEEDS = "border-dashed border-warning/60 dark:border-warning/60"
+/** An empty match box the draft waits for: the solid warning edge its unset Exit and every other incomplete control wear. */
+const NEEDS = "border-warning/60 dark:border-warning/60"
 
 /** What a search draws on a rule: the words to mark, a destination's verdict, whether the rule misses (`dim`), and whether the
  * winning rule's Exit is offline (`down`). */
