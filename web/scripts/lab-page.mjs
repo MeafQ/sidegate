@@ -29,7 +29,7 @@ const vm = (...args) => {
 }
 
 const browser = await chromium.launch()
-const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark" })
+const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark", locale: "en-US" })
 const page = await context.newPage()
 page.setDefaultTimeout(20_000)
 const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })

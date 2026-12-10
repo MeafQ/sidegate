@@ -291,7 +291,7 @@ export const refreshButton = (page) => headingOf(page).getByRole("button", { nam
 
 /** Opens `path` with every GET of `held` held until the returned `release`, which answers them from the daemon. */
 export async function openHolding(path, held, { width = 1440 } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark" })
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark", locale: "en-US" })
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
   const waiting = []

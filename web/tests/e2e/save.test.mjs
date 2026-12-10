@@ -25,7 +25,7 @@ after(async () => {
 })
 
 async function open(path) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" })
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
   await page.goto(daemon.url + path)

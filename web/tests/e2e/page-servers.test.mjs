@@ -27,7 +27,7 @@ function owners() {
 const EVENING = Date.parse("2026-11-17T20:30:00+03:00")
 
 async function openAtEvening(path, width) {
-  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark", timezoneId: "Europe/Moscow" })
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: "dark", timezoneId: "Europe/Moscow", locale: "en-US" })
   await context.addInitScript(() => localStorage.setItem("theme", "dark"))
   await context.clock.setFixedTime(EVENING)
   const page = await context.newPage()

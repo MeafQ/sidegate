@@ -28,7 +28,7 @@ after(async () => {
 
 /** A fresh browser context per check, so no check sees another's storage or session. */
 async function open(url, { theme = "dark", width = 1440 } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme })
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, locale: "en-US" })
   await context.addInitScript((t) => localStorage.setItem("theme", t), theme)
   const page = await context.newPage()
   page.setDefaultTimeout(10_000)
@@ -364,7 +364,7 @@ describe("live, against a fake daemon", () => {
   })
 
   test("2. while the gateway refuses the feed, the page retries it with backoff, whatever the browser's own retry", async () => {
-    const context = await browser.newContext()
+    const context = await browser.newContext({ locale: "en-US" })
     const page = await context.newPage()
     try {
       const attempts = []
@@ -385,7 +385,7 @@ describe("live, against a fake daemon", () => {
   })
 
   test("2. a feed that opens and drops at once backs off to 30 s, and the wait starts over only after 30 s up", async () => {
-    const context = await browser.newContext()
+    const context = await browser.newContext({ locale: "en-US" })
     await context.clock.install()
     const page = await context.newPage()
     try {

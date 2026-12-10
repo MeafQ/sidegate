@@ -472,7 +472,7 @@ describe("waiting, a failed read and an empty list", () => {
   })
 
   test("4. a read with no answer becomes the failed form at 10 s, in the muted mark and words, and its Retry reads again; offline, a read fails at once", async () => {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark" })
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: "dark", locale: "en-US" })
     try {
       await context.clock.install()
       const page = await context.newPage()

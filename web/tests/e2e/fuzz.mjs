@@ -126,7 +126,7 @@ const REFUSAL = { status: 422, contentType: "application/json", headers: { "Side
 async function run(daemon, browser, name, sequence, mode) {
   daemon.reset()
   const editor = EDITORS[name]
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-US" })
   await context.clock.install()
   const page = await context.newPage()
   page.setDefaultTimeout(6000)

@@ -607,7 +607,7 @@ describe("a source's heading", () => {
             return at >= from && at < to ? [...all, { ...all[0], start: new Date(at).toISOString(), source: "unlimited", lineage, forcedSwitchAways: 8, incidents: 8, servedSeconds: 600 }] : all
           },
         })
-        const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark", timezoneId: tz })
+        const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "dark", timezoneId: tz, locale: "en-US" })
         try {
           await context.clock.install({ time: now })
           const page = await context.newPage()
@@ -637,7 +637,7 @@ describe("a source's heading", () => {
     try {
       const tz = "Asia/Kolkata"
       process.env.TZ = tz
-      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light", timezoneId: tz })
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light", timezoneId: tz, locale: "en-US" })
       try {
         const page = await context.newPage()
         page.setDefaultTimeout(10_000)
