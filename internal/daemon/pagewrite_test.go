@@ -40,12 +40,17 @@ func (a *answerRecorder) answer() pageAnswer {
 // requestWith hands the page's handler a write with headers and a JSON body, as nginx does, and closes
 // done once its caller is answered.
 func (r *rig) requestWith(method, path, key string, headers map[string]string, body string) (*answerRecorder, <-chan struct{}) {
+	return r.requestIn(context.Background(), method, path, key, headers, body)
+}
+
+// requestIn is requestWith from a client whose connection is ctx: cancelling it is the client leaving.
+func (r *rig) requestIn(ctx context.Context, method, path, key string, headers map[string]string, body string) (*answerRecorder, <-chan struct{}) {
 	if r.app.commands == nil {
 		r.app.proof, r.app.bootstrap.BasePath = []byte("proof"), DefaultBasePath
 		r.app.commands, r.app.manual = make(chan envelope), make(chan manualProbe)
 		r.page = r.app.handler(nil, func() string { return "token" }, nil)
 	}
-	req := httptest.NewRequest(method, DefaultBasePath+path, strings.NewReader(body))
+	req := httptest.NewRequestWithContext(ctx, method, DefaultBasePath+path, strings.NewReader(body))
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

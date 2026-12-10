@@ -55,7 +55,7 @@ func TestTheHostSlotAloneHasTheSharedPlumbing(t *testing.T) {
 // The host's lines, as iptables-save 1.8.7 prints each, so a pass reads back what it wrote.
 func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 	spec := (&kernel{}).render(kernelWant{slots: []plumbing{hostPlumbing(false)}, core: true,
-		owners: hostOwners{uids: []uint32{1000, 999}, gid: hostGID}})
+		owners: hostOwners{uids: []uint32{1000, 999}, gid: osGID}})
 	want := map[chainRef][]string{
 		manglePrerouting: {
 			"-A sidegate-prerouting -i lo -m mark --mark 0x1fd/0xffff -m addrtype --dst-type LOCAL -j RETURN",
@@ -79,7 +79,7 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 			"-A sidegate-output -d 240.0.0.0/4 -j RETURN",
 			"-A sidegate-output -m conntrack --ctstate NEW -m owner --uid-owner 999 -j CONNMARK --set-xmark 0x400/0x400",
 			"-A sidegate-output -m conntrack --ctstate NEW -m owner --uid-owner 1000 -j CONNMARK --set-xmark 0x400/0x400",
-			"-A sidegate-output -m conntrack --ctstate NEW -m owner --gid-owner 59900 -j CONNMARK --set-xmark 0x400/0x400",
+			"-A sidegate-output -m conntrack --ctstate NEW -m owner --gid-owner 998 -j CONNMARK --set-xmark 0x400/0x400",
 			"-A sidegate-output -p tcp -m connmark --mark 0x400/0x400 -m conntrack --ctdir ORIGINAL -j MARK --set-xmark 0x1fd/0xffff",
 			"-A sidegate-output -p udp -m connmark --mark 0x400/0x400 -m conntrack --ctdir ORIGINAL -j MARK --set-xmark 0x1fd/0xffff",
 		},
@@ -95,8 +95,8 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 		"-A sidegate-output -d 2000::/3 ! -o lo -m owner --uid-owner 999 -j REJECT --reject-with icmp6-port-unreachable",
 		"-A sidegate-output -d 2000::/3 ! -o lo -p tcp -m owner --uid-owner 1000 -j REJECT --reject-with tcp-reset",
 		"-A sidegate-output -d 2000::/3 ! -o lo -m owner --uid-owner 1000 -j REJECT --reject-with icmp6-port-unreachable",
-		"-A sidegate-output -d 2000::/3 ! -o lo -p tcp -m owner --gid-owner 59900 -j REJECT --reject-with tcp-reset",
-		"-A sidegate-output -d 2000::/3 ! -o lo -m owner --gid-owner 59900 -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d 2000::/3 ! -o lo -p tcp -m owner --gid-owner 998 -j REJECT --reject-with tcp-reset",
+		"-A sidegate-output -d 2000::/3 ! -o lo -m owner --gid-owner 998 -j REJECT --reject-with icmp6-port-unreachable",
 	}
 	if !slices.Equal(v6[len(v6)-len(rejects):], rejects) || !slices.Equal(v6[:len(v6)-len(rejects)], markGuard("ip6tables", []plumbing{hostPlumbing(false)})) {
 		t.Errorf("ip6tables OUTPUT:\n%s", strings.Join(v6, "\n"))
@@ -149,7 +149,7 @@ func TestNoClaimEverNamesRoot(t *testing.T) {
 	}) {
 		t.Errorf("claims:\n%s", strings.Join(claims, "\n"))
 	}
-	rootOnly := k.render(kernelWant{slots: []plumbing{hostPlumbing(true)}, core: true, owners: hostOwners{uids: []uint32{0}}})
+	rootOnly := k.render(kernelWant{slots: []plumbing{hostPlumbing(true)}, core: true, owners: hostOwners{uids: []uint32{0}, gid: 0}})
 	if _, held := rootOnly.chains[mangleOutput]; held {
 		t.Error("owners of root alone made a mangle OUTPUT chain")
 	}
@@ -162,7 +162,7 @@ func TestNoClaimEverNamesRoot(t *testing.T) {
 // closes first like a link, and the rule read back is neither ours to delete nor a conflict.
 func TestTheHostGateIsItsRuleAlone(t *testing.T) {
 	k := &kernel{}
-	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), hostPlumbing(true)}, owners: hostOwners{gid: hostGID}})
+	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), hostPlumbing(true)}, owners: hostOwners{gid: osGID}})
 	changes := diff(spec, kernelObs{allRPFilter: "0", hostRead: true})
 	last := changes[len(changes)-1]
 	if last.kind != linkUp || last.link != hostGate || last.String() != "ip rule add "+hostRule() {
@@ -176,7 +176,7 @@ func TestTheHostGateIsItsRuleAlone(t *testing.T) {
 	if got := diff(spec, observedHost(spec)); len(got) != 0 {
 		t.Errorf("applied spec diffs: %v", kinds(got))
 	}
-	closing := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), hostPlumbing(false)}, owners: hostOwners{gid: hostGID}})
+	closing := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), hostPlumbing(false)}, owners: hostOwners{gid: osGID}})
 	if got := kinds(diff(closing, observedHost(spec))); !slices.Equal(got, []string{"ip rule delete " + hostRule()}) {
 		t.Errorf("closing the host's gate: %v", got)
 	}
@@ -291,22 +291,34 @@ func TestAPlanHoldsOneHostSlotOfItsOwnShape(t *testing.T) {
 	}
 }
 
-// Each pass names the scope's users from passwd: one the gateway lacks is skipped and root never taken.
-func TestTheHostSlotsUsersComeFromPasswd(t *testing.T) {
-	passwd := filepath.Join(t.TempDir(), "passwd")
-	if err := os.WriteFile(passwd, []byte("root:x:0:0:root:/root:/bin/sh\n_apt:x:0:65534::/nonexistent:/usr/sbin/nologin\n"+
-		"unifi:x:999:999::/var/lib/unifi:/usr/sbin/nologin\nunifi-protect:x:1001:1001::/srv:/bin/false\nnobody:x:65534:65534::/:/bin/false\n"), 0o644); err != nil {
+// osGID is unifi-core's gid in these tests, as UniFi OS ships it.
+const osGID = 998
+
+// writeTestFile writes body to a new file in a test's directory, and names it.
+func writeTestFile(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	saved := passwdFile
-	t.Cleanup(func() { passwdFile = saved })
-	passwdFile = passwd
+	return path
+}
+
+// Each pass names the scope's users from passwd, and the OS tier's gid from group: a user the gateway
+// lacks is skipped and root never taken.
+func TestTheHostSlotsOwnersComeFromPasswdAndGroup(t *testing.T) {
+	passwd := writeTestFile(t, "passwd", "root:x:0:0:root:/root:/bin/sh\n_apt:x:0:65534::/nonexistent:/usr/sbin/nologin\n"+
+		"unifi:x:999:999::/var/lib/unifi:/usr/sbin/nologin\nunifi-protect:x:1001:1001::/srv:/bin/false\nnobody:x:65534:65534::/:/bin/false\n")
+	group := writeTestFile(t, "group", "root:x:0:\nunifi:x:999:\nunifi-core:x:998:\n")
+	savedPasswd, savedGroup := passwdFile, groupFile
+	t.Cleanup(func() { passwdFile, groupFile = savedPasswd, savedGroup })
+	passwdFile, groupFile = passwd, group
 	plan, err := NewPlan(1, []SlotTarget{{Slot: hostSlot(), Selection: domain.Direct()}}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	owners, err := plan.WithHost(domain.HostScope{Apps: true, Protect: true, OS: true}).hostOwners()
-	if err != nil || !slices.Equal(owners.uids, []uint32{999, 1001}) || owners.gid != hostGID {
+	if err != nil || !slices.Equal(owners.uids, []uint32{999, 1001}) || owners.gid != osGID {
 		t.Errorf("owners %+v, error %v", owners, err)
 	}
 	if owners, _ := plan.WithHost(domain.HostScope{Apps: true}).hostOwners(); !slices.Equal(owners.uids, []uint32{999}) || owners.gid != 0 {
@@ -323,11 +335,42 @@ func TestTheHostSlotsUsersComeFromPasswd(t *testing.T) {
 		t.Errorf("a plan with no host slot takes %+v", owners)
 	}
 	passwdFile = filepath.Join(t.TempDir(), "missing")
-	if owners, err := plan.WithHost(domain.HostScope{OS: true}).hostOwners(); err != nil || owners.gid != hostGID {
+	if owners, err := plan.WithHost(domain.HostScope{OS: true}).hostOwners(); err != nil || owners.gid != osGID {
 		t.Errorf("the OS tier read passwd: %+v, %v", owners, err)
 	}
 	if _, err := plan.WithHost(domain.HostScope{Apps: true}).hostOwners(); err == nil {
 		t.Error("an unread passwd went unreported")
+	}
+
+	// A group missing, root's, or unread takes nothing by gid, says why, and leaves the users taken.
+	passwdFile = passwd
+	for name, body := range map[string]string{
+		"missing": "root:x:0:\nunifi:x:999:\n",
+		"root's":  "root:x:0:\nunifi-core:x:0:\n",
+		"garbled": "unifi-core:x:core:\n",
+	} {
+		groupFile = writeTestFile(t, "group", body)
+		owners, err := plan.WithHost(domain.HostScope{Apps: true, OS: true}).hostOwners()
+		if !errors.Is(err, ErrHostOSGroup) || owners.gid != 0 || !slices.Equal(owners.uids, []uint32{999}) {
+			t.Errorf("a group %s: owners %+v, error %v", name, owners, err)
+		}
+	}
+	groupFile = filepath.Join(t.TempDir(), "missing")
+	if owners, err := plan.WithHost(domain.HostScope{OS: true}).hostOwners(); err == nil || owners.gid != 0 {
+		t.Errorf("an unread group: owners %+v, error %v", owners, err)
+	}
+}
+
+// The OS tier's gid is UniFi OS's own unifi-core group, read by name: never a number of ours, never root's.
+func TestHostOSGIDReadsUniFiOSsGroup(t *testing.T) {
+	if gid, err := HostOSGID(writeTestFile(t, "group", "# comment\nroot:x:0:\nunifi-core:x:998:\n")); gid != 998 || err != nil {
+		t.Errorf("gid %d, %v", gid, err)
+	}
+	if gid, err := HostOSGID(writeTestFile(t, "group", "unifi-core:x:0:\n")); gid != 0 || !errors.Is(err, ErrHostOSGroup) {
+		t.Errorf("root's gid: %d, %v", gid, err)
+	}
+	if gid, err := HostOSGID(writeTestFile(t, "group", "unifi-core-extra:x:5:\n")); gid != 0 || !errors.Is(err, ErrHostOSGroup) {
+		t.Errorf("a group with a longer name: %d, %v", gid, err)
 	}
 }
 
@@ -371,8 +414,11 @@ func TestCloseGatesDeletesTheHostRule(t *testing.T) {
 }
 
 // newHostPassRig is a passRig whose slot1 is the host slot, taking the OS tier: no pxa link, and its
-// chains, rule 99 and table 100 already in place.
+// chains, rule 99 and table 100 already in place, and unifi-core's group at osGID.
 func newHostPassRig(t *testing.T) *passRig {
+	saved := groupFile
+	t.Cleanup(func() { groupFile = saved })
+	groupFile = writeTestFile(t, "group", "root:x:0:\nunifi-core:x:998:\n")
 	r := newPassRig(t, false)
 	if err := os.RemoveAll(filepath.Join(r.dir, "sys", "pxa1")); err != nil {
 		t.Fatal(err)

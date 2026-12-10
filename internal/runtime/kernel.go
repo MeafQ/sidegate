@@ -71,8 +71,6 @@ const (
 	hostRouteMark = 0x1fd
 	// hostRulePref is hostRule's preference, before markRule.
 	hostRulePref = 98
-	// hostGID is the group of unifi-core.service, which the OS tier takes.
-	hostGID = domain.HostGID
 )
 
 // hostFlowMark is the host slot's flowMark, on the core's host inbound.
@@ -366,8 +364,8 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 // mangle OUTPUT takes a new connection to a public IPv4 address of a user or group the scope names by
 // its connmark, then marks each of its original packets of TCP or UDP. It accepts nothing, so UniFi's
 // own mangle OUTPUT still sets its WAN failover bits on the packet, and with the gate closed it routes
-// as if no slot existed. It never names uid 0 or gid 0. The OS tier's gid, hostGID, does take processes
-// of uid 0: unifi-core.service runs as root tagged with that group, so its connections are claimed.
+// as if no slot existed. It never names uid 0 or gid 0. The OS tier's gid, domain.HostOSGroup's, does take
+// processes of uid 0: unifi-core.service runs as root in that group, so its connections are claimed.
 // sidegated and sidegate-core run as root in group 0, so neither is taken, and the core's own
 // connections can't loop back into it.
 //

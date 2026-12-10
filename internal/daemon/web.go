@@ -831,8 +831,11 @@ func (w *web) decideOutside(rw http.ResponseWriter, r *http.Request, name string
 		}
 	}
 	if h, ok := write.Decision.(held); ok {
+		// What the decision holds goes once the controller has answered, or never took the write, whether
+		// or not the client is still there: a client that leaves mid-write never parts the two.
 		defer h.release()
 		write.Decision = h.pageDecision
+		return w.send(rw, r.WithContext(context.WithoutCancel(r.Context())), write)
 	}
 	return w.send(rw, r, write)
 }

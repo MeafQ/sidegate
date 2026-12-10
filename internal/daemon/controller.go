@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -100,6 +101,7 @@ type App struct {
 	updates       *updater
 	release       *string
 	dropIn        hostDropIn    // unifi-core's drop-in for the OS tier, and what reads how it stands.
+	hostWrite     sync.Mutex    // Held by a gateway write from its install to its settle, and by watchHost's read.
 	hostNudge     chan struct{} // Asks watchHost to read again now.
 }
 

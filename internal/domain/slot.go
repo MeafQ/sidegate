@@ -43,12 +43,13 @@ func HostAllocation() Allocation {
 	return Allocation{Ordinal: HostOrdinal, TPROXYPort: HostTPROXYPort, Host: true}
 }
 
-// HostGID is the group unifi-core.service runs as, which the OS tier claims by number: the unit's
-// user is root, so no user can name it.
-const HostGID = 59900
+// HostOSGroup is the group unifi-core.service runs in while the OS tier takes it: the unit's user is
+// root, so no user can name it. UniFi OS ships the group, with no members and no process of its own, so
+// a unit naming it always starts: systemd fails a start on a group /etc/group lacks.
+const HostOSGroup = "unifi-core"
 
 // HostScope is which of the gateway's own services the host slot takes, by the mechanism that names
-// them: Apps and Protect by their users, OS by HostGID. Root is never among them.
+// them: Apps and Protect by their users, OS by HostOSGroup. Root is never among them.
 type HostScope struct {
 	Apps    bool // The UniFi apps' own users, and package updates.
 	Protect bool // UniFi Protect.

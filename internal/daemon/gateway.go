@@ -113,6 +113,12 @@ func (c *controller) gatewayAnswer(s *stage, seen hostInspection) (int, any) {
 }
 
 func (cmd PutGateway) perform(c *controller, s *stage) error {
+	if cmd.Seen != nil {
+		// The read taken once the drop-in was in place is the view's from this revision on, so the exit
+		// never shows the drop-in missing between the commit and watchHost's next read.
+		seen := *cmd.Seen
+		s.then(func() { c.host = seen })
+	}
 	row, on := c.gateway()
 	switch {
 	case !cmd.Enabled && !on:
@@ -141,7 +147,9 @@ func (cmd PutGateway) perform(c *controller, s *stage) error {
 		return c.enableGateway(s, *cmd.Exit, scope)
 	}
 	intent := row.Slot.Intent
-	if cmd.Exit != nil && *cmd.Exit != intent.Exit() {
+	// An Exit named is the exit's for good, as PATCH's setExit always is: it ends a timed switch. A scope
+	// alone keeps one.
+	if cmd.Exit != nil {
 		if err := admitHostExit(*cmd.Exit); err != nil {
 			return err
 		}
@@ -402,10 +410,16 @@ func (cmd PutGateway) wantsOS(g GatewayView) bool {
 	return g.Enabled && g.Scope.OS
 }
 
+// hostWriteLimit bounds each step of a gateway write that runs systemctl: putting the drop-in in place and
+// reading it, and settling it once the controller has answered.
+const hostWriteLimit = 15 * time.Second
+
 // putGateway decides a GatewayInput outside the controller, since the drop-in it may need runs
-// systemctl. A write that leaves the OS tier on puts the drop-in in place first, and refuses while
-// HostGID is another group's. Once the controller has answered, whatever it decided, the drop-in goes if
-// the exit as it now stands doesn't take the OS tier, so a refused write leaves none behind.
+// systemctl. A write that leaves the OS tier on puts the drop-in in place first, and refuses on a gateway
+// with no unifi-core group. Once the controller has answered, whatever it decided, the drop-in goes if the
+// exit as it then stands doesn't take the OS tier, so a refused write leaves none behind. None of it
+// stops for a client that leaves: the write holds the drop-in's lock from its install to that settle, and
+// runs each step on its own deadline.
 func (w *web) putGateway() http.Handler {
 	return w.outside("gateway", maxBody, func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision {
 		cmd, refused := parsePutGateway(r, body)
@@ -413,26 +427,38 @@ func (w *web) putGateway() http.Handler {
 			return refused
 		}
 		a := w.app
+		a.hostWrite.Lock()
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), hostWriteLimit)
+		defer cancel()
 		osOn := cmd.wantsOS(a.Snapshot().Gateway)
 		if osOn {
-			var taken gidTaken
-			switch err := a.dropIn.install(r.Context()); {
-			case errors.As(err, &taken):
-				return (&CommandError{Kind: KindConflict, Reason: RefusedGIDTaken, Message: sentence(err)}).answer()
+			switch err := a.dropIn.install(ctx); {
+			case errors.Is(err, gateway.ErrHostOSGroup):
+				a.hostWrite.Unlock()
+				return (&CommandError{Kind: KindConflict, Reason: RefusedOSUnavailable,
+					Message: "This gateway has no unifi-core group, so the Gateway services exit can't take UniFi OS."}).answer()
 			case err != nil:
+				a.hostWrite.Unlock()
 				log.Printf("gateway: unifi-core's drop-in: %v", err)
 				writeAnswer(rw, webRefusal(http.StatusServiceUnavailable, "retryable", RefusedUnavailable, "The gateway couldn't put unifi-core's drop-in in place. Try again."))
 				return nil
 			}
 		}
-		seen := a.dropIn.inspect(r.Context(), osOn)
+		seen := a.dropIn.inspect(ctx, osOn)
 		cmd.Seen = &seen
-		return held{pageDecision: runs{cmd}, release: func() { a.settleDropIn(context.WithoutCancel(r.Context())) }}
+		return held{pageDecision: runs{cmd}, release: func() {
+			defer a.hostWrite.Unlock()
+			a.settleDropIn(context.WithoutCancel(r.Context()))
+		}}
 	})
 }
 
-// settleDropIn takes the drop-in away unless the exit as published takes the OS tier, then reads again.
+// settleDropIn takes the drop-in away unless the exit as published takes the OS tier, then asks for a
+// read. The view a write's answer is published with already holds its revision, so this settles on what
+// the controller committed. Its caller holds hostWrite.
 func (a *App) settleDropIn(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, hostWriteLimit)
+	defer cancel()
 	if g := a.Snapshot().Gateway; !g.Enabled || !g.Scope.OS {
 		if err := a.dropIn.remove(ctx); err != nil {
 			log.Printf("gateway: removing unifi-core's drop-in: %v", err)
@@ -442,14 +468,15 @@ func (a *App) settleDropIn(ctx context.Context) {
 }
 
 // restartOS restarts unifi-core onto the drop-in's group, at the owner's press, while the OS tier is on
-// and the drop-in is in place. It answers before unifi-core goes down.
+// and the drop-in is in place and loaded: a restart on a drop-in systemd hasn't loaded changes nothing.
+// It answers before unifi-core goes down.
 func (w *web) restartOS(r *http.Request, _ []byte) (any, *Answer) {
 	a := w.app
 	switch g := a.Snapshot().Gateway; {
 	case !g.Enabled || !g.Scope.OS:
 		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedOSTierOff, "The Gateway services exit doesn't take UniFi OS.")
-	case !a.dropIn.placed():
-		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedDropInMissing, "unifi-core's drop-in isn't in place. Turn UniFi OS on again to put it back.")
+	case !a.dropIn.inForce(r.Context()):
+		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedDropInMissing, "unifi-core's drop-in isn't in place and loaded. Turn UniFi OS on again to put it back.")
 	}
 	if err := a.dropIn.restartOS(r.Context()); err != nil {
 		log.Printf("gateway: restarting unifi-core: %v", err)

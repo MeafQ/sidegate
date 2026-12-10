@@ -1023,7 +1023,7 @@ func TestUninstallRemovesTheHostDropIn(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(dropIn), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(dropIn, []byte("[Service]\nGroup=59900\nSupplementaryGroups=0\n"), 0o644); err != nil {
+	if err := os.WriteFile(dropIn, []byte("[Service]\nGroup=unifi-core\nSupplementaryGroups=root\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	r.clearCalls()
@@ -1032,7 +1032,7 @@ func TestUninstallRemovesTheHostDropIn(t *testing.T) {
 		t.Errorf("unifi-core.service.d stayed: %v", err)
 	}
 	inOrder(t, r.callLog(), "systemctl disable --now sidegated.service", "systemctl daemon-reload")
-	if strings.Contains(r.callLog(), "restart unifi-core") || !strings.Contains(out, "unifi-core keeps group 59900") {
+	if strings.Contains(r.callLog(), "restart unifi-core") || !strings.Contains(out, "unifi-core.service runs in group unifi-core until it next restarts") {
 		t.Errorf("calls:\n%s\noutput:\n%s", r.callLog(), out)
 	}
 }

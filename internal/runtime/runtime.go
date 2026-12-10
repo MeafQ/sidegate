@@ -182,30 +182,62 @@ func (p Plan) WithHost(scope domain.HostScope) Plan {
 // HostScope is whose connections the plan's host slot takes.
 func (p Plan) HostScope() domain.HostScope { return p.host }
 
-// passwdFile names each user the host slot's scope takes. Tests point it at a file of their own.
-var passwdFile = "/etc/passwd"
+// passwdFile names each user the host slot's scope takes, and groupFile the OS tier's group. Tests point
+// each at a file of their own.
+var (
+	passwdFile = "/etc/passwd"
+	groupFile  = "/etc/group"
+)
 
-// hostOwners is whose connections the plan's host slot takes, as passwdFile names its scope's users on
-// this pass: a user the gateway lacks is skipped, and root is never one. A plan with no host slot takes
-// none. A passwd that can't be read takes none of its users, and says why.
+// ErrHostOSGroup is a gateway whose /etc/group has no domain.HostOSGroup, or gives it root's gid: the OS
+// tier can take nothing there.
+var ErrHostOSGroup = fmt.Errorf("group %s is missing or root's", domain.HostOSGroup)
+
+// HostOSGID is the gid group gives domain.HostOSGroup, never 0: a group that is missing, or root's, is
+// ErrHostOSGroup.
+func HostOSGID(group string) (uint32, error) {
+	data, err := os.ReadFile(group)
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range lines(data) {
+		fields := strings.Split(line, ":")
+		if len(fields) < 3 || fields[0] != domain.HostOSGroup {
+			continue
+		}
+		if gid, err := strconv.ParseUint(fields[2], 10, 32); err == nil && gid != 0 {
+			return uint32(gid), nil
+		}
+		break
+	}
+	return 0, ErrHostOSGroup
+}
+
+// hostOwners is whose connections the plan's host slot takes, as passwdFile names its scope's users and
+// groupFile the OS tier's group on this pass: a user the gateway lacks is skipped, and root is never one.
+// A plan with no host slot takes none. A file that can't be read, or a group HostOSGID refuses, takes
+// none of what it names, and says why.
 func (p Plan) hostOwners() (hostOwners, error) {
 	if !slices.ContainsFunc(p.slots, func(t SlotTarget) bool { return t.Slot.Allocation.Host }) {
 		return hostOwners{}, nil
 	}
 	var o hostOwners
+	var errs []error
 	if p.host.OS {
-		o.gid = hostGID
+		gid, err := HostOSGID(groupFile)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("host slot: UniFi OS is untaken: %w", err))
+		}
+		o.gid = gid
 	}
-	users := p.host.Users()
-	if len(users) == 0 {
-		return o, nil
+	if users := p.host.Users(); len(users) > 0 {
+		passwd, err := os.ReadFile(passwdFile)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("host slot: its users are unread: %w", err))
+		}
+		o.uids = passwdUIDs(passwd, users)
 	}
-	passwd, err := os.ReadFile(passwdFile)
-	if err != nil {
-		return o, fmt.Errorf("host slot: its users are unread: %w", err)
-	}
-	o.uids = passwdUIDs(passwd, users)
-	return o, nil
+	return o, errors.Join(errs...)
 }
 
 // passwdUIDs is the uid of each of users that passwd holds, in passwd's order, root's never.
