@@ -19,7 +19,7 @@ import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countr
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
 import { failedAt, stabilityOf } from "@/lib/failures"
 import { lastOnlineWords, RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
-import { intlLocale, t, tp } from "@/lib/i18n"
+import { getLocale, intlLocale, t, tp, type Locale } from "@/lib/i18n"
 import { useLocale } from "@/lib/use-locale"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
@@ -33,7 +33,7 @@ const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foregrou
 
 /** Ping column header card explaining the p50 / p95 figure pair (or p50 alone on narrow widths where p95 hides). */
 function PingHeaderFact() {
-  const wide = useMainWide(43.5)
+  const wide = useMainWide(45.25)
   const lines: Line[] = wide
     ? [{ name: "p50", words: t("server.ping.p50Desc") }, { name: "p95", words: t("server.ping.p95Desc") }]
     : [{ name: "p50", words: t("server.ping.p50Desc") }]
@@ -145,6 +145,17 @@ type Facet = {
 
 export const STATUSES = ["good", "bad", "none"] as const satisfies readonly ServerRating[]
 
+const COUNTRIES_SORTED: Partial<Record<Locale, readonly string[]>> = {}
+function sortedCountries(): readonly string[] {
+  const locale = getLocale()
+  const cached = COUNTRIES_SORTED[locale]
+  if (cached) return cached
+  const compare = new Intl.Collator(intlLocale()).compare
+  const sorted = ALL_COUNTRIES.toSorted((a, b) => compare(countryName(a), countryName(b)))
+  COUNTRIES_SORTED[locale] = sorted
+  return sorted
+}
+
 const NAME: Facet = { key: "name", get label() { return t("server.col.name") } }
 const STATUS: Facet = { key: "status", get label() { return t("server.col.status") }, values: {
   of: (s) => [rate(s).rating],
@@ -155,7 +166,7 @@ const STATUS: Facet = { key: "status", get label() { return t("server.col.status
 const COUNTRY: Facet = { key: "country", get label() { return t("server.col.country") }, values: {
   of: (s) => (s.country.code ? [s.country.code] : []),
   draw: (code) => countryDrawing(code || null),
-  get all() { return ALL_COUNTRIES.toSorted((a, b) => countryName(a).localeCompare(countryName(b), intlLocale())) },
+  get all() { return sortedCountries() },
   presets: COUNTRY_REGIONS,
 } }
 const SOURCE: Facet = { key: "source", get label() { return t("server.col.source") }, values: {
@@ -190,9 +201,11 @@ export function tallied({ values }: Facet, servers: ServerView[], n: Names): Fac
   if (!values) return NO_OPTIONS
   const counts = new Map<string, number>()
   for (const s of servers) for (const value of new Set(values.of(s, n))) counts.set(value, (counts.get(value) ?? 0) + 1)
+  const all = values.all
+  const compare = new Intl.Collator(intlLocale()).compare
   const offered = values.offered?.(servers, n)
-    ?? [...new Set([...[...counts.keys()].toSorted((a, b) => values.draw(a, n).words.localeCompare(values.draw(b, n).words, intlLocale())), ...values.all ?? []])]
-  return offered.map((value) => ({ value, drawing: values.draw(value, n), aside: counts.get(value) ?? 0, other: values.all !== undefined && !counts.has(value) }))
+    ?? [...new Set([...[...counts.keys()].toSorted((a, b) => compare(values.draw(a, n).words, values.draw(b, n).words)), ...all ?? []])]
+  return offered.map((value) => ({ value, drawing: values.draw(value, n), aside: counts.get(value) ?? 0, other: all !== undefined && !counts.has(value) }))
 }
 
 export const NO_OPTIONS: FacetOption[] = []
@@ -307,7 +320,7 @@ function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
  * `Last online`, `Measured`, `Last failure`), matching `ServerFact` and `ExitMenu`. */
 function PingCell({ server, now }: { server: ServerView; now: number }) {
   const { health } = server
-  const wide = useMainWide(43.5)
+  const wide = useMainWide(45.25)
   const age = pingAge(health, now)
   if (health.pingP50Ms === null || health.pingP95Ms === null) return <Quiet>—</Quiet>
   const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={wide ? undefined : "hidden"} />
@@ -352,19 +365,19 @@ export const COLUMNS: Column[] = [
     width: "w-7", head: "px-0.5 @max-[30rem]/main:pl-1.5", cell: "pl-1.5 pr-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", get label() { return t("server.col.name") }, filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[50rem]/main:hidden", width: "w-24 @min-[54.5rem]/main:w-28 @min-[70rem]/main:w-34",
+  { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[52rem]/main:hidden", width: "w-24 @min-[56.5rem]/main:w-28 @min-[70rem]/main:w-34",
     cell: "text-muted-foreground", render: (s, r) => <SourceCell id={s.source} sources={r.sources} /> },
   /* Protocol stays visible across all desktop and tablet widths; only narrow phone widths hide it (still filterable via + Filter). */
-  { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[31rem]/main:hidden", width: "w-28",
+  { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[32.75rem]/main:hidden", width: "w-28",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
-  { key: "ping", get label() { return t("server.col.ping") }, width: "w-25 @max-[43.5rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
+  { key: "ping", get label() { return t("server.col.ping") }, width: "w-25 @max-[45.25rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
     render: (s, r) => <PingCell server={s} now={r.now} /> },
-  { key: "stability", get label() { return t("server.col.stability") }, get about() { return stabilityHeader() }, width: "w-22", head: "text-right pl-1 @max-[35rem]/main:pr-3", cell: "@max-[35rem]/main:pr-3",
+  { key: "stability", get label() { return t("server.col.stability") }, get about() { return stabilityHeader() }, width: "w-22", head: "text-right pl-1 @max-[37rem]/main:pr-3", cell: "@max-[37rem]/main:pr-3",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
-  { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[35rem]/main:hidden", width: "w-18", head: "pl-3 @max-[40.5rem]/main:pr-3", cell: "pl-3 @max-[40.5rem]/main:pr-3",
+  { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[37rem]/main:hidden", width: "w-18", head: "pl-3 @max-[42.5rem]/main:pr-3", cell: "pl-3 @max-[42.5rem]/main:pr-3",
     render: (_, r) => <UsedByCell carries={r.uses} /> },
-  { key: "test", get label() { return t("server.col.test") }, hide: "@max-[40.5rem]/main:hidden", width: "w-22", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  { key: "test", get label() { return t("server.col.test") }, hide: "@max-[42.5rem]/main:hidden", width: "w-22", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
   /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
   { key: "edit", get label() { return t("server.col.edit") }, has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
 ]

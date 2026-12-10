@@ -57,7 +57,7 @@ const TOP_MARK = "min-w-7 items-center justify-center [&_svg]:size-4"
 
 /** Nothing while the WAN is up, as UniFi's and the gateway's marks beside it. Down or unknown, its globe, whose card says the state;
  * down, which stops every client, it says so in words beside the globe too, where the bar has room. Gone while it had the keys, it
- * leaves them on the Theme button beside it. */
+ * leaves them on the control beside it. */
 export function WanStatus({ wan, stale = false }: { wan: "up" | keyof typeof WAN_STATES; stale?: boolean }) {
   if (wan === "up") return null
   return <WanMark wan={wan} stale={stale} />

@@ -1848,7 +1848,7 @@ describe("Dashboard", () => {
     })
   }
 
-  test("17. a WAN mark that goes as the WAN comes back, with the keys and its card open, leaves the keys on the Theme button beside it", async () => {
+  test("17. a WAN mark that goes as the WAN comes back, with the keys and its card open, leaves the keys on the Language button beside it", async () => {
     daemon.set({ wan: "down" })
     const { page, close } = await open("")
     try {
@@ -1860,7 +1860,7 @@ describe("Dashboard", () => {
       /* Any change the feed carries reads the view again. */
       daemon.renameSlot("eu", daemon.slot("eu").name)
       await icon.waitFor({ state: "detached" })
-      await until(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Theme"), "the keys on Theme")
+      await until(() => page.evaluate(() => document.activeElement?.getAttribute("data-slot") === "locale-toggle"), "the keys on Language")
       assert.equal(await card(page).count(), 0, "its card went with it")
     } finally {
       await close()

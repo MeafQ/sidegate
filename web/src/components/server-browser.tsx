@@ -144,7 +144,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   /** A pasted source's Add, at the toolbar's end after its server count. */
   add?: ReactNode
 }) {
-  const locale = useLocale()
+  const [locale] = useLocale()
   /* All servers holds its search with its filters, where the address keeps them; a tab's own is its own. */
   const own = useState("")
   const [search, setSearch] = filters?.kind === "view" ? [filters.search.value, filters.search.onChange] : own
