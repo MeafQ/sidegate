@@ -202,3 +202,40 @@ func TestAnAckAnswersItsOwnRequest(t *testing.T) {
 		t.Errorf("a cut header read done %t, error %v", done, err)
 	}
 }
+
+// UniFi edits its rules while a dump runs, and an interrupted dump is dumped again, up to dumpTries.
+func TestAnInterruptedRuleDumpIsTakenAgain(t *testing.T) {
+	saved := ruleDump
+	t.Cleanup(func() { ruleDump = saved })
+	ours := ruleBody(frActToTbl, 0, ourAttrs()...)
+	interrupted := slices.Concat(netlinkMessage(rtmNewRule, nlmFDumpIntr, ours), doneMessage(0))
+	whole := slices.Concat(netlinkMessage(rtmNewRule, 0, ours), doneMessage(0))
+	for _, c := range []struct {
+		interruptions, dumps int
+		open                 bool
+	}{
+		{interruptions: 0, dumps: 1, open: true},
+		{interruptions: 2, dumps: 3, open: true},
+		{interruptions: 3, dumps: 3, open: false},
+	} {
+		dumps := 0
+		ruleDump = func() ([]byte, error) {
+			dumps++
+			if dumps <= c.interruptions {
+				return interrupted, nil
+			}
+			return whole, nil
+		}
+		open, err := getHostRule()
+		if open != c.open || (err == nil) != c.open || dumps != c.dumps {
+			t.Errorf("%d interruptions: open %t, error %v, after %d dumps", c.interruptions, open, err, dumps)
+		}
+		if !c.open && !errors.Is(err, errDumpInterrupted) {
+			t.Errorf("%d interruptions read as %v", c.interruptions, err)
+		}
+	}
+	ruleDump = func() ([]byte, error) { return nil, errors.New("netlink: wedged") }
+	if open, err := getHostRule(); open || err == nil {
+		t.Errorf("a failed dump read open %t, error %v", open, err)
+	}
+}

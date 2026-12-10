@@ -75,8 +75,8 @@ func hostRuleMessage(kind, flags uint16, seq uint32) []byte {
 	return b
 }
 
-// suppressNone is FRA_SUPPRESS_PREFIXLEN when nothing is suppressed. Linux 5.4's fib_nl_fill_rule dumps
-// it on every rule, a request or not; later kernels leave it out.
+// suppressNone is FRA_SUPPRESS_PREFIXLEN when nothing is suppressed. fib_nl_fill_rule dumps it on every
+// rule, set or not, at this value when unset: mainline Linux does, not 5.4 alone.
 const suppressNone = 0xffffffff
 
 // isHostRule says one RTM_NEWRULE body is hostRule exactly: IPv4, no source, destination or tos, not
@@ -118,6 +118,27 @@ func isHostRule(body []byte) bool {
 	return len(seen) == len(hostRuleAttrs)
 }
 
+// dumpTries is how many RTM_GETRULE dumps getHostRule takes before an interrupted one is its answer:
+// UniFi rewrites its own rules while it runs, and a dump that spans a rewrite says so by NLM_F_DUMP_INTR.
+const dumpTries = 3
+
+// getHostRule says whether hostRule is in place, from one whole RTM_GETRULE dump of the IPv4 rules, by
+// ruleDump. It dumps again on an interrupted one, up to dumpTries in all.
+func getHostRule() (bool, error) {
+	var err error
+	for range dumpTries {
+		var dump []byte
+		if dump, err = ruleDump(); err != nil {
+			return false, err
+		}
+		var open bool
+		if open, err = parseHostRuleDump(dump); !errors.Is(err, errDumpInterrupted) {
+			return open, err
+		}
+	}
+	return false, err
+}
+
 // parseHostRuleDump says whether an RTM_GETRULE dump of IPv4 rules holds hostRule, by walkDump's rules.
 func parseHostRuleDump(dump []byte) (bool, error) {
 	found := false
@@ -156,28 +177,29 @@ func parseAck(messages []byte, seq uint32) (bool, error) {
 	return false, nil
 }
 
-// setHostRule opens the host's gate by adding hostRule, or closes it by deleting every copy of it. Both
-// are idempotent: an add that finds it in place and a delete that finds none succeed.
-func setHostRule(open bool) error {
+// setHostRule opens the host's gate by adding hostRule, or closes it by deleting every copy of it, and
+// says whether it changed anything. Both are idempotent: an add that finds it in place and a delete that
+// finds none succeed, changing nothing.
+func setHostRule(open bool) (bool, error) {
 	if open {
 		err := ruleRequest(rtmNewRule, nlmFCreate|nlmFExcl)
 		if errors.Is(err, syscall.EEXIST) {
-			return nil
+			return false, nil
 		}
-		return wrapRule("add", err)
+		return err == nil, wrapRule("add", err)
 	}
 	// An add made with NLM_F_EXCL never duplicates the rule, but a delete removes one copy, so it repeats
 	// until none is left.
-	for range 8 {
+	for i := range 8 {
 		err := ruleRequest(rtmDelRule, 0)
 		if errors.Is(err, syscall.ENOENT) {
-			return nil
+			return i > 0, nil
 		}
 		if err != nil {
-			return wrapRule("delete", err)
+			return i > 0, wrapRule("delete", err)
 		}
 	}
-	return errors.New(hostRule() + ": still in place after 8 deletes")
+	return true, errors.New(hostRule() + ": still in place after 8 deletes")
 }
 
 func wrapRule(verb string, err error) error {

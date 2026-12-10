@@ -52,14 +52,19 @@ func sysHostRule() (bool, error) {
 	return err == nil, err
 }
 
-func setSysHostRule(open bool) error {
+func setSysHostRule(open bool) (bool, error) {
 	if open {
-		return os.WriteFile(sysNet+".rule98", nil, 0o644)
+		was, err := sysHostRule()
+		if err != nil {
+			return false, err
+		}
+		return !was, os.WriteFile(sysNet+".rule98", nil, 0o644)
 	}
-	if err := os.Remove(sysNet + ".rule98"); !errors.Is(err, os.ErrNotExist) {
-		return err
+	err := os.Remove(sysNet + ".rule98")
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
-	return nil
+	return err == nil, err
 }
 
 // sysLinks is the final sample as a test's sysNet holds its links: each one's flags and its group.

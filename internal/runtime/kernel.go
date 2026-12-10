@@ -123,6 +123,7 @@ type kernelWant struct {
 	core    bool         // The core may be running, so its loopback listeners need the owner guard.
 	local   []netip.Addr // The gateway's own addresses, as the last kernel read named them.
 	owners  hostOwners   // Whose connections the host slot takes, when it is planned.
+	blind   bool         // State has gone unread past readBound, so a gate the read missed closes too.
 }
 
 // hostOwners is whose connections the host slot takes: users by uid, and a group by gid, zero for none.
@@ -192,6 +193,7 @@ type kernelSpec struct {
 	rules     []string                                // `ip rule show` lines at our prefs.
 	routes    []string                                // `ip route show table localTable` lines.
 	retired   []string                                // See kernelWant.
+	blind     bool                                    // See kernelWant.
 }
 
 // kernelObs is what inspection read back. Only owned links are kept; a link is
@@ -284,6 +286,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		slotLines: map[domain.SlotID]map[chainRef][]string{},
 		retired:   want.retired,
 		core:      want.core,
+		blind:     want.blind,
 	}
 	if len(want.slots) == 0 && !want.core {
 		return spec
@@ -1079,8 +1082,10 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 				changes = append(changes, change{kind: linkDown, link: name})
 			}
 		}
-		// An unread host gate is closed too: its delete finds nothing to take when it was closed.
-		if (have.hostUp || !have.hostRead) && !want.hostUp {
+		// An unread host gate rides out a read that failed within readBound, as an unread link does: one
+		// interrupted dump while UniFi edits its rules must not drop the host's open flows to the WAN. Past
+		// the bound it closes, and its delete finds nothing to take when it was closed.
+		if (have.hostUp || !have.hostRead && want.blind) && !want.hostUp {
 			changes = append(changes, change{kind: linkDown, link: hostGate})
 		}
 		return k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
@@ -1118,9 +1123,11 @@ func (k *kernel) applyAll(ctx context.Context, changes []change, want kernelSpec
 		if c.link != "" && failed[c.link] || c.kind == linkUp && noOpens {
 			continue
 		}
-		err := k.apply(ctx, c, want, open)
+		changed, err := k.apply(ctx, c, want, open)
 		if err == nil {
-			done = append(done, c.String())
+			if changed {
+				done = append(done, c.String())
+			}
 			continue
 		}
 		errs = append(errs, err)
@@ -1132,11 +1139,14 @@ func (k *kernel) applyAll(ctx context.Context, changes []change, want kernelSpec
 	return k.observe(ctx, want), done, errors.Join(errs...)
 }
 
-func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open openFunc) error {
+// apply makes one change, saying whether it landed: only a host gate's close can find nothing to do,
+// when no rule was there to delete, and then it is no step.
+func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open openFunc) (bool, error) {
 	var err error
+	changed := true
 	switch c.kind {
 	case linkDown:
-		err = k.gates.close(c.link)
+		changed, err = k.gates.close(c.link)
 	case linkUp:
 		slot := want.links[c.link].slot
 		if c.link == hostGate {
@@ -1175,9 +1185,9 @@ func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open open
 		_, err = k.run(ctx, nil, "ip", append(args, "table", strconv.Itoa(localTable))...)
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", c, err)
+		return false, fmt.Errorf("%s: %w", c, err)
 	}
-	return nil
+	return changed, nil
 }
 
 var errGateLocked = errors.New("gate lock")
@@ -1217,7 +1227,8 @@ func (k *kernel) closeAll(ctx context.Context) error {
 }
 
 func (k *kernel) closeOwned() error {
-	errs := []error{writeHostRule(false)}
+	_, err := writeHostRule(false)
+	errs := []error{err}
 	names, err := k.ownedLinks()
 	if err != nil {
 		return errors.Join(append(errs, err)...)

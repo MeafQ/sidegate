@@ -59,6 +59,9 @@ func parseLinkDump(dump []byte) (map[string]linkSample, error) {
 	return links, nil
 }
 
+// errDumpInterrupted is a dump that carried NLM_F_DUMP_INTR: what it lists changed while it ran.
+var errDumpInterrupted = errors.New("interrupted, what it lists changed while it ran")
+
 // walkDump calls each with the body of every message of kind in an rtnetlink dump as NetlinkRIB
 // returns it. Three dumps are no read: one with a message marked NLM_F_DUMP_INTR, since what it lists
 // changed between its batches; one with an error message; and one that doesn't end on an NLMSG_DONE
@@ -77,7 +80,7 @@ func walkDump(what string, dump []byte, kind uint16, each func(body []byte) erro
 		}
 		body := dump[nlmsgHeader:size]
 		if flags&nlmFDumpIntr != 0 {
-			return errors.New(what + ": interrupted, what it lists changed while it ran")
+			return fmt.Errorf("%s: %w", what, errDumpInterrupted)
 		}
 		switch got {
 		case nlmsgDone:

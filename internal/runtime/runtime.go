@@ -884,7 +884,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// spare the gateway's own addresses as the newest kernel read names them.
 	wantOf := func(open func(SlotTarget) bool) kernelWant {
 		want := plan.kernel(open, !cp.empty() || core.Running || core.readErr != nil)
-		want.local, want.owners = have.local, owners
+		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind
 		return want
 	}
 	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).keep() }))
@@ -922,7 +922,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// A slot an add failed on closes in this pass, whatever its last read showed.
 	for _, t := range plan.slots {
 		if c.view.claim(t.Slot.ID) == claimRefuted {
-			problems = append(problems, w.gates.close(gateName(t.Slot.Allocation)))
+			_, err := w.gates.close(gateName(t.Slot.Allocation))
+			problems = append(problems, err)
 		}
 	}
 	links, err := w.kernel.sample()

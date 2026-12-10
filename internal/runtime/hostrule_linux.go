@@ -5,14 +5,8 @@ import (
 	"time"
 )
 
-// getHostRule says whether hostRule is in place, from one RTM_GETRULE dump of the IPv4 rules.
-func getHostRule() (bool, error) {
-	dump, err := syscall.NetlinkRIB(syscall.RTM_GETRULE, syscall.AF_INET)
-	if err != nil {
-		return false, err
-	}
-	return parseHostRuleDump(dump)
-}
+// ruleDump is one RTM_GETRULE dump of the IPv4 rules. Tests wrap it.
+var ruleDump = func() ([]byte, error) { return syscall.NetlinkRIB(syscall.RTM_GETRULE, syscall.AF_INET) }
 
 // ruleRequest sends one request about hostRule on a socket of its own and waits for the kernel's ack,
 // at most a few seconds, so nothing can hold the gate lock on it.

@@ -19,7 +19,7 @@ type gates struct {
 	plan   *Plan
 	claims claims
 	write  func(link string, up bool) error // SIOCSIFFLAGS. Tests and the lab wrap it.
-	rule   func(up bool) error              // RTM_NEWRULE and RTM_DELRULE of hostRule. Tests wrap it.
+	rule   func(up bool) (bool, error)      // RTM_NEWRULE and RTM_DELRULE of hostRule, saying whether one landed. Tests wrap it.
 }
 
 // claims is what the gates trust across passes. of is what the last good read after repair showed
@@ -68,7 +68,7 @@ func (g *gates) closeForbidden(now time.Time) {
 		return
 	}
 	for _, gate := range g.plan.closing(now, g.claims.of) {
-		_ = g.set(gate, false)
+		_, _ = g.set(gate, false)
 	}
 }
 
@@ -157,7 +157,8 @@ func (g *gates) open(planned *Plan, slot domain.SlotID, fresh slotShown) error {
 		return err
 	}
 	t, _ := planned.target(slot)
-	return g.set(gateName(t.Slot.Allocation), true)
+	_, err := g.set(gateName(t.Slot.Allocation), true)
+	return err
 }
 
 // refuses says why slot's link may not come up for planned now, on a read that showed shown. mu is held.
@@ -174,8 +175,8 @@ func (g *gates) refuses(planned *Plan, slot domain.SlotID, shown slotShown) erro
 	return nil
 }
 
-// close sets gate down. It is every down a pass writes.
-func (g *gates) close(gate string) error {
+// close sets gate down, saying whether it changed anything. It is every down a pass writes.
+func (g *gates) close(gate string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.set(gate, false)
@@ -183,13 +184,15 @@ func (g *gates) close(gate string) error {
 
 // set is every gate write. The host's is its rule, which names marker, so a delete takes no rule but
 // ours. A link's reads its group just before the ioctl and writes only a link in ours: another program
-// can take the name between the pass's read and the write. mu is held.
-func (g *gates) set(gate string, up bool) error {
+// can take the name between the pass's read and the write. It says whether the write changed anything:
+// a rule's add or delete may find nothing to do, and a link's flag is taken to have moved. mu is held.
+func (g *gates) set(gate string, up bool) (bool, error) {
 	if gate == hostGate {
 		return g.rule(up)
 	}
 	if !linkOwned(gate) {
-		return fmt.Errorf("link %s isn't in our group, so its flag is left as it is", gate)
+		return false, fmt.Errorf("link %s isn't in our group, so its flag is left as it is", gate)
 	}
-	return g.write(gate, up)
+	err := g.write(gate, up)
+	return err == nil, err
 }

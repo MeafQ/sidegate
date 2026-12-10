@@ -335,9 +335,9 @@ func TestTheHostSlotsUsersComeFromPasswd(t *testing.T) {
 func TestTheGatesWriteTheHostsRule(t *testing.T) {
 	var rules []bool
 	var links []string
-	g := &gates{rule: func(up bool) error { rules = append(rules, up); return nil },
+	g := &gates{rule: func(up bool) (bool, error) { rules = append(rules, up); return true, nil },
 		write: func(link string, up bool) error { links = append(links, link); return nil }}
-	if err := g.set(hostGate, true); err != nil || !slices.Equal(rules, []bool{true}) || len(links) != 0 {
+	if _, err := g.set(hostGate, true); err != nil || !slices.Equal(rules, []bool{true}) || len(links) != 0 {
 		t.Fatalf("rules %v, links %v, error %v", rules, links, err)
 	}
 	removal, err := NewPlan(2, nil, nil, []domain.Slot{hostSlot()})
@@ -356,7 +356,7 @@ func TestCloseGatesDeletesTheHostRule(t *testing.T) {
 	saved := sysNet
 	sysNet = t.TempDir()
 	t.Cleanup(func() { sysNet = saved })
-	if err := writeHostRule(true); err != nil {
+	if _, err := writeHostRule(true); err != nil {
 		t.Fatal(err)
 	}
 	if err := CloseGates(context.Background(), t.TempDir()); err != nil {
@@ -479,7 +479,7 @@ func failHostRead(t *testing.T) {
 // and a VPN Client slot alone never waits on the host's gate.
 func TestAnUnreadHostRuleLeavesTheGuardJudged(t *testing.T) {
 	k, spec, dir := guardKernel(t)
-	k.gates.rule = func(bool) error { return nil }
+	k.gates.rule = func(bool) (bool, error) { return false, nil }
 	failHostRead(t)
 	have := k.observe(context.Background(), spec)
 	if have.readErr == nil || have.hostRead || !have.chainsRead {
@@ -492,20 +492,61 @@ func TestAnUnreadHostRuleLeavesTheGuardJudged(t *testing.T) {
 	}
 }
 
-// A pass that couldn't read the host's rule closes it all the same unless it is to be open: a delete of a
-// rule that isn't there succeeds.
-func TestAnUnreadHostGateIsClosed(t *testing.T) {
-	for _, wantUp := range []bool{false, true} {
+// A kernel read that misses the host's rule within readBound leaves its gate as it is, as an unread link
+// stays: one dump UniFi interrupts must not drop the host's open flows to the WAN. Past the bound it
+// closes unless it is to be open.
+func TestAnUnreadHostGateClosesOnlyWhenBlind(t *testing.T) {
+	for _, c := range []struct {
+		blind, wantUp, closes bool
+	}{
+		{blind: false, wantUp: false, closes: false},
+		{blind: true, wantUp: false, closes: true},
+		{blind: true, wantUp: true, closes: false},
+	} {
 		k, spec, _ := guardKernel(t)
 		var rules []bool
-		k.gates.rule = func(up bool) error { rules = append(rules, up); return nil }
+		k.gates.rule = func(up bool) (bool, error) { rules = append(rules, up); return true, nil }
 		failHostRead(t)
-		spec.hostUp = wantUp
+		spec.hostUp, spec.blind = c.wantUp, c.blind
 		have := k.observe(context.Background(), spec)
 		_, steps, _ := k.converge(context.Background(), spec, have, nil)
 		closed := slices.Contains(steps, "ip rule delete "+hostRule())
-		if wantUp && (closed || len(rules) != 0) || !wantUp && (!closed || !slices.Equal(rules, []bool{false})) {
-			t.Errorf("an unread host gate wanted up %t: rule writes %v, steps %q", wantUp, rules, steps)
+		if c.closes && (!closed || !slices.Equal(rules, []bool{false})) || !c.closes && (closed || len(rules) != 0) {
+			t.Errorf("an unread host gate, blind %t, wanted up %t: rule writes %v, steps %q", c.blind, c.wantUp, rules, steps)
 		}
+	}
+}
+
+// A close that finds no rule to delete is no step, so a blind pass over a gateway with no host rule
+// changes nothing it reports and never hurries the next pass.
+func TestANoOpHostCloseIsNoStep(t *testing.T) {
+	k, spec, _ := guardKernel(t)
+	var rules []bool
+	k.gates.rule = func(up bool) (bool, error) { rules = append(rules, up); return false, nil }
+	failHostRead(t)
+	spec.blind = true
+	have := k.observe(context.Background(), spec)
+	_, steps, err := k.converge(context.Background(), spec, have, nil)
+	if !slices.Equal(rules, []bool{false}) || slices.Contains(steps, "ip rule delete "+hostRule()) {
+		t.Errorf("a delete that found nothing: rule writes %v, steps %q, error %v", rules, steps, err)
+	}
+}
+
+// A Worker holds an open host gate over a host rule it can't read until the kernel is unread past
+// readBound, and closes it then.
+func TestAnOpenHostGateRidesOutAnUnreadRule(t *testing.T) {
+	r := newHostPassRig(t)
+	if _, err := r.pass(r.hostPlan(1, domain.Serving(testRef("srv")))); err != nil {
+		t.Fatal(err)
+	}
+	failHostRead(t)
+	report, _ := r.pass(r.hostPlan(1, domain.Serving(testRef("srv"))))
+	if open, _ := sysHostRule(); !open || slices.Contains(report.Steps, "ip rule delete "+hostRule()) {
+		t.Fatalf("one unread host rule closed the gate: open %t, steps %q", open, report.Steps)
+	}
+	r.w.kernelRead.at = time.Now().Add(-readBound - time.Second)
+	report, _ = r.pass(r.hostPlan(1, domain.Serving(testRef("srv"))))
+	if open, _ := sysHostRule(); open || !slices.Contains(report.Steps, "ip rule delete "+hostRule()) {
+		t.Errorf("a host rule unread past readBound stayed: open %t, steps %q", open, report.Steps)
 	}
 }

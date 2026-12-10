@@ -633,7 +633,7 @@ func TestTheHeldPortStepReadsTheRefusalALinkUpReports(t *testing.T) {
 	want := kernelSpec{links: map[string]link{"pxa1": {slot: "slot1"}, "pxa2": {slot: "slot2"}}}
 	open := func(_ context.Context, slot domain.SlotID) error { return g.open(plan, slot, shownOn(srv)) }
 	refused := func(c change) string {
-		err := k.apply(context.Background(), c, want, open)
+		_, err := k.apply(context.Background(), c, want, open)
 		if err == nil {
 			t.Fatalf("%s was not refused", c)
 		}
