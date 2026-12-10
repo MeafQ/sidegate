@@ -32,6 +32,6 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/sidegate/api/state
 
 ![Source view showing expiry, data remaining, 7-day failover history, and servers](img/source.png)
 
-An Exit can be **All servers** (across two or more sources), a source, a custom server group (**Add → Group**), a single server, **Direct**, or **Block**. Single-server exits never fail over. Click a VPN Client's **Split routing** bar to route domains or IPv4 CIDRs from **Rule lists** through a separate exit. **Events** logs the last 200 switches and their probe checks.
+An Exit can be **All servers** (across two or more sources), a source, a custom server group (**Add → Group**), a single server, **Direct**, or **Block**. Single-server exits never fail over. Assign a **Route** to match domains or IPv4 CIDRs from **Rulesets** to different exits on the same client. **Events** shows recent failovers and the probe checks behind them.
 
 ![Events timeline with a failover expanded to show probe checks](img/events.png)

@@ -55,7 +55,7 @@ Updates appear in **Settings → Updates**. Full walkthrough: [First steps](docs
 
 ### Split routes & live match test
 
-Order domains, IPv4 CIDRs, geo tags, feeds, or routing profiles into reusable routes across VPN Clients. Type any destination to see the winning rule live; offline rule exits fail closed.
+Route domains, IP ranges, geo tags, feeds, or routing profiles through different exits on the same VPN Client, and test any domain or IP to see which rule matches.
 
 <img src="docs/img/route-en.png" alt="Split Route editor highlighting the matching rule for youtube.com" width="100%" />
 
@@ -63,27 +63,27 @@ Order domains, IPv4 CIDRs, geo tags, feeds, or routing profiles into reusable ro
 
 ### Rule lists & routing profiles
 
-Combine manual lists, auto-refreshing remote feeds, `geosite.dat` / `geoip.dat` tags, and multi-bucket routing profiles with live entry counts and usage links.
+Mix custom lists, auto-updating remote feeds, `geosite.dat` / `geoip.dat` tags, and routing profiles, then share them across routes.
 
 <img src="docs/img/rulesets-en.png" alt="Rulesets page with an expanded routing profile showing buckets and entry counts" width="100%" />
 
 ---
 
-### Server ranking & 7-day diagnostics
+### Automatic failover & server health
 
-Filter servers across all sources by status, country, source, or protocol, ranked by latency, jitter, and 7-day stability.
+Browse and filter all servers by country, source, protocol, or status — ranked automatically by latency, jitter, and 7-day stability.
 
 <img src="docs/img/servers-en.png" alt="All servers table showing status, country flags, protocols, p50/p95 ping, stability bars, and active usage" width="100%" />
 
 <table>
   <tr>
     <td width="56%" valign="top">
-      <h4>Daemon-driven failover</h4>
-      <p>Replaces Xray's observatory with active TCP/UDP checks, passive TCP stall detection, and WAN outage tracking.</p>
+      <h4>Smart failover</h4>
+      <p>Monitors active connections and probes candidates in the background, switching away from dead or slow servers while ignoring WAN outages.</p>
       <ul>
-        <li>7-day <strong>p50 / p95</strong> latency &amp; failover timeline</li>
-        <li>Two-round failure confirmation &amp; fast recovery from slow picks</li>
-        <li>On-demand <strong>Test</strong> &amp; manual server overrides</li>
+        <li>7-day <strong>p50 / p95</strong> latency &amp; failover history per server</li>
+        <li>Active TCP/UDP health checks plus stalled-connection detection</li>
+        <li>Instant on-demand <strong>Test</strong> and manual server pinning</li>
       </ul>
     </td>
     <td width="44%" align="center" valign="middle">
@@ -96,17 +96,17 @@ Filter servers across all sources by status, country, source, or protocol, ranke
 
 ### Subscriptions & quotas
 
-Unpacks multi-format feeds into deduplicated servers — stripping provider routing/DNS rules — while tracking expiry, traffic quota, and 7-day stability per source.
+Import subscriptions or paste server links in any common format (Xray, sing-box, Clash, share links), with automatic refreshes, expiry dates, and traffic quotas.
 
 <img src="docs/img/source.png" alt="Source view showing expiry, data remaining, 7-day failover history, and servers" width="100%" />
 
 ---
 
-### Failover timeline
+### Failover history
 
-Inspect the last 200 switches by VPN Client or reason, with expandable per-round probe checks.
+See when and why traffic moved to another server, with the probe results behind each switch.
 
-<img src="docs/img/events.png" alt="Events timeline with an expanded failover showing per-round probe checks" width="100%" />
+<img src="docs/img/events.png" alt="Events timeline with an expanded failover showing probe checks" width="100%" />
 
 ---
 
@@ -115,9 +115,9 @@ Inspect the last 200 switches by VPN Client or reason, with expandable per-round
 <table>
   <tr>
     <td width="56%" valign="top">
-      <p>Optionally route the gateway's own <strong>UniFi OS &amp; Network</strong> traffic (cloud access, updates) and selected apps (<strong>Protect</strong>, <strong>Drive</strong>, etc.) through any exit or split route without using a VPN Client slot.</p>
+      <p>Route the gateway's own services — <strong>UniFi OS &amp; Network</strong> (cloud access, updates) and selected apps like <strong>Protect</strong> or <strong>Drive</strong> — through any exit or split route without taking a VPN Client slot.</p>
       <ul>
-        <li>Fails open to WAN when its exit is offline</li>
+        <li>Falls back to WAN if its exit goes offline</li>
         <li>Local and LAN traffic stays direct</li>
       </ul>
     </td>
