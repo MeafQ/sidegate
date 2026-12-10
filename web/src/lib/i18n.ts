@@ -6,6 +6,11 @@ import { ru, ruPlurals } from "./locales/ru.ts"
 export type Locale = "en" | "ru"
 export type { MessageKey, PluralKey }
 
+export const LOCALES: readonly { code: Locale; nativeName: string }[] = [
+  { code: "en", nativeName: "English" },
+  { code: "ru", nativeName: "Русский" },
+]
+
 export const LOCALE_STORAGE_KEY = "sidegate-locale"
 
 const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, ru }

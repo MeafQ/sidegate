@@ -258,10 +258,11 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
         <SearchField value={search} onValueChange={setSearch} label={t("lists.searchTags")} placeholder={t("lists.searchTagsPlaceholder")} className="min-w-0 flex-1" />
         {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{t("server.shownOf", { shown: count(found.length), total: tp("count.tag", tags.length, { count: count(tags.length) }) })}</Quiet>}
       </div>
-      {catalog.state === "failed" ? <ReadFailed {...catalog} place="row" />
-        : catalog.state === "waiting" ? <span role="status" aria-label={t("lists.loadingTags")}><Skeleton className="h-40 w-full rounded-lg" /></span>
+      {catalog.state === "failed" ? (
+        <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><ReadFailed place="empty" {...catalog} /></div>
+      ) : catalog.state === "waiting" ? <span role="status" aria-label={t("lists.loadingTags")}><Skeleton className="h-40 w-full rounded-lg" /></span>
         : shown.length === 0 ? (
-          <div className="flex min-h-10 items-center rounded-lg border px-3">{text === "" ? <Quiet>{t("lists.noTags")}</Quiet> : <NoMatch onClear={() => setSearch("")} />}</div>
+          <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5">{text === "" ? <NoMatch title={t("lists.noTags")} /> : <NoMatch onClear={() => setSearch("")} />}</div>
         ) : (
           <div data-slot="tags-frame" className="max-h-80 overflow-y-auto rounded-lg border">
             <Table className="table-fixed">
@@ -305,7 +306,9 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
   return (
     <div data-slot="profile" className="flex min-w-0 flex-col gap-2">
       {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>{t("lists.matches")}</TestNote>}
-      {buckets.length === 0 ? <Quiet>{t("lists.noRulesetsYet")}</Quiet> : (
+      {buckets.length === 0 ? (
+        <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch title={t("lists.noRulesetsYet")} /></div>
+      ) : (
         <div className="overflow-hidden rounded-lg border">
           <Table className="table-fixed">
             <colgroup><col /><col className="w-24 @row/main:w-36" /><col className="w-[26%] @row/main:w-[32%]" /></colgroup>

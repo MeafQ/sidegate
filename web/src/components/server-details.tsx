@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { GaugeIcon, HistoryIcon } from "lucide-react"
+import { GaugeIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
@@ -7,7 +7,7 @@ import { Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
 import { CarryGroups, UseLink } from "@/components/entity"
-import { ageLine, Quiet, RatingMark, Signed, Toned } from "@/components/status"
+import { ageLine, Quiet, RatingMark, Toned } from "@/components/status"
 import { actions } from "@/lib/api"
 import { stabilityOf } from "@/lib/failures"
 import { lastOnlineWords, RATING_WORDS, pingAge, pingPair, rate, serverStanding, testWords, type ServerRating } from "@/lib/health"
@@ -24,12 +24,8 @@ import { groupCarries, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A fact that opens a card on a details row or beside Test: 24px, as Test's line is, with no negative margin, so no fact's hit area
- * reaches into the row above or below it. Under a finger, `min-h-7` with `gap-y-5` rows keeps adjacent 44px `tap` areas clear. */
+ * reaches into the row above or below it. Under a finger, `min-h-7` with padded rows keeps adjacent 44px `tap` areas clear. */
 const FACT_IN_ROW = "min-h-6 py-0 inline-flex flex-row items-center justify-center align-middle pointer-coarse:min-h-7"
-
-/** One metadata item in the details header: draws a `·` in the 14px before it so an outer `-left-3.5 overflow-x-clip` wrapper clips
- * the leading dot on every wrapped line and no line ever starts or ends with a dangling separator. */
-const META_ITEM = "inline-flex min-w-0 shrink-0 items-center before:text-muted-foreground before:inline-flex before:w-3.5 before:shrink-0 before:justify-center before:content-['·'_/_'']"
 
 /** A Dot and its word, with the reason in its card under the Dot, where there is one. */
 function DotWord({ rating, words, reason }: { rating: ServerRating; words: string; reason: Line[] }) {
@@ -94,12 +90,12 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
   )
 }
 
-/** A fact of the details as a row: its muted name, then its plain value 12px after the names' column. */
+/** A fact of the details as a table-like key-value row with a vertical divider between the label and value columns. */
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div data-slot="row" className="contents">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="min-w-0">{children}</span>
+      <span className="bg-muted/30 text-muted-foreground border-border/60 flex items-start border-r border-b px-3 py-1.5 leading-6 pointer-coarse:py-2.5">{label}</span>
+      <span className="border-border/60 flex min-w-0 items-center border-b px-3 py-1.5 leading-6 pointer-coarse:py-2.5">{children}</span>
     </div>
   )
 }
@@ -161,33 +157,28 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
             </span>
             {serverStanding(server) === "usable" && <span className="shrink-0"><ServerTest server={server} worded /></span>}
           </div>
-          <DialogDescription asChild>
-            <div data-slot="details-meta" className="-mx-1 overflow-x-clip px-1 pointer-coarse:mt-2.5">
-              <div className="relative -left-3.5 flex w-[calc(100%+0.875rem)] flex-wrap items-center gap-y-1">
-                <span className={META_ITEM}>
-                  <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "text-muted-foreground")}>
-                    <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
-                  </Fact>
-                </span>
-                <span className={META_ITEM}>{protocolWords(server.protocol, server.transport)}</span>
-                {server.udp === "passed" && <span className={META_ITEM}>UDP</span>}
-                {server.udp === "failed" && <span className={META_ITEM}><Toned tone="warn">{t("server.noUdp")}</Toned></span>}
-                {h.checkedAt && (
-                  <span className={META_ITEM}>
-                    <Signed icon={HistoryIcon} className="text-muted-foreground"><span className="sr-only">{t("server.checkedSr")}</span>{ago(h.checkedAt, now)}</Signed>
-                  </span>
-                )}
-              </div>
-            </div>
+          <DialogDescription className="sr-only">
+            {`${countryName(server.country.code)} · ${protocolWords(server.protocol, server.transport)}`}
           </DialogDescription>
         </DialogHeader>
-        {/* Not separate Country, Health, UDP, or Connect rows (settled L1: Country/Health/UDP live in the header; Connect shares Ping's probe sample and doesn't drive routing). */}
-        <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-2 pointer-coarse:gap-y-5 tabular-nums">
+        <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] overflow-hidden rounded-lg border tabular-nums [&>[data-slot=row]:last-child>span]:border-b-0">
+          <Detail label={t("server.col.country")}>
+            <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "-ml-1.5")}>
+              <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
+            </Fact>
+          </Detail>
+          <Detail label={t("server.col.protocol")}>
+            <span className="flex flex-wrap items-center gap-x-1.5">
+              <span>{protocolWords(server.protocol, server.transport)}</span>
+              {server.udp === "passed" && <><Quiet aria-hidden>·</Quiet><span>UDP</span></>}
+              {server.udp === "failed" && <><Quiet aria-hidden>·</Quiet><Toned tone="warn">{t("server.noUdp")}</Toned></>}
+            </span>
+          </Detail>
           {offline && <Detail label={t("server.lastOnline")}>{lastOnlineWords(h, now)}</Detail>}
           <Detail label={t("server.pingPairLabel")}>
             {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
             {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span></Quiet>
-              : old ? <Fact lines={[ageLine(t("server.measuredAge", { age: old }), old)]} label={t("server.measuredLabel", { ping: pingPair(h), age: old })} className={cn("text-muted-foreground", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
+              : old ? <Fact lines={[ageLine(t("server.measuredAge", { age: old }), old)]} label={t("server.measuredLabel", { ping: pingPair(h), age: old })} className={cn("text-muted-foreground -ml-1.5", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
           </Detail>
           <Detail label={t("server.col.stability")}><StabilityCell stability={stabilityOf(h, now)} worded className="-ml-1.5 mr-0 justify-start" /></Detail>
           <Detail label={t("entity.usedBy")}>

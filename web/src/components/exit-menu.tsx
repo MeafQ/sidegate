@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button"
 import { defaultFilter } from "cmdk"
 import { CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
 import { NoMatch, ReadFailed, Unread, failureOf, type FailedRead, type Read } from "@/components/page"
@@ -101,10 +100,10 @@ function GroupStats({ group, servers, now, hover }: { group: Parameters<typeof g
   return first ? <ServerStats server={first} now={now} hover={hover} /> : <Dashes />
 }
 
-/** A number still to come: a spinner where the ping will stand, and a skeleton where the bars will. */
+/** A number still to come: skeletons where the ping and bars will stand. */
 const PendingStats = () => (
   <span className={CELLS}>
-    <span className={cn(COL.ping, "flex justify-end")}><Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground size-3.5" /></span>
+    <span className={cn(COL.ping, "flex justify-end")}><Skeleton className="h-2 w-10 rounded-full" /></span>
     <span className={cn(COL.stability, "flex justify-end")}><Skeleton className="h-2.5 w-[18px] rounded-[2px]" /></span>
   </span>
 )
@@ -561,7 +560,7 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
       header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
       failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
-      empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
+      empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
       footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? t("exit.timedHint", { base: words(base) }) : null} />}>
       <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
     </PickerList>

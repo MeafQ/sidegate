@@ -220,9 +220,9 @@ describe("the Servers table", () => {
       await row.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
       await dialog.getByText("Ping p50 / p95").waitFor()
-      assert.equal(await dialog.locator("svg.lucide-history").count(), 1, "the reading's age beside the history sign")
+      assert.equal(await dialog.locator("svg.lucide-history").count(), 0, "no redundant checked age in the details header")
       const labels = await dialog.locator("[data-slot=row] > span:first-child").allInnerTexts()
-      assert.ok(labels.includes("Ping p50 / p95") && !labels.includes("Checked"), `no Checked row: ${labels.join(", ")}`)
+      assert.ok(labels.includes("Country") && labels.includes("Protocol") && labels.includes("Ping p50 / p95") && !labels.includes("Checked"), `structured table rows without Checked: ${labels.join(", ")}`)
       await dialog.getByRole("button", { name: "Test", exact: true }).click()
       await dialog.getByRole("button", { name: "Not run: No route" }).waitFor()
     } finally {
@@ -753,9 +753,9 @@ describe("the Servers table", () => {
       /* The dialog's opening zoom ends first, so every box is measured at one scale. */
       await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const rows = await rowsOf(dialog)
-      assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Ping", "Stability", "Used"])
+      assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Country", "Protocol", "Ping", "Stability", "Used"])
       const names = Math.max(...rows.map((r) => r.name))
-      assert.deepEqual(rows.map((r) => Math.round(r.value - names)), rows.map(() => 12), "each value 12 px after the names' column, the bars too")
+      assert.deepEqual(rows.map((r) => Math.round(r.value - names)), rows.map(() => 0), "each value cell meets the label column's vertical divider flush")
       /* No row's value reaches into the next's, so a press of one is never taken by its neighbour. */
       const spans = await dialog.locator("[data-slot=row] > :last-child").evaluateAll((cells) => cells.map((c) => {
         const boxes = [c, ...c.querySelectorAll("button")].map((el) => el.getBoundingClientRect())
@@ -1667,7 +1667,6 @@ describe("a pasted source's servers one at a time", () => {
       assert.equal(await dialog.locator("[data-slot=dialog-header] [role=img]").count(), 1, "title dot carries accessible status label")
       const measure = () => dialog.evaluate((el) => ({
         dialogH: Math.round(el.getBoundingClientRect().height),
-        metaTop: Math.round(el.querySelector("[data-slot=details-meta]").getBoundingClientRect().top),
         rowsTop: Math.round(el.querySelector("[data-slot=rows]").getBoundingClientRect().top),
       }))
       const before = await measure()
@@ -1707,7 +1706,7 @@ describe("a pasted source's servers one at a time", () => {
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
       await rowOf(touch.page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).tap()
       const dialog = touch.page.getByRole("dialog", { name: "Frankfurt" })
-      await dialog.locator("[data-slot=details-meta]").waitFor()
+      await dialog.locator("[data-slot=rows]").waitFor()
       const hitOk = await dialog.evaluate((el) => {
         const src = el.querySelector("[data-slot=details-source-bar] a")
         const b = src.getBoundingClientRect()

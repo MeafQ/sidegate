@@ -20,23 +20,26 @@ function seedFull() {
 }
 
 describe("EN/RU localization and header polish", () => {
-  test("clicking the language toggle switches EN -> RU -> EN live, updates html lang, and persists across reload", async () => {
+  test("the language dropdown switches EN -> RU -> EN live, updates html lang, and persists across reload", async () => {
     seedFull()
     const { page, close } = await open("servers")
     try {
       await rowOf(page, "Germany").waitFor()
-      const toggle = page.locator("[data-slot=locale-toggle]")
+      const trigger = page.locator("[data-slot=locale-toggle]")
       const sidebar = page.getByRole("navigation")
-      assert.equal(await toggle.innerText(), "EN")
       assert.equal(await page.evaluate(() => document.documentElement.lang), "en")
       assert.match(await sidebar.innerText(), /All servers/)
 
-      // Switch to Russian live (including memoized ServerRow cells)
-      await toggle.click()
+      // Switch to Russian via dropdown (including memoized ServerRow cells)
+      await trigger.click()
+      const ruItem = page.getByRole("menuitemradio", { name: /Русский/ })
+      await ruItem.waitFor()
+      assert.equal(await page.getByRole("menuitemradio", { name: /English/ }).getAttribute("aria-checked"), "true")
+      await ruItem.click()
       await until(async () => (await page.evaluate(() => document.documentElement.lang)) === "ru", "html lang=ru")
-      assert.equal(await toggle.innerText(), "RU")
       assert.match(await sidebar.innerText(), /Все серверы/)
       assert.match(await page.locator("thead").innerText(), /Пинг/)
+      assert.match(await page.locator("thead").innerText(), /Используется/)
       assert.match(await rowOf(page, "Germany").innerText(), /мс/)
       assert.match(await page.locator("main").innerText(), /2 сервера/)
       assert.equal(await page.evaluate(() => localStorage.getItem("sidegate-locale")), "ru")
@@ -45,13 +48,13 @@ describe("EN/RU localization and header polish", () => {
       await page.reload()
       await rowOf(page, "Germany").waitFor()
       assert.equal(await page.evaluate(() => document.documentElement.lang), "ru")
-      assert.equal(await toggle.innerText(), "RU")
       assert.match(await sidebar.innerText(), /Все серверы/)
 
-      // Switch back to English live
-      await toggle.click()
+      // Switch back to English via dropdown
+      await trigger.click()
+      assert.equal(await page.getByRole("menuitemradio", { name: /Русский/ }).getAttribute("aria-checked"), "true")
+      await page.getByRole("menuitemradio", { name: /English/ }).click()
       await until(async () => (await page.evaluate(() => document.documentElement.lang)) === "en", "html lang=en")
-      assert.equal(await toggle.innerText(), "EN")
       assert.match(await sidebar.innerText(), /All servers/)
       assert.match(await rowOf(page, "Germany").innerText(), /ms/)
       assert.equal(await page.evaluate(() => localStorage.getItem("sidegate-locale")), "en")
@@ -65,9 +68,10 @@ describe("EN/RU localization and header polish", () => {
     const { page, close } = await open("", { locale: "ru-RU" })
     try {
       await until(async () => (await page.evaluate(() => document.documentElement.lang)) === "ru", "auto ru")
-      assert.equal(await page.locator("[data-slot=locale-toggle]").innerText(), "RU")
       assert.match(await page.getByRole("navigation").innerText(), /Обзор/)
       assert.match(await page.locator("main").innerText(), /Добавить клиента/)
+      await page.locator("[data-slot=locale-toggle]").click()
+      assert.equal(await page.getByRole("menuitemradio", { name: /Русский/ }).getAttribute("aria-checked"), "true")
     } finally {
       await close()
     }
@@ -98,8 +102,13 @@ describe("EN/RU localization and header polish", () => {
           assert.ok(overflow <= 1, `${path || "/"} at ${width}px overflowed by ${overflow}px`)
           const clipped = await page.evaluate(() =>
             [...document.querySelectorAll("thead th")]
-              .filter((th) => th.clientWidth > 0 && th.scrollWidth > th.clientWidth + 1)
-              .map((th) => `${th.textContent?.trim()} (${th.scrollWidth} > ${th.clientWidth})`),
+              .filter((th) => th.clientWidth > 0)
+              .flatMap((th) => {
+                const span = th.querySelector(".truncate")
+                if (th.scrollWidth > th.clientWidth + 1) return [`${th.textContent?.trim()} (${th.scrollWidth} > ${th.clientWidth})`]
+                if (span && span.clientWidth > 0 && span.scrollWidth > span.clientWidth) return [`${th.textContent?.trim()} span (${span.scrollWidth} > ${span.clientWidth})`]
+                return []
+              }),
           )
           assert.deepEqual(clipped, [], `${path || "/"} at ${width}px clipped headers`)
         }

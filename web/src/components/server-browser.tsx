@@ -286,7 +286,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         </Toolbar>
       )}
       <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
-        line={list.state === "failed" ? <ReadFailed place="row" {...list} />
+        line={list.state === "failed" ? <ReadFailed place="empty" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch title={t("server.noServersMatch")} onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
           <Button type="button" variant="ghost" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>

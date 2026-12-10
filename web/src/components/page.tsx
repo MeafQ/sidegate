@@ -72,11 +72,24 @@ export function RetryRead({ error, retry, retrying, place }: { error: unknown; r
  * belong to dots, bars and the week. A page's read is a muted row of its own; in a `row` of something drawn, as a table's line,
  * Retry stands at the row's right end; inside a `frame` that is kept, as a chart's, the three stand on one centred line. It is
  * `data-read-failed`, which a page dimmed while the gateway is unreachable leaves at full strength. */
-export function ReadFailed({ error, retry, retrying, place = "page" }: { error: unknown; retry: () => void; retrying: boolean; place?: "page" | "row" | "frame" }) {
+export function ReadFailed({ error, retry, retrying, place = "page" }: { error: unknown; retry: () => void; retrying: boolean; place?: "page" | "row" | "frame" | "empty" }) {
   const here = useId()
   const known = error instanceof ApiError
   useEffect(() => { if (!known) console.error(error) }, [error, known])
   const words = failedWords(error)
+  if (place === "empty") {
+    return (
+      <Empty role="alert" data-read-failed className="flex-none gap-2.5 border-0 px-4 py-6">
+        <EmptyHeader>
+          <EmptyMedia className="text-muted-foreground mb-0"><FaultIcon tone="bad" muted /></EmptyMedia>
+          <EmptyTitle className="text-muted-foreground text-xs/relaxed font-normal">{words}</EmptyTitle>
+        </EmptyHeader>
+        <EmptyContent>
+          <RetryRead error={error} retry={retry} retrying={retrying} place={here} />
+        </EmptyContent>
+      </Empty>
+    )
+  }
   if (place !== "page") {
     return (
       <span role="alert" data-read-failed className={cn("text-muted-foreground flex items-center gap-2", place === "row" && "w-full")}>
@@ -204,10 +217,10 @@ export function EmptyState({ icon, title, className, children }: { icon?: ReactN
   )
 }
 
-/** A list emptied by a search or filter: inside a popover (no `onClear`), muted "No match"; in a table or list (with `onClear`), a
- * centered shadcn `Empty` block with its clear button directly beneath. */
-export function NoMatch({ onClear, label = t("commit.clear"), title = t("page.noMatch") }: { onClear?: () => void; label?: string; title?: string }) {
-  if (!onClear) {
+/** A list emptied by a search or filter: inside a popover (`compact`), muted "No match"; in a table or list, a centered shadcn
+ * `Empty` block with its optional clear button directly beneath. */
+export function NoMatch({ onClear, label = t("commit.clear"), title = t("page.noMatch"), compact = false }: { onClear?: () => void; label?: string; title?: string; compact?: boolean }) {
+  if (compact) {
     return (
       <span className="flex min-h-7 w-full items-center justify-between gap-2">
         <Quiet>{title}</Quiet>
@@ -219,9 +232,11 @@ export function NoMatch({ onClear, label = t("commit.clear"), title = t("page.no
       <EmptyHeader>
         <EmptyTitle className="text-muted-foreground text-xs/relaxed font-normal">{title}</EmptyTitle>
       </EmptyHeader>
-      <EmptyContent>
-        <Button size="sm" variant="outline" onClick={onClear}>{label}</Button>
-      </EmptyContent>
+      {onClear && (
+        <EmptyContent>
+          <Button size="sm" variant="outline" onClick={onClear}>{label}</Button>
+        </EmptyContent>
+      )}
     </Empty>
   )
 }

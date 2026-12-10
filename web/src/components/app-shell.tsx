@@ -8,11 +8,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
-import { GlobeIcon, GlobeOffIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
+import { GlobeIcon, GlobeOffIcon, LanguagesIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { ActionCard, Fact, Tip, type Line } from "@/components/card"
+import { ActionCard, Fact, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
@@ -23,7 +23,7 @@ import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
-import { t } from "@/lib/i18n"
+import { LOCALES, t, type Locale } from "@/lib/i18n"
 import { useLiveUpdates, useOffered, useView, type LiveUpdates } from "@/lib/queries"
 import type { UnifiTrouble } from "@/lib/schema"
 import { UNIFI_TROUBLES, type Tone } from "@/lib/troubles"
@@ -159,17 +159,28 @@ export function UnifiMark({ trouble, answered, stale = false }: { trouble: Unifi
   )
 }
 
-function LanguageToggle() {
+function LanguageMenu() {
   const [locale, setLocale] = useLocale()
-  const next = locale === "en" ? "ru" : "en"
-  const tip = t("shell.switchToOther")
   return (
-    <Tip lines={[{ words: tip }]}>
-      <Button type="button" variant="outline" size="icon" data-slot="locale-toggle" aria-label={`${t("shell.language")}: ${locale.toUpperCase()} — ${tip}`}
-        className="shrink-0 font-mono text-2xs font-medium uppercase" onClick={() => setLocale(next)}>
-        {locale.toUpperCase()}
-      </Button>
-    </Tip>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="icon" data-slot="locale-toggle" aria-label={t("shell.language")} className="shrink-0">
+          <LanguagesIcon />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuRadioGroup value={locale} onValueChange={(v) => setLocale(v as Locale)}>
+          {LOCALES.map((item) => (
+            <DropdownMenuRadioItem key={item.code} value={item.code}>
+              <span className="flex flex-1 items-center justify-between gap-4">
+                <span>{item.nativeName}</span>
+                <span className="text-muted-foreground font-mono text-2xs uppercase">{item.code}</span>
+              </span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 
@@ -360,7 +371,7 @@ export function AppShell() {
           <span className="ml-auto flex items-center gap-2">
             {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}
-            <LanguageToggle />
+            <LanguageMenu />
             <ModeToggle />
           </span>
         </header>

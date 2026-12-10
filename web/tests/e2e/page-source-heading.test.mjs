@@ -186,7 +186,7 @@ describe("a source's heading", () => {
       await failed.page.setViewportSize({ width: 1440, height: 900 })
       const line = failed.page.locator("[data-slot=table-line]")
       const [row, retryAt] = [await line.boundingBox(), await line.getByRole("button", { name: "Retry" }).boundingBox()]
-      assert.ok(Math.abs(row.x + row.width - 8 - (retryAt.x + retryAt.width)) < 2, `Retry at the row's right end, as a page's failed row has it: ${JSON.stringify({ row, retryAt })}`)
+      assert.ok(Math.abs((row.x + row.width / 2) - (retryAt.x + retryAt.width / 2)) < 2, `Retry centred inside the table's empty failed block: ${JSON.stringify({ row, retryAt })}`)
       daemon.set({ readFails: {} })
       await failed.page.getByRole("main").getByRole("button", { name: "Retry" }).click()
       await nav(failed.page).locator('a[href$="/servers"]').getByText(String(troubledSources().servers.filter((x) => x.presence !== "tombstone").length), { exact: true }).waitFor()

@@ -57,7 +57,7 @@ export function Checklist({ facet, label, options, value, onChange, set, onClear
   const sections = (search === "" ? [options.filter((o) => !o.other), options.filter((o) => o.other)] : [found(options, search)]).filter((s) => s.length > 0)
   return (
     <PickerList label={label} shouldFilter={false} search={search} onSearchChange={searchFor} highlighted={highlighted} onHighlight={setHighlighted} listRef={list}
-      empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch /></CommandEmpty>}
+      empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
       footer={set && search === "" && <ClearFilter onClear={onClear} />}>
       {sections.map((section, i) => (
         <Fragment key={i}>
