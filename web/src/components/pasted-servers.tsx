@@ -176,16 +176,17 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
   const servers = useServerIndex()
   const reach = removalReach(view.data, servers, server.id)
   const [asked, setAsked] = useState(false)
-  const [pressed, setPressed] = useState(false)
-  const removing = isPending(remove.phase) && remove.way === "remove"
-  const refused = removing || !pressed ? null : remove.refusal
+  const [pressedAt, setPressedAt] = useState<number | null>(null)
+  const landed = pressedAt !== null && remove.landings > pressedAt
+  const removing = (isPending(remove.phase) && remove.way === "remove") || landed
+  const refused = removing || pressedAt === null ? null : remove.refusal
   const ask = (open: boolean) => {
     if (removing) return
     setAsked(open)
-    if (open) setPressed(false)
+    if (open) setPressedAt(null)
   }
   const press = () => {
-    setPressed(true)
+    setPressedAt(remove.landings)
     remove.press(undefined, {
       what: server.label, precondition: { kind: "replace", revision: source.revision },
       /* Its ask says an in-use refusal, with whom, while it is open. */

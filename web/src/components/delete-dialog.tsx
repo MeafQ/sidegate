@@ -404,12 +404,17 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const routes = new Set(blockers.flatMap((b) => (b.kind === "route" ? [b.route.id] : [])))
   const interrupted = view.slots.filter((s) => s.exit.kind === "route" && routes.has(s.exit.route) && s.unifi.client === "present").map((s) => s.name)
   const interrupts = interrupted.length > 0 ? ` and interrupts ${listed(interrupted)}` : ""
+  const [pressedAt, setPressedAt] = useState<number | null>(null)
+  const landed = pressedAt !== null && remove.landings > pressedAt
   const failed = failureOf(useRead(stateRead))
-  const deleting = deletingOf(remove, failed)
+  const deleting: Deleting = landed ? { kind: "out" } : deletingOf(remove, failed)
   const unread = deleting.kind === "reading" || deleting.kind === "failed"
   const blocked = blockers.length > 0 || unread
   const busy = deleting.kind === "out" || deleting.kind === "reading"
-  const press = () => remove.press(undefined, { what: name, shows: (refusal) => refusal.code === "referenced" })
+  const press = () => {
+    setPressedAt(remove.landings)
+    remove.press(undefined, { what: name, shows: (refusal) => refusal.code === "referenced" })
+  }
   const [fixing, setFixing] = useState<ReadonlyMap<string, Blocking>>(new Map())
   const [saved, setSaved] = useState(false)
   const keys = new Set(blockers.map(keyOf))
@@ -476,7 +481,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
         )}
         <AlertDialogFooter className="shrink-0">
           <AlertDialogCancel ref={closeRef} disabled={deleting.kind === "out"}>{saved ? "Close" : "Cancel"}</AlertDialogCancel>
-          <BusyButton variant="destructive" busy={isPending(remove.phase)} spinning={busy} disabled={blockers.length > 0} onClick={press}>Delete</BusyButton>
+          <BusyButton variant="destructive" busy={isPending(remove.phase) || landed} spinning={busy} disabled={blockers.length > 0} onClick={press}>Delete</BusyButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
