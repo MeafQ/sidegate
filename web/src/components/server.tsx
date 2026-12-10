@@ -105,7 +105,7 @@ export const cardLines = (stability: Stability): Line[] => [
 export function StabilityCell({ stability, worded = false, side = "bottom", align, className }: { stability: Stability; worded?: boolean; side?: Side; align?: Align; className?: string }) {
   const label = worded && stability.confidence !== "none" ? `${stabilitySummary(stability).words}. ${stability.heard}` : stability.heard
   return (
-    <Fact lines={() => cardLines(stability)} label={label} side={side} align={align} cue="mark" className={cn("-my-1.5 ml-auto w-fit flex-row items-center justify-end gap-1.5 pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
+    <Fact lines={() => cardLines(stability)} label={label} side={side} align={align} cue="mark" className={cn("-my-0.5 ml-auto min-h-6 w-fit flex-row items-center justify-end gap-1.5 pointer-coarse:min-h-7 pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
       {worded && stability.confidence === "none" ? <Quiet>—</Quiet> : worded ? stabilitySummary(stability).drawn : <StabilityMark stability={stability} />}
     </Fact>
   )

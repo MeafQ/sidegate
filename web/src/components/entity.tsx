@@ -7,7 +7,7 @@
  * Worst-case fit: a run wraps between its links, never inside one, a `·` between two on a line and none at a line's start or end; a
  * long name cuts inside its link, its whole name its title; under a finger a link's hit area is 44px (`TextLink`'s `tap`); in a
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
 import { ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, PackageIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -160,41 +160,6 @@ export function UseRun({ uses, wrap = false, dense = false, aligned = false, sin
             <UseLink use={use} wrap={wrap} aligned={aligned} surface={surface} onFollow={onFollow} />
           </span>
         ))}
-      </span>
-    </span>
-  )
-}
-
-/** A name in a run of words: a short one whole on its line, a long one wrapping between its words. */
-function RunName({ name }: { name: string }) {
-  const cut = name.length <= 14 ? 0 : name.lastIndexOf(" ") + 1
-  if (cut === 0) return <span className="whitespace-nowrap">{name}</span>
-  return <>{name.slice(0, cut)}<span className="whitespace-nowrap">{name.slice(cut)}</span></>
-}
-
-/** A run's names as words, inside an expandable Used by button: each item after its mark with the same vertical rhythm as direct
- * links, wrapping between items (`·` between two on the same line), and `+N` + chevron vertically centred on the right. */
-export function NameRun({ names, more, end }: { names: readonly { key: string; mark: ReactNode; name: string }[]; more: number; end: ReactNode }) {
-  return (
-    <span aria-hidden className="flex min-w-0 flex-1 items-center gap-2">
-      <span data-inline-links className="block min-w-0 flex-1 overflow-x-clip">
-        <span className={cn(RUN_SHIFT, "items-center gap-y-1")}>
-          {names.map(({ key, mark, name }, i) => {
-            const last = i === names.length - 1
-            return (
-              <span key={key} data-inline-item className={cn("inline-flex max-w-full min-w-0 items-center", RUN_DOT)}>
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  {mark}
-                  <span className="min-w-0 break-words"><RunName name={name} />{!last && " "}</span>
-                </span>
-              </span>
-            )
-          })}
-        </span>
-      </span>
-      <span className="flex shrink-0 items-center gap-1 self-center whitespace-nowrap">
-        {more > 0 && <span data-inline-item><Quiet className="tabular-nums">+{more}</Quiet></span>}
-        {end}
       </span>
     </span>
   )

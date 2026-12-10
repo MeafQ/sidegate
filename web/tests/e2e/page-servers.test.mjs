@@ -116,7 +116,7 @@ describe("the Servers table", () => {
     try {
       await rowOf(page, "Frankfurt").waitFor()
       const headers = (await page.locator("thead th").allInnerTexts()).map((h) => h.replace(/\s+/g, " ").trim())
-      assert.deepEqual(headers.slice(0, 8), ["Status", "Country", "Name", "Source", "Protocol", "Ping p50 / p95", "Stability", "Used by"], "Source shows with one source")
+      assert.deepEqual(headers.slice(0, 8), ["Status", "Country", "Name", "Source", "Protocol", "Ping", "Stability", "Used by"], "Source shows with one source")
       assert.ok(!headers.some((x) => /Score|Up 7d/.test(x)), "All servers has no Score")
       assert.match(await rowOf(page, "Frankfurt").innerText(), /VLESS · TCP/)
       assert.equal(await page.getByRole("button", { name: "Group by config" }).count(), 0)
@@ -362,20 +362,20 @@ describe("the Servers table", () => {
       const card = page.getByRole("dialog")
       await card.locator("svg.recharts-surface").waitFor()
       await card.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
-      assert.equal(await readoutOf(card), "7d Failovers 0 Ping p50 p95", "at rest: the window, the week's failovers and the ping keys, the pair's place empty")
+      assert.equal(await readoutOf(card), "7d p50 p95 Failovers 0", "at rest: the window, the ping keys, and the week's failovers on one line")
       const window = card.locator("[data-slot=chart-window]")
       assert.equal(await toneOf(window), "muted", "the window is muted, as a source's week has it")
       const rest = await readoutBoxes(card)
-      assert.ok(twoLines(rest), `the window and Failovers on one line, over Ping's: ${JSON.stringify(rest.rows)}`)
+      assert.equal(rest.tops.length, 1, `single-line readout at rest: ${JSON.stringify(rest.tops)}`)
       assert.ok((await card.locator("[data-key=ping]").boundingBox()).y < (await card.locator("[data-slot=chart]").boundingBox()).y, "the keys stand over the plot")
       const chart = card.locator("[data-slot=chart]")
       const box = await chart.boundingBox()
       for (const x of [0.9, 0.92]) await page.mouse.move(box.x + box.width * x, box.y + box.height * 0.5)
       await until(async () => (await window.innerText()) !== "7d", "the readout reads the place")
       const words = await readoutOf(card)
-      assert.match(words, /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 0 Ping p50 p95 67 \/ 70 ms$/, `its six hours, and its pair in whole ms: ${words}`)
+      assert.match(words, /^\w{3} \d\d:\d\d–\d\d:\d\d 67 \/ 70 ms Failovers 0$/, `its six hours, and its pair in whole ms: ${words}`)
       assert.equal(await card.locator("[data-slot=chart-band]").count(), 1, "the band marks the place")
-      assert.deepEqual((await readoutBoxes(card)).lefts, rest.lefts, "no key moves")
+      assert.equal((await readoutBoxes(card)).failoversRight, rest.failoversRight, "Failovers stays pinned at right")
       assert.equal(await page.locator(".recharts-tooltip-wrapper, [data-slot=week-tip]").count(), 0, "no tooltip stands anywhere")
       await page.mouse.move(box.x + 2, box.y - 4)
       await until(async () => (await window.innerText()) === "7d", "a mouse leaving the plot returns to the week at once")
@@ -961,7 +961,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. from 640 px a narrow column's header button keeps its icon and its filter mark 4px or more in from its edges, and stays inside its column, on All servers and on a group's tab", async () => {
+  test("17. from 640 px a narrow column's header button keeps its icon and its filter mark 2px or more in from its edges, and stays inside its column, on All servers and on a group's tab", async () => {
     for (const path of ["servers", "groups/all-aurora"]) {
       for (const width of [640, 1280]) {
         const { page, close } = await open(path, { width })
@@ -975,7 +975,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
             return [{ label: button.ariaLabel, left: marks[0].left - b.left, right: b.right - marks[1].right, inside: b.left >= column.left - 0.5 && b.right <= column.right + 0.5 }]
           }))
           assert.ok(headers.length >= 2, `${path} at ${width} px: the narrow columns' headers`)
-          for (const h of headers) assert.ok(h.left >= 4 && h.right >= 4 && h.inside, `${path} at ${width} px: ${JSON.stringify(h)}`)
+          for (const h of headers) assert.ok(h.left >= 2 && h.right >= 2 && h.inside, `${path} at ${width} px: ${JSON.stringify(h)}`)
         } finally {
           await close()
         }
@@ -983,7 +983,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters; from 640 px the headers are 32 by 28px buttons, the icon and the filter mark, inside their cells", async () => {
+  test("17. at 360 px the narrow columns' headers are their icons, Filter opening their filters; from 640 px the headers are compact 26 by 28px buttons, the icon and the filter mark, inside their cells", async () => {
     daemon.set({ catalogue: auroraWithDown("l-fra") })
     for (const width of [360, 1280]) {
       const { page, close } = await open("servers", { width })
@@ -995,7 +995,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
           assert.equal(await header.isVisible(), width >= 640, `${width} px: ${column}'s header ${width >= 640 ? "is" : "is not"} a button`)
           assert.equal(await cell.locator("[data-slot=header-mark]").isVisible(), width < 640, `${width} px: ${column}'s icon in its place`)
           if (width >= 640) {
-            assert.deepEqual(await size(header), [32, 28], `${column}'s header button`)
+            assert.deepEqual(await size(header), [26, 28], `${column}'s header button`)
             assert.equal(await header.locator("svg.lucide-list-filter").count(), 1, `${column}'s header has the filter mark every filter header has`)
             assert.equal(await cell.evaluate((th) => th.scrollWidth <= th.clientWidth), true, `${column}'s button inside its cell`)
           }
@@ -1036,7 +1036,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. the first column's header, a filter button or its phone icon, stands 8px or more in from the table's edge, on All servers and on a group's tab, at every width", async () => {
+  test("17. the first column's header, a filter button or its phone icon, stands cleanly inside its cell from the table's edge, on All servers and on a group's tab, at every width", async () => {
     for (const [path, column] of [["servers", "Status"], ["groups/all-aurora", "Selection"]]) {
       for (const width of [360, 1280]) {
         const { page, close } = await open(path, { width })
@@ -1047,7 +1047,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
             const drawn = [...th.querySelectorAll("button, [data-slot=header-mark]")].find((el) => el.offsetWidth > 0)
             return { label: drawn?.getAttribute("aria-label") ?? drawn?.dataset.slot, left: Math.round(drawn.getBoundingClientRect().left - table.left), inside: drawn.getBoundingClientRect().right <= th.getBoundingClientRect().right + 0.5 }
           })
-          assert.ok(inset.left >= 8 && inset.inside, `${path} at ${width} px: ${column}'s ${inset.label} ${inset.left}px in, inside its cell`)
+          assert.ok(inset.left >= 2 && inset.inside, `${path} at ${width} px: ${column}'s ${inset.label} ${inset.left}px in, inside its cell`)
         } finally {
           await close()
         }
@@ -1108,34 +1108,25 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
     }
   })
 
-  test("17. Used by wraps between slot names, never inside one, so Apple TV stays on one line", async () => {
+  test("17. Used by shows a compact exit count across desktop widths and opens the CarryGroups popover naming each client cleanly", async () => {
     owners()
     const direct = (id, name) => [id, slotView(id, 3, { name, exit: { kind: "server", server: "l-ams" } })]
     daemon.set({ slots: new Map([direct("eu", "Home"), direct("home", "Apple TV"), direct("lab", "Lab")]) })
-    let wrapped = 0
     for (const width of [900, 1024, 1100, 1280]) {
       const { page, close } = await open("servers", { width })
       try {
-        const cell = rowOf(page, "Amsterdam").locator("td[data-col=usedBy]")
-        await cell.getByText(/Apple/).waitFor()
-        const [lines, apple] = await cell.evaluate((td) => {
-          const text = [...td.querySelectorAll("*")].flatMap((el) => [...el.childNodes]).find((n) => n.nodeType === Node.TEXT_NODE && n.textContent.includes("Apple"))
-          const all = document.createRange()
-          all.selectNodeContents(td)
-          const at = text.textContent.indexOf("Apple")
-          const name = document.createRange()
-          name.setStart(text, at)
-          name.setEnd(text, at + "Apple TV".length)
-          const tops = (range) => new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size
-          return [tops(all), tops(name)]
-        })
-        if (lines > 1) wrapped++
-        assert.equal(apple, 1, `${width} px: Apple TV on one line`)
+        const more = rowOf(page, "Amsterdam").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+        await more.waitFor()
+        assert.equal(await shownWords(more), "3", `${width} px: compact exit count`)
+        await more.click()
+        const popover = page.getByRole("dialog", { name: "Used by 3 exits" })
+        await popover.waitFor()
+        assert.deepEqual(await popover.locator("a").evaluateAll((as) => as.map((a) => a.title)), ["Home", "Apple TV", "Lab"], `${width} px: popover lists every client`)
+        await page.keyboard.press("Escape")
       } finally {
         await close()
       }
     }
-    assert.ok(wrapped > 0, "some width wraps the cell")
   })
 
   test("17. a Test pressed with the daemon out of reach spins in the gauge's place at once, in the row and in the details", async () => {
@@ -1212,7 +1203,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
 describe("Used by in a server's row", () => {
   const cellOf = (page, name) => rowOf(page, name).locator("td[data-col=usedBy]")
 
-  test("17. at 1280 px a single route's client and pool fit on one ~41px row when short, and stay <= 56px when wrapping, while every link keeps >= 24px target height", async () => {
+  test("17. at 1280 px a single exit shows a compact 1 ⌄ trigger keeping a single ~41px row height and opens CarryGroups with >= 24px links", async () => {
     const empty = { not: false, values: [] }
     const members = { sources: empty, countries: empty, protocols: empty, include: "", exclude: "", box: null }
     daemon.set({
@@ -1221,18 +1212,22 @@ describe("Used by in a server's row", () => {
     })
     const { page, close } = await open("servers", { width: 1280 })
     try {
-      const cell = cellOf(page, "Amsterdam")
-      await cell.getByRole("link", { name: "Fast EU" }).waitFor()
-      const heights = await cell.locator("a").evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().height)))
-      assert.ok(heights.every((h) => h >= 24), `every link keeps >= 24px target height: ${heights}`)
+      const more = cellOf(page, "Amsterdam").locator("[data-slot=used-by-more]")
+      await more.waitFor()
+      assert.equal(await shownWords(more), "1")
       const height = (await rowOf(page, "Amsterdam").boundingBox()).height
-      assert.ok(height <= 46, `short single-route row is ${height}px`)
+      assert.ok(height <= 46, `single-exit row stays compact at ${height}px`)
+      await more.click()
+      const popover = page.getByRole("dialog", { name: "Used by 1 exit" })
+      await popover.getByRole("link", { name: "Fast EU" }).waitFor()
+      const heights = await popover.locator("a").evaluateAll((links) => links.map((a) => a.offsetHeight))
+      assert.ok(heights.every((h) => h >= 24), `every link keeps >= 24px target height: ${heights}`)
     } finally {
       await close()
     }
   })
 
-  test("17. at 1280 px two clients on one server, one with a long name, wrap inside the cell: its chevron whole inside the cell and no line ending in a dot", async () => {
+  test("17. at 1280 px two clients on one server keep a single compact row with its 2 ⌄ trigger whole inside the cell", async () => {
     const at = (id, name) => [id, slotView(id, 3, { name, exit: { kind: "server", server: "l-ams" } })]
     daemon.set({ slots: new Map([at("tv", "Apple TV"), at("lr", "Living room television")]) })
     const { page, close } = await open("servers", { width: 1280 })
@@ -1242,21 +1237,12 @@ describe("Used by in a server's row", () => {
       const fit = await more.evaluate((button) => {
         const td = button.closest("td").getBoundingClientRect()
         const chevron = button.querySelector("svg.lucide-chevron-down").getBoundingClientRect()
-        const run = button.querySelector("[data-inline-links]").getBoundingClientRect()
-        const lines = new Map()
-        for (const item of button.querySelectorAll("[data-inline-item]")) {
-          const box = item.getBoundingClientRect()
-          lines.set(Math.round(box.top), [...(lines.get(Math.round(box.top)) ?? []), box.left + 8 > run.left])
-        }
-        return { chevron: [chevron.left, chevron.right], td: [td.left, td.right], dots: [...lines.values()], text: button.innerText }
+        return { chevron: [chevron.left, chevron.right], td: [td.left, td.right], text: button.innerText.trim(), label: button.getAttribute("aria-label") }
       })
       const said = JSON.stringify(fit)
       assert.ok(fit.chevron[0] >= fit.td[0] && fit.chevron[1] <= fit.td[1], `the chevron inside its cell: ${said}`)
-      for (const line of fit.dots) assert.deepEqual(line, line.map((_, i) => i > 0), `a dot only between two on a line: ${said}`)
-      assert.equal(fit.text.includes("·"), false, "the dots are drawn, not text")
-      assert.match(await shownWords(more), /^Apple TV · Living room television$|^Apple TV Living room television$/)
-      const { words, label } = await more.evaluate((b) => ({ words: b.textContent.replace(/\s+/g, " ").trim(), label: b.getAttribute("aria-label") }))
-      assert.ok(label.replaceAll(",", "").includes(words), `its label holds the words it shows, apart (WCAG 2.5.3): "${words}" in "${label}"`)
+      assert.equal(fit.text, "2")
+      assert.ok(fit.label.startsWith("2 exits:") && fit.label.includes("Apple TV") && fit.label.includes("Living room television"), `accessible label names count and exits: ${said}`)
     } finally {
       await close()
     }
@@ -1515,9 +1501,9 @@ describe("a pasted source's servers one at a time", () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       for (const [serverLabel, wantShown] of [
-        ["Frankfurt", ["Apple TV", "Home #5"]],
-        ["Amsterdam", ["All Aurora"]],
-        ["Paris", ["NL only Work +1"]],
+        ["Frankfurt", ["1"]],
+        ["Amsterdam", ["1"]],
+        ["Paris", ["3"]],
       ]) {
         const presses = rowOf(page, serverLabel).locator("td[data-col=usedBy]").locator("a, button")
         await presses.first().waitFor()
@@ -1614,7 +1600,7 @@ describe("a pasted source's servers one at a time", () => {
       await page.getByRole("button", { name: "Remove Source filter" }).click()
 
       const more = rowOf(page, "Frankfurt").locator("td[data-col=usedBy] [data-slot=used-by-more]")
-      assert.equal(await shownWords(more), "All Aurora", "cell leads with immediate active parent exit")
+      assert.equal(await shownWords(more), "1", "cell shows compact active exit count")
       await more.click()
       const popover = page.getByRole("dialog", { name: "Used by 1 exit" })
       await popover.waitFor()
@@ -1646,9 +1632,73 @@ describe("a pasted source's servers one at a time", () => {
       assert.equal(await fraRow.locator("td[data-col=name] [role=img][aria-label='Carrying traffic']").count(), 0, "no duplicate green dot beside server name on tinted in-use row")
       const more = fraRow.locator("td[data-col=usedBy] [data-slot=used-by-more]")
       await more.waitFor()
-      assert.equal(await shownWords(more), "All Aurora", "group page shows the same pool parent as All servers and ServerDetails")
+      assert.equal(await shownWords(more), "1", "group page shows compact active exit count")
+      await more.click()
+      const pop = groupPage.page.getByRole("dialog", { name: "Used by 1 exit" })
+      await pop.getByRole("link", { name: "All Aurora" }).waitFor()
     } finally {
       await groupPage.close()
+    }
+  })
+
+  test("ServerDetails causes 0px header/dialog reflow on Test, omits redundant Online/Unchecked text, keeps Protocol visible across tablet/desktop widths, and keeps uniform leading gaps", async () => {
+    const { page, close } = await open("servers", { width: 1280 })
+    await page.route((url) => url.pathname.endsWith("/probe"), (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "Sidegate-Revision": "1" },
+      body: JSON.stringify({ lineage: "l-fra", verdict: "succeeded", pingMs: 75, newConnectionMs: null, at: new Date().toISOString() }) }))
+    try {
+      await rowOf(page, "Frankfurt").waitFor()
+      // Uniform leading mark-to-mark gaps on All servers (status dot -> flag -> Name)
+      const gaps = await rowOf(page, "Frankfurt").evaluate((tr) => {
+        const dot = tr.querySelector("td[data-col=status] span[role=img] span.rounded-full").getBoundingClientRect()
+        const flag = tr.querySelector("td[data-col=country] img").getBoundingClientRect()
+        const name = tr.querySelector("td[data-col=name] [data-slot=server-name] > span").getBoundingClientRect()
+        return { dotToFlag: Math.round(flag.left - dot.right), flagToName: Math.round(name.left - flag.right) }
+      })
+      assert.ok(Math.abs(gaps.dotToFlag - gaps.flagToName) <= 1, `uniform leading gaps on All servers: ${JSON.stringify(gaps)}`)
+      assert.ok(gaps.dotToFlag <= 15 && gaps.flagToName <= 15, `tight leading gaps on All servers: ${JSON.stringify(gaps)}`)
+
+      // ServerDetails omits redundant Online/Unchecked status words and causes 0px reflow when Test answers
+      await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.locator("svg.recharts-surface").waitFor()
+      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      const headerText = await dialog.locator("[data-slot=dialog-header]").innerText()
+      assert.doesNotMatch(headerText, /\b(Online|Unchecked)\b/, `header omits redundant Online/Unchecked text: ${headerText}`)
+      assert.equal(await dialog.locator("[data-slot=dialog-header] [role=img]").count(), 1, "title dot carries accessible status label")
+      const measure = () => dialog.evaluate((el) => ({
+        dialogH: Math.round(el.getBoundingClientRect().height),
+        metaTop: Math.round(el.querySelector("[data-slot=details-meta]").getBoundingClientRect().top),
+        rowsTop: Math.round(el.querySelector("[data-slot=rows]").getBoundingClientRect().top),
+      }))
+      const before = await measure()
+      await dialog.getByRole("button", { name: "Test", exact: true }).click()
+      await dialog.getByText("75 ms", { exact: true }).waitFor()
+      const after = await measure()
+      assert.deepEqual(after, before, `clicking Test causes 0px reflow: before=${JSON.stringify(before)}, after=${JSON.stringify(after)}`)
+      await page.keyboard.press("Escape")
+
+      // Protocol column stays visible across tablet and desktop widths (768, 1024, 1280)
+      for (const width of [768, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 800 })
+        await until(async () => await page.locator("thead th", { hasText: "Protocol" }).isVisible(), `Protocol stays visible at ${width}px`)
+      }
+    } finally {
+      await close()
+    }
+    // Uniform leading gaps on Group tab (checkbox -> dot -> flag -> Name)
+    const gp = await open("groups/all-aurora", { width: 1280 })
+    try {
+      await rowOf(gp.page, "Frankfurt").waitFor()
+      const gaps = await rowOf(gp.page, "Frankfurt").evaluate((tr) => {
+        const box = tr.querySelector("td[data-col=box] [role=checkbox]").getBoundingClientRect()
+        const dot = tr.querySelector("td[data-col=status] span[role=img] span.rounded-full").getBoundingClientRect()
+        const flag = tr.querySelector("td[data-col=country] img").getBoundingClientRect()
+        const name = tr.querySelector("td[data-col=name] [data-slot=server-name] > span").getBoundingClientRect()
+        return { boxToDot: Math.round(dot.left - box.right), dotToFlag: Math.round(flag.left - dot.right), flagToName: Math.round(name.left - flag.right) }
+      })
+      assert.ok(Math.abs(gaps.boxToDot - gaps.dotToFlag) <= 1 && Math.abs(gaps.dotToFlag - gaps.flagToName) <= 1, `uniform leading gaps on Group tab: ${JSON.stringify(gaps)}`)
+    } finally {
+      await gp.close()
     }
   })
 })

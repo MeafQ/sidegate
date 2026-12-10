@@ -1,6 +1,6 @@
 import { memo, useState, type MouseEvent, type ReactNode } from "react"
 import { Link } from "react-router"
-import { ChevronDownIcon, CircleDotIcon, FlagIcon, InfoIcon, PencilIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
+import { ChevronDownIcon, CircleDotIcon, FlagIcon, PencilIcon, SquareCheckIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -13,7 +13,7 @@ import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "
 import { countryDrawing } from "@/components/flag"
 import { offlineStatusLine, STABILITY_HEADER, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
-import { CarryGroups, EntityMark, NameRun, USED_BY_MORE_TRIGGER, UsedBy, UseMark } from "@/components/entity"
+import { CarryGroups, EntityMark, USED_BY_MORE_TRIGGER } from "@/components/entity"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
@@ -21,7 +21,7 @@ import { failedAt, stabilityOf } from "@/lib/failures"
 import { lastOnlineWords, RATING_WORDS, STANDING_WORDS, pingAge, pingPair, pingSpoken, rate, serverStanding, type Rating, type ServerRating } from "@/lib/health"
 import { useMainWide } from "@/lib/main-width"
 import { Protocol, type Box as BoxCondition, type ServerView, type SourceView } from "@/lib/schema"
-import { carryCell, carryGroupWords, carryUses, exitAt, groupCarries, usageWords, type Carry } from "@/lib/slots"
+import { carryGroupWords, exitAt, groupCarries, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A press in the Used by or Source cell is its own link's or button's, never the row's, whose press opens the details. */
@@ -29,28 +29,42 @@ const ownPress = { onClick: (e: MouseEvent) => e.stopPropagation() }
 
 const MORE_CHEVRON = <ChevronDownIcon aria-hidden className="text-muted-foreground size-3 shrink-0" />
 
-/** The Used by cell. One route carried: its client and how it reaches the server, as every Used by links them (`UsedBy`), `dense`. More:
- * its first two immediate parent exits (direct pins or active pools) and how many more past them, opening a grouped popover (`CarryGroups`)
- * naming each parent and what routes or clients actively ride it on this server. */
+/** Ping column header card explaining the p50 / p95 figure pair (or p50 alone on narrow widths where p95 hides). */
+const PING_HEADER_WIDE: Line[] = [
+  { name: "p50", words: "Median latency" },
+  { name: "p95", words: "95th percentile" },
+]
+const PING_HEADER_NARROW: Line[] = [{ name: "p50", words: "Median latency" }]
+
+function PingHeaderFact() {
+  const wide = useMainWide(43.5)
+  return (
+    <Fact lines={wide ? PING_HEADER_WIDE : PING_HEADER_NARROW} label="Ping" side="bottom" align="end" className="inline-flex justify-center align-middle">
+      Ping
+    </Fact>
+  )
+}
+
+/** The Used by cell: a quiet dash when unused, or a compact count trigger (`1 ⌄`, `2 ⌄`) opening the grouped `CarryGroups`
+ * popover naming each active exit and what routes or clients ride it on this server. */
 function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   const [open, setOpen] = useState(false)
-  const cell = carryCell(carries)
-  if (cell === null) return <Quiet>—</Quiet>
-  if (carries.length === 1) return <span {...ownPress} className="block min-w-0 whitespace-normal"><UsedBy uses={carryUses(carries[0] as Carry)} wrap dense /></span>
   const groups = groupCarries(carries)
-  /* Its marks are drawn, not words, so its label holds the visible parent words (WCAG 2.5.3) then names every group. */
-  const shown = `${cell.lead.map(usageWords).join(" ")}${cell.more > 0 ? ` +${cell.more}` : ""}`
-  const label = `Used by ${shown}: ${groups.map(carryGroupWords).join(", ")}`
+  if (groups.length === 0) return <Quiet>—</Quiet>
+  const count = groups.length
+  const summary = `${count} ${count === 1 ? "exit" : "exits"}`
+  const label = `${summary}: ${groups.map(carryGroupWords).join(", ")}`
   return (
-    <span {...ownPress} className="flex min-w-0">
+    <span {...ownPress} className="inline-flex">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button type="button" data-slot="used-by-more" aria-label={label}
-            className={cn(USED_BY_MORE_TRIGGER, "-my-0.5 -ml-2 inline-flex min-h-7 max-w-[calc(100%+0.5rem)] min-w-0 items-center whitespace-normal")}>
-            <NameRun names={cell.lead.map((u, i) => ({ key: `${i}:${u.kind}:${usageWords(u)}`, name: usageWords(u), mark: <UseMark use={u} /> }))} more={cell.more} end={MORE_CHEVRON} />
+            className={cn(USED_BY_MORE_TRIGGER, "-my-0.5 inline-flex min-h-6 pointer-coarse:min-h-7 items-center gap-1 tabular-nums")}>
+            <span>{count}</span>
+            {MORE_CHEVRON}
           </button>
         </PopoverTrigger>
-        <PopoverContent side="bottom" align="end" aria-label={`Used by ${groups.length} ${groups.length === 1 ? "exit" : "exits"}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
+        <PopoverContent side="bottom" align="end" aria-label={`Used by ${summary}`} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
           <CarryGroups groups={groups} surface="popover" onFollow={() => setOpen(false)} />
         </PopoverContent>
       </Popover>
@@ -58,8 +72,8 @@ function UsedByCell({ carries }: { carries: readonly Carry[] }) {
   )
 }
 
-/** A server's source, opening its tab, drawn with `SOURCE`'s facet mark and `LinkWords` solid underline so navigation links read
- * apart from hover-card triggers at rest and under the pointer. A source no longer listed is its word. */
+/** A server's source, opening its tab, drawn with `LinkWords` solid underline (without repeating the source-kind icon per row;
+ * the Source filter dropdown and chips keep the icon). A source no longer listed is its word. */
 function SourceCell({ id, sources }: { id: string; sources: readonly SourceView[] }) {
   const source = sources.find((x) => x.id === id)
   if (!source) return <Quiet>Removed</Quiet>
@@ -69,8 +83,7 @@ function SourceCell({ id, sources }: { id: string; sources: readonly SourceView[
     <span {...ownPress} className="flex min-w-0">
       <TextLink asChild className="max-w-full min-w-0 text-muted-foreground hover:text-foreground">
         <Link to={to!} title={source.name}>
-          <span data-facet="source" className="inline-flex max-w-full min-w-0 items-center gap-1.5">
-            {drawing.mark && <span aria-hidden className="inline-flex shrink-0 items-center">{drawing.mark}</span>}
+          <span data-facet="source" className="inline-flex max-w-full min-w-0 items-center">
             <LinkWords className="min-w-0 truncate">{drawing.words}</LinkWords>
           </span>
         </Link>
@@ -207,8 +220,6 @@ type ColumnKey = "box" | "status" | "country" | "name" | "source" | "protocol" |
 export type Column = {
   key: ColumnKey
   label: string
-  /** More of the header, where there's room for it. */
-  detail?: string
   /** What the header's card says, opened by hover, keyboard focus and a tap. */
   about?: Line[]
   has?: (shape: Shape) => boolean
@@ -288,15 +299,12 @@ function EditCell({ server, edit }: { server: ServerView; edit: Row["edit"] }) {
   )
 }
 
-/** Ping's p95, and its header's "p50 / p95", show from where its column widens. */
-const PING_WIDE = "@max-[49.5rem]/main:hidden"
-
-/** "25 / 35 ms", and the typical ping alone on a phone, against the column's right edge. A ping over a day old is muted, and its
- * card says how old. An offline server's last ping is struck through and opens the shared structured offline rows (`Status`,
- * `Last ping`, `Measured`, `Last failure`), matching `ServerFact` and `ExitMenu`. */
+/** "25 / 35 ms", and the typical ping alone on narrow screens, against the column's right edge. A ping over a day old is muted,
+ * and its card says how old. An offline server's last ping is struck through and opens the shared structured offline rows (`Status`,
+ * `Last online`, `Measured`, `Last failure`), matching `ServerFact` and `ExitMenu`. */
 function PingCell({ server, now }: { server: ServerView; now: number }) {
   const { health } = server
-  const wide = useMainWide(49.5)
+  const wide = useMainWide(43.5)
   const age = pingAge(health, now)
   if (health.pingP50Ms === null || health.pingP95Ms === null) return <Quiet>—</Quiet>
   const words = <PingFigures p50={health.pingP50Ms} p95={health.pingP95Ms} p95ClassName={wide ? undefined : "hidden"} />
@@ -311,50 +319,46 @@ function PingCell({ server, now }: { server: ServerView; now: number }) {
       ...(health.lastFailureAt ? [{ name: "Last failure", words: failedAt(health.lastFailureAt, now) }] : []),
     ]
     return (
-      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}, last online ${lastOnline}${measured ? `, measured ${measured}` : ""}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center">
+      <Fact lines={lines} label={`${pingSpoken(health, wide)}, ${status}, last online ${lastOnline}${measured ? `, measured ${measured}` : ""}`} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7">
         <span aria-hidden className="whitespace-nowrap line-through">{words}</span>
       </Fact>
     )
   }
   if (!age) return <span title={pingPair(health)}>{words}</span>
-  return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-1.5 ml-auto w-fit justify-center"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
+  return <Fact lines={[ageLine(`Measured ${age}`, age)]} label={`${pingSpoken(health, wide)}, measured ${age}`} className="text-muted-foreground -my-0.5 ml-auto min-h-6 w-fit justify-center pointer-coarse:min-h-7"><span aria-hidden className="whitespace-nowrap">{words}</span></Fact>
 }
 
-/** A compact column's header stands 4px in from its neighbours, and from the table's edge as the table's first column 12px, its
- * 14px icon over the cells' marks on a narrow page, and from a 30rem page 8px, its 32px button, the icon and the chevron every filter
- * header has 4px in from its edges (`FilterHeader`), keeping its icon over the cells' marks. Country's stands 3px in, so a group's
- * tab, with its box column too, still leaves Name 128px. Its widths are one on every tab, so Status is as wide where the box comes first as where it does, while
- * Name keeps its minimum width on the group tab. */
-const COMPACT_HEAD = "px-1 @min-[30rem]/main:first:pl-2"
-const FIRST_COMPACT = "w-8 @min-[30rem]/main:w-10"
-
+/* Leading compact columns (`box`, `status`, `country`) keep a tight, uniform 14 px mark-to-mark gap into `Name` with consistent
+ * column widths across every tab:
+ * - Group tab: edge 12 -> box (16, cell 30) -> 14 -> dot (8, cell 28) -> 14 -> flag (16, cell 28) -> 14 -> Name (pl-2).
+ * - Servers / Source tab: edge 12 -> dot (8, cell 28) -> 14 -> flag (16, cell 28) -> 14 -> Name (pl-2). */
 export const COLUMNS: Column[] = [
-  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
+  { key: "box", label: "Selection", has: (t) => t.ofGroup, filters: [BOX], compact: { icon: SquareCheckIcon },
+    width: "w-8", head: "first:pl-1.5 pr-0 @max-[30rem]/main:first:pl-3",
     /* Its box's tap area reaches past the cell, which clips it as every cell clips its own, 20px out: a cell that clips nothing
      * would draw a tinted row's hairline under itself alone. */
-    cell: "overflow-clip [overflow-clip-margin:1.25rem]", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
-  { key: "status", label: "Status", filters: [STATUS], compact: { icon: CircleDotIcon }, width: FIRST_COMPACT, head: COMPACT_HEAD,
+    cell: "pl-3 pr-0 overflow-clip [overflow-clip-margin:1.25rem]", render: (s, r) => r.box && <BoxCell server={s} box={r.box} tick={r.tick} /> },
+  { key: "status", label: "Status", filters: [STATUS], compact: { icon: CircleDotIcon },
+    width: "w-7", head: "px-0.5 first:pl-0.5 first:pr-0 @max-[30rem]/main:first:pl-3", cell: "pl-[11px] pr-[9px] first:pl-3 first:pr-2",
     render: (s, r) => <StatusCell server={s} r={r} /> },
   /* The flag alone: its country's name is for a screen reader and on hover, and the filter's options and chips add it. */
-  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon }, width: "w-7 @min-[30rem]/main:w-9.5", head: "px-1 @min-[30rem]/main:px-0.75", cell: "px-1.5",
+  { key: "country", label: "Country", filters: [COUNTRY], compact: { icon: FlagIcon },
+    width: "w-7", head: "px-0.5 @max-[30rem]/main:pl-1.5", cell: "pl-1.5 pr-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", label: "Name", filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[45.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[70rem]/main:w-40",
+  { key: "source", label: "Source", has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[50rem]/main:hidden", width: "w-24 @min-[54.5rem]/main:w-28 @min-[70rem]/main:w-34",
     cell: "text-muted-foreground", render: (s, r) => <SourceCell id={s.source} sources={r.sources} /> },
-  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[63rem]/main:hidden", width: "w-28",
+  /* Protocol stays visible across all desktop and tablet widths; only narrow phone widths hide it (still filterable via + Filter). */
+  { key: "protocol", label: "Protocol", filters: [PROTOCOL], hide: "@max-[31rem]/main:hidden", width: "w-26",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
-  { key: "ping", label: "Ping", detail: "p50 / p95", width: "w-26 @max-[49.5rem]/main:w-16", head: "text-right", cell: "text-right tabular-nums",
+  { key: "ping", label: "Ping", width: "w-25 @max-[43.5rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
     render: (s, r) => <PingCell server={s} now={r.now} /> },
-  /* Narrow, Stability is 64px so Name keeps 142px at 360px, its header's ground 2px past its words and 4px from Ping, so under a
-   * finger its words and focus ring fit the column. The columns after Name keep to what they draw, so at 1280px a config's
-   * EDGE-STANDBY name is whole. Where Test hides it is the last column drawn, so it keeps the table's 12px edge, as the last column
-   * does, for its header's focus ring and its bars'. */
-  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-22 @max-[51.5rem]/main:w-16", head: "text-right @max-[51.5rem]/main:pl-1 @max-[31.5rem]/main:pr-3", cell: "@max-[31.5rem]/main:pr-3",
+  { key: "stability", label: "Stability", about: STABILITY_HEADER, width: "w-17", head: "text-right pl-1 @max-[35rem]/main:pr-3", cell: "@max-[35rem]/main:pr-3",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
-  { key: "usedBy", label: "Used by", hide: "@max-[38.5rem]/main:hidden", width: "w-28 @min-[54.5rem]/main:w-36 @min-[63.5rem]/main:w-44", head: "pl-3", cell: "pl-3",
+  { key: "usedBy", label: "Used by", hide: "@max-[35rem]/main:hidden", width: "w-18", head: "pl-3 @max-[40.5rem]/main:pr-3", cell: "pl-3 @max-[40.5rem]/main:pr-3",
     render: (_, r) => <UsedByCell carries={r.uses} /> },
-  { key: "test", label: "Test", hide: "@max-[31.5rem]/main:hidden", width: "w-24", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
+  { key: "test", label: "Test", hide: "@max-[40.5rem]/main:hidden", width: "w-22", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
   /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
   { key: "edit", label: "Edit", has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
 ]
@@ -378,17 +382,18 @@ export function HeadingRow({ columns, children }: { columns: Column[]; children:
  * which keeps its place and takes no click. */
 export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   if (col.key === "edit") return <span className="sr-only">{col.label}</span>
+  if (col.key === "ping") return <PingHeaderFact />
   const filtered = fields === null ? (col.filters?.length ?? 0) > 0 : fields.length > 0
   if (col.compact) return <><span className="sr-only">{col.label}</span>{filtered && <FilterHeader label={col.label} fields={fields ?? []} icon={col.compact.icon} />}</>
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
   if (col.about) {
     return (
-      <Fact lines={col.about} label={col.label} side="bottom" align="end" className="inline-flex justify-center align-middle @max-[51.5rem]/main:-mx-0.5 @max-[51.5rem]/main:px-0.5">
-        <span className="inline-flex items-center gap-1">{col.label}<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[51.5rem]/main:hidden" /></span>
+      <Fact lines={col.about} label={col.label} side="bottom" align="end" className="inline-flex justify-center align-middle">
+        {col.label}
       </Fact>
     )
   }
-  return <>{col.label}{col.detail && <span className={PING_WIDE}> {col.detail}</span>}</>
+  return col.label
 }
 
 /** The table's frame: its border and its header, the same whether its rows are on their way, failed to read, or here. A `line` in

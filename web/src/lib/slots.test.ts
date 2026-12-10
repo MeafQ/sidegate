@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { boardBoxes, carryCell, carryGroupWords, carryUses, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, SINGLE_SERVER, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT = sample<SlotView>("SlotView.serving")
@@ -615,17 +615,12 @@ describe("the Servers table's Used by cell", () => {
     assert.equal(carryName(carry("Slot 1", home(2), eu)), "Slot 1 · Home #2")
     assert.equal(carryName(carry("Slot 1", home())), "Slot 1 · Home")
     assert.equal(carryName(carry("Slot 1", eu, eu)), "Slot 1 · EU")
-    assert.deepEqual(carryUses(carry("Slot 1", home(2))), [client("Slot 1"), home(2)])
-    assert.deepEqual(carryUses(carry("Slot 1")), [client("Slot 1")])
   })
-  test("groups carries by legit parent (clients, routes, and groups — never sources or All servers) and leads cell with first two parents", () => {
+  test("groups carries by legit parent (clients, routes, and groups — never sources or All servers)", () => {
     const acme = { kind: "pool", exit: { kind: "source", source: "acme" } as Exit, name: "Acme", pool: "remote" } as const
     const all = { kind: "pool", exit: { kind: "all" } as Exit, name: "All servers", pool: "all" } as const
     const work = { kind: "route", id: "work" as RouteId, name: "Work", tone: null, rule: null } as const
-    assert.equal(carryCell([]), null)
-    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2")]), { lead: [client("Slot 1"), client("Slot 2")], more: 0 })
-    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 2"), carry("Slot 3")]), { lead: [client("Slot 1"), client("Slot 2")], more: 1 })
-    assert.deepEqual(carryCell([carry("Slot 1"), carry("Slot 1", home(1))]), { lead: [client("Slot 1"), home(1)], more: 0 })
+    assert.deepEqual(groupCarries([]), [])
     const grouped = groupCarries([
       carry("EU", null, acme),
       carry("Lab", null, acme),
@@ -641,11 +636,6 @@ describe("the Servers table's Used by cell", () => {
       "Work (Work laptop)",
       "EU (Home #1)",
     ])
-    assert.deepEqual(carryCell([
-      carry("Lab", null, acme),
-      carry("Work laptop", work, all),
-      carry("Apple TV", home(1), eu),
-    ]), { lead: [client("Lab"), work], more: 1 })
   })
 })
 

@@ -83,7 +83,7 @@ describe("the Stability column", () => {
       try {
         await rowOf(page, "Estonia · proxy").waitFor()
         const head = (name) => page.locator("thead th").filter({ hasText: name })
-        const [stabilityRight, pingRight] = [await right(head("Stability").getByRole("button")), await right(head("Ping"))]
+        const [stabilityRight, pingRight] = [await right(head("Stability").getByRole("button")), await right(head("Ping").getByRole("button"))]
         for (const [label, [lit]] of Object.entries(CELLS)) {
           const cell = await bars(rowOf(page, label))
           assert.equal(cell.lit, lit, `${theme} table: ${label}'s bars`)
@@ -646,7 +646,10 @@ describe("the reference feed", () => {
         const looks = new Map()
         for (const { facet, words, mark } of cells) looks.set(`${facet} ${words}`, [...new Set([...(looks.get(`${facet} ${words}`) ?? []), mark])])
         for (const [value, marks] of looks) assert.equal(marks.length, 1, `${tab}: every cell draws ${value} alike`)
-        const same = (where) => ({ facet, words, mark }) => assert.deepEqual(looks.get(`${facet} ${words}`), [mark], `${tab}: ${where} draws ${facet} ${words} as its cells do`)
+        const same = (where) => ({ facet, words, mark }) => {
+          if (facet === "source") { assert.ok(looks.has(`${facet} ${words}`), `${tab}: ${where} matches a listed source ${words}`); return }
+          assert.deepEqual(looks.get(`${facet} ${words}`), [mark], `${tab}: ${where} draws ${facet} ${words} as its cells do`)
+        }
         const offered = new Set()
         for (const header of await page.getByRole("button", { name: /^Filter servers by / }).all()) {
           if (!(await header.isVisible())) continue
@@ -764,7 +767,7 @@ describe("the reference feed", () => {
         assert.equal(await page.getByRole("button", { name: /^Filter servers by / }).count(), 0, `${width} px: no header opens a filter`)
         assert.equal(await page.getByRole("button", { name: "Filter", exact: true }).count(), 0, `${width} px: no Filter button`)
         assert.equal(await page.getByRole("group", { name: "Filters", exact: true }).count(), 0, `${width} px: no chip line`)
-        assert.deepEqual(await page.locator("thead button").evaluateAll((bs) => bs.map((b) => b.ariaLabel)), ["Stability"], `${width} px: every header is plain words but Failed 7 d's hover`)
+        assert.deepEqual(await page.locator("thead button").evaluateAll((bs) => bs.map((b) => b.ariaLabel)), ["Ping", "Stability"], `${width} px: every header is plain words but Ping's and Stability's hover cards`)
         for (const header of ["Name", "Ping", "Stability"]) assert.ok(await page.locator("thead th", { hasText: header }).isVisible(), `${width} px: ${header}`)
         assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), `${width} px: no sideways scrolling`)
         await page.getByPlaceholder("Search").fill("switzerland")

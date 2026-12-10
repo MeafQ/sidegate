@@ -485,9 +485,6 @@ export const carryExit = ({ via }: Pick<Carry, "via">): string => via?.name ?? S
 /** A carry by name: its client's, then how it reaches the server, "Apple TV · Home #2". */
 export const carryName = ({ client, how }: Pick<Carry, "client" | "how">): string => (how ? `${client.name} · ${usageWords(how)}` : client.name)
 
-/** What one carry's Used by names: its client, then the route or the pool it reaches the server through. */
-export const carryUses = (c: Pick<Carry, "client" | "how">): Use[] => (c.how ? [c.client, c.how] : [c.client])
-
 /** One entry in an exit-grouped server `Used by` list (U1): a directly pinned client, a directly pinned route rule (with its
  * active clients), or an active pool/source (with the deduplicated routes or clients currently riding it). */
 export type CarryGroup = {
@@ -543,17 +540,6 @@ export function groupCarries(carries: readonly Carry[]): CarryGroup[] {
 /** One carry group in plain words: "Acme (EU, Lab)" or "NL only". */
 export const carryGroupWords = ({ parent, through }: Pick<CarryGroup, "parent" | "through">): string =>
   (through.length === 0 ? usageWords(parent) : `${usageWords(parent)} (${through.map(usageWords).join(", ")})`)
-
-/** The Servers table's Used by cell while it carries more than one route: its first two parent exits (direct pins or active pools),
- * and how many more parent exits past them. Its popover names every parent and what is actively riding it. */
-type CarryCell = { readonly lead: readonly Use[]; readonly more: number }
-
-export function carryCell(carries: readonly Carry[]): CarryCell | null {
-  const groups = groupCarries(carries)
-  if (groups.length === 0) return null
-  const lead = groups.slice(0, 2).map((g) => g.parent)
-  return { lead, more: groups.length - lead.length }
-}
 
 /** What a route's trouble is read from: the view's pools and clients, and its rulesets where they are known. */
 export type RouteReading = Parameters<typeof ownerOf>[1] & { slots: readonly SlotView[]; lists?: readonly MatchSourceView[] }

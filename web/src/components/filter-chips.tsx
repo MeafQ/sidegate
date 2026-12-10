@@ -193,10 +193,10 @@ export function FilterHeader({ label, fields, icon: Icon }: { label: string; fie
   const on = anySet(fields)
   const Mark = Icon ?? ListFilterIcon
   const button = (
-    <Button variant="ghost" data-active={on || undefined} aria-description={on ? "Active filter" : undefined} className={cn(Icon ? "gap-0 px-0.75 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
+    <Button variant="ghost" data-active={on || undefined} aria-description={on ? "Active filter" : undefined} className={cn(Icon ? "gap-0 border-0 px-0.5 @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={`Filter servers by ${label}`} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
-      {!Icon && <span className="truncate">{label}</span>}<Mark className={cn(!Icon && "size-3.5", on ? "text-foreground" : "text-muted-foreground")} />
-      {Icon && <ListFilterIcon aria-hidden className={cn("size-2.5", on ? "text-foreground" : "text-muted-foreground")} />}
+      {!Icon && <span className="truncate">{label}</span>}<Mark className={cn("size-3.5", on ? "text-foreground" : "text-muted-foreground")} />
+      {Icon && <ListFilterIcon aria-hidden className={cn("size-2", on ? "text-foreground" : "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */

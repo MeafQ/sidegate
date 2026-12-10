@@ -37,30 +37,35 @@ describe("a group's page", () => {
       assert.match(await link("all-aurora").innerText(), /All Aurora\s+3/)
       assert.match(await link("mine").innerText(), /Mine\s+2/)
       await link("germany").waitFor()
-      assert.match(await row(page, "Amsterdam").innerText(), /\bEU\b/)
-      assert.doesNotMatch(await row(page, "Amsterdam").innerText(), /via/, "the group's own tab needs no via")
-      assert.doesNotMatch(await row(page, "Frankfurt").innerText(), /EU/, "only the server the slot is on")
+      const amsMore = row(page, "Amsterdam").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+      await amsMore.waitFor()
+      assert.equal((await amsMore.innerText()).trim(), "1")
+      assert.match(await amsMore.getAttribute("aria-label"), /\bEU\b/)
+      assert.equal(await row(page, "Frankfurt").locator("td[data-col=usedBy] [data-slot=used-by-more]").count(), 0, "only the server the slot is on")
     } finally {
       await close()
     }
   })
 
-  test("17. Used by links the slot and the group it reaches a server through consistently across every tab, and never names a source, a press on a link opening no details", async () => {
+  test("17. Used by opens a compact popover linking the slot and the group it reaches a server through consistently across every tab, and never names a source, a press on a link opening no details", async () => {
     seedGroups()
-    /** Amsterdam's Used by cell on `path`: each link's name and where it goes. */
+    /** Amsterdam's Used by popover on `path`: each link's name and where it goes. */
     const inUse = async (path, exit) => {
       if (exit) daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit })]]) })
       const { page, close } = await open(path)
       try {
-        const cell = row(page, "Amsterdam").locator("td[data-col=usedBy]")
-        await cell.getByRole("link", { name: /EU$/ }).waitFor()
-        assert.equal(await cell.locator("[data-slot=used-by-more]").count(), 0, "one route needs no list of its own")
-        return await cell.locator("a").evaluateAll((as) => as.map((a) => [a.title, new URL(a.href).pathname.replace(/^\/proxy\/?/, "/")]))
+        const more = row(page, "Amsterdam").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+        await more.waitFor()
+        assert.equal((await more.innerText()).trim(), "1", "compact count button for one active exit")
+        await more.click()
+        const popover = page.getByRole("dialog", { name: "Used by 1 exit" })
+        await popover.waitFor()
+        return await popover.locator("a").evaluateAll((as) => as.map((a) => [a.title, new URL(a.href).pathname.replace(/^\/proxy\/?/, "/")]))
       } finally {
         await close()
       }
     }
-    const pool = [["EU", "/"], ["All Aurora", "/groups/all-aurora"]]
+    const pool = [["All Aurora", "/groups/all-aurora"], ["EU", "/"]]
     assert.deepEqual(await inUse("servers"), pool, "All servers")
     assert.deepEqual(await inUse("groups/mine"), pool, "another group's tab")
     assert.deepEqual(await inUse("sources/aurora"), pool, "the source the group reaches it through")
@@ -71,36 +76,41 @@ describe("a group's page", () => {
     daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "group", group: "all-aurora" } })]]) })
     const { page, close } = await open("servers")
     try {
-      await row(page, "Amsterdam").locator("td[data-col=usedBy]").getByRole("link", { name: /All Aurora/ }).click()
+      await row(page, "Amsterdam").locator("td[data-col=usedBy] [data-slot=used-by-more]").click()
+      await page.getByRole("dialog", { name: "Used by 1 exit" }).getByRole("link", { name: /All Aurora/ }).click()
       await page.waitForURL(/\/groups\/all-aurora$/)
-      assert.equal(await page.getByRole("dialog").count(), 0, "the link moved the page, opening no details")
+      assert.equal(await page.getByRole("dialog", { name: "Amsterdam" }).count(), 0, "the link moved the page, opening no details")
     } finally {
       await close()
     }
   })
 
-  test("17. at 1280 and 640 px, a long slot name wraps whole in Used by, on a single server and on a pool, each a link by its whole name", async () => {
+  test("17. at 1280 and 640 px, a long slot name stays whole inside Used by's popover, on a single server and on a pool, each a link by its whole name", async () => {
     seedGroups()
     const long = "West Wing Conference Room Television"
     for (const width of [1280, 640]) {
       daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: long, exit: { kind: "server", server: "l-ams" } })]]) })
       let { page, close } = await open("servers", { width })
       try {
-        const text = row(page, "Amsterdam").getByText(long, { exact: true })
+        const more = row(page, "Amsterdam").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+        await more.waitFor()
+        await more.click()
+        const popover = page.getByRole("dialog", { name: "Used by 1 exit" })
+        const text = popover.getByText(long, { exact: true })
         await text.waitFor()
         assert.equal(await text.evaluate((el) => el.scrollWidth <= el.clientWidth + 0.5), true, `at ${width} px the name is never cut`)
-        assert.equal(await row(page, "Amsterdam").locator("[data-slot=used-by-more]").count(), 0, "one route needs no list of its own")
       } finally {
         await close()
       }
       daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: long, exit: { kind: "group", group: "all-aurora" } })]]) });
       ({ page, close } = await open("servers", { width }))
       try {
-        const carries = row(page, "Amsterdam").locator("td[data-col=usedBy] a")
+        const more = row(page, "Amsterdam").locator("td[data-col=usedBy] [data-slot=used-by-more]")
+        await more.click()
+        const popover = page.getByRole("dialog", { name: "Used by 1 exit" })
+        const carries = popover.locator("a")
         await carries.first().waitFor()
-        const lead = row(page, "Amsterdam").getByText(long, { exact: true })
-        assert.equal(await lead.evaluate((el) => { const range = document.createRange(); range.selectNodeContents(el); const td = el.closest("td"); return range.getBoundingClientRect().right <= td.getBoundingClientRect().right - parseFloat(getComputedStyle(td).paddingRight) + 0.5 }), true, `at ${width} px the pool's slot name wraps, never cut`)
-        assert.deepEqual(await carries.evaluateAll((as) => as.map((a) => a.title)), [long, "All Aurora"], `at ${width} px it links the slot by its whole name, and its pool`)
+        assert.deepEqual(await carries.evaluateAll((as) => as.map((a) => a.title)), ["All Aurora", long], `at ${width} px it links the pool and the slot by its whole name`)
       } finally {
         await close()
       }
