@@ -37,8 +37,8 @@ export const ENGINES = ["chromium", "webkit"]
 
 /** Opens a page; `clock` installs a clock the test can run on, at the time it gives or now; `engine` is "chromium" or "webkit";
  * `noCheck` fails the check for a newer release the page makes as it loads. */
-export async function open(path, { width = 1440, height = 900, theme = "dark", touch = false, clock = false, engine = "chromium", noCheck = false } = {}) {
-  const context = await (engine === "webkit" ? (webkitBrowser ??= await webkit.launch()) : browser).newContext({ viewport: { width, height }, colorScheme: theme, hasTouch: touch })
+export async function open(path, { width = 1440, height = 900, theme = "dark", touch = false, clock = false, engine = "chromium", noCheck = false, locale = "en-US" } = {}) {
+  const context = await (engine === "webkit" ? (webkitBrowser ??= await webkit.launch()) : browser).newContext({ viewport: { width, height }, colorScheme: theme, hasTouch: touch, locale })
   await context.addInitScript((t) => localStorage.setItem("theme", t), theme)
   if (clock) await context.clock.install(typeof clock === "number" ? { time: clock } : undefined)
   const page = await context.newPage()

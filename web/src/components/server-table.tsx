@@ -355,11 +355,11 @@ export const COLUMNS: Column[] = [
   { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[50rem]/main:hidden", width: "w-24 @min-[54.5rem]/main:w-28 @min-[70rem]/main:w-34",
     cell: "text-muted-foreground", render: (s, r) => <SourceCell id={s.source} sources={r.sources} /> },
   /* Protocol stays visible across all desktop and tablet widths; only narrow phone widths hide it (still filterable via + Filter). */
-  { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[31rem]/main:hidden", width: "w-26",
+  { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[31rem]/main:hidden", width: "w-28",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
   { key: "ping", get label() { return t("server.col.ping") }, width: "w-25 @max-[43.5rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
     render: (s, r) => <PingCell server={s} now={r.now} /> },
-  { key: "stability", get label() { return t("server.col.stability") }, get about() { return stabilityHeader() }, width: "w-17", head: "text-right pl-1 @max-[35rem]/main:pr-3", cell: "@max-[35rem]/main:pr-3",
+  { key: "stability", get label() { return t("server.col.stability") }, get about() { return stabilityHeader() }, width: "w-22", head: "text-right pl-1 @max-[35rem]/main:pr-3", cell: "@max-[35rem]/main:pr-3",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
   { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[35rem]/main:hidden", width: "w-18", head: "pl-3 @max-[40.5rem]/main:pr-3", cell: "pl-3 @max-[40.5rem]/main:pr-3",

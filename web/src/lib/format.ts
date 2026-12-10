@@ -266,8 +266,25 @@ export const noSize = (whole: number) => `0 ${sizeUnitWords(unitOf(whole))}`
 /** A count in a table's cell: "14", "1.5k", "25k". */
 export const compact = (n: number) => (n < 1000 ? String(n) : `${tenths(n / 1000)}k`)
 
+const COUNT_KEYS = {
+  rule: "count.rule",
+  failover: "count.failover",
+  server: "count.server",
+  client: "count.client",
+  route: "count.route",
+  exit: "count.exit",
+  link: "count.link",
+  entry: "count.entry",
+  ruleset: "count.ruleset",
+  tag: "count.tag",
+} as const
+
 /** "1 failover", "3 failovers". */
-export const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+export function counted(n: number, one: string, many = `${one}s`): string {
+  const key = COUNT_KEYS[one as keyof typeof COUNT_KEYS]
+  if (key) return tp(key, n, key === "count.tag" ? { count: String(n) } : undefined)
+  return `${n} ${n === 1 ? one : many}`
+}
 
 /** What is left of a name cut to fit `lines` lines: by the word, or by the letter when the word at the cut is too long for a line of
  * its own, and a comma, opening bracket, hyphen or full stop left at the cut goes too. `measure` lays out a text and says how many lines it

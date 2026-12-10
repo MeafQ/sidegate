@@ -28,7 +28,7 @@ import { cn } from "@/lib/utils"
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
  * One width per column, so groups and servers line up. In the menu a phone gets, Ping is the p50 alone, as the table's is on a
  * phone, so a name keeps at least 182px of a 358px menu. Stability is wider where its header has room for its ⓘ. */
-const COL = { ping: "w-24 @max-[24rem]/menu:w-12", stability: "w-20 @max-[24rem]/menu:w-16" }
+const COL = { ping: "w-24 @max-[24rem]/menu:w-12", stability: "w-26 @max-[24rem]/menu:w-22" }
 const PING_WIDE = "@max-[24rem]/menu:hidden"
 const CELLS = "flex shrink-0 items-center justify-end text-right whitespace-nowrap tabular-nums [&>span]:shrink-0"
 
@@ -155,12 +155,13 @@ function AllOption({ all, servers, chosen, stats, onPick, list }: { all: BuiltIn
   const empty = all.resolved.length === 0
   const state = groupState(all, list.state === "read" ? servers : null)
   const tone = empty ? "bad" : worstTrouble(state.troubles)?.tone ?? null
+  const name = t("common.allServers")
   return (
-    <PickerItem current={chosen} className={cn(empty && "items-start")} value="all" keywords={[all.name, "all sources"]} disabled={empty} onSelect={onPick}
+    <PickerItem current={chosen} className={cn(empty && "items-start")} value="all" keywords={[name, all.name, "all sources"]} disabled={empty} onSelect={onPick}
       lead={<EntityMark kind="all" tone={tone} surface="popover" />}
       aside={empty ? null : list.state === "read" ? stats : list.state === "failed" ? <FailedStats /> : <PendingStats />}>
       <span className="flex min-w-0 flex-1 flex-col">
-        <PoolName name={all.name} held={all.resolved.length} muted={empty} />
+        <PoolName name={name} held={all.resolved.length} muted={empty} />
         {empty && <Toned tone="bad">{t("common.noServers")}</Toned>}
       </span>
     </PickerItem>
