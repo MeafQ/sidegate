@@ -6,6 +6,7 @@ import { UNIFI_PART, useAdd } from "@/components/app-shell"
 import { EmptyState, Loaded } from "@/components/page"
 import { Board, BoardWaiting } from "@/components/slot-board"
 import { ToneNote } from "@/components/status"
+import { t } from "@/lib/i18n"
 import { stateRead } from "@/lib/queries"
 import type { View } from "@/lib/schema"
 import { UNIFI_TROUBLES, type Tone } from "@/lib/troubles"
@@ -18,7 +19,7 @@ function Step({ n, done = false, tone, title, about, children }: { n: number; do
     <li data-done={done || undefined} className="flex items-center justify-between gap-4 px-4 py-3 @max-row/main:flex-wrap @max-row/main:gap-y-2">
       <span className="flex min-w-0 items-center gap-3">
         {done
-          ? <span className="bg-success/15 text-success flex size-6 shrink-0 items-center justify-center rounded-full"><CheckIcon aria-label="Done" className="size-3.5" /></span>
+          ? <span className="bg-success/15 text-success flex size-6 shrink-0 items-center justify-center rounded-full"><CheckIcon aria-label={t("onboarding.done")} className="size-3.5" /></span>
           : <span aria-hidden className="bg-muted text-muted-foreground flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium">{n}</span>}
         <span className="flex min-w-0 flex-col">
           {tone ? <ToneNote tone={tone} className="text-sm font-medium">{title}</ToneNote>
@@ -39,24 +40,24 @@ function GetStarted({ view, add }: { view: View; add: () => void }) {
   const trouble = view.unifiTrouble
   const sourced = view.sources.length > 0
   return (
-    <EmptyState icon={<ListChecksIcon />} title="Get started" className="max-w-md">
+    <EmptyState icon={<ListChecksIcon />} title={t("onboarding.title")} className="max-w-md">
       <ol className="bg-card w-full max-w-md divide-y rounded-lg border text-left">
-        {trouble === null ? <Step n={1} done title="UniFi connected" />
+        {trouble === null ? <Step n={1} done title={t("onboarding.unifiConnected")} />
           : trouble === "noKey" ? (
-            <Step n={1} tone={UNIFI_TROUBLES.noKey.tone} title="Add your UniFi API key" about="UniFi → Settings → Control Plane → Integrations">
-              <Button asChild size="sm" className="min-w-28 shrink-0 @max-row/main:w-full"><Link to={SETTINGS_UNIFI}><KeyRoundIcon />Add API key</Link></Button>
+            <Step n={1} tone={UNIFI_TROUBLES.noKey.tone} title={t("onboarding.addUnifiKey")} about={t("onboarding.unifiPath")}>
+              <Button asChild size="sm" className="min-w-28 shrink-0 @max-row/main:w-full"><Link to={SETTINGS_UNIFI}><KeyRoundIcon />{t("slots.addApiKey")}</Link></Button>
             </Step>
           ) : (
-            <Step n={1} tone={UNIFI_TROUBLES[trouble].tone} title={`UniFi: ${UNIFI_TROUBLES[trouble].words}`} about="UniFi → Settings → Control Plane → Integrations">
-              <Button asChild size="sm" variant="outline" className="min-w-28 shrink-0 @max-row/main:w-full"><Link to={SETTINGS_UNIFI}><SettingsIcon />Settings</Link></Button>
+            <Step n={1} tone={UNIFI_TROUBLES[trouble].tone} title={t("shell.unifiLabel", { words: UNIFI_TROUBLES[trouble].words })} about={t("onboarding.unifiPath")}>
+              <Button asChild size="sm" variant="outline" className="min-w-28 shrink-0 @max-row/main:w-full"><Link to={SETTINGS_UNIFI}><SettingsIcon />{t("nav.settings")}</Link></Button>
             </Step>
           )}
-        {sourced ? <Step n={2} done title="Source added" /> : (
-          <Step n={2} title="Add a proxy source" about="Paste a subscription URL or proxy links">
-            <Button size="sm" variant={trouble === "noKey" ? "outline" : "default"} className="min-w-28 shrink-0 @max-row/main:w-full" onClick={add}><PlusIcon />Add source</Button>
+        {sourced ? <Step n={2} done title={t("onboarding.sourceAdded")} /> : (
+          <Step n={2} title={t("onboarding.addProxySource")} about={t("onboarding.addProxySourceAbout")}>
+            <Button size="sm" variant={trouble === "noKey" ? "outline" : "default"} className="min-w-28 shrink-0 @max-row/main:w-full" onClick={add}><PlusIcon />{t("source.addTitle")}</Button>
           </Step>
         )}
-        <Step n={3} title="Create a VPN Client" about="Then route devices in UniFi's Policy Table" />
+        <Step n={3} title={t("onboarding.createClient")} about={t("onboarding.createClientAbout")} />
       </ol>
     </EmptyState>
   )

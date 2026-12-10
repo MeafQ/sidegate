@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
 import { heldUnderToast } from "@/components/ui/sonner"
 import { useFocusComesBack } from "@/lib/focus"
+import { t } from "@/lib/i18n"
 
 function Sheet({ ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
   return <SheetPrimitive.Root data-slot="sheet" {...props} />
@@ -85,7 +86,7 @@ function SheetContent({
             >
               <XIcon
               />
-              <span className="sr-only">Close</span>
+              <span className="sr-only">{t("commit.close")}</span>
             </Button>
           </SheetPrimitive.Close>
         )}

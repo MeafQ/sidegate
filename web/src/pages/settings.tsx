@@ -16,6 +16,7 @@ import { UNIFI_SETTINGS, actions } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { fingerPointer, focusLost, usable, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { settingsRead, stateRead } from "@/lib/queries"
 import type { Settings, SettingsView, View } from "@/lib/schema"
 import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
@@ -50,15 +51,15 @@ function UnifiHeading({ state }: { state: Read<View> }) {
     <div className="flex min-h-6 items-center gap-2">
       <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
       <CardTitle>UniFi</CardTitle>
-      {state.state === "failed" && <Unread words="Unavailable" />}
+      {state.state === "failed" && <Unread words={t("settings.unavailable")} />}
       {trouble && (lastWorked
-        ? <Fact lines={[{ name: "Last worked", words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
+        ? <Fact lines={[{ name: t("refresh.lastWorked"), words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
       {/* The green router says it in words too, so the state never rests on colour alone. */}
-      {standing?.kind === "answered" && <span className="text-success">Connected</span>}
-      <Tip lines={[{ words: "Open UniFi settings" }]}>
+      {standing?.kind === "answered" && <span className="text-success">{t("settings.connected")}</span>}
+      <Tip lines={[{ words: t("slots.openUnifiSettings") }]}>
         <Button asChild size="icon" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 ml-auto">
-          <ExternalLink href={UNIFI_SETTINGS} label="Open UniFi settings" />
+          <ExternalLink href={UNIFI_SETTINGS} label={t("slots.openUnifiSettings")} />
         </Button>
       </Tip>
     </div>
@@ -130,13 +131,14 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
     const sent = text
     setDraft({ kind: "sent", text: sent, landings: write.landings })
     write.press(sent.trim(), {
-      what: "API key",
+      what: t("settings.apiKey"),
       shows: (refusal) => KEY_REFUSALS.has(refusal.reason) && field.current?.isConnected === true && now.current?.kind === "sent" && now.current.text === sent,
     })
   }
+  const toggleKeyLabel = revealed ? t("settings.hideApiKey") : t("settings.showApiKey")
   return (
     <Field>
-      <FieldLabel htmlFor={KEY_FIELD}>API key</FieldLabel>
+      <FieldLabel htmlFor={KEY_FIELD}>{t("settings.apiKey")}</FieldLabel>
       <div className={EDITOR_ROW}>
         <InputGroup className={cn("w-full max-w-80 min-w-0", pending && "text-muted-foreground")}>
           <InputGroupInput ref={field} id={KEY_FIELD} type={revealed ? "text" : "password"} autoComplete="new-password" autoCapitalize="off" spellCheck={false} className="font-mono"
@@ -151,7 +153,7 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
             }} />
           {text !== "" && (
             <InputGroupAddon align="inline-end">
-              <InputGroupButton size="icon-xs" aria-label={revealed ? "Hide API key" : "Show API key"} title={revealed ? "Hide API key" : "Show API key"}
+              <InputGroupButton size="icon-xs" aria-label={toggleKeyLabel} title={toggleKeyLabel}
                 aria-pressed={revealed} disabled={pending} className="text-muted-foreground hover:text-foreground"
                 onMouseDown={(e) => e.preventDefault()} onClick={() => setShownAt((v) => (v === write.landings ? null : write.landings))}>
                 {revealed ? <EyeOffIcon /> : <EyeIcon />}
@@ -162,13 +164,13 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
         {/* Discard and Save stand while there is a key to save, as every editor's do while it holds an edit. */}
         {(pending || text.trim() !== "") && (
           <div className={SAVE_ROW}>
-            <DraftActions label="API key changes" saveRef={save} busy={pending} canSave={!refused} control={actions.unifiKey.control} onSave={press}
+            <DraftActions label={t("settings.apiKeyChanges")} saveRef={save} busy={pending} canSave={!refused} control={actions.unifiKey.control} onSave={press}
               onDiscard={text.trim() !== "" ? discard : undefined} />
             <StillSaving slow={pending && write.slow} />
           </div>
         )}
       </div>
-      <FieldDescription id={`${KEY_FIELD}-help`}>Generate in UniFi Network under Settings → Control Plane → Integrations.</FieldDescription>
+      <FieldDescription id={`${KEY_FIELD}-help`}>{t("settings.apiKeyHelp")}</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
       {silent && <FieldError id={line} className="text-warning">{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
       {/* Save keeps the keys while the write is out, falling back to the field when Save is hidden (field cleared). */}
@@ -190,7 +192,7 @@ function UnifiPart({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) 
 
 /** How long analytics are kept, in days, as a source's Refresh offers its intervals. */
 const RETENTION_CHOICES = [7, 30, 90, 365]
-const retentionWord = (days: number) => (days === 365 ? "1y" : every(days * 86_400))
+const retentionWord = (days: number) => (days === 365 ? `1${t("format.unitShort.y")}` : every(days * 86_400))
 
 type Retention = { days: number }
 
@@ -199,7 +201,7 @@ type Retention = { days: number }
 const SETTINGS: Form<Retention, Settings, SettingsView> = {
   action: actions.settings,
   /* Named for what it saves, as the API key's and Check for updates' toasts are. */
-  what: "Retention",
+  get what() { return t("settings.retention") },
   blank: { days: 30 },
   stored: (data) => {
     const settings = data as SettingsView | undefined
@@ -220,10 +222,10 @@ const EDITOR_ROW = "flex flex-col items-start gap-4 @row/main:flex-row @row/main
 function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children?: ReactNode }) {
   return (
     <Card>
-      <CardHeader><CardTitle>Analytics</CardTitle></CardHeader>
+      <CardHeader><CardTitle>{t("settings.analytics")}</CardTitle></CardHeader>
       <CardContent>
         <Field>
-          <FieldLabel>Retention</FieldLabel>
+          <FieldLabel>{t("settings.retention")}</FieldLabel>
           <div className={EDITOR_ROW}>{choices}{children && <div className={SAVE_ROW}>{children}</div>}</div>
           {under}
         </Field>
@@ -270,17 +272,17 @@ function AnalyticsForm({ onDraft }: { onDraft: OnDraft }) {
     <AnalyticsCard under={<>
       {lost && <NoAnswerRetry id={RETENTION_NO_ANSWER} status={form.failedWith} onRetry={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }} />}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
-      {prunes && <p id={RETENTION_PRUNE} role="status" className="text-warning">Saving deletes analytics older than {retentionWord(form.shown.days)}.</p>}
+      {prunes && <p id={RETENTION_PRUNE} role="status" className="text-warning">{t("settings.pruneWarning", { span: retentionWord(form.shown.days) })}</p>}
     </>} choices={
       <div ref={choices} className="contents">
-        <NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
+        <NumberChoices label={t("settings.retention")} offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}
           word={retentionWord} describedBy={[lost && RETENTION_NO_ANSWER, prunes && RETENTION_PRUNE].filter(Boolean).join(" ") || undefined}
           onPick={(v) => form.edit({ days: Number(v) })} />
       </div>
     }>
       {(form.dirty || out) && (
         <>
-          <DraftActions label="Retention changes" saveRef={save} busy={out} canSave control={actions.settings.control} onSave={form.press}
+          <DraftActions label={t("settings.retentionChanges")} saveRef={save} busy={out} canSave control={actions.settings.control} onSave={form.press}
             onDiscard={form.dirty ? () => { refocus.current = true; form.discard() } : undefined} />
           <StillSaving slow={out && form.slow} />
         </>
@@ -296,10 +298,10 @@ const RETENTION_NO_ANSWER = "retention-no-answer"
  * stand, under the card's heading, whose Retry hands its keys to the pick as the read lands; then the form. */
 function Analytics({ onDraft }: { onDraft: OnDraft }) {
   const settings = useRead(settingsRead)
-  const recovered = useRecovered(settings.state, () => firstControl(document.querySelector("[data-slot=main] [role=radiogroup][aria-label=Retention]")))
+  const recovered = useRecovered(settings.state, () => firstControl(document.querySelector(`[data-slot=main] [role=radiogroup][aria-label="${t("settings.retention")}"]`)))
   if (settings.state === "read") return <AnalyticsForm onDraft={onDraft} />
   if (settings.state === "failed") return <AnalyticsCard choices={<div className="contents" {...recovered}><ReadFailed place="row" {...settings} /></div>} />
-  return <AnalyticsCard choices={<NumberChoices label="Retention" offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />} />
+  return <AnalyticsCard choices={<NumberChoices label={t("settings.retention")} offered={RETENTION_CHOICES} kept={[]} value="" disabled word={retentionWord} onPick={() => {}} />} />
 }
 
 // ───── About ─────
@@ -330,9 +332,9 @@ function CheckForUpdatesSwitch() {
   const on = write.sent?.checkForUpdates ?? stored ?? false
   return (
     <Field orientation="horizontal" className="items-center justify-between gap-4 *:data-[slot=field-label]:flex-none">
-      <FieldLabel htmlFor={CHECK_FIELD} className="w-fit font-normal">Automatic checks</FieldLabel>
+      <FieldLabel htmlFor={CHECK_FIELD} className="w-fit font-normal">{t("settings.automaticChecks")}</FieldLabel>
       <LiveSwitch id={CHECK_FIELD} checked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
-        onToggle={() => write.press({ checkForUpdates: !on }, { what: "Automatic checks" })} />
+        onToggle={() => write.press({ checkForUpdates: !on }, { what: t("settings.automaticChecks") })} />
     </Field>
   )
 }
@@ -340,19 +342,19 @@ function CheckForUpdatesSwitch() {
 /** Xray and the version that runs, always plain. An older core is its version, an arrow, and the release's muted, the value known
  * but not in effect, with nothing offered for it. A version not read is the muted dash alone, as is a state read that failed. */
 function XrayFact({ state }: { state: Read<View> }) {
-  if (state.state === "failed") return <Unread words="Unavailable" />
+  if (state.state === "failed") return <Unread words={t("settings.unavailable")} />
   if (state.state === "waiting") return <VersionWaiting />
   const core = coreOf(state.data.core)
-  if (core.kind === "unknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">Version not known</span></Quiet>
-  if (core.kind === "runningUnknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">Running version not known</span></Quiet>
+  if (core.kind === "unknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">{t("settings.versionUnknown")}</span></Quiet>
+  if (core.kind === "runningUnknown") return <Quiet><span aria-hidden>—</span><span className="sr-only">{t("settings.runningVersionUnknown")}</span></Quiet>
   if (core.kind === "same") return <span className="tabular-nums">{versionWord(core.version)}</span>
-  return <VersionLine running={versionWord(core.running)} next={versionWord(core.version)} heard=", the release ships " />
+  return <VersionLine running={versionWord(core.running)} next={versionWord(core.version)} heard={t("settings.releaseShips")} />
 }
 
 function About({ state }: { state: Read<View> }) {
   return (
     <Card>
-      <CardHeader><CardTitle>About</CardTitle></CardHeader>
+      <CardHeader><CardTitle>{t("settings.about")}</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-2">
         <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>sidegate</Quiet><SidegateVersion /></div>
         <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>Xray</Quiet><XrayFact state={state} /></div>

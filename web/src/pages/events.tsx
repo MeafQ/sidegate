@@ -7,6 +7,7 @@ import { Quiet, SlotDot } from "@/components/status"
 import { ReasonMark, SwitchTimeline, TimelineWaiting } from "@/components/switch-timeline"
 import { useKeptInAddress, useOpenedWith } from "@/lib/address"
 import { REASON_WORDS } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { serversRead, switchesRead, useReplaced, useServerIndex, useSwitches, useView } from "@/lib/queries"
 import type { SwitchReason } from "@/lib/schema"
 
@@ -40,16 +41,16 @@ export function EventsPage() {
       {!none && (
         <Toolbar>
           <Select value={slot} onValueChange={setSlot}>
-            <SelectTrigger ref={slotFilter} aria-label="Client" className={FILTER}><SelectValue /></SelectTrigger>
+            <SelectTrigger ref={slotFilter} aria-label={t("events.client")} className={FILTER}><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL}>Client: all</SelectItem>
+              <SelectItem value={ALL}>{t("events.clientAll")}</SelectItem>
               {slots.map((s) => <SelectItem key={s.id} value={s.id}><SlotDot slot={s} servers={servers} decorative />{s.name}</SelectItem>)}
             </SelectContent>
           </Select>
           <Select value={reason} onValueChange={setReason}>
-            <SelectTrigger aria-label="Reason" className={FILTER}><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label={t("events.reason")} className={FILTER}><SelectValue /></SelectTrigger>
             <SelectContent>
-              <SelectItem value={ALL}>Reason: all</SelectItem>
+              <SelectItem value={ALL}>{t("events.reasonAll")}</SelectItem>
               {(Object.entries(REASON_WORDS) as [SwitchReason, string][]).map(([k, words]) => <SelectItem key={k} value={k}><ReasonMark reason={k} />{words}</SelectItem>)}
             </SelectContent>
           </Select>
@@ -57,7 +58,7 @@ export function EventsPage() {
       )}
       <Loaded query={switchesRead} skeleton={<Card><CardContent><TimelineWaiting /></CardContent></Card>}>
         {(events) => {
-          if (none) return <EmptyState icon={<ActivityIcon />} title="No events yet"><Quiet>Failovers and server switches appear here.</Quiet></EmptyState>
+          if (none) return <EmptyState icon={<ActivityIcon />} title={t("events.noneTitle")}><Quiet>{t("events.noneDesc")}</Quiet></EmptyState>
           const shown = events.filter((e) => (slot === ALL || e.slots.some((id) => id === slot)) && (reason === ALL || e.reason === reason))
           /* A replaced server has no slot and no reason, so any filter hides it. */
           const shownReplaced = slot === ALL && reason === ALL ? replaced : []

@@ -29,6 +29,7 @@ import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
 import { counted, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
+import { t } from "@/lib/i18n"
 import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefault, profileRules, refKey } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
@@ -163,7 +164,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
    * changed, else what it would do. */
   const segmentOf = (exit: Exit | null, route: Route | null, edited: boolean): { node: ReactNode; down: boolean } => {
     if (exit === null) return { node: null, down: false }
-    if (edited && exit.kind !== "direct" && exit.kind !== "block") return { node: <Quiet>After save</Quiet>, down: false }
+    if (edited && exit.kind !== "direct" && exit.kind !== "block") return { node: <Quiet>{t("route.afterSave")}</Quiet>, down: false }
     const now = route && exitSegment(exit, { empty: emptyOwner(exit), line: routeLine(route, factsOf(route)) })
     const segment = now && now.kind !== "none" ? now : previewSegment(exit, view, servers)
     return segment === null ? { node: null, down: false } : { node: <RouteSegment segment={segment} exit={exit} view={view} servers={servers} className={SEGMENT} />, down: isDown(segment) }
@@ -278,10 +279,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     const place = (id: UniqueIdentifier) => ruleKeys.indexOf(String(id)) + 1
     return {
       announcements: {
-        onDragStart: ({ active }) => `Picked up rule ${place(active.id)}.`,
-        onDragOver: ({ active, over }) => (over ? `Rule ${place(active.id)} is over place ${place(over.id)} of ${ruleKeys.length}.` : `Rule ${place(active.id)} is over no place.`),
-        onDragEnd: ({ active, over }) => (over ? `Rule ${place(active.id)} dropped at place ${place(over.id)}.` : `Rule ${place(active.id)} dropped.`),
-        onDragCancel: ({ active }) => `Rule ${place(active.id)} put back.`,
+        onDragStart: ({ active }) => t("route.dnd.pickedUp", { n: place(active.id) }),
+        onDragOver: ({ active, over }) => (over ? t("route.dnd.over", { n: place(active.id), over: place(over.id), total: ruleKeys.length }) : t("route.dnd.overNone", { n: place(active.id) })),
+        onDragEnd: ({ active, over }) => (over ? t("route.dnd.droppedAt", { n: place(active.id), over: place(over.id) }) : t("route.dnd.dropped", { n: place(active.id) })),
+        onDragCancel: ({ active }) => t("route.dnd.cancelled", { n: place(active.id) }),
       },
     }
   }, [ruleKeys])
@@ -337,7 +338,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     <ExitMenu value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down}
       className={cn("w-full", needs && "border-warning/60 dark:border-warning/60")} onChange={onChange} />
   )
-  const shownName = rename?.shown ?? (name.trim() || "New route")
+  const shownName = rename?.shown ?? (name.trim() || t("shell.title.newRoute"))
   const defState = drawn === null ? null : drawn.winner === null ? "won" : "missed"
   const showBar = isNew || form.dirty || saving || form.unheard
   const dimmed = q !== "" && !pending
@@ -374,23 +375,23 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
           <div className="w-full max-w-xl min-w-0 flex-1 basis-64" onKeyDown={(e) => { if (e.key === "Enter") setEntered(q) }}>
-            <SearchField value={search} onValueChange={setSearch} label="Search rules or domain/IP" placeholder="Search rules or domain/IP…"
-              icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
+            <SearchField value={search} onValueChange={setSearch} label={t("route.searchLabel")} placeholder={t("route.searchPlaceholder")}
+              icon={pending ? <Spinner aria-label={t("server.testing")} className="size-3.5" /> : undefined} />
           </div>
           {matchError !== null ? (
             <ToneNote tone="warn" role="status" data-slot="test-status">{testFailedWords(matchError)}</ToneNote>
-          ) : earlier !== undefined && <Quiet>Domain rule {earlier + 1} may match first on TCP</Quiet>}
+          ) : earlier !== undefined && <Quiet>{t("route.earlierDomain", { n: earlier + 1 })}</Quiet>}
         </div>
 
         <div className="flex flex-col gap-2">
           {rules.length > 0 && (
             <DndContext sensors={sensors} collisionDetection={ruleCollision} modifiers={RULE_MODIFIERS} onDragEnd={dropped} accessibility={accessibility}>
               <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
-                <ol aria-label="Rules" className="flex flex-col gap-2 [overflow-anchor:none]">
+                <ol aria-label={t("route.rulesLabel")} className="flex flex-col gap-2 [overflow-anchor:none]">
                   {rules.map((rule, i) => (
                     <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={cued(rule.key) && matchless(rule)}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
-                      exit={exitMenu(rule.exit, `Exit of rule ${i + 1}`, segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule.key) && rule.exit === null)}
+                      exit={exitMenu(rule.exit, t("route.exitOfRule", { n: i + 1 }), segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule.key) && rule.exit === null)}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
                       onChange={(patch) => changeRule(rule.key, patch)} onMoveRef={(ref, fromIndex) => moveRef(fromIndex, rule.key, ref)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
@@ -401,29 +402,29 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
           {full ? (
             <p data-slot="rule-limit" className={cn("bg-muted/50 text-muted-foreground flex min-h-11 w-full items-center justify-center rounded-lg border border-dashed transition-opacity", dimmed && DIM)}>
-              {MAX_RULES}-rule limit reached
+              {t("route.limitReached", { max: MAX_RULES })}
             </p>
           ) : (
             <button type="button" data-add-rule aria-disabled={out || undefined} onClick={() => { if (!out) addRule() }}
               className={cn(ADD_RULE, dimmed && DIM)}>
-              <PlusIcon aria-hidden />Add rule
+              <PlusIcon aria-hidden />{t("route.addRule")}
             </button>
           )}
 
-          <section ref={fallback} aria-label="Everything else" data-match={defState ?? undefined}
+          <section ref={fallback} aria-label={t("delete.everythingElse")} data-match={defState ?? undefined}
             className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : [FALLBACK, defSegment.down && DOWN], defState === "missed" && DIM)}>
             <div className={HEADER}>
               <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @min-[52rem]/main:block" /></span>
               <div className={cn(MATCHES, "flex min-h-6 min-w-0 items-center px-2 @min-[52rem]/main:min-h-10")}>
-                <Fact label="Everything else" lines={[{ words: "Traffic that no rule above matches" }]} side="top" className="w-fit flex-row items-center gap-1.5 font-medium whitespace-nowrap">
-                  <span>Everything else</span>
+                <Fact label={t("delete.everythingElse")} lines={[{ words: t("route.everythingElseAbout") }]} side="top" className="w-fit flex-row items-center gap-1.5 font-medium whitespace-nowrap">
+                  <span>{t("delete.everythingElse")}</span>
                   <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
                 </Fact>
               </div>
               <NarrowExitLead />
               <div className={RIGHT}>
                 <ExitLead />
-                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, `Everything else exit${stored ? ` of ${stored.name}` : ""}`, defSegment.down, (exit) => edit({ default: exit }), cued(null) && defaultExit === null)}</div>
+                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, stored ? t("route.everythingElseExitOf", { name: stored.name }) : t("route.everythingElseExit"), defSegment.down, (exit) => edit({ default: exit }), cued(null) && defaultExit === null)}</div>
                 <span className={LATENCY}>{defSegment.node}</span>
               </div>
               <span aria-hidden className={CONTROLS} />
@@ -437,15 +438,15 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <>
                 {barRefusal !== null && <FieldError>{barRefusal}</FieldError>}
                 {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
-                {isNew && rules.length === 0 ? <ToneNote tone="warn">Add at least one rule to create</ToneNote>
-                  : present.length > 0 && !isNew && missing === null ? <Quiet>Saving reconnects {listed(present.map((s) => s.name))}</Quiet>
-                  : !isNew ? <Quiet>Unsaved changes</Quiet> : null}
+                {isNew && rules.length === 0 ? <ToneNote tone="warn">{t("route.addOneToCreate")}</ToneNote>
+                  : present.length > 0 && !isNew && missing === null ? <Quiet>{t("route.savingReconnects", { clients: listed(present.map((s) => s.name)) })}</Quiet>
+                  : !isNew ? <Quiet>{t("group.unsavedChanges")}</Quiet> : null}
               </>
             )}
             actions={(
               <DraftActions saveRef={saveButton} busy={out} spinning={out} slow={form.slow} canSave={canSave} onDiscard={discard} onSave={save}
-                label={isNew ? "New route" : "Unsaved changes"}
-                {...(isNew ? { discardLabel: "Cancel", saveLabel: "Create" } : {})} control={stored ? actions.route(stored.id).control : undefined} />
+                label={isNew ? t("shell.title.newRoute") : t("group.unsavedChanges")}
+                {...(isNew ? { discardLabel: t("commit.cancel"), saveLabel: t("commit.create") } : {})} control={stored ? actions.route(stored.id).control : undefined} />
             )} />
         )}
 
@@ -484,7 +485,7 @@ function draftOf(route: RouteView, keyOf: (id: RuleId) => string): RouteDraft {
 const print = (view: View, servers: Servers) => (field: keyof RouteDraft, value: RouteDraft[keyof RouteDraft]) => {
   switch (field) {
     case "name": return value as string
-    case "default": return `Everything else ${exitWords(value as Exit, view.groups, view.sources, servers, view.routes)}`
+    case "default": return t("route.printDefault", { exit: exitWords(value as Exit, view.groups, view.sources, servers, view.routes) })
     case "rules": return counted((value as readonly DraftRule[]).length, "rule")
   }
 }
@@ -506,7 +507,7 @@ function StoredRoute({ route, view, servers, list }: { route: RouteView; view: V
     print: print(view, servers),
     pinRevision: route.revision,
     shows: () => true,
-    resentWhy: "changed since this Save",
+    resentWhy: t("source.changedSinceSave"),
     ownsNoAnswer: true,
   }
   const form = useForm(def)
@@ -551,7 +552,7 @@ function NewRoute({ view, servers, list, from }: { view: View; servers: Servers;
     const profile = from === null ? undefined : view.lists.find((l) => l.id === from)
     const seeded = profile ? profileRules(profile).slice(0, MAX_RULES).map((r): DraftRule => ({ ...blankRule(), refs: r.refs, exit: r.exit })) : []
     return {
-      name: freeName(profile?.name ?? "New route", view.routes.map((r) => r.name)),
+      name: freeName(profile?.name ?? t("shell.title.newRoute"), view.routes.map((r) => r.name)),
       default: profile ? profileDefault(profile) : { kind: "direct" },
       rules: seeded.length > 0 ? seeded : [blankRule()],
     }

@@ -25,6 +25,8 @@ import { RatingMark, Toned } from "@/components/status"
 import { amongOf, amongText, useKeptInAddress, useOpenedWith } from "@/lib/address"
 import { ApiError, errorWords } from "@/lib/api"
 import { skippedOf } from "@/lib/feed"
+import { counted } from "@/lib/format"
+import { t } from "@/lib/i18n"
 import { stateRead, useGroupPreview, useSettled, useView } from "@/lib/queries"
 import { poolUses } from "@/lib/slots"
 import { Protocol, type GroupView, type Members, type ServerView, type SourceId, type SourceView, type View } from "@/lib/schema"
@@ -85,11 +87,11 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
    * A Status filter set beside a ruleable filter stays out of the saved group, which says so quietly beside Save as group. */
   const saveAs = (matches: number | null) => {
     if (!anySet(fields.filter((f) => f.key !== "status")) || named.refusal !== null) return null
-    const why = matches !== 0 && anySet(fields.filter((f) => f.key === "status")) ? "Status isn't saved" : null
+    const why = matches !== 0 && anySet(fields.filter((f) => f.key === "status")) ? t("servers.statusNotSaved") : null
     return (
       <span className="flex items-center gap-2">
         {why !== null && <span id={whyId} className="text-muted-foreground">{why}</span>}
-        <BusyButton variant="default" busy={newGroup.creating} disabled={!named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>Save as group</BusyButton>
+        <BusyButton variant="default" busy={newGroup.creating} disabled={!named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>{t("servers.saveAsGroup")}</BusyButton>
       </span>
     )
   }
@@ -127,7 +129,7 @@ function useNamed(name: Pattern) {
   const answered = asked.include === name.include && asked.exclude === name.exclude && preview.state === "read" && preview.current
   return {
     matched: typed && set ? matched : null,
-    refusal: typed && preview.state === "failed" ? (preview.error instanceof ApiError ? errorWords(preview.error) : "Preview failed") : null,
+    refusal: typed && preview.state === "failed" ? (preview.error instanceof ApiError ? errorWords(preview.error) : t("servers.previewFailed")) : null,
     current: !typed || answered,
   }
 }
@@ -148,7 +150,7 @@ const columnsOf = (tab: Tab) => COLUMNS.filter((col) => col.has?.({ ofSource: ta
 function ServersWaiting({ tab }: { tab: Tab }) {
   const columns = columnsOf(tab)
   const filtered = tab !== "source"
-  const search = <SearchField disabled value="" onValueChange={() => {}} label="Search servers" placeholder="Search" className={SERVER_SEARCH} />
+  const search = <SearchField disabled value="" onValueChange={() => {}} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={SERVER_SEARCH} />
   const frame = (
     <>
       {filtered ? <FilterLine search={search} fields={[]} /> : <Toolbar>{search}</Toolbar>}
@@ -174,17 +176,17 @@ function NoServers({ source, refresh: r, add }: { source: SourceView; refresh: R
     return <ServerTable columns={columns} header={(col) => headerOf(col, [])}><PendingRows columns={columns} count={2} /></ServerTable>
   }
   const block = r?.run.kind === "running" && r.run.by === "block"
-  const refreshButton = r && <BusyButton variant="outline" icon={<RefreshCwIcon />} busy={r.run.kind !== "idle"} spinning={block} onClick={() => r.go("block")}>Refresh</BusyButton>
+  const refreshButton = r && <BusyButton variant="outline" icon={<RefreshCwIcon />} busy={r.run.kind !== "idle"} spinning={block} onClick={() => r.go("block")}>{t("refresh.label")}</BusyButton>
   if (r && isExpired(source, r.now)) {
     const { profileUrl, supportUrl } = r.remote.provider
     const link = (href: string, label: string, Icon: typeof UserIcon) => (
       <Button asChild variant="outline"><ExternalLink href={href}><Icon />{label}</ExternalLink></Button>
     )
     return (
-      <EmptyState icon={<EntityIcon kind="all" />} title="Renew the subscription, then refresh." className="flex-row flex-wrap justify-center">
+      <EmptyState icon={<EntityIcon kind="all" />} title={t("servers.renewSubscription")} className="flex-row flex-wrap justify-center">
         {refreshButton}
-        {profileUrl && link(profileUrl, "Account", UserIcon)}
-        {supportUrl && link(supportUrl, "Support", LifeBuoyIcon)}
+        {profileUrl && link(profileUrl, t("source.account"), UserIcon)}
+        {supportUrl && link(supportUrl, t("source.support"), LifeBuoyIcon)}
       </EmptyState>
     )
   }
@@ -198,7 +200,7 @@ function NoServers({ source, refresh: r, add }: { source: SourceView; refresh: R
     )
   }
   return (
-    <EmptyState icon={<EntityIcon kind="all" />} title="No servers">
+    <EmptyState icon={<EntityIcon kind="all" />} title={t("common.noServers")}>
       {refreshButton || add}
     </EmptyState>
   )
@@ -235,7 +237,7 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
         <div className="flex flex-col gap-3 border-t pt-4">
           {read && servers.length === 0 ? (
             <>
-              {skipped.length > 0 && <Toolbar><span className="ml-auto"><SkippedCount count="0 servers" entries={skipped} withConfig fix={fix} /></span></Toolbar>}
+              {skipped.length > 0 && <Toolbar><span className="ml-auto"><SkippedCount count={counted(0, "server")} entries={skipped} withConfig fix={fix} /></span></Toolbar>}
               <NoServers source={here.source} refresh={r} add={add} />
             </>
           )
@@ -320,8 +322,8 @@ export function ServersPage() {
           if (pathname === NEW_GROUP) return <NewGroupTab all={all} list={list} view={data} />
           if (pathname !== "/servers" && !selected) return <NotFound />
           if (!selected) {
-            if (rows.length === 0) return <EmptyState icon={<EntityIcon kind="remote" />} title="No sources"><Button onClick={add}><PlusIcon />Add source</Button></EmptyState>
-            if (list.state === "read" && all.length === 0) return <EmptyState icon={<EntityIcon kind="all" />} title="No servers" />
+            if (rows.length === 0) return <EmptyState icon={<EntityIcon kind="remote" />} title={t("servers.noSources")}><Button onClick={add}><PlusIcon />{t("source.addTitle")}</Button></EmptyState>
+            if (list.state === "read" && all.length === 0) return <EmptyState icon={<EntityIcon kind="all" />} title={t("common.noServers")} />
             return <DialogsHeld><AllServers servers={all} list={list} view={data} index={index} /></DialogsHeld>
           }
           if (selected.kind === "source") return <DialogsHeld key={selected.id}><SourceTab here={selected} all={all} list={list} index={index} view={data} /></DialogsHeld>

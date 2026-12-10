@@ -41,6 +41,7 @@ import { Quiet, Toned, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago, compact, count, counted, DEFAULT_REFRESH, spanOf } from "@/lib/format"
+import { t, tp } from "@/lib/i18n"
 import { bucketsOf, countWords, firstReadRuns, kindWords, listNameTaken, listTrouble, looksLikeAddress, looksLikeDestination, profileRules, sourceFailing, usesByRoute, whyFailed } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
@@ -76,12 +77,12 @@ function holdsWords(list: MatchSourceView): string | null {
     return s ? counted(s.domains + s.ips, "entry", "entries") : null
   }
   if (list.fetch.workedAt === null) return null
-  if (list.holds.kind === "geodat") return `${count(list.holds.tags)} ${list.holds.tags === 1 ? "tag" : "tags"}`
+  if (list.holds.kind === "geodat") return tp("count.tag", list.holds.tags, { count: count(list.holds.tags) })
   if (list.holds.kind === "profile") return counted(bucketsOf(list).length, "ruleset")
   const s = list.slices[0]
   if (!s) return null
-  const domains = `${compact(s.domains)} ${s.domains === 1 ? "domain" : "domains"}`
-  const ips = `${compact(s.ips)} ${s.ips === 1 ? "IP" : "IPs"}`
+  const domains = tp("count.domain", s.domains, { count: compact(s.domains) })
+  const ips = tp("count.ip", s.ips, { count: compact(s.ips) })
   return s.ips === 0 ? domains : s.domains === 0 ? ips : `${domains} · ${ips}`
 }
 
@@ -93,7 +94,7 @@ function Found({ row }: { row: Row }) {
     return (
       <span data-slot="found" className="flex min-w-0 flex-col items-start gap-1 pl-10">
         {found.slices.map((s) => <SliceChip key={s.slice} slice={s} />)}
-        {tags !== null && <Quiet className="tabular-nums">{found.slices.length} of {count(tags)} tags have it</Quiet>}
+        {tags !== null && <Quiet className="tabular-nums">{t("lists.tagsHaveIt", { matched: found.slices.length, total: count(tags) })}</Quiet>}
       </span>
     )
   }
@@ -101,7 +102,7 @@ function Found({ row }: { row: Row }) {
   return (
     <span data-slot="found" className="flex min-w-0 flex-wrap items-center gap-1 pl-10">
       {hits.slice(0, SHOWN_HITS).map((s) => <SliceChip key={s.slice} slice={s} />)}
-      {hits.length > SHOWN_HITS && <Quiet className="tabular-nums">+{hits.length - SHOWN_HITS} more</Quiet>}
+      {hits.length > SHOWN_HITS && <Quiet className="tabular-nums">{t("lists.moreHits", { n: hits.length - SHOWN_HITS })}</Quiet>}
     </span>
   )
 }
@@ -129,7 +130,7 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
   const mono = list.kind === "feed" && list.holds.kind === "geodat"
   return (
     <span className="flex min-w-0 items-center gap-1 has-[[data-editing]]:flex-1">
-      <button type="button" aria-label={shown} title={shown} aria-expanded={open} aria-controls={open ? detail : undefined} aria-description={open ? "Collapse details" : "Expand details"} onClick={onToggle}
+      <button type="button" aria-label={shown} title={shown} aria-expanded={open} aria-controls={open ? detail : undefined} aria-description={open ? t("lists.collapseDetails") : t("lists.expandDetails")} onClick={onToggle}
         className="tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -ml-1 inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-md px-1 text-left transition-colors outline-none focus-visible:ring-2">
         <Chevron aria-hidden className="text-muted-foreground group-hover/list-row:text-foreground size-3.5 shrink-0 transition-colors" />
         <ListMark list={list} />
@@ -152,9 +153,9 @@ function HoldsCount({ list, holds }: { list: MatchSourceView; holds: string }) {
   const quiet = "shrink-0 whitespace-nowrap tabular-nums"
   if (s === undefined || s.skipped === 0) return <Quiet className={quiet}>{holds}</Quiet>
   const lines: Line[] = [
-    { name: "Domains", words: count(s.domains) },
-    ...(s.ips > 0 ? [{ name: "IPs", words: count(s.ips) }] : []),
-    { name: "Skipped", words: `${count(s.skipped)} ${s.skipped === 1 ? "line" : "lines"}` },
+    { name: t("lists.domains"), words: count(s.domains) },
+    ...(s.ips > 0 ? [{ name: t("lists.ips"), words: count(s.ips) }] : []),
+    { name: t("source.skipped"), words: tp("count.line", s.skipped, { count: count(s.skipped) }) },
   ]
   const label = [holds, ...lines.map((l) => `${l.name} ${l.words}`)].join(". ")
   return <ActionCard lines={lines} label={label} className={cn("text-muted-foreground items-center justify-center -mx-1.5 px-1.5 transition-colors hover:text-foreground", HOVER_GROUND, quiet)}><Dotted>{holds}</Dotted></ActionCard>
@@ -202,11 +203,11 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
   const first = firstReadRuns(feed)
   const tone = failing && !autoOff ? (hasSnapshot ? "warn" : "bad") : null
   const shown = autoOff || first || workedAt === null ? null : ago(workedAt, now)
-  const heard = tone !== null ? (shown !== null ? `Refresh ${feed.name}, ${shown}, failing` : `Refresh ${feed.name}, failing`)
-    : refresh.running || first ? `Refreshing ${feed.name}…`
-    : autoOff ? (failing ? `Refresh ${feed.name}, auto-refresh off, last refresh failed` : `Refresh ${feed.name}, auto-refresh off`)
-    : shown !== null ? `Refresh ${feed.name}, ${shown}`
-    : `Refresh ${feed.name}`
+  const heard = tone !== null ? (shown !== null ? t("lists.refreshNamedFailingAge", { name: feed.name, age: shown }) : t("lists.refreshNamedFailing", { name: feed.name }))
+    : refresh.running || first ? t("lists.refreshingNamed", { name: feed.name })
+    : autoOff ? (failing ? t("lists.refreshNamedAutoOffFailed", { name: feed.name }) : t("lists.refreshNamedAutoOff", { name: feed.name }))
+    : shown !== null ? t("lists.refreshNamedAge", { name: feed.name, age: shown })
+    : t("lists.refreshNamed", { name: feed.name })
   const worked = workedMark(workedAt !== null ? { kind: "at", at: Date.parse(workedAt) } : { kind: "never" }, now)
   const nextIn = spanOf(Math.max(0, Date.parse(feed.dueAt) - now))
   return (
@@ -239,9 +240,9 @@ function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens
     <span className="inline-flex items-center gap-1.5">
       {list.kind === "feed" && <FeedRefresh feed={list} />}
       {list.kind === "feed" && list.holds.kind === "profile" && (
-        <Tip lines={[{ words: "Create route" }]}>
+        <Tip lines={[{ words: t("lists.createRoute") }]}>
           <Button size="icon" variant="outline" className="shrink-0"
-            aria-label={`Create route from ${list.name}`} disabled={profileRules(list).length === 0}
+            aria-label={t("lists.createRouteFrom", { name: list.name })} disabled={profileRules(list).length === 0}
             onClick={() => void navigate(fromProfileAt(list.id), { state: { inApp: true } })}><EntityIcon kind="route" /></Button>
         </Tip>
       )}
@@ -285,8 +286,8 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
         <colgroup><col className="w-[44%]" /><col /><col className="w-60" /></colgroup>
         <TableHeader>
           <TableRow>
-            <TableHead>Name</TableHead><TableHead>Used by</TableHead>
-            <TableHead className="text-right"><span className="sr-only">Actions</span></TableHead>
+            <TableHead>{t("server.col.name")}</TableHead><TableHead>{t("entity.usedBy")}</TableHead>
+            <TableHead className="text-right"><span className="sr-only">{t("lists.actionsCol")}</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody className="[&_tr:last-child]:border-b [&_tr:last-child]:border-b-transparent">
@@ -321,7 +322,7 @@ function ListTable({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
  * left with actions on the right, and an expanded card opens its detail below a single divider on the same soft ground as desktop. */
 function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; view: View; test: MatchResponse | null; opens: Opens; detail: Detail }) {
   return (
-    <ul data-slot="lists-cards" aria-label="Rulesets" className="flex flex-col gap-2">
+    <ul data-slot="lists-cards" aria-label={t("nav.rulesets")} className="flex flex-col gap-2">
       {rows.map((row) => {
         const open = opens.expanded.has(row.list.id)
         const uses = usesOf(row, view, test)
@@ -343,7 +344,7 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
 }
 
 const ListsWaiting = () => (
-  <div className="flex flex-col gap-3" aria-busy aria-label="Loading rulesets…">
+  <div className="flex flex-col gap-3" aria-busy aria-label={t("lists.loadingRulesets")}>
     <Skeleton className="h-7 w-full rounded-md" />
     <Skeleton className="h-64 w-full rounded-lg" />
   </div>
@@ -356,7 +357,7 @@ const testRank = ({ found }: Row) => (found === null ? 2 : found.slices.some((s)
 function TestNote({ host, matched }: { host: string; matched: number }) {
   return (
     <p role="status" data-slot="test-note">
-      {matched === 0 ? "No ruleset matches" : matched === 1 ? "1 ruleset matches" : `${matched} rulesets match`} <span className="font-mono">{host}</span>
+      {matched === 0 ? t("lists.noRulesetMatches") : tp("count.rulesetMatches", matched)} <span className="font-mono">{host}</span>
     </p>
   )
 }
@@ -531,8 +532,8 @@ function Lists({ view }: { view: View }) {
     return (
       <DialogDrafts.Provider value={heard}>
         <div className="min-w-0">
-          <EmptyState icon={<EntityIcon kind="rulesets" />} title="No rulesets">
-            <Button onClick={add}><PlusIcon />Add</Button>
+          <EmptyState icon={<EntityIcon kind="rulesets" />} title={t("lists.noRulesets")}>
+            <Button onClick={add}><PlusIcon />{t("commit.add")}</Button>
           </EmptyState>
           {dialogsDrawn}
         </div>
@@ -544,10 +545,10 @@ function Lists({ view }: { view: View }) {
     <DialogDrafts.Provider value={heard}>
       <div className="flex min-w-0 flex-col gap-4">
         <Toolbar>
-          <SearchField ref={searchControl} value={search} onValueChange={typeSearch} label="Search rulesets, tags, or domain/IP" placeholder="Search rulesets, tags, or domain/IP…"
-            className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label="Testing" className="size-3.5" /> : undefined} />
+          <SearchField ref={searchControl} value={search} onValueChange={typeSearch} label={t("lists.searchLabel")} placeholder={t("lists.searchPlaceholder")}
+            className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label={t("server.testing")} className="size-3.5" /> : undefined} />
           <Button className="shrink-0" onClick={add}>
-            <PlusIcon />Add
+            <PlusIcon />{t("commit.add")}
           </Button>
           {failed !== null && <ToneNote tone="warn" role="status" data-slot="test-status" className="basis-full">{failed}</ToneNote>}
         </Toolbar>
@@ -555,15 +556,15 @@ function Lists({ view }: { view: View }) {
           <SearchLine>
             {test !== null && matched !== null && <TestNote host={test.normalized} matched={matched} />}
             <Button type="button" size="sm" variant="outline" onClick={() => { setForcedTest(null); searchControl.current?.focus({ preventScroll: true }) }}>
-              Filter by name
+              {t("lists.filterByName")}
             </Button>
           </SearchLine>
         ) : test !== null && matched !== null && <SearchLine><TestNote host={test.normalized} matched={matched} /></SearchLine>}
         {nameCollision && !destination && (
           <SearchLine role="status" data-slot="name-filter-note">
-            <span>Filtered by name</span>
+            <span>{t("lists.filteredByName")}</span>
             <Button type="button" size="sm" variant="outline" onClick={() => { setForcedTest(typed); searchControl.current?.focus({ preventScroll: true }) }}>
-              Test <span className="font-mono">{typed}</span> as {looksLikeAddress(typed) ? "IP" : "domain"}
+              {t("lists.testPrefix")}<span className="font-mono">{typed}</span>{t("lists.testAsSuffix", { kind: looksLikeAddress(typed) ? t("lists.testAsIp") : t("lists.testAsDomain") })}
             </Button>
           </SearchLine>
         )}
