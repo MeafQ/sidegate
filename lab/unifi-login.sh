@@ -69,6 +69,10 @@ unifi_auth_location() {
       default_type application/json;
       return 403 '{"error":{"code":403,"message":"Forbidden"}}';
     }
+    location = /login {
+      default_type text/html;
+      return 200 '<!doctype html><html><body><div id="portal-root"></div></body></html>';
+    }
 CONF
 }
 

@@ -40,7 +40,10 @@ const tile = (name) => board().getByRole("group", { name, exact: true })
 const addSlot = () => board().getByRole("button", { name: "Add client", exact: true })
 
 const failure = await page.goto(URL_)
-check(failure.status() === 401, `with no login nginx answers ${failure.status()}`)
+const landed = new URL(page.url())
+const bounced = await page.content()
+check(failure.status() === 200 && landed.pathname === "/login" && landed.searchParams.get("redirect") === new URL(URL_).pathname && bounced.includes("sidegate:bounce"),
+  `with no login a browser redirects to ${landed.pathname}${landed.search} (${failure.status()}) with bounce script`)
 await context.addCookies([{ name: "UNIFI_TOKEN", value: "lab-login", url: URL_ }])
 
 const cdp = await context.newCDPSession(page)
@@ -365,7 +368,7 @@ const scenarios = {
   async group(s) {
     await go("servers")
     await navRow("Lab servers").click()
-    await page.locator("tbody tr td[data-col=usedBy]").getByRole("link", { name: /EU$/ }).first().waitFor({ timeout: 30_000 })
+    await page.locator("tbody tr td[data-col=usedBy]").getByRole("button", { name: /\bEU\b/ }).first().waitFor({ timeout: 30_000 })
     pass("the group's table says which server EU is on through it")
     await editChip("Name matches")
     await textChip("Name matches").fill("(good|bad)-[A-C]")

@@ -192,16 +192,16 @@ step_csrf() {
   local unifi daemon other sent
   write() {
     local out; out=$(curl -s -m 10 -o /tmp/lab-csrf.json -w '%{http_code}' -X DELETE -H "$LOGIN" -H "Idempotency-Key: lab-csrf-$RANDOM$RANDOM" "$@" "$URL${BASE_PATH}api/sources/lab-none")
-    echo "$out $(jq -r 'if .kind then "daemon:" + .kind elif .error then "unifi" else "other" end' /tmp/lab-csrf.json 2>/dev/null || echo other)"
+    echo "$out $(jq -r 'if .kind then "daemon:" + .kind else "nginx" end' /tmp/lab-csrf.json 2>/dev/null || echo nginx)"
   }
   unifi=$(unifi_token "$LOGIN" "$URL${BASE_PATH}api/state")
   expect "a read's answer hands out UniFi's token" "$([ -n "$unifi" ] && echo yes || echo no)" yes
   expect "a second read's, on the cached login, hands out the same" "$(unifi_token "$LOGIN" "$URL${BASE_PATH}api/state")" "$unifi"
   other=$(unifi_token "Cookie: UNIFI_TOKEN=lab-login-other" "$URL${BASE_PATH}api/state")
   daemon=$(curl -s -H "$LOGIN" "$URL${BASE_PATH}api/session" | jq -r .csrf)
-  expect "a write with no UniFi token, at nginx" "$(write -H "$CSRF_HEADER: $daemon")" "403 unifi"
-  expect "a write with the daemon's token where UniFi reads its own, at nginx" "$(write -H "X-Csrf-Token: $daemon")" "403 unifi"
-  expect "a write with another login's UniFi token, at nginx" "$(write -H "X-Csrf-Token: $other" -H "$CSRF_HEADER: $daemon")" "403 unifi"
+  expect "a write with no UniFi token, at nginx" "$(write -H "$CSRF_HEADER: $daemon")" "403 nginx"
+  expect "a write with the daemon's token where UniFi reads its own, at nginx" "$(write -H "X-Csrf-Token: $daemon")" "403 nginx"
+  expect "a write with another login's UniFi token, at nginx" "$(write -H "X-Csrf-Token: $other" -H "$CSRF_HEADER: $daemon")" "403 nginx"
   expect "a write with UniFi's token and not the daemon's, at the daemon" "$(write -H "X-Csrf-Token: $unifi")" "403 daemon:csrf"
   expect "a write with both, past both checks" "$(write -H "X-Csrf-Token: $unifi" -H "$CSRF_HEADER: $daemon")" "404 daemon:validation"
   sent=$(curl -s -H "$LOGIN" -H "X-Csrf-Token: $unifi" "$URL/echo/x")
