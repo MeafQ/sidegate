@@ -18,7 +18,7 @@ import { t, tp } from "@/lib/i18n"
 import { useLocale } from "@/lib/use-locale"
 import { feedOrder } from "@/lib/outbound"
 import { useServerIndex } from "@/lib/queries"
-import { groupsByHome, sectionsOf, type Section } from "@/lib/sections"
+import { multiHomes, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, RuleId, ServerView, SlotView, SourceView, View } from "@/lib/schema"
 import { carryExit, carryName, clientUse, defaultRoute, poolUse, routesOf, routeUse, ruleNumber, type Carry } from "@/lib/slots"
 import { cn } from "@/lib/utils"
@@ -249,15 +249,17 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     box.tick(s)
   }))
   const active = here && inUseThrough(here, view.slots, view.routes)
-  const grouped = useMemo(() => ofSource && groupsByHome(pool), [ofSource, pool])
-  const sections = useMemo<Section[] | null>(() => (grouped && source && visible.length > 0 ? sectionsOf(visible, source) : null), [grouped, source, visible])
+  const multi = useMemo(() => multiHomes(pool), [pool])
+  const grouped = ofSource && multi.size > 0
+  const sections = useMemo<Section[] | null>(() => (grouped && source && visible.length > 0 ? sectionsOf(visible, source, multi) : null), [grouped, source, visible, multi])
   /* Each config heading's servers, all of them whatever the search shows. */
-  const headed = useMemo(() => new Map(grouped && source ? sectionsOf(pool, source).flatMap((s) => (s.heading.kind === "config" ? [[s.heading.key as string, s.rows.length] as const] : [])) : []), [grouped, source, pool])
+  const headed = useMemo(() => new Map(grouped && source ? sectionsOf(pool, source, multi).flatMap((s) => (s.heading.kind === "config" ? [[s.heading.key as string, s.rows.length] as const] : [])) : []), [grouped, source, pool, multi])
   const unheaded = skipped ? [...skipped.loose, ...[...skipped.byConfig].flatMap(([key, entries]) => (headed.has(key) ? [] : entries))] : []
   const row = (server: ServerView) => {
     const busy = box?.busy(server)
+    const inMulti = server.home !== null && multi.has(server.home)
     return (
-      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && server.home !== null} uses={uses.get(server.id) ?? NO_CARRIES} inUse={active?.has(server.id) ?? false}
+      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && inMulti} soleInHome={server.home !== null && !inMulti} uses={uses.get(server.id) ?? NO_CARRIES} inUse={active?.has(server.id) ?? false}
         ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} edit={edit} />
     )
   }

@@ -22,6 +22,7 @@ import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
 import { exitServers, exitWords, poolKind, routeTroubles, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
+import { multiHomes } from "@/lib/sections"
 import { cn } from "@/lib/utils"
 
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
@@ -211,17 +212,21 @@ const optionKeywords = (server: ServerView, source: string) => [server.label, so
 
 /** A server as the menu lists it: its dot, its flag, its name and source on one line, or up to two in the menu a phone gets, the
  * source giving way first and both whole on hover, and what the menu puts at its end (Ping/Offline + Stability), level with the first line. */
-function ServerOption({ server, source, chosen = false, children, ...item }: {
-  server: ServerView; source: string; chosen?: boolean; children: ReactNode
+function ServerOption({ server, source, chosen = false, soleInHome = false, children, ...item }: {
+  server: ServerView; source: string; chosen?: boolean; soleInHome?: boolean; children: ReactNode
 } & Omit<ComponentProps<typeof PickerItem>, "value" | "keywords" | "children" | "className" | "current" | "lead" | "aside">) {
+  const dropProxy = soleInHome && server.name?.remarks && server.name.tag?.toLowerCase() === "proxy"
+  const numbered = server.number === null ? "" : ` ${server.number}`
+  const display = dropProxy ? `${server.name!.remarks}${numbered}` : server.label
   return (
     <PickerItem current={chosen} className="items-start" value={optionValue(server)} keywords={optionKeywords(server, source)} lead={<RatingDot server={server} />} aside={children} {...item}>
       <span className="flex h-[1.625em] shrink-0 items-center"><Flag code={server.country.code} /></span>
       {/* The source truncates first, as a provider's name is wider than its server's remarks in a narrow menu. */}
-      <span className="flex min-w-0 flex-1 items-baseline @max-[24rem]/menu:block @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]" title={`${server.label} · ${source}`}>
+      <span className="flex min-w-0 flex-1 items-baseline @max-[24rem]/menu:block @max-[24rem]/menu:line-clamp-2 @max-[24rem]/menu:[overflow-wrap:anywhere]" title={`${display} · ${source}`}>
         <span data-slot="option-name" className="min-w-0 shrink-0 @max-[24rem]/menu:shrink">
-          {server.name?.remarks && server.name.tag
-            ? <>{server.name.remarks}<Quiet> · {server.name.tag}</Quiet>{server.number === null ? "" : ` ${server.number}`}</>
+          {dropProxy ? display
+            : server.name?.remarks && server.name.tag
+            ? <>{server.name.remarks}<Quiet> · {server.name.tag}</Quiet>{numbered}</>
             : server.label}
         </span>
         {/* Cut by overflow alone: truncate's nowrap would drop the space before the dot. */}
@@ -292,6 +297,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   const { held, setHighlighted } = cards
   const [showAll, setShowAll] = useState(false)
   const listed = useMemo(() => exitServers(servers.values()), [servers])
+  const multi = useMemo(() => multiHomes(listed), [listed])
   const kept = (exit: Exit) => !exclude?.(exit)
   const splitRows = allowRoute ? routes.filter((sr) => kept({ kind: "route", route: sr.id })) : []
   const sourceRows = rows.flatMap((r) => (r.kind === "source" && sources.some((x) => x.id === r.source.id) && kept({ kind: "source", source: r.source.id }) ? [r] : []))
@@ -351,7 +357,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
       {offered.length > 0 && (
         <CommandGroup heading={<Head title={t("exit.singleServers")} />}>
           {drawn.map((s) => (
-            <ServerOption key={s.id} server={s} source={sourceName(s)} chosen={value?.kind === "server" && value.server === s.id} disabled={serverStanding(s) === "unsupported"} onSelect={() => pick({ kind: "server", server: s.id })}>
+            <ServerOption key={s.id} server={s} source={sourceName(s)} chosen={value?.kind === "server" && value.server === s.id} soleInHome={s.home !== null && !multi.has(s.home)} disabled={serverStanding(s) === "unsupported"} onSelect={() => pick({ kind: "server", server: s.id })}>
               {serverStanding(s) !== "usable" ? <Quiet>{STANDING_WORDS[serverStanding(s)]}</Quiet> : (
                 <>
                   {s.udp === "failed" && <Quiet className="shrink-0">{t("server.udpFailed")}</Quiet>}

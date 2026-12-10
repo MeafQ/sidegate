@@ -27,9 +27,14 @@ describe("a source's sections", () => {
     assert.deepEqual(shape(sectionsOf([at("origin", 2), at("proxy", 1)], source)), [["Sweden", ["proxy", "origin"]]])
   })
 
-  test("leave out a section with no row, and put a home the feed no longer lists after the rest, by the name it was seen by", () => {
-    const rows = [server("gone", "old", [["old", "Norway"]]), server("se-1", "se")]
-    assert.deepEqual(shape(sectionsOf(rows, source)), [["Sweden", ["se-1"]], ["Norway", ["gone"]]])
+  test("leave out a section with no row, keep single-server configs ungrouped, and put a multi-server home the feed no longer lists after the rest", () => {
+    const rows = [server("gone-1", "old", [["old", "Norway"]]), server("gone-2", "old", [["old", "Norway"]]), server("se-1", "se")]
+    assert.deepEqual(shape(sectionsOf(rows, source)), [["Norway", ["gone-1", "gone-2"]], ["name only", ["se-1"]]])
     assert.deepEqual(sectionsOf([], source), [])
+  })
+
+  test("only group configs with multiple outbounds, leaving single-outbound configs unheaded", () => {
+    const rows = [server("de-1", "de"), server("de-2", "de"), server("se-1", "se"), server("loose", null)]
+    assert.deepEqual(shape(sectionsOf(rows, source)), [["Germany", ["de-1", "de-2"]], ["name only", ["se-1", "loose"]]])
   })
 })

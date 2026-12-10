@@ -110,8 +110,10 @@ type Row = {
   sources: readonly SourceView[]
   /** When the page drew, which the Stability cells read. */
   now: number
-  /** It sits under its home config's heading, so its name is its tag alone. */
+  /** It sits under its multi-server home config's heading, so its name is its tag alone. */
   underHome: boolean
+  /** Its home config holds only this one server, so a generic "proxy" tag adds nothing after its remarks. */
+  soleInHome: boolean
   /** The routes it carries, the same array while they say the same. */
   uses: readonly Carry[]
   /** A slot uses it right now through the tab's own source or group. */
@@ -276,12 +278,13 @@ function StatusCell({ server, r }: { server: ServerView; r: Row }) {
   )
 }
 
-/** A name as its feed gives it: the home's remarks with "· tag" muted, as Protocol draws its transport, or under the home's heading
- * the tag alone. A name of one part, or none, is the label. */
-function NameWords({ server, underHome }: { server: ServerView; underHome: boolean }) {
+/** A name as its feed gives it: under a multi-server home's heading, the tag alone; for a single-outbound config with a generic
+ * "proxy" tag, the remarks alone; otherwise the remarks with "· tag" muted, as Protocol draws its transport. */
+function NameWords({ server, underHome, soleInHome }: { server: ServerView; underHome: boolean; soleInHome: boolean }) {
   const { name, number, label } = server
   const numbered = number === null ? "" : ` ${number}`
   if (underHome && name?.tag) return <>{name.tag}{numbered}</>
+  if (soleInHome && name?.remarks && name.tag?.toLowerCase() === "proxy") return <>{name.remarks}{numbered}</>
   if (name?.remarks && name.tag) return <>{name.remarks}<Quiet> · {name.tag}</Quiet>{numbered}</>
   return label
 }
@@ -294,12 +297,12 @@ const isOffline = (server: ServerView) => rate(server).rating === "bad"
  * underline, reserving underlines for page navigation links). */
 function NameCell({ server, r }: { server: ServerView; r: Row }) {
   const words = [STANDING_WORDS[serverStanding(server)], server.udp === "failed" ? t("server.udpFailed") : null].filter((w) => w !== null)
-  const { underHome } = r
+  const { underHome, soleInHome } = r
   return (
     <span className="flex min-w-0 items-center gap-2">
       <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => r.open(server, e.currentTarget)}
         className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-md px-1 text-left transition-colors outline-none")}>
-        <span className="block truncate"><NameWords server={server} underHome={underHome} /></span>
+        <span className="block truncate"><NameWords server={server} underHome={underHome} soleInHome={soleInHome} /></span>
       </button>
       {/* The words give way first, down to nothing, so the name keeps a readable width on a phone. */}
       {words.length > 0 && (
@@ -370,7 +373,7 @@ export const COLUMNS: Column[] = [
     width: "w-7", head: "px-0.5 @max-[30rem]/main:pl-1.5", cell: "pl-1.5 pr-1.5",
     render: (s, r) => draw(COUNTRY, s.country.code ?? "", r, "sr-only") },
   { key: "name", get label() { return t("server.col.name") }, filters: [NAME], width: "w-auto", render: (s, r) => <NameCell server={s} r={r} /> },
-  { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[53rem]/main:hidden", width: "w-24 @min-[57.5rem]/main:w-28 @min-[70rem]/main:w-34",
+  { key: "source", get label() { return t("server.col.source") }, has: (t) => !t.ofSource, filters: [SOURCE], hide: "@max-[54rem]/main:hidden", width: "w-28 @min-[58rem]/main:w-36 @min-[66rem]/main:w-44 @min-[76rem]/main:w-52",
     cell: "text-muted-foreground", render: (s, r) => <SourceCell id={s.source} sources={r.sources} /> },
   /* Protocol stays visible across all desktop and tablet widths; only narrow phone widths hide it (still filterable via + Filter). */
   { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[31.375rem]/main:hidden", width: "w-27", head: "pr-1",

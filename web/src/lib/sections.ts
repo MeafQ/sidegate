@@ -3,21 +3,28 @@ import type { LineageId, ServerView, SourceView } from "./schema.ts"
 /** Rows under one heading of a source's table: a home config's remarks, or "Other servers" for the servers no config is home to. */
 export type Section = { heading: { kind: "config"; key: LineageId; name: string } | { kind: "nameOnly" }; rows: ServerView[] }
 
-/** Whether a source's table groups its rows by home: when some config is home to more than one of its servers. */
-export function groupsByHome(servers: readonly ServerView[]): boolean {
-  const homed = servers.flatMap((s) => (s.home === null ? [] : [s.home]))
-  return new Set(homed).size < homed.length
+/** Home configs that hold more than one server in `servers`. Only these get a section heading on a source's tab. */
+export function multiHomes(servers: readonly ServerView[]): Set<LineageId> {
+  const counts = new Map<LineageId, number>()
+  for (const s of servers) if (s.home !== null) counts.set(s.home, (counts.get(s.home) ?? 0) + 1)
+  return new Set([...counts].flatMap(([k, n]) => (n > 1 ? [k] : [])))
 }
 
-/** Rows under their home configs in feed order, each config's as it lists them, then the servers with no home in the order given.
- * A home the feed no longer lists, a missing server's, follows the ones it does, under the name the server last saw it by. A section
- * with no row is left out. */
-export function sectionsOf(rows: readonly ServerView[], source: Pick<SourceView, "feed">): Section[] {
+/** Whether a source's table groups its rows by home: when some config is home to more than one of its servers. */
+export function groupsByHome(servers: readonly ServerView[]): boolean {
+  return multiHomes(servers).size > 0
+}
+
+/** Rows under their multi-server home configs in feed order, each config's as it lists them, then single-server configs and
+ * unhomed servers in feed order under "Other servers". A home the feed no longer lists, a missing server's, follows the ones
+ * it does, under the name the server last saw it by. A section with no row is left out. */
+export function sectionsOf(rows: readonly ServerView[], source: Pick<SourceView, "feed">, groupedHomes?: ReadonlySet<LineageId>): Section[] {
   const configs = new Map((source.feed?.configs ?? []).flatMap((c) => (c.key === null ? [] : [[c.key as string, { name: c.name, place: c.place }]])))
+  const multi = groupedHomes ?? multiHomes(rows)
   const homes = new Map<string, Section>()
   const nameOnly: Section = { heading: { kind: "nameOnly" }, rows: [] }
   for (const s of rows) {
-    if (s.home === null) {
+    if (s.home === null || !multi.has(s.home)) {
       nameOnly.rows.push(s)
       continue
     }

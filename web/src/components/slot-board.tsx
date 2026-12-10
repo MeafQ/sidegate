@@ -424,6 +424,7 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
   const splitId = slot.exit.kind === "route" ? slot.exit.route : null
   const client = clientLine(slot, view.unifiTrouble)
   const [open, setOpen] = useState(false)
+  const openedByPointer = useRef(false)
   if (out === "exit") return <Pending words={t("common.switchingEllipsis")} />
   if (client !== null || splitId === null) {
     const resolved = { ...slot, exit: slotDefaultExit(slot, view.routes) }
@@ -459,6 +460,8 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" data-slot="route-state"
           aria-label={t("slots.routingStatusFor", { spoken, name: slot.name })}
+          onPointerDown={() => { openedByPointer.current = true }}
+          onKeyDown={() => { openedByPointer.current = false }}
           className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
           {/* Visible text leads the accessible name (WCAG 2.5.3). */}
           <span aria-hidden className="contents">
@@ -483,7 +486,14 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
           <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0">
+      <PopoverContent align="start" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+        onOpenAutoFocus={(e) => {
+          /* Skip Radix's programmatic focus on mouse/touch opens so the scrollable list never flashes an unwanted focus ring. */
+          if (openedByPointer.current) {
+            e.preventDefault()
+            openedByPointer.current = false
+          }
+        }}>
         <RouteRows slot={slot} rows={routeRows(slot, view)} name={name} view={view} servers={servers} onClose={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
