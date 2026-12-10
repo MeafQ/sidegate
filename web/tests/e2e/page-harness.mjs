@@ -150,7 +150,7 @@ export const tableNow = () => {
   const seen = (chip) => {
     const copy = chip.cloneNode(true)
     copy.querySelectorAll(".sr-only").forEach((e) => e.remove())
-    copy.querySelectorAll("[data-facet=box] > [aria-hidden]").forEach((mark) => mark.replaceWith(mark.querySelector("svg") ? "☑" : "☐"))
+    copy.querySelectorAll("[data-facet=box] > [aria-hidden]").forEach((mark) => mark.replaceWith(mark.querySelector("svg") ? "☑ " : "☐ "))
     return copy.textContent.replace(/\s+/g, " ").trim()
   }
   const chips = [...document.querySelectorAll('[aria-label="Filters"] > [aria-label$=" filter"]')].map(seen)

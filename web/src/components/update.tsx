@@ -17,10 +17,10 @@ import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
 import { useCheck, useUpdate } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
-/** A newer release is offered, on what leads to it: the picture Update's button has, in its ink. The primary means a press and
- * what is chosen, so a notice never takes it and never reads as the page that is open. */
+/** A newer release is offered, on what leads to it: the picture Update's button has, in brand purple so an available release
+ * stands out clearly without reading as an error, warning, or live status dot. */
 export const UpdateMark = ({ version, className }: { version: string; className?: string }) =>
-  <CircleArrowUpIcon role="img" aria-label={`Update to ${version}`} className={cn("text-foreground size-3.5 shrink-0", className)} />
+  <CircleArrowUpIcon role="img" aria-label={`Update to ${version}`} className={cn("text-brand size-3.5 shrink-0", className)} />
 
 /** A version's place while what says it is on its way. */
 export const VersionWaiting = () => <span className="flex h-[1.625em] items-center"><Skeleton className="h-2 w-12 rounded-full" /></span>

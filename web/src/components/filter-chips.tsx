@@ -221,7 +221,7 @@ const oneDrawing = (field: Extract<FilterField, { kind: "one" }>): Drawing => {
 /** What a chip says: a pattern as the regex it is, a set as its values drawn, a one as its value's words. */
 function readout(field: FilterField, side?: Side): ReactNode {
   if (field.kind === "pattern") return <><span className="text-muted-foreground">{field.label} {SIDE_WORDS[side as Side]}</span> <span className="font-mono">{field.value[side as Side]}</span></>
-  if (field.kind === "one") return <><span className="text-muted-foreground">{field.label} is</span> {oneDrawing(field).words}</>
+  if (field.kind === "one") return <Drawn facet={field.key} drawing={oneDrawing(field)} />
   const preset = field.presets && matchedRegion(field.value.values)
   if (preset) return <><span className="text-muted-foreground">{field.label} {verbOf(field.value)}</span> {preset.label}</>
   const chosen = field.value.values.map((v) => <Drawn key={v} facet={field.key} drawing={field.options.find((x) => x.value === v)?.drawing ?? { words: "Removed" }} />)
@@ -294,7 +294,7 @@ export function FilterLine({ search, fields, end, filterRef }: { search: ReactNo
         return (
           <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={`${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter`}>
             <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${chip.field.label} is ${oneDrawing(chip.field).words}` : ""}`}>
+              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={`Edit ${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""} filter${chip.field.kind === "one" ? `, ${oneDrawing(chip.field).words}` : ""}`}>
                 <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
               </Button>
             </EditorPopover>

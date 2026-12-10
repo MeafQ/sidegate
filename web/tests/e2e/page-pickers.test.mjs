@@ -166,9 +166,9 @@ describe("a picker", () => {
       await page.keyboard.press("ArrowRight")
       await until(async () => /^Not selected \(\d+\)$/.test(await activeLabel(page)), "an arrow moves to the other choice")
       await page.keyboard.press("Space")
-      await until(async () => (await tableOf(page)).chips[0] === "Selection is Not selected", "Space chooses it")
+      await until(async () => (await tableOf(page)).chips[0] === "☐ Not selected", "Space chooses it")
       await page.keyboard.press("Space")
-      await until(async () => (await tableOf(page)).chips.every((c) => !c.startsWith("Selection is")), "Space again unsets it")
+      await until(async () => (await tableOf(page)).chips.every((c) => !/^(☑|☐) /.test(c)), "Space again unsets it")
       assert.equal(await dialog.getByRole("combobox").count(), 0, "no search")
     } finally {
       await close()
