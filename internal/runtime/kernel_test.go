@@ -267,6 +267,73 @@ COMMIT
 	}
 }
 
+// UniFi's mangle OUTPUT ORs WAN-failover bits into a new outbound packet's mark before filter OUTPUT, so
+// markGuard matches only the low 16 bits, and writes the match as iptables-save prints it back.
+func TestMarkGuardMatchesLowBitsAndReadsBackFromSave(t *testing.T) {
+	spec := (&kernel{}).render(kernelWant{core: true})
+	v4 := []string{
+		"-A sidegate-output -o lo -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -m mark --mark 0x1fe/0xffff -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 0.0.0.0/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 10.0.0.0/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 100.64.0.0/10 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 127.0.0.0/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 169.254.0.0/16 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 172.16.0.0/12 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 192.168.0.0/16 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 224.0.0.0/4 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 240.0.0.0/4 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+	}
+	v6 := []string{
+		"-A sidegate-output -o lo -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -m mark --mark 0x1fe/0xffff -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d ::1/128 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d fc00::/7 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d fe80::/10 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d ff00::/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
+	}
+	if !slices.Equal(spec.chains[outputV4], v4) {
+		t.Errorf("IPv4 guard\n%s\nwant\n%s", strings.Join(spec.chains[outputV4], "\n"), strings.Join(v4, "\n"))
+	}
+	if !slices.Equal(spec.chains[outputV6], v6) {
+		t.Errorf("IPv6 guard\n%s\nwant\n%s", strings.Join(spec.chains[outputV6], "\n"), strings.Join(v6, "\n"))
+	}
+
+	// What the gateway's -save tools print, UniFi's failover mark beside ours, reads back as rendered.
+	have := observed(spec)
+	for tool, save := range map[string]string{
+		"iptables": `*mangle
+:OUTPUT ACCEPT [0:0]
+:UBIOS_WF_OUT_JUMP - [0:0]
+-A OUTPUT -j UBIOS_WF_OUT_JUMP
+-A UBIOS_WF_OUT_JUMP -m conntrack --ctstate NEW -j MARK --set-xmark 0x21940000/0x3ffe0000
+COMMIT
+*filter
+:OUTPUT ACCEPT [0:0]
+:sidegate-output - [0:0]
+-A OUTPUT -j sidegate-output
+` + strings.Join(v4, "\n") + "\nCOMMIT\n",
+		"ip6tables": `*filter
+:OUTPUT ACCEPT [0:0]
+:sidegate-output - [0:0]
+-A OUTPUT -j sidegate-output
+` + strings.Join(v6, "\n") + "\nCOMMIT\n",
+	} {
+		chains, _ := parseSave([]byte(save), tool)
+		if len(chains) != 1 {
+			t.Fatalf("%s-save read as %v, want sidegate-output alone", tool, chains)
+		}
+		for ref, lines := range chains {
+			have.chains[ref] = lines
+		}
+	}
+	for _, c := range diff(spec, have) {
+		if c.kind == chainWrite {
+			t.Errorf("a saved guard reads back changed: %s", c)
+		}
+	}
+}
+
 func TestParseRulesKeepsOurPreferencesNormalized(t *testing.T) {
 	out := "0:\tfrom all lookup 255\n99:\tfrom all fwmark 0x169 lookup 100\n100:\tfrom all iif pxa3 [detached] 7\n32766:\tfrom all lookup 254\n"
 	got, err := parseRules([]byte(out))

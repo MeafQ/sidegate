@@ -47,11 +47,16 @@ const (
 	// route marks or the 0x10000 kill-switch bit.
 	tproxyMark = 0x169
 	// feedMark and pastedMark are the SO_MARK on every socket the core opens to a server, a feed's or one
-	// the owner pasted, and the kernel filters by them after DNS (markGuard). They are full-mask values
-	// like tproxyMark, past every slot's flowMark and clear of UniFi's route marks and kill-switch bit, so
-	// these sockets route as unmarked ones do.
-	feedMark    = 0x1fe
-	pastedMark  = 0x1ff
+	// the owner pasted, and the kernel filters by them after DNS (markGuard). They sit in the low 16 bits,
+	// past every slot's flowMark and clear of UniFi's route marks and kill-switch bit, so these sockets
+	// route as unmarked ones do. markGuard matches them under markMask, since UniFi's mangle OUTPUT ORs its
+	// own bits above them before filter OUTPUT sees the packet.
+	feedMark   = 0x1fe
+	pastedMark = 0x1ff
+	// markMask is the low 16 bits markGuard compares. UniFi's mangle OUTPUT (UBIOS_WF_OUT_JUMP) sets
+	// WAN-failover bits under 0x3ffe0000 and route marks under 0xff0000 on a new outbound packet, so a
+	// feedMark socket's packet reaches filter OUTPUT as 0x219401fe, which a full-mask 0x1fe misses.
+	markMask    = 0xffff
 	localTable  = 100
 	markPref    = 99
 	ingressPref = 100 // Unmarked packets from a pxa link: unreachable, never WAN.
@@ -296,14 +301,15 @@ func controlPorts(slots []plumbing) string {
 // address: a hostname resolving to loopback or the LAN is judged where it lands. A feed's server reaches
 // only public addresses, never the gateway, its networks, link-local or multicast. A server the owner
 // pasted may be on the LAN, so it is kept only from the core's own listeners. The core's DNS sockets
-// carry no mark and resolve as before.
+// carry no mark and resolve as before. Marks match under markMask, written as iptables-save prints a
+// masked mark, so the chain reads back as written.
 func markGuard(tool string, slots []plumbing) []string {
 	private, reject := []string{"::1/128", "fc00::/7", "fe80::/10", "ff00::/8"}, "icmp6-port-unreachable"
 	if tool == "iptables" {
 		private, reject = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
 			"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"}, "icmp-port-unreachable"
 	}
-	feed, pasted := fmt.Sprintf("-m mark --mark %#x", feedMark), fmt.Sprintf("-m mark --mark %#x", pastedMark)
+	feed, pasted := markMatch(feedMark), markMatch(pastedMark)
 	refuse := " -j REJECT --reject-with " + reject
 	lines := []string{
 		"-A sidegate-output -o lo " + feed + refuse,
@@ -318,6 +324,9 @@ func markGuard(tool string, slots []plumbing) []string {
 	}
 	return lines
 }
+
+// markMatch is the match on mark's low 16 bits, as iptables-save prints it.
+func markMatch(mark uint32) string { return fmt.Sprintf("-m mark --mark %#x/%#x", mark, markMask) }
 
 type changeKind uint8
 

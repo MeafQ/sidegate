@@ -160,12 +160,12 @@ func TestB05FeedAndPastedHopsDialWithTwoMarksClearOfEveryOther(t *testing.T) {
 		t.Fatalf("one mark %#x for feed and pasted servers", feedMark)
 	}
 	for _, mark := range []uint32{feedMark, pastedMark} {
-		if mark == 0 || mark == tproxyMark || mark&(0x7e0000|0x10000) != 0 {
-			t.Errorf("mark %#x is zero, tproxyMark, or overlaps UniFi's route marks", mark)
+		if mark == 0 || mark&^markMask != 0 || mark == tproxyMark&markMask {
+			t.Errorf("mark %#x is zero, beyond markMask, or tproxyMark under it", mark)
 		}
 		for o := uint8(1); o <= domain.MaxSlots; o++ {
-			if mark == flowMark(domain.Allocation{Ordinal: o}) {
-				t.Errorf("mark %#x is slot %d's flowMark", mark, o)
+			if mark == flowMark(domain.Allocation{Ordinal: o})&markMask {
+				t.Errorf("mark %#x is slot %d's flowMark under markMask", mark, o)
 			}
 		}
 	}
@@ -238,7 +238,7 @@ func TestB05EgressRulesForFeedAndPastedMarks(t *testing.T) {
 		slots: []plumbing{{Slot: slot.ID, Allocation: slot.Allocation, HostKey: domain.NewSecret("host"), Open: true}},
 		core:  true,
 	})
-	feed, pasted := fmt.Sprintf("-m mark --mark %#x", feedMark), fmt.Sprintf("-m mark --mark %#x", pastedMark)
+	feed, pasted := "-m mark --mark 0x1fe/0xffff", "-m mark --mark 0x1ff/0xffff"
 	v4 := "-j REJECT --reject-with icmp-port-unreachable"
 	v6 := "-j REJECT --reject-with icmp6-port-unreachable"
 	wantV4 := []string{
