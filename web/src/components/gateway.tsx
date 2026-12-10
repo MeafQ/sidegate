@@ -230,7 +230,7 @@ function OsStatus({ gateway }: { gateway: GatewayOn }) {
       <div data-slot="os-status" className="flex flex-col items-start gap-2 @row/main:flex-row @row/main:items-center">
         <span className="flex min-w-0 flex-1 flex-col">
           <ToneNote tone="warn" role="status">{osStateWords(gateway.osStatus)}</ToneNote>
-          <Quiet>{gateway.osStatus === "missing" ? t("gateway.os.missingDesc") : t("gateway.os.restartRequiredDesc")}</Quiet>
+          {gateway.osStatus === "missing" && <Quiet>{t("gateway.os.missingDesc")}</Quiet>}
         </span>
         {gateway.osStatus === "missing" ? <Reapply gateway={gateway} /> : <RestartOs />}
       </div>
@@ -293,14 +293,12 @@ function GatewayForm({ view, onDraft }: { view: View; onDraft: (discard: (() => 
   const canSave = !empty && form.shown.exit !== null && (gateway === null || form.dirty)
   return (
     <CardContent className="flex flex-col gap-6">
-      <p className="text-muted-foreground">{t("gateway.intro")}</p>
       <Field>
         <FieldLabel>{t("gateway.exit")}</FieldLabel>
         {gateway
           ? <LiveExit gateway={gateway} view={view} servers={servers} list={list} />
           : <ExitMenu value={form.shown.exit} onChange={(exit) => form.edit({ exit })} allowRoute exclude={isBlock} routes={view.routes} lists={view.lists} slots={view.slots} busy={out}
               groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={t("gateway.exit")} className={EXIT_WIDTH} />}
-        <FieldDescription>{t("gateway.exitHelp")}</FieldDescription>
       </Field>
       <FieldSet>
         <FieldLegend variant="label">{t("gateway.services")}</FieldLegend>
