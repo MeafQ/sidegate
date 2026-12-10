@@ -2287,7 +2287,7 @@ plumbing_down() {
   done
   ip route flush table 100 proto 85 2>/dev/null
   for ref in iptables:raw:PREROUTING:sidegate-prerouting iptables:raw:OUTPUT:sidegate-output iptables:mangle:PREROUTING:sidegate-prerouting \
-    iptables:filter:INPUT:sidegate-input iptables:filter:OUTPUT:sidegate-output ip6tables:filter:INPUT:sidegate-input \
+    iptables:mangle:OUTPUT:sidegate-output iptables:filter:INPUT:sidegate-input iptables:filter:OUTPUT:sidegate-output ip6tables:filter:INPUT:sidegate-input \
     ip6tables:filter:OUTPUT:sidegate-output; do
     IFS=: read -r tool table builtin chain <<<"$ref"
     while "$tool" -t "$table" -D "$builtin" -j "$chain" 2>/dev/null; do :; done

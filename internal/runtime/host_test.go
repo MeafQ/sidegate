@@ -35,7 +35,7 @@ func TestTheHostSlotAloneHasTheSharedPlumbing(t *testing.T) {
 	if len(spec.links) != 0 {
 		t.Errorf("links %v", spec.links)
 	}
-	if !slices.Equal(spec.chains[rawPrerouting], []string{"-A sidegate-prerouting -i lo -p udp -m mark --mark 0x172/0xffff -j CT --notrack"}) ||
+	if len(spec.chains[rawPrerouting]) != 0 ||
 		!slices.Equal(spec.chains[rawOutput], []string{"-A sidegate-output -p udp -m mark --mark 0x172/0xffff -j CT --notrack"}) {
 		t.Errorf("raw PREROUTING %q, raw OUTPUT %q", spec.chains[rawPrerouting], spec.chains[rawOutput])
 	}
@@ -61,8 +61,7 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 	spec := (&kernel{}).render(kernelWant{slots: []plumbing{hostPlumbing(false)}, core: true,
 		owners: hostOwners{uids: []uint32{1000, 999}, gid: osGID}})
 	want := map[chainRef][]string{
-		rawPrerouting: {"-A sidegate-prerouting -i lo -p udp -m mark --mark 0x172/0xffff -j CT --notrack"},
-		rawOutput:     {"-A sidegate-output -p udp -m mark --mark 0x172/0xffff -j CT --notrack"},
+		rawOutput: {"-A sidegate-output -p udp -m mark --mark 0x172/0xffff -j CT --notrack"},
 		manglePrerouting: {
 			"-A sidegate-prerouting -i lo -m mark --mark 0x1fd/0xffff -m addrtype --dst-type LOCAL -j RETURN",
 			"-A sidegate-prerouting -i lo -p tcp -m mark --mark 0x1fd/0xffff -j TPROXY --on-port 12349 --on-ip 127.0.0.1 --tproxy-mark 0x169/0xffffffff",
@@ -133,16 +132,13 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 	}
 }
 
-// The core's host UDP is untracked out and back in on lo, so its full-cone replies never make a peer the
-// ORIGINAL side of a user's flow. Its TCP stays tracked. Beside pxa slots the host's run follows
-// theirs, and without the host slot raw OUTPUT is gone and raw PREROUTING holds the pxa links alone.
+// The core's host UDP is untracked in raw OUTPUT, and stays so across lo, so its full-cone replies never
+// make a peer the ORIGINAL side of a user's flow. Its TCP stays tracked. raw PREROUTING holds the pxa
+// links alone, and without the host slot raw OUTPUT is gone.
 func TestTheCoresHostUDPIsUntracked(t *testing.T) {
 	k := &kernel{}
 	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), hostPlumbing(true)}, core: true, owners: hostOwners{gid: osGID}})
-	if want := []string{
-		"-A sidegate-prerouting -i pxa1 -j CT --notrack",
-		"-A sidegate-prerouting -i lo -p udp -m mark --mark 0x172/0xffff -j CT --notrack",
-	}; !slices.Equal(spec.chains[rawPrerouting], want) {
+	if want := []string{"-A sidegate-prerouting -i pxa1 -j CT --notrack"}; !slices.Equal(spec.chains[rawPrerouting], want) {
 		t.Errorf("raw PREROUTING:\n%s", strings.Join(spec.chains[rawPrerouting], "\n"))
 	}
 	for _, ref := range []chainRef{rawPrerouting, rawOutput} {

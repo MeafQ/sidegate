@@ -379,8 +379,9 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 // entry has expired while the core's session lives on. Its forged reply from that peer, which carries
 // hostFlowMark, would then make the entry with the peer as ORIGINAL, and the user's own packets to the
 // peer would match as REPLY, never claimed or marked, and leave by the WAN. So that UDP is untracked in
-// raw OUTPUT, and again in raw PREROUTING as it comes in on lo: loopback_xmit resets the conntrack state
-// but keeps the mark. The core's TCP stays tracked: its replies ride the connection the user opened.
+// raw OUTPUT. That holds across lo too: loopback_xmit keeps the packet's conntrack state, and conntrack
+// passes an untracked packet by on the way back in. The core's TCP stays tracked: its replies ride the
+// connection the user opened.
 //
 // The core takes only IPv4, so the same users' IPv6 to a global address is refused at once, for them
 // to fall back to IPv4 rather than leave by the WAN. The ip6tables OUTPUT chain is the core's guard
@@ -388,10 +389,8 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 func hostLines(a domain.Allocation, mark string, owners hostOwners) map[chainRef][]string {
 	marked := markMatch(hostRouteMark)
 	tproxy := fmt.Sprintf("-j TPROXY --on-port %d --on-ip 127.0.0.1 --tproxy-mark %s", a.TPROXYPort, mark)
-	coreUDP := "-p udp " + markMatch(hostFlowMark) + " -j CT --notrack"
 	lines := map[chainRef][]string{
-		rawPrerouting: {"-A sidegate-prerouting -i lo " + coreUDP},
-		rawOutput:     {"-A sidegate-output " + coreUDP},
+		rawOutput: {"-A sidegate-output -p udp " + markMatch(hostFlowMark) + " -j CT --notrack"},
 		manglePrerouting: {
 			"-A sidegate-prerouting -i lo " + marked + " -m addrtype --dst-type LOCAL -j RETURN",
 			"-A sidegate-prerouting -i lo -p tcp " + marked + " " + tproxy,
