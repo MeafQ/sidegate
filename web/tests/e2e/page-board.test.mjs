@@ -995,7 +995,7 @@ describe("the board", () => {
   }
   const lineIs = (box, want) => until(async () => (await lineOf(box)) === want, want)
 
-  test("17. a chosen server waits from the click, then names it until the runtime shows it", async () => {
+  test("17. a chosen single server shows only the spinner on row 3 while switching, never duplicating the server name above it", async () => {
     daemon.set({ holdReadback: true })
     const { page, close } = await open("")
     try {
@@ -1005,11 +1005,11 @@ describe("the board", () => {
       await pickExit(page, "server:l-fra")
       await lineIs(box, "(Switching…)")
       assert.equal(requests("PUT", "api/slots/eu").length, 0, "before the daemon has the write")
-      assert.equal(await box.locator("[data-slot=slot-line] [data-slot=pending-value]").count(), 1, "a skeleton where the server will stand")
+      assert.equal(await box.locator("[data-slot=slot-line] [data-slot=pending-value]").count(), 0, "no skeleton bar where no server name will appear")
       release()
       await until(() => daemon.slot("eu").pending, "the daemon's move")
       await readsAnswered(page, "api/state")
-      assert.equal(await lineOf(box), "Frankfurt (Switching to Frankfurt)", "the old server is never shown once the move is asked for")
+      assert.equal(await lineOf(box), "(Switching to Frankfurt)", "the old server is gone and the single server name is not duplicated on row 3")
       daemon.readback("eu")
       await box.getByText("9 / 13 ms").waitFor()
       assert.doesNotMatch(await box.innerText(), /Switching|Amsterdam/)
@@ -1018,7 +1018,7 @@ describe("the board", () => {
     }
   })
 
-  test("17. a chosen source waits with no name until the daemon names a server, then that server", async () => {
+  test("17. a chosen source shows a skeleton until the daemon names a server, then settles without shifting the server name", async () => {
     daemon.set({ holdReadback: true })
     const { page, close } = await open("")
     try {
@@ -1027,10 +1027,14 @@ describe("the board", () => {
       const release = await holdWrite(page)
       await pickExit(page, "source:aurora")
       await lineIs(box, "(Switching…)")
+      assert.equal(await box.locator("[data-slot=slot-line] [data-slot=pending-value]").count(), 1, "a skeleton where the server will stand")
       release()
       await lineIs(box, "Amsterdam (Switching to Amsterdam)")
+      const before = await box.locator("[data-slot=slot-line]").getByText("Amsterdam", { exact: true }).boundingBox()
       daemon.readback("eu")
       await box.getByText("15 / 21 ms").waitFor()
+      const after = await box.locator("[data-slot=slot-line]").getByText("Amsterdam", { exact: true }).boundingBox()
+      assert.ok(Math.abs(before.x - after.x) <= 0.5 && Math.abs(before.y - after.y) <= 0.5, `server name stays put (${JSON.stringify(before)} -> ${JSON.stringify(after)})`)
       assert.equal(await box.locator("[role=status]").count(), 0, "settled, nothing waits")
     } finally {
       await close()
@@ -1088,7 +1092,7 @@ describe("the board", () => {
       release()
       await until(() => daemon.slot("eu").pending, "the daemon's move")
       await readsAnswered(page, "api/state")
-      await lineIs(box, "Frankfurt (Switching to Frankfurt)")
+      await lineIs(box, "(Switching to Frankfurt)")
       daemon.readback("eu")
       await box.getByText("9 / 13 ms").waitFor()
     } finally {
@@ -1116,7 +1120,7 @@ describe("the board", () => {
       await page.waitForTimeout(200)
       assert.equal(await page.getByRole("dialog").count(), 0, "the menu doesn't open")
       release()
-      await lineIs(box, "Frankfurt (Switching to Frankfurt)")
+      await lineIs(box, "(Switching to Frankfurt)")
       assert.equal(await select.getAttribute("aria-disabled"), null, "answered, it takes a pick again")
       assert.ok(requests("PUT", "api/slots/eu").every((r) => r.idempotencyKey === requests("PUT", "api/slots/eu")[0].idempotencyKey), "one write, under one key")
       daemon.readback("eu")

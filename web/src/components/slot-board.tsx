@@ -75,7 +75,7 @@ function TileDot({ slot, servers, connecting = false }: { slot: SlotView; server
 
 /** The tile's last line, in the state `slotLine` names. What UniFi couldn't do stands in Trouble words, with its fix where the page
  * has one, and anything else is the default route's line. */
-function SlotState({ slot, view, servers, list, out, connecting, rename }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; connecting: boolean; rename: () => void }) {
+function SlotState({ slot, view, servers, list, out, connecting, rename, shownExit = slot.exit }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; connecting: boolean; rename: () => void; shownExit?: Exit }) {
   /* Enable and Recreate are one control, the VPN Client's, bodiless, so whether its write is out is `pending`. Remove is the
    * slot's own, as its Exit and name are, so it waits on `out` with them. */
   const controls = useControls()
@@ -134,10 +134,12 @@ function SlotState({ slot, view, servers, list, out, connecting, rename }: { slo
     }
     case "creatingClient": return <Pending words={t("slots.creatingClient")} />
     case "noClient": return <Toned tone="warn" className="min-w-0 truncate">{t("slot.noClient.none")}</Toned>
-    case "connecting":
-      return <Pending words={t("slots.connectingEllipsis")} value={state.server && slot.exit.kind !== "server" ? <ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /> : undefined} />
+    case "connecting": {
+      const single = shownExit.kind === "server"
+      return <Pending words={t("slots.connectingEllipsis")} value={single ? null : state.server ? <ServerName id={state.server.id} servers={servers} sources={view.sources} withProvider={false} /> : undefined} />
+    }
     case "notConnected": return <Toned tone="warn" className="min-w-0 truncate">{t("slot.notConnected")}</Toned>
-    default: return <RouteState route={slot} line={state} view={view} servers={servers} list={list} />
+    default: return <RouteState route={slot} line={state} view={view} servers={servers} list={list} single={shownExit.kind === "server"} />
   }
 }
 
@@ -645,7 +647,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
         </ButtonGroup>
         <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
           {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />
-            : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />}
+            : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} shownExit={write.shown.exit} />}
         </div>
       </div>
     </Card>
@@ -694,7 +696,7 @@ function GatewayTile({ gateway, view, servers, list }: { gateway: GatewayOn; vie
         <div data-slot="slot-line" className={cn("flex min-h-7 items-center gap-1.5", waits && "flex-wrap gap-y-1")}>
           {words !== null ? <Toned tone="warn" className="min-w-0 truncate">{words}</Toned>
             : slot.exit.kind === "route" ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
-            : <SlotState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />}
+            : <SlotState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} shownExit={write.shown.exit} />}
           {waits && <OsFix gateway={gateway} className="ml-auto" />}
         </div>
       </div>

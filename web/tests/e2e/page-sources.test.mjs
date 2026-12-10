@@ -657,8 +657,9 @@ describe("a source's page", () => {
       assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0, "Cancel dropped the Save's Retry")
       await url.fill(MINE)
       assert.equal(await settingsDialog(page).getByText("Request timed out", { exact: true }).count(), 0)
+      const before = sent.length
       await sourceSave(page).click()
-      await until(() => sent.length === 7, "the new Save")
+      await until(() => sent.length > before, "the new Save")
       assert.notEqual(sent.at(-1).key, sent[0].key, "a new write")
     } finally {
       await close()

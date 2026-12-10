@@ -65,12 +65,13 @@ const readingOf = (route: Route, server: ServerView) => (route.leavingBy ? t("ro
  * servers it is that server's flag, name and ping; on one server it is the ping at the right (with Last active when unconfirmed),
  * both opening `ServerFact` on hover, tap or focus. An offline pool says how many of its servers are online, and an empty one says
  * No servers and opens its page. */
-export function RouteState({ route, line: state, view, servers, list }: { route: Route; line: RouteLine; view: View; servers: Servers; list: Read<unknown> }) {
+export function RouteState({ route, line: state, view, servers, list, single = route.exit.kind === "server" }: { route: Route; line: RouteLine; view: View; servers: Servers; list: Read<unknown>; single?: boolean }) {
   switch (state.kind) {
-    case "picking": return <Pending words={t("common.switchingEllipsis")} />
+    case "picking": return <Pending words={t("common.switchingEllipsis")} value={single ? null : undefined} />
     case "switching": {
       const { server, words } = state.switching
-      return <Pending words={words} value={server && <ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} />} />
+      const value = single ? null : server ? <ServerName id={server.id} servers={servers} sources={view.sources} withProvider={false} /> : undefined
+      return <Pending words={words} value={value} />
     }
     case "checking": return <Pending words={t("routeLine.checkingServers")} />
     case "ownerEmpty": {

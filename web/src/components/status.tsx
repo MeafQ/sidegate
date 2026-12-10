@@ -102,13 +102,17 @@ export function ToneNote({ tone, children, className, ...props }: { tone: Tone; 
   )
 }
 
-/** Waiting: a skeleton where a value will stand, or the value already known in muted words, and a spinner where its number goes.
- * Its sentence is its accessible name and its card, opened by hover, focus or a tap. Neither moves where motion is reduced. */
-export function Pending({ words, value, className }: { words: string; value?: ReactNode; className?: string }) {
+/** Waiting: a skeleton where a value will stand (`value === undefined`), the value already known in muted words (`value`), or nothing
+ * on the left (`value === null`, when settled text stands only on the right), and a spinner where its number goes. Its sentence is its
+ * accessible name and its card, opened by hover, focus or a tap. Uses the same row height and flex wrapper as `ACTIVE_ROW` so settling
+ * into a live server name causes no position shift. Neither moves where motion is reduced. */
+export function Pending({ words, value, className }: { words: string; value?: ReactNode | null; className?: string }) {
   return (
     <span role="status" className={cn("flex min-w-0 flex-1", className)}>
-      <Fact label={words} lines={[{ words }]} className="min-h-6 min-w-0 flex-1 flex-row items-center gap-2">
-        {value ? <Quiet className="min-w-0 truncate">{value}</Quiet> : <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full motion-reduce:animate-none" />}
+      <Fact label={words} lines={[{ words }]} className="min-h-7 min-w-0 flex-1 flex-row items-center gap-2 py-0">
+        {value === undefined
+          ? <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full motion-reduce:animate-none" />
+          : value !== null && <span className="text-muted-foreground flex min-w-0 flex-1 items-center">{value}</span>}
         <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground ml-auto size-3.5 motion-reduce:animate-none" />
       </Fact>
     </span>

@@ -1564,8 +1564,8 @@ describe("a source's heading", () => {
       assert.equal(await card(page).getByRole("link", { name: /Support/ }).getAttribute("href"), "https://support.example/help")
       assert.equal(await card(page).locator("svg.lucide-list-x").count(), 0, "no list mark")
       await page.keyboard.press("Escape")
-      assert.equal(await page.locator("tbody th", { hasText: "Amsterdam" }).locator("[data-slot=dotted]").count(), 0, "a config that skipped nothing counts its servers plainly")
-      assert.match(await page.locator("tbody th", { hasText: "Amsterdam" }).innerText(), /Amsterdam\s+1 server$/)
+      assert.equal(await page.locator("tbody th", { hasText: "Amsterdam" }).count(), 0, "a single-server config that skipped nothing renders flat with no section heading")
+      await page.locator("tbody td", { hasText: "Amsterdam" }).first().waitFor()
       const loose = page.getByRole("button", { name: /^(\d+ of )?\d+ servers?\. 2 entries skipped\. Warsaw · proxy: Insecure TLS\. Entry 9: Malformed$/ })
       /* Click/tap only: hovering opens no duplicate peek popover; clicking opens the card with Support. */
       await page.mouse.move(0, 0)
