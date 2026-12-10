@@ -109,14 +109,14 @@ func TestAStoredHomeNeedsNoName(t *testing.T) {
 // and the row's next write drops it.
 func TestAnAllocationWithItsOldPhaseLoads(t *testing.T) {
 	stored := `{"ordinal":1,"tunnel":"10.70.1.0/30","peerPort":51831,"tproxyPort":12341,"keys":{"HostPrivate":"h","ClientPrivate":"c","HostPublic":"H","ClientPublic":"C"},"networkId":"n1","phase":2}`
-	a, err := decodeAllocation([]byte(stored))
+	a, _, err := decodeAllocation([]byte(stored))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.Ordinal != 1 || a.Tunnel.String() != "10.70.1.0/30" || a.NetworkID != "n1" || a.Keys.ClientPublic != "C" {
 		t.Fatalf("read back %+v", a)
 	}
-	written, err := encodeAllocation(a)
+	written, err := encodeAllocation(a, domain.HostScope{})
 	if err != nil {
 		t.Fatal(err)
 	}

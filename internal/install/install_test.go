@@ -1014,6 +1014,29 @@ func TestUninstallKeepsTheOwnersWorkAndReportsRoutes(t *testing.T) {
 	}
 }
 
+// Uninstall takes the Gateway services exit's drop-in from unifi-core.service.d, with the directory it
+// leaves empty, and reloads systemd, restarting nothing.
+func TestUninstallRemovesTheHostDropIn(t *testing.T) {
+	r := newInstallRig(t)
+	r.mustRun(r.request(Install, r.release("one")))
+	dropIn := daemon.HostDropInPath(r.units)
+	if err := os.MkdirAll(filepath.Dir(dropIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dropIn, []byte("[Service]\nGroup=59900\nSupplementaryGroups=0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.clearCalls()
+	_, out := r.mustRun(r.request(Uninstall, ""))
+	if _, err := os.Stat(filepath.Dir(dropIn)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("unifi-core.service.d stayed: %v", err)
+	}
+	inOrder(t, r.callLog(), "systemctl disable --now sidegated.service", "systemctl daemon-reload")
+	if strings.Contains(r.callLog(), "restart unifi-core") || !strings.Contains(out, "unifi-core keeps group 59900") {
+		t.Errorf("calls:\n%s\noutput:\n%s", r.callLog(), out)
+	}
+}
+
 func TestPurgeRemovesSavedWorkAndOnlyUnroutedClients(t *testing.T) {
 	r := newInstallRig(t)
 	syncer := &lifecycleSyncer{report: unifi.Report{

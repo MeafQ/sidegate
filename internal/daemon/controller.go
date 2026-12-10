@@ -99,6 +99,8 @@ type App struct {
 	proof         []byte // Nil until the installer writes one, and then nobody is vouched for.
 	updates       *updater
 	release       *string
+	dropIn        hostDropIn    // unifi-core's drop-in for the OS tier, and what reads how it stands.
+	hostNudge     chan struct{} // Asks watchHost to read again now.
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
@@ -180,7 +182,8 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	a := &App{
 		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
 		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(), manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
-		loop: newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
+		loop:   newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
+		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
 	a.SetBuild(Build{}, nil)
 	a.control = newController(st, state, recovered, a, targetsOf(b.ProbeTargets))
@@ -260,6 +263,9 @@ func (a *App) Run(ctx context.Context) error {
 	if a.keepsNginx(ctx) {
 		start("nginx", func() error { return a.keepNginx(ctx) })
 	}
+	hostReads := make(chan hostInspection, 1)
+	c.hostReads = hostReads
+	start("host", func() error { return a.watchHost(ctx, hostReads) })
 	c.clientReports = make(chan clientReport, 1)
 	syncer := c.key.syncer
 	start("unifi", func() error { return runClients(ctx, syncer, c.syncers, c.wants, c.clientReports, time.After) })
@@ -533,6 +539,9 @@ type controller struct {
 	clientTroubles map[domain.SlotID]ClientTrouble // From the last pass that read UniFi, by the slot each client serves or served.
 	key            unifiKey
 
+	host      hostInspection      // The last read of the Gateway services exit's tiers and of unifi-core.
+	hostReads chan hostInspection // watchHost's reads.
+
 	changes      []ChangeEvent // Waiting for the publish that makes them readable.
 	seenSlots    map[domain.SlotID]string
 	seenSubs     map[domain.SourceID]string
@@ -540,6 +549,7 @@ type controller struct {
 	seenRoutes   map[domain.RouteID]string
 	seenLists    map[domain.MatchSourceID]string
 	seenBuiltIns string
+	seenGateway  string
 	seenServers  string
 	seenClients  string
 	seenSettings uint64
@@ -643,6 +653,8 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 			c.ingest(f)
 		case r := <-reports:
 			err = c.applyReport(ctx, r)
+		case seen := <-c.hostReads:
+			c.sawHost(seen)
 		case r := <-c.clientReports:
 			if r.From == c.key.syncer {
 				err = c.applyClients(ctx, r)
@@ -1107,6 +1119,7 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 	var targets []gateway.SlotTarget
 	var removals []domain.Slot
 	var key strings.Builder
+	host, _ := c.gateway()
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		row := c.state.slots[id]
 		if row.Deleting {
@@ -1132,6 +1145,7 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 			if use.Rule == "" && c.unplumbed(row) {
 				selection = domain.Closed(domain.PlumbingUnavailable)
 			}
+			selection = planHost(row, selection)
 			passage := passageOf(selection, pending, route.LastServed, c.state.owners[use.owner()].LeaveBy, row.ruled(c.world.routes))
 			prior, until, allowed := passage.Allows(selection)
 			if allowed {
@@ -1157,18 +1171,24 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 	for _, ref := range slices.SortedFunc(mapKeys(servers), compareRefs) {
 		fmt.Fprintf(&key, "server %s.%x pasted=%t\n", ref.Lineage, ref.Digest[:6], pasted[ref])
 	}
+	fmt.Fprintf(&key, "host %+v\n", host.Scope)
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan.WithPasted(pasted), key.String(), err
+	return plan.WithPasted(pasted).WithHost(host.Scope), key.String(), err
 }
 
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.
+// The host slot has no client, so it never waits on one.
 func (c *controller) unplumbed(row slotRow) bool {
-	return c.key.syncer != nil && row.Slot.Allocation.NetworkID == ""
+	return !row.isHost() && c.key.syncer != nil && row.Slot.Allocation.NetworkID == ""
 }
 
-// closes says the plan closes the slot whole: it is unplumbed, or every one of its routes is down.
+// closes says the plan closes the slot whole: it is unplumbed, or every one of its routes is down. The
+// plan never closes the host slot, whose down routes go out the WAN.
 func (c *controller) closes(row slotRow) bool {
+	if row.isHost() {
+		return false
+	}
 	return c.unplumbed(row) || !slices.ContainsFunc(row.keys(c.world.routes), func(key domain.RouteKey) bool {
 		_, down := row.route(key.Rule).Selection.Down()
 		return !down
@@ -1347,7 +1367,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 				route.LastServed = server
 			}
 			route = route.acknowledged(c.state.pendingOf(key), s.FlowsClosed)
-			if p, ok := c.state.pending[key]; ok && answers && reportsApplied(p, s.Phase, applied, closed) {
+			if p, ok := c.state.pending[key]; ok && answers && reportsApplied(p, s.Phase, applied, closed, row.isHost()) {
 				route = route.landed(p)
 				tx.Landings = append(tx.Landings, landing{Slot: key.Slot, Rule: key.Rule, Move: &p, At: now})
 				if p.AppliedAt == nil {
@@ -1451,10 +1471,15 @@ func appliedOf(s gateway.SlotReport, rule domain.RuleID) domain.Selection {
 }
 
 // reportsApplied says readback shows p's target. A closure's is a closed gate where the plan closes the
-// slot whole, or else an open one whose core drops the route. Any other's is an open gate on exactly its
-// server, the WAN or the drop.
-func reportsApplied(p domain.Switch, phase gateway.Phase, applied domain.Selection, closed bool) bool {
-	if _, down := p.To.Down(); down {
+// slot whole, or else an open one whose core drops the route; on the host slot, which fails open, it is
+// an open gate sending the route out the WAN. Any other's is an open gate on exactly its server, the WAN
+// or the drop.
+func reportsApplied(p domain.Switch, phase gateway.Phase, applied domain.Selection, closed, host bool) bool {
+	_, down := p.To.Down()
+	switch {
+	case down && host:
+		return phase == gateway.Ready && applied.IsDirect()
+	case down:
 		return closed && phase == gateway.Closed || phase == gateway.Ready && applied.IsDownBlocked()
 	}
 	return phase == gateway.Ready && applied == p.To
@@ -1675,11 +1700,15 @@ func (c *controller) publish(now time.Time) {
 	view.UniFiTrouble = c.key.shown()
 	clients := map[domain.SlotID]ClientConfig{}
 	for id, row := range c.state.slots {
+		if row.isHost() {
+			continue
+		}
 		a := row.Slot.Allocation
 		clients[id] = ClientConfig{PrivateKey: c.state.secrets[a.Keys.ClientPrivate], HostPublicKey: a.Keys.HostPublic,
 			Address: a.Tunnel.Addr().Next().Next().String(), Endpoint: fmt.Sprintf("127.0.0.1:%d", a.PeerListenPort)}
 	}
 	view.Slots = c.slotViews(now, c.world)
+	view.Gateway = c.publishedGateway(now)
 	names := sourceNames(c.state.sources, c.state.fetches)
 	for _, id := range slices.Sorted(mapKeys(c.state.sources)) {
 		source := c.state.sources[id]
@@ -1711,7 +1740,8 @@ func (c *controller) publish(now time.Time) {
 	c.noteChanges(view, now)
 }
 
-// slotViews is every slot but one being deleted, as the runtime last reported it, in ID order.
+// slotViews is every VPN Client's slot but one being deleted, as the runtime last reported it, in ID
+// order. The host slot is the view's gateway.
 func (c *controller) slotViews(now time.Time, w world) []SlotView {
 	reports := map[domain.SlotID]gateway.SlotReport{}
 	for _, s := range c.last.Slots {
@@ -1719,7 +1749,7 @@ func (c *controller) slotViews(now time.Time, w world) []SlotView {
 	}
 	views := []SlotView{}
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
-		if row := c.state.slots[id]; !row.Deleting {
+		if row := c.state.slots[id]; !row.Deleting && !row.isHost() {
 			views = append(views, c.slotView(row, c.state.owners, reports[id], now, w))
 		}
 	}

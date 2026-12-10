@@ -1,0 +1,12 @@
+{
+  "enabled": true,
+  "exit": {
+    "kind": "group",
+    "group": "mine"
+  },
+  "scope": {
+    "apps": true,
+    "protect": true,
+    "os": false
+  }
+}

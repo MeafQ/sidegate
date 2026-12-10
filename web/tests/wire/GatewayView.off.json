@@ -1,0 +1,14 @@
+{
+  "enabled": false,
+  "scope": {
+    "apps": false,
+    "protect": false,
+    "os": false
+  },
+  "available": {
+    "apps": true,
+    "protect": true,
+    "os": false
+  },
+  "osStatus": "inactive"
+}

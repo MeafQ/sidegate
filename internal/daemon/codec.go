@@ -659,21 +659,48 @@ type allocationWire struct {
 	Unrouted       bool             `json:"unrouted,omitempty"`
 }
 
-func encodeAllocation(a domain.Allocation) ([]byte, error) {
+// hostAllocationWire is the host slot's allocation: no tunnel, keys, peer port or network, only the scope
+// it takes. Its ordinal and port are domain.HostAllocation's, so neither is stored.
+type hostAllocationWire struct {
+	Host  bool      `json:"host"`
+	Scope scopeWire `json:"scope"`
+}
+
+type scopeWire struct {
+	Apps    bool `json:"apps"`
+	Protect bool `json:"protect"`
+	OS      bool `json:"os"`
+}
+
+// encodeAllocation is a slot's allocation, and with the host slot's the scope it takes, which a VPN
+// Client's has none of.
+func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, error) {
+	if a.Host {
+		return json.Marshal(hostAllocationWire{Host: true, Scope: scopeWire(scope)})
+	}
 	return json.Marshal(allocationWire{a.Ordinal, a.Tunnel.String(), a.PeerListenPort, a.TPROXYPort, a.Keys, a.NetworkID, a.Unrouted})
 }
 
-func decodeAllocation(data []byte) (domain.Allocation, error) {
+// decodeAllocation reads either. A row written before the host slot existed has no host field, so it is
+// a VPN Client's.
+func decodeAllocation(data []byte) (domain.Allocation, domain.HostScope, error) {
+	var host hostAllocationWire
+	if err := json.Unmarshal(data, &host); err != nil {
+		return domain.Allocation{}, domain.HostScope{}, err
+	}
+	if host.Host {
+		return domain.HostAllocation(), domain.HostScope(host.Scope), nil
+	}
 	var w allocationWire
 	if err := json.Unmarshal(data, &w); err != nil {
-		return domain.Allocation{}, err
+		return domain.Allocation{}, domain.HostScope{}, err
 	}
 	tunnel, err := netip.ParsePrefix(w.Tunnel)
 	if err != nil {
-		return domain.Allocation{}, err
+		return domain.Allocation{}, domain.HostScope{}, err
 	}
 	return domain.Allocation{Ordinal: w.Ordinal, Tunnel: tunnel, PeerListenPort: w.PeerListenPort, TPROXYPort: w.TPROXYPort,
-		Keys: w.Keys, NetworkID: w.NetworkID, Unrouted: w.Unrouted}, nil
+		Keys: w.Keys, NetworkID: w.NetworkID, Unrouted: w.Unrouted}, domain.HostScope{}, nil
 }
 
 type evidenceWire struct {

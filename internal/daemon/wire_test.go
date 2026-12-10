@@ -9,6 +9,8 @@ import (
 	"go/parser"
 	"go/token"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,6 +54,11 @@ func wireRig(t *testing.T) *rig {
 	ads := on("ads", domain.BlockExit())
 	ads.Inline = []string{"full:tracker.example", "192.0.2.0/24"}
 	r.putSplit("split", domain.AllExit(), on("streaming", domain.GroupExit("mine")), on("community", domain.ServerExit("d")), ads)
+	hostExit, hostScope := domain.GroupExit("mine"), domain.HostScope{Apps: true, OS: true}
+	if _, err := r.take(PutGateway{Enabled: true, Exit: &hostExit, Scope: &hostScope}); err != nil {
+		t.Fatal(err)
+	}
+	r.c.host = hostInspection{available: domain.HostScope{Apps: true, Protect: true, OS: true}, placed: true, loaded: true}
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20), r.probe("d", domain.Failed, 0))
 	r.reportApplied("block")
 	r.reportApplied("direct")
@@ -60,7 +67,8 @@ func wireRig(t *testing.T) *rig {
 	r.paste("community", "news.example\nmore.example")
 	report := gateway.Report{Generation: r.c.state.runtimeGeneration, Topology: gateway.Topology{Epoch: "e1"}, Slots: []gateway.SlotReport{{Slot: "serving", Phase: gateway.Ready,
 		Applied: r.c.state.slots["serving"].Selection, Operation: r.operation("serving"), NetworkEstablished: true, CoreEpoch: "e1"},
-		{Slot: "direct", Phase: gateway.Ready, Applied: domain.Direct(), NetworkEstablished: true, CoreEpoch: "e1"}, applied},
+		{Slot: "direct", Phase: gateway.Ready, Applied: domain.Direct(), NetworkEstablished: true, CoreEpoch: "e1"}, applied,
+		{Slot: hostSlotID, Phase: gateway.Ready, Applied: r.c.state.slots[hostSlotID].Selection, Operation: r.operation(hostSlotID), NetworkEstablished: true, CoreEpoch: "e1"}},
 		Core: gateway.CoreVersions{Release: "26.10.31", Running: "25.12.8"}}
 	if err := r.c.applyReport(t.Context(), report); err != nil {
 		t.Fatal(err)
@@ -103,6 +111,10 @@ func wireSamples(t *testing.T) map[string]any {
 	for _, b := range view.BuiltIns {
 		samples["BuiltInExitView."+string(b.ID)] = b
 	}
+	samples["GatewayView.on"] = view.Gateway
+	samples["GatewayView.off"] = GatewayView{Available: HostScopeDTO{Apps: true, Protect: true}, OSStatus: osInactive}
+	samples["GatewayInput.on"] = GatewayInputDTO{Enabled: ptr(true), Exit: &ExitDTO{Kind: "group", Group: "mine"}, Scope: &HostScopeDTO{Apps: true, Protect: true}}
+	samples["GatewayInput.off"] = GatewayInputDTO{Enabled: ptr(false)}
 
 	ms := func(n int) *time.Duration {
 		d := time.Duration(n) * time.Millisecond
@@ -489,6 +501,12 @@ func TestWireInputsAdmit(t *testing.T) {
 			back := SlotInputDTO{Name: intent.Name(), Exit: exitDTO(intent.Exit())}
 			if got := encodedSample(t, back); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
+			}
+		case GatewayInputDTO:
+			r := httptest.NewRequest(http.MethodPut, "/api/gateway", nil)
+			r.Header.Set("If-Match", `"1"`)
+			if _, refused := parsePutGateway(r, body); refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
 			}
 		case SlotEditDTO:
 			var dto SlotEditDTO

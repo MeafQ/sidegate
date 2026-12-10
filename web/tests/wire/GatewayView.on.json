@@ -1,0 +1,40 @@
+{
+  "enabled": true,
+  "scope": {
+    "apps": true,
+    "protect": false,
+    "os": true
+  },
+  "available": {
+    "apps": true,
+    "protect": true,
+    "os": true
+  },
+  "osStatus": "restartRequired",
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "gateway",
+  "version": 1,
+  "exit": {
+    "kind": "group",
+    "group": "mine"
+  },
+  "revert": null,
+  "status": "serving",
+  "downReason": null,
+  "server": "a",
+  "appliedServer": "a",
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "ready",
+    "applied": {
+      "kind": "up",
+      "server": "a"
+    },
+    "errorCode": null
+  },
+  "backups": [
+    "b"
+  ],
+  "rules": []
+}

@@ -139,6 +139,16 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		}},
 		{name: "a feed deleted", command: func() Command { return DeleteList{ID: "fetched"} }},
 		{name: "a profile deleted", command: func() Command { return DeleteList{ID: "profile"} }},
+		{name: "the gateway turned on", command: func() Command {
+			exit, scope := domain.DirectExit(), domain.HostScope{Apps: true}
+			return PutGateway{Enabled: true, Exit: &exit, Scope: &scope}
+		}},
+		{name: "the gateway switched", command: func() Command {
+			return EditGateway{Expected: slot("gateway").Slot.Version, Edit: SetSlotExit(domain.AllExit(), time.Hour)}
+		}},
+		{name: "the gateway turned off", command: func() Command {
+			return PutGateway{Expected: slot("gateway").Slot.Version}
+		}},
 		{name: "a slot deleted", command: func() Command { return DeleteSlot{ID: "lab", Expected: slot("lab").Slot.Version} }},
 		{name: "a route deleted", command: func() Command { return DeleteRoute{ID: "sr-lab", Expected: 2} }},
 		{name: "a key UniFi accepted", command: func() Command {

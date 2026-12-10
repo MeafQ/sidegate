@@ -415,11 +415,14 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		row = row.remade()
 		c.endRoutes(s, before.ruleKeys(c.world.routes))
 	} else {
+		// The host slot holds no VPN Client, so neither its allocation nor its row counts here.
 		var taken []domain.Allocation
 		for _, other := range c.state.slots {
-			taken = append(taken, other.Slot.Allocation)
+			if !other.isHost() {
+				taken = append(taken, other.Slot.Allocation)
+			}
 		}
-		if c.clientsKnown && len(c.foreign)+len(c.state.slots) >= unifi.Limit {
+		if c.clientsKnown && len(c.foreign)+len(taken) >= unifi.Limit {
 			return refuse(KindCapacity, RefusedClientsFull, "Every VPN Client UniFi allows is in use.")
 		}
 		keys, secrets, err := c.newKeys()
@@ -585,14 +588,15 @@ func (c *controller) endRoutes(s *stage, routes []domain.RouteKey) {
 // nameKey is what two names share when UniFi reads them as one.
 func nameKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
-// nameTaken says another live slot, or a UniFi network that isn't ours, has the name a key stands for.
+// nameTaken says another live VPN Client's slot, or a UniFi network that isn't ours, has the name a key
+// stands for. The host slot's name is no UniFi network's.
 // UniFi is read as of its last pass, and a race with it is the next pass's clientNameTaken.
 func (c *controller) nameTaken(id domain.SlotID, key string) bool {
 	if _, taken := c.takenNames[key]; taken {
 		return true
 	}
 	for other, row := range c.state.slots {
-		if other != id && !row.Deleting && nameKey(row.Slot.Intent.Name()) == key {
+		if other != id && !row.Deleting && !row.isHost() && nameKey(row.Slot.Intent.Name()) == key {
 			return true
 		}
 	}
@@ -655,7 +659,14 @@ func admitLeafExit(exit domain.Exit, w world, sources map[domain.SourceID]domain
 	return nil
 }
 
-func validateSlotID(id domain.SlotID) error { return validateID(string(id), "slot") }
+// validateSlotID refuses an ID no VPN Client's slot can have, the host slot's among them, so no write to
+// a slot reaches the Gateway services exit.
+func validateSlotID(id domain.SlotID) error {
+	if id == hostSlotID {
+		return refuse(KindValidation, RefusedReservedID, "The ID gateway is the Gateway services exit's.")
+	}
+	return validateID(string(id), "slot")
+}
 
 func validateID(id, noun string) error {
 	if !domain.ValidID(id) {
@@ -665,6 +676,9 @@ func validateID(id, noun string) error {
 }
 
 func (cmd DeleteSlot) perform(c *controller, s *stage) error {
+	if err := validateSlotID(cmd.ID); err != nil {
+		return err
+	}
 	row, exists := c.state.slots[cmd.ID]
 	switch {
 	case !exists || row.Deleting:
@@ -684,6 +698,9 @@ func (cmd DeleteSlot) perform(c *controller, s *stage) error {
 
 // clientOf finds a live slot whose client is in the state a command needs.
 func (c *controller) clientOf(id domain.SlotID, want ClientState, reason Reason, refusal string) (slotRow, error) {
+	if err := validateSlotID(id); err != nil {
+		return slotRow{}, err
+	}
 	row, ok := c.state.slots[id]
 	switch {
 	case !ok || row.Deleting:

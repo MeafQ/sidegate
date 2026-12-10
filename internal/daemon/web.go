@@ -254,6 +254,9 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	write("POST "+base+"api/slots/{id}/client/recreate", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return RecreateClient{ID: domain.SlotID(r.PathValue("id"))}, nil
 	})
+	mux.Handle("PUT "+base+"api/gateway", w.putGateway())
+	write("PATCH "+base+"api/gateway", parseEditGateway)
+	mux.Handle("POST "+base+"api/gateway/restart-os", w.unkeyed(http.StatusAccepted, w.restartOS))
 	mux.Handle("PUT "+base+"api/sources/{id}", w.mutation(maxSourceBody, w.parsePutSource))
 	write("DELETE "+base+"api/sources/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil

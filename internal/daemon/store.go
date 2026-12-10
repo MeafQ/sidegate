@@ -151,7 +151,13 @@ type slotRow struct {
 	// RoutingOp is the last change to what the slot's rules match, whose flows end once the whole slot
 	// reads back, and RoutingClosed the last of those the runtime reported attempting.
 	RoutingOp, RoutingClosed domain.EventID
+	// Scope is whose connections the host slot takes. A VPN Client's slot has none.
+	Scope domain.HostScope
 }
+
+// isHost says the row is the host slot's, the Gateway services exit: it takes the gateway's own
+// traffic, so it has no UniFi VPN Client, keys or tunnel, and holds none of UniFi's VPN Client slots.
+func (r slotRow) isHost() bool { return r.Slot.Allocation.Host }
 
 // deleted is the row a delete leaves. Its closure is no owner's choice, and no owner follows it. It
 // holds a route for each rule it carried, so the routes it ends at teardown are its own whatever its route
@@ -595,7 +601,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		if row.Slot.Intent, err = decodeIntent(intent); err != nil {
 			return fmt.Errorf("slot %s intent: %w", id, err)
 		}
-		if row.Slot.Allocation, err = decodeAllocation(allocation); err != nil {
+		if row.Slot.Allocation, row.Scope, err = decodeAllocation(allocation); err != nil {
 			return fmt.Errorf("slot %s allocation: %w", id, err)
 		}
 		if err := decodeCarries(carries, &row); err != nil {
@@ -861,7 +867,7 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	}
 	for _, row := range tx.Slots {
 		intent, e1 := encodeIntent(row.Slot.Intent)
-		allocation, e2 := encodeAllocation(row.Slot.Allocation)
+		allocation, e2 := encodeAllocation(row.Slot.Allocation, row.Scope)
 		carries, e3 := encodeCarries(row)
 		if jerr := errors.Join(e1, e2, e3); jerr != nil {
 			return jerr

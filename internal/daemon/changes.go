@@ -64,6 +64,19 @@ func (c *controller) noteChanges(view View, now time.Time) {
 		func(domain.RouteID) { c.change("route", "", "") })
 	c.seenLists = diffed(view.Lists, c.seenLists, func(l MatchSourceView) (domain.MatchSourceID, any) { return l.ID, l },
 		func(domain.MatchSourceID) { c.change("list", "", "") })
+	// The Gateway services exit isn't a slot of the page's, so a change to it says "gateway".
+	gatewayView := view.Gateway
+	if gatewayView.GatewaySlotView != nil {
+		shown := *gatewayView.GatewaySlotView
+		shown.Backups = slices.Sorted(slices.Values(shown.Backups))
+		gatewayView.GatewaySlotView = &shown
+	}
+	if encoded, _ := json.Marshal(gatewayView); c.seenGateway != string(encoded) {
+		if c.seenGateway != "" {
+			c.change("gateway", "", "")
+		}
+		c.seenGateway = string(encoded)
+	}
 	builtIns, _ := json.Marshal(view.BuiltIns)
 	if c.seenBuiltIns != string(builtIns) {
 		if c.seenBuiltIns != "" {

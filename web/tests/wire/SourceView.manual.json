@@ -32,6 +32,9 @@
       "slot": "dead"
     },
     {
+      "kind": "gateway"
+    },
+    {
       "kind": "slot",
       "slot": "serving"
     },

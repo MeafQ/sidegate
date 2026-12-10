@@ -1266,6 +1266,9 @@ func planUninstall(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 		{fmt.Sprintf("remove %s and reload nginx if it validates", daemon.HookPath(request.hookDir)), func(ctx context.Context) error {
 			return daemon.RemoveHook(ctx, request.hookDir, request.Out)
 		}},
+		{fmt.Sprintf("remove %s, unifi-core's group for the Gateway services exit, and reload systemd. unifi-core isn't restarted", daemon.HostDropInPath(request.unitDir)), func(ctx context.Context) error {
+			return daemon.RemoveHostDropIn(ctx, request.unitDir, request.Out)
+		}},
 		{"remove every slot's links, rules and firewall chains, and stop the core", func(ctx context.Context) error {
 			return request.teardown(ctx, b)
 		}},

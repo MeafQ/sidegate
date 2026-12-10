@@ -29,6 +29,9 @@
   ],
   "usedBy": [
     {
+      "kind": "gateway"
+    },
+    {
       "kind": "slotRevert",
       "slot": "serving"
     },

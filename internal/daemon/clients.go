@@ -258,12 +258,12 @@ func settleKey(b *Bootstrap, accepted uint64) error {
 	return nil
 }
 
-// sendWants tells the UniFi actor when what a slot needs of its client changes.
+// sendWants tells the UniFi actor when what a slot needs of its client changes. The host slot has none.
 func (c *controller) sendWants() {
 	wants := []unifi.Want{}
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		row := c.state.slots[id]
-		if row.Deleting {
+		if row.Deleting || row.isHost() {
 			continue
 		}
 		want, err := c.wantOf(row)
@@ -336,7 +336,7 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) error {
 		if !ok {
 			client = row.Slot.Allocation.NetworkID
 		}
-		if client == "" {
+		if client == "" || row.isHost() {
 			continue
 		}
 		if next, changed := row.withClient(client, !r.Report.Inventory.Routed(client)); changed {

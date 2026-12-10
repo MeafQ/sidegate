@@ -361,7 +361,8 @@ type SlotRuleView struct {
 }
 
 // UsageRef is schema.ts's UsageRef: a direct slot (kind="slot"), a slot whose timed switch returns to it
-// (kind="slotRevert"), or a route's default (kind="route", rule=null) or rule (kind="route", rule=<id>).
+// (kind="slotRevert"), the Gateway services exit (kind="gateway") or its timed switch's return
+// (kind="gatewayRevert"), or a route's default (kind="route", rule=null) or rule (kind="route", rule=<id>).
 type UsageRef struct {
 	Kind  string         `json:"kind"`
 	Slot  domain.SlotID  `json:"slot,omitempty"`
@@ -372,6 +373,11 @@ type UsageRef struct {
 // MarshalJSON writes route refs with an explicit null rule when targeting the route's default, matching
 // schema.ts's strict discriminated union.
 func (u UsageRef) MarshalJSON() ([]byte, error) {
+	if u.Kind == "gateway" || u.Kind == "gatewayRevert" {
+		return json.Marshal(struct {
+			Kind string `json:"kind"`
+		}{Kind: u.Kind})
+	}
 	if u.Kind != "route" {
 		return json.Marshal(struct {
 			Kind string        `json:"kind"`
@@ -389,6 +395,12 @@ func usageRefs(refs []Reference) []UsageRef {
 	out := make([]UsageRef, 0, len(refs))
 	for _, r := range refs {
 		switch {
+		case r.Slot == hostSlotID && r.Revert:
+			out = append(out, UsageRef{Kind: "gatewayRevert"})
+			continue
+		case r.Slot == hostSlotID:
+			out = append(out, UsageRef{Kind: "gateway"})
+			continue
 		case r.Slot != "" && r.Revert:
 			out = append(out, UsageRef{Kind: "slotRevert", Slot: r.Slot})
 			continue
@@ -689,6 +701,7 @@ type View struct {
 	Revision     domain.IntentRevision `json:"revision"`
 	GeneratedAt  time.Time             `json:"generatedAt"`
 	Slots        []SlotView            `json:"slots"`
+	Gateway      GatewayView           `json:"gateway"`
 	Sources      []SourceView          `json:"sources"`
 	Groups       []GroupView           `json:"groups"`
 	Routes       []RouteView           `json:"routes"`
