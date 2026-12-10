@@ -21,7 +21,7 @@ import (
 // is hostSlotID, which no VPN Client's slot may take.
 const (
 	hostSlotID   domain.SlotID = "gateway"
-	hostSlotName               = "Gateway services"
+	hostSlotName               = "UniFi OS"
 )
 
 // gateway is the host slot's row while the exit is on.

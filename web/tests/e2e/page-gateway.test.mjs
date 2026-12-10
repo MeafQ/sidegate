@@ -12,7 +12,7 @@ servePage()
 const open = (path) => openPage(path, { locale: "en-US" })
 
 const HOUR = 3_600_000
-const TITLE = "Gateway services"
+const TITLE = "UniFi OS"
 const among = (...values) => ({ not: false, values })
 const AURORA = { kind: "group", group: "all-aurora" }
 const DIRECT = { kind: "direct" }
@@ -23,10 +23,10 @@ const seedGateway = ({ exit = AURORA, scope = NONE, revert = null, ...host } = {
 
 const gatewayTile = (page) => tile(page, TITLE)
 const exitOf = (page) => gatewayTile(page).getByRole("combobox", { name: `Exit of ${TITLE}` })
-const addGateway = (page) => board(page).getByRole("button", { name: "Add Gateway services", exact: true })
-const newCard = (page) => board(page).getByRole("group", { name: "New Gateway services", exact: true })
+const addGateway = (page) => board(page).getByRole("button", { name: "Add UniFi OS client", exact: true })
+const newCard = (page) => board(page).getByRole("group", { name: "New UniFi OS client", exact: true })
 const settingsOf = async (page) => {
-  await gatewayTile(page).getByRole("button", { name: "Gateway settings", exact: true }).click()
+  await gatewayTile(page).getByRole("button", { name: "UniFi OS settings", exact: true }).click()
   const popover = page.locator("[data-slot=gateway-settings]")
   await popover.waitFor()
   return popover
@@ -97,7 +97,7 @@ describe("Gateway services", () => {
       const card = newCard(page)
       await card.waitFor()
       assert.equal(await card.getByRole("checkbox").count(), 0, "no app row")
-      assert.doesNotMatch(await card.innerText(), /UniFi OS/)
+      assert.doesNotMatch(await card.innerText(), /Protect|Drive/)
       await page.keyboard.press("Escape")
       await card.waitFor({ state: "detached" })
       await until(async () => await addGateway(page).evaluate((el) => el === document.activeElement), "the keys back on the strip")
@@ -306,7 +306,7 @@ describe("Gateway services", () => {
       assert.deepEqual(JSON.parse(off.body), { enabled: false })
       assert.equal(off.ifMatch, '"2"')
       assert.equal(daemon.gateway().row, null)
-      assert.equal(await toast(page, "Gateway services").count(), 0, "nothing to say")
+      assert.equal(await toast(page, TITLE).count(), 0, "nothing to say")
     } finally {
       await close()
     }

@@ -721,7 +721,7 @@ describe("the Gateway services exit", () => {
   test("reads as a slot named by its title at the id gateway, with a tunnel that never waits for a handshake", () => {
     const slot = gatewaySlot(GATEWAY)
     assert.equal(slot.id, GATEWAY_ID)
-    assert.equal(slot.name, "Gateway services")
+    assert.equal(slot.name, "UniFi OS")
     assert.equal(slot.runtime.networkEstablished, true)
     assert.equal(unestablished(slot), false)
     assert.deepEqual(slot.exit, GATEWAY.exit)
@@ -765,11 +765,11 @@ describe("the Gateway services exit", () => {
     const route = "r1" as RouteId
     const gateway: GatewayOn = { ...GATEWAY, exit: { kind: "route", route }, revert: null }
     const uses = routeUses({ id: route }, { slots: [], gateway }, servers)
-    assert.deepEqual(uses.map((u) => [u.kind, usageWords(u)]), [["gateway", "Gateway services"]])
+    assert.deepEqual(uses.map((u) => [u.kind, usageWords(u)]), [["gateway", "UniFi OS"]])
     const back: GatewayOn = { ...GATEWAY, revert: { exit: { kind: "route", route }, at: "2026-11-04T12:00:00Z" } }
-    assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: back }, servers).map(usageWords), ["Gateway services (reverts)"])
+    assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: back }, servers).map(usageWords), ["UniFi OS (reverts)"])
     assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: GATEWAY_OFF }, servers), [])
-    assert.equal(gatewayUse(GATEWAY, servers).name, "Gateway services")
+    assert.equal(gatewayUse(GATEWAY, servers).name, "UniFi OS")
   })
 
   test("Turn off's conflict: still on, it was changed elsewhere and not deleted; off already, it agrees", () => {
@@ -782,10 +782,10 @@ describe("the Gateway services exit", () => {
     const ams = "l-ams" as LineageId
     const view = (gateway: GatewayView) => ({ slots: [], routes: [], groups: [], sources: [], gateway }) as unknown as Parameters<typeof removalReach>[0]
     const words = (reach: ReturnType<typeof removalReach>) => ({ pinned: reach.pinned.map(usageWords), carried: reach.carried.map(usageWords) })
-    assert.deepEqual(words(removalReach(view({ ...GATEWAY, exit: { kind: "server", server: ams } }), servers, ams)), { pinned: ["Gateway services"], carried: [] })
+    assert.deepEqual(words(removalReach(view({ ...GATEWAY, exit: { kind: "server", server: ams } }), servers, ams)), { pinned: ["UniFi OS"], carried: [] })
     const back: GatewayOn = { ...GATEWAY, revert: { exit: { kind: "server", server: ams }, at: "2026-11-04T12:00:00Z" } }
-    assert.deepEqual(words(removalReach(view(back), servers, ams)), { pinned: ["Gateway services (reverts)"], carried: [] })
-    assert.deepEqual(words(removalReach(view({ ...GATEWAY, appliedServer: ams }), servers, ams)), { pinned: [], carried: ["Gateway services"] })
+    assert.deepEqual(words(removalReach(view(back), servers, ams)), { pinned: ["UniFi OS (reverts)"], carried: [] })
+    assert.deepEqual(words(removalReach(view({ ...GATEWAY, appliedServer: ams }), servers, ams)), { pinned: [], carried: ["UniFi OS"] })
     assert.deepEqual(removalReach(view(GATEWAY_OFF), servers, ams), { pinned: [], carried: [] })
   })
 })
