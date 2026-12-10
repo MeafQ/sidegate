@@ -15,9 +15,9 @@ export type Drawing = { words: string; mark?: ReactNode }
  * column does, and never from a screen reader. The gap before the words goes with them, so a mark alone fits a column its size. */
 export function Drawn({ facet, drawing, wordsClassName, titled = true }: { facet: string; drawing: Drawing; wordsClassName?: string; titled?: boolean }) {
   return (
-    <span data-facet={facet} className="min-w-0 truncate" title={titled ? drawing.words : undefined}>
-      {drawing.mark && <span aria-hidden className="inline-flex items-center align-middle">{drawing.mark}</span>}
-      <span className={cn(drawing.mark && "ml-1.5", wordsClassName)}>{drawing.words}</span>
+    <span data-facet={facet} className="inline-flex max-w-full min-w-0 items-center" title={titled ? drawing.words : undefined}>
+      {drawing.mark && <span aria-hidden className="inline-flex shrink-0 items-center">{drawing.mark}</span>}
+      <span className={cn(drawing.mark && "ml-1.5", wordsClassName ?? "min-w-0 truncate")}>{drawing.words}</span>
     </span>
   )
 }
