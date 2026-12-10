@@ -161,7 +161,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
             {serverStanding(server) === "usable" && <span className="shrink-0"><ServerTest server={server} worded /></span>}
           </div>
           <DialogDescription asChild>
-            <div data-slot="details-meta" className="-mx-1 overflow-x-clip px-1">
+            <div data-slot="details-meta" className="-mx-1 overflow-x-clip px-1 pointer-coarse:mt-2.5">
               <div className="relative -left-3.5 flex w-[calc(100%+0.875rem)] flex-wrap items-center gap-y-1">
                 <span className={META_ITEM}>
                   <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "text-muted-foreground")}>

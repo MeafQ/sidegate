@@ -1700,5 +1700,23 @@ describe("a pasted source's servers one at a time", () => {
     } finally {
       await gp.close()
     }
+    // On a coarse pointer, Country's 44px tap area never steals the bottom edge of the Source link above it.
+    const touch = await open("servers", { width: 390, height: 844, touch: true })
+    try {
+      const cdp = await touch.page.context().newCDPSession(touch.page)
+      await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
+      await rowOf(touch.page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).tap()
+      const dialog = touch.page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.locator("[data-slot=details-meta]").waitFor()
+      const hitOk = await dialog.evaluate((el) => {
+        const src = el.querySelector("[data-slot=details-source-bar] a")
+        const b = src.getBoundingClientRect()
+        const hit = document.elementFromPoint(b.left + 8, b.bottom - 2)
+        return Boolean(hit && src.contains(hit))
+      })
+      assert.equal(hitOk, true, "Country tap target does not steal Source link's bottom edge on coarse pointer")
+    } finally {
+      await touch.close()
+    }
   })
 })
