@@ -397,7 +397,7 @@ const results = []
 let next = 0
 await Promise.all(Array.from({ length: WORKERS }, async (_, i) => {
   const daemon = await startFakeDaemon({ port: FIRST_PORT + i, dist: DIST, base: BASE })
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({ channel: "chromium" })
   try {
     while (next < jobs.length) {
       const job = jobs[next++]

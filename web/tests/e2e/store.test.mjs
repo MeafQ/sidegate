@@ -24,7 +24,7 @@ before(async () => {
     optimizeDeps: { entries: ["tests/browser/index.html"] },
   })
   await server.listen()
-  browser = await chromium.launch()
+  browser = await chromium.launch({ channel: "chromium" })
   page = await browser.newPage()
   page.on("pageerror", (error) => errors.push(error))
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/tests/browser/index.html`)

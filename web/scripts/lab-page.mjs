@@ -28,7 +28,7 @@ const vm = (...args) => {
   return run.stdout
 }
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({ channel: "chromium" })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: "dark", locale: "en-US" })
 const page = await context.newPage()
 page.setDefaultTimeout(20_000)

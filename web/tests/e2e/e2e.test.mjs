@@ -17,7 +17,7 @@ const LAN_HOST = "gateway.test"
 before(async () => {
   built = await builtPage()
   daemon = await startDaemon({ port: PORT, dist: built.dist, base: BASE })
-  browser = await chromium.launch({ args: [`--host-resolver-rules=MAP ${LAN_HOST} 127.0.0.1`] })
+  browser = await chromium.launch({ channel: "chromium", args: [`--host-resolver-rules=MAP ${LAN_HOST} 127.0.0.1`] })
 })
 
 after(async () => {

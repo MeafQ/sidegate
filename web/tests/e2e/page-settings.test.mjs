@@ -1328,6 +1328,8 @@ describe("Updates", () => {
       let release
       const out = new Promise((r) => { release = r })
       await page.route("**/api/update/check", async (r) => { await out; await r.continue() })
+      daemon.reset()
+      daemon.set({ latest: "v0.2.0" })
       await page.reload()
       await checkButton(page).waitFor()
       release()

@@ -177,7 +177,7 @@ mkdirSync(OUT, { recursive: true })
 process.env.BASE_PATH = BASE
 await build({ root: ROOT, logLevel: "warn", build: { outDir: DIST, emptyOutDir: true } })
 const daemon = await startFakeDaemon({ port: PORT, dist: DIST, base: BASE })
-const browser = await chromium.launch()
+const browser = await chromium.launch({ channel: "chromium" })
 const errors = []
 try {
   for (const width of widths("slots", SLOT_WIDTHS)) {

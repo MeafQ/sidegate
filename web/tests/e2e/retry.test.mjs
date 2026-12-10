@@ -16,7 +16,7 @@ let daemon
 before(async () => {
   built = await builtPage()
   daemon = await startDaemon({ port: PORT, dist: built.dist, base: BASE })
-  browser = await chromium.launch()
+  browser = await chromium.launch({ channel: "chromium" })
 })
 
 after(async () => {

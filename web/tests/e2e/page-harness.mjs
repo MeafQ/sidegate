@@ -20,7 +20,7 @@ export function servePage() {
   before(async () => {
     page = await builtPage()
     daemon = await startFakeDaemon({ dist: page.dist, base: BASE })
-    browser = await chromium.launch()
+    browser = await chromium.launch({ channel: "chromium" })
   })
   after(async () => {
     await browser?.close()
