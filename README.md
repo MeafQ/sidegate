@@ -1,46 +1,136 @@
-# sidegate
+<div align="center">
+  <img src="web/public/favicon.svg" width="60" height="60" alt="sidegate logo" />
+  <h1>sidegate</h1>
+  <p><strong>Xray for ARM64 UniFi OS gateways — exposed as native UniFi WireGuard VPN Clients.</strong></p>
 
-[Xray](https://github.com/XTLS/Xray-core) for ARM64 UniFi OS gateways. sidegate turns your proxy servers into native UniFi WireGuard VPN Clients, keeping device, VLAN, and domain routing in UniFi's Policy Table.
+  <p>
+    <a href="README.md"><img src="https://img.shields.io/badge/English-7552db?style=for-the-badge" alt="English" /></a>
+    <a href="README.ru.md"><img src="https://img.shields.io/badge/%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9-27272a?style=for-the-badge" alt="Русский" /></a>
+  </p>
 
-> **Beta (`0.x`):** Early beta, tested on UniFi Cloud Gateway Ultra (UniFi OS 6.0.4, Network 11.0.99). Other ARM64 UniFi OS gateways (Cloud Gateway Max/Fiber, Dream Machine, Dream Router) share the same stack but are untested. Expect breaking changes before `1.0`.
+  <p>
+    <a href="https://github.com/MeafQ/sidegate/releases/latest"><img src="https://img.shields.io/github/v/release/MeafQ/sidegate?color=7552db&label=release" alt="Latest release" /></a>
+    <a href="deploy/xray.pin"><img src="https://img.shields.io/badge/Xray--core-v26.10.31-27272a" alt="Xray-core v26.10.31" /></a>
+    <img src="https://img.shields.io/badge/UniFi%20OS-ARM64-006fff" alt="UniFi OS ARM64" />
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/MeafQ/sidegate?color=27272a" alt="MIT License" /></a>
+  </p>
 
-![sidegate Dashboard showing VPN Clients and their assigned exits](docs/img/dashboard.png)
+  <p>
+    <a href="#features">Features</a> ·
+    <a href="#install">Install</a> ·
+    <a href="#supported-protocols--formats">Supported Formats</a> ·
+    <a href="#limitations">Limitations</a> ·
+    <a href="#documentation">Docs</a>
+  </p>
 
-## How it works
+  <br />
 
-- **Native UniFi routing.** Exits appear as standard WireGuard VPN Clients — route devices, VLANs, apps, or domains in UniFi's Policy Table without a second routing stack.
-- **Up to 8 simultaneous exits with reusable split routes.** Run independent tunnels side by side, and build shareable **split routes** from ordered domain or IPv4 CIDR **rule lists** (manual or auto-refreshing remote URLs in plain/Xray, Clash/Mihomo YAML, Surge, sing-box JSON, AdGuard, or hosts format) to send matching traffic to a different exit, **Direct**, or **Block**. Assign one split route to one or more VPN Clients; offline rule exits fail closed without dropping healthy routes on the same VPN Client.
-- **Unpacked configs, custom groups.** Parses share links, Xray JSON, sing-box, Clash, and SIP008 feeds into individual, deduplicated servers — stripping provider routing and DNS rules so you can build rule-based or hand-picked groups, or use the built-in **All servers** exit across multiple subscriptions.
-- **Daemon-driven failover.** Ranks servers by latency, jitter, and 7-day stability using active TCP/UDP checks, passive TCP stall detection, and WAN outage tracking — replacing Xray's built-in observatory with two-round failover confirmation, fast recovery from slow picks, and manual server overrides.
-- **Modern Xray protocols.** Supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, SOCKS, and HTTP — including Reality (with `mldsa65Verify`), XHTTP, ECH, VLESS encryption, TCP fragmentation, and Xray v26 `finalmask` / Salamander.
+  <img src="docs/img/hero-en.png" alt="sidegate Dashboard in Dark and Light themes showing VPN Clients and assigned exits" width="100%" />
+  <p><sub>Up to 8 simultaneous WireGuard VPN Clients · Dark &amp; Light · English &amp; Russian · Behind UniFi's login</sub></p>
+</div>
+
+> [!NOTE]
+> **Beta (`0.x`):** Tested on UniFi Cloud Gateway Ultra (UniFi OS 6.0.4, Network 11.0.99). Other ARM64 UniFi OS gateways share the same stack but are untested. Expect breaking changes before `1.0`.
+
+---
+
+## Features
+
+### Split routes & live match test
+
+Order domains, IPv4 CIDRs, geo tags, feeds, or routing profiles into reusable routes across VPN Clients. Type any destination to see the winning rule live; offline rule exits fail closed.
+
+<img src="docs/img/route-en.png" alt="Split Route editor highlighting the matching rule for youtube.com" width="100%" />
+
+---
+
+### Rule lists & routing profiles
+
+Combine manual lists, auto-refreshing remote feeds, `geosite.dat` / `geoip.dat` tags, and multi-bucket routing profiles with live entry counts and usage links.
+
+<img src="docs/img/rulesets-en.png" alt="Rulesets page with an expanded routing profile showing buckets and entry counts" width="100%" />
+
+---
+
+### Server ranking & 7-day diagnostics
+
+Filter servers across all sources by status, country, source, or protocol, ranked by latency, jitter, and 7-day stability.
+
+<img src="docs/img/servers-en.png" alt="All servers table showing status, country flags, protocols, p50/p95 ping, stability bars, and active usage" width="100%" />
+
+<table>
+  <tr>
+    <td width="56%" valign="top">
+      <h4>Daemon-driven failover</h4>
+      <p>Replaces Xray's observatory with active TCP/UDP checks, passive TCP stall detection, and WAN outage tracking.</p>
+      <ul>
+        <li>7-day <strong>p50 / p95</strong> latency &amp; failover timeline</li>
+        <li>Two-round failure confirmation &amp; fast recovery from slow picks</li>
+        <li>On-demand <strong>Test</strong> &amp; manual server overrides</li>
+      </ul>
+    </td>
+    <td width="44%" align="center" valign="middle">
+      <img src="docs/img/server-details-en.png" alt="Server details dialog with protocol info, active usage, and 7-day p50/p95 latency and failover chart" width="100%" />
+    </td>
+  </tr>
+</table>
+
+---
+
+### Subscriptions & quotas
+
+Unpacks multi-format feeds into deduplicated servers — stripping provider routing/DNS rules — while tracking expiry, traffic quota, and 7-day stability per source.
+
+<img src="docs/img/source.png" alt="Source view showing expiry, data remaining, 7-day failover history, and servers" width="100%" />
+
+---
+
+### Failover timeline
+
+Inspect the last 200 switches by VPN Client or reason, with expandable per-round probe checks.
+
+<img src="docs/img/events.png" alt="Events timeline with an expanded failover showing per-round probe checks" width="100%" />
+
+---
 
 ## Install
 
-Installation adds two systemd services and mounts the web UI behind UniFi's login. [What gets installed](docs/install.md#what-it-changes-on-the-gateway) · [Uninstall](docs/operate.md#uninstall)
-
-SSH into your gateway as `root` and run:
+Adds two systemd services and mounts `/sidegate/` behind UniFi's login. [What gets installed](docs/install.md#what-it-changes-on-the-gateway) · [Uninstall](docs/operate.md#uninstall)
 
 ```sh
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
 ```
 
-Open `https://<gateway-ip>/sidegate/`, paste a UniFi Network API key in **Settings**, and follow [First steps](docs/install.md#first-steps) to route your first device.
+1. Open `https://<gateway-ip>/sidegate/` and paste a UniFi Network API key in **Settings**.
+2. **Add → Source** to import a subscription URL or server list.
+3. **Add client** on the **Dashboard** and assign an exit or split route.
+4. Route devices, VLANs, or domains through that VPN Client in UniFi's **Policy Table**.
 
-When a newer version is released, an **Update** button appears under **Settings → About**.
+Updates appear directly in **Settings → About**. Full walkthrough: [First steps](docs/install.md#first-steps).
+
+---
+
+## Supported protocols & formats
+
+| Category | Supported |
+| --- | --- |
+| **Protocols** | VLESS (Reality + `mldsa65Verify`, XHTTP, ECH, VLESS encryption, TCP fragmentation), VMess, Trojan, Shadowsocks, Hysteria2 (`finalmask` / Salamander), SOCKS, HTTP |
+| **Server feeds** | Share links (base64 & plain), Xray JSON, sing-box JSON, Clash / Mihomo YAML, SIP008 |
+| **Rule lists** | Plain / Xray domain & IPv4 CIDR, `geosite.dat` / `geoip.dat`, Clash / Mihomo YAML, Surge, sing-box JSON, AdGuard, hosts, routing profile JSON |
+
+---
 
 ## Limitations
 
 - **IPv4 only.** Routed devices' IPv6 traffic may still exit via WAN.
-- **8 VPN Client cap.** sidegate won't create a new VPN Client if UniFi already has 8 configured (including disabled ones).
-- **No separate permissions.** Anyone allowed through UniFi's login has full access to sidegate, including installing updates.
+- **8 VPN Client cap.** Won't create a new client if UniFi already has 8 configured (including disabled ones).
+- **No separate permissions.** Anyone signed into UniFi has full access to sidegate, including updates.
+
+---
 
 ## Documentation
 
-- [Install & first steps](docs/install.md)
-- [Operate, update & uninstall](docs/operate.md)
-- [Build from source](docs/build.md)
-- [Release process](docs/release.md)
-- [Architecture](docs/architecture.md) · [HTTP API](web/API.md)
+[Install & first steps](docs/install.md) · [Operate & uninstall](docs/operate.md) · [Build from source](docs/build.md) · [Architecture](docs/architecture.md)
 
 ## License
 
