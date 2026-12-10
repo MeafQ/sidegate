@@ -194,6 +194,7 @@ function EditorPopover({ fields, open, onOpenChange, children }: { fields: Filte
  * above the table saying what it is. On a page under 30rem a narrow column's header is its icon (badged with a brand dot when active)
  * and opens nothing: the chip line's Filter opens it. */
 const ACTIVE_HEADER = "bg-brand-tint text-foreground ring-1 ring-inset ring-brand/45 hover:bg-brand/18 dark:bg-brand/15 dark:ring-brand/50 dark:hover:bg-brand/22"
+const ACTIVE_CHIP = "bg-brand-tint border-brand/45 text-foreground hover:bg-brand/18 dark:bg-brand/15 dark:border-brand/50 dark:hover:bg-brand/22"
 
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
@@ -295,18 +296,19 @@ export function FilterLine({ search, fields, end, filterRef }: { search: ReactNo
         </EditorPopover>
       )}
       {chips.map((chip) => {
-        /* A refused chip takes the stock invalid ring, the whole chip, its × too. */
+        /* A refused chip takes the stock invalid ring, the whole chip, its × too; an active valid chip shares the header's brand tint. */
         const refused = chip.field.kind === "pattern" && chip.field.refusal ? true : undefined
+        const active = chipSet(chip) && !refused
         const chipLabel = `${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""}`
         return (
           <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={t("filter.chipLabel", { label: chipLabel })}>
             <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className="flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field" aria-label={chip.field.kind === "one" ? t("filter.editChipOneLabel", { label: chipLabel, value: oneDrawing(chip.field).words }) : t("filter.editChipLabel", { label: chipLabel })}>
+              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className={cn("flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field", active && ACTIVE_CHIP)} aria-label={chip.field.kind === "one" ? t("filter.editChipOneLabel", { label: chipLabel, value: oneDrawing(chip.field).words }) : t("filter.editChipLabel", { label: chipLabel })}>
                 <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
               </Button>
             </EditorPopover>
             {/* Joined to its chip: on touch its hit area grows up and down, never into the chip's. */}
-            <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className="shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0" aria-label={t("filter.removeChipLabel", { label: chipLabel })} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
+            <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className={cn("shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0", active && ACTIVE_CHIP)} aria-label={t("filter.removeChipLabel", { label: chipLabel })} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
           </ButtonGroup>
         )
       })}

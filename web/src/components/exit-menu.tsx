@@ -272,8 +272,8 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
     <PickerItem current={chosen} value={`route:${route.id}`} keywords={[route.name, t("shell.title.route"), "route", defaultWords]} onSelect={onPick}
       lead={<EntityMark kind="route" tone={trouble?.tone ?? null} surface="popover" />}
       aside={(
-        /* At most under half the row, cut at its end, so a long default Exit never takes the route's own name. */
-        <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[45%] min-w-0 items-center py-1.5">
+        /* Give the route's trouble and summary room to read whole when the route name is short, while still reserving room for long route names. */
+        <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[72%] min-w-0 items-center py-1.5">
           {/* Its trouble in words before the rest; the leading Split icon already carries the corner status dot. */}
           <Quiet className="min-w-0 truncate tabular-nums">{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
         </OptionFact>
