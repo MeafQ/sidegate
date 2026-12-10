@@ -479,11 +479,13 @@ export const updateControls = { update: control("update"), check: control("updat
  * so the slot boxes and Settings' UniFi card both open the root. */
 export const UNIFI_SETTINGS = "/network/default/settings"
 
-/** UniFi OS's own login page, at the console's root. */
+/** UniFi OS's own login page, at the console's root, and the query parameter it redirects to after sign-in. Our nginx hook's
+ * portal-root sub_filter upgrades UniFi's client-side router redirect back to this page into a full browser load. */
 const UNIFI_LOGIN = "/login"
+const UNIFI_RETURN = "redirect"
 
-/** Opens UniFi's login with no way back. Measured on a gateway, its `?redirect=` is applied by UniFi's own client-side router,
- * a pushState rather than a load, so a return to this page leaves its URL inside UniFi's portal, which never asks nginx for it. */
+/** Opens UniFi's login, returning to the page the reader is on once signed in. */
 export function signIn(): void {
-  window.location.assign(UNIFI_LOGIN)
+  const here = window.location.pathname + window.location.search + window.location.hash
+  window.location.assign(`${UNIFI_LOGIN}?${new URLSearchParams({ [UNIFI_RETURN]: here })}`)
 }

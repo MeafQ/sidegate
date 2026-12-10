@@ -39,8 +39,8 @@ tokens() {
 }
 
 step_nginx() {
-  command -v nginx >/dev/null || {
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nginx-light >/dev/null 2>&1
+  nginx -V 2>&1 | grep -q http_sub_module || {
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nginx-core >/dev/null 2>&1
     systemctl disable --now nginx 2>/dev/null
   }
   mkdir -p "$HTTP"
@@ -48,13 +48,14 @@ step_nginx() {
   rm -rf "$AUTH_CACHE"
   unifi_auth_conf /__auth >"$HTTP/auth.conf"
   [ -s "$PROOF_FILE" ] || (umask 077; head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n' >"$PROOF_FILE")
-  render() { sed "s|@AUTH_INCLUDE@|$1|; s|@PROOF@|$(cat "$PROOF_FILE")|; s|@AUTH_HEADER@|$AUTH_HEADER|; s|@ROLE_HEADER@|$ROLE_HEADER|; s|@PROOF_HEADER@|$PROOF_HEADER|; s|@SOCKET@|$SOCKET|; s|@PAGE@|$2|" "$HOOK"; }
+  render() { sed "s|@AUTH_INCLUDE@|$1|g; s|@PROOF@|$(cat "$PROOF_FILE")|g; s|@AUTH_HEADER@|$AUTH_HEADER|g; s|@ROLE_HEADER@|$ROLE_HEADER|g; s|@PROOF_HEADER@|$PROOF_HEADER|g; s|@SOCKET@|$SOCKET|g; s|@PAGE@|$2|g" "$HOOK"; }
   render "include $HTTP/auth.conf;" "${BASE_PATH%/}" >"$HTTP/$HOOK_NAME"
   # The same hook, aimed at a server that echoes what it was sent: once as it is, and once
-  # with the login include gone, as a changed UniFi could leave it.
-  render "include $HTTP/auth.conf;" /echo | sed "s|$SOCKET|$ECHO|" >"$HTTP/shared-runnable-echo.conf"
-  render "" /noauth | sed "s|$SOCKET|$ECHO|" >"$HTTP/shared-runnable-noauth.conf"
-  render "" /noauth-daemon | sed "s|http://unix:$SOCKET|http://unix:$SOCKET:$BASE_PATH|" >"$HTTP/shared-runnable-noauth-daemon.conf"
+  # with the login include gone, as a changed UniFi could leave it. Rename the named login
+  # location per stand-in so all four hooks validate in one server block.
+  render "include $HTTP/auth.conf;" /echo | sed "s|$SOCKET|$ECHO|g; s|@sidegate_login|@sidegate_login_echo|g; /^sub_filter /d" >"$HTTP/shared-runnable-echo.conf"
+  render "" /noauth | sed "s|$SOCKET|$ECHO|g; s|@sidegate_login|@sidegate_login_noauth|g; /^sub_filter /d" >"$HTTP/shared-runnable-noauth.conf"
+  render "" /noauth-daemon | sed "s|http://unix:$SOCKET|http://unix:$SOCKET:$BASE_PATH|g; s|@sidegate_login|@sidegate_login_noauth_daemon|g; /^sub_filter /d" >"$HTTP/shared-runnable-noauth-daemon.conf"
   cat >"$HTTP/nginx.conf" <<CONF
 user www-data;
 pid /run/lab-nginx.pid;

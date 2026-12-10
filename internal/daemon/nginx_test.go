@@ -133,9 +133,19 @@ func TestTheHookSendsALoggedOutBrowserToTheLogin(t *testing.T) {
 	if !strings.Contains(page, "error_page 401 = @sidegate_login;") {
 		t.Errorf("the page's location doesn't hand its 401 to the login:\n%s", page)
 	}
-	login := regexp.MustCompile(`(?s)location @sidegate_login \{\s*if \(\$http_accept ~\* "text/html"\) \{\s*return 302 /login;\s*\}\s*return 401;\s*\}`)
+	base := strings.TrimSuffix(DefaultBasePath, "/")
+	login := regexp.MustCompile(`(?s)location @sidegate_login \{.*?set \$sidegate_back ` + regexp.QuoteMeta(DefaultBasePath) + `;.*?if \(\$request_uri ~ "\^\(` + regexp.QuoteMeta(DefaultBasePath) + `\[A-Za-z0-9/_\.~-\]\*\)\(\\\?\|\$\)"\) \{\s*set \$sidegate_back \$1;\s*\}\s*if \(\$http_accept ~\* "text/html"\) \{\s*return 302 /login\?redirect=\$sidegate_back;\s*\}\s*return 401;\s*\}`)
 	if !login.MatchString(hook) {
-		t.Errorf("the hook has no login location that sends only HTML navigations to /login:\n%s", hook)
+		t.Errorf("the hook has no safe login location that whitelists $request_uri and sends only HTML navigations to /login?redirect=$sidegate_back:\n%s", hook)
+	}
+	if strings.Contains(hook, "redirect=$uri") {
+		t.Errorf("the hook must not put decoded $uri in Location (header injection):\n%s", hook)
+	}
+	if !strings.Contains(hook, `sub_filter '<div id="portal-root"></div>'`) || !strings.Contains(hook, `var p="`+base+`"`) || !strings.Contains(hook, `document.baseURI`) || !strings.Contains(hook, `sidegate:bounce`) {
+		t.Errorf("the hook lacks the portal-root bounce sub_filter for %s:\n%s", DefaultBasePath, hook)
+	}
+	if regexp.MustCompile(`(?m)^\s*sub_filter_once\b`).MatchString(hook) {
+		t.Errorf("the hook must not set sub_filter_once (on is default and repeating it fails nginx -t):\n%s", hook)
 	}
 	if !strings.Contains(page, "proxy_intercept_errors off;") || regexp.MustCompile(`(?m)^\s*proxy_intercept_errors\s+on`).MatchString(page) {
 		t.Errorf("the page doesn't keep proxy_intercept_errors off, so a server-level on would take the daemon's own 401s and 403s:\n%s", page)

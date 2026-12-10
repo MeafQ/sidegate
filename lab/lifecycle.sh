@@ -196,7 +196,7 @@ step_prepare() {
   find "$WORK/snap" -mindepth 2 -maxdepth 2 -type f -delete 2>/dev/null
   : >"$OWNS_DATA"
   mkdir -p "$HOOKS"
-  command -v nginx >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nginx-light >/dev/null 2>&1
+  nginx -V 2>&1 | grep -q http_sub_module || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nginx-core >/dev/null 2>&1
   [ -f "$WORK/nginx.conf.orig" ] || cp /etc/nginx/nginx.conf "$WORK/nginx.conf.orig"
   cat >/etc/nginx/nginx.conf <<CONF
 user www-data;
