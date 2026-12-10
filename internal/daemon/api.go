@@ -311,7 +311,7 @@ func (c *controller) vpnClients() VpnClients {
 		view.Foreign = append(view.Foreign, ForeignClientDTO{ID: string(f.ID), Name: f.Name, Enabled: f.Enabled})
 	}
 	for slot, owned := range c.owned {
-		if row, live := c.state.slots[slot]; !live || row.Deleting {
+		if row, live := c.state.slots[slot]; !live || (row.Deleting && c.clientTrouble(slot) != nil) {
 			view.Foreign = append(view.Foreign, ForeignClientDTO{ID: string(owned.NetworkID), Name: owned.Name, Enabled: owned.Enabled == nil || *owned.Enabled, Trouble: c.clientTrouble(slot)})
 		}
 	}

@@ -87,6 +87,24 @@ func TestTheBoardReadsForeignClientsFromAPass(t *testing.T) {
 	}
 }
 
+func TestDeletingSlotDoesNotFlashAsForeignUnlessTroubled(t *testing.T) {
+	r, _, pass := clientRig(t)
+	r.putSlot("eu", poolIntent(t, "EU"))
+	pass()
+	row := r.c.state.slots["eu"]
+	row.Deleting = true
+	r.c.state.slots["eu"] = row
+	r.c.publish(r.clock)
+	if foreign := r.app.Snapshot().VPNClients.Foreign; len(foreign) != 0 {
+		t.Fatalf("clean deleting slot flashed as foreign: %+v", foreign)
+	}
+	r.c.clientTroubles["eu"] = clientRouted
+	r.c.publish(r.clock)
+	if foreign := r.app.Snapshot().VPNClients.Foreign; len(foreign) != 1 || foreign[0].Trouble == nil || *foreign[0].Trouble != clientRouted {
+		t.Fatalf("troubled deleting slot should remain visible in foreign: %+v", foreign)
+	}
+}
+
 // fakeNetworkApp is the little of UniFi a pass needs, over the real client, so a test
 // reads what would go over the wire.
 type fakeNetworkApp struct {
