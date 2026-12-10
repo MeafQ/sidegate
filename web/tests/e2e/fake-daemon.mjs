@@ -876,11 +876,13 @@ const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/li
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
 const GATEWAY = "gateway"
 const GATEWAY_NAME = "Gateway services"
-const NO_SCOPE = { apps: false, protect: false, os: false }
-const SCOPE_EMPTY = { status: 422, kind: "validation", reason: "scopeEmpty", message: "The Gateway services exit takes at least one of Apps, Protect and UniFi OS. To take nothing, turn it off." }
-const GATEWAY_INPUT = { enabled: "*bool", exit: { pointer: EXIT }, scope: { pointer: { apps: "bool", protect: "bool", os: "bool" } } }
-/** The gateway as the fake has it, off: every tier there, unifi-core's drop-in not in place. */
-export const gatewayHost = (rest = {}) => ({ row: null, available: { apps: true, protect: true, os: true }, placed: false, live: false, retired: 0, restarts: 0, ...rest })
+const NO_SCOPE = { protect: false, drive: false, access: false, talk: false, connect: false }
+const GATEWAY_INPUT = { enabled: "*bool", exit: { pointer: EXIT }, scope: { pointer: { protect: "bool", drive: "bool", access: "bool", talk: "bool", connect: "bool" } } }
+/** The gateway as the fake has it, off: Protect and Access installed, unifi-core.service loaded (`core`) with its group (`group`),
+ * and its drop-in not in place. */
+export const gatewayHost = (rest = {}) => ({
+  row: null, available: { ...NO_SCOPE, protect: true, access: true }, core: true, group: true, placed: false, live: false, retired: 0, restarts: 0, ...rest,
+})
 
 const RELEASE = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
 /** Go's releaseVersion.above. */
@@ -1262,12 +1264,11 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     if (!row && expected !== 0) return { status: 404, kind: "validation", reason: "gatewayOff", message: "The Gateway services exit is off." }
     if (row && expected !== row.version) return stale()
     const scope = input.scope ?? row?.scope ?? NO_SCOPE
-    if (!scope.apps && !scope.protect && !scope.os) return SCOPE_EMPTY
     if (!row) {
-      if (!input.exit || !input.scope) return { status: 422, kind: "validation", reason: "malformed", message: "Turning the Gateway services exit on names its Exit and what it takes." }
+      if (!input.exit) return { status: 422, kind: "validation", reason: "malformed", message: "Turning the Gateway services exit on names its Exit." }
       const refused = exitRefusalOf(input.exit, true)
       if (refused) return refused
-      s.gateway.row = { ...revised(undefined, GATEWAY, s.gateway.retired + 1, { name: GATEWAY_NAME, exit: input.exit }, s.routes, s.catalogue), scope: input.scope }
+      s.gateway.row = { ...revised(undefined, GATEWAY, s.gateway.retired + 1, { name: GATEWAY_NAME, exit: input.exit }, s.routes, s.catalogue), scope }
       refreshUsedBy()
       return null
     }
@@ -1280,10 +1281,10 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     editGateway(row, { exit, revert, scope })
     return null
   }
-  /** How unifi-core stands, as Go's hostInspection.osStatus: only while the exit takes UniFi OS. */
+  /** How unifi-core stands, as Go's hostInspection.osStatus: only while the exit is on, on a gateway with unifi-core.service. */
   const osStatus = () => {
-    const { row, placed, live } = s.gateway
-    if (!row?.scope.os) return "inactive"
+    const { row, core, placed, live } = s.gateway
+    if (!row || !core) return "inactive"
     return !placed ? "missing" : !live ? "restartRequired" : "active"
   }
   /** View.gateway: off, its facts alone; on, its row as a SlotView less its name, UniFi's and the tunnel's network. */
@@ -1535,9 +1536,9 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       return
     }
     const exitRefusal = exitRefusalOf
-    /* As Go's putGateway and PutGateway: off, If-None-Match: * with its Exit and scope turns it on; on, If-Match with its version
-     * replaces its scope, its Exit (which ends a timed switch) or both, or turns it off. Never Block, never no scope. A write that
-     * leaves UniFi OS on puts unifi-core's drop-in in place first, on a gateway that has its group. */
+    /* As Go's putGateway and PutGateway: off, If-None-Match: * with its Exit, and its apps or none, turns it on; on, If-Match with
+     * its version replaces its apps, its Exit (which ends a timed switch) or both, or turns it off. Never Block. A write that leaves
+     * it on, on a gateway with unifi-core.service, puts unifi-core's drop-in in place first, and refuses without its group. */
     if (rel === "api/gateway" && req.method === "PUT") {
       const missing = preconditionMissing(req)
       if (missing) return fail(missing)
@@ -1550,16 +1551,15 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (input.enabled === null) return fail({ status: 400, kind: "validation", reason: "malformed", message: "enabled is true or false." })
       if (input.exit && badExit(input.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (input.exit?.kind === "block") return fail({ status: 422, kind: "validation", reason: "gatewayBlock", message: "The Gateway services exit can't be Block: choose Direct, or turn it off." })
-      if (input.scope && !input.scope.apps && !input.scope.protect && !input.scope.os) return fail(SCOPE_EMPTY)
       const g = s.gateway
-      const wantsOS = input.enabled && (input.scope ? input.scope.os : Boolean(g.row?.scope.os))
-      if (wantsOS && !g.available.os) return fail({ status: 409, kind: "conflict", reason: "osUnavailable", message: "This gateway has no unifi-core group, so the Gateway services exit can't take UniFi OS." })
+      const installs = input.enabled && g.core
+      if (installs && !g.group) return fail({ status: 409, kind: "conflict", reason: "osUnavailable", message: "This gateway has no unifi-core group, so the Gateway services exit can't take UniFi OS." })
       const placed = g.placed
-      if (wantsOS) g.placed = true
+      if (installs) g.placed = true
       const refusal = putGateway(input, req.headers["if-none-match"] === "*" ? 0 : Number(String(req.headers["if-match"]).replace(/"/g, "")))
-      /* Whatever came of it, the drop-in goes unless the exit as it then stands takes UniFi OS; one put back for a write refused is
-       * the gateway's read's news, which moves no revision. */
-      if (!g.row?.scope.os) Object.assign(g, { placed: false, live: false })
+      /* Whatever came of it, the drop-in goes unless the exit as it then stands is on; one put back for a write refused is the
+       * gateway's read's news, which moves no revision. */
+      if (!g.row) Object.assign(g, { placed: false, live: false })
       if (refusal) {
         if (g.placed !== placed) announce("gateway")
         return fail(refusal)
@@ -1600,11 +1600,11 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       emit("gateway")
       return json(200, gatewayOut())
     }
-    /* As Go's restartOS: unifi-core restarts into its group while the exit takes UniFi OS and the drop-in is in place. */
+    /* As Go's restartOS: unifi-core restarts into its group while the exit takes it and the drop-in is in place. */
     if (rel === "api/gateway/restart-os" && req.method === "POST") {
       const g = s.gateway
-      if (!g.row?.scope.os) return fail({ status: 409, kind: "conflict", reason: "osTierOff", message: "The Gateway services exit doesn't take UniFi OS." })
-      if (!g.placed) return fail({ status: 409, kind: "conflict", reason: "dropInMissing", message: "unifi-core's drop-in isn't in place and loaded. Turn UniFi OS on again to put it back." })
+      if (!g.row || !g.core) return fail({ status: 409, kind: "conflict", reason: "osTierOff", message: "The Gateway services exit doesn't take UniFi OS." })
+      if (!g.placed) return fail({ status: 409, kind: "conflict", reason: "dropInMissing", message: "unifi-core's drop-in isn't in place and loaded. Re-apply Gateway services to put it back." })
       g.live = true
       g.restarts++
       emit("gateway")

@@ -153,7 +153,7 @@ describe("the board", () => {
     const { page, close } = await open("")
     try {
       await addSlot(page).waitFor()
-      const box = await addSlot(page).boundingBox()
+      const box = await addSlot(page).locator("xpath=..").boundingBox()
       await addSlot(page).click()
       await newSlot(page).waitFor()
       assert.equal(await asking(page).count(), 0, "in place, with no dialog")
@@ -1582,7 +1582,7 @@ describe("Dashboard", () => {
     }
   })
 
-  test("17. at UniFi's VPN client limit there is no Add box, and a muted line under the board says the limit, counting UniFi's own clients", async () => {
+  test("17. at UniFi's VPN client limit there is no Add client, and a muted line under the board says the limit, counting UniFi's own clients", async () => {
     const ours = Array.from({ length: 6 }, (_, i) => [`s${i}`, { ...slotView(`s${i}`, 1, { name: `S${i}`, exit: { kind: "block" } }), createdAt: new Date(Date.now() + i * 1000).toISOString() }])
     daemon.set({ slots: new Map(ours), vpnClients: clients("Office", "Lab") })
     const { page, close } = await open("")
@@ -1590,7 +1590,7 @@ describe("Dashboard", () => {
       const said = page.locator("[data-slot=client-limit]")
       await said.waitFor()
       assert.equal((await said.innerText()).trim(), "UniFi VPN Client limit reached (8 of 8).")
-      assert.equal(await board(page).getByRole("button", { name: /^Add/ }).count(), 0, "no ninth box")
+      assert.equal(await board(page).getByRole("button", { name: /^Add client/ }).count(), 0, "no ninth client")
       assert.match(await said.getAttribute("class"), /text-muted-foreground/)
       const [line, grid] = [await said.boundingBox(), await board(page).boundingBox()]
       assert.ok(line.y >= grid.y + grid.height, "under the board")
@@ -1681,7 +1681,7 @@ describe("Dashboard", () => {
           const cue = mark.locator("[data-slot=unifi-cue]")
           assert.equal(await cue.isVisible(), width < 640, `${trouble}: its corner cue where its words hide`)
           assert.match(await cue.locator("svg").getAttribute("class"), /lucide-x .*text-destructive/, `${trouble}: a red cross`)
-          const add = board(page).getByRole("button", { name: /^Add/ })
+          const add = board(page).getByRole("button", { name: /^Add client/ })
           if (trouble === "noKey") assert.equal(await board(page).getByRole("link", { name: "Add API key" }).count(), 1, "with no key, the Add box is the way to add one")
           else assert.equal(await add.getAttribute("aria-disabled"), "true", `${trouble}: Add can't create a slot`)
           for (const [where, trigger] of trouble === "noKey" ? [["the mark", mark]] : [["Add", add], ["the mark", mark]]) {
@@ -1724,7 +1724,7 @@ describe("Dashboard", () => {
         const cue = mark.locator("[data-slot=unifi-cue]")
         assert.equal(await cue.isVisible(), width < 640, "its corner cue where its words hide")
         assert.match(await cue.locator("svg").getAttribute("class"), /lucide-minus .*text-warning/, "an amber dash")
-        const add = board(page).getByRole("button", { name: /^Add/ })
+        const add = board(page).getByRole("button", { name: /^Add client/ })
         assert.equal(await add.getAttribute("aria-disabled"), "true", "Add can't create a slot")
         for (const [where, trigger] of [["the mark", mark], ["Add", add]]) {
           await trigger.scrollIntoViewIfNeeded()
@@ -1792,7 +1792,7 @@ describe("Dashboard", () => {
     const { page, close } = await open("", { width: 1280 })
     try {
       const mark = page.locator("header").getByRole("button", { name: "UniFi: Key refused", exact: true })
-      const add = board(page).getByRole("button", { name: /^Add/ })
+      const add = board(page).getByRole("button", { name: /^Add client/ })
       await add.waitFor()
       const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName)
       await mark.click()
@@ -2070,7 +2070,9 @@ describe("the board at a glance", () => {
         assert.equal(await add.getAttribute("type"), "button")
         const office = tile(page, "Office WireGuard")
         const look = (el) => el.evaluate((e) => { const s = getComputedStyle(e); return [s.backgroundColor, s.borderTopColor, s.borderTopStyle] })
-        const [addLook, officeLook] = [await look(add), await look(office)]
+        /* Add's dashed edge is its box's, round Add and, while Gateway services is off, its strip. */
+        const [ground, [, ...edge], officeLook] = [await look(add), await look(add.locator("xpath=..")), await look(office)]
+        const addLook = [ground[0], ...edge]
         assert.equal(addLook[2], "dashed")
         assert.equal(officeLook[2], "solid", `${theme}: the managed client's edge is quiet and solid, the dash Add's alone`)
         assert.notEqual(addLook[0], officeLook[0], `${theme}: Add's ground is not the managed client's`)

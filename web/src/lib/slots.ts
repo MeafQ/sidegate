@@ -52,43 +52,40 @@ export function gatewaySlot(gateway: GatewayOn): SlotView {
   }
 }
 
-/** The tiers in the order Settings lists them. */
-export const GATEWAY_TIERS = ["apps", "protect", "os"] as const satisfies readonly (keyof GatewayScope)[]
-export type GatewayTier = (typeof GATEWAY_TIERS)[number]
-const TIER_WORDS: Record<GatewayTier, string> = {
-  get apps() { return t("gateway.tier.apps") },
-  get protect() { return t("gateway.tier.protect") },
-  get os() { return t("gateway.tier.os") },
-}
-export const tierWords = (tier: GatewayTier): string => TIER_WORDS[tier]
+/** The optional apps, in the order the exit's settings list them. Their names are UniFi's, the same in every language. */
+export const GATEWAY_APPS = ["protect", "drive", "access", "talk", "connect"] as const satisfies readonly (keyof GatewayScope)[]
+export type GatewayApp = (typeof GATEWAY_APPS)[number]
+const APP_WORDS: Record<GatewayApp, string> = { protect: "Protect", drive: "Drive", access: "Access", talk: "Talk", connect: "Connect" }
+export const appWords = (app: GatewayApp): string => APP_WORDS[app]
 
-/** What the exit takes, in a few words: "Apps · Protect · UniFi OS". */
-export const scopeWords = (scope: GatewayScope): string =>
-  GATEWAY_TIERS.filter((tier) => scope[tier]).map((tier) => (tier === "apps" ? t("gateway.short.apps") : tierWords(tier))).join(" · ")
+/** No app: what turning the exit on takes unless one is ticked. */
+export const NO_APPS: GatewayScope = { protect: false, drive: false, access: false, talk: false, connect: false }
 
-/** The services the card offers first while the exit is off: the first tier the gateway has, else none. */
-export function offScope(available: GatewayScope): GatewayScope {
-  const first = GATEWAY_TIERS.find((tier) => available[tier])
-  return { apps: first === "apps", protect: first === "protect", os: first === "os" }
-}
+/** The apps the exit's settings list: each installed, and each still taken that no longer is, so it can be let go. */
+export const listedApps = (gateway: GatewayView): GatewayApp[] => GATEWAY_APPS.filter((app) => gateway.available[app] || gateway.scope[app])
 
 /** Turn off's conflict, read at the version past the one it was pressed over: off already is what it asked; still on, another writer
  * moved the exit, which is changed elsewhere, and what is held for it stays. */
 export const turnOffConflict = (data: ReadData): Conflicted<GatewayInput> | undefined => ((data as View).gateway.enabled ? undefined : { kind: "agreed" })
 
-/** What turning the Gateway services exit on, or saving its services, sends: on, its services alone, since an Exit sent again would
- * end a timed switch, which only its own PATCH sets or keeps; off, the Exit it starts on with them. */
-export const gatewayInput = (exit: Exit | null, scope: GatewayScope, on: boolean): GatewayInput =>
-  (on || exit === null ? { enabled: true, scope } : { enabled: true, exit, scope })
-
 /** Whether the exit's own route carries nothing now: its traffic then fails open, out the WAN, and is never dropped. */
 export const failsOpen = (gateway: GatewayOn): boolean => outageOf(gatewaySlot(gateway)) === "offline"
 
+/** Whether unifi-core waits on the owner: a restart into its group, or its drop-in put back. */
+export const osWaits = (gateway: GatewayOn): boolean => gateway.osStatus === "restartRequired" || gateway.osStatus === "missing"
+
+/** Whether the exit wants the owner's eye: its traffic goes direct, or unifi-core waits. Its tile is amber then. */
+export const gatewayWarns = (gateway: GatewayOn): boolean => failsOpen(gateway) || osWaits(gateway)
+
 /** The exit's dot: a slot's, but amber where a slot's would be red, since a route of it with no server up sends its traffic out the
- * WAN instead of dropping it. */
+ * WAN instead of dropping it, and amber while unifi-core waits. */
 export function gatewayDot(gateway: GatewayOn, servers: ReadonlyMap<LineageId, ServerView>): SlotDotLook {
   const look = slotDot(gatewaySlot(gateway), servers)
-  return failsOpen(gateway) ? { fill: { kind: "rated", rating: "unstable" }, words: t("gateway.failOpen"), pulse: look.pulse } : look
+  const amber = (words: string): SlotDotLook => ({ fill: { kind: "rated", rating: "unstable" }, words, pulse: look.pulse })
+  if (failsOpen(gateway)) return amber(t("gateway.failOpen"))
+  if (gateway.osStatus === "restartRequired") return amber(t("gateway.os.restartRequired"))
+  if (gateway.osStatus === "missing") return amber(t("gateway.os.missing"))
+  return look
 }
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */

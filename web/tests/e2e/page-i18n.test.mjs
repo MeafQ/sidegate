@@ -69,12 +69,12 @@ describe("EN/RU localization and header polish", () => {
     try {
       const content = page.locator("[data-scroller]")
       const trigger = page.locator("[data-slot=locale-toggle]")
-      await until(async () => /Gateway services/.test(await content.innerText()), "EN settings")
+      await until(async () => /Analytics/.test(await content.innerText()), "EN settings")
       assert.match(await content.innerText(), /Updates/)
 
       await trigger.click()
       await page.getByRole("menuitemradio", { name: /Русский/ }).click()
-      await until(async () => /Службы шлюза/.test(await content.innerText()), "RU settings live")
+      await until(async () => /Аналитика/.test(await content.innerText()), "RU settings live")
       assert.match(await content.innerText(), /Обновления/)
 
       // Switch back to English on Dashboard

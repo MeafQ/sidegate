@@ -335,7 +335,7 @@ const sourceMade = (id: SourceId) => (data: ReadData) => {
   return source === undefined ? null : (source.addedAt ?? "")
 }
 /** Which making of the Gateway services exit the view lists: each Turn on makes it anew, and Turn off ends it, with what was held
- * for it, its services' draft too. */
+ * for it. */
 const gatewayMade = (data: ReadData) => {
   const gateway = (data as View).gateway
   return gateway.enabled ? gateway.createdAt : null
@@ -347,9 +347,9 @@ export type SlotWay = (typeof SLOT_WAYS)[number]
 /** The ways into a source's, group's, route's or list's one write: heading rename, Save, delete-dialog repoint, and Delete. */
 const ITEM_WAYS = ["rename", "save", "repoint", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
-/** The ways into the Gateway services exit's one control: its tile's Exit, a delete dialog's blocker row, Settings' scope and turning
- * it on, and Turn off. */
-const GATEWAY_WAYS = ["tile", "repoint", "exit", "settings", "reapply", "off"] as const
+/** The ways into the Gateway services exit's one control: its tile's Exit, a delete dialog's blocker row, turning it on, an app's box,
+ * Re-apply, and Turn off. */
+const GATEWAY_WAYS = ["tile", "repoint", "create", "scope", "reapply", "off"] as const
 export type GatewayWay = (typeof GATEWAY_WAYS)[number]
 /** The ways into one pasted server's write: its editor's Save, and Remove. */
 const SERVER_WAYS = ["save", "remove"] as const
@@ -367,7 +367,7 @@ export const actions = {
   deleteSlot: (id: SlotId): Action<void, unknown, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
   /** The board's one Add: a new slot at an id of its own, on one control so a second Add waits for the first. */
   newSlot: { control: control("slot:new"), method: "PUT", path: "api/slots", creates: SLOTS, body: whole<SlotInput>, settles: "state", answer: SlotView } satisfies Action<SlotInput, SlotView>,
-  /** The Gateway services exit on, its scope, or off: an Exit sent is its own for good, so a scope's save leaves it out and keeps a
+  /** The Gateway services exit on, its apps, or off: an Exit sent is its own for good, so an app's box leaves it out and keeps a
    * timed switch. Its PATCH is one SlotEdit but a rename, on the same control. */
   gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: "api/gateway", creation: gatewayMade, body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,
   gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: "api/gateway", creation: gatewayMade, body: whole<SlotEdit>, settles: "state", answer: GatewayView } satisfies Action<SlotEdit, GatewayView, GatewayWay>,

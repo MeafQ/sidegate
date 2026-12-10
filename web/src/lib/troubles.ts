@@ -266,7 +266,6 @@ export const REFUSAL_WORDS = {
   get reservedId() { return t("refusal.reservedId") },
   get gatewayOff() { return t("refusal.gatewayOff") },
   get gatewayBlock() { return t("refusal.gatewayBlock") },
-  get scopeEmpty() { return t("refusal.scopeEmpty") },
   get osUnavailable() { return t("refusal.osUnavailable") },
   get osTierOff() { return t("refusal.osTierOff") },
   get dropInMissing() { return t("refusal.dropInMissing") },

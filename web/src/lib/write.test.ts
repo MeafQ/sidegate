@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { after, afterEach, beforeEach, describe, mock, test } from "node:test"
-import type { Exit, GatewayInput, GatewayScope, GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
-import { gatewayInput, turnOffConflict } from "./slots.ts"
+import type { GatewayInput, GatewayScope, GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
+import { turnOffConflict } from "./slots.ts"
 import { IDLE, NO_FLIGHT, READ_TIMEOUT_MS, REREAD_MS, chased, flown, formConflict, isPending, moved, noAnswer, formDirty, step, toastOf, type Action, type Answer, type Conflicted, type ControlKey, type Ending, type Form, type Pending, type PressHow, type ReadName, type Reads, type Seq, type Write } from "./write.ts"
 import { actions, closeModules, viewOf, world, type Fetch, type ModelDaemon } from "../../tests/write-world.ts"
 
@@ -2180,82 +2180,43 @@ describe("random runs", () => {
   })
 })
 
-describe("the Gateway services exit's form", () => {
-  type D = { exit: Exit | null } & GatewayScope
+describe("the Gateway services exit's writes", () => {
   const PATH = "api/gateway"
-  const form: Form<D, GatewayInput, unknown, "settings"> = {
-    action: actions.gateway as Form<D, GatewayInput, unknown, "settings">["action"], way: "settings", what: "Gateway services",
-    blank: { exit: { kind: "group", group: EU }, apps: true, protect: false, os: false },
-    stored: (data) => {
-      const item = viewOf(data)?.items[PATH]
-      return item ? { value: { exit: item.value.exit as Exit, ...(item.value.scope as GatewayScope) }, revision: item.revision } : null
-    },
-    body: (shown, stored) => gatewayInput(shown.exit, { apps: shown.apps, protect: shown.protect, os: shown.os }, stored !== null),
-    print: () => null,
-    shows: () => false,
-  }
-  const TIMED = { exit: { kind: "server", server: AMS }, revert: { exit: { kind: "group", group: EU }, at: "2026-11-04T12:00:00Z" }, scope: { apps: true, protect: false, os: false } }
+  const NONE: GatewayScope = { protect: false, drive: false, access: false, talk: false, connect: false }
+  const TIMED = { exit: { kind: "server", server: AMS }, revert: { exit: { kind: "group", group: EU }, at: "2026-11-04T12:00:00Z" }, scope: NONE }
+  const ON = { ...TIMED, createdAt: "2026-11-01T00:00:00Z" }
 
-  test("turned on, it creates the exit with its Exit and services", async () => {
+  test("turned on, it creates the exit with its Exit and the apps ticked", async () => {
     const w = world()
-    w.writes.form(form)
-    w.writes.pressForm(form)
+    const input: GatewayInput = { enabled: true, exit: { kind: "group", group: EU }, scope: { ...NONE, protect: true } }
+    w.press(actions.gateway, input, { what: "Gateway services", way: "create", precondition: { kind: "create" } })
     assert.deepEqual(w.sent[0].write.precondition, { kind: "create" })
     assert.equal(w.sent[0].write.method, "PUT")
-    assert.deepEqual(JSON.parse(w.sent[0].write.bytes ?? "null"), { enabled: true, exit: { kind: "group", group: EU }, scope: { apps: true, protect: false, os: false } })
+    assert.deepEqual(JSON.parse(w.sent[0].write.bytes ?? "null"), input)
   })
 
-  test("a save of its services while a timed switch holds sends them alone, over the version shown, so the switch and its way back stay", async () => {
+  test("an app's box while a timed switch holds sends the apps alone, over the version shown, so the switch and its way back stay", async () => {
     const w = world((d) => d.items.set(PATH, { revision: 7, value: TIMED }))
-    w.writes.form(form)
-    w.writes.edit(form.action, "settings", { protect: true })
-    w.writes.pressForm(form)
+    w.press(actions.gateway, { enabled: true, scope: { ...NONE, drive: true } }, { what: "Drive", way: "scope", precondition: { kind: "replace", revision: 7 } })
     const sent = w.sent[0].write
     assert.deepEqual(sent.precondition, { kind: "replace", revision: 7 })
-    assert.deepEqual(JSON.parse(sent.bytes ?? "null"), { enabled: true, scope: { apps: true, protect: true, os: false } })
+    assert.deepEqual(JSON.parse(sent.bytes ?? "null"), { enabled: true, scope: { ...NONE, drive: true } })
     assert.doesNotMatch(sent.bytes ?? "", /"exit"/, "no Exit, which would end the timed switch")
     await w.land(0)
     await w.read()
     assert.deepEqual(viewOf(w.cached())?.items[PATH]?.value.revert, TIMED.revert)
-    assert.equal(w.writes.form(form).dirty, false)
   })
 
   /** Turn off as its dialog presses it, over the version shown. */
   const turnOff = (w: ReturnType<typeof world>, revision: number) =>
     w.press(actions.gateway, { enabled: false }, { what: "Gateway services", way: "off", precondition: { kind: "replace", revision }, conflict: turnOffConflict })
-  const ON = { ...TIMED, createdAt: "2026-11-01T00:00:00Z" }
 
-  test("Turn off ends a draft of its services: the card is off with its first services, nothing unsaved, and Turn on starts over", async () => {
+  test("Turn off over a version another writer moved, still on: changed elsewhere, never deleted", async () => {
     const w = world((d) => d.items.set(PATH, { revision: 7, value: ON }))
-    w.writes.form(form)
-    w.writes.edit(form.action, "settings", { apps: false })
-    assert.equal(w.writes.form(form).dirty, true)
-    assert.equal(w.writes.unsaved(), true)
-    turnOff(w, 7)
-    await w.land(0)
-    await w.read()
-    const off = w.writes.form(form)
-    assert.equal(off.dirty, false)
-    assert.deepEqual(off.shown, form.blank)
-    assert.equal(w.writes.unsaved(), false, "nothing for a leave to ask about")
-    assert.equal(w.writes.dirty(), false)
-    assert.deepEqual(w.toasts(), [])
-    w.writes.pressForm(form)
-    assert.deepEqual(JSON.parse(w.sent[1].write.bytes ?? "null"), { enabled: true, exit: { kind: "group", group: EU }, scope: { apps: true, protect: false, os: false } })
-  })
-
-  test("Turn off over a version another writer moved, still on: changed elsewhere, never deleted, and the services' draft stays", async () => {
-    const w = world((d) => d.items.set(PATH, { revision: 7, value: ON }))
-    w.writes.form(form)
-    w.writes.edit(form.action, "settings", { protect: true })
     w.daemon.other(PATH, { exit: { kind: "direct" } })
     turnOff(w, 7)
     await w.land(0)
     await w.read()
     assert.deepEqual(w.toasts(), ["Gateway services · changed elsewhere"])
-    const kept = w.writes.form(form)
-    assert.equal(kept.dirty, true)
-    assert.equal(kept.shown.protect, true)
-    assert.equal(w.writes.unsaved(), true)
   })
 })

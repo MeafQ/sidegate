@@ -1,6 +1,6 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react"
 import { Link, useLocation } from "react-router"
-import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, Settings2Icon, TimerIcon, Undo2Icon } from "lucide-react"
+import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, ChevronsUpDownIcon, CornerDownRightIcon, FileQuestionIcon, GlobeIcon, KeyRoundIcon, PlusIcon, TimerIcon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { ButtonGroup } from "@/components/ui/button-group"
@@ -23,7 +23,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { ActionCard, ExternalLink, Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
 import { DotMark, FaultIcon, Pending, Quiet, RatingMark, SlotDot, Toned } from "@/components/status"
-import { GATEWAY_PART, isBlock, osStateWords, TurnOffGateway } from "@/components/gateway"
+import { GatewaySettings, isBlock, NewGatewayCard, OsFix, TurnOffGateway } from "@/components/gateway"
 import { actions, UNIFI_SETTINGS, type GatewayWay, type SlotWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { counted, holdWords, ms, time, timeLeft } from "@/lib/format"
@@ -35,7 +35,7 @@ import type { ClientTrouble, Exit, GatewayOn, HoldSeconds, ServerView, SlotEdit,
 import { isPending, useControl, useControls, useUnsaved } from "@/lib/use-write"
 import type { PressHow, Refusal } from "@/lib/write"
 import { CLIENT_TROUBLES, nameInUse, refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, failsOpen, GATEWAY_ID, gatewayDot, gatewayOn, gatewaySlot, isNameTaken, scopeWords, lastKnown, nextSlotName, outageOf, ownerOf, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedReason, failsOpen, GATEWAY_ID, gatewayDot, gatewayOn, gatewaySlot, gatewayWarns, isNameTaken, lastKnown, nextSlotName, osWaits, outageOf, ownerOf, poolOnline, poolUse, routesOf, sameExit, slotDefaultExit, slotDot, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 
@@ -43,6 +43,25 @@ import { cn } from "@/lib/utils"
  * only the header's 24px; under a finger the header is its 28px, as tall as the name's line and its field, so opening or closing
  * the field moves nothing. */
 const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 not-pointer-coarse:-my-0.5"
+
+/** A tile's header band, by what the tile is: a VPN Client's, a failed one's, one UniFi manages, or the Gateway services exit's,
+ * hatched (index.css's `hatch`), and amber while it wants the owner's eye. */
+const BAND = {
+  plain: "bg-muted/40 dark:bg-muted/30 border-border",
+  failed: "bg-destructive/[0.09] dark:bg-destructive/[0.18] border-destructive/25",
+  quiet: "bg-transparent border-border/70",
+  hatched: "bg-muted/45 dark:bg-muted/35 hatch border-border",
+  warn: "bg-warning/[0.07] dark:bg-warning/[0.12] hatch-warn border-warning/25",
+} as const
+
+/** A tile's card: its header band runs edge to edge, and its body holds the rest. */
+export const TILE_CARD = "gap-0 p-0"
+export const TILE_BODY = "flex flex-1 flex-col gap-2 px-3 py-2.5"
+
+/** A tile's header band: its dot, its name and its icons on a tinted strip over the body, 36px tall as a field's line is. */
+export function TileHeader({ band, className, children }: { band: keyof typeof BAND; className?: string; children: ReactNode }) {
+  return <div data-slot="tile-header" className={cn("flex min-h-9 items-center gap-2 border-b px-3 py-1.5", BAND[band], className)}>{children}</div>
+}
 
 /** A tile's dot. A slot on a server is a dot in its rating's colour, and one that failed a red dot; a slot in any of its grey
  * states, Direct, Block, checking or with no VPN Client, is a ring, so it reads apart from green by its shape as well as its
@@ -212,10 +231,10 @@ export function useSlotWrite(slot: SlotView, servers: Map<ServerView["id"], Serv
   }
 }
 
-/** The Gateway services exit's Exit, its PATCH, as its tile, Settings and a delete dialog's blocker row press it: a slot's edit but a
- * rename, on the exit's one control, which its scope's save and Turn off share. Only an edit out of these is the Exit's: what Settings
- * sends of its scope leaves the Exit as it is. */
-export function useGatewayWrite(gateway: GatewayOn, servers: Map<ServerView["id"], ServerView>, way: Extract<GatewayWay, "tile" | "exit" | "repoint">, inDialog = false) {
+/** The Gateway services exit's Exit, its PATCH, as its tile and a delete dialog's blocker row press it: a slot's edit but a rename,
+ * on the exit's one control, which its apps' boxes and Turn off share. Only an edit out of these is the Exit's: an app's box leaves
+ * the Exit as it is. */
+export function useGatewayWrite(gateway: GatewayOn, servers: Map<ServerView["id"], ServerView>, way: Extract<GatewayWay, "tile" | "repoint">, inDialog = false) {
   const write = useControl(actions.gatewayEdit, way)
   const view = useView().data
   const slot = gatewaySlot(gateway)
@@ -605,81 +624,78 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
   const openRename = () => rename.current?.open()
   return (
     <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} tabIndex={down ? -1 : undefined}
-      className={cn("@container/tile min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", failed && "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
+      className={cn("@container/tile min-w-0 scroll-mt-4 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", TILE_CARD, failed && "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
-      <div className="group/tile-header flex min-h-6 items-start gap-2">
+      <TileHeader band={failed ? "failed" : "plain"} className="group/tile-header items-start">
         <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} connecting={connecting} /></span>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden">
           <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} />
         </span>
-      </div>
-      {/* One group whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */}
-      <ButtonGroup className="w-full min-w-0">
-        <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-          timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
-          label={t("delete.exitOf", { name: slot.name })} quietTrouble={saysDown(slot, view)} className="min-w-0 flex-1" />
-        {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
-      </ButtonGroup>
-      <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
-        {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />
-          : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />}
+      </TileHeader>
+      <div className={TILE_BODY}>
+        {/* One group whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */}
+        <ButtonGroup className="w-full min-w-0">
+          <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+            timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
+            label={t("delete.exitOf", { name: slot.name })} quietTrouble={saysDown(slot, view)} className="min-w-0 flex-1" />
+          {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
+        </ButtonGroup>
+        <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
+          {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />
+            : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />}
+        </div>
       </div>
     </Card>
   )
 }
 
-/** The Gateway services exit's dot: a slot's, amber where its Exit carries nothing, since its traffic then fails open to the WAN. */
+/** The Gateway services exit's dot: a slot's, amber where its Exit carries nothing, since its traffic then fails open to the WAN, and
+ * while unifi-core waits. */
 function GatewayDot({ gateway, servers }: { gateway: GatewayOn; servers: Map<ServerView["id"], ServerView> }) {
-  if (failsOpen(gateway)) return <DotMark look={gatewayDot(gateway, servers)} />
+  if (gatewayWarns(gateway)) return <DotMark look={gatewayDot(gateway, servers)} />
   return <TileDot slot={gatewaySlot(gateway)} servers={servers} />
 }
 
-/** The Gateway services exit's tile, pinned first on the board and apart from the VPN Clients: it takes none of UniFi's spots, so it
- * has no name to change, no delete and nothing of UniFi's. Its Exit is any but Block, for good or for a while, as a tile's is. With
- * its Exit offline its last line says the traffic goes out the WAN, never that it is dropped. Under it, what it takes, and UniFi OS's
- * restart or drop-in where either waits, leading to Settings. */
+/** The Gateway services exit's tile, pinned first on the board and apart from the VPN Clients by its hatched band: it takes none of
+ * UniFi's spots, so it has no name to change and nothing of UniFi's. Its settings open from its header, and Turn off sits where a
+ * client's Delete does. Its Exit is any but Block, for good or for a while, as a tile's is. Its last line is a client's, unless its
+ * Exit is offline, when it says the traffic goes out the WAN, never that it is dropped, or unifi-core waits, with the press that
+ * fixes it. Either one turns the tile amber. */
 function GatewayTile({ gateway, view, servers, list }: { gateway: GatewayOn; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useGatewayWrite(gateway, servers, "tile")
   const { slot } = write
   const out: SlotOut = write.picking ? "exit" : null
   const open = failsOpen(gateway)
-  const cue = gateway.osStatus === "restartRequired" || gateway.osStatus === "missing" ? osStateWords(gateway.osStatus) : null
+  const waits = osWaits(gateway)
+  const warn = open || waits
+  const words = write.picking ? null : open ? t("gateway.failOpen") : waits ? t(gateway.osStatus === "missing" ? "gateway.os.missing" : "gateway.os.restartRequired") : null
   return (
-    <Card size="sm" data-tile={GATEWAY_ID} data-fails-open={open || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
-      className={cn("@container/tile min-w-0 scroll-mt-4 gap-2 p-3 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", open && "ring-warning/45")}>
-      <div className="flex min-h-6 items-center gap-2">
+    <Card size="sm" data-tile={GATEWAY_ID} data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
+      className={cn("@container/tile min-w-0 scroll-mt-4 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", TILE_CARD, warn && "ring-warning/45")}>
+      <TileHeader band={warn ? "warn" : "hatched"}>
         <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><GatewayDot gateway={gateway} servers={servers} /></span>
         <EntityMark kind="gateway" />
         <span className="min-w-0 truncate font-medium" title={slot.name}>{slot.name}</span>
         <span className="ml-auto flex shrink-0 items-center gap-0.5">
-          <Tip lines={[{ words: t("gateway.configure") }]}>
-            <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
-              <Link to={{ pathname: "/settings", hash: GATEWAY_PART }} aria-label={t("gateway.configure")}><Settings2Icon /></Link>
-            </Button>
-          </Tip>
-          <TurnOffGateway gateway={gateway} surface="tile" className="not-pointer-coarse:-my-0.5" />
+          <GatewaySettings gateway={gateway} className={TILE_ICON} />
+          <TurnOffGateway gateway={gateway} className="not-pointer-coarse:-my-0.5" />
         </span>
-      </div>
-      <ButtonGroup className="w-full min-w-0">
-        <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-          exclude={isBlock} timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
-          label={t("delete.exitOf", { name: slot.name })} quietTrouble={open || saysDown(slot, view)} className="min-w-0 flex-1" />
-        {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
-      </ButtonGroup>
-      <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
-        {open && !write.picking ? <Toned tone="warn" className="min-w-0 truncate" >{t("gateway.failOpen")}</Toned>
-          : slot.exit.kind === "route" ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
-          : <SlotState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />}
-      </div>
-      <div data-slot="gateway-scope" className="flex min-h-6 min-w-0 flex-wrap items-center gap-x-2">
-        <Quiet className="min-w-0 truncate">{scopeWords(gateway.scope)}</Quiet>
-        {cue && (
-          <TextLink asChild className="ml-auto text-warning">
-            <Link to={{ pathname: "/settings", hash: GATEWAY_PART }}><FaultIcon tone="warn" /><LinkWords>{t("gateway.osCue", { state: cue })}</LinkWords></Link>
-          </TextLink>
-        )}
+      </TileHeader>
+      <div className={TILE_BODY}>
+        <ButtonGroup className="w-full min-w-0">
+          <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+            exclude={isBlock} timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
+            label={t("delete.exitOf", { name: slot.name })} quietTrouble={open || saysDown(slot, view)} className="min-w-0 flex-1" />
+          {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
+        </ButtonGroup>
+        <div data-slot="slot-line" className={cn("flex min-h-7 items-center gap-1.5", waits && "flex-wrap gap-y-1")}>
+          {words !== null ? <Toned tone="warn" className="min-w-0 truncate">{words}</Toned>
+            : slot.exit.kind === "route" ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
+            : <SlotState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />}
+          {waits && <OsFix gateway={gateway} className="ml-auto" />}
+        </div>
       </div>
     </Card>
   )
@@ -690,8 +706,8 @@ function GatewayTile({ gateway, view, servers, list }: { gateway: GatewayOn; vie
  * so its header holds the way to UniFi's settings. */
 function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className="border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 gap-2 border p-3 ring-0 @row/main:min-h-28" role="group" aria-label={name}>
-      <div className="flex min-h-6 items-center gap-2">
+    <Card size="sm" className={cn("border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 border ring-0 @row/main:min-h-28", TILE_CARD)} role="group" aria-label={name}>
+      <TileHeader band="quiet">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className="ml-auto flex shrink-0">
@@ -701,31 +717,63 @@ function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble 
             </Button>
           </Tip>
         </span>
+      </TileHeader>
+      <div className={TILE_BODY}>
+        {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>{t("slots.managedInUnifi")}</Quiet>}
       </div>
-      {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>{t("slots.managedInUnifi")}</Quiet>}
     </Card>
   )
 }
 
-/** The Add box, in both themes apart from a VPN Client managed in UniFi beside it: a muted ground and a stronger dashed edge. */
-const ADD_BOX = "bg-muted/50 text-foreground/70 border-muted-foreground/35 inline-flex h-full min-h-29 w-full items-center justify-center gap-1 rounded-lg border border-dashed text-xs/relaxed pointer-coarse:text-sm/relaxed font-medium [&_svg]:size-4 [&_svg]:shrink-0"
+/** The Add box, in both themes apart from a VPN Client managed in UniFi beside it: a stronger dashed edge around its regions, each on a
+ * muted ground. A press's ring is drawn inside, so the frame's edge never cuts it. */
+const ADD_FRAME = "border-muted-foreground/35 flex h-full min-h-29 w-full flex-col overflow-hidden rounded-lg border border-dashed"
+const ADD_REGION = "bg-muted/50 text-foreground/70 inline-flex w-full flex-1 items-center justify-center gap-1 text-xs/relaxed pointer-coarse:text-sm/relaxed font-medium [&_svg]:size-4 [&_svg]:shrink-0"
+const ADD_PRESS = "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-inset"
 
-/** The board's last box, which creates a slot. With no UniFi API key it is the way to add one; while UniFi can make no VPN Client for
- * another reason it can't, and its card says why in UniFi's Trouble words. */
-function AddBox({ view, servers, list }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
+/** Add Gateway services, while it is off: the Add box's strip under Add client, or the whole box once no client fits. */
+function AddGateway({ whole, ref, onPress }: { whole: boolean; ref: Ref<HTMLButtonElement>; onPress: () => void }) {
+  return (
+    <button ref={ref} type="button" data-control={actions.gateway.control} onKeyDown={heldEnter} onClick={onPress}
+      className={cn(ADD_PRESS, "text-muted-foreground hover:text-foreground flex w-full items-center justify-center gap-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed font-medium",
+        whole ? "bg-muted/50 flex-1" : "bg-muted/65 hover:bg-muted/90 border-muted-foreground/35 h-9 shrink-0 border-t border-dashed")}>
+      <EntityMark kind="gateway" className="text-current" />{t("gateway.add")}
+    </button>
+  )
+}
+
+/** The board's last box: Add client, and under it Add Gateway services while that is off; once no client fits, Add Gateway services
+ * alone. With no UniFi API key Add client is the way to add one; while UniFi can make no VPN Client for another reason it can't, and
+ * its card says why in UniFi's Trouble words. A press of either writes nothing: the box becomes the new client's or Gateway services'
+ * card, in its place. */
+function AddBox({ view, servers, list, client, gateway }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; client: boolean; gateway: boolean }) {
+  const [making, setMaking] = useState(false)
+  if (making && !gateway) setMaking(false)
+  const offer = useRef<HTMLButtonElement>(null)
+  const was = useRef(making)
+  useLayoutEffect(() => {
+    if (was.current && !making && document.activeElement === document.body) offer.current?.focus({ preventScroll: true })
+    was.current = making
+  }, [making])
+  if (making) return <NewGatewayCard view={view} servers={servers} list={list} onClose={() => setMaking(false)} />
+  const strip = gateway ? <AddGateway ref={offer} whole={!client} onPress={() => setMaking(true)} /> : null
+  if (!client) return <div className={ADD_FRAME}>{strip}</div>
   const trouble = view.unifiTrouble
   if (trouble === "noKey") {
-    return <Link to={{ pathname: "/settings", hash: UNIFI_PART }} className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none focus-visible:ring-2")}><KeyRoundIcon />{t("slots.addApiKey")}</Link>
+    return <div className={ADD_FRAME}><Link to={{ pathname: "/settings", hash: UNIFI_PART }} className={cn(ADD_REGION, ADD_PRESS)}><KeyRoundIcon />{t("slots.addApiKey")}</Link>{strip}</div>
   }
   if (trouble) {
     return (
-      <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={t("slots.addClientUnifi", { words: UNIFI_TROUBLES[trouble].words })}
-        className={cn(ADD_BOX, "cursor-not-allowed flex-row items-center opacity-50")}>
-        <span className="flex items-center gap-1"><PlusIcon />{t("slots.addClient")}</span>
-      </UnifiCard>
+      <div className={ADD_FRAME}>
+        <UnifiCard trouble={trouble} answered={view.unifi.acceptedAt} disabled label={t("slots.addClientUnifi", { words: UNIFI_TROUBLES[trouble].words })}
+          className={cn(ADD_REGION, "cursor-not-allowed flex-row items-center opacity-50")}>
+          <span className="flex items-center gap-1"><PlusIcon />{t("slots.addClient")}</span>
+        </UnifiCard>
+        {strip}
+      </div>
     )
   }
-  return <AddSlot view={view} servers={servers} list={list} />
+  return <AddSlot view={view} servers={servers} list={list} strip={strip} />
 }
 
 /** A held Enter presses nothing again: one held on Cancel would open the card anew. */
@@ -746,7 +794,7 @@ function startExit(view: View, servers: Map<ServerView["id"], ServerView>): Exit
 /** Add makes a VPN Client on the gateway, so a press of it writes nothing: the box becomes the new slot's card, in its place, and
  * the card's Create makes it. The card goes with its slot's landing, with Cancel and Escape, and with the box, when UniFi's
  * trouble takes its place or no VPN Client is left free. Gone, it leaves the keys on the box, unless something else has them. */
-function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
+function AddSlot({ view, servers, list, strip }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; strip: ReactNode }) {
   /* Each Create makes a slot at an id of its own, the store's, so one after a create that landed is a second slot, never a 412. */
   const add = useControl(actions.newSlot)
   const creating = isPending(add.phase)
@@ -768,11 +816,14 @@ function AddSlot({ view, servers, list }: { view: View; servers: Map<ServerView[
   if (adding === null) {
     const offered = nextSlotName(view.slots, view.vpnClients)
     return (
-      <button ref={box} type="button" className={cn(ADD_BOX, "hover:bg-muted/80 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 transition-colors outline-none select-none focus-visible:ring-2 aria-disabled:pointer-events-none aria-disabled:opacity-50")}
-        aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
-        onClick={() => { if (creating) return; const start = startExit(view, servers); setAdding({ offered, name: offered, start, exit: start, pressedAt: null }) }}>
-        {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}{t("slots.addClient")}
-      </button>
+      <div className={ADD_FRAME}>
+        <button ref={box} type="button" className={cn(ADD_REGION, ADD_PRESS, "aria-disabled:pointer-events-none aria-disabled:opacity-50")}
+          aria-disabled={creating || undefined} aria-busy={creating || undefined} data-control={actions.newSlot.control} onKeyDown={heldEnter}
+          onClick={() => { if (creating) return; const start = startExit(view, servers); setAdding({ offered, name: offered, start, exit: start, pressedAt: null }) }}>
+          {creating ? <Spinner role={undefined} aria-label={undefined} aria-hidden /> : <PlusIcon />}{t("slots.addClient")}
+        </button>
+        {strip}
+      </div>
     )
   }
   /* The create that lands lists the slot under the name the card still holds, which then is its own. */
@@ -808,14 +859,16 @@ function NewSlotCard({ adding, creating, slow, taken, error, edit, cancel, creat
     if (e.key === "Escape" && !creating) cancel()
   }
   return (
-    <Card size="sm" className="min-w-0 gap-2 p-3" role="group" aria-label={t("slots.newClient")} data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
-      <div className="flex h-6 items-center gap-2">
+    <Card size="sm" className={cn("min-w-0", TILE_CARD)} role="group" aria-label={t("slots.newClient")} data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
+      <TileHeader band="plain">
         <RatingMark rating="none" />
         <Input autoFocus aria-label={t("slots.newClientName")} className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
+      </TileHeader>
+      <div className={TILE_BODY}>
+        {error !== null && <FieldError id={errorId}>{error}</FieldError>}
+        <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={t("slots.exitOfNewClient")} className="w-full" />
+        <DraftActions size="sm" busy={creating} slow={slow} canSave={!taken && adding.name.trim() !== ""} discardLabel={t("commit.cancel")} saveLabel={t("commit.create")} onDiscard={cancel} onSave={create} className="mt-auto min-h-6 self-end" />
       </div>
-      {error !== null && <FieldError id={errorId}>{error}</FieldError>}
-      <ExitMenu value={adding.exit} onChange={(exit) => edit({ exit })} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={creating} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={t("slots.exitOfNewClient")} className="w-full" />
-      <DraftActions size="sm" busy={creating} slow={slow} canSave={!taken && adding.name.trim() !== ""} discardLabel={t("commit.cancel")} saveLabel={t("commit.create")} onDiscard={cancel} onSave={create} className="min-h-6 self-end" />
     </Card>
   )
 }
@@ -857,8 +910,10 @@ export function Board({ data }: { data: View }) {
   const gateway = gatewayOn(data.gateway)
   const { offline } = boardOutages(data.slots)
   const { known, limit } = data.vpnClients
-  /* At UniFi's limit there is no box to add with, so its words stand under the board in its place. */
+  /* At UniFi's limit there is no client to add, so its words stand under the board; Gateway services, which takes none of its spots,
+   * can still be added while it is off. */
   const full = known && limit > 0 && board.free === 0
+  const client = !known || board.free > 0
   /* A link that names a client, as a pool's Used by does, brings its tile into view once the page has opened at its top. */
   const { key, state } = useLocation() as { key: string; state: { revealSlot?: SlotView["id"] } | null }
   const reveal = state?.revealSlot
@@ -876,7 +931,7 @@ export function Board({ data }: { data: View }) {
         {board.boxes.map((box) => box.kind === "slot"
           ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>
           : box.kind === "foreign" ? <li key={box.id} className={BOARD_ITEM}><OccupiedTile name={box.name} trouble={box.trouble} /></li> : null)}
-        {(!known || board.free > 0) && <li className={BOARD_ITEM}><AddBox view={data} servers={servers} list={list} /></li>}
+        {(client || gateway === null) && <li className={BOARD_ITEM}><AddBox view={data} servers={servers} list={list} client={client} gateway={gateway === null} /></li>}
       </ul>
       {full && <p data-slot="client-limit" className="text-muted-foreground">{t("slots.limitReached", { used: board.used, limit })}</p>}
     </>
@@ -889,16 +944,18 @@ export function BoardWaiting() {
   return (
     <div data-slot="vpn-clients" className={BOARD_GRID} aria-label={t("slots.vpnClients")}>
       {["w-20", "w-14"].map((width) => (
-        <Card key={width} size="sm" className="min-w-0 gap-2 p-3">
-          <div className="flex h-6 items-center gap-2">
-            <RatingMark rating="none" />
+        <Card key={width} size="sm" className={cn("min-w-0", TILE_CARD)}>
+          <TileHeader band="plain">
+            <span className="flex h-6 shrink-0 items-center"><RatingMark rating="none" /></span>
             <Skeleton className={cn("h-2 rounded-full", width)} />
+          </TileHeader>
+          <div className={TILE_BODY}>
+            <span aria-hidden className={cn(buttonVariants({ variant: "outline" }), "w-full min-w-0 justify-between font-normal")}>
+              <Skeleton className="h-2 w-1/3 rounded-full" />
+              <ChevronsUpDownIcon className="text-muted-foreground" />
+            </span>
+            <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5"><Pending words={t("slots.loadingClients")} /></div>
           </div>
-          <span aria-hidden className={cn(buttonVariants({ variant: "outline" }), "w-full min-w-0 justify-between font-normal")}>
-            <Skeleton className="h-2 w-1/3 rounded-full" />
-            <ChevronsUpDownIcon className="text-muted-foreground" />
-          </span>
-          <div data-slot="slot-line" className="flex h-7 items-center gap-1.5"><Pending words={t("slots.loadingClients")} /></div>
         </Card>
       ))}
     </div>

@@ -1185,14 +1185,13 @@ contract("the Gateway services exit: on with an Exit and a scope, its Exit edite
     assert.deepEqual(of(answers.real), of(answers.fake), `${label}: the daemons differ`)
     return of(answers.real)
   }
-  const APPS = { apps: true, protect: false, os: false }
+  const NONE = { protect: false, drive: false, access: false, talk: false, connect: false }
+  const APPS = { ...NONE, protect: true }
 
   assert.equal((await state()).gateway.enabled, false)
   await refused({ method: "PATCH", path: PATH, key: "g-off-edit", body: setExit(direct), headers: at(1) }, 404, "gatewayOff")
   await refused(write(PATH, "g-off-scope", { body: { enabled: true, scope: APPS }, headers: at(1) }), 404, "gatewayOff")
   await refused(write(PATH, "g-block", { body: { enabled: true, exit: block, scope: APPS }, headers: { "If-None-Match": "*" } }), 422, "gatewayBlock")
-  await refused(write(PATH, "g-empty", { body: { enabled: true, exit: home, scope: { apps: false, protect: false, os: false } }, headers: { "If-None-Match": "*" } }), 422, "scopeEmpty")
-  await refused(write(PATH, "g-half", { body: { enabled: true, exit: home }, headers: { "If-None-Match": "*" } }), 422, "scopeEmpty")
   await refused(write(PATH, "g-no-exit", { body: { enabled: true, scope: APPS }, headers: { "If-None-Match": "*" } }), 422, "malformed")
   await refused(write("api/slots/gateway", "g-slot", { body: { name: "Gateway", exit: direct }, headers: { "If-None-Match": "*" } }), 422, "reservedId")
   await refused({ method: "POST", path: "api/gateway/restart-os" }, 409, "osTierOff")
@@ -1211,19 +1210,22 @@ contract("the Gateway services exit: on with an Exit and a scope, its Exit edite
   await refused({ method: "PATCH", path: PATH, key: "g-rename", body: rename("Mine"), headers: at(2) }, 422, "malformed")
   await refused({ method: "PATCH", path: PATH, key: "g-stale", body: { kind: "keep" }, headers: at(1) }, 412, "stale")
 
-  const scoped = gateway(await put("g-scope", { enabled: true, scope: { apps: true, protect: true, os: false } }, at(2)), "a scope alone")
-  assert.deepEqual([scoped.exit, scoped.back, scoped.version, scoped.scope.protect], [direct, home, 3, true], "keeps the timed switch")
-  const same = gateway(await put("g-same", { enabled: true, scope: { apps: true, protect: true, os: false } }, at(3)), "the same scope")
+  const scoped = gateway(await put("g-scope", { enabled: true, scope: { ...APPS, talk: true } }, at(2)), "a scope alone")
+  assert.deepEqual([scoped.exit, scoped.back, scoped.version, scoped.scope.talk], [direct, home, 3, true], "keeps the timed switch")
+  const same = gateway(await put("g-same", { enabled: true, scope: { ...APPS, talk: true } }, at(3)), "the same scope")
   assert.equal(same.version, 3, "nothing to change keeps the version")
+  const reapplied = gateway(await put("g-reapply", { enabled: true }, at(3)), "Re-apply")
+  assert.deepEqual([reapplied.exit, reapplied.back, reapplied.version, reapplied.scope], [direct, home, 3, { ...APPS, talk: true }], "keeps all it has")
   const exit = gateway(await put("g-exit", { enabled: true, exit: direct }, at(3)), "an Exit named")
   assert.deepEqual([exit.exit, exit.back, exit.version], [direct, null, 4], "ends the timed switch")
-  await refused(write(PATH, "g-scope-empty", { body: { enabled: true, scope: { apps: false, protect: false, os: false } }, headers: at(4) }), 422, "scopeEmpty")
+  const core = gateway(await put("g-core", { enabled: true, scope: NONE }, at(4)), "no app")
+  assert.deepEqual([core.scope, core.version], [NONE, 5], "UniFi OS and Network alone")
 
   await refused(write(PATH, "g-off-stale", { body: { enabled: false }, headers: at(3) }), 412, "stale")
-  const off = gateway(await put("g-off", { enabled: false }, at(4)), "off")
+  const off = gateway(await put("g-off", { enabled: false }, at(5)), "off")
   assert.equal(off.enabled, false)
   assert.equal((await state()).gateway.enabled, false)
-  gateway(await put("g-off-again", { enabled: false }, at(4)), "off again")
-  const back = gateway(await put("g-back", { enabled: true, exit: home, scope: APPS }, { "If-None-Match": "*" }), "on again")
-  assert.equal(back.version, 5, "its versions go on past the last row's")
+  gateway(await put("g-off-again", { enabled: false }, at(5)), "off again")
+  const back = gateway(await put("g-back", { enabled: true, exit: home }, { "If-None-Match": "*" }), "on again with no scope")
+  assert.deepEqual([back.version, back.scope], [6, NONE], "its versions go on past the last row's")
 })

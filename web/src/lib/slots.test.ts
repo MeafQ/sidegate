@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GatewayOn, GatewayView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { failsOpen, GATEWAY_ID, gatewayDot, gatewaySlot, gatewayUse, offScope, removalReach, routeUses, scopeWords, turnOffConflict } from "./slots.ts"
+import { appWords, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewaySlot, gatewayUse, gatewayWarns, listedApps, osWaits, removalReach, routeUses, turnOffConflict } from "./slots.ts"
 import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -727,13 +727,32 @@ describe("the Gateway services exit", () => {
     assert.deepEqual(slot.exit, GATEWAY.exit)
   })
 
-  test("names the services it takes, Apps short, in their order", () => {
-    assert.equal(scopeWords({ apps: true, protect: true, os: true }), "Apps · Protect · UniFi OS")
-    assert.equal(scopeWords({ apps: false, protect: true, os: false }), "Protect")
+  test("lists each app installed, and one still taken that no longer is, in UniFi's order and words", () => {
+    const none = { protect: false, drive: false, access: false, talk: false, connect: false }
+    assert.deepEqual(GATEWAY_APPS.map(appWords), ["Protect", "Drive", "Access", "Talk", "Connect"])
+    assert.deepEqual(listedApps({ ...GATEWAY, available: { ...none, talk: true, protect: true }, scope: none }), ["protect", "talk"])
+    assert.deepEqual(listedApps({ ...GATEWAY, available: { ...none, protect: true }, scope: { ...none, drive: true } }), ["protect", "drive"])
+    assert.deepEqual(listedApps({ ...GATEWAY, available: none, scope: none }), [])
+  })
+
+  test("unifi-core waiting on a restart or its drop-in turns the dot amber with what it waits on; active or not taken, it is a slot's", () => {
+    const serving: GatewayOn = { ...GATEWAY, osStatus: "active" }
+    for (const [osStatus, words] of [["restartRequired", "Restart required"], ["missing", "Needs re-applying"]] as const) {
+      const waiting: GatewayOn = { ...serving, osStatus }
+      assert.equal(osWaits(waiting), true)
+      assert.equal(gatewayWarns(waiting), true)
+      assert.deepEqual(gatewayDot(waiting, servers), { ...gatewayDot(serving, servers), fill: { kind: "rated", rating: "unstable" }, words })
+    }
+    for (const osStatus of ["active", "inactive"] as const) {
+      const at: GatewayOn = { ...serving, osStatus }
+      assert.equal(gatewayWarns(at), false, osStatus)
+      assert.notDeepEqual(gatewayDot(at, servers).fill, { kind: "rated", rating: "unstable" }, osStatus)
+    }
   })
 
   test("an Exit with nothing up fails open: an amber dot that says its traffic goes direct via WAN, never a blocked one", () => {
     const down: GatewayOn = { ...GATEWAY, status: "failed", downReason: "noUsableServer", server: null, appliedServer: null }
+    assert.equal(gatewayWarns(down), true)
     assert.equal(failsOpen(down), true)
     const look = gatewayDot(down, servers)
     assert.deepEqual(look.fill, { kind: "rated", rating: "unstable" })
@@ -753,14 +772,7 @@ describe("the Gateway services exit", () => {
     assert.equal(gatewayUse(GATEWAY, servers).name, "Gateway services")
   })
 
-  test("off, the card offers the first service the gateway has, Protect where it lacks Apps, and none where it has none", () => {
-    assert.deepEqual(offScope({ apps: true, protect: true, os: true }), { apps: true, protect: false, os: false })
-    assert.deepEqual(offScope({ apps: false, protect: true, os: true }), { apps: false, protect: true, os: false })
-    assert.deepEqual(offScope({ apps: false, protect: false, os: true }), { apps: false, protect: false, os: true })
-    assert.deepEqual(offScope({ apps: false, protect: false, os: false }), { apps: false, protect: false, os: false })
-  })
-
-  test("Turn off's conflict: still on, it was changed elsewhere and not deleted, so its services' draft stays; off already, it agrees", () => {
+  test("Turn off's conflict: still on, it was changed elsewhere and not deleted; off already, it agrees", () => {
     const read = (gateway: GatewayView) => ({ gateway }) as unknown as Parameters<typeof turnOffConflict>[0]
     assert.equal(turnOffConflict(read(GATEWAY)), undefined, "never null, which would say it was deleted")
     assert.deepEqual(turnOffConflict(read(GATEWAY_OFF)), { kind: "agreed" })

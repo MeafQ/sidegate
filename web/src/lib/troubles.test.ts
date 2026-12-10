@@ -505,11 +505,11 @@ describe("a source's provider announcement state", () => {
 describe("the Gateway services exit's refusals", () => {
   const refusal = (reason: string) => ({ reason, detail: null, message: `daemon says ${reason}` })
   test("each has words of its own, and none says the gateway's traffic is blocked", () => {
-    const reasons = ["gatewayOff", "gatewayBlock", "scopeEmpty", "osUnavailable", "osTierOff", "dropInMissing", "reservedId"]
+    const reasons = ["gatewayOff", "gatewayBlock", "osUnavailable", "osTierOff", "dropInMissing", "reservedId"]
     const words = reasons.map((reason) => refusalWords(refusal(reason)))
     for (const [i, w] of words.entries()) assert.doesNotMatch(w, /daemon says/, reasons[i])
     assert.equal(new Set(words).size, reasons.length)
     assert.equal(refusalWords(refusal("gatewayBlock")), "Gateway services can't use Block")
-    assert.equal(refusalWords(refusal("scopeEmpty")), "Choose at least one service")
+    assert.equal(refusalWords(refusal("dropInMissing")), "Re-apply Gateway services first")
   })
 })

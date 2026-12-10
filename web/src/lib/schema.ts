@@ -223,19 +223,19 @@ export const SlotView = z.strictObject({
 })
 export type SlotView = z.infer<typeof SlotView>
 
-/** The Gateway services exit's tiers: Apps (UniFi Network, ulp-go, apt and the other UniFi apps), Protect, and UniFi OS (unifi-core). */
-export const GatewayScope = z.strictObject({ apps: z.boolean(), protect: z.boolean(), os: z.boolean() })
+/** The optional UniFi apps the Gateway services exit takes besides UniFi OS and Network, which it always takes. */
+export const GatewayScope = z.strictObject({ protect: z.boolean(), drive: z.boolean(), access: z.boolean(), talk: z.boolean(), connect: z.boolean() })
 export type GatewayScope = z.infer<typeof GatewayScope>
 
-/** How unifi-core stands with the UniFi OS tier: not taken; its drop-in not in place or not loaded; still running in another group
- * until a restart; or running in the unifi-core group. */
+/** How unifi-core stands with the exit: not taken, while off or on a gateway without it; its drop-in not in place or not loaded;
+ * still running in another group until a restart; or running in the unifi-core group. */
 export const GatewayOsStatus = z.enum(["inactive", "missing", "restartRequired", "active"])
 export type GatewayOsStatus = z.infer<typeof GatewayOsStatus>
 
 /** A SlotReport with no network: the Gateway services exit has no tunnel. */
 const GatewayReport = z.strictObject({ phase: RuntimePhase, applied: Selection, errorCode: z.string().nullable() })
 
-/** What the exit takes, the tiers this gateway has, and how unifi-core stands, on or off. */
+/** The apps the exit takes, the ones this gateway has installed, and how unifi-core stands, on or off. */
 const GATEWAY_FACTS = { scope: GatewayScope, available: GatewayScope, osStatus: GatewayOsStatus }
 
 /** View.gateway: the traffic the gateway itself sends, apart from the slots. Off, its facts alone, `scope` all false; on, a SlotView's
@@ -254,9 +254,12 @@ export type GatewayView = z.infer<typeof GatewayView>
 /** The Gateway services exit while it is on. */
 export type GatewayOn = Extract<GatewayView, { enabled: true }>
 
-/** PUT /api/gateway: turning it on (If-None-Match: *) names its Exit and scope; while on (If-Match), one left out keeps what it is, and
- * an Exit sent is its own for good, ending a timed switch; turning it off sends neither. */
-export const GatewayInput = z.strictObject({ enabled: z.boolean(), exit: Exit.optional(), scope: GatewayScope.optional() })
+/** PUT /api/gateway: turning it on (If-None-Match: *) names its Exit, and its apps or none; while on (If-Match), one left out keeps
+ * what it is, and an Exit sent is its own for good, ending a timed switch; turning it off sends neither. */
+export const GatewayInput = z.discriminatedUnion("enabled", [
+  z.strictObject({ enabled: z.literal(true), exit: Exit.optional(), scope: GatewayScope.optional() }),
+  z.strictObject({ enabled: z.literal(false) }),
+])
 export type GatewayInput = z.infer<typeof GatewayInput>
 
 /** A saved condition on one field: is any of these, or none of them. No values means it isn't set. */
