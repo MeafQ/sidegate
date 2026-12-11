@@ -81,15 +81,16 @@ type quicWire struct {
 }
 
 func transportToWire(t domain.Transport) transportWire {
-	masks := func(list []domain.Mask) []maskWire {
-		var out []maskWire
-		for _, m := range list {
-			out = append(out, maskWire{Type: m.Type, Settings: m.Settings.Reveal()})
-		}
-		return out
-	}
 	return transportWire{Kind: t.Kind, Path: t.Path, Host: t.Host, Service: t.Service, Mode: t.Mode, Headers: t.Headers,
-		Extra: t.Extra.Reveal(), TCPMasks: masks(t.FinalMask.TCP), UDPMasks: masks(t.FinalMask.UDP), QuicParams: (*quicWire)(t.FinalMask.Quic)}
+		Extra: t.Extra.Reveal(), TCPMasks: masksToWire(t.FinalMask.TCP), UDPMasks: masksToWire(t.FinalMask.UDP), QuicParams: (*quicWire)(t.FinalMask.Quic)}
+}
+
+func masksToWire(list []domain.Mask) []maskWire {
+	var out []maskWire
+	for _, m := range list {
+		out = append(out, maskWire{Type: m.Type, Settings: m.Settings.Reveal()})
+	}
+	return out
 }
 
 func (w transportWire) transport() domain.Transport {

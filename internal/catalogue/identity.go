@@ -52,6 +52,18 @@ func identify(server domain.Server, providerID string) domain.Identity {
 	return id
 }
 
+// Reidentify is a stored lineage's identity derived again from its server and provider ID, for one an
+// older release keyed otherwise. Its name key, which its naming gives, is kept, as is a bare server's
+// whole identity.
+func Reidentify(l domain.Lineage) domain.Identity {
+	if _, hops := l.Server.Closure(); len(hops) == 0 {
+		return l.Identity
+	}
+	id := identify(l.Server, l.Identity.ProviderID)
+	id.NameKey = l.Identity.NameKey
+	return id
+}
+
 // nameKey digests a base label the provider gave, trimmed and case folded. An exact
 // comparison on purpose: a label that embeds traffic counters changes every refresh and
 // simply doesn't match, where a normalized one could join two different servers.

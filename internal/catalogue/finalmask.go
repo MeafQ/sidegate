@@ -416,9 +416,22 @@ func withSalamander(f domain.FinalMask, password string) (domain.FinalMask, erro
 	if len(password) < salamanderMinPassword || len(f.UDP) >= domain.MaxMasks {
 		return domain.FinalMask{}, reject(CodeUnsupportedOption, maskField(domain.MaskSalamander))
 	}
-	canonical, _ := encodeCanonical(map[string]any{"password": password})
-	f.UDP = append(slices.Clone(f.UDP), domain.Mask{Type: domain.MaskSalamander, Settings: domain.NewCanonical(canonical)})
+	f.UDP = append(slices.Clone(f.UDP), SalamanderMask(password))
 	return f, nil
+}
+
+// SalamanderMask is the canonical Salamander mask of a password and nothing else, as a parse of one
+// makes it. Only withSalamander bounds the password.
+func SalamanderMask(password string) domain.Mask {
+	canonical, _ := encodeCanonical(map[string]any{"password": password})
+	return domain.Mask{Type: domain.MaskSalamander, Settings: domain.NewCanonical(canonical)}
+}
+
+// TCPMasks reads a list of Xray's TCP masks, each {type, settings}, as a stream's finalmask holds them,
+// into the canonical masks a parse of that finalmask makes.
+func TCPMasks(list []byte) ([]domain.Mask, error) {
+	f, err := parseFinalMask([]byte(`{"tcp":` + string(list) + `}`))
+	return f.TCP, err
 }
 
 // decodeStrict decodes the one JSON value raw holds into v, with no field v lacks.

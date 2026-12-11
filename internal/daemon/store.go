@@ -25,6 +25,9 @@ import (
 
 const stateSchemaVersion = 21
 
+// previousSchemaVersion is v0.2.0's, the previous shipped schema, which migrate upgrades.
+const previousSchemaVersion = 20
+
 const stateSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
@@ -354,15 +357,15 @@ func openQueries(dir string) (*queries, error) {
 	return &queries{reader: reader}, nil
 }
 
-// migrate makes a new file at stateSchemaVersion in one transaction, opens one already there, and
-// refuses any other version.
+// migrate makes a new file at stateSchemaVersion in one transaction, opens one already there, brings
+// one at the previous shipped schema up to it in one transaction, and refuses any other version.
 func (s *store) migrate(ctx context.Context) error {
 	var version int
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version < stateSchemaVersion {
-		return fmt.Errorf("schema version %d, this build reads %d: this release installs clean from older ones, so run sidegated uninstall --purge and install it fresh", version, stateSchemaVersion)
+	if version != 0 && version < previousSchemaVersion {
+		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d: this release installs clean from older ones, so run sidegated uninstall --purge and install it fresh", version, stateSchemaVersion, previousSchemaVersion)
 	}
 	if version > stateSchemaVersion {
 		return fmt.Errorf("schema version %d, this build reads %d: a newer release wrote the file, so run rollback/sidegated recover if a switch to it is unfinished, or install that release", version, stateSchemaVersion)
@@ -372,7 +375,7 @@ func (s *store) migrate(ctx context.Context) error {
 			return err
 		}
 	}
-	if version != 0 {
+	if version == stateSchemaVersion {
 		return nil
 	}
 	tx, err := s.writer.BeginTx(ctx, nil)
@@ -380,7 +383,16 @@ func (s *store) migrate(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, stateSchema+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
+	if version == 0 {
+		if _, err := tx.ExecContext(ctx, stateSchema+fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	if err := migrateLineages(ctx, tx); err != nil {
+		return fmt.Errorf("schema version %d to %d: %w", version, stateSchemaVersion, err)
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
 		return err
 	}
 	return tx.Commit()
