@@ -38,12 +38,17 @@ func TestASlowBeatIsJudgedOnItsOwnTarget(t *testing.T) {
 		}
 		wantQuiet(t, decide(t0, groupSlot(t), everyone, memory, w.evidence, tm))
 	})
-	t.Run("too few earlier heartbeats on its target judge nothing", func(t *testing.T) {
+	t.Run("no earlier heartbeat on its target, or too few heartbeats overall, judges nothing", func(t *testing.T) {
 		w := near(newScene(domain.WANUp).healthy("b", 20))
-		w.beatOn("a", "far", 40*time.Second, 300).beatOn("a", "far", 30*time.Second, 300)
 		w.beatOn("a", "far", 20*time.Second, 1500).beatOn("a", "far", 10*time.Second, 1500)
-		// The first slow one has only two heartbeats before it on far, so it reads as nothing, and the second alone starts nothing.
+		// Neither beat of the pair has an earlier heartbeat on far before the pair, so nothing starts.
 		wantQuiet(t, decide(t0, groupSlot(t), everyone, memory, w.evidence, tm))
+
+		short := newScene(domain.WANUp).healthy("b", 20).
+			beatOn("a", "near", 40*time.Second, 300).beatOn("a", "far", 30*time.Second, 300).
+			beatOn("a", "near", 20*time.Second, 1500).beatOn("a", "far", 10*time.Second, 1500)
+		// Only two earlier heartbeats overall (< beatMinSamples), so nothing starts.
+		wantQuiet(t, decide(t0, groupSlot(t), everyone, memory, short.evidence, tm))
 	})
 	t.Run("two in a row, each slow on its own target, start rounds", func(t *testing.T) {
 		w := near(newScene(domain.WANUp).healthy("b", 20))

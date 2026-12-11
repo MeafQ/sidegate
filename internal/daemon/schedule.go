@@ -12,28 +12,29 @@ import (
 
 // Probe and comparison cadence constants (see docs/architecture.md).
 const (
-	heartbeatServing = 60 * time.Second // The serving server, flowing or idle: bytes moving don't prove a new connection would succeed.
-	heartbeatSuspect = 10 * time.Second // The serving server while a suspicion is raised on it.
-	heartbeatClosed  = 5 * time.Second  // Often enough that a flicker can't hide between samples.
-	heartbeatSweep   = 20 * time.Second // What else a closed slot could use, as often as the workers allow.
-	checkAgain       = time.Minute      // A check whose answer moved nothing, such as one the WAN left unknown, asks again after this.
-	compareEvery     = 30 * time.Minute // A serving group of two members or more compares its server this often.
-	compareRivals    = 2                // A comparison measures the current server and the next this many by score.
-	compareWins      = 3                // Wins in a row that move a group. A move starts every streak over, and no rival wins against a pin while its hold lasts.
-	climbEvery       = time.Minute      // And this often while a ready server outpaces the current one.
-	climbWins        = 2                // Wins in a row that move a group to a server that outpaces its own.
-	exploreFrom      = 8                // A pool this large measures one more in each comparison, the longest unmeasured.
-	compareExpiry    = 30 * time.Second // A comparison round with no answer by then is void.
-	lineGuard        = 20_000_000       // Bits a second through our outbounds, up or down, past which the line itself inflates RTT.
-	lineBusyLatch    = 15 * time.Second // A full line stays full this long after its last sample past lineGuard, so one quiet sample can't clear it mid-round.
-	udpRivalChecks   = 2                // The next servers whose UDP is checked once when the current server's fails, so the failure can be blamed.
-	unverifiedAfter  = 6                // Failed steps of the retry ladder, through its 32 min, that make a server unverified.
-	staleAfter       = 6 * time.Hour    // A passing member nothing has asked for this long gets a calm check, so no record speaks from further back.
-	freshenStep      = 15 * time.Minute // What freshen's due times are rounded down to, and how far ahead of one it names it.
-	heartbeatExit    = 90 * time.Second // A fetch exit no slot serves, under freshWindow so it stays fresh and can't die unseen.
-	sweepBackoffMax  = 10 * time.Minute // The longest a looking owner's heartbeats back off to while none of its servers passes.
-	sweepDoublings   = 7                // heartbeatClosed doubled this often passes sweepBackoffMax.
-	canaryCount      = 2                // Failing members of a down fate one owner checks on each step of the fate's ladder.
+	heartbeatServing  = 60 * time.Second // The serving server, flowing or idle: bytes moving don't prove a new connection would succeed.
+	heartbeatSuspect  = 10 * time.Second // The serving server while a suspicion is raised on it.
+	heartbeatClosed   = 5 * time.Second  // Often enough that a flicker can't hide between samples.
+	heartbeatSweep    = 20 * time.Second // What else a closed slot could use, as often as the workers allow.
+	checkAgain        = time.Minute      // A check whose answer moved nothing, such as one the WAN left unknown, asks again after this.
+	compareEvery      = 30 * time.Minute // A serving group of two members or more compares its server this often.
+	compareRivals     = 2                // A comparison measures the current server and the next this many by score.
+	compareWins       = 3                // Wins in a row that move a group. A move starts every streak over, and no rival wins against a pin while its hold lasts.
+	climbEvery        = time.Minute      // And this often while a ready server outpaces the current one.
+	climbWins         = 2                // Wins in a row that move a group to a server that outpaces its own.
+	exploreFrom       = 8                // A pool this large measures one more in each comparison, the longest unmeasured.
+	compareExpiry     = 30 * time.Second // A comparison round with no answer by then is void.
+	lineGuard         = 20_000_000       // Bits a second through our outbounds, up or down, past which the line itself inflates RTT.
+	lineBusyLatch     = 15 * time.Second // A full line stays full this long after its last sample past lineGuard, so one quiet sample can't clear it mid-round.
+	udpRivalChecks    = 2                // The next servers whose UDP is checked once when the current server's fails, so the failure can be blamed.
+	unverifiedAfter   = 6                // Failed steps of the retry ladder, through its 32 min, that make a server unverified.
+	staleAfter        = 6 * time.Hour    // A passing member nothing has asked for this long gets a calm check, so no record speaks from further back.
+	freshenStep       = 15 * time.Minute // What freshen's due times are rounded down to, and how far ahead of one it names it.
+	heartbeatExit     = 90 * time.Second // A fetch exit no slot serves, under freshWindow so it stays fresh and can't die unseen.
+	sweepBackoffAfter = 3 * time.Minute  // Full-speed sweeps cover a brief outage before backing off.
+	sweepBackoffMax   = 10 * time.Minute // The longest a looking owner's heartbeats back off to while none of its servers passes.
+	sweepDoublings    = 7                // heartbeatClosed doubled this often passes sweepBackoffMax.
+	canaryCount       = 2                // Failing members of a down fate one owner checks on each step of the fate's ladder.
 )
 
 // introduction is when a server the catalogue calls new is probed, after first sight. Its first three
@@ -166,15 +167,16 @@ func backedOff(base time.Duration, doublings int) time.Duration {
 	return min(base, sweepBackoffMax)
 }
 
-// fruitless is how many sweep periods in a row have passed since the owner's sweep last started over,
-// each twice the one before.
+// fruitless is how many backoff tiers have elapsed since the owner's sweep last started over: the first
+// lasts sweepBackoffAfter at full speed, and each tier after doubles both the tier length and the sweep
+// periods, up to sweepBackoffMax.
 func (e *evaluation) fruitless() int {
 	if e.memory.SweepFrom.IsZero() {
 		return 0
 	}
 	left, k := e.now.Sub(e.memory.SweepFrom), 0
-	for period := heartbeatSweep; k < sweepDoublings && left >= period; period *= 2 {
-		left -= period
+	for step := sweepBackoffAfter; k < sweepDoublings && left >= step; step *= 2 {
+		left -= step
 		k++
 	}
 	return k

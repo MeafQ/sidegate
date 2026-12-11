@@ -632,11 +632,11 @@ func TestTimelineASilentGroupFindsTheServerThatAnswersOnTheFastSearch(t *testing
 			l.set(domain.LineageID(id), silent(0))
 		}
 		l.runUntil(failover, "closure", l.closed)
-		l.run(90*time.Second + phase)
+		l.run(sweepBackoffAfter + phase)
 		l.set(last, healthy(pings[string(last)]))
 		start, every := l.now(), l.sweepEvery()
 		if every <= heartbeatSweep {
-			t.Fatalf("phase %s: the sweep never backed off after %s closed", phase, 90*time.Second+phase)
+			t.Fatalf("phase %s: the sweep never backed off after %s closed", phase, sweepBackoffAfter+phase)
 		}
 		var found time.Duration
 		for l.closed() {

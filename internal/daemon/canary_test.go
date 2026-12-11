@@ -171,14 +171,13 @@ func TestAFruitlessSweepBacksOff(t *testing.T) {
 		after         time.Duration
 		closed, sweep time.Duration
 	}{
-		{19 * time.Second, heartbeatClosed, heartbeatSweep},
-		{20 * time.Second, 2 * heartbeatClosed, 2 * heartbeatSweep},
-		{60 * time.Second, 4 * heartbeatClosed, 4 * heartbeatSweep},
-		{140 * time.Second, 8 * heartbeatClosed, 8 * heartbeatSweep},
-		{300 * time.Second, 16 * heartbeatClosed, 16 * heartbeatSweep},
-		{620 * time.Second, 32 * heartbeatClosed, sweepBackoffMax},
-		{2540 * time.Second, sweepBackoffMax, sweepBackoffMax},
-		{time.Hour, sweepBackoffMax, sweepBackoffMax},
+		{3*time.Minute - time.Second, heartbeatClosed, heartbeatSweep},
+		{3 * time.Minute, 2 * heartbeatClosed, 2 * heartbeatSweep},
+		{9 * time.Minute, 4 * heartbeatClosed, 4 * heartbeatSweep},
+		{21 * time.Minute, 8 * heartbeatClosed, 8 * heartbeatSweep},
+		{45 * time.Minute, 16 * heartbeatClosed, 16 * heartbeatSweep},
+		{93 * time.Minute, 32 * heartbeatClosed, sweepBackoffMax},
+		{381 * time.Minute, sweepBackoffMax, sweepBackoffMax},
 		{10 * time.Hour, sweepBackoffMax, sweepBackoffMax},
 	} {
 		at(c.after)
@@ -192,7 +191,7 @@ func TestAFruitlessSweepBacksOff(t *testing.T) {
 
 	w.book.passed["b"] = t0.Add(10*time.Hour - 30*time.Second)
 	at(10 * time.Hour)
-	if got := e.sweepEvery(); got != 2*heartbeatSweep {
+	if got := e.sweepEvery(); got != heartbeatSweep {
 		t.Errorf("30 s after a pass the sweep is every %s", got)
 	}
 	w.wan.UpSince = t0.Add(10*time.Hour + time.Minute)

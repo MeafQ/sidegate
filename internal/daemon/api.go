@@ -216,10 +216,11 @@ func (e *evaluation) routeState(exit domain.Exit, s domain.Selection) (string, *
 	return "failed", &name
 }
 
-// checking says the pool has a server no check has answered yet, or a ready one.
+// checking says the pool has a server whose fates are clear that no check has answered yet, or a clear
+// ready one. Once every remaining server sits in a doubted fate, the pool is failed while sweeps look.
 func (e *evaluation) checking() bool {
 	return slices.ContainsFunc(e.pool.members, func(l domain.Lineage) bool {
-		return e.ev.book.records[l.ID].standing() == unprobed || e.ready(l)
+		return !e.ev.doubted(l) && (e.ev.book.records[l.ID].standing() == unprobed || e.ready(l))
 	})
 }
 

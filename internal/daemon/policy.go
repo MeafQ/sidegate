@@ -729,11 +729,11 @@ func (e *evaluation) beats(server domain.ServerRef) []domain.Signal {
 	return beats
 }
 
-// slowAt says beats[i] is unread and far above the median of the first before of beats on its target,
-// of which there are at least beatMinSamples.
+// slowAt says beats[i] is unread and far above the median of the earlier beats on its own target, once
+// the server has at least beatMinSamples earlier heartbeats in all and at least one on that target.
 func (e *evaluation) slowAt(beats []domain.Signal, i, before int) bool {
 	last := beats[i]
-	if last.Heard <= e.memory.ReadThrough {
+	if last.Heard <= e.memory.ReadThrough || before < beatMinSamples {
 		return false
 	}
 	var earlier []time.Duration
@@ -742,7 +742,7 @@ func (e *evaluation) slowAt(beats []domain.Signal, i, before int) bool {
 			earlier = append(earlier, *s.NewConn)
 		}
 	}
-	if len(earlier) < beatMinSamples {
+	if len(earlier) == 0 {
 		return false
 	}
 	median := domain.Median(earlier)
