@@ -198,7 +198,7 @@ function MovedRow({ name, to, low }: { name: string; to: string | null; low: boo
   return (
     <li data-slot="repointed" className={ROW}>
       <span className="flex min-w-0 flex-1 items-center"><MovedLine name={name} to={to} /></span>
-      <span aria-hidden className={cn(CONTROL, "invisible")}><span className={cn("w-full sm:w-44", low ? "h-6 pointer-coarse:h-8" : "h-7 pointer-coarse:h-9")} /><span className="size-3.5 shrink-0" /></span>
+      <span aria-hidden className={cn(CONTROL, "invisible")}><span className={cn("w-full sm:w-44", low ? "h-6 pointer-coarse:h-7" : "h-7 pointer-coarse:h-8")} /><span className="size-3.5 shrink-0" /></span>
     </li>
   )
 }

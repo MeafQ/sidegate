@@ -5,7 +5,7 @@
  * [filters] [end action].
  * Variant predicate: a failed read's `place`, a page's own row, a table's `row` or a kept `frame`; a read that fails while older
  * data shows is `stale`, shown over what it dims.
- * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 36px tall. */
+ * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 32px tall. */
 import { useEffect, useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
 import { RotateCcwIcon } from "lucide-react"

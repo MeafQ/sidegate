@@ -20,7 +20,7 @@
 Commits: an edit holds a draft until `DraftActions` saves it; a busy button keeps the keys (`aria-disabled`), a write with no answer shows `NoAnswerRetry` where it was pressed, a refusal under its field or as a toast.
 Reads: an unreachable gateway recovers once in the shell banner (`Reconnect`), a failed read once per section (`ReadFailed`), and one-fact slots fall back to a quiet `—` or `Unread`.
 Widths: page content lays out on `@container/main` (`@row` 40rem, `@dock` 60rem); only the shell, dialogs, and portalled popovers read the viewport (`md:`).
-Touch: primitives own it (`tap` 44px hit area, `pointer-coarse:min-h-tap` picked rows, and uniform touch control heights on `Button`, `Input`, `InputGroup`, `SelectTrigger`, and `Toggle`: `default`/`icon` 36px `h-9`, `sm`/`icon-sm` 32px `h-8`, `lg`/`icon-lg` 40px `h-10`); pages hold no `pointer-coarse:`.
+Touch: primitives own it (`tap` 44px hit area, `pointer-coarse:min-h-tap` picked rows, and uniform touch control heights on `Button`, `Input`, `InputGroup`, `SelectTrigger`, and `Toggle`: `default`/`icon` 32px `h-8`, `sm`/`icon-sm` 28px `h-7`, `lg`/`icon-lg` 36px `h-9`); pages hold no `pointer-coarse:`.
 Cards: terse 1-line tooltips omit text already visible on the trigger; entity hovercards (`ServerFact`, `PoolFact`) stay complete and uniform, defaulting to `side="bottom"` (`side="right"` inside cascading menus).
 
 Reuse the owner for listed jobs.

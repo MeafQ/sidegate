@@ -814,7 +814,7 @@ describe("the board", () => {
         assert.equal(await named("EU").getByRole("alert").innerText(), "Required", `${width} px`)
         assert.equal(await field("EU").inputValue(), "  ", `${width} px: Enter and leaving keep it open`)
         const sizes = await named("EU").evaluate((t) => ["Save name", "Cancel"].map((n) => t.querySelector(`button[aria-label="${n}"]`).getBoundingClientRect().height))
-        const want = width < 640 ? 32 : 24
+        const want = width < 640 ? 28 : 24
         assert.deepEqual(sizes, [want, want], `${width} px: its ✓ and ×`)
         await field("EU").press("Escape")
         await until(async () => (await focused()) === "Rename EU", `${width} px: Esc gives the focus back`)

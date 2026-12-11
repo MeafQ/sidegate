@@ -3,7 +3,7 @@
  * Slots: [its mark, a magnifier unless `icon` names another] [text] [× while it holds text, or what `hasValue` says it holds].
  * Variant predicate: a menu's search is cmdk's input (`renderInput`), which keeps Escape for the menu (`escapeClears`); else it is
  * the field.
- * Worst-case fit: the text scrolls inside the field, as wide as its holder gives; under a finger it stands 36px tall (`h-field`),
+ * Worst-case fit: the text scrolls inside the field, as wide as its holder gives; under a finger it stands 32px tall,
  * and the × reaches 44px tall, never left over the text. */
 import { useRef, type ComponentProps, type ReactElement, type ReactNode, type Ref } from "react"
 import { SearchIcon, XIcon } from "lucide-react"
@@ -62,9 +62,9 @@ export function SearchField({ value, onValueChange, onClear, hasValue, icon = <S
       )}
       {held && !disabled && (
         <InputGroupAddon align="inline-end">
-          {/* Its ink lifts under the pointer, which reads on any ground. Under a finger 32px, its hit area 44px tall and widened only
+          {/* Its ink lifts under the pointer, which reads on any ground. Under a finger 28px, its hit area 44px tall and widened only
            * to the field's edge, never over the text, which keeps every press inside its own box. */}
-          <InputGroupButton size="icon-xs" aria-label={clearLabel} className="text-muted-foreground hover:text-foreground pointer-coarse:h-8 pointer-coarse:w-11 pointer-coarse:after:left-0 pointer-coarse:after:-right-1"
+          <InputGroupButton size="icon-xs" aria-label={clearLabel} className="text-muted-foreground hover:text-foreground pointer-coarse:h-7 pointer-coarse:w-11 pointer-coarse:after:left-0 pointer-coarse:after:-right-1"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               input.current?.focus({ preventScroll: true })

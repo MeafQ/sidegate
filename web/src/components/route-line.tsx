@@ -128,7 +128,7 @@ export function RouteState({ route, line: state, view, servers, list, single = r
 }
 
 /** A read-only segment's own look; the row it stands in sets its height, edges and padding. */
-const SEGMENT = "flex h-7 shrink-0 items-center justify-end gap-1.5 text-xs pointer-coarse:text-sm leading-none font-normal tabular-nums whitespace-nowrap pointer-coarse:h-9"
+const SEGMENT = "flex h-7 shrink-0 items-center justify-end gap-1.5 text-xs pointer-coarse:text-sm leading-none font-normal tabular-nums whitespace-nowrap pointer-coarse:h-8"
 /** A segment's ping: the typical and tail figures, the tail left out on a narrow page, on the flag's centre line. Its button's label
  * matches what is drawn so visible text stays part of the accessible name at every width. */
 const ping = ({ pingP50Ms: p50, pingP95Ms: p95 }: ServerView["health"], wide: boolean) =>

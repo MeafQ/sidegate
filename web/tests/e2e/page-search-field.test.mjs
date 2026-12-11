@@ -107,7 +107,7 @@ describe("a search field", () => {
     }
   })
 
-  test("a menu's search has the field's focus ring, and on a coarse pointer stands 36px tall with a 44px × inside the menu", async () => {
+  test("a menu's search has the field's focus ring, and on a coarse pointer stands 32px tall with a 44px × inside the menu", async () => {
     {
       const { page, close } = await open("", { width: 1280 })
       try {
@@ -129,7 +129,7 @@ describe("a search field", () => {
       await menu.locator("[cmdk-input]").fill("Block")
       /* Measured where the menu's opening zoom ends. */
       await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
-      assert.equal(await heightOf(menu.locator("[data-slot=input-group]")), 36, "the search 36px tall")
+      assert.equal(await heightOf(menu.locator("[data-slot=input-group]")), 32, "the search 32px tall")
       const area = await hitArea(menu.getByRole("button", { name: "Clear search" }), "[data-slot=popover-content]")
       assert.ok(area.width >= 44 && area.height >= 44, `the × reaches 44px: ${area.width}×${area.height}`)
       assert.ok(area.resolves, "every corner of it presses the ×")
@@ -139,15 +139,15 @@ describe("a search field", () => {
     }
   })
 
-  test("on a coarse pointer All servers' search field, its × and Filter stand 36px, Search and the count share row 1, and the × reaches 44px short of its neighbours", async () => {
+  test("on a coarse pointer All servers' search field, its × and Filter stand 32px, Search and the count share row 1, and the × reaches 44px short of its neighbours", async () => {
     const { page, close } = await open("servers", { width: 390, height: 844, touch: true })
     try {
       await coarse(page)
       await rowOf(page, "Frankfurt").waitFor()
       const field = page.locator("[data-slot=main] [data-slot=input-group]")
-      assert.equal(await heightOf(field), 36, "the field 36px")
+      assert.equal(await heightOf(field), 32, "the field 32px")
       const filter = page.getByRole("button", { name: "Filter", exact: true })
-      assert.equal(await heightOf(filter), 36, "Filter 36px, as tall as the field")
+      assert.equal(await heightOf(filter), 32, "Filter 32px, as tall as the field")
       const count = page.getByText(/^\d+ servers?$/)
       const [f, b, c, main] = await Promise.all([field.boundingBox(), filter.boundingBox(), count.boundingBox(), page.locator("[data-slot=main]").boundingBox()])
       assert.ok(b.y >= f.y + f.height, "Filter on the line under the field")

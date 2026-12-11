@@ -115,7 +115,7 @@ export function DraftBar({ status, actions, className }: { status: ReactNode; ac
   }, [])
   return (
     <div ref={bar} data-slot="draft-bar" className={cn(
-      "bg-background/90 sticky bottom-[var(--toast-room,0px)] z-10 -mx-(--page-x) mt-auto mb-[min(0px,calc(var(--toast-room,0px)_-_var(--page-y)))] flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t px-(--page-x) pt-2.5 pb-[max(--spacing(2.5),env(safe-area-inset-bottom))] backdrop-blur",
+      "bg-background/90 sticky bottom-[var(--toast-room,0px)] z-10 -mx-(--page-x) mt-auto mb-[min(0px,calc(var(--toast-room,0px)_-_var(--page-y)))] flex flex-wrap items-center justify-end gap-x-2 gap-y-2 border-t px-(--page-x) py-2.5 backdrop-blur",
       className,
     )}>
       <div className="flex min-w-0 flex-1 basis-36 flex-col gap-1">{status}</div>

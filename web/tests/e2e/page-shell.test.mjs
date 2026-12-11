@@ -853,9 +853,9 @@ describe("Events at a glance", () => {
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
 
-  test("17. Events' Client and Reason filters are a standard control's height, 28 px, on a wide screen, and 36 px under a finger on a phone", async () => {
+  test("17. Events' Client and Reason filters are a standard control's height, 28 px, on a wide screen, and 32 px under a finger on a phone", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", [])] })
-    for (const [width, height] of [[1280, 28], [360, 36]]) {
+    for (const [width, height] of [[1280, 28], [360, 32]]) {
       const { page, close } = await open("events", { width, touch: width < 640 })
       try {
         for (const name of ["Client", "Reason"]) {
@@ -1143,7 +1143,7 @@ describe("a heading's rename", () => {
         const pencil = page.locator("[data-slot=main]").getByRole("button", { name: /^Rename / })
         await pencil.waitFor()
         const drawn = await pencil.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width >= 28, r.height, getComputedStyle(el).borderTopLeftRadius] })
-        assert.deepEqual(drawn, [true, width < 640 ? 32 : 28, "8px"], `${width} px`)
+        assert.deepEqual(drawn, [true, 28, "8px"], `${width} px`)
         const under = page.locator("[data-slot=main] [data-slot=input-group], [data-slot=main] table").first()
         const before = (await under.boundingBox()).y
         await pencil.click()
@@ -1502,14 +1502,14 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       await apiKey.waitFor()
       assert.ok(parseFloat(await apiKey.evaluate((el) => getComputedStyle(el).fontSize)) >= 16, "phone input font size stays >= 16px")
 
-      // Rulesets' toolbar Search and + Add match at 36px on touch.
+      // Rulesets' toolbar Search and + Add match at 32px on touch.
       daemon.set(library([manualList("us", "US streaming", "video.example\n")]))
       await page.goto(daemon.url + "rulesets")
       const listSearch = page.getByRole("textbox", { name: "Search rulesets, tags, or domain/IP" }).locator("..")
       const addList = page.getByRole("main").getByRole("button", { name: "Add", exact: true })
       await addList.waitFor()
-      assert.equal(Math.round((await listSearch.boundingBox()).height), 36, "Rulesets' Search is 36px on touch")
-      assert.equal(Math.round((await addList.boundingBox()).height), 36, "+ Add matches Search at 36px on touch")
+      assert.equal(Math.round((await listSearch.boundingBox()).height), 32, "Rulesets' Search is 32px on touch")
+      assert.equal(Math.round((await addList.boundingBox()).height), 32, "+ Add matches Search at 32px on touch")
 
       // Dropdown radio items and Select options reach 44px on touch.
       await page.getByRole("button", { name: /^Theme/ }).click()

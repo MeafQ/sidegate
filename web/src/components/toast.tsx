@@ -108,7 +108,7 @@ function ToastBody({ toast, act, close }: { toast: Said; act: () => void; close:
       <div className="min-w-0 flex-1">{cut ? <Fact lines={whole} className="min-h-0 w-[calc(100%+0.75rem)]">{words}</Fact> : words}</div>
       {toast.button && <Button size="sm" variant="outline" onClick={act}>{toast.button.icon ? ICONS[toast.button.icon] : null}{toast.button.word}</Button>}
       {toast.stays && (
-        /* The standard icon button: 28px, and 40px on a phone. */
+        /* The standard icon button: 28px, and 32px on a phone. */
         <Button type="button" size="icon" variant="ghost" aria-label={t("common.dismiss")} onClick={close} className="text-muted-foreground -my-1 -mr-1 shrink-0">
           <XIcon />
         </Button>

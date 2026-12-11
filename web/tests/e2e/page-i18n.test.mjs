@@ -1,5 +1,6 @@
 // End-to-end checks for EN/RU language toggle, browser locale detection, live switching, and Russian layout fit.
 import assert from "node:assert/strict"
+import fs from "node:fs"
 import { describe, test } from "node:test"
 import { groupView, homeLibrary, library, server, slotView, source } from "./fake-daemon.mjs"
 import { daemon, open, rowOf, servePage, until } from "./page-harness.mjs"
@@ -163,11 +164,17 @@ describe("EN/RU localization and header polish", () => {
     const icon = await fetch(daemon.url + "apple-touch-icon.png")
     assert.equal(icon.status, 200)
     assert.equal(icon.headers.get("content-type"), "image/png")
+    const png = fs.readFileSync(new URL("../../public/apple-touch-icon.png", import.meta.url))
+    assert.deepEqual(Buffer.from(await icon.arrayBuffer()), png, "the served icon is public/'s")
 
     for (const [width, height] of [[390, 844], [430, 932]]) {
       const { page, close } = await open("", { locale: "ru-RU", width, height, touch: true, theme: "dark" })
       try {
         await until(async () => (await page.evaluate(() => document.querySelector("meta[name=theme-color]")?.getAttribute("content"))) === "#0a0a0a", "dark theme-color")
+        const href = await page.evaluate(() => document.querySelector("link[rel=apple-touch-icon]")?.getAttribute("href") ?? "")
+        const inline = "data:image/png;base64,"
+        assert.ok(href.startsWith(inline), `the home-screen icon is inlined: ${href.slice(0, 40)}`)
+        assert.deepEqual(Buffer.from(href.slice(inline.length), "base64"), png, "the inlined icon is public/'s")
         const trigger = page.locator("[role=combobox]").first()
         await trigger.waitFor()
         await trigger.tap()

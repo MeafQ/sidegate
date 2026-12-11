@@ -40,7 +40,7 @@ import { cn } from "@/lib/utils"
 
 
 /** A UniFi client tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Negative vertical margin
- * keeps its layout height aligned with the header's name line (`24px` mouse, `32px` touch), so opening rename moves nothing. */
+ * keeps its layout height aligned with the header's name line (`24px` mouse, `28px` touch), so opening rename moves nothing. */
 const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 -my-0.5"
 
 /** A tile's header band, by what the tile is: a VPN Client's, a failed one's, one UniFi manages, or the Gateway services exit's,
@@ -629,7 +629,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       className={cn("@container/tile min-w-0 scroll-mt-4 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", TILE_CARD, failed && "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
       <TileHeader band={failed ? "failed" : "plain"} className="group/tile-header items-start">
-        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-8"><TileDot slot={slot} servers={servers} connecting={connecting} /></span>
+        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} connecting={connecting} /></span>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden">
@@ -864,7 +864,7 @@ function NewSlotCard({ adding, creating, slow, taken, error, edit, cancel, creat
     <Card size="sm" className={cn("min-w-0", TILE_CARD)} role="group" aria-label={t("slots.newClient")} data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
       <TileHeader band="plain">
         <RatingMark rating="none" />
-        <Input autoFocus aria-label={t("slots.newClientName")} className="h-6 pointer-coarse:h-8 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
+        <Input autoFocus aria-label={t("slots.newClientName")} className="h-6 pointer-coarse:h-7 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
       </TileHeader>
       <div className={TILE_BODY}>
         {error !== null && <FieldError id={errorId}>{error}</FieldError>}

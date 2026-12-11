@@ -469,7 +469,7 @@ function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string |
       <Quiet className="shrink-0">{label}</Quiet>
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={label} value={String(hold)} className="w-fit shrink-0"
         onValueChange={(value) => { const h = HOLDS.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
-        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:h-9 pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:h-8 pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hint && <Quiet className="min-w-0 flex-1 truncate @max-[24rem]/menu:basis-full" title={hint}>{hint}</Quiet>}
     </div>

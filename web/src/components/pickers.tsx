@@ -232,8 +232,9 @@ export function Menu({ highlighted, onHighlight, onType, children, ...props }: O
  * closes it. `label` is its name, which says what it searches where the placeholder is a word. */
 export function ListSearch({ value, onValueChange, placeholder, label }: { value: string; onValueChange: (value: string) => void; placeholder: string; label: string }) {
   const active = useContext(Active)
+  /* Under a finger 2px under the field, so the ×'s 44px hit area ends above the list's first row. */
   return (
-    <div data-slot="command-input-wrapper" className="p-1 pb-0">
+    <div data-slot="command-input-wrapper" className="p-1 pb-0 pointer-coarse:pb-0.5">
       <SearchField value={value} onValueChange={onValueChange} label={label} placeholder={placeholder} escapeClears={false} aria-activedescendant={active}
         renderInput={(input) => <CommandPrimitive.Input asChild value={value}>{input}</CommandPrimitive.Input>} />
     </div>

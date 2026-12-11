@@ -15,9 +15,9 @@ const toggleVariants = cva(
       },
       size: {
         default:
-          "h-7 min-w-7 pointer-coarse:h-9 pointer-coarse:min-w-9 px-2 pointer-coarse:px-2.5 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 pointer-coarse:[&_svg:not([class*='size-'])]:size-4",
-        sm: "h-6 min-w-6 pointer-coarse:h-8 pointer-coarse:min-w-8 rounded-[min(var(--radius-md),8px)] px-2 pointer-coarse:px-2.5 text-[0.625rem] pointer-coarse:text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3 pointer-coarse:[&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-8 min-w-8 pointer-coarse:h-10 pointer-coarse:min-w-10 px-2.5 pointer-coarse:px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+          "h-7 min-w-7 pointer-coarse:h-8 pointer-coarse:min-w-8 px-2 pointer-coarse:px-2.5 has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5 pointer-coarse:[&_svg:not([class*='size-'])]:size-4",
+        sm: "h-6 min-w-6 pointer-coarse:h-7 pointer-coarse:min-w-7 rounded-[min(var(--radius-md),8px)] px-2 pointer-coarse:px-2.5 text-[0.625rem] pointer-coarse:text-sm has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3 pointer-coarse:[&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-8 min-w-8 pointer-coarse:h-9 pointer-coarse:min-w-9 px-2.5 pointer-coarse:px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
       },
     },
     defaultVariants: {
