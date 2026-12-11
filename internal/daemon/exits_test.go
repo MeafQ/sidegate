@@ -2,7 +2,12 @@ package daemon
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -356,5 +361,209 @@ func TestAnOffSlotIsNotProbedNorServingNorForcedOff(t *testing.T) {
 				t.Error("the move off stayed pending")
 			}
 		})
+	}
+}
+
+// seedFeed stores lineages of a feed, beside the pasted ones seed makes.
+func (r *rig) seedFeed(lineages ...domain.Lineage) {
+	r.t.Helper()
+	feed := domain.Source{ID: "feed", Revision: 1, Name: "Feed", Origin: domain.RemoteOrigin(domain.Remote{Location: "l"})}
+	r.c.state.sources[feed.ID] = feed
+	r.storeLineages(transaction{Sources: []domain.Source{feed}, Lineages: lineages})
+}
+
+// runs says the core holds a probe route to each server, and the records say when each last passed,
+// zero for never.
+func (r *rig) runs(passed map[domain.LineageID]time.Time) {
+	r.c.last.Topology.Probes = nil
+	for id, at := range passed {
+		r.c.last.Topology.Probes = append(r.c.last.Topology.Probes, gateway.ProbeRoute{Server: r.ref(string(id))})
+		r.c.evidence.book.records[id] = record{Last: at}
+	}
+}
+
+func (r *rig) fetchExits() []domain.LineageID {
+	var out []domain.LineageID
+	for _, ref := range r.c.exits.refs {
+		out = append(out, ref.Lineage)
+	}
+	return out
+}
+
+// A fetch falls back through servers that work, the core runs, and stand off the LAN: a feed's, which
+// the core dials under the feed guard, or a pasted one only when every hop is a public IP literal.
+func TestFetchExitsAreWorkingServersOffTheLAN(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seedFeed(lineage(t, "fa", "feed", "DE", "fa.example"), lineage(t, "fb", "feed", "DE", "192.168.1.20"),
+		lineage(t, "fr", "feed", "DE", "fr.example"), lineage(t, "ff", "feed", "DE", "ff.example"), lineage(t, "fu", "feed", "DE", "fu.example"))
+	r.seed(lineage(t, "pn", "own", "DE", "vpn.example"), lineage(t, "pl", "own", "DE", "192.168.1.10"),
+		lineage(t, "pp", "own", "DE", "8.8.4.4"), lineage(t, "p6", "own", "DE", "fd00::1"))
+	now := r.clock
+	r.runs(map[domain.LineageID]time.Time{"fa": now.Add(-time.Hour), "fb": now.Add(-2 * time.Hour), "fr": now, "ff": now, "fu": {},
+		"pn": now, "pl": now, "pp": now.Add(-time.Minute), "p6": now})
+	r.c.world.refused = map[domain.ServerRef]bool{r.ref("fr"): true}
+	r.c.evidence.book.records["ff"] = record{Last: now, Failures: 1}
+	r.c.pickExits()
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"pp", "fa"}) {
+		t.Fatalf("exits %v, want the newest passes of those that qualify", got)
+	}
+	if n := len(r.c.exits.dials()); n != 2 {
+		t.Fatalf("%d dials", n)
+	}
+
+	// Those chosen stay while they qualify, ahead of a newer pass and of a server a slot is on.
+	r.c.evidence.book.records["fb"] = record{Last: now.Add(time.Minute)}
+	r.c.last.Slots = []gateway.SlotReport{{Slot: "eu", Applied: domain.Serving(r.ref("fb"))}}
+	r.c.pickExits()
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"pp", "fa"}) {
+		t.Fatalf("exits %v, want the same", got)
+	}
+	// One that fails goes, and a server a slot is on comes before a newer pass.
+	r.seedFeed(lineage(t, "fn", "feed", "DE", "fn.example"))
+	r.c.last.Topology.Probes = append(r.c.last.Topology.Probes, gateway.ProbeRoute{Server: r.ref("fn")})
+	r.c.evidence.book.records["fn"] = record{Last: now.Add(time.Hour)}
+	r.c.evidence.book.records["pp"] = record{Last: now, Failures: 1}
+	r.c.pickExits()
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fa", "fb"}) {
+		t.Fatalf("exits %v, want fa kept and the applied fb", got)
+	}
+	// A core that holds no route leaves none.
+	r.c.last.Topology.Probes = nil
+	r.c.pickExits()
+	if got := r.fetchExits(); len(got) != 0 || len(r.c.exits.dials()) != 0 {
+		t.Fatalf("exits %v with no route", got)
+	}
+}
+
+// The fetch exits keep their routes past the window, so a long download isn't cut by a turn of it.
+func TestFetchExitsArePinnedPastTheWindow(t *testing.T) {
+	r := largePool(t, maxProbeRoutes+20)
+	planned := r.planned()
+	var outside domain.ServerRef
+	for i := range maxProbeRoutes + 20 {
+		if ref := r.ref(fmt.Sprintf("s%03d", i)); !slices.Contains(planned, ref) {
+			outside = ref
+			break
+		}
+	}
+	if outside == (domain.ServerRef{}) {
+		t.Fatal("the window holds every server")
+	}
+	r.c.exits.publish([]gateway.ProbeRoute{{Server: outside}})
+	if !r.c.pinnedRoutes()[outside] {
+		t.Fatal("the exit isn't pinned")
+	}
+	r.c.turnWindow()
+	if !slices.Contains(r.planned(), outside) {
+		t.Fatal("the plan dropped the exit's route")
+	}
+}
+
+// exits.json holds the exits for the update job, and a missing or broken one is no exit.
+func TestExitsJSONHandsTheExitsToAnotherProcess(t *testing.T) {
+	runDir := shortDir(t)
+	refs := []domain.ServerRef{{Lineage: "a", Digest: domain.Digest{1, 2}}, {Lineage: "b", Digest: domain.Digest{3}}}
+	e := &fetchExits{runDir: runDir}
+	e.publish([]gateway.ProbeRoute{{Server: refs[0]}, {Server: refs[1]}})
+	if got := readExits(runDir); !slices.Equal(got, refs) {
+		t.Fatalf("read back %v", got)
+	}
+	if info, err := os.Stat(filepath.Join(runDir, exitsFile)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("exits.json: %v %v", info, err)
+	}
+
+	// The update job dials through the core's probe socket, handing it the name.
+	asked := make(chan string, 1)
+	if err := os.MkdirAll(filepath.Join(runDir, "core"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(runDir, "core", "probe.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		buf := make([]byte, 256)
+		n, _ := conn.Read(buf)
+		asked <- string(buf[:n])
+	}()
+	dials := diskExits(runDir)()
+	if len(dials) != 2 {
+		t.Fatalf("%d dials", len(dials))
+	}
+	conn, err := dials[0](context.Background(), "tcp", "releases.example.com:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if header := <-asked; !strings.Contains(header, "releases.example.com") {
+		t.Fatalf("the core was asked %q", header)
+	}
+
+	e.publish(nil)
+	if got, err := os.ReadFile(filepath.Join(runDir, exitsFile)); err != nil || strings.TrimSpace(string(got)) != "[]" {
+		t.Fatalf("no exits wrote %q, %v", got, err)
+	}
+	for name, text := range map[string]string{"garbage": "{", "a short digest": `[{"lineage":"a","digest":"0102"}]`,
+		"no lineage": `[{"lineage":"","digest":"` + strings.Repeat("00", 32) + `"}]`, "not hex": `[{"lineage":"a","digest":"` + strings.Repeat("zz", 32) + `"}]`,
+		"three": `[{"lineage":"a","digest":"` + strings.Repeat("00", 32) + `"},{"lineage":"b","digest":"` + strings.Repeat("00", 32) + `"},{"lineage":"c","digest":"` + strings.Repeat("00", 32) + `"}]`} {
+		if err := os.WriteFile(filepath.Join(runDir, exitsFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := diskExits(runDir)(); got != nil {
+			t.Errorf("%s: %d dials", name, len(got))
+		}
+	}
+	if got := diskExits(filepath.Join(runDir, "missing"))(); got != nil || jobExits(filepath.Join(runDir, "no-data"))() != nil {
+		t.Error("a missing exits.json has exits")
+	}
+}
+
+// shortDir is a directory whose path a unix socket under it fits in.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+// A write of exits.json that failed is tried again at the next settle, though the exits are the same.
+func TestAFailedExitsJSONIsWrittenAgain(t *testing.T) {
+	runDir := filepath.Join(shortDir(t), "later") // Not there yet, so the first write fails.
+	refs := []domain.ServerRef{{Lineage: "a", Digest: domain.Digest{1}}}
+	e := newFetchExits(runDir)
+	e.publish([]gateway.ProbeRoute{{Server: refs[0]}})
+	if got := readExits(runDir); got != nil || len(e.dials()) != 1 {
+		t.Fatalf("read back %v, %d dials", got, len(e.dials()))
+	}
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.publish([]gateway.ProbeRoute{{Server: refs[0]}})
+	if got := readExits(runDir); !slices.Equal(got, refs) {
+		t.Fatalf("after the dir came back, read back %v", got)
+	}
+}
+
+// A run starts with no exits: the exits.json the run before left is gone before the first settle.
+func TestARunStartsWithNoExits(t *testing.T) {
+	runDir := shortDir(t)
+	if err := writeExits(runDir, []domain.ServerRef{{Lineage: "a", Digest: domain.Digest{1}}}); err != nil {
+		t.Fatal(err)
+	}
+	newFetchExits(runDir)
+	if _, err := os.Stat(filepath.Join(runDir, exitsFile)); !os.IsNotExist(err) {
+		t.Fatalf("exits.json: %v", err)
+	}
+	if got := diskExits(runDir)(); got != nil {
+		t.Fatalf("%d dials", len(got))
 	}
 }

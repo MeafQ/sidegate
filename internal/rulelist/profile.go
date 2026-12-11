@@ -366,11 +366,11 @@ type bucketList struct {
 // lacks, on a bucket whose entries give none, and on any list a bundle's read fails, so lists made of
 // one profile change together or not at all. A failure comes with the answer of the bundle that failed
 // it, if one did, whose Retry-After the source's next read waits for.
-func (f *Fetcher) profileRead(ctx context.Context, p Profile) (ProfileRead, *http.Response, error) {
+func (f *Fetcher) profileRead(ctx context.Context, client *http.Client, p Profile) (ProfileRead, *http.Response, error) {
 	if len(p.Buckets) == 0 {
 		return ProfileRead{}, nil, ErrNoEntries
 	}
-	lists, resp, err := f.resolve(ctx, p, p.Order(), true)
+	lists, resp, err := f.resolve(ctx, client, p, p.Order(), true)
 	if err != nil {
 		return ProfileRead{}, resp, err
 	}
@@ -408,7 +408,7 @@ type nested struct {
 
 // resolve makes each bucket a list: its own entries, and the tags it picks of each bundle, every
 // bundle read once for all of them.
-func (f *Fetcher) resolve(ctx context.Context, p Profile, buckets []domain.ProfileBucket, strict bool) (map[domain.ProfileBucket]bucketList, *http.Response, error) {
+func (f *Fetcher) resolve(ctx context.Context, client *http.Client, p Profile, buckets []domain.ProfileBucket, strict bool) (map[domain.ProfileBucket]bucketList, *http.Response, error) {
 	collectors := map[domain.ProfileBucket]*collector{}
 	shared := &inflight{}
 	sites := nested{url: p.GeositeURL, format: FormatGeoSite, picks: map[domain.ProfileBucket][]string{}}
@@ -463,7 +463,7 @@ func (f *Fetcher) resolve(ctx context.Context, p Profile, buckets []domain.Profi
 		if urls[n.url] = true; len(urls) > MaxNestedURLs {
 			return nil, nil, ErrTooManyNested
 		}
-		lacked, resp, err := f.bundle(ctx, n, collectors)
+		lacked, resp, err := f.bundle(ctx, client, n, collectors)
 		if err != nil {
 			return nil, resp, err
 		}
@@ -525,10 +525,11 @@ func (b BucketSpec) into(c *collector) error {
 	return nil
 }
 
-// bundle reads one bundle a profile names, on the same guarded client, and says which tags picked of
-// it it lacks. It sends nothing of the profile's request. Its caller holds the heavy gate.
-func (f *Fetcher) bundle(ctx context.Context, n nested, into map[domain.ProfileBucket]*collector) ([]string, *http.Response, error) {
-	resp, code := f.get(ctx, domain.NewSecret(n.url), domain.FeedFetch{})
+// bundle reads one bundle a profile names, on the profile's own client, direct or through its exit, and
+// says which tags picked of it it lacks. It sends nothing of the profile's request. Its caller holds the
+// heavy gate.
+func (f *Fetcher) bundle(ctx context.Context, client *http.Client, n nested, into map[domain.ProfileBucket]*collector) ([]string, *http.Response, error) {
+	resp, code := f.get(ctx, client, domain.NewSecret(n.url), domain.FeedFetch{})
 	if code != "" {
 		return nil, resp, codeError(code)
 	}
@@ -584,12 +585,12 @@ type BucketInfo struct {
 	Missing []string
 }
 
-func (f *Fetcher) inspectProfile(ctx context.Context, p Profile) (ProfileInspection, error) {
+func (f *Fetcher) inspectProfile(ctx context.Context, client *http.Client, p Profile) (ProfileInspection, error) {
 	order := p.Order()
 	if len(order) == 0 {
 		return ProfileInspection{}, ErrNoEntries
 	}
-	lists, _, err := f.resolve(ctx, p, order, false)
+	lists, _, err := f.resolve(ctx, client, p, order, false)
 	if err != nil {
 		return ProfileInspection{}, err
 	}

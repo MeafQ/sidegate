@@ -243,7 +243,7 @@ func TestB04_AHostsLineOfManyNamesIsReadWithinASmallHeap(t *testing.T) {
 // W06, C25: a large body that is no compiled rule-set is parsed through the heavy gate too; a small one
 // is not.
 func TestB04_ALargeTextOrJSONBodyWaitsForTheGate(t *testing.T) {
-	f := NewFetcher()
+	f := NewFetcher(nil)
 	f.heavy <- struct{}{} // Another decoding holds the gate.
 	defer func() { <-f.heavy }()
 	for name, body := range map[string]string{
@@ -317,9 +317,9 @@ func (panicTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // W05: a panic while a feed is read fails that read as malformed, and the reader goes on.
 func TestB04_APanicWhileReadingFailsTheReadAsMalformed(t *testing.T) {
-	f := NewFetcher()
+	f := NewFetcher(nil)
 	f.now = func() time.Time { return t0 }
-	f.client.Transport = panicTransport{}
+	f.client.Direct().Transport = panicTransport{}
 	var got SourceRead
 	func() {
 		defer func() {

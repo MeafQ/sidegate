@@ -9,9 +9,19 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strconv"
 	"sync"
+
+	"sidegate/internal/domain"
 )
+
+// RouteAt is ref's probe route on the core whose run dir is runDir, for a process other than the
+// daemon that planned it, such as an update job. Its Epoch and Generation are unknown. A route the core
+// doesn't hold fails its dial.
+func RouteAt(runDir string, ref domain.ServerRef) ProbeRoute {
+	return ProbeRoute{Server: ref, inbound: filepath.Join(coreSockets(runDir), probeSocket), user: probeUser(ref)}
+}
 
 // Dial opens a stream to address through the probe inbound's socket, so the core
 // routes it out through r.Server's outbound. network is "tcp" or "udp"; a UDP stream frames

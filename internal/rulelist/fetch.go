@@ -107,13 +107,15 @@ type ProfileRead struct {
 // one decoding of a bundle, a compiled rule-set or a large list run at a time, whoever asked for it, so
 // the gateway's memory holds one at most.
 type Fetcher struct {
-	client *http.Client
+	client *fetch.Client
 	now    func() time.Time
 	heavy  chan struct{}
 }
 
-func NewFetcher() *Fetcher {
-	return &Fetcher{client: fetch.NewClient(fetch.DefaultRedirects, responseTimeout), now: time.Now, heavy: make(chan struct{}, 1)}
+// NewFetcher is a Fetcher whose reads the direct WAN gets no answer to fall back through exits, nil for
+// none.
+func NewFetcher(exits fetch.Exits) *Fetcher {
+	return &Fetcher{client: fetch.NewClient(fetch.DefaultRedirects, responseTimeout, exits), now: time.Now, heavy: make(chan struct{}, 1)}
 }
 
 // decoding waits for the heavy gate, and gives back what lets it go.
@@ -129,7 +131,8 @@ func (f *Fetcher) decoding(ctx context.Context) (func(), error) {
 // Read reads a feed once, for every slice of it. A URL that holds another kind than asked fails
 // FailFormatChanged. A 304 is Unchanged only to a conditional read. A panic while it reads, a fault a
 // hostile body met in a decoder, fails it FailMalformed. It never returns the location, a header, or
-// body text in any outcome.
+// body text in any outcome. Each attempt, direct or through an exit, reads the feed whole, profile's
+// bundles too, and folds its answer into req.State, so one Read counts one failure.
 func (f *Fetcher) Read(ctx context.Context, req SourceRequest) (got SourceRead) {
 	now := f.now()
 	defer func() {
@@ -137,6 +140,20 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) (got SourceRead) 
 			got = SourceRead{Basis: req.Basis, Outcome: fetch.FetchFailed, Next: failed(req.State, nil, fetch.FailMalformed, now)}
 		}
 	}()
+	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
+	defer cancel()
+	got, _ = fetch.TryValue(ctx, f.client, func(ctx context.Context, client *http.Client) (SourceRead, fetch.FailureCode) {
+		read := f.read(ctx, client, req, now)
+		if read.Outcome == fetch.FetchFailed {
+			return read, fetch.FailureCode(read.Next.Failure)
+		}
+		return read, ""
+	})
+	return got
+}
+
+// read is one attempt of Read on client.
+func (f *Fetcher) read(ctx context.Context, client *http.Client, req SourceRequest, now time.Time) SourceRead {
 	out := SourceRead{Basis: req.Basis}
 	fail := func(resp *http.Response, err error) SourceRead {
 		code, missing := readFailure(err), []string(nil)
@@ -147,13 +164,11 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) (got SourceRead) 
 		out.Next.MissingTags = missing
 		return out
 	}
-	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
-	defer cancel()
 	var sent domain.FeedFetch
 	if req.Conditional && req.Holds != domain.HoldsProfile && req.Holds != "" {
 		sent = req.State
 	}
-	resp, code := f.get(ctx, req.Location, sent)
+	resp, code := f.get(ctx, client, req.Location, sent)
 	if code != "" {
 		return fail(resp, codeError(code))
 	}
@@ -195,7 +210,7 @@ func (f *Fetcher) Read(ctx context.Context, req SourceRequest) (got SourceRead) 
 		case profile == nil:
 			out.Holds, out.Single = domain.HoldsSingle, snapshot
 		default:
-			read, nestedResp, err := f.profileRead(ctx, *profile)
+			read, nestedResp, err := f.profileRead(ctx, client, *profile)
 			switch {
 			case err != nil && nestedResp != nil:
 				return fail(nestedResp, err)
@@ -273,11 +288,18 @@ type Inspection struct {
 const FormatProfile Format = "profile"
 
 // Inspect reads what location holds, on no validator, and never returns the location, a header, or
-// body text.
+// body text. Each attempt, direct or through an exit, reads it whole.
 func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspection, fetch.FailureCode) {
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()
-	resp, code := f.get(ctx, location, domain.FeedFetch{})
+	return fetch.TryValue(ctx, f.client, func(ctx context.Context, client *http.Client) (Inspection, fetch.FailureCode) {
+		return f.inspect(ctx, client, location)
+	})
+}
+
+// inspect is one attempt of Inspect on client.
+func (f *Fetcher) inspect(ctx context.Context, client *http.Client, location domain.Secret) (Inspection, fetch.FailureCode) {
+	resp, code := f.get(ctx, client, location, domain.FeedFetch{})
 	if code != "" {
 		return Inspection{}, code
 	}
@@ -309,7 +331,7 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 		return Inspection{}, readFailure(err)
 	}
 	if profile != nil {
-		found, err := f.inspectProfile(ctx, *profile)
+		found, err := f.inspectProfile(ctx, client, *profile)
 		if err != nil {
 			return Inspection{}, readFailure(err)
 		}
@@ -318,9 +340,9 @@ func (f *Fetcher) Inspect(ctx context.Context, location domain.Secret) (Inspecti
 	return Inspection{Format: FormatSingle, Entries: Counts{Domains: len(snapshot.Domains), IPs: len(snapshot.IPs), Skipped: snapshot.Skipped}}, ""
 }
 
-// get asks for location, with state's validators, and is the answer when it is a 200 or a 304. Its
-// body is the caller's to close.
-func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.FeedFetch) (*http.Response, fetch.FailureCode) {
+// get asks client for location, with state's validators, and is the answer when it is a 200 or a 304.
+// Its body is the caller's to close.
+func (f *Fetcher) get(ctx context.Context, client *http.Client, location domain.Secret, state domain.FeedFetch) (*http.Response, fetch.FailureCode) {
 	u, err := url.Parse(location.Reveal())
 	if err != nil || !fetch.SourceURL(u) {
 		return nil, fetch.FailInvalidLocation
@@ -338,7 +360,7 @@ func (f *Fetcher) get(ctx context.Context, location domain.Secret, state domain.
 	if state.LastModified != "" {
 		httpReq.Header.Set("If-Modified-Since", state.LastModified)
 	}
-	resp, err := f.client.Do(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, fetch.TransportFailure(err)
 	}

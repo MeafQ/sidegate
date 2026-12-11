@@ -8,6 +8,8 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+
+	"sidegate/internal/domain"
 )
 
 func TestVLESSRequestHeader(t *testing.T) {
@@ -109,5 +111,14 @@ func TestDialUDPFramesADatagramThroughTheInbound(t *testing.T) {
 	n, err := conn.Read(buf)
 	if err != nil || string(buf[:n]) != "ok" {
 		t.Fatalf("read %q, %v", buf[:n], err)
+	}
+}
+
+// A process apart from the daemon reaches ref through the same socket and user the daemon's plan gave it.
+func TestRouteAtIsTheRouteThePlanMounts(t *testing.T) {
+	ref := domain.ServerRef{Lineage: "l1", Digest: domain.Digest{9}}
+	r := RouteAt("/run/sidegate", ref)
+	if r.Server != ref || r.inbound != filepath.Join(coreSockets("/run/sidegate"), probeSocket) || r.user != probeUser(ref) {
+		t.Fatalf("%+v", r)
 	}
 }

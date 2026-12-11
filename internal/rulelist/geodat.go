@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 // Xray's geosite.dat and geoip.dat: a GeoSiteList or GeoIPList, each field 1 of it one tagged list.
@@ -822,8 +823,12 @@ func readError(err error) error {
 	return fmt.Errorf("reading the bundle: %w", err)
 }
 
-// truncated is a field cut short.
+// truncated is a field cut short. A wire failure beneath the stream stays a wire failure so a fetch
+// sees it as the network's, not a corrupt bundle.
 func truncated(err error) error {
+	if fetch.IsWireError(err) {
+		return err
+	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return ErrBinaryFormat
 	}

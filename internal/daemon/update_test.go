@@ -10,16 +10,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"sidegate/internal/fetch"
 )
 
 // releaseServer stands in for the releases address. files holds what each path under it answers, after a
@@ -58,7 +62,7 @@ func (s *releaseServer) address() string { return s.URL + "/OWNER/sidegate/relea
 func (s *releaseServer) source() releaseSource {
 	roots := x509.NewCertPool()
 	roots.AddCert(s.Certificate())
-	return newReleaseSource(s.address(), roots)
+	return newReleaseSource(s.address(), roots, nil)
 }
 
 func (s *releaseServer) answer(path string, with http.HandlerFunc) {
@@ -213,7 +217,7 @@ func (r *updateRig) again(t *testing.T) *updateRig {
 // updater is a new process's, over the same data dir.
 func (r *updateRig) updater() *updater {
 	release := CurrentRelease(r.data)
-	u := newUpdater(r.data, Build{Version: "v0.0.1", Releases: r.server.address()}, &release, fakeInstaller{core: installedCore})
+	u := newUpdater(r.data, Build{Version: "v0.0.1", Releases: r.server.address()}, &release, fakeInstaller{core: installedCore}, nil)
 	u.source, u.lockPath, u.proc, u.run = r.server.source(), r.lockPath(), filepath.Join(r.root, "proc"), r.systemd.run
 	u.now, u.lockWait = func() time.Time { return r.clock }, 300*time.Millisecond
 	return u
@@ -422,7 +426,7 @@ func TestEachCheckFailure(t *testing.T) {
 		s := newReleaseServer(t)
 		s.latest(good)
 		source := s.source()
-		source.client.Transport.(*http.Transport).TLSClientConfig.Time = func() time.Time { return time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC) }
+		source.client.Direct().Transport.(*http.Transport).TLSClientConfig.Time = func() time.Time { return time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC) }
 		if _, err := source.latest(context.Background()); err == nil || checkFailureOf(err) != CheckClockWrong {
 			t.Errorf("failed as %v", err)
 		}
@@ -430,7 +434,7 @@ func TestEachCheckFailure(t *testing.T) {
 	t.Run("a certificate nobody trusts", func(t *testing.T) {
 		s := newReleaseServer(t)
 		s.latest(good)
-		source := newReleaseSource(s.address(), x509.NewCertPool())
+		source := newReleaseSource(s.address(), x509.NewCertPool(), nil)
 		if _, err := source.latest(context.Background()); err == nil || checkFailureOf(err) != CheckUnreachable {
 			t.Errorf("failed as %v", err)
 		}
@@ -438,7 +442,7 @@ func TestEachCheckFailure(t *testing.T) {
 	t.Run("an address over http", func(t *testing.T) {
 		plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("it was asked") }))
 		defer plain.Close()
-		if _, err := newReleaseSource(plain.URL, nil).latest(context.Background()); err == nil {
+		if _, err := newReleaseSource(plain.URL, nil, nil).latest(context.Background()); err == nil {
 			t.Error("it was read")
 		}
 	})
@@ -978,7 +982,168 @@ func TestTheSourceNeedsTLS12(t *testing.T) {
 	defer old.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(old.Certificate())
-	if _, err := newReleaseSource(old.URL+"/OWNER/sidegate/releases", roots).latest(context.Background()); err == nil {
+	if _, err := newReleaseSource(old.URL+"/OWNER/sidegate/releases", roots, nil).latest(context.Background()); err == nil {
 		t.Error("it was read over TLS 1.1")
+	}
+}
+
+// releaseExit is an exit that records each address it is handed and reaches s.
+type releaseExit struct {
+	s      *releaseServer
+	mu     sync.Mutex
+	dialed []string
+}
+
+func (e *releaseExit) dial(ctx context.Context, _, address string) (net.Conn, error) {
+	e.mu.Lock()
+	e.dialed = append(e.dialed, address)
+	e.mu.Unlock()
+	var d net.Dialer
+	return d.DialContext(ctx, "tcp", e.s.Listener.Addr().String())
+}
+
+func (e *releaseExit) asked() []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.dialed)
+}
+
+// viaRelease is s's source by the name GitHub has, whose direct WAN dials as direct does, falling back
+// through exits.
+func viaRelease(s *releaseServer, direct func(context.Context, string, string) (net.Conn, error), exits ...fetch.Dial) releaseSource {
+	roots := x509.NewCertPool()
+	roots.AddCert(s.Certificate())
+	source := newReleaseSource("https://releases.example.com/OWNER/sidegate/releases", roots, func() []fetch.Dial { return exits })
+	source.client.Direct().Transport.(*http.Transport).DialContext = direct
+	return source
+}
+
+func resetWAN(context.Context, string, string) (net.Conn, error) {
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNRESET}
+}
+
+// A bundle the WAN cuts a megabyte in is downloaded again through an exit from its first byte, and the
+// exit's copy is held to the manifest's size and checksum as the direct WAN's is.
+func TestADownloadTheWANCutsGoesOnThroughAnExit(t *testing.T) {
+	bundle := make([]byte, 4<<20)
+	for i := range bundle {
+		bundle[i] = byte(i * 7 / 3)
+	}
+	sum := sha256.Sum256(bundle)
+	m := manifest{"v0.0.2", bundleName("v0.0.2"), int64(len(bundle)), hex.EncodeToString(sum[:]), strings.Repeat("b", 64)}
+	for name, c := range map[string]struct {
+		exit   []byte
+		reason UpdateReason
+	}{
+		"whole":    {exit: bundle},
+		"altered":  {exit: append(append([]byte{}, bundle[:len(bundle)-1]...), 0), reason: ReasonChecksum},
+		"too long": {exit: append(slices.Clone(bundle), 1), reason: ReasonChecksum},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newReleaseServer(t)
+			var asked int
+			s.answer("/download/v0.0.2/"+m.Bundle, func(w http.ResponseWriter, r *http.Request) {
+				s.mu.Lock()
+				asked++
+				first := asked == 1
+				s.mu.Unlock()
+				if first {
+					w.Header().Set("Content-Length", strconv.Itoa(len(bundle)))
+					w.Write(bundle[:1<<20])
+					w.(http.Flusher).Flush()
+					conn, _, _ := w.(http.Hijacker).Hijack()
+					conn.Close() // The WAN cut it.
+					return
+				}
+				w.Write(c.exit)
+			})
+			exit, spare := &releaseExit{s: s}, &releaseExit{s: s}
+			path := filepath.Join(t.TempDir(), "bundle")
+			err := viaRelease(s, func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", s.Listener.Addr().String())
+			}, exit.dial, spare.dial).download(context.Background(), m, path)
+			if got := exit.asked(); len(got) == 0 || slices.ContainsFunc(got, func(a string) bool { return a != "releases.example.com:443" }) {
+				t.Fatalf("the exit was handed %v", got)
+			}
+			if len(spare.asked()) != 0 {
+				t.Fatal("an answer went on to another exit")
+			}
+			if c.reason != "" {
+				var failed updateFailure
+				if !errors.As(err, &failed) || failed.reason != c.reason {
+					t.Fatalf("failed as %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || sha256.Sum256(got) != sum {
+				t.Fatalf("the bundle is %d bytes, %v", len(got), err)
+			}
+			if _, err := os.Stat(path + ".part"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the .part stays: %v", err)
+			}
+		})
+	}
+}
+
+// The check goes through an exit when GitHub doesn't answer, never when it answers with a status, and
+// a stopped core leaves the direct WAN's failure as the check's.
+func TestTheReleaseCheckFallsBackOnlyWhenNothingAnswered(t *testing.T) {
+	s := newReleaseServer(t)
+	m := manifest{"v0.0.2", bundleName("v0.0.2"), 100, strings.Repeat("a", 64), strings.Repeat("b", 64)}
+	raw, _ := json.Marshal(m)
+	s.serve("/latest/download/"+manifestName, raw)
+	exit := &releaseExit{s: s}
+	if got, err := viaRelease(s, resetWAN, exit.dial).latest(context.Background()); err != nil || got != m || len(exit.asked()) == 0 {
+		t.Fatalf("through an exit: %+v %v, exit asked %v", got, err, exit.asked())
+	}
+	dead := func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
+	}
+	if _, err := viaRelease(s, resetWAN, dead).latest(context.Background()); checkFailureOf(err) != CheckUnreachable || !errors.Is(err, syscall.ECONNRESET) {
+		t.Fatalf("a stopped core: %v", err)
+	}
+	direct := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", s.Listener.Addr().String())
+	}
+	for status, want := range map[int]CheckFailure{http.StatusNotFound: CheckFilesUnavailable, http.StatusForbidden: CheckUnreachable,
+		http.StatusTooManyRequests: CheckUnreachable, http.StatusBadGateway: CheckUnreachable} {
+		s.answer("/latest/download/"+manifestName, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		exit := &releaseExit{s: s}
+		_, err := viaRelease(s, direct, exit.dial).latest(context.Background())
+		if checkFailureOf(err) != want || len(exit.asked()) != 0 {
+			t.Errorf("%d: %v, exit asked %v", status, err, exit.asked())
+		}
+	}
+	s.redirect("/latest/download/"+manifestName, "http://releases.example.com/plain")
+	exit = &releaseExit{s: s}
+	if _, err := viaRelease(s, direct, exit.dial).latest(context.Background()); err == nil || len(exit.asked()) != 0 {
+		t.Errorf("a redirect to plain HTTP: %v, exit asked %v", err, exit.asked())
+	}
+	s.answer("/latest/download/"+manifestName, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("{")) })
+	exit = &releaseExit{s: s}
+	if _, err := viaRelease(s, direct, exit.dial).latest(context.Background()); checkFailureOf(err) != CheckMalformed || len(exit.asked()) != 0 {
+		t.Errorf("a malformed manifest: %v, exit asked %v", err, exit.asked())
+	}
+}
+
+// A check waits for the manifest as long as it did before exits, and longer only while one stands by.
+func TestTheManifestWaitsLongerOnlyWithAnExit(t *testing.T) {
+	for name, c := range map[string]struct {
+		exits fetch.Exits
+		want  time.Duration
+	}{
+		"nil":  {nil, 15 * time.Second},
+		"none": {func() []fetch.Dial { return nil }, 15 * time.Second},
+		"one":  {func() []fetch.Dial { return []fetch.Dial{resetWAN} }, 30 * time.Second},
+	} {
+		if got := newReleaseSource("https://releases.example.com", nil, c.exits).manifestTime(); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
 	}
 }

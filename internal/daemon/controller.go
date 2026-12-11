@@ -91,6 +91,7 @@ type App struct {
 	worker    *gateway.Worker
 	fetcher   *catalogue.Fetcher
 	lists     *rulelist.Fetcher
+	exits     *fetchExits // Whom the fetchers and the release check fall back through.
 	// sourceRead and sourceInspect play the list fetcher, for a test.
 	sourceRead    func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
 	sourceInspect func(context.Context, domain.Secret) (rulelist.Inspection, fetch.FailureCode)
@@ -173,7 +174,8 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	for _, r := range b.CountryRules {
 		rules = append(rules, catalogue.CountryRule{Regex: r.Regex, Country: r.Country})
 	}
-	fetcher, err := catalogue.NewFetcher(catalogue.DefaultLimits(), catalogue.CountryPolicy{LabelRules: rules})
+	exits := newFetchExits(b.RunDir)
+	fetcher, err := catalogue.NewFetcher(catalogue.DefaultLimits(), catalogue.CountryPolicy{LabelRules: rules}, exits.dials)
 	if err != nil {
 		writer.Close()
 		reader.Close()
@@ -183,7 +185,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	}
 	a := &App{
 		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
-		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(), manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
+		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.dials), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
 		loop:   newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
@@ -337,7 +339,7 @@ func (a *App) SetPage(page fs.FS) { a.page = page }
 // SetBuild says what this build was linked as: its version, which api/session answers, and where a
 // release updates from, with the installer its updates and put-backs ask. A nil installer takes no update.
 func (a *App) SetBuild(build Build, installer Installer) {
-	a.updates = newUpdater(a.bootstrap.DataDir, build, a.release, installer)
+	a.updates = newUpdater(a.bootstrap.DataDir, build, a.release, installer, a.exits.dials)
 }
 
 // Snapshot returns the latest published view, which the controller replaced after its
@@ -495,6 +497,7 @@ type controller struct {
 	served    usage              // The week of switches, read again after a switch and each minute.
 	tests     []domain.ServerRef // Servers a Test holds, which get a route until it answers.
 	probing   []domain.ServerRef // Servers a probe was in flight to as of the last frame, which keep theirs.
+	exits     *fetchExits        // The servers a fetch falls back through, chosen at each settle.
 	window    probeWindow        // The probe routes the core is to hold.
 	planned   sentPlan           // Which servers the runtime's newest plan holds, which a report's refusals answer for.
 	servedAt  time.Time
@@ -563,8 +566,11 @@ type controller struct {
 }
 
 func newController(st *store, state durableState, recovered world, app *App, targets []probeTarget) *controller {
+	if app.exits == nil {
+		app.exits = newFetchExits(app.bootstrap.RunDir)
+	}
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now,
+		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -734,6 +740,7 @@ func (c *controller) present(ctx context.Context, now time.Time) error {
 
 // upkeep is the rest of settle, which no view at a command's revision waits for.
 func (c *controller) upkeep(ctx context.Context, now time.Time) error {
+	c.pickExits() // Before the plan, which pins them.
 	if err := c.sendPlans(ctx); err != nil {
 		return err
 	}

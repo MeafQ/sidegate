@@ -336,7 +336,8 @@ func (c *controller) evaluations(now time.Time) []evaluation {
 }
 
 // pinnedRoutes is every server whose route the plan can't drop now: what a route is on, is moving to or
-// from, or the core last showed, what a campaign measures, and what a Test or a probe holds. Those on no
+// from, or the core last showed, what a campaign measures, what a Test or a probe holds, and the fetch
+// exits, so a long download keeps its route. Those on no
 // Exit in use join the plan apart, as desired says.
 func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 	pinned := map[domain.ServerRef]bool{}
@@ -372,7 +373,7 @@ func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 			}
 		}
 	}
-	for _, ref := range slices.Concat(c.tests, c.probing) {
+	for _, ref := range slices.Concat(c.tests, c.probing, c.exits.refs) {
 		pinned[ref] = true
 	}
 	return pinned

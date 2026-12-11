@@ -35,7 +35,7 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/sidegate/api/state
 
 Open **Settings → Updates** in the web UI. When a newer release is available, click **Update** and confirm — active connections stay up unless Xray itself changed, and the page reloads once the new version is running.
 
-The UI checks GitHub releases at most once every 24 hours; turn off **Automatic checks** to disable background checks.
+The UI checks GitHub releases at most once every 24 hours; turn off **Automatic checks** to disable background checks. If GitHub doesn't answer over the direct WAN, the check and the download retry through a working server.
 
 From SSH:
 

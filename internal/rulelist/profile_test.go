@@ -368,10 +368,10 @@ func TestAMutableBundleIsReadAgainUnderAnUnchangedProfile(t *testing.T) {
 func guardedFetcher(t *testing.T) (*Fetcher, *profileServer) {
 	t.Helper()
 	f, ps := newProfileServer(t)
-	host, test := ps.srv.Listener.Addr().String(), f.client.Transport
-	f.client.Transport = NewFetcher().client.Transport
-	guarded := f.client.Transport
-	f.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+	host, test := ps.srv.Listener.Addr().String(), f.client.Direct().Transport
+	f.client.Direct().Transport = NewFetcher(nil).client.Direct().Transport
+	guarded := f.client.Direct().Transport
+	f.client.Direct().Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == host {
 			return test.RoundTrip(r)
 		}
@@ -580,9 +580,9 @@ func oversizedProfile() string {
 func TestAKnownProfileIsReadNoFurtherThanItsCap(t *testing.T) {
 	text := oversizedProfile()
 	var bodies []*countingBody
-	f := NewFetcher()
+	f := NewFetcher(nil)
 	f.now = func() time.Time { return t0 }
-	f.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+	f.client.Direct().Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		body := &countingBody{r: strings.NewReader(text)}
 		bodies = append(bodies, body)
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body, ContentLength: -1, Request: r}, nil

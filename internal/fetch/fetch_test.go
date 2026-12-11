@@ -64,7 +64,7 @@ func TestTheClientRefusesALoopbackHost(t *testing.T) {
 		t.Error("a loopback server was reached")
 	}))
 	defer srv.Close()
-	_, err := NewClient(0, 5*time.Second).Get(srv.URL + "/s3cret-token")
+	_, err := NewClient(0, 5*time.Second, nil).Direct().Get(srv.URL + "/s3cret-token")
 	if code := TransportFailure(err); code != FailAddressBlocked {
 		t.Fatalf("code = %s, want %s", code, FailAddressBlocked)
 	}

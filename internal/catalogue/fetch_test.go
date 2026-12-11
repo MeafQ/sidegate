@@ -25,11 +25,11 @@ import (
 
 func testFetcher(t *testing.T, limits Limits) *Fetcher {
 	t.Helper()
-	f, err := NewFetcher(limits, CountryPolicy{LabelRules: []CountryRule{{Regex: `(?i)germany`, Country: "de"}}})
+	f, err := NewFetcher(limits, CountryPolicy{LabelRules: []CountryRule{{Regex: `(?i)germany`, Country: "de"}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport := f.client.Transport.(*http.Transport)
+	transport := f.client.Direct().Transport.(*http.Transport)
 	transport.DialContext = (&net.Dialer{}).DialContext // httptest listens on loopback.
 	transport.TLSClientConfig = &tls.Config{RootCAs: testRoots}
 	f.now = func() time.Time { return t0 }
@@ -287,7 +287,7 @@ func TestFetchRefusesNonPublicAddresses(t *testing.T) {
 		t.Error("a loopback server was reached")
 	}))
 	defer srv.Close()
-	f, err := NewFetcher(Limits{}, CountryPolicy{})
+	f, err := NewFetcher(Limits{}, CountryPolicy{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +456,7 @@ func TestFetchStateRoundTrip(t *testing.T) {
 
 func TestNewFetcherRejectsBadCountryRules(t *testing.T) {
 	for _, rule := range []CountryRule{{Regex: "(", Country: "DE"}, {Regex: "x", Country: "Germany"}} {
-		if _, err := NewFetcher(Limits{}, CountryPolicy{LabelRules: []CountryRule{rule}}); err == nil {
+		if _, err := NewFetcher(Limits{}, CountryPolicy{LabelRules: []CountryRule{rule}}, nil); err == nil {
 			t.Errorf("rule %+v accepted", rule)
 		}
 	}

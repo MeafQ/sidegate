@@ -213,7 +213,7 @@ func (h *pageDaemon) seedUpdates(app *App) {
 		}
 	}
 	h.job = &fakeSystemd{show: unitGone}
-	u := newUpdater(dir, Build{Version: "v0.1.0", Releases: h.releases.address()}, &release, fakeInstaller{core: harnessCore})
+	u := newUpdater(dir, Build{Version: "v0.1.0", Releases: h.releases.address()}, &release, fakeInstaller{core: harnessCore}, nil)
 	u.source, u.run, u.lockPath, u.proc = h.releases.source(), h.job.run, filepath.Join(dir, "lifecycle.lock"), filepath.Join(dir, "proc")
 	app.updates = u
 	h.latest("v0.1.0")

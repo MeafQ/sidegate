@@ -69,6 +69,7 @@ sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are ad
 - **Local proof and dual CSRF.** Nginx strips cookies and auth tokens, injects `X-Sidegate-Auth`, `X-Sidegate-Role`, and a random root-only `X-Sidegate-Proof` token checked in constant time, and proxies over a restricted Unix socket (`root` + nginx group). Writes must satisfy both UniFi's `X-Csrf-Token` check and sidegate's per-process `X-Sidegate-Csrf` header.
 - **Credentials and listeners.** The UniFi API key is stored at `/data/sidegate/network-key` (`0600`) and stripped from responses and logs. Firewall rules restrict Xray's loopback listeners to `root`.
 - **Release integrity.** In-app and script installs verify HTTPS transport to the pinned GitHub repository and SHA-256 checksums.
+- **Fetches through a server.** When the direct WAN gets no answer (no connection, no TLS, no headers in time, or a body that stalls), a subscription refresh, ruleset read, or release check retries through up to two working servers the core runs. Any HTTP answer is final. TLS stays end to end with the same roots, the host name resolves at the server, and every hop must be HTTPS to a public IP or a dotted name that isn't `.localhost`. Only a feed's servers, or a pasted one whose every hop is a public IP, qualify, so no fetch goes through a box on the LAN. The update job reads the chosen servers from `exits.json` in the run dir.
 
 See [web/API.md](../web/API.md) for the HTTP API contract.
 
@@ -84,7 +85,7 @@ Clicking **Update** launches a detached `sidegate-update` one-shot systemd job t
 | --- | --- |
 | `cmd/sidegated` | CLI entry points (`serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall`) |
 | `internal/domain` | Core validated types for servers, sources, groups, slots, routes, and rulesets |
-| `internal/fetch` | HTTPS client with SSRF/redirect guards, size limits, refresh cadence, and backoff |
+| `internal/fetch` | HTTPS client with SSRF/redirect guards, size limits, refresh cadence, and backoff; falls back through up to two working servers when the direct WAN gets no answer |
 | `internal/catalogue` | Subscription parsing (share links, Xray, sing-box, Clash, SIP008) and server lineage tracking |
 | `internal/rulelist` | Manual and remote ruleset parsing (text, Clash, Surge, sing-box, AdGuard, hosts, `.srs`, `.mrs`, routing profiles) and `.dat` compilation |
 | `internal/runtime` | Single-worker reconciler for Xray config/API, WireGuard links, `iptables`, and `ip rule` |

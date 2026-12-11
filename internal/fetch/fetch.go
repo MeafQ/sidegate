@@ -1,6 +1,7 @@
 // Package fetch is how the gateway reads a remote URL, whatever the URL holds: an HTTPS client that
-// reaches only public addresses, bodies read within bounds on each side of their decoding, the safe
-// codes a failed fetch is known by, and the cadence and backoff of the next fetch.
+// reaches only public addresses, over the direct WAN or, when that gets no answer, through a working
+// server (via.go), bodies read within bounds on each side of their decoding, the safe codes a failed
+// fetch is known by, and the cadence and backoff of the next fetch.
 package fetch
 
 import (
@@ -105,15 +106,6 @@ type web struct {
 	redirects int
 }
 
-// NewClient is the client every remote URL is fetched with. It follows at most redirects redirects,
-// DefaultRedirects when zero, and waits at most timeout for an answer's headers.
-func NewClient(redirects int, timeout time.Duration) *http.Client {
-	if redirects <= 0 {
-		redirects = DefaultRedirects
-	}
-	return (&web{resolver: net.DefaultResolver, allow: publicAddr, redirects: redirects}).client(timeout)
-}
-
 func (w *web) client(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
@@ -149,11 +141,14 @@ func OpenBody(resp *http.Response, compressed, decoded int64) (io.Reader, Failur
 	if resp.ContentLength > compressed {
 		return nil, FailTooLarge
 	}
-	var r io.Reader = &capReader{r: resp.Body, left: compressed}
+	var r io.Reader = &capReader{r: wireReader{resp.Body}, left: compressed}
 	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))) {
 	case "", "identity":
 	case "gzip":
 		gz, err := gzip.NewReader(r)
+		if errors.As(err, new(wireError)) {
+			return nil, TransportFailure(err) // The wire cut the gzip header short.
+		}
 		if err != nil {
 			return nil, FailBadEncoding
 		}
@@ -164,18 +159,41 @@ func OpenBody(resp *http.Response, compressed, decoded int64) (io.Reader, Failur
 	return &capReader{r: r, left: decoded}, ""
 }
 
-// BodyFailure is the code for a read of an OpenBody stream that failed. A gzip stream that its bytes
-// themselves break is the host's bad encoding, never the network's.
+// BodyFailure is the code for a read of an OpenBody stream that failed. A body the wire cut short, its
+// connection closed before its length, is the network's; a gzip stream that its bytes themselves break,
+// in a body that came whole, is the host's bad encoding.
 func BodyFailure(err error) FailureCode {
 	switch {
 	case errors.Is(err, ErrTooLarge):
 		return FailTooLarge
+	case errors.As(err, new(wireError)):
+		return TransportFailure(err)
 	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum), errors.Is(err, io.ErrUnexpectedEOF),
 		errors.As(err, new(flate.CorruptInputError)):
 		return FailBadEncoding
 	}
 	return TransportFailure(err)
 }
+
+// wireReader is an answer's body as the wire gave it: any failure but its clean end is a wireError.
+type wireReader struct{ r io.Reader }
+
+func (w wireReader) Read(p []byte) (int, error) {
+	n, err := w.r.Read(p)
+	if err != nil && err != io.EOF {
+		err = wireError{err}
+	}
+	return n, err
+}
+
+// wireError is a read of an answer's body that the connection failed, as a close before its length.
+type wireError struct{ err error }
+
+func (e wireError) Error() string { return e.err.Error() }
+func (e wireError) Unwrap() error { return e.err }
+
+// IsWireError says err came from the connection beneath an OpenBody stream, not from the bytes inside.
+func IsWireError(err error) bool { return errors.As(err, new(wireError)) }
 
 // capReader fails with ErrTooLarge instead of truncating.
 type capReader struct {

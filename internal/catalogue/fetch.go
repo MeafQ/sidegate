@@ -174,36 +174,46 @@ type Refresh struct {
 
 // Fetcher is safe for a fixed pool of workers. It holds no per-source state.
 type Fetcher struct {
-	client    *http.Client
+	client    *fetch.Client
 	limits    Limits
 	countries *countryResolver
 	now       func() time.Time
 }
 
-// NewFetcher fails only on an invalid country rule.
-func NewFetcher(limits Limits, countries CountryPolicy) (*Fetcher, error) {
+// NewFetcher fails only on an invalid country rule. A fetch the direct WAN gets no answer to falls back
+// through exits, nil for none.
+func NewFetcher(limits Limits, countries CountryPolicy, exits fetch.Exits) (*Fetcher, error) {
 	resolver, err := newCountryResolver(countries)
 	if err != nil {
 		return nil, err
 	}
 	limits = limits.withDefaults()
-	return &Fetcher{client: fetch.NewClient(limits.Redirects, limits.Timeout), limits: limits, countries: resolver, now: time.Now}, nil
+	return &Fetcher{client: fetch.NewClient(limits.Redirects, limits.Timeout, exits), limits: limits, countries: resolver, now: time.Now}, nil
 }
 
-// Fetch never returns the location, a header, or body text in any outcome.
+// Fetch never returns the location, a header, or body text in any outcome. Each attempt, direct or
+// through an exit, folds its answer into the state the request carried, so one Fetch counts one failure.
 func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	now := f.now()
-	out := Refresh{Basis: req.basis}
 	location, err := url.Parse(req.location.Reveal())
-	fail := func(resp *http.Response, code fetch.FailureCode) Refresh {
-		out.Outcome, out.Next = fetch.FetchFailed, advance(req.state, resp, location, code, now)
-		return out
-	}
 	if err != nil || !fetch.SourceURL(location) {
-		return fail(nil, fetch.FailInvalidLocation)
+		return Refresh{Basis: req.basis, Outcome: fetch.FetchFailed, Next: advance(req.state, nil, location, fetch.FailInvalidLocation, now)}
 	}
 	ctx, cancel := context.WithTimeout(ctx, f.limits.Timeout)
 	defer cancel()
+	out, _ := fetch.TryValue(ctx, f.client, func(ctx context.Context, client *http.Client) (Refresh, fetch.FailureCode) {
+		return f.attempt(ctx, client, req, location, now)
+	})
+	return out
+}
+
+// attempt is one request of a Fetch on client, and its failure code.
+func (f *Fetcher) attempt(ctx context.Context, client *http.Client, req Request, location *url.URL, now time.Time) (Refresh, fetch.FailureCode) {
+	out := Refresh{Basis: req.basis}
+	fail := func(resp *http.Response, code fetch.FailureCode) (Refresh, fetch.FailureCode) {
+		out.Outcome, out.Next = fetch.FetchFailed, advance(req.state, resp, location, code, now)
+		return out, code
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, location.String(), nil)
 	if err != nil {
 		return fail(nil, fetch.FailInvalidLocation)
@@ -222,7 +232,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 	if req.state.lastModified != "" {
 		httpReq.Header.Set("If-Modified-Since", req.state.lastModified)
 	}
-	resp, err := f.client.Do(httpReq)
+	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fail(nil, fetch.TransportFailure(err))
 	}
@@ -234,7 +244,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 			return fail(resp, fetch.FailUnexpected304) // A redirect to another origin drops the validators.
 		}
 		out.Outcome, out.Next = fetch.Unchanged, advance(req.state, resp, location, "", now)
-		return out
+		return out, ""
 	default:
 		return fail(resp, fetch.HTTPFailure(resp.StatusCode))
 	}
@@ -247,7 +257,7 @@ func (f *Fetcher) Fetch(ctx context.Context, req Request) Refresh {
 		return fail(resp, parseFailure(err))
 	}
 	out.Outcome, out.Document, out.Next = fetch.Updated, doc, advance(req.state, resp, location, "", now)
-	return out
+	return out, ""
 }
 
 // ParseText applies the fetcher's limits and country rules to pasted text, so both

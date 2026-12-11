@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"sidegate/internal/fetch"
 )
 
 // The updater's files are update/ in the data dir. check.json is the last check, the daemon's alone.
@@ -282,8 +284,9 @@ type updater struct {
 	pressing sync.Mutex
 }
 
-func newUpdater(dataDir string, build Build, release *string, installer Installer) *updater {
-	return &updater{dataDir: dataDir, build: build, release: release, installer: installer, source: newReleaseSource(build.Releases, nil),
+// newUpdater checks and downloads over the direct WAN, and through exits when it gets no answer.
+func newUpdater(dataDir string, build Build, release *string, installer Installer, exits fetch.Exits) *updater {
+	return &updater{dataDir: dataDir, build: build, release: release, installer: installer, source: newReleaseSource(build.Releases, nil, exits),
 		lockPath: LifecycleLockPath, proc: "/proc", run: RunTool, free: freeSpace, now: time.Now, lockWait: 5 * time.Second}
 }
 

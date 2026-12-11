@@ -19,7 +19,7 @@ import (
 // came first left no attempt, and then it does nothing. Everything up to the candidate's own upgrade
 // leaves the gateway as it was and ends the attempt failed. The upgrade owns the switch and its rollback.
 func ApplyUpdate(ctx context.Context, dataDir string, build Build, installer Installer, attempt string, out io.Writer) error {
-	return newUpdater(dataDir, build, runningRelease(dataDir), installer).apply(ctx, attempt, out)
+	return newUpdater(dataDir, build, runningRelease(dataDir), installer, jobExits(dataDir)).apply(ctx, attempt, out)
 }
 
 func (u *updater) apply(ctx context.Context, attempt string, out io.Writer) error {
@@ -135,7 +135,7 @@ func runUpgrade(ctx context.Context, a updateAttempt, dataDir, candidate, bundle
 // RunUpdate is update over SSH, with no daemon in it: the check, the plan, and with apply the same job a
 // press on the page starts, followed to its end. Its error is an update that didn't land.
 func RunUpdate(ctx context.Context, dataDir string, build Build, installer Installer, apply bool, out io.Writer) error {
-	return newUpdater(dataDir, build, runningRelease(dataDir), installer).update(ctx, apply, out)
+	return newUpdater(dataDir, build, runningRelease(dataDir), installer, jobExits(dataDir)).update(ctx, apply, out)
 }
 
 func (u *updater) update(ctx context.Context, apply bool, out io.Writer) error {

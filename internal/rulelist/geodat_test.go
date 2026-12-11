@@ -440,7 +440,7 @@ func TestADecodingStopsWithItsContext(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	f := NewFetcher()
+	f := NewFetcher(nil)
 	if _, _, err := f.single(cancelled, bufio.NewReader(strings.NewReader("example.com\n"))); !errors.Is(err, context.Canceled) {
 		t.Errorf("a text list once cancelled: %v", err)
 	}
@@ -587,11 +587,11 @@ func TestADecodingCancelledAtItsLastLookFails(t *testing.T) {
 		"srs": func(ctx context.Context) error { _, err := parse(ctx, srs, false); return err },
 		"mrs": func(ctx context.Context) error { _, err := parse(ctx, mrs, false); return err },
 		"fetched text": func(ctx context.Context) error {
-			_, _, err := NewFetcher().single(ctx, bufio.NewReader(strings.NewReader("example.com\n")))
+			_, _, err := NewFetcher(nil).single(ctx, bufio.NewReader(strings.NewReader("example.com\n")))
 			return err
 		},
 		"fetched srs": func(ctx context.Context) error {
-			_, _, err := NewFetcher().single(ctx, bufio.NewReader(strings.NewReader(srs)))
+			_, _, err := NewFetcher(nil).single(ctx, bufio.NewReader(strings.NewReader(srs)))
 			return err
 		},
 	} {

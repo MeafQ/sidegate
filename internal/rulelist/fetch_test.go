@@ -29,9 +29,9 @@ func served(t *testing.T, h http.HandlerFunc) (*Fetcher, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
-	f := NewFetcher()
+	f := NewFetcher(nil)
 	f.now = func() time.Time { return t0 }
-	f.client.Transport = srv.Client().Transport
+	f.client.Direct().Transport = srv.Client().Transport
 	return f, srv
 }
 
@@ -176,7 +176,7 @@ func TestRetryAfterIsAFloorNoScheduleShortens(t *testing.T) {
 func TestTheClientReachesOnlyPublicHTTPS(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a loopback server was asked") }))
 	defer srv.Close()
-	f := NewFetcher()
+	f := NewFetcher(nil)
 	for location, want := range map[string]fetch.FailureCode{
 		srv.URL:                          fetch.FailAddressBlocked,
 		"https://192.168.1.1/list":       fetch.FailAddressBlocked,
@@ -434,7 +434,7 @@ func (c *counting) Read(b []byte) (int, error) {
 // A compiled rule-set waits for the heavy gate before its body is read, so one waiting holds none of
 // it. A text list never waits.
 func TestACompiledRuleSetWaitsForTheGateBeforeItsBody(t *testing.T) {
-	f := NewFetcher()
+	f := NewFetcher(nil)
 	for name, prefix := range map[string]string{"srs": "SRS\x03", "mrs": zstdMagic} {
 		body := &counting{r: io.MultiReader(strings.NewReader(prefix), zeros(MaxRemoteBytes-int64(len(prefix))))}
 		r := bufio.NewReaderSize(body, headBytes)
