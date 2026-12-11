@@ -1,80 +1,124 @@
-# Operate sidegate
+<p><a href="../README.md">← README</a> · <strong>English</strong> · <a href="operate.ru.md">Русский</a></p>
 
-Run all CLI commands over SSH on the gateway as `root`.
+# Operations & troubleshooting
+
+Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-run by default — pass `--yes` to apply.
+
+- [What it changes on the gateway](#what-it-changes-on-the-gateway)
+- [Verify the installation](#verify-the-installation)
+- [Update](#update)
+- [Build from source & manual install](#build-from-source--manual-install)
+- [DNS with split routes](#dns-with-split-routes)
+- [Troubleshooting & recovery](#troubleshooting--recovery)
+- [Uninstall](#uninstall)
+
+## What it changes on the gateway
+
+- **`/data/sidegate`** stores releases, Xray, settings, analytics, and your UniFi API key (`0600`). Runtime state lives under `/run/sidegate` and `/run/sidegate-http`.
+- **Systemd units:** `sidegated.service` (enabled at boot) and `sidegate-core.service` (Xray, started on demand).
+- **Nginx hook:** `/data/unifi-core/config/http/shared-runnable-sidegate.conf`, serving `/sidegate/` behind UniFi's login.
+- **UniFi VPN Clients:** sidegate only touches the clients it creates. It reads Policy Table routes to block deleting active clients and never modifies your routes.
+- **Optional UniFi OS client:** when turned on from the Dashboard, adds `/etc/systemd/system/unifi-core.service.d/sidegate.conf` (`Group=unifi-core`, `SupplementaryGroups=root`). Removed automatically when turned off or uninstalled.
+
+Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. The optional UniFi OS client uses loopback port `12349`. All slots share `ip rule` preferences `98`–`100`, routing table `100`, and iptables chains prefixed with `sidegate-`.
+
+## Verify the installation
+
+```sh
+/data/sidegate/current/sidegated status
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/sidegate/api/state
+```
+
+`status` should report `sidegated.service: enabled, active` and `nginx hook: present`. The `curl` check should print `401` (unauthenticated).
 
 ## Update
 
-When a newer version is available, an **Update** button appears in **Settings → Updates**. Click it and confirm; the page reloads automatically once the new version is running (if you have unsaved edits, a **Reload** prompt appears instead).
+Open **Settings → Updates** in the web UI. When a newer release is available, click **Update** and confirm — active connections stay up unless Xray itself changed, and the page reloads once the new version is running.
 
-Opening the web UI checks for updates at most once every 24 hours unless you turn off **Automatic checks** in **Settings → Updates**. Details on what the check sends are in [web/API.md](../web/API.md#updates).
+The UI checks GitHub releases at most once every 24 hours; turn off **Automatic checks** to disable background checks.
 
-You can run the same update over SSH (dry-run plan first):
+From SSH:
 
 ```sh
-/data/sidegate/current/sidegated update
 /data/sidegate/current/sidegated update --yes
 ```
 
-Inspect update logs with `journalctl -u sidegate-update`.
+Inspect updater logs with `journalctl -u sidegate-update`.
 
-To upgrade manually, run the new bundle's own `./sidegated upgrade` as in [manual installation](build.md#manual-installation), never the installed `/data/sidegate/current/sidegated`: `upgrade --bundle` refuses a bundle whose `sidegated` isn't the binary running it.
+### Upgrading from v0.1.0
 
-To downgrade to an older version with the same database schema, [install its bundle manually](build.md#manual-installation). Downgrading across a schema change is unsupported: the older release refuses the newer `state.db`, and the switch rolls back to the release you had.
-
-### From v0.1.0
-
-`v0.2.0` changed the `state.db` schema from 15 to 20 and doesn't migrate a `v0.1.0` file, so moving from `v0.1.0` to `v0.2.0` requires a clean install. While Xray is running, an in-app or CLI `update` from `v0.1.0` refuses before it switches (`planChanged`). With Xray stopped it switches and rolls back, as does a manual `./sidegated upgrade`. Either way, `v0.1.0` stays in place.
-
-To move to `v0.2.0`, note your sources, groups, and slots, and move or remove any UniFi Policy Table routes pointing to sidegate VPN Clients, as in [Uninstall](#uninstall). Then run `/data/sidegate/current/sidegated uninstall --purge --yes`, which deletes `/data/sidegate`, including your UniFi API key, and install `v0.2.0` as on a new gateway.
-
-## Recovering from a failed update
-
-If the new release fails to start or cannot keep Xray running, the updater automatically rolls back and **Settings → Updates** reports **Rolled back**.
-
-If an update is interrupted mid-switch (for example, by a power loss), **Updates** may show **Interrupted** or the page may stop responding. Recovery runs automatically the next time `sidegated` starts. To trigger it immediately:
+`v0.2.0` cannot upgrade `v0.1.0` in place because of a database schema change. Move or remove any Policy Table routes pointing at sidegate VPN Clients, wipe the old install, and run the install command again:
 
 ```sh
+/data/sidegate/current/sidegated uninstall --purge --yes
+```
+
+### Downgrading
+
+Downgrades work via [manual installation](#manual-installation) only between releases that share the same database schema. If the older build doesn't understand the newer database, it refuses to start and rolls back to what you had.
+
+## Build from source & manual install
+
+Self-built bundles work like official releases, except the **Updates** card is hidden because no release feed is baked in.
+
+Requires Git, Go 1.27+, Node 22.22+ with npm, `curl`, and `unzip` on macOS or Linux. The script downloads the Xray version pinned in [deploy/xray.pin](../deploy/xray.pin) and checks its SHA-256 hash.
+
+```sh
+git clone https://github.com/MeafQ/sidegate && cd sidegate
+bundle=$(scripts/build-bundle.sh)
+scp "$bundle" root@GATEWAY:sidegate.tar.gz
+```
+
+### Manual installation
+
+Download `sidegate-vX.Y.Z-arm64.tar.gz` and `SHA256SUMS` from a release (or copy the bundle you built above), then run on the gateway:
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated
+./sidegated install --bundle sidegate-vX.Y.Z-arm64.tar.gz --yes
+```
+
+- Always run the **new** bundle's extracted `./sidegated`.
+- To upgrade an existing install (or move from a self-built bundle to an official release), use `upgrade` instead of `install`.
+- To pass the UniFi API key during CLI install instead of in the web UI, add `--api-key-stdin`.
+
+## DNS with split routes
+
+sidegate does not intercept DNS or use FakeDNS (routing profile DNS entries such as `DnsHosts` are ignored). Devices still resolve domains through the DNS server configured in UniFi — by default, your gateway forwarding to the ISP.
+
+Domain rules match the hostname a connection asks for, while the socket still dials the IP returned by DNS. If your ISP poisons DNS answers, those domains can fail even when routed through a proxy. Turn on UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
+
+## Troubleshooting & recovery
+
+### Failed or interrupted update
+
+If a new release fails to start, sidegate automatically rolls back and reports **Rolled back** in **Settings → Updates**. If power was lost mid-switch, recovery runs automatically on the next daemon start.
+
+To trigger rollback recovery manually (for example, if the UI reports **Recovery needed** or doesn't come back):
+
+```sh
+/data/sidegate/current/sidegated status
 /data/sidegate/rollback/sidegated recover --yes && systemctl restart sidegated.service
 ```
 
-Recovery succeeded once the UI responds and shows either the previous version (**Rolled back**) or the new version (if the switch had already completed). **Stopped** means nothing had been switched yet. If `/data/sidegate/rollback/sidegated` does not exist, no rollback is pending. If another lifecycle command holds the lock, wait a moment and retry.
+- If `/data/sidegate/rollback/sidegated` doesn't exist, no rollback is pending.
+- Do not delete `/data/sidegate/rollback/state.db` or run an older release bundle while `rollback/` is present — it holds your pre-upgrade database backup.
+- If recovery still can't finish, manually run `upgrade --bundle` with the same or a newer release. Only move `/data/sidegate/rollback` aside (`mv /data/sidegate/rollback /data/sidegate/rollback.damaged`) if the rollback record itself is corrupt on disk.
 
-`/data/sidegate/current/sidegated status` shows an unfinished switch: the release it came from, the one it goes to, and whether the new release has answered. Once the new release has answered, `recover` keeps it and the `state.db` written under it instead of putting the old one back.
+### After a UniFi OS firmware update
 
-If the page still doesn't respond or reports **Recovery needed**, run recovery again first:
-
-```sh
-/data/sidegate/rollback/sidegated recover --yes && systemctl restart sidegated.service
-```
-
-If that doesn't recover, upgrade with a bundle of the **same or a newer** release, running that bundle's own `./sidegated upgrade` as in [manual installation](build.md#manual-installation).
-
-- **Never run an older release's bundle while `/data/sidegate/rollback/` exists.** It replaces `rollback/sidegated` with its older binary, which can't restore `rollback/state.db`, the state from before the switch, over the newer `state.db`.
-- **Never follow a schema version error that says to "delete the file".** `rollback/state.db` holds the state from before the switch.
-
-If `upgrade` reports that the rollback record is unreadable due to disk corruption, move it aside (giving up automatic rollback) and re-run `upgrade`:
-
-```sh
-mv /data/sidegate/rollback /data/sidegate/rollback.damaged
-```
-
-## After a UniFi firmware update
-
-If a UniFi OS firmware update clears `/etc/systemd/system`, sidegate won't start at boot and all slots stay closed. Re-register the units from the persisted `/data` installation:
+Firmware updates can clear `/etc/systemd/system`, leaving sidegate stopped after reboot. Your configuration and binaries in `/data/sidegate` remain intact — re-register the units with:
 
 ```sh
 /data/sidegate/current/sidegated install --yes
 ```
 
-## DNS with split routes
+If you use the **UniFi OS** client and its `unifi-core` drop-in was cleared, click **Re-apply** on its Dashboard tile.
 
-sidegate renders no Xray `dns` block. A routing profile's DNS fields, such as `DnsHosts` or `FakeDNS`, are ignored. A client routed through a slot still resolves names with the DNS server UniFi gives it, which by default is the gateway's own resolver forwarding over the WAN.
+### Remove the nginx hook
 
-Domain rules match the name a connection asks for, but the connection still goes to the address the client's resolver returned, and IP rules match that address. If your ISP's resolver answers some names wrongly, those sites can fail even when their domains are routed through a proxy. To avoid that, turn on UniFi's **Encrypted DNS** (DNS over HTTPS) for the WAN, or set a public DNS server on the networks whose clients use split routes.
-
-## Remove the nginx hook
-
-If the UniFi web UI breaks and you need to take `/sidegate/` out of nginx immediately, stop `sidegated` first (otherwise it re-installs the hook within a minute). Active proxy connections stay up via Xray without automatic failover.
+If the UniFi web UI has trouble loading and you want to take `/sidegate/` out of nginx right away, stop `sidegated` first so it doesn't recreate the file:
 
 ```sh
 systemctl disable --now sidegated.service
@@ -82,18 +126,16 @@ rm /data/unifi-core/config/http/shared-runnable-sidegate.conf
 nginx -t && nginx -s reload
 ```
 
-Run `/data/sidegate/current/sidegated install --yes` to restore the hook and service.
+Active Xray connections keep running without failover until you restore the service with `/data/sidegate/current/sidegated install --yes`.
 
 ## Uninstall
 
-First move or remove any UniFi Policy Table routes pointing to sidegate VPN Clients. Leftover routes will hit UniFi's kill switch or fall back to WAN. Do not delete sidegate VPN Clients manually in UniFi, as UniFi deletes attached traffic routes with them.
-
-Omit `--yes` on either command to preview the plan without making changes:
+Move or remove any UniFi Policy Table routes pointing at sidegate VPN Clients first. Avoid deleting sidegate's VPN Clients inside UniFi manually, as UniFi removes attached traffic routes along with them.
 
 ```sh
-/data/sidegate/current/sidegated uninstall --yes
-/data/sidegate/current/sidegated uninstall --purge --yes
+/data/sidegate/current/sidegated uninstall --yes          # keep config, API key, and VPN Clients
+/data/sidegate/current/sidegated uninstall --purge --yes  # remove everything
 ```
 
-- **`uninstall --yes`** removes services, binaries, nginx config, and analytics, but preserves sources, groups, slots, your API key, and UniFi VPN Clients so a future reinstall picks up cleanly.
-- **`uninstall --purge --yes`** also deletes `/data/sidegate` and removes sidegate-owned VPN Clients that have no Policy Table routes pointing to them (any routed or undeletable clients are left untouched and listed in the output).
+- **`uninstall --yes`** removes services, binaries, the nginx hook, the optional `unifi-core` drop-in, and analytics, keeping your settings, API key, and VPN Clients for a reinstall.
+- **`uninstall --purge --yes`** also deletes `/data/sidegate` and any sidegate-owned VPN Clients with no Policy Table routes pointing at them (still-routed clients are left untouched and listed in the output).

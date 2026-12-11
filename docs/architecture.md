@@ -1,12 +1,16 @@
+<p><a href="../README.md">← README</a> · <strong>English</strong> · <a href="architecture.ru.md">Русский</a></p>
+
 # Architecture
 
-`sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It turns proxy subscriptions and server lists into standard UniFi WireGuard VPN Clients, keeping routing inside UniFi's Policy Table while Xray carries traffic and the daemon handles health checks, failover, analytics, and the embedded web UI.
+`sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It pairs Xray with native UniFi WireGuard VPN Clients so device and VLAN routing stays in UniFi's Policy Table while the daemon handles health checks, failover, analytics, and the embedded web UI.
 
-A **slot** maps 1-to-1 to a UniFi VPN Client. Its **Exit** chooses where traffic goes: a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **split route** (ordered rule-list matches plus an Everything else default exit, shareable across multiple slots).
+A **slot** maps 1-to-1 to a UniFi VPN Client. Its exit can be a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **route** (ordered domain/IPv4/ruleset rules with a default fallback exit).
 
 ## Data path
 
-Each slot `N` (1–8) uses a matching interface, subnet, and port set:
+### VPN Client slots (1–8)
+
+Each slot `N` gets its own WireGuard interface, subnet, and ports:
 
 ```text
 UniFi Policy Table
@@ -14,20 +18,18 @@ UniFi Policy Table
   → loopback UDP 5183N
   → sidegate WireGuard interface (pxaN)
   → iptables NOTRACK + TPROXY → 127.0.0.1:1234N
-  → Xray
-  → proxy server (over WAN)
+  → Xray → proxy server (over WAN)
 ```
 
-- **UniFi integration.** Each WireGuard VPN Client points at `127.0.0.1:5183N`, so UniFi manages it like any normal WireGuard tunnel.
-- **Traffic interception.** `sidegate-*` iptables chains mark `pxaN` traffic as `NOTRACK` and forward TCP/UDP to Xray via `TPROXY`. UDP 443 is dropped so QUIC clients fall back cleanly to TCP.
-- **Leak prevention.** An `iif pxaN unreachable` policy rule catches any packet not intercepted by `TPROXY`, so an iptables flush fails closed instead of leaking to WAN.
-- **Return traffic.** Xray replies directly to the VPN Client's tunnel IP; UniFi's standard masquerade rule handles return routing to LAN clients.
-- **Xray routing.** Each slot gets dedicated TCP/UDP inbounds, per-rule balancers evaluated top to bottom (matching TLS/HTTP hostnames on TCP and IPv4 CIDRs on TCP/UDP with `routeOnly` sniffing, compiled to content-addressed `.dat` files under `/run/sidegate/geo` and shared across slots via `XRAY_LOCATION_ASSET`), and a default balancer locked to its active server. **Direct** and **Block** route to Xray's `freedom` (blocking private/loopback targets) and `blackhole` outbounds so the tunnel stays up.
+- **UniFi integration.** Each VPN Client targets `127.0.0.1:5183N` and keeps its UniFi `_id` for the lifetime of the slot so Policy Table routes stay intact.
+- **Traffic interception.** `sidegate-*` iptables chains mark `pxaN` traffic `NOTRACK` and forward TCP/UDP to Xray over `TPROXY`. UDP/443 is dropped on `pxaN` so QUIC clients fall back to TCP.
+- **Leak prevention.** An `iif pxaN unreachable` policy rule catches any packet not diverted by `TPROXY`, so flushing iptables fails closed instead of leaking to WAN.
+- **Xray routing.** Each slot has dedicated TCP/UDP inbounds. Routes with domain rules enable `routeOnly` HTTP/TLS sniffing on TCP; IPv4 CIDRs match both TCP and UDP. Compiled rulesets live under `/run/sidegate/geo`. **Direct** routes to Xray's `freedom` (blocking private/loopback targets) and **Block** routes to `blackhole`.
 - **Scope.** IPv4 only.
 
 ### UniFi OS host slot
 
-An optional singleton slot (port `12349`, no WireGuard interface or UniFi VPN Client) routes the gateway's own UniFi services directly from `OUTPUT`:
+An optional singleton slot (loopback port `12349`, no WireGuard interface or UniFi VPN Client) intercepts outbound traffic from the gateway's own UniFi processes in `OUTPUT`:
 
 ```text
 Claimed UniFi process (UID or unifi-core GID)
@@ -37,80 +39,56 @@ Claimed UniFi process (UID or unifi-core GID)
   → Xray → proxy server (over WAN)
 ```
 
-- **Positive owner selection.** Only non-root UniFi UIDs (`unifi`, `unifi-protect`, `unifi-drive`, etc.) and `unifi-core` (tagged via `/etc/systemd/system/unifi-core.service.d/sidegate.conf` setting `Group=unifi-core`, `SupplementaryGroups=root`) are claimed. `uid 0` and `gid 0` are never claimed, keeping Xray, `sidegated`, and system daemons loop-free. Local (`--dst-type LOCAL`) and non-public IPv4 CIDRs bypass untouched.
-- **Full-cone UDP & IPv6.** `raw OUTPUT` marks Xray's host-slot UDP replies (`0x172/0xffff`) `CT --notrack` so forged full-cone replies over `lo` don't flip conntrack direction. `ip6tables` rejects global unicast (`2000::/3`, `! -o lo`) for claimed owners so dual-stack services fall back cleanly to proxied IPv4.
-- **Fail-open gate.** Unlike `pxaN` slots, the host slot's gate is `ip rule 98` (added/deleted via netlink). When its exit is offline or Xray stops, `ip rule 98` is removed so gateway services fall back to WAN instead of locking out remote access.
+- **Positive owner selection.** Only known non-root UniFi UIDs (`unifi`, `unifi-protect`, `unifi-drive`, etc.) and `unifi-core` (tagged via `/etc/systemd/system/unifi-core.service.d/sidegate.conf` setting `Group=unifi-core` and `SupplementaryGroups=root`) are claimed. `uid 0` and `gid 0` are never claimed, keeping Xray, `sidegated`, and system daemons loop-free. Local and non-public IPv4 ranges return untouched.
+- **UDP and IPv6.** `raw OUTPUT` marks Xray's host-slot UDP replies (`0x172/0xffff`) `CT --notrack` so forged full-cone replies across `lo` don't flip conntrack direction. Unlike `pxaN` slots, UDP/443 is passed through (VLESS Vision outbounds are rendered with `xtls-rprx-vision-udp443` at runtime). Global IPv6 (`2000::/3`, `! -o lo`) is rejected for claimed owners so dual-stack services fall back to proxied IPv4.
+- **Fail-open gate.** The host slot's gate is `ip rule 98` (managed over netlink). If its exit is offline or Xray stops, the rule is removed so gateway services fall back to WAN instead of locking out remote access.
 
 ## Fail-closed gates
 
-A slot's **gate** is its `pxaN` interface (`UP` = open, `DOWN` = closed). The core invariant is that **a gate only opens after the runtime Worker verifies both Xray routing and kernel plumbing.**
+A VPN Client slot's gate is its `pxaN` link (`UP` = open, `DOWN` = closed). The runtime Worker only opens a gate after verifying both Xray's live routing state (inbounds, rules, balancers, and `TestRoute` for TCP/UDP) and the kernel plumbing (links, rules, iptables chains).
 
-- **Before opening:** The Worker rewrites Xray's routing rules from the current plan (with exponential backoff on repeated failure), reads back inbounds, rules, balancers, and route tests (`TestRoute` for TCP/UDP), verifies kernel links/rules/chains, and re-checks Xray under a gate lock immediately before bringing `pxaN` up.
-- **While open:** Every reconciliation pass re-verifies state. Any failed check closes the affected gate; if state cannot be read for 30 s, all gates close.
-- **If Xray crashes:** `sidegate-core.service` runs `sidegated close-gates` via `ExecStopPost`, immediately taking all `pxaN` links down even if `sidegated` is stopped or hung.
-- **When exits fail:** If an individual split-route rule's exit goes offline, its balancer switches to `blackhole` so matching traffic blocks instead of falling through while healthy routes remain open. When all exits on a slot fail, the gate closes, UniFi marks the VPN Client disconnected, and UniFi's own kill switch or fallback applies.
-- **At boot:** No `pxaN` interface exists until verified, so all slots start fail-closed.
+- **While running:** Every reconciliation pass re-checks live state. Any mismatch closes the affected gate; prolonged inability to read kernel or Xray state closes all gates.
+- **On Xray exit:** `sidegate-core.service` calls `sidegated close-gates` in `ExecStopPost`, taking down `pxaN` links and `ip rule 98` immediately even if `sidegated` itself is stopped.
+- **Offline exits:** A failed rule exit inside a split route switches its balancer to `blackhole` instead of falling through. When a slot's whole exit fails, its gate closes and UniFi marks the VPN Client disconnected.
+- **Hitless switches:** Changing servers adds the new outbound, updates the balancer override, and removes the old outbound without touching unrelated slots. Because Xray runs in its own unit, restarting `sidegated` keeps active flows alive.
 
-Server switches are hitless: add new outbound → switch balancer override → remove old outbound, leaving unrelated slots and split-route rules untouched. Because Xray runs in its own systemd unit, restarting `sidegated` keeps active flows alive (without failover until the daemon returns and adopts the running core).
+## Selection and failover
+
+Xray's built-in observatory is disabled; the daemon owns all server ranking and switching. A source, a group, or **All servers** shares one active pick across every slot or rule that uses it. Exact intervals and thresholds live in [internal/daemon/schedule.go](../internal/daemon/schedule.go).
+
+- **Probing.** Serving servers get periodic TCP heartbeats and UDP checks; idle servers rotate through a bounded pool of loopback probe routes so Xray never loads hundreds of idle outbounds at once.
+- **Passive signals.** Stalled TCP sockets, retransmits, one-way traffic, and Xray dial warnings trigger immediate confirmation probes rather than switching unilaterally.
+- **Confirmation and WAN tracking.** Failover requires consecutive failed confirmation rounds where a replacement passes. Failures recorded while WAN is down are excluded from server health.
+- **Ranking.** Healthy servers are ranked by latency, jitter, and recent incidents, and serving groups periodically compare against top rivals to recover from slow picks. Single-server exits never fail over.
+
+## Authentication and security
+
+sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are admitted. Non-admin users, API keys, and peer tokens receive `403`.
+
+- **Nginx hook.** Mounted inside UniFi's server block using UniFi's own `auth_request` include. Unauthenticated API/stream requests stay `401`; browser HTML navigations redirect to `/login?redirect=...` using a strictly whitelisted path from `$request_uri`. A lightweight `sub_filter` on UniFi's `#portal-root` upgrades its client-side post-login redirect back to `/sidegate/` into a full browser load, guarded by a `sessionStorage` flag cleared on boot.
+- **Local proof and dual CSRF.** Nginx strips cookies and auth tokens, injects `X-Sidegate-Auth`, `X-Sidegate-Role`, and a random root-only `X-Sidegate-Proof` token checked in constant time, and proxies over a restricted Unix socket (`root` + nginx group). Writes must satisfy both UniFi's `X-Csrf-Token` check and sidegate's per-process `X-Sidegate-Csrf` header.
+- **Credentials and listeners.** The UniFi API key is stored at `/data/sidegate/network-key` (`0600`) and stripped from responses and logs. Firewall rules restrict Xray's loopback listeners to `root`.
+- **Release integrity.** In-app and script installs verify HTTPS transport to the pinned GitHub repository and SHA-256 checksums.
+
+See [web/API.md](../web/API.md) for the HTTP API contract.
+
+## Updates and rollback
+
+Releases live under `/data/sidegate/releases/<id>/` with Xray binaries deduplicated under `cores/<digest>/`, flipped atomically via the `current` symlink. Updates that keep the same Xray digest restart only `sidegated`, leaving live flows untouched.
+
+Clicking **Update** launches a detached `sidegate-update` one-shot systemd job that downloads and checksum-verifies the bundle, writes a rollback snapshot (previous symlink, units, binary, and `state.db`) under `/data/sidegate/rollback/`, and runs the new binary's `upgrade`. If the new daemon or core fails to come up — or power drops mid-switch — `ExecStartPre` runs `rollback/sidegated recover` to restore the previous release.
 
 ## Package layout
 
 | Package | Responsibility |
-|---|---|
-| `cmd/sidegated` | CLI entry points: `serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall` |
-| `internal/domain` | Validated domain types (servers, groups, sources, slots, split routes, rule sources and the rule lists picked of them, selections) |
-| `internal/fetch` | Remote fetching shared by subscriptions and rule sources: the HTTPS-only client with SSRF and redirect guards, bounded body decoding, failure codes, refresh cadence and backoff, canonical URLs, and the refresh queue |
-| `internal/catalogue` | Subscription fetching (on `internal/fetch`), feed parsing, and server lineage matching across renames |
-| `internal/rulelist` | Manual and remote rule list parsing (plain/Xray, Clash YAML, Surge, sing-box JSON, AdGuard, hosts; remote compiled sing-box `.srs` v1–v3 and Mihomo `.mrs`), rule-source reads (one list, a geosite/geoip `.dat` bundle read once for every list picked of it, or a Happ/INCY routing profile), synchronous fetch-before-save (on `internal/fetch`), caching, and canonical rule compilation |
-| `internal/runtime` | The single Worker actor managing Xray, WireGuard links, `iptables`, and `ip rule` |
-| `internal/unifi` | UniFi Network API client (manages only sidegate-owned VPN Clients; reads routes to guard deletions) |
-| `internal/metrics` | `metrics.db` storage: batched samples, rollups, retention |
-| `internal/daemon` | Controller, `state.db`, probing loop, selection policy, HTTP API, nginx hook, and updater (release check and the update job) |
-| `internal/install` | CLI `install`, `upgrade`, `uninstall` and `recover`: bundles, systemd units, the switch journal and its rollback. It imports `internal/daemon`, and hands the daemon what an update asks of it through `daemon.Installer` |
-
-State ownership is single-writer: the controller owns `state.db` (committing intent before acting), the metrics writer batches writes to `metrics.db` to reduce flash wear, and the runtime Worker keeps no durable state and reconstructs reality from Xray and the kernel.
-
-A UniFi VPN Client's `_id` is preserved for the lifetime of its slot so Policy Table routes remain valid. sidegate refuses to delete any client targeted by an active route.
-
-## Selection and failover
-
-The daemon makes all routing decisions (Xray's built-in observatory is disabled). A group, a source, or the built-in **All servers** pool maintains one shared selection for every slot or split rule assigned to it.
-
-- **Active checks & probe window:** Serving servers get a heartbeat every 60 s (10 s when suspect) and a UDP check every 5 min. Unprobed servers use a higher discovery budget (120/min) before settling into steady-state checks (24/min) and failure backoff from 1 min up to 6 h. All probes run through a dedicated loopback Xray inbound, and large pools rotate through a bounded working window of 48 probe routes (plus serving, handover, campaign, and manual-test pins) so Xray never mounts hundreds of idle outbounds at once.
-- **Passive signals:** Stalled TCP sockets, retransmits, uplink-without-downlink, and Xray dial warnings trigger confirmation probes — they never switch traffic unilaterally.
-- **Two-round confirmation:** Failover requires two probe rounds (1 s apart) where the active server fails and the same candidate passes.
-- **WAN outage protection:** Probes failing while WAN is down are never charged against servers.
-- **Recovery probing:** Closed slots probe their top 4 candidates every 5 s and the rest every 20 s+.
-- **Ranking & optimization:** Passing servers rank ahead of recovering and failed ones, ordered by ping + jitter weighted by recent incidents (with a 5 min cooldown after a failure). Every 30 min, serving groups compare against the top 2 rivals — plus 1 stalest exploration rival in pools of 8 or more — and switch after 3 consecutive wins. If a ready rival is at least 2× faster and 80 ms lower than the current server, comparisons accelerate to every 1 min and switch after 2 wins.
-- **Single-server exits:** Never fail over; the gate closes if the server dies.
-
-Target SLA: with WAN up and at least one of the next three candidates healthy, new connections recover within 80 s of a failure.
-
-## Authentication and security
-
-sidegate has no separate user accounts — UniFi OS Owner and Super Admin sessions can manage all settings and trigger updates; non-admin roles (View-Only, member, custom), API keys, and peer tokens are refused (`403`).
-
-- **Nginx auth hook:** Mounted inside UniFi's server block using UniFi's own `auth_request` include. If UniFi changes its auth contract, sidegate fails closed (`401`/`403`).
-- **Local proof & role check:** Nginx forwards `X-Sidegate-Auth`, `X-Sidegate-Role` (from UniFi's `X-UserRole`), and a random root-only `X-Sidegate-Proof` token checked in constant time over a restricted Unix socket (`root` + nginx group); only `owner` and `admin` roles are admitted.
-- **Dual CSRF protection:** Writes must pass UniFi's `X-Csrf-Token` check in nginx and sidegate's per-process `X-Sidegate-Csrf` header. Cookies and UniFi tokens are stripped before reaching the daemon.
-- **Credentials & ports:** The UniFi API key is stored at `/data/sidegate/network-key` (`0600`) and scrubbed from all responses, logs, and errors. Firewall rules block non-root access to Xray's loopback ports.
-- **Updates:** Release authenticity relies on HTTPS to the pinned GitHub repository plus SHA-256 verification (no separate offline signing key).
-
-See [web/API.md](../web/API.md) for the HTTP API reference.
-
-## Lifecycle and self-recovering updates
-
-- **Release layout:** Releases live in `/data/sidegate/releases/<id>/` and Xray binaries in `cores/<digest>/`. The `current` symlink switches atomically. Updates that keep the same Xray version restart only `sidegated`, leaving active connections untouched.
-- **Plan-then-apply:** All CLI lifecycle commands dry-run by default and require `--yes` to apply, serialized by `/run/sidegate-lifecycle.lock`.
-- **Detached updater:** Clicking **Update** launches a one-shot `sidegate-update` systemd job that outlives the daemon restart, verifies download size and SHA-256, and runs the new bundle's `sidegated upgrade`.
-- **Rollback journal:** Before switching `current`, `upgrade` records the previous symlink, units, binary snapshot, and a pre-migration `state.db` copy under `/data/sidegate/rollback/`. If the new daemon fails to respond or a required Xray core won't stay up, the updater restores the previous release and state automatically.
-- **Crash recovery:** `sidegated.service` runs `rollback/sidegated recover` in `ExecStartPre`, so a power loss or kill mid-upgrade automatically rolls back on the next boot or service restart.
-
-## Unverified on systemd 257
-
-The Lima VM lab runs systemd 245 while the gateway runs systemd 257. The first live release upgrade on a gateway should verify:
-
-- `ExecStopPost` executes after a crash before `Restart=` brings Xray back.
-- The `sidegate-update` unit preserves both `ExecStopPost` hooks across `daemon-reload`, runs them on `SIGKILL`, and skips missing binaries cleanly.
-- `ConditionPathExists=|` triggers `sidegated.service` when either path exists, and `daemon-reload` inside `ExecStartPre` takes effect for the start in progress.
-- `/etc/systemd/system` units survive a UniFi firmware update (otherwise re-register them via [After a UniFi firmware update](operate.md#after-a-unifi-firmware-update)).
+| --- | --- |
+| `cmd/sidegated` | CLI entry points (`serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall`) |
+| `internal/domain` | Core validated types for servers, sources, groups, slots, routes, and rulesets |
+| `internal/fetch` | HTTPS client with SSRF/redirect guards, size limits, refresh cadence, and backoff |
+| `internal/catalogue` | Subscription parsing (share links, Xray, sing-box, Clash, SIP008) and server lineage tracking |
+| `internal/rulelist` | Manual and remote ruleset parsing (text, Clash, Surge, sing-box, AdGuard, hosts, `.srs`, `.mrs`, routing profiles) and `.dat` compilation |
+| `internal/runtime` | Single-worker reconciler for Xray config/API, WireGuard links, `iptables`, and `ip rule` |
+| `internal/unifi` | UniFi Network API client for sidegate-owned VPN Clients and route deletion guards |
+| `internal/metrics` | Batched `metrics.db` telemetry, rollups, and retention |
+| `internal/daemon` | Single-writer controller (`state.db`), probing and failover policy, HTTP/SSE API, nginx hook, `unifi-core` drop-in, and updater |
+| `internal/install` | Bundle staging, systemd unit rendering, lifecycle lock, rollback journal, and recovery |

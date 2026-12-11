@@ -36,10 +36,10 @@
 
 ## Install
 
-Installs two systemd services and serves `/sidegate/` behind UniFi's login. [What changes on the gateway](docs/install.md#what-it-changes-on-the-gateway) · [Uninstall](docs/operate.md#uninstall)
+Installs two systemd services and serves `/sidegate/` behind UniFi's login. [What it changes on the gateway](docs/operate.md#what-it-changes-on-the-gateway) · [Uninstall](docs/operate.md#uninstall)
 
 ```sh
-curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
 ```
 
 1. Open `https://<gateway-ip>/sidegate/` and add a UniFi Network API key in **Settings**.
@@ -47,7 +47,7 @@ curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh
 3. Click **Add client** on the **Dashboard** and pick an exit or route.
 4. Send devices or VLANs through that VPN Client in UniFi's **Policy Table**.
 
-Updates are handled in **Settings → Updates**. See [First steps](docs/install.md#first-steps) for the full guide.
+Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
 
 ---
 
@@ -96,7 +96,7 @@ Servers are ranked by latency, jitter, and recent stability so traffic stays on 
 
 ### Subscriptions
 
-Import subscriptions or paste server links across Xray, sing-box, Clash, and SIP008. They refresh on a schedule; expiry and remaining traffic show up when provided.
+Import subscription URLs or paste server links directly. Subscriptions refresh on a schedule; expiry and remaining traffic show up when provided.
 
 <img src="docs/img/source.png" alt="Source page showing servers, expiry, and remaining traffic" width="100%" />
 
@@ -149,7 +149,7 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Documentation
 
-[Install & first steps](docs/install.md) · [Operate & uninstall](docs/operate.md) · [Build from source](docs/build.md) · [Architecture](docs/architecture.md)
+[Operations & troubleshooting](docs/operate.md) · [Architecture](docs/architecture.md)
 
 ## License
 

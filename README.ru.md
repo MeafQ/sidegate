@@ -36,10 +36,10 @@
 
 ## Установка
 
-Ставит два systemd-сервиса и открывает `/sidegate/` за авторизацией UniFi. [Что меняется на шлюзе](docs/install.md#what-it-changes-on-the-gateway) · [Удаление](docs/operate.md#uninstall)
+Ставит два systemd-сервиса и открывает `/sidegate/` за авторизацией UniFi. [Что меняется на шлюзе](docs/operate.ru.md#что-меняется-на-шлюзе) · [Удаление](docs/operate.ru.md#удаление)
 
 ```sh
-curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
 ```
 
 1. Откройте `https://<ip-шлюза>/sidegate/` и добавьте API-ключ UniFi Network в **Настройках**.
@@ -47,7 +47,7 @@ curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh
 3. На странице **Обзор** нажмите **Добавить клиента** и выберите выход или маршрут.
 4. Направьте нужные устройства или VLAN через этот клиент в **Policy Table** UniFi.
 
-Обновления устанавливаются в **Настройках → Обновления**. Подробнее — в [First steps](docs/install.md#first-steps).
+Обновления устанавливаются в **Настройках → Обновления**. Ручная установка, сборка и восстановление — в [руководстве по обслуживанию](docs/operate.ru.md).
 
 ---
 
@@ -96,7 +96,7 @@ curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh
 
 ### Подписки
 
-Импортируйте подписки или вставляйте ссылки — поддерживаются Xray, sing-box, Clash и SIP008. Подписки обновляются по расписанию; если провайдер отдаёт срок действия и остаток трафика, они тоже отображаются.
+Импортируйте подписки по URL или вставляйте ссылки напрямую. Подписки обновляются по расписанию; если провайдер отдаёт срок действия и остаток трафика, они тоже отображаются.
 
 <img src="docs/img/source-ru.png" alt="Страница источника со списком серверов, сроком действия и остатком трафика" width="100%" />
 
@@ -149,7 +149,7 @@ curl -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh
 
 ## Документация
 
-[Install & first steps](docs/install.md) · [Operate & uninstall](docs/operate.md) · [Build from source](docs/build.md) · [Architecture](docs/architecture.md)
+[Установка и обслуживание](docs/operate.ru.md) · [Архитектура](docs/architecture.ru.md)
 
 ## Лицензия
 
