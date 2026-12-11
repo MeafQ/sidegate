@@ -14,7 +14,7 @@
 3. [release.yml](../.github/workflows/release.yml) runs CI, validates the tag, builds the `linux/arm64` bundle, checks every asset, creates a draft release, and publishes it as Latest when higher than all existing releases.
 4. If the workflow fails before publishing, re-run it — the Publish step replaces any leftover draft. Never reuse a published tag; cut a new patch release instead.
 
-After publishing, verify that the release contains the tarball, `sidegate.json`, `SHA256SUMS`, `install.sh`, and `XRAY-LICENSE`, and that a gateway upgrades cleanly from **Settings → Updates**. (Upgrading from `v0.1.0` to `v0.2.0` requires a [clean install](operate.md#upgrading-from-v010).)
+After publishing, verify that the release contains the tarball, `sidegate.json`, `SHA256SUMS`, `install.sh`, and `XRAY-LICENSE`, and that a gateway upgrades cleanly from **Settings → Updates**.
 
 ## Compatibility contract
 
@@ -28,4 +28,4 @@ Because the installed `sidegated` starts an update and the new bundle's `sidegat
   - `recover --data-dir DIR --yes`, `settle-update --data-dir DIR`, `serve --data-dir DIR`, `close-gates --run-dir DIR`, and `update --yes`.
 - **Systemd units & files.** `sidegated.service`, `sidegate-core.service`, `sidegate-update`; `ExecStartPre`/`ExecStart` recovery wiring; `rollback/` layout (`sidegated`, `record.json`, `state.db`, `answered`, `started`); `update/attempt.json` and `update/<attempt>/outcome.json`; `/data/sidegate` and `/run/sidegate-lifecycle.lock`.
 - **HTTP responses.** `release` in `api/session` and backwards-compatible schemas for `api/session` and `api/update` (older open tabs reject unknown fields or enum values).
-- **Database schemas.** `state.db` is at schema 20 (clean install from `v0.1.0`'s schema 15; future bumps must include a migration). `metrics.db` moves corrupt or mismatched schema files aside to `metrics.db.bad` and recreates them.
+- **Database schemas.** `state.db` is at schema 20; future bumps must include a migration from the previous shipped schema. `metrics.db` moves corrupt or mismatched schema files aside to `metrics.db.bad` and recreates them.

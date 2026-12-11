@@ -7,11 +7,13 @@ on:
       - "README.md"
       - "README.ru.md"
       - "docs/**"
+      - "lab/README.md"
   pull_request:
     paths-ignore:
       - "README.md"
       - "README.ru.md"
       - "docs/**"
+      - "lab/README.md"
   # release.yml runs these before it publishes anything.
   workflow_call:
 permissions:

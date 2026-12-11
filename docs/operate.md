@@ -45,14 +45,6 @@ From SSH:
 
 Inspect updater logs with `journalctl -u sidegate-update`.
 
-### Upgrading from v0.1.0
-
-`v0.2.0` cannot upgrade `v0.1.0` in place because of a database schema change. Move or remove any Policy Table routes pointing at sidegate VPN Clients, wipe the old install, and run the install command again:
-
-```sh
-/data/sidegate/current/sidegated uninstall --purge --yes
-```
-
 ### Downgrading
 
 Downgrades work via [manual installation](#manual-installation) only between releases that share the same database schema. If the older build doesn't understand the newer database, it refuses to start and rolls back to what you had.
