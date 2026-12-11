@@ -49,39 +49,16 @@ type transportWire struct {
 	Service    string               `json:"service,omitempty"`
 	Mode       string               `json:"mode,omitempty"`
 	Headers    map[string]string    `json:"headers,omitempty"`
-	Salamander string               `json:"salamander,omitempty"`
-	TCPMasks   []tcpMaskWire        `json:"tcpMasks,omitempty"`
+	Extra      string               `json:"extra,omitempty"`
+	TCPMasks   []maskWire           `json:"tcpMasks,omitempty"`
+	UDPMasks   []maskWire           `json:"udpMasks,omitempty"`
 	QuicParams *quicWire            `json:"quic,omitempty"`
 }
 
-type tcpMaskWire struct {
-	Type         string            `json:"type,omitempty"`
-	Fragment     *fragmentWire     `json:"fragment,omitempty"`
-	HeaderCustom *headerCustomWire `json:"headerCustom,omitempty"`
-}
-
-type fragmentWire struct {
-	Packets  string   `json:"packets,omitempty"`
-	Length   string   `json:"length,omitempty"`
-	Delay    string   `json:"delay,omitempty"`
-	Lengths  []string `json:"lengths,omitempty"`
-	Delays   []string `json:"delays,omitempty"`
-	MaxSplit string   `json:"maxSplit,omitempty"`
-}
-
-type headerCustomWire struct {
-	Clients [][]customItemWire `json:"clients,omitempty"`
-	Servers [][]customItemWire `json:"servers,omitempty"`
-	Errors  [][]customItemWire `json:"errors,omitempty"`
-}
-
-type customItemWire struct {
-	Delay     string `json:"delay,omitempty"`
-	Rand      int32  `json:"rand,omitempty"`
-	RandRange string `json:"randRange,omitempty"`
-	Capture   string `json:"capture,omitempty"`
-	Reuse     string `json:"reuse,omitempty"`
-	Packet    []byte `json:"packet,omitempty"`
+// maskWire keeps a mask's canonical settings as text, so they read back byte for byte.
+type maskWire struct {
+	Type     string `json:"type"`
+	Settings string `json:"settings"`
 }
 
 type quicWire struct {
@@ -104,44 +81,28 @@ type quicWire struct {
 }
 
 func transportToWire(t domain.Transport) transportWire {
-	w := transportWire{Kind: t.Kind, Path: t.Path, Host: t.Host, Service: t.Service, Mode: t.Mode, Headers: t.Headers,
-		Salamander: t.Salamander.Reveal(), QuicParams: (*quicWire)(t.QuicParams)}
-	for _, m := range t.TCPMasks {
-		mask := tcpMaskWire{Type: m.Type, Fragment: (*fragmentWire)(m.Fragment)}
-		if c := m.HeaderCustom; c != nil {
-			item := func(i domain.CustomTCPItem) customItemWire { return customItemWire(i) }
-			mask.HeaderCustom = &headerCustomWire{Clients: sequences(c.Clients, item), Servers: sequences(c.Servers, item), Errors: sequences(c.Errors, item)}
+	masks := func(list []domain.Mask) []maskWire {
+		var out []maskWire
+		for _, m := range list {
+			out = append(out, maskWire{Type: m.Type, Settings: m.Settings.Reveal()})
 		}
-		w.TCPMasks = append(w.TCPMasks, mask)
+		return out
 	}
-	return w
+	return transportWire{Kind: t.Kind, Path: t.Path, Host: t.Host, Service: t.Service, Mode: t.Mode, Headers: t.Headers,
+		Extra: t.Extra.Reveal(), TCPMasks: masks(t.FinalMask.TCP), UDPMasks: masks(t.FinalMask.UDP), QuicParams: (*quicWire)(t.FinalMask.Quic)}
 }
 
 func (w transportWire) transport() domain.Transport {
-	t := domain.Transport{Kind: w.Kind, Path: w.Path, Host: w.Host, Service: w.Service, Mode: w.Mode, Headers: w.Headers,
-		Salamander: domain.NewSecret(w.Salamander), QuicParams: (*domain.QuicParams)(w.QuicParams)}
-	for _, m := range w.TCPMasks {
-		mask := domain.TCPMask{Type: m.Type, Fragment: (*domain.FragmentMask)(m.Fragment)}
-		if c := m.HeaderCustom; c != nil {
-			item := func(i customItemWire) domain.CustomTCPItem { return domain.CustomTCPItem(i) }
-			mask.HeaderCustom = &domain.HeaderCustomTCP{Clients: sequences(c.Clients, item), Servers: sequences(c.Servers, item), Errors: sequences(c.Errors, item)}
+	masks := func(list []maskWire) []domain.Mask {
+		var out []domain.Mask
+		for _, m := range list {
+			out = append(out, domain.Mask{Type: m.Type, Settings: domain.NewCanonical(m.Settings)})
 		}
-		t.TCPMasks = append(t.TCPMasks, mask)
+		return out
 	}
-	return t
-}
-
-// sequences keeps an empty sequence, which holds its place among the others.
-func sequences[From, To any](from [][]From, item func(From) To) [][]To {
-	var out [][]To
-	for _, items := range from {
-		sequence := make([]To, 0, len(items))
-		for _, i := range items {
-			sequence = append(sequence, item(i))
-		}
-		out = append(out, sequence)
-	}
-	return out
+	return domain.Transport{Kind: w.Kind, Path: w.Path, Host: w.Host, Service: w.Service, Mode: w.Mode, Headers: w.Headers,
+		Extra:     domain.NewCanonical(w.Extra),
+		FinalMask: domain.FinalMask{TCP: masks(w.TCPMasks), UDP: masks(w.UDPMasks), Quic: (*domain.QuicParams)(w.QuicParams)}}
 }
 
 // tlsWire's and realityWire's older fields have always been written whole, under the domain's names.

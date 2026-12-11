@@ -121,8 +121,8 @@ func TestFeedRemnawave(t *testing.T) {
 	}
 	istanbul := doc.Entries()[3]
 	_, hops := istanbul.Server.Closure()
-	mask := []domain.TCPMask{{Type: domain.MaskFragment, Fragment: &domain.FragmentMask{Packets: "tlshello", Length: "100-200", Delay: "10-20"}}}
-	if len(hops) != 1 || hops[0].DialVia != "" || !reflect.DeepEqual(hops[0].Transport.TCPMasks, mask) {
+	mask := []domain.Mask{{Type: domain.MaskFragment, Settings: domain.NewCanonical(`{"delay":"10-20","length":"100-200","packets":"tlshello"}`)}}
+	if len(hops) != 1 || hops[0].DialVia != "" || !reflect.DeepEqual(hops[0].Transport.FinalMask.TCP, mask) {
 		t.Errorf("%s: hops = %+v, want one that fragments its own hello", istanbul.Label, hops)
 	}
 	for _, e := range doc.Entries() {

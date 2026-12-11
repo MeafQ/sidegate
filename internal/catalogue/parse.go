@@ -517,31 +517,16 @@ func closureCost(hops []domain.Hop) int64 {
 		_, credential, username, cipher, flow := h.Protocol.Fields()
 		text(string(h.ID), string(h.DialVia), h.Endpoint.Host, credential.Reveal(), username, cipher, flow, h.Protocol.VLESSEncryption().Reveal())
 		t := h.Transport
-		text(t.Path, t.Host, t.Service, t.Mode, t.Salamander.Reveal())
+		text(t.Path, t.Host, t.Service, t.Mode, t.Extra.Reveal())
 		for k, v := range t.Headers {
 			n += itemCost + len(k) + len(v)
 		}
-		if q := t.QuicParams; q != nil {
+		if q := t.FinalMask.Quic; q != nil {
 			text(q.Congestion, q.BBRProfile, q.BrutalUp, q.BrutalDown)
 		}
-		for _, m := range t.TCPMasks {
-			n += itemCost + len(m.Type)
-			if f := m.Fragment; f != nil {
-				text(f.Packets, f.Length, f.Delay, f.MaxSplit)
-				list(f.Lengths)
-				list(f.Delays)
-			}
-			if c := m.HeaderCustom; c != nil {
-				for _, sequences := range [][][]domain.CustomTCPItem{c.Clients, c.Servers, c.Errors} {
-					for _, items := range sequences {
-						n += itemCost
-						for _, item := range items {
-							n += itemCost + len(item.Packet)
-							text(item.Delay, item.RandRange, item.Capture, item.Reuse)
-						}
-					}
-				}
-			}
+		for _, m := range slices.Concat(t.FinalMask.TCP, t.FinalMask.UDP) {
+			n += itemCost
+			text(m.Type, m.Settings.Reveal())
 		}
 		text(h.TLS.ServerName, h.TLS.Fingerprint, h.TLS.ECHConfigList)
 		list(h.TLS.ALPN)
@@ -720,19 +705,38 @@ var xrayFingerprints = func() map[string]bool {
 }()
 
 type transportOptions struct {
-	network, headerType               string
-	path, host, service, mode, extras string
-	headers                           map[string]string
-	salamander                        string // Hysteria only.
+	network, headerType       string
+	path, host, service, mode string
+	headers                   map[string]string
+	extra                     domain.Canonical // XHTTP only.
+	finalMask                 domain.FinalMask
+	salamander                string // Hysteria only: an obfs password, the shorthand for a Salamander mask.
 }
 
 func (o transportOptions) transport() (domain.Transport, error) {
-	if host, ok := o.headers["Host"]; ok {
-		o.host = orDefault(o.host, host)
-		o.headers = maps.Clone(o.headers)
-		delete(o.headers, "Host")
-		if len(o.headers) == 0 {
-			o.headers = nil
+	t, err := o.kind()
+	if err != nil {
+		return domain.Transport{}, err
+	}
+	if t.FinalMask, err = withSalamander(o.finalMask, o.salamander); err != nil {
+		return domain.Transport{}, err
+	}
+	if !t.FinalMask.Fits(t.Kind) {
+		return domain.Transport{}, reject(CodeUnsupportedOption, finalMaskField) // A layer the hop has none of.
+	}
+	return t, nil
+}
+
+func (o transportOptions) kind() (domain.Transport, error) {
+	// A Host header is the host: HTTPUpgrade and XHTTP refuse one in their headers, in any case.
+	for _, name := range slices.Sorted(maps.Keys(o.headers)) {
+		if strings.EqualFold(name, "host") {
+			o.host = orDefault(o.host, o.headers[name])
+			o.headers = maps.Clone(o.headers)
+			delete(o.headers, name)
+			if len(o.headers) == 0 {
+				o.headers = nil
+			}
 		}
 	}
 	switch strings.ToLower(o.network) {
@@ -743,6 +747,8 @@ func (o transportOptions) transport() (domain.Transport, error) {
 		return domain.Transport{Kind: domain.TCP}, nil
 	case "ws", "websocket":
 		return domain.Transport{Kind: domain.WebSocket, Path: orDefault(o.path, "/"), Host: o.host, Headers: o.headers}, nil
+	case "httpupgrade":
+		return domain.Transport{Kind: domain.HTTPUpgrade, Path: orDefault(o.path, "/"), Host: o.host, Headers: o.headers}, nil
 	case "grpc", "gun":
 		mode := ""
 		switch strings.ToLower(o.mode) {
@@ -754,9 +760,6 @@ func (o transportOptions) transport() (domain.Transport, error) {
 		}
 		return domain.Transport{Kind: domain.GRPC, Service: o.service, Host: o.host, Mode: mode}, nil
 	case "xhttp", "splithttp":
-		if o.extras != "" {
-			return domain.Transport{}, reject(CodeUnsupportedOption, "extra")
-		}
 		mode := strings.ToLower(o.mode)
 		switch mode {
 		case "", "auto":
@@ -765,16 +768,16 @@ func (o transportOptions) transport() (domain.Transport, error) {
 		default:
 			return domain.Transport{}, reject(CodeUnsupportedOption, "mode")
 		}
-		return domain.Transport{Kind: domain.XHTTP, Path: orDefault(o.path, "/"), Host: o.host, Mode: mode, Headers: o.headers}, nil
+		return domain.Transport{Kind: domain.XHTTP, Path: orDefault(o.path, "/"), Host: o.host, Mode: mode, Headers: o.headers, Extra: o.extra}, nil
 	case "hysteria":
-		return domain.Transport{Kind: domain.Hysteria, Salamander: domain.NewSecret(o.salamander)}, nil
+		return domain.Transport{Kind: domain.Hysteria}, nil
 	}
 	return domain.Transport{}, reject(CodeUnsupportedTransport, "network")
 }
 
 // shadowsocksCipher maps provider spellings onto the core's method names.
-// hysteriaObfs maps a Hysteria2 obfs type and password onto the Salamander
-// password Xray's finalmask carries. Salamander is the only obfuscation it has.
+// hysteriaObfs reads a Hysteria2 obfs type and password as the password of the Salamander mask it
+// stands for. Salamander is the only obfuscation it has.
 func hysteriaObfs(kind, password string) (string, error) {
 	switch strings.ToLower(kind) {
 	case "", "none":

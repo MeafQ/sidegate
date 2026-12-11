@@ -440,8 +440,8 @@ func TestAClashProxyWithADialerEditsAsOneServer(t *testing.T) {
 }
 
 // A source of links and a sing-box outbound has no one document of either format, so its text lists
-// each server as an Xray config, even one the core would fail to dial, as a Salamander password too
-// short for it: the text is to read and edit.
+// each server as an Xray config, its Salamander mask and password with it: the text is to read and
+// edit.
 func TestAMixedSourcesTextListsEveryServer(t *testing.T) {
 	h, server := newPageDaemon(t)
 	links, err := os.ReadFile("../catalogue/testdata/hiddify.txt")
@@ -464,7 +464,7 @@ func TestAMixedSourcesTextListsEveryServer(t *testing.T) {
 	whole := decoded[SourceText](t, text).Text
 	doc, err := catalogue.ParsePasted(whole, catalogue.Limits{})
 	app, _ := h.current()
-	if err != nil || len(doc.Entries()) != len(byLabel(t, app, "m")) || !strings.Contains(whole, `"password": "x"`) {
+	if err != nil || len(doc.Entries()) != len(byLabel(t, app, "m")) || !strings.Contains(whole, `"password": "hdObfs"`) {
 		t.Fatalf("mixed text = %v, %d servers:\n%s", err, len(doc.Entries()), whole)
 	}
 }

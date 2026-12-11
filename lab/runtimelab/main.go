@@ -128,8 +128,9 @@ func server(name string) (domain.Server, error) {
 			return domain.Server{}, err
 		}
 		return domain.NewServer("root", []domain.Hop{{ID: "root", Endpoint: domain.Endpoint{Host: "198.51.100.20", Port: 8443}, Protocol: spec,
-			Transport: domain.Transport{Kind: domain.Hysteria, Salamander: domain.NewSecret("hy-mask")},
-			TLS:       domain.TLS{Enabled: true, ServerName: "hy.lab"}}})
+			Transport: domain.Transport{Kind: domain.Hysteria, FinalMask: domain.FinalMask{UDP: []domain.Mask{
+				{Type: domain.MaskSalamander, Settings: domain.NewCanonical(`{"password":"hy-mask"}`)}}}},
+			TLS: domain.TLS{Enabled: true, ServerName: "hy.lab"}}})
 	case "badkey":
 		spec, err := domain.NewProtocol(domain.Shadowsocks, domain.NewSecret(badKey), "", "2022-blake3-aes-128-gcm", "")
 		if err != nil {

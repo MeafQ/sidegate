@@ -2,7 +2,9 @@ package catalogue
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net/netip"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -18,16 +20,58 @@ func feedRefusal(hops []domain.Hop) (rejection, bool) {
 		if !publicHost(h.Endpoint.Host) {
 			return rejection{code: CodeUnsupportedOption, field: "address"}, true
 		}
-		for _, m := range h.Transport.TCPMasks {
-			if m.HeaderCustom != nil || m.Type == domain.MaskHeaderCustom {
-				return rejection{code: CodeUnsupportedOption, field: domain.MaskHeaderCustom}, true
-			}
+		if r, refused := maskRefusal(h.Transport.FinalMask); refused {
+			return r, true
 		}
 		if ech := h.TLS.ECHConfigList; ech != "" && !staticECH(ech) {
 			return rejection{code: CodeUnsupportedOption, field: "echConfigList"}, true
 		}
 	}
 	return rejection{}, false
+}
+
+// maskRefusal is why a feed may not carry a finalmask: a mask only pasted text may carry, or a UDP hop
+// that dials anything but the internet.
+func maskRefusal(f domain.FinalMask) (rejection, bool) {
+	for _, layer := range []struct {
+		masks    []domain.Mask
+		policies map[string]maskPolicy
+	}{{f.TCP, tcpMaskPolicies}, {f.UDP, udpMaskPolicies}} {
+		for _, m := range layer.masks {
+			refused := layer.policies[m.Type].pasted
+			if m.Type == domain.MaskUDPHop {
+				var hop struct{ RemoteIPs []string }
+				refused = json.Unmarshal([]byte(m.Settings.Reveal()), &hop) != nil ||
+					slices.ContainsFunc(hop.RemoteIPs, func(ip string) bool { return !publicPrefix(ip) })
+			}
+			if refused {
+				return rejection{code: CodeUnsupportedOption, field: maskField(m.Type)}, true
+			}
+		}
+	}
+	return rejection{}, false
+}
+
+// publicPrefix reports whether s, an address or a prefix as udphop reads it, holds only public addresses.
+func publicPrefix(s string) bool {
+	prefix, err := netip.ParsePrefix(s)
+	if err != nil {
+		ip, err := netip.ParseAddr(s)
+		if err != nil {
+			return false
+		}
+		prefix = netip.PrefixFrom(ip, ip.BitLen())
+	}
+	addr := prefix.Addr()
+	switch {
+	case addr.Zone() != "":
+		return false
+	case prefix.IsSingleIP():
+		return publicIP(addr.Unmap())
+	case addr.Is4():
+		return !slices.ContainsFunc(reservedV4, prefix.Overlaps)
+	}
+	return !addr.Is4In6() && prefix.Bits() >= globalV6.Bits() && globalV6.Contains(addr) && !prefix.Overlaps(sixToFour)
 }
 
 // publicHost reports whether the core would dial host on the internet. Xray strips one pair of brackets

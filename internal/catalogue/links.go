@@ -99,22 +99,26 @@ func parseURLLink(line string, protocol domain.Protocol) (draft, error) {
 	if err != nil {
 		return draft{}, err
 	}
-	mask, ok := parseFinalMask([]byte(q.Get("fm")), false)
-	if !ok {
-		return draft{}, reject(CodeUnsupportedOption, "fm")
+	mask, err := parseFinalMask([]byte(q.Get("fm")))
+	if err != nil {
+		return draft{}, err
 	}
 	tr := transportOptions{
 		network: q.Get("type"), headerType: q.Get("headerType"), path: q.Get("path"),
-		host: q.Get("host"), service: q.Get("serviceName"), mode: q.Get("mode"), extras: q.Get("extra"),
+		host: q.Get("host"), service: q.Get("serviceName"), mode: q.Get("mode"), finalMask: mask,
 	}
 	if strings.EqualFold(tr.network, "grpc") {
 		tr.host = q.Get("authority")
+	}
+	if extra := q.Get("extra"); extra != "" && xhttpNetwork(tr.network) {
+		if tr.headers, tr.extra, err = xhttpExtra(jsonNode{}, []byte(extra)); err != nil {
+			return draft{}, err
+		}
 	}
 	transport, err := tr.transport()
 	if err != nil {
 		return draft{}, err
 	}
-	mask.apply(&transport)
 	security := q.Get("security")
 	if protocol == domain.Trojan && security == "" {
 		security = "tls"
@@ -176,9 +180,9 @@ func parseHysteria2Link(line string) (draft, error) {
 	if err != nil {
 		return draft{}, err
 	}
-	mask, ok := parseFinalMask([]byte(q.Get("fm")), true)
-	if !ok || salamander != "" && mask.salamander != "" && salamander != mask.salamander {
-		return draft{}, reject(CodeUnsupportedOption, "fm") // Two passwords for the one mask.
+	mask, err := parseFinalMask([]byte(q.Get("fm")))
+	if err != nil {
+		return draft{}, err
 	}
 	auth := u.User.Username()
 	if password, ok := u.User.Password(); ok {
@@ -188,11 +192,10 @@ func parseHysteria2Link(line string) (draft, error) {
 	if err != nil {
 		return draft{}, err
 	}
-	transport, err := transportOptions{network: "hysteria", salamander: cmp.Or(salamander, mask.salamander)}.transport()
+	transport, err := transportOptions{network: "hysteria", finalMask: mask, salamander: salamander}.transport()
 	if err != nil {
 		return draft{}, err
 	}
-	mask.apply(&transport)
 	insecure, pins := truthy(q.Get("insecure")), splitList(q.Get("pinSHA256"))
 	if len(pins) > 0 && !insecure {
 		// Hysteria checks the pin on top of normal verification. An Xray leaf pin
@@ -266,7 +269,7 @@ func parseVMessLink(payload string) (draft, error) {
 	}
 	var v struct {
 		PS, Add, ID, Scy, Net, Type, Host, Path, TLS, SNI, ALPN, FP string
-		Port, Aid, AllowInsecure                                    flexString
+		Port, AllowInsecure                                         flexString
 	}
 	if json.Unmarshal(raw, &v) != nil || v.Add == "" {
 		return draft{}, reject(CodeMalformedEntry, "payload")
@@ -274,9 +277,6 @@ func parseVMessLink(payload string) (draft, error) {
 	port, err := parsePort(string(v.Port))
 	if err != nil {
 		return draft{}, err
-	}
-	if aid := strings.TrimSpace(string(v.Aid)); aid != "" && aid != "0" {
-		return draft{}, reject(CodeUnsupportedOption, "alterId")
 	}
 	tr := transportOptions{network: v.Net, path: v.Path, host: v.Host}
 	switch strings.ToLower(v.Net) {

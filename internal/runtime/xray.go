@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -71,9 +70,12 @@ func (s coreSlot) routes() []coreRoute {
 	return routes
 }
 
-// sniffs says the slot's TCP inbound reads a connection's hostname, which only a rule can match. It can
-// hold a connection whose server speaks first, so a slot with no rule doesn't.
-func (s coreSlot) sniffs() bool { return len(s.Rules) > 0 }
+// sniffs says the slot's TCP inbound reads a connection's hostname, which only a rule's domains can
+// match. It can hold a connection whose server speaks first, so a slot with no rule holding a domain,
+// only addresses or none, doesn't.
+func (s coreSlot) sniffs() bool {
+	return slices.ContainsFunc(s.Rules, func(r coreRule) bool { return len(r.Domains) > 0 })
+}
 
 // shown is the slot as planned, with the lists its rules hold.
 func (s coreSlot) shown(lists []shownList) slotShown {
@@ -866,14 +868,9 @@ func closureOutbounds(server domain.Server, tag func(domain.HopID) string, rende
 
 var renderedProtocols = []domain.Protocol{domain.VLESS, domain.VMess, domain.Trojan, domain.Shadowsocks, domain.SOCKS, domain.HTTPConnect, domain.Hysteria2}
 
-// renderHop is h as an outbound the core runs, refusing one it would fail on at every dial.
+// renderHop is h as an outbound the core runs, with what it may make the core hold bounded.
 func renderHop(tag string, h domain.Hop) (obj, error) {
-	// The core takes a shorter Salamander password in its config test and fails on every dial
-	// (transport/internet/finalmask/salamander).
-	if s := h.Transport.Salamander; h.Transport.Kind == domain.Hysteria && !s.IsZero() && len(s.Reveal()) < salamanderMinPassword {
-		return nil, fmt.Errorf("a Salamander password needs %d bytes", salamanderMinPassword)
-	}
-	o, err := renderOutbound(tag, h)
+	o, err := outbound(tag, h, true)
 	if err != nil {
 		return nil, err
 	}
@@ -887,8 +884,12 @@ func renderHop(tag string, h domain.Hop) (obj, error) {
 	return o, nil
 }
 
-// renderOutbound is h as an Xray outbound, refusing only what an outbound can't say.
-func renderOutbound(tag string, h domain.Hop) (obj, error) {
+// renderOutbound is h as an Xray outbound, refusing only what an outbound can't say. It is the server
+// as it was given, which reads back as the same server.
+func renderOutbound(tag string, h domain.Hop) (obj, error) { return outbound(tag, h, false) }
+
+// outbound is h as an Xray outbound, for the core to run when core is set.
+func outbound(tag string, h domain.Hop, core bool) (obj, error) {
 	p, credential, username, cipher, flow := h.Protocol.Fields()
 	server := obj{"address": h.Endpoint.Host, "port": h.Endpoint.Port}
 	var protocol string
@@ -922,38 +923,51 @@ func renderOutbound(tag string, h domain.Hop) (obj, error) {
 	case domain.Hysteria2:
 		settings = obj{"version": 2, "address": h.Endpoint.Host, "port": h.Endpoint.Port}
 	}
-	stream, err := renderStream(h)
+	stream, err := renderStream(h, core)
 	if err != nil {
 		return nil, err
 	}
 	return obj{"tag": tag, "protocol": protocol, "settings": settings, "streamSettings": stream}, nil
 }
 
-const salamanderMinPassword = 4
-
 // renderStream renders a hop's transport and TLS. Every field it reads it clears
 // from a copy, so a field it does not express refuses the server instead of being
 // dropped: a server rendered without one is a different server.
-func renderStream(h domain.Hop) (obj, error) {
+func renderStream(h domain.Hop, core bool) (obj, error) {
 	t, left := h.Transport, h.Transport
-	left.Kind = 0
+	left.Kind, left.FinalMask = 0, domain.FinalMask{}
+	if !t.FinalMask.Fits(t.Kind) {
+		return nil, fmt.Errorf("transport %d cannot carry its finalmask's layers", t.Kind)
+	}
 	stream, mask := obj{}, obj{}
-	if t.Kind != domain.Hysteria && len(t.TCPMasks) > 0 {
-		mask["tcp"] = renderTCPMasks(t.TCPMasks)
-		left.TCPMasks = nil
+	for name, masks := range map[string][]domain.Mask{"tcp": t.FinalMask.TCP, "udp": t.FinalMask.UDP} {
+		if len(masks) > 0 {
+			rendered, err := renderMasks(masks, core)
+			if err != nil {
+				return nil, err
+			}
+			mask[name] = rendered
+		}
+	}
+	if q := t.FinalMask.Quic; q != nil {
+		mask["quicParams"] = renderQuicParams(*q, core)
 	}
 	switch t.Kind {
 	case domain.TCP:
 		stream["network"] = "raw"
-	case domain.WebSocket:
-		ws := obj{"path": t.Path}
+	case domain.WebSocket, domain.HTTPUpgrade:
+		settings := obj{"path": t.Path}
 		if t.Host != "" {
-			ws["host"] = t.Host
+			settings["host"] = t.Host
 		}
 		if len(t.Headers) > 0 {
-			ws["headers"] = t.Headers
+			settings["headers"] = t.Headers
 		}
-		stream["network"], stream["wsSettings"] = "ws", ws
+		network := "ws"
+		if t.Kind == domain.HTTPUpgrade {
+			network = "httpupgrade"
+		}
+		stream["network"], stream[network+"Settings"] = network, settings
 		left.Path, left.Host, left.Headers = "", "", nil
 	case domain.GRPC:
 		g := obj{"serviceName": t.Service}
@@ -977,18 +991,21 @@ func renderStream(h domain.Hop) (obj, error) {
 		if len(t.Headers) > 0 {
 			x["headers"] = t.Headers
 		}
+		if !t.Extra.IsZero() {
+			extra, err := settingsOf(t.Extra)
+			if err != nil {
+				return nil, err
+			}
+			if core {
+				boundXHTTP(extra)
+			}
+			maps.Copy(x, extra) // The settings an extra replaces, flat: path, host and mode stay the hop's.
+		}
 		stream["network"], stream["xhttpSettings"] = "xhttp", x
-		left.Path, left.Host, left.Mode, left.Headers = "", "", "", nil
+		left.Path, left.Host, left.Mode, left.Headers, left.Extra = "", "", "", nil, domain.Canonical{}
 	case domain.Hysteria:
 		_, auth, _, _, _ := h.Protocol.Fields()
 		stream["network"], stream["hysteriaSettings"] = "hysteria", obj{"version": 2, "auth": auth.Reveal()}
-		if !t.Salamander.IsZero() {
-			mask["udp"] = []obj{{"type": "salamander", "settings": obj{"password": t.Salamander.Reveal()}}}
-		}
-		if t.QuicParams != nil {
-			mask["quicParams"] = renderQuicParams(*t.QuicParams)
-		}
-		left.Salamander, left.QuicParams = domain.Secret{}, nil
 	default:
 		return nil, fmt.Errorf("transport %d has no Xray renderer", t.Kind)
 	}
@@ -1051,80 +1068,184 @@ func renderStream(h domain.Hop) (obj, error) {
 	return stream, nil
 }
 
-func renderTCPMasks(masks []domain.TCPMask) []obj {
-	var out []obj
+// renderMasks is masks as the finalmask lists Xray reads, each mask's settings bounded for the core.
+func renderMasks(masks []domain.Mask, core bool) ([]obj, error) {
+	out := make([]obj, 0, len(masks))
 	for _, m := range masks {
-		settings := obj{}
-		if f := m.Fragment; f != nil {
-			var delays []string
-			for _, d := range f.Delays {
-				delays = append(delays, boundDelay(d))
-			}
-			settings = nonZero(obj{"packets": f.Packets, "length": f.Length, "delay": boundDelay(f.Delay), "lengths": f.Lengths, "delays": delays, "maxSplit": f.MaxSplit})
+		settings, err := settingsOf(m.Settings)
+		if err != nil {
+			return nil, fmt.Errorf("the %s mask: %w", m.Type, err)
 		}
-		if c := m.HeaderCustom; c != nil {
-			settings = obj{"clients": renderSequences(c.Clients), "servers": renderSequences(c.Servers), "errors": renderSequences(c.Errors)}
+		if bound := maskBounds[m.Type]; core && bound != nil {
+			if err := bound(settings); err != nil {
+				return nil, fmt.Errorf("the %s mask: %w", m.Type, err)
+			}
 		}
 		out = append(out, obj{"type": m.Type, "settings": settings})
 	}
-	return out
+	return out, nil
 }
 
-func renderSequences(sequences [][]domain.CustomTCPItem) [][]obj {
-	out := make([][]obj, 0, len(sequences))
-	for _, items := range sequences {
-		sequence := make([]obj, 0, len(items))
-		for _, i := range items {
-			o := nonZero(obj{"delay": boundDelay(i.Delay), "rand": i.Rand, "randRange": i.RandRange, "capture": i.Capture, "reuse": i.Reuse})
-			if len(i.Packet) > 0 {
-				o["type"], o["packet"] = "base64", base64.StdEncoding.EncodeToString(i.Packet)
-			}
-			sequence = append(sequence, o)
-		}
-		out = append(out, sequence)
+// settingsOf decodes canonical settings, keeping each number as it was written.
+func settingsOf(c domain.Canonical) (obj, error) {
+	dec := json.NewDecoder(strings.NewReader(c.Reveal()))
+	dec.UseNumber()
+	var o obj
+	if err := dec.Decode(&o); err != nil || o == nil {
+		return nil, errors.New("settings that are no JSON object")
 	}
-	return out
+	return o, nil
 }
 
-// What a feed's hop may make the core hold, which the domain bounds only from below. A receive window is
-// what a server may make the core buffer for it, and each stream it opens one more; a delay holds a
-// write, with its connection, for as long as it says. The server keeps what it was given, which its
-// identity hashes, and only what the core is told is bounded.
+// What a feed's hop may make the core hold, which the catalogue bounds only where the core's own build
+// would take anything. A receive window is what a server may make the core buffer for it, and each stream
+// it opens one more; a delay holds a write, with its connection, for as long as it says; a random count
+// is bytes the core makes for each packet; an XHTTP padding, post or session ID is bytes it makes or holds
+// for each request. The server keeps what it was given, which its identity hashes, and only what the core
+// is told is bounded.
 const (
 	maxReceiveWindow   = 64 << 20
 	maxIncomingStreams = 1024
 	maxMaskDelay       = 5000 // Milliseconds.
+	maxNoiseRand       = domain.MaxNoisePacket
+	maxXHTTPPadding    = 64 << 10
+	maxXHTTPPost       = 4 << 20
+	maxXHTTPPosts      = 256
+	maxSessionID       = 64
 )
 
-// boundDelay is a mask's delay, "n" or "a-b" in milliseconds as the domain checked it, with each end
-// within maxMaskDelay.
-func boundDelay(r string) string {
-	lo, hi, isRange := strings.Cut(r, "-")
-	bound := func(n string) string {
-		if v, err := strconv.ParseUint(n, 10, 64); err == nil && v > maxMaskDelay {
-			return strconv.Itoa(maxMaskDelay)
+// maskBounds bounds the settings of each mask that has something to bound, and refuses what it can't:
+// an exp noise packet over maxNoiseRand bytes at its largest, which no one segment's bound would keep
+// whole, and a udphop port list the core would hold more ports of than domain.MaxHopPorts.
+var maskBounds = map[string]func(obj) error{
+	domain.MaskFragment: func(s obj) error {
+		boundField(s, "delay", maxMaskDelay)
+		if delays, ok := s["delays"].([]any); ok {
+			for i, d := range delays {
+				delays[i] = boundRange(d, maxMaskDelay)
+			}
 		}
-		return n
-	}
-	if !isRange {
-		return bound(lo)
-	}
-	return bound(lo) + "-" + bound(hi)
+		return nil
+	},
+	domain.MaskHeaderCustom: func(s obj) error {
+		for _, sequences := range []any{s["clients"], s["servers"], s["errors"]} {
+			eachItem(sequences, func(item obj) { boundField(item, "delay", maxMaskDelay) })
+		}
+		return nil
+	},
+	domain.MaskNoise: func(s obj) error {
+		var err error
+		eachItem(s["noise"], func(item obj) {
+			boundField(item, "delay", maxMaskDelay)
+			boundField(item, "rand", maxNoiseRand)
+			if kind, _ := item["type"].(string); strings.EqualFold(kind, "exp") {
+				exp, _ := item["packet"].(string)
+				if size, ok := domain.NoiseExpSize(exp); !ok || size > maxNoiseRand {
+					err = fmt.Errorf("a noise packet over %d bytes", maxNoiseRand)
+				}
+			}
+		})
+		return err
+	},
+	domain.MaskUDPHop: func(s obj) error {
+		if ports, ok := s["remotePorts"]; ok {
+			if _, ok := domain.HopPorts(ports); !ok {
+				return fmt.Errorf("remote ports past 1-65535, or over %d of them", domain.MaxHopPorts)
+			}
+		}
+		return nil
+	},
 }
 
-// renderQuicParams is q with each receive window within maxReceiveWindow and its initial one within its
-// max, which the core otherwise raises to the initial one, and the peer's streams within
+// boundXHTTP bounds an XHTTP hop's extra settings.
+func boundXHTTP(x obj) {
+	boundField(x, "xPaddingBytes", maxXHTTPPadding)
+	boundField(x, "scMaxEachPostBytes", maxXHTTPPost)
+	if v, ok := x["scMaxEachPostBytes"]; ok {
+		if post, dials := postSize(v); dials {
+			x["scMaxEachPostBytes"] = post
+		} else {
+			delete(x, "scMaxEachPostBytes")
+		}
+	}
+	boundField(x, "uplinkChunkSize", maxXHTTPPost)
+	boundField(x, "scMaxBufferedPosts", maxXHTTPPosts)
+	boundField(x, "sessionIDLength", maxSessionID) // The core also sums the table's powers up to it.
+}
+
+// eachItem calls f on every object in v, a list of objects or of lists of them.
+func eachItem(v any, f func(obj)) {
+	switch v := v.(type) {
+	case []any:
+		for _, item := range v {
+			eachItem(item, f)
+		}
+	case map[string]any:
+		f(v)
+	}
+}
+
+func boundField(o obj, key string, limit int64) {
+	if v, ok := o[key]; ok {
+		o[key] = boundRange(v, limit)
+	}
+}
+
+// boundRange is a canonical number or range, "n" or "low-high", with each end at most limit.
+func boundRange(v any, limit int64) any {
+	end := func(s string) string {
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > limit {
+			return strconv.FormatInt(limit, 10)
+		}
+		return s
+	}
+	switch v := v.(type) {
+	case json.Number:
+		return json.Number(end(string(v)))
+	case string:
+		if at := strings.IndexByte(v[min(1, len(v)):], '-') + min(1, len(v)); at > 0 {
+			return end(v[:at]) + "-" + end(v[at+1:])
+		}
+		return end(v)
+	}
+	return v
+}
+
+// postSize is a canonical scMaxEachPostBytes with its low end at least 1, since the core panics on its
+// first dial with one under 1 beside a high end set (transport/internet/splithttp/dialer.go). One
+// with no high end above 0 it can't raise, and dials reports none: the core's default takes its place.
+func postSize(v any) (post any, dials bool) {
+	text := fmt.Sprint(v)
+	low, high := text, text
+	if at := strings.IndexByte(text[min(1, len(text)):], '-') + min(1, len(text)); at > 0 {
+		low, high = text[:at], text[at+1:]
+	}
+	l, err1 := strconv.ParseInt(low, 10, 64)
+	h, err2 := strconv.ParseInt(high, 10, 64)
+	if err1 != nil || err2 != nil || h <= 0 {
+		return nil, false
+	}
+	if l = max(l, 1); l == h {
+		return json.Number(strconv.FormatInt(h, 10)), true
+	}
+	return strconv.FormatInt(l, 10) + "-" + strconv.FormatInt(h, 10), true
+}
+
+// renderQuicParams is q, for the core with each receive window within maxReceiveWindow and its initial
+// one within its max, which the core otherwise raises to the initial one, and the peer's streams within
 // maxIncomingStreams.
-func renderQuicParams(q domain.QuicParams) obj {
+func renderQuicParams(q domain.QuicParams, core bool) obj {
 	windows := func(initial, limit *uint64) {
 		*initial, *limit = min(*initial, maxReceiveWindow), min(*limit, maxReceiveWindow)
 		if *limit != 0 {
 			*initial = min(*initial, *limit)
 		}
 	}
-	windows(&q.InitStreamReceiveWindow, &q.MaxStreamReceiveWindow)
-	windows(&q.InitConnectionReceiveWindow, &q.MaxConnectionReceiveWindow)
-	q.MaxIncomingStreams = min(q.MaxIncomingStreams, maxIncomingStreams)
+	if core {
+		windows(&q.InitStreamReceiveWindow, &q.MaxStreamReceiveWindow)
+		windows(&q.InitConnectionReceiveWindow, &q.MaxConnectionReceiveWindow)
+		q.MaxIncomingStreams = min(q.MaxIncomingStreams, maxIncomingStreams)
+	}
 	return nonZero(obj{
 		"congestion": q.Congestion, "bbrProfile": q.BBRProfile, "brutalUp": q.BrutalUp, "brutalDown": q.BrutalDown,
 		"brutalDisableLossCompensation": q.BrutalDisableLossCompensation,
@@ -1235,17 +1356,30 @@ func (x *xray) judge(ctx context.Context, servers map[domain.ServerRef]domain.Se
 }
 
 // judgeBatch tests refs together, since nearly every plan loads whole, and splits in half a batch
-// the core refuses. k refused servers of n cost about 2k log2(n/k) config tests, and never over 2n.
+// the core refuses, fails on or times out on. k refused servers of n cost about 2k log2(n/k) config
+// tests, and never over 2n. The core builds a mask's handler with a panic on any error, so one server
+// can crash a test where it should refuse it: a crash or timeout splits the batch the same way. A
+// server that fails a test alone may only have met a loaded host, so a control config runs then,
+// and only once it passes is the server tested again and refused if it fails again: a binary that
+// fails on everything fails the job rather than refusing every server.
 func (x *xray) judgeBatch(ctx context.Context, want corePlan, refs []domain.ServerRef, of map[domain.ServerRef]verdict) error {
 	if len(refs) == 0 {
 		return nil
 	}
-	loads, reason, err := x.coreLoads(ctx, want, refs)
+	outcome, reason, err := x.coreLoads(ctx, want, refs)
 	if err != nil {
 		return err
 	}
+	if outcome == coreFailed && len(refs) == 1 {
+		if err := x.controlLoads(ctx); err != nil {
+			return err
+		}
+		if outcome, reason, err = x.coreLoads(ctx, want, refs); err != nil {
+			return err
+		}
+	}
 	switch {
-	case loads:
+	case outcome == coreLoaded:
 		for _, ref := range refs {
 			of[ref] = verdict{state: verdictAccepted}
 		}
@@ -1261,30 +1395,57 @@ func (x *xray) judgeBatch(ctx context.Context, want corePlan, refs []domain.Serv
 	return nil
 }
 
+// coreOutcome is what one config test said.
+type coreOutcome uint8
+
+const (
+	coreLoaded  coreOutcome = iota + 1
+	coreRefused             // It exited coreRefusedConfig.
+	coreFailed              // It exited otherwise, by a crash, a signal or the timeout.
+)
+
 // coreLoads runs the pinned binary's config test on refs' outbounds. They go over
-// stdin, so no credential reaches a file or argv.
-func (x *xray) coreLoads(ctx context.Context, want corePlan, refs []domain.ServerRef) (bool, string, error) {
+// stdin, so no credential reaches a file or argv. Only a test that never ran, or one
+// the context stopped, is an error.
+func (x *xray) coreLoads(ctx context.Context, want corePlan, refs []domain.ServerRef) (coreOutcome, string, error) {
 	outbounds, err := renderOutbounds(want, refs)
 	if err != nil {
-		return false, "", err
+		return 0, "", err
 	}
 	body, err := json.Marshal(obj{"outbounds": outbounds})
 	if err != nil {
-		return false, "", err
+		return 0, "", err
 	}
-	out, err := x.run(ctx, body, x.binary, "run", "-test", "-config", "stdin:", "-format", "json")
+	out, err := x.configTest(ctx, body)
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
-		return true, "", nil
-	case !errors.As(err, &exit) || exit.ExitCode() != coreRefusedConfig:
-		return false, "", fmt.Errorf("could not test servers against the core: %w", err)
+		return coreLoaded, "", nil
+	case ctx.Err() != nil || !errors.As(err, &exit):
+		return 0, "", fmt.Errorf("could not test servers against the core: %w", err)
+	case exit.ExitCode() != coreRefusedConfig:
+		return coreFailed, "the core failed testing it: " + exit.String(), nil
 	}
 	reason := "the core refused it"
 	if l := lines(out); len(l) > 0 {
 		reason = l[len(l)-1]
 	}
-	return false, reason, nil
+	return coreRefused, reason, nil
+}
+
+// controlConfig holds nothing a feed sent, so the pinned binary loads it unless it is broken.
+var controlConfig = []byte(`{"outbounds":[{"tag":"control","protocol":"freedom"}]}`)
+
+// controlLoads says the pinned binary passes a config test on controlConfig.
+func (x *xray) controlLoads(ctx context.Context) error {
+	if _, err := x.configTest(ctx, controlConfig); err != nil {
+		return fmt.Errorf("could not test servers against the core, which fails a config with none: %w", err)
+	}
+	return nil
+}
+
+func (x *xray) configTest(ctx context.Context, config []byte) ([]byte, error) {
+	return x.run(ctx, config, x.binary, "run", "-test", "-config", "stdin:", "-format", "json")
 }
 
 // redactCredentials keeps the core's words about a server while dropping what the
@@ -1293,7 +1454,11 @@ func redactCredentials(reason string, server domain.Server) string {
 	_, hops := server.Closure()
 	for _, h := range hops {
 		_, credential, _, _, _ := h.Protocol.Fields()
-		for _, secret := range []domain.Secret{credential, h.Transport.Salamander, h.Protocol.VLESSEncryption()} {
+		secrets := []domain.Secret{credential, h.Protocol.VLESSEncryption()}
+		for _, m := range slices.Concat(h.Transport.FinalMask.TCP, h.Transport.FinalMask.UDP) {
+			secrets = append(secrets, m.Password())
+		}
+		for _, secret := range secrets {
 			if !secret.IsZero() {
 				reason = strings.ReplaceAll(reason, secret.Reveal(), secret.String())
 			}

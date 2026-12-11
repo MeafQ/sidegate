@@ -597,9 +597,9 @@ contract("a pasted list: made at an id the daemon picks, replaced, its text read
   await step((who) => ({ path: at(who, "/text") }), { status: 404, kind: "validation" })
 })
 
-contract("a pasted line that is no entry is refused by its line, and text with none or too many is too", async (step) => {
+contract("a pasted line that is no entry is refused by its line, an IPv6 one skipped and counted, and text with none or too many is refused", async (step) => {
   const refused = [
-    ["example.com\n10.0.0.1\n", "badRuleEntry", "Private IP range on line 2"], ["# c\n\nnot a host\n", "badRuleEntry", "Invalid entry on line 3"], ["::1\n", "badRuleEntry", "IPv6 is not supported on line 1"],
+    ["example.com\n10.0.0.1\n", "badRuleEntry", "Private IP range on line 2"], ["# c\n\nnot a host\n", "badRuleEntry", "Invalid entry on line 3"], ["::1\n", "noUsableEntries"],
     ["localhost\n", "badRuleEntry", "Invalid entry on line 1"], ["http://video.example\n", "badRuleEntry", "Invalid entry on line 1"], ["1.1.1.1/33\n", "badRuleEntry", "Invalid entry on line 1"],
     ["", "noUsableEntries"], ["# nothing\n// more\n", "noUsableEntries"], ["SRS\x02\x00binary", "unsupportedFormat"], ["#" + "x".repeat(512 * 1024), "tooLarge"],
   ]
@@ -609,6 +609,8 @@ contract("a pasted line that is no entry is refused by its line, and text with n
   }
   const taken = await step(makeList("b-good", manual("Good", ".a.example\n*.b.example # note\nfull:c.example\ndomain:ru\nA.example\n8.8.8.8\n")), { status: 200, schema: MatchSourceView })
   for (const { json } of [taken.fake, taken.real]) assert.deepEqual(counted(json), [["", 4, 1, 0, null]], "a name repeated in another form is one")
+  const v6 = await step(makeList("b-v6", manual("Dual", "a.example\n2001:db8::/32\n::1\n8.8.8.8\n")), { status: 200, schema: MatchSourceView })
+  for (const { json } of [v6.fake, v6.real]) assert.deepEqual(counted(json), [["", 1, 1, 2, null]], "IPv6 lines are skipped and counted")
 })
 
 const FEED = { kind: "feed", name: "Community", url: "https://lists.example/s3cr3t", refreshEverySeconds: 21_600, paused: true }

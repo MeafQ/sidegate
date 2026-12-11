@@ -329,13 +329,16 @@ func TestRenderEveryProtocolPassesXray(t *testing.T) {
 	add("vless-reality", domain.VLESS, uuid, "", "", "xtls-rprx-vision", domain.Transport{Kind: domain.TCP},
 		domain.TLS{Enabled: true, ServerName: "x.example", Reality: &domain.Reality{PublicKey: "Z84J2IelR9ch3k8VtlVhhs5ycBUlXA7wHBWcBrjqnAw", ShortID: "6ba85179e30d4fc2"}})
 	add("vless-ws", domain.VLESS, uuid, "", "", "", domain.Transport{Kind: domain.WebSocket, Path: "/ws", Host: "x.example"}, tls)
+	add("vless-httpupgrade", domain.VLESS, uuid, "", "", "", domain.Transport{Kind: domain.HTTPUpgrade, Path: "/up", Host: "x.example",
+		Headers: map[string]string{"X-Lab": "1"}}, tls)
 	add("vmess-grpc", domain.VMess, uuid, "", "auto", "", domain.Transport{Kind: domain.GRPC, Service: "svc"}, tls)
 	add("vless-xhttp", domain.VLESS, uuid, "", "", "", domain.Transport{Kind: domain.XHTTP, Path: "/x"}, tls)
 	add("trojan", domain.Trojan, "secret", "", "", "", domain.Transport{Kind: domain.TCP}, tls)
 	add("ss", domain.Shadowsocks, "secret", "", "chacha20-poly1305", "", domain.Transport{Kind: domain.TCP}, domain.TLS{})
 	add("socks", domain.SOCKS, "pass", "user", "", "", domain.Transport{Kind: domain.TCP}, domain.TLS{})
 	add("http", domain.HTTPConnect, "", "", "", "", domain.Transport{Kind: domain.TCP}, domain.TLS{})
-	add("hysteria2", domain.Hysteria2, "secret", "", "", "", domain.Transport{Kind: domain.Hysteria, Salamander: domain.NewSecret("obfs")},
+	add("hysteria2", domain.Hysteria2, "secret", "", "", "", domain.Transport{Kind: domain.Hysteria, FinalMask: domain.FinalMask{UDP: []domain.Mask{
+		{Type: domain.MaskSalamander, Settings: domain.NewCanonical(`{"password":"obfs"}`)}}}},
 		domain.TLS{Enabled: true, ServerName: "x.example", PinnedCertSHA256: []string{pin}})
 	b, err := render(corePlan{Servers: servers, Probes: probes}, testSockets)
 	if err != nil {

@@ -23,8 +23,8 @@ import (
 )
 
 // p1Case is one paste of P1's corpus (testdata/p1-v010-corpus.json.gz): its text, whether v0.1.0
-// (0ee42e30) accepted it, and each server v0.1.0 kept of it as an encodeLineage body, which the test
-// decodes only to sort the servers it expects a paste and a feed to keep.
+// (0ee42e30) accepted it, and each server v0.1.0 kept of it as v0.1.0's stored body, whose hops the
+// test reads only to sort the servers it expects a paste and a feed to keep.
 type p1Case struct {
 	Name     string `json:"name"`
 	Text     string `json:"text"`
@@ -57,25 +57,49 @@ func p1Corpus(t *testing.T) []p1Case {
 	return cases
 }
 
+// p1Hop is what p1Kind reads of a hop v0.1.0 stored.
+type p1Hop struct {
+	Host      string `json:"host"`
+	Transport struct {
+		Salamander string `json:"salamander"`
+		TCPMasks   []struct {
+			Type string `json:"type"`
+		} `json:"tcpMasks"`
+	} `json:"transport"`
+	TLS struct {
+		ECHConfigList string
+	} `json:"tls"`
+}
+
 // p1Kind sorts a server v0.1.0 stored: a panel's notice at an unspecified address, which HEAD skips
-// in a paste and a feed alike; one the feed rules refuse (C12: a non-public or local host, a socket
-// path, header-custom; C13: an ECH config that is no static list); or an ordinary one.
-func p1Kind(hops []domain.Hop) string {
-	for _, h := range hops {
-		host := strings.Trim(strings.TrimSpace(h.Endpoint.Host), "[]")
+// in a paste and a feed alike; a Hysteria2 server whose Salamander password is shorter than the
+// core's 4 bytes, which HEAD refuses in both; one the feed rules refuse (C12: a non-public or local
+// host, a socket path, header-custom; C13: an ECH config that is no static list); or an ordinary one.
+func p1Kind(t *testing.T, body []byte) string {
+	var stored struct {
+		Hops []p1Hop `json:"hops"`
+	}
+	if err := json.Unmarshal(body, &stored); err != nil || len(stored.Hops) == 0 {
+		t.Fatalf("stored body: %v", err)
+	}
+	for _, h := range stored.Hops {
+		host := strings.Trim(strings.TrimSpace(h.Host), "[]")
 		if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().IsUnspecified() {
 			return "notice"
 		}
+		if p := h.Transport.Salamander; p != "" && len(p) < 4 {
+			return "short"
+		}
 	}
-	for _, h := range hops {
-		host := strings.Trim(strings.TrimSpace(h.Endpoint.Host), "[]")
+	for _, h := range stored.Hops {
+		host := strings.Trim(strings.TrimSpace(h.Host), "[]")
 		ip, err := netip.ParseAddr(host)
 		if err == nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip.Unmap())) ||
 			strings.EqualFold(host, "localhost") || strings.HasPrefix(host, "/") || strings.HasPrefix(host, "@") {
 			return "hostile"
 		}
 		for _, m := range h.Transport.TCPMasks {
-			if m.HeaderCustom != nil {
+			if m.Type == domain.MaskHeaderCustom {
 				return "hostile"
 			}
 		}
@@ -90,8 +114,8 @@ func p1Kind(hops []domain.Hop) string {
 
 // P1's corpus of pastes v0.1.0 accepted (LAN and loopback servers, ECH from a resolver, header-custom,
 // shared hops, long remarks, every format), read by HEAD. Pasted, every server but a panel's notice
-// is kept; as a feed, the ones the C12 and C13 rules name are refused, each with its reason, and every
-// other server is kept.
+// and a Salamander password too short for the core is kept; as a feed, the ones the C12 and C13 rules
+// name are refused, each with its reason, and every other server is kept.
 func TestB17P1PastesKeepWhatFeedsRefuse(t *testing.T) {
 	cases := p1Corpus(t)
 	if len(cases) != 31 {
@@ -105,12 +129,7 @@ func TestB17P1PastesKeepWhatFeedsRefuse(t *testing.T) {
 			}
 			kinds := map[string]int{}
 			for _, l := range c.Lineages {
-				lineage, err := decodeLineage(domain.LineageID(l.ID), "m", l.Body)
-				if err != nil {
-					t.Fatalf("%q: %v", l.Label, err)
-				}
-				_, hops := lineage.Server.Closure()
-				kinds[p1Kind(hops)]++
+				kinds[p1Kind(t, l.Body)]++
 			}
 			hostileSeen += kinds["hostile"]
 			kept := kinds["ordinary"] + kinds["hostile"]
@@ -120,8 +139,8 @@ func TestB17P1PastesKeepWhatFeedsRefuse(t *testing.T) {
 				if err != catalogue.ErrNoUsableEntries {
 					t.Fatalf("pasted notices alone: err = %v, want %v", err, catalogue.ErrNoUsableEntries)
 				}
-			} else if err != nil || len(pasted.Entries()) != kept {
-				t.Fatalf("pasted: err = %v, %d servers, want the %d of %d v0.1.0 kept that are no notice", err, len(pasted.Entries()), kept, len(c.Lineages))
+			} else if err != nil || p1Known(pasted.Entries()) != kept {
+				t.Fatalf("pasted: err = %v, %d servers, want the %d of %d v0.1.0 kept that are no notice nor short Salamander", err, p1Known(pasted.Entries()), kept, len(c.Lineages))
 			}
 
 			feed, err := catalogue.Parse([]byte(c.Text), catalogue.Detect, catalogue.Limits{})
@@ -129,23 +148,40 @@ func TestB17P1PastesKeepWhatFeedsRefuse(t *testing.T) {
 				if err != catalogue.ErrNoUsableEntries {
 					t.Fatalf("feed: err = %v, want %v", err, catalogue.ErrNoUsableEntries)
 				}
-			} else if err != nil || len(feed.Entries()) != kinds["ordinary"] {
-				t.Fatalf("feed: err = %v, %d servers, want the %d ordinary ones", err, len(feed.Entries()), kinds["ordinary"])
+			} else if err != nil || p1Known(feed.Entries()) != kinds["ordinary"] {
+				t.Fatalf("feed: err = %v, %d servers, want the %d ordinary ones", err, p1Known(feed.Entries()), kinds["ordinary"])
 			}
-			refused := 0
+			refused, short := 0, 0
 			for _, d := range feed.Diagnostics() {
-				if d.Code == catalogue.CodeUnsupportedOption && slices.Contains([]string{"address", "header-custom", "echConfigList"}, d.Field) {
+				if d.Code == catalogue.CodeUnsupportedOption && slices.Contains([]string{"address", "finalmask.header-custom", "echConfigList"}, d.Field) {
 					refused++
 				}
+				if d.Code == catalogue.CodeUnsupportedOption && d.Field == "finalmask.salamander" {
+					short++
+				}
 			}
-			if refused != kinds["hostile"] {
-				t.Fatalf("feed refused %d servers for the C12 and C13 rules (%v), want %d", refused, feed.Diagnostics(), kinds["hostile"])
+			if refused != kinds["hostile"] || short != kinds["short"] {
+				t.Fatalf("feed refused %d servers for the C12 and C13 rules and %d for a short Salamander (%v), want %d and %d",
+					refused, short, feed.Diagnostics(), kinds["hostile"], kinds["short"])
 			}
 		})
 	}
 	if hostileSeen == 0 {
 		t.Fatal("no case holds a server the feed rules refuse")
 	}
+}
+
+// p1Known counts the entries v0.1.0 could have kept: it had no HTTPUpgrade, so a server with a hop on
+// it is one HEAD keeps beside them.
+func p1Known(entries []catalogue.Entry) int {
+	n := 0
+	for _, e := range entries {
+		_, hops := e.Server.Closure()
+		if !slices.ContainsFunc(hops, func(h domain.Hop) bool { return h.Transport.Kind == domain.HTTPUpgrade }) {
+			n++
+		}
+	}
+	return n
 }
 
 // b17Chain is RW1's Xray dialerProxy chain: hops shared hops each carrying stream, dialed by roots roots.

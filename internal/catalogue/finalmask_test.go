@@ -93,136 +93,176 @@ func TestParseQuicParams(t *testing.T) {
 			"link": "hy2://p%40ss@hy.example.net:8443?sni=hy.example.net&alpn=h3&fm=" + url.QueryEscape(finalmask) + "#HY"} {
 			t.Run(c.name+"/"+form, func(t *testing.T) {
 				tr := oneHop(t, body).Transport
-				if !reflect.DeepEqual(tr.QuicParams, c.want) || tr.Salamander.Reveal() != "obfs" {
-					t.Errorf("quic = %+v, salamander %q, want %+v and obfs", tr.QuicParams, tr.Salamander.Reveal(), c.want)
+				if !reflect.DeepEqual(tr.FinalMask.Quic, c.want) || len(tr.FinalMask.UDP) != 1 || tr.FinalMask.UDP[0].Password().Reveal() != "obfs" {
+					t.Errorf("quic = %+v, udp %+v, want %+v and obfs", tr.FinalMask.Quic, tr.FinalMask.UDP, c.want)
 				}
 			})
 		}
 	}
+	// What the core's build checks is left to it: the pinned core judges the server.
 	for name, quic := range map[string]string{
-		"force-brutal without a rate":      `{"congestion":"force-brutal"}`,
-		"force-brutal with a rate of zero": `{"congestion":"force-brutal","brutalUp":"0"}`,
-		"a congestion the core lacks":      `{"congestion":"cubic"}`,
-		"a profile the core lacks":         `{"bbrProfile":"turbo"}`,
-		"a rate under the floor":           `{"brutalUp":"1kbps"}`,
-		"a rate in unknown units":          `{"brutalUp":"1 mb/s"}`,
-		"a small window":                   `{"maxStreamReceiveWindow":1024}`,
-		"a negative window":                `{"maxStreamReceiveWindow":-1}`,
-		"a long idle":                      `{"maxIdleTimeout":121}`,
-		"a short keepalive":                `{"keepAlivePeriod":1}`,
-		"few streams":                      `{"maxIncomingStreams":7}`,
-		"an unknown field":                 `{"udpHop":{"port":"1-2"}}`,
-		"a list":                           `[]`,
+		"a congestion the core lacks": `{"congestion":"cubic"}`,
+		"a long idle":                 `{"maxIdleTimeout":121}`,
+		"an unknown field":            `{"udpHop":{"port":"1-2"}}`,
+		"a field in another case":     `{"CONGESTION":"bbr"}`,
 	} {
-		refuses(t, name, xrayHysteria(`{"quicParams":`+quic+`}`), CodeUnsupportedOption, "finalmask")
+		if q := oneHop(t, xrayHysteria(`{"quicParams":`+quic+`}`)).Transport.FinalMask.Quic; name == "an unknown field" != (q == nil) {
+			t.Errorf("%s: quic = %+v", name, q)
+		}
+	}
+	for name, quic := range map[string]string{
+		"a negative window":  `{"maxStreamReceiveWindow":-1}`,
+		"a fractional idle":  `{"maxIdleTimeout":1.5}`,
+		"a rate as a number": `{"brutalUp":100}`,
+		"a list":             `[]`,
+	} {
+		refuses(t, name, xrayHysteria(`{"quicParams":`+quic+`}`), CodeUnsupportedOption, "finalmask.quicParams")
 	}
 	refuses(t, "on a TCP server", xrayVLESS(`"network":"raw","security":"tls","finalmask":{"quicParams":{"congestion":"bbr"}}`), CodeUnsupportedOption, "finalmask")
-	refuses(t, "on a TCP link", vlessLink("security=tls&fm="+url.QueryEscape(`{"quicParams":{"congestion":"bbr"}}`)), CodeUnsupportedOption, "fm")
+	refuses(t, "on a TCP link", vlessLink("security=tls&fm="+url.QueryEscape(`{"quicParams":{"congestion":"bbr"}}`)), CodeUnsupportedOption, "finalmask")
+	xhttp := oneHop(t, xrayVLESS(`"network":"xhttp","security":"tls","finalmask":{"quicParams":{"congestion":"bbr"},"udp":[{"type":"salamander","settings":{"password":"obfs"}}]}`))
+	if f := xhttp.Transport.FinalMask; f.Quic == nil || f.Quic.Congestion != "bbr" || len(f.UDP) != 1 {
+		t.Errorf("an XHTTP hop, which may run over HTTP/3, lost its QUIC finalmask: %+v", f)
+	}
 }
 
-func TestParseTCPMasks(t *testing.T) {
-	fragment := func(f domain.FragmentMask) domain.TCPMask {
-		return domain.TCPMask{Type: domain.MaskFragment, Fragment: &f}
-	}
-	custom := func(c domain.HeaderCustomTCP) domain.TCPMask {
-		return domain.TCPMask{Type: domain.MaskHeaderCustom, HeaderCustom: &c}
+// lastdepFragment is a mask a real panel sends: Xray reads no interval, and drops it.
+const lastdepFragment = `{"type":"fragment","settings":{"packets":"tlshello","length":"100-200","interval":"10-20"}}`
+
+func TestParseFinalMasks(t *testing.T) {
+	m := func(kind, settings string) domain.Mask {
+		return domain.Mask{Type: kind, Settings: domain.NewCanonical(settings)}
 	}
 	for _, c := range []struct {
-		name, tcp string
-		want      []domain.TCPMask
+		name, finalmask string
+		tcp, udp        []domain.Mask
 	}{
-		{"none", `[]`, nil},
-		{"a fragment", `[{"type":"Fragment","settings":{"packets":"TLSHello","length":"100-200","delay":10,"maxSplit":"3-6"}}]`,
-			[]domain.TCPMask{fragment(domain.FragmentMask{Packets: "tlshello", Length: "100-200", Delay: "10", MaxSplit: "3-6"})}},
-		{"spellings of one range", `[{"type":"fragment","settings":{"length":"200-100","delay":"0","maxSplit":""}}]`,
-			[]domain.TCPMask{fragment(domain.FragmentMask{Length: "100-200"})}},
-		{"a fragment by segment", `[{"type":"fragment","settings":{"packets":"1-3","lengths":[0,"5-5","10-20"],"delays":["0",5]}}]`,
-			[]domain.TCPMask{fragment(domain.FragmentMask{Packets: "1-3", Lengths: []string{"0", "5", "10-20"}, Delays: []string{"0", "5"}})}},
-		{"two masks in order", `[{"type":"fragment","settings":{"length":1}},{"type":"fragment","settings":{"length":2}}]`,
-			[]domain.TCPMask{fragment(domain.FragmentMask{Length: "1"}), fragment(domain.FragmentMask{Length: "2"})}},
-		{"a custom header", `[{"type":"header-custom","settings":{
-			"clients":[[{"packet":[0,1,255]},{"type":"str","packet":"GET é"},{"type":"hex","packet":"DEADbeef"},{"type":"base64","packet":"AP8="},{"type":"array","packet":"AP8="}],[]],
+		{"none", `{"tcp":[],"udp":null}`, nil, nil},
+		{"a panel's fragment with an interval", `{"tcp":[` + lastdepFragment + `]}`,
+			[]domain.Mask{m("fragment", `{"length":"100-200","packets":"tlshello"}`)}, nil},
+		{"a fragment in Xray's spelling", `{"tcp":[{"type":"Fragment","settings":{"Packets":"TLSHello","LENGTH":"200-100","delay":10,"maxSplit":"3-6"}}]}`,
+			[]domain.Mask{m("fragment", `{"delay":10,"length":"100-200","maxSplit":"3-6","packets":"TLSHello"}`)}, nil},
+		{"spellings of nothing", `{"tcp":[{"type":"fragment","settings":{"length":"5","delay":"0","maxSplit":"","lengths":[]}}]}`,
+			[]domain.Mask{m("fragment", `{"length":5}`)}, nil},
+		{"the last of two keys", `{"tcp":[{"type":"fragment","settings":{"length":"5","Length":"6"}}]}`,
+			[]domain.Mask{m("fragment", `{"length":6}`)}, nil},
+		{"a fragment by segment", `{"tcp":[{"type":"fragment","settings":{"packets":"1-3","lengths":[0,"5-5","10-20"],"delays":["0",5]}}]}`,
+			[]domain.Mask{m("fragment", `{"delays":[0,5],"lengths":[0,5,"10-20"],"packets":"1-3"}`)}, nil},
+		{"masks in order", `{"tcp":[{"type":"fragment","settings":{"length":1}},{"type":"sudoku","settings":{"password":"s","paddingMin":2,"custom_table":"x"}},{"type":"fragment","settings":{"length":2}}]}`,
+			[]domain.Mask{m("fragment", `{"length":1}`), m("sudoku", `{"custom_table":"x","paddingMin":2,"password":"s"}`), m("fragment", `{"length":2}`)}, nil},
+		{"an xmc mask", `{"tcp":[{"type":"xmc","settings":{"hostname":"mc.example.net","password":"p","profiles":[{"username":"Steve","uuid":"u","texturesValue":"v","texturesSignature":"s","cape":1}]}}]}`,
+			[]domain.Mask{m("xmc", `{"hostname":"mc.example.net","password":"p","profiles":[{"texturesSignature":"s","texturesValue":"v","username":"Steve","uuid":"u"}]}`)}, nil},
+		{"a custom header", `{"tcp":[{"type":"header-custom","settings":{
+			"clients":[[{"packet":[0,1,255]},{"type":"str","packet":"GET é"},{"type":"base64","packet":"AP8="}],[]],
 			"servers":[[{"rand":4,"randRange":"48-57","capture":"nonce"},{"delay":"1-5"},{"reuse":"nonce","transform":null}]],
-			"errors":[[{"rand":8,"delay":3}]]}}]`,
-			[]domain.TCPMask{custom(domain.HeaderCustomTCP{
-				Clients: [][]domain.CustomTCPItem{{{Packet: []byte{0, 1, 255}}, {Packet: []byte("GET é")}, {Packet: []byte{0xde, 0xad, 0xbe, 0xef}}, {Packet: []byte{0, 255}}, {Packet: []byte{0, 255}}}, {}},
-				Servers: [][]domain.CustomTCPItem{{{Rand: 4, RandRange: "48-57", Capture: "nonce"}, {Delay: "1-5"}, {Reuse: "nonce"}}},
-				Errors:  [][]domain.CustomTCPItem{{{Rand: 8, Delay: "3"}}}})}},
-		{"a range of nothing", `[{"type":"header-custom","settings":{"clients":[[{"rand":0,"randRange":"0-255","type":"str","packet":"x"}]]}}]`,
-			[]domain.TCPMask{custom(domain.HeaderCustomTCP{Clients: [][]domain.CustomTCPItem{{{Packet: []byte("x")}}}})}},
+			"errors":[[{"transform":{"op":"concat","args":[{"bytes":[1]},{"transform":{"op":"xor","args":[{"u64":7},{"reuse":"nonce"}]}}]}}]]}}]}`,
+			[]domain.Mask{m("header-custom", `{"clients":[[{"packet":[0,1,255]},{"packet":"GET é","type":"str"},{"packet":"AP8=","type":"base64"}],[]],`+
+				`"errors":[[{"transform":{"args":[{"bytes":[1]},{"transform":{"args":[{"u64":7},{"reuse":"nonce"}],"op":"xor"}}],"op":"concat"}}]],`+
+				`"servers":[[{"capture":"nonce","rand":4,"randRange":"48-57"},{"delay":"1-5"},{"reuse":"nonce"}]]}`)}, nil},
+		{"udp masks", `{"udp":[{"type":"salamander","settings":{"password":"obfs","packetSize":"512-1200"}},` +
+			`{"type":"noise","settings":{"reset":"5-10","noise":[{"rand":"10-20","delay":"1-5"},{"type":"exp","packet":"<r 10><c>"}]}},` +
+			`{"type":"udphop","settings":{"mode":"intervalRemote","interval":"10-30","remoteIPs":["203.0.113.0/24"],"remotePorts":"20000-30000,443"}},` +
+			`{"type":"sudoku","settings":{"password":"s"}},{"type":"header-custom","settings":{"mode":"prefix","client":[{"rand":4}]}}]}`,
+			nil, []domain.Mask{m("salamander", `{"packetSize":"512-1200","password":"obfs"}`),
+				m("noise", `{"noise":[{"delay":"1-5","rand":"10-20"},{"packet":"<r 10><c>","type":"exp"}],"reset":"5-10"}`),
+				m("udphop", `{"interval":"10-30","mode":"intervalRemote","remoteIPs":["203.0.113.0/24"],"remotePorts":"20000-30000,443"}`),
+				m("sudoku", `{"password":"s"}`), m("header-custom", `{"client":[{"rand":4}],"mode":"prefix"}`)}},
+		{"no settings", `{"udp":[{"type":"noise"},{"type":"noise","settings":null}]}`, nil, []domain.Mask{m("noise", `{}`), m("noise", `{}`)}},
+		{"an empty script", `{"udp":[{"type":"noise","settings":{"script":""}}]}`, nil, []domain.Mask{m("noise", `{}`)}},
 	} {
-		finalmask := `{"tcp":` + c.tcp + `}`
 		for form, body := range map[string]string{
-			"xray": xrayVLESS(`"network":"raw","security":"tls","tlsSettings":{"serverName":"a.example.net"},"finalmask":` + finalmask),
-			"link": vlessLink("security=tls&sni=a.example.net&fm=" + url.QueryEscape(finalmask)),
+			"xray": xrayVLESS(`"network":"xhttp","security":"tls","tlsSettings":{"serverName":"a.example.net"},"finalmask":` + c.finalmask),
+			"link": vlessLink("type=xhttp&security=tls&sni=a.example.net&fm=" + url.QueryEscape(c.finalmask)),
 		} {
 			t.Run(c.name+"/"+form, func(t *testing.T) { // Pasted: a feed may not carry header-custom.
-				if got := pastedHop(t, body).Transport.TCPMasks; !reflect.DeepEqual(got, c.want) {
-					t.Errorf("masks = %+v, want %+v", got, c.want)
+				if f := pastedHop(t, body).Transport.FinalMask; !reflect.DeepEqual(f.TCP, c.tcp) || !reflect.DeepEqual(f.UDP, c.udp) {
+					t.Errorf("tcp = %v %+v, udp = %+v, want %+v and %+v", f.TCP, settingsOf(f.TCP), settingsOf(f.UDP), settingsOf(c.tcp), settingsOf(c.udp))
 				}
 			})
 		}
 	}
 	for _, network := range []string{"raw", "ws", "grpc", "xhttp"} {
-		h := oneHop(t, xrayVLESS(`"network":"`+network+`","security":"tls","finalmask":{"tcp":[{"type":"fragment","settings":{"length":"5"}}]}`))
-		if len(h.Transport.TCPMasks) != 1 {
-			t.Errorf("%s: masks = %+v, want one", network, h.Transport.TCPMasks)
+		h := oneHop(t, xrayVLESS(`"network":"`+network+`","security":"tls","finalmask":{"tcp":[`+lastdepFragment+`]}`))
+		if len(h.Transport.FinalMask.TCP) != 1 {
+			t.Errorf("%s: masks = %+v, want one", network, h.Transport.FinalMask)
 		}
 	}
 	one := `{"type":"fragment","settings":{"length":"5"}}`
 	item := func(s string) string {
 		return `{"tcp":[{"type":"header-custom","settings":{"clients":[[` + s + `]]}}]}`
 	}
-	for name, finalmask := range map[string]string{
-		"sudoku":                          `{"tcp":[{"type":"sudoku","settings":{"password":"x"}}]}`,
-		"xmc":                             `{"tcp":[{"type":"xmc","settings":{}}]}`,
-		"filter":                          `{"tcp":[{"type":"filter","settings":{}}]}`,
-		"xdns":                            `{"udp":[{"type":"xdns","settings":{"domains":["a.example.net"]}}]}`,
-		"noise":                           `{"udp":[{"type":"noise","settings":{}}]}`,
-		"salamander on TCP":               `{"udp":[{"type":"salamander","settings":{"password":"obfs"}}]}`,
-		"one known mask beside another":   `{"tcp":[` + one + `,{"type":"sudoku","settings":{}}]}`,
-		"five masks":                      `{"tcp":[` + strings.Join(slices.Repeat([]string{one}, 5), ",") + `]}`,
-		"an unknown part":                 `{"tcp":[` + one + `],"icmp":[]}`,
-		"an unknown mask field":           `{"tcp":[{"type":"fragment","settings":{"length":"5"},"extra":1}]}`,
-		"an unknown fragment field":       `{"tcp":[{"type":"fragment","settings":{"length":"5","interval":"1"}}]}`,
-		"no settings":                     `{"tcp":[{"type":"fragment"}]}`,
-		"no length":                       `{"tcp":[{"type":"fragment","settings":{"packets":"tlshello"}}]}`,
-		"a last length of zero":           `{"tcp":[{"type":"fragment","settings":{"length":"5","lengths":["5","0-3"]}}]}`,
-		"packets from zero":               `{"tcp":[{"type":"fragment","settings":{"packets":"0-3","length":"5"}}]}`,
-		"a negative length":               `{"tcp":[{"type":"fragment","settings":{"length":"-5-10"}}]}`,
-		"a length over int32":             `{"tcp":[{"type":"fragment","settings":{"length":"4294967297"}}]}`,
-		"a transform":                     item(`{"transform":{"op":"concat","args":[{"bytes":[1]}]}}`),
-		"an unknown item field":           item(`{"rand":1,"var":"a"}`),
-		"a random and a packet":           item(`{"rand":1,"packet":[1]}`),
-		"a random and an empty packet":    item(`{"rand":1,"packet":[]}`),
-		"an item of nothing":              item(`{}`),
-		"too many random bytes":           item(`{"rand":4097}`),
-		"a random range over a byte":      item(`{"rand":1,"randRange":"0-256"}`),
-		"a variable name":                 item(`{"reuse":"a-b"}`),
-		"a packet type":                   item(`{"type":"exp","packet":"x"}`),
-		"a packet that is not its type":   item(`{"type":"hex","packet":"xyz"}`),
-		"a packet that is not its base64": item(`{"type":"base64","packet":"A"}`),
-		"a string packet that is a list":  item(`{"type":"str","packet":[1]}`),
-		"a packet too long":               item(`{"type":"str","packet":"` + strings.Repeat("x", 4097) + `"}`),
-		"seventeen items":                 item(strings.Join(slices.Repeat([]string{`{"rand":1}`}, 17), ",")),
-		"seventeen sequences":             item(`{"rand":1}` + strings.Repeat(`],[{"rand":1}`, 16)),
-		"a mask document over its bound":  `{"tcp":[` + one + `],` + strings.Repeat(" ", maxFinalMask) + `"udp":[]}`,
-		"a list":                          `[]`,
+	transform := `{"op":"x","args":[{"u64":1}]}`
+	for range 8 {
+		transform = `{"op":"x","args":[{"transform":` + transform + `}]}`
+	}
+	for _, c := range []struct{ name, finalmask, field string }{
+		{"filter", `{"tcp":[{"type":"filter","settings":{}}]}`, "finalmask.filter"},
+		{"xdns", `{"udp":[{"type":"xdns","settings":{"domains":[]}}]}`, "finalmask.xdns"},
+		{"xicmp", `{"udp":[{"type":"xicmp","settings":{}}]}`, "finalmask.xicmp"},
+		{"realm", `{"udp":[{"type":"realm","settings":{}}]}`, "finalmask.realm"},
+		{"mkcp-legacy", `{"udp":[{"type":"mkcp-legacy","settings":{}}]}`, "finalmask.mkcp-legacy"},
+		{"an unknown mask", `{"tcp":[{"type":"wormhole","settings":{}}]}`, "finalmask.other"},
+		{"a udp mask on tcp's layer", `{"tcp":[{"type":"salamander","settings":{"password":"obfs"}}]}`, "finalmask.salamander"},
+		{"a tcp mask on udp's layer", `{"udp":[` + one + `]}`, "finalmask.fragment"},
+		{"a noise script", `{"udp":[{"type":"noise","settings":{"script":"return 1"}}]}`, "finalmask.noise"},
+		{"a noise script in another case", `{"udp":[{"type":"noise","settings":{"script":"","Script":"return 1"}}]}`, "finalmask.noise"},
+		{"a noise script null after", `{"udp":[{"type":"noise","settings":{"SCRIPT":"return 1","script":null}}]}`, "finalmask.noise"},
+		{"a short salamander password", `{"udp":[{"type":"salamander","settings":{"password":"abc"}}]}`, "finalmask.salamander"},
+		{"a port from the environment", `{"udp":[{"type":"udphop","settings":{"remotePorts":"ENV:PORTS"}}]}`, "finalmask.udphop"},
+		{"two xmc masks", `{"tcp":[{"type":"xmc","settings":{}},{"type":"xmc","settings":{}}]}`, "finalmask.xmc"},
+		{"nine masks", `{"tcp":[` + strings.Join(slices.Repeat([]string{one}, 9), ",") + `]}`, "finalmask"},
+		{"a sockopt", `{"tcp":[{"type":"fragment","settings":{"length":"5","sockopt":{"mark":1}}}]}`, "finalmask"},
+		{"a sockopt anywhere", `{"tcp":[` + one + `],"x":{"y":[{"SockOpt":1}]}}`, "finalmask"},
+		{"a negative length", `{"tcp":[{"type":"fragment","settings":{"length":"-5-10"}}]}`, "finalmask.fragment"},
+		{"a length over int32", `{"tcp":[{"type":"fragment","settings":{"length":"4294967297"}}]}`, "finalmask.fragment"},
+		{"a length that is no range", `{"tcp":[{"type":"fragment","settings":{"length":"x"}}]}`, "finalmask.fragment"},
+		{"a length that is a list", `{"tcp":[{"type":"fragment","settings":{"length":[1]}}]}`, "finalmask.fragment"},
+		{"seventeen lengths", `{"tcp":[{"type":"fragment","settings":{"lengths":[` + strings.Repeat("1,", 16) + `1]}}]}`, "finalmask.fragment"},
+		{"settings that are a list", `{"tcp":[{"type":"fragment","settings":[]}]}`, "finalmask.fragment"},
+		{"a type that is no string", `{"tcp":[{"type":1}]}`, "finalmask"},
+		{"masks that are no list", `{"tcp":{}}`, "finalmask"},
+		{"too many random bytes", item(`{"rand":4097}`), "finalmask.header-custom"},
+		{"a packet too long", item(`{"type":"str","packet":"` + strings.Repeat("x", 4097) + `"}`), "finalmask.header-custom"},
+		{"a packet that is not its type", item(`{"type":"hex","packet":"xyz"}`), "finalmask.header-custom"},
+		{"a packet of no byte", item(`{"packet":[256]}`), "finalmask.header-custom"},
+		{"seventeen items", item(strings.Join(slices.Repeat([]string{`{"rand":1}`}, 17), ",")), "finalmask.header-custom"},
+		{"seventeen sequences", item(`{"rand":1}` + strings.Repeat(`],[{"rand":1}`, 16)), "finalmask.header-custom"},
+		{"a transform nine deep", item(`{"transform":` + transform + `}`), "finalmask.header-custom"},
+		{"a mask document over its bound", `{"tcp":[` + one + `],` + strings.Repeat(" ", maxJSONBytes) + `"udp":[]}`, "finalmask"},
+		{"a document too deep", `{"tcp":[` + one + `],"x":` + strings.Repeat("[", 70) + strings.Repeat("]", 70) + `}`, "finalmask"},
+		{"a list", `[]`, "finalmask"},
 	} {
-		refuses(t, name, xrayVLESS(`"network":"raw","security":"tls","finalmask":`+finalmask), CodeUnsupportedOption, "finalmask")
-		refuses(t, name, vlessLink("security=tls&fm="+url.QueryEscape(finalmask)), CodeUnsupportedOption, "fm")
+		refuses(t, c.name, xrayHysteria(c.finalmask), CodeUnsupportedOption, c.field)
+		if !strings.Contains(c.finalmask, `"tcp"`) || strings.Contains(c.finalmask, "salamander") {
+			continue // Hysteria has no TCP layer, so its own refusal names the whole finalmask.
+		}
+		refuses(t, c.name, xrayVLESS(`"network":"raw","security":"tls","finalmask":`+c.finalmask), CodeUnsupportedOption, c.field)
+		refuses(t, c.name, vlessLink("security=tls&fm="+url.QueryEscape(c.finalmask)), CodeUnsupportedOption, c.field)
 	}
 	for name, fm := range map[string]string{"not JSON": "fragment", "half a document": `{"tcp":[`, "two documents": `{} {}`} {
-		refuses(t, name, vlessLink("security=tls&fm="+url.QueryEscape(fm)), CodeUnsupportedOption, "fm")
-		refuses(t, name, "hy2://pw@hy.example.net?fm="+url.QueryEscape(fm)+"#x", CodeUnsupportedOption, "fm")
+		refuses(t, name, vlessLink("security=tls&fm="+url.QueryEscape(fm)), CodeUnsupportedOption, "finalmask")
+		refuses(t, name, "hy2://pw@hy.example.net?fm="+url.QueryEscape(fm)+"#x", CodeUnsupportedOption, "finalmask")
 	}
 	refuses(t, "a TCP mask on Hysteria", xrayHysteria(`{"tcp":[`+one+`]}`), CodeUnsupportedOption, "finalmask")
-	refuses(t, "two Salamander masks", xrayHysteria(`{"udp":[{"type":"salamander","settings":{"password":"a"}},{"type":"salamander","settings":{"password":"a"}}]}`), CodeUnsupportedOption, "finalmask")
+	refuses(t, "a UDP mask on WebSocket", xrayVLESS(`"network":"ws","security":"tls","finalmask":{"udp":[{"type":"noise"}]}`), CodeUnsupportedOption, "finalmask")
 	fm := url.QueryEscape(`{"udp":[{"type":"salamander","settings":{"password":"other"}}]}`)
-	refuses(t, "two Salamander passwords", "hy2://pw@hy.example.net?obfs=salamander&obfs-password=ob&fm="+fm+"#x", CodeUnsupportedOption, "fm")
-	if h := oneHop(t, "hy2://pw@hy.example.net?obfs=salamander&obfs-password=other&fm="+fm+"#x"); h.Transport.Salamander.Reveal() != "other" {
-		t.Errorf("one Salamander password said twice: %q", h.Transport.Salamander.Reveal())
+	refuses(t, "two Salamander passwords", "hy2://pw@hy.example.net?obfs=salamander&obfs-password=obfs&fm="+fm+"#x", CodeUnsupportedOption, "finalmask.salamander")
+	if udp := oneHop(t, "hy2://pw@hy.example.net?obfs=salamander&obfs-password=other&fm="+fm+"#x").Transport.FinalMask.UDP; len(udp) != 1 || udp[0].Password().Reveal() != "other" {
+		t.Errorf("one Salamander password said twice: %+v", udp)
 	}
+	noise := url.QueryEscape(`{"udp":[{"type":"noise","settings":{"noise":[{"rand":5}]}}]}`)
+	udp := oneHop(t, "hy2://pw@hy.example.net?obfs=salamander&obfs-password=obfs&fm="+noise+"#x").Transport.FinalMask.UDP
+	if len(udp) != 2 || udp[0].Type != domain.MaskNoise || udp[1].Type != domain.MaskSalamander || udp[1].Password().Reveal() != "obfs" {
+		t.Errorf("an obfs password is a trailing Salamander mask: %+v", udp)
+	}
+}
+
+func settingsOf(masks []domain.Mask) []string {
+	var out []string
+	for _, m := range masks {
+		out = append(out, m.Type+" "+m.Settings.Reveal())
+	}
+	return out
 }
 
 // fragmentFeed is a config whose root dials through a freedom outbound, the way clients fragmented
@@ -236,32 +276,33 @@ const fragmentRoot = `"protocol":"vless","settings":{"address":"a.example.net","
 
 func TestParseFreedomFragmentDialer(t *testing.T) {
 	const fragment = `"fragment":{"packets":"1-3","length":"10-20","interval":"5","maxSplit":"3"}`
-	want := []domain.TCPMask{{Type: domain.MaskFragment, Fragment: &domain.FragmentMask{Packets: "1-3", Length: "10-20", Delay: "5", MaxSplit: "3"}}}
+	want := []domain.Mask{{Type: domain.MaskFragment, Settings: domain.NewCanonical(`{"delay":5,"length":"10-20","maxSplit":3,"packets":"1-3"}`)}}
 	for name, freedom := range map[string]string{
 		"bare":                `"settings":{` + fragment + `}`,
 		"with harmless parts": `"settings":{` + fragment + `,"domainStrategy":"UseIP","userLevel":0,"noises":[],"redirect":""},"streamSettings":{"network":"tcp","security":"none","sockopt":{"tcpNoDelay":true,"mark":255}}`,
 	} {
 		h := oneHop(t, fragmentFeed(fragmentRoot, freedom))
-		if h.DialVia != "" || h.Transport.Kind != domain.WebSocket || !reflect.DeepEqual(h.Transport.TCPMasks, want) {
-			t.Errorf("%s: dials via %q with %+v", name, h.DialVia, h.Transport.TCPMasks)
+		if h.DialVia != "" || h.Transport.Kind != domain.WebSocket || !reflect.DeepEqual(h.Transport.FinalMask.TCP, want) {
+			t.Errorf("%s: dials via %q with %v", name, h.DialVia, settingsOf(h.Transport.FinalMask.TCP))
 		}
 	}
 	for name, freedom := range map[string]string{
-		"no fragment":        `"settings":{"domainStrategy":"UseIP"}`,
-		"no settings":        `"settings":null`,
-		"noises":             `"settings":{` + fragment + `,"noises":[{"type":"rand","packet":"10-20"}]}`,
-		"a redirect":         `"settings":{` + fragment + `,"redirect":"127.0.0.1:53"}`,
-		"a proxy protocol":   `"settings":{` + fragment + `,"proxyProtocol":1}`,
-		"final rules":        `"settings":{` + fragment + `,"finalRules":[{"action":"block"}]}`,
-		"an unknown part":    `"settings":{` + fragment + `,"padding":true}`,
-		"a chained dialer":   `"settings":{` + fragment + `},"streamSettings":{"sockopt":{"dialerProxy":"other"}}`,
-		"a chained proxy":    `"settings":{` + fragment + `},"proxySettings":{"tag":"other"}`,
-		"a mask of its own":  `"settings":{` + fragment + `},"streamSettings":{"finalmask":{"tcp":[{"type":"fragment","settings":{"length":"5"}}]}}`,
-		"a transport":        `"settings":{` + fragment + `},"streamSettings":{"network":"ws"}`,
-		"tls":                `"settings":{` + fragment + `},"streamSettings":{"security":"tls"}`,
-		"a length of zero":   `"settings":{"fragment":{"packets":"tlshello","length":"0","interval":"1"}}`,
-		"no length":          `"settings":{"fragment":{"packets":"tlshello","interval":"1"}}`,
-		"an unknown setting": `"settings":{"fragment":{"length":"5","interval":"1","host1_header":"x"}}`,
+		"no fragment":         `"settings":{"domainStrategy":"UseIP"}`,
+		"no settings":         `"settings":null`,
+		"noises":              `"settings":{` + fragment + `,"noises":[{"type":"rand","packet":"10-20"}]}`,
+		"a redirect":          `"settings":{` + fragment + `,"redirect":"127.0.0.1:53"}`,
+		"a proxy protocol":    `"settings":{` + fragment + `,"proxyProtocol":1}`,
+		"final rules":         `"settings":{` + fragment + `,"finalRules":[{"action":"block"}]}`,
+		"an unknown part":     `"settings":{` + fragment + `,"padding":true}`,
+		"a chained dialer":    `"settings":{` + fragment + `},"streamSettings":{"sockopt":{"dialerProxy":"other"}}`,
+		"a chained proxy":     `"settings":{` + fragment + `},"proxySettings":{"tag":"other"}`,
+		"a mask of its own":   `"settings":{` + fragment + `},"streamSettings":{"finalmask":{"tcp":[{"type":"fragment","settings":{"length":"5"}}]}}`,
+		"a transport":         `"settings":{` + fragment + `},"streamSettings":{"network":"ws"}`,
+		"tls":                 `"settings":{` + fragment + `},"streamSettings":{"security":"tls"}`,
+		"a length of zero":    `"settings":{"fragment":{"packets":"tlshello","length":"0","interval":"1"}}`,
+		"a negative interval": `"settings":{"fragment":{"length":"5","interval":"-1"}}`,
+		"no length":           `"settings":{"fragment":{"packets":"tlshello","interval":"1"}}`,
+		"an unknown setting":  `"settings":{"fragment":{"length":"5","interval":"1","host1_header":"x"}}`,
 	} {
 		refuses(t, name, fragmentFeed(fragmentRoot, freedom), CodeUnresolvedDialer, "dialerProxy")
 	}
@@ -272,9 +313,9 @@ func TestParseFreedomFragmentDialer(t *testing.T) {
 
 	// The outbound's own masks stay above the dialer's, and a chain's last hop is the one that dials through it.
 	own := strings.Replace(fragmentRoot, `"sockopt"`, `"finalmask":{"tcp":[{"type":"fragment","settings":{"length":"7"}}]},"sockopt"`, 1)
-	masks := oneHop(t, fragmentFeed(own, `"settings":{`+fragment+`}`)).Transport.TCPMasks
-	if len(masks) != 2 || masks[0].Fragment.Length != "7" || !reflect.DeepEqual(masks[1:], want) {
-		t.Errorf("masks = %+v, want its own and then the dialer's", masks)
+	masks := oneHop(t, fragmentFeed(own, `"settings":{`+fragment+`}`)).Transport.FinalMask.TCP
+	if len(masks) != 2 || masks[0].Settings.Reveal() != `{"length":7}` || !reflect.DeepEqual(masks[1:], want) {
+		t.Errorf("masks = %v, want its own and then the dialer's", settingsOf(masks))
 	}
 	chain := `{"outbounds":[{"tag":"exit","protocol":"trojan","settings":{"address":"e.example.net","port":443,"password":"pw"},"streamSettings":{"security":"tls","sockopt":{"dialerProxy":"proxy"}}},` +
 		strings.TrimPrefix(fragmentFeed(fragmentRoot, `"settings":{`+fragment+`}`), `{"outbounds":[`)
@@ -282,7 +323,7 @@ func TestParseFreedomFragmentDialer(t *testing.T) {
 	if err != nil || len(diags) > 0 {
 		t.Fatalf("chain: err = %v, diagnostics = %+v", err, diags)
 	}
-	if _, hops := e.Server.Closure(); len(hops) != 2 || hops[0].Transport.TCPMasks != nil || !reflect.DeepEqual(hops[1].Transport.TCPMasks, want) {
+	if _, hops := e.Server.Closure(); len(hops) != 2 || hops[0].Transport.FinalMask.TCP != nil || !reflect.DeepEqual(hops[1].Transport.FinalMask.TCP, want) {
 		t.Errorf("chain: hops = %+v", hops)
 	}
 }
@@ -425,6 +466,12 @@ func TestEvasionOptionsAreIdentity(t *testing.T) {
 	quic := func(params string) string {
 		return "hy2://pw@hy.example.net?sni=s&fm=" + url.QueryEscape(`{"quicParams":{`+params+`}}`) + "#x"
 	}
+	udp := func(masks string) string {
+		return "hy2://pw@hy.example.net?sni=s&fm=" + url.QueryEscape(`{"udp":[`+masks+`]}`) + "#x"
+	}
+	xhttp := func(extra string) string {
+		return vlessLink("type=xhttp&path=%2Fx&security=tls&sni=s&extra=" + url.QueryEscape(extra))
+	}
 	bodies := []string{
 		vlessLink("security=tls&sni=s"),
 		tcp(`{"type":"fragment","settings":{"length":"5"}}`), tcp(`{"type":"fragment","settings":{"length":"6"}}`),
@@ -442,6 +489,14 @@ func TestEvasionOptionsAreIdentity(t *testing.T) {
 		quic(`"disableStatelessReset":true`), quic(`"maxIncomingStreams":10`),
 		vlessLink("security=reality&sni=s&pbk=" + realityKey), vlessLink("security=reality&sni=s&pbk=" + realityKey + "&pqv=" + mldsaKey),
 		vlessLink("security=tls&sni=s&ech=AEX"), vlessLink("security=tls&sni=s&encryption=" + vlessEncrypted),
+		tcp(`{"type":"sudoku","settings":{"password":"pass1"}}`), tcp(`{"type":"xmc","settings":{"password":"pass1"}}`),
+		tcp(`{"type":"sudoku","settings":{"password":"pass1","paddingMin":1}}`),
+		udp(`{"type":"salamander","settings":{"password":"pass1"}}`), udp(`{"type":"sudoku","settings":{"password":"pass1"}}`),
+		udp(`{"type":"salamander","settings":{"password":"pass1","packetSize":1200}}`),
+		udp(`{"type":"noise","settings":{"noise":[{"rand":"10-20"}]}}`), udp(`{"type":"noise","settings":{"noise":[{"rand":"10-21"}]}}`),
+		udp(`{"type":"udphop","settings":{"remotePorts":"20000-30000","interval":30}}`), udp(`{"type":"udphop","settings":{"remotePorts":"20000-30001","interval":30}}`),
+		udp(`{"type":"salamander","settings":{"password":"pass1"}},{"type":"salamander","settings":{"password":"pass1"}}`),
+		xhttp(`{}`), xhttp(`{"xPaddingBytes":"100-1000"}`), xhttp(`{"xPaddingBytes":"100-1001"}`), xhttp(`{"noGRPCHeader":true}`),
 	}
 	strong, endpoint := map[domain.Digest]string{}, map[domain.Digest]string{}
 	for _, body := range bodies {
@@ -457,6 +512,10 @@ func TestEvasionOptionsAreIdentity(t *testing.T) {
 	for name, pair := range map[string][2]string{
 		"ech":        {vlessLink("security=tls&sni=s&ech=AEX"), vlessLink("security=tls&sni=s&ech=AEY")},
 		"encryption": {vlessLink("security=tls&sni=s&encryption=" + vlessEncrypted), vlessLink("security=tls&sni=s&encryption=" + strings.Replace(vlessEncrypted, "CQ", "Cg", 1))},
+		"salamander": {udp(`{"type":"salamander","settings":{"password":"pass1"}}`), udp(`{"type":"salamander","settings":{"password":"pass2"}}`)},
+		"obfs":       {"hy2://pw@hy.example.net?sni=s&obfs=salamander&obfs-password=pass1#x", "hy2://pw@hy.example.net?sni=s&obfs=salamander&obfs-password=pass2#x"},
+		"sudoku":     {tcp(`{"type":"sudoku","settings":{"password":"pass1"}}`), tcp(`{"type":"sudoku","settings":{"password":"pass2"}}`)},
+		"xmc":        {tcp(`{"type":"xmc","settings":{"password":"pass1"}}`), tcp(`{"type":"xmc","settings":{"password":"pass2"}}`)},
 	} {
 		a, b := pastedIdentityOf(t, pair[0]), pastedIdentityOf(t, pair[1])
 		if a.Strong == b.Strong || a.Endpoint != b.Endpoint {
@@ -465,19 +524,41 @@ func TestEvasionOptionsAreIdentity(t *testing.T) {
 	}
 }
 
-// A stored server's digest is its reference, so one that uses nothing new keeps the digest it was stored under.
+// A stored server's digest is its reference. Schema 21 installs clean, so these are the digests it
+// stores; a change to them is a change of schema.
 func TestIdentityWithoutEvasionOptionsIsUnchanged(t *testing.T) {
 	for _, c := range []struct{ body, strong, endpoint string }{
 		{"vless://" + linkUUID + "@de1.example.net:443?type=tcp&security=reality&sni=www.example.com&pbk=" + realityKey + "&sid=6ba85179e30d4fc2&fp=chrome&flow=xtls-rprx-vision#DE",
-			"aceeeec26f75f89820e2471c8f434fcebf7efc37ac781d384dd5a501337f4130", "be84130f373b2c47b673738e77e2c4952b4234207b96c54d695cc87b1cb3bd5b"},
+			"71fb497d76c3c630b992cbaa35caa9c80371333cac0a69993232421007a4aa12", "68a7dd2c58c30da5192ec315f875816ff189750815d740b6ad934c64bfc4c6ce"},
 		{"trojan://pw@a.example.net:443?type=ws&path=%2Fws&host=cdn.example.net&sni=a.example.net&alpn=h2#T",
-			"c419d7e4641283a5d2786089109b578ef033eae28a26a6c44265f830dab28c1f", "98dd15f66f3c1915a99b14a120ae8adf349d18991a9071f16730ba71b6db77e0"},
+			"ecc28b673f34bcb1b26b3068c014289042833c35d3d63cc6f6c649abe8c6e86b", "7cfbfdf891dd61b7ec97f05466cd25e3a2f1a789db8eef6df4a7871b40a5036f"},
 		{hysteria2Forms["link"],
-			"fcbd40f1b753c29c1af90e633da36102270f5d009c6d001fa59eebe1ab612263", "bdecdccf2938298ed1b98c883187979e107961256e7d23422ad059a3b712aca6"},
+			"4baa7829765932fa0f133110632935fc8496557d7cf55576f182ec0db0ce9c28", "2fe2f6c277a1ed299342160189740f427a125019d38bd6a0d953e1d608da792a"},
 	} {
 		id := identityOf(t, c.body)
 		if hex.EncodeToString(id.Strong[:]) != c.strong || hex.EncodeToString(id.Endpoint[:]) != c.endpoint {
 			t.Errorf("%s: strong %x endpoint %x, want the digests of the build before", c.body, id.Strong, id.Endpoint)
+		}
+	}
+}
+
+// A panel's [Обход] servers: Xray configs over tcp+tls and ws+tls, each fragmenting its TLS hello with
+// an interval the core reads no more. As a feed, both are kept, the interval dropped.
+func TestParseALastdepFeed(t *testing.T) {
+	config := func(remark, stream string) string {
+		return `{"remarks":"` + remark + `","outbounds":[{"tag":"proxy","protocol":"vless","settings":{"vnext":[{"address":"a.example.net","port":443,
+			"users":[{"id":"` + linkUUID + `","encryption":"none"}]}]},"streamSettings":{` + stream + `,"security":"tls","tlsSettings":{"serverName":"a.example.net","fingerprint":"chrome"},
+			"finalmask":{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"100-200","interval":"10-20"}}]}}},
+			{"tag":"direct","protocol":"freedom"},{"tag":"block","protocol":"blackhole"}],"routing":{"rules":[{"outboundTag":"direct","ip":["geoip:private"]}]}}`
+	}
+	doc, err := Parse([]byte(`[`+config("[Обход] TCP", `"network":"tcp"`)+`,`+config("[Обход] WS", `"network":"ws","wsSettings":{"path":"/ws","host":"a.example.net"}`)+`]`), Detect, Limits{})
+	if err != nil || len(doc.Diagnostics()) > 0 || len(doc.Entries()) != 2 {
+		t.Fatalf("err = %v, diagnostics = %+v, %d servers", err, doc.Diagnostics(), len(doc.Entries()))
+	}
+	for _, e := range doc.Entries() {
+		_, hops := e.Server.Closure()
+		if got := settingsOf(hops[0].Transport.FinalMask.TCP); !slices.Equal(got, []string{`fragment {"length":"100-200","packets":"tlshello"}`}) {
+			t.Errorf("%s: masks %v", e.Label, got)
 		}
 	}
 }

@@ -623,7 +623,7 @@ export const View = z.strictObject({
 })
 export type View = z.infer<typeof View>
 
-export const Transport = z.enum(["tcp", "ws", "grpc", "xhttp", "hysteria"])
+export const Transport = z.enum(["tcp", "ws", "grpc", "xhttp", "hysteria", "httpupgrade"])
 export type Transport = z.infer<typeof Transport>
 export const Presence = z.enum(["present", "missing", "tombstone"])
 export type Presence = z.infer<typeof Presence>

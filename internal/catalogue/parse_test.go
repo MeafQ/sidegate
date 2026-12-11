@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"runtime"
 	"slices"
@@ -22,6 +23,7 @@ var protocolNames = map[domain.Protocol]string{
 
 var transportNames = map[domain.TransportKind]string{
 	domain.TCP: "tcp", domain.WebSocket: "ws", domain.GRPC: "grpc", domain.XHTTP: "xhttp", domain.Hysteria: "hysteria",
+	domain.HTTPUpgrade: "httpupgrade",
 }
 
 func describeHop(h domain.Hop) string {
@@ -147,11 +149,11 @@ func TestParsePanelFixtures(t *testing.T) {
 				"🇫🇮 FI Trojan | trojan fi.sb.example.net:443 grpc tls",
 				"SS | ss ss.sb.example.net:8388 tcp none",
 				"Hy2 | hysteria2 hy.sb.example.net:443 hysteria tls",
+				"HTTPUpgrade | vless hu.sb.example.net:443 httpupgrade tls",
 				"🇺🇸 US chained | vless us.sb.example.net:443 tcp tls via socks relay.sb.example.net:1080 tcp none",
 			},
 			diags: []Diagnostic{
 				diag(5, CodeUnsupportedProtocol, "tuic"),
-				diag(6, CodeUnsupportedTransport, "network"),
 			},
 		},
 		{
@@ -359,17 +361,18 @@ func TestParseLinkDiagnostics(t *testing.T) {
 		{"one bad pin in a list", "trojan://pw@a.example.net:443?pcs=391df8c92c99edba0cc2d8a90c533a9e3ef69e7cbe6e6a6adaf1fcfc92ed5d7d,zz#x", CodeMalformedEntry, "pinnedPeerCertSha256"},
 		{"malformed escape", "vless://" + linkUUID + "@a.example.net:443?path=%zz#x", CodeMalformedEntry, "query"},
 		{"missing port", "vless://" + linkUUID + "@a.example.net?security=tls#x", CodeMalformedEntry, "port"},
-		{"httpupgrade", "vless://" + linkUUID + "@a.example.net:443?type=httpupgrade#x", CodeUnsupportedTransport, "network"},
 		{"kcp", "vless://" + linkUUID + "@a.example.net:443?type=kcp#x", CodeUnsupportedTransport, "network"},
 		{"http header obfuscation", "vless://" + linkUUID + "@a.example.net:443?type=tcp&headerType=http#x", CodeUnsupportedOption, "headerType"},
-		{"xhttp extra", "vless://" + linkUUID + "@a.example.net:443?type=xhttp&extra=%7B%22xmux%22%3A%7B%7D%7D#x", CodeUnsupportedOption, "extra"},
 		{"xtls security", "vless://" + linkUUID + "@a.example.net:443?security=xtls#x", CodeUnsupportedSecurity, "security"},
-		{"a fragment with no length", "vless://" + linkUUID + "@a.example.net:443?security=tls&fm=%7B%22tcp%22%3A%5B%7B%22type%22%3A%22fragment%22%7D%5D%7D#x", CodeUnsupportedOption, "fm"},
+		{"xhttp download settings", "vless://" + linkUUID + "@a.example.net:443?type=xhttp&extra=" + url.QueryEscape(`{"downloadSettings":{"address":"10.0.0.1"}}`) + "#x", CodeUnsupportedOption, "downloadSettings"},
+		{"xhttp extra with a sockopt", "vless://" + linkUUID + "@a.example.net:443?type=xhttp&extra=" + url.QueryEscape(`{"xmux":{"sockopt":{"mark":1}}}`) + "#x", CodeUnsupportedOption, "sockopt"},
+		{"xhttp extra that is no JSON", "vless://" + linkUUID + "@a.example.net:443?type=xhttp&extra=%7B#x", CodeUnsupportedOption, "extra"},
+		{"xhttp extra of the wrong kind", "vless://" + linkUUID + "@a.example.net:443?type=xhttp&extra=" + url.QueryEscape(`{"noSSEHeader":"yes"}`) + "#x", CodeUnsupportedOption, "extra"},
 		{"post-quantum reality", "vless://" + linkUUID + "@a.example.net:443?security=reality&pbk=k&sni=s&pqv=abc#x", CodeMalformedEntry, "mldsa65Verify"},
 		{"vless encryption with no key", "vless://" + linkUUID + "@a.example.net:443?encryption=mlkem768x25519plus.native.0rtt.abc#x", CodeUnsupportedOption, "encryption"},
 		{"reality without key", "vless://" + linkUUID + "@a.example.net:443?security=reality&sni=s#x", CodeMalformedEntry, "reality"},
 		{"vision over websocket", "vless://" + linkUUID + "@a.example.net:443?type=ws&security=tls&flow=xtls-rprx-vision#x", CodeInvalidServer, ""},
-		{"vmess alterId", "vmess://eyJhZGQiOiJhLmV4YW1wbGUubmV0IiwicG9ydCI6NDQzLCJpZCI6ImU1ZTVlNWU1LTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDAwMSIsImFpZCI6NjR9", CodeUnsupportedOption, "alterId"},
+		{"reality over httpupgrade", "vless://" + linkUUID + "@a.example.net:443?type=httpupgrade&security=reality&pbk=" + realityKey + "&sni=s#x", CodeInvalidServer, ""},
 		{"stream cipher", "ss://YWVzLTI1Ni1jZmI6cHc@a.example.net:8388#x", CodeUnsupportedCipher, "method"},
 		{"socks link", "socks://dXNlcjpwYXNz@a.example.net:1080#x", CodeUnsupportedProtocol, "socks"},
 		{"unknown scheme", "foobar://a.example.net:1#x", CodeUnsupportedProtocol, "other"},
@@ -705,6 +708,44 @@ func TestParseVMessFormsShareIdentity(t *testing.T) {
 		if e.Identity.Strong != identityOf(t, legacy).Strong {
 			t.Fatalf("base64 link with %q parsed as another server", suffix)
 		}
+	}
+}
+
+// HTTPUpgrade reads alike from each format, with a Host header in any case as its host, and is no
+// WebSocket server.
+func TestParseHTTPUpgradeFormsShareIdentity(t *testing.T) {
+	link := "vless://" + linkUUID + "@a.example.net:443?type=httpupgrade&path=%2Fup&host=cdn.example.net&security=tls&sni=cdn.example.net#u"
+	forms := map[string]string{
+		"link": link,
+		"xray": `{"outbounds":[{"protocol":"vless","settings":{"address":"a.example.net","port":443,"id":"` + linkUUID + `"},
+			"streamSettings":{"network":"httpupgrade","security":"tls","tlsSettings":{"serverName":"cdn.example.net"},
+			"httpupgradeSettings":{"path":"/up","headers":{"host":"cdn.example.net"}}}}]}`,
+		"clash": "proxies:\n  - {name: u, type: vless, server: a.example.net, port: 443, uuid: " + linkUUID +
+			", tls: true, servername: cdn.example.net, network: ws, ws-opts: {path: /up, headers: {Host: cdn.example.net}, v2ray-http-upgrade: true}}\n",
+		"sing-box": `{"outbounds":[{"type":"vless","tag":"u","server":"a.example.net","server_port":443,"uuid":"` + linkUUID + `",
+			"tls":{"enabled":true,"server_name":"cdn.example.net"},"transport":{"type":"httpupgrade","path":"/up","host":"cdn.example.net"}}]}`,
+	}
+	want := identityOf(t, link).Strong
+	for name, body := range forms {
+		e, diags, err := parseOne(t, body)
+		if err != nil || len(diags) > 0 {
+			t.Fatalf("%s: err = %v, diagnostics = %+v", name, err, diags)
+		}
+		_, hops := e.Server.Closure()
+		if tr := hops[0].Transport; tr.Kind != domain.HTTPUpgrade || tr.Path != "/up" || tr.Host != "cdn.example.net" || tr.Headers != nil {
+			t.Errorf("%s: transport = %+v", name, tr)
+		}
+		if e.Identity.Strong != want {
+			t.Errorf("%s: identity differs from the share link's", name)
+		}
+	}
+	if identityOf(t, strings.Replace(link, "type=httpupgrade", "type=ws", 1)).Strong == want {
+		t.Error("an HTTPUpgrade server and a WebSocket one share an identity")
+	}
+	vmess := "vmess://" + base64.StdEncoding.EncodeToString([]byte(`{"v":"2","ps":"v","add":"a.example.net","port":"443","id":"`+
+		linkUUID+`","aid":"0","scy":"auto","net":"httpupgrade","path":"/up","host":"cdn.example.net","tls":"tls","sni":"cdn.example.net"}`))
+	if e, _, err := parseOne(t, vmess); err != nil || e.Server.Kind().Transport != domain.HTTPUpgrade {
+		t.Errorf("vmess: err = %v, kind = %+v", err, e.Server.Kind())
 	}
 }
 

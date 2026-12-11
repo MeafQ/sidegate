@@ -12,7 +12,6 @@ type singBoxOutbound struct {
 	Type, Tag, Server, Detour string
 	ServerPort                flexString `json:"server_port"`
 	UUID, Flow, Security      string
-	AlterID                   flexString `json:"alter_id"`
 	Password, Method, Plugin  string
 	Username                  string
 	Version                   string
@@ -164,10 +163,7 @@ func singBoxHop(o singBoxOutbound) (domain.Hop, error) {
 			return domain.Hop{}, reject(CodeUnsupportedOption, "packet_encoding")
 		}
 		spec, err = newProtocol(domain.VLESS, o.UUID, "", "", o.Flow)
-	case "vmess":
-		if aid := string(o.AlterID); aid != "" && aid != "0" {
-			return domain.Hop{}, reject(CodeUnsupportedOption, "alter_id")
-		}
+	case "vmess": // Xray v26 has no alterId: every VMess user is AEAD.
 		spec, err = newProtocol(domain.VMess, o.UUID, "", vmessCipher(o.Security), "")
 	case "trojan":
 		spec, err = newProtocol(domain.Trojan, o.Password, "", "", "")
@@ -213,10 +209,13 @@ func singBoxHop(o singBoxOutbound) (domain.Hop, error) {
 		return domain.Hop{}, err
 	}
 	tr := transportOptions{network: network, path: o.Transport.Path, service: o.Transport.ServiceName, salamander: salamander}
+	if strings.EqualFold(network, "httpupgrade") {
+		tr.host = o.Transport.Host // Its own field, which wins over a Host header.
+	}
 	for name, values := range o.Transport.Headers {
 		switch {
 		case name == "Host" && len(values) > 0:
-			tr.host = values[0]
+			tr.host = orDefault(tr.host, values[0])
 		case len(values) == 1:
 			if tr.headers == nil {
 				tr.headers = map[string]string{}

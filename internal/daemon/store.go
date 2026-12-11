@@ -23,7 +23,7 @@ import (
 	"sidegate/internal/fetch"
 )
 
-const stateSchemaVersion = 20
+const stateSchemaVersion = 21
 
 const stateSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;

@@ -133,7 +133,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 | Категория | Поддержка |
 | --- | --- |
-| **Протоколы** | VLESS (Reality + `mldsa65Verify`, XHTTP, ECH, VLESS encryption, TCP-фрагментация), VMess, Trojan, Shadowsocks, Hysteria2 (`finalmask` / Salamander), SOCKS, HTTP |
+| **Протоколы** | VLESS (Reality + `mldsa65Verify`, XHTTP с `extra`, ECH, VLESS encryption), VMess, Trojan, Shadowsocks, Hysteria2 (Salamander, `quicParams`), SOCKS, HTTP |
+| **Xray `finalmask`** | TCP: `fragment`, `sudoku`, `xmc`; UDP: `salamander`, `sudoku`, `noise`, `udphop`; `header-custom` — только во вставленном тексте |
 | **Подписки** | Ссылки (base64 и текст), Xray JSON, sing-box JSON, Clash / Mihomo YAML, SIP008 |
 | **Списки правил** | Домены и IPv4 CIDR (текст / Xray), `geosite.dat` / `geoip.dat`, Clash / Mihomo YAML, Surge, sing-box JSON, AdGuard, hosts, профили маршрутизации (JSON) |
 
@@ -141,7 +142,12 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 ## Ограничения
 
-- **Только IPv4.** IPv6-трафик устройств продолжает идти через WAN.
+- **Только IPv4.** IPv6-трафик устройств продолжает идти через WAN. Вставленные и загружаемые списки правил пропускают IPv6-записи.
+- **Без QUIC и ping через VPN-клиент.** UDP/443 и ICMP на слотах VPN-клиентов отбрасываются; браузеры переходят на TCP.
+- **Напрямую — тоже через Xray.** Выход **Напрямую** идёт в WAN, но через Xray шлюза, а не в обход него.
+- **Шлюз загружает всё через WAN.** Подписки, списки правил и обновления скачиваются напрямую через WAN, а не через прокси.
+- **После обновления прошивки нужна переустановка по SSH.** Обновление UniFi OS может остановить sidegate, пока вы не [зарегистрируете его заново](docs/operate.ru.md#после-обновления-прошивки-unifi-os) по SSH.
+- **Только автономные шлюзы.** Шлюзы, управляемые внешним контроллером UniFi Network или Cloud Key, не поддерживаются.
 - **Лимит 8 VPN-клиентов.** Это ограничение самого UniFi (учитываются и отключённые клиенты). Клиент UniFi OS работает отдельно и в этот лимит не входит.
 - **Доступ только для админов.** Владельцы и суперадминистраторы UniFi OS получают полный доступ, включая обновления; остальным ролям доступ закрыт.
 

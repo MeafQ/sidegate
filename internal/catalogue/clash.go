@@ -19,7 +19,6 @@ type clashProxy struct {
 	UUID              string           `yaml:"uuid"`
 	Flow              string           `yaml:"flow"`
 	Cipher            string           `yaml:"cipher"`
-	AlterID           string           `yaml:"alterId"`
 	Password          string           `yaml:"password"`
 	Username          string           `yaml:"username"`
 	TLS               bool             `yaml:"tls"`
@@ -49,6 +48,8 @@ type clashHTTPOpts struct {
 	Host    string            `yaml:"host"`
 	Mode    string            `yaml:"mode"`
 	Headers map[string]string `yaml:"headers"`
+	// ws-opts only: mihomo's spelling of HTTPUpgrade, a WebSocket's handshake without its framing.
+	V2RayHTTPUpgrade bool `yaml:"v2ray-http-upgrade"`
 }
 
 type clashGRPCOpts struct {
@@ -234,10 +235,7 @@ func clashHop(p clashProxy) (domain.Hop, error) {
 	switch strings.ToLower(p.Type) {
 	case "vless":
 		spec, err = newVLESS(p.UUID, p.Flow, p.Encryption)
-	case "vmess":
-		if aid := strings.TrimSpace(p.AlterID); aid != "" && aid != "0" {
-			return domain.Hop{}, reject(CodeUnsupportedOption, "alterId")
-		}
+	case "vmess": // Xray v26 has no alterId: every VMess user is AEAD.
 		spec, err = newProtocol(domain.VMess, p.UUID, "", vmessCipher(p.Cipher), "")
 	case "trojan":
 		security, serverName = "tls", p.SNI
@@ -288,6 +286,9 @@ func clashHop(p clashProxy) (domain.Hop, error) {
 	switch strings.ToLower(p.Network) {
 	case "ws":
 		tr.path, tr.headers = p.WSOpts.Path, p.WSOpts.Headers
+		if p.WSOpts.V2RayHTTPUpgrade {
+			tr.network = "httpupgrade"
+		}
 	case "grpc":
 		tr.service = p.GRPCOpts.ServiceName
 	case "xhttp":

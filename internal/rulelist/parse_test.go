@@ -137,7 +137,12 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 	} {
 		text := "# list\n\nexample.com\n" + c.entry + "\n1.1.1.1\n"
 		var line LineError
-		if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 4, Fault: c.fault}) {
+		if c.fault == IPv6 {
+			// Pasted text skips and counts an IPv6 line, as a remote list does.
+			if p, err := Parse(text, true); err != nil || p.Skipped != 1 || len(p.Domains) != 1 || len(p.IPs) != 1 {
+				t.Errorf("pasted %q: %+v, %v", c.entry, p, err)
+			}
+		} else if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 4, Fault: c.fault}) {
 			t.Errorf("pasted %q: %v", c.entry, err)
 		}
 		p, err := Parse(text, false)
@@ -149,7 +154,7 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 
 // The page shows these words as they are.
 func TestALineErrorsWords(t *testing.T) {
-	for fault, want := range map[Fault]string{Invalid: "Invalid entry on line 3", Private: "Private IP range on line 3", IPv6: "IPv6 is not supported on line 3"} {
+	for fault, want := range map[Fault]string{Invalid: "Invalid entry on line 3", Private: "Private IP range on line 3", Conditional: "Unsupported rule condition on line 3"} {
 		if got := (LineError{Line: 3, Fault: fault}).Error(); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
@@ -253,8 +258,11 @@ func TestParseReadsCommunityFormats(t *testing.T) {
 	t.Run("surge ipv6 and unsupported comma rules", func(t *testing.T) {
 		text := "DOMAIN-SUFFIX,ok.example\nIP-CIDR6,2001:db8::/32,no-resolve\nDOMAIN-KEYWORD,google\nPROCESS-NAME,curl\n||bad.example^$third-party\n"
 		var line LineError
-		if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 2, Fault: IPv6}) {
+		if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 3, Fault: Invalid}) {
 			t.Errorf("strict: %v", err)
+		}
+		if p, err := Parse("DOMAIN-SUFFIX,ok.example\nIP-CIDR6,2001:db8::/32,no-resolve\n", true); err != nil || p.Skipped != 1 || len(p.Domains) != 1 {
+			t.Errorf("strict, an IPv6 rule alone: %+v, %v", p, err)
 		}
 		p, err := Parse(text, false)
 		if err != nil || !slices.Equal(p.Domains, []string{"domain:ok.example"}) || p.Skipped != 4 {
@@ -403,5 +411,26 @@ func TestAnEntryReadsAsAPastedLine(t *testing.T) {
 	}
 	if Canonical("example.com") {
 		t.Error("a bare name is no canonical entry")
+	}
+}
+
+// Pasted text skips and counts IPv6 entries in every format, as a remote list does; text of nothing
+// else holds no entry. A single entry, a rule's own or a match's, is still refused for one.
+func TestPastedTextSkipsIPv6(t *testing.T) {
+	for name, text := range map[string]string{
+		"plain":    "full:example.com\n2001:db8::/32\n",
+		"surge":    "DOMAIN,example.com\nIP-CIDR6,2001:db8::/32\n",
+		"sing-box": `{"version":2,"rules":[{"domain":["example.com"],"ip_cidr":["2001:db8::/32"]}]}`,
+	} {
+		p, err := Parse(text, true)
+		if err != nil || p.Skipped != 1 || !slices.Equal(p.Domains, []string{"full:example.com"}) {
+			t.Errorf("%s: %+v, %v", name, p, err)
+		}
+	}
+	if _, err := Parse("2001:db8::/32\n::1\n", true); !errors.Is(err, ErrNoEntries) {
+		t.Errorf("IPv6 alone: %v, want %v", err, ErrNoEntries)
+	}
+	if _, fault := ParseEntry("2001:db8::/32"); fault != IPv6 {
+		t.Errorf("a single IPv6 entry: fault %v, want %v", fault, IPv6)
 	}
 }

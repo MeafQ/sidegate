@@ -1,66 +1,196 @@
 package domain
 
 import (
+	"encoding/hex"
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
 
-// A finalmask reshapes a hop's bytes below its transport and TLS. The rules here are the ones
-// Xray v26.10.31 builds its config under (infra/conf/transport_finalmask.go), with bounds of our own
-// on what a feed may make a server carry. A value they accept is one the core loads.
+// A finalmask reshapes a hop's bytes below its transport and TLS. Its masks are the ones Xray
+// v26.10.31 builds (infra/conf/transport_finalmask.go) that a server may carry, each kept as the
+// canonical JSON of its settings: the catalogue reads every field the core knows in its own
+// spelling and drops the rest, as the core does. What the core's build checks it is left to check.
+// What is held here is what the core needs to load the hop at all, and what makes it a hop: the
+// layers each mask sits on and how many there are.
 
 const (
-	// MaxTCPMasks bounds one hop's TCP masks, in the order the core applies them: the last one
-	// is closest to the wire.
-	MaxTCPMasks = 4
-
-	maxMaskList     = 16 // Entries of any list inside a mask.
-	maxCustomPacket = 4096
-	maxCustomRand   = 4096
+	// MaxMasks bounds each of a hop's TCP and UDP mask lists, in the order the core applies them:
+	// the last one is closest to the wire.
+	MaxMasks = 8
+	// MaxMaskSettings bounds one mask's canonical settings, and an XHTTP hop's extra.
+	MaxMaskSettings = 64 << 10
 )
 
-// The TCP masks a server may carry.
+// The masks a server may carry.
 const (
 	MaskFragment     = "fragment"
-	MaskHeaderCustom = "header-custom"
+	MaskHeaderCustom = "header-custom" // Pasted text only.
+	MaskSudoku       = "sudoku"
+	MaskXMC          = "xmc" // One a hop.
+	MaskSalamander   = "salamander"
+	MaskNoise        = "noise"
+	MaskUDPHop       = "udphop"
 )
 
-// TCPMask sets the one field its Type names.
-type TCPMask struct {
-	Type         string
-	Fragment     *FragmentMask
-	HeaderCustom *HeaderCustomTCP
+// What a mask may make the core hold or send, which its config test leaves unbounded.
+const (
+	// MaxHopPorts bounds the ports a udphop mask's remotePorts holds: the core keeps each port of
+	// each range in a list of its own (common/net PortList.Ports).
+	MaxHopPorts = 65535
+	// MaxNoisePacket bounds the bytes one noise item makes the core build for each packet.
+	MaxNoisePacket = 4096
+)
+
+// HopPorts counts the ports of a udphop mask's remotePorts as Xray's PortList reads it: a number, or
+// a string of ports and ranges split by commas (infra/conf/common.go). v is a canonical value, a
+// json.Number or a string. ok is false for a port outside 1-65535, a range that runs backwards, a port
+// read from the core's environment, or over MaxHopPorts in all, a port counted once for each time a
+// range holds it.
+func HopPorts(v any) (ports int, ok bool) {
+	port := func(s string, json bool) (uint64, bool) {
+		if json && strings.HasPrefix(s, "0") { // Zero, or a leading zero no JSON number has.
+			return 0, false
+		}
+		n, err := strconv.ParseUint(s, 10, 32)
+		return n, err == nil && n >= 1 && n <= 65535
+	}
+	switch v := v.(type) {
+	case json.Number:
+		_, ok := port(string(v), true)
+		return 1, ok
+	case string:
+		for _, part := range strings.Split(v, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			if strings.Contains(strings.ToLower(part), "env:") {
+				return 0, false
+			}
+			from, to, ranged := strings.Cut(part, "-")
+			first, ok1 := port(from, !ranged)
+			last := first
+			ok2 := true
+			if ranged {
+				last, ok2 = port(to, false)
+			}
+			if !ok1 || !ok2 || first > last {
+				return 0, false
+			}
+			if ports += int(last - first + 1); ports > MaxHopPorts {
+				return 0, false
+			}
+		}
+		return ports, true
+	}
+	return 0, false
 }
 
-// FragmentMask splits what the client writes into segments. A range is "n" or "a-b", in bytes or
-// milliseconds. Lengths and Delays give each segment its own, and win over Length and Delay.
-type FragmentMask struct {
-	Packets         string // "" is every write, "tlshello" the TLS hello, and a range those writes by number.
-	Length, Delay   string
-	Lengths, Delays []string
-	MaxSplit        string
+var noiseExp = regexp.MustCompile(`<\s*([a-z]+)(?:\s+([^>]*?))?\s*>`)
+
+// NoiseExpSize is the most bytes a noise item of type exp builds for a packet, its packet read as Xray
+// reads it (infra/conf/transport_finalmask.go parseNoiseExp): segments in angle brackets, <b hex>
+// bytes, <r n>, <rc n> and <rd n> random bytes of a size or a range of them, each at most 65535, <t>
+// and <c> four bytes and <n> eight. ok is false for one the core refuses.
+func NoiseExpSize(exp string) (size int, ok bool) {
+	last, segments := 0, 0
+	for _, m := range noiseExp.FindAllStringSubmatchIndex(exp, -1) {
+		if strings.TrimSpace(exp[last:m[0]]) != "" {
+			return 0, false
+		}
+		last = m[1]
+		key, arg := exp[m[2]:m[3]], ""
+		if m[4] >= 0 {
+			arg = exp[m[4]:m[5]]
+		}
+		n, ok := noiseSegment(key, arg)
+		if !ok {
+			return 0, false
+		}
+		size += n
+		segments++
+	}
+	return size, segments > 0 && strings.TrimSpace(exp[last:]) == ""
 }
 
-// HeaderCustomTCP is the bytes each side exchanges before the stream, as sequences of items.
-type HeaderCustomTCP struct {
-	Clients, Servers, Errors [][]CustomTCPItem
+// noiseSegment is the most bytes one segment of an exp packet builds, as buildNoiseSegment reads it.
+func noiseSegment(key, arg string) (int, bool) {
+	switch key {
+	case "b":
+		digits := strings.Join(strings.Fields(arg), "")
+		digits = strings.TrimPrefix(strings.TrimPrefix(digits, "0x"), "0X")
+		b, err := hex.DecodeString(digits)
+		return len(b), err == nil && len(b) > 0
+	case "r", "rc", "rd":
+		// ParseRangeString: a number, or two split by the first dash; one led by a dash is negative.
+		lo, hi, ranged := strings.Cut(arg, "-")
+		if !ranged {
+			hi = lo
+		}
+		l, err1 := strconv.Atoi(lo)
+		h, err2 := strconv.Atoi(hi)
+		return h, arg != "" && err1 == nil && err2 == nil && l >= 0 && l <= h && h <= 65535
+	case "t", "c":
+		return 4, arg == ""
+	case "n":
+		return 8, arg == ""
+	}
+	return 0, false
 }
 
-// CustomTCPItem is one of random bytes, a fixed packet or a captured value sent again, after a
-// delay. An item may be a delay alone.
-type CustomTCPItem struct {
-	Delay     string
-	Rand      int32
-	RandRange string // Of each random byte. Empty is 0-255.
-	Capture   string
-	Reuse     string
-	Packet    []byte
+var (
+	tcpMasks = []string{MaskFragment, MaskHeaderCustom, MaskSudoku, MaskXMC}
+	udpMasks = []string{MaskSalamander, MaskSudoku, MaskNoise, MaskUDPHop, MaskHeaderCustom}
+)
+
+// FinalMask is a hop's finalmask. TCP masks shape every hop with a TCP stream, UDP masks and the QUIC
+// parameters a Hysteria hop and an XHTTP one, which may run over HTTP/3.
+type FinalMask struct {
+	TCP, UDP []Mask
+	Quic     *QuicParams
 }
 
-// QuicParams tune a Hysteria hop's QUIC connection. Zero is the core's default. Xray's debug
-// switch has no field: it sets environment variables for the whole core, and no feed may.
+func (f FinalMask) IsZero() bool { return len(f.TCP) == 0 && len(f.UDP) == 0 && f.Quic == nil }
+
+// Mask is one layer of a finalmask: its type, lowercase as the core reads it, and its settings.
+type Mask struct {
+	Type     string
+	Settings Canonical
+}
+
+// String names the mask's type alone: its settings may hold a password.
+func (m Mask) String() string { return m.Type + " [redacted]" }
+
+// Password is the password a salamander, sudoku or xmc mask keys its bytes with, the way a protocol's
+// credential is a secret. Every other mask has none.
+func (m Mask) Password() Secret {
+	if !slices.Contains(passwordMasks, m.Type) {
+		return Secret{}
+	}
+	var s struct {
+		Password string `json:"password"`
+	}
+	_ = json.Unmarshal([]byte(m.Settings.json), &s)
+	return NewSecret(s.Password)
+}
+
+var passwordMasks = []string{MaskSalamander, MaskSudoku, MaskXMC}
+
+// Canonical is a JSON object in canonical form: the fields the core reads, in its spelling, with
+// sorted keys. It may hold a password, so like Secret it has no exported field, and encoding/json
+// writes {} and fmt the redaction. Only storage, identity and the renderer call Reveal.
+type Canonical struct{ json string }
+
+func NewCanonical(object string) Canonical { return Canonical{json: object} }
+func (c Canonical) Reveal() string         { return c.json }
+func (c Canonical) String() string         { return "[redacted]" }
+func (c Canonical) IsZero() bool           { return c.json == "" }
+
+// QuicParams tune a hop's QUIC connection. Zero is the core's default. Xray's debug switch has no
+// field: it sets environment variables for the whole core, and no feed may.
 type QuicParams struct {
 	Congestion                    string
 	BBRProfile                    string
@@ -79,129 +209,51 @@ type QuicParams struct {
 	MaxIncomingStreams            int64
 }
 
-func (m TCPMask) Valid() bool {
-	switch m.Type {
-	case MaskFragment:
-		return m.Fragment != nil && m.HeaderCustom == nil && m.Fragment.valid()
-	case MaskHeaderCustom:
-		return m.HeaderCustom != nil && m.Fragment == nil && m.HeaderCustom.valid()
-	}
-	return false
+// Fits reports whether a hop of kind has every layer f shapes: Hysteria has no TCP, and only Hysteria
+// and XHTTP, over HTTP/3, run over QUIC.
+func (f FinalMask) Fits(kind TransportKind) bool {
+	quic := kind == Hysteria || kind == XHTTP
+	return !(kind == Hysteria && len(f.TCP) > 0 || !quic && (len(f.UDP) > 0 || f.Quic != nil))
 }
 
-func (f FragmentMask) valid() bool {
-	if f.Packets != "" && f.Packets != "tlshello" {
-		if first, _, ok := maskRange(f.Packets); !ok || first == 0 {
-			return false
-		}
-	}
-	for _, r := range []string{f.Length, f.Delay, f.MaxSplit} {
-		if !optionalRange(r) {
-			return false
-		}
-	}
-	if len(f.Lengths) > maxMaskList || len(f.Delays) > maxMaskList {
+// valid reports whether f fits a hop of kind, each mask a known type with an object of settings,
+// within MaxMasks a layer and one xmc.
+func (f FinalMask) valid(kind TransportKind) bool {
+	if !f.Fits(kind) {
 		return false
 	}
-	for _, r := range slices.Concat(f.Lengths, f.Delays) {
-		if _, _, ok := maskRange(r); !ok {
+	xmc := 0
+	for _, layer := range []struct {
+		masks []Mask
+		types []string
+	}{{f.TCP, tcpMasks}, {f.UDP, udpMasks}} {
+		if len(layer.masks) > MaxMasks {
 			return false
 		}
-	}
-	last := f.Length
-	if len(f.Lengths) > 0 {
-		last = f.Lengths[len(f.Lengths)-1]
-	}
-	shortest, _, ok := maskRange(last)
-	return ok && shortest > 0 // The last length repeats to the end, and a zero one would never get there.
-}
-
-func (c HeaderCustomTCP) valid() bool {
-	if len(c.Clients)+len(c.Servers)+len(c.Errors) == 0 {
-		return false
-	}
-	for _, sequences := range [][][]CustomTCPItem{c.Clients, c.Servers, c.Errors} {
-		if len(sequences) > maxMaskList {
-			return false
-		}
-		for _, items := range sequences {
-			if len(items) > maxMaskList || slices.ContainsFunc(items, func(i CustomTCPItem) bool { return !i.valid() }) {
+		for _, m := range layer.masks {
+			if !slices.Contains(layer.types, m.Type) || !m.Settings.object() {
 				return false
+			}
+			if m.Type == MaskXMC {
+				xmc++
 			}
 		}
 	}
-	return true
+	return xmc <= 1
 }
 
-var customVariable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-func (i CustomTCPItem) valid() bool {
-	for _, name := range []string{i.Capture, i.Reuse} {
-		if name != "" && !customVariable.MatchString(name) {
-			return false
-		}
-	}
-	if !optionalRange(i.Delay) || i.Rand < 0 || i.Rand > maxCustomRand || len(i.Packet) > maxCustomPacket {
-		return false
-	}
-	if i.RandRange != "" {
-		if _, last, ok := maskRange(i.RandRange); !ok || last > 255 || i.Rand == 0 {
-			return false
-		}
-	}
-	kinds := 0
-	for _, set := range []bool{i.Rand > 0, len(i.Packet) > 0, i.Reuse != ""} {
-		if set {
-			kinds++
-		}
-	}
-	return kinds == 1 || kinds == 0 && i.Capture == "" && i.Delay != ""
+// object reports whether c is a JSON object within MaxMaskSettings.
+func (c Canonical) object() bool {
+	return len(c.json) >= 2 && len(c.json) <= MaxMaskSettings && c.json[0] == '{' && json.Valid([]byte(c.json))
 }
 
-func optionalRange(s string) bool {
-	_, _, ok := maskRange(s)
-	return s == "" || ok
-}
-
-// maskRange reads "n" or "a-b" with 0 <= a <= b, within what the core holds in an int32.
-func maskRange(s string) (first, last int32, ok bool) {
-	a, b, isRange := strings.Cut(s, "-")
-	if !isRange {
-		b = a
+func (f FinalMask) clone() FinalMask {
+	f.TCP, f.UDP = slices.Clone(f.TCP), slices.Clone(f.UDP)
+	if f.Quic != nil {
+		q := *f.Quic
+		f.Quic = &q
 	}
-	lo, err1 := strconv.ParseUint(a, 10, 31)
-	hi, err2 := strconv.ParseUint(b, 10, 31)
-	return int32(lo), int32(hi), err1 == nil && err2 == nil && lo <= hi
-}
-
-const (
-	minBrutal        = 65536 // Bytes per second.
-	minReceiveWindow = 16384
-)
-
-func (q QuicParams) Valid() bool {
-	if !slices.Contains([]string{"", "brutal", "reno", "bbr", "force-brutal"}, q.Congestion) ||
-		!slices.Contains([]string{"", "conservative", "standard", "aggressive"}, q.BBRProfile) {
-		return false
-	}
-	for _, b := range []string{q.BrutalUp, q.BrutalDown} {
-		if b == "" {
-			continue
-		}
-		if rate, ok := Bandwidth(b); !ok || rate < minBrutal {
-			return false
-		}
-	}
-	if q.Congestion == "force-brutal" && q.BrutalUp == "" {
-		return false
-	}
-	for _, w := range []uint64{q.InitStreamReceiveWindow, q.MaxStreamReceiveWindow, q.InitConnectionReceiveWindow, q.MaxConnectionReceiveWindow} {
-		if w != 0 && w < minReceiveWindow {
-			return false
-		}
-	}
-	within := func(v, low, high int64) bool { return v == 0 || v >= low && v <= high }
-	return within(q.MaxIdleTimeout, 4, 120) && within(q.KeepAlivePeriod, 2, 60) && (q.MaxIncomingStreams == 0 || q.MaxIncomingStreams >= 8)
+	return f
 }
 
 var (
@@ -225,27 +277,4 @@ func Bandwidth(s string) (bytesPerSecond uint64, ok bool) {
 		return 0, false
 	}
 	return uint64(bits) / 8, true
-}
-
-func (m TCPMask) clone() TCPMask {
-	if m.Fragment != nil {
-		f := *m.Fragment
-		f.Lengths, f.Delays = slices.Clone(f.Lengths), slices.Clone(f.Delays)
-		m.Fragment = &f
-	}
-	if m.HeaderCustom != nil {
-		c := *m.HeaderCustom
-		for _, list := range []*[][]CustomTCPItem{&c.Clients, &c.Servers, &c.Errors} {
-			*list = slices.Clone(*list)
-			for s, items := range *list {
-				items = slices.Clone(items)
-				for i := range items {
-					items[i].Packet = slices.Clone(items[i].Packet)
-				}
-				(*list)[s] = items
-			}
-		}
-		m.HeaderCustom = &c
-	}
-	return m
 }

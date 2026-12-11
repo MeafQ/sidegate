@@ -14,16 +14,16 @@ import (
 )
 
 var hysteria2Forms = map[string]string{
-	"link": "hysteria2://p%40ss@hy.example.net:8443/?sni=hy.example.net&alpn=h3&obfs=salamander&obfs-password=ob#HY",
-	"hy2":  "hy2://p%40ss@hy.example.net:8443?sni=hy.example.net&alpn=h3&obfs=salamander&obfs-password=ob#HY",
+	"link": "hysteria2://p%40ss@hy.example.net:8443/?sni=hy.example.net&alpn=h3&obfs=salamander&obfs-password=obfs#HY",
+	"hy2":  "hy2://p%40ss@hy.example.net:8443?sni=hy.example.net&alpn=h3&obfs=salamander&obfs-password=obfs#HY",
 	"xray": `{"outbounds":[{"tag":"HY","protocol":"hysteria","settings":{"version":2,"address":"hy.example.net","port":8443},
 		"streamSettings":{"network":"hysteria","security":"tls","tlsSettings":{"serverName":"hy.example.net","alpn":["h3"]},
-		"hysteriaSettings":{"version":2,"auth":"p@ss"},"finalmask":{"udp":[{"type":"salamander","settings":{"password":"ob"}}]}}}]}`,
+		"hysteriaSettings":{"version":2,"auth":"p@ss"},"finalmask":{"udp":[{"type":"salamander","settings":{"password":"obfs"}}]}}}]}`,
 	"sing-box": `{"outbounds":[{"type":"hysteria2","tag":"HY","server":"hy.example.net","server_port":8443,"password":"p@ss",
-		"up_mbps":100,"down_mbps":500,"obfs":{"type":"salamander","password":"ob"},
+		"up_mbps":100,"down_mbps":500,"obfs":{"type":"salamander","password":"obfs"},
 		"tls":{"enabled":true,"server_name":"hy.example.net","alpn":["h3"]}}]}`,
 	"clash": "proxies:\n- {name: HY, type: hysteria2, server: hy.example.net, port: 8443, password: p@ss, up: 100, down: 500,\n" +
-		"   sni: hy.example.net, alpn: [h3], obfs: salamander, obfs-password: ob}\n",
+		"   sni: hy.example.net, alpn: [h3], obfs: salamander, obfs-password: obfs}\n",
 }
 
 func TestParseHysteria2(t *testing.T) {
@@ -40,8 +40,9 @@ func TestParseHysteria2(t *testing.T) {
 			if e.Label != "HY" || p != domain.Hysteria2 || auth.Reveal() != "p@ss" || h.Endpoint != (domain.Endpoint{Host: "hy.example.net", Port: 8443}) {
 				t.Errorf("entry = %q %v %q %+v", e.Label, p, auth.Reveal(), h.Endpoint)
 			}
-			if h.Transport.Kind != domain.Hysteria || h.Transport.Salamander.Reveal() != "ob" {
-				t.Errorf("transport = %v, salamander %q", h.Transport.Kind, h.Transport.Salamander.Reveal())
+			if udp := h.Transport.FinalMask.UDP; h.Transport.Kind != domain.Hysteria || len(udp) != 1 ||
+				udp[0].Type != domain.MaskSalamander || udp[0].Settings.Reveal() != `{"password":"obfs"}` {
+				t.Errorf("transport = %v, udp masks %+v", h.Transport.Kind, udp)
 			}
 			if !h.TLS.Enabled || h.TLS.ServerName != "hy.example.net" || !slices.Equal(h.TLS.ALPN, []string{"h3"}) {
 				t.Errorf("tls = %+v", h.TLS)
@@ -67,7 +68,8 @@ func TestParseHysteria2Diagnostics(t *testing.T) {
 		{"pin with verification on", strings.Replace(link, "#HY", "&pinSHA256="+strings.Repeat("ab", 32)+"#HY", 1), CodeUnsupportedOption, "pinSHA256"},
 		{"hysteria v1 link", "hysteria://hy.example.net:443?auth=x#v1", CodeUnsupportedProtocol, "hysteria"},
 		{"xray hysteria v1", strings.Replace(hysteria2Forms["xray"], `"version":2,"address"`, `"version":1,"address"`, 1), CodeUnsupportedOption, "version"},
-		{"xray salamander packet size", strings.Replace(hysteria2Forms["xray"], `"password":"ob"`, `"password":"ob","packetSize":"512-1200"`, 1), CodeUnsupportedOption, "finalmask"},
+		{"a short obfs password", strings.Replace(link, "obfs-password=obfs", "obfs-password=ob", 1), CodeUnsupportedOption, "finalmask.salamander"},
+		{"xray salamander with a short password", strings.Replace(hysteria2Forms["xray"], `"password":"obfs"`, `"password":"ob"`, 1), CodeUnsupportedOption, "finalmask.salamander"},
 		{"sing-box port hopping", strings.Replace(hysteria2Forms["sing-box"], `"server_port":8443`, `"server_ports":["20000:30000"]`, 1), CodeUnsupportedOption, "server_ports"},
 		{"sing-box hysteria v1 with a string obfs", `{"outbounds":[{"type":"hysteria","tag":"v1","server":"hy.example.net","server_port":443,"obfs":"xplus"}]}`, CodeUnsupportedProtocol, "hysteria"},
 		{"clash port hopping", strings.Replace(hysteria2Forms["clash"], "port: 8443", "port: 8443, ports: 20000-30000", 1), CodeUnsupportedOption, "ports"},
@@ -97,10 +99,12 @@ func hysteria2Outbound(h domain.Hop) map[string]any {
 		"network": "hysteria", "security": "tls", "tlsSettings": tls,
 		"hysteriaSettings": map[string]any{"version": 2, "auth": auth.Reveal()},
 	}
-	if !h.Transport.Salamander.IsZero() {
-		stream["finalmask"] = map[string]any{"udp": []any{map[string]any{
-			"type": "salamander", "settings": map[string]any{"password": h.Transport.Salamander.Reveal()},
-		}}}
+	if udp := h.Transport.FinalMask.UDP; len(udp) > 0 {
+		masks := []any{}
+		for _, m := range udp {
+			masks = append(masks, map[string]any{"type": m.Type, "settings": json.RawMessage(m.Settings.Reveal())})
+		}
+		stream["finalmask"] = map[string]any{"udp": masks}
 	}
 	return map[string]any{
 		"tag": "proxy", "protocol": "hysteria", "streamSettings": stream,

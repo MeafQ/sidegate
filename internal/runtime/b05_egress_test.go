@@ -137,7 +137,7 @@ func TestB05SpiderXRendersItsPathAlone(t *testing.T) {
 			if got := hops[0].TLS.Reality.SpiderX; got != c.parsed {
 				t.Fatalf("parsed spiderX %q, want %q kept as given", got, c.parsed)
 			}
-			stream, err := renderStream(hops[0])
+			stream, err := renderStream(hops[0], true)
 			if err != nil {
 				t.Fatal(err)
 			}

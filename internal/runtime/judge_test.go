@@ -132,3 +132,117 @@ func TestACancelledJudgmentKeepsWhatItLearned(t *testing.T) {
 		t.Errorf("%d core runs, want none after the stop", got)
 	}
 }
+
+// The core builds a mask with a panic on any error, so a server can crash a config test instead of
+// failing it. A crash, a kill or a refusal splits the batch alike, and only the server that crashes the
+// test alone, and again once a config with no server passes, is refused.
+func TestACrashingServerIsBisectedAndRefusedAlone(t *testing.T) {
+	for _, tc := range []struct{ name, script string }{
+		{"a panic", `payload=$(cat); case "$payload" in *bad-secret*) echo "panic: mask" >&2; exit 2;; esac`},
+		{"a kill", `payload=$(cat); case "$payload" in *bad-secret*) kill -9 $$;; esac`},
+		{"a crash beside a refusal", `payload=$(cat); case "$payload" in *bad-secret*) exit 2;; *other-bad*) echo "Failed: other"; exit 23;; esac`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x, calls := scriptedCore(t, tc.script)
+			refs, servers := judgedServers(t, 32, 9)
+			servers[refs[20]] = ssServer(t, "other-bad")
+			if learned, err := x.judge(context.Background(), servers); err != nil || !learned {
+				t.Fatalf("learned %v, err %v", learned, err)
+			}
+			book := x.current()
+			for i, ref := range refs {
+				want := verdictAccepted
+				if i == 9 || i == 20 && strings.Contains(tc.script, "other-bad") {
+					want = verdictRefused
+				}
+				if got := book.of[ref]; got.state != want || strings.Contains(got.reason, "bad-secret") {
+					t.Errorf("%s: %+v, want state %d without the key", ref.Lineage, got, want)
+				}
+			}
+			if book.err != nil {
+				t.Errorf("published error %v", book.err)
+			}
+			if got := coreRuns(t, calls); got > 2*5+2+2*5 {
+				t.Errorf("%d core runs, want a logarithm of the batch", got)
+			}
+		})
+	}
+}
+
+// A binary that fails every config, one with no server too, refuses nothing: the job fails, and every
+// server stays pending.
+func TestABrokenCoreFailsTheJobRatherThanRefusingEveryServer(t *testing.T) {
+	x, calls := scriptedCore(t, `exit 2`)
+	refs, servers := judgedServers(t, 16)
+	learned, err := x.judge(context.Background(), servers)
+	if err == nil || learned {
+		t.Fatalf("learned %v, err %v, want the job failed", learned, err)
+	}
+	book := x.current()
+	for _, ref := range refs {
+		if got := book.of[ref].state; got != verdictPending {
+			t.Errorf("%s: state %d, want pending", ref.Lineage, got)
+		}
+	}
+	if book.err == nil {
+		t.Error("the failure isn't published")
+	}
+	if got := coreRuns(t, calls); got != 4+1+1 {
+		t.Errorf("%d core runs, want the halving down to one server and one control test", got)
+	}
+}
+
+// A server that fails a test alone once, as on a loaded host, is tested again once the control
+// passes, and kept when it passes then.
+func TestAServerThatFailsAloneOnceIsTestedAgain(t *testing.T) {
+	x, calls := scriptedCore(t, `payload=$(cat); dir=$(dirname "$0"); case "$payload" in *bad-secret*) [ -e "$dir/failed" ] || { touch "$dir/failed"; exit 2; };; esac`)
+	refs, servers := judgedServers(t, 1, 0)
+	if learned, err := x.judge(context.Background(), servers); err != nil || !learned {
+		t.Fatalf("learned %v, err %v", learned, err)
+	}
+	if got := x.current().of[refs[0]]; got.state != verdictAccepted {
+		t.Errorf("verdict %+v, want accepted on the second test", got)
+	}
+	// The server, the control, and the server again.
+	if got := coreRuns(t, calls); got != 3 {
+		t.Errorf("%d core runs, want 3", got)
+	}
+}
+
+// Every server that fails alone runs the control again, since the host may have recovered or failed
+// in between, and is tested a second time before it is refused.
+func TestTheControlTestRunsForEachServerThatFailsAlone(t *testing.T) {
+	x, calls := scriptedCore(t, `payload=$(cat); case "$payload" in *bad-secret*) exit 2;; esac`)
+	refs, servers := judgedServers(t, 4, 0, 3)
+	if _, err := x.judge(context.Background(), servers); err != nil {
+		t.Fatal(err)
+	}
+	if book := x.current(); book.of[refs[0]].state != verdictRefused || book.of[refs[3]].state != verdictRefused ||
+		book.of[refs[1]].state != verdictAccepted || book.of[refs[2]].state != verdictAccepted {
+		t.Fatalf("verdicts %+v", book.of)
+	}
+	// 4, then 2 and 2, then 1, 1, 1, 1, and a control and a second test for each of the two.
+	if got := coreRuns(t, calls); got != 1+2+4+2*2 {
+		t.Errorf("%d core runs, want 11", got)
+	}
+}
+
+// A control that fails after an earlier one passed fails the job: the server that failed alone stays
+// pending, and what was learned before it is kept.
+func TestAControlThatFailsLaterLeavesTheServerPending(t *testing.T) {
+	x, _ := scriptedCore(t, `payload=$(cat); dir=$(dirname "$0"); case "$payload" in *'"control"'*) [ -e "$dir/control" ] && exit 2; touch "$dir/control";; *bad-secret*) exit 2;; esac`)
+	refs, servers := judgedServers(t, 4, 0, 3)
+	learned, err := x.judge(context.Background(), servers)
+	if err == nil || !learned {
+		t.Fatalf("learned %v, err %v, want what came before kept and the job failed", learned, err)
+	}
+	book := x.current()
+	for i, want := range []verdictState{verdictRefused, verdictAccepted, verdictAccepted, verdictPending} {
+		if got := book.of[refs[i]].state; got != want {
+			t.Errorf("%s: state %d, want %d", refs[i].Lineage, got, want)
+		}
+	}
+	if book.err == nil {
+		t.Error("the failure isn't published")
+	}
+}

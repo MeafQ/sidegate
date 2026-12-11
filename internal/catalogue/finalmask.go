@@ -1,106 +1,286 @@
 package catalogue
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"strconv"
+	"reflect"
+	"slices"
 	"strings"
 
 	"sidegate/internal/domain"
 )
 
-// finalMask is what a stream's finalmask sets on its hop.
-type finalMask struct {
-	salamander string // Hysteria only, as quic is.
-	quic       *domain.QuicParams
-	tcp        []domain.TCPMask // Never with Hysteria.
+// maskPolicy is what a server may carry of one mask type on one layer. Each mask's settings are read
+// as Xray v26.10.31 reads them (infra/conf/transport_finalmask.go) into a copy of its type, and kept in
+// canonical form. Beside what the core's build checks, which it is left to, a policy bounds what a
+// server may make the core hold or do, and pasted text alone may carry raw bytes before the stream.
+type maskPolicy struct {
+	settings reflect.Type
+	pasted   bool             // Only the owner's pasted text may carry it, never a feed.
+	check    func(any) bool   // Of the settings decoded into a value of settings' type; nil passes all.
+	decode   func([]byte) any // Decodes canonical settings for check.
 }
 
-// apply sets on t what the mask carries beside the Salamander password, which the transport takes.
-func (m finalMask) apply(t *domain.Transport) { t.TCPMasks, t.QuicParams = m.tcp, m.quic }
-
-// maxFinalMask bounds the document of one finalmask. A share link's is in no node budget, and a
-// short list builds structs many times its length.
-const maxFinalMask = 64 << 10
-
-type xrayMask struct {
-	Type     string
-	Settings json.RawMessage
+func policy[T any](pasted bool, check func(*T) bool) maskPolicy {
+	p := maskPolicy{settings: reflect.TypeFor[T](), pasted: pasted}
+	p.decode = func(raw []byte) any {
+		v := new(T)
+		if json.Unmarshal(raw, v) != nil {
+			return nil
+		}
+		return v
+	}
+	if check != nil {
+		p.check = func(v any) bool { return check(v.(*T)) }
+	}
+	return p
 }
 
-// parseFinalMask reads Xray's finalmask object. Each part changes what reaches the server, so one
-// this can't carry whole is refused, never imported in part: every mask but the TCP fragment and
-// header-custom ones and one Salamander with only a password, and every field not known here.
-func parseFinalMask(raw []byte, hysteria bool) (finalMask, bool) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return finalMask{}, true
+// The masks a server may carry, by layer. Every other one Xray has is refused: filter drops packets by
+// their source and mkcp-legacy shapes only mKCP, which no server here speaks; xdns, xicmp and realm
+// carry the stream through resolvers, ICMP or a relay the feed names, with TLS settings of their own.
+var (
+	tcpMaskPolicies = map[string]maskPolicy{
+		domain.MaskFragment:     policy[fragmentSettings](false, nil),
+		domain.MaskSudoku:       policy[sudokuSettings](false, nil),
+		domain.MaskXMC:          policy[xmcSettings](false, nil),
+		domain.MaskHeaderCustom: policy(true, (*headerCustomTCP).bounded),
 	}
-	var doc struct {
-		TCP, UDP   []xrayMask
-		QuicParams *xrayQuicParams
+	udpMaskPolicies = map[string]maskPolicy{
+		domain.MaskSalamander:   policy(false, func(s *salamanderSettings) bool { return len(s.Password) >= salamanderMinPassword }),
+		domain.MaskSudoku:       policy[sudokuSettings](false, nil),
+		domain.MaskNoise:        policy(false, (*noiseSettings).bounded),
+		domain.MaskUDPHop:       policy[udpHopSettings](false, nil),
+		domain.MaskHeaderCustom: policy(true, (*headerCustomUDP).bounded),
 	}
-	if !decodeStrict(raw, &doc) || len(doc.UDP) > 1 || len(doc.TCP) > domain.MaxTCPMasks {
-		return finalMask{}, false
-	}
-	var m finalMask
-	for _, udp := range doc.UDP {
-		var s struct{ Password string }
-		if !strings.EqualFold(udp.Type, "salamander") || !decodeStrict(udp.Settings, &s) || s.Password == "" {
-			return finalMask{}, false
-		}
-		m.salamander = s.Password
-	}
-	for _, tcp := range doc.TCP {
-		mask, ok := tcp.tcp()
-		if !ok {
-			return finalMask{}, false
-		}
-		m.tcp = append(m.tcp, mask)
-	}
-	if doc.QuicParams != nil {
-		q := doc.QuicParams.params()
-		if !q.Valid() {
-			return finalMask{}, false
-		}
-		if q != (domain.QuicParams{}) {
-			m.quic = &q
-		}
-	}
-	if hysteria {
-		return m, m.tcp == nil
-	}
-	return m, m.salamander == "" && m.quic == nil
+	// knownMasks are the other types Xray v26.10.31 has, named in a refusal; any other is "other".
+	knownMasks = []string{"filter", "mkcp-legacy", "xdns", "xicmp", "realm"}
+)
+
+// The core takes a shorter Salamander password in its config test and fails on every dial
+// (transport/internet/finalmask/salamander).
+const salamanderMinPassword = 4
+
+// What a header-custom item may make the core send.
+const (
+	maxCustomPacket = 4096
+	maxCustomRand   = 4096
+)
+
+type fragmentSettings struct {
+	Packets  string      `json:"packets"`
+	Length   maskRange   `json:"length"`
+	Delay    maskRange   `json:"delay"`
+	Lengths  []maskRange `json:"lengths"`
+	Delays   []maskRange `json:"delays"`
+	MaxSplit maskRange   `json:"maxSplit"`
 }
 
-// decodeStrict decodes the one JSON value raw holds into v, with no field v lacks.
-func decodeStrict(raw []byte, v any) bool {
-	if len(raw) > maxFinalMask {
+type sudokuSettings struct {
+	Password          string   `json:"password"`
+	ASCII             string   `json:"ascii"`
+	CustomTable       string   `json:"customTable"`
+	LegacyCustomTable string   `json:"custom_table"`
+	CustomTables      []string `json:"customTables"`
+	LegacyCustomSets  []string `json:"custom_tables"`
+	PaddingMin        uint32   `json:"paddingMin"`
+	LegacyPaddingMin  uint32   `json:"padding_min"`
+	PaddingMax        uint32   `json:"paddingMax"`
+	LegacyPaddingMax  uint32   `json:"padding_max"`
+}
+
+type xmcSettings struct {
+	Hostname string       `json:"hostname"`
+	Profiles []xmcProfile `json:"profiles"`
+	Password string       `json:"password"`
+}
+
+type xmcProfile struct {
+	Username          string `json:"username"`
+	UUID              string `json:"uuid"`
+	TexturesValue     string `json:"texturesValue"`
+	TexturesSignature string `json:"texturesSignature"`
+}
+
+type salamanderSettings struct {
+	Password   string    `json:"password"`
+	PacketSize maskRange `json:"packetSize"`
+}
+
+type noiseSettings struct {
+	Reset  maskRange   `json:"reset"`
+	Noise  []noiseItem `json:"noise"`
+	Script string      `json:"script"` // A Lua program the core would run: refused.
+}
+
+type noiseItem struct {
+	Rand      maskRange  `json:"rand"`
+	RandRange *maskRange `json:"randRange"`
+	Type      string     `json:"type"`
+	Packet    packet     `json:"packet"`
+	Delay     maskRange  `json:"delay"`
+}
+
+type udpHopSettings struct {
+	Mode        string    `json:"mode"`
+	Interval    maskRange `json:"interval"`
+	RemoteIPs   []string  `json:"remoteIPs"`
+	RemotePorts portList  `json:"remotePorts"`
+}
+
+type headerCustomTCP struct {
+	Clients [][]customTCPItem `json:"clients"`
+	Servers [][]customTCPItem `json:"servers"`
+	Errors  [][]customTCPItem `json:"errors"`
+}
+
+type customTCPItem struct {
+	Delay     maskRange        `json:"delay"`
+	Rand      int32            `json:"rand"`
+	RandRange *maskRange       `json:"randRange"`
+	Capture   string           `json:"capture"`
+	Type      string           `json:"type"`
+	Reuse     string           `json:"reuse"`
+	Transform *customTransform `json:"transform"`
+	Packet    packet           `json:"packet"`
+}
+
+type headerCustomUDP struct {
+	Mode   string          `json:"mode"`
+	Client []customUDPItem `json:"client"`
+	Server []customUDPItem `json:"server"`
+}
+
+type customUDPItem struct {
+	Rand      int32            `json:"rand"`
+	RandRange *maskRange       `json:"randRange"`
+	Capture   string           `json:"capture"`
+	Type      string           `json:"type"`
+	Reuse     string           `json:"reuse"`
+	Transform *customTransform `json:"transform"`
+	Packet    packet           `json:"packet"`
+}
+
+// customTransform nests through its args, at most maxJSONNesting deep.
+type customTransform struct {
+	Op   string               `json:"op"`
+	Args []customTransformArg `json:"args"`
+}
+
+type customTransformArg struct {
+	Type      string           `json:"type"`
+	Bytes     packet           `json:"bytes"`
+	U64       *uint64          `json:"u64"`
+	Reuse     string           `json:"reuse"`
+	Metadata  string           `json:"metadata"`
+	Transform *customTransform `json:"transform"`
+}
+
+func (c *headerCustomTCP) bounded() bool {
+	for _, sequence := range slices.Concat(c.Clients, c.Servers, c.Errors) {
+		for _, i := range sequence {
+			if !customItem(i.Rand, i.Type, i.Packet) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (c *headerCustomUDP) bounded() bool {
+	for _, i := range slices.Concat(c.Client, c.Server) {
+		if !customItem(i.Rand, i.Type, i.Packet) {
+			return false
+		}
+	}
+	return true
+}
+
+// bounded refuses a script, and an item that would make the core build over domain.MaxNoisePacket bytes
+// a packet: an exp packet's segments at their largest, or any other packet once decoded.
+func (s *noiseSettings) bounded() bool {
+	if s.Script != "" {
 		return false
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if dec.Decode(v) != nil {
-		return false
+	for _, i := range s.Noise {
+		size, ok := 0, false
+		if strings.EqualFold(i.Type, "exp") {
+			var exp string
+			if ok = json.Unmarshal(i.Packet, &exp) == nil; ok {
+				size, ok = domain.NoiseExpSize(exp)
+			}
+		} else {
+			var b []byte
+			b, ok = i.Packet.bytes(i.Type)
+			size = len(b)
+		}
+		if !ok || size > domain.MaxNoisePacket {
+			return false
+		}
 	}
-	_, err := dec.Token()
-	return err == io.EOF
+	return true
 }
 
-// xrayQuicParams is Xray's QuicParamsConfig. Debug is read and dropped: the core sets its own
-// environment from it.
+// customItem bounds the bytes an item sends: its random ones, and its packet once decoded.
+func customItem(rand int32, kind string, p packet) bool {
+	if rand > maxCustomRand {
+		return false
+	}
+	b, ok := p.bytes(kind)
+	return ok && len(b) <= maxCustomPacket
+}
+
+// bytes decodes p as Xray's PraseByteSlice does by the item's type.
+func (p packet) bytes(kind string) ([]byte, bool) {
+	if len(p) == 0 || string(p) == "null" {
+		return nil, true
+	}
+	var b []byte
+	var text string
+	var err error
+	switch strings.ToLower(kind) {
+	case "", "array":
+		err = json.Unmarshal(p, &b)
+		return b, err == nil
+	case "str", "hex", "base64":
+		if json.Unmarshal(p, &text) != nil {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	switch strings.ToLower(kind) {
+	case "hex":
+		b, err = hex.DecodeString(text)
+	case "base64":
+		b, err = base64.StdEncoding.DecodeString(text)
+	default:
+		b = []byte(text)
+	}
+	return b, err == nil
+}
+
+// xrayQuicParams is Xray's QuicParamsConfig without its debug switch, which sets the core's own
+// environment and is dropped.
 type xrayQuicParams struct {
-	Debug                                                   json.RawMessage
-	Congestion, BBRProfile, BrutalUp, BrutalDown            string
-	BrutalDisableLossCompensation                           bool
-	InitStreamReceiveWindow, MaxStreamReceiveWindow         uint64
-	InitConnectionReceiveWindow, MaxConnectionReceiveWindow uint64
-	MaxIdleTimeout, KeepAlivePeriod                         int64
-	DisablePathMTUDiscovery, DisableChromeParrot            bool
-	DisableGSO, DisableStatelessReset                       bool
-	MaxIncomingStreams                                      int64
+	Congestion                    string `json:"congestion"`
+	BBRProfile                    string `json:"bbrProfile"`
+	BrutalUp                      string `json:"brutalUp"`
+	BrutalDown                    string `json:"brutalDown"`
+	BrutalDisableLossCompensation bool   `json:"brutalDisableLossCompensation"`
+	InitStreamReceiveWindow       uint64 `json:"initStreamReceiveWindow"`
+	MaxStreamReceiveWindow        uint64 `json:"maxStreamReceiveWindow"`
+	InitConnectionReceiveWindow   uint64 `json:"initConnectionReceiveWindow"`
+	MaxConnectionReceiveWindow    uint64 `json:"maxConnectionReceiveWindow"`
+	MaxIdleTimeout                int64  `json:"maxIdleTimeout"`
+	KeepAlivePeriod               int64  `json:"keepAlivePeriod"`
+	DisablePathMTUDiscovery       bool   `json:"disablePathMTUDiscovery"`
+	DisableChromeParrot           bool   `json:"disableChromeParrot"`
+	DisableGSO                    bool   `json:"disableGSO"`
+	DisableStatelessReset         bool   `json:"disableStatelessReset"`
+	MaxIncomingStreams            int64  `json:"maxIncomingStreams"`
 }
 
 func (q xrayQuicParams) params() domain.QuicParams {
@@ -132,162 +312,134 @@ func bandwidth(s string) string {
 	return s
 }
 
-func (x xrayMask) tcp() (domain.TCPMask, bool) {
-	m := domain.TCPMask{Type: strings.ToLower(x.Type)}
-	switch m.Type {
-	case domain.MaskFragment:
-		var s struct {
-			Packets         string
-			Length, Delay   maskRange
-			Lengths, Delays []maskRange
-			MaxSplit        maskRange
+// finalMaskField names a finalmask in a refusal: the type of the mask refused, or the whole document.
+const finalMaskField = "finalmask"
+
+func maskField(kind string) string {
+	if _, tcp := tcpMaskPolicies[kind]; tcp || udpMaskPolicies[kind].settings != nil || slices.Contains(knownMasks, kind) {
+		return finalMaskField + "." + kind
+	}
+	return finalMaskField + ".other"
+}
+
+// parseFinalMask reads Xray's finalmask object (FinalMask: tcp, udp and quicParams). Each mask changes
+// what reaches the server, so a mask that can't be carried whole refuses the server. Whether its hop has
+// the layers it shapes is the transport's to say, and whether a feed may carry it feedRefusal's.
+func parseFinalMask(raw []byte) (domain.FinalMask, error) {
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return domain.FinalMask{}, nil
+	}
+	doc, ok := readJSON(raw)
+	if !ok || doc.kind != '{' && doc.kind != 'n' || doc.holds("sockopt") {
+		return domain.FinalMask{}, reject(CodeUnsupportedOption, finalMaskField)
+	}
+	var f domain.FinalMask
+	for _, layer := range []struct {
+		key      string
+		policies map[string]maskPolicy
+		to       *[]domain.Mask
+	}{{"tcp", tcpMaskPolicies, &f.TCP}, {"udp", udpMaskPolicies, &f.UDP}} {
+		list, _ := doc.member(layer.key)
+		if list.kind == 0 || list.kind == 'n' {
+			continue
 		}
-		if !decodeStrict(x.Settings, &s) {
-			return domain.TCPMask{}, false
+		if list.kind != '[' || len(list.items) > domain.MaxMasks {
+			return domain.FinalMask{}, reject(CodeUnsupportedOption, finalMaskField)
 		}
-		return fragmentMask(domain.FragmentMask{Packets: s.Packets, Length: s.Length.orNone(), Delay: s.Delay.orNone(),
-			Lengths: rangeList(s.Lengths), Delays: rangeList(s.Delays), MaxSplit: s.MaxSplit.orNone()})
-	case domain.MaskHeaderCustom:
-		var s struct{ Clients, Servers, Errors [][]xrayCustomItem }
-		if !decodeStrict(x.Settings, &s) {
-			return domain.TCPMask{}, false
-		}
-		m.HeaderCustom = &domain.HeaderCustomTCP{}
-		for _, list := range []struct {
-			from [][]xrayCustomItem
-			to   *[][]domain.CustomTCPItem
-		}{{s.Clients, &m.HeaderCustom.Clients}, {s.Servers, &m.HeaderCustom.Servers}, {s.Errors, &m.HeaderCustom.Errors}} {
-			for _, items := range list.from {
-				sequence := make([]domain.CustomTCPItem, 0, len(items))
-				for _, i := range items {
-					item, ok := i.item()
-					if !ok {
-						return domain.TCPMask{}, false
-					}
-					sequence = append(sequence, item)
-				}
-				*list.to = append(*list.to, sequence)
+		for _, item := range list.items {
+			m, err := parseMask(item, layer.policies)
+			if err != nil {
+				return domain.FinalMask{}, err
 			}
+			*layer.to = append(*layer.to, m)
 		}
 	}
-	return m, m.Valid()
-}
-
-func fragmentMask(f domain.FragmentMask) (domain.TCPMask, bool) {
-	f.Packets = strings.ToLower(f.Packets)
-	m := domain.TCPMask{Type: domain.MaskFragment, Fragment: &f}
-	return m, m.Valid()
-}
-
-type xrayCustomItem struct {
-	Delay                maskRange
-	Rand                 int32
-	RandRange            *maskRange
-	Capture, Type, Reuse string
-	Transform, Packet    json.RawMessage
-}
-
-// item reads one header-custom item. Xray counts a packet that is there as one even when it
-// holds no bytes, and takes one kind for each item. A random range says nothing without Rand.
-func (i xrayCustomItem) item() (domain.CustomTCPItem, bool) {
-	if len(i.Transform) > 0 && string(i.Transform) != "null" || len(i.Packet) > 0 && (i.Rand > 0 || i.Reuse != "") {
-		return domain.CustomTCPItem{}, false
+	if q, ok := doc.member("quicParams"); ok && q.kind != 'n' {
+		canonical, ok := canonicalJSON(reflect.TypeFor[xrayQuicParams](), q)
+		var params xrayQuicParams
+		if !ok || json.Unmarshal([]byte(canonical), &params) != nil {
+			return domain.FinalMask{}, reject(CodeUnsupportedOption, finalMaskField+".quicParams")
+		}
+		if p := params.params(); p != (domain.QuicParams{}) {
+			f.Quic = &p
+		}
 	}
-	packet, ok := customPacket(i.Packet, i.Type)
+	if xmc := slices.DeleteFunc(slices.Clone(f.TCP), func(m domain.Mask) bool { return m.Type != domain.MaskXMC }); len(xmc) > 1 {
+		return domain.FinalMask{}, reject(CodeUnsupportedOption, maskField(domain.MaskXMC)) // Each derives an RSA key.
+	}
+	return f, nil
+}
+
+// parseMask reads one {type, settings} mask under its layer's policies.
+func parseMask(n jsonNode, policies map[string]maskPolicy) (domain.Mask, error) {
+	t := n.stringMember("type")
+	if n.kind != '{' || t.kind != '"' {
+		return domain.Mask{}, reject(CodeUnsupportedOption, finalMaskField)
+	}
+	kind := strings.ToLower(t.text)
+	p, ok := policies[kind]
 	if !ok {
-		return domain.CustomTCPItem{}, false
+		return domain.Mask{}, reject(CodeUnsupportedOption, maskField(kind))
 	}
-	item := domain.CustomTCPItem{Delay: i.Delay.orNone(), Rand: i.Rand, Capture: i.Capture, Reuse: i.Reuse, Packet: packet}
-	if i.RandRange != nil && i.Rand > 0 {
-		item.RandRange = i.RandRange.String()
+	settings, ok := n.member("settings")
+	if !ok || settings.kind == 'n' {
+		settings = jsonNode{kind: '{'} // The core reads none as {}.
 	}
-	return item, true
+	canonical, ok := canonicalJSON(p.settings, settings)
+	if ok && p.check != nil {
+		v := p.decode([]byte(canonical))
+		ok = v != nil && p.check(v)
+	}
+	if !ok {
+		return domain.Mask{}, reject(CodeUnsupportedOption, maskField(kind))
+	}
+	return domain.Mask{Type: kind, Settings: domain.NewCanonical(canonical)}, nil
 }
 
-// customPacket decodes a packet as Xray's PraseByteSlice does. An array packet may be a JSON string
-// too, which encoding/json reads as base64.
-func customPacket(raw json.RawMessage, kind string) ([]byte, bool) {
-	var packet []byte
-	var text string
-	var err error
-	switch strings.ToLower(kind) {
-	case "", "array":
-		if len(raw) > 0 {
-			err = json.Unmarshal(raw, &packet)
+// withSalamander is f with the mask a Hysteria2 obfs password says, the shorthand for a trailing Salamander
+// mask. One finalmask already holding a Salamander mask keeps it, and a different password beside it
+// is refused: one server can't have two.
+func withSalamander(f domain.FinalMask, password string) (domain.FinalMask, error) {
+	if password == "" {
+		return f, nil
+	}
+	for _, m := range f.UDP {
+		if m.Type != domain.MaskSalamander {
+			continue
 		}
-		return packet, err == nil
-	case "str", "hex", "base64":
-		if json.Unmarshal(raw, &text) != nil {
-			return nil, false
+		var s salamanderSettings
+		if json.Unmarshal([]byte(m.Settings.Reveal()), &s) != nil || s.Password != password {
+			return domain.FinalMask{}, reject(CodeUnsupportedOption, maskField(domain.MaskSalamander))
 		}
-	default:
-		return nil, false
+		return f, nil
 	}
-	switch strings.ToLower(kind) {
-	case "hex":
-		packet, err = hex.DecodeString(text)
-	case "base64":
-		packet, err = base64.StdEncoding.DecodeString(text)
-	default:
-		packet = []byte(text)
+	if len(password) < salamanderMinPassword || len(f.UDP) >= domain.MaxMasks {
+		return domain.FinalMask{}, reject(CodeUnsupportedOption, maskField(domain.MaskSalamander))
 	}
-	return packet, err == nil
+	canonical, _ := encodeCanonical(map[string]any{"password": password})
+	f.UDP = append(slices.Clone(f.UDP), domain.Mask{Type: domain.MaskSalamander, Settings: domain.NewCanonical(canonical)})
+	return f, nil
 }
 
-// maskRange is Xray's Int32Range: a number, or a string of one number or of two in either order.
-// Empty is zero. A negative one is refused, since nothing it bounds can be.
-type maskRange struct{ low, high int64 }
-
-func (r *maskRange) UnmarshalJSON(data []byte) error {
-	var f flexString
-	if err := json.Unmarshal(data, &f); err != nil {
-		return err
+// decodeStrict decodes the one JSON value raw holds into v, with no field v lacks.
+func decodeStrict(raw []byte, v any) bool {
+	if len(raw) > maxJSONBytes {
+		return false
 	}
-	if f == "" {
-		*r = maskRange{}
-		return nil
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if dec.Decode(v) != nil {
+		return false
 	}
-	a, b, isRange := strings.Cut(string(f), "-")
-	if !isRange {
-		b = a
-	}
-	low, err1 := strconv.ParseUint(a, 10, 31)
-	high, err2 := strconv.ParseUint(b, 10, 31)
-	if err1 != nil || err2 != nil {
-		return reject(CodeMalformedEntry, "range")
-	}
-	*r = maskRange{int64(min(low, high)), int64(max(low, high))}
-	return nil
-}
-
-func (r maskRange) String() string {
-	if r.low == r.high {
-		return strconv.FormatInt(r.low, 10)
-	}
-	return strconv.FormatInt(r.low, 10) + "-" + strconv.FormatInt(r.high, 10)
-}
-
-// orNone is r for a field whose absence is zero.
-func (r maskRange) orNone() string {
-	if r == (maskRange{}) {
-		return ""
-	}
-	return r.String()
-}
-
-func rangeList(list []maskRange) []string {
-	var out []string
-	for _, r := range list {
-		out = append(out, r.String())
-	}
-	return out
+	_, err := dec.Token()
+	return err == io.EOF
 }
 
 // fragmentDialer reads a freedom outbound that only fragments the TCP connections dialled through it,
-// which is what panels made before Xray had the fragment mask. One that does more, or dials through
-// another outbound, is no mask. Its own domain strategy and sockopt say how the client resolves and
-// opens a socket, which is no part of the server.
-func fragmentDialer(o xrayOutbound) (domain.TCPMask, bool) {
+// which is what panels made before Xray had the fragment mask, as the trailing fragment mask it is. One
+// that does more, or dials through another outbound, is no mask. Its own domain strategy and sockopt say
+// how the client resolves and opens a socket, which is no part of the server.
+func fragmentDialer(o xrayOutbound) (domain.Mask, bool) {
 	var s struct {
 		Fragment *struct {
 			Packets                    string
@@ -300,20 +452,28 @@ func fragmentDialer(o xrayOutbound) (domain.TCPMask, bool) {
 		Noises, FinalRules             []json.RawMessage
 	}
 	stream := o.StreamSettings
-	mask, ok := parseFinalMask(stream.FinalMask, false)
+	mask, err := parseFinalMask(stream.FinalMask)
 	plain := strings.EqualFold(stream.Security, "none") || stream.Security == ""
 	switch strings.ToLower(stream.Network) {
 	case "", "tcp", "raw":
 	default:
 		plain = false
 	}
-	if !ok || mask.tcp != nil || !plain || o.dialVia() != "" {
-		return domain.TCPMask{}, false
+	if err != nil || !mask.IsZero() || !plain || o.dialVia() != "" {
+		return domain.Mask{}, false
 	}
 	if !strings.EqualFold(o.Protocol, "freedom") || !decodeStrict(o.Settings, &s) || s.Fragment == nil ||
 		s.Redirect != "" || s.ProxyProtocol != 0 || len(s.Noises) > 0 || len(s.FinalRules) > 0 {
-		return domain.TCPMask{}, false
+		return domain.Mask{}, false
 	}
-	return fragmentMask(domain.FragmentMask{Packets: s.Fragment.Packets, Length: s.Fragment.Length.orNone(),
-		Delay: s.Fragment.Interval.orNone(), MaxSplit: s.Fragment.MaxSplit.orNone()})
+	f := s.Fragment
+	settings := map[string]any{"packets": f.Packets, "length": xrayRange(f.Length).value(),
+		"delay": xrayRange(f.Interval).value(), "maxSplit": xrayRange(f.MaxSplit).value()}
+	for k, v := range settings {
+		if zero(v) {
+			delete(settings, k)
+		}
+	}
+	canonical, ok := encodeCanonical(settings)
+	return domain.Mask{Type: domain.MaskFragment, Settings: domain.NewCanonical(canonical)}, ok && f.Length.low > 0
 }

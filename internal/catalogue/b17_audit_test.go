@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/url"
 	"runtime"
 	"runtime/metrics"
@@ -59,7 +58,7 @@ func b17PeakLive(fn func()) uint64 {
 	return p - min(p, base)
 }
 
-// b17Rendered parses feed as a remote document and renders its first server as the core would get it.
+// b17Rendered parses feed as a remote document and renders its first server as text.
 // It reports whether the feed was refused before any server reached the render.
 func b17Rendered(t *testing.T, feed string) (string, error) {
 	t.Helper()
@@ -78,9 +77,8 @@ func b17Rendered(t *testing.T, feed string) (string, error) {
 	return string(out), nil
 }
 
-// S08's hostile-field probe, end to end from a feed's bytes to the core's JSON: a loopback target with
-// raw header-custom bytes (C12) and a resolver for ECH (C13) are refused, and QUIC windows, streams and
-// mask delays a feed sets past every bound reach the core bounded (C11).
+// S08's hostile-field probe, end to end from a feed's bytes: a loopback target with raw header-custom
+// bytes (C12) and a resolver for ECH (C13) are refused.
 func TestB17HostileFeedFieldsNeverReachTheCoreUnbounded(t *testing.T) {
 	t.Run("C12 loopback API with header-custom bytes", func(t *testing.T) {
 		preface := base64.StdEncoding.EncodeToString([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
@@ -98,49 +96,8 @@ func TestB17HostileFeedFieldsNeverReachTheCoreUnbounded(t *testing.T) {
 			t.Fatalf("err = %v, want %v; rendered %s", err, ErrNoUsableEntries, out)
 		}
 	})
-	t.Run("C11 QUIC windows and streams", func(t *testing.T) {
-		feed := fmt.Sprintf(`{"outbounds":[{"tag":"hy","protocol":"hysteria",
-			"settings":{"version":2,"address":"1.2.3.4","port":443},
-			"streamSettings":{"network":"hysteria","security":"tls","tlsSettings":{"serverName":"example.com","alpn":["h3"]},
-			"hysteriaSettings":{"version":2,"auth":"secret"},
-			"finalmask":{"quicParams":{"initStreamReceiveWindow":%d,"maxStreamReceiveWindow":%d,"initConnectionReceiveWindow":%d,"maxConnectionReceiveWindow":%d,"maxIncomingStreams":%d}}}}]}`,
-			uint64(math.MaxUint64), uint64(math.MaxUint64), uint64(math.MaxUint64), uint64(math.MaxUint64), int64(math.MaxInt64))
-		out, err := b17Rendered(t, feed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var rendered []struct {
-			StreamSettings struct {
-				Finalmask struct {
-					QuicParams map[string]uint64 `json:"quicParams"`
-				} `json:"finalmask"`
-			} `json:"streamSettings"`
-		}
-		if err := json.Unmarshal([]byte(out), &rendered); err != nil || len(rendered) != 1 {
-			t.Fatalf("%v: %s", err, out)
-		}
-		quic := rendered[0].StreamSettings.Finalmask.QuicParams
-		for _, k := range []string{"initStreamReceiveWindow", "maxStreamReceiveWindow", "initConnectionReceiveWindow", "maxConnectionReceiveWindow"} {
-			if v, ok := quic[k]; !ok || v == 0 || v > 64<<20 {
-				t.Errorf("%s rendered %d, want at most 64 MiB", k, v)
-			}
-		}
-		if v := quic["maxIncomingStreams"]; v == 0 || v > 1024 {
-			t.Errorf("maxIncomingStreams rendered %d, want at most 1024", v)
-		}
-	})
-	t.Run("C11 fragment delay", func(t *testing.T) {
-		feed := `{"outbounds":[{"tag":"p","protocol":"trojan","settings":{"servers":[{"address":"1.2.3.4","port":443,"password":"pw"}]},
-			"streamSettings":{"network":"tcp","security":"tls","tlsSettings":{"serverName":"example.com"},
-			"finalmask":{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"10-20","delay":"2147483647"}}]}}}]}`
-		out, err := b17Rendered(t, feed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(out, "2147483647") || !strings.Contains(out, `"delay":"5000"`) {
-			t.Errorf("a 24.8-day fragment delay reached the core: %s", out)
-		}
-	})
+	// C11, what reaches the core bounded, is runtime's TestB17FeedBoundsReachTheCoreBounded: the text a
+	// server renders to keeps what it was given.
 }
 
 // RW1's full-scale W01 payload, a ~7 MiB comma-packed alpn on 7 hops shared by 2,000 roots, passed

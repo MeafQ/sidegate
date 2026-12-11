@@ -322,7 +322,7 @@ func TestTheConfigARestartLoadsServesASlotOnItsAcceptedPrior(t *testing.T) {
 		servers: map[domain.ServerRef]domain.Server{prior: ssServer(t, "good-key"), next: ssServer(t, "next-key")}}
 	w := upgradedCore(t, plan, `if [ "$1" = run ]; then
 	payload=$(cat)
-	case "$payload" in *good-key*next-key*|*next-key*good-key*) exit 23;; *next-key*) exit 1;; esac
+	case "$payload" in *good-key*next-key*|*next-key*good-key*) exit 23;; *good-key*) exit 0;; *) exit 1;; esac
 fi`, 0)
 	w.gates.plan = &plan
 	ctx := context.Background()

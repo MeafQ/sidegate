@@ -61,8 +61,6 @@ func (e LineError) Error() string {
 	switch e.Fault {
 	case Private:
 		return fmt.Sprintf("Private IP range on line %d", e.Line)
-	case IPv6:
-		return fmt.Sprintf("IPv6 is not supported on line %d", e.Line)
 	case Conditional:
 		return fmt.Sprintf("Unsupported rule condition on line %d", e.Line)
 	}
@@ -74,8 +72,9 @@ type Parsed = domain.EntrySet
 
 // Parse reads a list from plain text, Clash/Mihomo YAML, Surge/Shadowrocket, AdGuard, hosts, or a
 // sing-box JSON rule-set, and a remote list from a compiled sing-box .srs or Mihomo .mrs too. Strict
-// refuses the first line or rule that is no entry, as pasted text is read, and any binary; otherwise
-// unsupported lines and rules are skipped and counted, as a remote list is. Other binaries (.dat),
+// refuses the first line or rule that is no entry, as pasted text is read, and any binary, but skips
+// and counts an IPv6 one; otherwise unsupported lines and rules are skipped and counted, as a remote
+// list is. Other binaries (.dat),
 // Happ and INCY deeplinks, and empty lists are always refused.
 func Parse(text string, strict bool) (Parsed, error) {
 	return parse(context.Background(), text, strict)
@@ -347,10 +346,10 @@ type jsonList struct {
 	skipped int
 }
 
-// add takes an entry, failing strict on its fault.
+// add takes an entry, failing strict on its fault but an IPv6 one, which any list skips.
 func (l *jsonList) add(at string, into kind, fault Fault) error {
 	switch {
-	case fault != 0 && l.strict:
+	case refuses(fault, l.strict):
 		return LineError{Line: 1, Fault: fault}
 	case fault != 0:
 		l.skipped++
@@ -522,7 +521,7 @@ func parseLines(body string, strict bool) (Parsed, error) {
 		}
 		at, into, fault := canonical(entry)
 		switch {
-		case fault != 0 && strict:
+		case refuses(fault, strict):
 			return Parsed{}, LineError{Line: n, Fault: fault}
 		case fault != 0:
 			skipped++
@@ -537,6 +536,12 @@ func parseLines(body string, strict bool) (Parsed, error) {
 		}
 	}
 	return finish(domains, ips, skipped)
+}
+
+// refuses says whether a parse fails on a line of fault: a strict one on any but IPv6, which the core
+// routes no more than a remote list's, so pasted text skips and counts it the same.
+func refuses(fault Fault, strict bool) bool {
+	return fault != 0 && fault != IPv6 && strict
 }
 
 func finish(domains, ips map[string]bool, skipped int) (Parsed, error) {

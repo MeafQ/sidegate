@@ -248,19 +248,21 @@ const (
 	WebSocket
 	GRPC
 	XHTTP
-	Hysteria // QUIC; carries only the Hysteria2 protocol.
+	Hysteria    // QUIC; carries only the Hysteria2 protocol.
+	HTTPUpgrade // An HTTP/1.1 Upgrade, then the raw stream: WebSocket's handshake without its framing.
 )
 
 type Transport struct {
-	Kind       TransportKind
-	Path       string
-	Host       string
-	Service    string
-	Mode       string // XHTTP mode, or "multi" for gRPC multi mode. Empty is the default.
-	Headers    map[string]string
-	Salamander Secret      // Hysteria only: the Salamander obfuscation password. Empty is none.
-	TCPMasks   []TCPMask   // Every kind but Hysteria, which has no TCP.
-	QuicParams *QuicParams // Hysteria only.
+	Kind    TransportKind
+	Path    string
+	Host    string
+	Service string
+	Mode    string // XHTTP mode, or "multi" for gRPC multi mode. Empty is the default.
+	Headers map[string]string
+	// XHTTP only: what its settings set beside path, host, mode and headers, as Xray's SplitHTTPConfig
+	// reads them. Empty is none.
+	Extra     Canonical
+	FinalMask FinalMask
 }
 
 type Reality struct {
@@ -388,18 +390,17 @@ func validHop(h Hop) bool {
 	if h.Endpoint.Host == "" || h.Endpoint.Port == 0 || h.Protocol.protocol == 0 {
 		return false
 	}
-	if h.Transport.Kind < TCP || h.Transport.Kind > Hysteria {
+	if h.Transport.Kind < TCP || h.Transport.Kind > HTTPUpgrade {
 		return false
 	}
 	if hysteria := h.Transport.Kind == Hysteria; hysteria != (h.Protocol.protocol == Hysteria2) ||
-		(hysteria && (!h.TLS.Enabled || h.TLS.Reality != nil || len(h.Transport.TCPMasks) > 0)) ||
-		(!hysteria && (!h.Transport.Salamander.IsZero() || h.Transport.QuicParams != nil)) {
-		return false // Xray dials Hysteria only over TLS and QUIC, and Salamander exists only there.
+		(hysteria && (!h.TLS.Enabled || h.TLS.Reality != nil)) {
+		return false // Xray dials Hysteria only over TLS and QUIC.
 	}
-	if len(h.Transport.TCPMasks) > MaxTCPMasks || slices.ContainsFunc(h.Transport.TCPMasks, func(m TCPMask) bool { return !m.Valid() }) {
+	if !h.Transport.FinalMask.valid(h.Transport.Kind) {
 		return false
 	}
-	if q := h.Transport.QuicParams; q != nil && !q.Valid() {
+	if x := h.Transport.Extra; !x.IsZero() && (h.Transport.Kind != XHTTP || !x.object()) {
 		return false
 	}
 	if ech := h.TLS.ECHConfigList; ech != "" && (!h.TLS.Enabled || h.TLS.Reality != nil || !ValidECHConfigList(ech)) {
@@ -409,7 +410,7 @@ func validHop(h Hop) bool {
 		if r.MLDSA65Verify != "" && !ValidMLDSA65Verify(r.MLDSA65Verify) {
 			return false
 		}
-		if !h.TLS.Enabled || r.PublicKey == "" || h.TLS.ServerName == "" || h.Transport.Kind == WebSocket {
+		if !h.TLS.Enabled || r.PublicKey == "" || h.TLS.ServerName == "" || h.Transport.Kind == WebSocket || h.Transport.Kind == HTTPUpgrade {
 			return false
 		}
 	}
@@ -425,14 +426,7 @@ func validHop(h Hop) bool {
 
 func cloneHop(h Hop) Hop {
 	h.Transport.Headers = maps.Clone(h.Transport.Headers)
-	h.Transport.TCPMasks = slices.Clone(h.Transport.TCPMasks)
-	for i, m := range h.Transport.TCPMasks {
-		h.Transport.TCPMasks[i] = m.clone()
-	}
-	if h.Transport.QuicParams != nil {
-		q := *h.Transport.QuicParams
-		h.Transport.QuicParams = &q
-	}
+	h.Transport.FinalMask = h.Transport.FinalMask.clone()
 	h.TLS.ALPN = slices.Clone(h.TLS.ALPN)
 	h.TLS.PinnedCertSHA256 = slices.Clone(h.TLS.PinnedCertSHA256)
 	h.TLS.VerifyNames = slices.Clone(h.TLS.VerifyNames)

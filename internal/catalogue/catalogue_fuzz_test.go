@@ -350,37 +350,71 @@ func FuzzParseLink(f *testing.F) {
 }
 
 func FuzzFinalMask(f *testing.F) {
-	f.Add([]byte(``), false)
-	f.Add([]byte(`{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"10-20","delay":"1-5"}}]}`), false)
-	f.Add([]byte(`{"tcp":[{"type":"header-custom","settings":{"clients":[[{"type":"str","packet":"GET / HTTP/1.1\r\n\r\n"}]]}}]}`), false)
-	f.Add([]byte(`{"tcp":[{"type":"header-custom","settings":{"clients":[[{"rand":16,"randRange":"65-90","capture":"v1"}],[{"reuse":"v1","delay":"5-10"}]]}}]}`), false)
-	f.Add([]byte(`{"udp":[{"type":"salamander","settings":{"password":"secret"}}],"quicParams":{"congestion":"brutal","brutalUp":"100mbps","maxIdleTimeout":30}}`), true)
-	f.Add([]byte(`{"udp":[{"type":"salamander","settings":{"password":"secret"}}]}`), false)
+	f.Add([]byte(``))
+	f.Add([]byte(`{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","length":"10-20","delay":"1-5","interval":"3"}}]}`))
+	f.Add([]byte(`{"tcp":[{"type":"header-custom","settings":{"clients":[[{"type":"str","packet":"GET / HTTP/1.1\r\n\r\n"}]]}}]}`))
+	f.Add([]byte(`{"tcp":[{"type":"header-custom","settings":{"clients":[[{"rand":16,"randRange":"65-90","capture":"v1"}],[{"reuse":"v1","delay":"5-10","transform":{"op":"x","args":[{"u64":1}]}}]]}}]}`))
+	f.Add([]byte(`{"udp":[{"type":"salamander","settings":{"password":"secret"}}],"quicParams":{"congestion":"brutal","brutalUp":"100mbps","maxIdleTimeout":30,"debug":true}}`))
+	f.Add([]byte(`{"udp":[{"type":"noise","settings":{"noise":[{"rand":"10-20","delay":"5"}],"Script":""}},{"type":"udphop","settings":{"remotePorts":"1000-2000","remoteIPs":["1.1.1.0/24"]}}]}`))
+	f.Add([]byte(`{"tcp":[{"type":"sudoku","settings":{"password":"p","customTables":["a"]}},{"type":"xmc","settings":{"password":"p","profiles":[{"username":"abc"}]}}]}`))
 
-	f.Fuzz(func(t *testing.T, raw []byte, hy bool) {
+	f.Fuzz(func(t *testing.T, raw []byte) {
 		start := time.Now()
-		m, ok := parseFinalMask(raw, hy)
+		m, err := parseFinalMask(raw)
 		if dur := time.Since(start); dur > fuzzMaxLatency {
 			t.Fatalf("parseFinalMask took %v (> %v) on %d bytes", dur, fuzzMaxLatency, len(raw))
 		}
-		if !ok {
+		if err != nil {
+			var r rejection
+			if !errors.As(err, &r) || r.code == "" || len(r.field) > 32 {
+				t.Fatalf("unsafe parseFinalMask error: %v", err)
+			}
 			return
 		}
-		if hy && m.tcp != nil {
-			t.Fatalf("hysteria finalmask accepted tcp masks: %+v", m)
-		}
-		if !hy && (m.salamander != "" || m.quic != nil) {
-			t.Fatalf("non-hysteria finalmask accepted salamander/quic: %+v", m)
-		}
-		for _, tcp := range m.tcp {
-			if !tcp.Valid() {
-				t.Fatalf("accepted invalid TCPMask: %+v", tcp)
+		for _, layer := range []struct {
+			name     string
+			masks    []domain.Mask
+			policies map[string]maskPolicy
+		}{{"tcp", m.TCP, tcpMaskPolicies}, {"udp", m.UDP, udpMaskPolicies}} {
+			if len(layer.masks) > domain.MaxMasks {
+				t.Fatalf("%d %s masks", len(layer.masks), layer.name)
+			}
+			for _, mask := range layer.masks {
+				settings := mask.Settings.Reveal()
+				if _, ok := layer.policies[mask.Type]; !ok || strings.Contains(strings.ToLower(settings), "sockopt") {
+					t.Fatalf("accepted a %s mask %q: %s", layer.name, mask.Type, settings)
+				}
+				// The canonical form reads back as itself.
+				again, err := parseFinalMask([]byte(`{"` + layer.name + `":[{"type":"` + mask.Type + `","settings":` + settings + `}]}`))
+				if err != nil {
+					t.Fatalf("canonical %s settings refused: %s: %v", mask.Type, settings, err)
+				}
+				back := again.TCP
+				if layer.name == "udp" {
+					back = again.UDP
+				}
+				if len(back) != 1 || back[0].Settings.Reveal() != settings {
+					t.Fatalf("canonical %s settings %s read back as %+v", mask.Type, settings, back)
+				}
 			}
 		}
-		if m.quic != nil && !m.quic.Valid() {
-			t.Fatalf("accepted invalid QuicParams: %+v", m.quic)
+		h := vlessXHTTPHop(t)
+		h.Transport.FinalMask = m
+		if _, err := domain.NewServer(h.ID, []domain.Hop{h}); err != nil {
+			t.Fatalf("an XHTTP hop refused the finalmask %+v: %v", m, err)
 		}
 	})
+}
+
+// vlessXHTTPHop is a hop that carries every layer of a finalmask.
+func vlessXHTTPHop(t *testing.T) domain.Hop {
+	t.Helper()
+	spec, err := domain.NewProtocol(domain.VLESS, domain.NewSecret(linkUUID), "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return domain.Hop{ID: "proxy", Endpoint: domain.Endpoint{Host: "a.example.net", Port: 443}, Protocol: spec,
+		Transport: domain.Transport{Kind: domain.XHTTP, Path: "/"}, TLS: domain.TLS{Enabled: true, ServerName: "a.example.net"}}
 }
 
 func FuzzCombine(f *testing.F) {

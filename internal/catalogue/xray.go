@@ -25,20 +25,18 @@ type xrayOutbound struct {
 }
 
 type xrayStream struct {
-	Network         string `json:"network"`
-	Security        string `json:"security"`
-	TLSSettings     xrayTLS
-	RealitySettings xrayReality
-	WSSettings      struct {
-		Path, Host string
-		Headers    map[string]string
-	}
-	GRPCSettings struct {
+	Network             string `json:"network"`
+	Security            string `json:"security"`
+	TLSSettings         xrayTLS
+	RealitySettings     xrayReality
+	WSSettings          xrayHTTPPath
+	HTTPUpgradeSettings xrayHTTPPath
+	GRPCSettings        struct {
 		ServiceName, Authority string
 		MultiMode              bool
 	}
-	XHTTPSettings     xrayXHTTP
-	SplitHTTPSettings xrayXHTTP
+	XHTTPSettings     json.RawMessage
+	SplitHTTPSettings json.RawMessage
 	TCPSettings       xrayRaw
 	RawSettings       xrayRaw
 	Sockopt           struct {
@@ -51,9 +49,10 @@ type xrayStream struct {
 	FinalMask json.RawMessage
 }
 
-type xrayXHTTP struct {
-	Path, Host, Mode string
-	Extra            json.RawMessage
+// xrayHTTPPath is the settings of a transport that asks one path of one host: WebSocket, HTTPUpgrade.
+type xrayHTTPPath struct {
+	Path, Host string
+	Headers    map[string]string
 }
 
 type xrayRaw struct {
@@ -92,7 +91,6 @@ func (f *flexList) UnmarshalJSON(data []byte) error {
 
 type xrayUser struct {
 	ID, Flow, Encryption, Security string
-	AlterID                        flexString `json:"alterId"`
 	User, Pass                     string
 }
 
@@ -233,11 +231,11 @@ func (b *builder) xrayClosure(remarks string, root *xrayOutbound, byTag map[stri
 		next, ok := byTag[via]
 		if ok && xrayUtility[strings.ToLower(next.Protocol)] {
 			mask, fragments := fragmentDialer(*next)
-			if !fragments || hop.Transport.Kind == domain.Hysteria {
+			if !fragments || hop.Transport.Kind == domain.Hysteria || len(hop.Transport.FinalMask.TCP) >= domain.MaxMasks {
 				return draft{}, reject(CodeUnresolvedDialer, "dialerProxy")
 			}
 			// Last is closest to the wire, where the freedom outbound was.
-			hop.Transport.TCPMasks = append(hop.Transport.TCPMasks, mask)
+			hop.Transport.FinalMask.TCP = append(hop.Transport.FinalMask.TCP, mask)
 			hop.DialVia, via = "", ""
 			if !slices.Contains(closure, next) {
 				closure = append(closure, next)
@@ -340,10 +338,7 @@ func xraySpec(protocol domain.Protocol, s xrayServer, stream xrayStream) (domain
 		return newProtocol(protocol, stream.HysteriaSettings.Auth, "", "", "")
 	case domain.VLESS:
 		return newVLESS(s.ID, s.Flow, s.Encryption)
-	case domain.VMess:
-		if aid := string(s.AlterID); aid != "" && aid != "0" {
-			return domain.ProtocolSpec{}, reject(CodeUnsupportedOption, "alterId")
-		}
+	case domain.VMess: // Xray v26 has no alterId: every VMess user is AEAD, and a legacy one ignores it.
 		return newProtocol(protocol, s.ID, "", vmessCipher(s.Security), "")
 	case domain.Trojan:
 		return newProtocol(protocol, s.Password, "", "", "")
@@ -358,36 +353,53 @@ func xraySpec(protocol domain.Protocol, s xrayServer, stream xrayStream) (domain
 }
 
 func (s xrayStream) options() (domain.Transport, domain.TLS, error) {
-	mask, ok := parseFinalMask(s.FinalMask, strings.EqualFold(s.Network, "hysteria"))
-	if !ok {
-		return domain.Transport{}, domain.TLS{}, reject(CodeUnsupportedOption, "finalmask")
+	mask, err := parseFinalMask(s.FinalMask)
+	if err != nil {
+		return domain.Transport{}, domain.TLS{}, err
 	}
-	tr := transportOptions{network: s.Network, salamander: mask.salamander}
+	tr := transportOptions{network: s.Network, finalMask: mask}
 	switch strings.ToLower(s.Network) {
 	case "", "tcp", "raw":
 		tr.headerType = orDefault(s.RawSettings.Header.Type, s.TCPSettings.Header.Type)
 	case "ws":
 		tr.path, tr.host, tr.headers = s.WSSettings.Path, s.WSSettings.Host, s.WSSettings.Headers
+	case "httpupgrade":
+		h := s.HTTPUpgradeSettings
+		tr.path, tr.host, tr.headers = h.Path, h.Host, h.Headers
 	case "grpc":
 		tr.service, tr.host = s.GRPCSettings.ServiceName, s.GRPCSettings.Authority
 		if s.GRPCSettings.MultiMode {
 			tr.mode = "multi"
 		}
 	case "xhttp", "splithttp":
-		x := s.XHTTPSettings
-		if x.Path == "" && x.Host == "" && x.Mode == "" {
-			x = s.SplitHTTPSettings
+		raw := s.XHTTPSettings // The core reads splithttpSettings only without xhttpSettings.
+		if settings := strings.TrimSpace(string(raw)); settings == "" || settings == "null" {
+			raw = s.SplitHTTPSettings
 		}
-		tr.path, tr.host, tr.mode = x.Path, x.Host, x.Mode
-		if extra := strings.TrimSpace(string(x.Extra)); extra != "" && extra != "{}" && extra != "null" {
-			tr.extras = "set"
+		var settings jsonNode
+		if len(raw) > 0 {
+			var ok bool
+			if settings, ok = readJSON(raw); !ok {
+				return domain.Transport{}, domain.TLS{}, reject(CodeMalformedEntry, "xhttpSettings")
+			}
+		}
+		for field, to := range map[string]*string{"path": &tr.path, "host": &tr.host, "mode": &tr.mode} {
+			switch v := settings.stringMember(field); v.kind {
+			case '"':
+				*to = v.text
+			case 0, 'n':
+			default:
+				return domain.Transport{}, domain.TLS{}, reject(CodeMalformedEntry, "xhttpSettings")
+			}
+		}
+		if tr.headers, tr.extra, err = xhttpExtra(settings, nil); err != nil {
+			return domain.Transport{}, domain.TLS{}, err
 		}
 	}
 	transport, err := tr.transport()
 	if err != nil {
 		return domain.Transport{}, domain.TLS{}, err
 	}
-	mask.apply(&transport)
 	t, r := s.TLSSettings, s.RealitySettings
 	opts := tlsOptions{
 		security: s.Security, serverName: t.ServerName, fingerprint: t.Fingerprint, alpn: t.ALPN,

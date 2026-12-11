@@ -123,7 +123,7 @@ func TestB13FeedRefusesEveryHop(t *testing.T) {
 		{"loopback inner hop", `{"address":"127.0.0.1","port":10085,"password":"pw"}}`, "address"},
 		{"mapped inner hop", `{"address":"::ffff:192.168.1.1","port":443,"password":"pw"}}`, "address"},
 		{"socket inner hop", `{"address":"@xray","port":443,"password":"pw"}}`, "address"},
-		{"header-custom inner hop", `{"address":"c.example.net","port":443,"password":"pw"},"streamSettings":{` + b13CustomHeader + `}}`, "header-custom"},
+		{"header-custom inner hop", `{"address":"c.example.net","port":443,"password":"pw"},"streamSettings":{` + b13CustomHeader + `}}`, "finalmask.header-custom"},
 		{"resolver ECH inner hop", `{"address":"c.example.net","port":443,"password":"pw"},"streamSettings":{"security":"tls","tlsSettings":{"serverName":"c.example.net","echConfigList":"udp://10.0.0.1:53"}}}`, "echConfigList"},
 	}
 	for _, c := range cases {
@@ -137,9 +137,34 @@ func TestB13FeedRefusesEveryHop(t *testing.T) {
 // TestB13FeedRefusesHeaderCustom is C12: header-custom puts raw bytes on the wire before the stream.
 func TestB13FeedRefusesHeaderCustom(t *testing.T) {
 	body := b13Feed(b13Stream(b13CustomHeader))
-	b13Refused(t, "header-custom", body, "header-custom")
+	b13Refused(t, "header-custom", body, "finalmask.header-custom")
 	b13Kept(t, "header-custom", body, false)
 	b13Kept(t, "fragment", b13Feed(b13Stream(`"finalmask":{"tcp":[{"type":"fragment","settings":{"length":"100-200"}}]}`)), true)
+	udp := b13Feed(b13Stream(`"network":"xhttp","finalmask":{"udp":[{"type":"header-custom","settings":{"client":[{"type":"str","packet":"x"}]}}]}`))
+	b13Refused(t, "header-custom on UDP", udp, "finalmask.header-custom")
+	b13Kept(t, "header-custom on UDP", udp, false)
+	for _, mask := range []string{`{"type":"sudoku","settings":{"password":"p"}}`, `{"type":"xmc","settings":{"password":"p"}}`} {
+		b13Kept(t, mask, b13Feed(b13Stream(`"finalmask":{"tcp":[`+mask+`]}`)), true)
+	}
+	for _, mask := range []string{`{"type":"salamander","settings":{"password":"obfs"}}`, `{"type":"noise","settings":{"noise":[{"rand":10}]}}`, `{"type":"sudoku","settings":{}}`} {
+		b13Kept(t, mask, b13Feed(b13Stream(`"network":"xhttp","finalmask":{"udp":[`+mask+`]}`)), true)
+	}
+}
+
+// A feed's udphop sends the stream to the addresses it lists in place of the server's, so each must be on
+// the internet, as the server's own address must.
+func TestB13FeedRefusesAPrivateUDPHop(t *testing.T) {
+	hop := func(ips string) string {
+		return b13Feed(b13Stream(`"network":"xhttp","finalmask":{"udp":[{"type":"udphop","settings":{"remotePorts":"20000-30000","remoteIPs":` + ips + `}}]}`))
+	}
+	for _, ips := range []string{`["127.0.0.1"]`, `["203.0.113.7","10.0.0.0/8"]`, `["0.0.0.0/0"]`, `["::1"]`, `["fd00::/8"]`, `["2000::/2"]`,
+		`["2002::/16"]`, `["fe80::1%eth0"]`, `["::ffff:192.168.1.1"]`, `["gateway.lan"]`} {
+		b13Refused(t, ips, hop(ips), "finalmask.udphop")
+		b13Kept(t, ips, hop(ips), false)
+	}
+	for _, ips := range []string{`[]`, `["203.0.113.7"]`, `["203.0.113.0/24","2001:db8::/32"]`, `["2002:cb00:7107::1"]`} {
+		b13Kept(t, ips, hop(ips), true)
+	}
 }
 
 // TestB13FeedRefusesResolverECH is C13: a feed's ECH config is a static base64 ECHConfigList, never a

@@ -48,10 +48,10 @@ func sentinelFor(field reflect.Value, name string) reflect.Value {
 		return reflect.ValueOf(true)
 	case *domain.Reality:
 		return reflect.ValueOf(&domain.Reality{PublicKey: text})
-	case []domain.TCPMask:
-		return reflect.ValueOf([]domain.TCPMask{{Type: text}})
-	case *domain.QuicParams:
-		return reflect.ValueOf(&domain.QuicParams{Congestion: text})
+	case domain.FinalMask: // A TCP layer alone, which every kind but Hysteria has.
+		return reflect.ValueOf(domain.FinalMask{TCP: []domain.Mask{{Type: domain.MaskFragment, Settings: domain.NewCanonical(`{"s":"` + text + `"}`)}}})
+	case domain.Canonical:
+		return reflect.ValueOf(domain.NewCanonical(`{"xSentinel":"` + text + `"}`))
 	case []byte:
 		return reflect.ValueOf([]byte(text))
 	case int32:
@@ -81,19 +81,21 @@ type expression struct{ path, value, shows string }
 // transportFields is every Transport field of every kind. A field or kind added to
 // the domain has no entry here and fails below until someone decides what it means.
 var transportFields = map[domain.TransportKind]map[string]expression{
-	domain.TCP: {"Path": {}, "Host": {}, "Service": {}, "Mode": {}, "Headers": {}, "Salamander": {}, "TCPMasks": {path: "finalmask.tcp"}, "QuicParams": {}},
+	domain.TCP: {"Path": {}, "Host": {}, "Service": {}, "Mode": {}, "Headers": {}, "Extra": {}, "FinalMask": {path: "finalmask.tcp"}},
 	domain.WebSocket: {"Path": {path: "wsSettings.path"}, "Host": {path: "wsSettings.host"}, "Service": {}, "Mode": {},
-		"Headers": {path: "wsSettings.headers"}, "Salamander": {}, "TCPMasks": {path: "finalmask.tcp"}, "QuicParams": {}},
+		"Headers": {path: "wsSettings.headers"}, "Extra": {}, "FinalMask": {path: "finalmask.tcp"}},
 	domain.GRPC: {"Path": {}, "Host": {path: "grpcSettings.authority"}, "Service": {path: "grpcSettings.serviceName"},
-		"Mode": {path: "grpcSettings.multiMode", value: "multi", shows: "true"}, "Headers": {}, "Salamander": {}, "TCPMasks": {path: "finalmask.tcp"}, "QuicParams": {}},
+		"Mode": {path: "grpcSettings.multiMode", value: "multi", shows: "true"}, "Headers": {}, "Extra": {}, "FinalMask": {path: "finalmask.tcp"}},
 	domain.XHTTP: {"Path": {path: "xhttpSettings.path"}, "Host": {path: "xhttpSettings.host"}, "Service": {},
-		"Mode": {path: "xhttpSettings.mode"}, "Headers": {path: "xhttpSettings.headers"}, "Salamander": {}, "TCPMasks": {path: "finalmask.tcp"}, "QuicParams": {}},
-	domain.Hysteria: {"Path": {}, "Host": {}, "Service": {}, "Mode": {}, "Headers": {}, "Salamander": {path: "finalmask.udp"},
-		"TCPMasks": {}, "QuicParams": {path: "finalmask.quicParams"}},
+		"Mode": {path: "xhttpSettings.mode"}, "Headers": {path: "xhttpSettings.headers"}, "Extra": {path: "xhttpSettings.xSentinel"},
+		"FinalMask": {path: "finalmask.tcp"}},
+	domain.Hysteria: {"Path": {}, "Host": {}, "Service": {}, "Mode": {}, "Headers": {}, "Extra": {}, "FinalMask": {}},
+	domain.HTTPUpgrade: {"Path": {path: "httpupgradeSettings.path"}, "Host": {path: "httpupgradeSettings.host"}, "Service": {}, "Mode": {},
+		"Headers": {path: "httpupgradeSettings.headers"}, "Extra": {}, "FinalMask": {path: "finalmask.tcp"}},
 }
 
 func TestEveryTransportFieldRendersOrRefusesTheServer(t *testing.T) {
-	for kind := domain.TCP; kind <= domain.Hysteria; kind++ {
+	for kind := domain.TCP; kind <= domain.HTTPUpgrade; kind++ {
 		fields, ok := transportFields[kind]
 		if !ok {
 			t.Errorf("transport %d has no entry: say what each of its fields renders to", kind)
@@ -118,7 +120,7 @@ func TestEveryTransportFieldRendersOrRefusesTheServer(t *testing.T) {
 				field.SetString(want.value)
 				shows = want.shows
 			}
-			stream, err := renderStream(vlessHopWith(t, tr, domain.TLS{}))
+			stream, err := renderStream(vlessHopWith(t, tr, domain.TLS{}), true)
 			switch {
 			case want.path == "" && err == nil:
 				t.Errorf("transport %d rendered %s=%v, which it cannot express, without refusing: %v", kind, name, field, stream)
@@ -164,7 +166,7 @@ func TestEveryTLSFieldRendersOrRefusesTheServer(t *testing.T) {
 			}
 			field := reflect.ValueOf(&tls).Elem().Field(i)
 			field.Set(sentinelFor(field, name))
-			stream, err := renderStream(vlessHopWith(t, domain.Transport{Kind: domain.TCP}, tls))
+			stream, err := renderStream(vlessHopWith(t, domain.Transport{Kind: domain.TCP}, tls), true)
 			switch {
 			case path == "" && err == nil:
 				t.Errorf("TLS mode %s rendered %s without refusing: %v", mode, name, stream)
@@ -189,7 +191,7 @@ func TestEveryTLSFieldRendersOrRefusesTheServer(t *testing.T) {
 			value = "/" + value // The core gets spiderX only as a path.
 		}
 		reflect.ValueOf(&r).Elem().Field(i).SetString(value)
-		stream, err := renderStream(vlessHopWith(t, domain.Transport{Kind: domain.TCP}, domain.TLS{Enabled: true, Reality: &r}))
+		stream, err := renderStream(vlessHopWith(t, domain.Transport{Kind: domain.TCP}, domain.TLS{Enabled: true, Reality: &r}), true)
 		if err != nil {
 			t.Errorf("Reality %s: %v", name, err)
 		} else if !strings.Contains(streamPath(stream, path), "sentinel"+name) {
@@ -198,94 +200,89 @@ func TestEveryTLSFieldRendersOrRefusesTheServer(t *testing.T) {
 	}
 }
 
-// maskFields is the key each field of a mask renders under. A field added to one has no entry here
-// and fails below.
-var maskFields = map[reflect.Type]map[string]string{
-	reflect.TypeFor[domain.FragmentMask](): {"Packets": "packets", "Length": "length", "Delay": "delay", "Lengths": "lengths", "Delays": "delays", "MaxSplit": "maxSplit"},
-	reflect.TypeFor[domain.CustomTCPItem](): {"Delay": "delay", "Rand": "rand", "RandRange": "randRange", "Capture": "capture", "Reuse": "reuse",
-		"Packet": "packet"},
-	reflect.TypeFor[domain.QuicParams](): {"Congestion": "congestion", "BBRProfile": "bbrProfile", "BrutalUp": "brutalUp", "BrutalDown": "brutalDown",
-		"BrutalDisableLossCompensation": "brutalDisableLossCompensation", "InitStreamReceiveWindow": "initStreamReceiveWindow",
-		"MaxStreamReceiveWindow": "maxStreamReceiveWindow", "InitConnectionReceiveWindow": "initConnectionReceiveWindow",
-		"MaxConnectionReceiveWindow": "maxConnectionReceiveWindow", "MaxIdleTimeout": "maxIdleTimeout", "KeepAlivePeriod": "keepAlivePeriod",
-		"DisablePathMTUDiscovery": "disablePathMTUDiscovery", "DisableChromeParrot": "disableChromeParrot", "DisableGSO": "disableGSO",
-		"DisableStatelessReset": "disableStatelessReset", "MaxIncomingStreams": "maxIncomingStreams"},
-}
+// quicFields is the key each QuicParams field renders under. A field added to it has no entry here and
+// fails below.
+var quicFields = map[string]string{"Congestion": "congestion", "BBRProfile": "bbrProfile", "BrutalUp": "brutalUp", "BrutalDown": "brutalDown",
+	"BrutalDisableLossCompensation": "brutalDisableLossCompensation", "InitStreamReceiveWindow": "initStreamReceiveWindow",
+	"MaxStreamReceiveWindow": "maxStreamReceiveWindow", "InitConnectionReceiveWindow": "initConnectionReceiveWindow",
+	"MaxConnectionReceiveWindow": "maxConnectionReceiveWindow", "MaxIdleTimeout": "maxIdleTimeout", "KeepAlivePeriod": "keepAlivePeriod",
+	"DisablePathMTUDiscovery": "disablePathMTUDiscovery", "DisableChromeParrot": "disableChromeParrot", "DisableGSO": "disableGSO",
+	"DisableStatelessReset": "disableStatelessReset", "MaxIncomingStreams": "maxIncomingStreams"}
 
-func TestEveryMaskFieldRenders(t *testing.T) {
-	render := func(v reflect.Value) map[string]any {
-		hop := vlessHopWith(t, domain.Transport{Kind: domain.TCP}, domain.TLS{})
-		switch v := v.Interface().(type) {
-		case domain.FragmentMask:
-			hop.Transport.TCPMasks = []domain.TCPMask{{Type: domain.MaskFragment, Fragment: &v}}
-		case domain.CustomTCPItem:
-			hop.Transport.TCPMasks = []domain.TCPMask{{Type: domain.MaskHeaderCustom, HeaderCustom: &domain.HeaderCustomTCP{Servers: [][]domain.CustomTCPItem{{v}}}}}
-		case domain.QuicParams:
-			hop.Transport.Kind, hop.Transport.QuicParams = domain.Hysteria, &v
+func TestEveryQuicFieldRenders(t *testing.T) {
+	typ := reflect.TypeFor[domain.QuicParams]()
+	for i := range typ.NumField() {
+		name := typ.Field(i).Name
+		key, ok := quicFields[name]
+		if !ok {
+			t.Errorf("QuicParams.%s has no entry", name)
+			continue
 		}
-		stream, err := renderStream(hop)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, err := json.Marshal(stream["finalmask"])
-		if err != nil {
-			t.Fatal(err)
-		}
-		var mask struct {
-			TCP []struct {
-				Settings map[string]any
+		var q domain.QuicParams
+		v := reflect.ValueOf(&q).Elem()
+		v.Field(i).Set(sentinelFor(v.Field(i), name))
+		for _, kind := range []domain.TransportKind{domain.Hysteria, domain.XHTTP} {
+			stream, err := renderStream(vlessHopWith(t, domain.Transport{Kind: kind, FinalMask: domain.FinalMask{Quic: &q}}, domain.TLS{Enabled: true}), true)
+			if err != nil {
+				t.Fatal(err)
 			}
-			QuicParams map[string]any
-		}
-		if err := json.Unmarshal(body, &mask); err != nil {
-			t.Fatal(err)
-		}
-		if mask.QuicParams != nil {
-			return mask.QuicParams
-		}
-		settings := mask.TCP[0].Settings
-		if servers, ok := settings["servers"]; ok {
-			return servers.([]any)[0].([]any)[0].(map[string]any)
-		}
-		return settings
-	}
-	for typ, keys := range maskFields {
-		for i := range typ.NumField() {
-			name := typ.Field(i).Name
-			key, ok := keys[name]
-			if !ok {
-				t.Errorf("%s: field %s has no entry", typ, name)
-				continue
-			}
-			v := reflect.New(typ).Elem()
-			v.Field(i).Set(sentinelFor(v.Field(i), name))
-			want := map[string]any{key: "sentinel" + name}
-			switch v.Field(i).Interface().(type) {
-			case bool:
-				want[key] = true
-			case int32, int64, uint64:
-				want[key] = float64(sentinelNumber)
-			case []string:
-				want[key] = []any{"sentinel" + name}
-			case []byte:
-				want["type"], want[key] = "base64", base64.StdEncoding.EncodeToString([]byte("sentinel"+name))
-			}
-			if got := render(v); !reflect.DeepEqual(got, want) {
-				t.Errorf("%s.%s renders %v, want %v alone", typ, name, got, want)
+			params := stream["finalmask"].(obj)["quicParams"].(obj)
+			if len(params) != 1 || fmt.Sprint(params[key]) != fmt.Sprint(v.Field(i).Interface()) {
+				t.Errorf("%d: QuicParams.%s renders %v, want %s alone", kind, name, params, key)
 			}
 		}
 	}
 }
 
-func TestSalamanderAndQuicShareOneFinalmask(t *testing.T) {
-	hop := vlessHopWith(t, domain.Transport{Kind: domain.Hysteria, Salamander: domain.NewSecret("obfs"), QuicParams: &domain.QuicParams{Congestion: "bbr"}}, domain.TLS{Enabled: true})
-	stream, err := renderStream(hop)
+// A mask's settings render as they were kept, in the core's spelling, and in the order of their layer.
+func TestEveryMaskRendersItsSettings(t *testing.T) {
+	tcp := []domain.Mask{
+		{Type: domain.MaskFragment, Settings: domain.NewCanonical(`{"length":"100-200","packets":"tlshello"}`)},
+		{Type: domain.MaskSudoku, Settings: domain.NewCanonical(`{"paddingMin":2,"password":"s"}`)},
+		{Type: domain.MaskXMC, Settings: domain.NewCanonical(`{"password":"x","profiles":[{"username":"Steve"}]}`)},
+		{Type: domain.MaskHeaderCustom, Settings: domain.NewCanonical(`{"clients":[[{"packet":[1,2]}]]}`)},
+	}
+	udp := []domain.Mask{
+		{Type: domain.MaskNoise, Settings: domain.NewCanonical(`{"noise":[{"rand":"10-20"}]}`)},
+		{Type: domain.MaskUDPHop, Settings: domain.NewCanonical(`{"remotePorts":"20000-30000"}`)},
+		{Type: domain.MaskSalamander, Settings: domain.NewCanonical(`{"packetSize":"512-1200","password":"obfs"}`)},
+	}
+	stream, err := renderStream(vlessHopWith(t, domain.Transport{Kind: domain.XHTTP, Path: "/", FinalMask: domain.FinalMask{TCP: tcp, UDP: udp}}, domain.TLS{Enabled: true}), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := obj{"udp": []obj{{"type": "salamander", "settings": obj{"password": "obfs"}}}, "quicParams": obj{"congestion": "bbr"}}
-	if !reflect.DeepEqual(stream["finalmask"], want) {
-		t.Errorf("finalmask %v, want %v", stream["finalmask"], want)
+	b, err := json.Marshal(stream["finalmask"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"tcp":[{"settings":{"length":"100-200","packets":"tlshello"},"type":"fragment"},{"settings":{"paddingMin":2,"password":"s"},"type":"sudoku"},` +
+		`{"settings":{"password":"x","profiles":[{"username":"Steve"}]},"type":"xmc"},{"settings":{"clients":[[{"packet":[1,2]}]]},"type":"header-custom"}],` +
+		`"udp":[{"settings":{"noise":[{"rand":"10-20"}]},"type":"noise"},{"settings":{"remotePorts":"20000-30000"},"type":"udphop"},` +
+		`{"settings":{"packetSize":"512-1200","password":"obfs"},"type":"salamander"}]}`
+	if string(b) != want {
+		t.Errorf("finalmask\n%s\nwant\n%s", b, want)
+	}
+	if _, err := renderStream(vlessHopWith(t, domain.Transport{Kind: domain.WebSocket, FinalMask: domain.FinalMask{UDP: udp}}, domain.TLS{}), true); err == nil {
+		t.Error("a WebSocket hop rendered UDP masks it can never apply")
+	}
+}
+
+// An XHTTP hop's extra renders flat in its settings, as the core reads it, with what it would hold for
+// each request bounded for the core alone.
+func TestAnXHTTPExtraRendersFlat(t *testing.T) {
+	extra := domain.NewCanonical(`{"noSSEHeader":true,"sessionIDLength":"8-100000","xPaddingBytes":"100-1000000000","xmux":{"maxConcurrency":"16-32"}}`)
+	hop := vlessHopWith(t, domain.Transport{Kind: domain.XHTTP, Path: "/x", Host: "h.example", Mode: "packet-up", Headers: map[string]string{"X-A": "1"}, Extra: extra}, domain.TLS{Enabled: true})
+	for core, want := range map[bool]string{
+		true:  `{"headers":{"X-A":"1"},"host":"h.example","mode":"packet-up","noSSEHeader":true,"path":"/x","sessionIDLength":"8-64","xPaddingBytes":"100-65536","xmux":{"maxConcurrency":"16-32"}}`,
+		false: `{"headers":{"X-A":"1"},"host":"h.example","mode":"packet-up","noSSEHeader":true,"path":"/x","sessionIDLength":"8-100000","xPaddingBytes":"100-1000000000","xmux":{"maxConcurrency":"16-32"}}`,
+	} {
+		stream, err := renderStream(hop, core)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := json.Marshal(stream["xhttpSettings"]); string(b) != want {
+			t.Errorf("core %v: xhttpSettings\n%s\nwant\n%s", core, b, want)
+		}
 	}
 }
 
@@ -339,24 +336,11 @@ func TestAHysteriaHopCarriesItsAuthAndOffersH3(t *testing.T) {
 	if _, err := renderHop("t", hop("h2")); err == nil {
 		t.Error("ALPN without h3 rendered, and it can never connect")
 	}
-	short := hop()
-	short.Transport.Salamander = domain.NewSecret("abc")
-	if _, err := renderHop("t", short); err == nil {
-		t.Error("a Salamander password the core fails on at every dial rendered")
-	}
-	// A server's text is read and edited, never run, so it says the server as it is.
-	shown, err := renderOutbound("t", short)
-	if err != nil {
-		t.Fatalf("a short Salamander password as text: %v", err)
-	}
-	if got := fmt.Sprint(shown["streamSettings"].(obj)["finalmask"]); !strings.Contains(got, "abc") {
-		t.Errorf("text finalmask %s, want the password as it is", got)
-	}
 }
 
 func TestSetFieldsNamesNoCredential(t *testing.T) {
-	names := setFields(domain.Transport{Salamander: domain.NewSecret("hunter2")})
-	if !slices.Equal(names, []string{"Salamander"}) {
+	names := setFields(domain.Transport{FinalMask: domain.FinalMask{UDP: []domain.Mask{{Type: domain.MaskSalamander, Settings: domain.NewCanonical(`{"password":"hunter2"}`)}}}})
+	if !slices.Equal(names, []string{"FinalMask"}) {
 		t.Errorf("names %q", names)
 	}
 }

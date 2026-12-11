@@ -108,16 +108,19 @@ func TestASlotsRulesComeInOrderBeforeItsDefault(t *testing.T) {
 	}
 }
 
-// Only a slot with rules sniffs, only on TCP, and only to route: where the connection goes stays what it
-// was addressed to.
-func TestOnlyASlotWithRulesSniffs(t *testing.T) {
+// Only a slot with a rule holding a domain sniffs, only on TCP, and only to route: where the connection
+// goes stays what it was addressed to. A slot whose rules hold only addresses matches without it.
+func TestOnlyASlotWithDomainRulesSniffs(t *testing.T) {
 	rule := coreRule{ID: "r1", Digest: digestOf("aa"), Domains: []string{"domain:a.example"}, Selection: domain.Blocked()}
-	want := corePlan{Slots: []coreSlot{{ID: "plain", Port: 12341, Selection: domain.Direct()}, {ID: "ruled", Port: 12342, Selection: domain.Direct(), Rules: []coreRule{rule}}}}
+	ips := coreRule{ID: "r2", Digest: digestOf("bb"), IPs: []string{"1.1.1.0/24"}, Selection: domain.Blocked()}
+	want := corePlan{Slots: []coreSlot{{ID: "plain", Port: 12341, Selection: domain.Direct()},
+		{ID: "ruled", Port: 12342, Selection: domain.Direct(), Rules: []coreRule{ips, rule}},
+		{ID: "ips", Port: 12343, Selection: domain.Direct(), Rules: []coreRule{ips}}}}
 	sniffing := map[string]any{}
 	for _, in := range renderInbounds(want, testSockets) {
 		sniffing[in["tag"].(string)] = in["sniffing"]
 	}
-	for _, tag := range []string{"s.plain.tcp", "s.plain.udp", "s.ruled.udp", probeTag} {
+	for _, tag := range []string{"s.plain.tcp", "s.plain.udp", "s.ruled.udp", "s.ips.tcp", "s.ips.udp", probeTag} {
 		if s, ok := sniffing[tag]; !ok || s != nil {
 			t.Errorf("%s: rendered %v, sniffing %v", tag, ok, s)
 		}
@@ -125,8 +128,13 @@ func TestOnlyASlotWithRulesSniffs(t *testing.T) {
 	if got := string(marshal(sniffing["s.ruled.tcp.s"])); got != `{"destOverride":["http","tls"],"enabled":true,"routeOnly":true}` {
 		t.Errorf("sniffing %s", got)
 	}
-	if len(sniffing) != 5 {
+	if len(sniffing) != 7 {
 		t.Errorf("inbounds %v", slices.Collect(maps.Keys(sniffing)))
+	}
+	for _, s := range want.Slots {
+		if s.sniffs() != (s.ID == "ruled") || s.shown(nil).sniffs != s.sniffs() {
+			t.Errorf("%s: sniffs %v, shown sniffing %v", s.ID, s.sniffs(), s.shown(nil).sniffs)
+		}
 	}
 }
 

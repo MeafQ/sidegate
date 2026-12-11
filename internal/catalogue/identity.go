@@ -3,6 +3,7 @@ package catalogue
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/json"
 	"hash"
 	"maps"
 	"slices"
@@ -73,9 +74,8 @@ func closureDigest(hops []domain.Hop, credentials bool) domain.Digest {
 		writeFields(h, strings.ToLower(hop.Endpoint.Host), cipher, flow)
 		t := hop.Transport
 		if credentials {
-			writeFields(h, secret.Reveal(), user, t.Salamander.Reveal())
+			writeFields(h, secret.Reveal(), user)
 		}
-		writeUint(h, boolBit(!t.Salamander.IsZero()))
 		writeFields(h, t.Path, t.Host, t.Service, t.Mode)
 		for _, k := range slices.Sorted(maps.Keys(t.Headers)) {
 			writeFields(h, k, t.Headers[k])
@@ -99,14 +99,23 @@ func closureDigest(hops []domain.Hop, credentials bool) domain.Digest {
 		if !encryption.IsZero() {
 			writeRotating(h, "encryption", encryption.Reveal(), credentials)
 		}
-		if len(t.TCPMasks) > 0 {
-			writeFields(h, "tcpmasks")
-			writeUint(h, uint64(len(t.TCPMasks)))
-			for _, m := range t.TCPMasks {
-				writeTCPMask(h, m)
+		if !t.Extra.IsZero() {
+			writeFields(h, "xhttp", t.Extra.Reveal())
+		}
+		for _, layer := range []struct {
+			name  string
+			masks []domain.Mask
+		}{{"tcpmasks", t.FinalMask.TCP}, {"udpmasks", t.FinalMask.UDP}} {
+			if len(layer.masks) == 0 {
+				continue
+			}
+			writeFields(h, layer.name)
+			writeUint(h, uint64(len(layer.masks)))
+			for _, m := range layer.masks {
+				writeMask(h, m, credentials)
 			}
 		}
-		if q := t.QuicParams; q != nil {
+		if q := t.FinalMask.Quic; q != nil {
 			writeFields(h, "quic", q.Congestion, q.BBRProfile, q.BrutalUp, q.BrutalDown)
 			writeUint(h, boolBit(q.BrutalDisableLossCompensation), q.InitStreamReceiveWindow, q.MaxStreamReceiveWindow,
 				q.InitConnectionReceiveWindow, q.MaxConnectionReceiveWindow, uint64(q.MaxIdleTimeout), uint64(q.KeepAlivePeriod),
@@ -129,26 +138,23 @@ func writeRotating(h hash.Hash, name, value string, credentials bool) {
 	}
 }
 
-func writeTCPMask(h hash.Hash, m domain.TCPMask) {
-	writeFields(h, m.Type)
-	if f := m.Fragment; f != nil {
-		writeFields(h, f.Packets, f.Length, f.Delay, f.MaxSplit)
-		for _, list := range [][]string{f.Lengths, f.Delays} {
-			writeUint(h, uint64(len(list)))
-			writeFields(h, list...)
-		}
-	}
-	if c := m.HeaderCustom; c != nil {
-		for _, sequences := range [][][]domain.CustomTCPItem{c.Clients, c.Servers, c.Errors} {
-			writeUint(h, uint64(len(sequences)))
-			for _, items := range sequences {
-				writeUint(h, uint64(len(items)))
-				for _, i := range items {
-					writeUint(h, uint64(i.Rand))
-					writeFields(h, i.Delay, i.RandRange, i.Capture, i.Reuse, string(i.Packet))
-				}
+// writeMask writes a mask's type and settings. Its password is a credential: the value is in the strong
+// digest alone, and the endpoint's only says one is there.
+func writeMask(h hash.Hash, m domain.Mask, credentials bool) {
+	settings, password := m.Settings.Reveal(), m.Password()
+	if !password.IsZero() {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal([]byte(settings), &fields) == nil {
+			delete(fields, "password")
+			if b, err := json.Marshal(fields); err == nil {
+				settings = string(b)
 			}
 		}
+	}
+	writeFields(h, m.Type, settings)
+	writeUint(h, boolBit(!password.IsZero()))
+	if credentials {
+		writeFields(h, password.Reveal())
 	}
 }
 

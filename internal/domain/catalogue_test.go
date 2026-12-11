@@ -82,7 +82,7 @@ func hysteriaHop(t *testing.T) Hop {
 		t.Fatal(err)
 	}
 	return Hop{ID: "h", Endpoint: Endpoint{Host: "hy.example.net", Port: 443}, Protocol: p,
-		Transport: Transport{Kind: Hysteria, Salamander: NewSecret("ob")}, TLS: TLS{Enabled: true, ServerName: "hy.example.net"}}
+		Transport: Transport{Kind: Hysteria, FinalMask: FinalMask{UDP: []Mask{{Type: MaskSalamander, Settings: NewCanonical(`{"password":"obfs"}`)}}}}, TLS: TLS{Enabled: true, ServerName: "hy.example.net"}}
 }
 
 func TestNewServerAcceptsHysteria2(t *testing.T) {
@@ -121,13 +121,19 @@ func TestNewServerRejects(t *testing.T) {
 		{"duplicate id", "a", []Hop{vlessHop(t, "a", ""), vlessHop(t, "a", "")}},
 		{"too deep", "a", long},
 		{"reality over websocket", "r", []Hop{reality}},
+		{"reality over httpupgrade", "r", []Hop{func() Hop { h := cloneHop(reality); h.Transport.Kind = HTTPUpgrade; return h }()}},
+		{"an unknown transport", "a", []Hop{func() Hop { h := vlessHop(t, "a", ""); h.Transport.Kind = HTTPUpgrade + 1; return h }()}},
 		{"vision over grpc", "v", []Hop{vision}},
 		{"pin without tls", "p", []Hop{pinnedPlain}},
 		{"hysteria without tls", "h", []Hop{func() Hop { h := hysteriaHop(t); h.TLS = TLS{}; return h }()}},
 		{"hysteria under reality", "h", []Hop{func() Hop { h := hysteriaHop(t); h.TLS.Reality = &Reality{PublicKey: "pk"}; return h }()}},
 		{"hysteria2 over tcp", "h", []Hop{func() Hop { h := hysteriaHop(t); h.Transport = Transport{Kind: TCP}; return h }()}},
 		{"vless over hysteria", "a", []Hop{func() Hop { h := vlessHop(t, "a", ""); h.Transport.Kind = Hysteria; return h }()}},
-		{"salamander outside hysteria", "a", []Hop{func() Hop { h := vlessHop(t, "a", ""); h.Transport.Salamander = NewSecret("ob"); return h }()}},
+		{"salamander outside hysteria", "a", []Hop{func() Hop {
+			h := vlessHop(t, "a", "")
+			h.Transport.FinalMask.UDP = []Mask{{Type: MaskSalamander, Settings: NewCanonical(`{"password":"obfs"}`)}}
+			return h
+		}()}},
 		{"no port", "z", []Hop{func() Hop { h := vlessHop(t, "z", ""); h.Endpoint.Port = 0; return h }()}},
 	}
 	for _, c := range cases {

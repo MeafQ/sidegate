@@ -354,6 +354,7 @@ function readEntries(text) {
     return { refusal: { status: 422, kind: "validation", reason: "unsupportedFormat", message: "Binary rule-sets (.mrs/.srs) are not supported. Use a text or JSON rule-set." } }
   }
   const [domains, ips] = [new Set(), new Set()]
+  let skipped = 0
   for (const [i, raw] of text.split("\n").entries()) {
     const line = raw.trim()
     if (line.startsWith("#") || line.startsWith("//")) continue
@@ -369,14 +370,17 @@ function readEntries(text) {
       ips.add(`${octets.join(".")}/${bits}`)
       continue
     }
-    if (/^[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:]*(\/\d+)?$/.test(entry)) return bad("IPv6 is not supported")
+    if (/^[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:]*(\/\d+)?$/.test(entry)) {
+      skipped++ // As Go's rulelist: pasted text skips and counts an IPv6 line, as a fetched list does.
+      continue
+    }
     const [, scheme, name] = /^(domain:|full:|\*\.|\.)?(.*)$/.exec(entry)
     if (!HOSTNAME.test(name) || (scheme !== "domain:" && !name.includes("."))) return bad("Invalid entry")
     domains.add(`${scheme === "full:" ? "full:" : "domain:"}${name}`)
   }
   if (domains.size + ips.size === 0) return { refusal: { status: 422, kind: "validation", reason: "noUsableEntries", message: "No domains or IPs." } }
   if (domains.size + ips.size > MAX_ENTRIES) return { refusal: { status: 422, kind: "validation", reason: "tooManyEntries", message: "Too many entries." } }
-  return { domains, ips }
+  return { domains, ips, skipped }
 }
 
 /* ── Lists and routes ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -408,7 +412,7 @@ export const slice = ({ domains = [], ips = [], domainCount, ipCount, skipped = 
 /** Pasted text, stored with its text and its whole slice as Go reads the text. `rest` changes any of it. */
 export const manualList = (id, name, text = "video.example\n", rest = {}) => {
   const read = readEntries(text)
-  const entries = read.refusal ? {} : { domains: [...read.domains], ips: [...read.ips] }
+  const entries = read.refusal ? {} : { domains: [...read.domains], ips: [...read.ips], skipped: read.skipped }
   return { kind: "manual", id, revision: 1, name, text, slices: { "": slice(entries) }, ...rest }
 }
 
@@ -2147,7 +2151,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
       if (input.kind === "manual") {
         if (!existing && input.text === null) return invalid("textMissing", "A new list needs text.")
         next = entries === null ? { ...existing, revision, name }
-          : { kind: "manual", id, revision, name, text: input.text, slices: { "": slice({ domains: [...entries.domains], ips: [...entries.ips], updatedAt: now() }) } }
+          : { kind: "manual", id, revision, name, text: input.text, slices: { "": slice({ domains: [...entries.domains], ips: [...entries.ips], skipped: entries.skipped, updatedAt: now() }) } }
       } else {
         const every = input.refreshEverySeconds === null ? null : input.refreshEverySeconds || 21_600
         const base = existing ?? feedList(id, name, { url: input.url, dueAt: now() })

@@ -1012,7 +1012,7 @@ var presenceNames = map[domain.Presence]string{domain.Present: "present", domain
 var protocolNames = map[domain.Protocol]string{domain.VLESS: "vless", domain.VMess: "vmess", domain.Trojan: "trojan", domain.Shadowsocks: "shadowsocks",
 	domain.SOCKS: "socks", domain.HTTPConnect: "http", domain.Hysteria2: "hysteria2"}
 
-var transportNames = map[domain.TransportKind]string{domain.TCP: "tcp", domain.WebSocket: "ws", domain.GRPC: "grpc", domain.XHTTP: "xhttp", domain.Hysteria: "hysteria"}
+var transportNames = map[domain.TransportKind]string{domain.TCP: "tcp", domain.WebSocket: "ws", domain.GRPC: "grpc", domain.XHTTP: "xhttp", domain.Hysteria: "hysteria", domain.HTTPUpgrade: "httpupgrade"}
 
 var countrySources = map[domain.CountrySource]string{domain.CountryUnknown: "unknown", domain.CountryRule: "rule", domain.CountryTagFlag: "tagFlag",
 	domain.CountryConfigFlag: "configFlag"}
