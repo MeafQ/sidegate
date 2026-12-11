@@ -165,6 +165,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const edited = editing === null ? undefined : pool.find((s) => s.id === editing.id)
   if (editing !== null && edited === undefined) setEditing(null)
   const [showOthers, setShowOthers] = useState(false)
+  const [heldOpenFor, setHeldOpenFor] = useState<Order | null>(null)
+  const expanded = showOthers || heldOpenFor === order
   /* An empty table's Clear goes with what it cleared, so the keys go to the control that brings it back: Search, or Filter. */
   const searchControl = useRef<HTMLInputElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
@@ -220,7 +222,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const folds = here?.kind === "group" && list.state === "read" && words === "" && !unticked
   const members = folds ? matched.filter((s) => !isOther(s)) : matched
   const others = members.length === 0 ? 0 : matched.length - members.length
-  const shown = others === 0 || showOthers ? matched : members
+  const shown = others === 0 || expanded ? matched : members
   /* What an empty table's Clear takes away: what emptied it. A search that empties what the filters show is cleared alone, so the
    * chips stay; filters that hide everything the search finds are; and where each alone empties the table, both are. */
   const emptiedBy = (): { label: string; clear: () => void } | undefined => {
@@ -247,9 +249,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const visible = shown.length > mounted ? shown.slice(0, mounted) : shown
 
   const now = useCoarseNow()
-  /* A tick in a group that held none shows the others still, so the rows it was one of stay where they are. */
+  /* A tick in a group that held none holds the others open for this order, so the rows it was one of stay where they are while ticking,
+   * and re-fold once the rule is saved or changed. */
   const tick = useLatest(box && ((s: ServerView) => {
-    if (folds && members.length === 0) setShowOthers(true)
+    if (folds && members.length === 0) setHeldOpenFor(order)
     box.tick(s)
   }))
   const active = here && inUseThrough(here, view.slots, view.routes)
@@ -295,8 +298,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         line={list.state === "failed" ? <ReadFailed place="empty" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch title={t("server.noServersMatch")} onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
-          <Button type="button" variant="ghost" aria-expanded={showOthers} className="text-muted-foreground hover:text-foreground w-full justify-start font-normal" onClick={() => setShowOthers(!showOthers)}>
-            {showOthers ? tp("count.otherServerHide", others) : tp("count.otherServerShow", others)}
+          <Button type="button" variant="ghost" aria-expanded={expanded} className="text-muted-foreground hover:text-foreground w-full justify-start font-normal" onClick={() => { setShowOthers(!expanded); setHeldOpenFor(null) }}>
+            {expanded ? tp("count.otherServerHide", others) : tp("count.otherServerShow", others)}
           </Button>
         )}>
           {list.state === "waiting" ? <PendingRows columns={columns} />
