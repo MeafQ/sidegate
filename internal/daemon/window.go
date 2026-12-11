@@ -11,10 +11,11 @@ import (
 )
 
 const (
-	maxProbeRoutes = 48               // Probe routes mounted at once, beside what can't be dropped. Each is an outbound, a user and a rule of the running core.
+	maxProbeRoutes = 128              // Probe routes mounted at once, beside what can't be dropped. Each is an outbound, a user and a rule of the running core.
 	seatRoutes     = 12               // An owner's next servers, mounted whatever else waits so a failover's rivals have routes. All owners' seats take half the window at most.
 	rotateEvery    = 10 * time.Second // The window changes no sooner than this while a server nobody has probed, or one a closed slot could use, waits.
 	recheckRotate  = time.Minute      // And no sooner than this for checks of servers already probed, which spend the calm budget.
+	calmWait       = 10 * time.Minute // Calm checks turn the window once half its places are free, or once the oldest has waited this long.
 	windowDwell    = time.Minute      // A mounted server that still hasn't answered by then gives its place to one that waits.
 	windowLook     = time.Second      // How often what waits is worked out.
 	lookingTurns   = 3                // Places a looking owner's servers take for each one a serving owner's take.
@@ -106,11 +107,26 @@ func (w probeWindow) holdsNone(e *evaluation) bool {
 	})
 }
 
-// waiter is a server with no place and a probe due, and whether it waits only for a check the calm
-// budget pays.
+// calmRoom says the calm checks among waiting may turn the window, with free places of it free: once
+// half are, or once the oldest has waited calmWait. A check due at once, with no since, has waited long
+// enough already. A few at a time would turn the window, and change the core, every recheckRotate.
+func calmRoom(waiting []waiter, free, half int, now time.Time) bool {
+	var oldest time.Time
+	hasCalm := false
+	for _, x := range waiting {
+		if x.calm && (!hasCalm || x.since.Before(oldest)) {
+			hasCalm, oldest = true, x.since
+		}
+	}
+	return hasCalm && free > 0 && (free >= half || oldest.IsZero() || now.Sub(oldest) >= calmWait)
+}
+
+// waiter is a server with no place and a probe due, whether it waits only for a check the calm budget
+// pays, and since when such a check is due.
 type waiter struct {
-	ref  domain.ServerRef
-	calm bool
+	ref   domain.ServerRef
+	calm  bool
+	since time.Time
 }
 
 // rotated gives the places of servers with nothing left to answer to those that wait, when enough of
@@ -154,9 +170,10 @@ func (w probeWindow) rotated(v windowView, probes schedule, urgent bool) probeWi
 			quick++
 		}
 	}
-	room := func(n int) bool { return n > 0 && maxProbeRoutes-len(fill) >= min(n, half) }
+	free := maxProbeRoutes - len(fill)
+	room := func(n int) bool { return n > 0 && free >= min(n, half) }
 	since := v.now.Sub(w.turned)
-	if !urgent && !(since >= rotateEvery && (over > 0 || missing > 0 || room(quick))) && !(since >= recheckRotate && room(len(waiting))) {
+	if !urgent && !(since >= rotateEvery && (over > 0 || missing > 0 || room(quick))) && !(since >= recheckRotate && calmRoom(waiting, free, half, v.now)) {
 		return w
 	}
 	for _, x := range waiting {
@@ -316,7 +333,7 @@ func (w probeWindow) waitingFor(v *windowView, probes schedule, e *evaluation) [
 			c.since = unheard
 		case overdue && r.Checked.IsZero():
 			c.rank, c.since = 1, due
-		case looking && v.now.Sub(unheard) >= heartbeatSweep:
+		case looking && v.now.Sub(unheard) >= e.sweepEvery():
 			c.rank, c.since = 2, unheard
 		case !looking && overdue:
 			c.rank, c.since, c.calm = 2, due, true
@@ -328,6 +345,7 @@ func (w probeWindow) waitingFor(v *windowView, probes schedule, e *evaluation) [
 	slices.SortStableFunc(rows, func(a, b candidate) int { return cmp.Or(cmp.Compare(a.rank, b.rank), a.since.Compare(b.since)) })
 	out := make([]waiter, 0, len(rows))
 	for _, row := range rows {
+		row.waiter.since = row.since
 		out = append(out, row.waiter)
 	}
 	return out

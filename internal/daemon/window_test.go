@@ -407,7 +407,7 @@ func TestASweepReachesEveryServerOfALargePool(t *testing.T) {
 func TestAnotherPoolIsMountedAtOnce(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	var rows []domain.Lineage
-	for i := range 200 {
+	for i := range 4 * maxProbeRoutes { // Each pool alone fills the window.
 		source := []string{"first", "second"}[i%2]
 		rows = append(rows, lineage(t, fmt.Sprintf("%s%03d", source, i), source, "DE", fmt.Sprintf("s%03d.example", i)))
 	}

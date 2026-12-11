@@ -28,32 +28,22 @@ func (l *timeline) reshape(id domain.LineageID, shape func(root domain.Hop) []do
 	l.r.seed(row)
 }
 
-// upstreams is what the Worker reports for a server, by runtime.go's rule: its root's address when
-// that is an IP and dials the WAN, else nothing.
-func upstreams(ref domain.ServerRef, server domain.Server) []gateway.Upstream {
-	root, hops := server.Closure()
-	for _, h := range hops {
-		if addr, err := netip.ParseAddr(h.Endpoint.Host); h.ID == root && h.DialVia == "" && err == nil {
-			return []gateway.Upstream{{Remote: netip.AddrPortFrom(addr, h.Endpoint.Port), Server: ref}}
-		}
-	}
-	return nil
-}
+// testMark is the SO_MARK the Worker gives the one server a test's sockets dial, as a feed's server
+// mark of ID 1 reads.
+const testMark = 0x8001
 
 // oneRequest is one device request into the slot through server, as the core shows it, sampled as
 // often as the loop samples. On a server that answers, its socket is established and acked and the
 // uplink grows once. On one that doesn't, the core's dial stays SYN-SENT, which a dump of established
 // sockets never returns, and no counter moves (lab, 6 of 6 runs with the server blackholed).
 func (l *timeline) oneRequest(server domain.ServerRef, answers bool) time.Time {
-	row, _ := l.r.c.world.catalogue.Lookup(server.Lineage)
-	routes := upstreams(server, row.Server)
 	acked, unacked := time.Duration(0), uint32(0)
 	l.loop.socketsOf = func(int) (map[uint32]bool, error) { return map[uint32]bool{7: true}, nil }
 	l.loop.dump = func([]uint8) ([]netdiag.TCPSocket, error) {
-		if !answers || len(routes) == 0 {
+		if !answers {
 			return nil, nil
 		}
-		return []netdiag.TCPSocket{{Remote: routes[0].Remote, Inode: 7, Unacked: &unacked, LastAckRecv: &acked}}, nil
+		return []netdiag.TCPSocket{{Remote: netip.MustParseAddrPort("198.51.100.1:443"), Mark: testMark, Inode: 7, Unacked: &unacked, LastAckRecv: &acked}}, nil
 	}
 	samples := 0
 	next := l.now()
@@ -64,7 +54,7 @@ func (l *timeline) oneRequest(server domain.ServerRef, answers bool) time.Time {
 		next = next.Add(passiveEvery)
 		samples++
 		l.loop.plan.Topology.CorePID = 1
-		l.loop.plan.Topology.Upstreams = routes
+		l.loop.plan.Topology.Marks = map[uint32]domain.ServerRef{testMark: server}
 		var signals []domain.Signal
 		for id := range l.servers {
 			ref := l.r.ref(id)

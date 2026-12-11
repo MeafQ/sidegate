@@ -312,7 +312,7 @@ func TestAStartWhoseMetricsFileFailsStillPaysTheErase(t *testing.T) {
 	}
 
 	b := Bootstrap{DataDir: dir, RunDir: filepath.Join(dir, "run"),
-		ProbeTargets: []TargetSpec{{URL: "https://target.example/"}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/"}}}
+		ProbeTargets: []TargetSpec{{URL: "https://target.example/"}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}}
 	if app, err := Open(context.Background(), b); err == nil || !strings.Contains(err.Error(), "metrics.db") {
 		if app != nil {
 			app.Close()

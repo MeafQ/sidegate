@@ -544,12 +544,12 @@ func TestAnUnchangedPlanRendersItsConfigOnce(t *testing.T) {
 		t.Errorf("the file written doesn't hold the config: %v", err)
 	}
 	for name, change := range map[string]func(*corePlan){
-		"a selection": func(p *corePlan) { p.Slots[0].Selection = domain.Direct() },
-		"a port":      func(p *corePlan) { p.Slots[0].Port++ },
-		"a mark":      func(p *corePlan) { p.Slots[0].Mark++ },
-		"a probe":     func(p *corePlan) { p.Probes = p.Probes[:1] },
-		"a drain":     func(p *corePlan) { p.Probes, p.Draining = p.Probes[:0], p.Probes[:1] },
-		"a pasted":    func(p *corePlan) { p.Pasted = map[domain.ServerRef]bool{p.Probes[0]: true} },
+		"a selection":     func(p *corePlan) { p.Slots[0].Selection = domain.Direct() },
+		"a port":          func(p *corePlan) { p.Slots[0].Port++ },
+		"a mark":          func(p *corePlan) { p.Slots[0].Mark++ },
+		"a probe":         func(p *corePlan) { p.Probes = p.Probes[:1] },
+		"a drain":         func(p *corePlan) { p.Probes, p.Draining = p.Probes[:0], p.Probes[:1] },
+		"a server's mark": func(p *corePlan) { p.Marks = map[domain.ServerRef]uint32{p.Probes[0]: serverMark(1, true)} },
 		"a list": func(p *corePlan) {
 			p.Slots[0].Rules = []coreRule{{ID: "r1", Digest: digestOf("aa"), Domains: []string{"domain:a.example"}}}
 		},

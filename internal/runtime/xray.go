@@ -167,7 +167,19 @@ type corePlan struct {
 	Probes   []domain.ServerRef                 // Installed and published in Topology.
 	Draining []domain.ServerRef                 // Installed but withdrawn from Topology until the drain ends.
 	Waiting  map[domain.ServerRef]domain.Server // No verdict yet: no route, but a live outbound stays.
-	Pasted   map[domain.ServerRef]bool          // The owner's, which dial with pastedMark. Any other dials with feedMark.
+	Marks    map[domain.ServerRef]uint32        // Each server's mark (marks.go), its class and its ID.
+	// Remark is the servers whose outbounds the core holds with a mark this plan can't keep, which are
+	// added again with theirs.
+	Remark []domain.ServerRef
+}
+
+// mark is the mark ref dials with. One the plan gives none, as a config test's, dials as a feed's,
+// which markGuard filters most.
+func (p corePlan) mark(ref domain.ServerRef) uint32 {
+	if mark, ok := p.Marks[ref]; ok {
+		return mark
+	}
+	return serverMark(0, false)
 }
 
 func (p corePlan) empty() bool {
@@ -751,8 +763,8 @@ type rendered struct {
 	sum    [sha256.Size]byte
 }
 
-// config is render(want). A ServerRef's server never changes, so its tag stands for it, with whether
-// it is pasted, which says the mark it dials with.
+// config is render(want). A ServerRef's server never changes, so its tag stands for it, with the mark
+// it dials with.
 func (x *xray) config(want corePlan) (rendered, error) {
 	h := sha256.New()
 	fmt.Fprintln(h, fullKey(want))
@@ -760,7 +772,7 @@ func (x *xray) config(want corePlan) (rendered, error) {
 		fmt.Fprintln(h, s.ID, s.Port, s.Mark)
 	}
 	for _, ref := range want.installed() {
-		fmt.Fprintln(h, outboundTag(ref), want.Pasted[ref])
+		fmt.Fprintln(h, outboundTag(ref), want.mark(ref))
 	}
 	for _, ref := range want.probeUsers() {
 		fmt.Fprintln(h, probeEmail(ref))
@@ -824,11 +836,7 @@ func renderOutbounds(want corePlan, refs []domain.ServerRef) ([]obj, error) {
 			return nil, fmt.Errorf("server %s is not in the plan", refTag(ref))
 		}
 		root, _ := server.Closure()
-		mark := uint32(feedMark)
-		if want.Pasted[ref] {
-			mark = pastedMark
-		}
-		outbounds, err := closureOutbounds(server, func(id domain.HopID) string { return hopTag(ref, root, id) }, renderHop, mark)
+		outbounds, err := closureOutbounds(server, func(id domain.HopID) string { return hopTag(ref, root, id) }, renderHop, want.mark(ref))
 		if err != nil {
 			return nil, fmt.Errorf("server %s %w", refTag(ref), err)
 		}

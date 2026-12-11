@@ -11,6 +11,7 @@
 //	passive(ts, lineage, srtt_us, rttvar_us, retrans,
 //	        delivery_rate, stalled, certain)                    raw, 48 h
 //	wan(ts, verdict)                                            changes only, 48 h
+//	baseline(ts, rtt_us)                                        a minute apart at most, 48 h
 //	traffic(minute, lineage, up, down)                          deltas, 48 h
 //	counter_mark(lineage, digest, epoch, up, down, seen)        watermark
 //	rollup(hour, lineage, purpose, target, attempts, successes,
@@ -65,14 +66,17 @@ CREATE TABLE rollup(hour INTEGER NOT NULL, lineage TEXT NOT NULL, purpose INTEGE
 	PRIMARY KEY(hour, lineage, purpose, target)) WITHOUT ROWID;
 CREATE TABLE gap(ts INTEGER NOT NULL, dropped INTEGER NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
-` + lineageIndexes
+` + additions
 
-// lineageIndexes let Series read a few lineages without every other lineage's rows. They change no
-// row, so a file made without them gains them on open, at the same schema version.
-const lineageIndexes = `
+// additions change no row, so a file made without them gains them on open, at the same schema version.
+// The lineage indexes let Series read a few lineages without every other lineage's rows. baseline is
+// each WAN baseline's time to its first good answer.
+const additions = `
 CREATE INDEX IF NOT EXISTS probe_lineage_ts ON probe(lineage, ts);
 CREATE INDEX IF NOT EXISTS traffic_lineage_minute ON traffic(lineage, minute);
 CREATE INDEX IF NOT EXISTS rollup_lineage_hour ON rollup(lineage, hour);
+CREATE TABLE IF NOT EXISTS baseline(ts INTEGER NOT NULL, rtt_us INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS baseline_ts ON baseline(ts);
 `
 
 // Options bounds what metrics.db keeps and how often it touches the flash.
@@ -218,7 +222,7 @@ func (w *Writer) ensureSchema() error {
 		return err
 	}
 	if version == schemaVersion {
-		_, err := w.db.Exec(lineageIndexes)
+		_, err := w.db.Exec(additions)
 		return err
 	}
 	if version != 0 {
@@ -355,7 +359,12 @@ func (w *Writer) flush(ctx context.Context, batch []domain.Signal, gaps []string
 			_, err = tx.Exec(`INSERT INTO passive VALUES(?,?,?,?,?,?,?,?)`, s.Stamp.At.UnixMilli(), string(s.Server.Lineage), micros(s.SRTT), micros(s.RTTVar),
 				nullable(s.Retransmits), nullable(s.DeliveryRate), boolInt(s.Verdict == domain.Failed), boolInt(s.AttributionCertain))
 		case domain.WANBaseline:
-			_, err = tx.Exec(`INSERT INTO wan VALUES(?,?)`, s.Stamp.At.UnixMilli(), int(s.Verdict))
+			// One that timed its answer is a baseline's time to answer. One that didn't is a change of the WAN.
+			if s.NewConn != nil {
+				_, err = tx.Exec(`INSERT INTO baseline VALUES(?,?)`, s.Stamp.At.UnixMilli(), s.NewConn.Microseconds())
+			} else {
+				_, err = tx.Exec(`INSERT INTO wan VALUES(?,?)`, s.Stamp.At.UnixMilli(), int(s.Verdict))
+			}
 		case domain.OutboundCounters:
 			err = w.countTraffic(tx, s, pending, &newGaps)
 		}
@@ -451,6 +460,7 @@ func (w *Writer) maintain(ctx context.Context) error {
 		{`DELETE FROM probe WHERE rowid IN (SELECT rowid FROM probe WHERE ts<? LIMIT ?)`, "raw"},
 		{`DELETE FROM passive WHERE rowid IN (SELECT rowid FROM passive WHERE ts<? LIMIT ?)`, "raw"},
 		{`DELETE FROM wan WHERE rowid IN (SELECT rowid FROM wan WHERE ts<? LIMIT ?)`, "raw"},
+		{`DELETE FROM baseline WHERE rowid IN (SELECT rowid FROM baseline WHERE ts<? LIMIT ?)`, "raw"},
 		{`DELETE FROM gap WHERE rowid IN (SELECT rowid FROM gap WHERE ts<? LIMIT ?)`, "rollup"},
 	} {
 		cut := rawCut
@@ -540,7 +550,7 @@ func (w *Writer) bound(ctx context.Context, now time.Time) error {
 			if _, err := w.db.ExecContext(ctx, `INSERT INTO meta VALUES('shed_until',?) ON CONFLICT(key) DO UPDATE SET value=MAX(value, excluded.value)`, cut); err != nil {
 				return err
 			}
-			for _, q := range []string{`DELETE FROM probe WHERE ts<?`, `DELETE FROM passive WHERE ts<?`, `DELETE FROM wan WHERE ts<?`} {
+			for _, q := range []string{`DELETE FROM probe WHERE ts<?`, `DELETE FROM passive WHERE ts<?`, `DELETE FROM wan WHERE ts<?`, `DELETE FROM baseline WHERE ts<?`} {
 				if _, err := w.db.ExecContext(ctx, q, cut); err != nil {
 					return err
 				}
@@ -783,7 +793,7 @@ type trafficKey struct {
 	lineage domain.LineageID
 }
 
-// maxIndexedLineages is the most lineages read through lineageIndexes, which look up each row in its
+// maxIndexedLineages is the most lineages read through the lineage indexes, which look up each row in its
 // table. A longer list can name most of a catalogue, which the time order reads in fewer pages.
 const maxIndexedLineages = 16
 
@@ -799,7 +809,7 @@ func within(column string, from, to int64, lineages []domain.LineageID) (string,
 			args = append(args, string(id))
 		}
 	default:
-		// Strings always encode, and the + keeps the query off lineageIndexes.
+		// Strings always encode, and the + keeps the query off the lineage indexes.
 		list, _ := json.Marshal(lineages)
 		where += " AND +lineage IN (SELECT value FROM json_each(?))"
 		args = append(args, string(list))

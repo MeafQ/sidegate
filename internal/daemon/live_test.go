@@ -91,7 +91,7 @@ func (l *live) start() {
 		w.WriteHeader(204)
 	}))
 	l.t.Cleanup(base.Close)
-	s := newSignalLoop(l.r.writer, []probeTarget{{ID: "b1", URL: base.URL}}, "/nonexistent")
+	s := newSignalLoop(l.r.writer, []probeTarget{{ID: "b1", URL: base.URL, ExpectedStatus: http.StatusNoContent}}, "/nonexistent")
 	s.dump = func([]uint8) ([]netdiag.TCPSocket, error) { return nil, nil }
 	s.socketsOf = func(int) (map[uint32]bool, error) { return nil, nil }
 	s.dial = func(route gateway.ProbeRoute, ctx context.Context, network, _ string) (net.Conn, error) {
@@ -365,9 +365,9 @@ func TestLiveAGroupThatGoesSilentClosesAndFindsTheOneThatAnswers(t *testing.T) {
 	}
 	setDead(false, ids[len(ids)-1])
 	back := time.Now()
-	// The sweep fails every member before it answers again, so it needs the sweep to reach it and then
-	// its recovery's spaced passes.
-	limit := heartbeatSweep + 12*probeTimeout/time.Duration(budget.Parallel) + (recoverPasses-1)*recoverSpacing + 10*time.Second
+	// The sweep fails every member before it answers again, so it needs the sweep to reach it, at the
+	// period half a minute of fruitless sweeps has doubled it to, and then its recovery's spaced passes.
+	limit := backedOff(heartbeatSweep, 1) + 12*probeTimeout/time.Duration(budget.Parallel) + (recoverPasses-1)*recoverSpacing + 10*time.Second
 	for l.serving()["one"] != domain.LineageID(ids[len(ids)-1]) {
 		if time.Since(back) > limit {
 			t.Fatalf("not on the one server that answers after %s: %v", time.Since(back), l.serving())

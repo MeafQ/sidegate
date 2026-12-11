@@ -22,7 +22,9 @@ const (
 	severeSpread                     = 150 * time.Millisecond      // Or its reused requests differ by this much more than the rival's. A lost packet costs one of them about 200 ms, and a server that is only far away shows no spread.
 	severeConnRatio, severeConnFloor = 3, time.Second              // Or new connection loses by both.
 	beatRatio, beatFloor             = 2, 200 * time.Millisecond   // A heartbeat this far above the server's own median starts slow rounds. They decide, so this only has to catch a retransmit.
-	beatMinSamples                   = 3                           // Earlier heartbeats a median needs, since one or two are noise.
+	beatMinSamples                   = 3                           // Earlier heartbeats on the same target a median needs, since one or two are noise.
+	slowQuietMax                     = 32 * time.Minute            // The longest quiet slow heartbeats' clean campaigns double up to.
+	slowQuietDoublings               = 4                           // PassiveQuiet's 2 min doubled this often reaches slowQuietMax.
 )
 
 // timings holds selection's durations. defaultTimings is production.

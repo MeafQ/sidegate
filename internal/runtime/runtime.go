@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -379,11 +378,6 @@ type RefusedServer struct {
 // ErrorCodeServerRefused marks a slot whose selection holds a refused server.
 const ErrorCodeServerRefused = "server_refused"
 
-type Upstream struct {
-	Remote netip.AddrPort
-	Server domain.ServerRef
-}
-
 // ProbeRoute reaches one immutable server revision through the core's single
 // probe inbound. The route is a VLESS user whose ID is derived from Server, and a
 // routing rule on that user selects Server's outbound. A user ID never names a
@@ -406,17 +400,22 @@ type Topology struct {
 	Epoch      domain.CoreEpoch
 	Generation uint64
 	CorePID    int // The core unit's MainPID; signals attribute sockets to it.
-	Upstreams  []Upstream
-	Probes     []ProbeRoute
+	// Marks is the server each routed server's mark names, so a socket the core holds is its server's by
+	// its SO_MARK alone, whatever address it dials: a hostname, or one another server shares.
+	Marks  map[uint32]domain.ServerRef
+	Probes []ProbeRoute
 }
 
 // servers lists every server the topology can attribute counters to.
 func (t Topology) servers() []domain.ServerRef {
 	var refs []domain.ServerRef
-	for _, u := range t.Upstreams {
-		refs = append(refs, u.Server)
+	listed := map[domain.ServerRef]bool{}
+	for _, mark := range slices.Sorted(maps.Keys(t.Marks)) {
+		if ref := t.Marks[mark]; !listed[ref] {
+			listed[ref] = true
+			refs = append(refs, ref)
+		}
 	}
-	listed := setOf(refs)
 	for _, p := range t.Probes {
 		if !listed[p.Server] {
 			listed[p.Server] = true
@@ -523,6 +522,8 @@ type Worker struct {
 	lockPath             string
 	poll                 time.Duration
 	drain                drains
+	marks                markBook
+	remark               []domain.ServerRef // Servers whose outbounds the core holds with a mark marks can't keep, until added again.
 	kernelRead, coreRead readClock
 	backoff              backoffs
 	routing              string // What the last pass's plan would route; see fullKey.
@@ -770,10 +771,11 @@ func (w *Worker) sendJob(j job) {
 
 // adopt runs before the first pass that can read the core. The running core already loaded every
 // plan server it holds an outbound for, so those count as judged and a daemon restart removes
-// nothing. A core that isn't the pinned binary vouches for nothing: after an upgrade onto another
+// nothing, and each keeps the mark the config the last process wrote gives it, so none is added again
+// for a new one. A core that isn't the pinned binary vouches for nothing: after an upgrade onto another
 // core, what the old one holds waits for the pinned one like any new server. A nil result means the
 // core can't be read yet, and then nothing can be called unjudged.
-func (w *Worker) adopt(ctx context.Context, c *corePass, plan Plan) (*verdicts, error) {
+func (w *Worker) adopt(ctx context.Context, c *corePass, plan Plan, now time.Time) (*verdicts, error) {
 	if !w.adopted {
 		obs, err := c.inventory(ctx)
 		if err != nil {
@@ -782,6 +784,18 @@ func (w *Worker) adopt(ctx context.Context, c *corePass, plan Plan) (*verdicts, 
 		w.adopted = true
 		book := w.core.current().loaded(loadedBy(obs, plan))
 		w.core.judged.Store(&book)
+		if obs.Running && !obs.elsewhere {
+			held := map[domain.ServerRef]bool{}
+			for ref := range plan.servers {
+				held[ref] = plan.pasted[ref]
+			}
+			for ref, l := range w.drain.leaving {
+				if !now.After(l.until) {
+					held[ref] = l.pasted
+				}
+			}
+			w.remark = w.marks.adopt(readMarks(w.core.configPath), held, obs.outbounds, now)
+		}
 	}
 	book := w.core.current()
 	return &book, nil
@@ -849,7 +863,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	plan := *planned
 	now := time.Now()
 	c := w.corePass()
-	book, adoptErr := w.adopt(ctx, c, plan)
+	book, adoptErr := w.adopt(ctx, c, plan, now)
 	cp := w.corePlan(plan, now, book)
 	full := fullKey(cp)
 	routine := full != w.routing
@@ -1181,6 +1195,7 @@ func (w *Worker) repairCore(ctx context.Context, c *corePass, plan Plan, cp core
 	report.Steps = append(report.Steps, steps...)
 	// A core that just started read its routing from the plan, which answers a rewrite.
 	started := slices.Contains(steps, coreStartStep) || slices.Contains(steps, coreRestartStep)
+	w.remark = slices.DeleteFunc(w.remark, func(ref domain.ServerRef) bool { return started || slices.Contains(c.remarked, ref) })
 	if started {
 		epoch = after.Epoch
 	}
@@ -1317,9 +1332,28 @@ func (p Plan) NeedsCore(now time.Time) bool {
 	return !p.core(now, nil, nil).empty()
 }
 
-// corePlan derives the core's target, with the probe roots still draining.
+// corePlan derives the core's target, with the probe roots still draining, and every server's mark:
+// each server the plan holds or that drains keeps the one it has.
 func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
-	return plan.core(now, w.drain.step(plan, now), book)
+	draining := w.drain.step(plan, now)
+	cp := plan.core(now, draining, book)
+	held := map[domain.ServerRef]bool{}
+	for ref := range plan.servers {
+		held[ref] = plan.pasted[ref]
+	}
+	for ref, l := range draining {
+		held[ref] = l.pasted
+	}
+	marks, promoted := w.marks.assign(held, now)
+	cp.Marks = marks
+	for _, ref := range promoted {
+		if !slices.Contains(w.remark, ref) {
+			w.remark = append(w.remark, ref)
+		}
+	}
+	w.remark = slices.DeleteFunc(w.remark, func(ref domain.ServerRef) bool { _, kept := held[ref]; return !kept })
+	cp.Remark = slices.Clone(w.remark)
+	return cp
 }
 
 // core is the core's target, with draining the probe roots that left the plan and still drain. A
@@ -1328,11 +1362,10 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 // route is dropped in the core while its slot has one that isn't. A slot with none stays out, so it
 // stays closed. A nil book means nothing could be read, and then the plan stands as it is.
 func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *verdicts) corePlan {
-	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes(), Pasted: map[domain.ServerRef]bool{}}
-	maps.Copy(cp.Pasted, p.pasted)
+	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes()}
 	for ref, l := range draining {
 		cp.Draining = append(cp.Draining, ref)
-		cp.Servers[ref], cp.Pasted[ref] = l.server, l.pasted
+		cp.Servers[ref] = l.server
 	}
 	slices.SortFunc(cp.Draining, func(a, b domain.ServerRef) int { return cmp.Compare(outboundTag(a), outboundTag(b)) })
 	kept := func(ref domain.ServerRef) bool { _, held := cp.Servers[ref]; return held }
@@ -1422,10 +1455,12 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 	topology := Topology{Epoch: core.Epoch, Generation: plan.generation, CorePID: core.PID}
 	if core.Running {
 		for _, ref := range cp.Probes {
-			root, hops := cp.Servers[ref].Closure()
-			for _, h := range hops {
-				if addr, err := netip.ParseAddr(h.Endpoint.Host); h.ID == root && h.DialVia == "" && err == nil {
-					topology.Upstreams = append(topology.Upstreams, Upstream{Remote: netip.AddrPortFrom(addr, h.Endpoint.Port), Server: ref})
+			if mark, ok := cp.Marks[ref]; ok {
+				if _, _, attributed := markID(mark); attributed {
+					if topology.Marks == nil {
+						topology.Marks = map[uint32]domain.ServerRef{}
+					}
+					topology.Marks[mark] = ref
 				}
 			}
 		}

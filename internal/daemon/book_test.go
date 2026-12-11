@@ -253,6 +253,8 @@ func TestAFailureConfirmedBehindNewerPassesIsAClosedIncidentOnDiskAndLive(t *tes
 	}
 	r.clock = r.clock.Add(time.Second)
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000))
+	r.clock = r.clock.Add(time.Second)
+	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000)) // The second slow heartbeat in a row.
 	var newest domain.Signal
 	for range 2 {
 		c := r.memory("eu").Campaign
@@ -308,6 +310,8 @@ func TestASlownessIncidentKeepsAnOutageConfirmedAfterIt(t *testing.T) {
 	}
 	r.clock = r.clock.Add(time.Second)
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000))
+	r.clock = r.clock.Add(time.Second)
+	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000)) // The second slow heartbeat in a row.
 	start := r.clock
 	loop := newSignalLoop(r.writer, nil, "")
 	loop.routes[r.ref("b")] = gateway.ProbeRoute{Server: r.ref("b")}
@@ -348,6 +352,8 @@ func TestASlownessIncidentKeepsAnOutageConfirmedAfterIt(t *testing.T) {
 		t.Fatalf("other serves %s, want a", r.server("other"))
 	}
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000))
+	r.clock = r.clock.Add(time.Second)
+	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000)) // The second slow heartbeat in a row.
 	if r.memory("other").Campaign == nil {
 		t.Fatal("a slow heartbeat began no campaign for other")
 	}
@@ -399,6 +405,8 @@ func TestASlownessMoveAndItsIncidentCommitTogether(t *testing.T) {
 	}
 	r.clock = r.clock.Add(time.Second)
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000))
+	r.clock = r.clock.Add(time.Second)
+	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 2000)) // The second slow heartbeat in a row.
 	if r.memory("eu").Campaign == nil {
 		t.Fatal("a slow heartbeat began no campaign")
 	}

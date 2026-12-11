@@ -612,6 +612,7 @@ func (m policyMemory) choiceChanged() policyMemory {
 	}
 	m.Election = nil
 	m.RefilledAt = time.Time{}
+	m.SlowClean = 0
 	return m
 }
 

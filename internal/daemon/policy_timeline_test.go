@@ -253,7 +253,7 @@ func (l *timeline) step() {
 func (l *timeline) frame(signals []domain.Signal) {
 	l.t.Helper()
 	l.wan.read(l.wan.State, l.now(), l.now())
-	f := signalFrame{Signals: signals, WAN: l.wan, LineBusy: l.loop.lineBusy}
+	f := signalFrame{Signals: signals, WAN: l.wan, LineBusyUntil: l.loop.lineBusyUntil()}
 	if len(l.loop.plan.Targets) > 0 {
 		f.Ranking = l.loop.rankingTarget().ID
 	}
@@ -422,6 +422,8 @@ var fourServers = map[string]int{"a": 65, "b": 67, "c": 70, "d": 72}
 // 60 + 4 + 4 + 1 + 4 = 73 s, and a baseline slow to answer adds its 3 s.
 const failover = heartbeatServing + 20*time.Second
 
+// A slowness move waits for two slow heartbeats in a row. The first one shortens the period to
+// heartbeatSuspect, and a shorter period beats at once, so the second follows the first's answer.
 func TestTimelines(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -437,11 +439,11 @@ func TestTimelines(t *testing.T) {
 		{"silent with a slow baseline", func(int) behaviour { return silent(baselineTimeout) }, "failureMove",
 			heartbeatServing + 3*probeTimeout + baselineTimeout + time.Second + timelineApply},
 		{"300 ms added", slowed, "slownessMove",
-			heartbeatServing + 1530*time.Millisecond + 2*2100*time.Millisecond + time.Second + timelineApply},
+			heartbeatServing + 2*1530*time.Millisecond + 2*2100*time.Millisecond + time.Second + timelineApply},
 		{"25% loss", func(ms int) behaviour { return lossy(ms, false) }, "slownessMove",
-			heartbeatServing + 2*time.Second + 2*2100*time.Millisecond + time.Second + timelineApply},
+			heartbeatServing + 2*2*time.Second + 2*2100*time.Millisecond + time.Second + timelineApply},
 		{"25% loss with a failed round", func(ms int) behaviour { return lossy(ms, true) }, "failureMove",
-			heartbeatServing + 2*time.Second + probeTimeout + 2100*time.Millisecond + time.Second + timelineApply},
+			heartbeatServing + 2*2*time.Second + probeTimeout + 2100*time.Millisecond + time.Second + timelineApply},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -595,13 +597,27 @@ func TestTimelineASilentGroupClosesInTimeAndStaysClosed(t *testing.T) {
 	t.Logf("calculated: reopened %s after one server answered", back.Round(100*time.Millisecond))
 }
 
-// fastSearchBound is the plan's search for a group with no working server: the rest every 20 s finds a
-// server that answers again, and its top-four beats every 5 s give it the spaced passes that reopen the
-// slot, with 2 s for the last pass and the apply.
-const fastSearchBound = heartbeatSweep + (recoverPasses-1)*recoverSpacing + 2*time.Second
+// reopenBound is the plan's search for a group with no working server, once a server that answers is
+// found: its pass starts the sweep over, so its top-four beats every 5 s give it the spaced passes that
+// reopen the slot, with 2 s for the last pass and the apply.
+const reopenBound = (recoverPasses-1)*recoverSpacing + 2*time.Second
+
+// sweepEvery is the sweep's period for the closed slot now, which each fruitless period doubles.
+func (l *timeline) sweepEvery() time.Duration {
+	l.t.Helper()
+	for _, e := range l.r.c.evaluations(l.now()) {
+		if e.looking() {
+			return e.sweepEvery()
+		}
+	}
+	l.t.Fatal("nothing is looking")
+	return 0
+}
 
 // Twelve servers go silent and the slot closes. Then the lowest-ranked answers again, at every phase of
-// the sweep. Eleven silent servers hold a worker 4 s each, and the search still keeps its periods.
+// the sweep. Eleven silent servers hold a worker 4 s each, and the search still keeps its periods: the
+// sweep reaches the server within the period it has backed off to, and its pass reopens the slot on the
+// fast search.
 func TestTimelineASilentGroupFindsTheServerThatAnswersOnTheFastSearch(t *testing.T) {
 	t.Parallel()
 	pings := map[string]int{}
@@ -618,10 +634,13 @@ func TestTimelineASilentGroupFindsTheServerThatAnswersOnTheFastSearch(t *testing
 		l.runUntil(failover, "closure", l.closed)
 		l.run(90*time.Second + phase)
 		l.set(last, healthy(pings[string(last)]))
-		start := l.now()
+		start, every := l.now(), l.sweepEvery()
+		if every <= heartbeatSweep {
+			t.Fatalf("phase %s: the sweep never backed off after %s closed", phase, 90*time.Second+phase)
+		}
 		var found time.Duration
 		for l.closed() {
-			if l.now().Sub(start) > 2*fastSearchBound {
+			if l.now().Sub(start) > 2*(every+reopenBound) {
 				t.Fatalf("phase %s: still closed %s after %s answered", phase, l.now().Sub(start), last)
 			}
 			l.step()
@@ -630,9 +649,9 @@ func TestTimelineASilentGroupFindsTheServerThatAnswersOnTheFastSearch(t *testing
 			}
 		}
 		took := l.now().Sub(start)
-		if found > heartbeatSweep+time.Second || took > fastSearchBound {
-			t.Errorf("phase %s: %s passed %s and the slot reopened %s after it answered, want within %s and %s",
-				phase, last, found.Round(100*time.Millisecond), took.Round(100*time.Millisecond), heartbeatSweep, fastSearchBound)
+		if found > every+time.Second || took-found > reopenBound {
+			t.Errorf("phase %s: %s passed %s after it answered and the slot reopened %s after that, want within %s and %s",
+				phase, last, found.Round(100*time.Millisecond), (took - found).Round(100*time.Millisecond), every, reopenBound)
 		}
 	}
 }

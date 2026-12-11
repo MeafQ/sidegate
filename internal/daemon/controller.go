@@ -216,7 +216,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 func targetsOf(specs []TargetSpec) []probeTarget {
 	out := make([]probeTarget, 0, len(specs))
 	for i, t := range specs {
-		out = append(out, probeTarget{ID: domain.TargetID(fmt.Sprintf("t%d", i+1)), URL: t.URL, ExpectedStatus: t.Status})
+		out = append(out, probeTarget{ID: domain.TargetID(fmt.Sprintf("t%d", i+1)), URL: t.URL, ExpectedStatus: t.Status, ExpectedBody: t.Body})
 	}
 	return out
 }
@@ -467,7 +467,8 @@ type commandResult struct {
 
 type durableState struct {
 	revision          domain.IntentRevision
-	runtimeGeneration uint64
+	runtimeGeneration uint64 // The last plan's. Only generationCeiling is durable.
+	generationCeiling uint64 // The highest generation state.db has reserved, kept under runtime_generation.
 	catalogueRevision uint64
 	settingsRevision  uint64
 	acceptedKey       uint64 // The revision of the last commit that accepted a UniFi key.
@@ -1056,15 +1057,14 @@ func describeEvidence(evidence []domain.EvidenceSummary) string {
 
 // sendPlans publishes a new runtime plan and observation plan when either changed. Both
 // channels hold the newest only, since a plan replaces the last one whole. The newest
-// plan's generation is durable before the runtime sees it.
+// plan's generation is within the reserved ceiling state.db holds before the runtime sees it.
 func (c *controller) sendPlans(ctx context.Context) error {
 	plan, key, err := c.nextPlan()
 	if err != nil {
 		return err
 	}
 	if key != c.planKey {
-		c.state.runtimeGeneration++
-		if err := c.store.commit(ctx, transaction{Meta: map[string]uint64{"runtime_generation": c.state.runtimeGeneration}}); err != nil {
+		if err := c.nextGeneration(ctx); err != nil {
 			return err
 		}
 		plan, _, err = c.desired()
@@ -1079,6 +1079,27 @@ func (c *controller) sendPlans(ctx context.Context) error {
 		c.observeKey = key
 		replace(c.plans, observation)
 	}
+	return nil
+}
+
+// generationBlock is how many generations state.db reserves at once. A window's turn changes the plan
+// often and nothing durable, so it takes a generation from the block in memory, and only the turn that
+// runs past the ceiling commits the next one.
+const generationBlock = 1024
+
+// nextGeneration takes the next runtime generation. Every generation handed out is at or below the
+// ceiling state.db holds, and a restart starts above it, so each plan's generation is new across
+// crashes and restarts.
+func (c *controller) nextGeneration(ctx context.Context) error {
+	next := c.state.runtimeGeneration + 1
+	if next > c.state.generationCeiling {
+		ceiling := next + generationBlock - 1
+		if err := c.store.commit(ctx, transaction{Meta: map[string]uint64{"runtime_generation": ceiling}}); err != nil {
+			return err
+		}
+		c.state.generationCeiling = ceiling
+	}
+	c.state.runtimeGeneration = next
 	return nil
 }
 
@@ -1331,8 +1352,9 @@ func (c *controller) observation() (observationPlan, string) {
 	for _, r := range c.last.Topology.Probes {
 		fmt.Fprintf(&key, "route %s.%x\n", r.Server.Lineage, r.Server.Digest[:6])
 	}
-	for _, u := range c.last.Topology.Upstreams {
-		fmt.Fprintf(&key, "up %s=%s.%x\n", u.Remote, u.Server.Lineage, u.Server.Digest[:6])
+	for _, mark := range slices.Sorted(maps.Keys(c.last.Topology.Marks)) {
+		ref := c.last.Topology.Marks[mark]
+		fmt.Fprintf(&key, "mark %#x=%s.%x\n", mark, ref.Lineage, ref.Digest[:6])
 	}
 	return p, key.String()
 }
@@ -1567,8 +1589,10 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 		c.queue.Set(id, now.Add(time.Minute))
 		return nil
 	}
+	renewed := renewedQuota(c.state.fetches[id].Provider().Quota, r.Next.Provider().Quota)
 	c.state.fetches[id] = r.Next
 	if event.Outcome == fetch.Updated {
+		renewed = renewed || !sameRefs(c.world.catalogue.Source(id), st.next.catalogue.Source(id))
 		c.state.sources[id] = source
 		c.setWorld(st.next)
 		st.finish()
@@ -1577,9 +1601,37 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 			return err
 		}
 	}
+	if renewed {
+		if c.evidence.refreshed == nil {
+			c.evidence.refreshed = map[domain.SourceID]time.Time{}
+		}
+		c.evidence.refreshed[id] = now
+	}
 	c.queue.Set(id, c.due(source, r.Next))
 	c.publish(now)
 	return nil
+}
+
+// renewedQuota says a refresh brought a provider's account more to run on: an expiry moved later, a
+// larger limit, a refill that changed, or bytes that were spent and no longer are. The bytes an account
+// spends from one refresh to the next are no renewal, so ordinary use never asks a down source's
+// canaries at once.
+func renewedQuota(old, next domain.Quota) bool {
+	later := func(x, y *time.Time) bool { return y != nil && (x == nil || y.After(*x)) }
+	larger := func(x, y *uint64) bool { return y != nil && (x == nil || *y > *x) }
+	sameTime := func(x, y *time.Time) bool { return x == nil && y == nil || x != nil && y != nil && x.Equal(*y) }
+	return later(old.Expires, next.Expires) || larger(old.Limit, next.Limit) || !sameTime(old.Refills, next.Refills) ||
+		spentBytes(old) && !spentBytes(next)
+}
+
+// sameRefs says a source's servers are the ones it had, credentials and ports included.
+func sameRefs(a, b []domain.Lineage) bool {
+	refs := func(ls []domain.Lineage) []domain.ServerRef {
+		out := refsOf(ls)
+		slices.SortFunc(out, compareRefs)
+		return out
+	}
+	return slices.Equal(refs(a), refs(b))
 }
 
 func stale(revision uint64) error {

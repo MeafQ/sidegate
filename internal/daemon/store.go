@@ -421,7 +421,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		settings: DefaultSettings(),
 	}
 	var erasing uint64
-	meta := map[string]*uint64{"revision": (*uint64)(&state.revision), "runtime_generation": &state.runtimeGeneration,
+	meta := map[string]*uint64{"revision": (*uint64)(&state.revision), "runtime_generation": &state.generationCeiling,
 		"catalogue_revision": (*uint64)(&state.catalogueRevision), "settings_revision": &state.settingsRevision, acceptedKeyMeta: &state.acceptedKey, eraseOwedKey: &erasing}
 	rows, err := s.writer.QueryContext(ctx, `SELECT key, value FROM meta`)
 	if err != nil {
@@ -441,6 +441,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		}
 	}
 	rows.Close()
+	state.runtimeGeneration = state.generationCeiling // The next plan's is above anything the last process could have sent.
 	if erasing != 0 {
 		s.owes = vacuumOwed
 	}

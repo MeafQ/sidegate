@@ -119,6 +119,7 @@ func TestACommandIsAnsweredOnceItsViewIsPublished(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
 	mustExec(t, r.c.store.writer, `CREATE TRIGGER fail_plan BEFORE UPDATE ON meta WHEN NEW.key='runtime_generation' BEGIN SELECT RAISE(ABORT,'plan write fails'); END`)
+	r.c.state.runtimeGeneration = r.c.state.generationCeiling // The next plan's generation needs the next block.
 	rec, done = r.requestWith(http.MethodPut, "api/slots/eu", "plan-fails", at(r.c.state.slots["eu"].Slot.Version), direct)
 	stopped := r.c.take(context.Background(), <-r.app.commands)
 	<-done

@@ -20,6 +20,7 @@ type corePass struct {
 	view     *view
 	gates    *gates
 	verified map[domain.SlotID]slotShown // See Worker.verified.
+	remarked []domain.ServerRef          // Servers whose outbounds this pass took away to add again with their marks.
 }
 
 func (w *Worker) corePass() *corePass {
@@ -390,6 +391,27 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 
 	var missing []domain.ServerRef
 	held := setOf(obs.outbounds)
+	for _, ref := range want.Remark {
+		server, ok := want.Servers[ref]
+		if !ok || !held[outboundTag(ref)] {
+			continue
+		}
+		root, hops := server.Closure()
+		removed := true
+		for _, h := range hops {
+			if tag := hopTag(ref, root, h.ID); held[tag] {
+				if err := c.removeOutbound(ctx, tag); err != nil {
+					errs, removed = append(errs, err), false
+					continue
+				}
+				held[tag] = false
+				steps = append(steps, "core remove outbound "+tag)
+			}
+		}
+		if removed {
+			c.remarked = append(c.remarked, ref)
+		}
+	}
 	for _, ref := range installed {
 		if !held[outboundTag(ref)] {
 			missing = append(missing, ref)

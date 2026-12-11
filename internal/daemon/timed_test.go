@@ -491,7 +491,7 @@ func TestAReturnDueAtStartLandsBeforeTheFirstView(t *testing.T) {
 		t.Fatal(err)
 	}
 	app, err := Open(context.Background(), Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: DefaultBasePath, ClientDNS: "1.1.1.1",
-		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/"}}})
+		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +618,7 @@ func TestAReturnDueAtStartShowsWhatItReturnedTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	app, err := Open(context.Background(), Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: DefaultBasePath, ClientDNS: "1.1.1.1",
-		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/"}}})
+		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}})
 	if err != nil {
 		t.Fatal(err)
 	}

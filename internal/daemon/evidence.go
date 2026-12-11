@@ -34,16 +34,19 @@ type serverEvidence struct {
 // evidence is what the controller knows from signal frames. Only ingest and the core's
 // lifecycle change it, besides the fates each settle derives from it, and decide only reads it.
 type evidence struct {
-	wan         wanBelief // The signal loop's, as of its last frame.
-	epoch       domain.CoreEpoch
-	heard       uint64          // Signals heard so far, which is what a campaign marks as read.
-	ranking     domain.TargetID // The signal loop's ranking target, as of its last frame.
-	previous    site            // The ranking site before the last change. Empty before any.
-	rankedSince time.Time       // When the ranking target became this one, which a refill's quick probes count from.
-	lineBusy    bool            // The line is too full for slowness to say anything about a server.
-	servers     map[domain.ServerRef]*serverEvidence
-	book        *book
-	fates       map[fate]belief // Every fate that isn't clear, as of the last settle.
+	wan           wanBelief // The signal loop's, as of its last frame.
+	epoch         domain.CoreEpoch
+	heard         uint64          // Signals heard so far, which is what a campaign marks as read.
+	ranking       domain.TargetID // The signal loop's ranking target, as of its last frame.
+	previous      site            // The ranking site before the last change. Empty before any.
+	rankedSince   time.Time       // When the ranking target became this one, which a refill's quick probes count from.
+	lineBusyUntil time.Time       // Until then the line is too full for slowness to say anything about a server.
+	servers       map[domain.ServerRef]*serverEvidence
+	book          *book
+	fates         map[fate]belief // Every fate that isn't clear, as of the last settle.
+	// When a refresh of each source last brought a new account, an expiry, or new servers, so a down
+	// source's canaries ask at once.
+	refreshed map[domain.SourceID]time.Time
 }
 
 func newEvidence(ranking domain.TargetID, sites map[domain.TargetID]site) *evidence {
@@ -60,7 +63,7 @@ func (ev *evidence) server(ref domain.ServerRef) *serverEvidence {
 }
 
 func (ev *evidence) ingest(f signalFrame) {
-	ev.wan, ev.lineBusy = f.WAN, f.LineBusy
+	ev.wan, ev.lineBusyUntil = f.WAN, f.LineBusyUntil
 	var measured []domain.Signal
 	for _, s := range f.Signals {
 		if !ev.admits(s) {

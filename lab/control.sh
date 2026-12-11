@@ -222,7 +222,7 @@ write_bootstrap() {
     dataDir: $data, runDir: $run,
     probeTargets: [{url: "http://203.0.113.80/ip", status: 200}, {url: "http://203.0.113.81/ip", status: 200},
       {url: "http://203.0.113.82/ip", status: 200}, {url: "http://203.0.113.83/ip", status: 200}],
-    baselineTargets: [{url: "http://203.0.113.80/ip"}, {url: "http://11.0.0.80/ip"}],
+    baselineTargets: [{url: "http://203.0.113.80/ip", status: 200}, {url: "http://11.0.0.80/ip", status: 200}],
     countryRules: [{regex: "^DE ", country: "DE"}, {regex: "^NL ", country: "NL"}]
   } * $more' >"$LAB_HOME/$BOOTSTRAP"
 }

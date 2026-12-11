@@ -127,6 +127,7 @@ func newCoreRig(t *testing.T) *coreRig {
 	}
 	w.core.api = api
 	t.Cleanup(w.core.reads.Wait)
+	writeLastConfig(t, w.core.configPath, next, srv)
 	w.gates.write = func(link string, up bool) error {
 		r.mu.Lock()
 		r.writes = append(r.writes, fmt.Sprintf("%s %s", link, map[bool]string{true: "up", false: "down"}[up]))
@@ -140,6 +141,19 @@ func newCoreRig(t *testing.T) *coreRig {
 	}
 	r.w = w
 	return r
+}
+
+// writeLastConfig is the config the last process wrote, each of refs a feed server on IDs from 1 in
+// order, so a restart adopts each held outbound's mark and adds none again.
+func writeLastConfig(t *testing.T, path string, refs ...domain.ServerRef) {
+	t.Helper()
+	var outbounds []string
+	for i, ref := range refs {
+		outbounds = append(outbounds, fmt.Sprintf(`{"tag":%q,"streamSettings":{"sockopt":{"mark":%d}}}`, outboundTag(ref), serverMark(uint16(i+1), false)))
+	}
+	if err := os.WriteFile(path, []byte(`{"outbounds":[`+strings.Join(outbounds, ",")+`]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // call answers the core API as Xray does from the rig's files, once the test's answer passes.

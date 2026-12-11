@@ -356,7 +356,7 @@ func TestAnUnreadCoreKeepsEveryPlannedSlotWanted(t *testing.T) {
 	}
 	plan := Plan{slots: []SlotTarget{workerTarget(workerSlot("slot1", 1), domain.Serving(server), Passage{})},
 		servers: map[domain.ServerRef]domain.Server{server: testServer(t, vlessHop(t, "root", "198.51.100.1", ""))}}
-	verdict, err := w.adopt(context.Background(), w.corePass(), plan)
+	verdict, err := w.adopt(context.Background(), w.corePass(), plan, backoffStart)
 	if err == nil || verdict != nil || w.adopted {
 		t.Fatalf("adoption with an unreadable core: %v, %v, adopted %v", verdict, err, w.adopted)
 	}

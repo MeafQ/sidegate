@@ -268,29 +268,30 @@ COMMIT
 }
 
 // UniFi's mangle OUTPUT ORs WAN-failover bits into a new outbound packet's mark before filter OUTPUT, so
-// markGuard matches only the low 16 bits, and writes the match as iptables-save prints it back.
-func TestMarkGuardMatchesLowBitsAndReadsBackFromSave(t *testing.T) {
+// markGuard matches only a server mark's class bits, whatever its ID, and writes the match as
+// iptables-save prints it back.
+func TestMarkGuardMatchesTheClassBitsAndReadsBackFromSave(t *testing.T) {
 	spec := (&kernel{}).render(kernelWant{core: true})
 	v4 := []string{
-		"-A sidegate-output -o lo -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -m mark --mark 0x1fe/0xffff -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 0.0.0.0/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 10.0.0.0/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 100.64.0.0/10 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 127.0.0.0/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 169.254.0.0/16 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 172.16.0.0/12 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 192.168.0.0/16 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 224.0.0.0/4 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
-		"-A sidegate-output -d 240.0.0.0/4 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -o lo -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -m mark --mark 0x8000/0xc000 -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 0.0.0.0/8 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 10.0.0.0/8 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 100.64.0.0/10 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 127.0.0.0/8 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 169.254.0.0/16 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 172.16.0.0/12 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 192.168.0.0/16 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 224.0.0.0/4 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 240.0.0.0/4 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 	}
 	v6 := []string{
-		"-A sidegate-output -o lo -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
-		"-A sidegate-output -m mark --mark 0x1fe/0xffff -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp6-port-unreachable",
-		"-A sidegate-output -d ::1/128 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
-		"-A sidegate-output -d fc00::/7 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
-		"-A sidegate-output -d fe80::/10 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
-		"-A sidegate-output -d ff00::/8 -m mark --mark 0x1fe/0xffff -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -o lo -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -m mark --mark 0x8000/0xc000 -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d ::1/128 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d fc00::/7 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d fe80::/10 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -d ff00::/8 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
 	}
 	if !slices.Equal(spec.chains[outputV4], v4) {
 		t.Errorf("IPv4 guard\n%s\nwant\n%s", strings.Join(spec.chains[outputV4], "\n"), strings.Join(v4, "\n"))

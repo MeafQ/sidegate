@@ -48,16 +48,12 @@ const (
 	// tproxyMark is set with a full mask, so it can't alias UniFi's 0x7e0000
 	// route marks or the 0x10000 kill-switch bit.
 	tproxyMark = 0x169
-	// feedMark and pastedMark are the SO_MARK on every socket the core opens to a server, a feed's or one
-	// the owner pasted, and the kernel filters by them after DNS (markGuard). They sit in the low 16 bits,
-	// past every slot's flowMark and clear of UniFi's route marks and kill-switch bit, so these sockets
-	// route as unmarked ones do. markGuard matches them under markMask, since UniFi's mangle OUTPUT ORs its
-	// own bits above them before filter OUTPUT sees the packet.
-	feedMark   = 0x1fe
-	pastedMark = 0x1ff
-	// markMask is the low 16 bits markGuard compares. UniFi's mangle OUTPUT (UBIOS_WF_OUT_JUMP) sets
-	// WAN-failover bits under 0x3ffe0000 and route marks under 0xff0000 on a new outbound packet, so a
-	// feedMark socket's packet reaches filter OUTPUT as 0x219401fe, which a full-mask 0x1fe misses.
+	// markMask is the low 16 bits a match on one of this product's packet marks compares. UniFi's mangle
+	// OUTPUT (UBIOS_WF_OUT_JUMP) sets WAN-failover bits under 0x3ffe0000 and route marks under 0xff0000 on
+	// a new outbound packet, so a socket's mark reaches filter OUTPUT with them above it. Every socket the
+	// core opens to a server carries a server mark (marks.go), which the kernel filters by after DNS
+	// (markGuard), clear of UniFi's route marks and kill-switch bit, so these sockets route as unmarked
+	// ones do.
 	markMask    = 0xffff
 	localTable  = 100
 	markPref    = 99
@@ -472,14 +468,15 @@ func controlPorts(slots []plumbing) string {
 // address: a hostname resolving to loopback or the LAN is judged where it lands. A feed's server reaches
 // only public addresses, never the gateway, its networks, link-local or multicast. A server the owner
 // pasted may be on the LAN, so it is kept only from the core's own listeners. The core's DNS sockets
-// carry no mark and resolve as before. Marks match under markMask, written as iptables-save prints a
-// masked mark, so the chain reads back as written.
+// carry no mark and resolve as before. A server's class matches under serverClassMask, whatever its ID,
+// written as iptables-save prints a masked mark, so the chain reads back as written.
 func markGuard(tool string, slots []plumbing) []string {
 	private, reject := []string{"::1/128", "fc00::/7", "fe80::/10", "ff00::/8"}, "icmp6-port-unreachable"
 	if tool == "iptables" {
 		private, reject = privateIPv4, "icmp-port-unreachable"
 	}
-	feed, pasted := markMatch(feedMark), markMatch(pastedMark)
+	feed := fmt.Sprintf("-m mark --mark %#x/%#x", serverMarkBit, serverClassMask)
+	pasted := fmt.Sprintf("-m mark --mark %#x/%#x", serverMarkBit|pastedMarkBit, serverClassMask)
 	refuse := " -j REJECT --reject-with " + reject
 	lines := []string{
 		"-A sidegate-output -o lo " + feed + refuse,

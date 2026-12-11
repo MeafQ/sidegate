@@ -283,7 +283,7 @@ func TestAComparisonOnAFullLineIsVoid(t *testing.T) {
 	l.runUntil(3*compareEvery, "two wins", func() bool { return l.r.memory("eu").Streaks["b"] == 2 })
 	rate = 12e6
 	l.run(2 * compareEvery)
-	if l.moved() || !l.r.c.evidence.lineBusy || l.r.memory("eu").Streaks["b"] != 2 {
+	if l.moved() || !l.r.c.evidence.lineBusyUntil.After(l.now()) || l.r.memory("eu").Streaks["b"] != 2 {
 		t.Fatalf("on a full line moved %+v with streaks %v", l.moves, l.r.memory("eu").Streaks)
 	}
 	rate = 0

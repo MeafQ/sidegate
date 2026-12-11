@@ -21,6 +21,7 @@ type policyMemory struct {
 	KeepOut        map[domain.LineageID]time.Time
 	QuietUntil     time.Time // No campaign from a passive suspicion before this.
 	SlowQuietUntil time.Time // No campaign from a slow heartbeat before this.
+	SlowClean      int       // Slow heartbeats' campaigns in a row that found no round slow or failed. A move, or one that did, starts it over.
 	Campaign       *campaign
 	Election       *election // The round a looking owner holds before a move onto a server whose pass isn't fresh.
 	Campaigns      uint32    // Campaigns begun, so a campaign ID never repeats within a process.
@@ -32,6 +33,8 @@ type policyMemory struct {
 	Streaks    map[domain.LineageID]int // Comparison rounds each rival has won in a row. A move starts them all over.
 	CompareAt  time.Time                // The next comparison round. Zero until this process first serves the owner.
 	ComparedAt time.Time                // When the last one began, or else when this process first served the owner, which a climb's rounds count from.
+	SweepFrom  time.Time                // While looking: when its sweep last started over, which its heartbeats back off from.
+	SweepPool  uint64                   // The pool that sweep is over, so a change of it starts it over.
 }
 
 // election is the one fast round a looking owner holds before it moves onto a server whose pass isn't
@@ -150,6 +153,7 @@ type suspect struct {
 func decide(now time.Time, who domain.Owner, allowed pool, memory policyMemory, ev *evidence, t timings) decision {
 	e := evaluation{now: now, who: who, pool: allowed, memory: memory, ev: ev, t: t}
 	e.finishRefill()
+	e.sweepClock()
 	if !e.looking() {
 		e.memory.Election = nil
 	}
@@ -203,7 +207,10 @@ func (e *evaluation) severe() bool { return !e.pool.fixed }
 
 // slowness says slowness means something now: on a group, and while the line isn't so full that it
 // inflates every server's RTT.
-func (e *evaluation) slowness() bool { return e.severe() && !e.ev.lineBusy }
+func (e *evaluation) slowness() bool { return e.severe() && !e.lineBusy() }
+
+// lineBusy says the line is too full, at the evaluation's clock, for slowness to say anything.
+func (e *evaluation) lineBusy() bool { return e.now.Before(e.ev.lineBusyUntil) }
 
 func (e *evaluation) closeFor(reason domain.DownReason, why domain.Reason) decision {
 	if current, down := e.memory.Selection.Down(); down && current == reason {
@@ -217,7 +224,7 @@ func (e *evaluation) closeFor(reason domain.DownReason, why domain.Reason) decis
 // else ends it.
 func (e *evaluation) propose(selection domain.Selection, reason domain.Reason, evidence []domain.EvidenceSummary) decision {
 	m := e.memory
-	m.Campaign, m.Streaks = nil, nil
+	m.Campaign, m.Streaks, m.SlowClean = nil, nil, 0
 	server, serving := selection.Server()
 	if serving || selection.OffVPN() {
 		m.Election = nil
@@ -388,13 +395,18 @@ func (e *evaluation) compares() bool { return !e.pool.fixed && len(e.pool.member
 // compare begins the comparison round that is due: the current server and the next two by score, and in
 // a large pool one more, on the ranking target at the same moment. Rounds come every CompareEvery, at a
 // moment of the period fixed by the owner's name, so a restart neither adds one nor brings the next
-// forward. While a ready server outpaces the current one they come every climbEvery beside those.
+// forward. While a ready server outpaces the current one they come every climbEvery beside those. One due
+// while the line is full waits until it isn't.
 func (e *evaluation) compare(current domain.ServerRef) decision {
 	if e.memory.CompareAt.IsZero() {
 		e.memory.CompareAt = compareSlot(e.who, e.now, e.t.CompareEvery)
 	}
 	if e.memory.ComparedAt.IsZero() {
 		e.memory.ComparedAt = e.now
+	}
+	if e.lineBusy() {
+		// A full line measures only itself, so the round waits for it rather than begin only to be void.
+		return decision{Memory: e.memory}
 	}
 	due := !e.now.Before(e.memory.CompareAt)
 	if !due && (e.now.Sub(e.memory.ComparedAt) < min(climbEvery, e.t.CompareEvery) || !e.climbs(current)) {
@@ -416,7 +428,7 @@ func (e *evaluation) compare(current domain.ServerRef) decision {
 // climbs says some ready member outpaces the current server, so the owner compares at a climb's pace. A
 // full line measures only itself, so nothing climbs on one.
 func (e *evaluation) climbs(current domain.ServerRef) bool {
-	if e.ev.lineBusy {
+	if e.lineBusy() {
 		return false
 	}
 	return slices.ContainsFunc(e.pool.members, func(l domain.Lineage) bool { return e.ready(l) && e.outpaces(l.ID, current.Lineage) })
@@ -498,7 +510,7 @@ func (e *evaluation) compared(c campaign) decision {
 		return decision{Memory: m}
 	case incumbent.Verdict == domain.Failed:
 		return e.begin(failurePath, suspect{failedProbe, incumbent}, c.Incumbent, e.rivals(c.Incumbent, failurePath))
-	case e.ev.lineBusy:
+	case e.lineBusy():
 		return decision{Memory: m}
 	}
 	streaks := map[domain.LineageID]int{}
@@ -536,6 +548,8 @@ func (e *evaluation) compared(c campaign) decision {
 
 // wins says a rival beat the current server in a comparison. Each Ping counts times its server's factor,
 // so a rival with a worse record must be that much faster, and a failed or recovering rival can't win.
+// Where both reused requests spread, the raw Ping gap must also be more than both spreads of this round
+// together, all in measured time, so jitter on a noisy line can't flap a group between two servers.
 func (e *evaluation) wins(incumbent, rival domain.Signal) bool {
 	l, allowed := e.pool.member(rival.Server.Lineage)
 	if !allowed || l.Ref != rival.Server || !e.ready(l) || rival.Verdict != domain.Succeeded || incumbent.Ping == nil || rival.Ping == nil {
@@ -544,6 +558,9 @@ func (e *evaluation) wins(incumbent, rival domain.Signal) bool {
 	records := e.ev.book.records
 	mine := time.Duration(float64(*incumbent.Ping) * factor(records[incumbent.Server.Lineage], e.now))
 	theirs := time.Duration(float64(*rival.Ping) * factor(records[rival.Server.Lineage], e.now))
+	if incumbent.PingSpread != nil && rival.PingSpread != nil && *incumbent.Ping-*rival.Ping <= *incumbent.PingSpread+*rival.PingSpread {
+		return false
+	}
 	return beatsByGain(mine, theirs)
 }
 
@@ -679,26 +696,57 @@ func (e *evaluation) failedProbe(server domain.ServerRef) (domain.Signal, bool) 
 	return domain.Signal{}, false
 }
 
-// slowBeat finds a heartbeat far above the server's own recent heartbeats. A server is compared only
-// with itself, so xhttp, whose new connections can look quick, can't cause a false start. It only
-// starts rounds, and those decide.
+// slowBeat finds the last two heartbeats both far above the server's own heartbeats before them on
+// the same target, neither read yet. Both are judged against what came before the pair, so the first
+// slow one doesn't raise the median the second is held to. A server is compared only with itself, so
+// xhttp, whose new connections can look quick, can't cause a false start, and only on one site, so a
+// far target can't look slow. One slow heartbeat alone only brings the next one forward (slowOnce), on
+// the next target. It only starts rounds, and those decide.
 func (e *evaluation) slowBeat(server domain.ServerRef) (domain.Signal, bool) {
+	beats := e.beats(server)
+	n := len(beats)
+	if n < 2 || !e.slowAt(beats, n-1, n-2) || !e.slowAt(beats, n-2, n-2) {
+		return domain.Signal{}, false
+	}
+	return beats[n-1], true
+}
+
+// slowOnce says the newest heartbeat, not read yet, is slow against its own target's, which pulls the
+// next heartbeat forward to tell a blip from slowness. It derives from the evidence alone.
+func (e *evaluation) slowOnce(server domain.ServerRef) bool {
+	beats := e.beats(server)
+	return len(beats) > 0 && e.slowAt(beats, len(beats)-1, len(beats)-1)
+}
+
+// beats is the server's successful heartbeats that timed a new connection, oldest first.
+func (e *evaluation) beats(server domain.ServerRef) []domain.Signal {
 	var beats []domain.Signal
-	var earlier []time.Duration
 	for _, s := range e.ev.results(server) {
 		if s.Purpose == domain.Heartbeat && s.Verdict == domain.Succeeded && s.NewConn != nil {
 			beats = append(beats, s)
 		}
 	}
-	if len(beats) <= beatMinSamples {
-		return domain.Signal{}, false
+	return beats
+}
+
+// slowAt says beats[i] is unread and far above the median of the first before of beats on its target,
+// of which there are at least beatMinSamples.
+func (e *evaluation) slowAt(beats []domain.Signal, i, before int) bool {
+	last := beats[i]
+	if last.Heard <= e.memory.ReadThrough {
+		return false
 	}
-	last := beats[len(beats)-1]
-	for _, s := range beats[:len(beats)-1] {
-		earlier = append(earlier, *s.NewConn)
+	var earlier []time.Duration
+	for _, s := range beats[:before] {
+		if s.Target == last.Target {
+			earlier = append(earlier, *s.NewConn)
+		}
+	}
+	if len(earlier) < beatMinSamples {
+		return false
 	}
 	median := domain.Median(earlier)
-	return last, last.Heard > e.memory.ReadThrough && *last.NewConn >= beatRatio*median && *last.NewConn-median >= beatFloor
+	return *last.NewConn >= beatRatio*median && *last.NewConn-median >= beatFloor
 }
 
 func beatsByGain(mine, theirs time.Duration) bool {
@@ -823,10 +871,29 @@ func (e *evaluation) end(c campaign) decision {
 	}
 	m.ReadThrough = e.ev.heard
 	m.QuietUntil = e.now.Add(e.t.PassiveQuiet)
-	if c.Cause == slowHeartbeat {
-		m.SlowQuietUntil = e.now.Add(e.t.QuietAfter)
+	switch {
+	case c.Slow+c.Failed > 0:
+		m.SlowClean = 0
+		if c.Cause == slowHeartbeat {
+			m.SlowQuietUntil = e.now.Add(e.t.QuietAfter)
+		}
+	case c.Cause == slowHeartbeat:
+		m.SlowQuietUntil = e.now.Add(slowQuiet(e.t.PassiveQuiet, m.SlowClean))
+		m.SlowClean = min(m.SlowClean+1, slowQuietDoublings)
 	}
 	return decision{Memory: m}
+}
+
+// slowQuiet is the quiet after a slow heartbeat's campaign that found nothing slow, with clean such
+// campaigns before it in a row: base, doubling with each, up to slowQuietMax or base if that is longer,
+// so a base set past slowQuietMax is never cut short. A line that keeps reading slow and keeps proving
+// nothing is asked less and less often.
+func slowQuiet(base time.Duration, clean int) time.Duration {
+	quiet := base
+	for range min(clean, slowQuietDoublings) {
+		quiet *= 2
+	}
+	return min(quiet, max(base, slowQuietMax))
 }
 
 func (e *evaluation) advance(c campaign, current domain.ServerRef) decision {
@@ -856,6 +923,9 @@ func (e *evaluation) advance(c campaign, current domain.ServerRef) decision {
 		c.Rivals, c.Wins = e.followRivals(c)
 		return e.nextRound(c, rule)
 	case r.Inconclusive:
+		return e.end(c)
+	case r.Noisy && c.Failed == 0 && (c.Cause == slowHeartbeat || c.Cause == passiveSuspicion):
+		// Only slowness or a passive suspicion backs it, and the round says the line is to blame.
 		return e.end(c)
 	case !r.Failed && !r.Slow && !r.Lost && !e.keepsAsking(c, rule):
 		return e.end(c)
@@ -1081,6 +1151,7 @@ func moveReason(c campaign) domain.Reason {
 // incumbent has won this round.
 type roundResult struct {
 	Inconclusive, Failed, Slow, Lost bool
+	Noisy                            bool // Most passing rivals showed loss too, so whatever slowness the round read is the line's.
 	Beat                             []bool
 }
 
@@ -1133,8 +1204,34 @@ func judgeRound(c campaign, incumbent domain.Signal, rivals []domain.Signal, sev
 	if !compared {
 		r.Inconclusive = unknown || slices.ContainsFunc(rivals, func(s domain.Signal) bool { return s.Verdict == domain.Succeeded })
 	}
+	if commonMode(rivals) {
+		// Most rivals losing packets in the same round says the line or the ISP is, not the incumbent, so
+		// the round shows no slowness and nobody won it on the severe line.
+		r.Noisy, won = true, false
+		clear(r.Beat)
+	}
 	r.Slow = compared && won
 	return r
+}
+
+// commonMode says a strict majority of rivals that passed the round (including a lone passing rival)
+// show loss themselves: their reused requests spread by severeSpread, which a lost packet causes and
+// distance never does. Then the line or the ISP is losing packets, not the incumbent. Among two or more
+// passing rivals, a single far, chained, or chronically lossy rival can't veto clean ones, and a rival's
+// new connection is never weighed against another's, since a far or chained one is slow to connect with
+// no loss at all. It can only withhold slowness, never make it.
+func commonMode(rivals []domain.Signal) bool {
+	passing, noisy := 0, 0
+	for _, s := range rivals {
+		if s.Verdict != domain.Succeeded {
+			continue
+		}
+		passing++
+		if s.PingSpread != nil && *s.PingSpread >= severeSpread {
+			noisy++
+		}
+	}
+	return noisy > passing/2
 }
 
 // severelyBeats is the severe line: Ping apart by at least the larger of severePing and the rival's

@@ -152,20 +152,23 @@ func TestB05SpiderXRendersItsPathAlone(t *testing.T) {
 	}
 }
 
-// Owner Question 1: a feed's servers and the owner's pasted ones dial with two marks, apart from each
-// other and from every mark the gateway already routes by: tproxyMark, each slot's flowMark, UniFi's
-// 0x7e0000 route marks and its 0x10000 kill-switch bit.
+// Owner Question 1: a feed's servers and the owner's pasted ones dial with two classes of mark, apart
+// from each other and from every mark the gateway already routes by: tproxyMark, each slot's flowMark,
+// UniFi's 0x7e0000 route marks and its 0x10000 kill-switch bit. Each server's mark carries its own ID.
 func TestB05FeedAndPastedHopsDialWithTwoMarksClearOfEveryOther(t *testing.T) {
-	if feedMark == pastedMark {
-		t.Fatalf("one mark %#x for feed and pasted servers", feedMark)
-	}
-	for _, mark := range []uint32{feedMark, pastedMark} {
-		if mark == 0 || mark&^markMask != 0 || mark == tproxyMark&markMask {
-			t.Errorf("mark %#x is zero, beyond markMask, or tproxyMark under it", mark)
-		}
-		for o := uint8(1); o <= domain.MaxSlots; o++ {
-			if mark == flowMark(domain.Allocation{Ordinal: o})&markMask {
-				t.Errorf("mark %#x is slot %d's flowMark under markMask", mark, o)
+	for _, pasted := range []bool{false, true} {
+		for id := uint16(1); id <= maxMarkID; id++ {
+			mark := serverMark(id, pasted)
+			if mark&^markMask != 0 || mark&0x3c00 != 0 || mark&serverClassMask == 0 {
+				t.Fatalf("mark %#x is beyond markMask, sets bits 10 to 13, or has no class", mark)
+			}
+			if got, wasPasted, ok := markID(mark); !ok || got != id || wasPasted != pasted {
+				t.Fatalf("mark %#x reads back as %d pasted %t ok %t", mark, got, wasPasted, ok)
+			}
+			for o := uint8(1); o <= domain.MaxSlots; o++ {
+				if mark == flowMark(domain.Allocation{Ordinal: o})&markMask || mark == tproxyMark || mark == hostRouteMark {
+					t.Fatalf("mark %#x is one the gateway routes by", mark)
+				}
 			}
 		}
 	}
@@ -173,15 +176,15 @@ func TestB05FeedAndPastedHopsDialWithTwoMarksClearOfEveryOther(t *testing.T) {
 	plan := corePlan{Servers: map[domain.ServerRef]domain.Server{
 		feed:   testServer(t, vlessHop(t, "exit", "exit.example", "entry"), vlessHop(t, "entry", "entry.example", "")),
 		pasted: testServer(t, vlessHop(t, "exit", "192.168.1.10", "entry"), vlessHop(t, "entry", "nas.lan", "")),
-	}, Probes: []domain.ServerRef{feed, pasted}, Pasted: map[domain.ServerRef]bool{pasted: true}}
+	}, Probes: []domain.ServerRef{feed, pasted}, Marks: map[domain.ServerRef]uint32{feed: serverMark(1, false), pasted: serverMark(2, true)}}
 	marks := map[string]any{}
 	for _, raw := range decode(t, must(render(plan, testSockets)))["outbounds"].([]any) {
 		o := raw.(map[string]any)
 		marks[o["tag"].(string)] = sockMark(o)
 	}
 	want := map[string]any{
-		outboundTag(feed): nil, "h." + refTag(feed) + ".entry": float64(feedMark),
-		outboundTag(pasted): nil, "h." + refTag(pasted) + ".entry": float64(pastedMark),
+		outboundTag(feed): nil, "h." + refTag(feed) + ".entry": float64(0x8001),
+		outboundTag(pasted): nil, "h." + refTag(pasted) + ".entry": float64(0xc002),
 		blockTag: nil, directTag: nil,
 	}
 	for tag, mark := range want {
@@ -200,8 +203,8 @@ func TestB05FeedAndPastedHopsDialWithTwoMarksClearOfEveryOther(t *testing.T) {
 	}
 }
 
-// The plan carries which servers are pasted to the core plan, and a pasted server keeps its mark while
-// it drains, so its last connections dial where they did.
+// The plan carries which servers are pasted to the core plan's marks, and a pasted server keeps its mark
+// while it drains, so its last connections dial where they did.
 func TestB05PastedOriginReachesTheCorePlanAndOutlivesTheDrain(t *testing.T) {
 	feed, pasted := testRef("feed"), testRef("pasted")
 	servers := map[domain.ServerRef]domain.Server{
@@ -217,16 +220,18 @@ func TestB05PastedOriginReachesTheCorePlanAndOutlivesTheDrain(t *testing.T) {
 		t.Fatalf("plan reads back pasted %v", got)
 	}
 	w := &Worker{}
-	if cp := w.corePlan(first, backoffStart, nil); !cp.Pasted[pasted] || cp.Pasted[feed] {
-		t.Fatalf("core plan pasted %v", cp.Pasted)
+	cp := w.corePlan(first, backoffStart, nil)
+	if cp.Marks[pasted]&pastedMarkBit == 0 || cp.Marks[feed]&pastedMarkBit != 0 {
+		t.Fatalf("core plan marks %v", cp.Marks)
 	}
+	was := cp.Marks[pasted]
 	second, err := NewPlan(2, nil, map[domain.ServerRef]domain.Server{feed: servers[feed]}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cp := w.corePlan(second, backoffStart.Add(drainInterval/2), nil)
-	if !slices.Contains(cp.Draining, pasted) || !cp.Pasted[pasted] {
-		t.Fatalf("draining %v pasted %v, want the pasted server draining as pasted", cp.Draining, cp.Pasted)
+	cp = w.corePlan(second, backoffStart.Add(drainInterval/2), nil)
+	if !slices.Contains(cp.Draining, pasted) || cp.Marks[pasted] != was {
+		t.Fatalf("draining %v marks %v, want the pasted server draining on %#x", cp.Draining, cp.Marks, was)
 	}
 }
 
@@ -238,7 +243,7 @@ func TestB05EgressRulesForFeedAndPastedMarks(t *testing.T) {
 		slots: []plumbing{{Slot: slot.ID, Allocation: slot.Allocation, HostKey: domain.NewSecret("host"), Open: true}},
 		core:  true,
 	})
-	feed, pasted := "-m mark --mark 0x1fe/0xffff", "-m mark --mark 0x1ff/0xffff"
+	feed, pasted := "-m mark --mark 0x8000/0xc000", "-m mark --mark 0xc000/0xc000"
 	v4 := "-j REJECT --reject-with icmp-port-unreachable"
 	v6 := "-j REJECT --reject-with icmp6-port-unreachable"
 	wantV4 := []string{

@@ -519,9 +519,9 @@ func TestSlowHeartbeatStartsRoundsOnlyInStablePing(t *testing.T) {
 		for i := 4; i > 0; i-- {
 			w.probe("a", time.Duration(i+1)*10*time.Second, domain.Succeeded, 300)
 		}
-		return w.probe("a", time.Second, domain.Succeeded, last)
+		return w.probe("a", 2*time.Second, domain.Succeeded, last).probe("a", time.Second, domain.Succeeded, last)
 	}
-	t.Run("a heartbeat past both lines starts failure rounds", func(t *testing.T) {
+	t.Run("two heartbeats in a row past both lines start failure rounds", func(t *testing.T) {
 		w := beats(newScene(domain.WANUp).healthy("b", 20), 1530)
 		d := decide(t0, groupSlot(t), everyone, memory, w.evidence, tm)
 		if c := d.Memory.Campaign; c == nil || c.Path != failurePath || c.Cause != slowHeartbeat {
@@ -533,7 +533,7 @@ func TestSlowHeartbeatStartsRoundsOnlyInStablePing(t *testing.T) {
 		for i := 4; i > 0; i-- {
 			w.probe("a", time.Duration(i+1)*10*time.Second, domain.Succeeded, 10)
 		}
-		w.probe("a", time.Second, domain.Succeeded, 215)
+		w.probe("a", 2*time.Second, domain.Succeeded, 215).probe("a", time.Second, domain.Succeeded, 215)
 		d := decide(t0, groupSlot(t), everyone, memory, w.evidence, tm)
 		if c := d.Memory.Campaign; c == nil || c.Cause != slowHeartbeat {
 			t.Fatalf("campaign: %+v", c)
@@ -549,7 +549,7 @@ func TestSlowHeartbeatStartsRoundsOnlyInStablePing(t *testing.T) {
 			for i := 4; i > 0; i-- {
 				w.probe("a", time.Duration(i+1)*10*time.Second, domain.Succeeded, base)
 			}
-			w.probe("a", time.Second, domain.Succeeded, last)
+			w.probe("a", 2*time.Second, domain.Succeeded, last).probe("a", time.Second, domain.Succeeded, last)
 			wantQuiet(t, decide(t0, groupSlot(t), everyone, memory, w.evidence, tm))
 		})
 	}
@@ -785,7 +785,7 @@ func TestACleanRoundDoesntEndACampaignWithCauseToDoubt(t *testing.T) {
 		for i := 4; i > 0; i-- {
 			w.probe("a", time.Duration(i+1)*10*time.Second, domain.Succeeded, 300)
 		}
-		return w.probe("a", time.Second, domain.Succeeded, 1530)
+		return w.probe("a", 2*time.Second, domain.Succeeded, 1530).probe("a", time.Second, domain.Succeeded, 1530)
 	}
 	play := func(pattern ...int) func(*campaign, *scene) {
 		next := 0
@@ -1507,7 +1507,7 @@ func TestARivalUnverifiedBeforeItsRoundCantWinIt(t *testing.T) {
 	if !unverified(w.book.records["b"]) {
 		t.Fatal("the sixth retry left b on the ladder")
 	}
-	for n := 1; n <= 2; n++ {
+	for n := 1; n <= 2 && d.Memory.Campaign != nil; n++ {
 		e.memory = d.Memory
 		c := *e.memory.Campaign
 		e.now = t0.Add(time.Duration(n) * 5 * time.Second)
@@ -1568,7 +1568,7 @@ func TestAReadyRivalPassingTheDecisiveRoundBeatsARecoveringOne(t *testing.T) {
 	w := newScene(domain.WANUp).healthy("a", 40).healthy("c", 60).probe("b", time.Second, domain.Failed, 0)
 	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("a"), lin("b"), lin("c")), memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}
 	d := e.begin(failurePath, suspect{cause: failedProbe}, ref("a"), e.rivals(ref("a"), failurePath))
-	for n := 1; n <= 2; n++ {
+	for n := 1; n <= 2 && d.Memory.Campaign != nil; n++ {
 		e.memory = d.Memory
 		c := *e.memory.Campaign
 		e.now = t0.Add(time.Duration(n) * 5 * time.Second)
@@ -1598,7 +1598,7 @@ func slowRounds(t *testing.T, measured map[string]domain.Signal) decision {
 	w := newScene(domain.WANUp).healthy("a", 40).healthy("c", 60).probe("b", time.Second, domain.Failed, 0)
 	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("a"), lin("b"), lin("c")), memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}
 	d := e.begin(failurePath, suspect{cause: slowHeartbeat}, ref("a"), e.rivals(ref("a"), failurePath))
-	for n := 1; n <= 2; n++ {
+	for n := 1; n <= 2 && d.Memory.Campaign != nil; n++ {
 		e.memory = d.Memory
 		c := *e.memory.Campaign
 		e.now = t0.Add(time.Duration(n) * 5 * time.Second)
@@ -1655,16 +1655,30 @@ func TestASlowRoundMovesNothingWhenOnlyARecoveringRivalBeatsTheIncumbentOnSpread
 }
 
 // Loss: ready c is 2 ms longer on Ping than a and 10 times shorter on new connection. It beat a on the
-// severe line in both rounds, so it takes the move.
+// severe line in both rounds, and no rival lost packets beside a, so it takes the move.
 func TestAReadyRivalBeatingTheIncumbentOnNewConnectionTakesTheMoveThoughItsPingIsLonger(t *testing.T) {
-	lossy := domain.Signal{Ping: ms(100), NewConn: ms(2000)}
-	d := slowRounds(t, map[string]domain.Signal{"a": lossy, "b": lossy, "c": {Ping: ms(102), NewConn: ms(200)}})
+	d := slowRounds(t, map[string]domain.Signal{"a": {Ping: ms(100), NewConn: ms(2000)}, "b": {Ping: ms(100), NewConn: ms(500)}, "c": {Ping: ms(102), NewConn: ms(200)}})
 	wantSwitch(t, d, domain.SlownessMove, "c")
+}
+
+// The same round with recovering b as slow to connect as a: one rival alone, far or chained or losing on
+// its own, never says the line loses packets, so c still takes the move.
+func TestOneLossyRivalNeverWithholdsAMoveForSlowness(t *testing.T) {
+	lossy := domain.Signal{Ping: ms(100), PingSpread: ms(200), NewConn: ms(2000)}
+	d := slowRounds(t, map[string]domain.Signal{"a": lossy, "b": lossy, "c": {Ping: ms(102), PingSpread: ms(5), NewConn: ms(200)}})
+	wantSwitch(t, d, domain.SlownessMove, "c")
+}
+
+// The same round with both rivals' reused requests spread as a's are: most rivals losing packets says the
+// line loses them, so nothing moves for slowness and the campaign ends.
+func TestMostRivalsLossyWithholdAMoveForSlowness(t *testing.T) {
+	lossy := domain.Signal{Ping: ms(100), PingSpread: ms(200), NewConn: ms(2000)}
+	wantEnded(t, slowRounds(t, map[string]domain.Signal{"a": lossy, "b": lossy, "c": {Ping: ms(102), PingSpread: ms(160), NewConn: ms(200)}}))
 }
 
 // udpCampaign starts the campaign a's broken UDP begins over decide, with b's and c's UDP working, and
 // returns a step that answers its current round with what each server measured, then a step that
-// proves the campaign with a slow heartbeat of a's.
+// proves the campaign with two slow heartbeats of a's in a row.
 func udpCampaign(t *testing.T, w *scene, pool pool) (decision, func(d decision, at time.Time, measured map[string]domain.Signal) decision, func(d decision, at time.Time) decision) {
 	t.Helper()
 	owner, tm := groupSlot(t), defaultTimings()
@@ -1683,7 +1697,10 @@ func udpCampaign(t *testing.T, w *scene, pool pool) (decision, func(d decision, 
 		return decide(at, owner, pool, d.Memory, w.evidence, tm)
 	}
 	slow := func(d decision, at time.Time) decision {
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: at}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: at, Epoch: "e1"}, Server: ref("a"), Kind: domain.ActiveProbe, Purpose: domain.Heartbeat, Verdict: pass, NewConn: ms(400)}}})
+		beat := func(at time.Time) domain.Signal {
+			return domain.Signal{Stamp: domain.Stamp{At: at, Epoch: "e1"}, Server: ref("a"), Kind: domain.ActiveProbe, Purpose: domain.Heartbeat, Verdict: pass, NewConn: ms(400)}
+		}
+		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: at}, Signals: []domain.Signal{beat(at.Add(-500 * time.Millisecond)), beat(at)}})
 		d = decide(at, owner, pool, d.Memory, w.evidence, tm)
 		if d.Memory.Campaign == nil || d.Memory.Campaign.Cause != slowHeartbeat {
 			t.Fatalf("campaign %+v, want a slow heartbeat to prove it", d.Memory.Campaign)

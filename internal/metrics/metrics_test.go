@@ -606,14 +606,14 @@ func lineageIDs(n int) []domain.LineageID {
 	return out
 }
 
-// A file made before the lineage indexes, at the same schema version, gains them on open and keeps its rows.
+// A file made before the lineage indexes and the baseline table, at the same schema version, gains them on open and keeps its rows.
 func TestAnExistingFileGainsTheLineageIndexes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.db")
 	db, err := open(path, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range []string{strings.TrimSuffix(schema, lineageIndexes), "PRAGMA user_version=5"} {
+	for _, statement := range []string{strings.TrimSuffix(schema, additions), "PRAGMA user_version=5"} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatal(err)
 		}
@@ -653,6 +653,10 @@ func TestAnExistingFileGainsTheLineageIndexes(t *testing.T) {
 	}
 	if got, want := indexes(), []string{"probe_lineage_ts", "rollup_lineage_hour", "traffic_lineage_minute"}; !slices.Equal(got, want) {
 		t.Errorf("indexes %v, want %v", got, want)
+	}
+	var baselines int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_schema WHERE name IN ('baseline','baseline_ts')`).Scan(&baselines); err != nil || baselines != 2 {
+		t.Errorf("the old file gained %d of the baseline table and its index: %v", baselines, err)
 	}
 	db.Close()
 	r, err := OpenReader(path, DefaultOptions())
@@ -746,5 +750,41 @@ func TestSeriesForSomeLineagesIsTheWholeSeriesFiltered(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A baseline's time to answer goes to its own table, a change of the WAN to wan, and raw retention prunes both.
+func TestABaselinesTimeGoesToItsOwnTable(t *testing.T) {
+	ctx := context.Background()
+	w, _ := setup(t, DefaultOptions())
+	rtt := 42 * time.Millisecond
+	batch := []domain.Signal{
+		{Stamp: domain.Stamp{At: t0}, Kind: domain.WANBaseline, Verdict: domain.Succeeded, NewConn: &rtt},
+		{Stamp: domain.Stamp{At: t0.Add(time.Second)}, Kind: domain.WANBaseline, Verdict: domain.Failed},
+	}
+	if err := w.flush(ctx, batch, nil); err != nil {
+		t.Fatal(err)
+	}
+	count := func(table string) int {
+		t.Helper()
+		var n int
+		if err := w.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	var ts, us int64
+	if err := w.db.QueryRow(`SELECT ts, rtt_us FROM baseline`).Scan(&ts, &us); err != nil || ts != t0.UnixMilli() || us != rtt.Microseconds() {
+		t.Fatalf("baseline row (%d, %d): %v", ts, us, err)
+	}
+	if got := count("wan"); got != 1 {
+		t.Fatalf("wan rows %d, want the one change", got)
+	}
+	w.now = func() time.Time { return t0.Add(DefaultOptions().Raw + time.Hour) }
+	if err := w.maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := count("baseline"); got != 0 {
+		t.Errorf("baseline rows %d past raw retention", got)
 	}
 }

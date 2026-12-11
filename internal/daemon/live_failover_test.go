@@ -87,7 +87,7 @@ func TestLiveAnOutageBlamesNobody(t *testing.T) {
 				w.WriteHeader(204)
 			}))
 			t.Cleanup(base.Close)
-			s := newSignalLoop(l.r.writer, []probeTarget{{ID: "b1", URL: base.URL}}, "/nonexistent")
+			s := newSignalLoop(l.r.writer, []probeTarget{{ID: "b1", URL: base.URL, ExpectedStatus: http.StatusNoContent}}, "/nonexistent")
 			s.dump = func([]uint8) ([]netdiag.TCPSocket, error) { return nil, nil }
 			s.socketsOf = func(int) (map[uint32]bool, error) { return nil, nil }
 			s.dial = func(route gateway.ProbeRoute, ctx context.Context, network, _ string) (net.Conn, error) {

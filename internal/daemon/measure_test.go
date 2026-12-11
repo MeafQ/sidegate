@@ -25,7 +25,7 @@ func measureLoop(t *testing.T) *signalLoop {
 	baseline := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(baseline.Close)
 	s := testLoop(t)
-	s.baselines = []probeTarget{{URL: baseline.URL}}
+	s.baselines = []probeTarget{{URL: baseline.URL, ExpectedStatus: http.StatusOK}}
 	s.dial = func(_ gateway.ProbeRoute, ctx context.Context, network, address string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}
@@ -177,7 +177,7 @@ func TestAFollowUpErrorIsAFailedProbe(t *testing.T) {
 func TestAFollowUpErrorWithTheWANDownBlamesNobody(t *testing.T) {
 	server, _ := perConnection(t, truncatedSecond)
 	s := measureLoop(t)
-	s.baselines = []probeTarget{{URL: "http://127.0.0.1:1/"}}
+	s.baselines = []probeTarget{{URL: "http://127.0.0.1:1/", ExpectedStatus: http.StatusNoContent}}
 	s.baselineGood.Store(time.Now().UnixNano())
 	if got := probeOnce(s, server.URL, domain.Confirmation); got.Verdict != domain.Unknown || !got.WANExcluded {
 		t.Fatalf("signal %+v", got)

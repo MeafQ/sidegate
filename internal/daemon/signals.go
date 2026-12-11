@@ -10,7 +10,6 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"slices"
 	"strings"
@@ -28,7 +27,8 @@ import (
 type probeTarget struct {
 	ID             domain.TargetID
 	URL            string
-	ExpectedStatus int // Zero accepts anything below 500: the point is reaching it.
+	ExpectedStatus int    // Zero accepts anything below 500 from a probe target: the point is reaching it. A baseline's is exact.
+	ExpectedBody   string // Text a baseline's answer must hold, where set.
 	MaxBytes       int64
 }
 
@@ -53,13 +53,16 @@ const (
 	passiveEvery         = 5 * time.Second
 	passiveRecord        = time.Minute
 	baselineReuse        = 2 * time.Second
-	proofOfWAN           = 5 * time.Second  // A proxied success this recent proves the WAN whatever the baseline says.
-	improveCapacity      = 1                // Improvement rounds at once. The failure lane has no such bound.
-	counterStreak        = 3                // Samples of uplink without downlink before suspicion, 15 s at 5 s each.
-	testRouteWait        = 15 * time.Second // How long a Test waits for the route the core is given for it.
-	rivalRouteWait       = 10 * time.Second // How long a comparison waits for the routes of all its rivals.
-	failureRouteWait     = 3 * time.Second  // How long a failure's round waits for them, so a widened round asks every corner it named.
-	discoverySpare       = 2                // Workers first checks leave to UDP checks and checks of servers already probed.
+	proofOfWAN           = 5 * time.Second      // A proxied success this recent proves the WAN whatever the baseline says.
+	blockedProofOfWAN    = 2 * heartbeatServing // Once the baselines are blocked, a proxied success that came while they were vouches this long.
+	baselineBodyCap      = 4 << 10              // What of a baseline's answer is read for its expected text.
+	baselineRecordEvery  = time.Minute          // A baseline's time to answer goes to metrics.db at most this often.
+	improveCapacity      = 1                    // Improvement rounds at once. The failure lane has no such bound.
+	counterStreak        = 3                    // Samples of uplink without downlink before suspicion, 15 s at 5 s each.
+	testRouteWait        = 15 * time.Second     // How long a Test waits for the route the core is given for it.
+	rivalRouteWait       = 10 * time.Second     // How long a comparison waits for the routes of all its rivals.
+	failureRouteWait     = 3 * time.Second      // How long a failure's round waits for them, so a widened round asks every corner it named.
+	discoverySpare       = 2                    // Workers first checks leave to UDP checks and checks of servers already probed.
 )
 
 // observationPlan is what signals may measure, published whole by the controller.
@@ -101,14 +104,14 @@ func (q roundRequest) servers() []domain.ServerRef {
 // signalFrame is evidence for the controller. It carries no persistence duty: samples
 // are already on their way to metrics.db.
 type signalFrame struct {
-	Sequence uint64
-	Signals  []domain.Signal
-	WAN      wanBelief
-	Gap      bool
-	Ranking  domain.TargetID    // Empty before the loop has its first plan.
-	LineBusy bool               // The line's total through our outbounds, as of the last telemetry, is past lineGuard.
-	Tests    []domain.ServerRef // Servers a Test waits on or runs on, each of which needs a route until it answers.
-	Probing  []domain.ServerRef // Servers a probe is in flight to, each of which needs its route until it answers.
+	Sequence      uint64
+	Signals       []domain.Signal
+	WAN           wanBelief
+	Gap           bool
+	Ranking       domain.TargetID    // Empty before the loop has its first plan.
+	LineBusyUntil time.Time          // Until when the line counts as full: lineBusyLatch past the last telemetry whose total through our outbounds was past lineGuard.
+	Tests         []domain.ServerRef // Servers a Test waits on or runs on, each of which needs a route until it answers.
+	Probing       []domain.ServerRef // Servers a probe is in flight to, each of which needs its route until it answers.
 }
 
 // manualProbe is one owner-requested probe, answered on reply, capacity 1.
@@ -166,6 +169,7 @@ type signalLoop struct {
 	baselineGood atomic.Int64 // When a baseline last answered, in Unix nanoseconds.
 	baselineAt   time.Time
 	baselineOK   bool
+	baselineRTT  atomic.Int64 // When a baseline's time to answer was last recorded, in Unix nanoseconds.
 
 	plan       observationPlan
 	routes     map[domain.ServerRef]gateway.ProbeRoute
@@ -186,7 +190,7 @@ type signalLoop struct {
 	beats         tokenBucket
 	counters      map[domain.ServerRef]*counterWindow
 	lineAt        time.Time // The telemetry sample the line's total was last read from.
-	lineBusy      bool
+	lineFullAt    time.Time // The last telemetry sample whose total was past lineGuard.
 	sockets       map[uint32]socketMark
 	passive       map[domain.ServerRef]*passiveWindow
 	logOffset     int64
@@ -927,7 +931,7 @@ func (s *signalLoop) accepted(signals []domain.Signal) []domain.Signal {
 			sig.Verdict, sig.NewConn, sig.Ping, sig.PingSpread, sig.NoReuse = domain.Unknown, nil, nil, nil, false
 		}
 		if sig.Verdict == domain.Succeeded {
-			s.wan.proxied(sig.Stamp.At, s.now())
+			s.wan.proxied(sig.Stamp.At, s.now(), s.baselinesBlocked())
 		}
 		if sig.Verdict == domain.Failed && s.readDownSince(sig.Stamp.At) {
 			sig.Verdict, sig.WANExcluded = domain.Unknown, true
@@ -941,7 +945,7 @@ func (s *signalLoop) accepted(signals []domain.Signal) []domain.Signal {
 
 func (s *signalLoop) emit(out chan<- signalFrame, signals []domain.Signal) {
 	s.sequence++
-	frame := signalFrame{Sequence: s.sequence, Signals: signals, WAN: s.wan, Gap: s.gap, LineBusy: s.lineBusy,
+	frame := signalFrame{Sequence: s.sequence, Signals: signals, WAN: s.wan, Gap: s.gap, LineBusyUntil: s.lineBusyUntil(),
 		Tests: slices.SortedFunc(maps.Keys(s.tests), compareRefs), Probing: s.probingNow()}
 	if len(s.plan.Targets) > 0 {
 		frame.Ranking = s.rankingTarget().ID
@@ -962,7 +966,7 @@ func (s *signalLoop) probingNow() []domain.ServerRef {
 // judgeWAN folds in a finished baseline. A change is recorded, not every sample.
 func (s *signalLoop) judgeWAN(ok bool) {
 	now := s.now()
-	if !s.wan.judged(ok, now) {
+	if !s.wan.judged(ok, now, s.baselinesBlocked()) {
 		return
 	}
 	verdict := domain.Failed
@@ -1135,10 +1139,15 @@ func (s *signalLoop) baselineNow() bool {
 	return s.askBaselines(ctx)
 }
 
-// askBaselines asks every direct target at once; one answer proves the WAN. The
-// daemon's own traffic takes the main table, never a UniFi policy route, so it can't
-// follow a slot.
+// askBaselines asks every direct target at once; one answer that is the one its target is known to give
+// proves the WAN. Anything else, a captive portal's redirect or its login page among them, proves
+// nothing. The daemon's own traffic takes the main table, never a UniFi policy route, so it can't follow
+// a slot. The time to the first good answer goes to metrics.db, at most once a minute.
 func (s *signalLoop) askBaselines(ctx context.Context) bool {
+	if len(s.baselines) == 0 {
+		return false
+	}
+	began := s.now()
 	results := make(chan bool, len(s.baselines))
 	for _, target := range s.baselines {
 		go func() {
@@ -1153,17 +1162,52 @@ func (s *signalLoop) askBaselines(ctx context.Context) bool {
 				results <- false
 				return
 			}
-			resp.Body.Close()
-			results <- resp.StatusCode < 500
+			defer resp.Body.Close()
+			results <- baselineAnswered(target, resp)
 		}()
 	}
 	for range s.baselines {
 		if <-results {
-			s.baselineGood.Store(s.now().UnixNano())
+			now := s.now()
+			s.baselineGood.Store(now.UnixNano())
+			s.recordBaseline(began, now)
 			return true
 		}
 	}
 	return false
+}
+
+// baselineAnswered says resp is the answer target is known to give: exactly its status and, where it
+// names one, its text.
+func baselineAnswered(target probeTarget, resp *http.Response) bool {
+	if resp.StatusCode != target.ExpectedStatus {
+		return false
+	}
+	if target.ExpectedBody == "" {
+		return true
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, baselineBodyCap))
+	return err == nil && bytes.Contains(body, []byte(target.ExpectedBody))
+}
+
+// recordBaseline sends one baseline's time to its first good answer to metrics.db, unless one went less
+// than baselineRecordEvery ago.
+func (s *signalLoop) recordBaseline(began, now time.Time) {
+	last := s.baselineRTT.Load()
+	if last != 0 && now.UnixNano()-last < int64(baselineRecordEvery) || !s.baselineRTT.CompareAndSwap(last, now.UnixNano()) {
+		return
+	}
+	rtt := now.Sub(began)
+	s.sink.Record(domain.Signal{Stamp: domain.Stamp{At: now}, Kind: domain.WANBaseline, Verdict: domain.Succeeded, NewConn: &rtt})
+}
+
+// lineBusyUntil is when the latch a full line set runs out, zero before any. It runs on the evaluation's
+// clock, so it ends on time when telemetry stops coming.
+func (s *signalLoop) lineBusyUntil() time.Time {
+	if s.lineFullAt.IsZero() {
+		return time.Time{}
+	}
+	return s.lineFullAt.Add(lineBusyLatch)
 }
 
 // counted turns one telemetry sample into metrics rows, blackhole suspicion and the line's total. A
@@ -1185,7 +1229,9 @@ func (s *signalLoop) counted(t gateway.Telemetry) []domain.Signal {
 		at = sig.Stamp.At
 	}
 	if took := at.Sub(s.lineAt).Seconds(); took > 0 && !s.lineAt.IsZero() {
-		s.lineBusy = float64(max(up, down))*8/took > lineGuard
+		if float64(max(up, down))*8/took > lineGuard {
+			s.lineFullAt = at
+		}
 	}
 	s.lineAt = at
 	for _, sig := range t.Signals {
@@ -1216,26 +1262,16 @@ const (
 	retransSuspicious = 0.05
 )
 
-// sampleSockets dumps upstream sockets once and judges them. A socket counts only if
-// the core owns it. An endpoint two servers share is ambiguous, not guessed, so it is
-// recorded uncertain and raises no suspicion. A kernel that lacks a field gives absence,
-// not a zero.
+// sampleSockets dumps upstream sockets once and judges them. A socket is its server's by its SO_MARK,
+// which each server's outbound dials with alone, so a server named by a hostname, or sharing its address
+// with another, is attributed exactly. A socket counts only if the core owns it. A kernel that lacks a
+// field gives absence, not a zero.
 func (s *signalLoop) sampleSockets() []domain.Signal {
 	topology := s.plan.Topology
-	if topology.CorePID == 0 || len(topology.Upstreams) == 0 {
+	if topology.CorePID == 0 || len(topology.Marks) == 0 {
 		return nil
 	}
-	byRemote := map[netip.AddrPort][]domain.ServerRef{}
-	families := map[uint8]bool{}
-	for _, u := range topology.Upstreams {
-		byRemote[u.Remote] = append(byRemote[u.Remote], u.Server)
-		if u.Remote.Addr().Is4() {
-			families[netdiag.AFInet] = true
-		} else {
-			families[netdiag.AFInet6] = true
-		}
-	}
-	sockets, err := s.dump(slices.Sorted(mapKeys(families)))
+	sockets, err := s.dump([]uint8{netdiag.AFInet, netdiag.AFInet6})
 	if err != nil {
 		return nil
 	}
@@ -1250,10 +1286,9 @@ func (s *signalLoop) sampleSockets() []domain.Signal {
 		stalled, measured bool
 	}
 	found := map[domain.ServerRef]*aggregate{}
-	ambiguous := map[domain.ServerRef]bool{}
 	for _, sock := range sockets {
-		refs := byRemote[sock.Remote]
-		if len(refs) == 0 || sock.UID != 0 {
+		ref, ok := topology.Marks[sock.Mark]
+		if !ok || sock.UID != 0 {
 			continue
 		}
 		if mine == nil {
@@ -1265,16 +1300,10 @@ func (s *signalLoop) sampleSockets() []domain.Signal {
 			continue
 		}
 		seen[sock.Inode] = true
-		if len(refs) > 1 {
-			for _, r := range refs {
-				ambiguous[r] = true
-			}
-			continue
-		}
-		a := found[refs[0]]
+		a := found[ref]
 		if a == nil {
 			a = &aggregate{}
-			found[refs[0]] = a
+			found[ref] = a
 		}
 		a.sockets++
 		if sock.SRTT != nil {

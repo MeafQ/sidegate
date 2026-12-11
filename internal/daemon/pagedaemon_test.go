@@ -156,7 +156,7 @@ func (h *pageDaemon) reset() {
 		h.keyTries = keyTries()
 	}
 	b := Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: h.base, ClientDNS: "1.1.1.1", NetworkEndpoint: h.keyTries[""], NetworkSite: "default",
-		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/"}}}
+		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}}
 	app, err := Open(context.Background(), b)
 	if err != nil {
 		h.t.Fatal(err)

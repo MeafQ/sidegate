@@ -46,7 +46,7 @@ func (l *timeline) stalling(server domain.ServerRef, died time.Time) {
 	l.loop.socketsOf = func(int) (map[uint32]bool, error) { return map[uint32]bool{7: true}, nil }
 	l.loop.dump = func([]uint8) ([]netdiag.TCPSocket, error) {
 		quiet := max(l.now().Sub(died), 0)
-		return []netdiag.TCPSocket{{Remote: remote, Inode: 7, Unacked: &unacked, LastAckRecv: &quiet}}, nil
+		return []netdiag.TCPSocket{{Remote: remote, Mark: testMark, Inode: 7, Unacked: &unacked, LastAckRecv: &quiet}}, nil
 	}
 	next := l.now()
 	l.onStep = func() {
@@ -55,7 +55,7 @@ func (l *timeline) stalling(server domain.ServerRef, died time.Time) {
 		}
 		next = next.Add(passiveEvery)
 		l.loop.plan.Topology.CorePID = 1
-		l.loop.plan.Topology.Upstreams = []gateway.Upstream{{Remote: remote, Server: server}}
+		l.loop.plan.Topology.Marks = map[uint32]domain.ServerRef{testMark: server}
 		if signals := l.loop.sampleSockets(); len(signals) > 0 {
 			l.frame(signals)
 		}
@@ -136,7 +136,7 @@ func TestTheLineGuardIgnoresSlownessOnAFullLine(t *testing.T) {
 	current := l.heartbeatJustBeat()
 	l.set(current.Lineage, slowed(fourServers[string(current.Lineage)]))
 	l.run(3 * heartbeatServing)
-	if l.moved() || !l.r.c.evidence.lineBusy {
+	if l.moved() || !l.r.c.evidence.lineBusyUntil.After(l.now()) {
 		t.Fatalf("on a line at %.0f Mbps: moved %+v", 4*rate/1e6, l.moves)
 	}
 	rate = 1e6

@@ -116,11 +116,11 @@ func TestWhatOutpaces(t *testing.T) {
 		if e.climbs(ref("a")) {
 			t.Error("climbs to a server kept out")
 		}
-		e.memory.KeepOut, ev.lineBusy = nil, true
+		e.memory.KeepOut, ev.lineBusyUntil = nil, t0.Add(lineBusyLatch)
 		if e.climbs(ref("a")) {
 			t.Error("climbs on a full line")
 		}
-		ev.lineBusy = false
+		ev.lineBusyUntil = time.Time{}
 	}
 }
 

@@ -112,7 +112,7 @@ func TestAFailedBaselineIsAskedAgainSoon(t *testing.T) {
 	defer baseline.Close()
 	s := testLoop(t)
 	s.now = time.Now
-	s.baselines = []probeTarget{{URL: baseline.URL}}
+	s.baselines = []probeTarget{{URL: baseline.URL, ExpectedStatus: http.StatusOK}}
 	s.wan.State = domain.WANUp
 	ctx, cancel := context.WithCancel(context.Background())
 	frames := make(chan signalFrame, 64)
@@ -146,7 +146,7 @@ func TestProbeJudgesThroughARoute(t *testing.T) {
 	defer web.Close()
 	baseline := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	s := testLoop(t)
-	s.baselines = []probeTarget{{URL: baseline.URL}}
+	s.baselines = []probeTarget{{URL: baseline.URL, ExpectedStatus: http.StatusOK}}
 	s.dial = func(_ gateway.ProbeRoute, ctx context.Context, network, address string) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, network, address)
@@ -203,7 +203,7 @@ func TestABlockedBaselineStillBlamesAServerWhileARivalWorks(t *testing.T) {
 	defer good.Close()
 	blocked := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
 	defer blocked.Close()
-	s.baselines = []probeTarget{{URL: blocked.URL}}
+	s.baselines = []probeTarget{{URL: blocked.URL, ExpectedStatus: http.StatusOK}}
 	s.dial = func(route gateway.ProbeRoute, ctx context.Context, network, _ string) (net.Conn, error) {
 		address := dead.Listener.Addr().String()
 		if route.Server == ref("b") {
@@ -726,7 +726,7 @@ func TestARoundEndsAtOneDeadlineWithTheBaselineBesideIt(t *testing.T) {
 	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer hung.Close()
 	s := testLoop(t)
-	s.baselines = []probeTarget{{URL: hung.URL}}
+	s.baselines = []probeTarget{{URL: hung.URL, ExpectedStatus: http.StatusOK}}
 	s.baselineGood.Store(time.Now().UnixNano())
 	s.dial = func(_ gateway.ProbeRoute, ctx context.Context, _, _ string) (net.Conn, error) {
 		<-ctx.Done()
@@ -771,7 +771,7 @@ func TestARivalPassingInTheRoundProvesTheWANThroughABaselineBlip(t *testing.T) {
 	s := testLoop(t)
 	s.now = time.Now
 	s.timeout = 500 * time.Millisecond
-	s.baselines = []probeTarget{{URL: hung.URL}}
+	s.baselines = []probeTarget{{URL: hung.URL, ExpectedStatus: http.StatusOK}}
 	s.direct.ResponseHeaderTimeout = 200 * time.Millisecond
 	s.baselineGood.Store(time.Now().UnixNano())
 	s.dial = func(route gateway.ProbeRoute, ctx context.Context, network, _ string) (net.Conn, error) {
@@ -816,7 +816,7 @@ func TestAFailingProbeReadsTheBaselineThatRanBesideItsRound(t *testing.T) {
 	}))
 	defer baseline.Close()
 	s := testLoop(t)
-	s.baselines = []probeTarget{{URL: baseline.URL}}
+	s.baselines = []probeTarget{{URL: baseline.URL, ExpectedStatus: http.StatusOK}}
 	s.dial = func(_ gateway.ProbeRoute, ctx context.Context, _, _ string) (net.Conn, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -855,7 +855,7 @@ func TestTheLoopStartsARoundAtItsDueWithNoTickOfLag(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	s.baselines = []probeTarget{{URL: "http://127.0.0.1:1/"}}
+	s.baselines = []probeTarget{{URL: "http://127.0.0.1:1/", ExpectedStatus: http.StatusNoContent}}
 	plans := make(chan observationPlan, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	frames := make(chan signalFrame, 64)

@@ -49,10 +49,13 @@ type Bootstrap struct {
 	Timings timingOverrides `json:"timings"`
 }
 
-// TargetSpec is one approved probe URL. Status zero accepts anything below 500.
+// TargetSpec is one approved probe URL. Status zero accepts anything below 500 from a probe target. A
+// baseline target must name its status, and Body, when set, is text its answer must hold, so a captive
+// portal's redirect or login page never reads as the WAN working.
 type TargetSpec struct {
 	URL    string `json:"url"`
 	Status int    `json:"status"`
+	Body   string `json:"body"`
 }
 
 // CountryRule assigns a country to every server whose label matches Regex; the owner's
@@ -63,7 +66,8 @@ type CountryRule struct {
 }
 
 // Probe targets are independent HTTPS sites, not only generate_204, which censors may
-// whitelist. Baselines are plain HTTP: cheap, and any answer proves the WAN.
+// whitelist. Baselines are plain HTTP and cheap, and only the answer each one is known to give proves
+// the WAN: a captive portal answers plain HTTP too, with a redirect or its own page.
 var (
 	defaultProbeTargets = []TargetSpec{
 		{URL: "https://www.gstatic.com/generate_204", Status: 204},
@@ -72,9 +76,9 @@ var (
 		{URL: "https://www.google.com/generate_204", Status: 204},
 	}
 	defaultBaselineTargets = []TargetSpec{
-		{URL: "http://www.gstatic.com/generate_204"},
-		{URL: "http://cp.cloudflare.com/generate_204"},
-		{URL: "http://captive.apple.com/hotspot-detect.html"},
+		{URL: "http://www.gstatic.com/generate_204", Status: 204},
+		{URL: "http://cp.cloudflare.com/generate_204", Status: 204},
+		{URL: "http://captive.apple.com/hotspot-detect.html", Status: 200, Body: "<BODY>Success</BODY>"},
 	}
 )
 
@@ -107,6 +111,11 @@ func LoadBootstrap(dataDir string) (Bootstrap, error) {
 	}
 	if len(b.BaselineTargets) == 0 {
 		b.BaselineTargets = defaultBaselineTargets
+	}
+	for _, t := range b.BaselineTargets {
+		if t.Status == 0 {
+			return Bootstrap{}, fmt.Errorf("bootstrap.json: baseline target %s names no status", t.URL)
+		}
 	}
 	return b, nil
 }

@@ -1,6 +1,9 @@
 package daemon
 
 import (
+	"cmp"
+	"fmt"
+	"hash/fnv"
 	"slices"
 	"time"
 
@@ -22,11 +25,15 @@ const (
 	exploreFrom      = 8                // A pool this large measures one more in each comparison, the longest unmeasured.
 	compareExpiry    = 30 * time.Second // A comparison round with no answer by then is void.
 	lineGuard        = 20_000_000       // Bits a second through our outbounds, up or down, past which the line itself inflates RTT.
+	lineBusyLatch    = 15 * time.Second // A full line stays full this long after its last sample past lineGuard, so one quiet sample can't clear it mid-round.
 	udpRivalChecks   = 2                // The next servers whose UDP is checked once when the current server's fails, so the failure can be blamed.
 	unverifiedAfter  = 6                // Failed steps of the retry ladder, through its 32 min, that make a server unverified.
 	staleAfter       = 6 * time.Hour    // A passing member nothing has asked for this long gets a calm check, so no record speaks from further back.
 	freshenStep      = 15 * time.Minute // What freshen's due times are rounded down to, and how far ahead of one it names it.
 	heartbeatExit    = 90 * time.Second // A fetch exit no slot serves, under freshWindow so it stays fresh and can't die unseen.
+	sweepBackoffMax  = 10 * time.Minute // The longest a looking owner's heartbeats back off to while none of its servers passes.
+	sweepDoublings   = 7                // heartbeatClosed doubled this often passes sweepBackoffMax.
+	canaryCount      = 2                // Failing members of a down fate one owner checks on each step of the fate's ladder.
 )
 
 // introduction is when a server the catalogue calls new is probed, after first sight. Its first three
@@ -39,6 +46,9 @@ var (
 	// it keeps doubling and levels off at the introduction's 6 h, its last step, which repeats.
 	retryLadder = []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute,
 		64 * time.Minute, 128 * time.Minute, 256 * time.Minute, 6 * time.Hour}
+	// canaryLadder is when a down fate's canaries are checked, after its newest result. Past 15 min its
+	// last step repeats.
+	canaryLadder = []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute}
 )
 
 // schedule is every probe the plan wants now. A heartbeat is a period, so the signal loop keeps its
@@ -112,14 +122,22 @@ func serveBeat(e *evaluation, s *schedule) {
 }
 
 // suspicious says a failure is likelier than usual: a failure campaign runs or ended moments ago, the
-// current server's newest result is a failure another owner's probe heard, or one of its fates is
-// suspect or down. Campaigns stay each owner's own: this only brings the owner's heartbeat forward.
+// current server's newest result is a failure another owner's probe heard, one of its fates is suspect
+// or down, or, with the WAN up, its newest heartbeat read slow where slowness could start a campaign, so a
+// slow beat just before an outage doesn't hurry heartbeats through it. Campaigns stay each
+// owner's own: this only brings the owner's heartbeat forward.
 func (e *evaluation) suspicious() bool {
 	if e.memory.Campaign.on(failurePath) || e.now.Before(e.memory.QuietUntil) {
 		return true
 	}
 	current, serving := e.memory.Selection.Server()
-	return serving && (e.ev.book.records[current.Lineage].standing() == failing || e.ev.doubted(e.lineageOf(current)))
+	if !serving {
+		return false
+	}
+	if e.ev.book.records[current.Lineage].standing() == failing || e.ev.doubted(e.lineageOf(current)) {
+		return true
+	}
+	return e.ev.wan.up() && e.slowness() && !e.now.Before(e.memory.SlowQuietUntil) && e.slowOnce(current)
 }
 
 func search(e *evaluation, s *schedule) {
@@ -127,11 +145,68 @@ func search(e *evaluation, s *schedule) {
 		return
 	}
 	for _, ref := range e.near() {
-		s.beat(ref, heartbeatClosed)
+		s.beat(ref, e.closedEvery())
 	}
 	for _, ref := range e.swept() {
-		s.beat(ref, heartbeatSweep)
+		s.beat(ref, e.sweepEvery())
 	}
+}
+
+// closedEvery and sweepEvery are a looking owner's heartbeat periods, near and swept: heartbeatClosed
+// and heartbeatSweep, each doubled once for every sweep period in a row that passed with none of its
+// servers passing, up to sweepBackoffMax. A pass, the WAN coming back or a change of pool starts them
+// over (sweepClock).
+func (e *evaluation) closedEvery() time.Duration { return backedOff(heartbeatClosed, e.fruitless()) }
+func (e *evaluation) sweepEvery() time.Duration  { return backedOff(heartbeatSweep, e.fruitless()) }
+
+func backedOff(base time.Duration, doublings int) time.Duration {
+	for range doublings {
+		base *= 2
+	}
+	return min(base, sweepBackoffMax)
+}
+
+// fruitless is how many sweep periods in a row have passed since the owner's sweep last started over,
+// each twice the one before.
+func (e *evaluation) fruitless() int {
+	if e.memory.SweepFrom.IsZero() {
+		return 0
+	}
+	left, k := e.now.Sub(e.memory.SweepFrom), 0
+	for period := heartbeatSweep; k < sweepDoublings && left >= period; period *= 2 {
+		left -= period
+		k++
+	}
+	return k
+}
+
+// sweepClock starts a looking owner's sweep over: when it begins looking, when its pool changes, and from
+// any member's pass or the WAN coming back up since. It forgets it once the owner is no longer looking.
+func (e *evaluation) sweepClock() {
+	if !e.looking() {
+		e.memory.SweepFrom, e.memory.SweepPool = time.Time{}, 0
+		return
+	}
+	h := fnv.New64a()
+	for _, l := range e.pool.members {
+		fmt.Fprintf(h, "%s.%x\n", l.Ref.Lineage, l.Ref.Digest)
+	}
+	pool := h.Sum64()
+	if e.memory.SweepFrom.IsZero() || pool != e.memory.SweepPool {
+		e.memory.SweepFrom, e.memory.SweepPool = e.now, pool
+		return
+	}
+	from := e.memory.SweepFrom
+	for _, l := range e.pool.members {
+		from = latest(from, e.ev.book.passedAt(l.ID, e.ev.book.records[l.ID]))
+	}
+	if e.ev.wan.up() {
+		from = latest(from, e.ev.wan.UpSince)
+	}
+	if from.After(e.now) {
+		from = e.now
+	}
+	e.memory.SweepFrom = from
 }
 
 func campaignRound(e *evaluation, s *schedule) {
@@ -193,16 +268,25 @@ func exitBeats(s *schedule, exits, doubted []domain.ServerRef, serving map[domai
 
 // retry is the ladder of a member that failed: a retry at each step after the one before, for as long
 // as it fails, and once one passes, the spaced passes of its recovery. Each step counts from the record,
-// so a restart owes only the next one. A group searching for a server already probes every member more
-// often than this.
+// so a restart owes only the next one. A member of a fate that is down has no ladder of its own: the
+// fate's canaries speak for it. A group searching for a server already probes every member more often
+// than this.
 func retry(e *evaluation, s *schedule) {
 	if e.looking() {
 		return
 	}
+	canaried := map[fate]bool{}
 	for _, l := range e.pool.members {
 		r := e.ev.book.records[l.ID]
 		switch r.standing() {
 		case failing:
+			if f, down := e.downFate(l); down {
+				if !canaried[f] {
+					canaried[f] = true
+					e.canaries(f, s)
+				}
+				continue
+			}
 			if due, ok := retryDue(r); ok {
 				s.check(l.Ref, due)
 			}
@@ -210,6 +294,62 @@ func retry(e *evaluation, s *schedule) {
 			s.check(l.Ref, r.StreakAt.Add(recoverSpacing))
 		}
 	}
+}
+
+// downFate is the first of l's fates that is down.
+func (e *evaluation) downFate(l domain.Lineage) (fate, bool) {
+	for _, f := range fates(l) {
+		if e.ev.fateOf(f).state == fateDown {
+			return f, true
+		}
+	}
+	return fate{}, false
+}
+
+// canaries checks up to canaryCount of the owner's members of a down fate in its stead, on the fate's
+// ladder from its newest result, turning to the next ones at each step, so one broken backend can't keep
+// a shared relay host down. Members that aren't failing come first, newest pass first: the fate may be
+// down for a few of many, and one pass of any member clears it. Then the failing ones: those that began
+// failing only once the fate was down, since the fate may be all that is wrong with them, then the newest
+// pass. Any of them passing clears the fate, and every member's own ladder takes over. A refresh of a
+// down source that brought a new account or new servers asks at once.
+func (e *evaluation) canaries(f fate, s *schedule) {
+	b, book := e.ev.fateOf(f), e.ev.book
+	var members []domain.Lineage
+	for _, l := range e.pool.members {
+		if slices.Contains(fates(l), f) {
+			members = append(members, l)
+		}
+	}
+	if len(members) == 0 {
+		return
+	}
+	fails := func(l domain.Lineage) bool { return book.records[l.ID].standing() == failing }
+	late := func(l domain.Lineage) bool {
+		return fails(l) && book.failingFrom(l.ID, book.records[l.ID]).After(b.since)
+	}
+	slices.SortStableFunc(members, func(x, y domain.Lineage) int {
+		return cmp.Or(compareBool(fails(x), fails(y)), compareBool(!late(x), !late(y)),
+			book.passedAt(y.ID, book.records[y.ID]).Compare(book.passedAt(x.ID, book.records[x.ID])))
+	})
+	step, due := canaryDue(b)
+	if at, ok := e.ev.refreshed[domain.SourceID(f.id)]; f.facet == bySource && ok && at.After(b.asked) {
+		due = time.Time{}
+	}
+	for i := range min(canaryCount, len(members)) {
+		s.check(members[(step*canaryCount+i)%len(members)].Ref, due)
+	}
+}
+
+// canaryDue is which step of its ladder a down fate is on, counted from when it went down to its newest
+// result, and when that step's canaries are due.
+func canaryDue(b belief) (int, time.Time) {
+	elapsed, step := b.asked.Sub(b.since), 0
+	for elapsed >= canaryLadder[min(step, len(canaryLadder)-1)] {
+		elapsed -= canaryLadder[min(step, len(canaryLadder)-1)]
+		step++
+	}
+	return step, b.asked.Add(canaryLadder[min(step, len(canaryLadder)-1)])
 }
 
 // members is what a used owner checks: its members, each with its record, but a failing one,

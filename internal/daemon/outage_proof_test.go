@@ -53,7 +53,7 @@ func TestARoundBlamesNobodyOnABaselineFromBeforeItBegan(t *testing.T) {
 	s := testLoop(t)
 	s.now = time.Now
 	s.timeout = 300 * time.Millisecond
-	s.baselines = []probeTarget{{URL: base.URL}}
+	s.baselines = []probeTarget{{URL: base.URL, ExpectedStatus: http.StatusNoContent}}
 	s.dial = func(_ gateway.ProbeRoute, ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, refused.Addr().String())
 	}
@@ -140,7 +140,7 @@ func TestASteadyOutageRightAfterABaselineMovesNothing(t *testing.T) {
 				}
 			}))
 			t.Cleanup(base.Close)
-			s := newSignalLoop(l.r.writer, []probeTarget{{ID: "b1", URL: base.URL}}, "/nonexistent")
+			s := newSignalLoop(l.r.writer, []probeTarget{{ID: "b1", URL: base.URL, ExpectedStatus: http.StatusNoContent}}, "/nonexistent")
 			s.dump = func([]uint8) ([]netdiag.TCPSocket, error) { return nil, nil }
 			s.socketsOf = func(int) (map[uint32]bool, error) { return nil, nil }
 			s.dial = func(route gateway.ProbeRoute, ctx context.Context, network, _ string) (net.Conn, error) {

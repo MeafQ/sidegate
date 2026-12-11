@@ -142,6 +142,7 @@ func newPassRig(t *testing.T, up bool) *passRig {
 	}
 	w.core.api = api
 	t.Cleanup(w.core.reads.Wait)
+	writeLastConfig(t, w.core.configPath, next, srv)
 	w.gates.write = func(link string, up bool) error {
 		if up && link == "pxa1" {
 			to, _, err := api.routeOf(context.Background(), inboundTag("slot1", "tcp"), networkTCP, 80)
