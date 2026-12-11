@@ -69,11 +69,11 @@ Keep manual lists, remote subscriptions, `geosite.dat` / `geoip.dat` tags, and r
 
 ---
 
-### Servers & failover
+### Server groups & failover
 
-Servers are ranked by latency, jitter, and recent stability so traffic stays on fast, working nodes.
+Build custom server groups across all subscriptions with filters (country, region, protocol, source, or name pattern) or manual selection. Servers are ranked by latency, jitter, and recent stability so traffic stays on fast, working nodes.
 
-<img src="docs/img/servers-en.png" alt="All servers table ranked by latency and stability" width="100%" />
+<img src="docs/img/servers-en.png" alt="Custom server group filtered by region and name pattern, ranked by latency and stability" width="100%" />
 
 <table>
   <tr>
