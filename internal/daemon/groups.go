@@ -121,6 +121,9 @@ func (cmd DeleteGroup) perform(c *controller, s *stage) error {
 	if used := c.world.usedBy(cmd.ID); len(used) > 0 {
 		return c.refuseReferenced("This group", used, "Change their Exit first.")
 	}
+	if c.world.mixedGroup == cmd.ID {
+		return refuse(KindReferenced, RefusedInUse, "Choose another exit in Mixed proxy settings before deleting this group.")
+	}
 	s.tx.DeletedGroups = []domain.GroupID{cmd.ID}
 	key := retiredGroup(cmd.ID)
 	s.tx.Retired = map[string]uint64{key: uint64(current.Revision)}

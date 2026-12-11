@@ -14,17 +14,18 @@ import (
 // the only way to change it. So a reader can't see a stale pool, and no code decides what to
 // invalidate.
 type world struct {
-	catalogue domain.Catalogue // Lineages and their indexes.
-	groups    map[domain.GroupID]domain.Group
-	routes    map[domain.RouteID]domain.Route
-	refused   map[domain.ServerRef]bool
-	uses      []exitUse
-	reverts   []revertUse // Where each live slot's timed switch returns. Nothing routes on one, so no pool or probe route reads it.
-	members   map[domain.GroupID][]domain.Lineage
-	probes    map[domain.ServerRef]domain.Lineage // What may get a probe route: every present member of an Exit in use. The window holds as many as the core mounts at once.
-	pools     map[domain.GroupID]pool
-	sources   map[domain.SourceID]pool
-	all       pool // What All servers allows, whether or not a route takes it.
+	catalogue  domain.Catalogue // Lineages and their indexes.
+	groups     map[domain.GroupID]domain.Group
+	routes     map[domain.RouteID]domain.Route
+	refused    map[domain.ServerRef]bool
+	uses       []exitUse
+	mixedGroup domain.GroupID
+	reverts    []revertUse // Where each live slot's timed switch returns. Nothing routes on one, so no pool or probe route reads it.
+	members    map[domain.GroupID][]domain.Lineage
+	probes     map[domain.ServerRef]domain.Lineage // What may get a probe route: every present member of an Exit in use. The window holds as many as the core mounts at once.
+	pools      map[domain.GroupID]pool
+	sources    map[domain.SourceID]pool
+	all        pool // What All servers allows, whether or not a route takes it.
 }
 
 // exitUse is one route of a live slot and the leaf Exit it takes: one of its Route's rules, or with no
@@ -104,6 +105,7 @@ type worldChange struct {
 	removedRoutes []domain.RouteID
 	refused       map[domain.ServerRef]bool
 	uses          []exitUse
+	mixedGroup    *domain.GroupID
 	reverts       []revertUse
 }
 
@@ -147,10 +149,7 @@ func newWorld(catalogue domain.Catalogue, groups map[domain.GroupID]domain.Group
 			}
 		}
 		if id, ok := use.Exit.Group(); ok {
-			if _, done := w.pools[id]; !done {
-				w.pools[id] = w.poolOf(w.members[id])
-				route(w.members[id])
-			}
+			w.watchGroup(id)
 		}
 		if id, ok := use.Exit.Source(); ok {
 			if _, done := w.sources[id]; !done {
@@ -160,6 +159,19 @@ func newWorld(catalogue domain.Catalogue, groups map[domain.GroupID]domain.Group
 		}
 	}
 	return w
+}
+
+func (w *world) watchGroup(id domain.GroupID) {
+	if _, done := w.pools[id]; done || id == "" {
+		return
+	}
+	members := w.members[id]
+	w.pools[id] = w.poolOf(members)
+	for _, l := range members {
+		if l.Presence == domain.Present {
+			w.probes[l.Ref] = l
+		}
+	}
 }
 
 // sourceMembers is what a source Exit allows: every present server of the source, in ID order.
@@ -218,6 +230,11 @@ func (w world) with(change worldChange) world {
 		uses = change.uses
 	}
 	next := newWorld(catalogue, groups, routes, refused, uses)
+	next.mixedGroup = w.mixedGroup
+	if change.mixedGroup != nil {
+		next.mixedGroup = *change.mixedGroup
+	}
+	next.watchGroup(next.mixedGroup)
 	next.reverts = w.reverts
 	if change.reverts != nil {
 		next.reverts = change.reverts

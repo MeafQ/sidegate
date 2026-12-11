@@ -195,7 +195,8 @@ type kernelSpec struct {
 // kernelObs is what inspection read back. Only owned links are kept; a link is
 // owned when its group is linkGroup.
 type kernelObs struct {
-	readErr error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
+	interfaces map[string][]netip.Prefix
+	readErr    error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
 	// chainsRead says chains and jumps were read whole, which a read does before anything that can stall
 	// on one link, so the core's guard can be judged and repaired while the rest can't.
 	chainsRead    bool
@@ -794,9 +795,10 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 	}
 	hostUp, hostErr := readHostRule()
 	obs.hostUp, obs.hostRead = hostUp && hostErr == nil, hostErr == nil
-	if obs.local, err = localAddrs(); err != nil {
+	if obs.interfaces, err = interfaceAddrs(); err != nil {
 		return errors.Join(hostErr, err)
 	}
+	obs.local = localAddrs(obs.interfaces)
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		save, err := k.run(ctx, nil, tool+"-save")
 		if err != nil {
@@ -887,11 +889,7 @@ var interfaceAddrs = func() (map[string][]netip.Prefix, error) {
 
 // localAddrs are the gateway's own addresses, those a slot's DROPs must never cover: every interface's
 // but loopback, our links' and the VPN Clients', whose address is in its own slot's /30 by design.
-func localAddrs() ([]netip.Addr, error) {
-	byName, err := interfaceAddrs()
-	if err != nil {
-		return nil, err
-	}
+func localAddrs(byName map[string][]netip.Prefix) []netip.Addr {
 	var out []netip.Addr
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		if strings.HasPrefix(name, linkPrefix) || strings.HasPrefix(name, "wgclt") {
@@ -903,7 +901,7 @@ func localAddrs() ([]netip.Addr, error) {
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // sysNet is where links are read, and procConf where their IPv4 settings are. Tests point them at

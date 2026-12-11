@@ -81,6 +81,12 @@ sidegate does not intercept DNS or use FakeDNS (routing profile DNS entries such
 
 Domain rules match the hostname a connection asks for, while the socket still dials the IP returned by DNS. If your ISP poisons DNS answers, those domains can fail even when routed through a proxy. Turn on UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
 
+### Mixed proxy
+
+In **Settings → Mixed proxy**, enter the gateway's LAN IPv4 address and TCP port (default `10808`) and choose a server or a server group. Set the same address and port in your HTTP or SOCKS5 client. Use `socks5h` to resolve names through the proxy.
+
+The TCP listener accepts clients on the selected address's subnet without a separate password. When a group changes servers, new connections follow the group's selection. If the group has no usable server, the proxy stops accepting connections.
+
 ## Troubleshooting & recovery
 
 ### Failed or interrupted update

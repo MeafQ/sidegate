@@ -49,6 +49,11 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 	}{
 		{name: "a settings save", command: func() Command { return settings(60) }},
 		{name: "a settings save of what is stored", command: func() Command { return settings(0) }},
+		{name: "mixed proxy enabled", command: func() Command {
+			return putMixedProxy{expected: r.c.state.settingsRevision, settings: domain.MixedProxySettings{
+				Enabled: true, Listen: "192.168.10.1", Port: 10808, Server: "a",
+			}}
+		}},
 		{name: "the update check turned off", command: func() Command { return PutCheckForUpdates{On: false} }},
 		{name: "the update check left as stored", command: func() Command { return PutCheckForUpdates{On: r.c.state.settings.CheckForUpdates} }},
 		{name: "a new slot", command: func() Command { return PutSlot{ID: "lab", Intent: electedAs(t, "New", "good")} }},

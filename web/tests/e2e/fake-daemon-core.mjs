@@ -1479,6 +1479,35 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       emit("settings")
       return json(200, s.settings)
     }
+    if (rel === "api/settings/mixed-proxy" && req.method === "PUT") {
+      const problem = precondition(req, s.settings, "malformed")
+      if (problem) return fail(problem)
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const input = goDecode({ enabled: "*bool", listen: "string", port: "int", server: "string", group: "string" }, value)
+      if (!input || input.enabled === null || input.port < 0 || input.port > 65535) return fail(UNFORMED)
+      input.listen = input.listen.trim()
+      if (input.enabled) {
+        const parts = input.listen.split(".")
+        const octets = parts.map(Number)
+        const privateIPv4 = parts.length === 4 && parts.every((word, i) => String(octets[i]) === word && octets[i] >= 0 && octets[i] <= 255)
+          && (octets[0] === 10 || octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31 || octets[0] === 192 && octets[1] === 168)
+        const id = input.group || input.server
+        if (!privateIPv4 || input.port < 1024 || Boolean(input.group) === Boolean(input.server) || !/^[a-zA-Z0-9_-]{1,32}$/.test(id)) {
+          return fail({ status: 422, kind: "validation", reason: "mixedProxySettings", message: "Enter a LAN address, port and one server or group." })
+        }
+        if (input.group && !s.groups.has(input.group)) {
+          return fail({ status: 422, kind: "validation", reason: "groupGone", message: "That group is gone." })
+        }
+        if (input.server && !s.catalogue.some((server) => server.id === input.server && server.presence === "present")) {
+          return fail({ status: 422, kind: "validation", reason: "serverGone", message: "That server is no longer listed." })
+        }
+      }
+      if (!input.group) delete input.group
+      s.settings = { ...s.settings, mixedProxy: input, revision: s.settings.revision + 1 }
+      emit("settings")
+      return json(200, s.settings)
+    }
     /* As Go's: the check is true or false, present, with no precondition, and moves the settings revision. */
     if (rel === "api/settings/check-for-updates" && req.method === "PUT") {
       const { value, problem: unread } = parse()
