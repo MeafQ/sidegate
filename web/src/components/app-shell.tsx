@@ -396,7 +396,7 @@ export function AppShell() {
         </SheetContent>
       </Sheet>
       <main data-slot="main" className="@container/main bg-background text-foreground flex min-w-0 flex-1 flex-col overflow-hidden md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
+        <header className="bg-background sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
           {/* Folded away, the list still says its worst dot. A newer release's mark has the other
               corner, on a disc of the ground that cuts it out of the lines. */}
           <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? t("shell.menuUpdate", { version: offered.version }) : t("shell.menu")} onClick={() => setMenu(true)}>

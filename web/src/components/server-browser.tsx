@@ -81,9 +81,10 @@ type Box = { dimmed: (s: ServerView) => boolean; isTicked: (s: ServerView) => bo
 export type Order =
   /** All servers: best first by score, a server with no score last. */
   | { kind: "best" }
-  /** A group's tab: the members its rule held when it was saved, in the daemon's order, then the rows it leaves out. So neither an
-   * edit nor a tick moves a row until the rule is saved. */
-  | { kind: "group"; order: ServerView["id"][]; saved: (s: ServerView) => boolean }
+  /** A group's tab: the rows `placed` holds first, then the rest in feed order. Those are the members its rule held when it was saved,
+   * in the daemon's `order`; while its filters are edited and unsaved, or on a new group once a filter is set, those they matched
+   * at their last edit, `order` null, best first by score, a server with no score last. So a tick never moves a row. */
+  | { kind: "group"; order: ServerView["id"][] | null; placed: (s: ServerView) => boolean }
   /** A source's tab: feed order, under its config headings where it has them. */
   | { kind: "feed" }
 /** Search width in every server toolbar: 14rem on wide, flex-1 on row 1 beside the count on narrow. */
@@ -98,9 +99,10 @@ const ascending = (x: number, y: number) => (x === y ? 0 : x - y)
 function arranged(rows: ServerView[], order: Order, view: View): ServerView[] {
   const feed = feedOrder(view)
   if (order.kind === "feed") return rows.toSorted(feed)
-  const at = new Map(order.kind === "group" ? order.order.map((id, i) => [id, i]) : [])
-  const key = (s: ServerView): [number, number] => order.kind === "best" ? [0, s.health.score ?? Infinity]
-    : order.saved(s) ? [0, at.get(s.id) ?? Infinity] : [1, 0]
+  const at = order.kind === "group" && order.order ? new Map(order.order.map((id, i) => [id, i])) : null
+  const best = (s: ServerView) => s.health.score ?? Infinity
+  const key = (s: ServerView): [number, number] => order.kind === "best" ? [0, best(s)]
+    : order.placed(s) ? [0, at ? at.get(s.id) ?? Infinity : best(s)] : [1, 0]
   return rows.toSorted((a, b) => {
     const [x, y] = [key(a), key(b)]
     return ascending(x[0], y[0]) || ascending(x[1], y[1]) || feed(a, b)
@@ -124,9 +126,10 @@ function useLatest<A extends unknown[]>(fn: ((...args: A) => void) | undefined):
 
 /** Search and the table over some servers, in the tab's `order`, with the filters `filters` holds. The search is a view, never
  * saved. `box` gives a group's tab its box column: the servers not in the group show muted, all but their boxes. On a stored group's
- * tab the servers its saved rule leaves out, and that are out of it now, stand behind one button at the table's end until it is
- * pressed. They all show while a search or Not selected looks among them, and while no other row would. `source` is the source
- * whose servers these are: when some config is home to more than one, its rows group under their home configs. */
+ * tab the servers its order doesn't place first, its saved rule's or its unsaved filters', and that are out of it now, stand behind
+ * one button at the table's end until it is pressed. They all show while a search or Not selected looks among them, and while no
+ * other row would. `source` is the source whose servers these are: when some config is home to more than one, its rows group under
+ * their home configs. */
 export function ServerBrowser({ pool, list, box, view, order, source, here, filters, skipped, add }: {
   pool: ServerView[]
   /** The server list's read: until it lands the rows are Pending, and a read that failed stands in their place. */
@@ -210,8 +213,9 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const named = filters?.kind === "view" ? filters.named : null
   const filterPasses = (s: ServerView) => hiding.every((field) => passes(field, s, named, names))
   const matched = hiding.length === 0 ? found : found.filter(filterPasses)
-  /* A member taken out on this tab keeps its row until the rule is saved, so no row goes from under the press that took it out. */
-  const isOther = (s: ServerView) => order.kind === "group" && !order.saved(s) && box?.dimmed(s) === true
+  /* A row placed first keeps its place, dimmed, until the rule or its filters move, so no row goes from under the press that took it
+   * out. */
+  const isOther = (s: ServerView) => order.kind === "group" && !order.placed(s) && box?.dimmed(s) === true
   const unticked = filters?.kind === "rule" && filters.fields.some((f) => f.kind === "one" && f.value === "unticked")
   const folds = here?.kind === "group" && list.state === "read" && words === "" && !unticked
   const members = folds ? matched.filter((s) => !isOther(s)) : matched

@@ -682,7 +682,19 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. a stored group's tab keeps the servers outside it behind Show N other servers, which a search, Not selected and a group with none of its own pass; a member taken out keeps its row; a new group shows every server", async () => {
+  /** Each row of a group's table as `+Name`, or `-Name` while dimmed, in order. */
+  const signedRows = async (page) => (await tableOf(page)).rows.map((r) => `${r[0]}${r.slice(2).split("\n")[0]}`)
+  const showsRows = (page, want, why) => until(async () => JSON.stringify(await signedRows(page)) === JSON.stringify(want), why)
+  const othersButton = (page) => page.locator("[data-slot=table-foot]").getByRole("button")
+  /** Picks one choice of the Selection filter on a group's tab. */
+  const pickSelection = async (page, choice) => {
+    const dialog = await openFilter(page, "Selection")
+    await dialog.getByRole("radio", { name: choice }).click()
+    await page.keyboard.press("Escape")
+    await dialog.waitFor({ state: "detached" })
+  }
+
+  test("17. a stored group's tab keeps the servers outside it behind Show N other servers, which a search, Not selected and a group with none of its own pass; a member ticked out keeps its row; an unsaved filter places its own matches; a new group shows every server", async () => {
     daemon.set({ groups: new Map([
       ["fr", groupView("fr", 1, { name: "Ticked", members: rule(["aurora"], [], "ticked"), ticked: ["l-fra"] })],
       ["two", groupView("two", 1, { name: "Two", members: rule([], ["DE", "NL"]) })],
@@ -690,9 +702,8 @@ describe("a group's page", () => {
     ]) })
     const { page, close } = await open("groups/fr")
     try {
-      const names = async () => (await tableOf(page)).rows.map((r) => `${r[0]}${r.slice(2).split("\n")[0]}`)
-      const shows = (want, why) => until(async () => JSON.stringify(await names()) === JSON.stringify(want), why)
-      const others = page.locator("[data-slot=table-foot]").getByRole("button")
+      const shows = (want, why) => showsRows(page, want, why)
+      const others = othersButton(page)
       await shows(["+Frankfurt"], "the group's own")
       assert.equal(await others.innerText(), "Show 2 other servers")
       await others.click()
@@ -710,7 +721,7 @@ describe("a group's page", () => {
       const selection = await openFilter(page, "Selection")
       await selection.getByRole("radio", { name: /^Not selected/ }).click()
       await page.keyboard.press("Escape")
-      await shows(["-Frankfurt", "+Amsterdam", "+Paris"], "Not selected looks among them")
+      await shows(["+Amsterdam", "+Paris", "-Frankfurt"], "Not selected looks among them, its own matches first")
       assert.equal(await others.count(), 0)
       await discardOf(page).click()
       await shows(["+Frankfurt"], "the rule as saved")
@@ -730,8 +741,14 @@ describe("a group's page", () => {
       await shows(["+Frankfurt", "+Amsterdam"], "another group's own")
       assert.equal(await others.innerText(), "Show 1 other server")
       await pickIn(page, "Country", "Germany")
-      await shows(["-Frankfurt", "+Amsterdam"], "a member an edit leaves out keeps its row")
+      await shows(["+Amsterdam"], "an unsaved edit places its own match first, and the member it leaves out goes with the others")
+      assert.equal(await others.innerText(), "Show 2 other servers")
+      await others.click()
+      await shows(["+Amsterdam", "-Frankfurt", "-Paris"], "the rows it leaves out after, in feed order")
+      await others.click()
       await discardOf(page).click()
+      await shows(["+Frankfurt", "+Amsterdam"], "Discard puts back the saved order")
+      assert.equal(await others.innerText(), "Show 1 other server")
 
       await nav(page).getByRole("link", { name: /Nothing/ }).click()
       await shows(["-Amsterdam", "-Frankfurt", "-Paris"], "a group with none of its own shows every one")
@@ -754,6 +771,66 @@ describe("a group's page", () => {
     await page.keyboard.press("Escape")
     await dialog.waitFor({ state: "detached" })
   }
+
+  test("17. a stored group's unsaved filter edit places the servers it matches first, best score first, and folds the rest behind Show N other servers; a tick while it is unsaved moves no row, and Discard puts back the saved order", async () => {
+    daemon.set({ groups: new Map([["french", groupView("french", 1, { name: "French", members: rule([], ["FR"]), ticked: ["l-ams", "l-fra"] })]]) })
+    const { page, close } = await open("groups/french")
+    try {
+      const others = othersButton(page)
+      await showsRows(page, ["+Paris"], "the saved rule's own")
+      assert.equal(await others.innerText(), "Show 2 other servers")
+      await pickIn(page, "Country", /France/)
+      await pickIn(page, "Country", /^Netherlands/)
+      await pickIn(page, "Country", /Germany/)
+      await showsRows(page, ["+Frankfurt", "+Amsterdam"], "the edit's matches first, by score and not in feed order, and the member it leaves out folded")
+      assert.equal(await others.innerText(), "Show 1 other server")
+      await pickSelection(page, /^Selected/)
+      await showsRows(page, ["+Frankfurt", "+Amsterdam"], "Selected over both ticks holds them both")
+      await boxOf(page, "Amsterdam").click()
+      await until(() => !daemon.group("french").ticked.includes("l-ams"), "the untick saved")
+      await showsRows(page, ["+Frankfurt", "-Amsterdam"], "an untick while the filters are unsaved dims its row and neither moves nor folds it")
+      assert.equal(await others.innerText(), "Show 1 other server")
+      await boxOf(page, "Amsterdam").click()
+      await until(() => daemon.group("french").ticked.includes("l-ams"), "the tick saved")
+      await showsRows(page, ["+Frankfurt", "+Amsterdam"], "nor does a tick")
+      await discardOf(page).click()
+      await showsRows(page, ["+Paris"], "Discard puts back the saved order")
+      assert.equal(await others.innerText(), "Show 2 other servers")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a new group's filter places the servers it matches first, best score first, the rest dimmed below and none hidden; a tick before or while it filters moves no row, and with no filter left the rows go back to feed order", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await draftGroup(page)
+      const feed = ["Amsterdam", "Frankfurt", "Paris"]
+      await showsRows(page, feed.map((n) => `+${n}`), "feed order before anything is chosen")
+      await boxOf(page, "Paris").click()
+      await showsRows(page, ["-Amsterdam", "-Frankfurt", "+Paris"], "a first tick sets Box is ticked and moves no row")
+      await boxOf(page, "Paris").click()
+      await showsRows(page, feed.map((n) => `+${n}`), "and its untick none")
+      await pickIn(page, "Country", /^Netherlands/)
+      await pickIn(page, "Country", /Germany/)
+      await showsRows(page, ["+Frankfurt", "+Amsterdam", "-Paris"], "a filter's matches first, by score, the rest dimmed below")
+      assert.equal(await othersButton(page).count(), 0, "a new group hides none")
+      await boxOf(page, "Paris").click()
+      await showsRows(page, ["+Frankfurt", "+Amsterdam", "-Paris"], "a tick while filtering moves no row")
+      await boxOf(page, "Paris").click()
+      await pickSelection(page, /^Not selected/)
+      await showsRows(page, ["+Frankfurt", "+Amsterdam", "-Paris"], "Not selected over no tick holds them both")
+      await boxOf(page, "Frankfurt").click()
+      await showsRows(page, ["-Frankfurt", "+Amsterdam", "-Paris"], "a tick that takes a server out dims its row and keeps its place")
+      await boxOf(page, "Frankfurt").click()
+      await showsRows(page, ["+Frankfurt", "+Amsterdam", "-Paris"], "and its untick puts it back where it was")
+      await page.getByRole("button", { name: "Remove Selection filter" }).click()
+      await page.getByRole("button", { name: "Remove Country filter" }).click()
+      await showsRows(page, feed.map((n) => `+${n}`), "no filter left, feed order again")
+    } finally {
+      await close()
+    }
+  })
   /** Another writer saves a group's rule, unheard: no event, so the page holds the view from before. */
   const changeGroupUnheard = async (id, members) => {
     const { revision } = await (await fetch(daemon.url + "api/state")).json()

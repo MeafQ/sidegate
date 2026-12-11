@@ -253,7 +253,7 @@ function SourceTab({ here, all, list, index, view }: { here: Extract<Exitable, {
 /** A group's servers under its heading, every one its sources list, each with its box, under the rule's filters. */
 function GroupServers({ shown, all, list, view, here }: { shown: GroupShown; all: ServerView[]; list: Read<unknown>; view: View; here?: Exitable }) {
   const { placed } = shown
-  const order = useMemo<Order>(() => ({ kind: "group", order: placed.order, saved: (s) => placed.members.has(s.id) }), [placed])
+  const order = useMemo<Order>(() => ({ kind: "group", order: placed.order, placed: (s) => placed.has(s.id) }), [placed])
   return (
     <div className="flex flex-col gap-3 border-t pt-4">
       <ServerBrowser pool={all} list={list} view={view} order={order} here={here}

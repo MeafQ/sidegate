@@ -79,14 +79,42 @@ export type GroupShown = {
   placed: Placed
 }
 
-/** Where a group's rows stand: its members in the daemon's order, then the rest. A tick saves at once and can change who is in, so
- * the rows keep the places the rule's last saved revision gave them, and no box moves its row. */
-export type Placed = { members: ReadonlySet<string>; order: GroupView["order"] }
+/** Where a group's rows stand: the rows `has` holds first, then the rest in feed order. `order` ranks those first rows: the daemon's
+ * order for the rule as saved, or null for a draft's filters, ranked as the daemon would rank them, best score first. No box moves
+ * its row: a tick saves at once and can change who is in, so the rows keep the places the rule's last saved revision or the
+ * filters' last edit gave them. */
+export type Placed = { has: (id: ServerView["id"]) => boolean; order: GroupView["order"] | null }
 
-function usePlaced(group: GroupView): Placed {
-  const [placed, setPlaced] = useState(() => ({ revision: group.revision, members: new Set<string>(group.resolved), order: group.order }))
-  if (placed.revision !== group.revision) setPlaced({ revision: group.revision, members: new Set(group.resolved), order: group.order })
-  return placed
+/** The rule as saved: its members in the daemon's order, as of its last revision. */
+function useSavedPlaced(group: GroupView): Placed {
+  const [placed, setPlaced] = useState(() => savedPlaced(group))
+  if (placed.revision === group.revision) return placed
+  const next = savedPlaced(group)
+  setPlaced(next)
+  return next
+}
+const savedPlaced = (group: GroupView) => {
+  const members = new Set<string>(group.resolved)
+  return { revision: group.revision, has: (id: ServerView["id"]) => members.has(id), order: group.order }
+}
+
+/** A draft's rule, what its conditions but the box match, and its ticks. */
+type Filtering = { members: Members; matched: ReadonlySet<string>; ticked: ReadonlySet<string> }
+
+/** A draft's filters, while they are edited: the servers they match first, by score, as of the last edit of the filters or the
+ * last answer to what they match. A tick alone moves no row, so the ticks are those of that moment. Null while `filter` is. */
+function useDraftPlaced(filter: Filtering | null): Placed | null {
+  const key = filter && JSON.stringify([filter.members, [...filter.matched].toSorted()])
+  const [placed, setPlaced] = useState(() => ({ key, placed: draftPlaced(filter) }))
+  if (placed.key === key) return placed.placed
+  const next = { key, placed: draftPlaced(filter) }
+  setPlaced(next)
+  return next.placed
+}
+const draftPlaced = (filter: Filtering | null): Placed | null => {
+  if (filter === null) return null
+  const { members, matched, ticked } = filter
+  return { has: (id) => isMember(id, matched, members.box, ticked), order: null }
 }
 
 /** A stored group's settings, above its servers. A server is in when every set condition matches it, the box among them. */
@@ -137,7 +165,9 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
     return isPending(box.phase) ? { slow: box.slow } : undefined
   }
   const tick = (server: ServerView) => boxes.press(actions.tick(group.id, server.id), { ticked: !isTicked(server.id) }, { what: server.label })
-  const placed = usePlaced(group)
+  /* Filters edited and not yet saved place their own matches first; as saved, or once discarded, the saved rule's do. */
+  const saved = useSavedPlaced(group)
+  const placed = useDraftPlaced(otherEdits ? { members, matched, ticked } : null) ?? saved
   const isIn = (id: ServerView["id"]) => isMember(id, matched, members.box, ticked)
   /* Leaving with the rule's filters edited asks first. A tick saves at once, so it leaves nothing to ask about. */
   const { blocker, asks, drafts } = useLeaveBlocker({ leaves: (current, next) => otherEdits && !out && next.pathname !== current.pathname })
@@ -264,6 +294,10 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   const canSave = !out && refused === null && !bare(members, ticked.size) && typedName.trim() !== ""
   const isIn = (id: ServerView["id"]) => isMember(id, matched, members.box, ticked)
   const chosen = conditioned(members) || ticked.size > 0
+  /* Once a filter is set, its matches go first, as on a stored group's tab while its filters are edited. Ticks alone, Box is
+   * ticked among them when the first tick set it, keep feed order, so no box moves its row. */
+  const filtering = conditioned({ ...members, box: draft.byTick ? null : members.box })
+  const placed = useDraftPlaced(filtering ? { members, matched, ticked } : null) ?? NOTHING_PLACED
   /* Box is ticked set by a tick goes with the last box unticked while it is the only condition, so the draft is fresh again. One
    * the owner set or changed in Filter stays as set. */
   const tickedAlone = draft.byTick && members.box === "ticked" && !conditioned({ ...members, box: null })
@@ -313,7 +347,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
           <NameEdit shown={draft.name} autoOpen commit="form" waits={out} onDraft={setTyping} onCommit={(name) => { change({ name }); setWhat(name) }} />,
         )}
         {below({
-          dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed: NOTHING_PLACED,
+          dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed,
           control: () => actions.createGroup(opening).control,
           fields: ruleFields(draft, edit, refused, out),
           end: <LineEnd count={refused === null ? counted(heldCount(servers, isIn), "server") : null} />,
@@ -332,7 +366,8 @@ export function NewGroupDetails({ view, servers, heading, below }: {
 const NOTHING_MATCHED: readonly string[] = []
 /** A draft's box while its create is out: it takes no tick. */
 const CREATING: Busy = { slow: false }
-const NOTHING_PLACED: Placed = { members: new Set(), order: [] }
+/** A new group's rows before a filter is set: feed order. */
+const NOTHING_PLACED: Placed = { has: () => false, order: [] }
 
 /** Save as group: a group of All servers' filters, made at once and named for what's free. One control of the write path, so a
  * second make waits for the first, and the store picks its id. A make pressed again over the filters of the one whose fate is
