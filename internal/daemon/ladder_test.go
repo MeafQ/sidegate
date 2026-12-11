@@ -300,7 +300,7 @@ func TestAFailureDuringItsRecoveryLeavesASpentLadderSpent(t *testing.T) {
 	hear(false)
 	r := w.book.records["b"]
 	e := evaluation{now: at, who: groupSlot(t), pool: poolOf(lin("a"), lin("b")), ev: w.evidence, t: defaultTimings()}
-	if rivals := e.rivals([]domain.ServerRef{ref("a")}, failurePath); !unverified(r) || contender(r) || len(rivals) != 0 {
+	if rivals := e.rivals(ref("a"), failurePath); !unverified(r) || contender(r) || len(rivals) != 0 {
 		t.Fatalf("after a pass and a failure b has %d retries and %d rivals, want it unverified and no rival", r.Retries, len(rivals))
 	}
 	for range recoverPasses {

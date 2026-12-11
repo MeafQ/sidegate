@@ -71,6 +71,7 @@ type Signal struct {
 	Covered                 time.Duration
 	AttributionCertain      bool
 	WANExcluded             bool // Failed while the WAN baseline also failed: no one's fault.
+	Unasked                 bool // A round's server that had no route when the round ran: never asked, so it says nothing.
 }
 
 // Summary keeps what a switch event needs from s.

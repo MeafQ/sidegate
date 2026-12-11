@@ -167,7 +167,7 @@ func TestAServerThePlanNeedsIsAlwaysMounted(t *testing.T) {
 	t.Parallel()
 	r := largePool(t, 350)
 	r.frame(domain.WANUp, r.probe("s000", domain.Succeeded, 10))
-	r.clock = r.clock.Add(defaultTimings().SettleFor)
+	r.clock = r.clock.Add(electExpiry)
 	r.settle()
 	if r.server("eu") != "s000" {
 		t.Fatalf("serving %s", r.server("eu"))
@@ -238,6 +238,7 @@ func TestAServerThePlanNeedsIsAlwaysMounted(t *testing.T) {
 	r.c.evidence.book.put(domain.LineageID(picked), introduced(r.clock, 20), true)
 	r.mustEdit("eu", SetSlotExit(domain.ServerExit(domain.LineageID(picked)), 0))
 	r.settle()
+	r.answerElections() // Its pass is a day old, so it is asked again before the move.
 	if target := r.targetOf("eu"); target.Selection != domain.Serving(r.ref(picked)) {
 		t.Fatalf("the switch put the slot on %s", describe(target.Selection))
 	}
@@ -305,7 +306,7 @@ func TestNothingOutsideTheWindowIsAskedForAProbe(t *testing.T) {
 	}
 	check("looking")
 	r.frame(domain.WANUp, r.probe("s000", domain.Succeeded, 10))
-	r.clock = r.clock.Add(defaultTimings().SettleFor)
+	r.clock = r.clock.Add(electExpiry)
 	r.settle()
 	if r.server("eu") == "" {
 		t.Fatal("never elected")
@@ -324,6 +325,7 @@ func TestTheNextServersHoldTheirPlaces(t *testing.T) {
 		r.clock = r.clock.Add(rotateEvery)
 		r.settle()
 	}
+	r.answerElections() // Every pass is a day old, so the move waits for an election.
 	if r.server("eu") != "s349" {
 		t.Fatalf("serving %s, want the fastest", r.server("eu"))
 	}
@@ -342,7 +344,7 @@ func TestAWindowWithNothingDueHoldsStill(t *testing.T) {
 	r := largePool(t, 350)
 	for i := range 350 {
 		rec := introduced(r.clock, 60+i%40)
-		rec.Checked = r.clock
+		rec.Checked, rec.Last = r.clock, r.clock
 		r.c.evidence.book.put(domain.LineageID(fmt.Sprintf("s%03d", i)), rec, true)
 	}
 	for range 5 {
@@ -467,4 +469,40 @@ func TestARefusalOutlivesItsPlaceInTheWindow(t *testing.T) {
 		}
 	}
 	t.Fatal("a server the core may run now never came back to the window")
+}
+
+// A serving owner's seats hold its failure's first rivals, then the best of each source and wire
+// together they leave, which a widened round asks next, then the rest by rank, so a widened round finds
+// its rivals routed however far down the rank they sit.
+func TestTheSeatsHoldEveryCornerAWidenedRoundAsks(t *testing.T) {
+	var members []domain.Lineage
+	for i := range 20 {
+		members = append(members, fromSource(fmt.Sprintf("a%02d", i), "A"))
+	}
+	members = append(members, fromSource("b1", "B"), fromSource("c1", "C"))
+	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(members...), memory: policyMemory{Selection: serving("a00")}, ev: newScene(domain.WANUp).evidence, t: defaultTimings()}
+	got := seats([]evaluation{e})
+	if want := []domain.ServerRef{ref("a01"), ref("a02"), ref("b1"), ref("c1"), ref("a03")}; !slices.Equal(got[:len(want)], want) {
+		t.Fatalf("seats %v, want the first round's rivals, then c1's corner, then the rest", got)
+	}
+}
+
+// An election's ballot is pinned, so it is asked at once rather than at a batch's turn, and nothing the
+// core refused is pinned: not a ballot's server, not a fetch exit, not one draining.
+func TestAnElectionsBallotIsPinnedAndARefusedServerNever(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "a", "own", "DE", "a.example"), lineage(t, "b", "own", "DE", "b.example"), lineage(t, "x", "own", "DE", "x.example"),
+		lineage(t, "y", "own", "DE", "y.example"))
+	r.c.state.owners[domain.GroupOwner("g")] = policyMemory{Selection: domain.Closed(domain.NoUsableServer),
+		Election: &election{Since: r.clock, Ballot: []domain.ServerRef{r.ref("a"), r.ref("b")}}}
+	r.c.exits.publish([]gateway.ProbeRoute{{Server: r.ref("x")}}, r.clock)
+	r.c.exits.publish([]gateway.ProbeRoute{{Server: r.ref("y")}}, r.clock)
+	r.c.world.refused = map[domain.ServerRef]bool{r.ref("b"): true, r.ref("x"): true}
+	pinned := r.c.pinnedRoutes()
+	if !pinned[r.ref("a")] || !pinned[r.ref("y")] {
+		t.Fatalf("pinned %v, want the ballot's a and the exit y", pinned)
+	}
+	if pinned[r.ref("b")] || pinned[r.ref("x")] {
+		t.Fatalf("pinned %v holds a refused server", pinned)
+	}
 }

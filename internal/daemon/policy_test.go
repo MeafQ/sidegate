@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -157,15 +158,11 @@ func TestInitialElection(t *testing.T) {
 		w := newScene(domain.WANUnknown).probe("a", time.Second, domain.Succeeded, 40).probe("b", time.Second, domain.Succeeded, 20)
 		wantQuiet(t, decide(t0, slot, candidates, policyMemory{}, w.evidence, tm))
 	})
-	t.Run("waits for the other candidates' first result", func(t *testing.T) {
+	t.Run("a fresh pass of the best moves at once, whoever else hasn't answered", func(t *testing.T) {
 		w := newScene(domain.WANUp).probe("a", time.Second, domain.Succeeded, 40)
-		wantQuiet(t, decide(t0, slot, candidates, policyMemory{}, w.evidence, tm))
-	})
-	t.Run("stops waiting after SettleFor", func(t *testing.T) {
-		w := newScene(domain.WANUp).probe("a", 9*time.Second, domain.Succeeded, 40)
 		wantSwitch(t, decide(t0, slot, candidates, policyMemory{}, w.evidence, tm), domain.InitialSelection, "a")
 	})
-	t.Run("picks the first of those that answered, once they all have, whatever their pings", func(t *testing.T) {
+	t.Run("picks the best of those whose passes are fresh, whatever their pings", func(t *testing.T) {
 		w := newScene(domain.WANUp).healthy("a", 40).healthy("b", 20)
 		wantSwitch(t, decide(t0, slot, candidates, policyMemory{}, w.evidence, tm), domain.InitialSelection, "a")
 	})
@@ -184,6 +181,77 @@ func TestInitialElection(t *testing.T) {
 		wantSwitch(t, decide(t0, wide, poolOf(lin("a"), lin("b"), lin("c")), policyMemory{}, w.evidence, tm),
 			domain.InitialSelection, "b")
 	})
+}
+
+// A move onto a server whose pass isn't fresh waits for one fast election of the top few, and takes the
+// best of those that passed in it.
+func TestAStalePassIsAskedAgainBeforeAMove(t *testing.T) {
+	tm := defaultTimings()
+	slot := groupSlot(t)
+	candidates := poolOf(lin("a"), lin("b"), lin("c"))
+	stale := func() *scene {
+		return newScene(domain.WANUp).probe("a", 48*time.Hour, domain.Succeeded, 40).probe("b", 48*time.Hour, domain.Succeeded, 50).
+			probe("c", 48*time.Hour, domain.Succeeded, 60)
+	}
+	elect := func(t *testing.T, w *scene) decision {
+		t.Helper()
+		d := decide(t0, slot, candidates, policyMemory{}, w.evidence, tm)
+		wantQuiet(t, d)
+		el := d.Memory.Election
+		if el == nil || !el.Since.Equal(t0) || !slices.Equal(el.Ballot, []domain.ServerRef{ref("a"), ref("b"), ref("c")}) {
+			t.Fatalf("election %+v, want one of a, b and c from now", el)
+		}
+		if near := (&evaluation{now: t0, who: slot, pool: candidates, memory: d.Memory, ev: w.evidence, t: tm}).near(); !slices.Equal(near, el.Ballot) {
+			t.Fatalf("the near servers %v leave out the ballot %v", near, el.Ballot)
+		}
+		return d
+	}
+	t.Run("a pass waits for the better ones, and moves once they failed", func(t *testing.T) {
+		w := stale()
+		d := elect(t, w)
+		w.probe("b", -time.Second, domain.Succeeded, 50)
+		wantQuiet(t, decide(t0.Add(2*time.Second), slot, candidates, d.Memory, w.evidence, tm))
+		w.probe("a", -2*time.Second, domain.Failed, 0)
+		wantSwitch(t, decide(t0.Add(3*time.Second), slot, candidates, d.Memory, w.evidence, tm), domain.InitialSelection, "b")
+	})
+	t.Run("the best passing moves at once, being the best there is", func(t *testing.T) {
+		w := stale()
+		d := elect(t, w)
+		w.probe("a", -time.Second, domain.Succeeded, 40)
+		wantSwitch(t, decide(t0.Add(2*time.Second), slot, candidates, d.Memory, w.evidence, tm), domain.InitialSelection, "a")
+	})
+	t.Run("an election past its time takes what passed", func(t *testing.T) {
+		w := stale()
+		d := elect(t, w)
+		w.probe("c", -time.Second, domain.Succeeded, 60)
+		wantQuiet(t, decide(t0.Add(electExpiry-time.Second), slot, candidates, d.Memory, w.evidence, tm))
+		wantSwitch(t, decide(t0.Add(electExpiry), slot, candidates, d.Memory, w.evidence, tm), domain.InitialSelection, "c")
+	})
+	t.Run("nothing passing moves nothing, and asks again", func(t *testing.T) {
+		w := stale()
+		d := elect(t, w)
+		w.probe("a", -time.Second, domain.Failed, 0).probe("b", -time.Second, domain.Failed, 0).probe("c", -time.Second, domain.Failed, 0)
+		d = decide(t0.Add(2*time.Second), slot, candidates, d.Memory, w.evidence, tm)
+		if wantQuiet(t, d); d.Memory.Election != nil {
+			t.Fatalf("an election with nothing ready to take a move runs on: %+v", d.Memory.Election)
+		}
+	})
+	t.Run("a pass in a fate in doubt is no fresh pass", func(t *testing.T) {
+		pool := poolOf(fromSource("a", "s"), fromSource("b", "s"))
+		w := newScene(domain.WANUp).probe("a", time.Second, domain.Succeeded, 40).probe("b", time.Second, domain.Succeeded, 50)
+		w.fates = map[fate]belief{{bySource, "s"}: {state: fateSuspect}}
+		d := decide(t0, slot, pool, policyMemory{}, w.evidence, tm)
+		if wantQuiet(t, d); d.Memory.Election == nil {
+			t.Fatal("a pass from a source in doubt moved the slot without asking")
+		}
+	})
+}
+
+// fromSource is lin of a source.
+func fromSource(id string, source domain.SourceID) domain.Lineage {
+	l := lin(id)
+	l.Source = source
+	return l
 }
 
 // runCampaign plays rounds through decide, each with its results from play, until a
@@ -873,6 +941,28 @@ func TestLeave(t *testing.T) {
 		w := newScene(domain.WANUp).healthy("b", 20)
 		wantSwitch(t, decide(t0, slot, aware(poolOf(lin("b"))), memory, w.evidence, tm), domain.ServerLeftFeed, "b")
 	})
+	t.Run("an Exit that stopped allowing it bridges while an election asks a stale server, and moves once it passes", func(t *testing.T) {
+		w := newScene(domain.WANUp).healthy("a", 20).probe("b", 48*time.Hour, domain.Succeeded, 20)
+		d := decide(t0, slot, exitElsewhere, memory, w.evidence, tm)
+		bridge(t, d)
+		if d.Memory.Election == nil || !slices.Equal(d.Memory.Election.Ballot, []domain.ServerRef{ref("b")}) {
+			t.Fatalf("election %+v, want one of b", d.Memory.Election)
+		}
+		w.probe("b", -time.Second, domain.Succeeded, 20)
+		wantSwitch(t, decide(t0.Add(2*time.Second), slot, exitElsewhere, d.Memory, w.evidence, tm), domain.ExitChanged, "b")
+	})
+	t.Run("a server that left the feed closes while an election asks a stale server", func(t *testing.T) {
+		w := newScene(domain.WANUp).probe("b", 48*time.Hour, domain.Succeeded, 20)
+		d := decide(t0, slot, aware(poolOf(lin("b"))), memory, w.evidence, tm)
+		wantClosed(t, d, domain.NoUsableServer, domain.ServerLeftFeed)
+		if d.Memory.Election == nil {
+			t.Fatal("the close dropped the election")
+		}
+		w.probe("b", -time.Second, domain.Succeeded, 20)
+		closed := d.Memory
+		closed.Selection = d.Switch.Selection
+		wantSwitch(t, decide(t0.Add(2*time.Second), slot, aware(poolOf(lin("b"))), closed, w.evidence, tm), domain.Recovery, "b")
+	})
 	t.Run("a server that left the feed closes with nothing ready, and no bridge", func(t *testing.T) {
 		wantClosed(t, decide(t0, slot, aware(poolOf(lin("b"))), memory, newScene(domain.WANUp).evidence, tm), domain.NoUsableServer, domain.ServerLeftFeed)
 	})
@@ -1392,11 +1482,16 @@ func TestATieGoesToTheBetterRankedRival(t *testing.T) {
 	wantSwitch(t, d, domain.FailureMove, "c")
 }
 
-// Candidacy needs no fresh evidence: a server whose record stands passing is ready however old its pass.
+// Candidacy needs no fresh evidence: a server whose record stands passing is ready however old its pass,
+// and an election asks it before the move.
 func TestAPassingRecordIsReadyWithoutAFreshPass(t *testing.T) {
 	w := newScene(domain.WANUp).probe("a", 10*time.Minute, domain.Succeeded, 50)
 	d := decide(t0, groupSlot(t), poolOf(lin("a")), policyMemory{Selection: domain.Closed(domain.Unselected)}, w.evidence, defaultTimings())
-	wantSwitch(t, d, domain.InitialSelection, "a")
+	if wantQuiet(t, d); d.Memory.Election == nil || !slices.Equal(d.Memory.Election.Ballot, []domain.ServerRef{ref("a")}) {
+		t.Fatalf("election %+v, want one of a", d.Memory.Election)
+	}
+	w.probe("a", -time.Second, domain.Succeeded, 50)
+	wantSwitch(t, decide(t0.Add(time.Second), groupSlot(t), poolOf(lin("a")), d.Memory, w.evidence, defaultTimings()), domain.InitialSelection, "a")
 }
 
 // b is picked as a rival while it waits for its sixth retry, and that retry fails before the round:
@@ -1407,7 +1502,7 @@ func TestARivalUnverifiedBeforeItsRoundCantWinIt(t *testing.T) {
 	r.Failures, r.Retries, r.SteppedAt = 6, 5, t0.Add(-32*time.Minute)
 	w.book.put("b", r, true)
 	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("a"), lin("b")), memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}
-	d := e.begin(failurePath, suspect{cause: passiveSuspicion}, ref("a"), e.rivals([]domain.ServerRef{ref("a")}, failurePath))
+	d := e.begin(failurePath, suspect{cause: passiveSuspicion}, ref("a"), e.rivals(ref("a"), failurePath))
 	w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: t0}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: t0, Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Check, Verdict: domain.Failed}}})
 	if !unverified(w.book.records["b"]) {
 		t.Fatal("the sixth retry left b on the ladder")
@@ -1439,7 +1534,7 @@ func TestARivalWhoseLastRetryPassesCanWinItsRound(t *testing.T) {
 		r.Failures, r.Retries, r.SteppedAt = spent+1, spent, t0.Add(-32*time.Minute)
 		w.book.put("b", r, true)
 		e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("a"), lin("b")), memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}
-		d := e.begin(failurePath, suspect{cause: failedProbe}, ref("a"), e.rivals([]domain.ServerRef{ref("a")}, failurePath))
+		d := e.begin(failurePath, suspect{cause: failedProbe}, ref("a"), e.rivals(ref("a"), failurePath))
 		if len(d.Memory.Campaign.Rivals) != 1 {
 			t.Fatalf("after %d failed retries b is not a's rival", spent)
 		}
@@ -1472,7 +1567,7 @@ func TestARivalWhoseLastRetryPassesCanWinItsRound(t *testing.T) {
 func TestAReadyRivalPassingTheDecisiveRoundBeatsARecoveringOne(t *testing.T) {
 	w := newScene(domain.WANUp).healthy("a", 40).healthy("c", 60).probe("b", time.Second, domain.Failed, 0)
 	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("a"), lin("b"), lin("c")), memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}
-	d := e.begin(failurePath, suspect{cause: failedProbe}, ref("a"), e.rivals([]domain.ServerRef{ref("a")}, failurePath))
+	d := e.begin(failurePath, suspect{cause: failedProbe}, ref("a"), e.rivals(ref("a"), failurePath))
 	for n := 1; n <= 2; n++ {
 		e.memory = d.Memory
 		c := *e.memory.Campaign
@@ -1502,7 +1597,7 @@ func slowRounds(t *testing.T, measured map[string]domain.Signal) decision {
 	t.Helper()
 	w := newScene(domain.WANUp).healthy("a", 40).healthy("c", 60).probe("b", time.Second, domain.Failed, 0)
 	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("a"), lin("b"), lin("c")), memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}
-	d := e.begin(failurePath, suspect{cause: slowHeartbeat}, ref("a"), e.rivals([]domain.ServerRef{ref("a")}, failurePath))
+	d := e.begin(failurePath, suspect{cause: slowHeartbeat}, ref("a"), e.rivals(ref("a"), failurePath))
 	for n := 1; n <= 2; n++ {
 		e.memory = d.Memory
 		c := *e.memory.Campaign
@@ -1634,4 +1729,149 @@ func TestAWinBrokenUDPGaveDoesNotCountTowardAMoveForSlowness(t *testing.T) {
 		t.Fatalf("moved to %+v for reason %d after one win on the severe line", d.Switch.Selection, d.Switch.Reason)
 	}
 	wantSwitch(t, round(d, t0.Add(15*time.Second), faster), domain.SlownessMove, "b")
+}
+
+// unasked is a round's answer that it had no route to id.
+func (w *scene) unasked(c *campaign, id string) *scene {
+	s := w.hear(domain.Signal{Stamp: domain.Stamp{At: t0}, Server: ref(id), Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Campaign: c.ID, Round: c.Round, Unasked: true})
+	w.server(ref(id)).active.push(s)
+	w.server(ref(id)).rounds.push(s)
+	return w
+}
+
+// A rival a round had no route to wasn't asked: the round is judged on the rest, so a failed incumbent
+// beside failed rivals is a failed round, not an inconclusive one, and the next round asks that rival.
+func TestARivalWithNoRouteLeavesTheRoundToTheRest(t *testing.T) {
+	c := campaign{Path: failurePath, Cause: failedProbe}
+	incumbent := domain.Signal{Verdict: domain.Failed}
+	if r := judgeRound(c, incumbent, []domain.Signal{{Verdict: domain.Failed}, {Unasked: true}}, true); r.Inconclusive || !r.Failed || slices.Contains(r.Beat, true) {
+		t.Fatalf("round %+v, want failed", r)
+	}
+	if r := judgeRound(c, incumbent, []domain.Signal{{Verdict: domain.Failed}, {Verdict: domain.Unknown}}, true); !r.Inconclusive {
+		t.Fatalf("round %+v, want an unknown rival to leave it inconclusive", r)
+	}
+
+	pool := poolOf(fromSource("a0", "A"), fromSource("a1", "A"), fromSource("a2", "A"), fromSource("b1", "B"))
+	w := newScene(domain.WANUp).probe("a0", time.Second, domain.Failed, 0)
+	d := decide(t0, groupSlot(t), pool, policyMemory{Selection: serving("a0")}, w.evidence, defaultTimings())
+	c = *d.Memory.Campaign
+	if !slices.Equal(c.Rivals, []domain.ServerRef{ref("a1"), ref("a2"), ref("b1")}) {
+		t.Fatalf("rivals %v", c.Rivals)
+	}
+	w.round(&c, "a0", domain.Failed, 0).round(&c, "a1", domain.Failed, 0).round(&c, "a2", domain.Failed, 0).unasked(&c, "b1")
+	d = decide(t0, groupSlot(t), pool, d.Memory, w.evidence, defaultTimings())
+	next := d.Memory.Campaign
+	if d.Switch != nil || next == nil || next.Round != 2 || slices.Contains(next.Tried, ref("b1")) || !slices.Contains(next.Rivals, ref("b1")) {
+		t.Fatalf("decision %+v, campaign %+v, want round 2 asking b1, which round 1 never asked", d.Switch, next)
+	}
+}
+
+// An election left over a gap, here a WAN outage, never moves onto a pass older than freshWindow: it
+// begins again from now.
+func TestAnElectionLeftOverAGapNeverMovesOntoAnOldPass(t *testing.T) {
+	tm := defaultTimings()
+	slot := groupSlot(t)
+	candidates := poolOf(lin("a"), lin("b"), lin("c"))
+	w := newScene(domain.WANUp).probe("a", 48*time.Hour, domain.Succeeded, 40).probe("b", 48*time.Hour, domain.Succeeded, 50).
+		probe("c", 48*time.Hour, domain.Succeeded, 60)
+	d := decide(t0, slot, candidates, policyMemory{}, w.evidence, tm)
+	if d.Memory.Election == nil {
+		t.Fatal("no election")
+	}
+	w.probe("b", -time.Second, domain.Succeeded, 50)
+	later := t0.Add(10 * time.Minute)
+	w.wan.At = later
+	d = decide(later, slot, candidates, d.Memory, w.evidence, tm)
+	if wantQuiet(t, d); d.Memory.Election == nil || !d.Memory.Election.Since.Equal(later) {
+		t.Fatalf("election %+v, want one begun again from now", d.Memory.Election)
+	}
+	w.probe("b", -(10*time.Minute + time.Second), domain.Succeeded, 50)
+	wantSwitch(t, decide(later.Add(electExpiry), slot, candidates, d.Memory, w.evidence, tm), domain.InitialSelection, "b")
+}
+
+// An election ends once the slot leaves the VPN or its pool empties, so its ballot keeps no close
+// heartbeats.
+func TestAnElectionEndsOffTheVPNAndOnAnEmptyPool(t *testing.T) {
+	tm := defaultTimings()
+	running := policyMemory{Selection: domain.Closed(domain.NoUsableServer), Election: &election{Since: t0, Ballot: []domain.ServerRef{ref("a")}}}
+	off := newWorld(domain.NewCatalogue(1, []domain.Lineage{lin("a")}), nil, nil, nil, nil).Pool(domain.BlockExit())
+	w := newScene(domain.WANUp)
+	if d := decide(t0, domain.SlotOwner("eu"), off, running, w.evidence, tm); d.Memory.Election != nil {
+		t.Fatalf("a move to Block kept the election %+v", d.Memory.Election)
+	}
+	blocked := running
+	blocked.Selection = domain.Blocked()
+	if d := decide(t0, domain.SlotOwner("eu"), off, blocked, w.evidence, tm); d.Memory.Election != nil {
+		t.Fatalf("a blocked slot kept the election %+v", d.Memory.Election)
+	}
+	if d := decide(t0, groupSlot(t), poolOf(), running, w.evidence, tm); d.Memory.Election != nil {
+		t.Fatalf("an empty pool kept the election %+v", d.Memory.Election)
+	}
+	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("b")), memory: running, ev: w.evidence, t: tm}
+	if near := e.near(); slices.Contains(near, ref("a")) {
+		t.Fatalf("near %v holds a ballot server the pool no longer has", near)
+	}
+}
+
+// A server its feed stopped listing, still in the catalogue as missing, bridges while an election asks
+// a stale server, as one the Exit left does, and closes at the deadline.
+func TestAServerThatLeftTheFeedBridgesWhileAnElectionAsks(t *testing.T) {
+	tm := defaultTimings()
+	slot := groupSlot(t)
+	p := aware(poolOf(lin("b")), missing("a"), lin("b"))
+	w := newScene(domain.WANUp).healthy("a", 20).probe("b", 48*time.Hour, domain.Succeeded, 20)
+	d := decide(t0, slot, p, policyMemory{Selection: serving("a")}, w.evidence, tm)
+	if d.Switch != nil || d.Memory.LeaveBy.IsZero() || d.Memory.Election == nil {
+		t.Fatalf("decision %+v, memory %+v, want a bridge while b is asked", d.Switch, d.Memory)
+	}
+	wantClosed(t, decide(d.Memory.LeaveBy, slot, p, d.Memory, w.evidence, tm), domain.NoUsableServer, domain.ServerLeftFeed)
+	w.probe("b", -time.Second, domain.Succeeded, 20)
+	wantSwitch(t, decide(t0.Add(2*time.Second), slot, p, d.Memory, w.evidence, tm), domain.ServerLeftFeed, "b")
+}
+
+// A server already failing speaks for no corner of the pool, in a widened round or in judging the pool
+// dead, so it can't keep a dead single-provider pool asking past its rounds.
+func TestAFailingServerKeepsNoCornerOpen(t *testing.T) {
+	members := []domain.Lineage{fromSource("b1", "B")}
+	for i := range 12 {
+		members = append(members, fromSource(fmt.Sprintf("a%02d", i), "A"))
+	}
+	w := newScene(domain.WANUp).probe("b1", time.Minute, domain.Failed, 0).probe("a00", time.Second, domain.Failed, 0)
+	rounds := 0
+	d := runCampaign(t, groupSlot(t), poolOf(members...), policyMemory{Selection: serving("a00")}, w, defaultTimings(), func(c *campaign, w *scene) {
+		rounds++
+		w.round(c, "a00", domain.Failed, 0)
+		for _, r := range c.Rivals {
+			w.round(c, string(r.Lineage), domain.Failed, 0)
+		}
+	})
+	wantClosed(t, d, domain.ConfirmedDead, domain.FailureMove)
+	if rounds != 2 {
+		t.Fatalf("%d rounds, want the pool dead after 2", rounds)
+	}
+}
+
+// A server in a fate in doubt ranks after every clear one, never barred: a pool doubted throughout
+// still ranks by price.
+func TestADoubtedServerRanksBehindClearOnes(t *testing.T) {
+	pool := poolOf(fromSource("a", "s"), fromSource("b", "t"), fromSource("c", "t"))
+	w := newScene(domain.WANUp).probe("a", time.Second, domain.Succeeded, 10).probe("b", time.Second, domain.Succeeded, 50).probe("c", time.Second, domain.Succeeded, 60)
+	for _, id := range []string{"a", "b", "c"} {
+		s := domain.Signal{Stamp: domain.Stamp{At: t0}, Server: ref(id), Kind: domain.ActiveProbe, Verdict: domain.Succeeded, Purpose: domain.Check}
+		ping := time.Duration(map[string]int{"a": 10, "b": 50, "c": 60}[id]) * time.Millisecond
+		s.Ping, s.NewConn = &ping, &ping
+		w.book.hear([]domain.Signal{s}, time.Time{})
+	}
+	e := evaluation{now: t0, who: groupSlot(t), pool: pool, ev: w.evidence, t: defaultTimings()}
+	if got := refsOf(e.ranked(pool.members)); !slices.Equal(got, []domain.ServerRef{ref("a"), ref("b"), ref("c")}) {
+		t.Fatalf("clear %v", got)
+	}
+	w.fates = map[fate]belief{{bySource, "s"}: {state: fateSuspect}}
+	if got := refsOf(e.ranked(pool.members)); !slices.Equal(got, []domain.ServerRef{ref("b"), ref("c"), ref("a")}) {
+		t.Fatalf("a's source in doubt: %v, want a last", got)
+	}
+	w.fates[fate{bySource, "t"}] = belief{state: fateDown}
+	if got := refsOf(e.ranked(pool.members)); !slices.Equal(got, []domain.ServerRef{ref("a"), ref("b"), ref("c")}) {
+		t.Fatalf("every source in doubt: %v, want them by price", got)
+	}
 }

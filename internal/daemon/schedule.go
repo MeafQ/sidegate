@@ -24,6 +24,9 @@ const (
 	lineGuard        = 20_000_000       // Bits a second through our outbounds, up or down, past which the line itself inflates RTT.
 	udpRivalChecks   = 2                // The next servers whose UDP is checked once when the current server's fails, so the failure can be blamed.
 	unverifiedAfter  = 6                // Failed steps of the retry ladder, through its 32 min, that make a server unverified.
+	staleAfter       = 6 * time.Hour    // A passing member nothing has asked for this long gets a calm check, so no record speaks from further back.
+	freshenStep      = 15 * time.Minute // What freshen's due times are rounded down to, and how far ahead of one it names it.
+	heartbeatExit    = 90 * time.Second // A fetch exit no slot serves, under freshWindow so it stays fresh and can't die unseen.
 )
 
 // introduction is when a server the catalogue calls new is probed, after first sight. Its first three
@@ -78,6 +81,7 @@ var probeRows = []probeRow{
 	{"group has no working server", search},
 	{"a failure or comparison round", campaignRound},
 	{"UDP on the current server, and on the next two once it fails", udp},
+	{"a passing member unheard for 6 h", freshen},
 }
 
 // planProbes is the one scheduler: what every used owner's rows ask for, now. It reads and changes
@@ -107,9 +111,15 @@ func serveBeat(e *evaluation, s *schedule) {
 	s.beat(current, every)
 }
 
-// suspicious says a failure campaign runs, or one ended moments ago, which is when a failure is likeliest.
+// suspicious says a failure is likelier than usual: a failure campaign runs or ended moments ago, the
+// current server's newest result is a failure another owner's probe heard, or one of its fates is
+// suspect or down. Campaigns stay each owner's own: this only brings the owner's heartbeat forward.
 func (e *evaluation) suspicious() bool {
-	return e.memory.Campaign.on(failurePath) || e.now.Before(e.memory.QuietUntil)
+	if e.memory.Campaign.on(failurePath) || e.now.Before(e.memory.QuietUntil) {
+		return true
+	}
+	current, serving := e.memory.Selection.Server()
+	return serving && (e.ev.book.records[current.Lineage].standing() == failing || e.ev.doubted(e.lineageOf(current)))
 }
 
 func search(e *evaluation, s *schedule) {
@@ -132,8 +142,9 @@ func campaignRound(e *evaluation, s *schedule) {
 	s.Rounds = append(s.Rounds, roundRequest{Campaign: r.ID, Round: r.Round, Path: r.Path, Due: r.Due, Incumbent: r.Incumbent, Rivals: r.Rivals, Passive: r.unproven(), Target: r.Target})
 }
 
-// udp names who a serving server's failed UDP check is weighed against: the next contenders by score
-// that aren't failing. The current server's own check runs every UDPEvery in the signal loop.
+// udp names who a serving server's failed UDP check is weighed against: contenders that aren't
+// failing, spread as a move for broken UDP's rivals are. The current server's own check runs every UDPEvery in the
+// signal loop.
 func udp(e *evaluation, s *schedule) {
 	current, serving := e.memory.Selection.Server()
 	if !serving {
@@ -141,16 +152,43 @@ func udp(e *evaluation, s *schedule) {
 	}
 	rivals := s.UDPRivals[current]
 	if e.compares() {
-		for _, l := range e.ranked(e.others([]domain.ServerRef{current})) {
-			if len(rivals) == udpRivalChecks {
-				break
-			}
-			if r := e.ev.book.records[l.ID]; r.standing() != failing && contender(r) && !slices.Contains(rivals, l.Ref) {
+		for _, l := range e.candidates(e.others([]domain.ServerRef{current}), need{live: true, contend: true, spread: true, facets: udpSpread, avoid: e.fatesOf(current), limit: udpRivalChecks}) {
+			if len(rivals) < udpRivalChecks && !slices.Contains(rivals, l.Ref) {
 				rivals = append(rivals, l.Ref)
 			}
 		}
 	}
 	s.UDPRivals[current] = rivals
+}
+
+// freshen checks a passing member staleAfter after its last result, on the calm budget, so a server
+// nothing else asks about can't stand passing on a pass from days ago. One introducing, failing or
+// recovering has a schedule of its own, and the one the owner serves its heartbeats. The check is named
+// only once it is due within freshenStep, at a time rounded down to freshenStep, so a member other
+// probes keep hearing never changes the plan.
+func freshen(e *evaluation, s *schedule) {
+	for l, r := range e.members {
+		if o, _ := e.owes(r); o != owesNothing || r.standing() != passing || e.memory.Selection == domain.Serving(l.Ref) {
+			continue
+		}
+		if due := r.Last.Add(staleAfter).Truncate(freshenStep); due.Sub(e.now) <= freshenStep {
+			s.check(l.Ref, due)
+		}
+	}
+}
+
+// exitBeats heartbeats each fetch exit no slot serves, every heartbeatExit, and an exit a fetch got no
+// answer through every heartbeatSuspect until it answers again, so a fetch never hands its next request
+// to an exit that died unseen.
+func exitBeats(s *schedule, exits, doubted []domain.ServerRef, serving map[domain.ServerRef]bool) {
+	for _, ref := range exits {
+		if !serving[ref] {
+			s.beat(ref, heartbeatExit)
+		}
+	}
+	for _, ref := range doubted {
+		s.beat(ref, heartbeatSuspect)
+	}
 }
 
 // retry is the ladder of a member that failed: a retry at each step after the one before, for as long

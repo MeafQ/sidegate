@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,6 +74,22 @@ const (
 	HTTPConnect
 	Hysteria2 // Xray's hysteria outbound at version 2. The credential is the auth string.
 )
+
+var protocolNames = map[Protocol]string{VLESS: "vless", VMess: "vmess", Trojan: "trojan", Shadowsocks: "shadowsocks",
+	SOCKS: "socks", HTTPConnect: "http", Hysteria2: "hysteria2"}
+
+// String is the protocol's name on the wire key and the page.
+func (p Protocol) String() string { return protocolNames[p] }
+
+// ProtocolNamed is the protocol String names name.
+func ProtocolNamed(name string) (Protocol, bool) {
+	for p, n := range protocolNames {
+		if n == name {
+			return p, true
+		}
+	}
+	return 0, false
+}
 
 // ProtocolSpec has no raw JSON extension field. The constructor rejects invalid
 // credential, cipher, and flow combinations for the selected protocol.
@@ -252,6 +269,11 @@ const (
 	HTTPUpgrade // An HTTP/1.1 Upgrade, then the raw stream: WebSocket's handshake without its framing.
 )
 
+var transportNames = map[TransportKind]string{TCP: "tcp", WebSocket: "ws", GRPC: "grpc", XHTTP: "xhttp", Hysteria: "hysteria", HTTPUpgrade: "httpupgrade"}
+
+// String is the transport's name on the wire key and the page.
+func (k TransportKind) String() string { return transportNames[k] }
+
 type Transport struct {
 	Kind    TransportKind
 	Path    string
@@ -312,6 +334,30 @@ type Hop struct {
 	Transport Transport
 	TLS       TLS
 	DialVia   HopID // Empty means the daemon's WAN egress, not a provider route.
+}
+
+// Wire is how the hop looks on the wire, as protocol/transport/security: what a censor that blocks a
+// kind of traffic blocks all of at once, such as vless/tcp/reality or trojan/ws/tls. The transport
+// carries the kinds of its finalmask's masks, sorted, each once, and never their settings, since a mask
+// changes the look and its parameters only tune it: vless/tcp+fragment/tls, hysteria2/hysteria+salamander/tls.
+func (h Hop) Wire() string {
+	security := "none"
+	switch {
+	case h.TLS.Reality != nil:
+		security = "reality"
+	case h.TLS.Enabled:
+		security = "tls"
+	}
+	transport := h.Transport.Kind.String()
+	var kinds []string
+	for _, m := range slices.Concat(h.Transport.FinalMask.TCP, h.Transport.FinalMask.UDP) {
+		kinds = append(kinds, m.Type)
+	}
+	slices.Sort(kinds)
+	for _, k := range slices.Compact(kinds) {
+		transport += "+" + k
+	}
+	return h.Protocol.protocol.String() + "/" + transport + "/" + security
 }
 
 // Server is an immutable, validated outbound closure. Provider inbounds, routing,
@@ -384,6 +430,31 @@ func (s Server) Closure() (HopID, []Hop) {
 		hops[i] = cloneHop(h)
 	}
 	return s.root, hops
+}
+
+// Wire is how the hop that dials the WAN looks on the wire, the one the network between the gateway and
+// the provider sees. A bare server has none, and is "".
+func (s Server) Wire() string {
+	if len(s.hops) == 0 {
+		return ""
+	}
+	return s.hops[len(s.hops)-1].Wire()
+}
+
+// Host is the host the hop that dials the WAN dials, in one spelling: lowercase, without spaces, a
+// trailing dot or an IPv6 literal's brackets, and canonicalized when it is an IP address. A bare server
+// has none, and is "".
+func (s Server) Host() string {
+	if len(s.hops) == 0 {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(s.hops[len(s.hops)-1].Endpoint.Host))
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	host = strings.TrimSuffix(host, ".")
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
+	}
+	return host
 }
 
 func validHop(h Hop) bool {

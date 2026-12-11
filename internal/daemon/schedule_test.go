@@ -77,7 +77,7 @@ func TestPlanningTwicePlansTheSame(t *testing.T) {
 func fiveServers() map[string]int { return map[string]int{"a": 40, "b": 50, "c": 60, "d": 70, "e": 80} }
 
 // A new server gets the introduction's eleven checks over two days, and a member ranked below the
-// next two gets nothing after it.
+// next two gets nothing after it but its calm check every staleAfter.
 func TestAnIntroductionThenSilence(t *testing.T) {
 	t.Parallel()
 	l := freshTimeline(t, fiveServers())
@@ -98,10 +98,16 @@ func TestAnIntroductionThenSilence(t *testing.T) {
 		}
 		return n
 	}
-	before := probes()
+	before, checks := probes(), 0
+	for _, id := range below {
+		checks -= l.count["check"][id]
+	}
 	l.run(24 * time.Hour)
-	if got := probes() - before; got != 0 {
-		t.Errorf("%v, ranked below the next 2, had %d probes on day three", below, got)
+	for _, id := range below {
+		checks += l.count["check"][id]
+	}
+	if want := len(below) * int(24*time.Hour/staleAfter); probes()-before != want || checks != want {
+		t.Errorf("%v, ranked below the next 2, had %d probes on day three, %d of them checks, want %d calm checks and nothing else", below, probes()-before, checks, want)
 	}
 }
 
@@ -313,7 +319,7 @@ func TestAServerTheSiteHasntMeasuredRanksOnItsPingElsewhere(t *testing.T) {
 		"near": at(now, 230), "far": at(now, 260), "elsewhere": at(old, 200), "never": {FirstSeen: t0.Add(-time.Hour), Last: t0.Add(-time.Minute)},
 	}
 	var ids []domain.LineageID
-	for _, l := range order([]domain.Lineage{lin("never"), lin("elsewhere"), lin("far"), lin("near")}, records, nil, now, t0) {
+	for _, l := range order([]domain.Lineage{lin("never"), lin("elsewhere"), lin("far"), lin("near")}, records, nil, now, t0, nil) {
 		ids = append(ids, l.ID)
 	}
 	if want := []domain.LineageID{"elsewhere", "near", "far", "never"}; !slices.Equal(ids, want) {
@@ -330,7 +336,7 @@ func TestTheSameHistoryKeepsTheFasterAheadAcrossASiteChange(t *testing.T) {
 	fast.Samples = []sample{{At: t0, Site: old, Ping: 200 * time.Millisecond}}
 	slow.Samples = []sample{{At: t0, Site: now, Ping: 230 * time.Millisecond}}
 	records := map[domain.LineageID]record{"fast": fast, "slow": slow}
-	if got := ids(order([]domain.Lineage{lin("fast"), lin("slow")}, records, nil, now, t0)); !slices.Equal(got, []domain.LineageID{"fast", "slow"}) {
+	if got := ids(order([]domain.Lineage{lin("fast"), lin("slow")}, records, nil, now, t0, nil)); !slices.Equal(got, []domain.LineageID{"fast", "slow"}) {
 		t.Fatalf("ranked %v, want the 200 ms member first", got)
 	}
 }

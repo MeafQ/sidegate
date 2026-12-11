@@ -183,6 +183,7 @@ func TestASplitSlotSurvivesARestart(t *testing.T) {
 	r := newTV(t)
 	r.putSplit("tv", domain.BlockExit(), on("community", domain.GroupExit(sourceGroup("eu"))), on("streaming", domain.ServerExit("u2")))
 	r.settle()
+	r.answerElections() // u2 last passed minutes ago, so it is asked again before the move.
 	before, op := r.targetOf("tv"), r.c.state.slots["tv"].RoutingOp
 	r.wantPending(defaultOf("tv"), streaming)
 	r = r.reopened()
@@ -910,5 +911,6 @@ func TestSharedRouteAcrossTwoSlots(t *testing.T) {
 	}
 	r.wanReads(domain.WANUp)
 	r.settle()
+	r.answerElections() // Its passes are minutes old, so the group asks them again first.
 	r.wantOn("tv", map[domain.MatchSourceID]string{"": "block", "streaming": "u1"})
 }

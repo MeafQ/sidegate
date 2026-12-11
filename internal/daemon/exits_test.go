@@ -403,35 +403,84 @@ func TestFetchExitsAreWorkingServersOffTheLAN(t *testing.T) {
 		"pn": now, "pl": now, "pp": now.Add(-time.Minute), "p6": now})
 	r.c.world.refused = map[domain.ServerRef]bool{r.ref("fr"): true}
 	r.c.evidence.book.records["ff"] = record{Last: now, Failures: 1}
-	r.c.pickExits()
+	r.c.pickExits(now)
 	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"pp", "fa"}) {
-		t.Fatalf("exits %v, want the newest passes of those that qualify", got)
+		t.Fatalf("exits %v, want the fresh pass and the newest of another source", got)
 	}
-	if n := len(r.c.exits.dials()); n != 2 {
-		t.Fatalf("%d dials", n)
+	if n := len(r.c.exits.exits()); n != 2 {
+		t.Fatalf("%d exits", n)
 	}
 
-	// Those chosen stay while they qualify, ahead of a newer pass and of a server a slot is on.
+	// Nothing holds a place: a server a slot is on comes first, then a fresh pass of another source.
 	r.c.evidence.book.records["fb"] = record{Last: now.Add(time.Minute)}
 	r.c.last.Slots = []gateway.SlotReport{{Slot: "eu", Applied: domain.Serving(r.ref("fb"))}}
-	r.c.pickExits()
-	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"pp", "fa"}) {
-		t.Fatalf("exits %v, want the same", got)
+	r.c.pickExits(now)
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fb", "pp"}) {
+		t.Fatalf("exits %v, want the applied fb and the fresh pp", got)
 	}
-	// One that fails goes, and a server a slot is on comes before a newer pass.
+	// One that fails goes, and with one source left the newest pass follows the applied one.
 	r.seedFeed(lineage(t, "fn", "feed", "DE", "fn.example"))
 	r.c.last.Topology.Probes = append(r.c.last.Topology.Probes, gateway.ProbeRoute{Server: r.ref("fn")})
 	r.c.evidence.book.records["fn"] = record{Last: now.Add(time.Hour)}
 	r.c.evidence.book.records["pp"] = record{Last: now, Failures: 1}
-	r.c.pickExits()
-	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fa", "fb"}) {
-		t.Fatalf("exits %v, want fa kept and the applied fb", got)
+	r.c.pickExits(now)
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fb", "fn"}) {
+		t.Fatalf("exits %v, want the applied fb and the newest fn", got)
 	}
 	// A core that holds no route leaves none.
 	r.c.last.Topology.Probes = nil
-	r.c.pickExits()
-	if got := r.fetchExits(); len(got) != 0 || len(r.c.exits.dials()) != 0 {
+	r.c.pickExits(now)
+	if got := r.fetchExits(); len(got) != 0 || len(r.c.exits.exits()) != 0 {
 		t.Fatalf("exits %v with no route", got)
+	}
+}
+
+// An exit a fetch got no answer through gives its place to one that is clear and is asked again at a
+// suspect's pace until it answers, and an exit no slot serves gets a heartbeat of its own. One replaced
+// keeps its route for exitDrainGrace, so a download through it finishes there.
+func TestAnExitThatGaveNoAnswerIsAskedAndReplaced(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seedFeed(lineage(t, "fa", "feed", "DE", "fa.example"), lineage(t, "fb", "feed", "DE", "fb.example"))
+	r.seed(lineage(t, "pp", "own", "DE", "8.8.4.4"))
+	now := r.clock
+	r.runs(map[domain.LineageID]time.Time{"fa": now, "fb": now.Add(-30 * time.Second), "pp": now.Add(-time.Minute)})
+	r.c.pickExits(now)
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fa", "pp"}) {
+		t.Fatalf("exits %v, want the newest and another source", got)
+	}
+	beats := func() map[domain.ServerRef]time.Duration {
+		p, _ := r.c.observation()
+		return p.Beats
+	}
+	if b := beats(); b[r.ref("fa")] != heartbeatExit || b[r.ref("pp")] != heartbeatExit {
+		t.Fatalf("beats %v, want each idle exit every %s", b, heartbeatExit)
+	}
+
+	r.c.exits.exits()[0].Unanswered()
+	r.clock = now.Add(time.Second)
+	r.c.pickExits(r.clock)
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"pp", "fb"}) {
+		t.Fatalf("exits %v, want fa replaced by fb, and the held pp first", got)
+	}
+	if b := beats(); b[r.ref("fa")] != heartbeatSuspect || b[r.ref("fb")] != heartbeatExit {
+		t.Fatalf("beats %v, want fa asked every %s", b, heartbeatSuspect)
+	}
+	if !r.c.pinnedRoutes()[r.ref("fa")] {
+		t.Fatal("the exit replaced lost its route at once")
+	}
+
+	r.c.evidence.book.records["fa"] = record{Last: r.clock.Add(time.Second)}
+	r.clock = r.clock.Add(exitDrainGrace)
+	r.c.pickExits(r.clock)
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fa", "pp"}) {
+		t.Fatalf("exits %v, want fa back once it answered", got)
+	}
+	r.c.evidence.book.records["fa"] = record{Last: r.clock, Failures: 1}
+	r.c.pickExits(r.clock)
+	r.clock = r.clock.Add(exitDrainGrace)
+	r.c.pickExits(r.clock)
+	if got := r.fetchExits(); slices.Contains(got, "fa") || r.c.pinnedRoutes()[r.ref("fa")] {
+		t.Fatalf("exits %v, and fa pinned %v, past its drain", got, r.c.pinnedRoutes()[r.ref("fa")])
 	}
 }
 
@@ -449,7 +498,7 @@ func TestFetchExitsArePinnedPastTheWindow(t *testing.T) {
 	if outside == (domain.ServerRef{}) {
 		t.Fatal("the window holds every server")
 	}
-	r.c.exits.publish([]gateway.ProbeRoute{{Server: outside}})
+	r.c.exits.publish([]gateway.ProbeRoute{{Server: outside}}, r.clock)
 	if !r.c.pinnedRoutes()[outside] {
 		t.Fatal("the exit isn't pinned")
 	}
@@ -463,8 +512,8 @@ func TestFetchExitsArePinnedPastTheWindow(t *testing.T) {
 func TestExitsJSONHandsTheExitsToAnotherProcess(t *testing.T) {
 	runDir := shortDir(t)
 	refs := []domain.ServerRef{{Lineage: "a", Digest: domain.Digest{1, 2}}, {Lineage: "b", Digest: domain.Digest{3}}}
-	e := &fetchExits{runDir: runDir}
-	e.publish([]gateway.ProbeRoute{{Server: refs[0]}, {Server: refs[1]}})
+	e := newFetchExits(runDir)
+	e.publish([]gateway.ProbeRoute{{Server: refs[0]}, {Server: refs[1]}}, t0)
 	if got := readExits(runDir); !slices.Equal(got, refs) {
 		t.Fatalf("read back %v", got)
 	}
@@ -492,11 +541,11 @@ func TestExitsJSONHandsTheExitsToAnotherProcess(t *testing.T) {
 		n, _ := conn.Read(buf)
 		asked <- string(buf[:n])
 	}()
-	dials := diskExits(runDir)()
-	if len(dials) != 2 {
-		t.Fatalf("%d dials", len(dials))
+	exits := diskExits(runDir)()
+	if len(exits) != 2 {
+		t.Fatalf("%d exits", len(exits))
 	}
-	conn, err := dials[0](context.Background(), "tcp", "releases.example.com:443")
+	conn, err := exits[0].Dial(context.Background(), "tcp", "releases.example.com:443")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +554,7 @@ func TestExitsJSONHandsTheExitsToAnotherProcess(t *testing.T) {
 		t.Fatalf("the core was asked %q", header)
 	}
 
-	e.publish(nil)
+	e.publish(nil, t0)
 	if got, err := os.ReadFile(filepath.Join(runDir, exitsFile)); err != nil || strings.TrimSpace(string(got)) != "[]" {
 		t.Fatalf("no exits wrote %q, %v", got, err)
 	}
@@ -540,14 +589,14 @@ func TestAFailedExitsJSONIsWrittenAgain(t *testing.T) {
 	runDir := filepath.Join(shortDir(t), "later") // Not there yet, so the first write fails.
 	refs := []domain.ServerRef{{Lineage: "a", Digest: domain.Digest{1}}}
 	e := newFetchExits(runDir)
-	e.publish([]gateway.ProbeRoute{{Server: refs[0]}})
-	if got := readExits(runDir); got != nil || len(e.dials()) != 1 {
-		t.Fatalf("read back %v, %d dials", got, len(e.dials()))
+	e.publish([]gateway.ProbeRoute{{Server: refs[0]}}, t0)
+	if got := readExits(runDir); got != nil || len(e.exits()) != 1 {
+		t.Fatalf("read back %v, %d exits", got, len(e.exits()))
 	}
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	e.publish([]gateway.ProbeRoute{{Server: refs[0]}})
+	e.publish([]gateway.ProbeRoute{{Server: refs[0]}}, t0)
 	if got := readExits(runDir); !slices.Equal(got, refs) {
 		t.Fatalf("after the dir came back, read back %v", got)
 	}
@@ -565,5 +614,28 @@ func TestARunStartsWithNoExits(t *testing.T) {
 	}
 	if got := diskExits(runDir)(); got != nil {
 		t.Fatalf("%d dials", len(got))
+	}
+}
+
+// Exits taking turns at their probes never move a chosen exit, which keeps its place against peers of
+// its own tier and gives it up once it goes stale while another is fresh.
+func TestAChosenExitHoldsItsPlaceWithinItsTier(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seedFeed(lineage(t, "fa", "feed", "DE", "fa.example"), lineage(t, "fb", "feed", "DE", "fb.example"), lineage(t, "fc", "feed", "DE", "fc.example"))
+	now := r.clock
+	r.runs(map[domain.LineageID]time.Time{"fa": now.Add(-10 * time.Second), "fb": now.Add(-20 * time.Second), "fc": now.Add(-30 * time.Second)})
+	r.c.pickExits(now)
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fa", "fb"}) {
+		t.Fatalf("exits %v, want the two newest", got)
+	}
+	r.c.evidence.book.records["fc"] = record{Last: now.Add(5 * time.Second)}
+	r.c.pickExits(now.Add(5 * time.Second))
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fa", "fb"}) {
+		t.Fatalf("exits %v, want them held while fc's newer pass is no better tier", got)
+	}
+	later := now.Add(2 * time.Minute)
+	r.c.pickExits(later)
+	if got := r.fetchExits(); !slices.Equal(got, []domain.LineageID{"fc", "fa"}) {
+		t.Fatalf("exits %v, want the fresh fc first and the held fa over fb among the stale", got)
 	}
 }

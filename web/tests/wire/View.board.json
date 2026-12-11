@@ -11,12 +11,12 @@
         "kind": "all"
       },
       "revert": null,
-      "status": "checking",
+      "status": "serving",
       "downReason": null,
-      "server": null,
+      "server": "a",
       "appliedServer": null,
       "leavingBy": null,
-      "pending": false,
+      "pending": true,
       "runtime": {
         "phase": "closed",
         "applied": {
@@ -35,7 +35,6 @@
         "trouble": null
       },
       "backups": [
-        "a",
         "b",
         "c",
         "d"
@@ -235,12 +234,12 @@
         "source": "s"
       },
       "revert": null,
-      "status": "checking",
+      "status": "serving",
       "downReason": null,
-      "server": null,
+      "server": "a",
       "appliedServer": null,
       "leavingBy": null,
-      "pending": false,
+      "pending": true,
       "runtime": {
         "phase": "closed",
         "applied": {
@@ -259,7 +258,6 @@
         "trouble": null
       },
       "backups": [
-        "a",
         "b",
         "c",
         "d"
@@ -276,17 +274,17 @@
         "route": "sr-split"
       },
       "revert": null,
-      "status": "checking",
+      "status": "serving",
       "downReason": null,
-      "server": null,
-      "appliedServer": null,
+      "server": "a",
+      "appliedServer": "a",
       "leavingBy": null,
       "pending": false,
       "runtime": {
         "phase": "ready",
         "applied": {
-          "kind": "down",
-          "reason": "unselected"
+          "kind": "up",
+          "server": "a"
         },
         "networkId": null,
         "networkEstablished": true,
@@ -300,7 +298,6 @@
         "trouble": null
       },
       "backups": [
-        "a",
         "b",
         "c",
         "d"

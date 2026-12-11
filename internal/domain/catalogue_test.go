@@ -75,6 +75,52 @@ func TestNewServerClosure(t *testing.T) {
 	}
 }
 
+// A server's wire is how the hop that dials the WAN looks, and its host is what that hop dials: a relay
+// chain's last hop, not its root. A bare server has neither.
+func TestTheWireIsTheEgressHops(t *testing.T) {
+	exit, relay := vlessHop(t, "exit", "relay"), vlessHop(t, "relay", "")
+	exit.Transport.Kind = WebSocket
+	relay.Endpoint.Host = "relay.example.net"
+	relay.TLS.Reality = &Reality{PublicKey: "k"}
+	s, err := NewServer("exit", []Hop{relay, exit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Wire() != "vless/tcp/reality" || s.Host() != "relay.example.net" {
+		t.Fatalf("wire %q host %q, want the relay's", s.Wire(), s.Host())
+	}
+	plain := vlessHop(t, "p", "")
+	plain.TLS = TLS{}
+	plain.Transport.Kind = XHTTP
+	masked := vlessHop(t, "m", "")
+	masked.Transport.FinalMask = FinalMask{TCP: []Mask{{Type: MaskXMC, Settings: NewCanonical(`{"password":"a"}`)}, {Type: MaskFragment, Settings: NewCanonical(`{"length":"1-3"}`)},
+		{Type: MaskFragment, Settings: NewCanonical(`{"length":"9"}`)}}}
+	for hop, want := range map[*Hop]string{&exit: "vless/ws/tls", &plain: "vless/xhttp/none", new(hysteriaHop(t)): "hysteria2/hysteria+salamander/tls",
+		&masked: "vless/tcp+fragment+xmc/tls"} {
+		if got := hop.Wire(); got != want {
+			t.Errorf("wire %q, want %q", got, want)
+		}
+	}
+	for _, spelling := range []string{"Relay.Example.NET", " relay.example.net. ", "relay.example.net."} {
+		r := relay
+		r.Endpoint.Host = spelling
+		if s, err := NewServer("exit", []Hop{r, exit}); err != nil || s.Host() != "relay.example.net" {
+			t.Errorf("host %q reads %q, want relay.example.net (%v)", spelling, s.Host(), err)
+		}
+	}
+	v6 := relay
+	v6.Endpoint.Host = "[2001:DB8::1]"
+	if s, err := NewServer("exit", []Hop{v6, exit}); err != nil || s.Host() != "2001:db8::1" {
+		t.Errorf("an IPv6 host reads %q (%v)", s.Host(), err)
+	}
+	if bare := BareServer(Kind{Protocol: VLESS, Transport: TCP}); bare.Wire() != "" || bare.Host() != "" {
+		t.Errorf("a bare server has wire %q and host %q", bare.Wire(), bare.Host())
+	}
+	if p, ok := ProtocolNamed("trojan"); !ok || p != Trojan || p.String() != "trojan" {
+		t.Errorf("trojan reads back as %v", p)
+	}
+}
+
 func hysteriaHop(t *testing.T) Hop {
 	t.Helper()
 	p, err := NewProtocol(Hysteria2, NewSecret("auth"), "", "", "")

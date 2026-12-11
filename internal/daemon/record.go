@@ -368,19 +368,25 @@ func samplesTo(r record, at site) (pings, newConns []time.Duration, newest *time
 	return pings, newConns, newest
 }
 
-func class(r record) int {
+// class is a server's tier in the order: clear, then in a fate in doubt, then recovering, then failed.
+func class(r record, doubted bool) int {
 	switch r.standing() {
 	case recovering:
-		return 1
-	case failing:
 		return 2
+	case failing:
+		return 3
+	}
+	if doubted {
+		return 1
 	}
 	return 0
 }
 
-// order ranks a group's candidates: passed or never probed, then recovering, then failed, each by
-// price, and keep-out after all of them. Readiness orders here and excludes nobody.
-func order(candidates []domain.Lineage, records map[domain.LineageID]record, keepOut map[domain.LineageID]time.Time, at site, now time.Time) []domain.Lineage {
+// order ranks a group's candidates: passed or never probed with every fate clear, then those in a
+// fate in doubt, then recovering, then failed, each by price, and keep-out after all of them. A doubted
+// server is demoted, never barred, so a pool doubted throughout still ranks by price. Readiness orders
+// here and excludes nobody. A nil doubted doubts no one.
+func order(candidates []domain.Lineage, records map[domain.LineageID]record, keepOut map[domain.LineageID]time.Time, at site, now time.Time, doubted func(domain.Lineage) bool) []domain.Lineage {
 	type ranked struct {
 		l        domain.Lineage
 		out      bool
@@ -392,7 +398,7 @@ func order(candidates []domain.Lineage, records map[domain.LineageID]record, kee
 	for _, l := range candidates {
 		r := records[l.ID]
 		p, priced := price(r, at, now)
-		rows = append(rows, ranked{l, now.Before(keepOut[l.ID]), class(r), !priced, p})
+		rows = append(rows, ranked{l, now.Before(keepOut[l.ID]), class(r, doubted != nil && doubted(l)), !priced, p})
 	}
 	slices.SortStableFunc(rows, func(a, b ranked) int {
 		return cmp.Or(compareBool(a.out, b.out), cmp.Compare(a.class, b.class), compareBool(a.unpriced, b.unpriced),

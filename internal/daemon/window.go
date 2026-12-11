@@ -76,7 +76,7 @@ func (w probeWindow) turn(v windowView) probeWindow {
 		v.pinned[ref] = true
 	}
 	for ref := range v.pinned {
-		if v.routed(ref) {
+		if v.routed(ref) && !v.world.refused[ref] {
 			mount(ref)
 		}
 	}
@@ -91,7 +91,7 @@ func (w probeWindow) turn(v windowView) probeWindow {
 	}
 	for _, ref := range next.udp {
 		v.pinned[ref] = true
-		if v.routed(ref) {
+		if v.routed(ref) && !v.world.refused[ref] {
 			mount(ref)
 		}
 	}
@@ -191,8 +191,10 @@ func (w probeWindow) rotated(v windowView, probes schedule, urgent bool) probeWi
 	return next
 }
 
-// seats is each owner's next servers: what a serving one's failure campaign would ask, and what a
-// looking one watches closely. No owner's share starves another's.
+// seats is each owner's next servers: what a serving one's failure campaign would ask first, its first
+// round's spread rivals, then the best of each source and wire together they leave, which a widened
+// round asks next, then the rest by rank, and what a looking one watches closely. No owner's share
+// starves another's.
 func seats(owners []evaluation) []domain.ServerRef {
 	using := 0
 	for i := range owners {
@@ -207,9 +209,20 @@ func seats(owners []evaluation) []domain.ServerRef {
 		var mine []domain.ServerRef
 		if e.looking() {
 			mine = e.near()
-		} else if e.compares() {
-			for _, l := range e.ranked(e.pool.members) {
-				if r := e.ev.book.records[l.ID]; r.standing() != failing && contender(r) && e.memory.Selection != domain.Serving(l.Ref) {
+		} else if current, serving := e.memory.Selection.Server(); serving && e.compares() {
+			mine = e.rivals(current, failurePath)
+			seated := map[cell]bool{}
+			for _, ref := range mine {
+				seated[cellOf(e.lineageOf(ref))] = true
+			}
+			live := e.candidates(e.others([]domain.ServerRef{current}), need{live: true, contend: true})
+			for _, l := range live {
+				if at := cellOf(l); !seated[at] && e.widens(l) && !slices.Contains(mine, l.Ref) {
+					seated[at], mine = true, append(mine, l.Ref)
+				}
+			}
+			for _, l := range live {
+				if !slices.Contains(mine, l.Ref) {
 					mine = append(mine, l.Ref)
 				}
 			}
@@ -336,9 +349,10 @@ func (c *controller) evaluations(now time.Time) []evaluation {
 }
 
 // pinnedRoutes is every server whose route the plan can't drop now: what a route is on, is moving to or
-// from, or the core last showed, what a campaign measures, what a Test or a probe holds, and the fetch
-// exits, so a long download keeps its route. Those on no
-// Exit in use join the plan apart, as desired says.
+// from, or the core last showed, what a campaign measures, what an election asks, what a Test or a probe
+// holds, and the fetch exits with those replaced within exitDrainGrace, so a long download keeps its
+// route. One the core refused holds no route, so none is pinned. Those on no Exit in use join the plan
+// apart, as desired says.
 func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 	pinned := map[domain.ServerRef]bool{}
 	serving := func(s domain.Selection) {
@@ -372,10 +386,16 @@ func (c *controller) pinnedRoutes() map[domain.ServerRef]bool {
 				pinned[ref] = true
 			}
 		}
+		if m.Election != nil {
+			for _, ref := range m.Election.Ballot {
+				pinned[ref] = true
+			}
+		}
 	}
-	for _, ref := range slices.Concat(c.tests, c.probing, c.exits.refs) {
+	for _, ref := range slices.Concat(c.tests, c.probing, c.exits.refs, c.exits.draining()) {
 		pinned[ref] = true
 	}
+	maps.DeleteFunc(pinned, func(ref domain.ServerRef, _ bool) bool { return c.world.refused[ref] })
 	return pinned
 }
 

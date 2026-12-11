@@ -17,13 +17,23 @@ import (
 // host:port unresolved, so the name resolves at the exit.
 type Dial func(ctx context.Context, network, address string) (net.Conn, error)
 
-// Exits lists the dials of the exits a fetch may fall back through, best first. Nil, or none, leaves a
-// fetch on the direct WAN alone.
-type Exits func() []Dial
+// Exit is one server a fetch may fall back through.
+type Exit struct {
+	Dial Dial
+	// Unanswered hears that a fetch got no answer through the exit, though the exit was given its time
+	// and refused nothing, while a later exit got the host's answer, so the host was there to answer.
+	// Whoever chose it can ask it again and choose another meanwhile. Nil hears nothing.
+	Unanswered func()
+}
+
+// Exits lists the exits a fetch may fall back through, best first. Nil, or none, leaves a fetch on the
+// direct WAN alone.
+type Exits func() []Exit
+
+// MaxExits is how many exits one fetch falls back through, and so how many are worth choosing.
+const MaxExits = 2
 
 const (
-	// maxExits is how many exits one fetch falls back through.
-	maxExits = 2
 	// directHead and exitHead cap the wait for an answer's headers, across every redirect, on the direct
 	// WAN and on an exit, while exits stand by. Each takes no more than its share of the time left.
 	directHead = 12 * time.Second
@@ -74,7 +84,10 @@ func Unanswered(code FailureCode) bool {
 
 // Try runs attempt over the direct WAN and, while it goes unanswered and ctx lives, through each exit
 // in turn. The first answer is the fetch's, an exit's 4xx too. When no exit answers either, the direct
-// attempt's code is. With no exits it runs attempt once, on ctx alone. attempt closes what it opens.
+// attempt's code is. An exit that got no answer though it refused nothing and the fetch's time lasted
+// tells its Unanswered once a later exit gets an answer: a host that answered no path at all may be the
+// one that is down, which says nothing of the exits. With no exits it runs attempt once, on ctx alone.
+// attempt closes what it opens.
 func (c *Client) Try(ctx context.Context, attempt func(context.Context, *http.Client) FailureCode) FailureCode {
 	if !c.HasExits() {
 		return attempt(ctx, c.direct)
@@ -83,18 +96,25 @@ func (c *Client) Try(ctx context.Context, attempt func(context.Context, *http.Cl
 	if !Unanswered(code) || ctx.Err() != nil {
 		return code
 	}
-	dials := c.exits()
-	for i, dial := range dials[:min(len(dials), maxExits)] {
+	exits := c.exits()
+	var silent []Exit
+	for i, exit := range exits[:min(len(exits), MaxExits)] {
 		head := share(ctx, c.exitHead, 1, 2)
 		var refused bool
-		got := c.run(ctx, c.exitClient(dial, head), head, &refused, attempt)
+		got := c.run(ctx, c.exitClient(exit.Dial, head), head, &refused, attempt)
 		if !Unanswered(got) {
 			log.Printf("fetch: no answer on the direct WAN (%s), so exit %d was asked: %s", code, i+1, orOK(got))
+			for _, x := range silent {
+				if x.Unanswered != nil {
+					x.Unanswered()
+				}
+			}
 			return got
 		}
 		if refused || ctx.Err() != nil {
 			break
 		}
+		silent = append(silent, exit)
 	}
 	return code
 }

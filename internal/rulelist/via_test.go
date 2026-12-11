@@ -24,14 +24,14 @@ func viaProfiles(t *testing.T) (*Fetcher, *profileServer, func() []string) {
 	testBundles(ps)
 	var mu sync.Mutex
 	var dialed []string
-	f := NewFetcher(func() []fetch.Dial {
-		return []fetch.Dial{func(ctx context.Context, _, address string) (net.Conn, error) {
+	f := NewFetcher(func() []fetch.Exit {
+		return []fetch.Exit{{Dial: func(ctx context.Context, _, address string) (net.Conn, error) {
 			mu.Lock()
 			dialed = append(dialed, address)
 			mu.Unlock()
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", ps.srv.Listener.Addr().String())
-		}}
+		}}}
 	})
 	f.now = func() time.Time { return t0 }
 	transport := f.client.Direct().Transport.(*http.Transport)
@@ -90,10 +90,10 @@ func TestAHungReadWithADeadExitKeepsATimeout(t *testing.T) {
 	ps.mu.Lock()
 	ps.serve["/hung"] = func(w http.ResponseWriter, r *http.Request) { <-release }
 	ps.mu.Unlock()
-	f := NewFetcher(func() []fetch.Dial {
-		return []fetch.Dial{func(context.Context, string, string) (net.Conn, error) {
+	f := NewFetcher(func() []fetch.Exit {
+		return []fetch.Exit{{Dial: func(context.Context, string, string) (net.Conn, error) {
 			return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
-		}}
+		}}}
 	})
 	f.now = func() time.Time { return t0 }
 	transport := f.client.Direct().Transport.(*http.Transport)
@@ -160,15 +160,15 @@ func TestACutGeodatBundleFallsBackOnlyWhenTheWireCutIt(t *testing.T) {
 	}
 	ps.mu.Unlock()
 
-	f := NewFetcher(func() []fetch.Dial {
-		return []fetch.Dial{func(ctx context.Context, _, address string) (net.Conn, error) {
+	f := NewFetcher(func() []fetch.Exit {
+		return []fetch.Exit{{Dial: func(ctx context.Context, _, address string) (net.Conn, error) {
 			mu.Lock()
 			dialed = append(dialed, address)
 			serveWhole = true
 			mu.Unlock()
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", ps.srv.Listener.Addr().String())
-		}}
+		}}}
 	})
 	f.now = func() time.Time { return t0 }
 	transport := f.client.Direct().Transport.(*http.Transport)

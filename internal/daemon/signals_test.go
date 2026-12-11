@@ -901,3 +901,36 @@ func TestARoundPaysForEveryServerItMeasures(t *testing.T) {
 		t.Fatalf("the bucket holds %g tokens, want %g", got, want)
 	}
 }
+
+// A failure's round waits a moment for the routes of all its rivals, so a widened round asks every
+// corner it named, and goes on without a rival whose route never comes. That rival comes back unasked,
+// not unknown, so it can't make the round inconclusive.
+func TestAFailureRoundWaitsForItsRivalsRoutesThenLeavesTheMissingOneUnasked(t *testing.T) {
+	slowTest(t)
+	b := newRoundBench(t)
+	q := failureRound("c", "a", "b", "outside")
+	b.adopt(q)
+	b.noDial()
+	b.now = t0.Add(failureRouteWait)
+	b.s.schedule(b.ctx, &b.wg, b.results, b.rounds)
+	b.dialed("a", "b")
+	close(b.release)
+	r := <-b.rounds
+	if !b.s.finished(r) {
+		t.Fatal("a wanted round's results were dropped")
+	}
+	var unasked []domain.LineageID
+	for _, sig := range b.s.accepted(r.job.answers(r.signals)) {
+		if sig.Unasked {
+			unasked = append(unasked, sig.Server.Lineage)
+		}
+	}
+	if !slices.Equal(unasked, []domain.LineageID{"outside"}) {
+		t.Fatalf("unasked %v, want the rival with no route alone", unasked)
+	}
+
+	routed := newRoundBench(t)
+	if routed.s.adopt(routed.ctx, routed.plan(failureRound("c", "a", "b"))); len(routed.s.admit(failurePath, t0)) != 1 {
+		t.Fatal("a failure round whose rivals all have routes waited")
+	}
+}

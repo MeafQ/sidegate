@@ -142,13 +142,14 @@ func freshTimeline(t *testing.T, pings map[string]int) *timeline {
 	return startTimeline(t, pings, false)
 }
 
-// introduced is a record of a server whose introduction ended a day ago, at its Ping on the rig's target.
+// introduced is a record of a server whose introduction ended a day ago, at its Ping on the rig's target,
+// and that passed its calm check an hour ago.
 func introduced(now time.Time, pingMs int) record {
 	ping := time.Duration(pingMs) * time.Millisecond
 	at := siteOf(probeTarget{URL: "http://target.example/"})
-	r := record{FirstSeen: now.Add(-72 * time.Hour), Last: now.Add(-24 * time.Hour), Checked: now.Add(-24 * time.Hour)}
+	r := record{FirstSeen: now.Add(-72 * time.Hour), Last: now.Add(-time.Hour), Checked: now.Add(-24 * time.Hour)}
 	for i := range len(quickProbes) {
-		r.Samples = append(r.Samples, sample{At: r.Last.Add(-time.Duration(i) * time.Hour), Site: at, Ping: ping, NewConn: 3 * ping})
+		r.Samples = append(r.Samples, sample{At: r.Checked.Add(-time.Duration(i) * time.Hour), Site: at, Ping: ping, NewConn: 3 * ping})
 	}
 	return r
 }

@@ -160,7 +160,7 @@ func TestAfterARestartAClosedSlotWaitsForItsServerToRecover(t *testing.T) {
 func TestAfterARestartAClosureStillDiscountsOlderPasses(t *testing.T) {
 	dir := t.TempDir()
 	r := newRig(t, dir)
-	names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	names := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}
 	var lineages []domain.Lineage
 	for i, id := range names {
 		lineages = append(lineages, lineage(t, id, "good", "DE", fmt.Sprintf("198.51.100.%d", 10+i)))
@@ -179,13 +179,13 @@ func TestAfterARestartAClosureStillDiscountsOlderPasses(t *testing.T) {
 	r.reportApplied("eu")
 	r.clock = r.clock.Add(6 * time.Minute)
 	r.frame(domain.WANUp, r.probe("a", domain.Failed, 0))
-	r.answerRounds(names...)
+	r.answerRounds(names...) // Three rivals spread, then a widened round of seven before the pool is dead.
 	r.answerRounds(names...)
 	if _, down := r.c.state.slots["eu"].Selection.Down(); !down {
 		t.Fatalf("eu is %v, want closed", r.c.state.slots["eu"].Selection)
 	}
-	if got := r.record("h"); got.standing() != passing || got.Last.After(t0) {
-		t.Fatalf("h was reached by the campaign: %+v", got)
+	if got := r.record("l"); got.standing() != passing || got.Last.After(t0) {
+		t.Fatalf("l was reached by the campaign: %+v", got)
 	}
 	r.reportApplied("eu")
 	r.close()
@@ -197,8 +197,8 @@ func TestAfterARestartAClosureStillDiscountsOlderPasses(t *testing.T) {
 		t.Fatalf("after a restart eu reopened on %s on its pass from before the closure", got)
 	}
 	r.clock = r.clock.Add(time.Second)
-	r.frame(domain.WANUp, r.probe("h", domain.Succeeded, 10))
-	if got := r.server("eu"); got != "h" {
-		t.Errorf("a pass of h since the closure left eu on %q", got)
+	r.frame(domain.WANUp, r.probe("l", domain.Succeeded, 10))
+	if got := r.server("eu"); got != "l" {
+		t.Errorf("a pass of l since the closure left eu on %q", got)
 	}
 }

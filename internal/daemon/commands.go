@@ -610,6 +610,7 @@ func (m policyMemory) choiceChanged() policyMemory {
 	if m.Campaign.on(improvePath) {
 		m.Campaign = nil
 	}
+	m.Election = nil
 	m.RefilledAt = time.Time{}
 	return m
 }

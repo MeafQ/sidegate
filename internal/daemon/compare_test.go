@@ -177,9 +177,10 @@ func TestAServerExitNeverSwitches(t *testing.T) {
 // from its second introduction step. Over the introduction's two days the 11 others have their 11
 // checks each, 121, and s05 has 17: the passing first step, the failing second at 2 min, 9 ladder steps
 // that double from 1 min to 256 min and end at 8 h 33 min, and then one every 6 h until hour 49, 6 more.
-// On a day after it: 4 checks, s05's every 6 h; 288 comparison probes, 2 groups at 48 rounds a day of
-// the current server and the next 2, which s05, ranked last, never is; 1,440 heartbeats for each of the
-// 2 serving servers; and no failure round.
+// On a day after it: 24 checks, s05's every 6 h and the calm check of each of the 5 working members no
+// comparison measures, every 6 h too; 288 comparison probes, 2 groups at 48 rounds a day of the current
+// server and the next 2, which s05, ranked last, never is; 1,440 heartbeats for each of the 2 serving
+// servers; and no failure round.
 func TestTheDailyProbeCountOfTwelveServersInTwoGroups(t *testing.T) {
 	t.Parallel()
 	pings := map[string]int{}
@@ -213,8 +214,8 @@ func TestTheDailyProbeCountOfTwelveServersInTwoGroups(t *testing.T) {
 		day[kind] = l.total(kind) - day[kind]
 	}
 	t.Logf("calculated: probes on a day after the introduction, by kind: %v", day)
-	if day["check"] != 4 || day["comparison"] != 288 || day["heartbeat"] != 2*1440 || day["failure round"] != 0 {
-		t.Fatalf("a day's probes %v, want 4 checks, 288 comparison probes and 1440 heartbeats for each of 2 serving servers", day)
+	if day["check"] != 24 || day["comparison"] != 288 || day["heartbeat"] != 2*1440 || day["failure round"] != 0 {
+		t.Fatalf("a day's probes %v, want 24 checks, 288 comparison probes and 1440 heartbeats for each of 2 serving servers", day)
 	}
 	if l.moved() && len(l.moves) > 2 {
 		t.Logf("moves: %+v", l.moves)

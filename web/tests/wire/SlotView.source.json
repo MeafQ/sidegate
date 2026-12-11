@@ -8,12 +8,12 @@
     "source": "s"
   },
   "revert": null,
-  "status": "checking",
+  "status": "serving",
   "downReason": null,
-  "server": null,
+  "server": "a",
   "appliedServer": null,
   "leavingBy": null,
-  "pending": false,
+  "pending": true,
   "runtime": {
     "phase": "closed",
     "applied": {
@@ -32,7 +32,6 @@
     "trouble": null
   },
   "backups": [
-    "a",
     "b",
     "c",
     "d"

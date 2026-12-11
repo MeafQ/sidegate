@@ -32,7 +32,7 @@ type serverEvidence struct {
 }
 
 // evidence is what the controller knows from signal frames. Only ingest and the core's
-// lifecycle change it, and decide only reads it.
+// lifecycle change it, besides the fates each settle derives from it, and decide only reads it.
 type evidence struct {
 	wan         wanBelief // The signal loop's, as of its last frame.
 	epoch       domain.CoreEpoch
@@ -43,6 +43,7 @@ type evidence struct {
 	lineBusy    bool            // The line is too full for slowness to say anything about a server.
 	servers     map[domain.ServerRef]*serverEvidence
 	book        *book
+	fates       map[fate]belief // Every fate that isn't clear, as of the last settle.
 }
 
 func newEvidence(ranking domain.TargetID, sites map[domain.TargetID]site) *evidence {

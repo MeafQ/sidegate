@@ -229,6 +229,29 @@ func (r *rig) probe(id string, verdict domain.Verdict, ms int) domain.Signal {
 	return s
 }
 
+// answerElections has every server an owner's election asks answer a second on, passing but for those
+// named failing, once a frame that says the WAN is up has begun any election that waited for it.
+func (r *rig) answerElections(failing ...string) {
+	r.t.Helper()
+	r.frame(domain.WANUp)
+	var heard []domain.Signal
+	for _, m := range r.c.state.owners {
+		if m.Election == nil {
+			continue
+		}
+		for _, ref := range m.Election.Ballot {
+			verdict := domain.Succeeded
+			if slices.Contains(failing, string(ref.Lineage)) {
+				verdict = domain.Failed
+			}
+			heard = append(heard, domain.Signal{Stamp: domain.Stamp{Epoch: r.c.evidence.epoch, At: r.clock.Add(time.Second)}, Server: ref,
+				Kind: domain.ActiveProbe, Verdict: verdict, Purpose: domain.Search, Target: "t1"})
+		}
+	}
+	r.clock = r.clock.Add(time.Second)
+	r.frame(domain.WANUp, heard...)
+}
+
 func (r *rig) ref(id string) domain.ServerRef {
 	l, ok := r.c.world.catalogue.Lookup(domain.LineageID(id))
 	if !ok {

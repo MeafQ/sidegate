@@ -23,18 +23,18 @@ import (
 func viaFetcher(t *testing.T, srvs ...*httptest.Server) (*Fetcher, *atomic.Int32) {
 	t.Helper()
 	var dialed atomic.Int32
-	var dials []fetch.Dial
+	var exits []fetch.Exit
 	for _, srv := range srvs {
-		dials = append(dials, func(ctx context.Context, _, address string) (net.Conn, error) {
+		exits = append(exits, fetch.Exit{Dial: func(ctx context.Context, _, address string) (net.Conn, error) {
 			dialed.Add(1)
 			if srv == nil || address != "sub.example.com:443" {
 				return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
 			}
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
-		})
+		}})
 	}
-	f, err := NewFetcher(Limits{}, CountryPolicy{}, func() []fetch.Dial { return dials })
+	f, err := NewFetcher(Limits{}, CountryPolicy{}, func() []fetch.Exit { return exits })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,8 +22,9 @@ type policyMemory struct {
 	QuietUntil     time.Time // No campaign from a passive suspicion before this.
 	SlowQuietUntil time.Time // No campaign from a slow heartbeat before this.
 	Campaign       *campaign
-	Campaigns      uint32 // Campaigns begun, so a campaign ID never repeats within a process.
-	ReadThrough    uint64 // Evidence heard up to here has been read, UDP checks too. A probe still in flight hasn't.
+	Election       *election // The round a looking owner holds before a move onto a server whose pass isn't fresh.
+	Campaigns      uint32    // Campaigns begun, so a campaign ID never repeats within a process.
+	ReadThrough    uint64    // Evidence heard up to here has been read, UDP checks too. A probe still in flight hasn't.
 	Backoff        reopenBackoff
 	// When the pool last finished its refill on the ranking site. Once it has, a member admitted later owes
 	// its quick probes but no longer orders the pool on the site before.
@@ -31,6 +32,14 @@ type policyMemory struct {
 	Streaks    map[domain.LineageID]int // Comparison rounds each rival has won in a row. A move starts them all over.
 	CompareAt  time.Time                // The next comparison round. Zero until this process first serves the owner.
 	ComparedAt time.Time                // When the last one began, or else when this process first served the owner, which a climb's rounds count from.
+}
+
+// election is the one fast round a looking owner holds before it moves onto a server whose pass isn't
+// fresh: the top few it could move to, spread across sources and wires, each asked once by a looking
+// slot's close heartbeats. The best of those that passed since it began takes the move.
+type election struct {
+	Since  time.Time
+	Ballot []domain.ServerRef
 }
 
 // ownerMove is what an owner's clocks need of the move that set its selection.
@@ -141,6 +150,9 @@ type suspect struct {
 func decide(now time.Time, who domain.Owner, allowed pool, memory policyMemory, ev *evidence, t timings) decision {
 	e := evaluation{now: now, who: who, pool: allowed, memory: memory, ev: ev, t: t}
 	e.finishRefill()
+	if !e.looking() {
+		e.memory.Election = nil
+	}
 	switch current, serving := memory.Selection.Server(); {
 	case allowed.off.OffVPN():
 		return e.offVPN(current, serving)
@@ -152,8 +164,10 @@ func decide(now time.Time, who domain.Owner, allowed pool, memory policyMemory, 
 	return e.reopen()
 }
 
-// offVPN takes the slot to its Exit's Direct or Blocked at once, since no server is wanted.
+// offVPN takes the slot to its Exit's Direct or Blocked at once, since no server is wanted, and ends
+// any election, whose ballot would otherwise keep its close heartbeats.
 func (e *evaluation) offVPN(current domain.ServerRef, serving bool) decision {
+	e.memory.Election = nil
 	if e.memory.Selection == e.pool.off {
 		return decision{Memory: e.memory}
 	}
@@ -198,12 +212,16 @@ func (e *evaluation) closeFor(reason domain.DownReason, why domain.Reason) decis
 	return e.propose(domain.Closed(reason), why, nil)
 }
 
-// propose ends any campaign. LeaveBy lives exactly while the selection isn't allowed, so a rotation
-// of a server being left keeps it, and anything else ends it.
+// propose ends any campaign, and a move onto a server or off the VPN ends any election. LeaveBy lives
+// exactly while the selection isn't allowed, so a rotation of a server being left keeps it, and anything
+// else ends it.
 func (e *evaluation) propose(selection domain.Selection, reason domain.Reason, evidence []domain.EvidenceSummary) decision {
 	m := e.memory
 	m.Campaign, m.Streaks = nil, nil
 	server, serving := selection.Server()
+	if serving || selection.OffVPN() {
+		m.Election = nil
+	}
 	if _, allowed := e.pool.member(server.Lineage); !serving || allowed {
 		m.LeaveBy = time.Time{}
 	}
@@ -214,11 +232,13 @@ func (e *evaluation) wanUp() bool {
 	return e.ev.wan.upWithin(e.now, e.t.WANTTL)
 }
 
-// reopen elects the best of what is ready. A slot coming back from Direct or Block owes no back-off.
+// reopen moves onto the best of what is ready, at once when its pass is fresh and otherwise once an
+// election has asked. A slot coming back from Direct or Block owes no back-off.
 func (e *evaluation) reopen() decision {
 	current, _ := e.memory.Selection.Down()
 	members := e.pool.members
 	if len(members) == 0 {
+		e.memory.Election = nil
 		if current == domain.Unselected || current == domain.NoExit || e.pool.fixed {
 			return e.closeFor(e.pool.downReason(), e.emptyReason(current))
 		}
@@ -234,10 +254,11 @@ func (e *evaluation) reopen() decision {
 	if e.memory.Backoff.holdsOut(e.now) {
 		ready = slices.DeleteFunc(ready, func(l domain.Lineage) bool { return l.ID == e.memory.LastServed.Lineage })
 	}
-	if len(ready) == 0 || !e.settled(ready) {
+	to, ok := e.elect(ready)
+	if !ok {
 		return decision{Memory: e.memory}
 	}
-	return e.propose(domain.Serving(ready[0].Ref), reopenReason(current), e.lastActive(ready[0].Ref))
+	return e.propose(domain.Serving(to.Ref), reopenReason(current), e.lastActive(to.Ref))
 }
 
 func reopenReason(from domain.DownReason) domain.Reason {
@@ -260,36 +281,65 @@ func (e *evaluation) emptyReason(from domain.DownReason) domain.Reason {
 	return reopenReason(from)
 }
 
-// settled gives the other servers a closed slot watches a moment to report, so the first server to
-// answer doesn't win just for that.
-func (e *evaluation) settled(ready []domain.Lineage) bool {
-	reported := true
-	for _, l := range e.closest() {
-		if len(e.lastActive(l.Ref)) == 0 {
-			reported = false
+// elect is the server a looking owner moves onto now, of ready, the servers a move may take, best
+// first. The best takes the move at once when its pass is fresh. Otherwise an election asks the top
+// few, spread, and once each of them has answered, or electExpiry has passed, the best server that
+// passed since it began, and within freshWindow of now, takes the move. So an election left over a gap,
+// a WAN outage or an empty pool, never moves onto a pass from long ago. False while it runs, and when
+// nothing qualifies, in which case the next election begins at once.
+func (e *evaluation) elect(ready []domain.Lineage) (domain.Lineage, bool) {
+	if len(ready) == 0 {
+		e.memory.Election = nil
+		return domain.Lineage{}, false
+	}
+	if e.proof(ready[0]) == proofFresh {
+		e.memory.Election = nil
+		return ready[0], true
+	}
+	records := e.ev.book.records
+	el := e.memory.Election
+	if el == nil {
+		e.memory.Election = e.ballot(ready)
+		return domain.Lineage{}, false
+	}
+	answered := !slices.ContainsFunc(el.Ballot, func(ref domain.ServerRef) bool { return records[ref.Lineage].Last.Before(el.Since) })
+	if !answered && e.now.Sub(el.Since) < electExpiry {
+		return domain.Lineage{}, false
+	}
+	for _, l := range ready {
+		if last := records[l.ID].Last; !last.Before(el.Since) && e.now.Sub(last) <= freshWindow {
+			e.memory.Election = nil
+			return l, true
 		}
 	}
-	if reported {
-		return true
-	}
-	return slices.ContainsFunc(ready, func(l domain.Lineage) bool {
-		sig := e.active(l.Ref)
-		return len(sig) == 0 || e.now.Sub(sig[0].Stamp.At) >= e.t.SettleFor
-	})
+	e.memory.Election = e.ballot(ready)
+	return domain.Lineage{}, false
+}
+
+// ballot begins an election now among the top few of ready, spread.
+func (e *evaluation) ballot(ready []domain.Lineage) *election {
+	return &election{Since: e.now, Ballot: refsOf(e.candidates(ready, need{ready: true, spread: true, limit: watchClosed}))}
 }
 
 // closest is what a closed or leaving slot watches closely: the top of what it could use that isn't
-// failing. History can't hold a place for a dead server, and a server that answers again earns one,
-// so it collects the passes it needs in seconds.
+// failing, spread across sources and wires. History can't hold a place for a dead server, and a server
+// that answers again earns one, so it collects the passes it needs in seconds.
 func (e *evaluation) closest() []domain.Lineage {
-	top := slices.DeleteFunc(e.ranked(e.pool.members), func(l domain.Lineage) bool { return e.ev.book.records[l.ID].standing() == failing })
-	return top[:min(watchClosed, len(top))]
+	return e.candidates(e.pool.members, need{live: true, spread: true, limit: watchClosed})
 }
 
 // readyOf lists pool's ready servers in the order, those under KeepOut last: a demoted server that
 // works beats a closed slot.
 func (e *evaluation) readyOf(pool []domain.Lineage) []domain.Lineage {
-	return slices.DeleteFunc(e.ranked(pool), func(l domain.Lineage) bool { return !e.ready(l) })
+	return e.candidates(pool, need{ready: true})
+}
+
+func refsOf(lineages []domain.Lineage) []domain.ServerRef {
+	out := make([]domain.ServerRef, 0, len(lineages))
+	for _, l := range lineages {
+		out = append(out, l.Ref)
+	}
+	return out
 }
 
 // serving checks what the Exit allows first, since that is no probe's opinion and no outage can
@@ -312,7 +362,7 @@ func (e *evaluation) serving(current domain.ServerRef) decision {
 	if why, ok := e.failureCause(current, wan); ok {
 		switch {
 		case !c.on(failurePath):
-			rivals := e.rivals([]domain.ServerRef{current}, failurePath)
+			rivals := e.rivals(current, failurePath)
 			if why.cause == udpFailure {
 				rivals = e.udpRivals(current)
 			}
@@ -354,7 +404,7 @@ func (e *evaluation) compare(current domain.ServerRef) decision {
 		e.memory.CompareAt = compareSlot(e.who, e.now, e.t.CompareEvery)
 	}
 	e.memory.ComparedAt = e.now
-	rivals := e.rivals([]domain.ServerRef{current}, improvePath)
+	rivals := e.rivals(current, improvePath)
 	if x, ok := e.explores(current, rivals); ok {
 		rivals = append(slices.Clone(rivals), x)
 	}
@@ -447,7 +497,7 @@ func (e *evaluation) compared(c campaign) decision {
 		}
 		return decision{Memory: m}
 	case incumbent.Verdict == domain.Failed:
-		return e.begin(failurePath, suspect{failedProbe, incumbent}, c.Incumbent, e.rivals([]domain.ServerRef{c.Incumbent}, failurePath))
+		return e.begin(failurePath, suspect{failedProbe, incumbent}, c.Incumbent, e.rivals(c.Incumbent, failurePath))
 	case e.ev.lineBusy:
 		return decision{Memory: m}
 	}
@@ -455,6 +505,12 @@ func (e *evaluation) compared(c campaign) decision {
 	evidence := []domain.EvidenceSummary{incumbent.Summary()}
 	winner := -1
 	for i, s := range rivals {
+		if s.Unasked {
+			if n, ok := m.Streaks[s.Server.Lineage]; ok {
+				streaks[s.Server.Lineage] = n // Never asked, so nothing starts its streak over.
+			}
+			continue
+		}
 		evidence = append(evidence, s.Summary())
 		if !e.wins(incumbent, s) {
 			continue
@@ -491,13 +547,17 @@ func (e *evaluation) wins(incumbent, rival domain.Signal) bool {
 	return beatsByGain(mine, theirs)
 }
 
-// leave is the one rule for a current server the Exit no longer allows. It moves as soon as a
-// server is ready. Otherwise it stays, until the deadline, on a server that still exists and still
-// answers. The deadline is never renewed: a further edit keeps it, and only an Exit that allows the
-// server again clears it.
+// leave is the one rule for a current server the Exit no longer allows. It moves as soon as a ready
+// server's pass is fresh, or an election has found one. Otherwise it stays, until the deadline, on a
+// server that still runs and still answers: one the Exit left, or, while the pool holds another to elect,
+// one its feed stopped listing whose lineage, missing, still holds the ref it serves. One the core
+// refused or that is gone closes at once.
+// The deadline is never renewed: a further edit keeps it, and only an Exit that allows the server again
+// clears it.
 func (e *evaluation) leave(current domain.ServerRef) (decision, bool) {
 	if _, ok := e.pool.member(current.Lineage); ok {
 		e.memory.LeaveBy = time.Time{}
+		e.memory.Election = nil
 		return decision{}, false
 	}
 	if e.memory.LeaveBy.IsZero() {
@@ -505,13 +565,14 @@ func (e *evaluation) leave(current domain.ServerRef) (decision, bool) {
 	}
 	e.memory.Campaign = nil
 	here, why := e.pool.leaving(current.Lineage)
-	if ready := e.readyOf(e.pool.members); len(ready) > 0 {
-		return e.propose(domain.Serving(ready[0].Ref), why, e.lastActive(ready[0].Ref)), true
+	if to, ok := e.elect(e.readyOf(e.pool.members)); ok {
+		return e.propose(domain.Serving(to.Ref), why, e.lastActive(to.Ref)), true
 	}
 	if why == domain.ExitChanged && here.Ref != current {
 		return e.propose(domain.Serving(here.Ref), domain.RevisionChanged, nil), true
 	}
-	if why != domain.ExitChanged || e.lastFailed(current) || !e.now.Before(e.memory.LeaveBy) {
+	stays := why == domain.ExitChanged || why == domain.ServerLeftFeed && here.Presence == domain.Missing && here.Ref == current && len(e.pool.members) > 0
+	if !stays || e.lastFailed(current) || !e.now.Before(e.memory.LeaveBy) {
 		return e.propose(domain.Closed(e.pool.downReason()), why, e.lastActive(current)), true
 	}
 	return decision{Memory: e.memory}, true
@@ -598,10 +659,10 @@ func (e *evaluation) udpRival(server domain.ServerRef) bool {
 	return e.ev.udp(server).state == udpPassed
 }
 
-// udpRivals ranks who a move for broken UDP may go to.
+// udpRivals ranks who a move for broken UDP may go to, spread first across hosts, since broken UDP is
+// likeliest its host's, then as a failure's rivals are.
 func (e *evaluation) udpRivals(current domain.ServerRef) []domain.ServerRef {
-	working := slices.DeleteFunc(e.others([]domain.ServerRef{current}), func(l domain.Lineage) bool { return !e.udpRival(l.Ref) })
-	return e.rivalsAmong(working, failurePath)
+	return refsOf(e.candidates(e.others([]domain.ServerRef{current}), need{contend: true, udp: true, spread: true, facets: udpSpread, avoid: e.fatesOf(current), limit: failureRivals}))
 }
 
 // failedProbe finds a heartbeat of the server not yet read that failed, whether or not it could prove
@@ -648,21 +709,71 @@ func (e *evaluation) others(exclude []domain.ServerRef) []domain.Lineage {
 	return slices.DeleteFunc(slices.Clone(e.pool.members), func(l domain.Lineage) bool { return slices.Contains(exclude, l.Ref) })
 }
 
-// rivals ranks who could replace the excluded servers on a path, which only a contender can. A failure
-// may reach a server under KeepOut as a last resort, since a demoted server that works beats a closed
-// slot.
-func (e *evaluation) rivals(exclude []domain.ServerRef, p path) []domain.ServerRef {
-	return e.rivalsAmong(e.others(exclude), p)
+// rivals ranks who could replace the incumbent on a path, which only a contender can. A failure's are
+// spread: the best of all, then the best of another source and of another wire than the incumbent's,
+// so an outage of its provider or of its look on the wire still meets a rival that works. A failure may
+// reach a server under KeepOut as a last resort, since a demoted server that works beats a closed slot.
+// A comparison's are the next by score.
+func (e *evaluation) rivals(incumbent domain.ServerRef, p path) []domain.ServerRef {
+	n := need{contend: true, limit: e.t.rule(p).Rivals}
+	if p == failurePath {
+		n.spread, n.avoid = true, e.fatesOf(incumbent)
+	}
+	return refsOf(e.candidates(e.others([]domain.ServerRef{incumbent}), n))
 }
 
-func (e *evaluation) rivalsAmong(others []domain.Lineage, p path) []domain.ServerRef {
-	var refs []domain.ServerRef
-	for _, l := range e.ranked(others) {
-		if contender(e.ev.book.records[l.ID]) {
-			refs = append(refs, l.Ref)
+// widened is who the round after one in which everything failed asks: up to widenRivals contenders
+// nobody in the campaign has asked, the best of each source and wire together that none of the tried
+// came from first, then the rest in order. So a campaign reaches every corner of the pool before it
+// calls the pool dead.
+func (e *evaluation) widened(c campaign) []domain.ServerRef {
+	asked := map[cell]bool{}
+	for _, ref := range c.Tried {
+		asked[cellOf(e.lineageOf(ref))] = true
+	}
+	unasked := e.candidates(e.others(append([]domain.ServerRef{c.Incumbent}, c.Tried...)), need{contend: true})
+	picked := make([]bool, len(unasked))
+	n := 0
+	for i, l := range unasked {
+		at := cellOf(l)
+		if n < widenRivals && !asked[at] && e.widens(l) {
+			picked[i], asked[at] = true, true
+			n++
 		}
 	}
-	return refs[:min(e.t.rule(p).Rivals, len(refs))]
+	for i := range unasked {
+		if n < widenRivals && !picked[i] {
+			picked[i] = true
+			n++
+		}
+	}
+	var out []domain.ServerRef
+	for i, l := range unasked {
+		if picked[i] {
+			out = append(out, l.Ref)
+		}
+	}
+	return out
+}
+
+// exhausted says the campaign has asked every source and wire together that a contender of the pool
+// a widened round would seat for its corner is on, so a round in which everything failed says the pool
+// is dead and not some corner of it. A server already failing or kept out speaks for no corner, in
+// either.
+func (e *evaluation) exhausted(c campaign) bool {
+	asked := map[cell]bool{}
+	for _, ref := range c.Tried {
+		asked[cellOf(e.lineageOf(ref))] = true
+	}
+	return !slices.ContainsFunc(e.candidates(e.others(append([]domain.ServerRef{c.Incumbent}, c.Tried...)), need{contend: true}), func(l domain.Lineage) bool {
+		return !asked[cellOf(l)] && e.widens(l)
+	})
+}
+
+// widens says l may take a place for its source and wire in a widened round: it isn't failing already
+// and isn't kept out.
+func (e *evaluation) widens(l domain.Lineage) bool {
+	return e.ev.book.records[l.ID].standing() != failing && !e.now.Before(e.memory.KeepOut[l.ID])
 }
 
 func (e *evaluation) begin(p path, why suspect, incumbent domain.ServerRef, rivals []domain.ServerRef) decision {
@@ -748,7 +859,7 @@ func (e *evaluation) advance(c campaign, current domain.ServerRef) decision {
 		return e.end(c)
 	case !r.Failed && !r.Slow && !r.Lost && !e.keepsAsking(c, rule):
 		return e.end(c)
-	case r.Failed && blockedTarget(c, incumbent.Target, rivals):
+	case r.Failed && blockedTarget(c, incumbent.Target, asked(rivals)):
 		return e.nextRound(c, rule)
 	}
 	if r.Failed {
@@ -767,6 +878,9 @@ func (e *evaluation) advance(c campaign, current domain.ServerRef) decision {
 	c.Evidence = slices.Clone(c.Evidence)
 	c.Evidence = append(c.Evidence, incumbent.Summary())
 	for i, s := range rivals {
+		if s.Unasked {
+			continue // It keeps what it won: this round never asked it.
+		}
 		c.Evidence = append(c.Evidence, s.Summary())
 		switch {
 		case r.Beat[i]:
@@ -816,12 +930,21 @@ func (e *evaluation) advance(c campaign, current domain.ServerRef) decision {
 	case wins >= rule.Rounds:
 		to, _ := e.pool.member(c.Rivals[e.readyFirst(c, winner, rivals, eligible)].Lineage)
 		return e.propose(domain.Serving(to.Ref), moveReason(c), c.Evidence)
-	case c.Failed >= rule.Rounds && wins == 0:
-		e.memory.Backoff = e.memory.Backoff.proven(c.FailingSince)
-		return e.propose(domain.Closed(domain.ConfirmedDead), domain.FailureMove, c.Evidence)
-	case r.Failed && wins == 0 && len(c.Rivals) > 0:
-		c.Tried = append(slices.Clone(c.Tried), c.Rivals...)
-		next := e.rivals(append([]domain.ServerRef{c.Incumbent}, c.Tried...), c.Path)
+	case r.Failed && wins == 0:
+		// Everything failed. The pool is dead once the incumbent has failed its rounds and the campaign
+		// has asked every source and wire together, or run out of rounds. Until then the next round widens.
+		// A rival the round had no route to wasn't asked, so its corner still waits.
+		c.Tried = slices.Clone(c.Tried)
+		for i, ref := range c.Rivals {
+			if !rivals[i].Unasked && !slices.Contains(c.Tried, ref) {
+				c.Tried = append(c.Tried, ref)
+			}
+		}
+		if c.Failed >= rule.Rounds && (c.Round >= campaignRounds || e.exhausted(c)) {
+			e.memory.Backoff = e.memory.Backoff.proven(c.FailingSince)
+			return e.propose(domain.Closed(domain.ConfirmedDead), domain.FailureMove, c.Evidence)
+		}
+		next := e.widened(c)
 		if len(next) == 0 {
 			next, _ = e.followRivals(c)
 		}
@@ -879,6 +1002,11 @@ func (e *evaluation) readyFirst(c campaign, winner int, rivals []domain.Signal, 
 		return winner
 	}
 	return best
+}
+
+// asked is the rivals a round asked, without those it had no route to.
+func asked(rivals []domain.Signal) []domain.Signal {
+	return slices.DeleteFunc(slices.Clone(rivals), func(s domain.Signal) bool { return s.Unasked })
 }
 
 // blockedTarget says a round proves nothing about its rivals: all of them failed on this target, and a
@@ -960,10 +1088,11 @@ type roundResult struct {
 // still win it. Where the round compares a passing incumbent, a rival it can't compare can't beat
 // it, and a round in which nothing could be compared is inconclusive, which blames no one. A round for
 // broken UDP compares only liveness, since the checks have decided. A passing incumbent never fails a
-// round, so broken UDP alone can't close a slot.
+// round, so broken UDP alone can't close a slot. A rival the round had no route to was never asked: it
+// beats no one and leaves the round as conclusive as the rest make it.
 func judgeRound(c campaign, incumbent domain.Signal, rivals []domain.Signal, severe bool) roundResult {
 	r := roundResult{Beat: make([]bool, len(rivals))}
-	unknown := slices.ContainsFunc(rivals, func(s domain.Signal) bool { return s.Verdict == domain.Unknown })
+	unknown := slices.ContainsFunc(rivals, func(s domain.Signal) bool { return s.Verdict == domain.Unknown && !s.Unasked })
 	switch incumbent.Verdict {
 	case domain.Unknown:
 		r.Inconclusive = true
@@ -1043,9 +1172,9 @@ func (e *evaluation) preferred(a, b domain.Signal) bool {
 	return rank(a) < rank(b)
 }
 
-// ranked is pool in the group's order, from the records, with this owner's keep-outs last.
+// ranked is pool in the group's order, from the records and the fates, with this owner's keep-outs last.
 func (e *evaluation) ranked(pool []domain.Lineage) []domain.Lineage {
-	return order(pool, e.ev.book.records, e.memory.KeepOut, e.orderSite(), e.now)
+	return order(pool, e.ev.book.records, e.memory.KeepOut, e.orderSite(), e.now, e.ev.doubted)
 }
 
 // active lists server's probe results, oldest first. Unknown results say nothing
@@ -1134,16 +1263,24 @@ func (e *evaluation) looking() bool {
 }
 
 // near lists the servers that get close heartbeats for this slot: what it serves, and, while it is
-// looking, the top few it could use. A slot on Direct or Block has none.
+// looking, the top few it could use and its election's ballot. A slot on Direct or Block has none.
 func (e *evaluation) near() []domain.ServerRef {
 	var out []domain.ServerRef
 	if server, serving := e.memory.Selection.Server(); serving {
 		out = append(out, server)
 	}
 	if e.looking() {
-		for _, l := range e.closest() {
-			if !slices.Contains(out, l.Ref) {
-				out = append(out, l.Ref)
+		refs := refsOf(e.closest())
+		if e.memory.Election != nil {
+			for _, ref := range e.memory.Election.Ballot {
+				if l, ok := e.pool.member(ref.Lineage); ok && l.Ref == ref {
+					refs = append(refs, ref)
+				}
+			}
+		}
+		for _, ref := range refs {
+			if !slices.Contains(out, ref) {
+				out = append(out, ref)
 			}
 		}
 	}

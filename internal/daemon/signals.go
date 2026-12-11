@@ -58,6 +58,7 @@ const (
 	counterStreak        = 3                // Samples of uplink without downlink before suspicion, 15 s at 5 s each.
 	testRouteWait        = 15 * time.Second // How long a Test waits for the route the core is given for it.
 	rivalRouteWait       = 10 * time.Second // How long a comparison waits for the routes of all its rivals.
+	failureRouteWait     = 3 * time.Second  // How long a failure's round waits for them, so a widened round asks every corner it named.
 	discoverySpare       = 2                // Workers first checks leave to UDP checks and checks of servers already probed.
 )
 
@@ -555,11 +556,16 @@ func (s *signalLoop) admit(p path, now time.Time) []*roundJob {
 
 // askable holds a round until one of its rivals has a route, since with none it could only come back
 // inconclusive. A rival that just rotated gets its route once the core has judged it, and the
-// campaign's Expiry bounds the wait. A comparison can afford to wait a moment for all of them, so the
-// rival the window mounts only for it is measured with the rest.
+// campaign's Expiry bounds the wait. Each round first waits a moment for all of them, so a rival the
+// window mounts only for it is measured with the rest: a comparison rivalRouteWait, a failure
+// failureRouteWait. One still unrouted after that is left out of the round unasked.
 func (s *signalLoop) askable(q roundRequest, now time.Time) bool {
 	missing := func(ref domain.ServerRef) bool { _, routed := s.routes[ref]; return !routed }
-	if q.Path == improvePath && now.Sub(q.Due) < rivalRouteWait {
+	wait := failureRouteWait
+	if q.Path == improvePath {
+		wait = rivalRouteWait
+	}
+	if now.Sub(q.Due) < wait {
 		return !slices.ContainsFunc(q.Rivals, missing)
 	}
 	return len(q.Rivals) == 0 || slices.ContainsFunc(q.Rivals, func(ref domain.ServerRef) bool { return !missing(ref) })
@@ -805,7 +811,7 @@ func (s *signalLoop) startRound(ctx context.Context, wg *sync.WaitGroup, p path,
 				if route, ok := routes[ref]; ok {
 					signals[i] = s.probe(deadline, route, target, domain.Confirmation, wan)
 				} else {
-					signals[i] = domain.Signal{Stamp: domain.Stamp{Epoch: epoch, At: s.now()}, Server: ref, Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Target: target.ID}
+					signals[i] = domain.Signal{Stamp: domain.Stamp{Epoch: epoch, At: s.now()}, Server: ref, Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Target: target.ID, Unasked: true}
 				}
 			})
 		}
@@ -902,6 +908,10 @@ func (s *signalLoop) accepted(signals []domain.Signal) []domain.Signal {
 	out := signals[:0:0]
 	for _, sig := range signals {
 		if sig.Stamp.Epoch != s.plan.Topology.Epoch {
+			continue
+		}
+		if sig.Unasked {
+			out = append(out, sig) // Its round's answer that it wasn't asked: nothing was measured.
 			continue
 		}
 		if sig.Purpose == domain.UDPCheck {

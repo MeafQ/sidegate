@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,7 +51,15 @@ func deadExit(context.Context, string, string) (net.Conn, error) {
 	return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
 }
 
-func exitsOf(dials ...Dial) Exits { return func() []Dial { return dials } }
+func exitsOf(dials ...Dial) Exits {
+	return func() []Exit {
+		out := make([]Exit, 0, len(dials))
+		for _, d := range dials {
+			out = append(out, Exit{Dial: d})
+		}
+		return out
+	}
+}
 
 // viaClient is NewClient's, trusting httptest's certificate, whose direct WAN dials as direct does.
 func viaClient(t *testing.T, direct func(ctx context.Context, network, address string) (net.Conn, error), exits Exits) *Client {
@@ -337,6 +346,34 @@ func TestAStoppedCoreKeepsTheDirectFailure(t *testing.T) {
 	third := &exitTo{srv: srv}
 	if code := viaClient(t, failing(syscall.ECONNRESET), exitsOf(deadExit, deadExit, third.dial)).Try(context.Background(), get(secretURL, nil)); code != FailNetwork || len(third.asked()) != 0 {
 		t.Errorf("a third exit: code %q, asked %v", code, third.asked())
+	}
+}
+
+// An exit a fetch got no answer through says so to whoever chose it once the next exit got the host's
+// answer. When no path answered, the host may be the one down, so no exit says anything. One that
+// answered, and one whose guard refused the host, says nothing.
+func TestAnExitThatGaveNoAnswerSaysSo(t *testing.T) {
+	srv := answering("servers")
+	defer srv.Close()
+	var unanswered []int
+	told := func(i int, dial Dial) Exit {
+		return Exit{Dial: dial, Unanswered: func() { unanswered = append(unanswered, i) }}
+	}
+	alive := &exitTo{srv: srv}
+	client := viaClient(t, failing(syscall.ECONNRESET), func() []Exit { return []Exit{told(1, deadExit), told(2, alive.dial)} })
+	if code := client.Try(context.Background(), get(secretURL, nil)); code != "" || !slices.Equal(unanswered, []int{1}) {
+		t.Fatalf("code %q, unanswered %v, want the dead first exit alone", code, unanswered)
+	}
+	unanswered = nil
+	client = viaClient(t, failing(syscall.ECONNRESET), func() []Exit { return []Exit{told(1, deadExit), told(2, deadExit)} })
+	if code := client.Try(context.Background(), get(secretURL, nil)); code != FailNetwork || len(unanswered) != 0 {
+		t.Fatalf("code %q, unanswered %v, want none when no path answered", code, unanswered)
+	}
+	unanswered = nil
+	lan := &exitTo{srv: srv}
+	client = viaClient(t, failing(syscall.ECONNRESET), func() []Exit { return []Exit{told(1, lan.dial)} })
+	if code := client.Try(context.Background(), get("https://10.0.0.1/x", nil)); code != FailNetwork || len(unanswered) != 0 {
+		t.Fatalf("a refused host: code %q, unanswered %v", code, unanswered)
 	}
 }
 

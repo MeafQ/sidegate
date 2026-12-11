@@ -471,15 +471,13 @@ func amongOf[T comparable, W any](dto AmongDTO[W], parse func(W) (T, error)) (do
 func identity[T any](v T) (T, error) { return v, nil }
 
 func protocolOf(name string) (domain.Protocol, error) {
-	for p, n := range protocolNames {
-		if n == name {
-			return p, nil
-		}
+	if p, ok := domain.ProtocolNamed(name); ok {
+		return p, nil
 	}
 	return 0, fmt.Errorf("%q is not a protocol", name)
 }
 
-func protocolName(p domain.Protocol) string { return protocolNames[p] }
+func protocolName(p domain.Protocol) string { return p.String() }
 
 // MembersDTO is schema.ts's Members.
 type MembersDTO struct {
@@ -1009,11 +1007,6 @@ type ServerPage struct {
 
 var presenceNames = map[domain.Presence]string{domain.Present: "present", domain.Missing: "missing", domain.Tombstone: "tombstone"}
 
-var protocolNames = map[domain.Protocol]string{domain.VLESS: "vless", domain.VMess: "vmess", domain.Trojan: "trojan", domain.Shadowsocks: "shadowsocks",
-	domain.SOCKS: "socks", domain.HTTPConnect: "http", domain.Hysteria2: "hysteria2"}
-
-var transportNames = map[domain.TransportKind]string{domain.TCP: "tcp", domain.WebSocket: "ws", domain.GRPC: "grpc", domain.XHTTP: "xhttp", domain.Hysteria: "hysteria", domain.HTTPUpgrade: "httpupgrade"}
-
 var countrySources = map[domain.CountrySource]string{domain.CountryUnknown: "unknown", domain.CountryRule: "rule", domain.CountryTagFlag: "tagFlag",
 	domain.CountryConfigFlag: "configFlag"}
 
@@ -1151,7 +1144,7 @@ func serverView(l domain.Lineage) ServerView {
 		view.MissingSince = &since
 	}
 	kind := l.Server.Kind()
-	view.Protocol, view.Transport = protocolNames[kind.Protocol], transportNames[kind.Transport]
+	view.Protocol, view.Transport = kind.Protocol.String(), kind.Transport.String()
 	return view
 }
 

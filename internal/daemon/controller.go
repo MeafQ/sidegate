@@ -175,7 +175,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		rules = append(rules, catalogue.CountryRule{Regex: r.Regex, Country: r.Country})
 	}
 	exits := newFetchExits(b.RunDir)
-	fetcher, err := catalogue.NewFetcher(catalogue.DefaultLimits(), catalogue.CountryPolicy{LabelRules: rules}, exits.dials)
+	fetcher, err := catalogue.NewFetcher(catalogue.DefaultLimits(), catalogue.CountryPolicy{LabelRules: rules}, exits.exits)
 	if err != nil {
 		writer.Close()
 		reader.Close()
@@ -185,7 +185,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	}
 	a := &App{
 		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
-		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.dials), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
+		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
 		loop:   newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
@@ -339,7 +339,7 @@ func (a *App) SetPage(page fs.FS) { a.page = page }
 // SetBuild says what this build was linked as: its version, which api/session answers, and where a
 // release updates from, with the installer its updates and put-backs ask. A nil installer takes no update.
 func (a *App) SetBuild(build Build, installer Installer) {
-	a.updates = newUpdater(a.bootstrap.DataDir, build, a.release, installer, a.exits.dials)
+	a.updates = newUpdater(a.bootstrap.DataDir, build, a.release, installer, a.exits.exits)
 }
 
 // Snapshot returns the latest published view, which the controller replaced after its
@@ -583,7 +583,8 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		m.Campaigns = c.lives << 16
 		state.owners[o] = m
 	}
-	c.evidence.book.records = state.records
+	c.evidence.book.load(state.records)
+	c.evidence.book.fates = indexFates(recovered.catalogue.All())
 	c.evidence.rankAs(state.ranking, targets)
 	for id, source := range state.sources {
 		if _, remote := source.Origin.Remote(); remote {
@@ -740,7 +741,7 @@ func (c *controller) present(ctx context.Context, now time.Time) error {
 
 // upkeep is the rest of settle, which no view at a command's revision waits for.
 func (c *controller) upkeep(ctx context.Context, now time.Time) error {
-	c.pickExits() // Before the plan, which pins them.
+	c.pickExits(now) // Before the plan, which pins them.
 	if err := c.sendPlans(ctx); err != nil {
 		return err
 	}
@@ -846,6 +847,7 @@ type routedSwitch struct {
 // with no switch. The records a crash mustn't lose go in the same commit, so a move keeps its incident. One switch moves every route that was on the owner's selection. A route that came to
 // the owner on another selection takes the owner's in a switch of its own.
 func (c *controller) evaluate(ctx context.Context, now time.Time) error {
+	c.believe(now)
 	var tx transaction
 	var events []routedSwitch
 	for _, f := range followings(c.state.slots, c.world.routes) {
@@ -932,7 +934,7 @@ func (c *controller) chargeMove(from domain.Selection, p proposal, now time.Time
 	}
 	switch p.Reason {
 	case domain.FailureMove:
-		c.evidence.book.charge(left.Lineage, firstFailed(p.Evidence, left.Lineage, now))
+		c.evidence.book.charge(left.Lineage, firstFailed(p.Evidence, left.Lineage, now), now)
 	case domain.SlownessMove:
 		c.evidence.book.slow(left.Lineage, now)
 	}
@@ -1090,6 +1092,7 @@ func replace[T any](ch chan T, value T) {
 
 // nextPlan brings the window to now and plans from it.
 func (c *controller) nextPlan() (gateway.Plan, string, error) {
+	c.believe(c.now())
 	c.turnWindow()
 	return c.desired()
 }
@@ -1284,6 +1287,7 @@ func (c *controller) observation() (observationPlan, string) {
 		}
 	}
 	probes := planProbes(c.evaluations(now))
+	exitBeats(&probes, c.exits.refs, slices.SortedFunc(mapKeys(c.exits.doubted), compareRefs), p.Serving)
 	p.Beats, p.Checks, p.Rounds, p.UDPRivals = probes.Beats, probes.Checks, probes.Rounds, probes.UDPRivals
 	if len(c.world.probes) > maxProbeRoutes {
 		unmounted := func(ref domain.ServerRef) bool {

@@ -12,6 +12,7 @@ const (
 	watchClosed = 4 // Top members of a closed or leaving slot that get close heartbeats.
 
 	failureRounds, failureRivals = 2, 3
+	widenRivals                  = 7 // Rivals of a failure round after one in which everything failed, one of each source and wire together first.
 	campaignRounds               = 5 // Rivals taking turns to pass never give one two wins.
 	udpBrokenAfter               = 3 // Failed UDP checks in a row that mark a server broken.
 
@@ -33,7 +34,6 @@ type timings struct {
 	WANTTL            time.Duration // How long a baseline vouches for the WAN.
 	QuietAfter        time.Duration // After a campaign a slow heartbeat started that moved nothing: no further slow trigger.
 	PassiveQuiet      time.Duration // After a failure campaign that moved nothing: no campaign from a passive suspicion.
-	SettleFor         time.Duration // A closed slot waits this long for the other routed servers' first results.
 	RecoverStable     time.Duration // The first wait for a slot's last server after it closed the slot.
 	RecoverBackoffMax time.Duration // The longest a slot's last server waits after closing it again.
 	StableServing     time.Duration // Serving this long forgives earlier closures.
@@ -43,7 +43,7 @@ type timings struct {
 func defaultTimings() timings {
 	return timings{
 		FailureSpacing: time.Second, FailureExpiry: 30 * time.Second, CompareEvery: compareEvery, Handover: 30 * time.Second,
-		WANTTL: 3 * baselineEvery, QuietAfter: 30 * time.Second, PassiveQuiet: 2 * time.Minute, SettleFor: 8 * time.Second,
+		WANTTL: 3 * baselineEvery, QuietAfter: 30 * time.Second, PassiveQuiet: 2 * time.Minute,
 		RecoverStable: 30 * time.Second, RecoverBackoffMax: 5 * time.Minute, StableServing: 10 * time.Minute, UDPCheckEvery: 5 * time.Minute,
 	}
 }
@@ -59,7 +59,7 @@ func (t timings) rule(p path) pathRule {
 func (t *timings) byName() map[string]*time.Duration {
 	return map[string]*time.Duration{
 		"failureSpacing": &t.FailureSpacing, "failureExpiry": &t.FailureExpiry, "compareEvery": &t.CompareEvery, "handover": &t.Handover,
-		"wanTTL": &t.WANTTL, "quietAfter": &t.QuietAfter, "passiveQuiet": &t.PassiveQuiet, "settleFor": &t.SettleFor,
+		"wanTTL": &t.WANTTL, "quietAfter": &t.QuietAfter, "passiveQuiet": &t.PassiveQuiet,
 		"recoverStable": &t.RecoverStable, "recoverBackoffMax": &t.RecoverBackoffMax, "stableServing": &t.StableServing, "udpCheckEvery": &t.UDPCheckEvery,
 	}
 }

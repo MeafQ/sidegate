@@ -302,8 +302,26 @@ func TestAProbeUnderOneKeyAnswersOnce(t *testing.T) {
 	}
 }
 
+// lockedLog is a log the controller's goroutine writes while a test reads it.
+type lockedLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
 func TestNoSecretReachesAnAnswerOrALog(t *testing.T) {
-	var logs bytes.Buffer
+	var logs lockedLog
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	h, server := newPageDaemon(t)

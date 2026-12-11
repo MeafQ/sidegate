@@ -20,12 +20,12 @@ func loadTimings(t *testing.T, timingsJSON string) (timings, error) {
 }
 
 func TestBootstrapOverridesSingleTimings(t *testing.T) {
-	got, err := loadTimings(t, `{"handover": "60s", "settleFor": "1500ms"}`)
+	got, err := loadTimings(t, `{"handover": "60s", "passiveQuiet": "1500ms"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := defaultTimings()
-	want.Handover, want.SettleFor = time.Minute, 1500*time.Millisecond
+	want.Handover, want.PassiveQuiet = time.Minute, 1500*time.Millisecond
 	if got != want {
 		t.Fatalf("timings %+v, want %+v", got, want)
 	}

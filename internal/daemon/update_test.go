@@ -1010,10 +1010,14 @@ func (e *releaseExit) asked() []string {
 
 // viaRelease is s's source by the name GitHub has, whose direct WAN dials as direct does, falling back
 // through exits.
-func viaRelease(s *releaseServer, direct func(context.Context, string, string) (net.Conn, error), exits ...fetch.Dial) releaseSource {
+func viaRelease(s *releaseServer, direct func(context.Context, string, string) (net.Conn, error), dials ...fetch.Dial) releaseSource {
 	roots := x509.NewCertPool()
 	roots.AddCert(s.Certificate())
-	source := newReleaseSource("https://releases.example.com/OWNER/sidegate/releases", roots, func() []fetch.Dial { return exits })
+	var exits []fetch.Exit
+	for _, d := range dials {
+		exits = append(exits, fetch.Exit{Dial: d})
+	}
+	source := newReleaseSource("https://releases.example.com/OWNER/sidegate/releases", roots, func() []fetch.Exit { return exits })
 	source.client.Direct().Transport.(*http.Transport).DialContext = direct
 	return source
 }
@@ -1139,8 +1143,8 @@ func TestTheManifestWaitsLongerOnlyWithAnExit(t *testing.T) {
 		want  time.Duration
 	}{
 		"nil":  {nil, 15 * time.Second},
-		"none": {func() []fetch.Dial { return nil }, 15 * time.Second},
-		"one":  {func() []fetch.Dial { return []fetch.Dial{resetWAN} }, 30 * time.Second},
+		"none": {func() []fetch.Exit { return nil }, 15 * time.Second},
+		"one":  {func() []fetch.Exit { return []fetch.Exit{{Dial: resetWAN}} }, 30 * time.Second},
 	} {
 		if got := newReleaseSource("https://releases.example.com", nil, c.exits).manifestTime(); got != c.want {
 			t.Errorf("%s: %v", name, got)
