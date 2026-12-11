@@ -183,7 +183,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
             <span aria-hidden data-inline-links className="flex min-w-0 items-center">
               {lead.map((u, i) => (
                 <span key={usageKey(u, i)} data-inline-item data-use={u.kind}
-                  className={cn("inline-flex min-w-0 items-center", i === 0 ? "shrink" : "shrink-0", i > 0 && (dense ? DENSE_DOT : RUN_DOT))}>
+                  className={cn("inline-flex min-w-0 items-center overflow-hidden", i === 0 ? "shrink" : "shrink-0", i > 0 && (dense ? DENSE_DOT : RUN_DOT))}>
                   <span className={cn("inline-flex min-w-0 items-center gap-1.5", u.kind === "route" && u.wins === true && "font-medium", u.kind === "route" && u.wins === false && "text-muted-foreground")}>
                     <UseMark use={u} aligned={false} />
                     <span className="min-w-0 truncate">{u.name}</span>
@@ -339,7 +339,7 @@ export function UsedBy({ uses, labelled = false, wrap = false, dense = false, on
   return (
     <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-center gap-x-2", !dense && "pointer-coarse:pt-1.5", className)}>
       <UsedByLabel />
-      {run("flex-1")}
+      {run("min-w-16 flex-1")}
     </div>
   )
 }

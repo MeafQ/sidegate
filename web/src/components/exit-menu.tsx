@@ -26,11 +26,11 @@ import { multiHomes } from "@/lib/sections"
 import { cn } from "@/lib/utils"
 
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
- * One width per column, so groups and servers line up. In the menu a phone gets, Ping is the p50 alone, as the table's is on a
- * phone, so a name keeps at least 182px of a 358px menu. Stability is wider where its header has room for its ⓘ. */
-const COL = { ping: "w-24 @max-[24rem]/menu:w-12", stability: "w-26 @max-[24rem]/menu:w-22" }
-const PING_WIDE = "@max-[24rem]/menu:hidden"
-const CELLS = "flex shrink-0 items-center justify-end text-right whitespace-nowrap tabular-nums [&>span]:shrink-0"
+ * One width per column, so groups and servers line up. In the menu a phone gets (< 26rem), Ping is the p50 alone, as the table's
+ * is on a phone, so a name keeps room and localized Ping/Stability headers never collide. Stability is wider where its header has room for its ⓘ. */
+const COL = { ping: "w-24 @max-[26rem]/menu:w-12", stability: "w-28 @max-[26rem]/menu:w-21" }
+const PING_WIDE = "@max-[26rem]/menu:hidden"
+const CELLS = "flex shrink-0 items-center justify-end gap-1.5 text-right whitespace-nowrap tabular-nums [&>span]:shrink-0"
 
 /** A section's header: its name, and Ping and Stability over their cells. A name that wraps keeps them on its last line. Stability's
  * card, as every option's, opens beside its own trigger, and flips to its left where the screen has no room on its right. */
@@ -43,7 +43,7 @@ function Head({ title }: { title: ReactNode }) {
         <span className={COL.ping}>{t("server.col.ping")}</span>
         <span className={cn(COL.stability, "flex justify-end")}>
           <Fact lines={stabilityHeader()} label={stabilityLabel} side="right" tabIndex={-1} className="-my-1.5 flex-row items-center gap-1">
-            {stabilityLabel}<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[24rem]/menu:hidden" />
+            {stabilityLabel}<InfoIcon aria-hidden className="text-muted-foreground/70 size-3 shrink-0 @max-[26rem]/menu:hidden" />
           </Fact>
         </span>
       </span>
@@ -469,7 +469,7 @@ function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string |
       <Quiet className="shrink-0">{label}</Quiet>
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={label} value={String(hold)} className="w-fit shrink-0"
         onValueChange={(value) => { const h = HOLDS.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
-        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
+        {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:h-9 pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
       {hint && <Quiet className="min-w-0 flex-1 truncate @max-[24rem]/menu:basis-full" title={hint}>{hint}</Quiet>}
     </div>

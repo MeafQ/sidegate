@@ -84,6 +84,37 @@ func TestThePageIsBuiltForTheBasePath(t *testing.T) {
 	}
 }
 
+func TestPageServesPWAManifestAndIconsWithExplicitContentTypes(t *testing.T) {
+	h, _ := newPageDaemon(t)
+	app, _ := h.current()
+	app.proof = []byte("proof")
+	fsys := fstest.MapFS{
+		"index.html":           {Data: []byte("<!doctype html>")},
+		"manifest.webmanifest": {Data: []byte(`{"name":"sidegate"}`)},
+		"apple-touch-icon.png": {Data: []byte("\x89PNG")},
+	}
+	handler := app.Handler(fsys)
+	for _, tc := range []struct {
+		path, wantType string
+	}{
+		{"manifest.webmanifest", "application/manifest+json"},
+		{"apple-touch-icon.png", "image/png"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, DefaultBasePath+tc.path, nil)
+		req.Header.Set(ProofHeader, "proof")
+		req.Header.Set(AuthHeader, "200")
+		req.Header.Set(RoleHeader, "owner")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status %d", tc.path, rec.Code)
+		}
+		if got := rec.Header().Get("Content-Type"); got != tc.wantType {
+			t.Errorf("%s: Content-Type = %q, want %q", tc.path, got, tc.wantType)
+		}
+	}
+}
+
 func TestHandlerRefusesARequestNginxDidNotVouchFor(t *testing.T) {
 	h, _ := newPageDaemon(t)
 	app, _ := h.current()

@@ -132,7 +132,7 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
           <div className="bg-muted/50 mx-(--card-spacing) flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
             <VersionLine running={version} next={to.version} heard={t("update.newerSr")} />
             {to.notes && (
-              <Button asChild size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 h-6 px-1.5 text-xs">
+              <Button asChild size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 px-1.5">
                 <ExternalLink href={to.notes} label={t("update.releaseNotesFor", { version: to.version })}>{t("update.releaseNotes")}</ExternalLink>
               </Button>
             )}

@@ -265,8 +265,8 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
           <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5">{text === "" ? <NoMatch title={t("lists.noTags")} /> : <NoMatch onClear={() => setSearch("")} />}</div>
         ) : (
           <div data-slot="tags-frame" className="max-h-80 overflow-y-auto rounded-lg border">
-            <Table className="table-fixed">
-              <colgroup><col /><col className="w-20 @row/main:w-28" /><col className="w-[28%] @row/main:w-[32%]" /></colgroup>
+            <Table className="@row/main:table-fixed">
+              <colgroup className="hidden @row/main:table-column-group"><col /><col className="w-28" /><col className="w-[32%]" /></colgroup>
               <TableHeader className="bg-background sticky top-0 z-10"><TableRow><TableHead>{t("lists.col.tag")}</TableHead><TableHead className="text-right">{t("lists.entries")}</TableHead><TableHead>{t("entity.usedBy")}</TableHead></TableRow></TableHeader>
               <TableBody>
                 {shown.map((tag) => (
@@ -277,10 +277,10 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
                         {tag.failure !== null && <Flag tone={sliceTone(tag)}>{sliceFailureWords(tag.failure)}</Flag>}
                       </span>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
+                    <TableCell className="text-right whitespace-normal tabular-nums @row/main:whitespace-nowrap">
                       {tag.domains + tag.ips > 0 ? countWords(tag) : <Quiet>—</Quiet>}
                     </TableCell>
-                    <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: tag.name }, view.routes), view)} /></TableCell>
+                    <TableCell className="max-w-36 overflow-hidden whitespace-normal @row/main:max-w-none"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: tag.name }, view.routes), view)} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -310,8 +310,8 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
         <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch title={t("lists.noRulesetsYet")} /></div>
       ) : (
         <div className="overflow-hidden rounded-lg border">
-          <Table className="table-fixed">
-            <colgroup><col /><col className="w-24 @row/main:w-36" /><col className="w-[26%] @row/main:w-[32%]" /></colgroup>
+          <Table className="@row/main:table-fixed">
+            <colgroup className="hidden @row/main:table-column-group"><col /><col className="w-36" /><col className="w-[32%]" /></colgroup>
             <TableHeader><TableRow><TableHead>{t("lists.col.ruleset")}</TableHead><TableHead className="text-right">{t("lists.entries")}</TableHead><TableHead>{t("entity.usedBy")}</TableHead></TableRow></TableHeader>
             <TableBody>
               {buckets.map((b) => (
@@ -322,8 +322,8 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
                       {b.failure !== null && <Flag tone={sliceTone(b)}>{sliceFailureWords(b.failure)}</Flag>}
                     </span>
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{bucketWords(b)}</TableCell>
-                  <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: b.slice }, view.routes), view)} /></TableCell>
+                  <TableCell className="text-right whitespace-normal tabular-nums @row/main:whitespace-nowrap">{bucketWords(b)}</TableCell>
+                  <TableCell className="max-w-36 overflow-hidden whitespace-normal @row/main:max-w-none"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: b.slice }, view.routes), view)} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>

@@ -29,14 +29,9 @@ export const BLOCK_GAP = "gap-(--page-y)"
  * heading's controls reach 8px past their line (`tap`), so what is under it stands that far below. */
 export const HEADING_STACK = "flex min-w-0 flex-col gap-1 pointer-coarse:gap-2.5"
 
-/** A toolbar's own fields under a finger: its default-sized selects, buttons and toggles, a button that opens a popover too, stand 36px tall,
- * the field size its search (`SearchField`) owns, while what they hold and its smaller controls, its icon buttons, keep theirs. A
- * filter's chips are fields of their own (`FilterLine`). Only its direct children grow. */
-export const TOOLBAR_FIELDS = "pointer-coarse:*:data-[slot=select-trigger]:data-[size=default]:h-field pointer-coarse:*:data-[slot=button]:data-[size=default]:h-field pointer-coarse:*:data-[slot=popover-trigger]:data-[size=default]:h-field pointer-coarse:*:data-[slot=toggle]:data-[size=default]:h-field"
-
 /** A list page's first row: its filters, exactly as tall as their controls. */
 export function Toolbar({ className, ...props }: ComponentProps<"div">) {
-  return <div {...props} className={cn("flex min-h-7 min-w-0 flex-wrap items-center gap-2", TOOLBAR_FIELDS, className)} />
+  return <div {...props} className={cn("flex min-h-7 min-w-0 flex-wrap items-center gap-2", className)} />
 }
 
 /** What a read that failed says, in the fewest words and the same words for every read: "Timeout" where no answer came, "HTTP 502"

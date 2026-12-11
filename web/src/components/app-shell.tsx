@@ -243,6 +243,8 @@ export const useNewGroup = () => useOutletContext<Shell>().newGroup
 
 /** The app's name, as its list's heading says it. */
 const APP = "sidegate"
+/** Status-bar tint for light/dark themes, matching --background in index.css. */
+const THEME_COLORS = { dark: "#0a0a0a", light: "#ffffff" } as const
 /** The page's content, where Skip to content leads. */
 const CONTENT = "main-content"
 
@@ -312,6 +314,11 @@ const TITLES: readonly [RegExp, () => string][] = [
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
 export function AppShell() {
   useLocale()
+  const { resolvedTheme } = useTheme()
+  useEffect(() => {
+    const color = resolvedTheme === "light" ? THEME_COLORS.light : THEME_COLORS.dark
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color)
+  }, [resolvedTheme])
   const { pathname, hash, search } = useLocation()
   const view = useView()
   const live = useLiveUpdates()
@@ -357,7 +364,7 @@ export function AppShell() {
   const nav = <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} /></div>
 
   return (
-    <div className="bg-sidebar text-sidebar-foreground flex h-svh overflow-hidden">
+    <div className="bg-background md:bg-sidebar text-sidebar-foreground flex h-svh overflow-hidden">
       {/* The keyboard's first stop, shown only while it has the keys: past the list, to the page. */}
       <a href={`#${CONTENT}`} className={cn(buttonVariants({ variant: "outline" }), "bg-background fixed top-2 left-2 z-50 transition-none not-focus:sr-only")}
         onClick={(e) => { e.preventDefault(); skipToContent() }}>{t("shell.skipToContent")}</a>
@@ -365,7 +372,7 @@ export function AppShell() {
       <Sheet open={menu} onOpenChange={setMenu}>
         {/* It opens on the page it was opened over, as its link stands in the list. Closed with no other page opened, it gives the keys
             back to Menu; a page opened from it keeps the focus it takes, its heading or a new group's name. */}
-        <SheetContent ref={sheet} side="left" className="bg-sidebar w-72 p-0"
+        <SheetContent ref={sheet} side="left" className="bg-sidebar w-72 p-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]"
           onOpenAutoFocus={(e) => {
             openedOver.current = window.location.pathname
             const current = sheet.current?.querySelector<HTMLElement>("a[aria-current=page]")
@@ -388,8 +395,8 @@ export function AppShell() {
           <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav}</div>
         </SheetContent>
       </Sheet>
-      <main data-slot="main" className="@container/main bg-background text-foreground flex min-w-0 flex-1 flex-col overflow-hidden md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
-        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
+      <main data-slot="main" className="@container/main bg-background text-foreground flex min-w-0 flex-1 flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
+        <header className="flex h-[calc(--spacing(12)+env(safe-area-inset-top))] shrink-0 items-center gap-2 border-b px-4 pt-[env(safe-area-inset-top)] lg:px-6">
           {/* Folded away, the list still says its worst dot. A newer release's mark has the other
               corner, on a disc of the ground that cuts it out of the lines. */}
           <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? t("shell.menuUpdate", { version: offered.version }) : t("shell.menu")} onClick={() => setMenu(true)}>
@@ -415,7 +422,7 @@ export function AppShell() {
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
           {/* The page's insets, the shell's to set by the viewport as its own edges are: `--page-x` at its sides, `--page-y` at its top and
               bottom and between its blocks (`BLOCK_GAP`). What reaches out to the page's edges, as `DraftBar`, reads them. */}
-          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col [--page-x:--spacing(4)] [--page-y:--spacing(4)] px-(--page-x) pt-(--page-y) pb-[max(var(--page-y),var(--toast-room,0px))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:[--page-y:--spacing(6)] lg:[--page-x:--spacing(6)]", BLOCK_GAP)}>
+          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col [--page-x:--spacing(4)] [--page-y:--spacing(4)] px-(--page-x) pt-(--page-y) pb-[max(var(--page-y),var(--toast-room,0px),env(safe-area-inset-bottom))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:[--page-y:--spacing(6)] lg:[--page-x:--spacing(6)]", BLOCK_GAP)}>
             <Outlet context={{ add: adding.open, newGroup } satisfies Shell} />
           </div>
         </div>

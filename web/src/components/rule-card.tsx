@@ -125,7 +125,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
             <Tip lines={[{ words: still ? t("rule.numbered", { n }) : t("rule.dragToReorder") }]} held={isDragging ? SHUT : undefined}>
               <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={t("rule.moveRule", { name: named })}
                 aria-disabled={still || undefined}
-                className={cn("text-muted-foreground tap-none size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
+                className={cn("text-muted-foreground tap-none size-8 pointer-coarse:size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
                 <GripVerticalIcon aria-hidden />
               </Button>
             </Tip>

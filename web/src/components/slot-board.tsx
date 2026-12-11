@@ -39,10 +39,9 @@ import { boardBoxes, boardOutages, clientLine, drawnServer, exitWords, failedRea
 import { cn } from "@/lib/utils"
 
 
-/** A UniFi client tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Under a mouse it takes
- * only the header's 24px; under a finger the header is its 28px, as tall as the name's line and its field, so opening or closing
- * the field moves nothing. */
-const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 not-pointer-coarse:-my-0.5"
+/** A UniFi client tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Negative vertical margin
+ * keeps its layout height aligned with the header's name line (`24px` mouse, `32px` touch), so opening rename moves nothing. */
+const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 -my-0.5"
 
 /** A tile's header band, by what the tile is: a VPN Client's, a failed one's, one UniFi manages, or the Gateway services exit's,
  * hatched (index.css's `hatch`), and amber while it wants the owner's eye. */
@@ -267,7 +266,7 @@ function DeleteSlot({ slot, out, held }: { slot: SlotView; out: SlotOut; held: b
   }
   return (
     <>
-      <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="not-pointer-coarse:-my-0.5" onDelete={() => setQuestion({ kind: "asked" })} />
+      <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="-my-0.5" onDelete={() => setQuestion({ kind: "asked" })} />
       <AlertDialog open={question.kind !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? { kind: "asked" } : { kind: "none" }) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
@@ -507,7 +506,7 @@ function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
           aria-label={t("slots.routingStatusFor", { spoken, name: slot.name })}
           onPointerDown={() => { openedByPointer.current = true }}
           onKeyDown={() => { openedByPointer.current = false }}
-          className="-mx-1.5 flex h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
+          className="-mx-1.5 flex h-auto pointer-coarse:h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
           {/* Visible text leads the accessible name (WCAG 2.5.3). */}
           <span aria-hidden className="contents">
             <span className="flex min-w-0 flex-1 items-center">
@@ -630,7 +629,7 @@ function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; s
       className={cn("@container/tile min-w-0 scroll-mt-4 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring", TILE_CARD, failed && "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]")} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
       <TileHeader band={failed ? "failed" : "plain"} className="group/tile-header items-start">
-        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7"><TileDot slot={slot} servers={servers} connecting={connecting} /></span>
+        <span className="flex h-6 shrink-0 items-center pointer-coarse:h-8"><TileDot slot={slot} servers={servers} connecting={connecting} /></span>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden">
@@ -865,7 +864,7 @@ function NewSlotCard({ adding, creating, slow, taken, error, edit, cancel, creat
     <Card size="sm" className={cn("min-w-0", TILE_CARD)} role="group" aria-label={t("slots.newClient")} data-control={actions.newSlot.control} onKeyDown={onKeyDown}>
       <TileHeader band="plain">
         <RatingMark rating="none" />
-        <Input autoFocus aria-label={t("slots.newClientName")} className="h-6 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
+        <Input autoFocus aria-label={t("slots.newClientName")} className="h-6 pointer-coarse:h-8 flex-1 px-1.5 font-medium" value={adding.name} readOnly={creating} aria-invalid={error !== null || undefined} aria-describedby={error !== null ? errorId : undefined} onFocus={(e) => e.target.select()} onChange={(e) => edit({ name: e.target.value })} />
       </TileHeader>
       <div className={TILE_BODY}>
         {error !== null && <FieldError id={errorId}>{error}</FieldError>}

@@ -31,12 +31,12 @@ export type NameEditHandle = { readonly open: () => void }
 
 type Size = "h2" | "span"
 
-/** The name's line at rest and the field's, one height, so opening the field moves nothing; a finger's line is 28px. */
+/** The name's line at rest and the field's, one height, so opening the field moves nothing; under a finger 32px, matching its ✓/×. */
 const ROOT: Record<Size, string> = { h2: "text-sm pointer-coarse:text-base font-semibold", span: "font-medium" }
-const LINE: Record<Size, string> = { h2: "min-h-7", span: "min-h-6 pointer-coarse:min-h-7" }
+const LINE: Record<Size, string> = { h2: "min-h-7 pointer-coarse:min-h-8", span: "min-h-6 pointer-coarse:min-h-8" }
 const FIELD: Record<Size, string> = {
-  h2: "h-7 font-semibold text-sm pointer-coarse:text-base",
-  span: "h-6 pointer-coarse:h-7 font-medium",
+  h2: "h-7 pointer-coarse:h-8 font-semibold text-sm pointer-coarse:text-base",
+  span: "h-6 pointer-coarse:h-8 font-medium",
 }
 /** The name's button: the muted ground under the pointer past its words' inset, as a ghost button's, and a control's focus ring. While
  * another write is out it dims as a disabled button does, and while its own rename is out it spins. */

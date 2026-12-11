@@ -9,7 +9,6 @@ import { useRef, type ComponentProps, type ReactElement, type ReactNode, type Re
 import { SearchIcon, XIcon } from "lucide-react"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { t } from "@/lib/i18n"
-import { cn } from "@/lib/utils"
 
 type Props = Omit<ComponentProps<"input">, "ref" | "type" | "value" | "onChange" | "onKeyDown" | "className" | "disabled" | "placeholder"> & {
   value: string
@@ -49,7 +48,7 @@ export function SearchField({ value, onValueChange, onClear, hasValue, icon = <S
   const held = hasValue ?? value !== ""
 
   return (
-    <InputGroup data-disabled={disabled ? "true" : undefined} className={cn("h-7 pointer-coarse:h-field", className)}>
+    <InputGroup data-disabled={disabled ? "true" : undefined} className={className}>
       <InputGroupAddon aria-hidden>{icon}</InputGroupAddon>
       {renderInput(
         <InputGroupInput {...props} ref={point} className="h-full" type="text" autoComplete="off" spellCheck={false} aria-label={label}

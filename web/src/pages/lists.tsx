@@ -332,7 +332,7 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3 transition-colors", open && row.found === null && "bg-muted/30 dark:bg-muted/20 border-foreground/15", CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount alignCount />
             <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-              {uses.length > 0 && <UsedBy labelled dense uses={uses} className="min-w-0 flex-1 basis-32" />}
+              {uses.length > 0 && <UsedBy labelled dense uses={uses} className="max-w-full flex-1 basis-28" />}
               <span className="ml-auto flex shrink-0 items-center"><RowActions list={row.list} onDelete={opens.onDelete} /></span>
             </div>
             {open && <div data-slot="card-detail" className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}

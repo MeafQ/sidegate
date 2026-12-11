@@ -1286,7 +1286,15 @@ func (w *web) parseText(text string) (catalogue.Document, *Answer) {
 	return catalogue.Document{}, answerOf(http.StatusUnprocessableEntity, body)
 }
 
-var pageTypes = map[string]string{".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8"}
+var pageTypes = map[string]string{
+	".js":          "text/javascript",
+	".css":         "text/css",
+	".svg":         "image/svg+xml",
+	".png":         "image/png",
+	".webmanifest": "application/manifest+json",
+	".woff2":       "font/woff2",
+	".html":        "text/html; charset=utf-8",
+}
 
 // page serves a built file, or index.html for a deep link. Vite hashes everything under
 // assets/, so those files can be kept for good and only index.html must stay fresh.

@@ -103,7 +103,7 @@ function SetEditor({ field, search, setSearch }: { field: Extract<FilterField, {
           {visiblePresets.map((preset) => {
             const active = hasRegion(field.value.values, preset)
             return (
-              <Button key={preset.label} type="button" size="xs" variant={active ? "secondary" : "outline"} aria-pressed={active} className={cn("h-6 px-2 text-xs font-normal", active && "border-foreground/20 font-medium")}
+              <Button key={preset.label} type="button" size="sm" variant={active ? "secondary" : "outline"} aria-pressed={active} className={cn("font-normal", active && "border-foreground/20 font-medium")}
                 onClick={() => field.onChange({ ...field.value, values: toggleRegion(field.value.values, preset) })}>{preset.label}</Button>
             )
           })}
@@ -142,7 +142,7 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
         <ToggleGroupItem value="include">{SIDE_WORDS.include}</ToggleGroupItem>
         <ToggleGroupItem value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
       </ToggleGroup>
-      <Input data-picker-focus className="h-7 font-mono" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder={t("filter.placeholderRegex")} spellCheck={false}
+      <Input data-picker-focus className="font-mono" aria-label={`${label} ${SIDE_WORDS[side]}`} placeholder={t("filter.placeholderRegex")} spellCheck={false}
         aria-invalid={field.refusal ? true : undefined} aria-describedby={field.refusal ? `${field.key}-refused` : undefined}
         value={value[side]} onChange={(e) => onChange({ ...value, [side]: e.target.value })} />
       {field.refusal && <FieldError id={`${field.key}-refused`} className="-mt-1">{field.refusal}</FieldError>}
@@ -303,12 +303,12 @@ export function FilterLine({ search, fields, end, filterRef }: { search: ReactNo
         return (
           <ButtonGroup key={chip.id} className="max-w-full min-w-0" onFocus={() => { keyed.current = chip.id }} aria-label={t("filter.chipLabel", { label: chipLabel })}>
             <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
-              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className={cn("flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal pointer-coarse:h-field", active && ACTIVE_CHIP)} aria-label={chip.field.kind === "one" ? t("filter.editChipOneLabel", { label: chipLabel, value: oneDrawing(chip.field).words }) : t("filter.editChipLabel", { label: chipLabel })}>
+              <Button data-chip-edit variant="outline" aria-invalid={refused} disabled={chip.field.held} className={cn("flex max-w-80 min-w-0 shrink items-center gap-1 overflow-hidden font-normal", active && ACTIVE_CHIP)} aria-label={chip.field.kind === "one" ? t("filter.editChipOneLabel", { label: chipLabel, value: oneDrawing(chip.field).words }) : t("filter.editChipLabel", { label: chipLabel })}>
                 <span className="flex min-w-0 items-center gap-1 truncate">{readout(chip.field, chip.side)}</span>
               </Button>
             </EditorPopover>
             {/* Joined to its chip: on touch its hit area grows up and down, never into the chip's. */}
-            <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className={cn("shrink-0 pointer-coarse:size-field pointer-coarse:after:inset-x-0", active && ACTIVE_CHIP)} aria-label={t("filter.removeChipLabel", { label: chipLabel })} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
+            <Button variant="outline" size="icon" aria-invalid={refused} disabled={chip.field.held} className={cn("shrink-0 pointer-coarse:after:inset-x-0", active && ACTIVE_CHIP)} aria-label={t("filter.removeChipLabel", { label: chipLabel })} onClick={() => { cleared(chip); setEditing(null) }}><XIcon /></Button>
           </ButtonGroup>
         )
       })}

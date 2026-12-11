@@ -1,7 +1,7 @@
 // End-to-end checks for EN/RU language toggle, browser locale detection, live switching, and Russian layout fit.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, server, slotView, source } from "./fake-daemon.mjs"
+import { groupView, homeLibrary, library, server, slotView, source } from "./fake-daemon.mjs"
 import { daemon, open, rowOf, servePage, until } from "./page-harness.mjs"
 
 servePage()
@@ -140,6 +140,70 @@ describe("EN/RU localization and header polish", () => {
       }
     } finally {
       await close()
+    }
+  })
+
+  test("PWA assets serve cleanly, theme-color tracks light/dark, and mobile touch controls keep uniform height with unclipped Russian layouts", async () => {
+    const home = homeLibrary()
+    daemon.set({
+      ...library([...home.lists.values()], [...home.routes.values()]),
+      catalogue: [
+        server("de", "Финляндия | TCP", "FI", 76, { source: "acme" }),
+        server("nl", "Нидерланды", "NL", 85, { source: "acme" }),
+      ],
+      sources: new Map([["acme", { ...source(2), id: "acme", name: "LastdepVPN", order: ["de", "nl"] }]]),
+      groups: new Map([["def", { ...groupView("def", 1, { name: "Default", members: { sources: { not: false, values: [] }, countries: { not: false, values: [] }, protocols: { not: false, values: [] }, include: "", exclude: "", box: null }, ticked: [] }), resolved: ["de", "nl"], order: ["de", "nl"], firstChoice: "de" }]]),
+      slots: new Map([["eu", slotView("eu", 1, { name: "UniFi OS", exit: { kind: "group", group: "def" }, appliedServer: "de", server: "de" })]]),
+    })
+    const manifest = await fetch(daemon.url + "manifest.webmanifest")
+    assert.equal(manifest.status, 200)
+    assert.equal(manifest.headers.get("content-type"), "application/manifest+json")
+    const parsed = await manifest.json()
+    assert.equal(parsed.display, "standalone")
+    const icon = await fetch(daemon.url + "apple-touch-icon.png")
+    assert.equal(icon.status, 200)
+    assert.equal(icon.headers.get("content-type"), "image/png")
+
+    for (const [width, height] of [[390, 844], [430, 932]]) {
+      const { page, close } = await open("", { locale: "ru-RU", width, height, touch: true, theme: "dark" })
+      try {
+        await until(async () => (await page.evaluate(() => document.querySelector("meta[name=theme-color]")?.getAttribute("content"))) === "#0a0a0a", "dark theme-color")
+        const trigger = page.locator("[role=combobox]").first()
+        await trigger.waitFor()
+        await trigger.tap()
+        await page.locator("[cmdk-list]").waitFor()
+        await until(() => page.locator("[data-slot=popover-content]").evaluate((el) => el.getAnimations({ subtree: true }).length === 0), "popover zoom settles")
+        const menu = await page.evaluate(() => {
+          const trig = Math.round(document.querySelector("[role=combobox]")?.getBoundingClientRect().height ?? 0)
+          const search = Math.round(document.querySelector("[data-slot=popover-content] [data-slot=input-group]")?.getBoundingClientRect().height ?? 0)
+          const hold = Math.round(document.querySelector("[data-slot=menu-footer] [data-slot=toggle-group-item]")?.getBoundingClientRect().height ?? 0)
+          const gaps = [...document.querySelectorAll("[cmdk-group-heading]")].flatMap((h) => {
+            const spans = h.querySelectorAll("span > span > span")
+            return spans.length >= 2 ? [Math.round(spans[1].getBoundingClientRect().left - spans[0].getBoundingClientRect().right)] : []
+          })
+          return { trig, search, hold, gaps }
+        })
+        assert.ok(Math.abs(menu.trig - menu.search) <= 1, `trigger (${menu.trig}) matches search (${menu.search}) at ${width}px`)
+        assert.ok(Math.abs(menu.hold - menu.search) <= 1, `hold toggle (${menu.hold}) matches search (${menu.search}) at ${width}px`)
+        assert.ok(menu.gaps.length > 0 && menu.gaps.every((g) => g >= 6), `Ping/Stability header gap at ${width}px: ${JSON.stringify(menu.gaps)}`)
+
+        await page.goto(daemon.url + "rulesets?inspect=roscom")
+        await page.locator("[data-slot=profile]").waitFor()
+        const clipped = await page.evaluate(() =>
+          [...document.querySelectorAll("[data-slot=profile] thead th")]
+            .filter((th) => th.scrollWidth > th.clientWidth + 1)
+            .map((th) => th.textContent?.trim()),
+        )
+        assert.deepEqual(clipped, [], `expanded Russian profile headers clipped at ${width}px`)
+      } finally {
+        await close()
+      }
+    }
+    const { page: lightPage, close: closeLight } = await open("", { locale: "ru-RU", width: 390, height: 844, touch: true, theme: "light" })
+    try {
+      await until(async () => (await lightPage.evaluate(() => document.querySelector("meta[name=theme-color]")?.getAttribute("content"))) === "#ffffff", "light theme-color")
+    } finally {
+      await closeLight()
     }
   })
 })

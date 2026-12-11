@@ -4,7 +4,7 @@ import { TableBody } from "@/components/ui/table"
 import { anySet, clearFields, FilterLine, LineEnd, type FieldValue, type FilterField, type RuleKey } from "@/components/filter-chips"
 import type { Busy } from "@/components/group-form"
 import type { Exitable } from "@/components/nav"
-import { NoMatch, ReadFailed, Toolbar, TOOLBAR_FIELDS, type Read } from "@/components/page"
+import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
 import { EditServer } from "@/components/pasted-servers"
 import { SearchField } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
@@ -21,7 +21,6 @@ import { useServerIndex } from "@/lib/queries"
 import { multiHomes, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, RuleId, ServerView, SlotView, SourceView, View } from "@/lib/schema"
 import { carryExit, carryName, clientUse, defaultRoute, gatewayOn, gatewaySlot, gatewayUse, poolUse, routesOf, routeUse, ruleNumber, type Carry } from "@/lib/slots"
-import { cn } from "@/lib/utils"
 
 /** Whether an Exit is this source or group. */
 const isExit = (row: Exitable, exit: Exit) =>
@@ -278,7 +277,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           {searchField}
           {/* A source's count stands at the toolbar's end, as a group's and All servers' do, before its Add. */}
           {ofSource && (
-            <span className={cn("ml-auto flex shrink-0 items-center gap-2", TOOLBAR_FIELDS)}>
+            <span className="ml-auto flex shrink-0 items-center gap-2">
               {(list.state === "read" || unheaded.length > 0) && (
                 <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : t("server.shownOf", { shown: shown.length, total: counted(pool.length, "server") })}
                   entries={unheaded} withConfig fix={skipped?.fix} />

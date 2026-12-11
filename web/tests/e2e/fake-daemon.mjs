@@ -824,7 +824,7 @@ export function troubledSources(at = wall()) {
   return { sources: states.map((st) => ({ ...st.source, stored: st.servers.length })), servers, refreshes, analytics, ids: states.map((st) => st.source.id) }
 }
 
-const TYPES = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".html": "text/html" }
+const TYPES = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".html": "text/html" }
 
 const noVpnClients = { known: false, limit: 8, foreign: [] }
 
