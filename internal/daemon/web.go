@@ -69,6 +69,11 @@ const (
 	enqueueLimit  = 5 * time.Second
 )
 
+// sseKeepalive is how long an idle event stream waits before writing a comment, so a
+// proxy between the page and the daemon keeps it open. Only the HTTP writer sends it:
+// App.Events stays silent when nothing changed.
+var sseKeepalive = 15 * time.Second
+
 // ChangeEvent says which reads went stale. See web/API.md.
 type ChangeEvent struct {
 	ID       Cursor                `json:"id"`
@@ -631,10 +636,18 @@ func (w *web) events(rw http.ResponseWriter, r *http.Request) {
 	io.WriteString(rw, ": connected\n\n")
 	flusher.Flush()
 	changes := w.app.Events(r.Context())
+	idle := time.NewTimer(sseKeepalive)
+	defer idle.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-idle.C:
+			if _, err := io.WriteString(rw, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+			idle.Reset(sseKeepalive)
 		case e, open := <-changes:
 			if !open {
 				return
@@ -647,6 +660,7 @@ func (w *web) events(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
+			idle.Reset(sseKeepalive)
 		}
 	}
 }

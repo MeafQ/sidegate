@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1187,5 +1189,117 @@ func TestIfMatchNamesARevisionOnlyInBothQuotes(t *testing.T) {
 		if got, refused := precondition(r); refused != nil || got != want {
 			t.Errorf("If-Match %s names %d (refused %v), want %d", header, got, refused, want)
 		}
+	}
+}
+
+// An idle event stream writes a keepalive comment so a proxy keeps it open; an event
+// restarts the wait, and a closed page ends the stream and leaves the feed.
+func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
+	saved := sseKeepalive
+	sseKeepalive = 150 * time.Millisecond
+	t.Cleanup(func() { sseKeepalive = saved })
+
+	app := &App{}
+	served := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		defer close(served)
+		(&web{app: app}).events(rw, r)
+	}))
+	t.Cleanup(server.Close)
+	before := runtime.NumGoroutine()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	type frame struct {
+		text string
+		at   time.Time
+	}
+	frames := make(chan frame, 16)
+	go func() {
+		defer close(frames)
+		reader := bufio.NewReader(resp.Body)
+		var text strings.Builder
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\n" {
+				frames <- frame{text.String(), time.Now()}
+				text.Reset()
+				continue
+			}
+			text.WriteString(line)
+		}
+	}()
+	next := func() frame {
+		t.Helper()
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatal("the stream ended")
+			}
+			return f
+		case <-time.After(5 * time.Second):
+			t.Fatal("no frame arrived")
+		}
+		return frame{}
+	}
+
+	if f := next(); f.text != ": connected\n" {
+		t.Fatalf("first frame %q", f.text)
+	}
+	if f := next(); f.text != ": keepalive\n" {
+		t.Fatalf("first idle frame %q, want a keepalive", f.text)
+	}
+	if f := next(); f.text != ": keepalive\n" {
+		t.Fatalf("second idle frame %q, want repeating keepalives", f.text)
+	}
+	for deadline := time.Now().Add(2 * time.Second); app.feed.size() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if app.feed.size() == 0 {
+		t.Fatal("the stream did not join the feed")
+	}
+	time.Sleep(sseKeepalive / 2)
+	app.feed.emit(ChangeEvent{Kind: "slot"})
+	event := next()
+	if !strings.HasPrefix(event.text, "id: 1\ndata: {") || !strings.Contains(event.text, `"kind":"slot"`) {
+		t.Fatalf("event frame %q", event.text)
+	}
+	after := next()
+	if after.text != ": keepalive\n" {
+		t.Fatalf("frame after the event %q, want a keepalive", after.text)
+	}
+	if gap := after.at.Sub(event.at); gap < sseKeepalive*3/4 {
+		t.Errorf("keepalive came %v after the event, want the wait restarted (%v)", gap, sseKeepalive)
+	}
+
+	cancel()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler did not return after the page closed")
+	}
+	for deadline := time.Now().Add(2 * time.Second); app.feed.size() != 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if app.feed.size() != 0 {
+		t.Error("the closed stream is still joined to the feed")
+	}
+	for range frames {
+	}
+	if n := settledGoroutines(before); n > before {
+		t.Errorf("goroutines grew from %d to %d", before, n)
 	}
 }

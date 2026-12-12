@@ -401,6 +401,6 @@ One rule covers groups, sources, routes and lists, and the Exit a timed switch r
 
 ## Events
 
-`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A quiet gateway sends nothing. `kind` says which reads went stale: `slot`, `switch`, `source`, `group`, `list` (a list, a feed's fetch outcome too), `route`, `builtIn`, `catalogue`, `settings`, `analytics` or `gateway` (`gateway` in `api/state`, its `osStatus` and `available` too). An unknown kind, or `resync: true`, makes the page fetch everything again.
+`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A quiet gateway sends a `: keepalive` comment every 15 s so reverse proxies and tunnels keep the stream open. `kind` says which reads went stale: `slot`, `switch`, `source`, `group`, `list` (a list, a feed's fetch outcome too), `route`, `builtIn`, `catalogue`, `settings`, `analytics` or `gateway` (`gateway` in `api/state`, its `osStatus` and `available` too). An unknown kind, or `resync: true`, makes the page fetch everything again.
 
 The page runs its own retry: every failure closes the stream, and a new one opens after a wait that doubles up to 30 s. After any failure it fetches everything again when the next connection opens, so it doesn't rely on `Last-Event-ID`.
