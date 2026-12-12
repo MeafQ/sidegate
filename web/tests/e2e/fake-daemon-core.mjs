@@ -55,6 +55,31 @@ const oneFlag = (text) => {
   const codes = new Set([...text.matchAll(/([\u{1F1E6}-\u{1F1FF}])([\u{1F1E6}-\u{1F1FF}])/gu)].map((m) => String.fromCharCode(m[1].codePointAt(0) - 0x1f1e6 + 65, m[2].codePointAt(0) - 0x1f1e6 + 65)))
   return codes.size === 1 ? [...codes][0] : null
 }
+/** Go's isoCodes, roleCodes and asWords. */
+const ISO_CODES = new Set(`AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH
+  CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU
+  GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF
+  MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS
+  RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG
+  VI VN VU WF WS YE YT ZA ZM ZW UK`.split(/\s+/))
+const ROLE_CODES = new Set(["AI", "TV", "IO", "FM", "WS", "CF", "SS", "TG"])
+const AS_WORDS = new Set(["AM", "AS", "AT", "BE", "BY", "DO", "ID", "IN", "IS", "IT", "ME", "MY", "NO", "SO", "TO"])
+/** Go's labelCode: an upper-case ISO code alone, with a number, or ahead of more of a name. */
+const labelCode = (label) => {
+  const text = (label ?? "").trim()
+  const head = text.slice(0, 2)
+  if (!/^[A-Z]{2}$/.test(head) || !ISO_CODES.has(head) || ROLE_CODES.has(head)) return null
+  const code = head === "UK" ? "GB" : head
+  const rest = text.slice(2)
+  if (rest === "" || /^[-#_. \t]*\d+$/.test(rest)) return code
+  const after = rest.replace(/^\s+/u, "")
+  if (/^[-|·:/]/u.test(after)) return /^[-|·:/]\s*\S/u.test(after) ? code : null
+  return after.length < rest.length && !AS_WORDS.has(head) ? code : null
+}
+const oneCode = (labels) => {
+  const codes = new Set(labels.map(labelCode).filter(Boolean))
+  return codes.size === 1 ? [...codes][0] : null
+}
 /** Pings that rank the six servers named after a config in neither feed nor name order. */
 const ACME_PING = { DE: 40, NL: 25, SE: 55, BG: 30, US: 120, RO: 35 }
 
@@ -74,7 +99,8 @@ const newName = (remarks, tag) => {
 /** Go's nameServers over one document, each server a list of { config, remarks, tag } places. A tag is a role when it sits on different
  * servers in different configs. A place is a home when its tag is a role, its config holds no other server, or its config is the only
  * one the server sits in. The home whose remarks, then tag, sort first names the server by the parts it has, which can be none, else
- * its most frequent tag alone. A part of flags alone is no part. Its country is the one flag its tags carry, else the home's remarks'. */
+ * its most frequent tag alone. A part of flags alone is no part. Its country is the one flag its tags carry, else the home's remarks',
+ * else the one country code its tags open with, else the home's remarks'. */
 const nameServers = (places) => {
   const holds = new Map()
   const sittings = new Map()
@@ -92,7 +118,8 @@ const nameServers = (places) => {
     const tags = list.map((p) => p.tag).filter(Boolean)
     const home = list.filter((p) => role(p.tag) || holds.get(p.config).size === 1 || configs.size === 1)
       .toSorted((a, b) => bytewise(a.remarks, b.remarks) || bytewise(a.tag, b.tag))[0]
-    const country = oneFlag(tags.join(" ")) ? { code: oneFlag(tags.join(" ")), source: "tagFlag" } : home && oneFlag(home.remarks) ? { code: oneFlag(home.remarks), source: "configFlag" } : { code: null, source: "unknown" }
+    const country = oneFlag(tags.join(" ")) ? { code: oneFlag(tags.join(" ")), source: "tagFlag" } : home && oneFlag(home.remarks) ? { code: oneFlag(home.remarks), source: "configFlag" }
+      : oneCode(tags) ? { code: oneCode(tags), source: "labelCode" } : home && labelCode(home.remarks) ? { code: labelCode(home.remarks), source: "labelCode" } : { code: null, source: "unknown" }
     if (home) return { name: newName(home.remarks, home.tag), home: home.config, country }
     return { name: tags.length > 0 ? newName("", mostFrequent(tags)) : null, home: null, country }
   })
@@ -2128,7 +2155,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const id = probe[1]
       if (!s.catalogue.some((l) => l.id === id)) return fail({ status: 404, kind: "validation", reason: "notTestable", message: "The core can't run that server, or it left its source." })
       const value = id === "l-ams" ? 111 : 222
-      return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at: now() })
+      const at = now()
+      /* As Go's: the answer comes once the server's record holds the pass, so the servers read right after show it online. */
+      s.catalogue = s.catalogue.map((l) => (l.id !== id ? l : {
+        ...l, health: { ...l.health, verdict: "succeeded", current: true, checkedAt: at, pingAt: at, lastOnlineAt: at, pingP50Ms: l.health.pingP50Ms ?? value, pingP95Ms: l.health.pingP95Ms ?? value },
+      }))
+      return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at })
     }
     /* As Go's lists: a feed's URL read before the write that needs it, refused by why it failed, and holding what the read found. */
     /** What a URL holds as the fake reads it: a code a test seeds, a profile, a bundle, or one list. */

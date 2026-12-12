@@ -27,20 +27,32 @@ function connectionAfter(c: Connection, e: FeedEvent): Connection {
 
 const STATE_HASH = hashKey(keys.state)
 
+/** How long a connected page waits on a lost feed before it shows the gateway unreachable: a phone's page shown again finds its
+ * socket gone, and the feed's try at once is back well within it. */
+export const LOST_GRACE_MS = 2_500
+
 /** The feed's connection, and Reconnect: `reconnect` tries the feed now, and `reconnecting` holds from its press until the try is
  * lost or a read of the state after it answers or fails. */
 export type LiveUpdates = { connection: Connection; reconnect: () => void; reconnecting: boolean }
 
 /** Keeps every page current from the daemon's event feed; a quiet gateway sends nothing. After a reconnect every
  * read is fetched again, since changes may have gone by unseen. A read still out from before is cancelled first: a refetch of a
- * query with nothing cached joins the request already out, whose answer may be older than the reconnect. */
+ * query with nothing cached joins the request already out, whose answer may be older than the reconnect. A connected page shows
+ * a lost feed only once it has stayed lost for LOST_GRACE_MS, unreachable since it was lost; a signed-out one at once. */
 export function useLiveUpdates(): LiveUpdates {
   const qc = useQueryClient()
   const [connection, setConnection] = useState<Connection>({ kind: "connected" })
   const [reconnecting, setReconnecting] = useState(false)
   const feed = useRef<{ reconnect: () => void } | null>(null)
   useEffect(() => {
-    const step = (e: FeedEvent) => setConnection((c) => connectionAfter(c, e))
+    /* What the page shows, and the wait on a lost feed while it still shows it connected, which the feed back or signed out ends. */
+    const live: { shown: Connection; grace?: ReturnType<typeof setTimeout> } = { shown: { kind: "connected" } }
+    const settle = () => { clearTimeout(live.grace); live.grace = undefined }
+    const step = (e: FeedEvent) => {
+      if (e.kind === "back" || e.kind === "signedOut") settle()
+      live.shown = connectionAfter(live.shown, e)
+      setConnection(live.shown)
+    }
     /* Only a read counts: a write's answer patched into the state leaves the rest of it as old as it was. A state read that fails
      * ends a Reconnect too, which leaves the page disconnected. */
     const unwatch = qc.getQueryCache().subscribe((event) => {
@@ -65,7 +77,9 @@ export function useLiveUpdates(): LiveUpdates {
       },
       lost: () => {
         setReconnecting(false)
-        step({ kind: "lost", at: new Date().toISOString() })
+        const lost: FeedEvent = { kind: "lost", at: new Date().toISOString() }
+        if (live.shown.kind !== "connected") step(lost)
+        else live.grace ??= setTimeout(() => { live.grace = undefined; step(lost) }, LOST_GRACE_MS)
       },
       signedOut: (status) => {
         setReconnecting(false)
@@ -77,20 +91,20 @@ export function useLiveUpdates(): LiveUpdates {
       },
     })
     feed.current = events
-    return () => { unwatch(); events.close(); feed.current = null }
-  }, [qc])
-  /* While signed out, signing in from another tab reconnects automatically as soon as this tab regains focus. */
-  const isSignedOut = connection.kind === "signedOut"
-  useEffect(() => {
-    if (!isSignedOut) return
-    const check = () => { if (document.visibilityState === "visible") feed.current?.reconnect() }
-    window.addEventListener("focus", check)
-    document.addEventListener("visibilitychange", check)
+    /* The page shown again tries a feed that is down at once rather than after its wait, as a phone's page reopened finds it, and
+     * a signed-out one asks the session again, so signing in from another tab reconnects. An open feed stays as it is. */
+    const wake = () => { if (document.visibilityState === "visible") events.wake() }
+    window.addEventListener("focus", wake)
+    document.addEventListener("visibilitychange", wake)
     return () => {
-      window.removeEventListener("focus", check)
-      document.removeEventListener("visibilitychange", check)
+      window.removeEventListener("focus", wake)
+      document.removeEventListener("visibilitychange", wake)
+      settle()
+      unwatch()
+      events.close()
+      feed.current = null
     }
-  }, [isSignedOut])
+  }, [qc])
   const reconnect = () => {
     if (reconnecting) return
     setReconnecting(true)

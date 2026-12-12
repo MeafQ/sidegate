@@ -181,7 +181,7 @@ describe("an unreachable gateway", () => {
       daemon.stop()
       await unreachable(page).waitFor({ timeout: 10_000 })
       const said = await unreachableSince(page)
-      /* Four failed tries in, the feed's own next one is 8 s off, and one more failure makes it 16. */
+      /* Four failed tries in, at once and then 1, 2 and 4 s apart, the feed's own next one is 8 s off. */
       await page.waitForTimeout(7500)
       const reconnect = reconnectOf(page)
       await reconnect.click()
@@ -284,6 +284,53 @@ describe("an unreachable gateway", () => {
     }
   })
 
+  test("17. a feed dropped and back at once, as a phone's page shown again finds it, never shows the banner or dims the page, and catches up", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      await until(() => daemon.sseClients() > 0, "the stream open")
+      const drawn = []
+      await page.exposeFunction("bannerDrawn", () => drawn.push(Date.now()))
+      await page.evaluate(() => new MutationObserver(() => {
+        if (document.querySelector("[data-slot=connection-banner], [data-stale]")) window.bannerDrawn()
+      }).observe(document.body, { childList: true, subtree: true, attributes: true }))
+      daemon.set({ eventsFail: 1 })
+      daemon.dropEvents()
+      daemon.renameSlot("eu", "Europe")
+      await tile(page, "Europe").waitFor()
+      await page.waitForTimeout(3000)
+      assert.deepEqual(drawn, [], "no banner and nothing dimmed while the feed came back within its wait")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. the page shown again tries a feed that is down at once, not after its wait, and leaves an open one be", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      const tries = () => daemon.log().filter((r) => r.path === BASE + "api/events").length
+      const before = tries()
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await page.waitForTimeout(500)
+      assert.equal(tries(), before, "focus leaves an open feed be")
+      daemon.stop()
+      await unreachable(page).waitFor({ timeout: 10_000 })
+      /* Tries at once, 1 s and 3 s after the drop put the next 4 s after the third. */
+      await until(() => tries() >= before + 4, "the feed's own tries", 10_000)
+      daemon.renameSlot("eu", "Europe")
+      daemon.start()
+      const shown = Date.now()
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+      await unreachable(page).waitFor({ state: "detached", timeout: 5000 })
+      assert.ok(Date.now() - shown < 3000, "back long before the feed's own next try")
+      await tile(page, "Europe").waitFor()
+    } finally {
+      daemon.start()
+      await close()
+    }
+  })
+
   test("17. a first state read asked before the stream dropped and answered after it is back clears no banner: the page reads the state again and shows the change made meanwhile", async () => {
     const { page, close } = await open("")
     try {
@@ -303,7 +350,8 @@ describe("an unreachable gateway", () => {
       await page.reload({ waitUntil: "commit" })
       await until(() => stateReads().length === 1 && daemon.sseClients() > 0, "the first state read answered by the daemon, held, and the stream open")
       const mark = unreachable(page)
-      daemon.set({ eventsFail: 1 })
+      /* Failing at once, 1 s and 3 s after the drop, the feed is still down when the page's wait on it ends. */
+      daemon.set({ eventsFail: 3 })
       daemon.dropEvents()
       await mark.waitFor({ timeout: 10_000 })
       daemon.renameSlot("eu", "Europe")

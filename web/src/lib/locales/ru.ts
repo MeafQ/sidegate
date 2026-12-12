@@ -123,6 +123,7 @@ export const ru = {
   "countrySource.rule": "По правилу",
   "countrySource.tagFlag": "По флагу в названии",
   "countrySource.configFlag": "По флагу конфига",
+  "countrySource.labelCode": "По коду страны в названии",
   "countrySource.unknown": "Неизвестно",
   "feed.unnamed": "Без названия",
   "feed.entryN": "Запись {n}",

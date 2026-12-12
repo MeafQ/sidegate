@@ -584,6 +584,17 @@ describe("the table of orderings", () => {
     assert.deepEqual(w.toasts(), ["EU · server gone"])
     assert.equal(w.said[0].toast.stays, false, "with no button it leaves by itself")
   })
+
+  test("a Test's yes is in its server's record by then: the servers and the charts are read again, and a refused Test reads nothing", async () => {
+    const w = world((d) => d.refusing.set(`api/servers/${PAR}/probe`, { status: 404, reason: "untestable", message: "Untestable." }))
+    w.press(actions.probe(AMS), undefined)
+    await w.land(0)
+    assert.equal(isPending(w.writes.shown(actions.probe(AMS).control).phase), false)
+    assert.deepEqual(w.staled, [["servers"], ["analytics"]])
+    w.press(actions.probe(PAR), undefined)
+    await w.land(1)
+    assert.deepEqual(w.staled, [["servers"], ["analytics"]], "a refusal stales nothing")
+  })
 })
 
 describe("a refusal the control draws over the view", () => {

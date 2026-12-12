@@ -304,6 +304,46 @@ func TestAProbeUnderOneKeyAnswersOnce(t *testing.T) {
 	}
 }
 
+// A Test's answer comes once the published records hold it, so the servers read right after it show
+// an offline server online on the first press.
+func TestATestShowsInTheServersReadRightAfterIt(t *testing.T) {
+	h, server := newPageDaemon(t)
+	h.failingTests.Store(domain.LineageID("l-ams"), true)
+	health := func() HealthDTO {
+		t.Helper()
+		var page struct {
+			Items []struct {
+				ID     domain.LineageID `json:"id"`
+				Health HealthDTO        `json:"health"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(read(t, server.URL, "api/servers?q=l-ams").body), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range page.Items {
+			if item.ID == "l-ams" {
+				return item.Health
+			}
+		}
+		t.Fatal("l-ams is not listed")
+		return HealthDTO{}
+	}
+	// The records take a Test once the core that ran it has reported, which the first plan's report does.
+	for i := 0; mutate(t, server.URL, http.MethodPost, "api/servers/l-ams/probe", "fail-"+strconv.Itoa(i), nil, "").status != http.StatusOK || health().Verdict != "failed"; i++ {
+		if i == 100 {
+			t.Fatal("a failed Test never reached l-ams's record")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	h.failingTests.Store(domain.LineageID("l-ams"), false)
+	if a := mutate(t, server.URL, http.MethodPost, "api/servers/l-ams/probe", "pass", nil, ""); a.status != http.StatusOK || !strings.Contains(a.body, `"verdict":"succeeded"`) {
+		t.Fatalf("the Test answered %+v", a)
+	}
+	if got := health(); got.Verdict != "succeeded" || !got.Current || got.LastOnlineAt == nil {
+		t.Fatalf("right after a passed Test l-ams reads %+v", got)
+	}
+}
+
 // lockedLog is a log the controller's goroutine writes while a test reads it.
 type lockedLog struct {
 	mu  sync.Mutex

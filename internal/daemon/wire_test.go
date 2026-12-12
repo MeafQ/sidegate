@@ -406,7 +406,7 @@ func wireEnums(t *testing.T) map[string][]string {
 	sliceFailures := []string{string(rulelist.FailMissingTag), string(rulelist.FailMissingUpstream), string(fetch.FailNoUsableEntries), string(fetch.FailTooManyEntries)}
 	slices.Sort(sliceFailures)
 	return map[string][]string{"DownReason": names(downNames), "SwitchReason": names(reasonNames), "SignalKind": names(kindNames),
-		"Verdict": names(verdictNames), "RuntimePhase": names(phaseNames), "UDPState": names(udpNames),
+		"Verdict": names(verdictNames), "RuntimePhase": names(phaseNames), "UDPState": names(udpNames), "CountrySource": names(countrySources),
 		"FailureCode": failures, "SliceFailureCode": sliceFailures, "DiagnosticCode": constsOf(t, "../catalogue", "DiagnosticCode"),
 		"RefusalReason": constsOf(t, ".", "Reason"),
 		"UpdateOutcome": constsOf(t, ".", "UpdateOutcome"), "UpdateReason": constsOf(t, ".", "UpdateReason"), "CheckFailure": constsOf(t, ".", "CheckFailure")}

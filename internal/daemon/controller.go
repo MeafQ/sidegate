@@ -379,7 +379,8 @@ func (a *App) Servers(ctx context.Context, page PageQuery) (ServerPage, error) {
 }
 
 // Probe runs one manual probe of a lineage's current revision through the probe inbound. A server with
-// no route gets one for the length of the test.
+// no route gets one for the length of the test. A result the record keeps answers once the published
+// records hold it, so the servers read right after show it.
 func (a *App) Probe(ctx context.Context, id domain.LineageID) (ProbeResult, error) {
 	ref, ok := a.published.Load().testRef(id)
 	if !ok {
@@ -660,6 +661,7 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 	}
 	for {
 		var err error
+		var answers []testAnswer
 		select {
 		case <-ctx.Done():
 			return nil
@@ -674,6 +676,7 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 			err = c.applyListRead(ctx, r)
 		case f := <-frames:
 			c.ingest(f)
+			answers = f.Answers
 		case r := <-reports:
 			err = c.applyReport(ctx, r)
 		case seen := <-c.hostReads:
@@ -687,9 +690,24 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 		if err == nil {
 			err = c.settle(ctx)
 		}
+		c.answerTests(answers, err)
 		if err != nil {
 			return err
 		}
+	}
+}
+
+// answerTests publishes the records the Tests reached and then answers their callers, so a read made
+// after a Test's answer shows its result. A turn that failed answers them all the same.
+func (c *controller) answerTests(answers []testAnswer, err error) {
+	if len(answers) == 0 {
+		return
+	}
+	if err == nil {
+		c.publish(c.now())
+	}
+	for _, a := range answers {
+		a.Reply <- a.Signal
 	}
 }
 

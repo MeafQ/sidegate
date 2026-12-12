@@ -2,6 +2,7 @@ import { z } from "zod"
 import { httpStatus } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { refusalWords } from "@/lib/troubles"
+import { keys } from "@/lib/keys"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
   ChangeEvent, DeviceDeleted, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, PairView, ProbeResult, RemoteDeviceView, RemoteView, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
@@ -35,9 +36,10 @@ export interface Api {
   /** A new one-time pairing link, sent once: it stores nothing but the link's token, which expires by itself. */
   pairDevice(allowSecrets: boolean): Promise<PairView>
   /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
-   * 401 or 403 (stopping retries until `reconnect`), and `resync` after a reconnect, when changes may have been missed. Returns
-   * `close`, the unsubscribe, and `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs. */
-  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }): { close: () => void; reconnect: () => void }
+   * 401 or 403 (stopping retries until `reconnect` or `wake`), and `resync` after a reconnect, when changes may have been missed.
+   * Returns `close`, the unsubscribe; `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs;
+   * and `wake`, for the page shown again, which tries a stream that is down now and leaves one open or opening be. */
+  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }): { close: () => void; reconnect: () => void; wake: () => void }
 }
 
 /** `login`: a 401 or 403 that names no kind, so the login stopped the request: UniFi's in front of the daemon, or the
@@ -269,8 +271,9 @@ function liveApi(): Api & {
     pairDevice: (allowSecrets) => within(READ_TIMEOUT_MS, (signal) => unkeyed(PairView, "api/remote/pair", { allowSecrets }, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
      * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure closes the
-     * stream and a new one opens after a wait that doubles to 30 s. The wait starts over only once a connection has
-     * stayed up for 30 s: a feed that opens and drops at once is failing too, and each of its opens costs a resync.
+     * stream and a new one opens: at once after a connection that was up, as a phone's suspended page finds its socket gone, and
+     * then after a wait that doubles from 1 s to 30 s. The wait starts over only once a connection has stayed up for 30 s: a feed
+     * that opens and drops at once is failing too, and each of its opens costs a resync.
      * Any connection that follows a failure, the first included, resyncs, since changes may have gone by unseen. */
     events({ change, lost, signedOut, resync }) {
       let source: EventSource | undefined
@@ -315,16 +318,40 @@ function liveApi(): Api & {
           lost()
           clearTimeout(healthy)
           current.close()
-          retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** failures++))
+          if (failures++ === 0) connect()
+          else retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** (failures - 2)))
+          const active = source
           void probeAuth().then((status) => {
-            if (closed || source !== current) return
+            if (closed || source !== active) return
             if (status === 401 || status === 403) {
               authLost = true
               clearTimeout(retry)
+              source?.close()
               signedOut(status)
             }
           })
         }
+      }
+      /** Tries now a stream that is down, signed out or waiting out its backoff; one open or opening stays as it is. */
+      const wake = () => {
+        if (closed) return
+        if (authLost) {
+          void probeAuth().then((status) => {
+            if (closed || !authLost) return
+            if (status === "ok") {
+              authLost = false
+              failures = Math.max(failures, 1)
+              connect()
+            } else if (status === 401 || status === 403) {
+              signedOut(status)
+            }
+          })
+          return
+        }
+        if (source?.readyState !== EventSource.CLOSED) return
+        clearTimeout(retry)
+        probe?.abort()
+        connect()
       }
       connect()
       return {
@@ -336,25 +363,10 @@ function liveApi(): Api & {
           source?.close()
         },
         reconnect: () => {
-          if (authLost) {
-            void probeAuth().then((status) => {
-              if (closed || !authLost) return
-              if (status === "ok") {
-                authLost = false
-                failures = Math.max(failures, 1)
-                connect()
-              } else if (status === 401 || status === 403) {
-                signedOut(status)
-              }
-            })
-            return
-          }
-          if (source?.readyState === EventSource.OPEN) return resync()
-          if (source?.readyState === EventSource.CONNECTING) return
-          clearTimeout(retry)
-          probe?.abort()
-          connect()
+          if (!authLost && source?.readyState === EventSource.OPEN) return resync()
+          wake()
         },
+        wake,
       }
     },
   }
@@ -477,8 +489,11 @@ export const actions = {
   /** A paired device's rename and its secrets box, and its Unpair, which takes every device it paired too. */
   editDevice: (id: string): Action<DeviceEdit, RemoteDeviceView, DeviceWay> => ({ control: control(`device:${id}`), ways: DEVICE_WAYS, method: "PATCH", path: `api/remote/devices/${id}`, body: whole, settles: "state", answer: RemoteDeviceView }),
   deleteDevice: (id: string): Action<void, unknown, DeviceWay> => ({ control: control(`device:${id}`), ways: DEVICE_WAYS, method: "DELETE", path: `api/remote/devices/${id}`, body: none, settles: "state", answer: DeviceDeleted }),
-  /** A Test: its answer is the result, and it changes nothing to read. */
-  probe: (id: LineageId): Action<void, ProbeResult> => ({ control: control(`probe:${id}`), method: "POST", path: `api/servers/${id}/probe`, body: none, settles: "none", answer: ProbeResult }),
+  /** A Test: its answer is the result, which the daemon has put in the server's record by then, so the servers and the charts are
+   * read again. */
+  probe: (id: LineageId): Action<void, ProbeResult> => ({
+    control: control(`probe:${id}`), method: "POST", path: `api/servers/${id}/probe`, body: none, settles: "none", stales: [keys.servers, ["analytics"]], answer: ProbeResult,
+  }),
 } as const
 
 /** What the page says beside its writes, each under a control of its own: a press of Update, a press of Check, and the release that

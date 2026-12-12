@@ -150,6 +150,8 @@ export function startWrites(io: WritesIo): Writes {
         return stop(control)
       case "refetch":
         return ask(effect.read)
+      case "stale":
+        return io.reads.stale(effect.keys)
       case "say": {
         const creation = ways.get(control)?.last.get(way)?.creation
         const retired = creation !== undefined && earlier(control, creation)
@@ -607,6 +609,7 @@ export function cacheReads(qc: QueryClient): ReadSource {
       if (query?.getObserversCount() === 0 && query.isDisabled() && query.state.fetchStatus === "idle") void query.fetch().catch(() => {})
       else void qc.invalidateQueries({ queryKey: KEYS[read], refetchType: "all" })
     },
+    stale: (stale) => stale.forEach((queryKey) => void qc.invalidateQueries({ queryKey })),
   }
 }
 

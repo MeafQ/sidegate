@@ -254,7 +254,7 @@ func TestATestOfAServerOutsideTheWindowGetsItsRoute(t *testing.T) {
 	}
 	b := newRoundBench(t)
 	reply := make(chan domain.Signal, 1)
-	b.s.manual(b.ctx, &b.wg, manualProbe{Server: outside, Reply: reply}, make(chan domain.Signal, 1))
+	b.s.manual(b.ctx, &b.wg, manualProbe{Server: outside, Reply: reply}, make(chan testAnswer, 1))
 	out := make(chan signalFrame, 1)
 	b.s.emit(out, nil)
 	r.c.ingest(<-out)

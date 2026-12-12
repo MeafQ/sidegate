@@ -110,7 +110,7 @@ func TestADeadMemberCostsFourProbesADay(t *testing.T) {
 // route comes. One whose route never comes answers unknown and reaches no record, and lets go.
 func TestATestHoldsARouteForItsLengthAndAMissingOneIsNeverAFailure(t *testing.T) {
 	b := newRoundBench(t)
-	done := make(chan domain.Signal, 4)
+	done := make(chan testAnswer, 4)
 	frames := make(chan signalFrame, 8)
 	held := func() []domain.ServerRef {
 		b.s.emit(frames, nil)
@@ -141,8 +141,8 @@ func TestATestHoldsARouteForItsLengthAndAMissingOneIsNeverAFailure(t *testing.T)
 		t.Fatalf("after y let go the Tests hold %v, want z alone", got)
 	}
 	select {
-	case sig := <-done:
-		t.Fatalf("a Test with no route reached the record: %+v", sig)
+	case a := <-done:
+		t.Fatalf("a Test with no route reached the record: %+v", a.Signal)
 	default:
 	}
 }

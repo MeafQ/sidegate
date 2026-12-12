@@ -112,12 +112,19 @@ type signalFrame struct {
 	LineBusyUntil time.Time          // Until when the line counts as full: lineBusyLatch past the last telemetry whose total through our outbounds was past lineGuard.
 	Tests         []domain.ServerRef // Servers a Test waits on or runs on, each of which needs a route until it answers.
 	Probing       []domain.ServerRef // Servers a probe is in flight to, each of which needs its route until it answers.
+	Answers       []testAnswer       // Tests among Signals whose callers the controller answers once it has published their records.
 }
 
 // manualProbe is one owner-requested probe, answered on reply, capacity 1.
 type manualProbe struct {
 	Server domain.ServerRef
 	Reply  chan domain.Signal
+}
+
+// testAnswer is a Test's result and the caller waiting on it.
+type testAnswer struct {
+	Signal domain.Signal
+	Reply  chan<- domain.Signal
 }
 
 // waitingTest is a Test whose server has no route yet.
@@ -312,7 +319,7 @@ func (s *signalLoop) run(ctx context.Context, plans <-chan observationPlan,
 	baseline := time.NewTicker(baselineEvery)
 	defer baseline.Stop()
 	results := make(chan domain.Signal, 16)
-	manuals := make(chan domain.Signal, 4)
+	manuals := make(chan testAnswer) // Unbuffered, so a Test this loop never takes answers its caller itself.
 	rounds := make(chan roundDone, 4)
 	baselines := make(chan bool, 1)
 	var wg sync.WaitGroup
@@ -344,10 +351,10 @@ func (s *signalLoop) run(ctx context.Context, plans <-chan observationPlan,
 		case m := <-manual:
 			s.manual(ctx, &wg, m, manuals)
 			s.emit(out, nil)
-		case sig := <-manuals:
-			s.tested(sig.Server)
-			s.judgeRanking(sig)
-			s.emit(out, []domain.Signal{sig})
+		case t := <-manuals:
+			s.tested(t.Signal.Server)
+			s.judgeRanking(t.Signal)
+			s.answer(out, t)
 		case t := <-telemetry:
 			s.emit(out, s.counted(t))
 		case sig := <-results:
@@ -849,7 +856,7 @@ func (s *signalLoop) roundTarget(round uint8) probeTarget {
 
 // manual runs a Test, or holds it until its server has a route. Every frame names the servers Tests
 // hold, so the controller gives each a route until its Test answers.
-func (s *signalLoop) manual(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- domain.Signal) {
+func (s *signalLoop) manual(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- testAnswer) {
 	s.tests[m.Server]++
 	if _, ok := s.routes[m.Server]; ok {
 		s.runTest(ctx, wg, m, done)
@@ -861,7 +868,7 @@ func (s *signalLoop) manual(ctx context.Context, wg *sync.WaitGroup, m manualPro
 // startTests runs each waiting Test whose route has come, and answers Unknown to one whose route
 // didn't in time. A missing route says nothing about the server, so that answer reaches no record. It
 // says whether any Test let go of its server.
-func (s *signalLoop) startTests(ctx context.Context, wg *sync.WaitGroup, done chan<- domain.Signal) bool {
+func (s *signalLoop) startTests(ctx context.Context, wg *sync.WaitGroup, done chan<- testAnswer) bool {
 	now, released := s.now(), false
 	s.waiting = slices.DeleteFunc(s.waiting, func(w waitingTest) bool {
 		if _, ok := s.routes[w.probe.Server]; ok {
@@ -885,8 +892,9 @@ func (s *signalLoop) tested(server domain.ServerRef) {
 	}
 }
 
-// runTest answers its caller and tells the controller too, since a Test is a result the record keeps.
-func (s *signalLoop) runTest(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- domain.Signal) {
+// runTest hands its result to the loop, which sends it on to the controller, since a Test is a result
+// the record keeps. A loop that has stopped takes none, so the Test answers its caller itself.
+func (s *signalLoop) runTest(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- testAnswer) {
 	route := s.routes[m.Server]
 	target := s.nextTarget(m.Server)
 	wg.Add(1)
@@ -894,12 +902,26 @@ func (s *signalLoop) runTest(ctx context.Context, wg *sync.WaitGroup, m manualPr
 		defer wg.Done()
 		sig := s.probe(ctx, route, target, domain.ManualProbe, s.wanAlone)
 		s.sink.Record(sig)
-		m.Reply <- sig
 		select {
-		case done <- sig:
+		case done <- testAnswer{sig, m.Reply}:
 		case <-ctx.Done():
+			m.Reply <- sig
 		}
 	}()
+}
+
+// answer sends a Test's result to the controller, which answers its caller once the published records
+// hold it, so a read right after the answer shows it. An unknown result reaches no record, and a frame
+// the controller is too far behind to take reaches nothing, so either answers its caller here.
+func (s *signalLoop) answer(out chan<- signalFrame, t testAnswer) {
+	if t.Signal.Verdict == domain.Unknown {
+		t.Reply <- t.Signal
+		s.emit(out, []domain.Signal{t.Signal})
+		return
+	}
+	if !s.emit(out, []domain.Signal{t.Signal}, t) {
+		t.Reply <- t.Signal
+	}
 }
 
 // accepted drops results whose route no longer exists: the core restarted or the plan
@@ -943,19 +965,22 @@ func (s *signalLoop) accepted(signals []domain.Signal) []domain.Signal {
 	return out
 }
 
-func (s *signalLoop) emit(out chan<- signalFrame, signals []domain.Signal) {
+// emit sends a frame, and says whether the controller took it.
+func (s *signalLoop) emit(out chan<- signalFrame, signals []domain.Signal, answers ...testAnswer) bool {
 	s.sequence++
 	frame := signalFrame{Sequence: s.sequence, Signals: signals, WAN: s.wan, Gap: s.gap, LineBusyUntil: s.lineBusyUntil(),
-		Tests: slices.SortedFunc(maps.Keys(s.tests), compareRefs), Probing: s.probingNow()}
+		Tests: slices.SortedFunc(maps.Keys(s.tests), compareRefs), Probing: s.probingNow(), Answers: answers}
 	if len(s.plan.Targets) > 0 {
 		frame.Ranking = s.rankingTarget().ID
 	}
 	select {
 	case out <- frame:
 		s.gap, s.probingSent = false, frame.Probing
+		return true
 	default:
 		s.gap = true
 		s.sink.Gap("controller behind")
+		return false
 	}
 }
 

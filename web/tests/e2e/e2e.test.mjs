@@ -363,7 +363,7 @@ describe("live, against a fake daemon", () => {
     }
   })
 
-  test("2. while the gateway refuses the feed, the page retries it with backoff, whatever the browser's own retry", async () => {
+  test("2. while the gateway refuses the feed, the page retries it at once and then with backoff, whatever the browser's own retry", async () => {
     const context = await browser.newContext({ locale: "en-US" })
     const page = await context.newPage()
     try {
@@ -377,14 +377,15 @@ describe("live, against a fake daemon", () => {
       await until(() => attempts.length > 0, { message: "the first connection" })
       await page.waitForTimeout(5000)
       const gaps = attempts.slice(1).map((t, i) => t - attempts[i])
-      assert.ok(attempts.length <= 4, `${attempts.length} connections in 5 s, gaps ${gaps.join(", ")} ms`)
-      assert.ok(gaps.slice(1).every((g, i) => g >= 900 * 2 ** (i + 1)), `each wait doubles: ${gaps.join(", ")} ms`)
+      assert.ok(attempts.length <= 5, `${attempts.length} connections in 5 s, gaps ${gaps.join(", ")} ms`)
+      assert.ok(gaps[0] < 900, `the first try at once: ${gaps.join(", ")} ms`)
+      assert.ok(gaps.slice(1).every((g, i) => g >= 900 * 2 ** i), `then each wait doubles from 1 s: ${gaps.join(", ")} ms`)
     } finally {
       await context.close()
     }
   })
 
-  test("2. a feed that opens and drops at once backs off to 30 s, and the wait starts over only after 30 s up", async () => {
+  test("2. a feed that opens and drops at once tries again at once, then backs off to 30 s, and the wait starts over only after 30 s up", async () => {
     const context = await browser.newContext({ locale: "en-US" })
     await context.clock.install()
     const page = await context.newPage()
@@ -408,11 +409,17 @@ describe("live, against a fake daemon", () => {
         await page.clock.runFor(1)
         await until(() => feed.attempts > before, { message: `a connection at ${ms} ms` })
       }
+      /** A drop of a connection that was up: the feed connects again at once, on no wait of the clock's. */
+      const atOnce = async () => {
+        const before = feed.attempts
+        daemon.dropEvents()
+        await until(() => feed.attempts > before, { message: "a connection at once" })
+      }
       feed.live = false
-      daemon.dropEvents()
       const resyncsBefore = states()
+      await atOnce()
       for (const ms of [1000, 2000, 4000, 8000, 16000, 30_000, 30_000]) await waits(ms)
-      assert.ok(states() - resyncsBefore <= 7, `${states() - resyncsBefore} state reads for 7 connections`)
+      assert.ok(states() - resyncsBefore <= 8, `${states() - resyncsBefore} state reads for 8 connections`)
       feed.live = true
       await waits(30_000)
       await until(() => daemon.sseClients() === 1, { message: "a live connection" })
@@ -423,8 +430,7 @@ describe("live, against a fake daemon", () => {
       await until(() => daemon.sseClients() === 1, { message: "a live connection again" })
       await page.waitForTimeout(500)
       await page.clock.runFor(30_000)
-      daemon.dropEvents()
-      await waits(1000)
+      await atOnce()
     } finally {
       await context.close()
     }

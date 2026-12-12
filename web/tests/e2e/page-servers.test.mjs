@@ -857,6 +857,26 @@ describe("the Servers table at rest", () => {
     }
   })
 
+  test("17. one Test that passes brings an offline server online at once: its dot, its row and its details, with no second press", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-fra") })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      const row = rowOf(page, "Frankfurt")
+      await row.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.locator(".line-through").waitFor()
+      await dialog.getByRole("button", { name: "Test", exact: true }).click()
+      await dialog.getByText("222 ms", { exact: true }).waitFor()
+      await dialog.locator(".line-through").waitFor({ state: "detached" })
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(await row.getAttribute("data-offline"), null, "the row online after one press")
+      assert.notEqual(await row.locator("[data-col=status] [role=img]").getAttribute("aria-label"), "Offline")
+    } finally {
+      await close()
+    }
+  })
+
   test("Servers search and filters persist in the URL across reload without stealing focus, keep synced on sidebar re-click, and ignore bogus params", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {

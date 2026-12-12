@@ -646,9 +646,9 @@ export const Name = z.union([
 ])
 export type Name = z.infer<typeof Name>
 
-/** Where a server's country came from: an owner's rule over its name, the one flag its tags carry, or the one flag its home's remarks
- * carry. */
-export const CountrySource = z.enum(["rule", "tagFlag", "configFlag", "unknown"])
+/** Where a server's country came from: an owner's rule over its name, the one flag its tags carry, the one flag its home's remarks
+ * carry, or a leading ISO country code in its name. */
+export const CountrySource = z.enum(["rule", "tagFlag", "configFlag", "labelCode", "unknown"])
 export type CountrySource = z.infer<typeof CountrySource>
 
 export const ServerView = z.strictObject({

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, CountrySource, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
   SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
@@ -120,7 +120,7 @@ test("a slot's edit is one arm with exactly its fields, and a timed switch holds
 
 test("every Go enum equals the schema's", () => {
   const enums = read("enums.json") as Record<string, string[]>
-  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, FailureCode, SliceFailureCode, DiagnosticCode, UpdateOutcome, UpdateReason, CheckFailure }
+  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, CountrySource, FailureCode, SliceFailureCode, DiagnosticCode, UpdateOutcome, UpdateReason, CheckFailure }
   assert.deepEqual(Object.keys(enums).filter((name) => name !== "RefusalReason").toSorted(), Object.keys(ours).toSorted())
   for (const [name, schema] of Object.entries(ours)) {
     assert.deepEqual([...schema.options].toSorted(), enums[name], `${name} differs between Go and schema.ts`)

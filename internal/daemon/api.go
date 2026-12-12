@@ -1009,7 +1009,7 @@ type ServerPage struct {
 var presenceNames = map[domain.Presence]string{domain.Present: "present", domain.Missing: "missing", domain.Tombstone: "tombstone"}
 
 var countrySources = map[domain.CountrySource]string{domain.CountryUnknown: "unknown", domain.CountryRule: "rule", domain.CountryTagFlag: "tagFlag",
-	domain.CountryConfigFlag: "configFlag"}
+	domain.CountryConfigFlag: "configFlag", domain.CountryLabelCode: "labelCode"}
 
 // Queries answers the page's reads from state.db and metrics.db, read-only, so it can
 // run beside a live daemon. App embeds it.

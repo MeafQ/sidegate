@@ -77,6 +77,7 @@ type pageDaemon struct {
 	log          []*logEntry
 	entries      map[*http.Request]*logEntry
 	sessionFails int
+	failingTests sync.Map // Servers whose Tests fail, by lineage. Not under mu, which a reset holds while it stops the actors.
 	writeFails   int
 	eventsFail   int
 	badShape     bool
@@ -245,6 +246,11 @@ func keyTries() map[string]string {
 	silent := httptest.NewTLSServer(http.NotFoundHandler())
 	silent.Close()
 	return map[string]string{"": answering(http.StatusOK), "keyRefused": answering(http.StatusUnauthorized), "notAnswering": silent.URL}
+}
+
+func (h *pageDaemon) testFails(id domain.LineageID) bool {
+	fails, _ := h.failingTests.Load(id)
+	return fails == true
 }
 
 func (h *pageDaemon) currentToken() string {
@@ -445,8 +451,17 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 				if m.Server.Lineage == "l-ams" {
 					latency = 111 * time.Millisecond
 				}
-				m.Reply <- domain.Signal{Stamp: domain.Stamp{Epoch: "lab", At: time.Now()}, Server: m.Server, Kind: domain.ActiveProbe, Purpose: domain.ManualProbe,
+				sig := domain.Signal{Stamp: domain.Stamp{Epoch: "lab", At: time.Now()}, Server: m.Server, Kind: domain.ActiveProbe, Purpose: domain.ManualProbe,
 					Target: "t1", Verdict: domain.Succeeded, Ping: &latency, NewConn: &latency}
+				if h.testFails(m.Server.Lineage) {
+					sig.Verdict, sig.Ping, sig.NewConn = domain.Failed, nil, nil
+				}
+				// As the signal loop does: the controller answers once the published records hold the Test.
+				select {
+				case frames <- signalFrame{Signals: []domain.Signal{sig}, WAN: wanBelief{State: domain.WANUp, At: time.Now()}, Answers: []testAnswer{{sig, m.Reply}}}:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	})

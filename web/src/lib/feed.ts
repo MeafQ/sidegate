@@ -6,6 +6,7 @@ export const COUNTRY_SOURCE_WORDS: Record<CountrySource, string> = {
   get rule() { return t("countrySource.rule") },
   get tagFlag() { return t("countrySource.tagFlag") },
   get configFlag() { return t("countrySource.configFlag") },
+  get labelCode() { return t("countrySource.labelCode") },
   get unknown() { return t("countrySource.unknown") },
 }
 

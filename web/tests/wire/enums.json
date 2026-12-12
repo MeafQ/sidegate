@@ -5,6 +5,13 @@
     "malformed",
     "unreachable"
   ],
+  "CountrySource": [
+    "configFlag",
+    "labelCode",
+    "rule",
+    "tagFlag",
+    "unknown"
+  ],
   "DiagnosticCode": [
     "duplicate_tag",
     "insecure_tls",

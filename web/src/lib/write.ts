@@ -36,6 +36,8 @@ export type Action<B, R, W extends string = string> = {
   /** The JSON body from what was pressed, or undefined for a bodiless request. Called once, when the write is made. */
   readonly body: (pressed: B) => unknown
   readonly settles: ReadName | "none"
+  /** Reads a yes leaves stale besides the one it settles, by their query keys, as a Test's result reaches its server's record. */
+  readonly stales?: readonly (readonly unknown[])[]
   /** Parses a 2xx body. A body that doesn't parse is version skew and reads as `unknown`: it may have landed. */
   readonly answer: ZodType<R>
   /** When a write with no answer ends, from its first send, where what was pressed has the daemon take longer than END_MS to
@@ -256,6 +258,8 @@ export type Effect =
   | { readonly kind: "stop" }
   /** Ask the read again, so a landmark is reached by a refetch and not only by the event feed. */
   | { readonly kind: "refetch"; readonly read: ReadName }
+  /** Reads a yes left stale, by their query keys (`Action.stales`). */
+  | { readonly kind: "stale"; readonly keys: readonly (readonly unknown[])[] }
   | { readonly kind: "say"; readonly ending: Ending }
   /** A pressed control's earlier toast goes. */
   | { readonly kind: "dismiss" }
@@ -386,7 +390,8 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
       const landmark = landmarkOf(record, answer)
       const keep: Effect = { kind: "keep", answer: { by: answerer(record.action), body: answer.body } }
       const then: Then = { kind: "answered", failed: record.action.failed?.(answer.body) ?? null }
-      if (landmark === null) return { next: null, effects: [{ kind: "stop" }, { kind: "found" }, keep, ...arrival(record, then, reads)] }
+      const stale: Effect[] = record.action.stales ? [{ kind: "stale", keys: record.action.stales }] : []
+      if (landmark === null) return { next: null, effects: [{ kind: "stop" }, { kind: "found" }, keep, ...stale, ...arrival(record, then, reads)] }
       const waiting = wait(record, landmark, then, reads, event.at)
       return { ...waiting, effects: [keep, ...waiting.effects] }
     }
@@ -657,6 +662,8 @@ export type ReadSource = {
   readonly subscribe: (listener: (event: ReadEvent) => void) => () => void
   /** Asks a fresh read. With nothing cached, a fetch already out may be joined instead. */
   readonly refetch: (read: ReadName) => void
+  /** Marks reads stale by their query keys, so those on screen are asked again. */
+  readonly stale: (keys: readonly (readonly unknown[])[]) => void
 }
 
 /** What the store needs from outside, so a test runs it with a model daemon, a model cache and mock timers. */

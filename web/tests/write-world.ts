@@ -138,6 +138,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
   let order = 0
   const dismissed: ControlKey[] = []
   const asked: ReadName[] = []
+  const staled: (readonly unknown[])[] = []
   const listeners = new Set<(event: ReadEvent) => void>()
   const cache: Record<ReadName, ReadData | undefined> = { state: firstRead ? undefined : daemon.view("state"), settings: daemon.view("settings") }
   let keys = 0
@@ -175,6 +176,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
         asked.push(read)
         if (running[read] === null || cache[read] !== undefined) begin(read)
       },
+      stale: (keys) => { staled.push(...keys) },
     },
     say: (toast, act) => { said.push({ toast, act, order: ++order }) },
     dismiss: (id) => { dismissed.push(id) },
@@ -186,7 +188,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
   if (firstRead) begin("state")
 
   return {
-    daemon, writes, sent, said, dismissed, asked, flush,
+    daemon, writes, sent, said, dismissed, asked, staled, flush,
     get signedIn() { return signedIn },
     press<B>(action: Action<B, unknown>, pressed: B, how: PressHow<B> = { what: "EU" }) { return writes.press(action, pressed, how) },
     /** Moves mock time on, firing the store's timers on the way. */

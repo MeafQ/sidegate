@@ -122,6 +122,7 @@ export const en = {
   "countrySource.rule": "From a rule",
   "countrySource.tagFlag": "From the tag's flag",
   "countrySource.configFlag": "From the config's flag",
+  "countrySource.labelCode": "From the name's country code",
   "countrySource.unknown": "Unknown",
   "feed.unnamed": "Unnamed",
   "feed.entryN": "Entry {n}",

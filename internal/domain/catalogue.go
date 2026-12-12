@@ -531,10 +531,12 @@ const (
 	CountryRule                     // An owner's rule that matches the server's name.
 	CountryTagFlag                  // The one flag the server's tags carry.
 	CountryConfigFlag               // The one flag its home config's remarks carry.
+	CountryLabelCode                // The one country code its tags, or else its home config's remarks, open with, as "FR-2" or "DE - Frankfurt" does.
 )
 
-// Country is the first of an owner's rule, the tags' flag and the home config's flag that gives
-// one. Two different flags at a step give nothing at that step.
+// Country is the first of an owner's rule, the tags' flag, the home config's flag and the country
+// code a tag or the remarks open with that gives one. Two different ones at a step give nothing at
+// that step.
 type Country struct {
 	Code   string
 	Source CountrySource
