@@ -6,8 +6,10 @@
   "scripts": {
     "dev": "node tests/e2e/.preview.mjs",
     "build": "tsc -b && vite build",
+    "build:demo": "vite build --config vite.demo.config.ts",
     "lint": "oxlint --deny-warnings",
     "preview": "vite preview",
+    "preview:demo": "vite preview --config vite.demo.config.ts",
     "typecheck": "tsc -b",
     "test": "node --test \"src/**/*.test.ts\"",
     "test:e2e": "node tests/e2e/run-e2e.mjs",

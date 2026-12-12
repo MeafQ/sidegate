@@ -16,6 +16,7 @@
   </p>
 
   <p>
+    <a href="https://meafq.github.io/sidegate/"><strong>Демо</strong></a> ·
     <a href="#установка">Установка</a> ·
     <a href="#возможности">Возможности</a> ·
     <a href="#поддерживаемые-протоколы-и-форматы">Форматы</a> ·
@@ -25,8 +26,8 @@
 
   <br />
 
-  <img src="docs/img/hero-ru.png" alt="Обзор sidegate в тёмной и светлой теме с VPN-клиентами и назначенными выходами" width="100%" />
-  <p><sub>До 8 WireGuard VPN-клиентов · Тёмная и светлая темы · RU / EN · За авторизацией UniFi</sub></p>
+  <img src="docs/img/hero-ru.png" alt="Обзор sidegate на десктопе (тёмная и светлая темы) и мобильном с VPN-клиентами и назначенными выходами" width="100%" />
+  <p><sub>До 8 WireGuard VPN-клиентов · Веб-приложение (PWA) для ПК и телефона · Тёмная и светлая темы · RU / EN · За авторизацией UniFi</sub></p>
 </div>
 
 > [!NOTE]
@@ -36,7 +37,7 @@
 
 ## Установка
 
-Ставит два systemd-сервиса и открывает `/sidegate/` за авторизацией UniFi. [Что меняется на шлюзе](docs/operate.ru.md#что-меняется-на-шлюзе) · [Удаление](docs/operate.ru.md#удаление)
+Ставит два systemd-сервиса и открывает `/sidegate/` за авторизацией UniFi (можно добавить на экран «Домой» на телефоне как веб-приложение). [Что меняется на шлюзе](docs/operate.ru.md#что-меняется-на-шлюзе) · [Удаление](docs/operate.ru.md#удаление)
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh

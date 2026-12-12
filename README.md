@@ -16,6 +16,7 @@
   </p>
 
   <p>
+    <a href="https://meafq.github.io/sidegate/"><strong>Live Demo</strong></a> ·
     <a href="#install">Install</a> ·
     <a href="#features">Features</a> ·
     <a href="#supported-protocols--formats">Supported Formats</a> ·
@@ -25,8 +26,8 @@
 
   <br />
 
-  <img src="docs/img/hero-en.png" alt="sidegate Dashboard in Dark and Light themes showing VPN Clients and assigned exits" width="100%" />
-  <p><sub>Up to 8 WireGuard VPN Clients · Dark &amp; Light · EN / RU · Behind UniFi's login</sub></p>
+  <img src="docs/img/hero-en.png" alt="sidegate Dashboard on desktop (Dark and Light themes) and mobile showing VPN Clients and assigned exits" width="100%" />
+  <p><sub>Up to 8 WireGuard VPN Clients · Desktop &amp; Mobile web app (PWA) · Dark &amp; Light · EN / RU · Behind UniFi's login</sub></p>
 </div>
 
 > [!NOTE]
@@ -36,7 +37,7 @@
 
 ## Install
 
-Installs two systemd services and serves `/sidegate/` behind UniFi's login. [What it changes on the gateway](docs/operate.md#what-it-changes-on-the-gateway) · [Uninstall](docs/operate.md#uninstall)
+Installs two systemd services and serves `/sidegate/` behind UniFi's login (add it to your phone's home screen as a web app). [What it changes on the gateway](docs/operate.md#what-it-changes-on-the-gateway) · [Uninstall](docs/operate.md#uninstall)
 
 ```sh
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
