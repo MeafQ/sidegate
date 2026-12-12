@@ -18,7 +18,7 @@
 - **Сервисы systemd:** `sidegated.service` (включён в автозапуск) и `sidegate-core.service` (Xray, запускается по требованию).
 - **Конфиг nginx:** `/data/unifi-core/config/http/shared-runnable-sidegate.conf` открывает `/sidegate/` за авторизацией UniFi.
 - **VPN-клиенты UniFi:** sidegate работает только со своими клиентами. Маршруты в Policy Table он только читает (чтобы не удалить используемый клиент) и никогда не меняет.
-- **Клиент UniFi OS (если включён):** добавляет `/etc/systemd/system/unifi-core.service.d/sidegate.conf` (`Group=unifi-core`, `SupplementaryGroups=root`). При выключении или удалении файл убирается автоматически.
+- **Клиент UniFi OS (если включён):** добавляет `/etc/systemd/system/unifi-core.service.d/90-sidegate.conf` (`Group=unifi-core`, `SupplementaryGroups=root`). При выключении или удалении файл убирается автоматически.
 
 Каждый VPN-клиент (`1`–`8`) занимает WireGuard-интерфейс `pxaN`, подсеть `10.70.N.0/30`, UDP-порт `5183N` и локальный порт `1234N`. Клиент UniFi OS использует локальный порт `12349`. Общие ресурсы: правила `ip rule` с приоритетами `98`–`100`, таблица маршрутизации `100` и цепочки iptables с префиксом `sidegate-`.
 
@@ -100,7 +100,7 @@ sidegate не перехватывает DNS и не использует FakeDN
 
 ### После обновления прошивки UniFi OS
 
-Обновление прошивки может очистить `/etc/systemd/system`, из-за чего sidegate не поднимется после перезагрузки. Настройки и бинарники в `/data/sidegate` сохраняются — достаточно снова зарегистрировать сервисы:
+Обычные обновления UniFi OS сохраняют `/etc/systemd/system`, и sidegate продолжает работать. Крупное обновление со сбросом `/etc` оставит сервис остановленным после перезагрузки, но настройки и бинарники в `/data/sidegate` сохраняются — достаточно снова зарегистрировать сервисы:
 
 ```sh
 /data/sidegate/current/sidegated install --yes

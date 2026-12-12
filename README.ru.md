@@ -133,23 +133,19 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 | Категория | Поддержка |
 | --- | --- |
-| **Протоколы** | VLESS (Reality + `mldsa65Verify`, XHTTP с `extra`, ECH, VLESS encryption), VMess, Trojan, Shadowsocks, Hysteria2 (Salamander, `quicParams`), SOCKS, HTTP |
-| **Xray `finalmask`** | TCP: `fragment`, `sudoku`, `xmc`; UDP: `salamander`, `sudoku`, `noise`, `udphop`; `header-custom` — только во вставленном тексте |
-| **Подписки** | Ссылки (base64 и текст), Xray JSON, sing-box JSON, Clash / Mihomo YAML, SIP008 |
-| **Списки правил** | Домены и IPv4 CIDR (текст / Xray), `geosite.dat` / `geoip.dat`, Clash / Mihomo YAML, Surge, sing-box JSON, AdGuard, hosts, профили маршрутизации (JSON) |
+| **Протоколы** | VLESS (Reality, XHTTP, ECH), VMess, Trojan, Shadowsocks, Hysteria2, SOCKS, HTTP и Xray `finalmask` |
+| **Подписки** | Ссылки, Xray JSON, sing-box JSON, Clash / Mihomo YAML, SIP008 |
+| **Списки правил** | Текст / Xray, `geosite.dat` / `geoip.dat`, Clash / Mihomo YAML, Surge, sing-box JSON, AdGuard, hosts, профили маршрутизации |
 
 ---
 
 ## Ограничения
 
-- **Только IPv4.** IPv6-трафик устройств продолжает идти через WAN. Вставленные и загружаемые списки правил пропускают IPv6-записи.
+- **Только IPv4.** IPv6-трафик устройств продолжает идти через WAN. Списки правил пропускают IPv6-записи.
 - **Без QUIC и ping через VPN-клиент.** UDP/443 и ICMP на слотах VPN-клиентов отбрасываются; браузеры переходят на TCP.
 - **Напрямую — тоже через Xray.** Выход **Напрямую** идёт в WAN, но через Xray шлюза, а не в обход него.
-- **Шлюз загружает всё сначала через WAN.** Обновление подписок, удалённые списки правил и обновления sidegate скачиваются напрямую через WAN. Если ответа нет, например хост заблокирован, загрузка повторяется через рабочий сервер. Для первой подписки всё равно нужен прямой WAN — или вставьте её серверы вручную.
-- **После обновления прошивки нужна переустановка по SSH.** Обновление UniFi OS может остановить sidegate, пока вы не [зарегистрируете его заново](docs/operate.ru.md#после-обновления-прошивки-unifi-os) по SSH.
-- **Только автономные шлюзы.** Шлюзы, управляемые внешним контроллером UniFi Network или Cloud Key, не поддерживаются.
-- **Лимит 8 VPN-клиентов.** Это ограничение самого UniFi (учитываются и отключённые клиенты). Клиент UniFi OS работает отдельно и в этот лимит не входит.
-- **Доступ только для админов.** Владельцы и суперадминистраторы UniFi OS получают полный доступ, включая обновления; остальным ролям доступ закрыт.
+- **Лимит 8 VPN-клиентов.** Общий с ограничением самого UniFi (включая отключённые клиенты). Клиент UniFi OS в этот лимит не входит.
+- **Крупные обновления UniFi OS.** Обычные обновления не затрагивают sidegate, но сброс `/etc/systemd/system` потребует [повторной регистрации](docs/operate.ru.md#после-обновления-прошивки-unifi-os) по SSH (настройки сохраняются).
 
 ---
 

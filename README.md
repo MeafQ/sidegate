@@ -133,23 +133,19 @@ A log of recent failovers showing when traffic switched servers and why.
 
 | Category | Supported |
 | --- | --- |
-| **Protocols** | VLESS (Reality + `mldsa65Verify`, XHTTP with `extra`, ECH, VLESS encryption), VMess, Trojan, Shadowsocks, Hysteria2 (Salamander, `quicParams`), SOCKS, HTTP |
-| **Xray `finalmask`** | TCP: `fragment`, `sudoku`, `xmc`; UDP: `salamander`, `sudoku`, `noise`, `udphop`; `header-custom` from pasted text only |
-| **Subscriptions** | Share links (base64 & plain), Xray JSON, sing-box JSON, Clash / Mihomo YAML, SIP008 |
-| **Rulesets** | Plain / Xray domain & IPv4 CIDR, `geosite.dat` / `geoip.dat`, Clash / Mihomo YAML, Surge, sing-box JSON, AdGuard, hosts, routing profile JSON |
+| **Protocols** | VLESS (Reality, XHTTP, ECH), VMess, Trojan, Shadowsocks, Hysteria2, SOCKS, HTTP, and Xray `finalmask` |
+| **Subscriptions** | Share links, Xray JSON, sing-box JSON, Clash / Mihomo YAML, SIP008 |
+| **Rulesets** | Plain / Xray lists, `geosite.dat` / `geoip.dat`, Clash / Mihomo YAML, Surge, sing-box JSON, AdGuard, hosts, routing profiles |
 
 ---
 
 ## Limitations
 
-- **IPv4 only.** IPv6 traffic from routed devices still goes out over WAN. Pasted and fetched rulesets skip IPv6 entries.
+- **IPv4 only.** IPv6 traffic from routed devices still goes out over WAN. Rulesets skip IPv6 entries.
 - **No QUIC or ping through a VPN Client.** UDP/443 and ICMP are dropped on VPN Client slots; browsers fall back to TCP.
 - **Direct still passes through Xray.** A **Direct** exit leaves over WAN, but via the gateway's Xray, not around it.
-- **The gateway fetches over WAN first.** Subscription refreshes, remote rulesets, and updates go over the direct WAN. If it gets no answer, as when a host is blocked, they retry through a working server. Adding the first subscription still needs the direct WAN, or paste its servers instead.
-- **Firmware updates need an SSH re-install.** A UniFi OS update can stop sidegate until you [re-register it](docs/operate.md#after-a-unifi-os-firmware-update) over SSH.
-- **Self-managed gateways only.** Gateways adopted by an external UniFi Network controller or a Cloud Key are not supported.
-- **8 VPN Client limit.** Matches UniFi's built-in cap (including disabled clients). The UniFi OS client is routed separately and doesn't count toward it.
-- **Admin access.** Any UniFi OS Owner or Super Admin can use sidegate and install updates; non-admin roles are blocked.
+- **8 VPN Client limit.** Shared with UniFi's built-in cap (including disabled clients). The UniFi OS client doesn't count toward it.
+- **Major UniFi OS updates.** Normal updates keep sidegate running, but a major OS reset of `/etc/systemd/system` requires [re-registering](docs/operate.md#after-a-unifi-os-firmware-update) over SSH (config stays intact).
 
 ---
 

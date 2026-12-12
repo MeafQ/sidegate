@@ -18,7 +18,7 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 - **Systemd units:** `sidegated.service` (enabled at boot) and `sidegate-core.service` (Xray, started on demand).
 - **Nginx hook:** `/data/unifi-core/config/http/shared-runnable-sidegate.conf`, serving `/sidegate/` behind UniFi's login.
 - **UniFi VPN Clients:** sidegate only touches the clients it creates. It reads Policy Table routes to block deleting active clients and never modifies your routes.
-- **Optional UniFi OS client:** when turned on from the Dashboard, adds `/etc/systemd/system/unifi-core.service.d/sidegate.conf` (`Group=unifi-core`, `SupplementaryGroups=root`). Removed automatically when turned off or uninstalled.
+- **Optional UniFi OS client:** when turned on from the Dashboard, adds `/etc/systemd/system/unifi-core.service.d/90-sidegate.conf` (`Group=unifi-core`, `SupplementaryGroups=root`). Removed automatically when turned off or uninstalled.
 
 Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. The optional UniFi OS client uses loopback port `12349`. All slots share `ip rule` preferences `98`–`100`, routing table `100`, and iptables chains prefixed with `sidegate-`.
 
@@ -100,7 +100,7 @@ To trigger rollback recovery manually (for example, if the UI reports **Recovery
 
 ### After a UniFi OS firmware update
 
-Firmware updates can clear `/etc/systemd/system`, leaving sidegate stopped after reboot. Your configuration and binaries in `/data/sidegate` remain intact — re-register the units with:
+Minor UniFi OS updates preserve `/etc/systemd/system` and keep sidegate running. A major upgrade that resets `/etc` leaves it stopped after reboot, while binaries and configuration in `/data/sidegate` remain intact — re-register the units with:
 
 ```sh
 /data/sidegate/current/sidegated install --yes
