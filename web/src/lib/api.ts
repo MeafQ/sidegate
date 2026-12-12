@@ -4,8 +4,8 @@ import { t } from "@/lib/i18n"
 import { refusalWords } from "@/lib/troubles"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
-  type CheckForUpdates, type GatewayInput, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
+  ChangeEvent, DeviceDeleted, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, PairView, ProbeResult, RemoteDeviceView, RemoteView, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
+  type CheckForUpdates, type DeviceEdit, type RemoteInput, type GatewayInput, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -32,6 +32,8 @@ export interface Api {
   update(confirmed: { version: string; restartsCore: boolean }): Promise<UpdateView>
   /** One press of Restart UniFi OS, sent once: what became of it is read from the view's `gateway.osStatus`. */
   restartGatewayOs(): Promise<unknown>
+  /** A new one-time pairing link, sent once: it stores nothing but the link's token, which expires by itself. */
+  pairDevice(allowSecrets: boolean): Promise<PairView>
   /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
    * 401 or 403 (stopping retries until `reconnect`), and `resync` after a reconnect, when changes may have been missed. Returns
    * `close`, the unsubscribe, and `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs. */
@@ -264,6 +266,7 @@ function liveApi(): Api & {
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
     update: (confirmed) => within(END_MS, (signal) => unkeyed(UpdateView, "api/update", confirmed, signal)),
     restartGatewayOs: () => within(READ_TIMEOUT_MS, (signal) => unkeyed(z.strictObject({}), "api/gateway/restart-os", undefined, signal)),
+    pairDevice: (allowSecrets) => within(READ_TIMEOUT_MS, (signal) => unkeyed(PairView, "api/remote/pair", { allowSecrets }, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
      * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure closes the
      * stream and a new one opens after a wait that doubles to 30 s. The wait starts over only once a connection has
@@ -403,6 +406,10 @@ export type ServerWay = (typeof SERVER_WAYS)[number]
 const REFRESH_WAYS = ["heading", "card", "block"] as const
 export type RefreshWay = (typeof REFRESH_WAYS)[number]
 
+/** The ways into a paired device's one control: its rename, its secrets box, and Unpair. */
+const DEVICE_WAYS = ["rename", "secrets", "delete"] as const
+export type DeviceWay = (typeof DEVICE_WAYS)[number]
+
 /** Every write the page makes, by control. Two actions on one control share its key, so a source's save and its delete
  * can't both be out. Components press these through use-write.ts and never send them themselves. */
 export const actions = {
@@ -465,6 +472,11 @@ export const actions = {
   checkForUpdates: { control: control("check-for-updates"), method: "PUT", path: "api/settings/check-for-updates", body: whole<CheckForUpdates>, settles: "settings", answer: SettingsView } satisfies Action<CheckForUpdates, SettingsView>,
   /** A key for UniFi, tried on UniFi before it is stored. The key is the body alone and never comes back. */
   unifiKey: { control: control("unifi:key"), method: "PUT", path: "api/unifi/key", body: (key) => ({ key }), settles: "state", answer: accepted } satisfies Action<string, unknown>,
+  /** Remote access on or off and its relay, on the gateway's own page only. Every write moves the view's revision. */
+  putRemote: { control: control("remote"), method: "PUT", path: "api/remote", body: whole<RemoteInput>, settles: "state", answer: RemoteView } satisfies Action<RemoteInput, RemoteView>,
+  /** A paired device's rename and its secrets box, and its Unpair, which takes every device it paired too. */
+  editDevice: (id: string): Action<DeviceEdit, RemoteDeviceView, DeviceWay> => ({ control: control(`device:${id}`), ways: DEVICE_WAYS, method: "PATCH", path: `api/remote/devices/${id}`, body: whole, settles: "state", answer: RemoteDeviceView }),
+  deleteDevice: (id: string): Action<void, unknown, DeviceWay> => ({ control: control(`device:${id}`), ways: DEVICE_WAYS, method: "DELETE", path: `api/remote/devices/${id}`, body: none, settles: "state", answer: DeviceDeleted }),
   /** A Test: its answer is the result, and it changes nothing to read. */
   probe: (id: LineageId): Action<void, ProbeResult> => ({ control: control(`probe:${id}`), method: "POST", path: `api/servers/${id}/probe`, body: none, settles: "none", answer: ProbeResult }),
 } as const
@@ -473,6 +485,8 @@ export const actions = {
  * answers now. */
 /** Restart UniFi OS, a bare POST of its own: no write of the gateway's, so its one toast is its own. */
 export const GATEWAY_RESTART = control("gateway-restart")
+/** A pairing link's make, a bare POST of its own: its one toast is its own. */
+export const REMOTE_PAIR = control("remote-pair")
 export const updateControls = { update: control("update"), check: control("update-check"), release: control("release") } as const
 
 /** UniFi OS console's root, opened in a new tab from the top bar. */

@@ -842,6 +842,59 @@ export type CheckForUpdates = z.infer<typeof CheckForUpdates>
 export const SettingsView = Settings.extend({ checkForUpdates: z.boolean(), revision: Count })
 export type SettingsView = z.infer<typeof SettingsView>
 
+/** A paired device, as api/remote lists it. `pairedBy` is the device whose link paired it, null for the gateway's own page. */
+export const RemoteDeviceView = z.strictObject({
+  id: z.string(),
+  name: z.string(),
+  pairedBy: z.string().nullable(),
+  pairedAt: Time,
+  seenAt: Time,
+  allowSecrets: z.boolean(),
+  online: z.boolean(),
+})
+export type RemoteDeviceView = z.infer<typeof RemoteDeviceView>
+
+/** GET /api/remote: remote access's switch and relay, the relay socket's state, and the paired devices. `thisDeviceId` is the
+ * device the page is read through, "" on the gateway's own page. It never carries a tag, a secret or the gateway's key. */
+export const RemoteView = z.strictObject({
+  enabled: z.boolean(),
+  gatewayId: z.string(),
+  relayUrl: z.string(),
+  noisePubkey: z.string(),
+  hasRelayAuth: z.boolean(),
+  connected: z.boolean(),
+  via: z.string(),
+  relayError: z.string(),
+  thisDeviceId: z.string(),
+  devices: z.array(RemoteDeviceView),
+})
+export type RemoteView = z.infer<typeof RemoteView>
+
+/** PUT /api/remote, on the gateway's own page only: on or off and the relay. A relay secret is sent once, to derive its tags, and
+ * never comes back; left out, the stored tags stay. */
+export const RemoteInput = z.strictObject({ enabled: z.boolean(), relayUrl: z.string(), relaySecret: z.string().optional() })
+export type RemoteInput = z.infer<typeof RemoteInput>
+
+/** PATCH /api/remote/devices/{id}: a rename, or (on the gateway's own page) whether it may read secrets. */
+export const DeviceEdit = z.strictObject({ name: z.string().optional(), allowSecrets: z.boolean().optional() })
+export type DeviceEdit = z.infer<typeof DeviceEdit>
+
+/** POST /api/remote/pair: a one-time pairing link, everything it carries in its fragment, and when it expires. */
+export const PairView = z.strictObject({
+  pairUrl: z.string(),
+  token: z.string(),
+  tokenId: z.string(),
+  expiresAt: Time,
+  gatewayId: z.string(),
+  relayUrl: z.string(),
+  clTag: z.string(),
+  noisePubkey: z.string(),
+})
+export type PairView = z.infer<typeof PairView>
+
+/** DELETE /api/remote/devices/{id}: every device it unpaired, the one named and those it paired, down the line. */
+export const DeviceDeleted = z.strictObject({ deleted: z.array(z.string()) })
+
 /** Who is signed in, the daemon's CSRF token, and the build that answers: its version, a tag such as "v0.1.0" or "dev-…" from a
  * checkout, and the release under releases/ it runs from, null for a daemon run from anywhere else. */
 export const Session = z.strictObject({ user: z.string(), csrf: z.string(), version: z.string(), release: z.string().nullable() })

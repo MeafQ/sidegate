@@ -1,0 +1,19 @@
+/* What Radix and react-remove-scroll put in an inline <style> on the gateway's page, which the launcher's CSP (style-src 'self')
+ * blocks on the relay: a select's and a scroll area's own scrollbar hidden, and the page held still under a modal. The scrollbar's
+ * measured gap stays out; on touch, where remote pages mostly open, scrollbars take none. */
+[data-radix-select-viewport],
+[data-radix-scroll-area-viewport] {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-radix-select-viewport]::-webkit-scrollbar,
+[data-radix-scroll-area-viewport]::-webkit-scrollbar {
+  display: none;
+}
+
+body[data-scroll-locked] {
+  overflow: hidden !important;
+  overscroll-behavior: contain;
+}

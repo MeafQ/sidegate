@@ -251,7 +251,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	mux.HandleFunc("GET "+base+"api/events", w.events)
 	write("PUT "+base+"api/settings", parsePutSettings)
 	write("PUT "+base+"api/settings/check-for-updates", parseCheckForUpdates)
-	mux.Handle("PUT "+base+"api/unifi/key", gated(secretRefusal, w.unifiKey()))
+	mux.Handle("PUT "+base+"api/unifi/key", w.gated(secretRefusal, w.unifiKey()))
 	write("PUT "+base+"api/slots/{id}", parsePutSlot)
 	write("DELETE "+base+"api/slots/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteSlot{ID: domain.SlotID(r.PathValue("id"))}, nil

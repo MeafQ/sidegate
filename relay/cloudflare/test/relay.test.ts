@@ -3,6 +3,7 @@
 // internal/relay's tests hold the Go relay to the same contract.
 import assert from "node:assert/strict"
 import { createHmac } from "node:crypto"
+import { readdirSync, readFileSync } from "node:fs"
 import { beforeEach, describe, test } from "node:test"
 
 class FakeSocket {
@@ -69,6 +70,7 @@ class FakeState {
 }
 
 const { default: worker, GatewayRoom } = await import("../src/index.ts")
+const { LAUNCHER_FILES } = await import("../src/launcher.ts")
 type Room = InstanceType<typeof GatewayRoom>
 
 const SECRET = "0123456789abcdef0123456789abcdef"
@@ -310,7 +312,40 @@ describe("Worker", () => {
     assert.deepEqual(await r.json(), { proto: 1, minVersion: "v0.4.0" })
     const l = await call("/g/gateway-0001")
     assert.match(l.headers.get("Content-Security-Policy") ?? "", /frame-ancestors 'none'; base-uri 'none'; form-action 'none'$/)
+    assert.doesNotMatch(l.headers.get("Content-Security-Policy") ?? "", /unsafe-inline/)
     assert.equal((await call("/favicon.ico")).status, 404)
+  })
+
+  test("the launcher is internal/relay's, byte for byte", () => {
+    const dir = new URL("../../../internal/relay/launcher/", import.meta.url)
+    const names = readdirSync(dir).sort()
+    assert.deepEqual(Object.keys(LAUNCHER_FILES).sort(), names, "run node relay/cloudflare/scripts/sync-launcher.mjs")
+    for (const name of names) {
+      assert.ok(Buffer.from(LAUNCHER_FILES[name], "utf8").equals(readFileSync(new URL(name, dir))), `${name} differs: run node relay/cloudflare/scripts/sync-launcher.mjs`)
+    }
+  })
+
+  test("serves the launcher's page and files with their types", async () => {
+    const page = { "Content-Type": "text/html; charset=utf-8", file: "index.html" }
+    const cases: Record<string, { "Content-Type": string; file: string }> = {
+      "/": page,
+      "/sidegate/servers": page,
+      "/launcher.js": { "Content-Type": "text/javascript; charset=utf-8", file: "launcher.js" },
+      "/launcher.css": { "Content-Type": "text/css; charset=utf-8", file: "launcher.css" },
+      "/manifest.webmanifest": { "Content-Type": "application/manifest+json", file: "manifest.webmanifest" },
+    }
+    for (const [path, want] of Object.entries(cases)) {
+      const r = await call(path)
+      assert.equal(r.status, 200, path)
+      assert.equal(r.headers.get("Content-Type"), want["Content-Type"], path)
+      assert.equal(r.headers.get("X-Content-Type-Options"), "nosniff", path)
+      assert.equal(r.headers.get("Cache-Control"), "no-cache", path)
+      assert.equal(r.headers.get("Referrer-Policy"), "no-referrer", path)
+      assert.equal(await r.text(), LAUNCHER_FILES[want.file], path)
+      assert.equal(r.headers.get("Content-Security-Policy") !== null, want === page, path)
+    }
+    for (const path of ["/index.html", "/launcher.mjs", "/app/launcher.js"]) assert.equal((await call(path)).status, 404, path)
+    assert.equal((await call("/launcher.js", { method: "POST" })).status, 405)
   })
 
   test("checks tags before touching a room", async () => {

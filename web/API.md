@@ -22,6 +22,11 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `POST api/update/check` | `{ auto }`, CSRF only | `UpdateView`, once the check ended. `422 noReleases` to a check that isn't automatic on a development build |
 | `POST api/update` | `{ version, restartsCore }`, CSRF only, sent once | `202` `UpdateView` |
 | `PUT api/unifi/key` | `{ key }`, no precondition | `{}`. `422 keyRefused` or `422 notAnswering`, see "UniFi's key" |
+| `GET api/remote` | | `RemoteView`, see "Remote access" |
+| `PUT api/remote` | `RemoteInput`, `{ enabled, relayUrl, relaySecret? }`, no precondition. The gateway's own page only | `RemoteView`. `403 localOnly` from a paired device, `422 badRelayUrl`, `422 badRelaySecret` |
+| `POST api/remote/pair` | `{ allowSecrets }` or no body, CSRF only | `PairView`. `409 remoteOff`, `403 secretDenied`, `429 pairingsFull` |
+| `PATCH api/remote/devices/{id}` | `DeviceEdit`, `{ name?, allowSecrets? }`, no precondition. `allowSecrets` from the gateway's own page only (`403 localOnly`) | `RemoteDeviceView`. `404 deviceGone` |
+| `DELETE api/remote/devices/{id}` | no body | `{ deleted }`: the device and every device it paired, down the line. `404 deviceGone` |
 | `PUT api/slots/{id}` | A create (`If-None-Match: *`) sends `SlotInput`, `{ name, exit }`. An Exit is required (any leaf Exit or a route). An edit (`If-Match`) sends one `SlotEdit`, see "Timed switches". See "Routes" | `SlotView` |
 | `DELETE api/slots/{id}` | no body | any 2xx. `409 referenced` while UniFi routes point at it, as of the daemon's last read of its VPN Client, which a restart keeps |
 | `POST api/slots/{id}/client/enable` | no body | `202`. `422` unless `unifi.client` is `disabled` |
@@ -99,7 +104,7 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 ### Routes that take the CSRF check only
 
-A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/gateway/restart-os`: a restart's outcome is read from `gateway.osStatus`. None of the six carries `Sidegate-Revision`.
+A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/gateway/restart-os`: a restart's outcome is read from `gateway.osStatus`. So does `POST api/remote/pair`: a link is read from its answer alone, and one whose answer is lost expires unused. None of the seven carries `Sidegate-Revision`.
 
 `PUT api/sources/{id}`, `POST api/sources/{id}/servers`, `PUT api/sources/{id}/servers/{id}`, `PUT api/lists`, `PUT api/lists/{id}`, `PUT api/routes/{id}` and `POST api/match` accept up to 1 MiB, because pasted text and a route's rules are big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
@@ -231,6 +236,13 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `retentionRange` | Retention outside 1 to 365 days |
 | `keyRefused`, `notAnswering` | UniFi refused the API key sent, or didn't answer its try (`422`) |
 | `noUsableServers`, `unreadableText` | Pasted text with no server the gateway can use, or none it can read |
+| `localOnly` | A write only the gateway's own page may make, from a paired device: remote access's switch, relay and secret, and a device's `allowSecrets` (`403`, kind `forbidden`) |
+| `secretDenied` | A paired device not allowed secrets reading or writing one, or making a pairing link that allows them (`403`, kind `forbidden`) |
+| `remoteEvents` | `GET api/events` through the tunnel, which carries the events itself (`400`) |
+| `remoteOff` | A pairing link while remote access is off or has no relay secret (`409`) |
+| `badRelayUrl`, `badRelaySecret` | A relay URL that isn't an https origin, or none while remote access is on; a relay secret under 32 characters, or none the first time remote access goes on (`422`) |
+| `deviceGone` | A write of a device no longer paired (`404`) |
+| `pairingsFull` | Too many pairing links open at once (`429`, kind `retryable`) |
 | `badPattern` | A name pattern Go can't compile. `detail` is Go's parse error cut to its cause in its fewest words: `missing closing ]`, `invalid repeat`, `lookahead not supported` |
 
 | Kind | Status | The page treats it as |
@@ -360,6 +372,12 @@ The whole answer is one moment's: a read while an update is launched or ends, ov
 ### UniFi's key
 
 `PUT api/unifi/key` replaces the Network API key with `{ "key": "..." }`, one line, spaces around it dropped. The daemon tries the key on UniFi with one read before storing it, so a key UniFi refuses is `422 keyRefused` and one whose try UniFi didn't answer is `422 notAnswering`, each at the current revision, and the stored key stays and keeps working. An accepted key is written root-only where `bootstrap.json` names it, or to `network-key` beside `state.db`, which `bootstrap.json` then names; it takes over at once, with no restart, and the answer's revision is a view with no `unifiTrouble`. No route returns the key or any part of it, and no log line, refusal or event carries it.
+
+### Remote access
+
+`GET api/remote` is `RemoteView`: `enabled`, `relayUrl`, `gatewayId` and `noisePubkey`, `hasRelayAuth` once a relay secret is stored, the relay socket's state (`connected`, `via` `direct` or `exit`, and `relayError`, the last error's text, `""` while none), `thisDeviceId`, the paired device the page is read through (`""` on the gateway's own page), and `devices`, oldest pairing first, each `{ id, name, pairedBy, pairedAt, seenAt, allowSecrets, online }`. It never carries a relay secret, a tag or a private key. A change to any of it is a `remote` event, and every write of it moves the view's revision.
+
+Only the gateway's own page turns remote access on or off, sets its relay, and ticks a device's `allowSecrets`. A relay secret is sent once and never comes back; a `PUT` that leaves it out keeps the stored one. A pairing link works once, for 10 minutes; the link's fragment carries the gateway's id and key and the pairing token, and no server sees it. A device not allowed secrets reads no source or list URL, no pasted text, and can't replace the UniFi key (`403 secretDenied`). Unpairing a device unpairs every device it paired too.
 
 ### Xray's version
 

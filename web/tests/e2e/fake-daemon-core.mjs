@@ -160,6 +160,20 @@ function patternCause(p) {
  * nil, which is null here; a field it doesn't know or a type that doesn't fit is no request of its form, undefined. A shape is
  * "string", "bool", "int", "float", "*string", "*float", "*bool", a one-item array for a list, or an object of fields. */
 const ZERO = { string: "", bool: false, int: 0, float: 0 }
+const randomHex = (bytes) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("")
+/* btoa, not Buffer: the static demo runs this core in the browser. */
+const b64url = (data) => btoa(String.fromCharCode(...data)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+const randomB64url = (bytes) => b64url(crypto.getRandomValues(new Uint8Array(bytes)))
+
+/** As Go's relayURL: https, a host, no login, query, fragment or path but /; the scheme and host alone. */
+function relayUrlOf(text) {
+  let u
+  try { u = new URL(text) } catch { return null }
+  if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash || (u.pathname !== "/" && u.pathname !== "") || !u.hostname) return null
+  if (!/^https:\/\/[^/?#]+\/?$/.test(text)) return null
+  return `https://${u.host}`
+}
+
 const goDecode = (shape, value) => {
   if (shape === "*string") return value === null || typeof value === "string" ? value : undefined
   if (shape === "*float") return value === null || typeof value === "number" ? value : undefined
@@ -875,7 +889,7 @@ const fetchRefusal = (code, missing = []) => {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/gateway/restart-os"]
+const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/gateway/restart-os", "api/remote/pair"]
 
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
 const GATEWAY = "gateway"
@@ -954,6 +968,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       unifiAcceptedAt: new Date(wall() - 60e3).toISOString(),
       /** How UniFi answers a try of a key: null takes it, `keyRefused` or `notAnswering` refuses it. */
       unifiKeyAnswer: null,
+      /** Remote access as Go's RemoteView has it, but for the devices, which `remoteView` lists oldest first; local, so no device of its own. */
+      remote: { enabled: false, gatewayId: "", relayUrl: "", noisePubkey: "", hasRelayAuth: false, connected: false, via: "", relayError: "", devices: [] },
       core: { version: XRAY, running: XRAY },
       /** The build api/session names: a release's tag and content name, or a checkout's "dev-…" and null. */
       version: "v0.1.0",
@@ -1317,6 +1333,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     for (const res of sse) res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)
   }
 
+  /** GET api/remote: oldest pairing first, as the gateway's own page reads it, or as a paired device's does when `remote` names one
+   * in `thisDeviceId`. */
+  const remoteView = () => ({ thisDeviceId: "", ...s.remote, devices: s.remote.devices.toSorted((a, b) => bytewise(a.pairedAt, b.pairedAt) || bytewise(a.id, b.id)) })
+
   const view = () => ({
     revision: s.revision, generatedAt: now(), slots: [...s.slots.values()], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
     routes: [...s.routes.values()].map(routeOut).toSorted((a, b) => bytewise(a.id, b.id)),
@@ -1523,6 +1543,69 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       s.unifiAcceptedAt = now()
       emit("slot")
       return json(200, {})
+    }
+    /* As Go's remote_web.go: the gateway's own page reads and sets remote access; a device's rename, box and Unpair, and a pairing link. */
+    if (GET && rel === "api/remote") return json(200, remoteView())
+    if (rel === "api/remote" && req.method === "PUT") {
+      const { value, problem: unread } = parse()
+      if (unread) return fail(unread)
+      const input = goDecode({ enabled: "*bool", relayUrl: "*string", relaySecret: "*string" }, value)
+      if (!input || typeof value?.enabled !== "boolean" || typeof value?.relayUrl !== "string") return fail({ status: 400, kind: "validation", reason: "malformed", message: "enabled and relayUrl are required." })
+      const r = s.remote
+      let relayUrl = r.relayUrl
+      if (value.relayUrl !== "" || value.enabled) {
+        const parsed = relayUrlOf(value.relayUrl)
+        if (!parsed) return fail({ status: 422, kind: "validation", reason: "badRelayUrl", message: "The relay URL must be an https address with no path, query or login." })
+        relayUrl = parsed
+      }
+      const secret = typeof value.relaySecret === "string" ? value.relaySecret : null
+      if (secret !== null && secret.length < 32) return fail({ status: 422, kind: "validation", reason: "badRelaySecret", message: "A relay secret is at least 32 characters." })
+      if (value.enabled && !r.hasRelayAuth && secret === null) return fail({ status: 422, kind: "validation", reason: "badRelaySecret", message: "Remote access needs the relay's secret the first time." })
+      s.remote = {
+        ...r, enabled: value.enabled, relayUrl, hasRelayAuth: r.hasRelayAuth || secret !== null,
+        gatewayId: r.gatewayId || randomHex(16), noisePubkey: r.noisePubkey || randomB64url(32),
+        connected: value.enabled, via: value.enabled ? "direct" : "", relayError: "",
+      }
+      emit("remote")
+      return json(200, { ...remoteView(), thisDeviceId: "" })
+    }
+    if (rel === "api/remote/pair" && req.method === "POST") {
+      const { value, problem: unread } = parse()
+      if (body && unread) return fail(unread)
+      if (body && !goDecode({ allowSecrets: "bool" }, value)) return fail(UNFORMED)
+      const r = s.remote
+      if (!r.enabled || !r.hasRelayAuth) return fail({ status: 409, kind: "validation", reason: "remoteOff", message: "Remote access is off." })
+      const link = { g: r.gatewayId, p: r.noisePubkey, c: randomHex(32), i: randomB64url(8), t: randomB64url(32), n: "gateway" }
+      const encoded = b64url(new TextEncoder().encode(JSON.stringify(link)))
+      return json(200, {
+        pairUrl: `${r.relayUrl}/#pair=${encoded}`, token: link.t, tokenId: link.i, expiresAt: new Date(wall() + 10 * 60e3).toISOString(),
+        gatewayId: link.g, relayUrl: r.relayUrl, clTag: link.c, noisePubkey: link.p,
+      })
+    }
+    const device = /^api\/remote\/devices\/([^/]+)$/.exec(rel)
+    if (device && (req.method === "PATCH" || req.method === "DELETE")) {
+      const id = decodeURIComponent(device[1])
+      const found = s.remote.devices.find((d) => d.id === id)
+      if (req.method === "PATCH") {
+        const { value, problem: unread } = parse()
+        if (unread) return fail(unread)
+        const input = goDecode({ name: "*string", allowSecrets: "*bool" }, value)
+        if (!input || (value?.name === undefined && value?.allowSecrets === undefined)) return fail({ status: 400, kind: "validation", reason: "malformed", message: "Send a name or allowSecrets." })
+        if (!found) return fail({ status: 404, kind: "validation", reason: "deviceGone", message: "That device is no longer paired." })
+        const name = typeof value.name === "string" ? value.name.trim() : null
+        if (name === "") return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A device needs a name." })
+        if (name !== null && [...name].length > LIMITS.maxNameLength) return fail({ status: 422, kind: "validation", reason: "nameTooLong", message: "That name is too long." })
+        const next = { ...found, ...(name === null ? {} : { name }), ...(typeof value.allowSecrets === "boolean" ? { allowSecrets: value.allowSecrets } : {}) }
+        s.remote = { ...s.remote, devices: s.remote.devices.map((d) => (d.id === id ? next : d)) }
+        emit("remote")
+        return json(200, next)
+      }
+      if (!found) return fail({ status: 404, kind: "validation", reason: "deviceGone", message: "That device is no longer paired." })
+      const gone = [id]
+      for (let i = 0; i < gone.length; i++) for (const d of s.remote.devices) if (d.pairedBy === gone[i] && !gone.includes(d.id)) gone.push(d.id)
+      s.remote = { ...s.remote, devices: s.remote.devices.filter((d) => !gone.includes(d.id)) }
+      emit("remote")
+      return json(200, { deleted: gone })
     }
     if (GET && rel === "api/events") {
       if (s.eventsFail > 0) { s.eventsFail--; entry.status = 502; res.writeHead(502, { "Content-Type": "text/html" }); return res.end("<h1>502 Bad Gateway</h1>") }

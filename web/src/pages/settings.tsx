@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { EyeIcon, EyeOffIcon, RouterIcon } from "lucide-react"
+import { useQueryClient } from "@tanstack/react-query"
+import { EyeIcon, EyeOffIcon, GlobeIcon, KeyRoundIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Switch } from "@/components/ui/switch"
 import { ExternalLink, Fact, Tip } from "@/components/card"
 import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
+import { CopyButton, RemoteDevices } from "@/components/remote-access"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateVersion, UpdatesCard, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
@@ -17,9 +22,10 @@ import { useNow } from "@/lib/clock"
 import { fingerPointer, focusLost, usable, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { settingsRead, stateRead } from "@/lib/queries"
-import type { Settings, SettingsView, View } from "@/lib/schema"
-import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
+import { keys } from "@/lib/keys"
+import { remoteRead, settingsRead, stateRead } from "@/lib/queries"
+import type { RemoteView, Settings, SettingsView, View } from "@/lib/schema"
+import { REFUSAL_WORDS, UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -184,6 +190,202 @@ function UnifiPart({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) 
     <Card id={UNIFI_PART} className="scroll-mt-4">
       <CardHeader><UnifiHeading state={state} /></CardHeader>
       <CardContent><KeyField view={state.state === "read" ? state.data : undefined} onDraft={onDraft} /></CardContent>
+    </Card>
+  )
+}
+
+// ───── Remote access ─────
+
+/** How the relay socket stands: off, on its way, connected directly or through an exit, or failing with the relay's error. */
+type RelayStanding = { kind: "off" } | { kind: "connecting" } | { kind: "connected"; via: string } | { kind: "failed"; error: string }
+
+function relayStanding(remote: RemoteView): RelayStanding {
+  if (!remote.enabled) return { kind: "off" }
+  if (remote.connected) return { kind: "connected", via: remote.via }
+  return remote.relayError !== "" ? { kind: "failed", error: remote.relayError } : { kind: "connecting" }
+}
+
+const GLOBE_TONE: Record<RelayStanding["kind"], string> = {
+  off: "text-muted-foreground/40", connecting: "text-muted-foreground", connected: "text-success", failed: TONE_TEXT.bad,
+}
+
+/** The card's top line, as UniFi's: the globe in the relay socket's colour, the name, and the socket's state in words, its card saying
+ * the route when connected and the relay's error when failing. */
+function RemoteHeading({ remote }: { remote: Read<RemoteView> }) {
+  const standing = remote.state === "read" ? relayStanding(remote.data) : null
+  return (
+    <div className="flex min-h-6 items-center gap-2">
+      <GlobeIcon aria-hidden className={cn("size-4 shrink-0", GLOBE_TONE[standing?.kind ?? "off"])} />
+      <CardTitle>{t("remote.title")}</CardTitle>
+      {standing?.kind === "connected" && (
+        <Fact lines={[{ name: t("remote.route"), words: standing.via === "exit" ? t("remote.routeExit") : t("remote.routeDirect") }]} side="right" level className="-my-0.5 justify-center">
+          <span className="text-success">{t("remote.connected")}</span>
+        </Fact>
+      )}
+      {standing?.kind === "failed" && (
+        <Fact lines={[{ name: t("remote.error"), words: standing.error }]} side="right" level className="-my-0.5 justify-center"><Toned tone="bad">{t("remote.unreachable")}</Toned></Fact>
+      )}
+      {standing?.kind === "connecting" && <Quiet>{t("remote.connecting")}</Quiet>}
+      {standing?.kind === "off" && <Quiet>{t("remote.off")}</Quiet>}
+    </div>
+  )
+}
+
+/** The relay as the form edits it: on or off, its URL, and a secret to send, "" to keep the stored one. */
+type Relay = { readonly enabled: boolean; readonly relayUrl: string; readonly secret: string }
+
+const RELAY_ON = "remote-on"
+const RELAY_URL = "remote-relay-url"
+const RELAY_SECRET = "remote-relay-secret"
+const RELAY_NO_ANSWER = "remote-no-answer"
+/** The refusals the form draws under its fields. */
+const RELAY_REFUSALS = new Set(["badRelayUrl", "badRelaySecret"])
+
+/** 32 random bytes, base64url, as the relay's RELAY_SECRET. */
+function newSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
+}
+
+/** Remote access on or off, its relay's URL and the relay's secret, on the gateway's own page: one draft, saved by Save, as the key's
+ * field is. The secret is write-only, its stored one the placeholder's dots; Generate makes one, shown, to copy to the relay. While
+ * the write is out the fields show what was sent and take no edit; a landing drops the draft onto what the answer stored, a refusal
+ * of the URL or secret stands under its field while the draft is the one sent, and the write's no answer is a line with its Retry. */
+function RelayForm({ remote, onDraft }: { remote: RemoteView; onDraft: OnDraft }) {
+  const qc = useQueryClient()
+  const write = useControlOwningNoAnswer(actions.putRemote)
+  const [edits, setEdits] = useState<Relay | null>(null)
+  const [sent, setSent] = useState<{ readonly draft: Relay; readonly landings: number } | null>(null)
+  const [revealed, setRevealed] = useState(false)
+  const pending = isPending(write.phase)
+  const landed = sent !== null && write.landings > sent.landings
+  const shown: Relay = edits ?? { enabled: remote.enabled, relayUrl: remote.relayUrl, secret: "" }
+  const dirty = edits !== null && (edits.enabled !== remote.enabled || edits.relayUrl.trim() !== remote.relayUrl || edits.secret !== "")
+  useUnsaved(dirty)
+  /* A landing drops the draft, and shows what the answer stored before the devices' read comes back. */
+  if (landed) {
+    setEdits(null)
+    setSent(null)
+    setRevealed(false)
+  }
+  const answer = write.answer
+  const landings = write.landings
+  const heard = useRef(landings)
+  useLayoutEffect(() => {
+    if (landings === heard.current) return
+    heard.current = landings
+    if (answer) qc.setQueryData(keys.remote, answer)
+  }, [landings, answer, qc])
+  const holds = sent !== null && !landed && edits === sent.draft
+  const reason = !pending && holds ? write.refusal?.reason ?? null : null
+  const badUrl = reason === "badRelayUrl"
+  const badSecret = reason === "badRelaySecret"
+  const lost = write.phase === "lost"
+  /* A leave asks first over a draft not out; while it is out, or after its no answer, the toast takes it on. */
+  const leaves = dirty && !pending && !(holds && lost)
+  useEffect(() => {
+    onDraft(leaves ? () => { setEdits(null); setSent(null); setRevealed(false) } : null)
+    return () => onDraft(null)
+  }, [leaves, onDraft])
+  const now = useRef<Relay | null>(edits)
+  useLayoutEffect(() => {
+    now.current = edits
+    return () => { now.current = null }
+  })
+  const save = useRef<HTMLButtonElement>(null)
+  const secretField = useRef<HTMLInputElement>(null)
+  const pressed = useKeysBack(pending, save)
+  const edit = (patch: Partial<Relay>) => { if (!pending) setEdits({ ...shown, ...patch }) }
+  const discard = () => {
+    setEdits(null)
+    setSent(null)
+    setRevealed(false)
+    document.getElementById(RELAY_ON)?.focus({ preventScroll: true })
+  }
+  const press = () => {
+    const draft = shown
+    setSent({ draft, landings: write.landings })
+    write.press({ enabled: draft.enabled, relayUrl: draft.relayUrl.trim(), ...(draft.secret === "" ? {} : { relaySecret: draft.secret }) }, {
+      what: t("remote.title"),
+      shows: (refusal) => RELAY_REFUSALS.has(refusal.reason) && now.current === draft,
+    })
+  }
+  const toggleLabel = revealed ? t("remote.hideSecret") : t("remote.showSecret")
+  return (
+    <div className="flex flex-col gap-5">
+      <Field orientation="horizontal" className="items-center justify-between gap-4 *:data-[slot=field-label]:flex-none">
+        <FieldLabel htmlFor={RELAY_ON} className="w-fit font-normal">{t("remote.enable")}</FieldLabel>
+        <Switch id={RELAY_ON} checked={shown.enabled} aria-disabled={pending || undefined} onCheckedChange={(on) => edit({ enabled: on })} />
+      </Field>
+      <Field data-invalid={badUrl || undefined}>
+        <FieldLabel htmlFor={RELAY_URL}>{t("remote.relayUrl")}</FieldLabel>
+        <Input id={RELAY_URL} type="url" inputMode="url" autoCapitalize="off" autoComplete="off" spellCheck={false} placeholder="https://relay.example.com"
+          className={cn("w-full max-w-80", pending && "text-muted-foreground")} value={shown.relayUrl} readOnly={pending}
+          aria-invalid={badUrl || undefined} aria-describedby={badUrl ? `${RELAY_URL}-help ${RELAY_URL}-line` : `${RELAY_URL}-help`}
+          onChange={(e) => edit({ relayUrl: e.target.value })} />
+        <FieldDescription id={`${RELAY_URL}-help`}>{t("remote.relayUrlHelp")}</FieldDescription>
+        {badUrl && <FieldError id={`${RELAY_URL}-line`}>{REFUSAL_WORDS.badRelayUrl}</FieldError>}
+      </Field>
+      <Field data-invalid={badSecret || undefined}>
+        <FieldLabel htmlFor={RELAY_SECRET}>{t("remote.relaySecret")}</FieldLabel>
+        <InputGroup className={cn("w-full max-w-80 min-w-0", pending && "text-muted-foreground")}>
+          <InputGroupInput ref={secretField} id={RELAY_SECRET} type={revealed && shown.secret !== "" ? "text" : "password"} autoComplete="new-password" autoCapitalize="off" spellCheck={false}
+            className="font-mono" placeholder={remote.hasRelayAuth ? "••••••••••••••••" : undefined} value={shown.secret} readOnly={pending}
+            aria-invalid={badSecret || undefined} aria-describedby={badSecret ? `${RELAY_SECRET}-help ${RELAY_SECRET}-line` : `${RELAY_SECRET}-help`}
+            onChange={(e) => { if (e.target.value === "") setRevealed(false); edit({ secret: e.target.value }) }} />
+          <InputGroupAddon align="inline-end">
+            {shown.secret !== "" && (
+              <>
+                <InputGroupButton size="icon-xs" aria-label={toggleLabel} title={toggleLabel} aria-pressed={revealed} disabled={pending} className="text-muted-foreground hover:text-foreground"
+                  onMouseDown={(e) => e.preventDefault()} onClick={() => setRevealed((v) => !v)}>
+                  {revealed ? <EyeOffIcon /> : <EyeIcon />}
+                </InputGroupButton>
+                <CopyButton text={shown.secret} what={t("remote.relaySecret")} field={secretField} disabled={pending} />
+              </>
+            )}
+            <InputGroupButton size="xs" aria-label={t("remote.generateLabel")} disabled={pending} onClick={() => { edit({ secret: newSecret() }); setRevealed(true) }}>
+              <KeyRoundIcon />{t("remote.generate")}
+            </InputGroupButton>
+          </InputGroupAddon>
+        </InputGroup>
+        <FieldDescription id={`${RELAY_SECRET}-help`}>{t("remote.relaySecretHelp")}</FieldDescription>
+        {badSecret && <FieldError id={`${RELAY_SECRET}-line`}>{REFUSAL_WORDS.badRelaySecret}</FieldError>}
+      </Field>
+      {(pending || dirty) && (
+        <div className={SAVE_ROW}>
+          <DraftActions label={t("remote.changes")} saveRef={save} busy={pending} canSave={!badUrl && !badSecret} control={actions.putRemote.control} onSave={press}
+            onDiscard={dirty && !pending ? discard : undefined} />
+          <StillSaving slow={pending && write.slow} />
+        </div>
+      )}
+      {lost && <NoAnswerRetry id={RELAY_NO_ANSWER} status={write.failedWith} onRetry={() => { save.current?.focus({ preventScroll: true }); pressed(); write.retry() }} />}
+    </div>
+  )
+}
+
+/** The relay as a device's page shows it: its URL, and that it changes only on the gateway's own page. */
+function RelayFacts({ remote }: { remote: RemoteView }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>{t("remote.relay")}</Quiet><span className="min-w-0 truncate">{remote.relayUrl}</span></div>
+      <Quiet>{t("remote.localOnly")}</Quiet>
+    </div>
+  )
+}
+
+/** Remote access: the relay's form on the gateway's own page, its facts on a device's, and the paired devices while it is on or any
+ * are paired. A failed read stands where they would, with its Retry. */
+function RemotePart({ onDraft }: { onDraft: OnDraft }) {
+  const remote = useRead(remoteRead)
+  return (
+    <Card>
+      <CardHeader><RemoteHeading remote={remote} /></CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        {remote.state === "failed" && <ReadFailed place="row" {...remote} />}
+        {remote.state === "waiting" && <div className="flex flex-col gap-3"><Skeleton className="h-5 w-40" /><Skeleton className="h-8 w-full max-w-80" /></div>}
+        {remote.state === "read" && (remote.data.thisDeviceId === "" ? <RelayForm remote={remote.data} onDraft={onDraft} /> : <RelayFacts remote={remote.data} />)}
+        {remote.state === "read" && (remote.data.enabled || remote.data.devices.length > 0) && <RemoteDevices remote={remote.data} className="border-t pt-5" />}
+      </CardContent>
     </Card>
   )
 }
@@ -363,18 +565,19 @@ function About({ state }: { state: Read<View> }) {
   )
 }
 
-/** The key's Save and Retention's, which Keep editing falls back to. */
-const SAVES = [actions.unifiKey.control, actions.settings.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
+/** The key's Save, the relay's and Retention's, which Keep editing falls back to. */
+const SAVES = [actions.unifiKey.control, actions.putRemote.control, actions.settings.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
 
-/** Settings' one leave guard, over the key typed and Retention's pick: Discard drops both, Keep editing goes back to the field or
+/** Settings' one leave guard, over the key typed, the relay's draft and Retention's pick: Discard drops both, Keep editing goes back to the field or
  * choice last in, or else a Save. */
 export function SettingsPage() {
   const state = useRead(stateRead)
   /* The state read's failure stands once, over the parts it leaves at a dash, UniFi's and Xray's; its Retry hands the keys to the
    * key field as the read lands. */
   const recovered = useRecovered(state.state, keyFieldBack)
-  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null }>({ key: null, retention: null })
+  const drafts = useRef<{ key: (() => void) | null; relay: (() => void) | null; retention: (() => void) | null }>({ key: null, relay: null, retention: null })
   const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
+  const onRelay = useCallback<OnDraft>((discard) => { drafts.current.relay = discard }, [])
   const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
   const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => Object.values(drafts.current).some((discard) => discard !== null) && next.pathname !== current.pathname })
   const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
@@ -382,6 +585,7 @@ export function SettingsPage() {
     <>
       {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
       <UnifiPart state={state} onDraft={onKey} />
+      <RemotePart onDraft={onRelay} />
       <Analytics onDraft={onRetention} />
       <UpdatesCard automatic={<CheckForUpdatesSwitch />} />
       <About state={state} />

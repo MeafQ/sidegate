@@ -3,7 +3,7 @@ import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react
 import { z } from "zod"
 import { ApiError, api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
 import { keys, STALE_BY_KIND } from "@/lib/keys"
-import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, RemoteView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, disconnected since the feed first failed, or signed out once a
  * failed feed's session check answered 401 or 403. A disconnected or signed-out page is connected again once the feed is back
@@ -125,6 +125,9 @@ function analyticsPath(q: AnalyticsQuery): string {
 /** The two reads a write settles on. use-write.ts keeps both observed while the page is open, so a write's read is always asked. */
 export const stateRead = queryOptions({ ...READ, queryKey: keys.state, queryFn: ({ signal }) => read(View, "api/state", signal) })
 export const settingsRead = queryOptions({ ...READ, queryKey: keys.settings, queryFn: ({ signal }) => read(SettingsView, "api/settings", signal) })
+
+/** Remote access: the relay, its socket's state and the paired devices, as the page that reads it is (the gateway's or a device's). */
+export const remoteRead = queryOptions({ ...READ, queryKey: keys.remote, queryFn: ({ signal }) => read(RemoteView, "api/remote", signal) })
 
 export const serversRead = queryOptions({ ...READ, queryKey: keys.servers, queryFn: ({ signal }) => allServers(signal) })
 /** The build that answers. The page reloads itself over another release's. The CSRF token api.ts keeps is read on its own. */

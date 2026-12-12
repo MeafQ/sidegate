@@ -251,7 +251,16 @@ func TestRemoteAccessEndToEnd(t *testing.T) {
 	} {
 		if got := call(t, a, c.method, c.path, c.body); got.Status != c.status || reasonOf(t, got) != c.reason {
 			t.Errorf("%s %s through the tunnel: %d %s", c.method, c.path, got.Status, got.Body)
+		} else if keyed := c.method != http.MethodGet && c.path != "/api/remote/pair"; keyed && c.status == http.StatusForbidden && got.Header[RevisionHeader] == "" {
+			// A keyed write reads a refusal with no revision as no answer, and retries it until it times out. Pairing is unkeyed.
+			t.Errorf("%s %s refused %s with no %s: %v", c.method, c.path, c.reason, RevisionHeader, got.Header)
 		}
+	}
+	// A device the tunnel names but the gateway no longer knows is refused the same way.
+	stray := httptest.NewRecorder()
+	(*app.remoteAPI.Load()).ServeHTTP(stray, httptest.NewRequest(http.MethodPost, "/api/slots", strings.NewReader("{}")))
+	if stray.Code != http.StatusForbidden || !strings.Contains(stray.Body.String(), string(RefusedDeviceGone)) || stray.Header().Get(RevisionHeader) == "" {
+		t.Errorf("a gone device's write: %d %v %s", stray.Code, stray.Header(), stray.Body)
 	}
 	if got, err := a.Do(ctx, http.MethodPatch, "/api/remote/devices/"+a.DeviceID(), map[string]string{"Content-Type": "application/json", "Idempotency-Key": "no-token"}, []byte(`{"name":"Forged"}`)); err != nil || got.Status != http.StatusForbidden || reasonOf(t, got) != RefusedToken {
 		t.Errorf("a write through the tunnel without the CSRF token: %+v %v", got, err)

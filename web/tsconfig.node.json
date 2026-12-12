@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "vite.demo.config.ts", "src/**/*.test.ts", "shared/**/*.test.ts", "remote/**/*.test.ts"]
+  "include": ["vite.config.ts", "vite.demo.config.ts", "vite.remote.config.ts", "src/**/*.test.ts", "shared/**/*.test.ts", "remote/**/*.test.ts"]
 }

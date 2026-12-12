@@ -786,6 +786,118 @@ describe("Settings", () => {
   })
 })
 
+describe("Remote access", () => {
+  const card = (page) => page.locator("[data-slot=card]").filter({ has: page.getByText("Remote access", { exact: true }) })
+  const ago = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString()
+  const PHONE = { id: "d-phone", name: "Phone", pairedBy: null, pairedAt: ago(48), seenAt: ago(1), allowSecrets: true, online: true }
+  const LAPTOP = { id: "d-laptop", name: "Laptop", pairedBy: "d-phone", pairedAt: ago(24), seenAt: ago(3), allowSecrets: false, online: false }
+  const ON = { enabled: true, gatewayId: "a1b2", relayUrl: "https://relay.example.com", noisePubkey: "k", hasRelayAuth: true, connected: true, via: "direct", relayError: "" }
+
+  test("turning it on is one draft: a refused URL or a missing secret stands under its field, Generate's secret shows, and a landing says Connected with the secret's dots", async () => {
+    const { page, close } = await open("settings")
+    try {
+      const part = card(page)
+      await part.getByText("Off", { exact: true }).waitFor()
+      await part.getByRole("switch", { name: "Allow remote access" }).click()
+      const url = part.getByLabel("Relay URL", { exact: true })
+      await url.fill("https://relay.example.com/path")
+      const save = part.locator("button[data-control=remote]")
+      await save.click()
+      await part.getByText("An https:// address with no path").waitFor()
+      assert.equal(await url.getAttribute("aria-invalid"), "true")
+      await url.fill("https://relay.example.com")
+      await save.click()
+      await part.getByText("Use at least 32 characters").waitFor()
+      await part.getByRole("button", { name: "Generate a relay secret" }).click()
+      const secret = part.getByLabel("Relay secret", { exact: true })
+      assert.equal(await secret.getAttribute("type"), "text", "a generated secret shows, to copy to the relay")
+      assert.match(await secret.inputValue(), /^[A-Za-z0-9_-]{43}$/)
+      await save.click()
+      await part.getByText("Connected", { exact: true }).waitFor()
+      await until(async () => (await secret.inputValue()) === "" && (await secret.getAttribute("placeholder"))?.startsWith("•"), "the secret back to its dots")
+      assert.equal(await save.count(), 0, "nothing left to save")
+      const sent = requests("PUT", "api/remote").at(-1)
+      assert.equal(sent?.status, 200)
+      await part.getByText("No devices paired yet.").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("Pair device makes a one-time link, offering Allow secrets on the gateway's own page", async () => {
+    daemon.set({ remote: { ...ON, devices: [] } })
+    const { page, close } = await open("settings")
+    try {
+      await card(page).getByRole("button", { name: "Pair device" }).click()
+      const dialog = page.getByRole("dialog", { name: "Pair a device" })
+      await dialog.getByRole("checkbox", { name: "Allow secrets" }).click()
+      await dialog.getByRole("button", { name: "Create link" }).click()
+      const link = dialog.getByLabel("Pairing link", { exact: true })
+      await link.waitFor()
+      assert.match(await link.inputValue(), /^https:\/\/relay\.example\.com\/#pair=[A-Za-z0-9_-]+$/)
+      await dialog.getByText(/^Works once\. Expires in/).waitFor()
+      assert.equal(requests("POST", "api/remote/pair").length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a device's row says who paired it, and its Unpair names and takes the devices it paired", async () => {
+    daemon.set({ remote: { ...ON, devices: [PHONE, LAPTOP] } })
+    const { page, close } = await open("settings")
+    try {
+      const part = card(page)
+      await part.getByText("Paired by Phone").waitFor()
+      await part.getByRole("button", { name: "Unpair Phone" }).click()
+      const ask = page.getByRole("alertdialog", { name: "Unpair Phone?" })
+      await ask.getByText("The devices it paired go too: Laptop.").waitFor()
+      await ask.getByRole("button", { name: "Unpair", exact: true }).click()
+      await part.getByText("No devices paired yet.").waitFor()
+      assert.equal(requests("DELETE", "api/remote/devices/d-phone").length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a paired device's page the relay is a fact, Secrets are words, a device without secrets pairs none, and Update warns the session drops", async () => {
+    daemon.set({
+      remote: { ...ON, thisDeviceId: "d-laptop", devices: [PHONE, LAPTOP] },
+      latest: "v0.2.0",
+      update: { startedAt: ago(0.1), check: { at: ago(0.1), failure: null }, found: { version: "v0.2.0", restartsCore: false }, running: null, pressedAt: null, last: null },
+    })
+    const { page, close } = await open("settings")
+    try {
+      const part = card(page)
+      await part.getByText("The relay changes only on the gateway's own page.").waitFor()
+      await part.getByText("https://relay.example.com", { exact: true }).waitFor()
+      assert.equal(await part.getByLabel("Relay URL", { exact: true }).count(), 0, "no relay form")
+      assert.equal(await part.getByRole("switch", { name: "Allow remote access" }).count(), 0, "no switch")
+      await part.getByText(/^This device · Paired by Phone · Seen /).waitFor()
+      await part.getByText("Secrets", { exact: true }).waitFor()
+      await part.getByText("No secrets", { exact: true }).waitFor()
+      assert.equal(await part.getByRole("checkbox").count(), 0, "no device's secrets box")
+
+      await part.getByRole("button", { name: "Pair device" }).click()
+      const dialog = page.getByRole("dialog", { name: "Pair a device" })
+      await dialog.getByRole("button", { name: "Create link" }).waitFor()
+      assert.equal(await dialog.getByRole("checkbox", { name: "Allow secrets" }).count(), 0, "a device without secrets gives none")
+      await dialog.getByRole("button", { name: "Create link" }).click()
+      await dialog.getByLabel("Pairing link", { exact: true }).waitFor()
+      assert.deepEqual(JSON.parse(requests("POST", "api/remote/pair").at(-1)?.body ?? "null"), { allowSecrets: false })
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "detached" })
+
+      await page.locator("[data-slot=update-line]").getByRole("button", { name: "Update", exact: true }).click()
+      const ask = page.getByRole("alertdialog", { name: "Update to v0.2.0?" })
+      await ask.getByText("This remote session drops while the gateway updates, then reconnects.").waitFor()
+      await ask.getByRole("button", { name: "Cancel" }).click()
+      assert.equal(requests("POST", "api/update").length, 0)
+    } finally {
+      await close()
+    }
+  })
+})
+
 describe("Updates", () => {
   const FOUND = { version: "v0.2.0", restartsCore: false }
   const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
@@ -1410,6 +1522,8 @@ describe("Updates", () => {
       }
       const notes = line(page).getByRole("link", { name: /^Release notes for v0\.2\.0/ })
       await updateButton(page).waitFor()
+      /* Hit-testing reads the viewport only: the Updates card stands below Remote access's, past a phone's first screen. */
+      await updateButton(page).scrollIntoViewIfNeeded()
       assert.deepEqual(await ownBands(notes, await updateButton(page).elementHandle()), { owns: [true, true], apart: true }, "notes and Update")
     } finally {
       await close()

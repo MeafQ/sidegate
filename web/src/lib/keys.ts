@@ -9,6 +9,7 @@ export const keys = {
   refreshes: (id: SourceId) => ["refreshes", id],
   anyRefreshes: ["refreshes"],
   settings: ["settings"],
+  remote: ["remote"],
   session: ["session"],
   update: ["update"],
   groupPreview: (members: Members, list: number) => ["groupPreview", members, list],
@@ -38,6 +39,8 @@ export const STALE_BY_KIND: Readonly<Record<string, readonly QueryKey[]>> = {
   source: [keys.state, keys.servers, keys.anyRefreshes],
   catalogue: [keys.servers, keys.replaced],
   settings: [keys.settings],
+  /* Remote access's relay socket, its paired devices and who is online. */
+  remote: [keys.remote],
   /* The Gateway services exit, its osStatus and the tiers this gateway has: all in the state. */
   gateway: [keys.state],
   /* New measurements: charts, and the Ping and health each server shows. */

@@ -166,6 +166,14 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     analytics: fakeAnalytics,
     latest,
     latestRestartsCore: true,
+    remote: {
+      enabled: true, gatewayId: "3f9a1c7e8d2b4a60", relayUrl: "https://relay.example.com", noisePubkey: "q1Wm0n5JxYgCz8Rk3tLhVbE7aPd2sFu9oNy6iKe4jXo",
+      hasRelayAuth: true, connected: true, via: "direct", relayError: "",
+      devices: [
+        { id: "d-phone", name: "iPhone Safari", pairedBy: null, pairedAt: H(24 * 20), seenAt: H(2), allowSecrets: true, online: true },
+        { id: "d-laptop", name: "Mac Chrome", pairedBy: "d-phone", pairedAt: H(24 * 3), seenAt: H(30), allowSecrets: false, online: false },
+      ],
+    },
   })
   if (gateway) {
     daemon.setGateway({

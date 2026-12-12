@@ -7,12 +7,12 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ExternalLink, Fact } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
 import { Cross, Unread, firstControl, useRead, useRecovered } from "@/components/page"
-import { FaultIcon, Quiet, ageLine } from "@/components/status"
+import { FaultIcon, Quiet, ToneNote, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { updateRead } from "@/lib/queries"
+import { remoteRead, updateRead } from "@/lib/queries"
 import { standingOf, type Ended, type Offer, type Standing } from "@/lib/update"
 import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
 import { useCheck, useUpdate } from "@/lib/use-update"
@@ -38,14 +38,18 @@ export function VersionLine({ running, next, heard }: { running: string; next: s
   )
 }
 
-/** The confirm of the offer it opened with, which is what its press sends. Its one line is there only when clients will drop. */
+/** The confirm of the offer it opened with, which is what its press sends. Its lines are there only when clients will drop, and
+ * when the page is a paired device's, whose session the gateway's restart drops for a while. */
 function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdate: () => void; onClose: () => void; onClosed: () => void }) {
+  const remote = useRead(remoteRead)
+  const throughRelay = remote.state === "read" && remote.data.thisDeviceId !== ""
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <AlertDialogContent onCloseAutoFocus={(e) => { e.preventDefault(); onClosed() }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("update.confirmTitle", { version: offer.version })}</AlertDialogTitle>
           {offer.restartsCore && <AlertDialogDescription>{t("update.confirmDisconnect")}</AlertDialogDescription>}
+          {throughRelay && <ToneNote tone="warn">{t("update.confirmRemote")}</ToneNote>}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>

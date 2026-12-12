@@ -1,0 +1,10 @@
+{
+  "name": "Sidegate",
+  "short_name": "Sidegate",
+  "description": "End-to-end encrypted remote access to your Sidegate gateways.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a"
+}

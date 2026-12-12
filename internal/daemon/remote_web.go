@@ -55,10 +55,12 @@ func secretRefusal(r *http.Request) *Answer {
 	return webRefusal(http.StatusForbidden, "forbidden", RefusedSecretDenied, "This device isn't allowed secrets.")
 }
 
-// gated serves h only when refusal lets r through.
-func gated(refusal func(*http.Request) *Answer, h http.Handler) http.Handler {
+// gated serves h only when refusal lets r through. Carrying Sidegate-Revision lets keyed page writes
+// read the 403 as a settled refusal instead of retrying until timeout.
+func (w *web) gated(refusal func(*http.Request) *Answer, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if refused := refusal(r); refused != nil {
+			setRevision(rw, w.app.view.Load().Revision)
 			writeAnswer(rw, refused)
 			return
 		}
@@ -83,6 +85,7 @@ func (a *App) remoteRoute(api http.Handler, base string) http.Handler {
 		id, ok := remote.DeviceOf(r.Context())
 		d, paired := a.remoteState.Load().devices[id]
 		if !ok || !paired {
+			setRevision(rw, a.view.Load().Revision)
 			writeAnswer(rw, webRefusal(http.StatusForbidden, "forbidden", RefusedDeviceGone, "This device is no longer paired."))
 			return
 		}
@@ -104,7 +107,7 @@ func (a *App) remoteRoute(api http.Handler, base string) http.Handler {
 func (w *web) routeRemote(mux *http.ServeMux, read func(string, func(*http.Request) (any, *Answer))) {
 	base := w.base
 	read("api/remote", w.remoteView)
-	mux.Handle("PUT "+base+"api/remote", gated(localRefusal, w.mutation(maxBody, w.parsePutRemote)))
+	mux.Handle("PUT "+base+"api/remote", w.gated(localRefusal, w.mutation(maxBody, w.parsePutRemote)))
 	mux.Handle("POST "+base+"api/remote/pair", w.unkeyed(http.StatusOK, w.pair))
 	mux.Handle("PATCH "+base+"api/remote/devices/{id}", w.mutation(maxBody, parseEditDevice))
 	mux.Handle("DELETE "+base+"api/remote/devices/{id}", w.mutation(maxBody, func(r *http.Request, _ []byte) (Command, *Answer) {

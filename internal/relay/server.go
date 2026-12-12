@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -43,6 +44,7 @@ type Server struct {
 	limits   *limiter
 	client   *http.Client
 	shutOnce sync.Once
+	page     []byte
 }
 
 // New checks cfg and builds the server.
@@ -57,7 +59,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.ReleasesURL = DefaultReleases
 	}
 	cfg.ReleasesURL = strings.TrimRight(cfg.ReleasesURL, "/")
-	s := &Server{cfg: cfg, hub: newHub(), mux: http.NewServeMux(), limits: newLimiter(), client: cfg.Client}
+	s := &Server{cfg: cfg, hub: newHub(), mux: http.NewServeMux(), limits: newLimiter(), client: cfg.Client, page: launcherFile("index.html")}
 	if s.client == nil {
 		s.client = &http.Client{Timeout: assetTimeout}
 	}
@@ -70,6 +72,9 @@ func New(cfg Config) (*Server, error) {
 	s.mux.HandleFunc("GET /ws/gateway", s.gatewaySocket)
 	s.mux.HandleFunc("GET /ws/client", s.clientSocket)
 	s.mux.HandleFunc("GET /app/v/{version}/{file}", s.app)
+	for name, ctype := range launcherAssets {
+		s.mux.HandleFunc("GET /"+name, launcherAsset(name, ctype))
+	}
 	s.mux.HandleFunc("/", s.launcher)
 	return s, nil
 }
@@ -302,26 +307,44 @@ func (s *Server) serve(p *peer, handle func([]byte) bool, leave func()) {
 	s.hub.release(p)
 }
 
-// launcherCSP keeps the launcher to its own origin's scripts and styles.
+// launcherCSP keeps the launcher, and the app it loads, to its own origin's scripts and styles.
 const launcherCSP = "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' wss: ws:; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
-// LauncherHTML is the placeholder launcher every relay serves at / until the launcher ships.
-const LauncherHTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>Sidegate relay</title>
-</head>
-<body>
-<h1>Sidegate relay</h1>
-<p>This relay carries end-to-end encrypted sessions to Sidegate gateways. Open the link your gateway gave you to connect.</p>
-</body>
-</html>
-`
+// launcherFiles is the launcher every relay serves: relay/cloudflare/src/launcher.ts holds the same bytes, and its test checks so.
+//
+//go:embed launcher/*
+var launcherFiles embed.FS
 
-// launcher answers every path no other route takes, and every method those routes refuse.
+// launcherAssets are the launcher's own files besides its page, with the only Content-Type each is served as.
+var launcherAssets = map[string]string{
+	"launcher.js":          "text/javascript; charset=utf-8",
+	"launcher.css":         "text/css; charset=utf-8",
+	"manifest.webmanifest": "application/manifest+json",
+}
+
+func launcherFile(name string) []byte {
+	b, err := launcherFiles.ReadFile("launcher/" + name)
+	if err != nil {
+		panic(err) // embedded at build time
+	}
+	return b
+}
+
+// launcherAsset serves one of the launcher's own files.
+func launcherAsset(name, ctype string) http.HandlerFunc {
+	body := launcherFile(name)
+	return func(w http.ResponseWriter, _ *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", ctype)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-cache")
+		w.Write(body)
+	}
+}
+
+// launcher answers every path no other route takes, and every method those routes refuse: an app path is the launcher's page,
+// which loads the app.
 func (s *Server) launcher(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -339,5 +362,5 @@ func (s *Server) launcher(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-cache")
-	io.WriteString(w, LauncherHTML)
+	w.Write(s.page)
 }

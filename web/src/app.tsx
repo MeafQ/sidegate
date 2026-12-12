@@ -9,6 +9,7 @@ import { pageQueryCache } from "@/components/page"
 import { BASE } from "@/lib/api"
 import { useLocale } from "@/lib/use-locale"
 import { startPage } from "@/lib/use-write"
+import type { Writes } from "@/lib/write"
 import { EventsPage } from "@/pages/events"
 import { NotFound } from "@/components/slot-board"
 import { ListsPage } from "@/pages/lists"
@@ -25,7 +26,8 @@ function Localized({ Page }: { Page: ComponentType }) {
   return <Page />
 }
 
-export function mount({ notice }: { notice?: ReactNode } = {}): void {
+/** Renders the page, and gives its one store of writes: what it holds unsaved. */
+export function mount({ notice }: { notice?: ReactNode } = {}): Writes {
   const queryClient = new QueryClient({
     queryCache: pageQueryCache(),
     defaultOptions: {
@@ -52,7 +54,7 @@ export function mount({ notice }: { notice?: ReactNode } = {}): void {
   /* Clear the /login return-bounce loop guard once Sidegate actually boots. */
   try { sessionStorage.removeItem("sidegate:bounce") } catch {}
 
-  startPage(queryClient, (route, state) => void router.navigate(route, { state }))
+  const writes = startPage(queryClient, (route, state) => void router.navigate(route, { state }))
 
   const root = document.getElementById("root")
   if (root) {
@@ -68,4 +70,5 @@ export function mount({ notice }: { notice?: ReactNode } = {}): void {
       </StrictMode>,
     )
   }
+  return writes
 }

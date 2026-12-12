@@ -269,6 +269,14 @@ export const REFUSAL_WORDS = {
   get osUnavailable() { return t("refusal.osUnavailable") },
   get osTierOff() { return t("refusal.osTierOff") },
   get dropInMissing() { return t("refusal.dropInMissing") },
+  get localOnly() { return t("refusal.localOnly") },
+  get secretDenied() { return t("refusal.secretDenied") },
+  get remoteEvents() { return t("refusal.remoteEvents") },
+  get remoteOff() { return t("refusal.remoteOff") },
+  get badRelayUrl() { return t("refusal.badRelayUrl") },
+  get badRelaySecret() { return t("refusal.badRelaySecret") },
+  get deviceGone() { return t("refusal.deviceGone") },
+  get pairingsFull() { return t("refusal.pairingsFull") },
 }
 
 /** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a

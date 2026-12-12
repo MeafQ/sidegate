@@ -2,6 +2,7 @@
 // internal/relay (see its package comment), with one GatewayRoom Durable Object per gateway id.
 // The room hibernates between frames, so everything it knows comes from its sockets and their tags
 // and attachments: "gw" + "gw:<version>" on the gateway seat, "cl" + "cl:<connId>" on each client.
+import { LAUNCHER_FILES } from "./launcher.ts"
 
 export interface Env {
   RELAY_SECRET?: string
@@ -52,20 +53,12 @@ const LAUNCHER_CSP =
 /** A release file opened on its own, an SVG above all, runs nothing. */
 const ASSET_CSP = "default-src 'none'; sandbox"
 
-const LAUNCHER_HTML = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>Sidegate relay</title>
-</head>
-<body>
-<h1>Sidegate relay</h1>
-<p>This relay carries end-to-end encrypted sessions to Sidegate gateways. Open the link your gateway gave you to connect.</p>
-</body>
-</html>
-`
+/** The launcher's own files besides its page, with the only Content-Type each is served as. */
+const LAUNCHER_ASSETS: Record<string, string> = {
+  "/launcher.js": "text/javascript; charset=utf-8",
+  "/launcher.css": "text/css; charset=utf-8",
+  "/manifest.webmanifest": "application/manifest+json",
+}
 
 const encoder = new TextEncoder()
 
@@ -227,10 +220,17 @@ async function app(env: Env, version: string, file: string): Promise<Response> {
   return new Response(upstream.body, { status: 200, headers })
 }
 
+function launcherAsset(path: string, ctype: string): Response {
+  return new Response(LAUNCHER_FILES[path.slice(1)], {
+    headers: { "Content-Type": ctype, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-cache" },
+  })
+}
+
+/** Every path no other route takes: an app path is the launcher's page, which loads the app. */
 function launcher(path: string): Response {
   const base = path.slice(path.lastIndexOf("/") + 1)
   if (path.startsWith("/app/") || path.startsWith("/ws/") || base.includes(".")) return fail(404)
-  return new Response(LAUNCHER_HTML, {
+  return new Response(LAUNCHER_FILES["index.html"], {
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": LAUNCHER_CSP,
@@ -255,6 +255,7 @@ export default {
     if (path === "/ws/client") return clientSocket(request, env, secret, url)
     const asset = /^\/app\/v\/([^/]+)\/([^/]+)$/.exec(path)
     if (asset) return app(env, asset[1], asset[2])
+    if (Object.hasOwn(LAUNCHER_ASSETS, path)) return launcherAsset(path, LAUNCHER_ASSETS[path])
     return launcher(path)
   },
 }

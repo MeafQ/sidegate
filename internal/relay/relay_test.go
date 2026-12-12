@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -532,8 +533,64 @@ func TestRelayJSONAndLauncher(t *testing.T) {
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST /relay.json: %d, want 405", resp.StatusCode)
 	}
-	if !strings.Contains(launcherCSP, "frame-ancestors 'none'; base-uri 'none'; form-action 'none'") || strings.Contains(LauncherHTML, "<script") || strings.Contains(LauncherHTML, "style=") {
-		t.Fatal("the launcher runs no inline script or style")
+	if !strings.Contains(launcherCSP, "frame-ancestors 'none'; base-uri 'none'; form-action 'none'") || strings.Contains(launcherCSP, "unsafe-inline") {
+		t.Fatal("the launcher's CSP allows no inline script or style")
+	}
+}
+
+// The launcher's page loads its script and style from files; every file has its type, and nothing inline.
+func TestLauncherFiles(t *testing.T) {
+	_, ts := newRelay(t, Config{})
+	page := launcherFile("index.html")
+	inline := regexp.MustCompile(`<script(?:\s[^>]*)?>[^<]|<style|\sstyle=|\son[a-z]+=`)
+	if inline.Match(page) {
+		t.Fatal("the launcher's page has an inline script, style or handler")
+	}
+	for _, src := range []string{`<script type="module" src="/launcher.js">`, `href="/launcher.css"`, `href="/manifest.webmanifest"`} {
+		if !strings.Contains(string(page), src) {
+			t.Errorf("the page doesn't load %s", src)
+		}
+	}
+	if js := launcherFile("launcher.js"); regexp.MustCompile(`crypto\.subtle|\.style\b|innerHTML|\beval\(`).Match(js) {
+		t.Error("the launcher does crypto, sets an inline style, or writes HTML")
+	}
+	entries, err := launcherFiles.ReadDir("launcher")
+	if err != nil || len(entries) != len(launcherAssets)+1 {
+		t.Fatalf("launcher files: %v %v", entries, err)
+	}
+	for name, ctype := range map[string]string{"/launcher.js": "text/javascript; charset=utf-8", "/launcher.css": "text/css; charset=utf-8",
+		"/manifest.webmanifest": "application/manifest+json", "/": "text/html; charset=utf-8", "/sidegate/servers": "text/html; charset=utf-8"} {
+		resp, err := http.Get(ts.URL + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		h := resp.Header
+		if resp.StatusCode != 200 || h.Get("Content-Type") != ctype || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Cache-Control") != "no-cache" ||
+			h.Get("Referrer-Policy") != "no-referrer" {
+			t.Errorf("%s: %d %v", name, resp.StatusCode, h)
+		}
+		want := strings.TrimPrefix(name, "/")
+		if ctype == "text/html; charset=utf-8" {
+			want = "index.html"
+			if h.Get("Content-Security-Policy") != launcherCSP {
+				t.Errorf("%s: CSP %q", name, h.Get("Content-Security-Policy"))
+			}
+		}
+		if !bytes.Equal(body, launcherFile(want)) {
+			t.Errorf("%s isn't launcher/%s", name, want)
+		}
+	}
+	for _, name := range []string{"/index.html", "/launcher.mjs", "/app/launcher.js"} {
+		resp, err := http.Get(ts.URL + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 404 {
+			t.Errorf("%s: %d, want 404", name, resp.StatusCode)
+		}
 	}
 }
 
