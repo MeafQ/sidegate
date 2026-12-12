@@ -1,8 +1,7 @@
 // Full realistic gateway seed shared by `npm run dev` (.preview.mjs) and the static GitHub Pages demo.
-import { groupView, homeLibrary, pastedServers, pinClock, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
+import { groupView, homeLibrary, pastedServers, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
 
 export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", gateway = true } = {}) {
-  pinClock(nowMs)
   const H = (hours) => new Date(nowMs - hours * 3600e3).toISOString()
   const health = (p50, p95 = Math.round(p50 * 1.5)) => ({
     verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true,

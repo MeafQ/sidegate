@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { createServer } from "vite"
 import { seedDemo } from "./demo-seed.mjs"
-import { startFakeDaemon } from "./fake-daemon.mjs"
+import { pinClock, startFakeDaemon } from "./fake-daemon.mjs"
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url))
 const DIST = fileURLToPath(new URL("./.dist-preview/", import.meta.url))
@@ -15,6 +15,7 @@ const NOW = Date.parse("2026-12-04T20:00:00Z")
 process.env.BASE_PATH = BASE
 const daemon = await startFakeDaemon({ port: PORT, dist: DIST, base: BASE })
 /* PREVIEW_EMPTY=1 opens on a gateway with no lists and no routes, the first run. */
+pinClock(NOW)
 seedDemo(daemon, { nowMs: NOW, empty: Boolean(process.env.PREVIEW_EMPTY) })
 
 const favicon = await readFile(new URL("../../public/favicon.svg", import.meta.url), "utf8").catch(() => "<svg xmlns='http://www.w3.org/2000/svg'/>")

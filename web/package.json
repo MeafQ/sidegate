@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "node tests/e2e/.preview.mjs",
     "build": "tsc -b && vite build",
-    "build:demo": "vite build --config vite.demo.config.ts",
+    "build:demo": "tsc -b && vite build --config vite.demo.config.ts",
     "lint": "oxlint --deny-warnings",
     "preview": "vite preview",
     "preview:demo": "vite preview --config vite.demo.config.ts",

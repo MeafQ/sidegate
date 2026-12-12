@@ -5,7 +5,7 @@
  * card; narrower the Menu opens Nav in a sheet; from `sm:` the top bar's marks say their words beside them. Pages inside size
  * themselves on `@container/main`, never on the viewport.
  * Worst-case fit: the content is 7xl wide at most and scrolls on its own; at 360px the top bar keeps its marks to icons. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
 import { GlobeIcon, GlobeOffIcon, LanguagesIcon, LogInIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
@@ -107,15 +107,25 @@ function useBannerFocusBack() {
   return box
 }
 
+/** A full-width in-flow strip under the top bar: unreachable, signed out, or an embedder notice. */
+export function ShellStrip({ ref, slot, icon, children, actions }: { ref?: Ref<HTMLDivElement>; slot?: string; icon: ReactNode; children: ReactNode; actions?: ReactNode }) {
+  return (
+    <div ref={ref} role="status" data-slot={slot} className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
+      {icon}
+      <span className="min-w-0 flex-1">{children}</span>
+      {actions && <span className="flex shrink-0 items-center gap-1.5">{actions}</span>}
+    </div>
+  )
+}
+
 /** The banner while the gateway is unreachable, with Reconnect. */
 function Unreachable({ since, reconnect, reconnecting }: { since: string } & Omit<LiveUpdates, "connection">) {
   const box = useBannerFocusBack()
   return (
-    <div ref={box} role="status" data-slot="connection-banner" className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
-      <UnplugIcon aria-hidden className="text-warning size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1">{t("shell.unreachableSince", { time: clock(since) })}</span>
-      <BusyButton size="sm" variant="outline" className="shrink-0" busy={reconnecting} icon={<RotateCcwIcon />} onClick={reconnect}>{t("shell.reconnect")}</BusyButton>
-    </div>
+    <ShellStrip ref={box} slot="connection-banner" icon={<UnplugIcon aria-hidden className="text-warning size-3.5 shrink-0" />}
+      actions={<BusyButton size="sm" variant="outline" className="shrink-0" busy={reconnecting} icon={<RotateCcwIcon />} onClick={reconnect}>{t("shell.reconnect")}</BusyButton>}>
+      {t("shell.unreachableSince", { time: clock(since) })}
+    </ShellStrip>
   )
 }
 
@@ -123,11 +133,10 @@ function Unreachable({ since, reconnect, reconnecting }: { since: string } & Omi
 function SignedOut({ status }: { status: 401 | 403 }) {
   const box = useBannerFocusBack()
   return (
-    <div ref={box} role="status" data-slot="connection-banner" className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
-      <LogInIcon aria-hidden className="text-warning size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1">{status === 401 ? t("shell.sessionExpired") : t("shell.unifiRefused")}</span>
-      <Button size="sm" variant="outline" className="shrink-0" onClick={signIn}><LogInIcon />{t("write.button.signIn")}</Button>
-    </div>
+    <ShellStrip ref={box} slot="connection-banner" icon={<LogInIcon aria-hidden className="text-warning size-3.5 shrink-0" />}
+      actions={<Button size="sm" variant="outline" className="shrink-0" onClick={signIn}><LogInIcon />{t("write.button.signIn")}</Button>}>
+      {status === 401 ? t("shell.sessionExpired") : t("shell.unifiRefused")}
+    </ShellStrip>
   )
 }
 
@@ -312,7 +321,7 @@ const TITLES: readonly [RegExp, () => string][] = [
 ]
 
 /** The list on the left, and the page it opens on the right. On a phone the list is a sheet. */
-export function AppShell() {
+export function AppShell({ notice }: { notice?: ReactNode } = {}) {
   useLocale()
   const { resolvedTheme } = useTheme()
   useEffect(() => {
@@ -415,6 +424,7 @@ export function AppShell() {
             </Button>
           </span>
         </header>
+        {notice}
         <ConnectionBanner {...live} />
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}

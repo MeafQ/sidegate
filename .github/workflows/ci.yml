@@ -51,3 +51,4 @@ jobs:
       - run: npm run -s typecheck
       - run: npm run -s lint
       - run: npm test
+      - run: npm run -s build:demo

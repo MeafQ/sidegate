@@ -108,10 +108,10 @@ describe("the page's source", () => {
 
   test("declares every concrete router path in ui-sensor.json routes", () => {
     const slots = TEXT.get("lib/slots.ts") ?? ""
-    const routerPaths = [...(TEXT.get("main.tsx") ?? "").matchAll(/\{\s*path:\s*(?:"([^"]+)"|([A-Z_]+))/g)]
+    const routerPaths = [...(TEXT.get("app.tsx") ?? "").matchAll(/\{\s*path:\s*(?:"([^"]+)"|([A-Z_]+))/g)]
       .map((m) => m[1] ?? slots.match(new RegExp(`export const ${m[2]} = "([^"]+)"`))?.[1])
       .filter((p) => p !== "*")
-    assert.ok(routerPaths.length > 0 && routerPaths.every((p): p is string => typeof p === "string"), "unresolved path in main.tsx")
+    assert.ok(routerPaths.length > 0 && routerPaths.every((p): p is string => typeof p === "string"), "unresolved path in app.tsx")
     const config = JSON.parse(readFileSync(new URL("../../../ui-sensor.json", import.meta.url), "utf8")) as { routes?: Record<string, string> }
     assert.deepEqual(Object.keys(config.routes ?? {}).sort(), [...routerPaths].sort())
     assert.ok(Object.values(config.routes ?? {}).every((url) => url.startsWith("/sidegate/")), "each sample route starts with /sidegate/")

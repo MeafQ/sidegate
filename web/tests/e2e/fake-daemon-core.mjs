@@ -899,7 +899,7 @@ const RELEASES = "https://example.test/OWNER/sidegate/releases"
 const DAY = 24 * 3600e3
 
 /** Pure in-memory fake daemon core. Serves both the Node HTTP test server and the browser static demo. */
-export function createFakeDaemon({ base = "/sidegate/", serveStatic = null } = {}) {
+export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, recordLog = true } = {}) {
   let s
   const sse = new Set()
   const reset = () => {
@@ -1384,7 +1384,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null } = {
       csrf: req.headers["x-sidegate-csrf"] ?? null, unifiCsrf: req.headers["x-csrf-token"] ?? null, idempotencyKey: req.headers["idempotency-key"] ?? null,
       contentType: req.headers["content-type"] ?? null, body, replayed: false,
     }
-    s.log.push(entry)
+    if (recordLog) s.log.push(entry)
     let write = null
     const json = (code, data, headers = {}) => {
       /* As Go's: every answer to a keyed write names the view revision, and a replay keeps the first answer's. */
@@ -2517,6 +2517,17 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null } = {
         announce("catalogue")
         announce("source", { source: owner.id })
         announce("group")
+      },
+      /** Simulates a remote source refresh completing cleanly, updating checkedAt and refresh history. */
+      completeSourceRefresh(id) {
+        const current = s.sources.get(id)
+        if (!current || current.origin.kind !== "remote") return
+        const at = now()
+        const fetch = { ...current.origin.fetch, checkedAt: at, failures: 0, failureCode: null }
+        s.sources.set(id, { ...current, origin: { ...current.origin, fetch } })
+        const list = s.refreshes.get(id) ?? []
+        s.refreshes.set(id, [{ at, outcome: "unchanged", failureCode: null, wanExcluded: false, added: 0, changed: 0, missing: 0 }, ...list])
+        emit("source", { source: id })
       },
       /** The daemon stops: the stream drops and every API request fails until `start`. */
       stop() {
