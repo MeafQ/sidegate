@@ -33,10 +33,13 @@ type following struct {
 	exit   domain.Exit
 }
 
-// followings lists every owner a route follows, in key order. An owner nothing follows isn't here, so
-// it neither decides nor campaigns.
-func followings(rows map[domain.SlotID]slotRow, routes map[domain.RouteID]domain.Route) []following {
+// followings lists the owners of live routes and the mixed proxy, in key order.
+func followings(rows map[domain.SlotID]slotRow, routes map[domain.RouteID]domain.Route, mixedGroup domain.GroupID) []following {
 	byOwner := map[domain.Owner]*following{}
+	if mixedGroup != "" {
+		o := domain.GroupOwner(mixedGroup)
+		byOwner[o] = &following{owner: o, exit: domain.GroupExit(mixedGroup)}
+	}
 	for _, use := range usesOf(rows, routes) {
 		o := use.owner()
 		f, ok := byOwner[o]
@@ -101,7 +104,7 @@ func (c *controller) rehomeRows(s *stage, beforeRows, afterRows map[domain.SlotI
 		}
 	}
 	followed := map[domain.Owner]bool{}
-	for _, f := range followings(afterRows, afterRoutes) {
+	for _, f := range followings(afterRows, afterRoutes, c.world.mixedGroup) {
 		followed[f.owner] = true
 	}
 	inherited := map[domain.Owner]bool{}

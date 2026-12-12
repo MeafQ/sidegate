@@ -411,6 +411,8 @@ func (s *store) recover(ctx context.Context, now time.Time, t timings) (durableS
 		return state, world{}, err
 	}
 	w := newWorld(catalogue, groups, routes, map[domain.ServerRef]bool{}, usesOf(state.slots, routes))
+	w.mixedGroup = state.settings.MixedProxy.ActiveGroup()
+	w.watchGroup(w.mixedGroup)
 	w.reverts = revertsOf(state.slots)
 	return state, w, nil
 }

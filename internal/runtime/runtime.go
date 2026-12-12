@@ -99,6 +99,7 @@ type Plan struct {
 	pasted     map[domain.ServerRef]bool
 	removals   []domain.Slot
 	host       domain.HostScope // Whose connections the host slot takes, when the plan holds it.
+	mixed      mixedTarget
 }
 
 // NewPlan checks that every selection has a server, that every passage has a deadline and somewhere to
@@ -175,6 +176,13 @@ func hostAllocation(a domain.Allocation) bool {
 // WithHost is p with whose connections its host slot takes. A plan with no host slot takes none.
 func (p Plan) WithHost(scope domain.HostScope) Plan {
 	p.host = scope
+	return p
+}
+
+func (p Plan) WithMixedProxy(settings domain.MixedProxySettings, server domain.ServerRef) Plan {
+	if settings.Enabled {
+		p.mixed = mixedTarget{settings: settings, server: server}
+	}
 	return p
 }
 
@@ -436,8 +444,10 @@ type Report struct {
 	Refused      []RefusedServer // Plan servers left out of the core, each alone.
 	Capabilities Capabilities
 	Core         CoreVersions
-	Steps        []string // External changes this pass made, in order. Empty when converged.
-	Error        string   // Why the pass stopped short; empty when it converged.
+	MixedServer  domain.ServerRef // Server on the mixed listener as read back from Xray.
+	MixedClosed  bool             // No mixed listener is loaded.
+	Steps        []string         // External changes this pass made, in order. Empty when converged.
+	Error        string           // Why the pass stopped short; empty when it converged.
 	Gap          bool
 }
 
@@ -888,13 +898,15 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	owners, ownersErr := plan.hostOwners()
 	spec := w.kernel.render(plan.kernel(func(SlotTarget) bool { return false }, !cp.empty()))
 	have := w.kernel.observe(ctx, spec)
+	var mixedErr error
+	cp.Mixed, mixedErr = plan.mixed.plan(have.interfaces, cp)
 	core := coreObservation{readErr: adoptErr}
 	if adoptErr == nil {
 		core = c.read(ctx, cp)
 	}
 	read := time.Now()
 	kernelBlind, coreBlind := w.kernelRead.expired(have.readErr, read), w.coreRead.expired(core.readErr, read)
-	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr}
+	problems := []error{judgeErr, ownersErr, mixedErr, have.readErr, core.readErr}
 	if kernelBlind || coreBlind {
 		problems = append(problems, fmt.Errorf("every gate closed: state unread for over %s", readBound))
 	}
@@ -1415,6 +1427,13 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 // blind is the gates' own reading of that bound, so the routes go in the pass that closes the gates.
 func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domain.ServerRef]bool, core coreObservation, have kernelObs, v *view, links map[string]linkSample, blind bool) Report {
 	report.Capabilities, report.Core = core.Capabilities, core.Versions
+	if !blind && core.readErr == nil {
+		report.MixedClosed = !slices.ContainsFunc(core.inbounds, isMixedInbound)
+		if cp.Mixed.listen.IsValid() && slices.Contains(core.inbounds, cp.Mixed.tag()) &&
+			slices.Contains(core.rules, cp.Mixed.route()) && slices.Contains(core.outbounds, outboundTag(cp.Mixed.server)) {
+			report.MixedServer = cp.Mixed.server
+		}
+	}
 	var epoch domain.CoreEpoch
 	if on := v.current(); on != nil {
 		epoch = *on

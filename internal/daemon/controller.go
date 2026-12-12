@@ -35,13 +35,14 @@ import (
 	"sidegate/internal/unifi"
 )
 
-// Settings is what the owner sets apart from slots, sources and groups: how long analytics are
-// kept, and whether the page checks for a newer release. A stored body decodes over DefaultSettings,
+// Settings is what the owner sets apart from slots, sources and groups: retention, update checks
+// and the local proxy service. A stored body decodes over DefaultSettings,
 // so a field a later release added reads as its default. A source with no interval of its own or its
 // provider's refreshes every fetch.DefaultRefresh.
 type Settings struct {
-	AnalyticsRetentionDays int  `json:"analyticsRetentionDays"`
-	CheckForUpdates        bool `json:"checkForUpdates"`
+	AnalyticsRetentionDays int                       `json:"analyticsRetentionDays"`
+	CheckForUpdates        bool                      `json:"checkForUpdates"`
+	MixedProxy             domain.MixedProxySettings `json:"mixedProxy,omitzero"`
 }
 
 // MinRetentionDays and MaxRetentionDays bound AnalyticsRetentionDays.
@@ -851,7 +852,7 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	c.believe(now)
 	var tx transaction
 	var events []routedSwitch
-	for _, f := range followings(c.state.slots, c.world.routes) {
+	for _, f := range followings(c.state.slots, c.world.routes, c.world.mixedGroup) {
 		before := c.state.owners[f.owner]
 		d := decide(now, f.owner, c.world.Pool(f.exit), before, c.evidence, c.timings)
 		m := d.Memory
@@ -1149,6 +1150,11 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 	for _, ref := range c.tests {
 		include(ref)
 	}
+	mixed := c.state.settings.MixedProxy
+	mixedServer := c.mixedServer(mixed)
+	if mixedServer != (domain.ServerRef{}) && !include(mixedServer) {
+		mixedServer = domain.ServerRef{}
+	}
 	var targets []gateway.SlotTarget
 	var removals []domain.Slot
 	var key strings.Builder
@@ -1205,9 +1211,12 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 		fmt.Fprintf(&key, "server %s.%x pasted=%t\n", ref.Lineage, ref.Digest[:6], pasted[ref])
 	}
 	fmt.Fprintf(&key, "host %+v\n", host.Scope)
+	if mixed.Enabled {
+		fmt.Fprintf(&key, "mixed %+v %v\n", mixed, mixedServer)
+	}
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan.WithPasted(pasted).WithHost(host.Scope), key.String(), err
+	return plan.WithPasted(pasted).WithHost(host.Scope).WithMixedProxy(mixed, mixedServer), key.String(), err
 }
 
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.
@@ -1292,6 +1301,12 @@ func (c *controller) observation() (observationPlan, string) {
 	}
 	for _, ref := range c.tests {
 		if l, ok := c.world.catalogue.Lookup(ref.Lineage); ok && l.Ref == ref {
+			attribute(ref, l)
+		}
+	}
+	if ref := c.last.MixedServer; ref != (domain.ServerRef{}) {
+		if l, ok := c.world.catalogue.Lookup(ref.Lineage); ok && l.Ref == ref {
+			p.Serving[ref] = true
 			attribute(ref, l)
 		}
 	}
@@ -1459,7 +1474,22 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		}
 		tx.DeletedSecrets = append(tx.DeletedSecrets, row.Slot.Allocation.Keys.HostPrivate, row.Slot.Allocation.Keys.ClientPrivate)
 	}
-	if len(tx.Slots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
+	if group := c.world.mixedGroup; group != "" && r.Generation == c.state.runtimeGeneration {
+		o := domain.GroupOwner(group)
+		m := c.state.owners[o]
+		if _, landedBySlot := tx.Owners[o]; !landedBySlot && m.Unshown != nil {
+			ref, serving := m.Selection.Server()
+			if serving && ref == r.MixedServer || !serving && r.MixedClosed {
+				m = appliedMemory(now, m, domain.Switch{From: m.Unshown.From, To: m.Selection, Reason: m.Unshown.Reason}, c.timings)
+				m.Unshown, m.ReadThrough = nil, c.evidence.heard
+				if tx.Owners == nil {
+					tx.Owners = map[domain.Owner]policyMemory{}
+				}
+				tx.Owners[o] = m
+			}
+		}
+	}
+	if len(tx.Slots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 && len(tx.Owners) == 0 {
 		if refusedChanged || coreChanged {
 			c.publish(now)
 		}

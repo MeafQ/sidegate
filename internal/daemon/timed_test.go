@@ -284,7 +284,7 @@ func TestTwoReturnsDueTogetherShareTheirOwners(t *testing.T) {
 	}
 	r.clock = r.clock.Add(time.Hour)
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20))
-	fs := followings(r.c.state.slots, r.c.world.routes)
+	fs := followings(r.c.state.slots, r.c.world.routes, "")
 	i := slices.IndexFunc(fs, func(f following) bool { return f.owner == group })
 	if i < 0 || len(fs[i].routes) != 2 {
 		t.Fatalf("followings after both returned: %+v", fs)

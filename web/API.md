@@ -117,6 +117,8 @@ A versioned PUT carries exactly one of these:
 
 Settings always exist, so their PUT is always a replace. `checkForUpdates` says whether the page checks for a newer release, and is `true` until the owner turns it off; a settings body stored before it existed reads `true`. Only `PUT api/settings/check-for-updates` changes it, `{ "checkForUpdates": false }` or `true`, at once and with no precondition, as a tick is. A `Settings` that sends it, or a check that leaves it out or sends anything but `true` or `false`, is `400 malformed`. Either write moves the settings `revision`, so a Retention edit open beside the box saves over the revision it reads then.
 
+`PUT api/settings/mixed-proxy` replaces the mixed proxy settings under the same revision. Its body has `enabled`, `listen` (gateway LAN IPv4), `port` (TCP port, 1024–65535 when enabled), `server` and optional `group`. When enabled, supply a catalogue server ID or a group ID. Leave the other ID empty or omit it. It returns `SettingsView` with the optional `mixedProxy` settings. A missing key means the proxy is off. Invalid settings and missing exits return `422`.
+
 A `412` names the revision stored at the moment of the refusal, because a later read may find a third writer's revision instead. It does so in the body and in `ETag`:
 
 ```
