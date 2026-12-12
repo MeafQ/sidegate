@@ -76,6 +76,17 @@ sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are ad
 
 See [web/API.md](../web/API.md) for the HTTP API contract.
 
+## Remote access
+
+Optional. The gateway holds one outbound WebSocket to a relay its owner runs (`cmd/sidegate-relay`, or the Worker in `relay/cloudflare`), and browsers reach it through the same relay. The relay joins sockets and never decrypts them.
+
+- **Launcher and release files.** The relay serves a launcher (`internal/relay/launcher`, byte-identical in the Worker) that holds no key and does no crypto: it lists paired gateways from IndexedDB, asks `/presence`, and loads the app build the gateway runs from `/app/v/<version>/`. `remote.json` lists that release's `remote*` files, and the script and stylesheet load under their SRI hashes. The relay proxies the files from GitHub Releases (or a local `--assets` folder) and serves no release below its minimum version.
+- **Relay envelope.** Wire protocol v1: one gateway seat and many client sockets per gateway id, joined by `DATA`, `PEER_JOINED`, `PEER_LEFT`, `GATEWAY_UP`, `GATEWAY_DOWN`, and `KICK` frames. The gateway authenticates with one HMAC tag of the relay secret and browsers with another, which also gates `/presence`; `state.db` stores the tags, never the secret. The Worker keeps one SQLite-backed Durable Object per gateway that hibernates between frames, and the Go relay matches it frame for frame.
+- **Noise.** Pairing runs `Noise_IKpsk2_25519_AESGCM_SHA256` with the one-time token (10 minutes) as the PSK; `PAIR_CONFIRM` spends it and `PAIR_OK` returns the device id. Later sessions run `Noise_IK_25519_AESGCM_SHA256` and `HELLO`. The pairing link carries the gateway's public key in its fragment, which no server sees, and each browser's X25519 private key is a non-extractable WebCrypto key in IndexedDB.
+- **Dialer.** The relay socket is HTTP/1.1. It goes over the direct WAN first, then through the fetch exits; when direct fails and an exit carries the socket, direct stays on cooldown for 5 minutes. A relay that is down never counts against an exit.
+- **Flow control.** Requests and responses travel as chunks of up to 60,000 bytes, and each `RESP` and `EVENT` spends one credit the browser grants. `App.Events` rides the session as `EVENT` frames instead of SSE; a stream that falls behind sends a resync.
+- **Caller gates.** Tunnel requests reach the same API as a caller named by device. `localOnly` refuses a device the remote switch, relay, secret, and any device's **Allow secrets**; `secretDenied` refuses credentials to a device not allowed secrets. Unpairing kicks the device and every device it paired (`KICK`, close `4003`).
+
 ## Updates and rollback
 
 Releases live under `/data/sidegate/releases/<id>/` with Xray binaries deduplicated under `cores/<digest>/`, flipped atomically via the `current` symlink. Updates that keep the same Xray digest restart only `sidegated`, leaving live flows untouched.
@@ -95,4 +106,5 @@ Clicking **Update** launches a detached `sidegate-update` one-shot systemd job t
 | `internal/unifi` | UniFi Network API client for sidegate-owned VPN Clients and route deletion guards |
 | `internal/metrics` | Batched `metrics.db` telemetry, rollups, and retention |
 | `internal/daemon` | Single-writer controller (`state.db`), probing and failover policy, HTTP/SSE API, nginx hook, `unifi-core` drop-in, and updater |
+| `internal/noise`, `internal/remote`, `internal/relay`, `cmd/sidegate-relay` | Noise handshakes, the gateway's tunnel end, and the relay with its launcher |
 | `internal/install` | Bundle staging, systemd unit rendering, lifecycle lock, rollback journal, and recovery |

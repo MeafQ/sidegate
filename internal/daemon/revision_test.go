@@ -154,6 +154,22 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a key UniFi accepted", command: func() Command {
 			return PutUniFiKey{Key: domain.NewSecret("the-key"), Syncer: &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}}
 		}},
+		{name: "remote access turned on", command: func() Command {
+			return PutRemote{Enabled: true, RelayURL: "https://relay.example", RelaySecret: domain.NewSecret("0123456789abcdef0123456789abcdef")}
+		}},
+		{name: "a remote device paired", command: func() Command {
+			return PairDevice{ID: "dev-1", Pubkey: [32]byte{1, 2, 3}, Name: "Phone"}
+		}},
+		{name: "a remote device renamed", command: func() Command {
+			name := "Phone 2"
+			return EditDevice{ID: "dev-1", Name: &name}
+		}},
+		{name: "a remote device touched", command: func() Command {
+			return TouchDevice{ID: "dev-1"}
+		}},
+		{name: "a remote device unpaired", command: func() Command {
+			return DeleteDevice{ID: "dev-1"}
+		}},
 	}
 
 	ran := map[string]bool{}

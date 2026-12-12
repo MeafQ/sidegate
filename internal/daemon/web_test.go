@@ -1203,7 +1203,7 @@ func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
 	served := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		defer close(served)
-		(&web{app: app}).events(rw, r)
+		(&web{app: app}).events(rw, withCaller(r, caller{local: true}))
 	}))
 	t.Cleanup(server.Close)
 	before := runtime.NumGoroutine()

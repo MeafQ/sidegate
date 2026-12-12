@@ -30,19 +30,21 @@ import (
 // TestPageDaemon serves the real handler with the real controller, its other actors
 // played here, behind the same controls as web/tests/e2e/fake-daemon.mjs. The page's
 // browser checks and the contract check drive it through real-daemon.mjs, and nothing
-// else runs it.
+// else runs it. PAGE_DAEMON_REMOTE runs its remote engine too, on a relay on this host,
+// as web/tests/e2e/remote-flow.test.mjs drives it.
 func TestPageDaemon(t *testing.T) {
 	port := os.Getenv("PAGE_DAEMON_PORT")
 	if port == "" {
 		t.Skip("run through web/tests/e2e/real-daemon.mjs")
 	}
-	h := &pageDaemon{t: t, dist: os.Getenv("PAGE_DAEMON_DIST"), base: os.Getenv("PAGE_DAEMON_BASE")}
+	remote := os.Getenv("PAGE_DAEMON_REMOTE") != ""
+	h := &pageDaemon{t: t, dist: os.Getenv("PAGE_DAEMON_DIST"), base: os.Getenv("PAGE_DAEMON_BASE"), localRelay: remote, runsRemote: remote}
 	h.reset()
 	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fmt.Println("page daemon listening")
+	fmt.Println("page daemon listening on", listener.Addr())
 	server := &http.Server{Handler: h}
 	if err := server.Serve(listener); err != nil {
 		t.Fatal(err)
@@ -92,8 +94,9 @@ type pageDaemon struct {
 	// two entries, or fails as listFetchAnswer says, and a profile holds two buckets.
 	sourceRead      func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
 	listFetchAnswer string
-	// localRelay lets remote access use a relay on this host.
-	localRelay bool
+	// localRelay lets remote access use a relay on this host, and runsRemote runs the remote
+	// engine beside the controller.
+	localRelay, runsRemote bool
 }
 
 // fakeSyncer plays UniFi: each want gets a client at once, and routes the test names
@@ -465,6 +468,9 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 	app.sourceRead = h.readSource
 	actor(func() { fetching(ctx, listJobs, listResults, app.fetchListJob) })
 	actor(func() { c.run(ctx, app.commands, results, listResults, frames, reports) })
+	if h.runsRemote {
+		actor(func() { app.remote.Run(ctx) })
+	}
 	return func() {
 		cancel()
 		wg.Wait()

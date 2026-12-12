@@ -50,6 +50,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
 
+**Remote access (optional):** reach the UI from anywhere, end-to-end encrypted, through a relay you deploy yourself: a free Cloudflare Worker or the `sidegate-relay` binary on a VPS. [Set it up](docs/operate.md#remote-access).
+
 ---
 
 ## Features
