@@ -235,13 +235,13 @@ func TestAnExitReachesOnlyPublicHosts(t *testing.T) {
 		srv.Close()
 	}
 	for _, host := range []string{"sub.example.com", "1.1.1.1", "2606:4700::1111", "Example.COM.", "a.b.example.com", "1.example.com", "xn--80ak6aa92e.com"} {
-		if !exitHost(host) {
+		if !ExitHost(host) {
 			t.Errorf("%s is refused", host)
 		}
 	}
 	for _, host := range []string{"127.1", "10.1", "192.168.1", "0x7f.0.0.1", "0177.0.0.1", "localhost..", "127.0.0.1..", "a.localhost..", "a..b",
 		".example.com", "example.com..", "a.localhost", "intranet", ""} {
-		if exitHost(host) {
+		if ExitHost(host) {
 			t.Errorf("%q passes", host)
 		}
 	}

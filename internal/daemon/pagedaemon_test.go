@@ -92,6 +92,8 @@ type pageDaemon struct {
 	// two entries, or fails as listFetchAnswer says, and a profile holds two buckets.
 	sourceRead      func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
 	listFetchAnswer string
+	// localRelay lets remote access use a relay on this host.
+	localRelay bool
 }
 
 // fakeSyncer plays UniFi: each want gets a client at once, and routes the test names
@@ -156,7 +158,8 @@ func (h *pageDaemon) reset() {
 		h.keyTries = keyTries()
 	}
 	b := Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: h.base, ClientDNS: "1.1.1.1", NetworkEndpoint: h.keyTries[""], NetworkSite: "default",
-		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}}
+		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}},
+		LocalRelay: h.localRelay}
 	app, err := Open(context.Background(), b)
 	if err != nil {
 		h.t.Fatal(err)
@@ -348,7 +351,7 @@ func (h *pageDaemon) seed(app *App) {
 	next := c.world.with(worldChange{lineages: lineages, groups: []domain.Group{group}, uses: []exitUse{{Slot: "eu", Exit: intent.Exit()}}})
 	tx := transaction{Lineages: lineages, Groups: []domain.Group{group}, Slots: []slotRow{row}, Secrets: secrets, Sources: []domain.Source{source},
 		Owners:  map[domain.Owner]policyMemory{domain.GroupOwner(group.ID): {Selection: row.Selection}},
-		Fetches: map[domain.SourceID]catalogue.FetchState{"aurora": fs}, Settings: &settings,
+		Fetches: map[domain.SourceID]catalogue.FetchState{"aurora": fs}, Settings: &storedSettings{Settings: settings},
 		Meta: map[string]uint64{"revision": 41, "settings_revision": 5, "catalogue_revision": 1}}
 	if err := c.store.commit(ctx, tx); err != nil {
 		h.t.Fatal(err)

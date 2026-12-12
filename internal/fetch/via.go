@@ -208,7 +208,7 @@ func (c *Client) exitClient(dial Dial, head time.Duration) *http.Client {
 	return &http.Client{Transport: t, CheckRedirect: c.direct.CheckRedirect}
 }
 
-// guarded is dial for an exit's transport: it refuses what exitHost refuses, and hands the exit the
+// guarded is dial for an exit's transport: it refuses what ExitHost refuses, and hands the exit the
 // name unresolved.
 func guarded(dial Dial) func(ctx context.Context, network, address string) (net.Conn, error) {
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -216,18 +216,18 @@ func guarded(dial Dial) func(ctx context.Context, network, address string) (net.
 		if err != nil {
 			return nil, err
 		}
-		if !exitHost(host) {
+		if !ExitHost(host) {
 			return nil, errAddressBlocked
 		}
 		return dial(ctx, network, address)
 	}
 }
 
-// exitHost says an exit may be asked for host: a public IP literal, or a name of two labels or more,
+// ExitHost says an exit may be asked for host: a public IP literal, or a name of two labels or more,
 // none empty, that is no .localhost and whose last label starts with no digit. A dotless name, a private
 // address, or a short or octal or hex form of one (127.1, 0x7f.0.0.1) names the LAN the exit stands on,
 // never the host's.
-func exitHost(host string) bool {
+func ExitHost(host string) bool {
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
 	if a, err := netip.ParseAddr(h); err == nil {
 		return PublicAddr(a)
@@ -242,7 +242,7 @@ func PublicAddr(a netip.Addr) bool { return a.Zone() == "" && publicAddr(a.Unmap
 
 // watch is one attempt's transport: it arms the head budget at each request, not at its redirects,
 // ends it at the last answer's headers, arms the stall timer around each read of that answer's body, and
-// on an exit refuses plain HTTP and a host exitHost or the exit's dial guard refuses.
+// on an exit refuses plain HTTP and a host ExitHost or the exit's dial guard refuses.
 type watch struct {
 	base    http.RoundTripper
 	head    *time.Timer
@@ -256,7 +256,7 @@ func (w *watch) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Response == nil {
 		w.head.Reset(w.budget) // A request of its own, as a profile's bundle after the profile.
 	}
-	if w.refused != nil && (r.URL.Scheme != "https" || !exitHost(r.URL.Hostname())) {
+	if w.refused != nil && (r.URL.Scheme != "https" || !ExitHost(r.URL.Hostname())) {
 		return nil, w.refuse(r)
 	}
 	resp, err := w.base.RoundTrip(r)

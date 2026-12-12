@@ -47,6 +47,8 @@ type Bootstrap struct {
 	// Timings overrides single durations of defaultTimings. An unknown field or a
 	// non-positive value fails LoadBootstrap.
 	Timings timingOverrides `json:"timings"`
+	// LocalRelay lets a test's relay be plain http on this host. No bootstrap.json sets it.
+	LocalRelay bool `json:"-"`
 }
 
 // TargetSpec is one approved probe URL. Status zero accepts anything below 500 from a probe target. A

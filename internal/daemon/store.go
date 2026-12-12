@@ -23,10 +23,10 @@ import (
 	"sidegate/internal/fetch"
 )
 
-const stateSchemaVersion = 21
+const stateSchemaVersion = 22
 
-// previousSchemaVersion is v0.2.0's, the previous shipped schema, which migrate upgrades.
-const previousSchemaVersion = 20
+// previousSchemaVersion is v0.3.0's, the previous shipped schema, which migrate upgrades.
+const previousSchemaVersion = 21
 
 const stateSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
@@ -57,7 +57,20 @@ CREATE INDEX request_receipts_time ON request_receipts(at);
 CREATE TABLE retired(id TEXT PRIMARY KEY, revision INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE records(lineage TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
 CREATE TABLE ranking(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
-` + routeTables + landingsRuleIndex + listTables + switchAppliedIndex
+` + routeTables + landingsRuleIndex + listTables + switchAppliedIndex + remoteDevicesTable
+
+// remoteDevicesTable holds the browsers paired for remote access. A device another paired goes with it.
+const remoteDevicesTable = `
+CREATE TABLE remote_devices(
+	id TEXT PRIMARY KEY,
+	pubkey BLOB NOT NULL UNIQUE,
+	name TEXT NOT NULL,
+	paired_by TEXT REFERENCES remote_devices(id) ON DELETE CASCADE,
+	paired_at INTEGER NOT NULL,
+	seen_at INTEGER NOT NULL,
+	allow_secrets INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+`
 
 // switchAppliedIndex serves the reads of switches applied in a window.
 const switchAppliedIndex = `
@@ -304,7 +317,9 @@ type transaction struct {
 	Retired        map[string]uint64
 	Records        map[domain.LineageID]record
 	Ranking        *rankedSite
-	Settings       *Settings
+	Settings       *storedSettings
+	Devices        []remoteDevice // Each upserted whole.
+	DeletedDevices []string       // With every device each paired.
 	Meta           map[string]uint64
 	DeletedMeta    []string
 	// OwesErase is set on a commit that forgets credentials. A deleted row stays in the file's free
@@ -389,7 +404,7 @@ func (s *store) migrate(ctx context.Context) error {
 		}
 		return tx.Commit()
 	}
-	if err := migrateLineages(ctx, tx); err != nil {
+	if err := migrateRemote(ctx, tx); err != nil {
 		return fmt.Errorf("schema version %d to %d: %w", version, stateSchemaVersion, err)
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
@@ -431,6 +446,7 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		secrets:  map[domain.SecretRef]domain.Secret{},
 		retired:  map[string]uint64{},
 		settings: DefaultSettings(),
+		devices:  map[string]remoteDevice{},
 	}
 	var erasing uint64
 	meta := map[string]*uint64{"revision": (*uint64)(&state.revision), "runtime_generation": &state.generationCeiling,
@@ -461,9 +477,11 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	var body []byte
 	switch err := s.writer.QueryRowContext(ctx, `SELECT body FROM settings WHERE id=1`).Scan(&body); {
 	case err == nil:
-		if err := json.Unmarshal(body, &state.settings); err != nil {
+		stored := storedSettings{Settings: state.settings}
+		if err := json.Unmarshal(body, &stored); err != nil {
 			return state, none, noGroups, noRoutes, fmt.Errorf("settings: %w", err)
 		}
+		state.settings, state.remote = stored.Settings, stored.Remote
 	case !errors.Is(err, sql.ErrNoRows):
 		return state, none, noGroups, noRoutes, err
 	}
@@ -484,6 +502,9 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		state.secrets[domain.SecretRef(ref)] = domain.NewSecret(value)
 		return nil
 	}); err != nil {
+		return state, none, noGroups, noRoutes, err
+	}
+	if state.devices, err = readDevices(ctx, s.writer); err != nil {
 		return state, none, noGroups, noRoutes, err
 	}
 	if err := scanAll(ctx, s.writer, `SELECT id, revision FROM retired`, func(r *sql.Rows) error {
@@ -810,6 +831,17 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 			return jerr
 		}
 		exec(`INSERT INTO settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body`, body)
+	}
+	for _, d := range tx.Devices {
+		var pairedBy any
+		if d.PairedBy != "" {
+			pairedBy = d.PairedBy
+		}
+		exec(`INSERT INTO remote_devices VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, seen_at=excluded.seen_at, allow_secrets=excluded.allow_secrets`,
+			d.ID, d.Pubkey[:], d.Name, pairedBy, d.PairedAt.UnixMilli(), d.SeenAt.UnixMilli(), boolInt(d.AllowSecrets))
+	}
+	for _, id := range tx.DeletedDevices {
+		exec(`DELETE FROM remote_devices WHERE id=?`, id)
 	}
 	for ref, secret := range tx.Secrets {
 		exec(`INSERT INTO secrets VALUES(?,?) ON CONFLICT(ref) DO UPDATE SET value=excluded.value`, string(ref), secret.Reveal())

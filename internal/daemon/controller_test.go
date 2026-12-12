@@ -801,7 +801,8 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 		{15, "uninstall --purge"},
 		{17, "uninstall --purge"},
 		{19, "uninstall --purge"},
-		{22, "rollback/sidegated recover"},
+		{20, "uninstall --purge"},
+		{23, "rollback/sidegated recover"},
 		{99, "rollback/sidegated recover"},
 	} {
 		version := c.version

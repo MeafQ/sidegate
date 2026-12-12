@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/netip"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
+	"sidegate/internal/remote"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -63,6 +65,23 @@ func (e *fetchExits) exits() []fetch.Exit {
 	for _, r := range *routes {
 		ref := r.Server
 		out = append(out, fetch.Exit{Dial: r.Dial, Unanswered: func() { e.noAnswer(ref) }})
+	}
+	return out
+}
+
+// remoteExits is each exit as the remote engine dials the relay through it, named by its server. The
+// engine never says a relay it couldn't reach was the exit's fault.
+func (e *fetchExits) remoteExits() []remote.Exit {
+	if e == nil {
+		return nil
+	}
+	routes := e.routes.Load()
+	if routes == nil {
+		return nil
+	}
+	out := make([]remote.Exit, 0, len(*routes))
+	for _, r := range *routes {
+		out = append(out, remote.Exit{ID: fmt.Sprintf("%s.%x", r.Server.Lineage, r.Server.Digest), Dial: r.Dial})
 	}
 	return out
 }

@@ -198,7 +198,8 @@ type web struct {
 // Handler serves the API in web/API.md and the page under the base path. It trusts only
 // what nginx's hook says, and is bound only to a filesystem-protected Unix socket, never
 // to a TCP port. A response means durable acceptance, not applied readiness: what follows
-// arrives through api/events.
+// arrives through api/events. The same API, with the same CSRF token, is what a paired
+// device reaches through the remote tunnel.
 func (a *App) Handler(assets fs.FS) http.Handler {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
@@ -208,6 +209,8 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	return a.handler(assets, func() string { return token }, nil)
 }
 
+// handler is the page's handler. It makes the shared API the remote tunnel serves too: the page's
+// requests carry a local caller, and a device's carry the device as it stands when it asks.
 func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Request)) http.Handler {
 	base := a.bootstrap.BasePath
 	w := &web{app: a, base: base, assets: assets, token: token, replayed: replayed}
@@ -238,17 +241,17 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	read("api/switches", w.switches)
 	read("api/replaced", w.replaced)
 	read("api/sources/{id}/refreshes", w.refreshes)
-	read("api/sources/{id}/url", w.sourceURL)
-	read("api/sources/{id}/text", w.sourceText)
-	read("api/sources/{id}/servers/{server}/text", w.serverText)
+	read("api/sources/{id}/url", gatedRead(secretRefusal, w.sourceURL))
+	read("api/sources/{id}/text", gatedRead(secretRefusal, w.sourceText))
+	read("api/sources/{id}/servers/{server}/text", gatedRead(secretRefusal, w.serverText))
 	read("api/lists/{id}/text", w.listText)
-	read("api/lists/{id}/url", w.listURL)
+	read("api/lists/{id}/url", gatedRead(secretRefusal, w.listURL))
 	read("api/lists/{id}/catalog", w.listCatalog)
 	read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
 	mux.HandleFunc("GET "+base+"api/events", w.events)
 	write("PUT "+base+"api/settings", parsePutSettings)
 	write("PUT "+base+"api/settings/check-for-updates", parseCheckForUpdates)
-	mux.Handle("PUT "+base+"api/unifi/key", w.unifiKey())
+	mux.Handle("PUT "+base+"api/unifi/key", gated(secretRefusal, w.unifiKey()))
 	write("PUT "+base+"api/slots/{id}", parsePutSlot)
 	write("DELETE "+base+"api/slots/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteSlot{ID: domain.SlotID(r.PathValue("id"))}, nil
@@ -289,6 +292,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	mux.Handle("POST "+base+"api/update/check", w.unkeyed(http.StatusOK, w.checkForUpdates))
 	mux.Handle("POST "+base+"api/update", w.unkeyed(http.StatusAccepted, w.pressUpdate))
 	mux.Handle("POST "+base+"api/servers/{id}/probe", w.probe())
+	w.routeRemote(mux, read)
 	noRoute := func(*http.Request, []byte) (Command, *Answer) {
 		return nil, webRefusal(http.StatusNotFound, "validation", RefusedNoRoute, "No such route.")
 	}
@@ -305,6 +309,8 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 			http.Error(rw, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
+	remoteAPI := a.remoteRoute(mux, base)
+	a.remoteAPI.Store(&remoteAPI)
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if !a.vouchedFor(r) {
 			http.Error(rw, "not authenticated", http.StatusUnauthorized)
@@ -314,7 +320,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 			http.Error(rw, "admin role required", http.StatusForbidden)
 			return
 		}
-		mux.ServeHTTP(rw, r)
+		mux.ServeHTTP(rw, withCaller(r, caller{local: true}))
 	})
 }
 
@@ -622,7 +628,12 @@ func (w *web) replaced(r *http.Request) (any, *Answer) {
 	return out, nil
 }
 
+// events is the page's SSE stream. A device reaches its events through the tunnel's own frames instead.
 func (w *web) events(rw http.ResponseWriter, r *http.Request) {
+	if !callerOf(r).local {
+		writeAnswer(rw, webRefusal(http.StatusBadRequest, "validation", RefusedRemoteEvents, "Events come through the tunnel's own stream."))
+		return
+	}
 	flusher, ok := rw.(http.Flusher)
 	if !ok {
 		writeAnswer(rw, unavailable())
@@ -1358,7 +1369,7 @@ func chownGroup(socket, name string) error {
 // serveHTTP binds the Unix socket and serves until ctx ends. The directory is ours and
 // open to enter; the socket's own mode decides who may connect. With no proof it stays
 // root's alone, and a missing proof or group costs the page without stopping the data path.
-func (a *App) serveHTTP(ctx context.Context) error {
+func (a *App) serveHTTP(ctx context.Context, handler http.Handler) error {
 	socket := a.bootstrap.ListenSocket
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil {
 		return err
@@ -1393,7 +1404,7 @@ func (a *App) serveHTTP(ctx context.Context) error {
 	if u := a.updates; u.installer != nil {
 		confirming.Go(func() { u.installer.ConfirmPutBack(ctx, a.bootstrap.DataDir, u.lockPath, a.release) })
 	}
-	server := &http.Server{Handler: a.Handler(a.page), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	stop := context.AfterFunc(ctx, func() { server.Close() })
 	defer stop()

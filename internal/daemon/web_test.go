@@ -896,7 +896,7 @@ func TestTheSocketIsRootsAlone(t *testing.T) {
 	app.bootstrap.ListenSocket = socket
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- app.serveHTTP(ctx) }()
+	go func() { done <- app.serveHTTP(ctx, app.Handler(app.page)) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if conn, err := net.Dial("unix", socket); err == nil {
@@ -959,7 +959,7 @@ func serveOnSocket(t *testing.T, app *App) (*http.Client, string) {
 	app.bootstrap.ListenSocket = socket
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- app.serveHTTP(ctx) }()
+	go func() { done <- app.serveHTTP(ctx, app.Handler(app.page)) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

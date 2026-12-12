@@ -114,7 +114,16 @@ const (
 	RefusedKeyRefused     Reason = "keyRefused"   // UniFi refused the API key the owner sent.
 	RefusedNotAnswering   Reason = "notAnswering" // UniFi didn't answer a try of the key the owner sent.
 	RefusedNoServers      Reason = "noUsableServers"
-	RefusedUnreadable     Reason = "unreadableText"
+	// Remote access.
+	RefusedLocalOnly    Reason = "localOnly"      // Only the gateway's own page may: remote access's switch, relay and secret, and a device's secrets.
+	RefusedSecretDenied Reason = "secretDenied"   // A device not allowed secrets read or wrote one.
+	RefusedRemoteEvents Reason = "remoteEvents"   // api/events through the tunnel, which carries events itself.
+	RefusedRemoteOff    Reason = "remoteOff"      // A pairing link while remote access is off.
+	RefusedRelayURL     Reason = "badRelayUrl"    // A relay URL that isn't an https origin.
+	RefusedRelaySecret  Reason = "badRelaySecret" // A relay secret too short, or none the first time.
+	RefusedDeviceGone   Reason = "deviceGone"     // A device unpaired, or a browser paired already.
+	RefusedPairingsFull Reason = "pairingsFull"   // Too many pairing links open at once.
+	RefusedUnreadable   Reason = "unreadableText"
 	// A name pattern Go can't compile. Its detail is the parse error cut to its cause.
 	RefusedPattern Reason = "badPattern"
 )

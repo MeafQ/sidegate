@@ -427,13 +427,6 @@ func SalamanderMask(password string) domain.Mask {
 	return domain.Mask{Type: domain.MaskSalamander, Settings: domain.NewCanonical(canonical)}
 }
 
-// TCPMasks reads a list of Xray's TCP masks, each {type, settings}, as a stream's finalmask holds them,
-// into the canonical masks a parse of that finalmask makes.
-func TCPMasks(list []byte) ([]domain.Mask, error) {
-	f, err := parseFinalMask([]byte(`{"tcp":` + string(list) + `}`))
-	return f.TCP, err
-}
-
 // decodeStrict decodes the one JSON value raw holds into v, with no field v lacks.
 func decodeStrict(raw []byte, v any) bool {
 	if len(raw) > maxJSONBytes {

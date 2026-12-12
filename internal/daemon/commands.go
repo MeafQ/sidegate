@@ -385,7 +385,7 @@ func (cmd PutCheckForUpdates) answer(_ *controller, s *stage) (int, any) {
 }
 
 func settingsAnswer(s *stage) (int, any) {
-	return http.StatusOK, SettingsView{Settings: *s.tx.Settings, Revision: s.tx.Meta["settings_revision"]}
+	return http.StatusOK, SettingsView{Settings: s.tx.Settings.Settings, Revision: s.tx.Meta["settings_revision"]}
 }
 
 func (cmd PutSlot) perform(c *controller, s *stage) error {
@@ -757,7 +757,7 @@ func (cmd PutCheckForUpdates) perform(c *controller, s *stage) error {
 // changed nothing included, so the page settles a write on a read at or past its answer.
 func (c *controller) storeSettings(s *stage, settings Settings) {
 	next := c.state.settingsRevision + 1
-	s.tx.Settings = &settings
+	s.tx.Settings = &storedSettings{Settings: settings, Remote: c.state.remote}
 	s.tx.Meta["settings_revision"] = next
 	s.then(func() {
 		c.state.settings, c.state.settingsRevision = settings, next

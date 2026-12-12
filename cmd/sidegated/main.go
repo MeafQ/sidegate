@@ -4,6 +4,7 @@
 //	sidegated serve        what sidegated.service runs
 //	sidegated close-gates --run-dir DIR  the core unit's ExecStopPost; downs our pxa links and the host's rule
 //	sidegated status       what is installed, then GET /api/state over the daemon socket
+//	sidegated remote pair [--allow-secrets]   a link that pairs a browser for remote access, over the daemon socket
 //	sidegated install [--bundle TARBALL] [--api-key-stdin] [--yes]
 //	sidegated upgrade --bundle TARBALL [--yes] [--expect RELEASE] [--restarts-core=yes|no] [--lock-fd N] [--outcome FILE]
 //	sidegated uninstall [--purge] [--yes]
@@ -20,6 +21,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
@@ -28,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -63,7 +66,7 @@ func builtPage() (fs.FS, error) { return fs.Sub(pageFiles, "page") }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "sidegate keeps each UniFi VPN client on a working proxy exit.\nusage: sidegated serve|close-gates|status|install|upgrade|uninstall|recover|update|version [flags]")
+		fmt.Fprintln(os.Stderr, "sidegate keeps each UniFi VPN client on a working proxy exit.\nusage: sidegated serve|close-gates|status|remote pair|install|upgrade|uninstall|recover|update|version [flags]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -71,7 +74,14 @@ func main() {
 
 	// Each command defines only its own flags and takes no other argument, so a stray word, which
 	// would end parsing and drop every flag after it, or another command's flag is refused.
-	command := os.Args[1]
+	command, args := os.Args[1], os.Args[2:]
+	if command == "remote" {
+		if len(args) == 0 || args[0] != "pair" {
+			fmt.Fprintln(os.Stderr, "usage: sidegated remote pair [--allow-secrets] [--data-dir DIR]")
+			os.Exit(2)
+		}
+		command, args = "remote pair", args[1:]
+	}
 	if lifecycleCommands[command] {
 		// An SSH session that drops hangs up, and what the command prints next meets a closed pipe. Ignored,
 		// the one ends nothing and the other only loses the text.
@@ -90,6 +100,9 @@ func main() {
 		run = func() error { return closeGates(ctx, *runDir) }
 	case "status":
 		run = func() error { return status(ctx, *dataDir, os.Stdout) }
+	case "remote pair":
+		allowSecrets := flags.Bool("allow-secrets", false, "the paired browser may read and write credentials")
+		run = func() error { return remotePair(ctx, *dataDir, *allowSecrets, os.Stdout) }
 	case "install":
 		bundle, yes := bundle(), yes()
 		keyFromStdin := flags.Bool("api-key-stdin", false, "install reads UniFi's API key from stdin")
@@ -151,7 +164,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", command)
 		os.Exit(2)
 	}
-	flags.Parse(os.Args[2:])
+	flags.Parse(args)
 	if flags.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "%s takes flags only, not %q\n", command, flags.Arg(0))
 		flags.Usage()
@@ -201,37 +214,91 @@ func closeGates(ctx context.Context, runDir string) error {
 	return gateway.CloseGates(ctx, runDir)
 }
 
-// status asks the running daemon over its socket with the hook's own proof, which only
-// root can read.
-func status(ctx context.Context, dataDir string, out io.Writer) error {
-	install.Status(ctx, dataDir, out)
+// local asks the running daemon over its socket with the hook's own proof, which only root can read.
+type local struct {
+	dataDir string
+	b       daemon.Bootstrap
+	client  http.Client
+}
+
+func dialLocal(dataDir string) (*local, error) {
 	b, err := daemon.LoadBootstrap(dataDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	client := http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	return &local{dataDir: dataDir, b: b, client: http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", b.ListenSocket)
-	}}, Timeout: 10 * time.Second}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://sidegated"+b.BasePath+"api/state", nil)
+	}}, Timeout: 10 * time.Second}}, nil
+}
+
+// do sends one request to path under the base path, with header and body, and decodes a 2xx answer
+// into out. Another answer is an error that says the daemon's own message.
+func (l *local) do(ctx context.Context, method, path string, header http.Header, body []byte, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, "http://sidegated"+l.b.BasePath+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	if err := daemon.VouchLocally(dataDir, req.Header); err != nil {
+	maps.Copy(req.Header, header)
+	if err := daemon.VouchLocally(l.dataDir, req.Header); err != nil {
 		return fmt.Errorf("the nginx proof can't be read: %w", err)
 	}
-	resp, err := client.Do(req)
+	resp, err := l.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("the daemon isn't answering on %s: %w", b.ListenSocket, err)
+		return fmt.Errorf("the daemon isn't answering on %s: %w", l.b.ListenSocket, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode/100 != 2 {
+		var refusal struct {
+			Message string `json:"message"`
+		}
+		if json.NewDecoder(resp.Body).Decode(&refusal) == nil && refusal.Message != "" {
+			return fmt.Errorf("the daemon answered HTTP %d: %s", resp.StatusCode, refusal.Message)
+		}
 		return fmt.Errorf("the daemon answered HTTP %d", resp.StatusCode)
 	}
-	var view daemon.View
-	if err := json.NewDecoder(resp.Body).Decode(&view); err != nil {
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		return fmt.Errorf("the daemon's answer can't be read: %w", err)
 	}
+	return nil
+}
+
+// status prints what is installed, then the daemon's state.
+func status(ctx context.Context, dataDir string, out io.Writer) error {
+	install.Status(ctx, dataDir, out)
+	l, err := dialLocal(dataDir)
+	if err != nil {
+		return err
+	}
+	var view daemon.View
+	if err := l.do(ctx, http.MethodGet, "api/state", nil, nil, &view); err != nil {
+		return err
+	}
 	printStatus(out, view)
+	return nil
+}
+
+// remotePair asks the daemon for a pairing link, with the page's CSRF token, and prints it. A pairing
+// link is good once, for ten minutes, and whoever holds it can pair a browser.
+func remotePair(ctx context.Context, dataDir string, allowSecrets bool, out io.Writer) error {
+	l, err := dialLocal(dataDir)
+	if err != nil {
+		return err
+	}
+	var session daemon.Session
+	if err := l.do(ctx, http.MethodGet, "api/session", nil, nil, &session); err != nil {
+		return err
+	}
+	body, _ := json.Marshal(map[string]bool{"allowSecrets": allowSecrets})
+	header := http.Header{"Content-Type": {"application/json"}, daemon.CSRFHeader: {session.CSRF}}
+	var link daemon.PairView
+	if err := l.do(ctx, http.MethodPost, "api/remote/pair", header, body, &link); err != nil {
+		return err
+	}
+	secrets := "no secrets"
+	if allowSecrets {
+		secrets = "secrets allowed"
+	}
+	fmt.Fprintf(out, "Open this link on the browser to pair (%s):\n\n%s\n\nIt pairs one browser, until %s.\n", secrets, link.PairURL, link.ExpiresAt.Local().Format(time.DateTime))
 	return nil
 }
 

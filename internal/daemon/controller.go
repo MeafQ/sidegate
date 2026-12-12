@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,6 +31,7 @@ import (
 	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
 	"sidegate/internal/netdiag"
+	"sidegate/internal/remote"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
@@ -104,6 +106,12 @@ type App struct {
 	dropIn        hostDropIn    // unifi-core's drop-in for the OS tier, and what reads how it stands.
 	hostWrite     sync.Mutex    // Held by a gateway write from its install to its settle, and by watchHost's read.
 	hostNudge     chan struct{} // Asks watchHost to read again now.
+	// remote keeps the relay socket; pairings are its live pairing links; remoteState is remote access as
+	// the last commit left it; remoteAPI is the shared API as a paired device reaches it.
+	remote      *remote.Engine
+	pairings    remote.Tokens
+	remoteState atomic.Pointer[remoteSnapshot]
+	remoteAPI   atomic.Pointer[http.Handler]
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
@@ -190,6 +198,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
 	a.SetBuild(Build{}, nil)
+	a.remote = a.newRemote()
 	a.control = newController(st, state, recovered, a, targetsOf(b.ProbeTargets))
 	a.control.key.syncer = syncer
 	if a.control.diffs, err = q.lastDiffs(ctx); err != nil {
@@ -263,7 +272,8 @@ func (a *App) Run(ctx context.Context) error {
 	start("runtime", func() error { return a.worker.Run(ctx, goals, reports, telemetry) })
 	start("fetch", func() error { return fetching(ctx, jobs, results, a.fetcher.Fetch) })
 	start("lists", func() error { return fetching(ctx, listJobs, listResults, a.fetchListJob) })
-	start("http", func() error { return a.serveHTTP(ctx) })
+	start("http", func() error { return a.serveHTTP(ctx, a.Handler(a.page)) })
+	start("remote", func() error { return a.remote.Run(ctx) })
 	if a.keepsNginx(ctx) {
 		start("nginx", func() error { return a.keepNginx(ctx) })
 	}
@@ -486,6 +496,8 @@ type durableState struct {
 	records           map[domain.LineageID]record
 	ranking           rankedSite
 	lastEvent         uint64 // The largest sequence a stored switch's ID ends in.
+	remote            RemoteConfig
+	devices           map[string]remoteDevice
 }
 
 func retiredSlot(id domain.SlotID) string     { return "slot/" + string(id) }
@@ -584,6 +596,7 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		m.Campaigns = c.lives << 16
 		state.owners[o] = m
 	}
+	c.publishRemote()
 	c.evidence.book.load(state.records)
 	c.evidence.book.fates = indexFates(recovered.catalogue.All())
 	c.evidence.rankAs(state.ranking, targets)
