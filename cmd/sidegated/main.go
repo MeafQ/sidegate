@@ -4,6 +4,7 @@
 //	sidegated serve        what sidegated.service runs
 //	sidegated close-gates --run-dir DIR  the core unit's ExecStopPost; downs our pxa links and the host's rule
 //	sidegated status       what is installed, then GET /api/state over the daemon socket
+//	sidegated check        whether this console has what sidegate needs, read-only; exits 1 if it lacks any
 //	sidegated remote pair [--allow-secrets]   a link that pairs a browser for remote access, over the daemon socket
 //	sidegated install [--bundle TARBALL] [--api-key-stdin] [--yes]
 //	sidegated upgrade --bundle TARBALL [--yes] [--expect RELEASE] [--restarts-core=yes|no] [--lock-fd N] [--outcome FILE]
@@ -66,7 +67,7 @@ func builtPage() (fs.FS, error) { return fs.Sub(pageFiles, "page") }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "sidegate keeps each UniFi VPN client on a working proxy exit.\nusage: sidegated serve|close-gates|status|remote pair|install|upgrade|uninstall|recover|update|version [flags]")
+		fmt.Fprintln(os.Stderr, "sidegate keeps each UniFi VPN client on a working proxy exit.\nusage: sidegated serve|close-gates|status|check|remote pair|install|upgrade|uninstall|recover|update|version [flags]")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -100,6 +101,8 @@ func main() {
 		run = func() error { return closeGates(ctx, *runDir) }
 	case "status":
 		run = func() error { return status(ctx, *dataDir, os.Stdout) }
+	case "check":
+		run = func() error { return check(ctx, *dataDir, os.Stdout) }
 	case "remote pair":
 		allowSecrets := flags.Bool("allow-secrets", false, "the paired browser may read and write credentials")
 		run = func() error { return remotePair(ctx, *dataDir, *allowSecrets, os.Stdout) }
@@ -274,6 +277,19 @@ func status(ctx context.Context, dataDir string, out io.Writer) error {
 		return err
 	}
 	printStatus(out, view)
+	return nil
+}
+
+// check prints the console's preflight, and fails when it lacks a hard requirement. A warning alone passes.
+func check(ctx context.Context, dataDir string, out io.Writer) error {
+	report, err := install.CheckConsole(ctx, dataDir)
+	if err != nil {
+		return err
+	}
+	report.Print(out)
+	if failed := report.Failed(); len(failed) > 0 {
+		return fmt.Errorf("check failed: %d hard requirement(s) missing", len(failed))
+	}
 	return nil
 }
 

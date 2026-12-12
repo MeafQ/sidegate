@@ -3,7 +3,7 @@ import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react
 import { z } from "zod"
 import { ApiError, api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
 import { keys, STALE_BY_KIND } from "@/lib/keys"
-import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, RemoteView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, RemoteView, ResourcesView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, disconnected since the feed first failed, or signed out once a
  * failed feed's session check answered 401 or 403. A disconnected or signed-out page is connected again once the feed is back
@@ -148,6 +148,14 @@ export const serversRead = queryOptions({ ...READ, queryKey: keys.servers, query
 export const sessionRead = queryOptions({ ...READ, queryKey: keys.session, queryFn: ({ signal }) => read(Session, "api/session", signal) })
 /** The build About shows, what is offered over it, and the update that runs or ended last. */
 export const updateRead = queryOptions({ ...READ, queryKey: keys.update, queryFn: ({ signal }) => read(UpdateView, "api/update", signal) })
+/** How often Settings reads api/resources while it shows them. */
+export const RESOURCES_POLL_MS = 5_000
+/** What sidegated and Xray take of the gateway and what /data holds. The daemon samples it only when asked, so it is read every
+ * RESOURCES_POLL_MS only while Settings is open and the tab is shown, and a hidden tab asks nothing. */
+export const resourcesRead = queryOptions({
+  ...READ, queryKey: keys.resources, queryFn: ({ signal }) => read(ResourcesView, "api/resources", signal),
+  refetchInterval: () => (document.hidden ? false : RESOURCES_POLL_MS), refetchIntervalInBackground: false,
+})
 export const switchesRead = queryOptions({ ...READ, queryKey: keys.switches, queryFn: ({ signal }) => read(z.array(SwitchEvent), "api/switches", signal) })
 export const analyticsRead = (q: AnalyticsQuery, enabled = true) =>
   queryOptions({ ...READ, queryKey: keys.analytics(q), queryFn: ({ signal }) => read(AnalyticsReport, analyticsPath(q), signal), placeholderData: (prev) => prev, enabled })

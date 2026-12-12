@@ -786,6 +786,83 @@ describe("Settings", () => {
   })
 })
 
+describe("Resources", () => {
+  const card = (page) => page.locator("main [data-slot=card]").filter({ has: page.getByText("Resources", { exact: true }) })
+
+  test("Resources says what sidegated and xray take of the gateway and what /data holds", async () => {
+    const { page, close } = await open("settings")
+    try {
+      await card(page).getByText("sidegated", { exact: true }).waitFor()
+      assert.equal(await shownWords(card(page)),
+        "Resources sidegated CPU 1.4% RAM 35.8 MB (1.2%) up 5h xray CPU 0.3% RAM 27.1 MB (0.9%) up 5h state.db 5.5 MB metrics.db 1.8 MB /data/sidegate 78.1 MB Free on /data 11.6 GB")
+      assert.equal(await toneOf(card(page).getByText("sidegated", { exact: true })), "muted")
+      assert.equal(await page.getByText("Xray", { exact: true }).count(), 1, "About's Xray stays the one")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a stopped core says Stopped, a first read's CPU is a muted dash, and a failed read stands in the card with its Retry", async () => {
+    const running = { running: true, cpuPercent: null, rssBytes: 37_548_032, uptimeSeconds: 59 }
+    daemon.set({ resources: { daemon: running, core: { running: false, cpuPercent: null, rssBytes: null, uptimeSeconds: null }, host: { cpus: 4, memTotalBytes: null },
+      storage: { stateDbBytes: 0, metricsDbBytes: 0, dataDirBytes: 0, diskFreeBytes: null } } })
+    let { page, close } = await open("settings")
+    try {
+      await card(page).getByText("Stopped", { exact: true }).waitFor()
+      assert.equal(await shownWords(card(page)), "Resources sidegated CPU — RAM 35.8 MB up 1m xray Stopped state.db 0 MB metrics.db 0 MB /data/sidegate 0 MB Free on /data —")
+      assert.equal(await toneOf(card(page).getByText("CPU —", { exact: true })), "muted")
+      assert.equal(await toneOf(card(page).getByText("Stopped", { exact: true })), "muted")
+    } finally {
+      await close()
+    }
+    daemon.set({ readFails: { "api/resources": 1 } });
+    ({ page, close } = await open("settings"))
+    try {
+      const retry = card(page).getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      await retry.click()
+      await card(page).getByText("sidegated", { exact: true }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("Resources are read every 5 s while Settings is shown, never while the tab is hidden, and not once Settings is left", async () => {
+    const { page, close } = await open("settings", { clock: true })
+    try {
+      const reads = () => requests("GET", "api/resources").length
+      await card(page).getByText("sidegated", { exact: true }).waitFor()
+      const first = reads()
+      await page.clock.fastForward(5_000)
+      await until(() => reads() === first + 1, "the read 5 s on")
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" })
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true })
+        document.dispatchEvent(new Event("visibilitychange"))
+      })
+      const hidden = reads()
+      await page.clock.fastForward(20_000)
+      await new Promise((r) => setTimeout(r, 300))
+      assert.equal(reads(), hidden, "a hidden tab reads nothing")
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" })
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => false })
+        document.dispatchEvent(new Event("visibilitychange"))
+      })
+      await until(() => reads() > hidden, "a read once the tab is shown again")
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await card(page).waitFor({ state: "detached" })
+      await new Promise((r) => setTimeout(r, 300))
+      const left = reads()
+      await page.clock.fastForward(20_000)
+      await new Promise((r) => setTimeout(r, 300))
+      assert.equal(reads(), left, "a page that isn't Settings reads nothing")
+    } finally {
+      await close()
+    }
+  })
+})
+
 describe("Remote access", () => {
   const card = (page) => page.locator("[data-slot=card]").filter({ has: page.getByText("Remote access", { exact: true }) })
   const ago = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString()

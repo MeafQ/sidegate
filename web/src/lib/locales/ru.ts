@@ -950,6 +950,16 @@ export const ru = {
   "settings.releaseShips": ", в релизе ",
   "settings.about": "О программе",
 
+  // Resources
+  "resources.title": "Ресурсы",
+  "resources.cpu": "ЦП {value}",
+  "resources.memory": "ОЗУ {size}",
+  "resources.memoryShare": "ОЗУ {size} ({share})",
+  "resources.uptime": "работает {span}",
+  "resources.stopped": "Остановлен",
+  "resources.cpuWaiting": "ЦП измеряется при следующем чтении",
+  "resources.diskFree": "Свободно на /data",
+
   // Remote access
   "remote.title": "Удалённый доступ",
   "remote.connected": "Подключён",

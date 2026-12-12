@@ -18,6 +18,7 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `GET api/settings` | | `SettingsView` |
 | `PUT api/settings` | `Settings`, with `If-Match`. It keeps the stored `checkForUpdates` | `SettingsView` |
 | `PUT api/settings/check-for-updates` | `{ checkForUpdates }`, no precondition | `SettingsView` |
+| `GET api/resources` | | `ResourcesView`, see "Resources" |
 | `GET api/update` | | `UpdateView`, see "Updates" |
 | `POST api/update/check` | `{ auto }`, CSRF only | `UpdateView`, once the check ended. `422 noReleases` to a check that isn't automatic on a development build |
 | `POST api/update` | `{ version, restartsCore }`, CSRF only, sent once | `202` `UpdateView` |
@@ -378,6 +379,10 @@ The whole answer is one moment's: a read while an update is launched or ends, ov
 `GET api/remote` is `RemoteView`: `enabled`, `relayUrl`, `gatewayId` and `noisePubkey`, `hasRelayAuth` once a relay secret is stored, the relay socket's state (`connected`, `via` `direct` or `exit`, and `relayError`, the last error's text, `""` while none), `thisDeviceId`, the paired device the page is read through (`""` on the gateway's own page), and `devices`, oldest pairing first, each `{ id, name, pairedBy, pairedAt, seenAt, allowSecrets, online }`. It never carries a relay secret, a tag or a private key. A change to any of it is a `remote` event, and every write of it moves the view's revision.
 
 Only the gateway's own page turns remote access on or off, sets its relay, and ticks a device's `allowSecrets`. A relay secret is sent once and never comes back; a `PUT` that leaves it out keeps the stored one. A pairing link works once, for 10 minutes; the link's fragment carries the gateway's id and key and the pairing token, and no server sees it. A device not allowed secrets reads no source or list URL, no pasted text, and can't replace the UniFi key (`403 secretDenied`). Unpairing a device unpairs every device it paired too.
+
+### Resources
+
+`GET api/resources` is `ResourcesView`: `daemon` and `core`, each `{ running, cpuPercent, rssBytes, uptimeSeconds }`; `host`, `{ cpus, memTotalBytes }`; and `storage`, `{ stateDbBytes, metricsDbBytes, dataDirBytes, diskFreeBytes }`. The daemon samples `/proc` and the data dir only when asked, and keeps nothing between reads but each process's last CPU sample, keyed by its PID and start time so a restarted process starts over. `cpuPercent` is the process's CPU time since the read before over the whole host's, every CPU, from 0 to 100, and `null` on a process's first read; a read within a second of the last answers the last share. `rssBytes` is its resident memory, and `uptimeSeconds` how long it has run. Each is `null` where the gateway doesn't say it, as off Linux, and a core that isn't running is `running: false` with every figure `null`. Each database's bytes count its WAL and shared memory, `dataDirBytes` every regular file under the data dir with no link followed, and `diskFreeBytes` what the daemon may still write to its filesystem, `null` when it can't say. It carries no secret, so a paired device reads it too. Settings reads it every 5 s while it is open and the tab is shown.
 
 ### Xray's version
 

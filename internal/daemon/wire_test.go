@@ -259,6 +259,11 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["ProbeResult.ok"] = ProbeResult{Lineage: "a", Verdict: "succeeded", PingMs: millis(ms(5)), NewConnectionMs: millis(ms(9)), At: at}
 	samples["ProbeResult.failed"] = ProbeResult{Lineage: "a", Verdict: "failed", At: at}
 	samples["SettingsView.defaults"] = SettingsView{Settings: DefaultSettings(), Revision: 1}
+	cpu, coreCPU, rss, coreRSS, uptime, mem, free := 1.4, 0.3, uint64(37_548_032), uint64(28_413_952), uint64(18_240), uint64(3_221_225_472), uint64(12_456_789_012)
+	storage := StorageResources{StateDBBytes: 5_749_728, MetricsDBBytes: 1_922_136, DataDirBytes: 81_920_000, DiskFreeBytes: &free}
+	samples["ResourcesView.running"] = ResourcesView{Daemon: ProcessResources{Running: true, CPUPercent: &cpu, RSSBytes: &rss, UptimeSeconds: &uptime},
+		Core: ProcessResources{Running: true, CPUPercent: &coreCPU, RSSBytes: &coreRSS, UptimeSeconds: &uptime}, Host: HostResources{CPUs: 4, MemTotalBytes: &mem}, Storage: storage}
+	samples["ResourcesView.first"] = ResourcesView{Daemon: ProcessResources{Running: true}, Host: HostResources{CPUs: 1}, Storage: StorageResources{DataDirBytes: 4096}}
 	release := "0123456789ab"
 	noStart, unreachable, message := ReasonNoStart, CheckUnreachable, "the update didn't start"
 	offer := &UpdateOffer{Version: "v0.2.0", Notes: "https://example.test/OWNER/sidegate/releases/tag/v0.2.0"}

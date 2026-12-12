@@ -949,6 +949,16 @@ export const en = {
   "settings.releaseShips": ", the release ships ",
   "settings.about": "About",
 
+  // Resources
+  "resources.title": "Resources",
+  "resources.cpu": "CPU {value}",
+  "resources.memory": "RAM {size}",
+  "resources.memoryShare": "RAM {size} ({share})",
+  "resources.uptime": "up {span}",
+  "resources.stopped": "Stopped",
+  "resources.cpuWaiting": "CPU measured at the next read",
+  "resources.diskFree": "Free on /data",
+
   // Remote access
   "remote.title": "Remote access",
   "remote.connected": "Connected",

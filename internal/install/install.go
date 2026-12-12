@@ -88,6 +88,8 @@ type LifecycleRequest struct {
 	coreNeeded func(ctx context.Context, dataDir string) (bool, error)
 	// The sidegated a switch's journal carries to put it back: this process's own binary.
 	recoveryBinary string
+	// What install probes the console for before it plans. Nil probes nothing, as for a test's harmless hook dir.
+	preflight func(context.Context) Preflight
 }
 
 // installation is what the data dir holds between lifecycle commands, read once before each plans:
@@ -199,6 +201,9 @@ func PlanLifecycle(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 	}
 	if request.hookDir == "" {
 		request.hookDir = defaultHookDir
+		if request.preflight == nil {
+			request.preflight = installPreflight(request.DataDir, request.hookDir)
+		}
 	}
 	if request.teardown == nil {
 		request.teardown = tearDownRuntime
@@ -236,7 +241,7 @@ func PlanLifecycle(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 			return LifecyclePlan{}, err
 		}
 		if request.Action == Install {
-			return planInstall(request, state)
+			return planInstall(ctx, request, state)
 		}
 		return planUpgrade(ctx, request, state)
 	}
@@ -803,7 +808,7 @@ func installedOther(request LifecycleRequest, installed string) error {
 	return fmt.Errorf("%s To change to it, run upgrade --bundle with the bundle's own sidegated", says)
 }
 
-func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, error) {
+func planInstall(ctx context.Context, request LifecycleRequest, state installation) (LifecyclePlan, error) {
 	installed := state.release
 	plan := LifecyclePlan{Action: Install, Release: installed}
 	var from bundle
@@ -818,6 +823,15 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 		}
 	} else if installed == "" {
 		return plan, errors.New("nothing is installed yet, so install needs --bundle")
+	}
+	// Once the bundle is known good, the console is probed, so one that lacks what the runtime needs is refused before any
+	// step writes.
+	if request.preflight != nil {
+		report := request.preflight(ctx)
+		report.Print(request.Out)
+		if failed := report.Failed(); len(failed) > 0 {
+			return plan, fmt.Errorf("install refused, nothing changed: this console lacks %s. sidegated check says more", strings.Join(failed, ", "))
+		}
 	}
 	if _, err := daemon.ReadAuthInclude(request.hookDir); err != nil {
 		return plan, err

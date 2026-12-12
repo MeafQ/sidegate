@@ -84,6 +84,9 @@ var (
 	}
 )
 
+// DefaultNetworkEndpoint is UniFi Network as UniFi OS proxies it on the console itself.
+const DefaultNetworkEndpoint = "https://127.0.0.1/proxy/network"
+
 func BootstrapPath(dataDir string) string { return filepath.Join(dataDir, "bootstrap.json") }
 
 // LoadBootstrap reads bootstrap.json under dataDir. A missing file means the defaults.
@@ -105,7 +108,7 @@ func LoadBootstrap(dataDir string) (Bootstrap, error) {
 	if !strings.HasPrefix(b.BasePath, "/") || !strings.HasSuffix(b.BasePath, "/") {
 		return Bootstrap{}, errors.New("bootstrap.json: basePath must start and end with a slash")
 	}
-	b.NetworkEndpoint = cmp.Or(b.NetworkEndpoint, "https://127.0.0.1/proxy/network")
+	b.NetworkEndpoint = cmp.Or(b.NetworkEndpoint, DefaultNetworkEndpoint)
 	b.NetworkSite = cmp.Or(b.NetworkSite, "default")
 	b.ClientDNS = cmp.Or(b.ClientDNS, "1.1.1.1")
 	if len(b.ProbeTargets) == 0 {

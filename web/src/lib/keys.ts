@@ -12,6 +12,7 @@ export const keys = {
   remote: ["remote"],
   session: ["session"],
   update: ["update"],
+  resources: ["resources"],
   groupPreview: (members: Members, list: number) => ["groupPreview", members, list],
   analytics: (q: AnalyticsQuery) => ["analytics", q],
   sourceAnalytics: (q: SourceQuery) => ["analytics", "sources", q],

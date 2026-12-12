@@ -998,6 +998,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** Remote access as Go's RemoteView has it, but for the devices, which `remoteView` lists oldest first; local, so no device of its own. */
       remote: { enabled: false, gatewayId: "", relayUrl: "", noisePubkey: "", hasRelayAuth: false, connected: false, via: "", relayError: "", devices: [] },
       core: { version: XRAY, running: XRAY },
+      /** GET /api/resources: what sidegated and Xray take of the gateway and what /data holds, as Go's ResourcesView. */
+      resources: {
+        daemon: { running: true, cpuPercent: 1.4, rssBytes: 37_548_032, uptimeSeconds: 18_240 },
+        core: { running: true, cpuPercent: 0.3, rssBytes: 28_413_952, uptimeSeconds: 18_240 },
+        host: { cpus: 4, memTotalBytes: 3_221_225_472 },
+        storage: { stateDbBytes: 5_749_728, metricsDbBytes: 1_922_136, dataDirBytes: 81_920_000, diskFreeBytes: 12_456_789_012 },
+      },
       /** The build api/session names: a release's tag and content name, or a checkout's "dev-…" and null. */
       version: "v0.1.0",
       release: "0123456789ab",
@@ -1513,6 +1520,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (GET && rel === "api/switches") return json(200, s.switches)
     if (GET && rel === "api/replaced") return json(200, s.replaced)
     if (GET && rel === "api/settings") return json(200, s.settings)
+    if (GET && rel === "api/resources") return json(200, s.resources)
     if (rel === "api/settings" && req.method === "PUT") {
       const problem = precondition(req, s.settings, "malformed")
       if (problem) return fail(problem)

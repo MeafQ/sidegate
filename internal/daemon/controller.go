@@ -112,6 +112,9 @@ type App struct {
 	pairings    remote.Tokens
 	remoteState atomic.Pointer[remoteSnapshot]
 	remoteAPI   atomic.Pointer[http.Handler]
+	// corePID is the core unit's MainPID as the runtime last reported it, 0 when none runs, which api/resources samples.
+	corePID   atomic.Int64
+	resources *resources
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
@@ -198,6 +201,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
 	a.SetBuild(Build{}, nil)
+	a.resources = newResources(b.DataDir, func() int { return int(a.corePID.Load()) })
 	a.remote = a.newRemote()
 	a.control = newController(st, state, recovered, a, targetsOf(b.ProbeTargets))
 	a.control.key.syncer = syncer
@@ -1408,6 +1412,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	coreChanged := r.Core != c.last.Core
 	refused := c.refusedAsOf(r)
 	c.last = r
+	c.app.corePID.Store(int64(r.Topology.CorePID))
 	refusedChanged := !equalSets(refused, c.world.refused)
 	if refusedChanged {
 		c.setWorld(c.world.with(worldChange{refused: refused}))

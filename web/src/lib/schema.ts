@@ -842,6 +842,25 @@ export type CheckForUpdates = z.infer<typeof CheckForUpdates>
 export const SettingsView = Settings.extend({ checkForUpdates: z.boolean(), revision: Count })
 export type SettingsView = z.infer<typeof SettingsView>
 
+/** One process as api/resources samples it. `cpuPercent` is of the whole host since the read before, null on a process's first
+ * read; each figure is null where the gateway doesn't say it. */
+export const ProcessResources = z.strictObject({
+  running: z.boolean(),
+  cpuPercent: z.number().min(0).max(100).nullable(),
+  rssBytes: Count.nullable(),
+  uptimeSeconds: Count.nullable(),
+})
+export type ProcessResources = z.infer<typeof ProcessResources>
+
+/** What sidegated and its core take of the gateway, and what the data dir holds, sampled when asked. */
+export const ResourcesView = z.strictObject({
+  daemon: ProcessResources,
+  core: ProcessResources,
+  host: z.strictObject({ cpus: z.number().int().min(1), memTotalBytes: Count.nullable() }),
+  storage: z.strictObject({ stateDbBytes: Count, metricsDbBytes: Count, dataDirBytes: Count, diskFreeBytes: Count.nullable() }),
+})
+export type ResourcesView = z.infer<typeof ResourcesView>
+
 /** A paired device, as api/remote lists it. `pairedBy` is the device whose link paired it, null for the gateway's own page. */
 export const RemoteDeviceView = z.strictObject({
   id: z.string(),

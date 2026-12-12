@@ -4,7 +4,11 @@ The remote-access relay as a Worker, with one SQLite-backed Durable Object per g
 
 ## Deploy
 
-Needs Node 22+ and a Cloudflare account.
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/MeafQ/sidegate/tree/main/relay/cloudflare)
+
+The button needs a Cloudflare and GitHub account: it copies this directory into a new repository on your GitHub account, deploys it from there, and asks for `RELAY_SECRET` along the way, from `.dev.vars.example`. Paste the secret Settings → Remote access generated.
+
+From a checkout instead, with Node 22+:
 
 ```sh
 cd relay/cloudflare
@@ -14,7 +18,7 @@ npx wrangler secret put RELAY_SECRET   # the secret Settings → Remote access g
 npx wrangler deploy
 ```
 
-`wrangler deploy` prints the Worker's `https://sidegate-relay.<account>.workers.dev` address. Enter it as the **Relay URL** in Settings. Without `RELAY_SECRET` every request answers `503`.
+Either way the Worker's address is `https://sidegate-relay.<account>.workers.dev`. Enter it as the **Relay URL** in Settings. Without `RELAY_SECRET` every request answers `503`.
 
 - **Custom domain.** Add one under the Worker's **Settings → Domains & Routes** in the Cloudflare dashboard and use that address instead. It also helps where `*.workers.dev` is blocked.
 - **New secret.** Run `wrangler secret put RELAY_SECRET` again, then save the same secret in Settings. Open pairing links stop working, and every browser needs a new pairing link.

@@ -75,6 +75,7 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated
 - Запускайте `./sidegated`, распакованный именно из **нового** архива.
 - Для обновления существующей установки (или перехода с dev-сборки на официальный релиз) используйте `upgrade` вместо `install`.
 - Чтобы передать API-ключ UniFi прямо при установке в консоли, добавьте `--api-key-stdin`.
+- `./sidegated check` сначала проверяет консоль, ничего не меняя: Linux arm64, systemd, policy routing, WireGuard, расширения iptables (`TPROXY`, `CONNMARK`, `CT`, `mark`, `owner`), каталог хуков и вход nginx UniFi OS и свободное место на `/data`. Для каждой проверки он печатает `[ok]`, `[warn]` или `[FAIL]` с подсказкой и завершается с кодом 1, если не выполнено обязательное требование. `install` выполняет те же проверки и отказывает до каких-либо изменений. Недоступный локальный UniFi Network (например, на NVR только с Protect) — лишь предупреждение: sidegate установится, но не будет управлять VPN-клиентами.
 
 ## DNS и маршрутизация по доменам
 
@@ -94,7 +95,11 @@ sidegate не перехватывает DNS и не использует FakeDN
 
 Оба варианта принимают `RELAY_SECRET` длиной от 32 символов. Создайте его в **Настройках → Удалённый доступ** (шаг 1 ниже) и задайте то же значение на ретрансляторе.
 
-**Cloudflare Worker (бесплатный тариф).** Нужны Node и аккаунт Cloudflare. Подробнее — в [relay/cloudflare/README.md](../relay/cloudflare/README.md):
+**Cloudflare Worker (бесплатный тариф).** Нужен аккаунт Cloudflare (и GitHub для кнопки деплоя в один клик). Подробнее — в [relay/cloudflare/README.md](../relay/cloudflare/README.md).
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/MeafQ/sidegate/tree/main/relay/cloudflare)
+
+Кнопка копирует ретранслятор в новый репозиторий вашего аккаунта GitHub и разворачивает его оттуда; `RELAY_SECRET` Cloudflare спросит во время развёртывания. Или разверните через Node из клона репозитория:
 
 ```sh
 git clone https://github.com/MeafQ/sidegate && cd sidegate/relay/cloudflare

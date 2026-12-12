@@ -15,6 +15,7 @@ import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } fr
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
 import { CopyButton, RemoteDevices } from "@/components/remote-access"
+import { ResourcesCard } from "@/components/resources"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateVersion, UpdatesCard, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
@@ -588,6 +589,7 @@ export function SettingsPage() {
       <RemotePart onDraft={onRelay} />
       <Analytics onDraft={onRetention} />
       <UpdatesCard automatic={<CheckForUpdatesSwitch />} />
+      <ResourcesCard />
       <About state={state} />
       <LeaveDialog open={asks} blocker={blocker} back={saves} onDiscard={() => { for (const discard of Object.values(drafts.current)) discard?.() }} />
     </>

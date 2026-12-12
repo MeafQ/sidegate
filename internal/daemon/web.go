@@ -248,6 +248,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	read("api/lists/{id}/url", gatedRead(secretRefusal, w.listURL))
 	read("api/lists/{id}/catalog", w.listCatalog)
 	read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
+	read("api/resources", func(*http.Request) (any, *Answer) { return a.resources.read(), nil })
 	mux.HandleFunc("GET "+base+"api/events", w.events)
 	write("PUT "+base+"api/settings", parsePutSettings)
 	write("PUT "+base+"api/settings/check-for-updates", parseCheckForUpdates)

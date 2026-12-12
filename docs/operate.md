@@ -75,6 +75,7 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated
 - Always run the **new** bundle's extracted `./sidegated`.
 - To upgrade an existing install (or move from a self-built bundle to an official release), use `upgrade` instead of `install`.
 - To pass the UniFi API key during CLI install instead of in the web UI, add `--api-key-stdin`.
+- `./sidegated check` probes the console read-only first: Linux arm64, systemd, policy routing, WireGuard, the iptables extensions (`TPROXY`, `CONNMARK`, `CT`, `mark`, `owner`), UniFi OS's nginx hook dir and login, and free space on `/data`. It prints `[ok]`, `[warn]` or `[FAIL]` for each with a hint, and exits 1 if any hard requirement fails. `install` runs the same checks and refuses before it changes anything. An unreachable local UniFi Network (a Protect-only NVR, say) is only a warning: sidegate installs, but manages no VPN Clients.
 
 ## DNS with split routes
 
@@ -94,7 +95,11 @@ The relay serves the launcher page and the app it loads, so whoever runs the rel
 
 Both relays take a `RELAY_SECRET` of at least 32 characters. Generate it in **Settings → Remote access** (step 1 below) and set the same value on the relay.
 
-**Cloudflare Worker (Free plan).** Needs Node and a Cloudflare account. See [relay/cloudflare/README.md](../relay/cloudflare/README.md):
+**Cloudflare Worker (Free plan).** Needs a Cloudflare account (and GitHub for the one-click deploy button). See [relay/cloudflare/README.md](../relay/cloudflare/README.md).
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/MeafQ/sidegate/tree/main/relay/cloudflare)
+
+The button copies the relay into a new repository on your GitHub account and deploys it from there; Cloudflare asks for `RELAY_SECRET` during the deploy. Or deploy with Node from a checkout:
 
 ```sh
 git clone https://github.com/MeafQ/sidegate && cd sidegate/relay/cloudflare
