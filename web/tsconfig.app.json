@@ -32,10 +32,12 @@
     "src",
     "demo",
     "shared",
+    "remote",
     "tests/browser"
   ],
   "exclude": [
     "src/**/*.test.ts",
-    "shared/**/*.test.ts"
+    "shared/**/*.test.ts",
+    "remote/**/*.test.ts"
   ]
 }

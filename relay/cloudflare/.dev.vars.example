@@ -1,0 +1,2 @@
+# The relay's HMAC secret, at least 32 characters. It must equal the secret the gateways' tags were made with.
+RELAY_SECRET=

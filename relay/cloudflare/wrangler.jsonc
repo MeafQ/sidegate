@@ -1,0 +1,16 @@
+// The relay on Cloudflare Workers. Set the secret with `wrangler secret put RELAY_SECRET` (at least
+// 32 characters); without it every request answers 503. Durable Objects on SQLite run on the Free plan.
+{
+  "name": "sidegate-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "vars": {
+    "RELEASES_BASE": "https://github.com/MeafQ/sidegate/releases/download",
+    "MIN_VERSION": "v0.4.0"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "GatewayRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GatewayRoom"] }],
+  "dev": { "ip": "0.0.0.0" }
+}
