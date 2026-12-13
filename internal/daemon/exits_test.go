@@ -109,7 +109,7 @@ func TestBlockSurvivesARestart(t *testing.T) {
 	r.settle()
 	r.reportApplied("eu")
 	r.settle()
-	wantKey := r.c.planKey
+	want := r.desired()
 	events := len(r.switches())
 	r.close()
 
@@ -121,8 +121,8 @@ func TestBlockSurvivesARestart(t *testing.T) {
 	if !r2.targetOf("eu").Selection.IsBlocked() {
 		t.Fatalf("after a restart the target is %+v", r2.targetOf("eu").Selection)
 	}
-	if r2.c.planKey != wantKey {
-		t.Fatalf("plan changed across a restart:\n%s\nwant\n%s", r2.c.planKey, wantKey)
+	if got := r2.desired(); !samePlan(got, want) {
+		t.Fatalf("plan changed across a restart:\n%+v\nwant\n%+v", got.Slots(), want.Slots())
 	}
 	if after := len(r2.switches()); after != events {
 		t.Fatalf("%d events after a restart, were %d", after, events)

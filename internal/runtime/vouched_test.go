@@ -569,7 +569,7 @@ func TestARoutineRuleChangeKeepsAnOverdueMoveUp(t *testing.T) {
 	third := testRef("third")
 	r.servers[third] = testServer(t, vlessHop(t, "root", "198.51.100.3", ""))
 	r.write("rules", "b.slot1\n")
-	r.setInbounds(slices.Concat(listeners("slot1", false), []string{probeTag})...)
+	r.setInbounds(slices.Concat(listeners("slot1", listenMode{}), []string{probeTag})...)
 	r.write("sys/pxa2/flags", "0x1002\n")
 	move := until(800 * time.Millisecond)
 	p := r.plan(1, move, Passage{}, onSrv, domain.Serving(third))

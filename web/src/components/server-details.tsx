@@ -172,7 +172,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
             <span className="flex flex-wrap items-center gap-x-1.5">
               <span>{protocolWords(server.protocol, server.transport)}</span>
               {server.udp === "passed" && <><Quiet aria-hidden>·</Quiet><span>UDP</span></>}
-              {server.udp === "failed" && <><Quiet aria-hidden>·</Quiet><Toned tone="warn">{t("server.noUdp")}</Toned></>}
+              {server.udp === "failed" && <><Quiet aria-hidden>·</Quiet><Toned tone="warn">{t("server.udpFailed")}</Toned></>}
             </span>
           </Detail>
           {offline && <Detail label={t("server.lastOnline")}>{lastOnlineWords(h, now)}</Detail>}

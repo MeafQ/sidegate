@@ -76,7 +76,7 @@ func CoreNeeded(ctx context.Context, dataDir string) (bool, error) {
 	}
 	c := newController(nil, state, world, &App{bootstrap: b}, targetsOf(b.ProbeTargets))
 	c.key.syncer, _ = OpenSyncer(b)
-	plan, _, err := c.nextPlan()
+	plan, err := c.nextPlan()
 	if err != nil {
 		return false, err
 	}

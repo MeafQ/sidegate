@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 func (l *timeline) comparisons() int {
@@ -133,7 +134,7 @@ func TestARankingSiteChangeVoidsAComparisonInFlight(t *testing.T) {
 	l := newTimeline(t, fourServers)
 	l.addTarget("t2")
 	c := l.r.improving("eu", l.r.ref("b"))
-	l.r.c.ingest(signalFrame{Ranking: "t2", WAN: wanBelief{State: domain.WANUp, At: l.now()}})
+	l.r.c.ingest(signalFrame{Ranking: "t2", WAN: policy.WAN{State: domain.WANUp, At: l.now()}})
 	l.r.settle()
 	m := l.r.memory("eu")
 	p, _ := l.r.c.observation()
@@ -199,7 +200,8 @@ func TestTheDailyProbeCountOfTwelveServersInTwoGroups(t *testing.T) {
 	l.r.putPicked("two", "Two", second...)
 	l.r.setExit("eu", domain.GroupExit("one"))
 	l.r.putSlot("other", exitIntent(t, "Other", domain.GroupExit("two")))
-	l.stride = time.Second
+	// Count whole minutes and half hours with a step that divides both.
+	l.stride = 5 * time.Second
 	l.set("s05", killed())
 	l.run(49 * time.Hour)
 	if got := l.total("check"); got != 138 {
@@ -240,27 +242,6 @@ func TestAnUnverifiedMemberStaysOutOfComparisonsUntilItsLadderBringsItBack(t *te
 		t.Fatalf("d was in %d of %d comparisons while unverified, moves %+v", l.count["comparison"]["d"]-before, l.comparisons()-comparisons, l.moves)
 	}
 	l.runUntil(2*time.Minute, "d's recovery", func() bool { return l.standing("d") == passing })
-}
-
-// A rival wins at four fifths of the current server's Ping times its factor and 20 ms below it, both
-// at once and each exactly.
-func TestTheComparisonMarginIsAFifthAndTwentyMilliseconds(t *testing.T) {
-	for _, c := range []struct {
-		mine, theirs time.Duration
-		want         bool
-	}{
-		{250 * time.Millisecond, 200 * time.Millisecond, true},
-		{250 * time.Millisecond, 200*time.Millisecond + time.Microsecond, false},
-		{100 * time.Millisecond, 80 * time.Millisecond, true},
-		{100 * time.Millisecond, 80*time.Millisecond + time.Microsecond, false},
-		{50 * time.Millisecond, 30 * time.Millisecond, true},
-		{50 * time.Millisecond, 30*time.Millisecond + time.Microsecond, false},
-		{250 * time.Millisecond, 205 * time.Millisecond, false},
-	} {
-		if got := beatsByGain(c.mine, c.theirs); got != c.want {
-			t.Errorf("%s against %s: %v, want %v", c.mine, c.theirs, got, c.want)
-		}
-	}
 }
 
 // b answers in 205 ms to a's 250, 18% faster with the same record, so it never wins and the group stays.

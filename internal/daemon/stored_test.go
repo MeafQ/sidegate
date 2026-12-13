@@ -165,7 +165,7 @@ func coreNeededAsPlanned(t *testing.T, dir string, want bool) gateway.Plan {
 	if r.c.key.syncer, err = OpenSyncer(b); err != nil {
 		t.Fatal(err)
 	}
-	plan, _, err := r.c.nextPlan()
+	plan, err := r.c.nextPlan()
 	if err != nil {
 		t.Fatal(err)
 	}

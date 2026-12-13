@@ -1,10 +1,12 @@
 #!/bin/sh
 # Writes a release's files from its bundle, and checks each before the release workflow uploads
 # them. Usage: scripts/release-files.sh VERSION RELEASES BUNDLE OUT
-# VERSION is the tag, RELEASES the releases page the bundle was built to trust, and BUNDLE what
-# scripts/build-bundle.sh printed. OUT must not exist yet. It gets NOTES.md and files/: the bundle,
-# sidegate.json, SHA256SUMS, install.sh and XRAY-LICENSE. The bundle's own sidegated must say
-# VERSION and RELEASES, so this runs where that binary runs: on linux/arm64.
+# VERSION is the tag, a stable release's or a candidate's, RELEASES the releases page the bundle was
+# built to trust, and BUNDLE what scripts/build-bundle.sh printed. OUT must not exist yet. It gets
+# NOTES.md and files/: the bundle, sidegate.json, SHA256SUMS, install.sh and XRAY-LICENSE. NOTES.md
+# installs with VERSION's own install.sh. SHA256SUMS is the bundle's one line, what install.sh and
+# Update check. The bundle's own sidegated must say VERSION and RELEASES, so this runs where that
+# binary runs: on linux/arm64.
 set -eu
 [ $# = 4 ] || { echo "usage: scripts/release-files.sh VERSION RELEASES BUNDLE OUT" >&2; exit 2; }
 version=$1 releases=$2 bundle=$3 out=$4
@@ -51,17 +53,44 @@ cp "$root/deploy/XRAY-LICENSE" "$files/XRAY-LICENSE"
 printf '{"version":"%s","bundle":"%s","size":%s,"sha256":"%s","core":"%s"}\n' \
 	"$version" "$name" "$(wc -c <"$bundle" | tr -d ' ')" "$(sha "$bundle")" "$XRAY_SHA256" >"$files/sidegate.json"
 
-cat >"$out/NOTES.md" <<EOF
-Install it: SSH into the gateway as root and run
+case $version in
+*-rc.*)
+	cat >"$out/NOTES.md" <<EOF
+This is a release candidate for ${version%-rc.*}, never Latest; the rc channel offers it until a higher release is published.
+
+Install $version: SSH into the gateway as root and run
 
 \`\`\`sh
-curl --proto '=https' --tlsv1.2 -fsSL $releases/latest/download/install.sh | sh
+curl --proto '=https' --tlsv1.2 -fsSL $releases/download/$version/install.sh | sh
 \`\`\`
 
-Update an installed sidegate in Settings, Updates.
+Upgrade from an earlier release:
+- Gateways on v0.4+ with **Settings → Updates → Release candidates** enabled can update in **Settings → Updates**.
+- Gateways on v0.3.0 (or with Release candidates off) cannot discover candidates in Settings. Run the install command above: it verifies and keeps the bundle, refuses to overwrite the installed version (exiting 1), and prints an exact \`upgrade --bundle\` command to run next. After migrating to schema 24, downgrading back to v0.3.0 is not supported.
+
+After installation, run \`sidegate\` in a root shell to open the menu or \`sidegate status\` for a quick check.
+
+Sidegate has no relay or paired-browser access. Open it at the gateway's own \`/sidegate/\` address, signed in to UniFi OS, from the site's LAN or a private network path such as the gateway's VPN server. If you used a v0.4 development build's relay or paired browser, set up and test another private path to each gateway before you update: the update removes pairing.
 
 The bundle carries [Xray $XRAY_VERSION](https://github.com/XTLS/Xray-core/tree/$XRAY_VERSION), under the Mozilla Public License 2.0 in XRAY-LICENSE.
 EOF
+	;;
+*)
+	cat >"$out/NOTES.md" <<EOF
+Install $version: SSH into the gateway as root and run
+
+\`\`\`sh
+curl --proto '=https' --tlsv1.2 -fsSL $releases/download/$version/install.sh | sh
+\`\`\`
+
+Update an installed Sidegate in **Settings → Updates**. After installation, run \`sidegate\` in a root shell to open the menu or \`sidegate status\` for a quick check.
+
+Sidegate has no relay or paired-browser access. Open it at the gateway's own \`/sidegate/\` address, signed in to UniFi OS, from the site's LAN or a private network path such as the gateway's VPN server. If you used a v0.4 development build's relay or paired browser, set up and test another private path to each gateway before you update: the update removes pairing.
+
+The bundle carries [Xray $XRAY_VERSION](https://github.com/XTLS/Xray-core/tree/$XRAY_VERSION), under the Mozilla Public License 2.0 in XRAY-LICENSE.
+EOF
+	;;
+esac
 
 for f in "$name" sidegate.json SHA256SUMS install.sh XRAY-LICENSE; do
 	[ -s "$files/$f" ] || fail "$f is missing"

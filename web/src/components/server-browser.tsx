@@ -20,7 +20,7 @@ import { feedOrder } from "@/lib/outbound"
 import { useServerIndex } from "@/lib/queries"
 import { multiHomes, sectionsOf, type Section } from "@/lib/sections"
 import type { Exit, RuleId, ServerView, SlotView, SourceView, View } from "@/lib/schema"
-import { carryExit, carryName, clientUse, defaultRoute, gatewayOn, gatewaySlot, gatewayUse, poolUse, routesOf, routeUse, ruleNumber, type Carry } from "@/lib/slots"
+import { carryExit, carryName, defaultRoute, poolUse, routesOf, routeUse, ruleNumber, slotUse, type Carry } from "@/lib/slots"
 
 /** Whether an Exit is this source or group. */
 const isExit = (row: Exitable, exit: Exit) =>
@@ -33,8 +33,7 @@ const inUseThrough = (row: Exitable, slots: SlotView[], routes: View["routes"]) 
 /** Which routes a server carries, and through what: each by its client, and how it reaches the server, the route it is on with its
  * rule's place, else the pool it goes through, with its kind. Group or source membership alone isn't use. */
 function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<ServerView["id"], ServerView>): Carry[] {
-  const gateway = gatewayOn(view.gateway)
-  const clients = [...slots.map((slot) => ({ slot, client: clientUse(slot, index) as Carry["client"] })), ...(gateway ? [{ slot: gatewaySlot(gateway), client: gatewayUse(gateway, index) }] : [])]
+  const clients = slots.map((slot) => ({ slot, client: slotUse(slot, view, index) as Carry["client"] }))
   return clients.flatMap(({ slot, client }) => {
     const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
     const on = (rule: { id: RuleId } | null) => stored && routeUse(stored, view, { rule: rule && { id: rule.id, n: ruleNumber(slot.rules, rule.id) } })
@@ -79,11 +78,11 @@ type Box = { dimmed: (s: ServerView) => boolean; isTicked: (s: ServerView) => bo
 
 /** Each tab's one order. No header changes it, and nothing saves it. Rows that tie keep feed order. */
 export type Order =
-  /** All servers: best first by score, a server with no score last. */
+  /** All servers: best first by score, a server with no score after those with one, and one whose checks fail last. */
   | { kind: "best" }
   /** A group's tab: the rows `placed` holds first, then the rest in feed order. Those are the members its rule held when it was saved,
    * in the daemon's `order`; while its filters are edited and unsaved, or on a new group once a filter is set, those they matched
-   * at their last edit, `order` null, best first by score, a server with no score last. So a tick never moves a row. */
+   * at their last edit, `order` null, best first as All servers. So a tick never moves a row. */
   | { kind: "group"; order: ServerView["id"][] | null; placed: (s: ServerView) => boolean }
   /** A source's tab: feed order, under its config headings where it has them. */
   | { kind: "feed" }
@@ -100,12 +99,13 @@ function arranged(rows: ServerView[], order: Order, view: View): ServerView[] {
   const feed = feedOrder(view)
   if (order.kind === "feed") return rows.toSorted(feed)
   const at = order.kind === "group" && order.order ? new Map(order.order.map((id, i) => [id, i])) : null
-  const best = (s: ServerView) => s.health.score ?? Infinity
-  const key = (s: ServerView): [number, number] => order.kind === "best" ? [0, best(s)]
-    : order.placed(s) ? [0, at ? at.get(s.id) ?? Infinity : best(s)] : [1, 0]
+  /* As the daemon ranks a pool: a server whose checks fail after every other, then by score. */
+  const best = (s: ServerView): number[] => [s.health.verdict === "failed" ? 1 : 0, s.health.score ?? Infinity]
+  const key = (s: ServerView): number[] => order.kind === "best" ? [0, ...best(s)]
+    : order.placed(s) ? (at ? [0, at.get(s.id) ?? Infinity] : [0, ...best(s)]) : [1]
   return rows.toSorted((a, b) => {
     const [x, y] = [key(a), key(b)]
-    return ascending(x[0], y[0]) || ascending(x[1], y[1]) || feed(a, b)
+    return x.reduce((by, n, i) => by || ascending(n, y[i] ?? 0), 0) || feed(a, b)
   })
 }
 
@@ -275,7 +275,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     <>
       {filters ? (
         <FilterLine search={searchField} fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? (
-          <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : t("server.shownOf", { shown: shown.length, total: counted(pool.length, "server") })}>
+          <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : tp("count.serverShownOf", pool.length, { shown: shown.length })}>
             {filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null)}
           </LineEnd>
         ) : filters.end} />
@@ -286,7 +286,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           {ofSource && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
               {(list.state === "read" || unheaded.length > 0) && (
-                <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : t("server.shownOf", { shown: shown.length, total: counted(pool.length, "server") })}
+                <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : tp("count.serverShownOf", pool.length, { shown: shown.length })}
                   entries={unheaded} withConfig fix={skipped?.fix} />
               )}
               {add}
@@ -298,7 +298,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         line={list.state === "failed" ? <ReadFailed place="empty" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch title={t("server.noServersMatch")} onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
-          <Button type="button" variant="ghost" aria-expanded={expanded} className="text-muted-foreground hover:text-foreground w-full justify-start font-normal" onClick={() => { setShowOthers(!expanded); setHeldOpenFor(null) }}>
+          <Button type="button" variant="ghost" aria-expanded={expanded} className="text-muted-foreground hover:text-foreground h-auto min-h-7 w-full justify-start py-0.5 text-left font-normal whitespace-normal pointer-coarse:h-auto pointer-coarse:min-h-8" onClick={() => { setShowOthers(!expanded); setHeldOpenFor(null) }}>
             {expanded ? tp("count.otherServerHide", others) : tp("count.otherServerShow", others)}
           </Button>
         )}>

@@ -1,0 +1,41 @@
+{
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "gateway",
+  "version": 1,
+  "name": "UniFi OS",
+  "exit": {
+    "kind": "group",
+    "group": "mine"
+  },
+  "revert": null,
+  "status": "serving",
+  "downReason": null,
+  "server": "a",
+  "appliedServer": "a",
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "ready",
+    "applied": {
+      "kind": "up",
+      "server": "a"
+    },
+    "networkId": null,
+    "networkEstablished": true,
+    "errorCode": null
+  },
+  "ingress": {
+    "kind": "gateway",
+    "scope": {
+      "protect": true,
+      "drive": false,
+      "access": false,
+      "talk": false,
+      "connect": false
+    }
+  },
+  "backups": [
+    "b"
+  ],
+  "rules": []
+}

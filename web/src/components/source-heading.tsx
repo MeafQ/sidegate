@@ -436,7 +436,7 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: {
       </span>
       <DropdownMenu>
         <Tip lines={[{ words: t("commit.more") }]}>
-          <DropdownMenuTrigger asChild><Button size="icon" variant="outline" aria-label={t("source.moreFor", { name: source.name })} className="@min-[55rem]/main:hidden"><EllipsisIcon /></Button></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Button size="icon" variant="outline" aria-label={t("commit.moreFor", { name: source.name })} className="@min-[55rem]/main:hidden"><EllipsisIcon /></Button></DropdownMenuTrigger>
         </Tip>
         <DropdownMenuContent align="end" onCloseAutoFocus={(e) => { if (opening.current) { e.preventDefault(); opening.current = false } }}>
           <DropdownMenuItem onSelect={() => { opening.current = true; openSettings() }}><Settings2Icon />{t("nav.settings")}</DropdownMenuItem>
@@ -462,9 +462,10 @@ function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boole
     measured.current.observe(el)
   }
   const line = <span ref={measure} className="text-foreground line-clamp-2 min-w-0 whitespace-pre-line break-words @max-row/main:line-clamp-3">{text}</span>
+  /* Its words keep 10rem beside Mark read, else Mark read goes under them. */
   return (
     <div data-slot="announcement" className="bg-muted/40 mt-1 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 @max-row/main:flex-wrap">
-      <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="flex min-w-0 flex-[1_1_10rem] items-start gap-2">
         <span aria-hidden className="flex h-[1.625em] shrink-0 items-center">
           <MegaphoneIcon className="text-muted-foreground size-3.5" />
         </span>
@@ -478,9 +479,10 @@ function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boole
 /** A source's heading: the dot, the name, the facts, Refresh and the actions on one centre line, the actions at its right end. The
  * facts are server trouble, expiry, traffic and the week, in that order, and each fact the page doesn't have is left out. When they
  * don't all fit beside the name they go under it together, on a centre line of their own; on a phone they run under the actions
- * too. A subscription no refresh has worked for yet shows its dot, name, Refresh and the actions alone, unless a refresh read its
- * quota, whose expiry and traffic it then shows, and the provider's announcement, without the week. `servers` is null until the
- * server list is read. A source that lists none says so in the table's place, so its heading doesn't. Under a finger its lines
+ * too, and where large text leaves the name no room beside Refresh and the actions, those go on a line of their own under it. A
+ * subscription no refresh has worked for yet shows its dot, name, Refresh and the actions alone, unless a refresh read its quota,
+ * whose expiry and traffic it then shows, and the provider's announcement, without the week. `servers` is null until the server
+ * list is read. A source that lists none says so in the table's place, so its heading doesn't. Under a finger its lines
  * stand 44px apart, so no fact's hit area reaches the one above or under it. Its Delete waits while another write of the source is
  * out (`deleteWaits`). */
 export function SourceHeading({ source, servers, refresh: r, name, openSettings, onDelete, deleteWaits = false, usage }: {
@@ -521,12 +523,12 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
       <div className="flex items-start gap-x-4 @max-row/main:grid @max-row/main:grid-cols-[minmax(0,1fr)_auto] @max-row/main:gap-y-1 @max-row/main:pointer-coarse:gap-y-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:contents">
           {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
-          <span className="flex min-w-0 max-w-full items-start gap-2 has-[[data-slot=name-edit][data-editing]]:@max-row/main:flex-1 has-[[data-slot=name-edit][data-editing]]:@max-[30rem]/main:col-span-2">
+          <span className="flex min-w-0 max-w-full items-start gap-2 has-[[data-slot=name-edit][data-editing]]:@max-row/main:flex-1 has-[[data-slot=name-edit][data-editing]]:@max-[30rem]/main:col-span-2 @max-[17.5rem]/main:col-span-2">
             <SourceMark kind={source.origin.kind === "remote" ? "remote" : "manual"} dot={dot} />
             {name}
           </span>
           {showFacts && (
-            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:col-span-2 @max-row/main:row-start-2">
+            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:col-span-2 @max-row/main:row-start-2 @max-[17.5rem]/main:row-start-3">
               {servedTrouble && <span className={ON_LINE}><Toned tone={servedTrouble.tone}>{servedTrouble.words}</Toned></span>}
               {expiry && <ExpiryFact expiry={expiry} trouble={troubleOf(troubles, "expiry")} />}
               {traffic && <TrafficFact traffic={traffic} trouble={troubleOf(troubles, "traffic")} />}
@@ -535,7 +537,8 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
             </div>
           )}
         </div>
-        <span className="flex shrink-0 items-center gap-1.5 @max-row/main:col-start-2 @max-row/main:row-start-1 group-has-[[data-slot=name-edit][data-editing]]/source-heading:@max-[30rem]/main:hidden">
+        {/* Where the name has a line of its own, a name being typed has its room already, so the actions stay. */}
+        <span className="flex shrink-0 items-center gap-1.5 @max-row/main:col-start-2 @max-row/main:row-start-1 @max-[17.5rem]/main:col-span-2 @max-[17.5rem]/main:col-start-1 @max-[17.5rem]/main:row-start-2 group-has-[[data-slot=name-edit][data-editing]]/source-heading:@min-[17.5rem]/main:@max-[30rem]/main:hidden">
           {r && <RefreshControl r={r} listsNone={servers?.length === 0} expired={expiry?.kind === "expired"} autoOff={autoOff} />}
           <Actions source={source} remote={remote} openSettings={openSettings} onDelete={onDelete} deleteWaits={deleteWaits} />
         </span>

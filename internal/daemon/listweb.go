@@ -193,7 +193,8 @@ func (a *App) fetchListJob(ctx context.Context, job listJob) listResult {
 // download and decoding, and its wait for the heavy gate. The page gives such a write longer than this.
 const syncReadTimeout = rulelist.FetchTimeout
 
-// held is a decision whose handler holds a lock until the controller has answered it.
+// held is a decision whose handler holds a lock or a review until the controller has answered it.
+// A lock has a release function. The source handler settles its review against the answer.
 type held struct {
 	pageDecision
 	release func()

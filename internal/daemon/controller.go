@@ -28,6 +28,7 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
+	"sidegate/internal/lifecycle"
 	"sidegate/internal/metrics"
 	"sidegate/internal/netdiag"
 	"sidegate/internal/rulelist"
@@ -42,6 +43,7 @@ import (
 type Settings struct {
 	AnalyticsRetentionDays int  `json:"analyticsRetentionDays"`
 	CheckForUpdates        bool `json:"checkForUpdates"`
+	ReleaseCandidates      bool `json:"releaseCandidates"`
 }
 
 // MinRetentionDays and MaxRetentionDays bound AnalyticsRetentionDays.
@@ -92,9 +94,10 @@ type App struct {
 	fetcher   *catalogue.Fetcher
 	lists     *rulelist.Fetcher
 	exits     *fetchExits // Whom the fetchers and the release check fall back through.
-	// sourceRead and sourceInspect play the list fetcher, for a test.
+	// sourceRead and sourceInspect play the list fetcher, and checkFetch the read of a source's new URL, for a test.
 	sourceRead    func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
 	sourceInspect func(context.Context, domain.Secret) (rulelist.Inspection, fetch.FailureCode)
+	checkFetch    func(context.Context, catalogue.Request) catalogue.Refresh
 	manual        chan manualProbe
 	feed          eventFeed
 	page          fs.FS
@@ -104,6 +107,9 @@ type App struct {
 	dropIn        hostDropIn    // unifi-core's drop-in for the OS tier, and what reads how it stands.
 	hostWrite     sync.Mutex    // Held by a gateway write from its install to its settle, and by watchHost's read.
 	hostNudge     chan struct{} // Asks watchHost to read again now.
+	// corePID is the core unit's MainPID as the runtime last reported it, 0 when none runs, which api/resources samples.
+	corePID   atomic.Int64
+	resources *resources
 }
 
 // Open recovers desired state and opens both stores. It performs no gateway mutation:
@@ -185,11 +191,12 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	}
 	a := &App{
 		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
-		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: runningRelease(b.DataDir),
+		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
 		loop:   newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
 	a.SetBuild(Build{}, nil)
+	a.resources = newResources(b.DataDir, func() int { return int(a.corePID.Load()) })
 	a.control = newController(st, state, recovered, a, targetsOf(b.ProbeTargets))
 	a.control.key.syncer = syncer
 	if a.control.diffs, err = q.lastDiffs(ctx); err != nil {
@@ -209,6 +216,8 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 			return nil, fmt.Errorf("state.db: %w", err)
 		}
 	}
+	a.control.hostname, _ = os.Hostname() // The page can identify a site by its address alone if unavailable.
+	a.control.lans = discoverLAN()
 	a.control.publish(now)
 	return a, nil
 }
@@ -263,10 +272,13 @@ func (a *App) Run(ctx context.Context) error {
 	start("runtime", func() error { return a.worker.Run(ctx, goals, reports, telemetry) })
 	start("fetch", func() error { return fetching(ctx, jobs, results, a.fetcher.Fetch) })
 	start("lists", func() error { return fetching(ctx, listJobs, listResults, a.fetchListJob) })
-	start("http", func() error { return a.serveHTTP(ctx) })
+	start("http", func() error { return a.serveHTTP(ctx, a.Handler(a.page)) })
 	if a.keepsNginx(ctx) {
 		start("nginx", func() error { return a.keepNginx(ctx) })
 	}
+	lanReads := make(chan []LANView, 1)
+	c.lanReads = lanReads
+	start("lan", func() error { return watchLAN(ctx, lanReads) })
 	hostReads := make(chan hostInspection, 1)
 	c.hostReads = hostReads
 	start("host", func() error { return a.watchHost(ctx, hostReads) })
@@ -340,6 +352,7 @@ func (a *App) SetPage(page fs.FS) { a.page = page }
 // release updates from, with the installer its updates and put-backs ask. A nil installer takes no update.
 func (a *App) SetBuild(build Build, installer Installer) {
 	a.updates = newUpdater(a.bootstrap.DataDir, build, a.release, installer, a.exits.exits)
+	a.updates.selected = a.updateChannel
 }
 
 // Snapshot returns the latest published view, which the controller replaced after its
@@ -350,26 +363,52 @@ func (a *App) Snapshot() View { return *a.view.Load() }
 // commit published.
 func (a *App) Settings() SettingsView { return *a.control.settingsView.Load() }
 
-// Servers lists one page of servers, marking what only the controller knows: what the running core
-// refused, what the UDP checks say, and each server's record.
-func (a *App) Servers(ctx context.Context, page PageQuery) (ServerPage, error) {
-	out, err := a.Queries.Servers(ctx, page)
-	if err != nil {
-		return out, err
-	}
+func (a *App) updateChannel() updateChannel {
+	s := a.Settings()
+	return updateChannel{Candidates: s.ReleaseCandidates, Since: s.channelRevision}
+}
+
+// Servers lists one page of servers in ID order from the published catalogue, with what only the
+// controller knows: what the running core refused, what the UDP checks say, and each server's record.
+// A cursor reads on in the catalogue it came from, which ErrCatalogueChanged refuses once another is
+// published. Health and the rest change between pages without that, as the catalogue's servers don't.
+func (a *App) Servers(page PageQuery) (ServerPage, error) {
 	p := a.published.Load()
-	w := p.world
+	catalogue := p.world.catalogue
+	var after domain.LineageID
+	if page.Cursor != "" {
+		instance, last, err := readCursor(page.Cursor)
+		if err != nil {
+			return ServerPage{}, err
+		}
+		if instance != catalogue.Instance() {
+			return ServerPage{}, ErrCatalogueChanged
+		}
+		after = last
+	}
+	limit := page.Limit
+	if limit <= 0 || limit > maxPage {
+		limit = maxPage
+	}
 	now := a.control.now()
-	for i, item := range out.Items {
-		out.Items[i].Health = healthOf(p.records[item.ID], p.site, now)
-		out.Items[i].Supported = w.supported(item.ID)
-		out.Items[i].UDP = udpNames[p.udp[item.ID]]
+	out := ServerPage{Items: []ServerView{}}
+	for l := range catalogue.After(page.Source, page.Country, after) {
+		if len(out.Items) == limit {
+			out.Next = serverCursor(catalogue.Instance(), out.Items[limit-1].ID)
+			break
+		}
+		item := serverView(l)
+		item.Health = healthOf(p.records[l.ID], p.site, now)
+		item.Supported = p.world.supported(l.ID)
+		item.UDP = udpNames[p.udp[l.ID]]
+		out.Items = append(out.Items, item)
 	}
 	return out, nil
 }
 
 // Probe runs one manual probe of a lineage's current revision through the probe inbound. A server with
-// no route gets one for the length of the test.
+// no route gets one for the length of the test. A result the record keeps answers once the published
+// records hold it, so the servers read right after show it.
 func (a *App) Probe(ctx context.Context, id domain.LineageID) (ProbeResult, error) {
 	ref, ok := a.published.Load().testRef(id)
 	if !ok {
@@ -471,6 +510,7 @@ type durableState struct {
 	generationCeiling uint64 // The highest generation state.db has reserved, kept under runtime_generation.
 	catalogueRevision uint64
 	settingsRevision  uint64
+	channelRevision   uint64
 	acceptedKey       uint64 // The revision of the last commit that accepted a UniFi key.
 	settings          Settings
 	sources           map[domain.SourceID]domain.Source
@@ -513,6 +553,8 @@ type controller struct {
 	fetchJobs chan catalogue.Request
 	listJobs  chan listJob
 	now       func() time.Time
+	mono      func() time.Duration // The monotonic clock a trial runs on.
+	trial     trialClock           // The trial this daemon started, if it still runs.
 	newKeys   func() (domain.SlotKeys, map[domain.SecretRef]domain.Secret, error)
 	pressed   map[domain.MatchSourceID]bool   // Feeds the owner asked to read, paused or not, until one is handed out.
 	fetchGens map[domain.MatchSourceID]uint64 // Each feed's commits since start, so a refresh another commit outran is dropped.
@@ -520,7 +562,7 @@ type controller struct {
 
 	evidence   *evidence
 	last       gateway.Report
-	planKey    string
+	asked      gateway.Identity // What the runtime's newest plan asks, which a plan asking nothing more doesn't replace.
 	observeKey string
 	eventSeq   uint64  // Goes on from the largest state.db holds, so a later move sorts after every stored one of its millisecond.
 	life       [6]byte // Random to this process, so no switch takes the ID of one an earlier process made, whatever the clock did.
@@ -545,6 +587,9 @@ type controller struct {
 	clientTroubles map[domain.SlotID]ClientTrouble // From the last pass that read UniFi, by the slot each client serves or served.
 	key            unifiKey
 
+	hostname  string
+	lans      []LANView
+	lanReads  chan []LANView
 	host      hostInspection      // The last read of the Gateway services exit's tiers and of unifi-core.
 	hostReads chan hostInspection // watchHost's reads.
 
@@ -555,9 +600,8 @@ type controller struct {
 	seenRoutes   map[domain.RouteID]string
 	seenLists    map[domain.MatchSourceID]string
 	seenBuiltIns string
-	seenGateway  string
+	seenHost     string
 	seenServers  string
-	seenClients  string
 	seenSettings uint64
 	seenBatches  uint64
 	analyticsAt  time.Time
@@ -571,7 +615,7 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		app.exits = newFetchExits(app.bootstrap.RunDir)
 	}
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now,
+		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now, mono: monotonic(),
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -647,6 +691,7 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 	}
 	for {
 		var err error
+		var answers []testAnswer
 		select {
 		case <-ctx.Done():
 			return nil
@@ -661,8 +706,14 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 			err = c.applyListRead(ctx, r)
 		case f := <-frames:
 			c.ingest(f)
+			answers = f.Answers
 		case r := <-reports:
 			err = c.applyReport(ctx, r)
+		case lans := <-c.lanReads:
+			if !slices.Equal(c.lans, lans) {
+				c.lans = lans
+				c.publish(c.now())
+			}
 		case seen := <-c.hostReads:
 			c.sawHost(seen)
 		case r := <-c.clientReports:
@@ -674,9 +725,24 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 		if err == nil {
 			err = c.settle(ctx)
 		}
+		c.answerTests(answers, err)
 		if err != nil {
 			return err
 		}
+	}
+}
+
+// answerTests publishes the records the Tests reached and then answers their callers, so a read made
+// after a Test's answer shows its result. A turn that failed answers them all the same.
+func (c *controller) answerTests(answers []testAnswer, err error) {
+	if len(answers) == 0 {
+		return
+	}
+	if err == nil {
+		c.publish(c.now())
+	}
+	for _, a := range answers {
+		a.Reply <- a.Signal
 	}
 }
 
@@ -808,7 +874,11 @@ func (c *controller) collect(ctx context.Context, lineages []domain.Lineage, cut
 	if err != nil {
 		return err
 	}
-	sampled, err := c.app.Queries.metrics.Named(ctx, old)
+	// This optional maintenance read shares two connections with analytics.
+	// Give up before it can consume the next evaluation interval.
+	read, cancel := context.WithTimeout(ctx, evaluateEvery/2)
+	sampled, err := c.app.Queries.metrics.Named(read, old)
+	cancel()
 	if err != nil {
 		log.Printf("deleted servers are collected at the next trim, since metrics.db couldn't say which it names: %v", err)
 		return nil
@@ -1055,23 +1125,21 @@ func describeEvidence(evidence []domain.EvidenceSummary) string {
 	return strings.Join(parts, " ")
 }
 
-// sendPlans publishes a new runtime plan and observation plan when either changed. Both
+// sendPlans publishes a runtime plan when it asks anything the last one sent didn't, as
+// gateway.Identity judges it, and an observation plan when it changed. Both
 // channels hold the newest only, since a plan replaces the last one whole. The newest
 // plan's generation is within the reserved ceiling state.db holds before the runtime sees it.
 func (c *controller) sendPlans(ctx context.Context) error {
-	plan, key, err := c.nextPlan()
+	plan, err := c.nextPlan()
 	if err != nil {
 		return err
 	}
-	if key != c.planKey {
+	if !c.asked.Covers(plan) {
 		if err := c.nextGeneration(ctx); err != nil {
 			return err
 		}
-		plan, _, err = c.desired()
-		if err != nil {
-			return err
-		}
-		c.planKey = key
+		plan = plan.WithGeneration(c.state.runtimeGeneration)
+		c.asked = plan.Identity()
 		c.planned = sentPlan{generation: c.state.runtimeGeneration, servers: plan.Servers()}
 		replace(c.goals, plan)
 	}
@@ -1112,7 +1180,7 @@ func replace[T any](ch chan T, value T) {
 }
 
 // nextPlan brings the window to now and plans from it.
-func (c *controller) nextPlan() (gateway.Plan, string, error) {
+func (c *controller) nextPlan() (gateway.Plan, error) {
 	c.believe(c.now())
 	c.turnWindow()
 	return c.desired()
@@ -1122,7 +1190,7 @@ func (c *controller) nextPlan() (gateway.Plan, string, error) {
 // current server, its exact prior and each server a Test holds join the routes, so a serving server is
 // never dropped and a Test has a route for its length. The plan names the servers of a pasted source,
 // which may dial the LAN; a feed's reach public addresses alone.
-func (c *controller) desired() (gateway.Plan, string, error) {
+func (c *controller) desired() (gateway.Plan, error) {
 	routes := c.probeRoutes()
 	servers := make(map[domain.ServerRef]domain.Server, len(routes))
 	pasted := map[domain.ServerRef]bool{}
@@ -1151,19 +1219,16 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 	}
 	var targets []gateway.SlotTarget
 	var removals []domain.Slot
-	var key strings.Builder
 	host, _ := c.gateway()
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		row := c.state.slots[id]
 		if row.Deleting {
 			removals = append(removals, row.Slot)
-			fmt.Fprintf(&key, "remove %s\n", id)
 			continue
 		}
 		operation := c.state.operationOf(row, c.world.routes)
-		fmt.Fprintf(&key, "slot %s v%d op=%s routing=%s\n", id, row.Slot.Version, operation, row.RoutingOp)
 		target := gateway.SlotTarget{
-			Slot: row.Slot, Operation: operation, CloseOps: row.routingOwed(),
+			Slot: row.Slot, Password: c.state.secrets[row.Slot.Allocation.Ingress.Password], Operation: operation, CloseOps: row.routingOwed(),
 			Keys: gateway.KeyMaterial{
 				Host:   c.state.secrets[row.Slot.Allocation.Keys.HostPrivate],
 				Client: c.state.secrets[row.Slot.Allocation.Keys.ClientPrivate],
@@ -1180,40 +1245,29 @@ func (c *controller) desired() (gateway.Plan, string, error) {
 			}
 			selection = planHost(row, selection)
 			passage := passageOf(selection, pending, route.LastServed, c.state.owners[use.owner()].LeaveBy, row.ruled(c.world.routes))
-			prior, until, allowed := passage.Allows(selection)
-			if allowed {
+			if prior, _, allowed := passage.Allows(selection); allowed {
 				include(prior)
-			}
-			fmt.Fprintf(&key, "route %s %s", use.Rule, describe(selection))
-			if !until.IsZero() {
-				fmt.Fprintf(&key, " prior=%s.%x until=%d", prior.Lineage, prior.Digest[:6], until.UnixMilli())
 			}
 			closes := closeOwed(route, pending)
 			if use.Rule == "" {
 				target.Selection, target.Passage, target.CloseFlows = selection, passage, closes
 			} else {
 				list := c.matches(c.world.rule(use.Route, use.Rule))
-				fmt.Fprintf(&key, " list=%s", list.Digest)
 				target.Rules = append(target.Rules, gateway.RuleTarget{ID: use.Rule, ListDigest: list.Digest, Domains: list.Domains, IPs: list.IPs,
 					Selection: selection, Passage: passage, CloseFlows: closes})
 			}
-			key.WriteByte('\n')
 		}
 		targets = append(targets, target)
 	}
-	for _, ref := range slices.SortedFunc(mapKeys(servers), compareRefs) {
-		fmt.Fprintf(&key, "server %s.%x pasted=%t\n", ref.Lineage, ref.Digest[:6], pasted[ref])
-	}
-	fmt.Fprintf(&key, "host %+v\n", host.Scope)
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan.WithPasted(pasted).WithHost(host.Scope), key.String(), err
+	return plan.WithPasted(pasted).WithHost(host.Scope), err
 }
 
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.
 // The host slot has no client, so it never waits on one.
 func (c *controller) unplumbed(row slotRow) bool {
-	return !row.isHost() && c.key.syncer != nil && row.Slot.Allocation.NetworkID == ""
+	return row.Slot.Allocation.IsVPNClient() && c.key.syncer != nil && row.Slot.Allocation.NetworkID == ""
 }
 
 // closes says the plan closes the slot whole: it is unplumbed, or every one of its routes is down. The
@@ -1325,6 +1379,14 @@ func (c *controller) observation() (observationPlan, string) {
 	}
 	for _, ref := range slices.SortedFunc(mapKeys(p.UDPRivals), compareRefs) {
 		fmt.Fprintf(&key, "udp %s.%x", ref.Lineage, ref.Digest[:6])
+		if u := c.evidence.udp(ref); len(p.UDPRivals[ref]) > 0 && u.fails > 0 && u.fails < udpBrokenAfter && p.UDPEvery > udpConfirmEvery {
+			if p.UDPRecheck == nil {
+				p.UDPRecheck = make(map[domain.ServerRef]time.Time)
+			}
+			due := u.lastFailed.Stamp.At.Add(udpConfirmEvery)
+			p.UDPRecheck[ref] = due
+			fmt.Fprintf(&key, " retry=%d", due.UnixNano())
+		}
 		for _, rival := range p.UDPRivals[ref] {
 			fmt.Fprintf(&key, " %s.%x", rival.Lineage, rival.Digest[:6])
 		}
@@ -1377,6 +1439,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	coreChanged := r.Core != c.last.Core
 	refused := c.refusedAsOf(r)
 	c.last = r
+	c.app.corePID.Store(int64(r.Topology.CorePID))
 	refusedChanged := !equalSets(refused, c.world.refused)
 	if refusedChanged {
 		c.setWorld(c.world.with(worldChange{refused: refused}))
@@ -1457,9 +1520,13 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		for _, key := range row.keys(c.world.routes) {
 			tx.Landings = append(tx.Landings, endOf(key, now))
 		}
-		tx.DeletedSecrets = append(tx.DeletedSecrets, row.Slot.Allocation.Keys.HostPrivate, row.Slot.Allocation.Keys.ClientPrivate)
+		for _, ref := range []domain.SecretRef{row.Slot.Allocation.Keys.HostPrivate, row.Slot.Allocation.Keys.ClientPrivate, row.Slot.Allocation.Ingress.Password} {
+			if ref != "" { // The host slot has no keys.
+				tx.DeletedSecrets = append(tx.DeletedSecrets, ref)
+			}
+		}
 	}
-	if len(tx.Slots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
+	if len(tx.Slots) == 0 && len(tx.DeletedSlots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
 		if refusedChanged || coreChanged {
 			c.publish(now)
 		}
@@ -1480,6 +1547,9 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 			delete(c.state.pending, key)
 		}
 		delete(c.state.slots, id)
+	}
+	for _, ref := range tx.DeletedSecrets {
+		delete(c.state.secrets, ref)
 	}
 	c.publish(now)
 	return nil
@@ -1524,7 +1594,7 @@ func reportsApplied(p domain.Switch, phase gateway.Phase, applied domain.Selecti
 // failure before then says nothing about the provider, unless no probe route exists: then only a
 // baseline can prove the WAN, and baselines a network blocks would hold the first fetch forever.
 func (c *controller) startFetches(now time.Time) {
-	if !c.evidence.wan.up() && len(c.world.probes) > 0 {
+	if !c.evidence.wan.Up() && len(c.world.probes) > 0 {
 		return
 	}
 	c.startListFetches(now)
@@ -1565,7 +1635,7 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 	switch r.Outcome {
 	case fetch.Updated:
 		rec := c.reconcile(source, r.Document, now)
-		if c.endedSubscription(id, r.Next.Provider(), rec, now) {
+		if c.endedSubscription(id, r.Next.Provider(), rec, now, false) {
 			r.Next = r.Next.Unapplied(c.state.fetches[id])
 			st.tx.Fetches[id], event.Outcome = r.Next, fetch.Unchanged
 			break
@@ -1576,7 +1646,7 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 		source = parsed
 	case fetch.FetchFailed:
 		event.FailureCode = r.Next.Status().FailureCode
-		event.WANExcluded = !c.evidence.wan.upThroughout(c.queue.Since(id))
+		event.WANExcluded = !c.evidence.wan.UpThroughout(c.queue.Since(id))
 	}
 	st.tx.RefreshEvents = []refreshEvent{event}
 	if event.WANExcluded {
@@ -1733,7 +1803,7 @@ func (c *controller) perform(ctx context.Context, now time.Time, command Command
 	c.setWorld(s.next)
 	s.finish()
 	c.behind = true
-	if s.tx.OwesErase {
+	if s.tx.owesErase() {
 		c.erase(ctx, now)
 	}
 	return s.receipt, nil
@@ -1765,7 +1835,7 @@ func (c *controller) publish(now time.Time) {
 	view.UniFiTrouble = c.key.shown()
 	clients := map[domain.SlotID]ClientConfig{}
 	for id, row := range c.state.slots {
-		if row.isHost() {
+		if !row.Slot.Allocation.IsVPNClient() {
 			continue
 		}
 		a := row.Slot.Allocation
@@ -1773,7 +1843,7 @@ func (c *controller) publish(now time.Time) {
 			Address: a.Tunnel.Addr().Next().Next().String(), Endpoint: fmt.Sprintf("127.0.0.1:%d", a.PeerListenPort)}
 	}
 	view.Slots = c.slotViews(now, c.world)
-	view.Gateway = c.publishedGateway(now)
+	view.Host = HostView{Hostname: c.hostname, Available: HostScopeDTO(c.host.available), OSStatus: c.host.osStatus(view.gatewayEnabled()), Interfaces: append([]LANView{}, c.lans...)}
 	names := sourceNames(c.state.sources, c.state.fetches)
 	for _, id := range slices.Sorted(mapKeys(c.state.sources)) {
 		source := c.state.sources[id]
@@ -1796,13 +1866,13 @@ func (c *controller) publish(now time.Time) {
 		view.Lists = append(view.Lists, listView(l, c.state.secrets[f.Location], hosts, c.state.slices, c.world))
 	}
 	view.BuiltIns = []BuiltInExitView{allView(c.world, c.facts(domain.AllOwner(), domain.AllExit(), c.world, now))}
-	c.app.view.Store(&view)
+	previous := c.app.view.Swap(&view)
 	c.app.published.Store(&published{world: c.world, sources: maps.Clone(c.state.sources), lists: maps.Clone(c.state.lists), slices: maps.Clone(c.state.slices), fetchGens: maps.Clone(c.fetchGens), slots: maps.Clone(c.state.slots), udp: c.evidence.udpStates(),
 		records: c.evidence.book.snapshot(), site: c.evidence.book.sites[c.evidence.ranking]})
-	settings := SettingsView{Settings: c.state.settings, Revision: c.state.settingsRevision}
+	settings := SettingsView{Settings: c.state.settings, Revision: c.state.settingsRevision, channelRevision: c.state.channelRevision}
 	c.settingsView.Store(&settings)
 	c.clients.Store(&clients)
-	c.noteChanges(view, now)
+	c.noteChanges(previous, view, now)
 }
 
 // slotViews is every VPN Client's slot but one being deleted, as the runtime last reported it, in ID
@@ -1814,7 +1884,7 @@ func (c *controller) slotViews(now time.Time, w world) []SlotView {
 	}
 	views := []SlotView{}
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
-		if row := c.state.slots[id]; !row.Deleting && !row.isHost() {
+		if row := c.state.slots[id]; !row.Deleting {
 			views = append(views, c.slotView(row, c.state.owners, reports[id], now, w))
 		}
 	}
@@ -1848,10 +1918,16 @@ func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory,
 		CreatedAt: row.CreatedAt, ID: row.Slot.ID, Version: row.Slot.Version, Name: intent.Name(), Exit: exitDTO(intent.Exit()),
 		Server: lineageOf(row.Selection), AppliedServer: lineageOf(report.Applied), Backups: []domain.LineageID{}, Rules: []SlotRuleView{},
 		Runtime: SlotReportDTO{Phase: phaseNames[report.Phase], Applied: selectionDTO(report.Applied), NetworkEstablished: report.NetworkEstablished},
-		Unifi:   c.slotUnifi(row),
+		Ingress: ingressView(row),
+	}
+	if row.Slot.Allocation.IsVPNClient() {
+		view.Unifi = ptrTo(c.slotUnifi(row))
 	}
 	if r, armed := intent.Revert(); armed {
-		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At}
+		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At, Trial: r.Trial}
+		if r.Trial && c.trial.intent == intent {
+			view.Revert.trialEnds = c.trial.ends
+		}
 	}
 	if id := row.Slot.Allocation.NetworkID; id != "" {
 		s := string(id)

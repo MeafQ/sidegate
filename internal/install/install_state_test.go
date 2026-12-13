@@ -12,6 +12,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/lifecycle"
 
 	gateway "sidegate/internal/runtime"
 )
@@ -76,7 +77,7 @@ func (r *installRig) migrating(bundle string) LifecyclePlan {
 func TestARollbackPutsBackTheStateItsReleaseLeft(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	r.writeMark(1)
 
@@ -108,7 +109,7 @@ func TestARollbackPutsBackTheStateItsReleaseLeft(t *testing.T) {
 func TestRecoverPutsBackTheStateItsReleaseLeft(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	r.writeMark(1)
 	request := r.request(Upgrade, r.release("broken"))
 	r.cutAfter(request, "restart "+daemonUnitName)
@@ -117,7 +118,7 @@ func TestRecoverPutsBackTheStateItsReleaseLeft(t *testing.T) {
 	if out, err := r.recover(); err != nil {
 		t.Fatalf("recover while the candidate's daemon runs: %v\n%s", err, out)
 	}
-	if got := daemon.CurrentRelease(r.data); got != one {
+	if got := lifecycle.CurrentRelease(r.data); got != one {
 		t.Fatalf("release %s is current, want %s back", got, one)
 	}
 	if got := r.mark(); got != 2 {
@@ -199,7 +200,7 @@ func (r *installRig) schema() (version, lists int) {
 func TestAnUpgradeKeepsTheStateAnOlderReleaseLeft(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	r.runCore()
 

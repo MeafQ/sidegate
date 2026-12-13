@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useNavigate } from "react-router"
-import { ChevronRightIcon, EyeIcon, EyeOffIcon, LinkIcon, ListIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+import { EyeIcon, EyeOffIcon, LinkIcon, ListIcon } from "lucide-react"
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
@@ -11,15 +9,18 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroupItem } from "@/components/ui/toggle-group"
 import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { Fold } from "@/components/fold"
 import { FormDialog } from "@/components/form-dialog"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { failedWords, failureOf, ReadFailed, useRead } from "@/components/page"
 import { NumberChoices } from "@/components/pickers"
-import { FaultIcon, Quiet } from "@/components/status"
+import { ReplacementImpact } from "@/components/replacement-impact"
+import { FaultIcon, Quiet, ToneNote } from "@/components/status"
 import { actions, newId, type ItemWay } from "@/lib/api"
 import { counted, DEFAULT_REFRESH, refreshWords } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { sourceTextRead, useSourceUrl, useView } from "@/lib/queries"
+import { sourceTextRead, useServerIndex, useSourceUrl, useView } from "@/lib/queries"
+import { losesGatewayServer } from "@/lib/slots"
 import type { SourceId, SourceInput, SourceView, View } from "@/lib/schema"
 import { readSourceText } from "@/lib/source-text"
 import { USER_AGENTS } from "@/lib/user-agents"
@@ -43,20 +44,6 @@ export function TextMark({ kind, label, count = null }: { kind: "url" | "pasted"
     <span role="img" aria-label={label} title={label} className="text-muted-foreground absolute right-2.5 bottom-2 flex items-center gap-1 text-2xs tabular-nums [&_svg]:size-3.5">
       {kind === "url" ? <LinkIcon aria-hidden /> : <><ListIcon aria-hidden />{count}</>}
     </span>
-  )
-}
-
-/** A section that stays out of the way until asked for. */
-function Fold({ label, open, disabled = false, onOpenChange, children }: { label: ReactNode; open: boolean; disabled?: boolean; onOpenChange: (open: boolean) => void; children: ReactNode }) {
-  return (
-    <Collapsible open={open} onOpenChange={onOpenChange} disabled={disabled} className="flex flex-col gap-3">
-      <CollapsibleTrigger asChild>
-        <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground -ml-2.5 w-fit">
-          <ChevronRightIcon className={cn("transition-transform", open && "rotate-90")} aria-hidden />{label}
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent>{children}</CollapsibleContent>
-    </Collapsible>
   )
 }
 
@@ -154,6 +141,17 @@ function printSource(field: keyof SourceDraft, value: SourceDraft[keyof SourceDr
   }
 }
 
+/** The refusals of a subscription's new URL, fetched and checked before it is stored: each stands under the URL, whatever else
+ * the Save changed. */
+const URL_REASONS: ReadonlySet<string> = new Set(["fetchFailed", "reviewExpired", "noUsableServers", "unreadableText", "tooLarge", "subscriptionLimit", "notHttps", "urlMissing", "duplicateUrl"])
+
+/** The field a refusal of a Save stands under: a new URL's check under the URL, a reviewed replacement's impact under none. */
+function sourceFieldOf(reason: string, changed: ReadonlySet<keyof SourceDraft>): keyof SourceDraft | undefined {
+  if (reason === "replacementImpact") return undefined
+  if (changed.has("url") && URL_REASONS.has(reason)) return "url"
+  return changed.size === 1 ? [...changed][0] : undefined
+}
+
 /** `pasted`: a pasted source's servers as the form shows them, once read, so a Save of text edited over them is refused when another
  * writer changed the servers since, never saved over what it didn't show. */
 function sourceForm(source: SourceView, pasted?: PastedText): Form<SourceDraft, SourceInput, SourceView, ItemWay> {
@@ -175,9 +173,10 @@ function sourceForm(source: SourceView, pasted?: PastedText): Form<SourceDraft, 
     },
     print: printSource,
     /* The daemon's refusal names no field. The page's draft does: a write that changed one field was refused for it, and stands
-     * under it; one that changed several is a toast, and the form stays as typed. */
-    shows: (_, changed) => changed.size === 1,
-    fieldOf: (_, changed) => (changed.size === 1 ? [...changed][0] : undefined),
+     * under it, as a new URL's check does under the URL; one that changed several is a toast, and the form stays as typed. A new
+     * URL's impact stands in the dialog, for its confirmation. */
+    shows: (refusal, changed) => refusal.reason === "replacementImpact" || sourceFieldOf(refusal.reason, changed) !== undefined,
+    fieldOf: sourceFieldOf,
     resentWhy: t("source.changedSinceSave"),
     /* Its no answer is the dialog's line, with its Retry, while the dialog is open. */
     ownsNoAnswer: true,
@@ -244,6 +243,8 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
   /* The source's revision the eye was turned on at: once the page sees the source change, the eye is off. */
   const [eye, setEye] = useState<number | null>(null)
   const servers = usePastedText(source, pasted)
+  const index = useServerIndex()
+  const view = useView()
   const form = useForm(sourceForm(source, servers.read))
   const state = drawn(form)
   const out = form.phase === "out"
@@ -259,11 +260,17 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
   const refusedAt = form.refusal?.field ?? null
   const refusal = (field: keyof SourceDraft) => (refusedAt === field && form.refusal !== null ? refusalWords(form.refusal) : null)
   const urlReason = url.kind === "invalid" ? url.reason : refusal("url")
-  const canSave = form.dirty && !out && form.refusal === null && url.kind !== "invalid" && draft.userAgent.trim() !== "" && (!pasted || draft.text.trim() !== "")
+  /* A new URL whose list would take servers from what uses them: its uses, and Save sends the same reviewed body with the token
+   * that confirms it, under a new key. An edit drops the refusal, and its token with it. */
+  const impact = form.refusal?.reason === "replacementImpact" ? form.refusal.replacement ?? null : null
+  /* The same URL can be checked again after a failed fetch or an expired review. */
+  const refusalHolds = form.refusal !== null && form.refusal.reason !== "fetchFailed" && form.refusal.reason !== "reviewExpired" && impact === null
+  const canSave = form.dirty && !out && !refusalHolds && url.kind !== "invalid" && draft.userAgent.trim() !== "" && (!pasted || draft.text.trim() !== "")
   /* With no edit since a Save got no answer, Save is that Save's Retry: its key, its bytes and the revision it was sent at. */
   const save = () => {
     if (!canSave) return
     if (form.retries) form.retry()
+    else if (impact !== null) form.press((body) => ({ ...body, confirmReplacement: impact.confirmation }))
     else form.press()
   }
   /* Closing drops what wasn't saved, with the Save's Retry when it had no answer. A rename or Delete out meanwhile is left alone. */
@@ -322,13 +329,16 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
                 </InputGroup>
               )}
               {refusal("text") !== null && <FieldError id={`${f}-text-error`}>{refusal("text")}</FieldError>}
+              {form.changed.has("text") && losesGatewayServer(view.data, index, (s) => s.source === source.id) &&
+                <ToneNote tone="warn">{t("gateway.editServers")}</ToneNote>}
             </Field>
           )}
         </FieldGroup>
+        {impact !== null && <ReplacementImpact id={`${f}-impact`} usedBy={impact.usedBy} view={view.data} />}
         {state === "unheard" && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
           {pasted && <FieldDescription id={`${f}-text-about`} className="mr-auto text-xs">{t("source.pastedDescription")}</FieldDescription>}
-          <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel={t("commit.cancel")} onSave={save} />
+          <DraftActions closes busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel={t("commit.cancel")} saveLabel={impact !== null ? t("source.replaceAnyway") : undefined} onSave={save} />
         </div>
       </div>
     </FormDialog>

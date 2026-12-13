@@ -9,7 +9,7 @@
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
 import { useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
-import { ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, PackageIcon, RouterIcon, RssIcon, ServerIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { ArrowRightLeftIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, NetworkIcon, PackageIcon, RouterIcon, RssIcon, ServerIcon, ShieldIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet } from "@/components/status"
@@ -19,16 +19,17 @@ import { exitAt, GATEWAY_ID, revealing, routeAt, ruleAt, ruleWordsOf, usageWords
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
-/** Each kind of thing's one mark: a pool's by where its servers come from, a route's split, a ruleset's by what it holds, and
- * the nav's top-level Dashboard and Rulesets icons. */
+/** Each kind of thing's one mark: a pool's by where its servers come from, a route's split, a ruleset's by what it holds, a LAN
+ * listener's by its kind, and the nav's top-level Dashboard and Rulesets icons. */
 const ICON = {
   dashboard: LayoutDashboardIcon,
   group: LayersIcon, remote: RssIcon, manual: ServerIcon, all: ServerIcon,
   route: SplitIcon,
   rulesets: ListTreeIcon,
   list: ListIcon, feed: RssIcon, tag: TagIcon, profile: PackageIcon,
-  gateway: RouterIcon,
-} as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile" | "gateway", LucideIcon>
+  vpnClient: ShieldIcon, gateway: RouterIcon,
+  proxy: NetworkIcon, forward: ArrowRightLeftIcon,
+} as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile" | "vpnClient" | "gateway" | "proxy" | "forward", LucideIcon>
 
 type EntityKind = keyof typeof ICON
 
@@ -337,7 +338,7 @@ export function UsedBy({ uses, labelled = false, wrap = false, dense = false, on
   )
   if (!labelled) return run(className)
   return (
-    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 items-center gap-x-2", !dense && "pointer-coarse:pt-1.5", className)}>
+    <div data-slot="used-by" className={cn("text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2", !dense && "pointer-coarse:pt-1.5", className)}>
       <UsedByLabel />
       {run("min-w-16 flex-1")}
     </div>

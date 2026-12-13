@@ -33,7 +33,7 @@ import { Protocol, type GroupView, type Members, type ServerView, type SourceId,
 import { dotWords, groupState, isExpired } from "@/lib/troubles"
 
 /** A group's heading, in one line: its neutral entity icon (troubles stand in words directly beside the name), its name and its
- * troubles, then Delete; under it, while any route takes the group, what takes it and its switch. */
+ * troubles, then Delete; the connections using this group sit below it. */
 function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { group: GroupView; name: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onDelete: () => void; deleteWaits: boolean }) {
   const state = groupState(group, servers)
   const exit = { kind: "group", group: group.id } as const

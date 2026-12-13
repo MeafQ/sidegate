@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 // failedOnce is a failed check of id, as a round or a heartbeat that failed it would report.
@@ -284,7 +285,7 @@ func TestAFailureDuringItsRecoveryLeavesASpentLadderSpent(t *testing.T) {
 		if passed {
 			v = domain.Succeeded
 		}
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: at}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: at, Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Check, Verdict: v}}})
+		w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: at}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: at, Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Check, Verdict: v}}})
 	}
 	hear(false)
 	for _, wait := range retryLadder[:unverifiedAfter] {

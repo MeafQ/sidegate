@@ -69,6 +69,11 @@ const (
 	enqueueLimit  = 5 * time.Second
 )
 
+// sseKeepalive is how long an idle event stream waits before writing a comment, so a
+// proxy between the page and the daemon keeps it open. Only the HTTP writer sends it:
+// App.Events stays silent when nothing changed.
+var sseKeepalive = 15 * time.Second
+
 // ChangeEvent says which reads went stale. See web/API.md.
 type ChangeEvent struct {
 	ID       Cursor                `json:"id"`
@@ -180,12 +185,14 @@ func (k *keyLocks) lock(ctx context.Context, key domain.RequestID) (unlock func(
 }
 
 type web struct {
-	app    *App
-	base   string
-	assets fs.FS
-	token  func() string
-	keys   keyLocks
-	urls   keyLocks // By a feed's URL digest, so two writes of one URL read it one after the other.
+	activityReads activityReader
+	app           *App
+	base          string
+	assets        fs.FS
+	token         func() string
+	keys          keyLocks
+	urls          keyLocks // By a feed's URL digest, so two writes of one URL read it one after the other.
+	reviews       sourceReviews
 	// replayed is called for an answer given from the store. Only a test sets it.
 	replayed func(*http.Request)
 }
@@ -203,87 +210,72 @@ func (a *App) Handler(assets fs.FS) http.Handler {
 	return a.handler(assets, func() string { return token }, nil)
 }
 
+// handler is the page's handler: the API and the page, to an owner or Super Admin nginx's hook vouched for.
 func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Request)) http.Handler {
 	base := a.bootstrap.BasePath
 	w := &web{app: a, base: base, assets: assets, token: token, replayed: replayed}
 	mux := http.NewServeMux()
-	read := func(pattern string, h func(*http.Request) (any, *Answer)) {
-		mux.HandleFunc("GET "+base+pattern, func(rw http.ResponseWriter, r *http.Request) {
-			value, refused := h(r)
-			if refused != nil {
-				writeAnswer(rw, refused)
-				return
-			}
-			body, err := json.Marshal(value)
-			if err != nil {
-				writeAnswer(rw, unavailable())
-				return
-			}
-			writeAnswer(rw, &Answer{Status: http.StatusOK, Body: body})
-		})
-	}
-	write := func(pattern string, parse func(*http.Request, []byte) (Command, *Answer)) {
-		mux.Handle(pattern, w.mutation(maxBody, parse))
-	}
-	read("api/session", w.session)
-	read("api/state", func(*http.Request) (any, *Answer) { return a.Snapshot(), nil })
-	read("api/servers", w.servers)
-	read("api/analytics", w.analytics)
-	read("api/analytics/sources", w.sourceAnalytics)
-	read("api/switches", w.switches)
-	read("api/replaced", w.replaced)
-	read("api/sources/{id}/refreshes", w.refreshes)
-	read("api/sources/{id}/url", w.sourceURL)
-	read("api/sources/{id}/text", w.sourceText)
-	read("api/sources/{id}/servers/{server}/text", w.serverText)
-	read("api/lists/{id}/text", w.listText)
-	read("api/lists/{id}/url", w.listURL)
-	read("api/lists/{id}/catalog", w.listCatalog)
-	read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
-	mux.HandleFunc("GET "+base+"api/events", w.events)
-	write("PUT "+base+"api/settings", parsePutSettings)
-	write("PUT "+base+"api/settings/check-for-updates", parseCheckForUpdates)
-	mux.Handle("PUT "+base+"api/unifi/key", w.unifiKey())
-	write("PUT "+base+"api/slots/{id}", parsePutSlot)
-	write("DELETE "+base+"api/slots/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
+	api := apiRoutes{w: w, mux: mux}
+	api.read("api/session", w.session)
+	api.read("api/state", func(*http.Request) (any, *Answer) { return a.pageSnapshot(), nil })
+	api.read("api/servers", w.servers)
+	api.read("api/analytics", w.analytics)
+	api.read("api/analytics/sources", w.sourceAnalytics)
+	api.read("api/switches", w.switches)
+	api.read("api/replaced", w.replaced)
+	api.read("api/sources/{id}/refreshes", w.refreshes)
+	api.read("api/sources/{id}/url", w.sourceURL)
+	api.read("api/sources/{id}/text", w.sourceText)
+	api.read("api/sources/{id}/servers/{server}/text", w.serverText)
+	api.read("api/lists/{id}/text", w.listText)
+	api.read("api/lists/{id}/url", w.listURL)
+	api.read("api/lists/{id}/catalog", w.listCatalog)
+	api.read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
+	api.read("api/activity", w.activity)
+	api.read("api/resources", func(*http.Request) (any, *Answer) { return a.resources.read(), nil })
+	api.handle(http.MethodGet, "api/events", http.HandlerFunc(w.events))
+	api.write(http.MethodPut, "api/settings", parsePutSettings)
+	api.write(http.MethodPut, "api/settings/updates", parsePutUpdatePreferences)
+	api.handle(http.MethodPut, "api/unifi/key", w.unifiKey())
+	api.write(http.MethodPut, "api/slots/{id}", parsePutSlot)
+	api.write(http.MethodDelete, "api/slots/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteSlot{ID: domain.SlotID(r.PathValue("id"))}, nil
 	})
-	write("POST "+base+"api/slots/{id}/client/enable", func(r *http.Request, _ []byte) (Command, *Answer) {
+	api.write(http.MethodPost, "api/slots/{id}/client/enable", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return EnableClient{ID: domain.SlotID(r.PathValue("id"))}, nil
 	})
-	write("POST "+base+"api/slots/{id}/client/recreate", func(r *http.Request, _ []byte) (Command, *Answer) {
+	api.write(http.MethodPost, "api/slots/{id}/client/recreate", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return RecreateClient{ID: domain.SlotID(r.PathValue("id"))}, nil
 	})
-	mux.Handle("PUT "+base+"api/gateway", w.putGateway())
-	write("PATCH "+base+"api/gateway", parseEditGateway)
-	mux.Handle("POST "+base+"api/gateway/restart-os", w.unkeyed(http.StatusAccepted, w.restartOS))
-	mux.Handle("PUT "+base+"api/sources/{id}", w.mutation(maxSourceBody, w.parsePutSource))
-	write("DELETE "+base+"api/sources/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
+	api.handle(http.MethodPut, "api/slots/gateway", w.putGateway())
+	api.write(http.MethodPatch, "api/slots/gateway", parseEditGateway)
+	api.handle(http.MethodPost, "api/host/restart-os", w.unkeyed(http.StatusAccepted, w.restartOS))
+	api.handle(http.MethodPut, "api/sources/{id}", w.putSource())
+	api.write(http.MethodDelete, "api/sources/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
 	})
-	write("POST "+base+"api/sources/{id}/refresh", parseRefreshSource)
-	write("PUT "+base+"api/sources/{id}/announcement/seen", parseMarkAnnouncement)
-	mux.Handle("POST "+base+"api/sources/{id}/servers", w.mutation(maxSourceBody, w.parseAddServers))
-	mux.Handle("PUT "+base+"api/sources/{id}/servers/{server}", w.mutation(maxSourceBody, w.parsePutServer))
-	write("DELETE "+base+"api/sources/{id}/servers/{server}", parseDeleteServer)
-	mux.Handle("POST "+base+"api/lists/inspect", w.unkeyed(http.StatusOK, w.inspectList))
-	mux.Handle("PUT "+base+"api/lists", w.createList())
-	mux.Handle("PUT "+base+"api/lists/{id}", w.putList())
-	write("DELETE "+base+"api/lists/{id}", parseDeleteList)
-	write("POST "+base+"api/lists/{id}/refresh", parseRefreshList)
-	mux.Handle("POST "+base+"api/match", w.unkeyedUpTo(maxSourceBody, http.StatusOK, w.match))
-	write("PUT "+base+"api/groups/{id}", parsePutGroup)
-	write("DELETE "+base+"api/groups/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
+	api.write(http.MethodPost, "api/sources/{id}/refresh", parseRefreshSource)
+	api.write(http.MethodPut, "api/sources/{id}/announcement/seen", parseMarkAnnouncement)
+	api.handle(http.MethodPost, "api/sources/{id}/servers", w.mutation(maxSourceBody, w.parseAddServers))
+	api.handle(http.MethodPut, "api/sources/{id}/servers/{server}", w.mutation(maxSourceBody, w.parsePutServer))
+	api.write(http.MethodDelete, "api/sources/{id}/servers/{server}", parseDeleteServer)
+	api.handle(http.MethodPost, "api/lists/inspect", w.unkeyed(http.StatusOK, w.inspectList))
+	api.handle(http.MethodPut, "api/lists", w.createList())
+	api.handle(http.MethodPut, "api/lists/{id}", w.putList())
+	api.write(http.MethodDelete, "api/lists/{id}", parseDeleteList)
+	api.write(http.MethodPost, "api/lists/{id}/refresh", parseRefreshList)
+	api.handle(http.MethodPost, "api/match", w.unkeyedUpTo(maxSourceBody, http.StatusOK, w.match))
+	api.write(http.MethodPut, "api/groups/{id}", parsePutGroup)
+	api.write(http.MethodDelete, "api/groups/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteGroup{ID: domain.GroupID(r.PathValue("id"))}, nil
 	})
-	write("PUT "+base+"api/groups/{id}/ticked/{server}", parseTickServer)
-	mux.Handle("PUT "+base+"api/routes/{id}", w.putRoute())
-	write("DELETE "+base+"api/routes/{id}", parseDeleteRoute)
-	mux.Handle("POST "+base+"api/groups/preview", w.unkeyed(http.StatusOK, w.previewGroup))
-	read("api/update", w.update)
-	mux.Handle("POST "+base+"api/update/check", w.unkeyed(http.StatusOK, w.checkForUpdates))
-	mux.Handle("POST "+base+"api/update", w.unkeyed(http.StatusAccepted, w.pressUpdate))
-	mux.Handle("POST "+base+"api/servers/{id}/probe", w.probe())
+	api.handle(http.MethodPut, "api/routes/{id}", w.putRoute())
+	api.write(http.MethodDelete, "api/routes/{id}", parseDeleteRoute)
+	api.handle(http.MethodPost, "api/groups/preview", w.unkeyed(http.StatusOK, w.previewGroup))
+	api.read("api/update", w.update)
+	api.handle(http.MethodPost, "api/update/check", w.unkeyed(http.StatusOK, w.checkForUpdates))
+	api.handle(http.MethodPost, "api/update", w.unkeyed(http.StatusAccepted, w.pressUpdate))
+	api.handle(http.MethodPost, "api/servers/{id}/probe", w.probe())
 	noRoute := func(*http.Request, []byte) (Command, *Answer) {
 		return nil, webRefusal(http.StatusNotFound, "validation", RefusedNoRoute, "No such route.")
 	}
@@ -428,10 +420,12 @@ func (w *web) servers(r *http.Request) (any, *Answer) {
 		}
 		page.Limit = limit
 	}
-	out, err := w.app.Servers(r.Context(), page)
-	if err != nil {
-		log.Printf("servers: %v", err)
-		return nil, unavailable()
+	out, err := w.app.Servers(page)
+	switch {
+	case errors.Is(err, ErrBadCursor):
+		return nil, badQuery("cursor isn't one this daemon gave.")
+	case errors.Is(err, ErrCatalogueChanged):
+		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedCatalogueChanged, "The servers changed since that page. Read them again from the first page.")
 	}
 	return out, nil
 }
@@ -617,6 +611,7 @@ func (w *web) replaced(r *http.Request) (any, *Answer) {
 	return out, nil
 }
 
+// events is the page's SSE stream.
 func (w *web) events(rw http.ResponseWriter, r *http.Request) {
 	flusher, ok := rw.(http.Flusher)
 	if !ok {
@@ -627,14 +622,24 @@ func (w *web) events(rw http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Accel-Buffering", "no")
+	// Once the browser sees the stream open it can start its resync read.
+	// Join first so a change just after that read is already queued.
+	changes := w.app.Events(r.Context())
 	rw.WriteHeader(http.StatusOK)
 	io.WriteString(rw, ": connected\n\n")
 	flusher.Flush()
-	changes := w.app.Events(r.Context())
+	idle := time.NewTimer(sseKeepalive)
+	defer idle.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-idle.C:
+			if _, err := io.WriteString(rw, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+			idle.Reset(sseKeepalive)
 		case e, open := <-changes:
 			if !open {
 				return
@@ -647,6 +652,7 @@ func (w *web) events(rw http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
+			idle.Reset(sseKeepalive)
 		}
 	}
 }
@@ -833,7 +839,9 @@ func (w *web) decideOutside(rw http.ResponseWriter, r *http.Request, name string
 	if h, ok := write.Decision.(held); ok {
 		// What the decision holds goes once the controller has answered, or never took the write, whether
 		// or not the client is still there: a client that leaves mid-write never parts the two.
-		defer h.release()
+		if h.release != nil {
+			defer h.release()
+		}
 		write.Decision = h.pageDecision
 		return w.send(rw, r.WithContext(context.WithoutCancel(r.Context())), write)
 	}
@@ -944,7 +952,7 @@ func malformed() *Answer {
 }
 
 // slotEditFields is each edit arm's keys, spelled exactly.
-var slotEditFields = map[string][]string{"rename": {"kind", "name"}, "setExit": {"duration", "exit", "kind"}, "keep": {"kind"}, "revertNow": {"kind"}}
+var slotEditFields = map[string][]string{"setIngress": {"ingress", "kind"}, "rename": {"kind", "name"}, "setExit": {"duration", "exit", "kind"}, "keep": {"kind"}, "revertNow": {"kind"}, "tryExit": {"exit", "kind"}}
 
 // decodeSlotEdit takes one arm of a slot's edit with exactly its keys, as the wire spells them, and no
 // null: encoding/json would match "Kind" to kind and read a null as a field left out.
@@ -971,6 +979,9 @@ func decodeSlotEdit(body []byte) (SlotEditDTO, *Answer) {
 		case "exit":
 			dto.Exit = &ExitDTO{}
 			into = dto.Exit
+		case "ingress":
+			dto.Ingress = &ingressInput{}
+			into = dto.Ingress
 		case "duration":
 			dto.Duration = &HoldDTO{}
 			into = dto.Duration
@@ -989,13 +1000,23 @@ func invalid(reason Reason, message string) *Answer {
 	return webRefusal(http.StatusUnprocessableEntity, "validation", reason, message)
 }
 
-func parsePutSettings(r *http.Request, body []byte) (Command, *Answer) {
+// settingsRevision reads a settings write's If-Match. Settings always exist, so If-None-Match: * is
+// refused as stale.
+func settingsRevision(r *http.Request) (uint64, *Answer) {
 	expected, refused := precondition(r)
 	if refused != nil {
-		return nil, refused
+		return 0, refused
 	}
 	if r.Header.Get("If-None-Match") == "*" {
-		expected = noRevision // Settings always exist, so a create is always refused.
+		expected = noRevision
+	}
+	return uint64(expected), nil
+}
+
+func parsePutSettings(r *http.Request, body []byte) (Command, *Answer) {
+	expected, refused := settingsRevision(r)
+	if refused != nil {
+		return nil, refused
 	}
 	var dto struct {
 		AnalyticsRetentionDays int `json:"analyticsRetentionDays"`
@@ -1003,20 +1024,23 @@ func parsePutSettings(r *http.Request, body []byte) (Command, *Answer) {
 	if refused := decode(body, &dto); refused != nil {
 		return nil, refused
 	}
-	return PutSettings{Expected: uint64(expected), RetentionDays: dto.AnalyticsRetentionDays}, nil
+	return PutSettings{Expected: expected, RetentionDays: dto.AnalyticsRetentionDays}, nil
 }
 
-func parseCheckForUpdates(_ *http.Request, body []byte) (Command, *Answer) {
-	var dto struct {
-		CheckForUpdates *bool `json:"checkForUpdates"`
+// parsePutUpdatePreferences reads UpdatePreferences: both booleans, neither null nor left out.
+func parsePutUpdatePreferences(r *http.Request, body []byte) (Command, *Answer) {
+	expected, refused := settingsRevision(r)
+	if refused != nil {
+		return nil, refused
 	}
+	var dto UpdatePreferencesDTO
 	if refused := decode(body, &dto); refused != nil {
 		return nil, refused
 	}
-	if dto.CheckForUpdates == nil {
-		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "checkForUpdates is true or false.")
+	if dto.CheckForUpdates == nil || dto.ReleaseCandidates == nil {
+		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "checkForUpdates and releaseCandidates are each true or false.")
 	}
-	return PutCheckForUpdates{On: *dto.CheckForUpdates}, nil
+	return PutUpdatePreferences{Expected: expected, CheckForUpdates: *dto.CheckForUpdates, ReleaseCandidates: *dto.ReleaseCandidates}, nil
 }
 
 // replaceable keeps revision 0 from reading as a create, which is what Expected 0 means
@@ -1044,11 +1068,22 @@ func parsePutSlot(r *http.Request, body []byte) (Command, *Answer) {
 		if err != nil {
 			return nil, admission(err)
 		}
-		return PutSlot{ID: id, Intent: intent}, nil
+		ingress, refused := dto.Ingress.change(false)
+		if refused != nil {
+			return nil, refused
+		}
+		return PutSlot{ID: id, Intent: intent, Ingress: ingress}, nil
 	}
 	dto, refused := decodeSlotEdit(body)
 	if refused != nil {
 		return nil, refused
+	}
+	if dto.Kind == "setIngress" {
+		ingress, refused := dto.Ingress.change(true)
+		if refused != nil {
+			return nil, refused
+		}
+		return EditSlot{Expected: replaceable(r, expected), ID: id, Edit: SlotEdit{kind: editIngress, ingress: ingress}}, nil
 	}
 	edit, refused := dto.admit()
 	if refused != nil {
@@ -1058,43 +1093,24 @@ func parsePutSlot(r *http.Request, body []byte) (Command, *Answer) {
 }
 
 // parsePutGroup compiles the filter here, so a bad pattern is a 422 before the controller sees it. A
-// create carries its ticks, [] for none; a replace carries none.
+// create and a replace alike carry the group's ticks, [] for none, which the controller admits.
 func parsePutGroup(r *http.Request, body []byte) (Command, *Answer) {
 	expected, refused := precondition(r)
 	if refused != nil {
 		return nil, refused
 	}
-	var dto GroupCreateDTO
-	var into any = &dto.GroupInputDTO
-	creates := r.Header.Get("If-None-Match") == "*"
-	if creates {
-		into = &dto
-	}
-	if refused := decode(body, into); refused != nil {
+	var dto GroupInputDTO
+	if refused := decode(body, &dto); refused != nil {
 		return nil, refused
 	}
-	if creates && dto.Ticked == nil { // Absent and null both decode to nil; [] doesn't.
-		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, "A new group's ticked is a list, [] for none.")
+	if dto.Ticked == nil { // Absent and null both decode to nil; [] doesn't.
+		return nil, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, tickedList)
 	}
 	members, err := dto.Members.admit()
 	if err != nil {
 		return nil, admission(err)
 	}
-	ticked, err := domain.AdmitTicked(dto.Ticked)
-	if err != nil {
-		return nil, admission(err)
-	}
-	return PutGroup{Expected: replaceable(r, expected), ID: domain.GroupID(r.PathValue("id")), Name: dto.Name, Members: members, Ticked: ticked}, nil
-}
-
-func parseTickServer(r *http.Request, body []byte) (Command, *Answer) {
-	var dto struct {
-		Ticked bool `json:"ticked"`
-	}
-	if refused := decode(body, &dto); refused != nil {
-		return nil, refused
-	}
-	return TickServer{Group: domain.GroupID(r.PathValue("id")), Server: domain.LineageID(r.PathValue("server")), Ticked: dto.Ticked}, nil
+	return PutGroup{Expected: replaceable(r, expected), ID: domain.GroupID(r.PathValue("id")), Name: dto.Name, Members: members, Ticked: dto.Ticked}, nil
 }
 
 // parseRefreshSource reads a refresh's optional body, a User-Agent to store and fetch with.
@@ -1144,10 +1160,12 @@ func sentence(err error) string {
 	return strings.ToUpper(text[:1]) + text[1:] + "."
 }
 
-// sourceInputDTO is schema.ts's SourceInput.
+// sourceInputDTO is schema.ts's SourceInput, with the confirmation of a replacementImpact refusal when
+// it is that write sent again to make it anyway.
 type sourceInputDTO struct {
-	Name   string         `json:"name"`
-	Origin originInputDTO `json:"origin"`
+	Name               string         `json:"name"`
+	Origin             originInputDTO `json:"origin"`
+	ConfirmReplacement string         `json:"confirmReplacement"`
 }
 
 // originInputDTO is either arm of schema.ts's origin, by Kind. A null URL or text leaves the stored one.
@@ -1169,21 +1187,22 @@ func checkUserAgent(agent string) *Answer {
 	return nil
 }
 
-func (w *web) parsePutSource(r *http.Request, body []byte) (Command, *Answer) {
+// parsePutSource reads a source write, and the confirmation it carries.
+func (w *web) parsePutSource(r *http.Request, body []byte) (PutSource, string, *Answer) {
 	expected, refused := precondition(r)
 	if refused != nil {
-		return nil, refused
+		return PutSource{}, "", refused
 	}
 	var dto sourceInputDTO
 	if refused := decode(body, &dto); refused != nil {
-		return nil, refused
+		return PutSource{}, "", refused
 	}
 	input := SourceInput{Name: dto.Name}
 	switch dto.Origin.Kind {
 	case "remote":
 		remote, refused := dto.Origin.remote()
 		if refused != nil {
-			return nil, refused
+			return PutSource{}, "", refused
 		}
 		input.Remote = remote
 	case "manual":
@@ -1191,14 +1210,14 @@ func (w *web) parsePutSource(r *http.Request, body []byte) (Command, *Answer) {
 		if text := dto.Origin.Text; text != nil {
 			doc, refused := w.parseText(*text)
 			if refused != nil {
-				return nil, refused
+				return PutSource{}, "", refused
 			}
 			input.Manual.Text, input.Manual.Document = domain.NewSecret(*text), &doc
 		}
 	default:
-		return nil, invalid(RefusedMalformed, "A source is either a URL or pasted text.")
+		return PutSource{}, "", invalid(RefusedMalformed, "A source is either a URL or pasted text.")
 	}
-	return PutSource{Expected: replaceable(r, expected), ID: domain.SourceID(r.PathValue("id")), Input: input}, nil
+	return PutSource{Expected: replaceable(r, expected), ID: domain.SourceID(r.PathValue("id")), Input: input}, dto.ConfirmReplacement, nil
 }
 
 func (dto originInputDTO) remote() (*RemoteInput, *Answer) {
@@ -1344,7 +1363,7 @@ func chownGroup(socket, name string) error {
 // serveHTTP binds the Unix socket and serves until ctx ends. The directory is ours and
 // open to enter; the socket's own mode decides who may connect. With no proof it stays
 // root's alone, and a missing proof or group costs the page without stopping the data path.
-func (a *App) serveHTTP(ctx context.Context) error {
+func (a *App) serveHTTP(ctx context.Context, handler http.Handler) error {
 	socket := a.bootstrap.ListenSocket
 	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil {
 		return err
@@ -1379,7 +1398,7 @@ func (a *App) serveHTTP(ctx context.Context) error {
 	if u := a.updates; u.installer != nil {
 		confirming.Go(func() { u.installer.ConfirmPutBack(ctx, a.bootstrap.DataDir, u.lockPath, a.release) })
 	}
-	server := &http.Server{Handler: a.Handler(a.page), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	stop := context.AfterFunc(ctx, func() { server.Close() })
 	defer stop()

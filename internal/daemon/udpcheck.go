@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"hash/fnv"
-	"maps"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -35,14 +34,19 @@ var udpNames = map[udpState]string{udpUnknown: "unknown", udpPassed: "passed", u
 // server: during a mass failure nobody has passed lately, so nobody is a rival to move to.
 type udpEvidence struct {
 	state      udpState
-	fails      int           // Failures since the last pass.
-	lastFailed domain.Signal // The newest failure, which a move for broken UDP cites.
+	fails      int                       // Failures since the last pass.
+	passes     [udpBrokenAfter]time.Time // Consecutive successes, newest first.
+	lastFailed domain.Signal             // The newest failure, which a move for broken UDP cites.
 }
 
 func (u *udpEvidence) hear(s domain.Signal) {
+	if s.Verdict != domain.Succeeded {
+		clear(u.passes[:])
+	}
 	switch s.Verdict {
 	case domain.Succeeded:
-		u.state, u.fails = udpPassed, 0
+		copy(u.passes[1:], u.passes[:])
+		u.state, u.fails, u.passes[0] = udpPassed, 0, s.Stamp.At
 	case domain.Failed:
 		u.fails++
 		u.lastFailed = s
@@ -67,11 +71,15 @@ func (ev *evidence) udpStates() map[domain.LineageID]udpState {
 
 // heldUDP is a serving server's failed check waiting on its rivals' checks to say whose fault it is.
 type heldUDP struct {
-	signal   domain.Signal
-	rivals   []domain.ServerRef
-	answered int
-	until    time.Time // Past this the rivals can't answer for it, and it says nothing.
+	signal domain.Signal
+	rivals []domain.ServerRef
+
+	until time.Time // Past this the rivals can't answer for it, and it says nothing.
 }
+
+// udpSchedule remembers when a check started even across a plan that no
+// longer asks for it. Only a newer recheck can shorten the normal interval.
+type udpSchedule struct{ last, next time.Time }
 
 // pickUDP is the check to start now: a rival a failure waits on first, then a server a slot is on, the
 // longest overdue first. It spends the attempts budget and leaves a worker free for a heartbeat. Past the
@@ -79,49 +87,44 @@ type heldUDP struct {
 // up a check could say nothing, so it costs nothing either.
 func (s *signalLoop) pickUDP(now time.Time) (domain.ServerRef, bool) {
 	every := s.plan.UDPEvery
-	if every <= 0 || !s.wan.up() || s.inFlight >= s.plan.Budget.Parallel-1 {
+	if every <= 0 || !s.wan.Up() || s.inFlight >= s.plan.Budget.Parallel-1 {
 		return domain.ServerRef{}, false
 	}
 	var pick domain.ServerRef
+	var earliest time.Time
 	found := false
 	for ref := range s.routes {
-		var due time.Time
-		switch {
-		case s.udpAsk[ref]:
-			due = time.Time{}
-		case !s.plan.Serving[ref]:
+		if s.probing[ref] > 0 {
 			continue
-		default:
-			next, known := s.nextUDP[ref]
-			if !known {
-				next = udpSlot(ref, now, every)
-				s.nextUDP[ref] = next
+		}
+		var due time.Time
+		if !s.udpAsk[ref] {
+			if !s.plan.Serving[ref] {
+				continue
 			}
-			due = next
+			schedule := s.nextUDP[ref]
+			if schedule.next.IsZero() {
+				schedule.next = udpSlot(ref, now, every)
+				s.nextUDP[ref] = schedule
+			}
+			due = schedule.next
+			if retry := s.plan.UDPRecheck[ref]; schedule.last.Before(retry) && retry.Before(due) {
+				due = retry
+			}
 		}
 		if due.After(now) {
 			continue
 		}
-		if !found || due.Before(s.udpDue(pick)) || due.Equal(s.udpDue(pick)) && compareRefs(ref, pick) < 0 {
-			pick, found = ref, true
+		if !found || due.Before(earliest) || due.Equal(earliest) && compareRefs(ref, pick) < 0 {
+			pick, earliest, found = ref, due, true
 		}
 	}
 	if !found || !s.attempts.take(now, 1) {
 		return domain.ServerRef{}, false
 	}
-	if s.udpAsk[pick] {
-		delete(s.udpAsk, pick)
-	} else {
-		s.nextUDP[pick] = now.Add(every)
-	}
+	delete(s.udpAsk, pick)
+	s.nextUDP[pick] = udpSchedule{last: now, next: now.Add(every)}
 	return pick, true
-}
-
-func (s *signalLoop) udpDue(ref domain.ServerRef) time.Time {
-	if s.udpAsk[ref] {
-		return time.Time{}
-	}
-	return s.nextUDP[ref]
 }
 
 // udpSlot is a server's first check after now, at a moment of the period fixed by its name. So checks
@@ -213,34 +216,51 @@ func dnsAnswers(p []byte, id uint16) bool {
 	return len(p) >= 12 && binary.BigEndian.Uint16(p) == id && p[2]&0x80 != 0
 }
 
-// attributeUDP decides what a finished check says, on the loop, and releases any failure it settles. A
-// failure stands only if the WAN reads up and another server's newest check passed within two periods,
-// which is the reasoning of a round: a rival passing proves the path, and with nothing proving it nobody
-// is blamed. So targets unreachable from every server read as no information, and a check earlier than
-// those two periods can't vouch for a third failure in a row. A serving server's failure moves its
-// group, so only its own rivals' passes prove it, and until one does it waits for one check each on
-// them. A server Exit and a one-member group have none, so their failure stands alone.
+// A recent negative result matters too. Two serving servers that are each
+// other's rivals must not keep asking each other after a shared outage.
+type udpObservation struct {
+	at     time.Time
+	passed bool
+}
+
+// A server exit or a single-member group has nobody to compare with. For a
+// group, require a recent pass by one of its own rivals. Recheck stale rivals
+// so a single pre-outage pass cannot vouch for three accelerated failures.
 func (s *signalLoop) attributeUDP(sig domain.Signal) []domain.Signal {
-	if sig.Verdict == domain.Succeeded {
-		s.udpPassed[sig.Server] = s.now()
-	} else {
-		delete(s.udpPassed, sig.Server)
-	}
+	now := s.now()
+	s.udpLatest[sig.Server] = udpObservation{now, sig.Verdict == domain.Succeeded}
+	delete(s.udpAsk, sig.Server)
 	released := s.settleUDP(sig)
 	rivals, weighed := s.plan.UDPRivals[sig.Server]
 	switch {
 	case sig.Verdict != domain.Failed:
-	case !s.wan.up():
+	case !s.wan.Up():
 		sig.Verdict = domain.Unknown
 	case !s.plan.Serving[sig.Server] || !weighed:
-		if !s.passedUDP(func(ref domain.ServerRef) bool { return ref != sig.Server }) {
-			sig.Verdict = domain.Unknown
+		sig.Verdict = domain.Unknown
+		for ref, last := range s.udpLatest {
+			if ref != sig.Server && last.passed && now.Sub(last.at) <= 2*s.plan.UDPEvery {
+				sig.Verdict = domain.Failed
+				break
+			}
 		}
-	case len(rivals) == 0 || s.passedUDP(func(ref domain.ServerRef) bool { return slices.Contains(rivals, ref) }):
-	default:
-		s.udpHeld[sig.Server] = heldUDP{signal: sig, rivals: rivals, until: s.now().Add(s.plan.UDPEvery)}
-		for _, r := range rivals {
-			s.udpAsk[r] = true
+	case len(rivals) > 0:
+		var pending []domain.ServerRef
+		for _, ref := range rivals {
+			last, known := s.udpLatest[ref]
+			if !known || last.passed && last.at.Before(sig.Stamp.At) || now.Sub(last.at) > min(udpConfirmEvery, 2*s.plan.UDPEvery) {
+				pending = append(pending, ref)
+			} else if last.passed {
+				return append(released, sig)
+			}
+		}
+		if len(pending) == 0 {
+			sig.Verdict = domain.Unknown
+			break
+		}
+		s.udpHeld[sig.Server] = heldUDP{signal: sig, rivals: pending, until: now.Add(s.plan.UDPEvery)}
+		for _, ref := range pending {
+			s.udpAsk[ref] = true
 		}
 		return released
 	}
@@ -248,19 +268,28 @@ func (s *signalLoop) attributeUDP(sig domain.Signal) []domain.Signal {
 }
 
 // settleUDP releases the failures that waited on this rival's check: as failed once a rival passed, and
-// as unknown once every rival answered without passing. One past its period goes first, saying nothing.
+// as unknown once every rival answered without passing. A newer check of the
+// server itself supersedes a held result, as does losing its comparison group.
 func (s *signalLoop) settleUDP(rival domain.Signal) []domain.Signal {
 	now := s.now()
-	maps.DeleteFunc(s.udpHeld, func(_ domain.ServerRef, h heldUDP) bool { return now.After(h.until) })
 	var out []domain.Signal
 	for ref, h := range s.udpHeld {
-		if !slices.Contains(h.rivals, rival.Server) {
+		h.rivals = slices.DeleteFunc(h.rivals, func(r domain.ServerRef) bool {
+			return !slices.Contains(s.plan.UDPRivals[ref], r)
+		})
+		if ref == rival.Server || now.After(h.until) || !s.plan.Serving[ref] || len(h.rivals) == 0 {
+			delete(s.udpHeld, ref)
 			continue
 		}
-		h.answered++
+		i := slices.Index(h.rivals, rival.Server)
+		if i < 0 {
+			s.udpHeld[ref] = h
+			continue
+		}
+		h.rivals = slices.Delete(h.rivals, i, i+1)
 		switch {
-		case rival.Verdict == domain.Succeeded:
-		case h.answered < len(h.rivals):
+		case rival.Verdict == domain.Succeeded && s.wan.Up():
+		case len(h.rivals) > 0 && s.wan.Up():
 			s.udpHeld[ref] = h
 			continue
 		default:
@@ -270,15 +299,4 @@ func (s *signalLoop) settleUDP(rival domain.Signal) []domain.Signal {
 		out = append(out, h.signal)
 	}
 	return out
-}
-
-// passedUDP says one of these servers' newest check passed within two periods.
-func (s *signalLoop) passedUDP(among func(domain.ServerRef) bool) bool {
-	now := s.now()
-	for ref, at := range s.udpPassed {
-		if among(ref) && now.Sub(at) <= 2*s.plan.UDPEvery {
-			return true
-		}
-	}
-	return false
 }

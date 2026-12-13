@@ -9,6 +9,7 @@ import (
 
 	"sidegate/internal/domain"
 	"sidegate/internal/netdiag"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -84,7 +85,7 @@ func TestServingHeartbeatsAreRecorded(t *testing.T) {
 	l := newTimeline(t, fourServers)
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	start := l.now()
-	l.run(10 * heartbeatServing)
+	l.run(10 * policy.ServingHeartbeat)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := l.r.writer.Run(ctx); err != nil {
@@ -135,12 +136,12 @@ func TestTheLineGuardIgnoresSlownessOnAFullLine(t *testing.T) {
 	l.warm()
 	current := l.heartbeatJustBeat()
 	l.set(current.Lineage, slowed(fourServers[string(current.Lineage)]))
-	l.run(3 * heartbeatServing)
+	l.run(3 * policy.ServingHeartbeat)
 	if l.moved() || !l.r.c.evidence.lineBusyUntil.After(l.now()) {
 		t.Fatalf("on a line at %.0f Mbps: moved %+v", 4*rate/1e6, l.moves)
 	}
 	rate = 1e6
-	took := l.runUntil(failover+heartbeatServing, "move", l.moved)
+	took := l.runUntil(failover+policy.ServingHeartbeat, "move", l.moved)
 	if l.moves[0].reason != "slownessMove" {
 		t.Fatalf("on a quiet line: %s", l.moves[0].reason)
 	}

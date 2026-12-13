@@ -1,0 +1,37 @@
+{
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "proxy",
+  "version": 1,
+  "name": "proxy",
+  "exit": {
+    "kind": "direct"
+  },
+  "revert": null,
+  "status": "direct",
+  "downReason": null,
+  "server": null,
+  "appliedServer": null,
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "closed",
+    "applied": {
+      "kind": "down",
+      "reason": "unselected"
+    },
+    "networkId": null,
+    "networkEstablished": false,
+    "errorCode": null
+  },
+  "ingress": {
+    "kind": "proxy",
+    "interface": "br0",
+    "address": "192.168.1.1",
+    "port": 1080,
+    "allow": [],
+    "username": "desk",
+    "udp": true
+  },
+  "backups": [],
+  "rules": []
+}

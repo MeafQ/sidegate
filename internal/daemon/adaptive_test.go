@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -91,7 +92,7 @@ func TestOneSlowBeatPullsTheNextOneForward(t *testing.T) {
 	t.Run("with the WAN down it doesn't hurry the heartbeat", func(t *testing.T) {
 		w := base().beatOn("a", "t1", 2*time.Second, 1500)
 		d := decide(t0, groupSlot(t), everyone, memory, w.evidence, tm)
-		w.wan = wanBelief{State: domain.WANDown, At: t0}
+		w.wan = policy.WAN{State: domain.WANDown, At: t0}
 		if got := beatOf(d, w); got == heartbeatSuspect {
 			t.Fatalf("with the WAN down the next heartbeat comes in %s", got)
 		}
@@ -106,8 +107,8 @@ func TestOneSlowBeatPullsTheNextOneForward(t *testing.T) {
 		w := base().beatOn("a", "t1", 2*time.Second, 1500).beatOn("a", "t1", time.Second, 310)
 		d := decide(t0, groupSlot(t), everyone, memory, w.evidence, tm)
 		wantQuiet(t, d)
-		if got := beatOf(d, w); got != heartbeatServing {
-			t.Fatalf("heartbeat every %s, want %s", got, heartbeatServing)
+		if got := beatOf(d, w); got != policy.ServingHeartbeat {
+			t.Fatalf("heartbeat every %s, want %s", got, policy.ServingHeartbeat)
 		}
 	})
 	t.Run("slow, fine, slow starts nothing", func(t *testing.T) {
@@ -117,12 +118,12 @@ func TestOneSlowBeatPullsTheNextOneForward(t *testing.T) {
 	t.Run("its quiet period and a full line keep the heartbeat where it was", func(t *testing.T) {
 		m := memory
 		m.SlowQuietUntil = t0.Add(time.Minute)
-		if got := beatOf(decide(t0, groupSlot(t), everyone, m, w.evidence, tm), w); got != heartbeatServing {
+		if got := beatOf(decide(t0, groupSlot(t), everyone, m, w.evidence, tm), w); got != policy.ServingHeartbeat {
 			t.Fatalf("quiet: heartbeat every %s", got)
 		}
 		w.lineBusyUntil = t0.Add(lineBusyLatch)
 		defer func() { w.lineBusyUntil = time.Time{} }()
-		if got := beatOf(decide(t0, groupSlot(t), everyone, memory, w.evidence, tm), w); got != heartbeatServing {
+		if got := beatOf(decide(t0, groupSlot(t), everyone, memory, w.evidence, tm), w); got != policy.ServingHeartbeat {
 			t.Fatalf("full line: heartbeat every %s", got)
 		}
 	})
@@ -185,7 +186,7 @@ func TestCleanSlowCampaignsDoubleTheirQuiet(t *testing.T) {
 // and a campaign only slowness backs ends with nothing moved. One far, chained or lossy rival alone never
 // says so, and a rival's slow new connection is distance, not loss. A failed incumbent still moves.
 func TestALossyRivalShowsTheLineNotTheServer(t *testing.T) {
-	failure := campaign{Path: failurePath, Cause: slowHeartbeat}
+	failure := policy.CompareLatency
 	sig := func(v domain.Verdict, ping, spread, newConn *time.Duration) domain.Signal {
 		return domain.Signal{Verdict: v, Ping: ping, PingSpread: spread, NewConn: newConn}
 	}
@@ -210,7 +211,7 @@ func TestALossyRivalShowsTheLineNotTheServer(t *testing.T) {
 		"the only passing rival of two is lossy":       {[]domain.Signal{lossy, sig(down, nil, nil, nil)}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := judgeRound(failure, slowIncumbent, c.rivals, true)
+			r := failure.Judge(slowIncumbent, c.rivals)
 			if r.Noisy != c.noisy || r.Slow == c.noisy {
 				t.Fatalf("noisy %t slow %t beat %v, want noisy %t", r.Noisy, r.Slow, r.Beat, c.noisy)
 			}
@@ -220,7 +221,7 @@ func TestALossyRivalShowsTheLineNotTheServer(t *testing.T) {
 		})
 	}
 	t.Run("a failed incumbent loses whatever the rivals show", func(t *testing.T) {
-		r := judgeRound(failure, sig(down, nil, nil, nil), []domain.Signal{sig(up, ms(60), ms(300), ms(2000)), sig(up, ms(60), ms(300), ms(2000))}, true)
+		r := failure.Judge(sig(down, nil, nil, nil), []domain.Signal{sig(up, ms(60), ms(300), ms(2000)), sig(up, ms(60), ms(300), ms(2000))})
 		if !r.Failed || r.Noisy || !r.Beat[0] || !r.Beat[1] {
 			t.Fatalf("%+v", r)
 		}

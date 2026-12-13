@@ -149,7 +149,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. until the daemon answers what a group's rule matches, its saved members stand in, and a tick still saves at once", async () => {
+  test("17. until the daemon answers what a group's rule matches, its saved members stand in, and ticks can still be edited locally", async () => {
     daemon.set({ groups: new Map([["one", groupView("one", 1, { name: "Paris", members: rule(["aurora"], [], "ticked"), ticked: ["l-par"] })]]) })
     const { page, close } = await open("")
     try {
@@ -161,10 +161,11 @@ describe("a group's page", () => {
       await showOthers(page)
       assert.deepEqual([await dimmed(page, "Paris"), await dimmed(page, "Frankfurt")], [false, true], "the saved members before the answer")
       await boxOf(page, "Frankfurt").click()
-      await until(() => JSON.stringify(daemon.group("one").ticked) === '["l-fra","l-par"]', "the tick stored at once")
-      assert.equal(await saveBar(page).count(), 0, "with no Save")
+      await saveBar(page).waitFor()
+      assert.deepEqual(daemon.group("one").ticked, ["l-par"])
       release()
       await until(async () => !(await dimmed(page, "Frankfurt")) && (await dimmed(page, "Amsterdam")), "the answer lights the ticked server the rule matches")
+      await discardOf(page).click()
       daemon.set({ groups: new Map([["de", groupView("de", 1, { name: "Germany", members: rule(["aurora"], ["DE"]) })]]) })
       let again
       const heldAgain = new Promise((r) => { again = r })
@@ -621,7 +622,7 @@ describe("a group's page", () => {
       let release
       let listsHeld = 0
       const held = new Promise((r) => { release = r })
-      await page.route("**/api/servers?*", async (route) => { listsHeld++; await held; await route.continue() })
+      await page.route((url) => url.pathname.endsWith("/api/servers"), async (route) => { listsHeld++; await held; await route.continue() })
       const [acmeServer] = daemon.catalogue().filter((l) => l.source === "acme")
       daemon.refreshDocument("acme", { addServer: { ...acmeServer, id: "lw-added", label: "EDGE Added" } })
       await until(() => listsHeld > 0, "the new list asked for")
@@ -670,7 +671,7 @@ describe("a group's page", () => {
       assert.deepEqual(dims, [false, false, ...dims.slice(2).map(() => true)], "a row the group leaves out is dimmed in every cell but its box")
       await boxOf(page, "Paris").click()
       await until(async () => !(await dimmed(page, "Paris")), "a ticked server joins")
-      await until(() => daemon.group("fr").order.join() === "l-fra,l-par", "the daemon ranks it among the members")
+      assert.deepEqual(daemon.group("fr").order, ["l-fra"], "the live order does not change")
       await page.waitForTimeout(300)
       assert.deepEqual((await cells(4)).map((x) => x.split(/\s/)[0]), ["Frankfurt", "Amsterdam", "Paris"], "a tick never moves its row")
       for (const filter of ["Picked", "Status"]) assert.equal(await page.getByRole("button", { name: `Filter servers by ${filter}` }).count(), 0, `no ${filter} header on a rule's tab`)
@@ -728,15 +729,16 @@ describe("a group's page", () => {
 
       await others.click()
       await boxOf(page, "Paris").click()
-      await until(() => daemon.group("fr").ticked.includes("l-par"), "ticked")
+      assert.deepEqual(daemon.group("fr").ticked, ["l-fra"])
       await until(async () => (await others.innerText()) === "Hide 1 other server", "one left outside")
       await others.click()
       await shows(["+Frankfurt", "+Paris"], "a server ticked in stays in sight")
       assert.equal(await others.innerText(), "Show 1 other server")
       await boxOf(page, "Frankfurt").click()
-      await until(() => !daemon.group("fr").ticked.includes("l-fra"), "unticked")
+      assert.deepEqual(daemon.group("fr").ticked, ["l-fra"])
       await shows(["-Frankfurt", "+Paris"], "a member taken out keeps its row, dimmed")
 
+      await discardOf(page).click()
       await nav(page).getByRole("link", { name: /Two/ }).click()
       await shows(["+Frankfurt", "+Amsterdam"], "another group's own")
       assert.equal(await others.innerText(), "Show 1 other server")
@@ -756,6 +758,7 @@ describe("a group's page", () => {
       await boxOf(page, "Paris").click()
       await shows(["-Amsterdam", "-Frankfurt", "+Paris"], "and after its first tick, so the next can be")
       assert.equal(await others.innerText(), "Hide 2 other servers")
+      await discardOf(page).click()
       await draftGroup(page)
       await shows(["+Amsterdam", "+Frankfurt", "+Paris"], "a new group shows every one")
       assert.equal(await others.count(), 0)
@@ -787,11 +790,11 @@ describe("a group's page", () => {
       await pickSelection(page, /^Selected/)
       await showsRows(page, ["+Frankfurt", "+Amsterdam"], "Selected over both ticks holds them both")
       await boxOf(page, "Amsterdam").click()
-      await until(() => !daemon.group("french").ticked.includes("l-ams"), "the untick saved")
+      assert.ok(daemon.group("french").ticked.includes("l-ams"))
       await showsRows(page, ["+Frankfurt", "-Amsterdam"], "an untick while the filters are unsaved dims its row and neither moves nor folds it")
       assert.equal(await others.innerText(), "Show 1 other server")
       await boxOf(page, "Amsterdam").click()
-      await until(() => daemon.group("french").ticked.includes("l-ams"), "the tick saved")
+      assert.equal(requests("PUT", "api/groups/french").length, 0)
       await showsRows(page, ["+Frankfurt", "+Amsterdam"], "nor does a tick")
       await discardOf(page).click()
       await showsRows(page, ["+Paris"], "Discard puts back the saved order")
@@ -864,7 +867,7 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. after no answer, an unchanged group rule's Save over another writer's change is a new write at their revision", async () => {
+  test("17. a group Save after no answer checks for another writer before applying the retained edits", async () => {
     seedGroups()
     const { page, close } = await open("groups/all-aurora", { clock: true })
     try {
@@ -884,7 +887,11 @@ describe("a group's page", () => {
       await readsAnswered(page, "api/state")
       drop = false
       await saveButton(page).click()
-      await until(() => daemon.group("all-aurora").members.countries.values.includes("FR"), "the rule stored over theirs")
+      await until(() => requests("PUT", "api/groups/all-aurora").some((r) => r.status === 412), "Save is still based on the version the draft started with")
+      await toast(page, "changed elsewhere").waitFor()
+      assert.deepEqual(daemon.group("all-aurora").members.countries.values, [])
+      await saveButton(page).click()
+      await until(() => daemon.group("all-aurora").members.countries.values.includes("FR"), "the informed Save lands over the new name")
       assert.notEqual(sent.at(-1).key, sent[0].key, "a new write")
       assert.equal(sent.at(-1).ifMatch, `"${daemon.group("all-aurora").revision - 1}"`, "at their revision")
       assert.equal(daemon.group("all-aurora").name, "Theirs", "their name stands")
@@ -1039,16 +1046,19 @@ describe("a group's page", () => {
     try {
       await row(page, "Frankfurt").waitFor()
       await pickIn(page, "Protocol", /VLESS/)
+      await boxOf(page, "Frankfurt").click()
       const heading = page.locator("[data-slot=group-heading]")
       await heading.locator("button[aria-label^='Rename ']").click()
       await heading.getByLabel("Name of Germany").fill("Deutschland")
       await page.keyboard.press("Enter")
       await until(() => daemon.group("germany").name === "Deutschland", "the rename lands at once")
       assert.deepEqual(daemon.group("germany").members.protocols.values, [], "with the rule as stored")
+      assert.deepEqual(daemon.group("germany").ticked, [], "with the selection as stored")
       await until(async () => (await saveButton(page).isEnabled()), "the rule's edit stays, to be saved")
       await saveButton(page).click()
       await until(() => daemon.group("germany").members.protocols.values.length === 1, "Save lands the rule")
       assert.equal(daemon.group("germany").name, "Deutschland", "over the new name")
+      assert.deepEqual(daemon.group("germany").ticked, ["l-fra"])
     } finally {
       await close()
     }
@@ -1127,16 +1137,17 @@ describe("a group's page", () => {
     }
   })
 
-  test("17. leaving a group's tab with its filters edited asks Discard changes? first: Keep editing stays with the edit, Discard leaves and drops it, and a tick, saved at once, asks nothing", async () => {
+  test("17. leaving a group asks about both selection and filter edits, and Discard drops them", async () => {
     seedGroups()
     const { page, close } = await open("groups/all-aurora")
     try {
       await row(page, "Paris").waitFor()
       await boxOf(page, "Paris").click()
-      await until(async () => daemon.group("all-aurora").ticked.includes("l-par"), "the tick saves at once")
+      await saveBar(page).waitFor()
       await nav(page).getByRole("link", { name: "Events" }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard", exact: true }).click()
       await page.waitForURL(/\/events$/)
-      assert.equal(await page.getByRole("alertdialog").count(), 0, "a tick leaves nothing unsaved: no question")
+      assert.deepEqual(daemon.group("all-aurora").ticked, [], "leaving did not save the selection")
       await page.goBack()
       await page.waitForURL(/\/groups\/all-aurora$/)
       await row(page, "Paris").waitFor()

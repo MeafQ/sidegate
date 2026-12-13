@@ -84,7 +84,7 @@ func probeRulePlan(t *testing.T, probes ...string) corePlan {
 // readbackOf is what readback shows once cp is in the core: its outbounds, users and rules, and the slot
 // on its override.
 func readbackOf(cp corePlan) coreObservation {
-	obs := coreObservation{Running: true, Applied: map[domain.SlotID]slotShown{}, inbounds: append(listeners("slot1", false), probeTag),
+	obs := coreObservation{Running: true, Applied: map[domain.SlotID]slotShown{}, inbounds: append(listeners("slot1", listenMode{}), probeTag),
 		outbounds: []string{blockTag, directTag}, rules: cp.rules()}
 	for _, ref := range cp.installed() {
 		obs.outbounds = append(obs.outbounds, outboundTag(ref))

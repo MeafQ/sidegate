@@ -1,24 +1,27 @@
 /* The shell around every page: the sidebar's Nav, the top bar's marks and actions, and the content area pages lay out in.
  *
- * Slots: [sidebar | Menu sheet] [top bar: Menu, page title, WAN and UniFi marks, Add, theme] [content: `@container/main`].
+ * Slots: [sidebar | Menu sheet] [top bar: Menu, page title, WAN and UniFi marks, language, theme, UniFi] [content: `@container/main`].
  * Variant predicate: the viewport alone, the shell's own breakpoints: from `md:` the sidebar stands and the content is a rounded
  * card; narrower the Menu opens Nav in a sheet; from `sm:` the top bar's marks say their words beside them. Pages inside size
  * themselves on `@container/main`, never on the viewport.
- * Worst-case fit: the content is 7xl wide at most and scrolls on its own; at 360px the top bar keeps its marks to icons. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+ * Worst-case fit: the content is 7xl wide at most and scrolls on its own; at 320px the top bar keeps its marks to icons and the
+ * title gives way. */
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
 import { GlobeIcon, GlobeOffIcon, LanguagesIcon, LogInIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
-import { ActionCard, ExternalLink, Fact, type Line } from "@/components/card"
+import { ActionCard, ExternalLink, Fact, Tip, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
 import { Nav, useBoardTrouble, useListsTrouble, useStandings, worstOf } from "@/components/nav"
-import { routeAt, RULE_PARAM } from "@/lib/slots"
+import { routeAt, RULE_PARAM, siteName } from "@/lib/slots"
 import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
+import { ShellStrip } from "@/components/shell-strip"
+import { TrialStrip } from "@/components/trial"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { signIn, UNIFI_HOME } from "@/lib/api"
@@ -105,17 +108,6 @@ function useBannerFocusBack() {
     }
   }, [])
   return box
-}
-
-/** A full-width in-flow strip under the top bar: unreachable, signed out, or an embedder notice. */
-export function ShellStrip({ ref, slot, icon, children, actions }: { ref?: Ref<HTMLDivElement>; slot?: string; icon: ReactNode; children: ReactNode; actions?: ReactNode }) {
-  return (
-    <div ref={ref} role="status" data-slot={slot} className="bg-muted/50 text-muted-foreground flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed lg:px-6">
-      {icon}
-      <span className="min-w-0 flex-1">{children}</span>
-      {actions && <span className="flex shrink-0 items-center gap-1.5">{actions}</span>}
-    </div>
-  )
 }
 
 /** The banner while the gateway is unreachable, with Reconnect. */
@@ -328,7 +320,8 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
     const color = resolvedTheme === "light" ? THEME_COLORS.light : THEME_COLORS.dark
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color)
   }, [resolvedTheme])
-  const { pathname, hash, search } = useLocation()
+  const { pathname, hash, search, key } = useLocation()
+  const updateJump = hash === "#updates" ? key : null
   const view = useView()
   const live = useLiveUpdates()
   const { connection } = live
@@ -356,16 +349,17 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
     const part = hash ? document.getElementById(hash.slice(1)) : null
     if (part) part.scrollIntoView({ block: "start" })
     else scroller.current?.scrollTo({ top: 0 })
-  }, [pathname, hash])
+  }, [pathname, hash, updateJump])
   useArrivalFocus(`${pathname}${hash}`, view.data?.unifiTrouble === "noKey", linked)
   const { rows, standings } = useStandings()
   /* An address that names no source, group, route or list the view holds is no page, as an address the page doesn't have. */
   const named = !view.data || !/^\/(sources|groups|routes)\//.test(pathname) || pathname === NEW_GROUP
     || rows.some((r) => r.to === pathname) || view.data.routes.some((sr) => routeAt(sr.id) === pathname)
   const title = (named && TITLES.find(([path]) => path.test(pathname))?.[1]()) || t("shell.title.notFound")
-  /* The tab says the page, by the name of what it is of where it is one, after the Dashboard's bare name. */
+  /* Two consoles can have the same default hostname. Keep the address in the tab as well. */
   const entity = named ? (rows.find((r) => r.to === pathname)?.name ?? view.data?.routes.find((sr) => routeAt(sr.id) === pathname)?.name) : undefined
-  const tab = pathname === "/" ? APP : `${entity ?? title} · ${APP}`
+  const site = siteName(view.data)
+  const tab = pathname === "/" ? `${site} · ${APP}` : `${site} · ${entity ?? title} · ${APP}`
   useEffect(() => { document.title = tab }, [tab])
   const lists = useListsTrouble()
   const board = useBoardTrouble()
@@ -404,11 +398,14 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
           <div className="contents" onClick={(e) => { if (e.target instanceof Element && e.target.closest("a")) setMenu(false) }}>{nav}</div>
         </SheetContent>
       </Sheet>
-      <main data-slot="main" className="@container/main bg-background text-foreground flex min-w-0 flex-1 flex-col overflow-hidden md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
-        <header className="bg-background sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
+      {/* Its bottom stays clear of a phone's home indicator, so a page's DraftBar and its end stand above it. */}
+      <main data-slot="main" className="@container/main bg-background text-foreground [--shell-x:--spacing(4)] lg:[--shell-x:--spacing(6)] flex min-w-0 flex-1 flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] md:m-2 md:ml-0 md:rounded-xl md:shadow-sm">
+        <header className="bg-background sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b px-(--shell-x)">
           {/* Folded away, the list still says its worst dot. A newer release's mark has the other
               corner, on a disc of the ground that cuts it out of the lines. */}
-          <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 md:hidden" aria-label={offered ? t("shell.menuUpdate", { version: offered.version }) : t("shell.menu")} onClick={() => setMenu(true)}>
+          <Button ref={menuButton} variant="ghost" size="icon" className="relative -ml-2 shrink-0 md:hidden" aria-haspopup="dialog" aria-expanded={menu}
+            aria-description={worst ? t(worst === "bad" ? "shell.menuError" : "shell.menuWarning") : undefined}
+            aria-label={offered ? t("shell.menuUpdate", { version: offered.version }) : t("shell.menu")} onClick={() => setMenu(true)}>
             <MenuIcon />
             {offered && <span className="bg-background absolute right-0.5 bottom-0.5 flex size-3 items-center justify-center rounded-full"><UpdateMark version={offered.version} className="size-2.5" /></span>}
             {worst && <RatingMark rating={worst} className="absolute top-1 right-1 size-1.5" />}
@@ -419,20 +416,23 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}
             <LanguageMenu />
             <ModeToggle />
-            <Button asChild variant="outline" className="shrink-0">
-              <ExternalLink href={UNIFI_HOME} label={t("shell.openUnifi")}>UniFi</ExternalLink>
-            </Button>
+            <Tip lines={[{ words: site }]} align="end">
+              <Button asChild variant="outline" className="shrink-0">
+                <ExternalLink href={UNIFI_HOME} label={t("shell.openUnifi")} aria-description={site}>UniFi</ExternalLink>
+              </Button>
+            </Tip>
           </span>
         </header>
         {notice}
         <ConnectionBanner {...live} />
+        <TrialStrip stale={stale} />
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
         <div ref={scroller} id={CONTENT} data-scroller className="relative outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
           {/* The page's insets, the shell's to set by the viewport as its own edges are: `--page-x` at its sides, `--page-y` at its top and
               bottom and between its blocks (`BLOCK_GAP`). What reaches out to the page's edges, as `DraftBar`, reads them. */}
-          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col [--page-x:--spacing(4)] [--page-y:--spacing(4)] px-(--page-x) pt-(--page-y) pb-[max(var(--page-y),var(--toast-room,0px))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:[--page-y:--spacing(6)] lg:[--page-x:--spacing(6)]", BLOCK_GAP)}>
+          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col [--page-x:var(--shell-x)] [--page-y:--spacing(4)] px-(--page-x) pt-(--page-y) pb-[max(var(--page-y),var(--toast-room,0px))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:[--page-y:--spacing(6)]", BLOCK_GAP)}>
             <Outlet context={{ add: adding.open, newGroup } satisfies Shell} />
           </div>
         </div>

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -375,14 +376,15 @@ type intentWire struct {
 }
 
 type revertWire struct {
-	Exit exitWire  `json:"exit"`
-	At   time.Time `json:"at"`
+	Exit  exitWire  `json:"exit"`
+	At    time.Time `json:"at"`
+	Trial bool      `json:"trial,omitempty"`
 }
 
 func encodeIntent(i domain.SlotIntent) ([]byte, error) {
 	w := intentWire{Name: i.Name(), Exit: exitToWire(i.Exit())}
 	if r, armed := i.Revert(); armed {
-		w.Revert = &revertWire{Exit: exitToWire(r.Exit), At: r.At.UTC()}
+		w.Revert = &revertWire{Exit: exitToWire(r.Exit), At: r.At.UTC(), Trial: r.Trial}
 	}
 	return json.Marshal(w)
 }
@@ -394,7 +396,7 @@ func decodeIntent(data []byte) (domain.SlotIntent, error) {
 	}
 	var revert *domain.Revert
 	if w.Revert != nil {
-		revert = &domain.Revert{Exit: w.Revert.Exit.exit(), At: w.Revert.At}
+		revert = &domain.Revert{Exit: w.Revert.Exit.exit(), At: w.Revert.At, Trial: w.Revert.Trial}
 	}
 	return domain.NewIntent(w.Name, w.Exit.exit(), revert)
 }
@@ -611,7 +613,12 @@ func decodeCarries(data []byte, row *slotRow) error {
 	return err
 }
 
-type allocationWire struct {
+// An allocation is stored tagged by its ingress kind, in one canonical encoding: each kind writes its own
+// fields, in a fixed order, and decodeAllocation reads only what encodeAllocation writes, byte for byte.
+
+// vpnClientWire is a UniFi VPN Client's allocation.
+type vpnClientWire struct {
+	Kind           string           `json:"kind"`
 	Ordinal        uint8            `json:"ordinal"`
 	Tunnel         string           `json:"tunnel"`
 	PeerListenPort uint16           `json:"peerPort"`
@@ -621,10 +628,10 @@ type allocationWire struct {
 	Unrouted       bool             `json:"unrouted,omitempty"`
 }
 
-// hostAllocationWire is the host slot's allocation: no tunnel, keys, peer port or network, only the scope
-// it takes. Its ordinal and port are domain.HostAllocation's, so neither is stored.
-type hostAllocationWire struct {
-	Host  bool      `json:"host"`
+// gatewayWire is the host slot's allocation: only the scope it takes. Its ordinal and port are
+// domain.HostAllocation's, so neither is stored.
+type gatewayWire struct {
+	Kind  string    `json:"kind"`
 	Scope scopeWire `json:"scope"`
 }
 
@@ -636,35 +643,118 @@ type scopeWire struct {
 	Connect bool `json:"connect"`
 }
 
-// encodeAllocation is a slot's allocation, and with the host slot's the scope it takes, which a VPN
-// Client's has none of.
-func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, error) {
-	if a.Host {
-		return json.Marshal(hostAllocationWire{Host: true, Scope: scopeWire(scope)})
-	}
-	return json.Marshal(allocationWire{a.Ordinal, a.Tunnel.String(), a.PeerListenPort, a.TPROXYPort, a.Keys, a.NetworkID, a.Unrouted})
+// listenerWire is a LAN listener's allocation: its ordinal and its socket. A proxy leaves the forward's
+// fields out and a forward the proxy's, as domain.Ingress.Validate requires. Password is the secret's
+// reference, never the password.
+type listenerWire struct {
+	Kind       string           `json:"kind"`
+	Ordinal    uint8            `json:"ordinal"`
+	Interface  string           `json:"interface"`
+	Address    string           `json:"address"`
+	Port       uint16           `json:"port"`
+	Allow      string           `json:"allow,omitempty"`
+	Username   string           `json:"username,omitempty"`
+	Password   domain.SecretRef `json:"password,omitempty"`
+	UDP        bool             `json:"udp,omitempty"`
+	Target     string           `json:"target,omitempty"`
+	TargetPort uint16           `json:"targetPort,omitempty"`
+	Network    string           `json:"network,omitempty"`
 }
 
-// decodeAllocation reads either. A row written before the host slot existed has no host field, so it is
-// a VPN Client's.
+// encodeAllocation is a slot's allocation, and with the host slot's the scope it takes, which no other
+// kind has. It refuses one decodeAllocation would refuse, so no commit writes a row the next start can't
+// load.
+func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, error) {
+	in := a.Ingress
+	if err := in.Validate(); err != nil {
+		return nil, fmt.Errorf("allocation %s: %w", in.Kind, err)
+	}
+	if !a.IsHost() && scope != (domain.HostScope{}) {
+		return nil, fmt.Errorf("a %s allocation takes no host scope", in.Kind)
+	}
+	switch {
+	case a.IsVPNClient():
+		if a.Ordinal < 1 || a.Ordinal > domain.MaxSlots || !a.Tunnel.IsValid() || a.Tunnel.Masked() != a.Tunnel {
+			return nil, fmt.Errorf("a VPN Client's allocation has ordinal 1 to %d and a tunnel network: %d %s", domain.MaxSlots, a.Ordinal, a.Tunnel)
+		}
+		return json.Marshal(vpnClientWire{in.Kind.String(), a.Ordinal, a.Tunnel.String(), a.PeerListenPort, a.TPROXYPort, a.Keys, a.NetworkID, a.Unrouted})
+	case a.IsHost():
+		if a != domain.HostAllocation() {
+			return nil, fmt.Errorf("the host slot's allocation is fixed, not %+v", a)
+		}
+		return json.Marshal(gatewayWire{in.Kind.String(), scopeWire(scope)})
+	}
+	if a != (domain.Allocation{Ordinal: a.Ordinal, Ingress: in}) || a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal {
+		return nil, fmt.Errorf("a LAN listener's allocation is its ordinal, %d to %d, and its socket, not %+v", domain.FirstListenerOrdinal, domain.LastListenerOrdinal, a)
+	}
+	return json.Marshal(listenerWire{in.Kind.String(), a.Ordinal, in.Interface, in.Address.String(), in.Port, in.Allow,
+		in.Username, in.Password, in.UDP, in.Target, in.TargetPort, in.Network})
+}
+
+// ingressKind is the kind whose wire name is name.
+func ingressKind(name string) (domain.IngressKind, bool) {
+	for _, k := range []domain.IngressKind{domain.IngressVPNClient, domain.IngressGateway, domain.IngressProxy, domain.IngressForward} {
+		if k.String() == name {
+			return k, true
+		}
+	}
+	return 0, false
+}
+
+// decodeAllocation reads what encodeAllocation wrote, and refuses anything else: an untagged row, an
+// unknown kind, a field another kind has, or an encoding that isn't the canonical one.
 func decodeAllocation(data []byte) (domain.Allocation, domain.HostScope, error) {
-	var host hostAllocationWire
-	if err := json.Unmarshal(data, &host); err != nil {
+	var tag struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &tag); err != nil {
 		return domain.Allocation{}, domain.HostScope{}, err
 	}
-	if host.Host {
-		return domain.HostAllocation(), domain.HostScope(host.Scope), nil
+	kind, known := ingressKind(tag.Kind)
+	if !known {
+		return domain.Allocation{}, domain.HostScope{}, fmt.Errorf("allocation kind %q is unknown", tag.Kind)
 	}
-	var w allocationWire
-	if err := json.Unmarshal(data, &w); err != nil {
-		return domain.Allocation{}, domain.HostScope{}, err
+	var a domain.Allocation
+	var scope domain.HostScope
+	switch kind {
+	case domain.IngressVPNClient:
+		var w vpnClientWire
+		if err := json.Unmarshal(data, &w); err != nil {
+			return domain.Allocation{}, domain.HostScope{}, err
+		}
+		tunnel, err := netip.ParsePrefix(w.Tunnel)
+		if err != nil {
+			return domain.Allocation{}, domain.HostScope{}, err
+		}
+		a = domain.Allocation{Ordinal: w.Ordinal, Tunnel: tunnel, PeerListenPort: w.PeerListenPort, TPROXYPort: w.TPROXYPort,
+			Keys: w.Keys, NetworkID: w.NetworkID, Unrouted: w.Unrouted}
+	case domain.IngressGateway:
+		var w gatewayWire
+		if err := json.Unmarshal(data, &w); err != nil {
+			return domain.Allocation{}, domain.HostScope{}, err
+		}
+		a, scope = domain.HostAllocation(), domain.HostScope(w.Scope)
+	default:
+		var w listenerWire
+		if err := json.Unmarshal(data, &w); err != nil {
+			return domain.Allocation{}, domain.HostScope{}, err
+		}
+		address, err := netip.ParseAddr(w.Address)
+		if err != nil {
+			return domain.Allocation{}, domain.HostScope{}, err
+		}
+		a = domain.Allocation{Ordinal: w.Ordinal, Ingress: domain.Ingress{Kind: kind, Interface: w.Interface, Address: address,
+			Port: w.Port, Allow: w.Allow, Username: w.Username, Password: w.Password, UDP: w.UDP, Target: w.Target,
+			TargetPort: w.TargetPort, Network: w.Network}}
 	}
-	tunnel, err := netip.ParsePrefix(w.Tunnel)
+	canonical, err := encodeAllocation(a, scope)
 	if err != nil {
 		return domain.Allocation{}, domain.HostScope{}, err
 	}
-	return domain.Allocation{Ordinal: w.Ordinal, Tunnel: tunnel, PeerListenPort: w.PeerListenPort, TPROXYPort: w.TPROXYPort,
-		Keys: w.Keys, NetworkID: w.NetworkID, Unrouted: w.Unrouted}, domain.HostScope{}, nil
+	if !bytes.Equal(canonical, data) {
+		return domain.Allocation{}, domain.HostScope{}, fmt.Errorf("a %s allocation not in its canonical encoding", kind)
+	}
+	return a, scope, nil
 }
 
 type evidenceWire struct {

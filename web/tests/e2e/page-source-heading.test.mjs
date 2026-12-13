@@ -13,9 +13,9 @@ servePage()
 const STATES = {
   steady: { dot: "Online", words: "Expires in 40d 80.0 GB 10d 7d 24m ago Maintenance on Sunday night, 02:00 to 04:00 UTC. Servers in Frankfurt may drop for a few minutes. Mark read",
     tones: { "Expires in": "muted", "Expires in 40d": "plain", "80.0 GB": "plain", "10d": "plain", "7d": "muted", "24m ago": "plain" }, list: "3", iconTone: "plain" },
-  soon: { dot: "2/3 down · Expires in 3d · 5.0 GB left · 3.0/h drops · Refresh failing", words: "2/3 down Expires in 3d 5.0 GB 7d 3.0/h 6h ago",
+  soon: { dot: "2/3 down · Expires in 3d · 5.0 GB left · 3.0/h failovers · Refresh failing", words: "2/3 down Expires in 3d 5.0 GB 7d 3.0/h 6h ago",
     tones: { "2/3 down": "warn", "Expires in 3d": "warn", "5.0 GB": "warn", "7d": "muted", "3.0/h": "warn", "6h ago": "warn" }, listTones: { "Refresh failing": "warn" }, list: "3 Refresh failing", iconTone: "warn" },
-  expired: { dot: "Expired 2d ago · 13/h drops", words: "Expired 2d ago 7d 13/h 24m ago",
+  expired: { dot: "Expired 2d ago · 13/h failovers", words: "Expired 2d ago 7d 13/h 24m ago",
     tones: { "Expired 2d ago": "bad", "13/h": "warn" }, listTones: {}, list: "3 Expired 2d ago", iconTone: "bad" },
   limit: { dot: "0 GB left · Refresh failing", words: "Expires in 30d 0 GB 6d 7d 6h ago",
     tones: { "0 GB": "bad", "6d": "plain", "7d": "muted", "6h ago": "warn" }, listTones: { "0 GB left": "bad", "Refresh failing": "warn" }, list: "3 0 GB left · Refresh failing", iconTone: "bad" },
@@ -145,7 +145,7 @@ describe("a source's heading", () => {
     const held = new Promise((done) => { release = done })
     const { page, close } = await open("events")
     try {
-      await page.route("**/api/servers?*", async (r) => { await held; await r.continue() })
+      await page.route((url) => url.pathname.endsWith("/api/servers"), async (r) => { await held; await r.continue() })
       await page.reload()
       await nav(page).locator('a[href$="/groups/void"]').waitFor()
       const waiting = await counts(page)
@@ -856,7 +856,7 @@ describe("a source's heading", () => {
       assert.ok((await week.getAttribute("aria-label")).toLowerCase().startsWith((await shownWords(week)).toLowerCase()), "troubled 7d label starts with its visible text")
       assert.equal(await toneOf(week.getByText("2.8/h", { exact: true })), "warn")
       assert.equal(await toneOf(week.getByText("7d", { exact: true })), "muted")
-      await heading.getByRole("img", { name: "2.8/h drops", exact: true }).waitFor()
+      await heading.getByRole("img", { name: "2.8/h failovers", exact: true }).waitFor()
       await week.hover()
       assert.match(await weekPlace(page, { failover: 0 }), /^\w{3} \d\d:\d\d–\d\d:\d\d Failovers 7 /, "its card's six hours")
       const entry = nav(page).locator('a[href$="/sources/steady"]')
@@ -1046,7 +1046,7 @@ describe("a source's heading", () => {
       try {
         const board = page.locator("[data-slot=main] [data-read-failed]").getByRole("button", { name: "Retry" })
         await board.waitFor()
-        await page.route("**/api/servers?*", () => {})
+        await page.route((url) => url.pathname.endsWith("/api/servers"), () => {})
         if (pressed === "board") await board.click()
         await page.getByRole("combobox", { name: "Exit of EU" }).click()
         const inMenu = page.getByRole("dialog").getByRole("alert").getByRole("button", { name: "Retry" })

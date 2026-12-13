@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 const activeResults = 32
@@ -34,7 +35,7 @@ type serverEvidence struct {
 // evidence is what the controller knows from signal frames. Only ingest and the core's
 // lifecycle change it, besides the fates each settle derives from it, and decide only reads it.
 type evidence struct {
-	wan           wanBelief // The signal loop's, as of its last frame.
+	wan           policy.WAN // The signal loop's, as of its last frame.
 	epoch         domain.CoreEpoch
 	heard         uint64          // Signals heard so far, which is what a campaign marks as read.
 	ranking       domain.TargetID // The signal loop's ranking target, as of its last frame.

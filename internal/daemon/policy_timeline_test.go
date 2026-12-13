@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -122,8 +123,8 @@ type timeline struct {
 	inFlight []arrival
 	moves    []move
 	lastTick time.Time
-	wan      wanBelief // What the signal loop would believe, which the timeline sets itself.
-	onStep   func()    // A test's own events, on the clock.
+	wan      policy.WAN // What the signal loop would believe, which the timeline sets itself.
+	onStep   func()     // A test's own events, on the clock.
 	stride   time.Duration
 	count    map[string]map[domain.LineageID]int // Probes started, by kind and server.
 	noReuse  map[domain.TargetID]bool            // Targets that pass a full probe without reusing its connection.
@@ -157,7 +158,7 @@ func introduced(now time.Time, pingMs int) record {
 func startTimeline(t *testing.T, pings map[string]int, known bool) *timeline {
 	t.Helper()
 	dir := t.TempDir()
-	l := &timeline{t: t, r: newRig(t, dir), dir: dir, servers: map[string]behaviour{}, checks: map[string]int{}, wan: wanBelief{State: domain.WANUp},
+	l := &timeline{t: t, r: newRig(t, dir), dir: dir, servers: map[string]behaviour{}, checks: map[string]int{}, wan: policy.WAN{State: domain.WANUp},
 		stride: timelineStep, count: map[string]map[domain.LineageID]int{}, noReuse: map[domain.TargetID]bool{}}
 	l.newLoop()
 	var rows []domain.Lineage
@@ -252,7 +253,7 @@ func (l *timeline) step() {
 
 func (l *timeline) frame(signals []domain.Signal) {
 	l.t.Helper()
-	l.wan.read(l.wan.State, l.now(), l.now())
+	l.wan.Observe(l.wan.State, l.now(), l.now())
 	f := signalFrame{Signals: signals, WAN: l.wan, LineBusyUntil: l.loop.lineBusyUntil()}
 	if len(l.loop.plan.Targets) > 0 {
 		f.Ranking = l.loop.rankingTarget().ID
@@ -384,7 +385,7 @@ func (l *timeline) heartbeatJustBeat() domain.ServerRef {
 	l.t.Helper()
 	current, _ := l.r.c.state.slots["eu"].Selection.Server()
 	start := l.now()
-	for l.loop.nextBeat[current].Sub(l.now()) != heartbeatServing {
+	for l.loop.nextBeat[current].Sub(l.now()) != policy.ServingHeartbeat {
 		l.step()
 		if l.now().Sub(start) > 10*time.Minute {
 			l.t.Fatal("no heartbeat")
@@ -397,7 +398,7 @@ func (l *timeline) set(id domain.LineageID, b behaviour) { l.servers[string(id)]
 
 // warm runs until the serving server has the heartbeats the slow-heartbeat trigger compares with,
 // which at one a minute takes minutes.
-func (l *timeline) warm() { l.run(time.Duration(beatMinSamples+1) * heartbeatServing) }
+func (l *timeline) warm() { l.run(time.Duration(beatMinSamples+1) * policy.ServingHeartbeat) }
 
 // wantMove asserts the first move's reason, and when it landed against what the arithmetic says.
 func (l *timeline) wantMove(name, reason string, took, nominal time.Duration, limit time.Duration) move {
@@ -420,7 +421,7 @@ var fourServers = map[string]int{"a": 65, "b": 67, "c": 70, "d": 72}
 
 // failover bounds a move a heartbeat starts. An idle silent server's worst case is the probing plan's
 // 60 + 4 + 4 + 1 + 4 = 73 s, and a baseline slow to answer adds its 3 s.
-const failover = heartbeatServing + 20*time.Second
+const failover = policy.ServingHeartbeat + 20*time.Second
 
 // A slowness move waits for two slow heartbeats in a row. The first one shortens the period to
 // heartbeatSuspect, and a shorter period beats at once, so the second follows the first's answer.
@@ -433,17 +434,17 @@ func TestTimelines(t *testing.T) {
 		nominal time.Duration
 	}{
 		{"killed", func(int) behaviour { return killed() }, "failureMove",
-			heartbeatServing + 3*killedFails + time.Second + timelineApply},
+			policy.ServingHeartbeat + 3*killedFails + time.Second + timelineApply},
 		{"silent", func(int) behaviour { return silent(0) }, "failureMove",
-			heartbeatServing + 3*probeTimeout + time.Second + timelineApply},
+			policy.ServingHeartbeat + 3*probeTimeout + time.Second + timelineApply},
 		{"silent with a slow baseline", func(int) behaviour { return silent(baselineTimeout) }, "failureMove",
-			heartbeatServing + 3*probeTimeout + baselineTimeout + time.Second + timelineApply},
+			policy.ServingHeartbeat + 3*probeTimeout + baselineTimeout + time.Second + timelineApply},
 		{"300 ms added", slowed, "slownessMove",
-			heartbeatServing + 2*1530*time.Millisecond + 2*2100*time.Millisecond + time.Second + timelineApply},
+			policy.ServingHeartbeat + 2*1530*time.Millisecond + 2*2100*time.Millisecond + time.Second + timelineApply},
 		{"25% loss", func(ms int) behaviour { return lossy(ms, false) }, "slownessMove",
-			heartbeatServing + 2*2*time.Second + 2*2100*time.Millisecond + time.Second + timelineApply},
+			policy.ServingHeartbeat + 2*2*time.Second + 2*2100*time.Millisecond + time.Second + timelineApply},
 		{"25% loss with a failed round", func(ms int) behaviour { return lossy(ms, true) }, "failureMove",
-			heartbeatServing + 2*2*time.Second + probeTimeout + 2100*time.Millisecond + time.Second + timelineApply},
+			policy.ServingHeartbeat + 2*2*time.Second + probeTimeout + 2100*time.Millisecond + time.Second + timelineApply},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -522,7 +523,7 @@ func TestTimelineLossShowsInSomeProbesAndStillMovesInTime(t *testing.T) {
 	l.warm()
 	current := l.heartbeatJustBeat()
 	l.set(current.Lineage, measuredLoss([]int{20, 450}, []int{20, 1500, 20, 1500}))
-	limit := heartbeatServing + failover
+	limit := policy.ServingHeartbeat + failover
 	took := l.runUntil(limit+5*time.Second, "move", l.moved)
 	if l.moves[0].reason != "slownessMove" || took >= limit {
 		t.Fatalf("%s after %s, limit %s", l.moves[0].reason, took, limit)
@@ -559,12 +560,12 @@ func TestTimelineAJitteryServerRunsRoundsAndStays(t *testing.T) {
 	current := l.heartbeatJustBeat()
 	l.set(current.Lineage, measuredLoss([]int{20, 600}, []int{195}))
 	before := len(l.rounds)
-	l.run(4 * heartbeatServing)
+	l.run(4 * policy.ServingHeartbeat)
 	if l.moved() {
 		t.Fatalf("moved: %+v", l.moves)
 	}
 	if got := len(l.rounds) - before; got < 1 || got > 16 {
-		t.Fatalf("%d rounds in %s", got, 4*heartbeatServing)
+		t.Fatalf("%d rounds in %s", got, 4*policy.ServingHeartbeat)
 	}
 }
 
@@ -580,7 +581,7 @@ func TestTimelineASilentGroupClosesInTimeAndStaysClosed(t *testing.T) {
 	}
 	l := newTimeline(t, pings)
 	for id := range pings {
-		l.r.c.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: l.now()}, Signals: []domain.Signal{l.r.probe(id, domain.Succeeded, 180)}})
+		l.r.c.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: l.now()}, Signals: []domain.Signal{l.r.probe(id, domain.Succeeded, 180)}})
 		l.set(domain.LineageID(id), silent(0))
 	}
 	took := l.runUntil(failover, "closure", l.closed)
@@ -731,7 +732,7 @@ func (l *timeline) silence(ids []domain.LineageID) {
 		l.set(id, silent(0))
 		failed = append(failed, l.r.probe(string(id), domain.Failed, 0))
 	}
-	l.r.c.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: l.now()}, Signals: failed})
+	l.r.c.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: l.now()}, Signals: failed})
 }
 
 func (l *timeline) closed() bool {
@@ -1072,7 +1073,7 @@ func TestTimelineAFailureWithTheBudgetDrainedByNoiseStillMoves(t *testing.T) {
 	l.run(45 * time.Second)
 	current := l.heartbeatJustBeat()
 	l.set(current.Lineage, silent(0))
-	l.runUntil(heartbeatServing+probeTimeout+time.Second, "failure campaign", func() bool {
+	l.runUntil(policy.ServingHeartbeat+probeTimeout+time.Second, "failure campaign", func() bool {
 		c := campaignOf(l)
 		return c != nil && c.Cause == failedProbe
 	})
@@ -1095,7 +1096,7 @@ func TestTimelineASuspectedServerThatDiesIsntHeldForTheBucket(t *testing.T) {
 	head := heads[0]
 	slot := domain.SlotID("s" + head)
 	campaign := func() *campaign { return l.r.memory(slot).Campaign }
-	for l.loop.nextBeat[l.r.ref(string(head))].Sub(l.now()) != heartbeatServing {
+	for l.loop.nextBeat[l.r.ref(string(head))].Sub(l.now()) != policy.ServingHeartbeat {
 		l.step()
 	}
 	start := l.now()
@@ -1147,10 +1148,10 @@ func TestTimelineABaselineBlipCostsARunningConfirmationNothing(t *testing.T) {
 	l.onStep = func() {
 		switch l.now().Sub(start) {
 		case 14 * time.Second:
-			l.wan.read(domain.WANDown, l.now(), l.now())
+			l.wan.Observe(domain.WANDown, l.now(), l.now())
 			l.frame(nil)
 		case 19 * time.Second:
-			l.wan.read(domain.WANUp, l.now(), l.now())
+			l.wan.Observe(domain.WANUp, l.now(), l.now())
 			l.frame(nil)
 		}
 	}
@@ -1176,7 +1177,7 @@ func TestTimelineABaselineBlipOnTheFailingHeartbeatCostsNoHeartbeat(t *testing.T
 		return reply{verdict: domain.Failed, took: probeTimeout}
 	})
 	took := l.runUntil(failover, "move", l.moved)
-	l.wantMove("a blip on the failing heartbeat", "failureMove", took, heartbeatServing+probeTimeout+baselineTimeout+2*probeTimeout+time.Second+timelineApply, failover)
+	l.wantMove("a blip on the failing heartbeat", "failureMove", took, policy.ServingHeartbeat+probeTimeout+baselineTimeout+2*probeTimeout+time.Second+timelineApply, failover)
 	if l.now().Sub(start) >= failover {
 		t.Fatalf("moved after %s", l.now().Sub(start))
 	}
@@ -1258,15 +1259,15 @@ func TestTimelineASweepBesideAServingSlot(t *testing.T) {
 	}
 	l.runUntil(5*time.Minute, "closure", l.closed)
 	l.moves = nil
-	for l.loop.nextBeat[l.r.ref("x")].Sub(l.now()) != heartbeatServing {
+	for l.loop.nextBeat[l.r.ref("x")].Sub(l.now()) != policy.ServingHeartbeat {
 		l.step()
 	}
 	l.set("x", killed())
 	start := l.now()
-	l.runUntil(heartbeatServing+time.Second, "the serving heartbeat's failure", func() bool {
+	l.runUntil(policy.ServingHeartbeat+time.Second, "the serving heartbeat's failure", func() bool {
 		return len(l.r.c.evidence.results(l.r.ref("x"))) > 0 && l.r.c.evidence.results(l.r.ref("x"))[len(l.r.c.evidence.results(l.r.ref("x")))-1].Verdict == domain.Failed
 	})
-	if got := l.now().Sub(start); got > heartbeatServing+killedFails+2*timelineStep {
+	if got := l.now().Sub(start); got > policy.ServingHeartbeat+killedFails+2*timelineStep {
 		t.Errorf("a serving heartbeat's failure landed %s after the death, behind a sweep", got)
 	}
 }
@@ -1409,7 +1410,7 @@ func TestABlockedSlotDropsAndWatchesNothing(t *testing.T) {
 	if view.Status != "block" || view.Exit.Kind != "block" || view.DownReason != nil {
 		t.Fatalf("view: %+v", view)
 	}
-	plan, _, err := r.c.desired()
+	plan, err := r.c.desired()
 	if err != nil {
 		t.Fatal(err)
 	}

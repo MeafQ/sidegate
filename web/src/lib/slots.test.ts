@@ -2,14 +2,60 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, Exit, GatewayOn, GatewayView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appWords, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewaySlot, gatewayUse, gatewayWarns, listedApps, osWaits, removalReach, routeUses, turnOffConflict } from "./slots.ts"
-import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import type { BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { appWords, losesGatewayServer, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, interfaceChoices, interfaceCidr, interfaceKey, ipv4Network, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, type GatewayOn, type Listener } from "./slots.ts"
+import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
-const SLOT = sample<SlotView>("SlotView.serving")
-const GATEWAY_OFF = sample<GatewayView>("GatewayView.off")
-const GATEWAY = sample<GatewayOn>("GatewayView.on")
+const SLOT: SlotView = { ...sample<SlotView>("SlotView.serving"), ingress: { kind: "vpnClient" } }
+/* The view holds the Gateway services exit as its slot at the id `gateway` and the host's facts: made here from the exit's answer. */
+const GATEWAY_VIEW = sample<Extract<GatewayView, { enabled: true }>>("GatewayView.on")
+const HOST: HostView = { hostname: "gateway", available: GATEWAY_VIEW.available, osStatus: GATEWAY_VIEW.osStatus, interfaces: [] }
+const gatewaySlotOf = ({ enabled: _on, scope, available: _apps, osStatus: _os, runtime, ...rest }: typeof GATEWAY_VIEW): SlotView =>
+  ({ ...rest, name: "Gateway services", runtime: { ...runtime, networkId: null, networkEstablished: true }, ingress: { kind: "gateway", scope } })
+const GATEWAY_SLOT = gatewaySlotOf(GATEWAY_VIEW)
+
+test("whole categories share rows, preferring the gateway beside VPN clients when space allows", () => {
+  const rows = (columns: number, gateway: number, vpnClient: number, proxy: number, forward: number) =>
+    boardRows(columns, { gateway, vpnClient, proxy, forward })
+  const pairs = [["gateway", "vpnClient"], ["proxy", "forward"]]
+  assert.deepEqual(rows(3, 1, 1, 1, 1), pairs)
+  assert.deepEqual(rows(3, 1, 2, 1, 1), pairs)
+  assert.deepEqual(rows(3, 1, 10, 1, 1), [["gateway", "proxy", "forward"], ["vpnClient"]])
+  assert.deepEqual(rows(3, 1, 1, 2, 2), [["gateway", "proxy"], ["vpnClient", "forward"]])
+  assert.deepEqual(rows(3, 0, 2, 2, 1), [["vpnClient"], ["proxy", "forward"]])
+  assert.deepEqual(rows(4, 1, 1, 1, 1), [["gateway", "vpnClient", "proxy", "forward"]])
+  assert.deepEqual(rows(4, 1, 3, 2, 2), pairs)
+  assert.deepEqual(rows(2, 1, 1, 1, 1), pairs)
+  assert.deepEqual(rows(1, 1, 2, 2, 1), [["gateway"], ["vpnClient"], ["proxy"], ["forward"]])
+  assert.deepEqual(rows(3, 0, 0, 2, 1), [["proxy", "forward"]])
+  assert.deepEqual(rows(4, 0, 0, 0, 0), [])
+})
+
+test("removing a server or source can empty one rule of the gateway's return route", () => {
+  const view = sample<NonNullable<Parameters<typeof losesGatewayServer>[0]>>("View.board")
+  const first = sample<{ items: ServerView[] }>("ServerPage.mixed").items[0]
+  const second = { ...first, id: "b" as LineageId, source: "other" as ServerView["source"] }
+  const servers = new Map([[first.id, first], [second.id, second]])
+  const route = view.routes[0]
+  route.default = { kind: "direct" }
+  route.rules = [route.rules[0]]
+  const back: Exit = { kind: "route", route: route.id }
+  view.slots = [{ ...GATEWAY_SLOT, exit: { kind: "direct" }, revert: { exit: back, at: "2026-12-13T12:00:00Z", trial: true } }]
+  const removes = (s: ServerView) => s.source === first.source
+  assert.equal(losesGatewayServer(view, servers, removes), false, "there is an independent second member")
+  servers.set(second.id, { ...second, presence: "missing" })
+  assert.equal(losesGatewayServer(view, servers, removes), true, "a missing member cannot take over")
+  view.slots[0].revert = null
+  assert.equal(losesGatewayServer(view, servers, removes), false, "the unused route no longer matters")
+  view.slots[0].exit = back
+  assert.equal(losesGatewayServer(view, servers, (s) => s.id === first.id), true, "the route is now live")
+})
+const GATEWAY = gatewayOf({ slots: [GATEWAY_SLOT], host: HOST }) as GatewayOn
+/** A LAN proxy on the serving slot's route. */
+const PROXY: Listener = (({ unifi: _unifi, ...rest }) => ({ ...rest, id: "p1" as SlotId, name: "Proxy 1", ingress: { kind: "proxy", interface: "br0", address: "192.168.1.1", port: 1080, allow: [], username: "", udp: true } }))(SLOT) as Listener
+/** A view of `slots` on this host, the gateway's among them where it is on. */
+const onHost = (slots: SlotView[]) => ({ slots, host: HOST })
 const slot = (id: string, minute: number): SlotView => ({ ...SLOT, id: id as SlotView["id"], name: id, createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString() })
 const clients = (known: boolean, ...foreign: string[]): VpnClients => ({ known, limit: 8, foreign: foreign.map((id) => ({ id, name: `client ${id}`, enabled: true, trouble: null })) })
 const shape = (slots: SlotView[], c: VpnClients) => {
@@ -82,7 +128,7 @@ describe("slotLine", () => {
   const groups = [{ id: "mine" as GroupView["id"], name: "Mine", resolved: [id("a")] }]
   const facts: LineFacts = { picking: false, unifiTrouble: null, groups, sources: [], servers, list: "read", ownerServers: null }
   const kind = (slot: SlotView, patch: Partial<LineFacts> = {}) => slotLine(slot, { ...facts, ...patch }).kind
-  const unifi = (patch: Partial<SlotView["unifi"]>): SlotView => ({ ...SLOT, unifi: { ...SLOT.unifi, ...patch } })
+  const unifi = (patch: Partial<NonNullable<SlotView["unifi"]>>): SlotView => ({ ...SLOT, unifi: { ...SLOT.unifi!, ...patch } })
 
   test("a failed slot says why, a pool's and a server's alike", () => {
     const dead = (exit: SlotView["exit"]) => slotLine({ ...SLOT, exit, status: "failed", downReason: "confirmedDead" }, facts)
@@ -97,7 +143,7 @@ describe("slotLine", () => {
     assert.equal(pastDownWords("unselected"), "No VPN exit")
     assert.equal(pastDownWords("deleting"), "Removed")
     assert.equal(pastDownWords("confirmedDead"), "Server failed")
-    assert.equal(pastDownWords("serverRefused"), "Server refused")
+    assert.equal(pastDownWords("serverRefused"), "Server unsupported")
     assert.equal(pastDownWords("noUsableServer"), "No server available")
     for (const reason of ["unselected", "deleting", "noUsableServer", "serverMissing", "serverRefused", "confirmedDead", "plumbingUnavailable", "noExit"] as const) {
       assert.doesNotMatch(pastDownWords(reason), /…|Connecting|Deleting/, reason)
@@ -127,7 +173,7 @@ describe("slotLine", () => {
     assert.equal(kind(SLOT, { connecting: true }), "on", "a handshake ends it")
     assert.equal(kind({ ...unestablished, pending: true }, { connecting: true }), "switching")
     assert.equal(kind({ ...unestablished, status: "checking" }, { connecting: true }), "checking")
-    assert.equal(kind({ ...unestablished, unifi: { ...SLOT.unifi, client: "disabled" } }, { connecting: true }), "clientDisabled")
+    assert.equal(kind({ ...unestablished, unifi: { ...SLOT.unifi!, client: "disabled" } }, { connecting: true }), "clientDisabled")
   })
   test("then its server: Pending while the list is read, the failed mark once that read failed, the dash where none is named", () => {
     assert.deepEqual(slotLine(SLOT, facts), { kind: "on", server: servers.get(id("a")), lastKnown: false })
@@ -185,7 +231,7 @@ describe("slotDot", () => {
 
   test("is faint while UniFi has no client of the slot present, and says the client's state, whatever it serves on", () => {
     const words = { disabled: "VPN Client disabled", deleted: "VPN Client deleted", none: "No VPN Client" } as const
-    for (const client of ["disabled", "deleted", "none"] as const) assert.deepEqual(slotDot({ ...SLOT, pending: true, unifi: { ...SLOT.unifi, client } }, servers), { fill: { kind: "noClient" }, words: words[client], pulse: false }, client)
+    for (const client of ["disabled", "deleted", "none"] as const) assert.deepEqual(slotDot({ ...SLOT, pending: true, unifi: { ...SLOT.unifi!, client } }, servers), { fill: { kind: "noClient" }, words: words[client], pulse: false }, client)
   })
 
   test("an unestablished tunnel pulses Connecting during grace or a move, and turns amber Not connected after", () => {
@@ -333,7 +379,7 @@ describe("a slot's routes", () => {
     assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" } })), facts).kind, "notConnected")
     assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" } })), { ...facts, connecting: true }).kind, "connecting")
     assert.equal(slotLine(without(inState("failed", [ruleOf("serving")])), facts).kind, "failed", "the default's own trouble comes first")
-    assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" }, unifi: { ...SLOT.unifi, client: "disabled" } })), facts).kind, "clientDisabled")
+    assert.equal(slotLine(without(inState("direct", [ruleOf("serving")], { exit: { kind: "direct" }, unifi: { ...SLOT.unifi!, client: "disabled" } })), facts).kind, "clientDisabled")
   })
   test("a rule as sent is its id, its entries, its refs and its Exit alone, and a new one leaves its id out", () => {
     const stored = { id: "r1" as SlotRuleView["id"], inline: ["domain:a.example"], refs: [{ source: "l1" as never, slice: "" }], exit: { kind: "group" as const, group: "mine" as GroupView["id"] }, domains: 1, ips: 0 }
@@ -373,16 +419,17 @@ describe("referencedServers", () => {
       slots: [{ ...SLOT, exit: { kind: "server", server: id("a") }, revert: { exit: { kind: "server", server: id("b") }, at: "2026-11-04T12:00:00Z" } }],
       routes: [{ ...route, default: { kind: "server", server: id("c") }, rules: route.rules.map((r, i) => (i === 0 ? { ...r, exit: { kind: "server", server: id("d") } } : r)) }],
       groups: [{ ...group, ticked: [id("e")] }],
-      gateway: { ...GATEWAY, exit: { kind: "server", server: id("f") }, revert: { exit: { kind: "server", server: id("g") }, at: "2026-11-04T12:00:00Z" } },
     })
-    for (const x of ["a", "b", "c", "d", "e", "f", "g"]) assert.ok(named.has(id(x)), x)
-    assert.equal(referencedServers({ slots: [SLOT], routes: [], groups: [], gateway: GATEWAY_OFF }).size, SLOT.exit.kind === "server" ? 1 : 0)
+    const gateway = referencedServers({ slots: [{ ...GATEWAY_SLOT, exit: { kind: "server", server: id("f") }, revert: { exit: { kind: "server", server: id("g") }, at: "2026-11-04T12:00:00Z" } }], routes: [], groups: [] })
+    for (const x of ["f", "g"]) assert.ok(gateway.has(id(x)), x)
+    for (const x of ["a", "b", "c", "d", "e"]) assert.ok(named.has(id(x)), x)
+    assert.equal(referencedServers({ slots: [SLOT], routes: [], groups: [] }).size, SLOT.exit.kind === "server" ? 1 : 0)
   })
 
   test("names no tick of a group whose box is off, since it holds none of them", () => {
     const id = (x: string) => x as ServerView["id"]
     const group = sample<GroupView>("GroupView.mine")
-    const named = (box: GroupView["members"]["box"]) => referencedServers({ slots: [], routes: [], groups: [{ ...group, members: { ...group.members, box }, ticked: [id("e")] }], gateway: GATEWAY_OFF })
+    const named = (box: GroupView["members"]["box"]) => referencedServers({ slots: [], routes: [], groups: [{ ...group, members: { ...group.members, box }, ticked: [id("e")] }] })
     assert.equal(named(null).has(id("e")), false)
     assert.equal(named("ticked").has(id("e")), true)
     assert.equal(named("unticked").has(id("e")), true, "an unticked box still reads its ticks")
@@ -391,16 +438,23 @@ describe("referencedServers", () => {
 
 describe("nextSlotName", () => {
   test("takes the lowest number no VPN Client on the board has", () => {
+    const vpn = { kind: "vpnClient" } as const
     assert.equal(nextSlotName([], { foreign: [] }), "Client 1")
-    assert.equal(nextSlotName([{ name: "Client 1" }, { name: "EU" }], { foreign: [{ id: "n", name: "Client 2", enabled: true, trouble: null }] }), "Client 3")
+    assert.equal(nextSlotName([{ name: "Client 1", ingress: vpn }, { name: "EU", ingress: vpn }], { foreign: [{ id: "n", name: "Client 2", enabled: true, trouble: null }] }), "Client 3")
   })
   test("passes a name whatever the case of its letters", () => {
-    assert.equal(nextSlotName([{ name: "CLIENT 1" }], { foreign: [{ id: "n", name: "client 2", enabled: true, trouble: null }] }), "Client 3")
+    assert.equal(nextSlotName([{ name: "CLIENT 1", ingress: { kind: "vpnClient" } }], { foreign: [{ id: "n", name: "client 2", enabled: true, trouble: null }] }), "Client 3")
+  })
+  test("a proxy's and a forward's count on their own, and the Gateway services exit's name is no one's", () => {
+    const proxy = { name: "Proxy 1", ingress: PROXY.ingress }
+    assert.equal(nextSlotName([proxy, { name: "Client 1", ingress: { kind: "vpnClient" } }], { foreign: [] }, "Proxy"), "Proxy 2")
+    assert.equal(nextSlotName([proxy], { foreign: [] }, "Forward"), "Forward 1")
+    assert.equal(nextSlotName([{ name: "Client 1", ingress: GATEWAY_SLOT.ingress }], { foreign: [] }), "Client 1")
   })
 })
 
 describe("isNameTaken", () => {
-  const view = { slots: [{ id: "a" as SlotView["id"], name: "EU" }, { id: "b" as SlotView["id"], name: "Home" }], vpnClients: clients(true, "office") }
+  const view = { slots: [{ id: "a" as SlotView["id"], name: "EU", ingress: { kind: "vpnClient" } as const }, { id: "b" as SlotView["id"], name: "Home", ingress: PROXY.ingress }], vpnClients: clients(true, "office") }
   test("by another slot or a foreign VPN Client, trimmed and whatever the case of its letters", () => {
     assert.equal(isNameTaken("home", view), true)
     assert.equal(isNameTaken("  HOME ", view, view.slots[0].id), true)
@@ -594,8 +648,8 @@ describe("a routed tile's note", () => {
     assert.equal(note(inState("serving", [ruleOf("serving"), ruleOf("block"), ruleOf("direct")])), "3 rules")
   })
   test("says how many rules are offline, briefly, whatever else moves", () => {
-    assert.deepEqual(routeNote(routesOf(inState("serving", [ruleOf("failed"), ruleOf("serving", "a", { pending: true })]))), { kind: "offline", count: 1 })
-    assert.equal(note(inState("serving", [ruleOf("failed"), { ...ruleOf("failed"), id: "r-2" as SlotRuleView["id"] }])), "2 offline")
+    assert.deepEqual(routeNote(routesOf(inState("serving", [ruleOf("failed"), ruleOf("serving", "a", { pending: true })]))), { kind: "offline", count: 1, total: 2 })
+    assert.equal(note(inState("serving", [ruleOf("failed"), { ...ruleOf("failed"), id: "r-2" as SlotRuleView["id"] }])), "2 rules offline")
   })
   test("is Switching or Checking while a route moves or is checked", () => {
     assert.equal(note(inState("serving", [ruleOf("serving", "a", { pending: true })])), "Switching…")
@@ -718,13 +772,22 @@ describe("routeUse", () => {
 describe("the Gateway services exit", () => {
   const servers = new Map<ServerView["id"], ServerView>()
 
-  test("reads as a slot named by its title at the id gateway, with a tunnel that never waits for a handshake", () => {
-    const slot = gatewaySlot(GATEWAY)
-    assert.equal(slot.id, GATEWAY_ID)
-    assert.equal(slot.name, "UniFi OS")
-    assert.equal(slot.runtime.networkEstablished, true)
-    assert.equal(unestablished(slot), false)
-    assert.deepEqual(slot.exit, GATEWAY.exit)
+  test("is the view's slot at the id gateway with the host's facts, named by its title, with a tunnel that never waits for a handshake", () => {
+    assert.equal(GATEWAY.id, GATEWAY_ID)
+    assert.equal(GATEWAY.name, "UniFi OS")
+    assert.deepEqual([GATEWAY.scope, GATEWAY.available, GATEWAY.osStatus], [GATEWAY_VIEW.scope, HOST.available, HOST.osStatus])
+    assert.equal(GATEWAY.unifi, undefined)
+    assert.equal(unestablished(GATEWAY), false)
+    assert.deepEqual(GATEWAY.exit, GATEWAY_VIEW.exit)
+    assert.equal(gatewayOf(onHost([SLOT])), null, "off, the view has no slot of it")
+  })
+
+  test("stays off the board: no box of UniFi's, no outage, no name of a client", () => {
+    const down: SlotView = { ...GATEWAY_SLOT, status: "failed", downReason: "noUsableServer", server: null, appliedServer: null }
+    assert.deepEqual(boardBoxes([down, SLOT], clients(true)).boxes.filter((b) => b.kind === "slot").map((b) => b.kind === "slot" && b.slot.id), [SLOT.id])
+    assert.deepEqual(boardOutages([down]), { offline: [], degraded: [], trouble: null })
+    assert.equal(isNameTaken("Gateway services", { slots: [GATEWAY_SLOT], vpnClients: clients(true) }), false)
+    assert.deepEqual(slotUse(GATEWAY_SLOT, onHost([GATEWAY_SLOT]), servers), gatewayUse(GATEWAY, servers))
   })
 
   test("lists each app installed, and one still taken that no longer is, in UniFi's order and words", () => {
@@ -763,29 +826,121 @@ describe("the Gateway services exit", () => {
 
   test("is among a pool's and a route's clients, after the slots, with (reverts) where its timed switch returns there", () => {
     const route = "r1" as RouteId
-    const gateway: GatewayOn = { ...GATEWAY, exit: { kind: "route", route }, revert: null }
-    const uses = routeUses({ id: route }, { slots: [], gateway }, servers)
-    assert.deepEqual(uses.map((u) => [u.kind, usageWords(u)]), [["gateway", "UniFi OS"]])
-    const back: GatewayOn = { ...GATEWAY, revert: { exit: { kind: "route", route }, at: "2026-11-04T12:00:00Z" } }
-    assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: back }, servers).map(usageWords), ["UniFi OS (reverts)"])
-    assert.deepEqual(routeUses({ id: route }, { slots: [], gateway: GATEWAY_OFF }, servers), [])
+    const on: SlotView = { ...GATEWAY_SLOT, exit: { kind: "route", route }, revert: null }
+    const mine: SlotView = { ...SLOT, name: "Home", exit: { kind: "route", route } }
+    const uses = routeUses({ id: route }, onHost([on, mine]), servers)
+    assert.deepEqual(uses.map((u) => [u.kind, usageWords(u)]), [["client", "Home"], ["gateway", "UniFi OS"]])
+    const back: SlotView = { ...GATEWAY_SLOT, revert: { exit: { kind: "route", route }, at: "2026-11-04T12:00:00Z" } }
+    assert.deepEqual(routeUses({ id: route }, onHost([back]), servers).map(usageWords), ["UniFi OS (reverts)"])
+    assert.deepEqual(routeUses({ id: route }, onHost([]), servers), [])
     assert.equal(gatewayUse(GATEWAY, servers).name, "UniFi OS")
   })
 
   test("Turn off's conflict: still on, it was changed elsewhere and not deleted; off already, it agrees", () => {
-    const read = (gateway: GatewayView) => ({ gateway }) as unknown as Parameters<typeof turnOffConflict>[0]
-    assert.equal(turnOffConflict(read(GATEWAY)), undefined, "never null, which would say it was deleted")
-    assert.deepEqual(turnOffConflict(read(GATEWAY_OFF)), { kind: "agreed" })
+    const read = (slots: SlotView[]) => onHost(slots) as unknown as Parameters<typeof turnOffConflict>[0]
+    assert.equal(turnOffConflict(read([GATEWAY_SLOT])), undefined, "never null, which would say it was deleted")
+    assert.deepEqual(turnOffConflict(read([SLOT])), { kind: "agreed" })
   })
 
   test("a pasted server's removal reaches the exit where it names the server, reverts to it, or carries it now", () => {
     const ams = "l-ams" as LineageId
-    const view = (gateway: GatewayView) => ({ slots: [], routes: [], groups: [], sources: [], gateway }) as unknown as Parameters<typeof removalReach>[0]
+    const view = (...slots: SlotView[]) => ({ ...onHost(slots), routes: [], groups: [], sources: [] }) as unknown as Parameters<typeof removalReach>[0]
     const words = (reach: ReturnType<typeof removalReach>) => ({ pinned: reach.pinned.map(usageWords), carried: reach.carried.map(usageWords) })
-    assert.deepEqual(words(removalReach(view({ ...GATEWAY, exit: { kind: "server", server: ams } }), servers, ams)), { pinned: ["UniFi OS"], carried: [] })
-    const back: GatewayOn = { ...GATEWAY, revert: { exit: { kind: "server", server: ams }, at: "2026-11-04T12:00:00Z" } }
+    assert.deepEqual(words(removalReach(view({ ...GATEWAY_SLOT, exit: { kind: "server", server: ams } }), servers, ams)), { pinned: ["UniFi OS"], carried: [] })
+    const back: SlotView = { ...GATEWAY_SLOT, revert: { exit: { kind: "server", server: ams }, at: "2026-11-04T12:00:00Z" } }
     assert.deepEqual(words(removalReach(view(back), servers, ams)), { pinned: ["UniFi OS (reverts)"], carried: [] })
-    assert.deepEqual(words(removalReach(view({ ...GATEWAY, appliedServer: ams }), servers, ams)), { pinned: [], carried: ["UniFi OS"] })
-    assert.deepEqual(removalReach(view(GATEWAY_OFF), servers, ams), { pinned: [], carried: [] })
+    assert.deepEqual(words(removalReach(view({ ...GATEWAY_SLOT, appliedServer: ams }), servers, ams)), { pinned: [], carried: ["UniFi OS"] })
+    assert.deepEqual(words(removalReach(view({ ...GATEWAY_SLOT, appliedServer: ams }, { ...SLOT, name: "Home", appliedServer: ams }), servers, ams)), { pinned: [], carried: ["Home", "UniFi OS"] }, "the gateway once, after the slots")
+    assert.deepEqual(removalReach(view(SLOT), servers, ams), { pinned: [], carried: [] })
+  })
+})
+
+describe("LAN listeners", () => {
+  const forward: Listener = { ...PROXY, id: "f1" as SlotId, name: "DNS", ingress: { kind: "forward", interface: "br0", address: "192.168.1.1", port: 5353, allow: ["10.0.0.0/8"], target: "1.1.1.1", targetPort: 53, network: "udp" } }
+
+  test("count apart from UniFi's VPN Clients, each limit its own", () => {
+    const board = boardBoxes([PROXY, forward, SLOT], clients(true))
+    assert.deepEqual(board.boxes.filter((b) => b.kind === "slot").map((b) => b.kind === "slot" && b.slot.id), [SLOT.id])
+    assert.equal(board.free, 7)
+    const many = Array.from({ length: 32 }, (_, i) => ({ ...PROXY, id: `p${i}` as SlotId }))
+    assert.deepEqual([listenerBoard([PROXY, forward, SLOT]).listeners.length, listenerBoard([PROXY, forward]).free], [2, 30])
+    assert.equal(listenerBoard(many).free, 0)
+    assert.equal(boardBoxes(many, clients(true)).free, 8)
+  })
+
+  test("a fault of its own takes the listener offline whatever its routes say, and only a listener has one", () => {
+    const busy: SlotView = { ...PROXY, runtime: { ...PROXY.runtime, errorCode: "port_busy" } }
+    assert.equal(listenerFault(busy), "port_busy")
+    assert.equal(listenerFault({ ...forward, runtime: { ...forward.runtime, errorCode: "interface_down" } }), "interface_down")
+    assert.equal(listenerFault({ ...PROXY, runtime: { ...PROXY.runtime, errorCode: "something_else" } }), null)
+    assert.equal(listenerFault({ ...SLOT, runtime: { ...SLOT.runtime, errorCode: "port_busy" } }), null)
+    assert.deepEqual(boardOutages([busy]).offline.map((s) => s.id), [PROXY.id])
+  })
+
+  test("has no VPN Client: no line or dot of UniFi's, and no handshake to wait on", () => {
+    assert.equal(PROXY.unifi, undefined)
+    assert.equal(unestablished({ ...PROXY, runtime: { ...PROXY.runtime, networkEstablished: false } }), false)
+    assert.notEqual(slotDot(PROXY, new Map()).fill.kind, "noClient")
+  })
+
+  test("says what it speaks", () => {
+    assert.equal(listenerWords(PROXY.ingress), "HTTP + SOCKS5 · UDP")
+    assert.equal(listenerWords({ ...PROXY.ingress, udp: false } as Listener["ingress"]), "HTTP + SOCKS5")
+    assert.equal(listenerWords(forward.ingress), "UDP → 1.1.1.1:53")
+  })
+
+  test("notes its protocol only where it isn't its kind's default", () => {
+    assert.equal(listenerProtocolNote(PROXY.ingress as Listener["ingress"]), null, "HTTP + SOCKS5 with UDP")
+    assert.equal(listenerProtocolNote({ ...PROXY.ingress, udp: false } as Listener["ingress"]), "UDP off")
+    const ingress = forward.ingress as Extract<Listener["ingress"], { kind: "forward" }>
+    assert.equal(listenerProtocolNote({ ...ingress, network: "tcp" }), null, "TCP")
+    assert.equal(listenerProtocolNote({ ...ingress, network: "udp" }), "UDP")
+    assert.equal(listenerProtocolNote({ ...ingress, network: "tcp,udp" }), "TCP + UDP")
+  })
+
+  test("takes masked IPv4 networks alone in its allow list, as the daemon stores them, and says what an address would be", () => {
+    for (const ok of ["10.0.0.0/8", "192.168.1.7/32", "0.0.0.0/0", "255.255.255.255/32"]) assert.equal(ipv4Network(ok), ok, ok)
+    assert.equal(ipv4Network("192.168.1.7"), "192.168.1.7/32", "a bare address is its /32")
+    assert.equal(ipv4Network("192.168.1.5/24"), "192.168.1.0/24", "a host bit set is masked off")
+    for (const bad of ["10.0.0.0/33", "10.0.0.0/08", "256.1.1.1", "01.2.3.4", "fe80::/10", "lan", "10.0.0/8", "10.0.0.0/8/8"]) assert.equal(ipv4Network(bad), null, bad)
+    assert.deepEqual(readAllow("10.0.0.0/8, 192.168.1.0/24\n\n172.16.0.0/12"), { entries: ["10.0.0.0/8", "192.168.1.0/24", "172.16.0.0/12"], bad: null, fix: null, tooMany: false })
+    assert.deepEqual(readAllow("10.0.0.0/8 nope"), { entries: ["10.0.0.0/8", "nope"], bad: "nope", fix: null, tooMany: false })
+    assert.deepEqual([readAllow("192.168.1.7").bad, readAllow("192.168.1.7").fix], ["192.168.1.7", "192.168.1.7/32"], "a bare address is refused, its /32 offered")
+    assert.deepEqual([readAllow("192.168.1.5/24").bad, readAllow("192.168.1.5/24").fix], ["192.168.1.5/24", "192.168.1.0/24"], "an unmasked one is refused, its network offered")
+    assert.deepEqual(readAllow("  "), { entries: [], bad: null, fix: null, tooMany: false })
+    const many = Array.from({ length: 65 }, (_, i) => `10.0.${i}.0/24`)
+    assert.equal(readAllow(many.slice(0, 64).join("\n")).tooMany, false, "64 networks")
+    assert.equal(readAllow([...many.slice(0, 64), many[0]].join("\n")).tooMany, false, "a network twice is one")
+    assert.equal(readAllow(many.join("\n")).tooMany, true, "65 networks")
+  })
+
+  test("reads an interface's address with its prefix length from the host's masked network", () => {
+    assert.equal(interfaceCidr({ address: "192.168.1.1", prefix: "192.168.1.0/24" }), "192.168.1.1/24")
+    assert.equal(interfaceCidr({ address: "10.20.30.40", prefix: "10.16.0.0/12" }), "10.20.30.40/12")
+    assert.equal(interfaceCidr({ address: "10.0.0.1", prefix: "" }), null, "one the host no longer reads")
+  })
+
+  test("chooses a bridge at one of its addresses, a stored one kept while the host reads another on the same bridge", () => {
+    const lan = { name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24" }
+    const second = { name: "br0", address: "192.168.2.1", prefix: "192.168.2.0/24" }
+    const guest = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24" }
+    assert.notEqual(interfaceKey(lan), interfaceKey(second), "two addresses of one bridge are two choices")
+    assert.deepEqual(interfaceChoices([lan, second, guest], { name: "br0", address: "192.168.2.1" }), [lan, second, guest])
+    assert.deepEqual(interfaceChoices([second, guest], { name: "br0", address: "192.168.1.1" }), [second, guest, { name: "br0", address: "192.168.1.1", prefix: "" }],
+      "its address gone, another on br0 doesn't stand for it")
+    assert.deepEqual(interfaceChoices([lan], { name: "", address: "" }), [lan], "nothing chosen")
+  })
+
+  test("listens on a port from 1024 and sends to any, and takes a username the sign-in can carry", () => {
+    assert.deepEqual(["1024", "65535", " 1080 "].map((p) => portOf(p, LISTEN_PORTS)), [1024, 65535, 1080])
+    assert.deepEqual(["80", "1023", "65536", "0", "", "10.5", "1e3"].map((p) => portOf(p, LISTEN_PORTS)), [null, null, null, null, null, null, null])
+    assert.deepEqual(["1", "22", "65535"].map((p) => portOf(p, TARGET_PORTS)), [1, 22, 65535])
+    assert.deepEqual(["0", "65536"].map((p) => portOf(p, TARGET_PORTS)), [null, null])
+    assert.equal(usernameTrouble("family"), null)
+    assert.equal(usernameTrouble("x".repeat(255)), null)
+    assert.equal(usernameTrouble("x".repeat(256)), "tooLong")
+    assert.equal(usernameTrouble("я".repeat(128)), "tooLong", "255 bytes, not characters")
+    assert.equal(usernameTrouble("a:b"), "bad")
+    assert.equal(usernameTrouble("a\tb"), "bad")
   })
 })

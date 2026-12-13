@@ -72,7 +72,7 @@ func TestASlotsRulesComeInOrderBeforeItsDefault(t *testing.T) {
 	}
 	var rules []string
 	for _, r := range routing.Rules {
-		if !slices.Equal(r.InboundTag, []string{"s.slot1.tcp", "s.slot1.tcp.s", "s.slot1.udp"}) {
+		if !slices.Equal(r.InboundTag, []string{"s.slot1.tcp", "s.slot1.tcp.s", "s.slot1.udp", "s.slot1.l.tcp", "s.slot1.l.tcp.s", "s.slot1.l.udp"}) {
 			t.Errorf("%s matches %v", r.RuleTag, r.InboundTag)
 		}
 		rules = append(rules, fmt.Sprintf("%s %v %v -> %s", r.RuleTag, r.Domain, r.IP, r.BalancerTag))
@@ -132,8 +132,8 @@ func TestOnlyASlotWithDomainRulesSniffs(t *testing.T) {
 		t.Errorf("inbounds %v", slices.Collect(maps.Keys(sniffing)))
 	}
 	for _, s := range want.Slots {
-		if s.sniffs() != (s.ID == "ruled") || s.shown(nil).sniffs != s.sniffs() {
-			t.Errorf("%s: sniffs %v, shown sniffing %v", s.ID, s.sniffs(), s.shown(nil).sniffs)
+		if s.sniffs() != (s.ID == "ruled") || s.shown(nil).mode != s.mode() {
+			t.Errorf("%s: sniffs %v, shown sniffing %v", s.ID, s.sniffs(), s.shown(nil).mode)
 		}
 	}
 }
@@ -629,7 +629,7 @@ func TestOperationsThatLandTogetherAreOneClose(t *testing.T) {
 	stale := coreSlot{ID: "slot1", Rules: []coreRule{{ID: "r1", Digest: digestOf("ee"), Domains: r1.Domains}, s.Rules[1]}}
 	shown := func(lists []shownList, one domain.Selection) slotShown {
 		seen := on(srv, map[domain.RuleID]domain.Selection{"r1": one, "r2": dropped})
-		seen.lists, seen.sniffs = lists, true
+		seen.lists, seen.mode = lists, listenMode{sniffs: true}
 		return seen
 	}
 	w, log := closeRig(t)

@@ -9,11 +9,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
+	"math/rand/v2"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -531,10 +534,12 @@ const (
 	CountryRule                     // An owner's rule that matches the server's name.
 	CountryTagFlag                  // The one flag the server's tags carry.
 	CountryConfigFlag               // The one flag its home config's remarks carry.
+	CountryLabelCode                // The one country code its tags, or else its home config's remarks, open with, as "FR-2" or "DE - Frankfurt" does.
 )
 
-// Country is the first of an owner's rule, the tags' flag and the home config's flag that gives
-// one. Two different flags at a step give nothing at that step.
+// Country is the first of an owner's rule, the tags' flag, the home config's flag and the country
+// code a tag or the remarks open with that gives one. Two different ones at a step give nothing at
+// that step.
 type Country struct {
 	Code   string
 	Source CountrySource
@@ -733,20 +738,29 @@ type ProviderMetadata struct {
 // the whole catalogue in a probe tick. Source and country indexes narrow a rule.
 type Catalogue struct {
 	revision  CatalogueRevision
+	instance  uint64
 	lineages  map[LineageID]Lineage
+	ids       []LineageID // Every lineage's, in ID order.
 	bySource  map[SourceID][]LineageID
 	byCountry map[string][]LineageID
 }
 
+// instances numbers the catalogues a process makes, from a random start, so another run's numbers
+// aren't this one's.
+var instances atomic.Uint64
+
+func init() { instances.Store(rand.Uint64()) }
+
 func NewCatalogue(rev CatalogueRevision, entries []Lineage) Catalogue {
 	c := Catalogue{
-		revision: rev, lineages: make(map[LineageID]Lineage, len(entries)),
+		revision: rev, instance: instances.Add(1), lineages: make(map[LineageID]Lineage, len(entries)),
 		bySource: map[SourceID][]LineageID{}, byCountry: map[string][]LineageID{},
 	}
 	for _, l := range entries {
 		c.lineages[l.ID] = l
 	}
-	for _, id := range slices.Sorted(maps.Keys(c.lineages)) {
+	c.ids = slices.Sorted(maps.Keys(c.lineages))
+	for _, id := range c.ids {
 		l := c.lineages[id]
 		c.bySource[l.Source] = append(c.bySource[l.Source], id)
 		if l.Country.Code != "" {
@@ -756,8 +770,13 @@ func NewCatalogue(rev CatalogueRevision, entries []Lineage) Catalogue {
 	return c
 }
 
-// With is this catalogue with these lineages laid over it, at rev. The indexes are computed again.
+// With is this catalogue with these lineages laid over it, at rev. The indexes are computed again. With
+// none it is this catalogue at rev, the same instance.
 func (c Catalogue) With(rev CatalogueRevision, changed []Lineage) Catalogue {
+	if len(changed) == 0 {
+		c.revision = rev
+		return c
+	}
 	merged := maps.Clone(c.lineages)
 	if merged == nil {
 		merged = map[LineageID]Lineage{}
@@ -768,12 +787,47 @@ func (c Catalogue) With(rev CatalogueRevision, changed []Lineage) Catalogue {
 	return NewCatalogue(rev, slices.Collect(maps.Values(merged)))
 }
 
+// Without is this catalogue less gone, at its revision. One that holds none of them is this one.
 func (c Catalogue) Without(gone []LineageID) Catalogue {
+	if !slices.ContainsFunc(gone, func(id LineageID) bool { _, ok := c.lineages[id]; return ok }) {
+		return c
+	}
 	kept := maps.Clone(c.lineages)
 	for _, id := range gone {
 		delete(kept, id)
 	}
 	return NewCatalogue(c.revision, slices.Collect(maps.Values(kept)))
+}
+
+// Instance names this catalogue's lineages: any change to them, a delete or a collection that keeps the
+// revision too, and a catalogue loaded again after a restart, makes another. A revision alone keeps it.
+func (c Catalogue) Instance() uint64 { return c.instance }
+
+// After is the lineages past after in ID order, tombstones included, of source and in country when
+// either is set. Each starts from the ordered index, so a page costs its length and a search.
+func (c Catalogue) After(source SourceID, country string, after LineageID) iter.Seq[Lineage] {
+	ids := c.ids
+	switch {
+	case source != "":
+		ids = c.bySource[source]
+	case country != "":
+		ids = c.byCountry[country]
+	}
+	start, found := slices.BinarySearch(ids, after)
+	if found {
+		start++
+	}
+	return func(yield func(Lineage) bool) {
+		for _, id := range ids[start:] {
+			l := c.lineages[id]
+			if country != "" && l.Country.Code != country {
+				continue
+			}
+			if !yield(l) {
+				return
+			}
+		}
+	}
 }
 
 func (c Catalogue) Revision() CatalogueRevision { return c.revision }
@@ -784,8 +838,8 @@ func (c Catalogue) Lookup(id LineageID) (Lineage, bool) {
 
 // All lists every lineage in ID order, tombstones included.
 func (c Catalogue) All() []Lineage {
-	out := make([]Lineage, 0, len(c.lineages))
-	for _, id := range slices.Sorted(maps.Keys(c.lineages)) {
+	out := make([]Lineage, 0, len(c.ids))
+	for _, id := range c.ids {
 		out = append(out, c.lineages[id])
 	}
 	return out

@@ -38,11 +38,13 @@ type Capabilities struct {
 }
 
 // coreSlot is a slot the core serves, each route of it on what the route resolves to: Selection is the
-// default's.
+// default's. A listener slot's connections come from the daemon's ingress through its sockets
+// (listenerSocket), so it has no Port and no Mark.
 type coreSlot struct {
 	ID        domain.SlotID
 	Port      uint16
 	Mark      uint32
+	Listener  bool
 	Selection domain.Selection
 	Rules     []coreRule
 }
@@ -77,9 +79,12 @@ func (s coreSlot) sniffs() bool {
 	return slices.ContainsFunc(s.Rules, func(r coreRule) bool { return len(r.Domains) > 0 })
 }
 
+// mode is how the slot's inbounds take its connections.
+func (s coreSlot) mode() listenMode { return listenMode{socket: s.Listener, sniffs: s.sniffs()} }
+
 // shown is the slot as planned, with the lists its rules hold.
 func (s coreSlot) shown(lists []shownList) slotShown {
-	shown := slotShown{routes: map[domain.RuleID]domain.Selection{}, lists: lists, sniffs: s.sniffs()}
+	shown := slotShown{routes: map[domain.RuleID]domain.Selection{}, lists: lists, mode: s.mode()}
 	for _, r := range s.routes() {
 		shown.routes[r.key.Rule] = r.selection
 	}
@@ -236,23 +241,49 @@ func (s unitState) stopped() bool { return s == unitInactive || s == unitFailed 
 func (s unitState) changing() bool { return s == unitActivating || s == unitDeactivating }
 
 const (
-	apiTag    = "api"
-	blockTag  = "block"
-	directTag = "direct"
-	probeTag  = "probe"
+	apiTag   = "api"
+	blockTag = "block"
+	probeTag = "probe"
+	// directTag names directMark, so a core still holding an older, unmarked direct reads back as lacking
+	// this one: a pass adds it, moves each route on it by override and then retires the old one.
+	directTag = "direct.2000"
 )
+
+// directMark is the SO_MARK of every socket the direct outbound opens, which the kernel's guard on the
+// core's own traffic keys on. It is bit 13, which no server mark sets (marks.go).
+const directMark = 0x2000
 
 // apiTimeout is the wait a core gets to answer at the API's socket once started. Tests shorten it.
 var apiTimeout = 10 * time.Second
 
-// The API and the probe inbound listen on filesystem sockets in the run dir's core directory, which
-// only root may enter, so no other user can reach them or take their place while the core is down: a
-// loopback port is anyone's to bind then. Xray creates each with the mode its listen address names.
-// Never an abstract socket, which has no permissions and anyone can bind first.
+// The API, the probe inbound and each listener slot's inbounds listen on filesystem sockets in the run
+// dir's core directory, which only root may enter, so no other user can reach them or take their place
+// while the core is down: a loopback port is anyone's to bind then. Xray creates each with the mode its
+// listen address names. Never an abstract socket, which has no permissions and anyone can bind first.
 const (
 	apiSocket   = "api.sock"
 	probeSocket = "probe.sock"
+	socketExt   = ".sock"
 )
+
+// maxSocketPath is the longest path a Unix socket can bind: sun_path's 108 bytes on Linux, less its NUL.
+const maxSocketPath = 107
+
+// listenerSocket is where a listener slot's inbound for network listens, under sockets. Its name is a
+// digest of the slot's ID, so it has one length whatever the ID holds, and no character Xray's listen
+// address or a path would read.
+func listenerSocket(sockets string, slot domain.SlotID, network string) string {
+	sum := sha256.Sum256([]byte(slot))
+	return filepath.Join(sockets, "l."+hex.EncodeToString(sum[:8])+"."+network+socketExt)
+}
+
+// socketsFit says a listener slot's sockets fit under sockets.
+func socketsFit(sockets string) error {
+	if path := listenerSocket(sockets, "", "tcp"); len(path) > maxSocketPath {
+		return fmt.Errorf("a listener socket under %s is %d bytes long, past the %d a socket's path can be", sockets, len(path), maxSocketPath)
+	}
+	return nil
+}
 
 // coreSockets is the directory under runDir that holds the core's sockets.
 func coreSockets(runDir string) string { return filepath.Join(runDir, "core") }
@@ -280,40 +311,47 @@ func prepareSockets(dir string) error {
 	return removeSockets(dir)
 }
 
-// removeSockets takes away each core socket in dir that no live core holds.
-// Xray holds an advisory flock on <socket>.lock while its listener is alive;
-// skipping any locked socket keeps CloseGates safe to run while a core is live,
-// while still removing stale sockets left behind after a crash.
+// removeSockets takes away each core socket in dir that no live core holds: the API's, the probe
+// inbound's and every listener slot's, including those of slots gone since.
 func removeSockets(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	var errs []error
-	for _, name := range []string{apiSocket, probeSocket} {
-		path := filepath.Join(dir, name)
-		lock, err := os.Open(path + ".lock")
-		switch {
-		case err == nil:
-			err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-			if errors.Is(err, syscall.EWOULDBLOCK) {
-				lock.Close()
-				continue
-			}
-			if err != nil {
-				lock.Close()
-				errs = append(errs, err)
-				continue
-			}
-			if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				errs = append(errs, rmErr)
-			}
-			lock.Close()
-		case errors.Is(err, os.ErrNotExist):
-			if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-				errs = append(errs, rmErr)
-			}
-		default:
-			errs = append(errs, err)
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), socketExt) {
+			errs = append(errs, removeSocket(filepath.Join(dir, e.Name())))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// removeSocket takes away the socket at path unless a live listener holds it. Xray holds an advisory
+// flock on <socket>.lock while its listener is alive; skipping a locked socket keeps CloseGates, and an
+// add on a running core, safe, while a socket left behind after a crash goes.
+func removeSocket(path string) error {
+	lock, err := os.Open(path + ".lock")
+	switch {
+	case err == nil:
+		defer lock.Close()
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // xray drives the pinned Xray build running in its own systemd unit. The daemon
@@ -480,36 +518,62 @@ func refTag(ref domain.ServerRef) string {
 func outboundTag(ref domain.ServerRef) string { return "o." + refTag(ref) }
 func probeEmail(ref domain.ServerRef) string  { return "p." + refTag(ref) }
 
-// slotNetworks are a slot's inbounds, one per network on its one port, so a move can replace the UDP
-// worker alone. code is the network as TestRoute takes it.
+// slotNetworks are a slot's inbounds, one per network on its one port or, a listener slot's, on a
+// socket each, so a move can replace the UDP worker alone. code is the network as TestRoute takes it.
 var slotNetworks = []struct {
 	name string
 	code uint64
 }{{"tcp", networkTCP}, {"udp", networkUDP}}
 
+// inboundTag is the tag of a slot's inbound for network on its TPROXY port.
 func inboundTag(slot domain.SlotID, network string) string {
 	return "s." + string(slot) + "." + network
+}
+
+// socketTag is the tag of a listener slot's inbound for network on its socket. It is never a port
+// inbound's, so a slot whose ID changes kind never reads back as listening on the other kind's inbounds.
+func socketTag(slot domain.SlotID, network string) string {
+	return "s." + string(slot) + ".l." + network
 }
 
 // sniffed marks the tag of a TCP inbound that sniffs, so the tag alone says which one listens.
 const sniffed = ".s"
 
-// listeners is the tags of a slot's inbounds, in the order of slotNetworks.
-func listeners(slot domain.SlotID, sniffs bool) []string {
-	tcp := inboundTag(slot, "tcp")
-	if sniffs {
-		tcp += sniffed
+// listenMode is how a slot's inbounds take its connections: on its TPROXY port or, a listener slot's,
+// on its sockets, with its TCP inbound sniffing or not. Each way has its own tags.
+type listenMode struct{ socket, sniffs bool }
+
+func (m listenMode) tag(slot domain.SlotID, network string) string {
+	if m.socket {
+		return socketTag(slot, network)
 	}
-	return []string{tcp, inboundTag(slot, "udp")}
+	return inboundTag(slot, network)
 }
 
-// tcpListener is the slot's TCP inbound that sniffs, or the one that doesn't.
-func tcpListener(slot domain.SlotID, sniffs bool) string { return listeners(slot, sniffs)[0] }
+// listeners is the tags of a slot's inbounds, in the order of slotNetworks.
+func listeners(slot domain.SlotID, m listenMode) []string {
+	tcp := m.tag(slot, "tcp")
+	if m.sniffs {
+		tcp += sniffed
+	}
+	return []string{tcp, m.tag(slot, "udp")}
+}
 
-// matchedInbounds is what every rule of a slot matches: its inbounds whichever way its TCP listens, so
-// the listener can be replaced with no rule moved.
+// tcpListener is the slot's TCP inbound as m has it.
+func tcpListener(slot domain.SlotID, m listenMode) string { return listeners(slot, m)[0] }
+
+// resniffed is m with its TCP inbound listening the other way.
+func (m listenMode) resniffed() listenMode { return listenMode{socket: m.socket, sniffs: !m.sniffs} }
+
+// matchedInbounds is what every rule of a slot matches: its inbounds whichever way they listen, so a
+// TCP inbound can begin or stop sniffing, and a slot's ID change kind, with no rule moved.
 func matchedInbounds(slot domain.SlotID) []string {
-	return []string{tcpListener(slot, false), tcpListener(slot, true), inboundTag(slot, "udp")}
+	var tags []string
+	for _, socket := range []bool{false, true} {
+		m := listenMode{socket: socket}
+		tags = append(tags, tcpListener(slot, m), tcpListener(slot, m.resniffed()), m.tag(slot, "udp"))
+	}
+	return tags
 }
 
 // inboundSlot is the slot an inbound tag s.<slot> or s.<slot>.<network> belongs to, sniffed or not. A
@@ -568,13 +632,26 @@ func servedTag(sel domain.Selection) string {
 // probeUser derives the VLESS user ID of ref's probe route (RFC 4122 variant,
 // version 5 layout over a SHA-256 prefix).
 func probeUser(ref domain.ServerRef) [16]byte {
-	sum := sha256.Sum256(append([]byte(ref.Lineage+"/"), ref.Digest[:]...))
+	return userID(sha256.Sum256(append([]byte(ref.Lineage+"/"), ref.Digest[:]...)))
+}
+
+// userID is a VLESS user ID over sum's first 16 bytes.
+func userID(sum [sha256.Size]byte) [16]byte {
 	var id [16]byte
 	copy(id[:], sum[:16])
 	id[6] = id[6]&0x0f | 0x50
 	id[8] = id[8]&0x3f | 0x80
 	return id
 }
+
+// listenerUser derives the VLESS user ID of slot's listener inbounds, as probeUser does a probe route's,
+// over its own prefix, so no slot's is ever a probe route's.
+func listenerUser(slot domain.SlotID) [16]byte {
+	return userID(sha256.Sum256([]byte("listener/" + string(slot))))
+}
+
+// listenerEmail is the name of slot's one user on its listener inbounds.
+func listenerEmail(slot domain.SlotID) string { return "l." + string(slot) }
 
 func uuidString(id [16]byte) string {
 	h := hex.EncodeToString(id[:])
@@ -614,14 +691,21 @@ type obj = map[string]any
 //	inbounds:   per slot, two tunnel (dokodemo) inbounds on 127.0.0.1:Port, one tcp and one udp, each
 //	            with tproxy sockopt and the slot's mark, followRedirect, and sniffing only on the TCP of a
 //	            slot with rules, for routing alone, so a connection still goes where it was addressed;
+//	            per listener slot instead two VLESS inbounds, one per network, each on its own socket in
+//	            sockets with the slot's one user, sniffing as a port's would;
 //	            one VLESS probe inbound on the probe socket in sockets, one user per probe root
 //	outbounds:  "block" first, so it is the default for any routing miss and an
-//	            override naming a missing tag fails closed; "direct", the WAN; then
+//	            override naming a missing tag fails closed; directTag, the WAN; then
 //	            "o.<ref>" per root and "h.<ref>.<hop>" per dependency hop
 //	routing:    inbound slot -> its rules' balancers in order, then its own; probe user -> its root
 //	balancers:  random over exactly the selected root, direct or block, also pinned by override.
 //	            No fallbackTag: with random it needs an observatory.
 func render(want corePlan, sockets string) ([]byte, error) {
+	if slices.ContainsFunc(want.Slots, func(s coreSlot) bool { return s.Listener }) {
+		if err := socketsFit(sockets); err != nil {
+			return nil, err
+		}
+	}
 	outbounds, err := renderOutbounds(want, want.installed())
 	if err != nil {
 		return nil, err
@@ -639,37 +723,64 @@ func render(want corePlan, sockets string) ([]byte, error) {
 	return json.MarshalIndent(config, "", "  ")
 }
 
-// directOutbound is where a slot on Direct leaves. It needs no mark: UniFi's route marks are set on
-// forwarded traffic in PREROUTING, and a socket of the core's own goes out through OUTPUT and the
-// main table, as its connections to servers do. That same path skips the firewall forwarded traffic
-// meets, and the core's freedom has no default block for a tunnel inbound, so these rules keep a
-// client from reaching the gateway and its other networks by way of a slot (lab step direct).
+// directOutbound is where a slot on Direct leaves. A socket of the core's own goes out through OUTPUT
+// and the main table, as its connections to servers do, so UniFi's route marks, set on forwarded traffic
+// in PREROUTING, never reach it. That same path skips the firewall forwarded traffic meets, and the
+// core's freedom has no default block for an inbound, so these rules keep a client from reaching the
+// gateway and its other networks by way of a slot (lab step direct), and directMark lets the kernel's
+// guard hold the same line under them. The guard is IPv4's alone, so the outbound leaves by IPv4 alone:
+// a name resolves to IPv4 only, and an IPv6 address is blocked. A port slot's and the host slot's
+// connections are IPv4 already, so they leave as before; only a listener slot's can name either.
 func directOutbound() obj {
-	return obj{"tag": directTag, "protocol": "freedom", "settings": obj{"domainStrategy": "AsIs", "finalRules": []obj{
-		{"action": "block", "ip": []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7", "fe80::/10"}},
-	}}}
+	return obj{"tag": directTag, "protocol": "freedom",
+		"settings": obj{"domainStrategy": "ForceIPv4", "finalRules": []obj{
+			{"action": "block", "ip": []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "::/0"}},
+		}},
+		"streamSettings": obj{"sockopt": obj{"mark": directMark}},
+	}
 }
 
-// slotInbound is s's inbound for one network. Both carry the mark: accepted TCP sockets inherit it,
-// which is how a close finds them, and UDP replies are sent with it.
-func slotInbound(s coreSlot, network string) obj {
-	in := obj{
+// slotInbound is s's inbound for one network, under sockets for a listener slot.
+func slotInbound(s coreSlot, network, sockets string) obj {
+	m := s.mode()
+	var in obj
+	if s.Listener {
+		in = listenerInbound(s.ID, network, sockets)
+	} else {
+		in = portInbound(s, network)
+	}
+	if network == "tcp" && m.sniffs {
+		in["tag"] = tcpListener(s.ID, m)
+		in["sniffing"] = obj{"enabled": true, "destOverride": []string{"http", "tls"}, "routeOnly": true}
+	}
+	return in
+}
+
+// portInbound is a port slot's inbound for one network. Both carry the mark: accepted TCP sockets
+// inherit it, which is how a close finds them, and UDP replies are sent with it.
+func portInbound(s coreSlot, network string) obj {
+	return obj{
 		"tag": inboundTag(s.ID, network), "listen": "127.0.0.1", "port": s.Port, "protocol": "tunnel",
 		"settings":       obj{"network": network, "followRedirect": true},
 		"streamSettings": obj{"sockopt": obj{"tproxy": "tproxy", "mark": s.Mark}},
 	}
-	if network == "tcp" && s.sniffs() {
-		in["tag"] = tcpListener(s.ID, true)
-		in["sniffing"] = obj{"enabled": true, "destOverride": []string{"http", "tls"}, "routeOnly": true}
+}
+
+// listenerInbound is a listener slot's VLESS inbound for one network, on its own socket with the slot's
+// one user, which listenerDial dials. Each takes what it is sent, so only the ingress choosing the socket
+// by network keeps each network to its own; both route as the slot's.
+func listenerInbound(slot domain.SlotID, network, sockets string) obj {
+	return obj{
+		"tag": socketTag(slot, network), "listen": listenOn(listenerSocket(sockets, slot, network)), "protocol": "vless",
+		"settings": obj{"decryption": "none", "clients": []obj{{"id": uuidString(listenerUser(slot)), "email": listenerEmail(slot)}}},
 	}
-	return in
 }
 
 func renderInbounds(want corePlan, sockets string) []obj {
 	var inbounds []obj
 	for _, s := range want.Slots {
 		for _, n := range slotNetworks {
-			inbounds = append(inbounds, slotInbound(s, n.name))
+			inbounds = append(inbounds, slotInbound(s, n.name, sockets))
 		}
 	}
 	clients := []obj{}
@@ -769,7 +880,7 @@ func (x *xray) config(want corePlan) (rendered, error) {
 	h := sha256.New()
 	fmt.Fprintln(h, fullKey(want))
 	for _, s := range want.sorted() {
-		fmt.Fprintln(h, s.ID, s.Port, s.Mark)
+		fmt.Fprintln(h, s.ID, s.Port, s.Mark, s.Listener)
 	}
 	for _, ref := range want.installed() {
 		fmt.Fprintln(h, outboundTag(ref), want.mark(ref))
@@ -1530,11 +1641,12 @@ func (x *xray) unit(ctx context.Context) (coreObservation, error) {
 	return obs, nil
 }
 
-// listening says the core holds exactly slot's inbounds, its TCP one sniffing or not. Any other inbound
-// on the slot, such as the one an older build gave both networks or the TCP one that listens the other
-// way, shares its port through SO_REUSEPORT, and takes connections that should have met the slot's own.
-func (o coreObservation) listening(slot domain.SlotID, sniffs bool) bool {
-	own := listeners(slot, sniffs)
+// listening says the core holds exactly slot's inbounds as m has them. Any other inbound on the slot,
+// such as the one an older build gave both networks or the TCP one that listens the other way, shares
+// its port through SO_REUSEPORT, or its socket's path, and takes connections that should have met the
+// slot's own. One of the other kind, left from the slot's ID's other life, is still its routing's.
+func (o coreObservation) listening(slot domain.SlotID, m listenMode) bool {
+	own := listeners(slot, m)
 	for _, t := range o.inbounds {
 		if id, ok := inboundSlot(t); ok && id == slot && !slices.Contains(own, t) {
 			return false
@@ -1548,13 +1660,13 @@ func (o coreObservation) listening(slot domain.SlotID, sniffs bool) bool {
 	return true
 }
 
-// listens is how the core listens for a slot to be given sniffs: as it should, or the other way as
-// before a cutover.
-func (o coreObservation) listens(slot domain.SlotID, sniffs bool) (as, ok bool) {
-	if o.listening(slot, sniffs) {
-		return sniffs, true
+// listens is how the core listens for a slot to be given m: as it should, or with its TCP inbound the
+// other way as before a cutover. Never as the other kind.
+func (o coreObservation) listens(slot domain.SlotID, m listenMode) (as listenMode, ok bool) {
+	if o.listening(slot, m) {
+		return m, true
 	}
-	return !sniffs, o.listening(slot, !sniffs)
+	return m.resniffed(), o.listening(slot, m.resniffed())
 }
 
 const (

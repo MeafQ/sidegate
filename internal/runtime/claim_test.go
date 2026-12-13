@@ -54,7 +54,7 @@ func newCoreRig(t *testing.T) *coreRig {
 	r.overrides = map[domain.SlotID]string{"slot1": outboundTag(srv), "slot2": outboundTag(srv)}
 	r.write("rules", "b.slot1\nb.slot2\n")
 	r.setOutbounds(srv, next)
-	r.setInbounds(slices.Concat(listeners("slot1", false), listeners("slot2", false), []string{probeTag})...)
+	r.setInbounds(slices.Concat(listeners("slot1", listenMode{}), listeners("slot2", listenMode{}), []string{probeTag})...)
 	r.setStart("e1")
 	api := fakeCore(t, r.call)
 
@@ -321,7 +321,7 @@ func (r *coreRig) failUnitReads(n int) { r.write("unit-fails", fmt.Sprint(n)) }
 // to srv, the rules whole, and the stop hook's closure of the gates.
 func (r *coreRig) restart(epoch domain.CoreEpoch) {
 	r.setStart(epoch)
-	r.setInbounds(slices.Concat(listeners("slot1", false), listeners("slot2", false), []string{probeTag})...)
+	r.setInbounds(slices.Concat(listeners("slot1", listenMode{}), listeners("slot2", listenMode{}), []string{probeTag})...)
 	r.write("rules", "b.slot1\nb.slot2\n")
 	r.mu.Lock()
 	r.overrides = map[domain.SlotID]string{"slot1": outboundTag(testRef("srv")), "slot2": outboundTag(testRef("srv"))}

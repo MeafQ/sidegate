@@ -7,6 +7,9 @@ import (
 	"sidegate/internal/domain"
 )
 
+// perform stores a group's name, rule and ticks together, so an edit moves its membership and its
+// filter in one write and one revision. A tick it adds must be of a server this gateway knows and
+// still has. One it keeps may be of a server since gone, and one it drops may be of any.
 func (cmd PutGroup) perform(c *controller, s *stage) error {
 	current, exists := c.world.groups[cmd.ID]
 	switch {
@@ -17,8 +20,8 @@ func (cmd PutGroup) perform(c *controller, s *stage) error {
 	case exists && domain.IntentRevision(current.Revision) != cmd.Expected:
 		return stale(uint64(current.Revision))
 	}
-	if exists && len(cmd.Ticked) > 0 {
-		return refuse(KindValidation, RefusedMalformed, "A group's ticks change one at a time once it exists.")
+	if cmd.Ticked == nil {
+		return refuse(KindValidation, RefusedMalformed, tickedList)
 	}
 	if strings.TrimSpace(cmd.Name) == "" {
 		return refuse(KindValidation, RefusedNoName, "A group needs a name.")
@@ -32,17 +35,20 @@ func (cmd PutGroup) perform(c *controller, s *stage) error {
 	if err != nil {
 		return err
 	}
-	g := domain.Group{ID: cmd.ID, Revision: current.Revision + 1, Name: cmd.Name, Members: members, Ticked: current.Ticked}
+	ticked, err := domain.AdmitTicked(cmd.Ticked)
+	if err != nil {
+		return refuse(KindValidation, RefusedMalformed, sentence(err))
+	}
+	added := slices.DeleteFunc(slices.Clone(ticked), func(id domain.LineageID) bool {
+		_, kept := slices.BinarySearch(current.Ticked, id)
+		return kept
+	})
+	if err := c.admitTicks(added); err != nil {
+		return err
+	}
+	g := domain.Group{ID: cmd.ID, Revision: current.Revision + 1, Name: cmd.Name, Members: members, Ticked: ticked}
 	if !exists {
 		g.Revision = domain.GroupRevision(c.state.retired[retiredGroup(cmd.ID)]) + 1
-		ticked, err := domain.AdmitTicked(cmd.Ticked)
-		if err != nil {
-			return refuse(KindValidation, RefusedMalformed, sentence(err))
-		}
-		if err := c.admitTicks(ticked); err != nil {
-			return err
-		}
-		g.Ticked = ticked
 		if g.Bare() {
 			return refuse(KindValidation, RefusedNoRule, "A new group needs a filter, or Box is ticked with a server ticked.")
 		}
@@ -51,6 +57,9 @@ func (cmd PutGroup) perform(c *controller, s *stage) error {
 	s.next = s.next.with(worldChange{groups: []domain.Group{g}})
 	return nil
 }
+
+// tickedList is the refusal of a group write that leaves its ticks out.
+const tickedList = "A group's ticked is a list, [] for none."
 
 // admitMembers runs the rule a source's delete runs, for an editor opened before that delete. A
 // condition dropping one of several sources is silent. One left with none would widen to any source,
@@ -73,40 +82,13 @@ func (c *controller) admitMembers(m domain.Members) (domain.Members, error) {
 	return g.Members, nil
 }
 
-// admitTicks lets a create tick only servers this gateway knows and still has, as a tick does.
+// admitTicks lets a write tick only servers this gateway knows and still has.
 func (c *controller) admitTicks(ids []domain.LineageID) error {
 	for _, id := range ids {
 		if l, known := c.world.catalogue.Lookup(id); !known || l.Presence == domain.Tombstone {
 			return refuse(KindValidation, RefusedServerGone, "That server is gone.")
 		}
 	}
-	return nil
-}
-
-// perform saves one tick at once, beside any rule edit the owner has open, so it keeps the group's
-// revision: the rule's Save never meets a tick as a conflict. A server ticked must be one this gateway
-// knows and still has. Unticking any is allowed.
-func (cmd TickServer) perform(c *controller, s *stage) error {
-	g, exists := c.world.groups[cmd.Group]
-	if !exists {
-		return refuse(KindNotFound, RefusedGroupGone, "That group is gone.")
-	}
-	at, on := slices.BinarySearch(g.Ticked, cmd.Server)
-	if cmd.Ticked == on {
-		return nil
-	}
-	ticked := slices.Clone(g.Ticked)
-	if cmd.Ticked {
-		if err := c.admitTicks([]domain.LineageID{cmd.Server}); err != nil {
-			return err
-		}
-		ticked = slices.Insert(ticked, at, cmd.Server)
-	} else {
-		ticked = slices.Delete(ticked, at, at+1)
-	}
-	g.Ticked = ticked
-	s.tx.Groups = append(s.tx.Groups, g)
-	s.next = s.next.with(worldChange{groups: []domain.Group{g}})
 	return nil
 }
 

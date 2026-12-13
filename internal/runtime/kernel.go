@@ -216,7 +216,7 @@ type kernelObs struct {
 
 // holds says the read showed a's gate still there: its link, of any flags, or the host's rule.
 func (o kernelObs) holds(a domain.Allocation) bool {
-	if a.Host {
+	if a.IsHost() {
 		return o.hostUp
 	}
 	_, held := o.links[linkName(a)]
@@ -226,7 +226,7 @@ func (o kernelObs) holds(a domain.Allocation) bool {
 // gate is what the read showed of the gate of a slot of allocation a, its link or the host's rule: up,
 // and whether the read reached it. An unread link reads as down.
 func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
-	if a.Host {
+	if a.IsHost() {
 		return o.hostUp, o.hostRead
 	}
 	l, read := o.links[linkName(a)]
@@ -251,7 +251,10 @@ func linkName(a domain.Allocation) string { return fmt.Sprintf("%s%d", linkPrefi
 
 // gateName names the gate of a slot of allocation a: its pxa link, or hostGate.
 func gateName(a domain.Allocation) string {
-	if a.Host {
+	if a.IsListener() {
+		return fmt.Sprintf("lan%d", a.Ordinal)
+	}
+	if a.IsHost() {
 		return hostGate
 	}
 	return linkName(a)
@@ -303,7 +306,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
 	owners := want.owners.claims()
-	host := slices.ContainsFunc(desired, func(p plumbing) bool { return p.Allocation.Host })
+	host := slices.ContainsFunc(desired, func(p plumbing) bool { return p.Allocation.IsHost() })
 	if !host {
 		delete(spec.chains, rawOutput)
 	}
@@ -312,7 +315,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	for _, p := range desired {
 		a := p.Allocation
-		if a.Host {
+		if a.IsHost() {
 			spec.host, spec.hostUp = p.Slot, p.Open
 			spec.slotLines[p.Slot] = hostLines(a, mark, owners)
 			for ref, l := range spec.slotLines[p.Slot] {
@@ -407,7 +410,7 @@ func hostLines(a domain.Allocation, mark string, owners hostOwners) map[chainRef
 	if owners.gid != 0 {
 		selectors = append(selectors, fmt.Sprintf("-m owner --gid-owner %d", owners.gid))
 	}
-	out := []string{"-A sidegate-output -m addrtype --dst-type LOCAL -j RETURN"}
+	out := []string{"-A sidegate-output -m addrtype --dst-type LOCAL -j RETURN", "-A sidegate-output -o br+ -j RETURN"}
 	for _, cidr := range privateIPv4 {
 		out = append(out, "-A sidegate-output -d "+cidr+" -j RETURN")
 	}
@@ -488,6 +491,18 @@ func markGuard(tool string, slots []plumbing) []string {
 	if ports := controlPorts(slots); ports != "" {
 		lines = append(lines, "-A sidegate-output -o lo -p tcp "+pasted+" -m multiport --dports "+ports+" -j REJECT --reject-with tcp-reset",
 			"-A sidegate-output -o lo -p udp "+pasted+" -m multiport --dports "+ports+refuse)
+	}
+	// Direct is a client-selected destination, resolved by the core. Check the
+	// actual outgoing interface as a LAN bridge may use public addresses.
+	direct := markMatch(directMark)
+	if tool == "ip6tables" {
+		return append(lines, "-A sidegate-output "+direct+refuse)
+	}
+	lines = append(lines, "-A sidegate-output -o lo "+direct+refuse,
+		"-A sidegate-output -o br+ "+direct+refuse,
+		"-A sidegate-output "+direct+" -m addrtype --dst-type LOCAL"+refuse)
+	for _, cidr := range privateIPv4 {
+		lines = append(lines, "-A sidegate-output -d "+cidr+" "+direct+refuse)
 	}
 	return lines
 }

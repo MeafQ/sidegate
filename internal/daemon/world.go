@@ -443,10 +443,14 @@ func revertsOf(rows map[domain.SlotID]slotRow) []revertUse {
 
 // setWorld makes next current. Every path that changes what selection reads ends here.
 func (c *controller) setWorld(next world) {
+	previous := c.world.catalogue
 	c.world = next
-	quotas := c.evidence.book.fates.quotas
-	c.evidence.book.fates = indexFates(next.catalogue.All())
-	c.evidence.book.fates.quotas = quotas
+	if previous.Instance() != next.catalogue.Instance() {
+		quotas := c.evidence.book.fates.quotas
+		c.evidence.book.fates = indexFates(next.catalogue.All())
+		c.evidence.book.fates.quotas = quotas
+	}
+	// A late probe may have arrived since the last catalogue change.
 	c.evidence.forget(func(ref domain.ServerRef) bool {
 		l, ok := next.catalogue.Lookup(ref.Lineage)
 		return !ok || l.Ref != ref

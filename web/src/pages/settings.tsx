@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { EyeIcon, EyeOffIcon, RouterIcon } from "lucide-react"
+import { useLocation } from "react-router"
+import { EyeIcon, EyeOffIcon, InfoIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
+import { Switch } from "@/components/ui/switch"
 import { ExternalLink, Fact, Tip } from "@/components/card"
-import { DraftActions, LiveSwitch, NoAnswerRetry, StillSaving } from "@/components/commit"
+import { DraftActions, NoAnswerRetry, StillSaving } from "@/components/commit"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
-import { ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
+import { DialogDrafts } from "@/components/form-dialog"
+import { BLOCK_GAP, ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
 import { NumberChoices } from "@/components/pickers"
+import { ResourcesCard } from "@/components/resources"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
 import { SidegateVersion, UpdatesCard, VersionLine, VersionWaiting } from "@/components/update"
 import { UNIFI_SETTINGS, actions } from "@/lib/api"
@@ -18,9 +22,9 @@ import { fingerPointer, focusLost, usable, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { settingsRead, stateRead } from "@/lib/queries"
-import type { Settings, SettingsView, View } from "@/lib/schema"
+import type { Settings, SettingsView, UpdatePreferences, View } from "@/lib/schema"
 import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
-import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
+import { isPending, noAnswer, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
@@ -48,9 +52,11 @@ function UnifiHeading({ state }: { state: Read<View> }) {
   const trouble = standing?.kind === "trouble" ? UNIFI_TROUBLES[standing.trouble] : null
   const lastWorked = standing?.kind === "trouble" ? standing.lastWorked : null
   return (
-    <div className="flex min-h-6 items-center gap-2">
-      <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
-      <CardTitle>UniFi</CardTitle>
+    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2">
+        <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
+        <CardTitle>UniFi</CardTitle>
+      </div>
       {state.state === "failed" && <Unread words={t("settings.unavailable")} />}
       {trouble && (lastWorked
         ? <Fact lines={[{ name: t("refresh.lastWorked"), words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
@@ -181,7 +187,7 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
 
 function UnifiPart({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) {
   return (
-    <Card id={UNIFI_PART} className="scroll-mt-4">
+    <Card>
       <CardHeader><UnifiHeading state={state} /></CardHeader>
       <CardContent><KeyField view={state.state === "read" ? state.data : undefined} onDraft={onDraft} /></CardContent>
     </Card>
@@ -318,24 +324,85 @@ function coreOf({ version, running }: View["core"]): Core {
   return running === version ? { kind: "same", version } : { kind: "older", running, version }
 }
 
-const CHECK_FIELD = "check-for-updates"
+/** Changes to the check schedule and channel take effect together. Only committed settings feed the update watcher. */
+const UPDATE_SWITCHES = {
+  checkForUpdates: { id: "check-for-updates", label: () => t("settings.automaticChecks"), about: null },
+  releaseCandidates: { id: "release-candidates", label: () => t("settings.releaseCandidates"), about: () => t("settings.releaseCandidatesAbout") },
+} as const
+type Preference = keyof UpdatePreferences
 
-/** Whether the page checks for a newer release: a switch, saved at once, apart from Retention's Save. It shows what is stored, or
- * what it sent while its write is out. A busy switch takes no click and keeps focus, and after a second stands at half strength, so
- * nothing unconfirmed looks stored. A refusal or no answer is its toast. While the settings are read, or after their read failed,
- * whose Retry is Analytics', it is drawn and takes no click. */
-function CheckForUpdatesSwitch() {
-  const settings = useRead(settingsRead)
-  const write = useControl(actions.checkForUpdates)
-  const busy = isPending(write.phase)
-  const stored = settings.state === "read" ? settings.data.checkForUpdates : null
-  const on = write.sent?.checkForUpdates ?? stored ?? false
+const PREFERENCES: Form<UpdatePreferences, UpdatePreferences, SettingsView> = {
+  action: actions.updatePreferences,
+  get what() { return t("update.title") },
+  blank: { checkForUpdates: false, releaseCandidates: false },
+  stored: (data) => {
+    if (!data) return null
+    const { revision, checkForUpdates, releaseCandidates } = data as SettingsView
+    return { value: { checkForUpdates, releaseCandidates }, revision }
+  },
+  body: (shown) => shown,
+  print: (field) => UPDATE_SWITCHES[field].label(),
+  shows: () => false,
+  ownsNoAnswer: true,
+}
+
+function UpdateSettings({ onDraft }: { onDraft: OnDraft }) {
+  const read = useRead(settingsRead)
+  const stored = read.state === "read" ? read.data : null
+  const form = useForm(PREFERENCES)
+  const out = form.phase === "out"
+  const lost = noAnswer(form.phase)
+  const save = useRef<HTMLButtonElement>(null)
+  const last = useRef<HTMLButtonElement | null>(null)
+  const wasOut = useRef(false)
+  const { discard } = form
+  useEffect(() => {
+    onDraft(form.dirty && !out && !form.retries ? discard : null)
+    return () => onDraft(null)
+  })
+  useLayoutEffect(() => {
+    if (wasOut.current && !out && !form.dirty && focusLost()) last.current?.focus({ preventScroll: true })
+    wasOut.current = out
+  })
+  const row = (field: Preference) => {
+    const { id, label, about } = UPDATE_SWITCHES[field]
+    const help = about?.()
+    return (
+      <Field orientation="horizontal" className="min-h-7 items-center justify-between gap-3">
+        <div className="min-w-0">
+          <FieldLabel htmlFor={id} className="inline font-normal wrap-anywhere">{label()}</FieldLabel>
+          {help && (
+            <Fact label={help} lines={[{ words: help }]} cue="box" className="text-muted-foreground -my-1.5 ml-2 inline-flex size-7 items-center justify-center align-middle">
+              <InfoIcon aria-hidden className="size-3.5" />
+              <span hidden id={`${id}-about`}>{help}</span>
+            </Fact>
+          )}
+        </div>
+        <Switch id={id} aria-describedby={help ? `${id}-about` : undefined} checked={form.shown[field]} disabled={!stored}
+          aria-disabled={out || undefined} onCheckedChange={(value) => {
+            if (out || !stored) return
+            last.current = document.querySelector<HTMLButtonElement>(`#${id}`)
+            // After a lost Save, even a return to the old value is a new edit.
+            // Retry may still land the opposite value.
+            if (value === stored[field] && !lost) form.edit({}, [field])
+            else form.edit({ [field]: value })
+          }} />
+      </Field>
+    )
+  }
   return (
-    <Field orientation="horizontal" className="items-center justify-between gap-4 *:data-[slot=field-label]:flex-none">
-      <FieldLabel htmlFor={CHECK_FIELD} className="w-fit font-normal">{t("settings.automaticChecks")}</FieldLabel>
-      <LiveSwitch id={CHECK_FIELD} checked={on} waits={busy ? (write.slow ? "slow" : "quick") : null} disabled={stored === null} data-control={actions.checkForUpdates.control}
-        onToggle={() => write.press({ checkForUpdates: !on }, { what: t("settings.automaticChecks") })} />
-    </Field>
+    <>
+      {row("checkForUpdates")}
+      {row("releaseCandidates")}
+      {lost && <NoAnswerRetry status={form.failedWith} onRetry={() => { save.current?.focus(); form.retry() }} />}
+      {(form.dirty || out) && (
+        <div className={cn(SAVE_ROW, "justify-end")}>
+          <DraftActions label={t("settings.updateChanges")} saveRef={save} busy={out} canSave={!!stored} control={actions.updatePreferences.control}
+            onSave={form.press} onDiscard={() => { discard(); last.current?.focus({ preventScroll: true }) }} />
+          <StillSaving slow={out && form.slow} />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -363,29 +430,65 @@ function About({ state }: { state: Read<View> }) {
   )
 }
 
-/** The key's Save and Retention's, which Keep editing falls back to. */
-const SAVES = [actions.unifiKey.control, actions.settings.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
+/** Settings' cards' parts, as their addresses name them. */
+const PARTS = { analytics: "analytics", updates: "updates", resources: "resources", about: "about" } as const
 
-/** Settings' one leave guard, over the key typed and Retention's pick: Discard drops both, Keep editing goes back to the field or
+/** A card's part of Settings, which its address (`/settings#id`) leads to, the page's top inset above it once there. A card that
+ * draws nothing, as Updates on a development build, leaves no part and no gap. */
+function SettingsPart({ id, children }: { id: string; children: ReactNode }) {
+  return <div id={id} className="scroll-mt-(--page-y) empty:hidden">{children}</div>
+}
+
+/** On a cold load of `/settings#id`, the shell scrolls to the part before the cards above it have read and grown. Keep the part
+ * at the top through that growth, until the owner first touches the page. */
+function useLinkedPartHeld() {
+  const { hash } = useLocation()
+  useEffect(() => {
+    const part = hash && document.getElementById(hash.slice(1))
+    const stack = part && part.parentElement
+    if (!stack) return
+    const observer = new ResizeObserver(() => { if (part.getClientRects().length) part.scrollIntoView({ block: "start" }) })
+    const events = new AbortController()
+    const stop = () => {
+      observer.disconnect()
+      events.abort()
+    }
+    for (const event of ["pointerdown", "wheel", "keydown", "touchstart"]) {
+      window.addEventListener(event, stop, { capture: true, passive: true, signal: events.signal })
+    }
+    observer.observe(stack)
+    return stop
+  }, [hash])
+}
+
+/** Keep editing falls back to a visible Save in the section that has a draft. */
+const SAVES = [actions.unifiKey.control, actions.settings.control, actions.updatePreferences.control].map((c) => `[data-slot=main] button[data-control="${c}"]`).join(", ")
+
+/** Settings' one leave guard, over the key typed, Retention and Updates: Discard drops them, Keep editing goes back to the field or
  * choice last in, or else a Save. */
 export function SettingsPage() {
   const state = useRead(stateRead)
   /* The state read's failure stands once, over the parts it leaves at a dash, UniFi's and Xray's; its Retry hands the keys to the
    * key field as the read lands. */
   const recovered = useRecovered(state.state, keyFieldBack)
-  const drafts = useRef<{ key: (() => void) | null; retention: (() => void) | null }>({ key: null, retention: null })
+  const drafts = useRef<Record<"key" | "retention" | "updates", (() => void) | null>>({ key: null, retention: null, updates: null })
   const onKey = useCallback<OnDraft>((discard) => { drafts.current.key = discard }, [])
   const onRetention = useCallback<OnDraft>((discard) => { drafts.current.retention = discard }, [])
-  const { blocker, asks } = useLeaveBlocker({ leaves: (current, next) => Object.values(drafts.current).some((discard) => discard !== null) && next.pathname !== current.pathname })
+  const onUpdates = useCallback<OnDraft>((discard) => { drafts.current.updates = discard }, [])
+  const { blocker, asks, drafts: names } = useLeaveBlocker({ leaves: (current, next) => Object.values(drafts.current).some((discard) => discard !== null) && next.pathname !== current.pathname })
   const saves = () => [...document.querySelectorAll<HTMLElement>(SAVES)].find(usable) ?? null
+  useLinkedPartHeld()
   return (
-    <>
+    <DialogDrafts.Provider value={names}>
       {state.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...state} /></div>}
-      <UnifiPart state={state} onDraft={onKey} />
-      <Analytics onDraft={onRetention} />
-      <UpdatesCard automatic={<CheckForUpdatesSwitch />} />
-      <About state={state} />
+      <div className={cn("flex min-w-0 flex-col", BLOCK_GAP)}>
+        <SettingsPart id={UNIFI_PART}><UnifiPart state={state} onDraft={onKey} /></SettingsPart>
+        <SettingsPart id={PARTS.analytics}><Analytics onDraft={onRetention} /></SettingsPart>
+        <SettingsPart id={PARTS.updates}><UpdatesCard switches={<UpdateSettings onDraft={onUpdates} />} /></SettingsPart>
+        <SettingsPart id={PARTS.resources}><ResourcesCard /></SettingsPart>
+        <SettingsPart id={PARTS.about}><About state={state} /></SettingsPart>
+      </div>
       <LeaveDialog open={asks} blocker={blocker} back={saves} onDiscard={() => { for (const discard of Object.values(drafts.current)) discard?.() }} />
-    </>
+    </DialogDrafts.Provider>
   )
 }

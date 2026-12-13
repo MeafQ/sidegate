@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -110,7 +111,7 @@ func TestADeadMemberCostsFourProbesADay(t *testing.T) {
 // route comes. One whose route never comes answers unknown and reaches no record, and lets go.
 func TestATestHoldsARouteForItsLengthAndAMissingOneIsNeverAFailure(t *testing.T) {
 	b := newRoundBench(t)
-	done := make(chan domain.Signal, 4)
+	done := make(chan testAnswer, 4)
 	frames := make(chan signalFrame, 8)
 	held := func() []domain.ServerRef {
 		b.s.emit(frames, nil)
@@ -141,8 +142,8 @@ func TestATestHoldsARouteForItsLengthAndAMissingOneIsNeverAFailure(t *testing.T)
 		t.Fatalf("after y let go the Tests hold %v, want z alone", got)
 	}
 	select {
-	case sig := <-done:
-		t.Fatalf("a Test with no route reached the record: %+v", sig)
+	case a := <-done:
+		t.Fatalf("a Test with no route reached the record: %+v", a.Signal)
 	default:
 	}
 }
@@ -153,7 +154,7 @@ func TestAServerOutsideEveryUsedExitIsRoutedWhileATestHoldsIt(t *testing.T) {
 	r.seed(lineage(t, "a", "s", "DE", "a.example"), lineage(t, "lone", "other", "SE", "lone.example"))
 	r.putSlot("eu", exitIntent(t, "EU", domain.GroupExit(sourceGroup("s"))))
 	routed := func() bool {
-		plan, _, err := r.c.desired()
+		plan, err := r.c.desired()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -162,14 +163,14 @@ func TestAServerOutsideEveryUsedExitIsRoutedWhileATestHoldsIt(t *testing.T) {
 	if routed() {
 		t.Fatal("a server no slot uses has a route")
 	}
-	r.c.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: r.clock}, Tests: []domain.ServerRef{r.ref("lone")}})
+	r.c.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: r.clock}, Tests: []domain.ServerRef{r.ref("lone")}})
 	if !routed() {
 		t.Fatal("a Test of it gave it no route")
 	}
 	if obs, _ := r.c.observation(); obs.Sources[r.ref("lone")] != "other" {
 		t.Error("the tested server's probe has no provider")
 	}
-	r.c.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: r.clock}})
+	r.c.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: r.clock}})
 	if routed() {
 		t.Fatal("the route outlived its Test")
 	}
@@ -182,7 +183,7 @@ func TestAStablePoolMakesNoRouteChangesAfterItSettles(t *testing.T) {
 	l.stride = 2 * time.Second
 	l.run(time.Hour)
 	servers := func() []domain.ServerRef {
-		plan, _, err := l.r.c.desired()
+		plan, err := l.r.c.desired()
 		if err != nil {
 			t.Fatal(err)
 		}

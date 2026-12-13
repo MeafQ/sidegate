@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -392,16 +391,22 @@ func TestATestsPingKeepsTheRankingTarget(t *testing.T) {
 	go func() { done <- s.run(ctx, make(chan observationPlan), manuals, make(chan gateway.Telemetry), frames) }()
 	answer := make(chan domain.Signal, 1)
 	manuals <- manualProbe{Server: ref("a"), Reply: answer}
-	if sig := <-answer; sig.Ping == nil || sig.Target != "t1" {
-		t.Fatalf("the Test reads %+v, want a Ping on t1", sig)
-	}
 	for heard := false; !heard; {
 		select {
 		case f := <-frames:
-			heard = slices.ContainsFunc(f.Signals, func(s domain.Signal) bool { return s.Purpose == domain.ManualProbe })
+			if heard = len(f.Answers) > 0; heard {
+				if sig := f.Answers[0].Signal; sig.Ping == nil || sig.Target != "t1" {
+					t.Fatalf("the Test reads %+v, want a Ping on t1", sig)
+				}
+			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("the Test never reached the controller")
 		}
+	}
+	select {
+	case sig := <-answer:
+		t.Fatalf("the Test answered %+v before the controller had it", sig)
+	default:
 	}
 	cancel()
 	if err := <-done; err != nil {

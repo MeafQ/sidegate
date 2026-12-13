@@ -401,3 +401,28 @@ func TestASlotMadeAgainBeforeItsDeletionEndsTheOldFlows(t *testing.T) {
 		})
 	}
 }
+
+// Acknowledging a close asks the runtime nothing: the Worker holding the plan that named it has spent it,
+// so the plan that drops it takes no generation, and the Worker keeps the one it holds. A move that owes
+// a close of its own is new work, and goes out at once.
+func TestAnAcknowledgedCloseSendsNoPlanAndANewOneDoes(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	op := failureMove(t, r)
+	w := r.closer()
+	w.pass("eu", true, false)
+	generation := r.c.state.runtimeGeneration
+	if got := w.target("eu").CloseFlows; got != op {
+		t.Fatalf("the Worker holds a plan closing under %q, not %q", got, op)
+	}
+	if got := r.targetOf("eu").CloseFlows; got != "" {
+		t.Fatalf("the plan still closes under the acknowledged %q", got)
+	}
+	if got := r.c.state.runtimeGeneration; got != generation {
+		t.Fatalf("acknowledging a close took generation %d past %d", got, generation)
+	}
+	r.setExit("eu", domain.DirectExit())
+	next := w.target("eu").CloseFlows
+	if next == "" || next == op || r.c.state.runtimeGeneration == generation {
+		t.Fatalf("a new move's close %q went out at generation %d, after %q at %d", next, r.c.state.runtimeGeneration, op, generation)
+	}
+}

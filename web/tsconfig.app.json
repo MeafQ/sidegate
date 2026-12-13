@@ -31,9 +31,11 @@
   "include": [
     "src",
     "demo",
+    "shared",
     "tests/browser"
   ],
   "exclude": [
-    "src/**/*.test.ts"
+    "src/**/*.test.ts",
+    "shared/**/*.test.ts"
   ]
 }

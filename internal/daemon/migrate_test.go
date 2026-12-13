@@ -1,24 +1,38 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
-	gateway "sidegate/internal/runtime"
 )
 
-// v020State writes testdata/state-v0.2.0.sql, a state.db v0.2.0 wrote at schema 20, into a data dir, with
-// edit applied to its text first, and returns the dir.
-func v020State(t *testing.T, edit func(string) string) string {
+// The state.db dumps in testdata, one per schema this build opens, each with the schema it is at.
+var fixtures = []struct {
+	file   string
+	schema int
+}{
+	{"state-v0.3.0.sql", 21},
+	{"state-schema22.sql", 22},
+	{"state-schema23.sql", 23},
+}
+
+// fixtureState writes a testdata dump of a state.db into a data dir, checks it is at schema, and returns
+// the dir.
+func fixtureState(t *testing.T, file string, schema int) string {
 	t.Helper()
-	dump, err := os.ReadFile("testdata/state-v0.2.0.sql")
+	dump, err := os.ReadFile("testdata/" + file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,273 +42,476 @@ func v020State(t *testing.T, edit func(string) string) string {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	text := string(dump)
-	if edit != nil {
-		text = edit(text)
-	}
-	mustExec(t, db, text)
-	if v := schemaVersion(t, db); v != previousSchemaVersion {
-		t.Fatalf("the fixture is at schema %d", v)
+	mustExec(t, db, string(dump))
+	if v := schemaVersion(t, db); v != schema {
+		t.Fatalf("%s is at schema %d", file, v)
 	}
 	return dir
 }
 
-// rawLineages is every lineage body of a state.db as it is stored, by ID.
-func rawLineages(t *testing.T, dir string) map[string]string {
+// rows is every row of each named table of a state.db, as text, by table.
+func rows(t *testing.T, dir string, tables ...string) map[string][]string {
 	t.Helper()
 	db, err := openState(StatePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	rows, err := db.Query(`SELECT id, body FROM lineages`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	out := map[string]string{}
-	for rows.Next() {
-		var id, body string
-		if err := rows.Scan(&id, &body); err != nil {
+	out := map[string][]string{}
+	for _, table := range tables {
+		r, err := db.Query(`SELECT * FROM ` + table)
+		if err != nil {
 			t.Fatal(err)
 		}
-		out[id] = body
+		columns, _ := r.Columns()
+		for r.Next() {
+			values := make([]any, len(columns))
+			ptrs := make([]any, len(columns))
+			for i := range values {
+				ptrs[i] = &values[i]
+			}
+			if err := r.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			var line []string
+			for i, v := range values {
+				if b, ok := v.([]byte); ok {
+					v = string(b)
+				}
+				if table == "slots" && columns[i] == "allocation" {
+					v = "…" // What the migration rewrites, which each test checks on its own.
+				}
+				line = append(line, fmt.Sprint(v))
+			}
+			out[table] = append(out[table], strings.Join(line, "|"))
+		}
+		r.Close()
 	}
 	return out
 }
 
-// finalMaskOf is the finalmask of each outbound, with every number a string: Xray reads a range from
-// either, and v0.2.0 sent ranges as strings where the canonical form keeps a number.
-func finalMaskOf(t *testing.T, outbounds any) []any {
+// tablesOf is every table a state.db holds.
+func tablesOf(t *testing.T, dir string) []string {
 	t.Helper()
-	b, err := json.Marshal(outbounds)
+	db, err := openState(StatePath(dir), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var list []map[string]any
-	if err := json.Unmarshal(b, &list); err != nil {
+	defer db.Close()
+	var out []string
+	if err := scanAll(context.Background(), db, `SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name`, func(r *sql.Rows) error {
+		var name string
+		err := r.Scan(&name)
+		out = append(out, name)
+		return err
+	}); err != nil {
 		t.Fatal(err)
-	}
-	var strung func(any) any
-	strung = func(v any) any {
-		switch v := v.(type) {
-		case float64:
-			b, _ := json.Marshal(v)
-			return string(b)
-		case []any:
-			for i := range v {
-				v[i] = strung(v[i])
-			}
-		case map[string]any:
-			for k := range v {
-				v[k] = strung(v[k])
-			}
-		}
-		return v
-	}
-	var out []any
-	for _, o := range list {
-		stream, _ := o["streamSettings"].(map[string]any)
-		out = append(out, strung(stream["finalmask"]))
 	}
 	return out
 }
 
-// A gateway on v0.2.0 updates in place: its state.db, at schema 20, opens at 21 with every server it held
-// the one it was. A Salamander password and each TCP mask are the masks a parse of the same text makes
-// today, byte for byte, and render as v0.2.0 sent them. Each server is keyed as a parse keys it today, so
-// the next refresh matches it by its strong identity, and keeps its revision, which slots, owners, records
-// and the running core's outbounds name: nothing moves.
-func TestStoreMigratesV020(t *testing.T) {
-	dir := v020State(t, nil)
-	before := rawLineages(t, dir)
-	r := newRigAt(t, dir, t0.Add(10*time.Minute))
-	if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion {
+// allocations is each slot's allocation as the file holds it.
+func allocations(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	db, err := openState(StatePath(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	out := map[string]string{}
+	if err := scanAll(context.Background(), db, `SELECT id, allocation FROM slots`, func(r *sql.Rows) error {
+		var id string
+		var allocation []byte
+		err := r.Scan(&id, &allocation)
+		out[id] = string(allocation)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// settingsOf is the settings row's body of a state.db, decoded.
+func settingsOf(t *testing.T, dir string) map[string]any {
+	t.Helper()
+	db, err := openState(StatePath(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var body []byte
+	if err := db.QueryRow(`SELECT body FROM settings WHERE id=1`).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(body, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// migrated opens the file in dir, at schema, the way the daemon does, and checks the migration left it at
+// stateSchemaVersion with a new file's schema, having dropped remote_devices, the settings row's remote
+// key, the remote secrets and the receipts named gone, owing the erase when it dropped anything, and
+// rewritten a schema 21 or 22 file's allocations, each as retagged. Every other row stays as it was. It
+// returns the dir, closed.
+func migrated(t *testing.T, dir string, schema int, gone ...string) string {
+	t.Helper()
+	tables := tablesOf(t, dir)
+	before, legacy, settings := rows(t, dir, tables...), allocations(t, dir), settingsOf(t, dir)
+	st, q, err := openStore(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer q.close()
+	defer st.close()
+	if v := schemaVersion(t, st.writer); v != stateSchemaVersion {
 		t.Fatalf("schema %d after the migration", v)
 	}
-	text, err := os.ReadFile("testdata/servers-v0.2.0.txt")
+	fresh := t.TempDir()
+	nst, nq, err := openStore(context.Background(), fresh)
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := catalogue.ParsePasted(string(text), catalogue.Limits{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fresh := map[string]catalogue.Entry{}
-	for _, e := range doc.Entries() {
-		fresh[e.Label] = e
-	}
-	var v020 map[string]any
-	if b, err := os.ReadFile("testdata/outbounds-v0.2.0.json"); err != nil || json.Unmarshal(b, &v020) != nil {
-		t.Fatalf("outbounds: %v", err)
+	defer nq.close()
+	defer nst.close()
+	if got, want := schemaOf(t, st.writer), schemaOf(t, nst.writer); got != want {
+		t.Errorf("the migrated schema:\n%s\na new file's:\n%s", got, want)
 	}
 
-	all := r.c.world.catalogue.All()
-	if len(all) != len(before) {
-		t.Fatalf("%d servers after the migration, %d before", len(all), len(before))
+	kept := slices.DeleteFunc(slices.Clone(tables), func(table string) bool { return table == "remote_devices" })
+	if got := tablesOf(t, dir); !slices.Equal(got, kept) {
+		t.Errorf("tables after the migration: %v, want %v", got, kept)
 	}
-	masked := r.c.world.catalogue.Source("masked")
-	if len(masked) != len(fresh) {
-		t.Fatalf("%d pasted servers after the migration, want %d", len(masked), len(fresh))
+	want := maps.Clone(before)
+	delete(want, "remote_devices")
+	delete(want, "settings")
+	want["secrets"] = slices.DeleteFunc(slices.Clone(before["secrets"]), func(row string) bool { return strings.HasPrefix(row, "remote/") })
+	want["request_receipts"] = slices.DeleteFunc(slices.Clone(before["request_receipts"]), func(row string) bool {
+		return slices.ContainsFunc(gone, func(request string) bool { return strings.HasPrefix(row, request+"|") })
+	})
+	_, remote := settings["remote"]
+	if remote || len(before["remote_devices"]) > 0 || len(want["secrets"]) < len(before["secrets"]) || len(gone) > 0 {
+		want["meta"] = append(slices.Clone(before["meta"]), eraseOwedKey+"|1")
 	}
-	for _, l := range all {
-		var stored struct {
-			Ref refWire `json:"ref"`
-		}
-		if err := json.Unmarshal([]byte(before[string(l.ID)]), &stored); err != nil {
-			t.Fatal(err)
-		}
-		if ref, _ := refFromWire(stored.Ref); l.Ref != ref {
-			t.Errorf("%s: revision %v, v0.2.0 stored %v", l.Label, l.Ref, ref)
-		}
-		_, hops := l.Server.Closure()
-		switch l.ID {
-		case "gone":
-			if l.Presence != domain.Tombstone || len(hops) != 0 || l.Identity != (domain.Identity{}) {
-				t.Errorf("the deleted server reads %v %v %+v", l.Presence, hops, l.Identity)
-			}
-			continue
-		case "miss":
-			if l.Presence != domain.Missing || l.MissingSince.IsZero() {
-				t.Errorf("the missing server reads %v since %v", l.Presence, l.MissingSince)
-			}
-		}
-		if want := catalogue.Reidentify(l); l.Identity != want {
-			t.Errorf("%s: identity %+v, want %+v", l.Label, l.Identity, want)
-		}
-		got, err := gateway.ServerOutbounds(l.Server)
-		if err != nil {
-			t.Fatalf("%s renders: %v", l.Label, err)
-		}
-		if !reflect.DeepEqual(finalMaskOf(t, got), finalMaskOf(t, v020[l.Label])) {
-			gb, _ := json.Marshal(got)
-			wb, _ := json.Marshal(v020[l.Label])
-			t.Errorf("%s renders its finalmask otherwise than v0.2.0:\n%s\n%s", l.Label, gb, wb)
-		}
-		if l.Source != "masked" {
-			continue
-		}
-		e, ok := fresh[l.Label]
-		if !ok {
-			t.Fatalf("no fresh parse of %s", l.Label)
-		}
-		if l.Identity != e.Identity {
-			t.Errorf("%s: identity %+v, a parse today keys it %+v", l.Label, l.Identity, e.Identity)
-		}
-		_, freshHops := e.Server.Closure()
-		for i, h := range hops {
-			a, b := h.Transport.FinalMask, freshHops[i].Transport.FinalMask
-			if len(a.TCP) != len(b.TCP) || len(a.UDP) != len(b.UDP) || !reflect.DeepEqual(a.Quic, b.Quic) {
-				t.Fatalf("%s: finalmask %v, a parse today makes %v", l.Label, a, b)
-			}
-			for j := range a.TCP {
-				if a.TCP[j].Type != b.TCP[j].Type || a.TCP[j].Settings.Reveal() != b.TCP[j].Settings.Reveal() {
-					t.Errorf("%s: TCP mask %s %s, a parse today makes %s %s", l.Label, a.TCP[j].Type, a.TCP[j].Settings.Reveal(), b.TCP[j].Type, b.TCP[j].Settings.Reveal())
-				}
-			}
-			for j := range a.UDP {
-				if a.UDP[j].Type != b.UDP[j].Type || a.UDP[j].Settings.Reveal() != b.UDP[j].Settings.Reveal() {
-					t.Errorf("%s: UDP mask %s %s, a parse today makes %s %s", l.Label, a.UDP[j].Type, a.UDP[j].Settings.Reveal(), b.UDP[j].Type, b.UDP[j].Settings.Reveal())
-				}
-			}
-		}
-		ob, _ := gateway.ServerOutbounds(e.Server)
-		gb, _ := json.Marshal(got)
-		fb, _ := json.Marshal(ob)
-		if string(gb) != string(fb) {
-			t.Errorf("%s renders\n%s\na parse today renders\n%s", l.Label, gb, fb)
+	after := rows(t, dir, slices.Collect(maps.Keys(want))...)
+	for table := range want {
+		slices.Sort(want[table])
+		slices.Sort(after[table])
+		if !slices.Equal(want[table], after[table]) {
+			t.Errorf("%s after the migration:\n%v\nwant:\n%v", table, after[table], want[table])
 		}
 	}
-	for _, label := range []string{"HY2-salamander", "HY2-salamander-quic", "VLESS-fragment", "VLESS-fragment-lists", "Trojan-header-custom"} {
-		if _, hops := r.lineageLabelled("masked", label).Server.Closure(); hops[0].Transport.FinalMask.IsZero() {
-			t.Errorf("%s lost its masks", label)
-		}
+	delete(settings, "remote")
+	if got := settingsOf(t, dir); !reflect.DeepEqual(got, settings) {
+		t.Errorf("settings after the migration: %v, want %v", got, settings)
 	}
 
-	// The next refresh of the same servers matches each by its strong identity, and revises none.
-	if rec := catalogue.Reconcile(masked, doc, "masked", 2, 2, r.clock, time.Hour); len(rec.Changes) != 0 {
-		for _, c := range rec.Changes {
-			t.Errorf("a refresh after the migration revises %s from %v", c.Lineage.Label, c.Previous)
-		}
+	stored := allocations(t, dir)
+	if len(stored) != len(legacy) {
+		t.Fatalf("%d slots before the migration, %d after", len(legacy), len(stored))
 	}
-
-	// Every route stays on the revision it was on, which the catalogue still holds: no switch, and none
-	// after the daemon settles on a WAN that reads up.
-	for _, row := range r.c.state.slots {
-		for _, key := range row.keys(r.c.world.routes) {
-			state := row.route(key.Rule)
-			for _, ref := range []domain.ServerRef{state.LastServed, func() domain.ServerRef { s, _ := state.Selection.Server(); return s }()} {
-				if ref == (domain.ServerRef{}) {
-					continue
-				}
-				if l, ok := r.c.world.catalogue.Lookup(ref.Lineage); !ok || l.Ref != ref {
-					t.Errorf("route %v names %v, which the catalogue holds as %v", key, ref, l.Ref)
-				}
+	for id, old := range legacy {
+		want := []byte(old)
+		if schema < 23 {
+			if want, err = retagAllocation([]byte(old)); err != nil {
+				t.Fatalf("slot %s's allocation %s: %v", id, old, err)
 			}
 		}
+		if stored[id] != string(want) {
+			t.Errorf("slot %s's allocation %s became %s, want %s", id, old, stored[id], want)
+		}
+		if _, _, err := decodeAllocation([]byte(stored[id])); err != nil {
+			t.Errorf("slot %s's migrated allocation %s: %v", id, stored[id], err)
+		}
 	}
-	switches := countRows(t, r, `SELECT count(*) FROM switch_events`)
+	return dir
+}
+
+// erased runs the erase the migration owes and checks no file of state.db holds any of texts after it,
+// nor owes anything.
+func erased(t *testing.T, r *rig, texts ...string) {
+	t.Helper()
+	if r.c.store.owes != vacuumOwed {
+		t.Fatalf("the migrated file owes %s, want the vacuum", r.c.store.owes)
+	}
 	r.settle()
-	r.frame(domain.WANUp)
-	r.settle()
-	if got := countRows(t, r, `SELECT count(*) FROM switch_events`); got != switches {
-		events, _ := r.app.Switches(context.Background())
-		t.Errorf("%d switches after the migration settled, %d before: %+v", got, switches, events)
+	if r.c.store.owes != nothingOwed || countRows(t, r, `SELECT count(*) FROM meta WHERE key=?`, eraseOwedKey) != 0 {
+		t.Errorf("after the erase, state.db still owes %s", r.c.store.owes)
 	}
-
-	// It is at schema 21 for good: a restart opens it as it is.
-	after := rawLineages(t, dir)
-	r = r.reopened()
-	if again := rawLineages(t, dir); !reflect.DeepEqual(after, again) {
-		t.Error("a restart rewrote the migrated lineages")
+	for _, text := range texts {
+		if got := filesHolding(r.dir, text); len(got) > 0 {
+			t.Errorf("after the erase, %q is still in %v", text, got)
+		}
 	}
 }
 
-// A schema 20 lineage this build can't carry fails the migration whole: the file stays at schema 20 with
-// every row as it was, so the update puts v0.2.0 back on the file it left.
-func TestStoreMigrationRollsBackWhole(t *testing.T) {
-	ctx := context.Background()
-	for name, edit := range map[string]func(string) string{
-		"an unknown TCP mask": func(s string) string {
-			return strings.Replace(s, `{"type":"fragment","fragment":{"packets":"tlshello","length":"100-200"`, `{"type":"noise","fragment":{"packets":"tlshello","length":"100-200"`, 1)
-		},
-		"a mask without its settings": func(s string) string {
-			return strings.Replace(s, `{"type":"fragment","fragment":{"packets":"1-3"`, `{"type":"fragment","headerCustom":{"clients":[]},"fragment":{"packets":"1-3"`, 1)
-		},
-		"a fragment's malformed range": func(s string) string {
-			return strings.Replace(s, `"length":"100-200"`, `"length":"x-200"`, 1)
-		},
-		"a header-custom item over its bounds": func(s string) string {
-			return strings.Replace(s, `{"rand":16,"randRange":"0-127"}`, `{"rand":40000,"randRange":"0-127"}`, 1)
-		},
-		"a Salamander password off Hysteria": func(s string) string {
-			return strings.Replace(s, `"transport":{"kind":1,"tcpMasks":[{"type":"fragment","fragment":{"packets":"1-3"`, `"transport":{"kind":1,"salamander":"pw-pw","tcpMasks":[{"type":"fragment","fragment":{"packets":"1-3"`, 1)
-		},
+// reopened opens a migrated file again and checks it opens at the current schema with nothing rewritten.
+func reopened(t *testing.T, dir string) {
+	t.Helper()
+	tables := tablesOf(t, dir)
+	before := rows(t, dir, tables...)
+	st, q, err := openStore(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := st.recover(context.Background(), t0.Add(2*time.Hour), defaultTimings()); err != nil {
+		t.Fatal(err)
+	}
+	if v := schemaVersion(t, st.writer); v != stateSchemaVersion || st.owes != nothingOwed {
+		t.Errorf("schema %d, owing %s, on a reopen", v, st.owes)
+	}
+	q.close()
+	st.close()
+	if after := rows(t, dir, tables...); !reflect.DeepEqual(before, after) {
+		t.Error("a reopen rewrote rows")
+	}
+}
+
+// A gateway on v0.3.0 updates in place: its state.db, at schema 21, opens at the current schema with every
+// row it held as it was but its slots' allocations, tagged, the owner's settings among them. It had no
+// remote access, so it owes no erase, and a restart opens it as it is.
+func TestStoreMigratesV030(t *testing.T) {
+	dir := migrated(t, fixtureState(t, "state-v0.3.0.sql", 21), 21)
+	r := newRigAt(t, dir, t0.Add(10*time.Minute))
+	if got := r.app.Settings().Settings; got.AnalyticsRetentionDays != 45 || got.CheckForUpdates {
+		t.Errorf("settings after the migration: %+v", got)
+	}
+	if r.c.store.owes != nothingOwed {
+		t.Errorf("a file with no remote access owes %s after the migration", r.c.store.owes)
+	}
+	if len(r.c.world.catalogue.All()) == 0 || len(r.c.state.slots) != 2 {
+		t.Fatalf("%d servers and %d slots after the migration", len(r.c.world.catalogue.All()), len(r.c.state.slots))
+	}
+	for _, id := range []domain.SlotID{"tv", "mx"} {
+		if a := r.c.state.slots[id].Slot.Allocation; !a.IsVPNClient() || a.Ordinal == 0 || !a.Tunnel.IsValid() || a.Keys.ClientPublic == "" {
+			t.Errorf("slot %s's allocation after the migration: %+v", id, a)
+		}
+	}
+	r.close()
+	reopened(t, dir)
+}
+
+// The remote access a v0.4 dev build kept: its relay, gateway id and noise key, and a paired browser's
+// name, each of which the migration's erase must leave in no file.
+var remoteTexts = []string{"relay.example", "55371b9781d2657e2cfc7aedd5c65cc8", "VofrhDy96ntf8fP5XOtA5iQ3el5M8CuUImKsP0iu4Go=",
+	"baadb825a523ead123054910d742cbb4eb992976f9c4126376e204906357fb04", "6d0be146f488fdc149884fab18db5e9370c1b5602ce1c6c542a4e2cfeef1a164", "browser a"}
+
+// A gateway on a v0.4 dev build updates in place: its state.db, at schema 22, loses remote access, its
+// paired devices and their secrets, and keeps the Gateway services exit and its scope, a write's receipt
+// and a client it owes turning back on. Each VPN Client keeps its binding, and an older build's phase goes.
+func TestStoreMigratesSchema22(t *testing.T) {
+	dir := migrated(t, fixtureState(t, "state-schema22.sql", 22), 22)
+	stored := allocations(t, dir)
+	for id, want := range map[string]string{
+		"gateway": `{"kind":"gateway","scope":{"protect":true,"drive":true,"access":false,"talk":false,"connect":false}}`,
 	} {
-		t.Run(name, func(t *testing.T) {
-			var edited bool
-			dir := v020State(t, func(s string) string {
-				out := edit(s)
-				edited = out != s
-				return out
+		if stored[id] != want {
+			t.Errorf("slot %s's allocation %s, want %s", id, stored[id], want)
+		}
+	}
+	if strings.Contains(stored["mx"], "phase") || !strings.HasPrefix(stored["mx"], `{"kind":"vpnClient","ordinal":2,`) {
+		t.Errorf("mx's allocation %s", stored["mx"])
+	}
+
+	r := newRigAt(t, dir, t0.Add(30*time.Minute))
+	for ref := range r.c.state.secrets {
+		if strings.HasPrefix(string(ref), "remote/") {
+			t.Errorf("the secret %s is kept", ref)
+		}
+	}
+	if len(r.c.state.secrets) != 14 {
+		t.Errorf("%d secrets after the migration, want the 14 its sources and clients hold", len(r.c.state.secrets))
+	}
+	if got := r.app.Settings().Settings; got.AnalyticsRetentionDays != 30 {
+		t.Errorf("settings after the migration: %+v", got)
+	}
+	if !r.c.state.enabling["mx"] {
+		t.Error("the client the owner asked to turn back on was forgotten")
+	}
+	if receipt, body, ok, err := r.c.store.receipt(context.Background(), "settings-1"); err != nil || !ok || receipt.Answer == nil || receipt.Answer.Status != 200 || len(body) == 0 {
+		t.Errorf("the settings write's receipt: %+v, %t, %v", receipt, ok, err)
+	}
+	row, on := r.c.gateway()
+	if !on || row.Slot.Allocation != domain.HostAllocation() || row.Scope != (domain.HostScope{Protect: true, Drive: true}) {
+		t.Errorf("the Gateway services exit after the migration: on %t, %+v, %+v", on, row.Slot.Allocation, row.Scope)
+	}
+	tv, mx := r.c.state.slots["tv"].Slot.Allocation, r.c.state.slots["mx"].Slot.Allocation
+	if !tv.IsVPNClient() || tv.Ordinal != 1 || tv.NetworkID != "n-tv" || !tv.Unrouted || tv.Keys.ClientPublic == "" {
+		t.Errorf("tv's allocation after the migration: %+v", tv)
+	}
+	if !mx.IsVPNClient() || mx.Ordinal != 2 || mx.NetworkID != "n-mx" || mx.Unrouted || mx.Tunnel.String() != "10.70.2.0/30" {
+		t.Errorf("mx's allocation after the migration: %+v", mx)
+	}
+	erased(t, r, remoteTexts...)
+	slots := len(r.c.state.slots)
+	r.close()
+	reopened(t, dir)
+	again := newRigAt(t, dir, t0.Add(40*time.Minute))
+	if v := schemaVersion(t, again.c.store.writer); v != stateSchemaVersion || len(again.c.state.slots) != slots {
+		t.Errorf("schema %d and %d slots after a restart", v, len(again.c.state.slots))
+	}
+}
+
+// receiptRow is a request_receipts row a test plants, answered with status and body.
+func receiptRow(t *testing.T, db *sql.DB, request string, status int, body string) {
+	t.Helper()
+	mustExec(t, db, `INSERT INTO request_receipts VALUES(?,?,11,?,?,'',CAST(? AS BLOB))`, request, []byte(request), t0.UnixMilli(), status, body)
+}
+
+// A gateway on the last v0.4 dev build updates in place: its state.db, at schema 23, loses remote access,
+// its devices, its secrets and every receipt of a remote write, and keeps the rest: the settings with the
+// update channel's revision, every kind of slot with its keys and its proxy's password, and every other
+// receipt, refusals among them. The erase it owes leaves nothing of remote access in the files, and a
+// restart opens it as it is.
+func TestStoreMigratesSchema23(t *testing.T) {
+	dir := fixtureState(t, "state-schema23.sql", 23)
+	db, err := openState(StatePath(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE settings SET body=CAST(json_set(CAST(body AS TEXT), '$.channelRevision', 7, '$.releaseCandidates', json('true')) AS BLOB)`)
+	remote := map[string]string{
+		"remote-on": `{"enabled":true,"gatewayId":"55371b9781d2657e2cfc7aedd5c65cc8","relayUrl":"https://relay.example","noisePubkey":"pub","hasRelayAuth":true,"connected":false,"via":"","relayError":"","thisDeviceId":"","devices":[]}`,
+		"rename-a":  `{"id":"a","name":"browser a","pairedBy":null,"pairedAt":"2026-11-04T12:30:00Z","seenAt":"2026-11-04T12:31:00Z","allowSecrets":true,"online":false}`,
+		"unpair-c":  `{"deleted":["c"]}`,
+	}
+	for request, body := range remote {
+		receiptRow(t, db, request, 200, body)
+	}
+	receiptRow(t, db, "short-secret", 400, `{"kind":"validation","reason":"badRelaySecret","message":"A relay secret is at least 32 characters."}`)
+	receiptRow(t, db, "unnamed-a", 400, `{"kind":"validation","reason":"nameMissing","message":"A device needs a name."}`)
+	receiptRow(t, db, "unnamed-route", 400, `{"kind":"validation","reason":"nameMissing","message":"A route needs a name."}`)
+	receiptRow(t, db, "deleted-list", 200, `{"deleted":true,"id":"l"}`)
+	mustExec(t, db, `INSERT INTO request_receipts VALUES('pending',X'00',11,?,0,'',NULL)`, t0.UnixMilli())
+	db.Close()
+
+	migrated(t, dir, 23, "remote-on", "rename-a", "unpair-c", "short-secret", "unnamed-a")
+	r := newRigAt(t, dir, t0.Add(50*time.Minute))
+	if got := r.app.Settings(); got.Settings != (Settings{AnalyticsRetentionDays: 30, ReleaseCandidates: true}) || got.Revision != 1 || got.channelRevision != 7 {
+		t.Errorf("settings after the migration: %+v, channel at %d", got, got.channelRevision)
+	}
+	for _, request := range []domain.RequestID{"settings-1", "create-proxy", "create-forward", "unnamed-route", "deleted-list", "pending"} {
+		if _, _, ok, err := r.c.store.receipt(context.Background(), request); err != nil || !ok {
+			t.Errorf("the receipt %s is gone (%v)", request, err)
+		}
+	}
+	kinds := map[domain.IngressKind]int{}
+	for _, row := range r.c.state.slots {
+		kinds[row.Slot.Allocation.Ingress.Kind]++
+	}
+	if want := map[domain.IngressKind]int{domain.IngressVPNClient: 2, domain.IngressGateway: 1, domain.IngressProxy: 1, domain.IngressForward: 1}; !reflect.DeepEqual(kinds, want) {
+		t.Errorf("slots by kind: %v, want %v", kinds, want)
+	}
+	proxy := r.c.state.slots["lan-proxy"].Slot.Allocation
+	if !proxy.IsListener() || proxy.Ingress.Password == "" || r.c.state.secrets[proxy.Ingress.Password].Reveal() != "proxy-pass" || !proxy.Ingress.UDP {
+		t.Errorf("the proxy's allocation: %+v", proxy)
+	}
+	erased(t, r, remoteTexts...)
+	r.close()
+	reopened(t, dir)
+}
+
+// Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
+// the current schema.
+func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
+	if stateSchemaVersion != 24 {
+		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
+	}
+	for _, f := range fixtures {
+		t.Run(f.file, func(t *testing.T) {
+			dir := fixtureState(t, f.file, f.schema)
+			st, q, err := openStore(context.Background(), dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer q.close()
+			defer st.close()
+			if _, _, err := st.recover(context.Background(), t0.Add(time.Hour), defaultTimings()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// A migration that fails leaves the file as it was: at its schema, every row and table unchanged, with no
+// step of the chain kept, even one that had succeeded. The last step fails on a settings row it can't
+// read, after every earlier one succeeded; a schema 21 or 22 file's retagging fails on an allocation it
+// can't read.
+func TestAFailedMigrationLeavesTheFileUnchanged(t *testing.T) {
+	const badAllocation, badSettings = `UPDATE slots SET allocation=CAST('{"ordinal":3,"tunnel":"not a tunnel"}' AS BLOB) WHERE id='mx'`, `UPDATE settings SET body=CAST('{"remote":' AS BLOB)`
+	for _, f := range fixtures {
+		for _, c := range []struct{ name, corrupt, refusal string }{{"allocation", badAllocation, "slot mx allocation"}, {"settings", badSettings, "to 24: settings"}} {
+			if c.name == "allocation" && f.schema == 23 {
+				continue
+			}
+			t.Run(f.file+"/"+c.name, func(t *testing.T) {
+				dir := fixtureState(t, f.file, f.schema)
+				db, err := openState(StatePath(dir), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				mustExec(t, db, c.corrupt)
+				db.Close()
+				tables := tablesOf(t, dir)
+				before, stored := rows(t, dir, tables...), allocations(t, dir)
+				if st, q, err := openStore(context.Background(), dir); err == nil {
+					st.close()
+					q.close()
+					t.Fatal("a file the migration can't read opened")
+				} else if !strings.Contains(err.Error(), c.refusal) {
+					t.Errorf("refused with %v", err)
+				}
+				db, err = openState(StatePath(dir), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer db.Close()
+				if v := schemaVersion(t, db); v != f.schema {
+					t.Errorf("schema %d after the failed migration", v)
+				}
+				if got := tablesOf(t, dir); !slices.Equal(got, tables) {
+					t.Errorf("tables after the failed migration: %v, want %v", got, tables)
+				}
+				if after := rows(t, dir, tables...); !reflect.DeepEqual(before, after) {
+					t.Error("rows changed in the failed migration")
+				}
+				if after := allocations(t, dir); !reflect.DeepEqual(after, stored) {
+					t.Errorf("allocations changed in the failed migration:\n%v\n%v", stored, after)
+				}
 			})
-			if !edited {
-				t.Fatal("the edit matched nothing in the fixture")
-			}
-			before := rawLineages(t, dir)
-			if _, _, err := openStore(ctx, dir); err == nil || !strings.Contains(err.Error(), "schema version 20 to 21") {
-				t.Fatalf("opened with %v, want the migration refused", err)
-			}
+		}
+	}
+}
+
+// A file at a schema this build doesn't upgrade, older than v0.3.0's or newer than its own, is refused
+// before anything writes to it.
+func TestAnUnsupportedSchemaIsRefusedUnchanged(t *testing.T) {
+	for _, version := range []int{1, oldestSchemaVersion - 1, stateSchemaVersion + 1} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			dir := fixtureState(t, "state-v0.3.0.sql", 21)
 			db, err := openState(StatePath(dir), "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer db.Close()
-			if v := schemaVersion(t, db); v != previousSchemaVersion {
-				t.Errorf("the refused file reads schema %d", v)
+			mustExec(t, db, fmt.Sprintf("PRAGMA user_version=%d", version))
+			db.Close()
+			file, err := os.ReadFile(StatePath(dir))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if after := rawLineages(t, dir); !reflect.DeepEqual(before, after) {
-				t.Error("the refused migration changed lineages")
+			if st, q, err := openStore(context.Background(), dir); err == nil {
+				st.close()
+				q.close()
+				t.Fatal("opened")
+			} else if !strings.Contains(err.Error(), fmt.Sprintf("schema version %d", version)) {
+				t.Errorf("refused with %v", err)
+			}
+			if after, err := os.ReadFile(StatePath(dir)); err != nil || !bytes.Equal(after, file) {
+				t.Errorf("the refused file changed (%v)", err)
+			}
+			if _, err := os.Stat(StatePath(dir) + "-wal"); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the refused file has a WAL: %v", err)
 			}
 		})
 	}

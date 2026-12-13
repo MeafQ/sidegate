@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/durable"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -82,7 +83,7 @@ func (h hostDropIn) install(ctx context.Context) error {
 	if err := os.MkdirAll(filepath.Dir(h.path()), 0o755); err != nil {
 		return err
 	}
-	if err := WriteFileAtomic(h.path(), hostDropInBody, 0o644); err != nil {
+	if err := durable.WriteFileAtomic(h.path(), hostDropInBody, 0o644); err != nil {
 		return err
 	}
 	if _, err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
@@ -117,7 +118,7 @@ func (h hostDropIn) remove(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := SyncDir(filepath.Dir(dir)); err != nil {
+		if err := durable.SyncDir(filepath.Dir(dir)); err != nil {
 			return err
 		}
 	}
@@ -314,7 +315,7 @@ func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 func (a *App) readHost(ctx context.Context) (hostInspection, error) {
 	a.hostWrite.Lock()
 	defer a.hostWrite.Unlock()
-	on := a.Snapshot().Gateway.Enabled
+	on := a.Snapshot().gatewayEnabled()
 	if !on {
 		if err := a.dropIn.remove(ctx); err != nil {
 			log.Printf("gateway: removing unifi-core's drop-in: %v", err)

@@ -16,7 +16,7 @@ import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, ty
 import { Link } from "react-router"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, ListPlusIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { FieldError } from "@/components/ui/field"
@@ -48,17 +48,17 @@ export const LEAD = "flex w-8 shrink-0 flex-col items-center justify-center gap-
 export const MATCHES = "col-span-2 @min-[52rem]/main:col-span-1"
 /** The Exit and what it does: column 2 on a narrow page (aligned with the match box, after its ↳ in column 1); wider, a column the
  * matches point into with an →. */
-export const RIGHT = "flex min-w-0 items-center gap-2"
-export const EXIT_WIDTH = "min-w-0 flex-1 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
+export const RIGHT = "flex min-w-0 items-center gap-2 @max-[19rem]/main:col-span-2 @max-[19rem]/main:flex-wrap"
+export const EXIT_WIDTH = "min-w-0 flex-1 @max-[19rem]/main:basis-24 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
 /** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. Switches to fixed `w-28` at `@row/main` (where p95
  * becomes visible) so Exit picker right edges align across every rule at mid-widths as well as wide. */
-export const LATENCY = "flex min-w-22 shrink-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
+export const LATENCY = "flex min-w-22 shrink-0 @max-[19rem]/main:min-w-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
 /** The controls' track, one icon button, which Everything else keeps empty so its Exit lines up. */
 export const CONTROLS = "flex w-7 shrink-0 items-center justify-end"
 /** What leads the Exit on a narrow page: a ↳ centred in column 1, straight under the grip and rule number. */
 export function NarrowExitLead() {
   return (
-    <span aria-hidden data-part="exit-lead" className="flex w-8 shrink-0 items-center justify-center @min-[52rem]/main:hidden">
+    <span aria-hidden data-part="exit-lead" className="flex w-8 shrink-0 items-center justify-center @max-[19rem]/main:hidden @min-[52rem]/main:hidden">
       <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0" />
     </span>
   )
@@ -149,7 +149,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
           </div>
           <span className={CONTROLS}>
             <RemoveButton name={named} part="remove" disabled={locked} onRemove={onRemove} className="hidden @min-[52rem]/main:inline-flex" />
-            <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onEdit={() => onEditing(true)} onMove={onMove} onRemove={onRemove} />
+            <RuleActions named={named} locked={locked} first={n === 1} last={n === total} onMove={onMove} onRemove={onRemove} />
           </span>
         </div>
       </div>
@@ -258,7 +258,7 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
     refocus.current = null
     const removes = [...(chips.current?.querySelectorAll<HTMLElement>("[data-part=remove-match]") ?? [])]
     const to = removes[Math.min(was, removes.length - 1)] ?? root.current?.querySelector<HTMLElement>("[data-part=matches]")
-    to?.focus({ preventScroll: true })
+    if (to) focusBack(to, { preventScroll: true })
   })
   const remove = (item: Item, place: number) => {
     if (locked) return
@@ -270,9 +270,10 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
       className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", needs && NEEDS, className)}>
       {sorted.length === 0 ? (
         <PopoverTrigger asChild>
-          <button type="button" data-part="matches" aria-label={t("rule.matchesOf", { n })} aria-disabled={locked || undefined}
+          <button type="button" data-part="matches" aria-disabled={locked || undefined}
             className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
             <span className="truncate">{t("rule.addPlaceholder")}</span>
+            <span className="sr-only">{t("rule.numbered", { n })}</span>
             <PlusIcon aria-hidden className="size-3.5 shrink-0" />
           </button>
         </PopoverTrigger>
@@ -308,18 +309,17 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
 
 /** A phone's one press for a rule's own actions, so moving one never needs a drag. What an item does waits for the menu to close, so
  * the focus it then moves to is not taken back by the menu on its way out. */
-function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
-  named: string; locked: boolean; first: boolean; last: boolean; onEdit: () => void; onMove: (by: -1 | 1) => void; onRemove: () => void
+function RuleActions({ named, locked, first, last, onMove, onRemove }: {
+  named: string; locked: boolean; first: boolean; last: boolean; onMove: (by: -1 | 1) => void; onRemove: () => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const chosen = useRef<"edit" | "up" | "down" | "remove" | null>(null)
+  const chosen = useRef<"up" | "down" | "remove" | null>(null)
   const afterClose = (e: Event) => {
     const was = chosen.current
     chosen.current = null
     if (was === null) return
     e.preventDefault()
-    if (was === "edit") onEdit()
-    else if (was === "remove") onRemove()
+    if (was === "remove") onRemove()
     else {
       onMove(was === "up" ? -1 : 1)
       requestAnimationFrame(() => { if (trigger.current) focusBack(trigger.current, { preventScroll: true }) })
@@ -329,13 +329,12 @@ function RuleActions({ named, locked, first, last, onEdit, onMove, onRemove }: {
     <DropdownMenu>
       <Tip lines={[{ words: t("commit.more") }]}>
         <DropdownMenuTrigger asChild>
-          <Button ref={trigger} type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={t("rule.moreFor", { name: named })}>
+          <Button ref={trigger} type="button" data-part="actions" variant="ghost" size="icon" className="@min-[52rem]/main:hidden" aria-label={t("commit.moreFor", { name: named })}>
             <EllipsisIcon />
           </Button>
         </DropdownMenuTrigger>
       </Tip>
       <DropdownMenuContent align="end" onCloseAutoFocus={afterClose}>
-        <DropdownMenuItem disabled={locked} onSelect={() => { chosen.current = "edit" }}><ListPlusIcon />{t("rule.editMatches")}</DropdownMenuItem>
         <DropdownMenuItem disabled={locked || first} onSelect={() => { chosen.current = "up" }}><ChevronUpIcon />{t("rule.moveUp")}</DropdownMenuItem>
         <DropdownMenuItem disabled={locked || last} onSelect={() => { chosen.current = "down" }}><ChevronDownIcon />{t("rule.moveDown")}</DropdownMenuItem>
         <DropdownMenuItem variant="destructive" disabled={locked} onSelect={() => { chosen.current = "remove" }}><Trash2Icon />{t("commit.remove")}</DropdownMenuItem>

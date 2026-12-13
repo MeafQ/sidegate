@@ -1,5 +1,5 @@
 import { FlaskConicalIcon, RotateCcwIcon } from "lucide-react"
-import { ShellStrip } from "@/components/app-shell"
+import { ShellStrip } from "@/components/shell-strip"
 import { ExternalLink } from "@/components/card"
 import { say } from "@/components/toast"
 import { Button } from "@/components/ui/button"
@@ -18,6 +18,8 @@ interface DemoCopy {
   githubLabel: string
   unifiWhat: string
   unifiWhy: string
+  releaseWhat: string
+  releaseWhy: string
 }
 
 const COPY: Record<Locale, DemoCopy> = {
@@ -29,6 +31,8 @@ const COPY: Record<Locale, DemoCopy> = {
     githubLabel: "Open sidegate on GitHub",
     unifiWhat: "Not part of the demo",
     unifiWhy: "On a gateway, this opens UniFi.",
+    releaseWhat: "Simulated release",
+    releaseWhy: "The demo uses sample versions.",
   },
   ru: {
     title: "Интерактивное демо",
@@ -38,15 +42,24 @@ const COPY: Record<Locale, DemoCopy> = {
     githubLabel: "Открыть sidegate на GitHub",
     unifiWhat: "Не входит в демо",
     unifiWhy: "На шлюзе здесь открывается UniFi.",
+    releaseWhat: "Демо-версия",
+    releaseWhy: "В демо показаны примерные релизы.",
   },
 }
 
 const DEMO_UNIFI_TOAST = "demo:unifi" as ControlKey
+const DEMO_RELEASE_TOAST = "demo:release" as ControlKey
 
 /** Shows a localized toast when a demo visitor clicks a gateway-only UniFi link. */
 export function sayDemoUnavailable(): void {
   const copy = COPY[getLocale()]
   say({ id: DEMO_UNIFI_TOAST, mark: "warning", what: copy.unifiWhat, why: copy.unifiWhy, muted: null, stays: false, button: null }, () => {})
+}
+
+/** Shows a localized toast when a demo visitor clicks a simulated release-notes or recovery-guide link. */
+export function sayDemoSimulatedRelease(): void {
+  const copy = COPY[getLocale()]
+  say({ id: DEMO_RELEASE_TOAST, mark: "warning", what: copy.releaseWhat, why: copy.releaseWhy, muted: null, stays: false, button: null }, () => {})
 }
 
 /** In-flow demo notice rendered in AppShell's notice slot, tracking the active app language. */

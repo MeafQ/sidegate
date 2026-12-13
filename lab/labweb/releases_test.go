@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -481,6 +482,116 @@ func TestAHandWrittenBadModeIs500(t *testing.T) {
 		seen, resp := hops(t, s, "install.sh")
 		if len(seen) != 1 || resp.StatusCode != 500 {
 			t.Fatalf("redirects %v, status %d; want 500 at the tag's hop", seen, resp.StatusCode)
+		}
+	})
+}
+
+// tagTree writes each tag's release files, each file's body naming its tag, plus directories the updater
+// wouldn't take as a release: a leading zero, and a candidate with no dot.
+func tagTree(t *testing.T, tags ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tag := range append(slices.Clone(tags), "v9.09.0", "v9.0.0-rc.09", "v9.0.0-rc9") {
+		for _, f := range append(releaseFiles, "sidegate-"+tag+"-arm64.tar.gz") {
+			write(t, filepath.Join(dir, tag, f), []byte(tag+" "+f+"\n"))
+		}
+	}
+	return dir
+}
+
+const rcPath = "/OWNER/sidegate/raw/refs/heads/rc/sidegate.json"
+
+// Latest is the highest stable release. The rc branch serves the highest release of either kind,
+// in one hop to the asset host. A feed with nothing to name answers 404.
+func TestTheFeedsNameTheirHighestRelease(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		tags       []string
+		latest, rc string // the tag each feed names, or "" for 404
+	}{
+		{name: "a candidate above the stable release", tags: []string{"v0.0.10", "v0.0.11-rc.1"}, latest: "v0.0.10", rc: "v0.0.11-rc.1"},
+		{name: "a stable release above its candidates", tags: []string{"v0.1.0-rc.2", "v0.1.0", "v0.1.0-rc.10"}, latest: "v0.1.0", rc: "v0.1.0"},
+		{name: "a candidate below the stable release", tags: []string{"v0.2.0", "v0.1.1-rc.1", "v0.1.0"}, latest: "v0.2.0", rc: "v0.2.0"},
+		{name: "candidates by number, not text", tags: []string{"v0.1.0-rc.9", "v0.1.0-rc.10"}, rc: "v0.1.0-rc.10"},
+		{name: "stable releases by number, not text", tags: []string{"v0.0.9", "v0.0.10"}, latest: "v0.0.10", rc: "v0.0.10"},
+		{name: "no release"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := tagTree(t, c.tags...)
+			eachProtocol(t, dir, func(t *testing.T, s *httptest.Server) {
+				for _, feed := range []struct{ path, tag string }{
+					{releasesPath + "latest/download/sidegate.json", c.latest},
+					{rcPath, c.rc},
+				} {
+					seen, resp := hopsFrom(t, s, feed.path)
+					if feed.tag == "" {
+						if len(seen) != 0 || resp.StatusCode != 404 {
+							t.Errorf("%s: redirects %v, status %d; want 404", feed.path, seen, resp.StatusCode)
+						}
+						continue
+					}
+					want := []string{s.URL + assetsPath + feed.tag + "/sidegate.json"}
+					if strings.HasPrefix(feed.path, releasesPath+"latest/") {
+						want = append([]string{releasesPath + "download/" + feed.tag + "/sidegate.json"}, want...)
+					}
+					body, err := io.ReadAll(resp.Body)
+					if !slices.Equal(seen, want) || err != nil || resp.StatusCode != 200 || !bytes.Equal(body, file(t, dir, feed.tag, "sidegate.json")) {
+						t.Errorf("%s: redirects %v, status %d, body %q, err %v; want %v and %s's", feed.path, seen, resp.StatusCode, body, err, want, feed.tag)
+					}
+				}
+				for _, path := range []string{
+					releasesPath + "download/rc/sidegate.json",
+					"/OWNER/sidegate/raw/refs/heads/rc/SHA256SUMS",
+					releasesPath + "download/v9.09.0/sidegate.json",
+					releasesPath + "download/v9.0.0-rc.09/sidegate.json",
+					releasesPath + "download/v9.0.0-rc9/sidegate.json",
+				} {
+					if seen, resp := hopsFrom(t, s, path); len(seen) != 0 || resp.StatusCode != 404 {
+						t.Errorf("%s: redirects %v, status %d; want 404", path, seen, resp.StatusCode)
+					}
+				}
+				if len(c.tags) > 0 {
+					tag := c.tags[0]
+					_, resp := hopsFrom(t, s, releasesPath+"download/"+tag+"/sidegate-"+tag+"-arm64.tar.gz")
+					if body, _ := io.ReadAll(resp.Body); !bytes.Equal(body, file(t, dir, tag, "sidegate-"+tag+"-arm64.tar.gz")) {
+						t.Errorf("%s's own bundle: status %d, %q", tag, resp.StatusCode, body)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A mode on sidegate.json misbehaves on the rc feed as on any release's, and is recorded alike.
+func TestTheRCFeedTakesTheMode(t *testing.T) {
+	dir := tagTree(t, "v0.1.0", "v0.2.0-rc.1")
+	eachProtocol(t, dir, func(t *testing.T, s *httptest.Server) {
+		for _, c := range []struct {
+			mode   []string
+			seen   []string
+			status int
+			served string
+		}{
+			{mode: []string{"sidegate.json", "404"}, status: 404, served: "sidegate.json 404 404\n"},
+			{mode: []string{"sidegate.json", "http"}, seen: []string{"http://" + strings.TrimPrefix(s.URL, "https://") + assetsPath + "v0.2.0-rc.1/sidegate.json"},
+				served: "sidegate.json http 302\n"},
+			{mode: []string{"sidegate.json", "empty"}, seen: []string{s.URL + assetsPath + "v0.2.0-rc.1/sidegate.json"}, status: 200,
+				served: "sidegate.json empty 200\n"},
+		} {
+			mustMode(t, dir, c.mode...)
+			os.Remove(filepath.Join(dir, servedFile))
+			seen, resp := hopsFrom(t, s, rcPath)
+			status := 0
+			if resp != nil {
+				io.Copy(io.Discard, resp.Body)
+				status = resp.StatusCode
+			}
+			if !slices.Equal(seen, c.seen) || status != c.status {
+				t.Errorf("%v: redirects %v, status %d; want %v, %d", c.mode, seen, status, c.seen, c.status)
+			}
+			if got := string(file(t, dir, "", servedFile)); got != c.served {
+				t.Errorf("%v: recorded %q, want %q", c.mode, got, c.served)
+			}
 		}
 	})
 }

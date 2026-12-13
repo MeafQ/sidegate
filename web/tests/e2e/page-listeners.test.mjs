@@ -1,0 +1,850 @@
+// LAN proxies and forwards on the shared board are counted apart from VPN Clients, checked as the
+// daemon checks them, and edited without their password.
+import assert from "node:assert/strict"
+import { describe, test } from "node:test"
+import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
+import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, newSlot, open as openPage, requests, servePage, tile, until } from "./page-harness.mjs"
+
+servePage()
+
+/** Every check reads the page's English words. */
+const open = (path) => openPage(path, { locale: "en-US" })
+
+const LAN = { interface: BR0.name, address: BR0.address }
+const PROXY = { kind: "proxy", ...LAN, port: 1080, allow: [], username: "family", udp: true }
+const FORWARD = { kind: "forward", ...LAN, port: 2222, allow: ["192.168.1.0/25"], target: "192.168.1.20", targetPort: 22, network: "tcp" }
+/** A proxy with a user and a forward to a NAS's SSH, beside EU, the proxy's password stored as the fake keeps it. */
+const seedListeners = () => {
+  const at = (i) => new Date(Date.now() + i * 1000).toISOString()
+  const listener = (id, name, ingress, i) => [id, { ...slotView(id, 1, { name, exit: { kind: "direct" }, ingress }), createdAt: at(i) }]
+  daemon.set({ slots: new Map([["eu", daemon.slot("eu")], listener("socks", "Laptop proxy", PROXY, 1), listener("nas", "NAS SSH", FORWARD, 2)]), passwords: new Map([["socks", "s3cret"]]) })
+}
+
+/** A second address on br0, and a guest bridge. */
+const BR0_2 = { name: BR0.name, address: "192.168.2.1", prefix: "192.168.2.0/24" }
+const BR10 = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24" }
+const settingsOf = async (page, name) => {
+  await tile(page, name).locator("[data-slot=listener-settings]").click()
+  const dialog = page.getByRole("dialog", { name: `Settings of ${name}` })
+  await dialog.waitFor()
+  return dialog
+}
+const edits = (id) => requests("PUT", `api/slots/${id}`)
+const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(`${BASE}api/slots/`) && r.ifNoneMatch === "*")
+
+describe("LAN listeners", () => {
+  test("small categories share a row and shorter tiles keep their natural height", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      const client = tile(page, "EU")
+      const proxy = tile(page, "Laptop proxy")
+      await proxy.waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const a = await client.boundingBox()
+      const b = await proxy.boundingBox()
+      const forward = await tile(page, "NAS SSH").boundingBox()
+      assert.equal(a.y, b.y)
+      assert.equal(b.y, forward.y)
+      assert.ok(a.x < b.x && b.x < forward.x)
+      assert.equal(await board(page).getByRole("list").count(), 3, "no empty gateway category")
+      for (const box of [proxy, tile(page, "NAS SSH")]) {
+        const address = await box.locator("[data-slot=listener-endpoint]").boundingBox()
+        const exit = await box.getByRole("combobox").boundingBox()
+        assert.ok(address.y + address.height <= exit.y, "the address comes before the exit")
+      }
+      assert.ok(a.height < b.height, `client ${a.height}px, proxy ${b.height}px`)
+    } finally { await close() }
+  })
+
+  test("Gateway leads and shares a row with two VPN Clients or, when those don't fit, the two LAN categories", async () => {
+    seedListeners()
+    const exit = { kind: "direct" }
+    daemon.setGateway({ row: gatewayRow(1, exit, undefined, { name: "UniFi OS" }) })
+    const slots = new Map(daemon.slots().map((s) => [s.id, s]))
+    const tv = slotView("tv", 1, { name: "TV", exit })
+    slots.set("tv", tv)
+    daemon.set({ slots })
+    const { page, close } = await openPage("", { width: 1280 })
+    try {
+      const gateway = board(page).getByRole("list", { name: "Gateway", exact: true })
+      await gateway.getByRole("group", { name: "UniFi OS" }).waitFor()
+      assert.equal(await gateway.getByRole("listitem").count(), 1)
+      const clients = board(page).getByRole("list", { name: "VPN Clients", exact: true })
+      assert.equal(await clients.getByRole("listitem").count(), 2)
+      const rows = () => board(page).locator("ul > li > [role=group]").evaluateAll((tiles) => {
+        const lines = new Map()
+        for (const tile of tiles) {
+          const { top, left, width } = tile.getBoundingClientRect()
+          if (!lines.has(top)) lines.set(top, [])
+          lines.get(top).push({ name: tile.getAttribute("aria-label"), left, width })
+        }
+        return [...lines.values()]
+      })
+      const check = async (width, expected) => {
+        await page.setViewportSize({ width, height: 900 })
+        await until(async () => JSON.stringify((await rows()).map((row) => row.map((tile) => tile.name))) === JSON.stringify(expected), `category order at ${width}px`)
+        for (const line of await rows()) {
+          for (const [i, box] of line.entries()) {
+            assert.ok(Math.abs(box.width - line[0].width) < 1)
+            if (i) assert.ok(line[i - 1].left + line[i - 1].width < box.left)
+            assert.ok(box.left + box.width <= width)
+          }
+        }
+      }
+      const top = ["UniFi OS", "EU", "TV"]
+      const lan = ["Laptop proxy", "NAS SSH"]
+      await check(1280, [top, lan])
+      await check(960, [["UniFi OS"], ["EU", "TV"], lan])
+      await check(390, [...top, ...lan].map((name) => [name]))
+      await check(1280, [top, lan])
+      slots.delete("tv")
+      await page.reload()
+      await check(1280, [["UniFi OS", "EU"], lan])
+      await check(1440, [["UniFi OS", "EU", ...lan]])
+      slots.set("tv", tv)
+      slots.set("work", slotView("work", 1, { name: "Work", exit }))
+      await page.reload()
+      await check(1280, [["UniFi OS", ...lan], ["EU", "TV", "Work"]])
+    } finally { await close() }
+  })
+
+  test("the outage shortcut names a connection, jumps to the affected proxy and stays usable during recovery", async () => {
+    seedListeners()
+    const proxy = daemon.slot("socks")
+    daemon.changeSlot("socks", { runtime: { ...proxy.runtime, errorCode: "port_busy" } })
+    const { page, close } = await openPage("", { width: 390, height: 844, touch: true })
+    try {
+      await board(page).getByRole("heading", { name: "Proxies", exact: true }).waitFor()
+      await board(page).getByRole("heading", { name: "Port forwards", exact: true }).waitFor()
+      for (const [category, name] of [["VPN Clients", "EU"], ["Proxies", "Laptop proxy"], ["Port forwards", "NAS SSH"]]) {
+        const list = board(page).getByRole("list", { name: category, exact: true })
+        await list.getByRole("group", { name, exact: true }).waitFor()
+        assert.equal(await list.getByRole("listitem").count(), 1, `${category} counts only its own connections`)
+      }
+      const summary = page.locator("[data-slot=offline-summary]")
+      assert.match(await summary.innerText(), /1 connection offline/)
+      await summary.getByRole("button", { name: "Show Laptop proxy" }).tap()
+      const proxyTile = tile(page, "Laptop proxy")
+      await until(() => proxyTile.evaluate((card) => card.contains(document.activeElement)), "the shortcut brings the proxy into focus")
+      const remove = await proxyTile.getByRole("button", { name: /^Delete/ }).boundingBox()
+      const copy = await proxyTile.getByRole("button", { name: /^Copy/ }).boundingBox()
+      assert.ok(Math.abs(copy.y + copy.height / 2 - (remove.y + remove.height / 2)) >= 44 ||
+        Math.abs(copy.x + copy.width / 2 - (remove.x + remove.width / 2)) >= 44, "Delete and Copy touch areas are separate")
+      await proxyTile.locator("[data-slot=listener-settings]").focus()
+      daemon.changeSlot("socks", { runtime: proxy.runtime })
+      await summary.waitFor({ state: "hidden" })
+      assert.ok(await proxyTile.locator("[data-slot=listener-settings]").evaluate((el) => document.activeElement === el))
+      await tile(page, "NAS SSH").waitFor()
+    } finally { await close() }
+  })
+
+  test("a new VPN client joins the existing connections without hiding a listener", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("heading", { name: "Connections", exact: true }).waitFor()
+      await chooseConnection(page, "VPN Client")
+      const draft = newSlot(page)
+      await draft.getByRole("textbox", { name: "Name" }).fill("Laptop")
+      await draft.getByRole("button", { name: "Create" }).click()
+      await tile(page, "Laptop").waitFor()
+      await tile(page, "NAS SSH").waitFor()
+    } finally { await close() }
+  })
+
+  test("the full listening address copies on tap or Enter and the arrow stays at the tile's midpoint", async () => {
+    for (const [width, engine] of [[1280, "chromium"], [320, "chromium"], [320, "webkit"]]) {
+      seedListeners()
+      const { page, close } = await openPage("", { width, engine, height: 850, touch: width === 320, locale: "en-US" })
+      try {
+        const nas = tile(page, "NAS SSH")
+        const row = nas.locator("[data-slot=listener-endpoint]")
+        const full = LAN.address + ":2222"
+        const listen = row.getByRole("button", { name: "Copy " + full })
+        await listen.waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        assert.equal(await row.getByRole("button").count(), 1)
+        assert.equal(await listen.innerText(), full)
+        assert.equal(await listen.locator("[data-slot=dotted]").count(), 0, "copying an address doesn't open a details card")
+        const target = row.locator("[data-slot=listener-target]")
+        assert.equal(await target.textContent(), "192.168.1.20:22")
+        const arrow = row.locator("[data-slot=listener-arrow]")
+        const [box, tip, left, right] = await Promise.all([nas, arrow, listen, target].map((el) => el.boundingBox()))
+        assert.ok(Math.abs(box.x + box.width / 2 - tip.x - tip.width / 2) < 0.6)
+        assert.ok(left.x + left.width <= tip.x && tip.x + tip.width <= right.x)
+        assert.ok(Math.abs(left.y + left.height / 2 - right.y - right.height / 2) < 1)
+        assert.ok(await shows(listen, await nas.elementHandle()))
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text } } }))
+        if (width === 320) await listen.tap()
+        else await listen.press("Enter")
+        await row.getByRole("status").filter({ hasText: "Copied" }).waitFor({ state: "attached" })
+        assert.equal(await page.evaluate(() => window.copied), full)
+        assert.equal((await arrow.boundingBox()).x, tip.x, "copy feedback leaves the arrow in place")
+      } finally { await close() }
+    }
+  })
+
+  test("full IPv4 pairs fit on one line and an uneven pair can borrow room across the midpoint", async () => {
+    for (const engine of ["chromium", "webkit"]) {
+      seedListeners()
+      const { page, close } = await openPage("", { engine, width: 320, height: 850, touch: true })
+      try {
+        const nas = tile(page, "NAS SSH")
+        const listen = nas.locator("[data-slot=listener-endpoint] button")
+        const target = nas.locator("[data-slot=listener-target]")
+        const arrow = nas.locator("[data-slot=listener-arrow]")
+        await listen.waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        for (const [address, port, host, targetPort] of [
+          ["192.168.200.170", 65535, "192.168.200.254", 65534],
+          ["204.244.244.244", 44444, "204.244.244.244", 44445],
+          ["10.0.0.1", 2222, "204.244.244.244", 44443],
+          ["192.168.244.244", 44444, "10.0.0.1", 443],
+        ]) {
+          daemon.changeSlot("nas", { ingress: { ...FORWARD, address, port, target: host, targetPort } })
+          await until(async () => await target.textContent() === host + ":" + targetPort, "the new mapping is shown")
+          assert.equal(await listen.innerText(), address + ":" + port)
+          for (const width of [320, 390]) {
+            await page.setViewportSize({ width, height: 850 })
+            // Let the browser deliver the row's resize before reading its type and position.
+            await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+            const [box, left, tip, right] = await Promise.all([nas, listen, arrow, target].map((el) => el.boundingBox()))
+            assert.ok(box.x <= left.x && left.x + left.width <= tip.x + 2 && tip.x + tip.width <= right.x && right.x + right.width <= box.x + box.width + 0.5)
+            if (port === 65535) {
+              const sizes = await Promise.all([listen.getByText(address + ":" + port, { exact: true }), target, nas].map(
+                (node) => node.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+              ))
+              assert.equal(sizes[0], sizes[1], "both addresses use the same type size")
+              assert.ok(sizes[0] >= 12, "these digits fit at the regular small size even on a 320px phone")
+              if (width === 390) assert.equal(sizes[0], sizes[2], "resizing restores the tile's normal type size")
+            }
+            for (const side of [listen, target]) {
+              const lines = await side.evaluate((el) => {
+                const range = document.createRange()
+                range.selectNodeContents(el)
+                return range.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)
+              })
+              assert.ok(lines < 1.5, `${engine} at ${width}px: ${await side.innerText()} stays on one line`)
+            }
+            if (width === 320 && address === "10.0.0.1") assert.ok(tip.x + tip.width / 2 < box.x + box.width / 2)
+          }
+        }
+      } finally { await close() }
+    }
+  })
+
+  test("the copy area extends past the address and the complete Russian confirmation fits without moving the target", async () => {
+    for (const width of [320, 1280]) {
+      seedListeners()
+      const { page, close } = await openPage("", { width, locale: "ru-RU", touch: width === 320 })
+      try {
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } }))
+        for (const kind of ["proxy", "forward"]) {
+          const row = page.locator(`[data-ingress=${kind}] [data-slot=listener-endpoint]`)
+          const button = row.getByRole("button")
+          await button.waitFor()
+          await page.evaluate(() => document.fonts.ready)
+          const area = await button.boundingBox()
+          const line = await row.boundingBox()
+          const arrow = kind === "forward" ? row.locator("[data-slot=listener-arrow]") : null
+          const before = await arrow?.boundingBox()
+          assert.ok(area.width >= line.width * (arrow ? 0.44 : 0.95))
+          await button.click({ position: { x: area.width - 6, y: area.height / 2 } })
+          const feedback = button.getByText("Скопировано", { exact: true })
+          await feedback.waitFor()
+          assert.ok(await feedback.evaluate((text) => text.scrollWidth <= text.clientWidth))
+          const words = await feedback.boundingBox()
+          assert.ok(words.x + words.width <= area.x + area.width)
+          if (arrow) assert.deepEqual(await arrow.boundingBox(), before)
+        }
+      } finally { await close() }
+    }
+  })
+
+  test("Copy takes only the listening address and port, and selects them when the clipboard refuses", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (text) => {
+          if (window.copied) throw new Error("Clipboard unavailable")
+          window.copied = text
+        },
+      } }))
+      const proxy = tile(page, "Laptop proxy")
+      const address = LAN.address + ":1080"
+      const copy = proxy.getByRole("button", { name: "Copy " + address })
+      await copy.hover()
+      assert.equal(await copy.getByText(address, { exact: true }).evaluate((el) => getComputedStyle(el).cursor), "pointer")
+      await copy.click()
+      assert.equal(await page.evaluate(() => window.copied), address)
+      const forward = tile(page, "NAS SSH")
+      await forward.getByRole("button", { name: "Copy " + LAN.address + ":2222" }).click()
+      assert.equal(await page.evaluate(() => getSelection().toString()), LAN.address + ":2222")
+    } finally { await close() }
+  })
+
+  test("on a phone the new forms start quiet with both actions in view, and blank fields block Create", async () => {
+    for (const name of ["Proxy", "Port forward"]) {
+      const { page, close } = await openPage("", { width: 390, height: 700, touch: true })
+      try {
+        await chooseConnection(page, name)
+        const dialog = page.getByRole("dialog", { name: `New ${name.toLowerCase()}` })
+        const create = dialog.getByRole("button", { name: "Create", exact: true })
+        await create.waitFor()
+        assert.equal(await dialog.locator("[aria-invalid=true]").count(), 0)
+        for (const action of ["Cancel", "Create"]) {
+          const inside = await dialog.getByRole("button", { name: action, exact: true }).evaluate((el) => {
+            const rect = el.getBoundingClientRect()
+            const parent = el.closest('[role="dialog"]').getBoundingClientRect()
+            return rect.top >= parent.top && rect.bottom <= Math.min(parent.bottom, innerHeight)
+          })
+          assert.ok(inside, `${action} is visible without scrolling`)
+        }
+        if (name === "Port forward") {
+          assert.equal(await create.isDisabled(), true)
+          await dialog.getByLabel("Port", { exact: true }).fill("2222")
+          await dialog.getByLabel("Target", { exact: true }).fill("example.org")
+          assert.equal(await create.isDisabled(), true)
+          await dialog.getByLabel("Target port", { exact: true }).fill("443")
+          assert.equal(await create.isEnabled(), true)
+        }
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("when all 32 LAN places are taken the VPN Client option still works", async () => {
+    const slots = new Map(Array.from({ length: 32 }, (_, i) => {
+      const id = `f${i}`
+      return [id, slotView(id, 1, { name: `Forward ${i}`, exit: { kind: "direct" }, ingress: { ...FORWARD, port: 2222 + i } })]
+    }))
+    daemon.set({ slots })
+    const { page, close } = await openPage("", { width: 320, height: 640, touch: true })
+    try {
+      await addConnection(page).tap()
+      await page.getByRole("menu").getByText("Full · 32 of 32").waitFor()
+      for (const name of ["Proxy", "Port forward"]) assert.equal(await connectionKind(page, name).isDisabled(), true)
+      await connectionKind(page, /VPN Client/).tap()
+      await newSlot(page).waitFor()
+      assert.equal(creates().length, 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a second proxy opens with an unassigned port", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Proxy/)
+      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      assert.equal(await dialog.getByLabel("Port", { exact: true }).inputValue(), "1081")
+      assert.equal(await dialog.getByRole("button", { name: "Create", exact: true }).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
+  test("proxies, forwards and VPN Clients share one board and keep separate capacities", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      await addConnection(page).click()
+      assert.equal(await page.getByRole("menu").getByText(/of 32/).count(), 0, "spare capacity needs no warning")
+      assert.equal(await connectionKind(page, /Port forward/).isEnabled(), true)
+      await page.keyboard.press("Escape")
+      await page.setViewportSize({ width: 1440, height: 1020 })
+      await tile(page, "Laptop proxy").getByText("HTTP + SOCKS5 · UDP", { exact: true }).waitFor({ state: "attached" })
+      assert.equal(await tile(page, "Laptop proxy").locator("[data-slot=listener-protocol]").count(), 0, "a proxy at its default shows no protocol")
+      for (const name of ["Laptop proxy", "NAS SSH"]) {
+        await tile(page, name).waitFor()
+        assert.doesNotMatch(await tile(page, name).innerText(), /VPN Client|wgclt|Unrouted/, `${name} says nothing of UniFi`)
+      }
+      await tile(page, "EU").waitFor()
+      assert.deepEqual(await board(page).locator("ul > li > [role=group]").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label"))), ["EU", "Laptop proxy", "NAS SSH"], "connections in category order")
+    } finally {
+      await close()
+    }
+  })
+
+  test("Add proxy makes one on the host's interface and its address, in one create with its Exit, and its tile lands", async () => {
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Proxy/)
+      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      await dialog.waitFor()
+      await dialog.getByLabel("Port", { exact: true }).fill("1090")
+      await dialog.getByRole("button", { name: "Create", exact: true }).click()
+      const [create] = await until(() => creates().length === 1 && creates(), "the create")
+      const body = JSON.parse(create.body)
+      assert.deepEqual(body.ingress, { kind: "proxy", ...LAN, port: 1090, allow: [], username: "", udp: true }, "no sign-in, open to the subnet")
+      assert.equal(typeof body.name, "string")
+      await dialog.waitFor({ state: "detached" })
+      await tile(page, body.name).waitFor()
+      assert.equal(daemon.slot(create.path.split("/").at(-1)).unifi, undefined, "no VPN Client in UniFi")
+      await page.reload()
+      await tile(page, body.name).getByText(/:1090/).waitFor()
+      assert.equal(creates().length, 1, "a reload shows the proxy without a second create")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a proxy's settings save its listener whole by setIngress, its password kept unsent under the same user", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      await tile(page, "Laptop proxy").locator("[data-slot=listener-settings]").click()
+      const dialog = page.getByRole("dialog", { name: "Settings of Laptop proxy" })
+      await dialog.waitFor()
+      assert.equal(await dialog.getByLabel("Password", { exact: true }).inputValue(), "", "a password is never read back")
+      await dialog.getByLabel("Port", { exact: true }).fill("1085")
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      const [edit] = await until(() => requests("PUT", "api/slots/socks").length === 1 && requests("PUT", "api/slots/socks"), "the edit")
+      assert.deepEqual(JSON.parse(edit.body), { kind: "setIngress", ingress: { ...PROXY, port: 1085 } }, "no password sent")
+      assert.equal(edit.ifMatch, '"1"')
+      await dialog.waitFor({ state: "detached" })
+      assert.deepEqual([daemon.slot("socks").ingress.port, daemon.password("socks")], [1085, "s3cret"], "the password it had stays")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a bridge with two addresses is two choices, each with its prefix length, and the one chosen is sent with its subnet in the hint", async () => {
+    daemon.changeHost({ interfaces: [BR0, BR0_2, BR10] })
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Port forward/)
+      const dialog = page.getByRole("dialog", { name: "New port forward" })
+      await dialog.waitFor()
+      await dialog.getByText("Empty allows 192.168.1.0/24.").waitFor()
+      await dialog.getByRole("combobox", { name: "Interface" }).click()
+      const options = page.getByRole("option")
+      assert.deepEqual(await options.allInnerTexts().then((all) => all.map((o) => o.replace(/\s+/g, " ").trim())), ["br0 192.168.1.1/24", "br0 192.168.2.1/24", "br10 10.10.0.1/24"])
+      await page.getByRole("option", { name: "br0 192.168.2.1/24" }).click()
+      await dialog.getByText("Empty allows 192.168.2.0/24.").waitFor()
+      await dialog.getByLabel("Port", { exact: true }).fill("2223")
+      await dialog.getByLabel("Target", { exact: true }).fill("192.168.2.20")
+      await dialog.getByLabel("Target port", { exact: true }).fill("22")
+      await dialog.getByRole("button", { name: "Create", exact: true }).click()
+      const [create] = await until(() => creates().length === 1 && creates(), "the create")
+      assert.deepEqual(JSON.parse(create.body).ingress, { kind: "forward", interface: "br0", address: "192.168.2.1", port: 2223, allow: [], target: "192.168.2.20", targetPort: 22, network: "tcp" })
+      await dialog.waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("a stored listener keeps its address once the host reads another on its bridge, and saves at it", async () => {
+    seedListeners()
+    daemon.changeHost({ interfaces: [BR0_2] })
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "NAS SSH")
+      const choice = dialog.getByRole("combobox", { name: "Interface" })
+      assert.match(await choice.innerText(), /br0\s+192\.168\.1\.1\s+not found/, "its own address, not br0's other one")
+      assert.equal(await dialog.getByText("The gateway no longer has this address").count(), 0, "kept where it is stored")
+      await dialog.getByLabel("Port", { exact: true }).fill("2224")
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      const [edit] = await until(() => edits("nas").length === 1 && edits("nas"), "the edit")
+      assert.deepEqual(JSON.parse(edit.body), { kind: "setIngress", ingress: { ...FORWARD, port: 2224 } }, "at 192.168.1.1 still")
+      await dialog.waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
+
+  test("a proxy under a new username needs a new password, sent with it", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "Laptop proxy")
+      const save = dialog.getByRole("button", { name: "Save", exact: true })
+      assert.equal(await dialog.getByLabel("Password", { exact: true }).getAttribute("placeholder"), "Unchanged")
+      const user = dialog.getByLabel("Username", { exact: true })
+      const removal = dialog.getByText("Saving will remove the username and password.")
+      assert.equal(await removal.count(), 0)
+      await user.fill("")
+      await removal.waitFor()
+      assert.equal(await user.getAttribute("placeholder"), "No sign-in required")
+      assert.equal(edits("socks").length, 0)
+      await user.fill("kids")
+      await removal.waitFor({ state: "detached" })
+      await dialog.getByText("A new username needs a new password.").waitFor()
+      assert.equal(await dialog.getByLabel("Password", { exact: true }).getAttribute("placeholder"), "")
+      assert.equal(await save.isDisabled(), true, "no Save without it")
+      await dialog.getByLabel("Password", { exact: true }).fill("n3w")
+      await save.click()
+      const [edit] = await until(() => edits("socks").length === 1 && edits("socks"), "the edit")
+      assert.deepEqual(JSON.parse(edit.body), { kind: "setIngress", ingress: { ...PROXY, username: "kids", password: "n3w" } })
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(daemon.password("socks"), "n3w")
+    } finally {
+      await close()
+    }
+  })
+
+  test("refuses what the daemon would before sending: a system port, an address for a network, a colon or 256 bytes in a sign-in", async () => {
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Proxy/)
+      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      await dialog.waitFor()
+      const create = dialog.getByRole("button", { name: "Create", exact: true })
+      const field = (label) => dialog.getByLabel(label, { exact: true })
+      await field("Port").fill("80")
+      await dialog.getByText("A port from 1024 to 65535").waitFor()
+      await field("Port").fill("1090")
+      await field("Allowed from").fill("192.168.1.7")
+      await dialog.getByText("192.168.1.7 isn't a network. Use 192.168.1.7/32").waitFor()
+      await field("Allowed from").fill("192.168.1.5/24")
+      await dialog.getByText("192.168.1.5/24 isn't a network. Use 192.168.1.0/24").waitFor()
+      await field("Allowed from").fill("192.168.1.0/25")
+      await field("Username").fill("a:b")
+      await dialog.getByText("No colon or control characters").waitFor()
+      await field("Username").fill("x".repeat(256))
+      await dialog.getByText("At most 255 bytes").waitFor()
+      await field("Username").fill("family")
+      await field("Password").fill("я".repeat(128))
+      await dialog.getByText("At most 255 bytes").waitFor()
+      assert.equal(await create.isDisabled(), true)
+      await field("Password").fill("s3cret")
+      await create.click()
+      const [made] = await until(() => creates().length === 1 && creates(), "the create")
+      assert.deepEqual(JSON.parse(made.body).ingress, { kind: "proxy", ...LAN, port: 1090, allow: ["192.168.1.0/25"], username: "family", password: "s3cret", udp: true })
+    } finally {
+      await close()
+    }
+  })
+
+  test("a forward's target port is any from 1", async () => {
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Port forward/)
+      const dialog = page.getByRole("dialog", { name: "New port forward" })
+      await dialog.waitFor()
+      await dialog.getByLabel("Target port", { exact: true }).fill("0")
+      await dialog.getByText("A port from 1 to 65535").waitFor()
+      await dialog.getByLabel("Target port", { exact: true }).fill("53")
+      assert.equal(await dialog.getByText("A port from 1 to 65535").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+})
+
+/** Where a finger's press lands on a control: its box, widened to the hit area its `tap` gives it under a finger. */
+const hitBox = (control) => control.evaluate((el) => {
+  const box = el.getBoundingClientRect()
+  const after = getComputedStyle(el, "::after")
+  const [w, h] = after.content === "none" ? [box.width, box.height] : [Math.max(box.width, parseFloat(after.width) || 0), Math.max(box.height, parseFloat(after.height) || 0)]
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  return { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2, height: h }
+})
+const overlaps = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
+/** Whether an element's words all show, unclipped, inside `within`. */
+const shows = (el, within) => el.evaluate((node, outer) => {
+  const box = node.getBoundingClientRect()
+  const frame = outer.getBoundingClientRect()
+  return node.scrollWidth <= node.clientWidth + 0.5 && box.left >= frame.left - 0.5 && box.right <= frame.right + 0.5
+}, within)
+
+describe("a listener's protocol at a glance", () => {
+  const LONG = "very-long-hostname-of-a-backup-target.internal.example.com"
+  const seed = () => {
+    const at = (i) => new Date(Date.now() + i * 1000).toISOString()
+    const listener = (id, name, ingress, i) => [id, { ...slotView(id, 1, { name, exit: { kind: "direct" }, ingress }), createdAt: at(i) }]
+    daemon.set({ slots: new Map([
+      listener("socks", "Laptop proxy", PROXY, 1),
+      listener("quiet", "TV proxy", { ...PROXY, port: 1081, username: "", udp: false }, 2),
+      listener("nas", "NAS SSH", FORWARD, 3),
+      listener("dns", "DNS", { ...FORWARD, port: 5353, target: "1.1.1.1", targetPort: 53, network: "udp" }, 4),
+      listener("backup", "Backup", { ...FORWARD, port: 2223, target: LONG, targetPort: 8443, network: "tcp,udp" }, 5),
+    ]), passwords: new Map([["socks", "s3cret"]]) })
+  }
+  const card = (page, id) => page.locator(`[data-tile=${id}]`)
+
+  test("a tile notes its protocol only off its kind's default, quiet beside its copyable address, its target port always in view", async () => {
+    for (const { width, locale, off } of [{ width: 1440, locale: "en-US", off: "UDP off" }, { width: 320, locale: "ru-RU", off: "UDP выкл." }]) {
+      seed()
+      const { page, close } = await openPage("", { width, height: 900, touch: width < 768, locale })
+      try {
+        await card(page, "backup").waitFor()
+        const proxy = card(page, "socks")
+        assert.equal(await proxy.locator("[data-slot=listener-protocol]").count(), 0, "HTTP + SOCKS5 with UDP says nothing")
+        assert.equal(await proxy.locator("[data-slot=listener-target]").count(), 0)
+        assert.equal((await card(page, "quiet").locator("[data-slot=listener-protocol]").innerText()).trim(), off)
+        const target = (id) => card(page, id).locator("[data-slot=listener-target]").textContent()
+        const protocol = (id) => card(page, id).locator("[data-slot=listener-protocol]")
+        assert.equal(await target("nas"), "192.168.1.20:22")
+        assert.equal(await protocol("nas").count(), 0, "TCP is the default")
+        assert.equal(await target("dns"), "1.1.1.1:53")
+        assert.equal(await protocol("dns").innerText(), "UDP")
+        assert.equal(await protocol("backup").innerText(), "TCP + UDP")
+        assert.equal(await target("backup"), LONG + ":8443")
+        const backup = card(page, "backup")
+        const [arrow, destination] = await Promise.all([
+          backup.locator("[data-slot=listener-arrow]").boundingBox(),
+          backup.locator("[data-slot=listener-target]").boundingBox(),
+        ])
+        assert.ok(arrow.x + arrow.width <= destination.x, "a long hostname stays on the far side of the arrow")
+        assert.ok(await shows(backup.locator("[data-slot=listener-target] > :last-child"), await backup.elementHandle()), "a long target keeps its port in view")
+
+        const address = proxy.locator("[data-slot=listener-endpoint] button").first()
+        const exit = proxy.getByRole("combobox").first()
+        const [type, exitType] = await Promise.all([address, exit].map((el) => el.evaluate((n) => [parseFloat(getComputedStyle(n).fontSize), getComputedStyle(n).fontWeight])))
+        assert.ok(type[0] <= exitType[0] && type[1] === "400", `the address is no louder than its Exit: ${type} vs ${exitType}`)
+        assert.equal(await address.innerText(), LAN.address + ":1080")
+
+        if (width < 768) {
+          for (const id of ["socks", "nas", "backup"]) {
+            const c = await hitBox(card(page, id).getByRole("button", { name: /^(Copy|Копировать)/ }))
+            for (const other of await card(page, id).locator("[data-slot=tile-header] button, [role=combobox]").all()) {
+              assert.ok(!overlaps(c, await hitBox(other)), `${id}: Copy's touch area stays clear of ${await other.getAttribute("aria-label")}`)
+            }
+          }
+          assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll")
+        }
+      } finally { await close() }
+    }
+  })
+
+  test("a tile keeps its listening address and target during a save or fault", async () => {
+    seed()
+    daemon.changeSlot("dns", { runtime: { ...daemon.slot("dns").runtime, errorCode: "port_busy" } })
+    const { page, close } = await open("")
+    try {
+      const dns = card(page, "dns")
+      await dns.getByText("Port in use", { exact: true }).waitFor()
+      assert.equal(await dns.locator("[data-slot=listener-target]").textContent(), "1.1.1.1:53")
+      assert.equal(await dns.locator("[data-slot=listener-protocol]").innerText(), "UDP")
+      let release
+      const held = new Promise((done) => { release = done })
+      await page.route("**/api/slots/nas", async (route) => { if (route.request().method() === "PUT") await held; await route.fallback() })
+      const dialog = await settingsOf(page, "NAS SSH")
+      await dialog.getByLabel("Port", { exact: true }).fill("2230")
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      const nas = card(page, "nas")
+      await nas.locator("[data-slot=listener-endpoint]").getByText("Saving…", { exact: true }).waitFor()
+      assert.equal(await nas.locator("[data-slot=listener-target]").count(), 1, "the target stays while saving")
+      release()
+      await dialog.waitFor({ state: "detached" })
+    } finally { await close() }
+  })
+
+  test("at enlarged text the address, interface and ports stay readable on a narrow phone", async () => {
+    seed()
+    const { page, close } = await openPage("", { width: 320, height: 740, touch: true, locale: "ru-RU" })
+    try {
+      await card(page, "nas").waitFor()
+      await page.evaluate(() => { document.documentElement.style.fontSize = "150%" })
+      const forward = card(page, "nas")
+      const [listen, arrow, dest] = await Promise.all([
+        forward.locator("[data-slot=listener-endpoint] button").boundingBox(),
+        forward.locator("[data-slot=listener-arrow]").boundingBox(),
+        forward.locator("[data-slot=listener-target]").boundingBox(),
+      ])
+      assert.ok(listen.y + listen.height <= arrow.y && arrow.y + arrow.height <= dest.y, "addresses stack when they no longer fit")
+      const tileBox = await forward.boundingBox()
+      assert.ok(Math.abs(arrow.x + arrow.width / 2 - tileBox.x - tileBox.width / 2) < 0.6)
+      for (const id of ["nas", "socks"]) {
+        const tile = card(page, id)
+        const address = tile.locator("[data-slot=listener-endpoint] button").first()
+        assert.ok(await address.evaluate((e) => e.scrollWidth <= e.clientWidth), "the listening port stays visible at the end of the address")
+        await tile.locator("[data-slot=listener-settings]").tap()
+        const dialog = page.getByRole("dialog")
+        await dialog.waitFor()
+        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+        assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), "the dialog needs no horizontal scroll")
+        assert.ok(await dialog.locator("[data-slot=select-value]").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), "the chosen interface and its address fit")
+        const title = await dialog.getByRole("heading").evaluate((el) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          return range.getBoundingClientRect().right
+        })
+        const closeButton = dialog.getByRole("button", { name: "Закрыть", exact: true })
+        assert.ok(title <= (await closeButton.boundingBox()).x, "the title stops before Close")
+        if (id === "nas") {
+          const targetPort = dialog.getByLabel("Порт цели", { exact: true })
+          const before = await targetPort.inputValue()
+          await targetPort.fill("65535")
+          const protocols = dialog.getByRole("toolbar", { name: "Протокол" })
+          const udp = protocols.getByRole("button", { name: "UDP" })
+          await udp.tap()
+          assert.equal(await protocols.getByRole("button", { pressed: true }).count(), 2)
+          assert.equal(await targetPort.inputValue(), "65535")
+          assert.ok(await targetPort.evaluate((e) => e.scrollWidth <= e.clientWidth + 1), "all five digits remain visible with both protocols on")
+          assert.ok(!overlaps(await hitBox(udp), await hitBox(protocols.getByRole("button", { name: "TCP" }))), "each protocol has its own touch area")
+          await udp.tap()
+          await targetPort.fill(before)
+        }
+        await closeButton.click()
+        await dialog.waitFor({ state: "detached" })
+      }
+    } finally { await close() }
+  })
+
+  test("two toggles keep at least one protocol, save both in either order and restore them on edit", async () => {
+    seed()
+    const { page, close } = await openPage("")
+    try {
+      const dialog = page.getByRole("dialog")
+      const group = dialog.getByRole("toolbar", { name: "Protocol", exact: true })
+      const tcp = group.getByRole("button", { name: "TCP", exact: true })
+      const udp = group.getByRole("button", { name: "UDP", exact: true })
+      const openDNS = async () => {
+        await card(page, "dns").locator("[data-slot=listener-settings]").click()
+        await tcp.waitFor()
+      }
+      const both = async (a, b) => assert.deepEqual(
+        await group.getByRole("button").evaluateAll((els) => els.map((e) => e.getAttribute("aria-pressed") === "true")), [a, b])
+      const save = async (expected) => {
+        await dialog.getByRole("button", { name: "Save", exact: true }).click()
+        await dialog.waitFor({ state: "detached" })
+        assert.equal(daemon.slot("dns").ingress.network, expected)
+      }
+
+      await openDNS()
+      await both(false, true)
+      await udp.click()
+      await both(false, true)
+      await tcp.click()
+      await both(true, true)
+      await save("tcp,udp")
+      await openDNS()
+      await both(true, true)
+      await tcp.focus()
+      await page.keyboard.press("ArrowRight")
+      await until(() => udp.evaluate((e) => e === document.activeElement), "Right moves focus from TCP to UDP")
+      await page.keyboard.press("Space")
+      await both(true, false)
+      await page.keyboard.press("Escape")
+      await page.getByRole("alertdialog").getByRole("button", { name: "Keep editing" }).click()
+      await until(() => udp.evaluate((e) => e === document.activeElement), "Keep editing returns to UDP")
+      await tcp.click()
+      await both(true, false)
+      await save("tcp")
+      await openDNS()
+      await udp.click()
+      await both(true, true)
+      await save("tcp,udp")
+      await openDNS()
+      await tcp.click()
+      await save("udp")
+    } finally { await close() }
+  })
+
+  test("the UDP toggle joins Port on a proxy, and a forward aligns both port controls edge to edge", async () => {
+    for (const { width, locale, port, targetPort, protocol } of [
+      { width: 1440, locale: "en-US", port: "Port", targetPort: "Target port", protocol: "Protocol" },
+      { width: 390, locale: "en-US", port: "Port", targetPort: "Target port", protocol: "Protocol" },
+      { width: 320, locale: "ru-RU", port: "Порт", targetPort: "Порт цели", protocol: "Протокол" },
+    ]) {
+      seed()
+      const touch = width < 768
+      const { page, close } = await openPage("", { width, height: 800, touch, locale })
+      try {
+        const opened = async (id) => {
+          await card(page, id).locator("[data-slot=listener-settings]").click()
+          const dialog = page.getByRole("dialog")
+          await dialog.waitFor()
+          await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+          return dialog
+        }
+        const proxy = await opened("socks")
+        const udp = proxy.getByRole("button", { name: "UDP", exact: true })
+        assert.match(await udp.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent ?? ""), /SOCKS5/, "the UDP toggle says what it carries")
+        assert.equal(await proxy.getByText(/Both on one TCP port|Оба на одном порту/).count(), 0, "no panel of its own")
+        const portBox = await proxy.getByLabel(port, { exact: true }).boundingBox()
+        const udpBox = await udp.boundingBox()
+        assert.ok(Math.abs(udpBox.x - portBox.x - portBox.width) < 0.5 && Math.abs(udpBox.y - portBox.y) < 0.5 &&
+          Math.abs(udpBox.height - portBox.height) < 0.5, `${width}: UDP and Port share an edge`)
+        assert.equal(await udp.getAttribute("aria-pressed"), "true")
+        assert.ok(udpBox.width >= 44)
+        if (touch) assert.ok(!overlaps(await hitBox(udp), await hitBox(proxy.getByLabel(port, { exact: true }))), "UDP's touch area stays clear of Port")
+        await udp.click()
+        assert.equal(await udp.getAttribute("aria-pressed"), "false")
+        await page.keyboard.press("Escape")
+        const leave = page.getByRole("alertdialog")
+        if (await leave.count()) await leave.getByRole("button").last().click()
+        await proxy.waitFor({ state: "detached" })
+
+        const forward = await opened("dns")
+        const group = forward.getByRole("toolbar", { name: protocol, exact: true })
+        assert.equal(await group.getByRole("button", { name: "UDP", exact: true }).getAttribute("aria-pressed"), "true")
+        const input = forward.getByLabel(targetPort, { exact: true })
+        const [inBox, groupBox] = [await input.boundingBox(), await group.boundingBox()]
+        const listen = await forward.getByLabel(port, { exact: true }).boundingBox()
+        assert.ok(Math.abs(listen.x - inBox.x) < 0.5 && Math.abs(listen.x + listen.width - groupBox.x - groupBox.width) < 0.5,
+          `${width}: Port lines up with Target port including both protocol buttons`)
+        const dialogBox = await forward.boundingBox()
+        assert.ok(groupBox.x + groupBox.width <= dialogBox.x + dialogBox.width && inBox.width >= 60, `${width}: both fit the dialog`)
+        assert.ok(Math.abs(groupBox.x - (inBox.x + inBox.width)) < 0.5 && Math.abs(groupBox.y - inBox.y) < 0.5 && Math.abs(groupBox.height - inBox.height) < 0.5,
+          `${width}: Target port and the protocol buttons share an edge`)
+        if (touch) {
+          const items = await Promise.all((await group.getByRole("button").all()).map(hitBox))
+          for (const item of items) assert.ok(!overlaps(item, await hitBox(input)), "the protocol's touch areas stay clear of Target port")
+        }
+        await input.fill("0")
+        await forward.getByText(/1 .* 65535/).waitFor()
+        assert.equal(await input.getAttribute("aria-invalid"), "true", "the error stays the port's")
+        assert.equal(await forward.evaluate((el) => el.scrollWidth <= el.clientWidth), true, "no sideways scroll in the dialog")
+      } finally { await close() }
+    }
+  })
+})
+
+test("an update keeping Xray warns that the daemon's LAN connections close", async () => {
+  seedListeners()
+  const at = new Date().toISOString()
+  daemon.set({ latest: "v0.2.0", update: { startedAt: at, check: { at, failure: null }, found: { version: "v0.2.0", restartsCore: false }, running: null, pressedAt: null, last: null } })
+  const { page, close } = await open("settings")
+  try {
+    await page.locator("[data-slot=update-line]").getByRole("button", { name: "Update", exact: true }).click()
+    const ask = page.getByRole("alertdialog", { name: "Update to v0.2.0?" })
+    await ask.getByText(/LAN proxy and port forward connections will close/).waitFor()
+    await ask.getByRole("button", { name: "Cancel" }).click()
+    assert.equal(requests("POST", "api/update").length, 0)
+  } finally {
+    await close()
+  }
+})
+
+for (const touch of [false, true]) {
+  test(`Add connection opens matching dialogs with aligned fields (${touch ? "touch" : "mouse"})`, async () => {
+    const { page, close } = await openPage("", { width: touch ? 768 : 1280, height: 900, touch })
+    try {
+      for (const kind of ["Proxy", "Port forward", "VPN Client", "UniFi OS"]) {
+        await chooseConnection(page, kind)
+        const dialog = page.getByRole("dialog")
+        await dialog.waitFor()
+        await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+        const exit = dialog.getByRole("combobox", { name: /^Exit/ })
+        await exit.waitFor()
+        if (kind !== "UniFi OS") {
+          const name = dialog.getByRole("textbox", { name: "Name", exact: true })
+          const aligned = async (left, right) => {
+            const [a, b] = await Promise.all([left.boundingBox(), right.boundingBox()])
+            assert.ok(a.x < b.x && Math.abs(a.y - b.y) < 0.5 && Math.abs(a.height - b.height) < 0.5,
+              `${kind} · ${JSON.stringify([a, b])}`)
+          }
+          await aligned(name, exit)
+          await aligned(dialog.getByText("Name", { exact: true }), dialog.getByText("Exit", { exact: true }))
+          const offered = await name.inputValue()
+          await name.fill("EU")
+          await dialog.getByText("Name in use", { exact: true }).waitFor()
+          await aligned(name, exit)
+          await name.fill(offered)
+        }
+        await dialog.getByRole("button", { name: "Create", exact: true }).waitFor()
+        await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+        await dialog.waitFor({ state: "detached" })
+        await until(() => addConnection(page).evaluate((el) => document.activeElement === el), "focus returns to Add")
+      }
+      assert.equal(creates().length, 0)
+    } finally { await close() }
+  })
+}

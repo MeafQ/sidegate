@@ -1,38 +1,27 @@
-/* The Gateway services exit's own controls, which its Dashboard tile and the board's Add box hold: Turn off, the settings popover
- * with UniFi OS & Network's status and each installed app's box, Restart and Re-apply, and the card that turns it on.
- *
- * Slots: the popover [locked box · "UniFi OS & Network" · status words] [what it carries] [Restart | Re-apply]; then, with any app
- * installed or still taken, [box · app] × n and a write's no answer. The card: [ring · mark · "Gateway services"]; [ExitMenu];
- * with any app installed [locked box · "UniFi OS"] [box · app] × n; a create's no answer; [Cancel] [Create].
- * Variant predicate: an app's box saves at once, without the Exit, so a timed switch holds; one taken but no longer installed stays
- * ticked until it is let go. The card's boxes are a draft Create sends with its Exit.
- * Worst-case fit: the popover's status words go under the name past its 18rem; the card's boxes wrap. */
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+/* UniFi OS settings apply one app at a time. The creation dialog sends the selected apps together with the exit. */
+import { useId, useRef, useState } from "react"
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { Settings2Icon } from "lucide-react"
+import { PowerIcon, Settings2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Tip } from "@/components/card"
-import { BoxMark, BusyButton, DraftActions, NoAnswerRetry, TickBox } from "@/components/commit"
-import { DeleteButton } from "@/components/delete-dialog"
-import { EntityMark } from "@/components/entity"
-import { ExitMenu } from "@/components/exit-menu"
-import { type Read } from "@/components/page"
-import { Quiet, RatingMark, TONE_TEXT } from "@/components/status"
+import { Rows, Tip } from "@/components/card"
+import { useView } from "@/lib/queries"
+import { BoxMark, BusyButton, NoAnswerRetry, TickBox } from "@/components/commit"
+import { ConnectionActions, ConnectionExit, type ConnectionDialogProps } from "@/components/connection-form"
+import { FormDialog } from "@/components/form-dialog"
+import { Quiet, ToneNote, TONE_TEXT } from "@/components/status"
 import { dismiss, say } from "@/components/toast"
-import { showTile } from "@/components/nav"
-import { TILE_BODY, TILE_CARD, TileHeader } from "@/components/slot-board"
+import { heldEnter } from "@/components/tile"
 import { actions, api, GATEWAY_RESTART, signIn } from "@/lib/api"
-import { focusBack, focusLost } from "@/lib/focus"
+import { focusBack } from "@/lib/focus"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
-import type { Exit, GatewayInput, GatewayOn, GatewayScope, ServerView, View } from "@/lib/schema"
-import { appWords, GATEWAY_APPS, GATEWAY_ID, gatewayOn, listedApps, NO_APPS, osWaits, sameExit, turnOffConflict, type GatewayApp } from "@/lib/slots"
+import type { Exit, GatewayInput, GatewayScope, ServerView, View } from "@/lib/schema"
+import { appWords, GATEWAY_APPS, gatewayOf, listedApps, NO_APPS, osWaits, sameExit, siteName, turnOffConflict, type GatewayApp, type GatewayOn } from "@/lib/slots"
 import { ending, unsure } from "@/lib/use-update"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import type { Conflicted, ReadData } from "@/lib/write"
@@ -40,6 +29,11 @@ import { cn } from "@/lib/utils"
 
 /** The Exit the Gateway services exit never takes: bare Block, since its traffic fails open and never drops. */
 export const isBlock = (exit: Exit): boolean => exit.kind === "block"
+
+function SiteRow() {
+  const view = useView()
+  return <Rows lines={[{ name: t("trial.site"), words: siteName(view.data) }]} />
+}
 
 // ───── Turn off ─────
 
@@ -62,13 +56,17 @@ export function TurnOffGateway({ gateway, className }: { gateway: GatewayOn; cla
   }
   return (
     <>
-      <DeleteButton ref={trigger} surface="tile" name={t("gateway.title")} tip={t("gateway.turnOff")} label={t("gateway.turnOff")} disabled={busy} className={className} onDelete={() => { if (!busy) setAsked("open") }} />
+      <Tip lines={[{ words: t("gateway.turnOff") }]}>
+        <Button ref={trigger} size="icon" variant="ghost" aria-label={t("gateway.turnOff")} aria-haspopup="dialog"
+          disabled={busy} className={className} onClick={() => setAsked("open")}><PowerIcon /></Button>
+      </Tip>
       <AlertDialog open={asked !== null} onOpenChange={(open) => { if (!turning) setAsked(open ? "open" : null) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("gateway.turnOffTitle")}</AlertDialogTitle>
             <AlertDialogDescription>{t("gateway.turnOffDesc")}</AlertDialogDescription>
           </AlertDialogHeader>
+          <SiteRow />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={turning}>{t("commit.cancel")}</AlertDialogCancel>
             <BusyButton variant="destructive" busy={turning} onClick={turnOff}>{t("gateway.turnOff")}</BusyButton>
@@ -87,7 +85,7 @@ const RESTARTING_MS = 90_000
 
 /** Waits until the view asks for UniFi OS's restart no more, or `ms` have gone by. */
 function restarted(qc: QueryClient, ms: number): Promise<void> {
-  const done = () => (qc.getQueryData<View>(keys.state)?.gateway.osStatus ?? "restartRequired") !== "restartRequired"
+  const done = () => (qc.getQueryData<View>(keys.state)?.host.osStatus ?? "restartRequired") !== "restartRequired"
   return new Promise((resolve) => {
     if (done()) return resolve()
     const end = () => {
@@ -142,6 +140,7 @@ function RestartOs({ className }: { className?: string }) {
             <AlertDialogTitle>{t("gateway.restartTitle")}</AlertDialogTitle>
             <AlertDialogDescription>{t("gateway.restartDesc")}</AlertDialogDescription>
           </AlertDialogHeader>
+          <SiteRow />
           <AlertDialogFooter>
             <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>
             <Button variant="destructive" onClick={() => { setOpen(false); restart.press() }}>{t("gateway.restart")}</Button>
@@ -183,7 +182,7 @@ export function OsWords({ gateway, className }: { gateway: GatewayOn; className?
 /** An app's box's conflict, read at the version past the one it was pressed over: the app already as asked is agreed; otherwise the
  * box asks again over what is stored now, the rest of its apps as they stand there. */
 const appConflict = (app: GatewayApp, ticked: boolean) => (data: ReadData): Conflicted<GatewayInput> | null => {
-  const now = gatewayOn((data as View).gateway)
+  const now = gatewayOf(data as View)
   if (!now) return null
   if (now.scope[app] === ticked) return { kind: "agreed" }
   const words = (on: boolean) => `${appWords(app)}: ${on ? t("gateway.on") : t("gateway.off")}`
@@ -261,51 +260,29 @@ function startExit(view: View, servers: Map<ServerView["id"], ServerView>): Exit
   return view.groups[0] ? { kind: "group", group: view.groups[0].id } : null
 }
 
-/** A held Enter presses nothing again: one held on Cancel would open the card anew. */
-const heldEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
-
-/** The card that turns the exit on, in the Add box's place and a tile's shape: its hatched header, its Exit, the apps installed
- * as boxes beside UniFi OS, which it always takes, and Cancel and Create. Create sends the Exit and the apps ticked; the card goes
- * with the tile that lands in its place, with Cancel and with Escape. While its create is out it takes no edit and stays. */
-export function NewGatewayCard({ view, servers, list, onClose }: { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onClose: () => void }) {
+export function NewGatewayDialog({ view, servers, list, onClose }: ConnectionDialogProps) {
   const write = useControlOwningNoAnswer(actions.gateway, "create")
   const creating = isPending(write.phase)
   const [start] = useState(() => startExit(view, servers))
   const [exit, setExit] = useState(start)
   const [scope, setScope] = useState<GatewayScope>(NO_APPS)
   const moved = exit === null || start === null ? exit !== start : !sameExit(exit, start)
-  useUnsaved(moved || GATEWAY_APPS.some((app) => scope[app]))
-  const installed = GATEWAY_APPS.filter((app) => view.gateway.available[app])
+  const dirty = moved || GATEWAY_APPS.some((app) => scope[app])
+  useUnsaved(dirty)
+  const installed = GATEWAY_APPS.filter((app) => view.host.available[app])
   const id = useId()
-  /* The card takes the keys from the press that opened it, which is gone, so its Escape is heard. */
-  const card = useRef<HTMLDivElement>(null)
-  useEffect(() => card.current?.focus(), [])
-  /* The tile that lands in the card's place takes the keys, unless something else has them. */
-  const pressedAt = useRef<number | null>(null)
-  const landed = useRef(false)
-  useLayoutEffect(() => { landed.current = pressedAt.current !== null && write.landings > pressedAt.current })
-  useLayoutEffect(() => () => { if (landed.current) requestAnimationFrame(() => { if (focusLost()) showTile(GATEWAY_ID) }) }, [])
   const create = () => {
     if (creating || exit === null) return
-    pressedAt.current = write.landings
     write.press({ enabled: true, exit, scope }, { what: t("gateway.title"), precondition: { kind: "create" } })
   }
-  /* The Exit menu is the card's by React's tree alone, so its keys come here too: its Escape closes the menu. */
-  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    if (!(e.target instanceof Node && e.currentTarget.contains(e.target))) return
-    heldEnter(e)
-    if (e.key === "Escape" && !creating) onClose()
-  }
   return (
-    <Card ref={card} size="sm" tabIndex={-1} className={cn(TILE_CARD, "min-w-0 outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring")} role="group" aria-label={t("gateway.new")} data-control={actions.gateway.control} onKeyDown={onKeyDown}>
-      <TileHeader band="hatched">
-        <RatingMark rating="none" />
-        <EntityMark kind="gateway" />
-        <span className="min-w-0 truncate font-medium">{t("gateway.title")}</span>
-      </TileHeader>
-      <div className={TILE_BODY}>
-        <ExitMenu value={exit} onChange={setExit} allowRoute exclude={isBlock} routes={view.routes} lists={view.lists} slots={view.slots} busy={creating}
-          groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={t("delete.exitOf", { name: t("gateway.title") })} className="w-full" />
+    <FormDialog givesBack={false} title={t("gateway.new")} description={t("gateway.core.desc")} className="scroll-pb-20"
+      held={creating} dirty={dirty} kept={creating || noAnswer(write.phase)} onClose={onClose}>
+      <div data-control={actions.gateway.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
+        <SiteRow />
+        <ConnectionExit view={view} servers={servers} list={list} busy={creating} exit={exit} onExit={setExit} exclude={isBlock} />
+        {/* The first Exit has nothing a trial could return to: what keeps the owner in is a way to this page that UniFi's cloud doesn't carry. */}
+        <ToneNote tone="warn" data-slot="trial-first-setup" className="items-start [&>svg]:mt-0.5">{t("trial.firstSetup")}</ToneNote>
         {installed.length > 0 && (
           <div role="group" aria-label={t("gateway.apps")} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="flex items-center gap-1.5 text-muted-foreground"><span className="flex opacity-50"><BoxMark ticked /></span>{t("gateway.os")}</span>
@@ -318,9 +295,8 @@ export function NewGatewayCard({ view, servers, list, onClose }: { view: View; s
           </div>
         )}
         {noAnswer(write.phase) && <NoAnswerRetry status={write.failedWith} onRetry={write.retry} />}
-        <DraftActions size="sm" busy={creating} slow={creating && write.slow} canSave={exit !== null} discardLabel={t("commit.cancel")} saveLabel={t("commit.create")}
-          onDiscard={onClose} onSave={create} className="mt-auto min-h-6 self-end" />
+        <ConnectionActions busy={creating} slow={creating && write.slow} canSave={exit !== null} onSave={create} />
       </div>
-    </Card>
+    </FormDialog>
   )
 }

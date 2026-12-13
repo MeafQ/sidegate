@@ -5,11 +5,11 @@
  * Variant predicate: none of its own; `name` names the draft when the caller knows it, and where the focus goes on close is the
  * caller's (`onCloseAutoFocus`, `back`).
  * Worst-case fit: a long name wraps anywhere in the title; on a phone the buttons stack, Keep editing first. */
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type FocusEventHandler } from "react"
 import { useBlocker, type Blocker, type Location } from "react-router"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { focusQuietly, usable } from "@/lib/focus"
+import { focusBack, focusQuietly, usable } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 
 /** The one ask before unsaved changes go, naming what they are to where the caller knows it, in the same words wherever they are: Keep editing, the safe way, first on a phone as on a
@@ -33,8 +33,25 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
   )
 }
 
-/** A control of the editor's form a leave called off goes back to: the name's field, a picker, a choice, a rule's own button, Add rule. */
-export const EDITOR_FIELD = "input, textarea, [role=combobox], [role=radio], [data-part], [data-add-rule]"
+/** Fields and choices to resume after Keep editing, including Radix toggles and the route editor's buttons. */
+const EDITOR_FIELD = "input:not([type=hidden]), textarea, select, [role=combobox], [role=radio], [role=checkbox], [role=switch], button[aria-pressed], [data-part], [data-add-rule]"
+
+/** Each open form remembers its own field even if the reader visits a different form before trying to close this one. */
+export function useEditorFocus() {
+  const last = useRef<HTMLElement | null>(null)
+  const onFocus: FocusEventHandler = (e) => {
+    if (e.target instanceof HTMLElement && e.target.matches(EDITOR_FIELD)) last.current = e.target
+  }
+  const resume = (e: Event, root?: HTMLElement | null) => {
+    const field = usable(last.current) ? last.current : root?.querySelector<HTMLElement>(EDITOR_FIELD)
+    if (!usable(field)) return
+    e.preventDefault()
+    focusBack(field)
+  }
+  return { onFocus, resume }
+}
+/** A dialog over the page, whose draft the leave asks about and whose focus trap the keys stay in. */
+const DIALOG = "[data-slot=dialog-content]"
 const firstPicker = () => [...document.querySelectorAll<HTMLElement>("[data-slot=main] [role=combobox]")].find(usable)
 
 /** Once a leave has gone, the page it went to has its heading take the focus that went with the editor, so it never drops to the
@@ -53,14 +70,18 @@ function focusLanding(from: string) {
 }
 
 /** Asks before a blocked leave drops the draft. Discard drops it and goes on, the page it lands on taking the focus; Keep editing closes
- * the ask and stays, focus going back to the editor's control it was last in, or else its first picker, or else what `back` finds. */
+ * the ask and stays, focus going back to the editor's control it was last in, or else its first picker, or else what `back` finds;
+ * over a dialog's draft, to that dialog's field it was last in, or else its first, inside the dialog that traps the keys. */
 export function LeaveDialog({ open, name, blocker, back, onDiscard }: { open: boolean; name?: string; blocker: Blocker; back: () => HTMLElement | null; onDiscard: () => void }) {
   const last = useRef<HTMLElement | null>(null)
+  const lastInDialog = useRef<HTMLElement | null>(null)
   const leaving = useRef(false)
   useEffect(() => {
     const heard = (e: FocusEvent) => {
       const el = e.target
-      if (el instanceof HTMLElement && el.matches(EDITOR_FIELD) && el.closest("[data-slot=main]") && !el.closest("[role=dialog], [role=alertdialog]")) last.current = el
+      if (!(el instanceof HTMLElement) || !el.matches(EDITOR_FIELD)) return
+      if (el.closest(DIALOG)) lastInDialog.current = el
+      else if (el.closest("[data-slot=main]") && !el.closest("[role=dialog], [role=alertdialog]")) last.current = el
     }
     document.addEventListener("focusin", heard)
     return () => document.removeEventListener("focusin", heard)
@@ -74,7 +95,10 @@ export function LeaveDialog({ open, name, blocker, back, onDiscard }: { open: bo
   }
   const backToEditor = (e: Event) => {
     if (leaving.current) return void e.preventDefault()
-    const to = [last.current, firstPicker(), back()].find(usable)
+    const dialog = document.querySelector<HTMLElement>(DIALOG)
+    const to = dialog
+      ? [lastInDialog.current, dialog.querySelector<HTMLElement>(EDITOR_FIELD)].find((el) => el && dialog.contains(el) && usable(el))
+      : [last.current, firstPicker(), back()].find(usable)
     if (!to) return
     e.preventDefault()
     to.focus()

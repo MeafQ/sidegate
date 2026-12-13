@@ -17,7 +17,7 @@ import (
 // The Gateway services exit is the host slot: it takes the gateway's own traffic, by UniFi OS's and
 // Network's users and unifi-core's group, and the users of the apps its scope names, through the core like a VPN Client's slot, and its row is in state's slots
 // exactly while it is on. It has no UniFi VPN Client, keys or tunnel, takes none of UniFi's VPN Client
-// slots, and is never in View.slots. Wherever a slot is named, in an owner, a route or an event, its ID
+// slots, and appears in View.slots while enabled. Wherever a slot is named, in an owner, a route or an event, its ID
 // is hostSlotID, which no VPN Client's slot may take.
 const (
 	hostSlotID   domain.SlotID = "gateway"
@@ -52,7 +52,7 @@ type PutGateway struct {
 }
 
 // EditGateway is one owner edit of the exit's Exit at version Expected: a switch for good or for a hold,
-// a keep of a timed switch, or a return now. It has no name to change.
+// a trial, a keep of a timed switch or trial, or a return now. It has no name to change.
 type EditGateway struct {
 	Request  domain.RequestID
 	Expected domain.IntentRevision
@@ -171,6 +171,8 @@ func (cmd EditGateway) perform(c *controller, s *stage) error {
 		return stale(uint64(row.Slot.Version))
 	case cmd.Edit.kind == editRename:
 		return refuse(KindValidation, RefusedMalformed, "The Gateway services exit has no name to change.")
+	case cmd.Edit.kind == editTry && c.host.osStatus(true) != osActive:
+		return refuse(KindConflict, RefusedTrialConflict, "A trial needs UniFi OS running through the Gateway services exit.")
 	}
 	intent, err := cmd.Edit.next(row.Slot.Intent, s.now)
 	if err != nil {
@@ -179,7 +181,13 @@ func (cmd EditGateway) perform(c *controller, s *stage) error {
 	if err := admitHostExit(intent.Exit()); err != nil {
 		return err
 	}
-	return c.edit(s, row, intent)
+	if err := c.edit(s, row, intent); err != nil {
+		return err
+	}
+	if cmd.Edit.kind == editTry {
+		c.startTrial(s, intent)
+	}
+	return nil
 }
 
 // enableGateway makes the host slot's row on exit, taking scope. Its version goes on from the last row
@@ -309,12 +317,6 @@ func (c *controller) gatewayView(row slotRow, on bool, seen hostInspection, owne
 	return view
 }
 
-// publishedGateway is the exit as the view publishes it.
-func (c *controller) publishedGateway(now time.Time) GatewayView {
-	row, on := c.gateway()
-	return c.gatewayView(row, on, c.host, c.state.owners, c.reportOf(hostSlotID), now, c.world)
-}
-
 // sawHost takes a read of the apps and unifi-core, and publishes one that changes the view.
 func (c *controller) sawHost(seen hostInspection) {
 	if seen == c.host {
@@ -364,7 +366,7 @@ func parsePutGateway(r *http.Request, body []byte) (PutGateway, *Answer) {
 	return cmd, nil
 }
 
-// parseEditGateway reads one SlotEdit of the exit under If-Match: a setExit, a keep or a revertNow.
+// parseEditGateway reads one SlotEdit of the exit under If-Match: a setExit, a tryExit, a keep or a revertNow.
 func parseEditGateway(r *http.Request, body []byte) (Command, *Answer) {
 	expected, refused := precondition(r)
 	if refused != nil {
@@ -377,11 +379,11 @@ func parseEditGateway(r *http.Request, body []byte) (Command, *Answer) {
 	if dto.Kind == "rename" {
 		return nil, invalid(RefusedMalformed, "The Gateway services exit has no name to change.")
 	}
-	edit, refused := dto.admit()
+	edit, refused := dto.admitGateway()
 	if refused != nil {
 		return nil, refused
 	}
-	if edit.kind == editSetExit {
+	if edit.kind == editSetExit || edit.kind == editTry {
 		if err := admitHostExit(edit.exit); err != nil {
 			return nil, admission(err)
 		}
@@ -447,7 +449,7 @@ func (w *web) putGateway() http.Handler {
 func (a *App) settleDropIn(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, hostWriteLimit)
 	defer cancel()
-	if !a.Snapshot().Gateway.Enabled {
+	if !a.Snapshot().gatewayEnabled() {
 		if err := a.dropIn.remove(ctx); err != nil {
 			log.Printf("gateway: removing unifi-core's drop-in: %v", err)
 		}
@@ -460,8 +462,8 @@ func (a *App) settleDropIn(ctx context.Context) {
 // It answers before unifi-core goes down.
 func (w *web) restartOS(r *http.Request, _ []byte) (any, *Answer) {
 	a := w.app
-	switch g := a.Snapshot().Gateway; {
-	case !g.Enabled || g.OSStatus == osInactive:
+	switch v := a.Snapshot(); {
+	case !v.gatewayEnabled() || v.Host.OSStatus == osInactive:
 		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedOSTierOff, "The Gateway services exit doesn't take UniFi OS.")
 	case !a.dropIn.inForce(r.Context()):
 		return nil, webRefusal(http.StatusConflict, string(KindConflict), RefusedDropInMissing, "unifi-core's drop-in isn't in place and loaded. Re-apply Gateway services to put it back.")

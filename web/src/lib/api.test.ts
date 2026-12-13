@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test"
 import { z } from "zod"
+import type { ApiTransport, FeedEvents } from "./transport.ts"
 import type { Answer, Write } from "./write.ts"
 
 type Transport = {
@@ -8,10 +9,14 @@ type Transport = {
   session: () => Promise<void>
   read: <T>(schema: z.ZodType<T>, path: string) => Promise<T>
 }
+type Feed = { close: () => void; reconnect: () => void; wake: () => void }
+type FeedApi = { api: { events: (handlers: { change: (event: unknown) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }) => Feed } }
 
 const { pageModules } = await import(new URL("../../tests/page-modules.mjs", import.meta.url).href)
 let close: () => Promise<void>
 let transport: Transport
+let installTransport: (next: ApiTransport) => () => void
+let presses: { ending: (id: string, what: string, error: unknown) => { why: string; button: { word: string } | null }; unsure: (error: unknown) => boolean }
 
 type Sent = { url: string; method: string; headers: Record<string, string>; body: string | null }
 let sent: Sent[] = []
@@ -19,8 +24,10 @@ let answer: (sent: Sent, signal: AbortSignal | null) => Promise<Response>
 let token = "t1"
 
 before(async () => {
-  const loaded = await pageModules("/src/lib/api.ts")
+  const loaded = await pageModules("/src/lib/api.ts", "/src/lib/transport.ts", "/src/lib/use-update.ts")
   transport = loaded.modules[0]
+  installTransport = loaded.modules[1].installTransport
+  presses = loaded.modules[2]
   close = loaded.close
 })
 after(() => close())
@@ -38,7 +45,7 @@ beforeEach(() => {
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => () => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } }))
 const html = (status: number) => () => Promise.resolve(new Response("<h1>no</h1>", { status, headers: { "Content-Type": "text/html" } }))
-const tick: Write<unknown> = { key: "k1", method: "PUT", path: "api/groups/eu/ticked/l-ams", bytes: '{"ticked":true}', precondition: null, made: null, pressed: { ticked: true }, edits: new Map() }
+const tick: Write<unknown> = { key: "k1", method: "PUT", path: "model/boxes/l-ams", bytes: '{"ticked":true}', precondition: null, made: null, pressed: { ticked: true }, edits: new Map() }
 const Ticked = z.strictObject({ ticked: z.boolean() })
 const once = (write: Write<unknown> = tick, heal = false) => transport.attempt(write, Ticked, heal, new AbortController().signal)
 
@@ -205,5 +212,138 @@ describe("a read", () => {
   test("that answers in time lands", async () => {
     answer = json(200, { revision: 3 })
     assert.deepEqual(await transport.read(z.object({ revision: z.number() }), "api/state"), { revision: 3 })
+  })
+})
+
+describe("a bare press's failure, as its toast says it", () => {
+  const restart = () => (transport as unknown as { api: { restartGatewayOs: () => Promise<unknown> } }).api.restartGatewayOs()
+  const failed = async () => {
+    const error = await restart().then(() => assert.fail("the press landed"), (e: unknown) => e)
+    const said = presses.ending("gateway-restart", "Restart UniFi OS", error)
+    return { why: said.why, button: said.button?.word ?? null, unsure: presses.unsure(error) }
+  }
+  const cases: [string, () => Promise<Response>, { why: string; button: string | null; unsure: boolean }][] = [
+    ["nginx's 503 is its status, and may have been done", html(503), { why: "HTTP 503", button: null, unsure: true }],
+    ["the daemon's own 503 is its status, and may have been done", json(503, { kind: "retryable", reason: "busy", message: "The gateway is busy. Try again." }), { why: "HTTP 503", button: null, unsure: true }],
+    ["a 200 that isn't the page's schema says the page is out of date, and may have been done", json(200, { bad: true }), { why: "page out of date", button: null, unsure: true }],
+    ["a 200 that isn't JSON says the page is out of date", () => Promise.resolve(new Response("<h1>ok</h1>", { status: 200 })), { why: "page out of date", button: null, unsure: true }],
+    ["no connection is a gateway not answering, and may have been done", () => Promise.reject(new TypeError("fetch failed")), { why: "gateway not answering", button: null, unsure: true }],
+    ["the daemon's refusal is its reason's words", json(409, { kind: "conflict", reason: "slotsFull", message: "No room for another connection." }), { why: "connection limit reached", button: null, unsure: false }],
+    ["a refusal with no body the page knows is its status", html(404), { why: "HTTP 404", button: null, unsure: false }],
+    ["UniFi's 401 is a session expired, with Sign in", html(401), { why: "session expired", button: "Sign in", unsure: false }],
+    ["UniFi's 403, twice, is UniFi refused, with Sign in", html(403), { why: "UniFi refused", button: "Sign in", unsure: false }],
+  ]
+  for (const [name, respond, expected] of cases) {
+    test(name, async () => {
+      const errors = mock.method(console, "error", () => {})
+      answer = respond
+      assert.deepEqual(await failed(), expected)
+      errors.mock.restore()
+    })
+  }
+
+  test("with no answer by its limit is timed out, and may have been done", async () => {
+    await transport.session()
+    mock.timers.enable({ apis: ["setTimeout"] })
+    try {
+      answer = (_, signal) => new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))
+      const outcome = failed()
+      await new Promise((r) => setImmediate(r))
+      mock.timers.tick(10_000)
+      assert.deepEqual(await outcome, { why: "timed out", button: null, unsure: true })
+    } finally {
+      mock.timers.reset()
+    }
+  })
+})
+
+describe("the change feed", () => {
+  type Stream = { url: string; on: FeedEvents; closed: boolean }
+  let streams: Stream[]
+  let sessionStatus: number
+  let seen: string[]
+  let dispose: () => void
+  const flush = () => new Promise((r) => setImmediate(r))
+  const change = { id: "c1", at: "2026-01-01T00:00:00Z", revision: 4, kind: "slot", slot: null, source: null, resync: false }
+
+  beforeEach(() => {
+    mock.timers.enable({ apis: ["setTimeout"] })
+    streams = []
+    sessionStatus = 200
+    seen = []
+    /* The page's whole feed, its session probe included, goes over the installed transport and never the browser's fetch. */
+    dispose = installTransport({
+      fetch: async (url, req) => {
+        seen.push(`${req.method} ${url}`)
+        return new Response("{}", { status: sessionStatus })
+      },
+      events: (url, on) => {
+        const stream: Stream = { url, on, closed: false }
+        streams.push(stream)
+        return { close: () => { stream.closed = true } }
+      },
+    })
+  })
+  afterEach(() => {
+    dispose()
+    mock.timers.reset()
+    assert.deepEqual(sent, [], "nothing reached the browser's fetch")
+  })
+
+  const subscribe = () => (transport as unknown as FeedApi).api.events({
+    change: (event) => seen.push(`change ${(event as { id: string }).id}`),
+    lost: () => seen.push("lost"),
+    signedOut: (status) => seen.push(`signedOut ${status}`),
+    resync: () => seen.push("resync"),
+  })
+
+  test("reads changes, reopens at once after an open stream fails, then backs off, and wakes early", async () => {
+    const feed = subscribe()
+    assert.equal(streams[0].url, "/api/events")
+    streams[0].on.open()
+    streams[0].on.message("not json")
+    streams[0].on.message(JSON.stringify(change))
+    assert.deepEqual(seen, ["change c1"], "a malformed frame is dropped")
+
+    streams[0].on.error()
+    await flush()
+    assert.equal(streams.length, 2, "reopened at once")
+    streams[1].on.open()
+    feed.reconnect()
+    assert.deepEqual(seen.slice(1), ["lost", "GET /api/session", "resync", "resync"], "an open after a failure resyncs, as a reconnect does while up")
+
+    streams[1].on.error()
+    await flush()
+    assert.equal(streams.length, 2, "the second failure waits")
+    mock.timers.tick(999)
+    assert.equal(streams.length, 2)
+    feed.wake()
+    assert.equal(streams.length, 3, "a wake tries at once")
+    feed.wake()
+    assert.equal(streams.length, 3, "one opening stays as it is")
+
+    feed.close()
+    assert.equal(streams[2].closed, true)
+    mock.timers.tick(60_000)
+    assert.equal(streams.length, 3)
+  })
+
+  test("a failure whose session check is refused signs out and stops reopening", async () => {
+    const feed = subscribe()
+    streams[0].on.open()
+    sessionStatus = 401
+    streams[0].on.error()
+    await flush()
+    assert.equal(streams.length, 2)
+    assert.equal(streams[1].closed, true, "the reopened stream is closed")
+    assert.deepEqual(seen, ["lost", "GET /api/session", "signedOut 401"])
+    mock.timers.tick(60_000)
+    assert.equal(streams.length, 2)
+
+    sessionStatus = 200
+    feed.wake()
+    await flush()
+    assert.equal(streams.length, 3, "a wake that finds the session back reopens")
+    feed.close()
   })
 })

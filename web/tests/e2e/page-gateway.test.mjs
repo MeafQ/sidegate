@@ -1,10 +1,10 @@
-// The page end to end against the fake daemon: the Gateway services exit, turned on from the board's Add box, pinned on the
+// The page end to end against the fake daemon: the Gateway services exit, turned on from the board's Add menu, pinned on the
 // Dashboard apart from the VPN Clients, its Exit any but Block for good or a while, its apps saved from its settings without its
 // Exit, UniFi OS's restart and drop-in on its tile, a delete that repoints it, and Turn off.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, slotView } from "./fake-daemon.mjs"
-import { addSlot, board, daemon, open as openPage, opened, requests, servePage, tile, toast, until } from "./page-harness.mjs"
+import { gatewayRow, groupView } from "./fake-daemon.mjs"
+import { addConnection, board, connectionKind, daemon, open as openPage, opened, requests, servePage, tile, toast, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -19,12 +19,12 @@ const DIRECT = { kind: "direct" }
 const NONE = { protect: false, drive: false, access: false, talk: false, connect: false }
 /** The exit on `exit`, taking `scope`, with the gateway's apps, drop-in and restart as `host` says. */
 const seedGateway = ({ exit = AURORA, scope = NONE, revert = null, ...host } = {}) =>
-  daemon.setGateway({ row: { ...slotView("gateway", 1, { name: TITLE, exit, revert }), scope }, ...host })
+  daemon.setGateway({ row: gatewayRow(1, exit, scope, { name: TITLE, revert }), ...host })
 
 const gatewayTile = (page) => tile(page, TITLE)
 const exitOf = (page) => gatewayTile(page).getByRole("combobox", { name: `Exit of ${TITLE}` })
-const addGateway = (page) => board(page).getByRole("button", { name: "Add UniFi OS client", exact: true })
-const newCard = (page) => board(page).getByRole("group", { name: "New UniFi OS client", exact: true })
+const addGateway = (page) => connectionKind(page, /UniFi OS/)
+const newDialog = (page) => page.getByRole("dialog", { name: "New UniFi OS client", exact: true })
 const settingsOf = async (page) => {
   await gatewayTile(page).getByRole("button", { name: "UniFi OS settings", exact: true }).click()
   const popover = page.locator("[data-slot=gateway-settings]")
@@ -32,8 +32,8 @@ const settingsOf = async (page) => {
   return popover
 }
 const line = (page) => gatewayTile(page).locator("[data-slot=slot-line]")
-const puts = () => requests("PUT", "api/gateway")
-const patches = () => requests("PATCH", "api/gateway").map((r) => JSON.parse(r.body))
+const puts = () => requests("PUT", "api/slots/gateway")
+const patches = () => requests("PATCH", "api/slots/gateway").map((r) => JSON.parse(r.body))
 const options = (menu) => menu.locator("[cmdk-item]").evaluateAll((items) => items.map((i) => i.getAttribute("data-value")))
 
 /** Opens the tile's Exit menu, picks a hold unless Always, and picks `value`. */
@@ -47,21 +47,38 @@ async function pick(page, value, hold = "Always") {
 }
 
 describe("Gateway services", () => {
-  test("at UniFi's limit the Add box offers Gateway services alone; its card turns it on with an Exit and an app, pinned first, and the box goes", async () => {
+  test("at 150% on a phone the edge of UniFi OS settings opens settings, never Turn off", async () => {
+    seedGateway()
+    const { page, close } = await openPage("", { width: 390, height: 844, touch: true })
+    try {
+      await page.evaluate(() => { document.documentElement.style.fontSize = "150%" })
+      const settings = gatewayTile(page).getByRole("button", { name: "UniFi OS settings", exact: true })
+      await settings.waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const edge = await settings.evaluate((el) => ({ x: el.clientWidth - 2, y: el.clientHeight / 2 }))
+      await settings.tap({ position: edge })
+      await page.locator("[data-slot=gateway-settings]").waitFor()
+      assert.equal(await page.getByRole("alertdialog").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("at UniFi's limit Add still offers Gateway services, which can be turned on once and is pinned first", async () => {
     daemon.set({ vpnClients: { known: true, limit: 8, foreign: Array.from({ length: 7 }, (_, i) => ({ id: `n${i}`, name: `Office ${i}`, enabled: true })) } })
     const { page, close } = await open("")
     try {
-      await addGateway(page).waitFor()
-      assert.equal(await addSlot(page).count(), 0, "seven of UniFi's and EU fill its eight")
-      await page.getByText("8 of 8", { exact: false }).waitFor()
+      await addConnection(page).click()
+      assert.equal(await connectionKind(page, /VPN Client/).isDisabled(), true, "seven of UniFi's and EU fill its eight")
+      await page.getByRole("menu").getByText(/8 of 8/).first().waitFor()
       await addGateway(page).click()
-      const card = newCard(page)
-      await card.waitFor()
-      assert.match(await card.innerText(), /UniFi OS/)
-      assert.equal(await card.getByRole("checkbox", { name: "Protect" }).getAttribute("aria-checked"), "false", "no app until ticked")
-      assert.equal(await card.getByRole("checkbox", { name: "Access" }).count(), 1)
-      assert.equal(await card.getByRole("checkbox", { name: "Drive" }).count(), 0, "only the apps installed")
-      await card.getByRole("combobox", { name: `Exit of ${TITLE}` }).click()
+      const dialog = newDialog(page)
+      await dialog.waitFor()
+      assert.match(await dialog.innerText(), /UniFi OS/)
+      assert.equal(await dialog.getByRole("checkbox", { name: "Protect" }).getAttribute("aria-checked"), "false", "no app until ticked")
+      assert.equal(await dialog.getByRole("checkbox", { name: "Access" }).count(), 1)
+      assert.equal(await dialog.getByRole("checkbox", { name: "Drive" }).count(), 0, "only the apps installed")
+      await dialog.getByRole("combobox", { name: "Exit", exact: true }).click()
       const menu = opened(page)
       await menu.locator("[cmdk-list]").waitFor()
       const offered = await options(menu)
@@ -69,17 +86,19 @@ describe("Gateway services", () => {
       assert.ok(!offered.includes("block"), "never bare Block")
       await menu.locator('[cmdk-item][data-value="group:all-aurora"]').click()
       await menu.waitFor({ state: "detached" })
-      await card.getByRole("checkbox", { name: "Protect" }).click()
-      await card.getByRole("button", { name: "Create", exact: true }).click()
+      await dialog.getByRole("checkbox", { name: "Protect" }).click()
+      await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await gatewayTile(page).waitFor()
       const [on] = puts()
       assert.equal(on.ifNoneMatch, "*")
       assert.deepEqual(JSON.parse(on.body), { enabled: true, exit: AURORA, scope: { ...NONE, protect: true } })
 
-      const tiles = board(page).locator(":scope > li > [role=group]")
+      const tiles = board(page).locator("ul > li > [role=group]")
       assert.equal(await tiles.first().getAttribute("aria-label"), TITLE, "pinned first")
-      await newCard(page).waitFor({ state: "detached" })
-      assert.equal(await addGateway(page).count(), 0, "on, nothing is left to add")
+      await newDialog(page).waitFor({ state: "detached" })
+      await addConnection(page).click()
+      assert.equal(await addGateway(page).isDisabled(), true, "cannot create a second UniFi OS connection")
+      await page.keyboard.press("Escape")
       await line(page).getByText("Restart required", { exact: true }).waitFor()
       assert.doesNotMatch(await gatewayTile(page).innerText(), /VPN Client|Unrouted|wgclt|Re-apply/, "UniFi OS routed, its restart owed")
       assert.equal(await gatewayTile(page).getByRole("button", { name: /^Delete|^Rename/ }).count(), 0, "no delete, no name to change")
@@ -88,21 +107,22 @@ describe("Gateway services", () => {
     }
   })
 
-  test("with room for a client the Add box holds both; Escape takes the card back, and a gateway with no app installed lists none", async () => {
+  test("with room for a client the Add menu offers both; Escape closes the dialog, and a gateway with no app installed lists none", async () => {
     daemon.setGateway({ available: NONE })
     const { page, close } = await open("")
     try {
-      await addSlot(page).waitFor()
+      await addConnection(page).click()
+      assert.equal(await connectionKind(page, /VPN Client/).isEnabled(), true)
       await addGateway(page).click()
-      const card = newCard(page)
-      await card.waitFor()
-      assert.equal(await card.getByRole("checkbox").count(), 0, "no app row")
-      assert.doesNotMatch(await card.innerText(), /Protect|Drive/)
+      const dialog = newDialog(page)
+      await dialog.waitFor()
+      assert.equal(await dialog.getByRole("checkbox").count(), 0, "no app row")
+      assert.doesNotMatch(await dialog.innerText(), /Protect|Drive/)
       await page.keyboard.press("Escape")
-      await card.waitFor({ state: "detached" })
-      await until(async () => await addGateway(page).evaluate((el) => el === document.activeElement), "the keys back on the strip")
+      await dialog.waitFor({ state: "detached" })
+      await until(async () => await addConnection(page).evaluate((el) => el === document.activeElement), "focus back on Add connection")
       assert.equal(puts().length, 0, "nothing sent")
-      await addSlot(page).waitFor()
+      await addConnection(page).waitFor()
     } finally {
       await close()
     }
@@ -150,7 +170,7 @@ describe("Gateway services", () => {
         [["Protect", "false"], ["Drive", "true"], ["Access", "false"]], "installed, and Drive still taken")
 
       await popover.getByRole("checkbox", { name: "Access" }).click()
-      await until(() => daemon.gateway().row.scope.access, "Access saved")
+      await until(() => daemon.gateway().row.ingress.scope.access, "Access saved")
       const [save] = puts()
       assert.equal(save.ifMatch, '"1"')
       assert.deepEqual(JSON.parse(save.body), { enabled: true, scope: { ...NONE, drive: true, access: true } }, "no Exit")
@@ -158,7 +178,7 @@ describe("Gateway services", () => {
 
       await until(async () => (await popover.getByRole("checkbox", { name: "Access" }).getAttribute("aria-checked")) === "true", "Access ticked")
       await popover.getByRole("checkbox", { name: "Drive" }).click()
-      await until(() => daemon.gateway().row.scope.drive === false, "Drive let go")
+      await until(() => daemon.gateway().row.ingress.scope.drive === false, "Drive let go")
       await popover.getByRole("checkbox", { name: "Drive" }).waitFor({ state: "detached" })
       await gatewayTile(page).locator("[data-slot=timer-segment]").waitFor()
     } finally {
@@ -172,7 +192,7 @@ describe("Gateway services", () => {
     try {
       let down = true
       const lost = []
-      await page.route("**/api/gateway", (r) => {
+      await page.route("**/api/slots/gateway", (r) => {
         if (r.request().method() !== "PUT" || !down) return r.continue()
         lost.push(r.request().headers()["idempotency-key"])
         return r.abort()
@@ -191,7 +211,7 @@ describe("Gateway services", () => {
       await said.waitFor()
       down = false
       await said.getByRole("button", { name: "Retry" }).click()
-      await until(() => daemon.gateway().row.scope.access, "Access saved by the toast's Retry")
+      await until(() => daemon.gateway().row.ingress.scope.access, "Access saved by the toast's Retry")
       assert.deepEqual(puts().map((r) => r.idempotencyKey), [lost[0]], "Retry sends the same write under its key")
     } finally {
       await close()
@@ -208,12 +228,12 @@ describe("Gateway services", () => {
       const dialog = page.getByRole("alertdialog")
       assert.match(await dialog.innerText(), /Restart UniFi OS\?/)
       assert.match(await dialog.innerText(), /15–30 seconds/)
-      assert.equal(requests("POST", "api/gateway/restart-os").length, 0, "asks first")
+      assert.equal(requests("POST", "api/host/restart-os").length, 0, "asks first")
       await dialog.getByRole("button", { name: "Restart", exact: true }).click()
       await toast(page, "Restart UniFi OS").getByText(/Restarting/).waitFor()
       await line(page).getByRole("button", { name: "Restart", exact: true }).waitFor({ state: "detached" })
       assert.equal(await gatewayTile(page).getAttribute("data-warns"), null)
-      const [restart] = requests("POST", "api/gateway/restart-os")
+      const [restart] = requests("POST", "api/host/restart-os")
       assert.equal(restart.idempotencyKey, null, "a bare press")
       assert.equal(restart.body, "")
       const popover = await settingsOf(page)
@@ -246,7 +266,7 @@ describe("Gateway services", () => {
       assert.equal(reapply.ifMatch, '"1"')
       assert.deepEqual(JSON.parse(reapply.body), { enabled: true })
       assert.deepEqual(daemon.gateway().row.revert?.exit, AURORA, "the timed switch holds")
-      assert.deepEqual(daemon.gateway().row.scope, { ...NONE, protect: true }, "its apps hold")
+      assert.deepEqual(daemon.gateway().row.ingress.scope, { ...NONE, protect: true }, "its apps hold")
     } finally {
       await close()
     }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/lifecycle"
 )
 
 // internal/daemon's update tests run a stand-in candidate. These run the real one: a bundle whose own
@@ -55,7 +56,7 @@ esac
 func (r *installRig) job(bundle, version string, out io.Writer) (*exec.Cmd, *os.File) {
 	r.t.Helper()
 	ctx := context.Background()
-	lock, err := daemon.HoldLifecycle(r.lockPath(), 0)
+	lock, err := lifecycle.Hold(r.lockPath(), 0)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func (r *installRig) job(bundle, version string, out io.Writer) (*exec.Cmd, *os.
 	if err := os.MkdirAll(staged, 0o700); err != nil {
 		r.t.Fatal(err)
 	}
-	candidate := filepath.Join(staged, daemon.BinaryName)
+	candidate := filepath.Join(staged, lifecycle.BinaryName)
 	if err := (Installer{}).UnpackDaemon(bundle, candidate); err != nil {
 		r.t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func (r *installRig) job(bundle, version string, out io.Writer) (*exec.Cmd, *os.
 		r.t.Fatalf("a release with the running core restarts it: %v", err)
 	}
 	cmd := exec.Command(candidate, "upgrade", "--data-dir", r.data, "--bundle", bundle, "--yes", "--lock-fd", "3",
-		"--expect", daemon.CurrentRelease(r.data), "--restarts-core=no", "--outcome", r.outcomeFile())
+		"--expect", lifecycle.CurrentRelease(r.data), "--restarts-core=no", "--outcome", r.outcomeFile())
 	cmd.ExtraFiles = []*os.File{lock}
 	cmd.Stdout, cmd.Stderr = out, out
 	return cmd, lock
@@ -88,7 +89,7 @@ func (r *installRig) applied(bundle, version string) (endedAs, string, error) {
 	var out bytes.Buffer
 	cmd, lock := r.job(bundle, version, &out)
 	err := cmd.Run()
-	if derr := daemon.DropLifecycle(lock, r.lockPath()); derr != nil {
+	if derr := lifecycle.Drop(lock, r.lockPath()); derr != nil {
 		r.t.Fatal(derr)
 	}
 	os.RemoveAll(filepath.Join(r.root, "staged"))
@@ -111,7 +112,7 @@ func (r *installRig) afterTheJob() {
 	if _, err := os.Stat(filepath.Join(r.root, "staged")); !errors.Is(err, os.ErrNotExist) {
 		r.t.Errorf("what the job staged stayed: %v", err)
 	}
-	if _, err := os.Stat(journalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(lifecycle.JournalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
 		r.t.Errorf("the journal stayed: %v", err)
 	}
 	r.clearCalls()
@@ -132,7 +133,7 @@ func TestTheUpdateJobsCandidateLandsItsRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if now := daemon.CurrentRelease(r.data); now != b.release() || !strings.HasSuffix(r.runningDaemon(), filepath.Join("releases", now, bundleDaemon)) {
+	if now := lifecycle.CurrentRelease(r.data); now != b.release() || !strings.HasSuffix(r.runningDaemon(), filepath.Join("releases", now, bundleDaemon)) {
 		t.Errorf("current names %s, and %s runs", now, r.runningDaemon())
 	}
 	r.afterTheJob()
@@ -141,12 +142,12 @@ func TestTheUpdateJobsCandidateLandsItsRelease(t *testing.T) {
 func TestTheUpdateJobsCandidateThatDoesntAnswerIsRolledBack(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.candidate("one", "v0.0.1")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	ended, out, err := r.applied(r.candidate("broken", "v0.0.2"), "v0.0.2")
 	if err == nil || ended.Outcome != outcomeRolledBack || ended.Message == nil || !strings.Contains(*ended.Message, "is back and answers") {
 		t.Fatalf("ended %q %v: %v\n%s", ended.Outcome, ended.Message, err, out)
 	}
-	if now := daemon.CurrentRelease(r.data); now != one || !strings.HasSuffix(r.runningDaemon(), filepath.Join("releases", one, bundleDaemon)) {
+	if now := lifecycle.CurrentRelease(r.data); now != one || !strings.HasSuffix(r.runningDaemon(), filepath.Join("releases", one, bundleDaemon)) {
 		t.Errorf("current names %s, and %s runs", now, r.runningDaemon())
 	}
 	r.afterTheJob()
@@ -160,7 +161,7 @@ func TestTheUpdateJobsCandidateCutShortInItsSwitchIsRolledBackOnceTheOldReleaseA
 	quickSettle(t)
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.candidate("one", "v0.0.1")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	bundle := r.candidate("two", "v0.0.2")
 	b, err := inspectBundle(bundle, r.own(bundle))
 	if err != nil {
@@ -183,7 +184,7 @@ func TestTheUpdateJobsCandidateCutShortInItsSwitchIsRolledBackOnceTheOldReleaseA
 			t.Fatalf("the candidate never reached its cut:\n%s", out.String())
 		}
 	}
-	if now := daemon.CurrentRelease(r.data); now != b.release() {
+	if now := lifecycle.CurrentRelease(r.data); now != b.release() {
 		t.Fatalf("current names %s at the cut, so this proves nothing", now)
 	}
 	lock.Close()
@@ -213,7 +214,7 @@ func TestTheUpdateJobsCandidateCutShortInItsSwitchIsRolledBackOnceTheOldReleaseA
 	if _, err := r.recover(); err != nil {
 		t.Fatal(err)
 	}
-	if now := daemon.CurrentRelease(r.data); now != one {
+	if now := lifecycle.CurrentRelease(r.data); now != one {
 		t.Errorf("the recovery left %s current", now)
 	}
 	if r.saysRolledBack() {
@@ -287,7 +288,7 @@ func TestUpgradeChild(t *testing.T) {
 // cutShort is the upgrade up to the step that starts with say, under the lock it was handed. It then
 // marks UPGRADE_CHILD_MARK and waits a minute to be killed.
 func cutShort(r *installRig, request LifecycleRequest, say string) {
-	lock, err := daemon.HoldLifecycle(request.lockPath, request.LockFD)
+	lock, err := lifecycle.Hold(request.lockPath, request.LockFD)
 	if err != nil {
 		r.t.Fatal(err)
 	}

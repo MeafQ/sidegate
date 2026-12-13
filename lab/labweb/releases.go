@@ -11,28 +11,29 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"sidegate/internal/version"
 )
 
-// The stand-in for GitHub's releases. releaseDir holds one directory per tag, named vX.Y.Z,
-// with that release's files in it. The highest tag is Latest, as the release workflow marks
-// it. A file goes through the hops GitHub's does: latest/download/<f> redirects to
-// download/<tag>/<f>, which redirects to the asset host's path.
+// The stand-in for GitHub's releases. releaseDir holds one directory per tag, named vX.Y.Z or
+// vX.Y.Z-rc.N as internal/version takes it, with that release's files in it. The two feeds are
+// what the release workflow makes them: the highest stable tag is Latest, never a candidate, and
+// the rc branch holds the highest tag's manifest. Latest redirects to the tagged download,
+// and both tagged downloads and the raw branch file redirect to the asset host.
 const (
 	releaseDir    = "/etc/unifi-lab/releases"
 	releasesPath  = "/OWNER/sidegate/releases/"
 	assetsPath    = "/release-assets/"
+	channelFile   = "sidegate.json"
 	modeFile      = "mode"
 	servedFile    = "served"
 	slowPerSecond = 16 << 10
 	slowTick      = 100 * time.Millisecond
 )
-
-var tagPattern = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
 
 // A mode makes the files whose name matches its pattern misbehave. releaseDir/mode holds at
 // most one, written by `labweb release-mode` as a JSON list of its arguments, so a pattern with
@@ -47,13 +48,13 @@ type mode struct {
 type modeKind string
 
 const (
-	notFound  modeKind = "404"     // download/<tag>/<f> answers 404.
+	notFound  modeKind = "404"     // Downloads and the raw branch file answer 404.
 	changed   modeKind = "changed" // One byte in the middle is flipped; the length stays.
 	cut       modeKind = "cut"     // The full Content-Length, then the connection drops after n bytes, or all but -n, or half.
 	short     modeKind = "short"   // The same first bytes as cut, with no Content-Length, ended cleanly: close-delimited on HTTP/1.1.
 	slow      modeKind = "slow"    // n bytes a second, 16 KiB by default.
 	endless   modeKind = "endless" // The file, then zeros without end, with no Content-Length.
-	plainHTTP modeKind = "http"    // download/<tag>/<f> redirects to the asset over http.
+	plainHTTP modeKind = "http"    // Redirect to the asset over http.
 	empty     modeKind = "empty"   // 200 with an empty body.
 )
 
@@ -260,60 +261,48 @@ func releaseTags(dir string) []string {
 	entries, _ := os.ReadDir(dir)
 	var tags []string
 	for _, e := range entries {
-		if _, ok := tagNumbers(e.Name()); ok && e.IsDir() {
+		if _, ok := version.Parse(e.Name()); ok && e.IsDir() {
 			tags = append(tags, e.Name())
 		}
 	}
 	return tags
 }
 
-func latestTag(dir string) (string, bool) {
+// highestTag is the highest stable tag, Latest, or with candidates the highest of either kind, the rc
+// channel's. It is false when there is no such tag.
+func highestTag(dir string, candidates bool) (string, bool) {
 	var best string
-	var bestN [3]int
+	var bestV version.Release
 	for _, tag := range releaseTags(dir) {
-		n, _ := tagNumbers(tag)
-		if best == "" || slices.Compare(n[:], bestN[:]) > 0 {
-			best, bestN = tag, n
+		v, _ := version.Parse(tag)
+		if v.Candidate() && !candidates {
+			continue
+		}
+		if best == "" || v.Compare(bestV) > 0 {
+			best, bestV = tag, v
 		}
 	}
 	return best, best != ""
 }
 
-func tagNumbers(tag string) ([3]int, bool) {
-	var n [3]int
-	m := tagPattern.FindStringSubmatch(tag)
-	if m == nil {
-		return n, false
-	}
-	for i := range n {
-		v, err := strconv.Atoi(m[i+1])
-		if err != nil {
-			return n, false
-		}
-		n[i] = v
-	}
-	return n, true
-}
-
 func addReleases(mux *http.ServeMux, dir string) {
 	mux.HandleFunc("GET "+releasesPath+"latest/download/{file}", func(w http.ResponseWriter, r *http.Request) {
-		tag, ok := latestTag(dir)
+		tag, ok := highestTag(dir, false)
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
 		http.Redirect(w, r, releasesPath+"download/"+tag+"/"+url.PathEscape(r.PathValue("file")), http.StatusFound)
 	})
-	mux.HandleFunc("GET "+releasesPath+"download/{tag}/{file}", func(w http.ResponseWriter, r *http.Request) {
-		tag, file := r.PathValue("tag"), r.PathValue("file")
+	redirectAsset := func(w http.ResponseWriter, r *http.Request, tag, file string) {
 		m, err := modeFor(dir, file)
 		if err != nil {
 			record(dir, file, "error", http.StatusInternalServerError)
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		name, ok := releaseFile(dir, tag, file)
-		if _, err := os.Stat(name); !ok || err != nil || m.kind == notFound {
+		name, known := releaseFile(dir, tag, file)
+		if _, err := os.Stat(name); !known || err != nil || m.kind == notFound {
 			record(dir, file, m.how(), http.StatusNotFound)
 			http.NotFound(w, r)
 			return
@@ -324,6 +313,14 @@ func addReleases(mux *http.ServeMux, dir string) {
 			record(dir, file, m.how(), http.StatusFound)
 		}
 		http.Redirect(w, r, scheme+"://"+r.Host+assetsPath+url.PathEscape(tag)+"/"+url.PathEscape(file), http.StatusFound)
+	}
+	mux.HandleFunc("GET "+releasesPath+"download/{tag}/{file}", func(w http.ResponseWriter, r *http.Request) {
+		redirectAsset(w, r, r.PathValue("tag"), r.PathValue("file"))
+	})
+	raw := strings.TrimSuffix(releasesPath, "/releases/") + "/raw/refs/heads/rc/" + channelFile
+	mux.HandleFunc("GET "+raw, func(w http.ResponseWriter, r *http.Request) {
+		tag, _ := highestTag(dir, true)
+		redirectAsset(w, r, tag, channelFile)
 	})
 	mux.HandleFunc("GET "+assetsPath+"{tag}/{file}", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, r, dir, r.PathValue("tag"), r.PathValue("file"))
@@ -331,7 +328,7 @@ func addReleases(mux *http.ServeMux, dir string) {
 }
 
 func releaseFile(dir, tag, file string) (string, bool) {
-	_, ok := tagNumbers(tag)
+	_, ok := version.Parse(tag)
 	return filepath.Join(dir, tag, file), ok
 }
 

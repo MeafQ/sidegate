@@ -104,27 +104,3 @@ func TestAStoredHomeNeedsNoName(t *testing.T) {
 		t.Error("a name with remarks and no home read back")
 	}
 }
-
-// An allocation an older build wrote carries the binding's phase, which nothing reads. It loads,
-// and the row's next write drops it.
-func TestAnAllocationWithItsOldPhaseLoads(t *testing.T) {
-	stored := `{"ordinal":1,"tunnel":"10.70.1.0/30","peerPort":51831,"tproxyPort":12341,"keys":{"HostPrivate":"h","ClientPrivate":"c","HostPublic":"H","ClientPublic":"C"},"networkId":"n1","phase":2}`
-	a, _, err := decodeAllocation([]byte(stored))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.Ordinal != 1 || a.Tunnel.String() != "10.70.1.0/30" || a.NetworkID != "n1" || a.Keys.ClientPublic != "C" {
-		t.Fatalf("read back %+v", a)
-	}
-	written, err := encodeAllocation(a, domain.HostScope{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(written, &fields); err != nil {
-		t.Fatal(err)
-	}
-	if _, kept := fields["phase"]; kept {
-		t.Errorf("the next write kept the phase: %s", written)
-	}
-}

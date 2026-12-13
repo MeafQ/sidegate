@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"sidegate/deploy"
+	"sidegate/internal/durable"
 )
 
 const (
@@ -71,18 +72,18 @@ func InstallHook(ctx context.Context, dataDir, hookDir string) error {
 	}
 	keeper := nginxKeeper{hookDir: hookDir, dataDir: dataDir, proof: proof}
 	if err := keeper.ensureNginx(ctx); err != nil {
-		return errors.Join(err, RemoveIfPresent(HookPath(hookDir)))
+		return errors.Join(err, durable.RemoveIfPresent(HookPath(hookDir)))
 	}
 	return nil
 }
 
 // ForgetHookRefusal lets the next daemon try at once a hook nginx refused.
-func ForgetHookRefusal(dataDir string) error { return RemoveIfPresent(refusedPath(dataDir)) }
+func ForgetHookRefusal(dataDir string) error { return durable.RemoveIfPresent(refusedPath(dataDir)) }
 
 // RemoveHook is uninstall's: the hook goes, and nginx reloads only if it validates without it. What
 // nginx says is reported, and fails nothing.
 func RemoveHook(ctx context.Context, hookDir string, out io.Writer) error {
-	if err := RemoveIfPresent(HookPath(hookDir)); err != nil {
+	if err := durable.RemoveIfPresent(HookPath(hookDir)); err != nil {
 		return err
 	}
 	if _, err := runNginx(ctx, nil, "-t"); err != nil {
@@ -147,7 +148,9 @@ func (k *nginxKeeper) owedPath() string { return owedPath(k.dataDir) }
 
 func owedPath(dataDir string) string { return filepath.Join(dataDir, "nginx-owed") }
 
-func (k *nginxKeeper) owe() error { return WriteFileAtomic(k.owedPath(), []byte(k.hookDir), 0o600) }
+func (k *nginxKeeper) owe() error {
+	return durable.WriteFileAtomic(k.owedPath(), []byte(k.hookDir), 0o600)
+}
 
 func (k *nginxKeeper) owed() bool {
 	_, err := os.Stat(k.owedPath())
@@ -207,7 +210,7 @@ func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 		if err := k.owe(); err != nil {
 			return err
 		}
-		if err := WriteFileAtomic(path, want, 0o600); err != nil {
+		if err := durable.WriteFileAtomic(path, want, 0o600); err != nil {
 			return err
 		}
 	}
@@ -222,7 +225,7 @@ func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 	}
 	refused, err = k.settle(ctx)
 	if refused {
-		err = errors.Join(err, WriteFileAtomic(refusedPath(k.dataDir), hookDigest(want), 0o600))
+		err = errors.Join(err, durable.WriteFileAtomic(refusedPath(k.dataDir), hookDigest(want), 0o600))
 	}
 	return err
 }
@@ -236,10 +239,10 @@ func (k *nginxKeeper) settle(ctx context.Context) (refused bool, err error) {
 		if !refused {
 			failure = fmt.Errorf("the hook's test didn't run, so it's removed: %w", err)
 		}
-		if err := RemoveIfPresent(filepath.Join(k.hookDir, hookName)); err != nil {
+		if err := durable.RemoveIfPresent(filepath.Join(k.hookDir, hookName)); err != nil {
 			return refused, errors.Join(failure, err)
 		}
-		return refused, errors.Join(failure, RemoveIfPresent(k.owedPath()))
+		return refused, errors.Join(failure, durable.RemoveIfPresent(k.owedPath()))
 	}
 	return false, k.reload(ctx)
 }
@@ -248,7 +251,7 @@ func (k *nginxKeeper) reload(ctx context.Context) error {
 	if _, err := runNginx(ctx, k.proof, "-s", "reload"); err != nil {
 		return err
 	}
-	return RemoveIfPresent(k.owedPath())
+	return durable.RemoveIfPresent(k.owedPath())
 }
 
 func rootOnly(path string) bool {

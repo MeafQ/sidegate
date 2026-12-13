@@ -24,6 +24,7 @@ import (
 
 	"sidegate/internal/daemon"
 	"sidegate/internal/domain"
+	"sidegate/internal/lifecycle"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
@@ -502,7 +503,7 @@ func TestUpgradeKeepsTheCoreAndItsPath(t *testing.T) {
 	}
 	r.mustRun(r.request(Install, r.release("one")))
 	corePath, _ := filepath.EvalSymlinks(filepath.Join(r.data, "current", bundleCore))
-	old := daemon.CurrentRelease(r.data)
+	old := lifecycle.CurrentRelease(r.data)
 	r.clearCalls()
 
 	plan, _ := r.mustRun(r.request(Upgrade, r.release("two")))
@@ -523,7 +524,7 @@ func TestUpgradeKeepsTheCoreAndItsPath(t *testing.T) {
 	if string(raw) != "two" {
 		t.Errorf("current daemon %q", raw)
 	}
-	if _, err := os.Stat(daemon.ReleaseDir(r.data, old)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(lifecycle.ReleaseDir(r.data, old)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the old release stayed: %v", err)
 	}
 }
@@ -577,7 +578,7 @@ func TestANewCoreThatDoesntStayUpRollsBack(t *testing.T) {
 		t.Run(fmt.Sprintf("the core runs %v", running), func(t *testing.T) {
 			r := newInstallRig(t)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := daemon.CurrentRelease(r.data)
+			one := lifecycle.CurrentRelease(r.data)
 			r.coreBytes = []byte("core two")
 			if running {
 				r.runCore()
@@ -607,8 +608,8 @@ func TestANewCoreThatDoesntStayUpRollsBack(t *testing.T) {
 			if outcomeOf(err) != outcomeRolledBack || !strings.Contains(err.Error(), "core") {
 				t.Fatalf("an upgrade whose new core fails: %v\n%s", err, out.String())
 			}
-			if daemon.CurrentRelease(r.data) != one {
-				t.Errorf("release %s is current", daemon.CurrentRelease(r.data))
+			if lifecycle.CurrentRelease(r.data) != one {
+				t.Errorf("release %s is current", lifecycle.CurrentRelease(r.data))
 			}
 			if running && r.coreExe() != oldCore {
 				t.Errorf("the core runs %q, not the old release's %s", r.coreExe(), oldCore)
@@ -637,10 +638,10 @@ func (r *installRig) earlierUnits() map[string]string {
 // its units are back in their files and in systemd.
 func (r *installRig) wantReleaseBack(release string, units map[string]string) {
 	r.t.Helper()
-	if got := daemon.CurrentRelease(r.data); got != release {
+	if got := lifecycle.CurrentRelease(r.data); got != release {
 		r.t.Errorf("release %s is current, want %s back", got, release)
 	}
-	if want, _ := filepath.EvalSymlinks(filepath.Join(daemon.ReleaseDir(r.data, release), bundleDaemon)); r.runningDaemon() != want || want == "" {
+	if want, _ := filepath.EvalSymlinks(filepath.Join(lifecycle.ReleaseDir(r.data, release), bundleDaemon)); r.runningDaemon() != want || want == "" {
 		r.t.Errorf("the daemon runs %q, want release %s's", r.runningDaemon(), release)
 	}
 	for name, want := range units {
@@ -651,7 +652,7 @@ func (r *installRig) wantReleaseBack(release string, units map[string]string) {
 			r.t.Errorf("systemd holds %s as %q, want %q back", name, raw, want)
 		}
 	}
-	if _, err := os.Stat(journalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(lifecycle.JournalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
 		r.t.Errorf("the journal outlived the upgrade: %v", err)
 	}
 	if entries, _ := os.ReadDir(filepath.Join(r.data, "releases")); len(entries) != 1 {
@@ -662,7 +663,7 @@ func (r *installRig) wantReleaseBack(release string, units map[string]string) {
 func TestAnUpgradeWhoseDaemonDoesntAnswerPutsTheOldReleaseBack(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	r.clearCalls()
 
@@ -686,7 +687,7 @@ func TestAnUpgradeWhoseDaemonDoesntAnswerPutsTheOldReleaseBack(t *testing.T) {
 func TestAnInterruptedUpgradeRunAgainPutsBackTheReleaseThatAnswered(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	broken := r.release("broken")
 	plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, broken))
@@ -698,7 +699,7 @@ func TestAnInterruptedUpgradeRunAgainPutsBackTheReleaseThatAnswered(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	if daemon.CurrentRelease(r.data) == one {
+	if lifecycle.CurrentRelease(r.data) == one {
 		t.Fatal("the new release isn't current yet, so this test proves nothing")
 	}
 
@@ -843,14 +844,14 @@ func TestAnUpgradeThatCantNameTheRunningCoreDeletesNoCore(t *testing.T) {
 func TestAnInstallRepairsPastAnUnreadableRollbackRecord(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	if err := os.MkdirAll(journalDir(r.data), 0o700); err != nil {
+	if err := os.MkdirAll(lifecycle.JournalDir(r.data), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(journalRecord(r.data), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r.mustRun(r.request(Install, ""))
-	if _, err := os.Stat(journalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(lifecycle.JournalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the record outlived the install: %v", err)
 	}
 }
@@ -902,7 +903,7 @@ func TestAKillWhileKeepingTheNewReleaseKeepsIt(t *testing.T) {
 				}
 			}
 			if killed == "once the record is renamed away" {
-				if err := os.Rename(journalDir(r.data), journalDir(r.data)+".old"); err != nil {
+				if err := os.Rename(lifecycle.JournalDir(r.data), lifecycle.JournalDir(r.data)+".old"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -911,13 +912,13 @@ func TestAKillWhileKeepingTheNewReleaseKeepsIt(t *testing.T) {
 			if _, out, err := r.run(recover); err != nil {
 				t.Fatalf("recover: %v\n%s", err, out)
 			}
-			if got := daemon.CurrentRelease(r.data); got != r.releaseOf("two") {
+			if got := lifecycle.CurrentRelease(r.data); got != r.releaseOf("two") {
 				t.Errorf("release %s is current after recovery, want two kept", got)
 			}
 			if ended := r.readOutcome(); ended.Outcome != outcomeLanded {
 				t.Errorf("the outcome says %s", ended.Outcome)
 			}
-			if _, err := os.Stat(journalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(lifecycle.JournalDir(r.data)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("the journal outlived the recovery: %v", err)
 			}
 			request.BundlePath = r.release("broken")

@@ -1,6 +1,7 @@
 package netdiag
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const (
@@ -15,7 +17,6 @@ const (
 	sockDiagByFamily = 20
 	sockDestroy      = 21
 	tcpEstablished   = 1
-	tcpCloseWait     = 8
 )
 
 func openDiag() (int, error) {
@@ -41,42 +42,128 @@ func DumpTCP(families []uint8) ([]TCPSocket, error) {
 		return nil, err
 	}
 	defer syscall.Close(fd)
+	return dumpFamilies(fd, families, dumpLimits{})
+}
+
+// DumpLiveTCP includes connections still downloading after the client half-closes.
+// It stops on cancellation, at dumpBound or at maxDumped sockets, discarding partial results.
+func DumpLiveTCP(ctx context.Context, families []uint8) ([]TCPSocket, error) {
+	ctx, cancel := context.WithTimeout(ctx, dumpBound)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fd, err := openDiag()
+	if err != nil {
+		return nil, err
+	}
+	defer syscall.Close(fd)
+	slice := syscall.NsecToTimeval(dumpSlice.Nanoseconds())
+	for _, opt := range []int{syscall.SO_RCVTIMEO, syscall.SO_SNDTIMEO} {
+		if err := syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, opt, &slice); err != nil {
+			return nil, err
+		}
+	}
+	return dumpFamilies(fd, families, dumpLimits{wait: ctx.Err, sockets: maxDumped, halfClosed: true})
+}
+
+const (
+	// dumpBound is the longest DumpLiveTCP waits on the kernel, whatever its context allows.
+	dumpBound = 2 * time.Second
+	// dumpSlice is the longest one send or receive of DumpLiveTCP blocks before it looks at its
+	// context again.
+	dumpSlice = 100 * time.Millisecond
+	// maxDumped is the most sockets DumpLiveTCP takes from one dump.
+	maxDumped = 1 << 16
+)
+
+// dumpLimits bounds a dump. wait, when set, is asked after each send or receive that timed out or was
+// interrupted, and its error ends the dump; unset, such a failure ends it at once. sockets, when set,
+// fails a dump that holds more.
+type dumpLimits struct {
+	wait       func() error
+	sockets    int
+	halfClosed bool
+}
+
+func dumpFamilies(fd int, families []uint8, limits dumpLimits) ([]TCPSocket, error) {
 	var out []TCPSocket
+	states := uint32(1 << tcpEstablished)
+	if limits.halfClosed {
+		states |= 1 << tcpCloseWait
+	}
 	for _, family := range families {
-		sockets, err := dumpSockets(fd, family, 1<<(attrTCPInfo-1), 1<<tcpEstablished)
+		sockets, err := dumpSockets(fd, family, 1<<(attrTCPInfo-1), states, limits)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, sockets...)
+		if limits.sockets > 0 && len(out) > limits.sockets {
+			return nil, fmt.Errorf("inet_diag: more than %d sockets", limits.sockets)
+		}
 	}
 	return out, nil
 }
 
-func dumpSockets(fd int, family, ext uint8, states uint32) ([]TCPSocket, error) {
+// retry says a send or receive that failed with err may be tried again under limits, or why not.
+func (limits dumpLimits) retry(err error) error {
+	if limits.wait == nil || !(errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EINTR)) {
+		return err
+	}
+	return limits.wait()
+}
+
+func dumpSockets(fd int, family, ext uint8, states uint32, limits dumpLimits) ([]TCPSocket, error) {
 	req := diagRequest(sockDiagByFamily, syscall.NLM_F_REQUEST|syscall.NLM_F_DUMP, family, ext, states)
-	if err := syscall.Sendto(fd, req, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK}); err != nil {
-		return nil, err
+	for {
+		err := syscall.Sendto(fd, req, 0, &syscall.SockaddrNetlink{Family: syscall.AF_NETLINK})
+		if err == nil {
+			break
+		}
+		if err := limits.retry(err); err != nil {
+			return nil, err
+		}
 	}
 	var out []TCPSocket
 	buf := make([]byte, 32<<10)
 	for {
 		n, _, err := syscall.Recvfrom(fd, buf, 0)
 		if err != nil {
-			return nil, err
+			if err := limits.retry(err); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		// A busy dump can keep returning successful reads past the deadline.
+		if limits.wait != nil {
+			if err := limits.wait(); err != nil {
+				return nil, err
+			}
 		}
 		msgs, err := syscall.ParseNetlinkMessage(buf[:n])
 		if err != nil {
 			return nil, err
 		}
 		for _, m := range msgs {
+			// NLM_F_DUMP_INTR is absent from syscall on some Linux architectures.
+			const dumpInterrupted = 0x10
+			if limits.wait != nil && m.Header.Flags&dumpInterrupted != 0 {
+				return nil, errors.New("inet_diag: interrupted socket dump")
+			}
 			switch m.Header.Type {
 			case syscall.NLMSG_DONE:
+				if limits.wait != nil && len(m.Data) >= 4 && binary.NativeEndian.Uint32(m.Data) != 0 {
+					return nil, errors.New("inet_diag: incomplete socket dump")
+				}
 				return out, nil
 			case syscall.NLMSG_ERROR:
 				return nil, fmt.Errorf("inet_diag: netlink error")
 			case sockDiagByFamily:
 				if sock, ok := parseDiagMessage(m.Data); ok {
 					out = append(out, sock)
+				}
+				if limits.sockets > 0 && len(out) > limits.sockets {
+					return nil, fmt.Errorf("inet_diag: more than %d sockets", limits.sockets)
 				}
 			}
 		}
@@ -97,7 +184,7 @@ func CloseFlows(pid int, mark uint32) (int, error) {
 		return 0, err
 	}
 	defer syscall.Close(fd)
-	sockets, err := dumpSockets(fd, AFInet, 0, 1<<tcpEstablished|1<<tcpCloseWait)
+	sockets, err := dumpSockets(fd, AFInet, 0, 1<<tcpEstablished|1<<tcpCloseWait, dumpLimits{})
 	if err != nil {
 		return 0, err
 	}

@@ -46,10 +46,13 @@ func TestB05EveryPhysicalHopCarriesAnEgressMark(t *testing.T) {
 			t.Errorf("physical hop %s dials with mark %v, want an egress mark", tag, marks[tag])
 		}
 	}
-	for _, tag := range []string{outboundTag(chain), blockTag, directTag} {
+	for _, tag := range []string{outboundTag(chain), blockTag} {
 		if marks[tag] != nil {
 			t.Errorf("%s dials with mark %v, want none", tag, marks[tag])
 		}
+	}
+	if marks[directTag] != float64(directMark) {
+		t.Errorf("%s dials with mark %v, want %#x for the kernel's guard", directTag, marks[directTag], directMark)
 	}
 	if _, ok := cfg["dns"]; ok {
 		t.Errorf("config has a dns section %v; the core resolves through the system, unmarked", cfg["dns"])
@@ -86,7 +89,7 @@ func TestB05HotApplyDropsWhatThePlanDoesNotHold(t *testing.T) {
 	p := r.plan(1, Passage{}, Passage{})
 	r.healthy(p)
 	r.setInbounds(append(r.inbounds(), "evil-in", "api")...)
-	r.write("outbounds", "block\ndirect\n"+outboundTag(testRef("srv"))+"\n"+outboundTag(testRef("next"))+"\nevil-out\nfreedom\n")
+	r.write("outbounds", "block\n"+directTag+"\n"+outboundTag(testRef("srv"))+"\n"+outboundTag(testRef("next"))+"\nevil-out\nfreedom\n")
 	r.write("rules", "b.slot1\nb.slot2\nevil\n")
 
 	c := r.w.corePass()
@@ -185,7 +188,7 @@ func TestB05FeedAndPastedHopsDialWithTwoMarksClearOfEveryOther(t *testing.T) {
 	want := map[string]any{
 		outboundTag(feed): nil, "h." + refTag(feed) + ".entry": float64(0x8001),
 		outboundTag(pasted): nil, "h." + refTag(pasted) + ".entry": float64(0xc002),
-		blockTag: nil, directTag: nil,
+		blockTag: nil, directTag: float64(directMark),
 	}
 	for tag, mark := range want {
 		if marks[tag] != mark {

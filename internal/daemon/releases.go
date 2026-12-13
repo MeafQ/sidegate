@@ -15,41 +15,21 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"sidegate/internal/fetch"
+	"sidegate/internal/lifecycle"
+	"sidegate/internal/version"
 )
 
 // Build is what a sidegated was linked as: its version, and the releases address it trusts for updates,
 // which only a release has.
 type Build struct{ Version, Releases string }
 
-// releaseVersion is a release's three numbers, which order releases. scripts/release-version.sh, which says what
-// is published as one, keeps the same rule: testdata/release-tags.json is both's table.
-type releaseVersion [3]uint64
-
-var releaseVersionText = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
-
-func parseReleaseVersion(text string) (releaseVersion, bool) {
-	var v releaseVersion
-	match := releaseVersionText.FindStringSubmatch(text)
-	if match == nil {
-		return v, false
-	}
-	for i := range v {
-		v[i], _ = strconv.ParseUint(match[i+1], 10, 64)
-	}
-	return v, true
-}
-
-func (v releaseVersion) above(other releaseVersion) bool { return slices.Compare(v[:], other[:]) > 0 }
-
 // release is the build's version if it is a release: a release's version, with an https address to update from.
-func (b Build) release() (releaseVersion, bool) {
-	v, ok := parseReleaseVersion(b.Version)
+func (b Build) release() (version.Release, bool) {
+	v, ok := version.Parse(b.Version)
 	address, err := url.Parse(b.Releases)
 	return v, ok && err == nil && address.Scheme == "https" && address.Host != ""
 }
@@ -58,7 +38,7 @@ func (b Build) release() (releaseVersion, bool) {
 func (b Build) Supersedes(installed Build) bool {
 	now, updates := installed.release()
 	next, released := b.release()
-	return updates && released && next.above(now)
+	return updates && released && next.Compare(now) > 0
 }
 
 // guide is a release's own copy of docs/operate.md, in the repository whose releases address it was linked with.
@@ -134,13 +114,16 @@ func bundleName(version string) string { return "sidegate-" + version + "-arm64.
 
 var sha256Text = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-func (m manifest) validate() error {
-	switch _, ok := parseReleaseVersion(m.Version); {
+// validate holds m to its channel too: the stable head names no release candidate.
+func (m manifest) validate(candidates bool) error {
+	switch v, ok := version.Parse(m.Version); {
 	case !ok:
 		return fmt.Errorf("version %q isn't a release's", m.Version)
+	case v.Candidate() && !candidates:
+		return fmt.Errorf("version %q is a release candidate, which the stable releases don't offer", m.Version)
 	case m.Bundle != bundleName(m.Version):
 		return fmt.Errorf("bundle %q isn't %s", m.Bundle, bundleName(m.Version))
-	case m.Size <= 0 || m.Size > MaxBundleFile:
+	case m.Size <= 0 || m.Size > lifecycle.MaxBundleFile:
 		return fmt.Errorf("size %d isn't a bundle's", m.Size)
 	case !sha256Text.MatchString(m.SHA256) || !sha256Text.MatchString(m.Core):
 		return errors.New("its digests aren't SHA-256")
@@ -238,13 +221,13 @@ func (s releaseSource) try(ctx context.Context, attempt func(context.Context, *h
 }
 
 // get answers with a 200's body.
-func (s releaseSource) get(ctx context.Context, client *http.Client, path string) (io.ReadCloser, error) {
-	r, err := http.NewRequestWithContext(ctx, http.MethodGet, s.address+path, nil)
+func (s releaseSource) get(ctx context.Context, client *http.Client, address string) (io.ReadCloser, error) {
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
 	if r.URL.Scheme != "https" {
-		return nil, fmt.Errorf("%s isn't an https address", s.address)
+		return nil, fmt.Errorf("%s isn't an https address", address)
 	}
 	r.Header.Set("User-Agent", "sidegated")
 	resp, err := client.Do(r)
@@ -262,13 +245,59 @@ func (s releaseSource) get(ctx context.Context, client *http.Client, path string
 	return resp.Body, nil
 }
 
-// latest is the manifest of the release marked Latest.
-func (s releaseSource) latest(ctx context.Context) (manifest, error) {
+// latest reads Latest alone for stable updates. With candidates enabled it reads Latest and the rc
+// branch concurrently and takes the newer version. Either head may lag or be missing. Any failure
+// other than a missing head fails the check.
+func (s releaseSource) latest(ctx context.Context, candidates bool) (manifest, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.manifestTime())
 	defer cancel()
+	if !candidates {
+		return s.head(ctx, false)
+	}
+	type read struct {
+		m   manifest
+		err error
+	}
+	rc := make(chan read, 1)
+	go func() {
+		m, err := s.head(ctx, true)
+		rc <- read{m, err}
+	}()
+	stable, stableErr := s.head(ctx, false)
+	candidate := <-rc
+	var failed []error
+	var missing error
+	for _, err := range []error{stableErr, candidate.err} {
+		switch {
+		case err == nil:
+		case checkFailureOf(err) == CheckFilesUnavailable:
+			missing = err
+		default:
+			failed = append(failed, err)
+		}
+	}
+	switch {
+	case len(failed) > 0:
+		return manifest{}, errors.Join(failed...)
+	case stableErr != nil && candidate.err != nil:
+		return manifest{}, missing
+	case stableErr != nil:
+		return candidate.m, nil
+	case candidate.err != nil:
+		return stable, nil
+	}
+	of := func(m manifest) version.Release { v, _ := version.Parse(m.Version); return v }
+	if of(candidate.m).Compare(of(stable)) > 0 {
+		return candidate.m, nil
+	}
+	return stable, nil
+}
+
+// head reads Latest or the rc branch, through an exit if needed.
+func (s releaseSource) head(ctx context.Context, rc bool) (manifest, error) {
 	var m manifest
 	err := s.try(ctx, func(ctx context.Context, client *http.Client) (err error) {
-		m, err = s.manifest(ctx, client)
+		m, err = s.manifest(ctx, client, rc)
 		return err
 	})
 	if err != nil {
@@ -285,8 +314,13 @@ func (s releaseSource) manifestTime() time.Duration {
 	return manifestTime
 }
 
-func (s releaseSource) manifest(ctx context.Context, client *http.Client) (manifest, error) {
-	body, err := s.get(ctx, client, "/latest/download/"+manifestName)
+// Only the rc branch may name a candidate.
+func (s releaseSource) manifest(ctx context.Context, client *http.Client, rc bool) (manifest, error) {
+	address := s.address + "/latest/download/" + manifestName
+	if rc {
+		address = strings.TrimSuffix(s.address, "/releases") + "/raw/refs/heads/rc/" + manifestName
+	}
+	body, err := s.get(ctx, client, address)
 	if err != nil {
 		return manifest{}, err
 	}
@@ -299,10 +333,10 @@ func (s releaseSource) manifest(ctx context.Context, client *http.Client) (manif
 	if len(raw) > manifestLimit {
 		err = fmt.Errorf("it is over %d bytes", manifestLimit)
 	} else if err = json.Unmarshal(raw, &m); err == nil {
-		err = m.validate()
+		err = m.validate(rc)
 	}
 	if err != nil {
-		return manifest{}, checkError{CheckMalformed, fmt.Errorf("%s: %w", manifestName, err)}
+		return manifest{}, checkError{CheckMalformed, fmt.Errorf("%s: %w", address, err)}
 	}
 	return m, nil
 }
@@ -325,7 +359,7 @@ func (s releaseSource) download(ctx context.Context, m manifest, path string) er
 
 // bundle is one attempt of download on client.
 func (s releaseSource) bundle(ctx context.Context, client *http.Client, m manifest, part string) error {
-	body, err := s.get(ctx, client, "/download/"+m.Version+"/"+m.Bundle)
+	body, err := s.get(ctx, client, s.address+"/download/"+m.Version+"/"+m.Bundle)
 	if err != nil {
 		return err
 	}

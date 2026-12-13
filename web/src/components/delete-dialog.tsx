@@ -15,14 +15,15 @@ import { Tip } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
-import { useGatewayWrite, useSlotWrite } from "@/components/slot-board"
+import { useGatewayWrite, useSlotWrite } from "@/components/slot-write"
+import { useTrialLeft } from "@/components/trial"
 import { isBlock } from "@/components/gateway"
 import { useRouteRepoint } from "@/components/route-repoint"
 import { EntityMark } from "@/components/entity"
-import { DotMark, Quiet, RatingMark, Signed, SlotDot } from "@/components/status"
+import { DotMark, Quiet, RatingMark, Signed, SlotDot, ToneNote } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
-import type { Exit, GatewayOn, GroupView, MatchSourceView, RouteRuleView, RouteView, ServerView, SlotView, SourceView, UsageRef, View } from "@/lib/schema"
+import type { Exit, GroupView, MatchSourceView, RouteRuleView, RouteView, ServerView, SlotView, SourceView, UsageRef, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
 import { useNow } from "@/lib/clock"
@@ -30,7 +31,7 @@ import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { listed, timeLeft } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { exitWords, gatewayDot, gatewayOn, routeTone, ruleWords } from "@/lib/slots"
+import { exitWords, gatewayDot, gatewayOf, isGateway, losesGatewayServer, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
@@ -119,14 +120,15 @@ const usedByOf = (doomed: Doomed): readonly UsageRef[] => {
 function blockersOf(doomed: Doomed, view: View): Blocking[] {
   const refs = usedByOf(doomed)
   const on = new Set(refs.flatMap((ref) => (ref.kind === "slot" ? [ref.slot] : [])))
-  const gateway = gatewayOn(view.gateway)
+  const gateway = gatewayOf(view)
   return refs.flatMap((ref): Blocking[] => {
     switch (ref.kind) {
       case "gateway": return gateway ? [{ kind: "gateway", gateway }] : []
       case "gatewayRevert": return gateway && !refs.some((r) => r.kind === "gateway") ? [{ kind: "gatewayRevert", gateway }] : []
       case "slot": case "slotRevert": {
         const slot = view.slots.find((s) => s.id === ref.slot)
-        if (!slot || (ref.kind === "slotRevert" && on.has(ref.slot))) return []
+        /* The Gateway services exit is its own row, which its own refs name. */
+        if (!slot || isGateway(slot) || (ref.kind === "slotRevert" && on.has(ref.slot))) return []
         return [{ kind: ref.kind, slot }]
       }
       case "route": {
@@ -149,7 +151,7 @@ const keyOf = (b: Blocking) => b.kind === "route" ? `route:${b.route.id}/${b.rul
 function movedOf(b: Blocking, doomed: Doomed, view: View, servers: Map<ServerView["id"], ServerView>): { name: string; to: string | null } {
   const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
   if (b.kind === "gateway" || b.kind === "gatewayRevert") {
-    const gateway = gatewayOn(view.gateway)
+    const gateway = gatewayOf(view)
     return { name: t("gateway.title"), to: gateway ? words(gateway.exit) : null }
   }
   if (b.kind !== "route") {
@@ -240,7 +242,21 @@ function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: Slo
 
 /** The Gateway services exit on what is deleted: its new Exit is any but Block, as its own menu's is. */
 function GatewayBlocker({ gateway, doomed, view, servers, list, onPress }: { gateway: GatewayOn; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void }) {
-  const write = useGatewayWrite(gateway, servers, "repoint")
+  const write = useGatewayWrite(gateway, servers, "repoint", !!gateway.revert?.trial)
+  if (gateway.revert?.trial) {
+    const back = exitWords(gateway.revert.exit, view.groups, view.sources, servers, view.routes)
+    return (
+      <li className={ROW}>
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <DotMark look={gatewayDot(gateway, servers)} />{gateway.name}
+        </span>
+        <BusyButton size="sm" variant="outline" className="min-w-0 max-sm:w-full" busy={write.pending} spinning={write.picking}
+          onClick={() => { onPress(); write.revertNow() }}>
+          <span className="block truncate">{t("exit.revertTo", { back })}</span>
+        </BusyButton>
+      </li>
+    )
+  }
   const doomedExit = doomedExits(doomed, view, servers)
   return <SlotRow slot={write.slot} write={{ ...write, here: write.picking }} exclude={(exit) => isBlock(exit) || doomedExit?.(exit) === true} dot={<DotMark look={gatewayDot(gateway, servers)} />} doomed={doomed} view={view} servers={servers} list={list} onPress={onPress} />
 }
@@ -285,7 +301,7 @@ function RevertRow({ slot, write, dot, view, servers, onPress }: { slot: SlotVie
   const now = useNow()
   const { here } = write
   const current = exitWords(write.shown.exit, view.groups, view.sources, servers, view.routes)
-  const left = slot.revert && timeLeft(slot.revert.at, now)
+  const left = useTrialLeft(slot.revert) ?? (slot.revert && timeLeft(slot.revert.at, now))
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2" title={t("delete.revertsTitle", { name: slot.name })}>
@@ -427,18 +443,18 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const routeBlockers = blockers.filter((b) => b.kind === "route")
   const allRules = routeBlockers.every((b) => b.rule !== null)
   const usedBy = slots > 0 && routeBlockers.length > 0
-    ? t("delete.andJoin", { a: tp("count.client", slots), b: tp(allRules ? "count.rule" : "count.route", routeBlockers.length) })
-    : tp(slots > 0 ? "count.client" : allRules ? "count.rule" : "count.route", blockers.length)
-  const target = blockers.length === 1 ? (slots > 0 ? t("delete.thisClient") : allRules ? t("delete.thisRule") : t("delete.thisRoute")) : t("delete.each")
-  const change = blockers.length === 1 ? t("delete.thisChange") : t("delete.eachChange")
+    ? t("delete.andJoin", { a: tp("count.connection", slots), b: tp(allRules ? "count.rule" : "count.route", routeBlockers.length) })
+    : tp(slots > 0 ? "count.connection" : allRules ? "count.rule" : "count.route", blockers.length)
   const reverts = blockers.filter((b) => b.kind === "slotRevert" || b.kind === "gatewayRevert").length
-  const fix = reverts === 0 ? t("delete.fixChoose")
+  const fix = ofList ? t("delete.fixList")
+    : blockers.some((b) => b.kind === "gateway" && b.gateway.revert?.trial) ? t("trial.endFirst")
+    : reverts === 0 ? t("delete.fixChoose")
     : reverts === blockers.length ? t("delete.fixKeep")
     : t("delete.fixBoth")
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
   /* A route's fix saves it at once, which interrupts the VPN Clients UniFi has on it now. */
   const routes = new Set(blockers.flatMap((b) => (b.kind === "route" ? [b.route.id] : [])))
-  const interrupted = view.slots.filter((s) => s.exit.kind === "route" && routes.has(s.exit.route) && s.unifi.client === "present").map((s) => s.name)
+  const interrupted = view.slots.filter((s) => !isGateway(s) && s.exit.kind === "route" && routes.has(s.exit.route) && (s.unifi === undefined || s.unifi.client === "present")).map((s) => s.name)
   const interrupts = interrupted.length > 0 ? t("delete.interrupts", { names: listed(interrupted) }) : ""
   const [pressedAt, setPressedAt] = useState<number | null>(null)
   const landed = pressedAt !== null && remove.landings > pressedAt
@@ -482,8 +498,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
             {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. */}
             <Quiet className="shrink-0">
               {blockers.length === 0 ? t("delete.checkingActiveRoutes")
-                : ofList ? t("delete.usedByList", { rules: tp("count.rule", blockers.length), target: blockers.length === 1 ? t("delete.thisRule") : t("delete.each"), change, interrupts })
-                : t("delete.usedByOther", { usedBy, fix, target, change, interrupts })}
+                : t("delete.inUse", { usedBy, fix, interrupts })}
             </Quiet>
             {/* As tall as a routed tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
             <ul ref={listRef} style={{ maskImage: fadeMask }}
@@ -510,6 +525,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
         {!blocked && takes !== null && <Quiet className="text-xs/relaxed">{takes}</Quiet>}
         {!blocked && source && (
           <section aria-label={t("delete.removesSection")} className="flex flex-col gap-1 text-xs/relaxed">
+            {losesGatewayServer(view, servers, (s) => s.source === source.id) && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
             <Quiet>{t("delete.removesSection")}</Quiet>
             <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Signed icon={ServerIcon}><span aria-label={tp("count.server", source.stored)}>{source.stored}</span></Signed>

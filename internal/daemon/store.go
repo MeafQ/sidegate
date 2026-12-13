@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,10 +24,10 @@ import (
 	"sidegate/internal/fetch"
 )
 
-const stateSchemaVersion = 21
+const stateSchemaVersion = oldestSchemaVersion + len(migrations)
 
-// previousSchemaVersion is v0.2.0's, the previous shipped schema, which migrate upgrades.
-const previousSchemaVersion = 20
+// oldestSchemaVersion is v0.3.0's, the oldest shipped schema migrate upgrades.
+const oldestSchemaVersion = 21
 
 const stateSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID;
@@ -160,7 +161,7 @@ type slotRow struct {
 
 // isHost says the row is the host slot's, the Gateway services exit: it takes the gateway's own
 // traffic, so it has no UniFi VPN Client, keys or tunnel, and holds none of UniFi's VPN Client slots.
-func (r slotRow) isHost() bool { return r.Slot.Allocation.Host }
+func (r slotRow) isHost() bool { return r.Slot.Allocation.IsHost() }
 
 // deleted is the row a delete leaves. Its closure is no owner's choice, and no owner follows it. It
 // holds a route for each rule it carried, so the routes it ends at teardown are its own whatever its route
@@ -304,13 +305,24 @@ type transaction struct {
 	Retired        map[string]uint64
 	Records        map[domain.LineageID]record
 	Ranking        *rankedSite
-	Settings       *Settings
+	Settings       *storedSettings
 	Meta           map[string]uint64
 	DeletedMeta    []string
-	// OwesErase is set on a commit that forgets credentials. A deleted row stays in the file's free
-	// pages and in the WAL's older frames until erase rebuilds the file and empties the WAL.
+	// OwesErase is set on a commit that forgets credentials other than by DeletedSecrets, which owe
+	// the erase on their own: an overwritten secret, or a row that carried one. A forgotten row stays
+	// in the file's free pages and in the WAL's older frames until erase rebuilds the file and empties
+	// the WAL.
 	OwesErase bool
 }
+
+// storedSettings is the settings row: public settings and the update channel's revision.
+type storedSettings struct {
+	ChannelRevision uint64 `json:"channelRevision,omitempty"`
+	Settings
+}
+
+// owesErase is whether tx forgets credentials.
+func (tx transaction) owesErase() bool { return tx.OwesErase || len(tx.DeletedSecrets) > 0 }
 
 func openState(path, query string) (*sql.DB, error) {
 	return sql.Open("sqlite", "file:"+path+"?"+query)
@@ -330,7 +342,7 @@ func openStore(ctx context.Context, dir string) (*store, *queries, error) {
 		return nil, nil, err
 	}
 	f.Close()
-	writer, err := openState(path, "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	writer, err := openState(path, writerPragmas)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -348,6 +360,10 @@ func openStore(ctx context.Context, dir string) (*store, *queries, error) {
 	return s, q, nil
 }
 
+// writerPragmas set each writer connection up as it opens, so one the pool replaces keeps them. The
+// journal mode is the file's own, which migrate sets once the schema version is one this build reads.
+const writerPragmas = "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(FULL)&_pragma=cache_size(-512)&_pragma=journal_size_limit(4194304)"
+
 func openQueries(dir string) (*queries, error) {
 	reader, err := openState(StatePath(dir), "mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)&_pragma=cache_size(-256)")
 	if err != nil {
@@ -358,22 +374,21 @@ func openQueries(dir string) (*queries, error) {
 }
 
 // migrate makes a new file at stateSchemaVersion in one transaction, opens one already there, brings
-// one at the previous shipped schema up to it in one transaction, and refuses any other version.
+// one at any schema from oldestSchemaVersion up to it in one transaction, and refuses any other version
+// without writing to it.
 func (s *store) migrate(ctx context.Context) error {
 	var version int
 	if err := s.writer.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version != 0 && version < previousSchemaVersion {
-		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d: this release installs clean from older ones, so run sidegated uninstall --purge and install it fresh", version, stateSchemaVersion, previousSchemaVersion)
+	if version != 0 && version < oldestSchemaVersion {
+		return fmt.Errorf("schema version %d, this build reads %d and upgrades %d onwards: this release installs clean from older ones, so run sidegate uninstall --purge and install it fresh", version, stateSchemaVersion, oldestSchemaVersion)
 	}
 	if version > stateSchemaVersion {
-		return fmt.Errorf("schema version %d, this build reads %d: a newer release wrote the file, so run rollback/sidegated recover if a switch to it is unfinished, or install that release", version, stateSchemaVersion)
+		return fmt.Errorf("schema version %d, this build reads %d: a newer release wrote the file, so run rollback/sidegate recover if a switch to it is unfinished, or install that release", version, stateSchemaVersion)
 	}
-	for _, p := range []string{"PRAGMA journal_mode=WAL", "PRAGMA synchronous=FULL", "PRAGMA foreign_keys=ON", "PRAGMA cache_size=-512", "PRAGMA journal_size_limit=4194304"} {
-		if _, err := s.writer.ExecContext(ctx, p); err != nil {
-			return err
-		}
+	if _, err := s.writer.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
+		return err
 	}
 	if version == stateSchemaVersion {
 		return nil
@@ -389,8 +404,10 @@ func (s *store) migrate(ctx context.Context) error {
 		}
 		return tx.Commit()
 	}
-	if err := migrateLineages(ctx, tx); err != nil {
-		return fmt.Errorf("schema version %d to %d: %w", version, stateSchemaVersion, err)
+	for v := version; v < stateSchemaVersion; v++ {
+		if err := migrations[v-oldestSchemaVersion](ctx, tx); err != nil {
+			return fmt.Errorf("schema version %d to %d: %w", v, v+1, err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d;", stateSchemaVersion)); err != nil {
 		return err
@@ -461,9 +478,11 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	var body []byte
 	switch err := s.writer.QueryRowContext(ctx, `SELECT body FROM settings WHERE id=1`).Scan(&body); {
 	case err == nil:
-		if err := json.Unmarshal(body, &state.settings); err != nil {
+		stored := storedSettings{Settings: state.settings}
+		if err := json.Unmarshal(body, &stored); err != nil {
 			return state, none, noGroups, noRoutes, fmt.Errorf("settings: %w", err)
 		}
+		state.settings, state.channelRevision = stored.Settings, stored.ChannelRevision
 	case !errors.Is(err, sql.ErrNoRows):
 		return state, none, noGroups, noRoutes, err
 	}
@@ -801,7 +820,7 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	for _, key := range tx.DeletedMeta {
 		exec(`DELETE FROM meta WHERE key=?`, key)
 	}
-	if tx.OwesErase {
+	if tx.owesErase() {
 		exec(`INSERT INTO meta VALUES(?,1) ON CONFLICT(key) DO UPDATE SET value=1`, eraseOwedKey)
 	}
 	if tx.Settings != nil {
@@ -971,7 +990,7 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	if err := t.Commit(); err != nil {
 		return err
 	}
-	if tx.OwesErase {
+	if tx.owesErase() {
 		s.owes = vacuumOwed
 	}
 	return nil
@@ -992,9 +1011,9 @@ func writeRules(row slotRow, exec func(string, ...any)) error {
 	return nil
 }
 
-// erase rebuilds the file and empties the WAL, so nothing a commit deleted is left in either. A
-// reader whose snapshot is older than the rebuild keeps the checkpoint from finishing, which SQLite
-// reports only in its result row.
+// erase rebuilds the file and empties the WAL, so nothing a commit deleted is left in either. The
+// vacuum takes only the write lock, which the controller alone holds, so no reader delays it, but it
+// rewrites and syncs the whole file in the controller's turn, for as long as the disk takes.
 func (s *store) erase(ctx context.Context) error {
 	if s.owes == vacuumOwed {
 		if _, err := s.writer.ExecContext(ctx, "VACUUM"); err != nil {
@@ -1002,17 +1021,51 @@ func (s *store) erase(ctx context.Context) error {
 		}
 		s.owes = checkpointOwed
 	}
-	var busy, logged, moved int
-	if err := s.writer.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved); err != nil {
+	if err := s.checkpoint(ctx); err != nil {
 		return err
-	}
-	if busy != 0 {
-		return errors.New("a reader held the WAL's older frames past the busy timeout")
 	}
 	if _, err := s.writer.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, eraseOwedKey); err != nil {
 		return err
 	}
 	s.owes = nothingOwed
+	return nil
+}
+
+// checkpointWait is how long erase's checkpoint waits for readers in place of the writer's busy
+// timeout. A page read ends well within it; one held longer leaves the checkpoint owed rather than
+// stalling the controller for the seconds a write may wait.
+const checkpointWait = 100 * time.Millisecond
+
+// checkpoint empties the WAL. A reader whose snapshot is older than the vacuum keeps it from
+// finishing, which SQLite reports only in its result row. The writer's connection waits
+// checkpointWait for the checkpoint alone, and gets its own timeout back on every path, or is
+// dropped if it can't be given it, so no later write runs with the short wait.
+func (s *store) checkpoint(ctx context.Context) (err error) {
+	conn, err := s.writer.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	var timeout int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+		return err
+	}
+	defer func() {
+		if _, restore := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf("PRAGMA busy_timeout=%d", timeout)); restore != nil {
+			conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, restore)
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA busy_timeout=%d", checkpointWait.Milliseconds())); err != nil {
+		return err
+	}
+	var busy, logged, moved int
+	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logged, &moved); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("a reader held the WAL's older frames past %s", checkpointWait)
+	}
 	return nil
 }
 
@@ -1339,11 +1392,10 @@ func (q *queries) replaced(ctx context.Context, limit int) ([]ReplacedEvent, err
 	return out, rows.Err()
 }
 
-// lineagePage reads one page of the catalogue in ID order.
-func (q *queries) lineagePage(ctx context.Context, source domain.SourceID, country, after string, limit int) ([]domain.Lineage, error) {
+// storedLineages reads every lineage state.db holds, in ID order, for a process that isn't the daemon.
+func (q *queries) storedLineages(ctx context.Context) ([]domain.Lineage, error) {
 	var out []domain.Lineage
-	err := scanAll(ctx, q.reader, `SELECT id, source, body FROM lineages WHERE id>?
-		AND (?='' OR source=?) AND (?='' OR country=?) ORDER BY id LIMIT ?`, func(r *sql.Rows) error {
+	err := scanAll(ctx, q.reader, `SELECT id, source, body FROM lineages ORDER BY id`, func(r *sql.Rows) error {
 		var id, source string
 		var body []byte
 		if err := r.Scan(&id, &source, &body); err != nil {
@@ -1355,7 +1407,7 @@ func (q *queries) lineagePage(ctx context.Context, source domain.SourceID, count
 		}
 		out = append(out, l)
 		return nil
-	}, after, string(source), string(source), country, country, limit)
+	})
 	return out, err
 }
 

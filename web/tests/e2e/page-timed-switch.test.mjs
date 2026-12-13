@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
-import { addSlot, daemon, newSlot, open, opened, requests, servePage, shownWords, tile, until } from "./page-harness.mjs"
+import { chooseConnection, daemon, newSlot, open, opened, requests, servePage, shownWords, tile, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -60,8 +60,8 @@ describe("a timed switch", () => {
       await page.keyboard.press("Escape")
       await opened(page).waitFor({ state: "detached" })
 
-      await addSlot(page).click()
-      await newSlot(page).getByRole("combobox", { name: "Exit of new client" }).click()
+      await chooseConnection(page, /VPN Client/)
+      await newSlot(page).getByRole("combobox", { name: "Exit" }).click()
       await opened(page).locator("[cmdk-list]").waitFor()
       assert.equal(await holds(opened(page)).count(), 0, "a slot being made is made on its Exit for good")
       await page.keyboard.press("Escape")
@@ -284,7 +284,7 @@ describe("the Exit a timed switch returns to, in a delete", () => {
       await row.waitFor()
       assert.match(await row.innerText(), /^EU · reverts in 4h\s+Keep US$/)
       assert.equal(await row.locator("[title]").first().getAttribute("title"), "EU reverts to this after its timed switch")
-      assert.match(await usedBy.innerText(), /Used by 1 client\. Keep the current exit of this client to enable Delete; this change saves immediately\./)
+      assert.match(await usedBy.innerText(), /Used by 1 connection\. Keep the current exit before deleting\. Each change saves immediately\./)
       assert.equal(await deleteOf(page).isDisabled(), true)
       await row.getByRole("button", { name: "Keep US on EU" }).click()
       await usedBy.waitFor({ state: "detached" })

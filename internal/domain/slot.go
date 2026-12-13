@@ -25,10 +25,7 @@ type Allocation struct {
 	// Unrouted is true once a pass found no route to NetworkID, or found it gone. Until then it is false,
 	// which counts as routed, so a binding no pass has read can't pass a delete as free.
 	Unrouted bool
-	// Host is the arm of the gateway's own traffic: the slot takes what the gateway's services open, not
-	// what a UniFi VPN Client sends, so it has no tunnel, keys, peer port or network. Only HostAllocation
-	// sets it.
-	Host bool
+	Ingress  Ingress
 }
 
 // The host slot's fixed allocation. Its ordinal is past MaxSlots, so Allocate never hands it to a VPN
@@ -40,7 +37,7 @@ const (
 
 // HostAllocation is the one allocation of the host slot.
 func HostAllocation() Allocation {
-	return Allocation{Ordinal: HostOrdinal, TPROXYPort: HostTPROXYPort, Host: true}
+	return Allocation{Ordinal: HostOrdinal, TPROXYPort: HostTPROXYPort, Ingress: Ingress{Kind: IngressGateway}}
 }
 
 // HostOSGroup is the group unifi-core.service runs in while the host slot takes it: the unit's user is
@@ -330,10 +327,12 @@ type SlotIntent struct {
 }
 
 // Revert is a timed switch's way back: the Exit the slot returns to at At, in UTC. Nothing routes on it
-// before then.
+// before then. A Trial is the Gateway services exit's short try of an Exit: the daemon that started it
+// times it on its own monotonic clock, At is for the page, and a daemon that starts on one returns it.
 type Revert struct {
-	Exit Exit
-	At   time.Time
+	Exit  Exit
+	At    time.Time
+	Trial bool
 }
 
 // NewIntent takes a past revert.At too, so a daemon that was down when one fell due loads it and returns.
@@ -352,7 +351,7 @@ func NewIntent(name string, exit Exit, revert *Revert) (SlotIntent, error) {
 	case revert.Exit == exit:
 		return SlotIntent{}, ErrRevertSame
 	}
-	return SlotIntent{name: name, exit: exit, revert: Revert{Exit: revert.Exit, At: revert.At.UTC()}}, nil
+	return SlotIntent{name: name, exit: exit, revert: Revert{Exit: revert.Exit, At: revert.At.UTC(), Trial: revert.Trial}}, nil
 }
 
 var (
@@ -366,6 +365,9 @@ func (i SlotIntent) Exit() Exit   { return i.exit }
 
 // Revert is where and when a timed switch returns, or false for a switch for good.
 func (i SlotIntent) Revert() (Revert, bool) { return i.revert, i.revert.Exit.valid() }
+
+// Trial says the timed switch is a trial.
+func (i SlotIntent) Trial() bool { return i.revert.Trial }
 
 // Base is the Exit the slot is on for good: the one a timed switch returns to, or else its Exit.
 func (i SlotIntent) Base() Exit {

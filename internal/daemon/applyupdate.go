@@ -12,6 +12,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"sidegate/internal/lifecycle"
+	"sidegate/internal/version"
 )
 
 // ApplyUpdate is the update job. It takes the lifecycle lock and holds it to its end, so an install, an
@@ -19,15 +22,15 @@ import (
 // came first left no attempt, and then it does nothing. Everything up to the candidate's own upgrade
 // leaves the gateway as it was and ends the attempt failed. The upgrade owns the switch and its rollback.
 func ApplyUpdate(ctx context.Context, dataDir string, build Build, installer Installer, attempt string, out io.Writer) error {
-	return newUpdater(dataDir, build, runningRelease(dataDir), installer, jobExits(dataDir)).apply(ctx, attempt, out)
+	return newUpdater(dataDir, build, lifecycle.RunningRelease(dataDir), installer, jobExits(dataDir)).apply(ctx, attempt, out)
 }
 
 func (u *updater) apply(ctx context.Context, attempt string, out io.Writer) error {
-	lock, err := WaitLifecycle(ctx, u.lockPath, jobLockWait)
+	lock, err := lifecycle.Wait(ctx, u.lockPath, jobLockWait)
 	if err != nil {
 		return err
 	}
-	defer DropLifecycle(lock, u.lockPath)
+	defer lifecycle.Drop(lock, u.lockPath)
 	a, end := readAttempt(u.dataDir)
 	if a == nil || a.Attempt != attempt || a.Started || end != nil {
 		return fmt.Errorf("no update %s is to be applied", attempt)
@@ -39,7 +42,7 @@ func (u *updater) apply(ctx context.Context, attempt string, out io.Writer) erro
 	staged := attemptStaged(u.dataDir, attempt)
 	bundle, err := u.stage(ctx, *a, staged, out)
 	if err == nil {
-		err = runUpgrade(ctx, *a, u.dataDir, filepath.Join(staged, BinaryName), bundle, lock, out)
+		err = runUpgrade(ctx, *a, u.dataDir, filepath.Join(staged, lifecycle.BinaryName), bundle, lock, out)
 	}
 	// First, since a full disk may have room for the outcome only then.
 	removed := os.RemoveAll(staged)
@@ -60,19 +63,20 @@ func (u *updater) stage(ctx context.Context, a updateAttempt, dir string, out io
 	fail := func(reason UpdateReason, err error) (string, error) { return "", updateFailure{reason, err} }
 	say := func(format string, args ...any) { fmt.Fprintf(out, "- "+format+"\n", args...) }
 
-	if current := CurrentRelease(u.dataDir); current != a.Expect {
+	if current := lifecycle.CurrentRelease(u.dataDir); current != a.Expect {
 		return fail(ReasonMoved, fmt.Errorf("release %q is current, not %s", current, a.Expect))
 	}
-	say("read the latest release's %s", manifestName)
-	m, err := u.source.latest(ctx)
+	// The channel is the attempt's, as it was offered: the owner's setting may have changed since.
+	say("read the %s of %s", manifestName, channelName(a.Candidates))
+	m, err := u.source.latest(ctx, a.Candidates)
 	if err != nil {
 		return fail(ReasonDownloadFailed, err)
 	}
 	if m.Version != a.Version {
-		return fail(ReasonOfferChanged, fmt.Errorf("%s is the latest release now, not %s", m.Version, a.Version))
+		return fail(ReasonOfferChanged, fmt.Errorf("%s is the newest of %s now, not %s", m.Version, channelName(a.Candidates), a.Version))
 	}
 	running, _ := u.build.release()
-	if next, _ := parseReleaseVersion(m.Version); !next.above(running) {
+	if next, _ := version.Parse(m.Version); next.Compare(running) <= 0 {
 		return fail(ReasonNotNewer, fmt.Errorf("%s isn't newer than %s", m.Version, u.build.Version))
 	}
 	restarts, err := u.restartsCore(ctx, m.Core)
@@ -92,8 +96,8 @@ func (u *updater) stage(ctx context.Context, a updateAttempt, dir string, out io
 	if err := u.source.download(ctx, m, path); err != nil {
 		return "", err
 	}
-	say("check that its own %s is %s", BinaryName, m.Version)
-	candidate := filepath.Join(dir, BinaryName)
+	say("check that its own %s is %s", lifecycle.BinaryName, m.Version)
+	candidate := filepath.Join(dir, lifecycle.BinaryName)
 	if err := u.installer.UnpackDaemon(path, candidate); err != nil {
 		return fail(ReasonWrongRelease, err)
 	}
@@ -101,7 +105,7 @@ func (u *updater) stage(ctx context.Context, a updateAttempt, dir string, out io
 	case err != nil:
 		return fail(ReasonWrongRelease, err)
 	case said != Build{Version: m.Version, Releases: u.build.Releases}:
-		return fail(ReasonWrongRelease, fmt.Errorf("the bundle's own %s says %s from %q, not %s from %q", BinaryName, said.Version, said.Releases, m.Version, u.build.Releases))
+		return fail(ReasonWrongRelease, fmt.Errorf("the bundle's own %s says %s from %q, not %s from %q", lifecycle.BinaryName, said.Version, said.Releases, m.Version, u.build.Releases))
 	}
 	return path, nil
 }
@@ -126,32 +130,37 @@ func runUpgrade(ctx context.Context, a updateAttempt, dataDir, candidate, bundle
 	if end := readEnd(dataDir, a.Attempt); end != nil {
 		return err
 	}
-	if _, journal := os.Stat(JournalDir(dataDir)); journal == nil {
+	if _, journal := os.Stat(lifecycle.JournalDir(dataDir)); journal == nil {
 		return errors.Join(errors.New("the upgrade ended in its switch"), err)
 	}
 	return updateFailure{ReasonStopped, fmt.Errorf("the upgrade ended without its outcome: %w", err)}
 }
 
-// RunUpdate is update over SSH, with no daemon in it: the check, the plan, and with apply the same job a
-// press on the page starts, followed to its end. Its error is an update that didn't land.
+// RunUpdate is update over SSH, with no daemon in it: the check of the owner's channel, as Settings stored
+// it, the plan, and with apply the same job a press on the page starts, followed to its end. Its error is an
+// update that didn't land.
 func RunUpdate(ctx context.Context, dataDir string, build Build, installer Installer, apply bool, out io.Writer) error {
-	return newUpdater(dataDir, build, runningRelease(dataDir), installer, jobExits(dataDir)).update(ctx, apply, out)
+	u := newUpdater(dataDir, build, lifecycle.RunningRelease(dataDir), installer, jobExits(dataDir))
+	candidates := storedChannel(ctx, dataDir, out)
+	u.selected = func() updateChannel { return updateChannel{Candidates: candidates} }
+	return u.update(ctx, apply, out)
 }
 
 func (u *updater) update(ctx context.Context, apply bool, out io.Writer) error {
 	if _, release := u.build.release(); !release {
 		return fmt.Errorf("sidegate %s is a development build, which takes no updates", u.build.Version)
 	}
-	if u.release == nil || CurrentRelease(u.dataDir) != *u.release {
-		return fmt.Errorf("run the installed sidegated: %s update", filepath.Join(u.dataDir, "current", BinaryName))
+	if u.release == nil || lifecycle.CurrentRelease(u.dataDir) != *u.release {
+		return fmt.Errorf("run the installed command: %s update", lifecycle.CurrentCommand(u.dataDir))
 	}
-	m, err := u.source.latest(ctx)
+	candidates := u.channel().Candidates
+	m, err := u.source.latest(ctx, candidates)
 	if err != nil {
-		return fmt.Errorf("the latest release isn't known, and nothing changed: %w", err)
+		return fmt.Errorf("the newest of %s isn't known, and nothing changed: %w", channelName(candidates), err)
 	}
-	offer := u.offerOf(ctx, m.Version, m.Core)
+	offer := u.offerOf(ctx, m.Version, m.Core, candidates)
 	if offer == nil {
-		fmt.Fprintf(out, "sidegate %s is the newest release.\n", u.build.Version)
+		fmt.Fprintf(out, "Nothing in %s is newer than sidegate %s.\n", channelName(candidates), u.build.Version)
 		return nil
 	}
 	fmt.Fprintf(out, "update %s to %s, whose notes are %s:\n", u.build.Version, offer.Version, offer.Notes)
@@ -169,7 +178,7 @@ func (u *updater) update(ctx context.Context, apply bool, out io.Writer) error {
 	if os.Geteuid() != 0 {
 		return errors.New("an update needs root on the gateway")
 	}
-	attempt, err := u.launch(ctx, offer.Version, offer.RestartsCore)
+	attempt, err := u.launch(ctx, offer.Version, offer.RestartsCore, candidates)
 	if err != nil {
 		return err
 	}

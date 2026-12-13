@@ -213,7 +213,7 @@ func TestATimedIntentReturnsElsewhereAtASetTime(t *testing.T) {
 // The host slot sits past every VPN Client's ordinal and port, so it neither takes one nor is handed one.
 func TestTheHostSlotIsNoClientsAllocation(t *testing.T) {
 	host := HostAllocation()
-	if !host.Host || host.Ordinal != 9 || host.TPROXYPort != 12349 {
+	if !host.IsHost() || host.Ordinal != 9 || host.TPROXYPort != 12349 {
 		t.Fatalf("host allocation = %+v", host)
 	}
 	if host.Tunnel.IsValid() || host.PeerListenPort != 0 || host.Keys != (SlotKeys{}) || host.NetworkID != "" {
@@ -225,7 +225,7 @@ func TestTheHostSlotIsNoClientsAllocation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a.Host || a.Ordinal > MaxSlots || a.TPROXYPort == HostTPROXYPort {
+		if a.IsHost() || a.Ordinal > MaxSlots || a.TPROXYPort == HostTPROXYPort {
 			t.Fatalf("Allocate handed a client %+v", a)
 		}
 		taken = append(taken, a)

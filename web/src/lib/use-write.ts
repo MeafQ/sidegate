@@ -150,6 +150,8 @@ export function startWrites(io: WritesIo): Writes {
         return stop(control)
       case "refetch":
         return ask(effect.read)
+      case "stale":
+        return io.reads.stale(effect.keys)
       case "say": {
         const creation = ways.get(control)?.last.get(way)?.creation
         const retired = creation !== undefined && earlier(control, creation)
@@ -201,7 +203,14 @@ export function startWrites(io: WritesIo): Writes {
         if (unsent.length === 0) drafts.delete(control)
         else {
           drafts.set(control, { ...draft, touched: new Map(unsent) })
-          repin(control, draft.way)
+          // A different action (for example, a rename) can settle after another tab
+          // changed a field in this draft. That field still needs its own conflict.
+          const form = forms.get(control)
+          const before = draft.base?.value as Record<string, unknown> | undefined
+          const after = form && storedOf(form)?.value as Record<string, unknown> | undefined
+          if (way === draft.way || (before && after && unsent.every(([field]) => equal(before[field], after[field])))) {
+            repin(control, draft.way)
+          }
         }
         /* Pressed from this draft, it ends the draft's work once nothing it holds differs from what is stored. */
         const fromIt = [...effect.edits.values()].some((at) => at >= draft.since)
@@ -607,6 +616,7 @@ export function cacheReads(qc: QueryClient): ReadSource {
       if (query?.getObserversCount() === 0 && query.isDisabled() && query.state.fetchStatus === "idle") void query.fetch().catch(() => {})
       else void qc.invalidateQueries({ queryKey: KEYS[read], refetchType: "all" })
     },
+    stale: (stale) => stale.forEach((queryKey) => void qc.invalidateQueries({ queryKey })),
   }
 }
 
@@ -705,7 +715,8 @@ export function useForm<D extends object, B, R, W extends string = string>(form:
   /** `release` names fields that go back to what is stored, as an untouched field reads it. */
   readonly edit: (patch: Partial<D>, release?: readonly (keyof D & string)[]) => void
   readonly discard: () => void
-  readonly press: () => void
+  /** `amend`: what the press sends over the body the draft makes, as a reviewed change's confirmation. */
+  readonly press: (amend?: (body: B) => B) => void
   readonly retry: () => void
 } {
   const writes = writesFor(useQueryClient())
@@ -717,7 +728,7 @@ export function useForm<D extends object, B, R, W extends string = string>(form:
     ...writes.form(form),
     edit: (patch, release) => writes.edit(form.action, way, patch as Record<string, unknown>, form.pinRevision, release),
     discard: () => writes.discard(control, way),
-    press: () => writes.pressForm(form),
+    press: (amend) => writes.pressForm(amend ? { ...form, body: (shown, stored) => amend(form.body(shown, stored)) } : form),
     retry: () => writes.retry(control, way),
   }
 }

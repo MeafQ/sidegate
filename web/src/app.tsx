@@ -8,7 +8,9 @@ import { AppShell } from "@/components/app-shell"
 import { pageQueryCache } from "@/components/page"
 import { BASE } from "@/lib/api"
 import { useLocale } from "@/lib/use-locale"
+import { installTransport, type ApiTransport } from "@/lib/transport"
 import { startPage } from "@/lib/use-write"
+import type { Writes } from "@/lib/write"
 import { EventsPage } from "@/pages/events"
 import { NotFound } from "@/components/slot-board"
 import { ListsPage } from "@/pages/lists"
@@ -25,7 +27,10 @@ function Localized({ Page }: { Page: ComponentType }) {
   return <Page />
 }
 
-export function mount({ notice }: { notice?: ReactNode } = {}): void {
+/** Renders the page, and gives its one store of writes: what it holds unsaved. Its API goes over `transport`, the browser's unless
+ * the demo page brings its own. */
+export function mount({ notice, transport }: { notice?: ReactNode; transport?: ApiTransport } = {}): Writes {
+  if (transport) installTransport(transport)
   const queryClient = new QueryClient({
     queryCache: pageQueryCache(),
     defaultOptions: {
@@ -52,7 +57,7 @@ export function mount({ notice }: { notice?: ReactNode } = {}): void {
   /* Clear the /login return-bounce loop guard once Sidegate actually boots. */
   try { sessionStorage.removeItem("sidegate:bounce") } catch {}
 
-  startPage(queryClient, (route, state) => void router.navigate(route, { state }))
+  const writes = startPage(queryClient, (route, state) => void router.navigate(route, { state }))
 
   const root = document.getElementById("root")
   if (root) {
@@ -68,4 +73,5 @@ export function mount({ notice }: { notice?: ReactNode } = {}): void {
       </StrictMode>,
     )
   }
+  return writes
 }

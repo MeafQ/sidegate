@@ -366,7 +366,7 @@ func TestAPastedSourceThroughTheAPI(t *testing.T) {
 	if strings.Contains(string(state), "aaaaaaaa-") || !strings.Contains(string(state), `"kind":"manual"`) {
 		t.Errorf("the published state carries pasted text or lost its origin")
 	}
-	page, err := app.Servers(context.Background(), PageQuery{Source: "acme"})
+	page, err := app.Servers(PageQuery{Source: "acme"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -403,7 +403,7 @@ func TestAPastedSourceThroughTheAPI(t *testing.T) {
 	if saved.Stored != 12 {
 		t.Errorf("new text: %+v", saved)
 	}
-	again, err := app.Servers(context.Background(), PageQuery{Source: "acme"})
+	again, err := app.Servers(PageQuery{Source: "acme"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,9 +594,9 @@ func TestASourceSendsItsOrderAndItsConfigsInDocumentOrder(t *testing.T) {
 func TestAGroupsRuleSavesItsProtocol(t *testing.T) {
 	_, server := newPageDaemon(t)
 	body := func(not bool) string {
-		return fmt.Sprintf(`{"name":"VLESS","members":{"sources":{"not":false,"values":["aurora"]},"countries":{"not":false,"values":[]},"protocols":{"not":%t,"values":["vless"]},"include":"","exclude":"","box":null}}`, not)
+		return fmt.Sprintf(`{"name":"VLESS","members":{"sources":{"not":false,"values":["aurora"]},"countries":{"not":false,"values":[]},"protocols":{"not":%t,"values":["vless"]},"include":"","exclude":"","box":null},"ticked":[]}`, not)
 	}
-	created := mutate(t, server.URL, http.MethodPut, "api/groups/vless", "g1", map[string]string{"If-None-Match": "*"}, strings.TrimSuffix(body(false), "}")+`,"ticked":[]}`)
+	created := mutate(t, server.URL, http.MethodPut, "api/groups/vless", "g1", map[string]string{"If-None-Match": "*"}, body(false))
 	group := decoded[GroupView](t, created)
 	if created.status != http.StatusOK || !slices.Equal(group.Members.Protocols.Values, []string{"vless"}) || group.Members.Protocols.Not || len(group.Resolved) == 0 {
 		t.Fatalf("created %+v", created)
@@ -626,9 +626,10 @@ func TestAGroupsRuleSavesItsProtocol(t *testing.T) {
 	}
 }
 
-// A tick saves at once over the page's route and moves no member while the box condition is unset.
-// The preview's matched leaves the box to the page. A rule edit sets the box condition, and the
-// members are then the ticked servers the other conditions match, or the unticked ones.
+// A tick is saved with the group's rule, in one write that moves its revision, and moves no member
+// while the box condition is unset. The preview's matched leaves the box to the page. A rule edit sets
+// the box condition, and the members are then the ticked servers the other conditions match, or the
+// unticked ones.
 func TestATickChangesNoMemberUntilTheBoxConditionIsSet(t *testing.T) {
 	_, server := newPageDaemon(t)
 	members := func(box string) string {
@@ -640,10 +641,21 @@ func TestATickChangesNoMemberUntilTheBoxConditionIsSet(t *testing.T) {
 	if created.status != http.StatusOK || len(all) < 2 || !slices.Contains(all, "l-par") {
 		t.Fatalf("created %+v", created)
 	}
-	ticked := mutate(t, server.URL, http.MethodPut, "api/groups/eu/ticked/l-par", "t1", nil, `{"ticked":true}`)
-	after := decoded[GroupView](t, ticked)
-	if ticked.status != http.StatusOK || !slices.Equal(after.Ticked, []domain.LineageID{"l-par"}) || !slices.Equal(after.Resolved, all) || after.Revision != group.Revision {
-		t.Fatalf("a tick with the box unset: %+v", ticked)
+	put := func(key, box, ticked string, revision domain.GroupRevision) answer {
+		t.Helper()
+		return mutate(t, server.URL, http.MethodPut, "api/groups/eu", key, map[string]string{"If-Match": fmt.Sprintf(`"%d"`, revision)}, `{"name":"EU","members":`+members(box)+`,"ticked":[`+ticked+`]}`)
+	}
+	edit := func(key, box, ticked string, revision domain.GroupRevision) GroupView {
+		t.Helper()
+		answer := put(key, box, ticked, revision)
+		if answer.status != http.StatusOK {
+			t.Fatalf("box %s, ticked %s: %+v", box, ticked, answer)
+		}
+		return decoded[GroupView](t, answer)
+	}
+	after := edit("t1", "null", `"l-par"`, group.Revision)
+	if !slices.Equal(after.Ticked, []domain.LineageID{"l-par"}) || !slices.Equal(after.Resolved, all) || after.Revision != group.Revision+1 {
+		t.Fatalf("a tick with the box unset: %+v", after)
 	}
 	state := decoded[View](t, read(t, server.URL, "api/state"))
 	if i := slices.IndexFunc(state.Groups, func(g GroupView) bool { return g.ID == "eu" }); i < 0 || !slices.Equal(state.Groups[i].Ticked, []domain.LineageID{"l-par"}) {
@@ -653,40 +665,56 @@ func TestATickChangesNoMemberUntilTheBoxConditionIsSet(t *testing.T) {
 	if !slices.Equal(preview.Matched, all) {
 		t.Errorf("preview matched %v, want every server the other conditions match, %v", preview.Matched, all)
 	}
-	edit := func(key, box string, revision domain.GroupRevision) GroupView {
-		t.Helper()
-		answer := mutate(t, server.URL, http.MethodPut, "api/groups/eu", key, map[string]string{"If-Match": fmt.Sprintf(`"%d"`, revision)}, `{"name":"EU","members":`+members(box)+`}`)
-		if answer.status != http.StatusOK {
-			t.Fatalf("box %s: %+v", box, answer)
-		}
-		return decoded[GroupView](t, answer)
-	}
-	on := edit("g2", `"ticked"`, after.Revision)
-	if !slices.Equal(on.Resolved, []domain.LineageID{"l-par"}) || on.Members.Box == nil || *on.Members.Box != "ticked" || !slices.Equal(on.Ticked, after.Ticked) {
+	on := edit("g2", `"ticked"`, `"l-par"`, after.Revision)
+	if !slices.Equal(on.Resolved, []domain.LineageID{"l-par"}) || on.Members.Box == nil || *on.Members.Box != "ticked" || !slices.Equal(on.Ticked, after.Ticked) || on.Revision != after.Revision+1 {
 		t.Errorf("box is ticked: %+v", on)
 	}
-	off := edit("g3", `"unticked"`, on.Revision)
+	off := edit("g3", `"unticked"`, `"l-par"`, on.Revision)
 	if want := slices.DeleteFunc(slices.Clone(all), func(l domain.LineageID) bool { return l == "l-par" }); !slices.Equal(off.Resolved, want) {
 		t.Errorf("box is not ticked holds %v, want %v", off.Resolved, want)
 	}
-	unticked := decoded[GroupView](t, mutate(t, server.URL, http.MethodPut, "api/groups/eu/ticked/l-par", "t2", nil, `{"ticked":false}`))
-	if len(unticked.Ticked) != 0 || !slices.Equal(unticked.Resolved, all) {
+	unticked := edit("t2", `"unticked"`, ``, off.Revision)
+	if len(unticked.Ticked) != 0 || !slices.Equal(unticked.Resolved, all) || unticked.Revision != off.Revision+1 {
 		t.Errorf("an untick under box is not ticked: %+v", unticked)
 	}
-	if bad := mutate(t, server.URL, http.MethodPut, "api/groups/eu", "g4", map[string]string{"If-Match": fmt.Sprintf(`"%d"`, off.Revision)}, `{"name":"EU","members":`+members(`"maybe"`)+`}`); bad.status != http.StatusUnprocessableEntity {
+	if bad := put("g4", `"maybe"`, ``, unticked.Revision); bad.status != http.StatusUnprocessableEntity {
 		t.Errorf("a fourth box condition: %+v", bad)
 	}
-	if gone := mutate(t, server.URL, http.MethodPut, "api/groups/eu/ticked/l-nowhere", "t3", nil, `{"ticked":true}`); gone.status != http.StatusUnprocessableEntity {
+	if gone := put("t3", `"unticked"`, `"l-nowhere"`, unticked.Revision); gone.status != http.StatusUnprocessableEntity || !strings.Contains(gone.body, `"reason":"serverGone"`) {
 		t.Errorf("ticking a server the gateway doesn't know: %+v", gone)
 	}
-	if gone := mutate(t, server.URL, http.MethodPut, "api/groups/nobody/ticked/l-par", "t4", nil, `{"ticked":true}`); gone.status != http.StatusNotFound {
+	if gone := mutate(t, server.URL, http.MethodPut, "api/groups/nobody", "t4", map[string]string{"If-Match": `"1"`}, `{"name":"EU","members":`+members("null")+`,"ticked":["l-par"]}`); gone.status != http.StatusNotFound {
 		t.Errorf("ticking in a group that is gone: %+v", gone)
+	}
+	// The ticks and the rule change in one write: a refusal of either leaves both as they were.
+	if refused := put("t5", `"ticked"`, `"l-par","l-nowhere"`, unticked.Revision); refused.status != http.StatusUnprocessableEntity {
+		t.Errorf("a rule edit with a gone server ticked: %+v", refused)
+	}
+	state = decoded[View](t, read(t, server.URL, "api/state"))
+	if i := slices.IndexFunc(state.Groups, func(g GroupView) bool { return g.ID == "eu" }); i < 0 || state.Groups[i].Revision != unticked.Revision || len(state.Groups[i].Ticked) != 0 || *state.Groups[i].Members.Box != "unticked" {
+		t.Errorf("a refused edit left the group as %+v", state.Groups[i])
+	}
+	both := edit("t6", `"ticked"`, `"l-par"`, unticked.Revision)
+	if !slices.Equal(both.Resolved, []domain.LineageID{"l-par"}) || both.Revision != unticked.Revision+1 {
+		t.Errorf("box and tick in one edit: %+v", both)
+	}
+	if replay := put("t6", `"ticked"`, `"l-par"`, unticked.Revision); replay.status != http.StatusOK || decoded[GroupView](t, replay).Revision != both.Revision {
+		t.Errorf("a retry of one edit: %+v", replay)
+	}
+	if reused := put("t6", `"ticked"`, ``, unticked.Revision); reused.status == http.StatusOK || !strings.Contains(reused.body, `"reason":"keyReused"`) {
+		t.Errorf("a key reused for other ticks: %+v", reused)
+	}
+	if stale := put("t7", `"ticked"`, ``, unticked.Revision); stale.status != http.StatusPreconditionFailed || !strings.Contains(stale.body, `"reason":"stale"`) {
+		t.Errorf("an edit over an old revision: %+v", stale)
+	}
+	if route := mutate(t, server.URL, http.MethodPut, "api/groups/eu/ticked/l-par", "t8", nil, `{"ticked":false}`); route.status != http.StatusNotFound && route.status != http.StatusMethodNotAllowed {
+		t.Errorf("the per-server tick route still answers: %+v", route)
 	}
 }
 
-// A create carries the group's name, rule and ticks in one write, so a group made from a draft holds
-// its servers from its first revision. It needs a filter, or Box is ticked with a server ticked: a
-// create that could hold no server is refused and stores nothing. A replace carries no ticks.
+// A create and a replace each carry the group's name, rule and ticks in one write, so a group made from
+// a draft holds its servers from its first revision. A create needs a filter, or Box is ticked with a
+// server ticked: one that could hold no server is refused and stores nothing.
 func TestACreateCarriesItsRuleAndTicksInOneWrite(t *testing.T) {
 	_, server := newPageDaemon(t)
 	members := func(countries, box string) string {
@@ -737,21 +765,31 @@ func TestACreateCarriesItsRuleAndTicksInOneWrite(t *testing.T) {
 	if gone := create("gone", "g-gone", members(``, `"ticked"`), `"l-nowhere"`); gone.status != http.StatusUnprocessableEntity || !strings.Contains(gone.body, `"reason":"serverGone"`) {
 		t.Errorf("a create ticking a server the gateway doesn't know: %+v", gone)
 	}
-	if twice := create("twice", "g-twice", members(``, `"ticked"`), `"l-ams","l-ams"`); twice.status != http.StatusUnprocessableEntity || !strings.Contains(twice.body, `"reason":"malformed"`) {
-		t.Errorf("a create ticking a server twice: %+v", twice)
+	for name, ticked := range map[string]string{"twice": `"l-ams","l-ams"`, "empty": `""`, "null": `null`} {
+		if bad := create(name, "g-"+name, members(``, `"ticked"`), ticked); bad.status != http.StatusUnprocessableEntity && bad.status != http.StatusBadRequest || !strings.Contains(bad.body, `"reason":"malformed"`) {
+			t.Errorf("a create ticking %s: %+v", ticked, bad)
+		}
 	}
-	for name, body := range map[string]string{"untold": `{"name":"untold","members":` + members(`"NL"`, "null") + `}`, "null": `{"name":"null","members":` + members(`"NL"`, "null") + `,"ticked":null}`} {
+	untold := map[string]string{"untold": `{"name":"untold","members":` + members(`"NL"`, "null") + `}`, "null": `{"name":"null","members":` + members(`"NL"`, "null") + `,"ticked":null}`}
+	for name, body := range untold {
 		if old := mutate(t, server.URL, http.MethodPut, "api/groups/"+name, "o-"+name, map[string]string{"If-None-Match": "*"}, body); old.status != http.StatusBadRequest || !strings.Contains(old.body, `"reason":"malformed"`) {
 			t.Errorf("a create whose ticked is %s: %+v", name, old)
 		}
 	}
-	replace := mutate(t, server.URL, http.MethodPut, "api/groups/ticks", "r-ticks", map[string]string{"If-Match": `"1"`}, `{"name":"ticks","members":`+members(``, `"ticked"`)+`,"ticked":[]}`)
-	if replace.status != http.StatusBadRequest || !strings.Contains(replace.body, `"reason":"malformed"`) {
-		t.Errorf("a replace carrying ticks: %+v", replace)
+	for name, body := range untold {
+		body = strings.Replace(body, `"name":"`+name+`"`, `"name":"ticks"`, 1)
+		if old := mutate(t, server.URL, http.MethodPut, "api/groups/ticks", "r-"+name, map[string]string{"If-Match": `"1"`}, body); old.status != http.StatusBadRequest || !strings.Contains(old.body, `"reason":"malformed"`) {
+			t.Errorf("a replace whose ticked is %s: %+v", name, old)
+		}
 	}
-	renamed := decoded[GroupView](t, mutate(t, server.URL, http.MethodPut, "api/groups/ticks", "r-name", map[string]string{"If-Match": `"1"`}, `{"name":"Picked","members":`+members(``, `"ticked"`)+`}`))
-	if renamed.Name != "Picked" || !slices.Equal(renamed.Ticked, []domain.LineageID{"l-ams", "l-par"}) {
-		t.Errorf("a replace keeps the ticks the create stored: %+v", renamed)
+	renamed := decoded[GroupView](t, mutate(t, server.URL, http.MethodPut, "api/groups/ticks", "r-name", map[string]string{"If-Match": `"1"`}, `{"name":"Picked","members":`+members(``, `"ticked"`)+`,"ticked":["l-par","l-ams"]}`))
+	if renamed.Name != "Picked" || !slices.Equal(renamed.Ticked, []domain.LineageID{"l-ams", "l-par"}) || renamed.Revision != 2 {
+		t.Errorf("a rename sending the ticks it read keeps them: %+v", renamed)
+	}
+	// Only a create is held to the rule: a replace may leave a group with no server.
+	cleared := decoded[GroupView](t, mutate(t, server.URL, http.MethodPut, "api/groups/ticks", "r-clear", map[string]string{"If-Match": `"2"`}, `{"name":"Picked","members":`+members(``, `"ticked"`)+`,"ticked":[]}`))
+	if len(cleared.Ticked) != 0 || len(cleared.Resolved) != 0 || cleared.Revision != 3 {
+		t.Errorf("a replace unticking every server: %+v", cleared)
 	}
 }
 

@@ -468,7 +468,7 @@ func TestASlotsEditsOverHTTP(t *testing.T) {
 	}
 	wantReason(t, "a blank rename", answer2(put("blank", at(version()), `{"kind":"rename","name":" "}`)), http.StatusUnprocessableEntity, RefusedNoName)
 	wantReason(t, "a stale edit", answer2(put("stale", at(1), `{"kind":"keep"}`)), http.StatusPreconditionFailed, RefusedStale)
-	made := r.putSlotBody("new", "create", creates, `{"name":"New","exit":{"kind":"block"}}`)
+	made := r.putSlotBody("new", "create", creates, `{"ingress":{"kind":"vpnClient"},"name":"New","exit":{"kind":"block"}}`)
 	if v := slotAnswered(t, made); v.Revert != nil || v.Version != 1 {
 		t.Errorf("created %s", made.body)
 	}

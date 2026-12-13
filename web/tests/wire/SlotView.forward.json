@@ -1,0 +1,40 @@
+{
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "forward",
+  "version": 1,
+  "name": "forward",
+  "exit": {
+    "kind": "direct"
+  },
+  "revert": null,
+  "status": "direct",
+  "downReason": null,
+  "server": null,
+  "appliedServer": null,
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "closed",
+    "applied": {
+      "kind": "down",
+      "reason": "unselected"
+    },
+    "networkId": null,
+    "networkEstablished": false,
+    "errorCode": null
+  },
+  "ingress": {
+    "kind": "forward",
+    "interface": "br0",
+    "address": "192.168.1.1",
+    "port": 3000,
+    "allow": [
+      "192.168.1.0/24"
+    ],
+    "target": "play.example",
+    "targetPort": 4567,
+    "network": "tcp,udp"
+  },
+  "backups": [],
+  "rules": []
+}

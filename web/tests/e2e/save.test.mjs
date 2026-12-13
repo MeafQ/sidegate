@@ -220,7 +220,7 @@ describe("a form's write, against a fake daemon", () => {
     }
   })
 
-  test("the update check's box saves at once, apart from Retention's pick, and Retention's Save keeps it", async () => {
+  test("Updates saves separately from Retention, and Retention's Save keeps it", async () => {
     const { page, close } = await open("settings")
     try {
       const retention = page.getByRole("radiogroup", { name: "Retention" })
@@ -229,6 +229,7 @@ describe("a form's write, against a fake daemon", () => {
       await until(async () => (await box.getAttribute("aria-checked")) === "true", "the box as stored")
       await retention.getByRole("radio", { name: "90d", exact: true }).click()
       await box.click()
+      await page.locator("button[data-control=update-preferences]").click()
       await until(() => daemon.settings().checkForUpdates === false, "the box's write lands")
       await until(async () => (await box.getAttribute("aria-checked")) === "false" && (await box.getAttribute("aria-disabled")) === null, "the box settles off")
       assert.equal(daemon.settings().analyticsRetentionDays, 30, "the box carried no Retention pick")
@@ -253,14 +254,15 @@ describe("a form's write, against a fake daemon", () => {
       let release
       const held = new Promise((r) => { release = r })
       const sent = []
-      await page.route("**/api/settings/check-for-updates", async (route) => {
+      await page.route("**/api/settings/updates", async (route) => {
         sent.push([route.request().headers()["idempotency-key"], route.request().postData()])
         await held
         await route.continue().catch(() => {})
       })
       await box.click()
+      await page.locator("button[data-control=update-preferences]").click()
       await until(async () => (await box.getAttribute("aria-checked")) === "false" && (await box.getAttribute("aria-disabled")) === "true", "the box Pending, showing what it sent")
-      await until(async () => (await box.getAttribute("aria-busy")) === "true", "a slow write marks the box busy", 3000)
+      await page.getByText("Still saving…").waitFor({ timeout: 3000 })
       await box.click({ force: true })
       release()
       await until(() => daemon.settings().checkForUpdates === false, "the write lands")
@@ -273,14 +275,17 @@ describe("a form's write, against a fake daemon", () => {
     }
   })
 
-  test("the update check's box refused goes back to what is stored, and its toast says so", async () => {
+  test("a refused update preference stays editable until Discard", async () => {
     const { page, close } = await open("settings")
     try {
       const box = page.getByRole("switch", { name: "Automatic checks" })
       await until(async () => (await box.getAttribute("aria-checked")) === "true", "the box as stored")
-      await fated(page, "**/api/settings/check-for-updates", (route) => route.fulfill({ status: 400, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "malformed", message: "checkForUpdates is true or false." }) }))
+      await fated(page, "**/api/settings/updates", (route) => route.fulfill({ status: 400, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "validation", reason: "malformed", message: "checkForUpdates is true or false." }) }))
       await box.click()
-      await toasts(page).filter({ hasText: "Automatic checks" }).waitFor()
+      await page.locator("button[data-control=update-preferences]").click()
+      await toasts(page).filter({ hasText: "Updates" }).waitFor()
+      assert.equal(await box.isChecked(), false, "the draft is kept")
+      await page.getByRole("group", { name: "Update preferences" }).getByRole("button", { name: "Discard" }).click()
       await until(async () => (await box.getAttribute("aria-checked")) === "true" && (await box.getAttribute("aria-disabled")) === null, "the box back as stored")
       assert.equal(daemon.settings().checkForUpdates, true)
     } finally {

@@ -80,10 +80,10 @@ describe("EN/RU localization and header polish", () => {
 
       // Switch back to English on Dashboard
       await page.getByRole("link", { name: /^Обзор$/ }).click()
-      await until(async () => /Добавить клиента/.test(await content.innerText()), "RU dashboard")
+      await until(async () => /Добавить подключение/.test(await content.innerText()), "RU dashboard")
       await trigger.click()
       await page.getByRole("menuitemradio", { name: /English/ }).click()
-      await until(async () => /Add client/.test(await content.innerText()), "EN dashboard live")
+      await until(async () => /Add connection/.test(await content.innerText()), "EN dashboard live")
     } finally {
       await close()
     }
@@ -95,7 +95,7 @@ describe("EN/RU localization and header polish", () => {
     try {
       await until(async () => (await page.evaluate(() => document.documentElement.lang)) === "ru", "auto ru")
       assert.match(await page.getByRole("navigation").innerText(), /Обзор/)
-      assert.match(await page.locator("main").innerText(), /Добавить клиента/)
+      assert.match(await page.locator("main").innerText(), /Добавить подключение/)
       await page.locator("[data-slot=locale-toggle]").click()
       assert.equal(await page.getByRole("menuitemradio", { name: /Русский/ }).getAttribute("aria-checked"), "true")
     } finally {

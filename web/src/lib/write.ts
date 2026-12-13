@@ -1,7 +1,7 @@
 /* The page's one write path, its pure part: what a write is, the machine of one control's write, when it settles, and
  * what its toast says. No React, no fetch, no timers: use-write.ts runs it. */
 import type { ZodType } from "zod"
-import type { SettingsView, View } from "./schema.ts"
+import type { SettingsView, UsageRef, View } from "./schema.ts"
 import { httpStatus } from "./format.ts"
 import { t } from "./i18n.ts"
 import { refusalWords, toastWhy } from "./troubles.ts"
@@ -36,6 +36,8 @@ export type Action<B, R, W extends string = string> = {
   /** The JSON body from what was pressed, or undefined for a bodiless request. Called once, when the write is made. */
   readonly body: (pressed: B) => unknown
   readonly settles: ReadName | "none"
+  /** Reads a yes leaves stale besides the one it settles, by their query keys, as a Test's result reaches its server's record. */
+  readonly stales?: readonly (readonly unknown[])[]
   /** Parses a 2xx body. A body that doesn't parse is version skew and reads as `unknown`: it may have landed. */
   readonly answer: ZodType<R>
   /** When a write with no answer ends, from its first send, where what was pressed has the daemon take longer than END_MS to
@@ -99,7 +101,7 @@ export type Answer =
   | { readonly kind: "conflict"; readonly revision: number; readonly stored: number }
   /** The daemon's own 4xx: it looked at the key and stored nothing under it. `reason` names why for the page to word, `detail`
    * is a refused pattern's cause, and `message` is the daemon's sentence for a reason the page doesn't know. */
-  | { readonly kind: "refused"; readonly revision: number; readonly status: number; readonly code: string; readonly reason: string; readonly detail: string | null; readonly message: string; readonly existing?: Existing | null; readonly pinned?: Pinned }
+  | { readonly kind: "refused"; readonly revision: number; readonly status: number; readonly code: string; readonly reason: string; readonly detail: string | null; readonly message: string; readonly existing?: Existing | null; readonly pinned?: Pinned; readonly replacement?: Replacement }
   /** A plain 4xx from in front of the daemon (413, 429): this attempt never reached it. `retry`: asking later may take. */
   | { readonly kind: "front"; readonly status: number; readonly retry: boolean }
   /** 401 or 403 from in front of the daemon, or the daemon's csrf refusal: this attempt stored nothing, and a session
@@ -130,6 +132,10 @@ export type Landmark = { readonly read: ReadName; readonly revision: number }
 /** The rule source a `duplicateUrl` refusal names: the one that reads the URL already. */
 export type Existing = { readonly sourceId: string; readonly name: string }
 
+/** What a `replacementImpact` refusal of a subscription's new URL names: the uses it would take servers from, and the token that
+ * confirms that reviewed change alone. */
+export type Replacement = { readonly confirmation: string; readonly usedBy: readonly UsageRef[] }
+
 /** Where in a route's rules a refusal of its save is: the rule by its index from 0, and the entry of its own that is none, or the
  * slice it refers to that is refused. */
 export type Pinned = {
@@ -146,6 +152,8 @@ export type Refusal = {
   readonly existing?: Existing | null
   /** The rule, and its entry or ref, a route's refused save names. */
   readonly pinned?: Pinned
+  /** The uses a subscription's new URL would reach, and its confirmation, on `replacementImpact`. */
+  readonly replacement?: Replacement
   /** The form field it is about, fixed by the press: the one field a source's Save changed, the field an add's reason names.
    * Null: a control's press, or a reason about every field. */
   readonly field: string | null
@@ -256,6 +264,8 @@ export type Effect =
   | { readonly kind: "stop" }
   /** Ask the read again, so a landmark is reached by a refetch and not only by the event feed. */
   | { readonly kind: "refetch"; readonly read: ReadName }
+  /** Reads a yes left stale, by their query keys (`Action.stales`). */
+  | { readonly kind: "stale"; readonly keys: readonly (readonly unknown[])[] }
   | { readonly kind: "say"; readonly ending: Ending }
   /** A pressed control's earlier toast goes. */
   | { readonly kind: "dismiss" }
@@ -386,7 +396,8 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
       const landmark = landmarkOf(record, answer)
       const keep: Effect = { kind: "keep", answer: { by: answerer(record.action), body: answer.body } }
       const then: Then = { kind: "answered", failed: record.action.failed?.(answer.body) ?? null }
-      if (landmark === null) return { next: null, effects: [{ kind: "stop" }, { kind: "found" }, keep, ...arrival(record, then, reads)] }
+      const stale: Effect[] = record.action.stales ? [{ kind: "stale", keys: record.action.stales }] : []
+      if (landmark === null) return { next: null, effects: [{ kind: "stop" }, { kind: "found" }, keep, ...stale, ...arrival(record, then, reads)] }
       const waiting = wait(record, landmark, then, reads, event.at)
       return { ...waiting, effects: [keep, ...waiting.effects] }
     }
@@ -402,7 +413,7 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
       /* A replay would have answered this key's own delete, so a 404 to a replace or a delete is another writer's. */
       const removable = record.write.precondition?.kind === "replace" || record.write.method === "DELETE"
       if (answer.status === 404 && removable && landmark !== null) return wait(record, landmark, { kind: "gone" }, reads, event.at)
-      const refusal: Refusal = { code: answer.code, reason: answer.reason, detail: answer.detail, message: answer.message, status: answer.status, revision: answer.revision, ...(answer.existing ? { existing: answer.existing } : {}), ...(answer.pinned ? { pinned: answer.pinned } : {}), field: record.how.about?.(answer.reason) ?? null }
+      const refusal: Refusal = { code: answer.code, reason: answer.reason, detail: answer.detail, message: answer.message, status: answer.status, revision: answer.revision, ...(answer.existing ? { existing: answer.existing } : {}), ...(answer.pinned ? { pinned: answer.pinned } : {}), ...(answer.replacement ? { replacement: answer.replacement } : {}), field: record.how.about?.(answer.reason) ?? null }
       /* The control draws its refusal over the view, which must reach the revision the daemon refused at to show what it names. */
       if (record.how.shows?.(refusal) && landmark !== null) {
         const told = said(record, { kind: "refused", refusal })
@@ -657,6 +668,8 @@ export type ReadSource = {
   readonly subscribe: (listener: (event: ReadEvent) => void) => () => void
   /** Asks a fresh read. With nothing cached, a fetch already out may be joined instead. */
   readonly refetch: (read: ReadName) => void
+  /** Marks reads stale by their query keys, so those on screen are asked again. */
+  readonly stale: (keys: readonly (readonly unknown[])[]) => void
 }
 
 /** What the store needs from outside, so a test runs it with a model daemon, a model cache and mock timers. */

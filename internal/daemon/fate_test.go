@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 // wired is a lineage of source on host, dialled over kind.
@@ -416,7 +417,7 @@ func TestDoubtFromElsewhereBringsTheHeartbeatForward(t *testing.T) {
 		s := planProbes([]evaluation{{now: t0, who: groupSlot(t), pool: pool, memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}})
 		return s.Beats[ref("a")]
 	}
-	if got := beat(newScene(domain.WANUp).probe("a", time.Second, domain.Succeeded, 10)); got != heartbeatServing {
+	if got := beat(newScene(domain.WANUp).probe("a", time.Second, domain.Succeeded, 10)); got != policy.ServingHeartbeat {
 		t.Fatalf("a quiet server beats every %s", got)
 	}
 	failed := newScene(domain.WANUp).probe("a", time.Second, domain.Failed, 0)

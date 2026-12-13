@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -71,40 +71,45 @@ func (r *rig) improving(slot domain.SlotID, rival domain.ServerRef) campaign {
 	return c
 }
 
-// putGroup creates group id with these ticks, or replaces its name and rule, which keeps its ticks.
-func (r *rig) putGroup(id domain.GroupID, name string, members domain.Members, ticked ...domain.LineageID) {
+// saveGroup puts group id whole, its name, rule and exactly these ticks, in one write.
+func (r *rig) saveGroup(id domain.GroupID, name string, members domain.Members, ticked ...domain.LineageID) {
 	r.t.Helper()
-	cmd := PutGroup{ID: id, Name: name, Members: members, Ticked: slices.Sorted(slices.Values(ticked))}
+	cmd := PutGroup{ID: id, Name: name, Members: members, Ticked: slices.Compact(slices.Sorted(slices.Values(append([]domain.LineageID{}, ticked...))))}
+	if cmd.Ticked == nil {
+		cmd.Ticked = []domain.LineageID{}
+	}
 	if g, ok := r.c.world.groups[id]; ok {
-		cmd.Expected, cmd.Ticked = domain.IntentRevision(g.Revision), nil
+		cmd.Expected = domain.IntentRevision(g.Revision)
 	}
 	if _, err := r.c.accept(context.Background(), r.c.now(), cmd); err != nil {
 		r.t.Fatal(err)
 	}
 }
 
-// tick leaves exactly these servers ticked in group id.
+// putGroup creates group id with these ticks, or replaces its name and rule and keeps its ticks.
+func (r *rig) putGroup(id domain.GroupID, name string, members domain.Members, ticked ...domain.LineageID) {
+	r.t.Helper()
+	if g, ok := r.c.world.groups[id]; ok {
+		ticked = g.Ticked
+	}
+	r.saveGroup(id, name, members, ticked...)
+}
+
+// tick leaves exactly these servers ticked in group id, keeping its name and rule, in one write when
+// that changes its ticks and none when it doesn't.
 func (r *rig) tick(id domain.GroupID, ids ...domain.LineageID) {
 	r.t.Helper()
-	want := map[domain.LineageID]bool{}
-	for _, l := range r.c.world.groups[id].Ticked {
-		want[l] = false
+	g := r.c.world.groups[id]
+	if slices.Equal(g.Ticked, slices.Compact(slices.Sorted(slices.Values(ids)))) {
+		return
 	}
-	for _, l := range ids {
-		want[l] = true
-	}
-	for _, l := range slices.Sorted(maps.Keys(want)) {
-		if _, err := r.c.accept(context.Background(), r.c.now(), TickServer{Group: id, Server: l, Ticked: want[l]}); err != nil {
-			r.t.Fatal(err)
-		}
-	}
+	r.saveGroup(id, g.Name, g.Members, ids...)
 }
 
 // putPicked puts a hand-picked group holding these servers.
 func (r *rig) putPicked(id domain.GroupID, name string, ids ...domain.LineageID) {
 	r.t.Helper()
-	r.putGroup(id, name, picked, ids...)
-	r.tick(id, ids...)
+	r.saveGroup(id, name, picked, ids...)
 }
 
 func (r *rig) setExit(slot domain.SlotID, exit domain.Exit) {
@@ -115,13 +120,24 @@ func (r *rig) setExit(slot domain.SlotID, exit domain.Exit) {
 	}
 }
 
-func (r *rig) targetOf(slot domain.SlotID) gateway.SlotTarget {
+// desired is the plan the controller would send now.
+func (r *rig) desired() gateway.Plan {
 	r.t.Helper()
-	plan, _, err := r.c.desired()
+	plan, err := r.c.desired()
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	for _, target := range plan.Slots() {
+	return plan
+}
+
+// samePlan says a and b ask the runtime the same, whatever their generations.
+func samePlan(a, b gateway.Plan) bool {
+	return a.Identity().Covers(b) && b.Identity().Covers(a)
+}
+
+func (r *rig) targetOf(slot domain.SlotID) gateway.SlotTarget {
+	r.t.Helper()
+	for _, target := range r.desired().Slots() {
 		if target.Slot.ID == slot {
 			return target
 		}
@@ -281,7 +297,6 @@ func TestAGroupEditMovesNoVersionAndReachesEverySlotOnOneSettle(t *testing.T) {
 // A group grows from one server to 129. Every member may be used and probed, the window mounts as many as
 // it holds, the slot stays on the one it had, and nothing says a server was left out.
 func TestAGroupThatGrowsMountsItsWindow(t *testing.T) {
-	ctx := context.Background()
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "z", "s", "DE", "z.example"))
 	r.c.evidence.epoch = "e1"
@@ -306,7 +321,7 @@ func TestAGroupThatGrowsMountsItsWindow(t *testing.T) {
 	if got := len(r.c.world.Pool(domain.GroupExit(sourceGroup("s"))).members); got != 129 || len(r.c.world.probes) != 129 {
 		t.Fatalf("%d members and %d routes, want all 129 of each", got, len(r.c.world.probes))
 	}
-	plan, _, err := r.c.desired()
+	plan, err := r.c.desired()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +338,7 @@ func TestAGroupThatGrowsMountsItsWindow(t *testing.T) {
 		t.Error("z gets no heartbeat")
 	}
 	r.c.publish(r.clock)
-	page, err := r.app.Servers(ctx, PageQuery{})
+	page, err := r.app.Servers(PageQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +576,7 @@ func TestAPendingMovesPriorIsWhatTheCoreLastReported(t *testing.T) {
 	if !ok || from != (domain.ServerRef{Lineage: "c", Digest: lineage(t, "c", "good", "DE", "x").Ref.Digest}) {
 		t.Fatalf("a rotated prior: %+v", target.Passage)
 	}
-	plan, _, _ := r.c.desired()
+	plan, _ := r.c.desired()
 	if slices.Contains(plan.Servers(), from) {
 		t.Error("a rotated prior's closure can't be in the plan, since the catalogue no longer holds it")
 	}
@@ -605,7 +620,7 @@ func TestARefusedServerIsACapabilityExclusion(t *testing.T) {
 	if got, down := r.c.state.slots["assigned"].Selection.Down(); !down || got != domain.ServerRefused {
 		t.Fatalf("a server Exit on a refused server: %v %v", got, down)
 	}
-	page, err := r.app.Servers(ctx, PageQuery{})
+	page, err := r.app.Servers(PageQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -614,10 +629,7 @@ func TestARefusedServerIsACapabilityExclusion(t *testing.T) {
 			t.Errorf("a's row: %+v", item)
 		}
 	}
-	plan, key, err := r.c.desired()
-	if err != nil {
-		t.Fatal(err)
-	}
+	plan := r.desired()
 	if !slices.Contains(plan.Servers(), r.ref("a")) {
 		t.Error("a refused server left the plan, so the core can no longer report it and it flips back")
 	}
@@ -625,8 +637,8 @@ func TestARefusedServerIsACapabilityExclusion(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.settle()
-	if _, again, _ := r.c.desired(); again != key {
-		t.Errorf("the plan flipped:\n%s\nwas\n%s", again, key)
+	if again := r.desired(); !samePlan(again, plan) {
+		t.Errorf("the plan flipped:\n%v\nwas\n%v", again.Servers(), plan.Servers())
 	}
 	if err := r.c.applyReport(ctx, gateway.Report{Generation: r.c.state.runtimeGeneration, Topology: gateway.Topology{Epoch: "e1"}}); err != nil {
 		t.Fatal(err)
@@ -748,23 +760,21 @@ func TestDeletingASourceDecidesEachGroup(t *testing.T) {
 	}
 
 	put := func(members domain.Members) error {
-		_, err := r.c.accept(ctx, r.c.now(), PutGroup{ID: "editor", Name: "Editor", Members: members})
+		_, err := r.c.accept(ctx, r.c.now(), PutGroup{ID: "editor", Name: "Editor", Members: members, Ticked: []domain.LineageID{}})
 		return err
 	}
 	r.wantRefused(put(ruleMembers(t, rule{Sources: []domain.SourceID{"x"}})), KindValidation, RefusedSourcesGone)
 	r.putGroup("ticks", "Ticks", ruleMembers(t, rule{Sources: []domain.SourceID{"y"}}))
-	tick := func(l domain.LineageID, on bool) error {
-		_, err := r.c.accept(ctx, r.c.now(), TickServer{Group: "ticks", Server: l, Ticked: on})
+	tick := func(id domain.GroupID, ticked ...domain.LineageID) error {
+		g := r.c.world.groups[id]
+		_, err := r.c.accept(ctx, r.c.now(), PutGroup{ID: id, Expected: domain.IntentRevision(max(g.Revision, 1)), Name: "Ticks", Members: g.Members, Ticked: append([]domain.LineageID{}, ticked...)})
 		return err
 	}
-	r.wantRefused(tick("x1", true), KindValidation, RefusedServerGone)
-	r.wantRefused(tick("never-seen", true), KindValidation, RefusedServerGone)
-	r.wantRefused(func() error {
-		_, err := r.c.accept(ctx, r.c.now(), TickServer{Group: "nobody", Server: "y1", Ticked: true})
-		return err
-	}(), KindNotFound, RefusedGroupGone)
-	if err := tick("never-seen", false); err != nil {
-		t.Fatalf("unticking what isn't ticked should change nothing: %v", err)
+	r.wantRefused(tick("ticks", "x1"), KindValidation, RefusedServerGone)
+	r.wantRefused(tick("ticks", "never-seen"), KindValidation, RefusedServerGone)
+	r.wantRefused(tick("nobody", "y1"), KindNotFound, RefusedGroupGone)
+	if err := tick("ticks"); err != nil {
+		t.Fatalf("a group saved with no ticks: %v", err)
 	}
 	if err := put(ruleMembers(t, rule{Sources: []domain.SourceID{"x", "y"}})); err != nil {
 		t.Fatalf("a clause dropped from several sources should be silent: %v", err)
@@ -791,8 +801,8 @@ func TestATickMovesNothingUntilTheBoxConditionDoes(t *testing.T) {
 
 	r.tick("g", on)
 	r.settle()
-	if r.server("one") != on || len(r.switches()) != moves || r.c.world.groups["g"].Revision != revision {
-		t.Fatalf("a tick with the box unset moved the slot to %v, or the group to revision %d", r.server("one"), r.c.world.groups["g"].Revision)
+	if r.server("one") != on || len(r.switches()) != moves || r.c.world.groups["g"].Revision != revision+1 {
+		t.Fatalf("a tick with the box unset moved the slot to %v, or the group to revision %d, want %d", r.server("one"), r.c.world.groups["g"].Revision, revision+1)
 	}
 	r.putGroup("g", "Group", boxed(german, domain.BoxUnticked))
 	r.settle()
@@ -851,6 +861,49 @@ func TestAStoredGroupLosesItsHandLists(t *testing.T) {
 	}
 }
 
+// An edit saves the group's name, rule and ticks in one write at one revision. It keeps a tick of a
+// server gone since, and may drop it, but never adds one: a refused edit changes nothing at all.
+func TestAGroupEditKeepsATickItCouldNotAdd(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	r := newRig(t, dir)
+	r.seed(lineage(t, "a", "good", "DE", "198.51.100.10"), lineage(t, "b", "good", "DE", "198.51.100.11"), lineage(t, "c", "good", "DE", "198.51.100.12"))
+	r.putPicked("mine", "Mine", "a", "b")
+	gone := lineage(t, "b", "good", "DE", "198.51.100.11")
+	gone.Presence = domain.Tombstone
+	r.seed(gone)
+	put := func(name string, members domain.Members, ticked ...domain.LineageID) error {
+		_, err := r.c.accept(ctx, r.c.now(), PutGroup{ID: "mine", Expected: domain.IntentRevision(r.c.world.groups["mine"].Revision), Name: name, Members: members, Ticked: append([]domain.LineageID{}, ticked...)})
+		return err
+	}
+	revision := r.c.world.groups["mine"].Revision
+	german := ruleMembers(t, rule{Countries: []string{"DE"}})
+	if err := put("Renamed", german, "b", "a"); err != nil {
+		t.Fatalf("an edit keeping a tick of a tombstone: %v", err)
+	}
+	if g := r.c.world.groups["mine"]; g.Name != "Renamed" || !slices.Equal(g.Ticked, []domain.LineageID{"a", "b"}) || g.Revision != revision+1 || g.Members.Countries.Values[0] != "DE" {
+		t.Fatalf("after one edit the group is %+v, want both ticks kept, the rule and the name at revision %d", g, revision+1)
+	}
+	if err := put("Renamed", german, "a"); err != nil {
+		t.Fatalf("an edit dropping a tick of a tombstone: %v", err)
+	}
+	before := r.c.world.groups["mine"]
+	r.wantRefused(put("Again", picked, "a", "b"), KindValidation, RefusedServerGone)
+	r.wantRefused(put("Again", picked, "a", "c", "never-seen"), KindValidation, RefusedServerGone)
+	if g := r.c.world.groups["mine"]; !reflect.DeepEqual(g, before) {
+		t.Fatalf("a refused edit left %+v, want %+v", g, before)
+	}
+	if err := put("Again", picked, "c", "a"); err != nil {
+		t.Fatal(err)
+	}
+	stored := r.c.world.groups["mine"]
+	r.close()
+	r = newRigAt(t, dir, r.clock)
+	if g := r.c.world.groups["mine"]; g.Name != "Again" || g.Members.Box != domain.BoxTicked || !slices.Equal(g.Ticked, []domain.LineageID{"a", "c"}) || g.Revision != stored.Revision {
+		t.Fatalf("after a restart the group is %+v, want %+v", g, stored)
+	}
+}
+
 func TestPutGroupRefusals(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, t.TempDir())
@@ -860,24 +913,44 @@ func TestPutGroupRefusals(t *testing.T) {
 		_, err := r.c.accept(ctx, r.c.now(), cmd)
 		return err
 	}
-	r.wantRefused(put(PutGroup{ID: "mine", Members: members}), KindValidation, RefusedNoName)
-	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: ruleMembers(t, rule{})}), KindValidation, RefusedNoRule)
+	none := []domain.LineageID{}
+	r.wantRefused(put(PutGroup{ID: "mine", Members: members, Ticked: none}), KindValidation, RefusedNoName)
+	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: members}), KindValidation, RefusedMalformed)
+	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: ruleMembers(t, rule{}), Ticked: none}), KindValidation, RefusedNoRule)
 	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: ruleMembers(t, rule{}), Ticked: []domain.LineageID{"a"}}), KindValidation, RefusedNoRule)
-	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: picked}), KindValidation, RefusedNoRule)
+	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: picked, Ticked: none}), KindValidation, RefusedNoRule)
 	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: picked, Ticked: []domain.LineageID{"never-seen"}}), KindValidation, RefusedServerGone)
 	boxed := members
 	boxed.Box = domain.BoxTicked
-	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: boxed}), KindValidation, RefusedNoRule)
+	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: boxed, Ticked: none}), KindValidation, RefusedNoRule)
 	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: picked, Ticked: []domain.LineageID{"a", "a"}}), KindValidation, RefusedMalformed)
-	r.wantRefused(put(PutGroup{ID: "bad id", Name: "Mine", Members: members}), KindValidation, RefusedBadID)
-	r.wantRefused(put(PutGroup{ID: "mine", Expected: 3, Name: "Mine", Members: members}), KindNotFound, RefusedGroupGone)
-	if err := put(PutGroup{ID: "mine", Name: "Mine", Members: members}); err != nil {
+	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: picked, Ticked: []domain.LineageID{""}}), KindValidation, RefusedMalformed)
+	r.wantRefused(put(PutGroup{ID: "bad id", Name: "Mine", Members: members, Ticked: none}), KindValidation, RefusedBadID)
+	r.wantRefused(put(PutGroup{ID: "mine", Expected: 3, Name: "Mine", Members: members, Ticked: none}), KindNotFound, RefusedGroupGone)
+	if _, stored := r.c.world.groups["mine"]; stored {
+		t.Fatal("a refused create stored the group")
+	}
+	if err := put(PutGroup{ID: "mine", Name: "Mine", Members: members, Ticked: none}); err != nil {
 		t.Fatal(err)
 	}
-	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: members}), KindStale, RefusedStale)
-	r.wantRefused(put(PutGroup{ID: "mine", Expected: 9, Name: "Mine", Members: members}), KindStale, RefusedStale)
-	r.wantRefused(put(PutGroup{ID: "mine", Expected: 1, Name: "Mine", Members: members, Ticked: []domain.LineageID{"a"}}), KindValidation, RefusedMalformed)
-	if _, err := r.c.accept(ctx, r.c.now(), DeleteGroup{ID: "mine", Expected: 1}); err != nil {
+	r.wantRefused(put(PutGroup{ID: "mine", Name: "Mine", Members: members, Ticked: none}), KindStale, RefusedStale)
+	r.wantRefused(put(PutGroup{ID: "mine", Expected: 9, Name: "Mine", Members: members, Ticked: none}), KindStale, RefusedStale)
+	r.wantRefused(put(PutGroup{ID: "mine", Expected: 1, Name: "Mine", Members: members}), KindValidation, RefusedMalformed)
+	r.wantRefused(put(PutGroup{ID: "mine", Expected: 1, Name: "Mine", Members: members, Ticked: []domain.LineageID{"never-seen"}}), KindValidation, RefusedServerGone)
+	r.wantRefused(put(PutGroup{ID: "mine", Expected: 1, Name: "Mine", Members: members, Ticked: []domain.LineageID{"a", "a"}}), KindValidation, RefusedMalformed)
+	r.wantRefused(put(PutGroup{ID: "mine", Expected: 1, Name: " ", Members: members, Ticked: none}), KindValidation, RefusedNoName)
+	if g := r.c.world.groups["mine"]; g.Revision != 1 || len(g.Ticked) != 0 || g.Name != "Mine" {
+		t.Fatalf("a refused edit changed the group: %+v", g)
+	}
+	// An edit may leave a group with no server: only a create is held to the rule.
+	if err := put(PutGroup{ID: "mine", Expected: 1, Name: "Mine", Members: ruleMembers(t, rule{}), Ticked: none}); err != nil {
+		t.Fatalf("an edit to no condition: %v", err)
+	}
+	if err := put(PutGroup{ID: "mine", Expected: 2, Name: "Mine", Members: members, Ticked: none}); err != nil {
+		t.Fatal(err)
+	}
+	r.wantRefused(put(PutGroup{ID: "mine", Expected: 1, Name: "Mine", Members: members, Ticked: none}), KindStale, RefusedStale)
+	if _, err := r.c.accept(ctx, r.c.now(), DeleteGroup{ID: "mine", Expected: 3}); err != nil {
 		t.Fatal(err)
 	}
 	_, err := r.c.accept(ctx, r.c.now(), DeleteGroup{ID: "mine"})

@@ -7,14 +7,15 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { AnalyticsReport, GatewayView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { ActivityView, AnalyticsReport, GatewayView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
 const BASE = "/sidegate/"
 const FIRST_PORT = Number(process.env.E2E_PORT ?? 5461) + 8
 const AURORA = "all-aurora"
-const POOL = { name: "Asia", exit: { kind: "group", group: AURORA } }
+const VPN_CLIENT = { kind: "vpnClient" }
+const POOL = { name: "Asia", exit: { kind: "group", group: AURORA }, ingress: VPN_CLIENT }
 /** A slot's edit to `exit`, for good or for `seconds`. */
 const setExit = (exit, seconds = null) => ({ kind: "setExit", exit, duration: seconds === null ? "always" : { seconds } })
 const rename = (name) => ({ kind: "rename", name })
@@ -22,7 +23,6 @@ const among = (...values) => ({ not: false, values })
 const RULE = { sources: among("aurora"), countries: among(), protocols: among(), include: "", exclude: "", box: null }
 /** A hand-picked group's rule: box is ticked, alone. */
 const PICKED = { ...RULE, sources: among(), box: "ticked" }
-const tick = (group, server, key, ticked = true) => write(`api/groups/${group}/ticked/${server}`, key, { body: { ticked } })
 const ORIGIN = { kind: "remote", url: "https://borealis.example/s3cr3t-token", userAgent: "Happ/3.0.0", refreshEverySeconds: 3600, paused: false }
 const INPUT = { name: "Borealis", origin: ORIGIN }
 const SETTINGS = { analyticsRetentionDays: 30 }
@@ -58,7 +58,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
   return { status: res.status, etag: res.headers.get("etag"), type: res.headers.get("content-type"), revision: res.headers.get("sidegate-revision"), text, json: parsed }
 }
 
-const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/gateway/restart-os"].includes(request.path)
+const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -144,6 +144,9 @@ contract("reads answer in the page's schema", async (step) => {
   await step({ path: `api/analytics/sources?from=${from}&to=${to}&bucket=7s` }, { status: 400, kind: "validation" })
   await step({ path: "api/switches" }, { status: 200, schema: z.array(SwitchEvent) })
   await step({ path: "api/settings" }, { status: 200, schema: SettingsView })
+  await step({ path: "api/activity" }, { status: 200, schema: ActivityView })
+  await step({ path: "api/activity?slot=missing" }, { status: 400, reason: "badQuery" })
+  await step({ path: "api/resources" }, { status: 200, schema: ResourcesView })
   await step({ path: "api/update" }, { status: 200, schema: UpdateView })
   await step({ path: "api/nothing" }, { status: 404, kind: "validation" })
 })
@@ -182,18 +185,38 @@ contract("settings: replace only, with revisions and replays", async (step) => {
   await step(write("api/settings", "unread", { raw: "{", headers: { "If-Match": '"7"' } }), { status: 400, kind: "validation" })
 })
 
-contract("the update check: its own write, no precondition, kept by a settings replace", async (step) => {
-  const off = await step(write("api/settings/check-for-updates", "off", { body: { checkForUpdates: false } }), { status: 200, schema: SettingsView })
-  assert.deepEqual([off.real.json.checkForUpdates, off.real.json.revision], [false, 6], "turned off at the next settings revision")
-  const read = await step({ path: "api/settings" }, { status: 200, schema: SettingsView })
-  assert.equal(read.real.json.checkForUpdates, false)
-  const kept = await step(write("api/settings", "retention", { body: { analyticsRetentionDays: 90 }, headers: { "If-Match": '"6"' } }), { status: 200, schema: SettingsView })
-  assert.deepEqual([kept.real.json.analyticsRetentionDays, kept.real.json.checkForUpdates], [90, false], "a settings replace keeps the check as stored")
-  await step(write("api/settings/check-for-updates", "same", { body: { checkForUpdates: false } }), { status: 200, schema: SettingsView })
-  await step(write("api/settings", "with-check", { body: { ...SETTINGS, checkForUpdates: true }, headers: { "If-Match": '"8"' } }), { status: 400, kind: "validation" })
-  await step(write("api/settings/check-for-updates", "empty", { body: {} }), { status: 400, kind: "validation" })
-  await step(write("api/settings/check-for-updates", "word", { body: { checkForUpdates: "no" } }), { status: 400, kind: "validation" })
-  await step(write("api/settings/check-for-updates", "extra", { body: { checkForUpdates: true, other: 1 } }), { status: 400, kind: "validation" })
+const preferences = (key, revision, checkForUpdates, releaseCandidates) =>
+  write("api/settings/updates", key, { body: { checkForUpdates, releaseCandidates }, headers: { "If-Match": `"${revision}"` } })
+
+contract("both update preferences change at one revision, independently of retention", async (step) => {
+  const ok = { status: 200, schema: SettingsView }
+  const read = async () => (await step({ path: "api/settings" }, ok)).real.json
+  const before = await read()
+  assert.deepEqual([before.checkForUpdates, before.releaseCandidates], [true, false])
+  const input = preferences("both", 5, false, true)
+  await step({ ...input, key: "missing", headers: {} }, { status: 428, kind: "validation" })
+  await step({ ...input, key: "create", headers: { "If-None-Match": "*" } }, { status: 412, kind: "staleRevision" })
+  const first = (await step(input, ok)).real.json
+  assert.deepEqual(first, { ...before, revision: 6, checkForUpdates: false, releaseCandidates: true })
+  assert.deepEqual((await step(input, ok)).real.json, first, "retry replays both at the original revision")
+  await step(preferences("both", 5, false, false), { status: 422, kind: "validation" })
+  await step(preferences("old", 5, true, false), { status: 412, kind: "staleRevision" })
+  assert.deepEqual(await read(), first, "a conflict writes neither preference")
+  const retained = await step(write("api/settings", "retention", { body: { analyticsRetentionDays: 90 }, headers: { "If-Match": '"6"' } }), ok)
+  assert.deepEqual(retained.real.json, { ...first, analyticsRetentionDays: 90, revision: 7 })
+  await step(write("api/settings", "with-check", { body: { ...SETTINGS, checkForUpdates: true }, headers: { "If-Match": '"7"' } }), { status: 400, kind: "validation" })
+  await step(write("api/settings", "with-channel", { body: { ...SETTINGS, releaseCandidates: true }, headers: { "If-Match": '"7"' } }), { status: 400, kind: "validation" })
+  const invalid = [{}, { checkForUpdates: false }, { releaseCandidates: true }, { checkForUpdates: null, releaseCandidates: true },
+    { checkForUpdates: false, releaseCandidates: null }, { checkForUpdates: "no", releaseCandidates: true },
+    { checkForUpdates: true, releaseCandidates: 0 }, { checkForUpdates: true, releaseCandidates: false, extra: true }]
+  for (const [i, body] of invalid.entries()) {
+    await step(write("api/settings/updates", `bad-${i}`, { body, headers: { "If-Match": '"7"' } }), { status: 400, kind: "validation" })
+  }
+  assert.deepEqual(await read(), retained.real.json)
+  const same = await step(preferences("same", 7, false, true), ok)
+  assert.equal(same.real.json.revision, 8)
+  const stable = await step(preferences("stable", 8, false, false), ok)
+  assert.deepEqual(stable.real.json, { ...retained.real.json, releaseCandidates: false, revision: 9 })
 })
 
 /** What both daemons say of updates, without what each makes itself: times and ids. */
@@ -239,7 +262,7 @@ contract("updates: a check, one job at a time, and its end read from the view", 
   for (const who of ["fake", "real"]) assert.notEqual(next[who].json.running.attempt, pressed[who].json.running.attempt, `${who}: a press after it ended is a new attempt`)
   both((d) => d.endUpdate({ outcome: "rolledBack", message: "x" }))
   assert.deepEqual([(await read("it rolled back")).last.outcome], ["rolledBack"])
-  await step(write("api/settings/check-for-updates", "updates-off", { body: { checkForUpdates: false } }), { status: 200 })
+  await step(preferences("updates-off", 5, false, false), { status: 200 })
   both((d) => d.set({ latest: "v0.4.0" }))
   updatesAlike(await post("api/update/check", { auto: false }, { status: 200, schema: UpdateView }), "a press with the setting off")
   both((d) => d.set({ version: "dev-7990743" }))
@@ -280,12 +303,48 @@ contract("updates: one that found another release the latest has its check run a
   assert.equal((await check(true, "the page loaded then")).offered.version, "v0.3.0", "a check since the press isn't run again")
 })
 
+contract("updates: each channel checks its own head, a move of it offers nothing the other found, and nothing older than what runs", async (step) => {
+  const check = async (auto, label) => updatesAlike(await step({ method: "POST", path: "api/update/check", body: { auto } }, { status: 200, schema: UpdateView }), label)
+  const read = async (label) => updatesAlike(await step({ path: "api/update" }, { status: 200, schema: UpdateView }), label)
+  let moves = 0
+  const channel = (on) => step(preferences(`channel-${moves}`, 5 + moves++, true, on), { status: 200, schema: SettingsView })
+  const both = (change) => Object.values(daemons).forEach(change)
+  const offered = (view) => view.offered?.version ?? null
+  both((d) => d.set({ latest: "v0.2.0", candidate: "v0.3.0-rc.1" }))
+  assert.equal(offered(await check(true, "the page loaded")), "v0.2.0", "the stable head")
+  await channel(true)
+  const moved = await read("candidates taken")
+  assert.deepEqual([moved.offered, moved.check], [null, { at: false, failure: null }], "the stable check is none of the candidates' channel")
+  assert.equal(offered(await check(true, "the page loaded on candidates")), "v0.3.0-rc.1", "the automatic check is due at once on a channel not yet checked")
+  both((d) => d.set({ candidate: "v0.3.0-rc.2" }))
+  assert.equal(offered(await check(true, "loaded again")), "v0.3.0-rc.1", "within the day nothing is fetched")
+  assert.equal(offered(await check(false, "pressed")), "v0.3.0-rc.2", "a press fetches the channel's head")
+  await channel(false)
+  const back = await read("candidates given up")
+  assert.deepEqual([back.offered, back.check], [null, { at: false, failure: null }], "the candidates' check is none of the stable channel")
+  await check(true, "the page loaded on stable, between moves")
+  await channel(true)
+  await channel(false)
+  assert.deepEqual((await read("taken and given up unchecked")).check, { at: false, failure: null }, "a move discards the check, so a move back finds none")
+  assert.equal(offered(await check(true, "the page loaded on stable")), "v0.2.0")
+  both((d) => d.set({ version: "v0.3.0-rc.2" }))
+  assert.equal(offered(await check(false, "a candidate runs, on stable")), null, "an update never goes back")
+  both((d) => d.set({ latest: "v0.3.0" }))
+  assert.equal(offered(await check(false, "its stable release is out")), "v0.3.0", "a candidate's own release is newer than it")
+  await channel(true)
+  assert.equal(offered(await check(false, "the candidate feed lags graduation")), "v0.3.0")
+  both((d) => d.set({ candidate: null }))
+  assert.equal(offered(await check(false, "the candidate feed is missing")), "v0.3.0")
+  both((d) => d.set({ latest: "v0.2.0", candidate: "v0.3.0-rc.1" }))
+  assert.equal(offered(await check(false, "an older candidate heads the channel")), null, "nothing older than what runs")
+})
+
 contract("every route that reads a body answers one of another form as Go does", async (step) => {
   const create = { "If-None-Match": "*" }
   const routes = [
-    ["PUT", "api/settings", { "If-Match": '"5"' }], ["PUT", "api/settings/check-for-updates"], ["POST", "api/update/check"], ["POST", "api/update"], ["PUT", "api/unifi/key"],
+    ["PUT", "api/settings", { "If-Match": '"5"' }], ["PUT", "api/settings/updates", { "If-Match": '"5"' }], ["POST", "api/update/check"], ["POST", "api/update"], ["PUT", "api/unifi/key"],
     ["PUT", "api/slots/new", create], ["PUT", "api/slots/eu", { "If-Match": '"3"' }], ["PUT", "api/routes/new", create], ["POST", "api/groups/preview"], ["PUT", "api/groups/new", create],
-    ["PUT", `api/groups/${AURORA}`, { "If-Match": '"1"' }], ["PUT", `api/groups/${AURORA}/ticked/l-ams`], ["PUT", "api/sources/new", create], ["PUT", "api/sources/aurora", { "If-Match": '"1"' }],
+    ["PUT", `api/groups/${AURORA}`, { "If-Match": '"1"' }], ["PUT", "api/sources/new", create], ["PUT", "api/sources/aurora", { "If-Match": '"1"' }],
     ["POST", "api/sources/aurora/refresh"], ["PUT", "api/lists", create], ["PUT", "api/lists/new", { "If-Match": '"1"' }],
     ["POST", "api/lists/inspect"], ["POST", "api/match"],
   ]
@@ -293,7 +352,7 @@ contract("every route that reads a body answers one of another form as Go does",
   for (const [method, path, headers = {}] of routes) {
     for (const body of bodies) {
       const answers = await step({ method, path, headers, body, key: `${method} ${path} ${JSON.stringify(body)}` })
-      if (path === "api/settings/check-for-updates") assert.equal(answers.real.status, 400, JSON.stringify(body))
+      if (path === "api/settings/updates") assert.equal(answers.real.status, 400, JSON.stringify(body))
       for (const d of Object.values(daemons)) if (answers.real.status < 300) d.reset()
     }
   }
@@ -302,7 +361,7 @@ contract("every route that reads a body answers one of another form as Go does",
 contract("a match test names every slice and rule a destination is in, a draft's too, and refuses what no list holds", async (step) => {
   const video = madeIds(await step(makeList("m-video", manual("Video", "youtube.com\n203.0.113.0/24\n")), { status: 200, schema: MatchSourceView }))
   const exact = madeIds(await step(makeList("m-exact", manual("Exact", "full:www.youtube.com\n")), { status: 200, schema: MatchSourceView }))
-  await step((who) => putRoute("home", "m-route", homeOf([on([ref(video[who])], { kind: "block" }), on([ref(exact[who])], { kind: "direct" }, { inline: ["tracker.example", "198.51.100.0/24"] })]), create), { status: 200, schema: RouteView })
+  const saved = await step((who) => putRoute("home", "m-route", homeOf([on([ref(video[who])], { kind: "block" }), on([ref(exact[who])], { kind: "direct" }, { inline: ["tracker.example", "198.51.100.0/24"] })]), create), { status: 200, schema: RouteView })
   const match = (query, draft) => ({ method: "POST", path: "api/match", body: draft === undefined ? { query } : { query, draft } })
   const domain = await step(match(" WWW.YouTube.com. "), { status: 200, schema: MatchResponse })
   const ip = await step(match("203.0.113.9"), { status: 200, schema: MatchResponse })
@@ -312,17 +371,17 @@ contract("a match test names every slice and rule a destination is in, a draft's
   const verdict = (rest) => ({ winner: null, shadowed: [], earlierOtherKind: [], matchedRefs: [], matchedInline: [], ...rest })
   for (const who of ["fake", "real"]) {
     const both = [video[who], exact[who]].toSorted().map((source) => ({ source, slice: "" }))
-    assert.deepEqual(domain[who].json, { kind: "domain", normalized: "www.youtube.com", matchedSlices: both, routes: [{ route: "home", ...verdict({ winner: 0, shadowed: [1],
+    assert.deepEqual(domain[who].json, { kind: "domain", normalized: "www.youtube.com", matchedSlices: both, routes: [{ route: "home", revision: saved[who].json.revision, ...verdict({ winner: 0, shadowed: [1],
       matchedRefs: [{ ruleIndex: 0, source: video[who], slice: "" }, { ruleIndex: 1, source: exact[who], slice: "" }] }) }] }, who)
     assert.deepEqual(ip[who].json, { kind: "ipv4", normalized: "203.0.113.9", matchedSlices: [{ source: video[who], slice: "" }],
-      routes: [{ route: "home", ...verdict({ winner: 0, matchedRefs: [{ ruleIndex: 0, source: video[who], slice: "" }] }) }] }, who)
+      routes: [{ route: "home", revision: saved[who].json.revision, ...verdict({ winner: 0, matchedRefs: [{ ruleIndex: 0, source: video[who], slice: "" }] }) }] }, who)
     assert.deepEqual(drafted[who].json, {
       kind: "domain", normalized: "tracker.example", matchedSlices: [],
-      routes: [{ route: "home", ...verdict({ winner: 1, earlierOtherKind: [0], matchedInline: [{ ruleIndex: 1, entry: "domain:tracker.example" }] }) }],
+      routes: [{ route: "home", revision: saved[who].json.revision, ...verdict({ winner: 1, earlierOtherKind: [0], matchedInline: [{ ruleIndex: 1, entry: "domain:tracker.example" }] }) }],
       draft: { ...verdict({ winner: 0, matchedInline: [{ ruleIndex: 0, entry: "domain:tracker.example" }] }), unloadedRefs: [{ ruleIndex: 0, source: "nowhere", slice: "" }],
         faults: [{ ruleIndex: 0, entryIndex: 0, entry: "10.0.0.1", fault: "private" }] },
     }, `${who}: a draft's entries as typed, its faults and what it refers to that holds nothing`)
-    assert.deepEqual(none[who].json.routes, [{ route: "home", ...verdict({ earlierOtherKind: [0, 1] }) }], `${who}: rules that hold IPs may take a name's address first`)
+    assert.deepEqual(none[who].json.routes, [{ route: "home", revision: saved[who].json.revision, ...verdict({ earlierOtherKind: [0, 1] }) }], `${who}: rules that hold IPs may take a name's address first`)
   }
   for (const [query, reason] of [["", "badDestination"], ["not a host", "badDestination"], ["1.2.3", "badDestination"], ["2001:db8::1", "ipv6Destination"], ["192.168.1.1", "privateDestination"]]) {
     const refused = await step(match(query), { status: 422, kind: "validation" })
@@ -382,6 +441,10 @@ contract("a slot's edit is one arm of SlotEdit, read as Go reads it", async (ste
     [{ kind: "setExit", exit: direct, duration: { seconds: -3600 } }, 400], [{ kind: "setExit", exit: direct, duration: { seconds: "3600" } }, 400], [{ kind: "setExit", exit: direct, duration: {} }, 400],
     [{ kind: "setExit", exit: direct, duration: { seconds: 3600, at: "2026-11-04T16:00:00Z" } }, 400], [{ kind: "setExit", exit: { kind: "direct", other: 1 }, duration: "always" }, 400],
     [{ kind: "setExit", exit: direct, duration: "always", revert: null }, 400],
+    [{ kind: "setIngress" }, 400], [{ kind: "setIngress", ingress: null }, 400], [{ kind: "setIngress", ingress: VPN_CLIENT, name: "x" }, 400],
+    [{ kind: "setIngress", ingress: { kind: "vpnClient", other: 1 } }, 400], [{ kind: "setIngress", ingress: { kind: "proxy", port: "1080" } }, 400],
+    [{ kind: "setIngress", ingress: { kind: "tunnel" } }, 400], [{ kind: "setIngress", ingress: { kind: "vpnClient", port: 1080 } }, 400], [{ kind: "setIngress", ingress: { kind: "vpnClient" } }, 400],
+    [{ kind: "setIngress", ingress: { kind: "gateway", scope: { protect: true, drive: false, access: false, talk: false, connect: false } } }, 400],
     [{ kind: "setExit", exit: direct, duration: { seconds: 1800 } }, 422], [{ kind: "setExit", exit: { kind: "group", server: "l-ams" }, duration: "always" }, 422], [{ kind: "rename", name: " " }, 422],
   ]
   for (const [i, [body, status]] of odd.entries()) {
@@ -673,6 +736,8 @@ contract("a feed on a VPN subscription's host shows its host alone, whichever ca
   await step(makeList("h-new", { ...FEED, url: "https://aurora.example/rules/ads.txt" }), { status: 200, schema: MatchSourceView })
   const before = await step({ path: "api/state" }, { status: 200, schema: View })
   assert.equal(before.real.json.lists[0].address, "aurora.example/rules/ads.txt", "no subscription's host is known yet")
+  await step(write("api/sources/aurora", "h-typo", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://typo.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 422, kind: "validation" })
+  for (const d of Object.values(daemons)) assert.equal(d.secrets("aurora").url, "https://aurora.example/sub")
   const saved = await step(write("api/sources/aurora", "h-sub", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://aurora.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: SourceView })
   for (const { json } of [saved.fake, saved.real]) assert.equal(json.origin.host, "aurora.example", "a subscription's host, which carries no token")
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
@@ -797,7 +862,7 @@ contract("routes: reusable rules of their own entries and slices of lists, share
   }
   assert.equal(await reason((who) => putRoute("dup", "u-dupname", { name: " HOME ", default: { kind: "direct" }, rules: [on([ref(ads[who])], { kind: "block" })] }, create)), "nameTaken")
   assert.equal(await reason((who) => putRoute("long", "u-longname", { name: "a".repeat(49), default: { kind: "direct" }, rules: [on([ref(ads[who])], { kind: "block" })] }, create)), "nameTooLong")
-  assert.equal(await reason(write("api/slots/asia", "u-slot-gone", { body: { name: "Asia", exit: { kind: "route", route: "nowhere" } }, headers: create }), 404), "routeGone")
+  assert.equal(await reason(write("api/slots/asia", "u-slot-gone", { body: { ...POOL, exit: { kind: "route", route: "nowhere" } }, headers: create }), 404), "routeGone")
   await step(write("api/slots/eu", "u-point", { body: setExit({ kind: "route", route: "home" }), headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
   for (const [who, { json }] of Object.entries(state)) {
@@ -846,7 +911,7 @@ contract("groups: create, replace, delete, and revisions past a delete", async (
   const path = "api/groups/mine"
   const body = { name: "Mine", members: PICKED, ticked: ["l-ams"] }
   await step(write(path, "g-none", { body }), { status: 428, kind: "validation" })
-  await step(write(path, "g-gone", { body: { name: "Mine", members: PICKED }, headers: { "If-Match": '"1"' } }), { status: 404, kind: "validation" })
+  await step(write(path, "g-gone", { body, headers: { "If-Match": '"1"' } }), { status: 404, kind: "validation" })
   await step(write(path, "g-blank", { body: { ...body, name: " " }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "validation" })
   await step(write(path, "g-hidden", { body: { ...body, hidden: true }, headers: { "If-None-Match": "*" } }), { status: 400, kind: "validation" })
   await step(write(path, "g-bad", { body: { ...body, members: { ...RULE, include: "(" } }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "validation" })
@@ -858,11 +923,11 @@ contract("groups: create, replace, delete, and revisions past a delete", async (
   assert.equal(created.real.json.revision, 1)
   const replay = await step(write(path, "g-new", { body, headers: { "If-None-Match": "*" } }), { status: 200, schema: GroupView })
   assert.deepEqual(replay.real.json, created.real.json)
-  const stale = await step(write(path, "g-stale", { body: { name: "Mine", members: PICKED }, headers: { "If-Match": '"9"' } }), { status: 412, kind: "staleRevision" })
+  const stale = await step(write(path, "g-stale", { body, headers: { "If-Match": '"9"' } }), { status: 412, kind: "staleRevision" })
   assert.equal(stale.real.json.revision, 1)
-  await step(write(path, "g-ticks", { body, headers: { "If-Match": '"1"' } }), { status: 400, kind: "validation" })
-  await step(write(path, "g-ticks-stale", { body, headers: { "If-Match": '"9"' } }), { status: 400, kind: "validation" })
-  const edited = await step(write(path, "g-edit", { body: { name: "Ours", members: { ...RULE, countries: among("NL") } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: GroupView })
+  await step(write(path, "g-ticks", { body: { name: "Mine", members: PICKED }, headers: { "If-Match": '"1"' } }), { status: 400, kind: "validation" })
+  await step(write(path, "g-ticks-stale", { body: { name: "Mine", members: PICKED }, headers: { "If-Match": '"9"' } }), { status: 400, kind: "validation" })
+  const edited = await step(write(path, "g-edit", { body: { ...body, name: "Ours", members: { ...RULE, countries: among("NL") } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: GroupView })
   assert.deepEqual(edited.real.json.resolved, ["l-ams"])
   assert.equal(edited.real.json.revision, 2)
   await step({ method: "DELETE", path, key: "g-del" }, { status: 200 })
@@ -925,7 +990,7 @@ contract("a create's tick must name a server the gateway still has, and a missin
 })
 
 contract("a group's routes read any JSON body as Go decodes it, before the revision", async (step) => {
-  const stale = await step(write(`api/groups/${AURORA}`, "j-stale", { raw: "null", headers: { "If-Match": '"99"' } }), { status: 412, kind: "staleRevision" })
+  const stale = await step(write(`api/groups/${AURORA}`, "j-stale", { body: { name: "A", members: RULE, ticked: [] }, headers: { "If-Match": '"99"' } }), { status: 412, kind: "staleRevision" })
   assert.equal(stale.real.json.revision, 1)
   const odd = ["null", "[]", "5", '"x"', "{}", '{"members":null}', '{"name":"x","members":{"countries":null,"sources":{"values":null}}}', '{"name":"x","members":{"countries":{"values":[null]}}}',
     '{"name":"x","members":{"box":null,"include":null}}', '{"name":"x","members":{"sources":[]}}', '{"name":"x","members":{"not":1}}', '{"ticked":null}', '{"ticked":"yes"}', '{"ticked":[]}']
@@ -933,7 +998,6 @@ contract("a group's routes read any JSON body as Go decodes it, before the revis
     for (const [at, headers] of [["stale", { "If-Match": '"99"' }], ["now", { "If-Match": '"1"' }], ["new", { "If-None-Match": "*" }]]) {
       await step(write(at === "new" ? `api/groups/odd-${i}` : `api/groups/${AURORA}`, `j-${at}-${i}`, { raw, headers }))
     }
-    await step(write(`api/groups/${AURORA}/ticked/l-ams`, `j-tick-${i}`, { raw }))
     await step({ method: "POST", path: "api/groups/preview", raw })
   }
 })
@@ -1014,24 +1078,29 @@ contract("a group preview stores nothing", async (step) => {
   await step({ method: "POST", path, body: { members: { ...RULE, protocols: among("wireguard") } } }, { status: 422, kind: "validation" })
 })
 
-contract("a tick saves at once, keeps the revision, and changes no member until the box condition does", async (step) => {
+contract("a stored group saves selection and filters in one revision, including retries and stale edits", async (step) => {
   const path = "api/groups/eu"
-  await step(write(path, "b-new", { body: { name: "EU", members: RULE, ticked: [] }, headers: { "If-None-Match": "*" } }), { status: 200, schema: GroupView })
-  const ticked = await step(tick("eu", "l-par", "b-tick"), { status: 200, schema: GroupView })
-  assert.deepEqual([ticked.real.json.ticked, ticked.real.json.resolved, ticked.real.json.revision], [["l-par"], ["l-ams", "l-fra", "l-par"], 1], "a tick with the box unset")
-  const replay = await step(tick("eu", "l-par", "b-tick"), { status: 200, schema: GroupView })
-  assert.deepEqual(replay.real.json, ticked.real.json, "a replay is the first answer")
-  await step(tick("eu", "l-nowhere", "b-unknown"), { status: 422, kind: "validation" })
-  await step(tick("nobody", "l-par", "b-nobody"), { status: 404, kind: "validation" })
-  await step(write("api/groups/eu/ticked/l-ams", "b-odd", { body: { ticked: "yes" } }), { status: 400, kind: "validation" })
-  const on = await step(write(path, "b-on", { body: { name: "EU", members: { ...RULE, box: "ticked" } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: GroupView })
-  assert.deepEqual([on.real.json.resolved, on.real.json.revision], [["l-par"], 2], "box is ticked: the ticked servers the other conditions match")
-  const off = await step(write(path, "b-off", { body: { name: "EU", members: { ...RULE, box: "unticked" } }, headers: { "If-Match": '"2"' } }), { status: 200, schema: GroupView })
-  assert.deepEqual(off.real.json.resolved, ["l-ams", "l-fra"], "box is not ticked: the unticked ones")
-  const untick = await step(tick("eu", "l-par", "b-untick", false), { status: 200, schema: GroupView })
-  assert.deepEqual([untick.real.json.ticked, untick.real.json.resolved], [[], ["l-ams", "l-fra", "l-par"]], "an untick under box is not ticked brings the server in")
-  const state = await step({ path: "api/state" }, { status: 200, schema: View })
-  assert.deepEqual(state.real.json.groups.find((g) => g.id === "eu").ticked, [])
+  const ok = { status: 200, schema: GroupView }
+  const save = (key, revision, box, ticked) => write(path, key, { body: { name: "EU", members: { ...RULE, box }, ticked }, headers: { "If-Match": `"${revision}"` } })
+  await step(write(path, "b-new", { body: { name: "EU", members: RULE, ticked: [] }, headers: { "If-None-Match": "*" } }), ok)
+  const first = save("b-save", 1, null, ["l-par"])
+  const selected = (await step(first, ok)).real.json
+  assert.deepEqual([selected.ticked, selected.resolved, selected.revision], [["l-par"], ["l-ams", "l-fra", "l-par"], 2], "a selection has no effect with the box condition unset")
+  assert.deepEqual((await step(first, ok)).real.json, selected, "a retry replays the first answer")
+  await step(save("b-save", 1, null, ["l-ams"]), { status: 422, kind: "validation" })
+  await step(save("b-old", 1, "ticked", []), { status: 412, kind: "staleRevision" })
+  await step(save("b-unknown", 2, "ticked", ["l-nowhere"]), { status: 422, kind: "validation" })
+  await step(save("b-duplicate", 2, "ticked", ["l-ams", "l-ams"]), { status: 422, kind: "validation" })
+  for (const value of ["yes", null]) await step(save(`b-invalid-${value}`, 2, "ticked", value), { status: 400, kind: "validation" })
+  const read = async () => (await step({ path: "api/state" }, { status: 200, schema: View })).real.json.groups.find((g) => g.id === "eu")
+  assert.deepEqual(await read(), selected, "failed saves changed neither selection nor filters")
+  const on = (await step(save("b-on", 2, "ticked", ["l-fra", "l-ams"]), ok)).real.json
+  assert.deepEqual([on.ticked, on.resolved, on.revision], [["l-ams", "l-fra"], ["l-ams", "l-fra"], 3])
+  const off = (await step(save("b-off", 3, "unticked", ["l-par"]), ok)).real.json
+  assert.deepEqual(off.resolved, ["l-ams", "l-fra"])
+  const clear = (await step(save("b-clear", 4, "unticked", []), ok)).real.json
+  assert.deepEqual([clear.ticked, clear.resolved, clear.revision], [[], ["l-ams", "l-fra", "l-par"], 5])
+  assert.deepEqual(await read(), clear)
 })
 
 contract("a slot UniFi routes point at can't be deleted", async (step) => {
@@ -1110,6 +1179,62 @@ contract("sources: secrets go in and never come out", async (step) => {
   assert.doesNotMatch(state.real.text, /s3cr3t-token/)
 })
 
+contract("servers: pages in ID order hold to the catalogue they began in, and its changes refuse a cursor from before", async (step) => {
+  const links = (prefix, n) => Array.from({ length: n }, (_, i) => `trojan://pw@${prefix}${i}.example.net:443?security=none#${prefix}${i}`).join("\n")
+  await step(write("api/sources/drift", "d-new", { body: { name: "Drift", origin: { kind: "manual", text: links("d", 4) } }, headers: { "If-None-Match": "*" } }), { status: 200, schema: SourceView })
+  const at = (query, cursor) => `api/servers?limit=2${query}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`
+  /** Every page of query, two at a time, on each daemon. */
+  const pages = async (query = "") => {
+    const out = { fake: [], real: [] }
+    const cursors = { fake: "", real: "" }
+    do {
+      const answers = await step((who) => ({ path: at(query, cursors[who]) }), { status: 200, schema: ServerPage })
+      for (const who of ["fake", "real"]) {
+        out[who].push(...answers[who].json.items)
+        cursors[who] = answers[who].json.next
+      }
+      assert.equal(cursors.fake === "", cursors.real === "", `${query}: both daemons end on the same page`)
+    } while (cursors.real)
+    for (const [who, items] of Object.entries(out)) {
+      const ids = items.map((i) => i.id)
+      assert.deepEqual(ids, [...new Set(ids)].toSorted((a, b) => (Buffer.compare(Buffer.from(a), Buffer.from(b)))), `${who}: ${query} pages in ID order, each once`)
+    }
+    assert.deepEqual(out.fake.map((i) => i.label).toSorted(), out.real.map((i) => i.label).toSorted(), query)
+    return out
+  }
+  /** Each daemon's first page's cursor of query. */
+  const first = async (query = "") => {
+    const answers = await step({ path: at(query) }, { status: 200, schema: ServerPage })
+    return { fake: answers.fake.json.next, real: answers.real.json.next }
+  }
+  const resume = (cursors, expected, query = "") => step((who) => ({ path: at(query, cursors[who]) }), expected)
+
+  const all = await pages()
+  assert.equal(all.real.length, 7, "aurora's three and drift's four")
+  assert.equal((await pages("&source=drift")).real.length, 4)
+  // Only the seeded servers have known countries in both daemons.
+  assert.deepEqual((await pages("&country=FR")).real.map((i) => i.label), ["Paris"])
+  assert.deepEqual((await pages("&source=aurora&country=NL")).real.map((i) => i.label), ["Amsterdam"])
+  await step({ path: "api/servers?limit=1000" }, { status: 200, schema: ServerPage })
+  await step({ path: "api/servers?limit=2&cursor=!!" }, { status: 400, kind: "validation" })
+  await step({ path: "api/servers?limit=2&cursor=" + btoa("12345678") }, { status: 400, kind: "validation" })
+
+  const kept = await first()
+  await step({ method: "POST", path: "api/servers/l-ams/probe", key: "d-probe" }, { status: 200, schema: ProbeResult })
+  await resume(kept, { status: 200, schema: ServerPage })
+
+  const added = await first("&source=drift")
+  await step({ method: "POST", path: "api/sources/drift/servers", key: "d-add", headers: { "If-Match": '"1"' }, body: { text: links("e", 1) } }, { status: 200, schema: SourceView })
+  const refused = await resume(added, { status: 409, kind: "conflict" }, "&source=drift")
+  assert.deepEqual([refused.fake.json.reason, refused.real.json.reason], ["catalogueChanged", "catalogueChanged"])
+  assert.equal((await pages("&source=drift")).real.length, 5, "read again from the first page, the added server with the rest")
+
+  const deleted = await first()
+  await step({ method: "DELETE", path: "api/sources/drift", key: "d-del" }, { status: 200 })
+  await resume(deleted, { status: 409, kind: "conflict" })
+  await pages()
+})
+
 contract("the probe answers once per key", async (step) => {
   const first = await step({ method: "POST", path: "api/servers/l-ams/probe", key: "p" }, { status: 200, schema: ProbeResult })
   assert.equal(first.real.json.lineage, "l-ams")
@@ -1175,13 +1300,14 @@ test("a change event arrives over the stream on both, in the same frame form", a
 })
 
 contract("the Gateway services exit: on with an Exit and a scope, its Exit edited as a slot's, a scope alone keeping a timed switch, never Block, and off", async (step) => {
-  const PATH = "api/gateway"
+  const PATH = "api/slots/gateway"
   const [home, direct, block] = [{ kind: "group", group: AURORA }, { kind: "direct" }, { kind: "block" }]
   const at = (version) => ({ "If-Match": `"${version}"` })
   const put = (key, body, headers) => step(write(PATH, key, { body, headers }), { status: 200, schema: GatewayView })
   const patch = (key, body, version) => step({ method: "PATCH", path: PATH, key, body, headers: at(version) }, { status: 200, schema: GatewayView })
   const refused = (request, status, reason) => step(request, { status }).then(({ real }) => assert.equal(real.json.reason, reason, `${request.method} ${request.path}`))
   const state = async () => (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
+  const listed = async () => (await state()).slots.find((x) => x.id === "gateway") ?? null
   const gateway = (answers, label) => {
     const of = ({ json }) => ({ enabled: json.enabled, scope: json.scope, version: json.version, exit: json.exit, back: json.revert?.exit ?? null })
     assert.deepEqual(of(answers.real), of(answers.fake), `${label}: the daemons differ`)
@@ -1190,21 +1316,33 @@ contract("the Gateway services exit: on with an Exit and a scope, its Exit edite
   const NONE = { protect: false, drive: false, access: false, talk: false, connect: false }
   const APPS = { ...NONE, protect: true }
 
-  assert.equal((await state()).gateway.enabled, false)
+  const off0 = await state()
+  assert.equal(off0.host.hostname, "gateway")
+  assert.equal(off0.slots.some((x) => x.id === "gateway"), false, "off, it is no slot")
+  assert.deepEqual([off0.host.osStatus, off0.host.interfaces], ["inactive", [{ name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24" }]], "the host's facts stand apart")
   await refused({ method: "PATCH", path: PATH, key: "g-off-edit", body: setExit(direct), headers: at(1) }, 404, "gatewayOff")
   await refused(write(PATH, "g-off-scope", { body: { enabled: true, scope: APPS }, headers: at(1) }), 404, "gatewayOff")
   await refused(write(PATH, "g-block", { body: { enabled: true, exit: block, scope: APPS }, headers: { "If-None-Match": "*" } }), 422, "gatewayBlock")
   await refused(write(PATH, "g-no-exit", { body: { enabled: true, scope: APPS }, headers: { "If-None-Match": "*" } }), 422, "malformed")
-  await refused(write("api/slots/gateway", "g-slot", { body: { name: "Gateway", exit: direct }, headers: { "If-None-Match": "*" } }), 422, "reservedId")
-  await refused({ method: "POST", path: "api/gateway/restart-os" }, 409, "osTierOff")
+  await refused(write(PATH, "g-slot", { body: { name: "Gateway", exit: direct, ingress: VPN_CLIENT }, headers: { "If-None-Match": "*" } }), 400, "malformed")
+  await refused({ method: "DELETE", path: PATH, key: "g-delete" }, 422, "reservedId")
+  await refused(write("api/slots/mine", "g-elsewhere", { body: { ...POOL, ingress: { kind: "gateway", scope: APPS } }, headers: { "If-None-Match": "*" } }), 400, "malformed")
+  await step({ path: "api/gateway" }, { status: 404, kind: "validation" })
+  await step(write("api/gateway", "g-old", { body: { enabled: true, exit: home }, headers: { "If-None-Match": "*" } }), { status: 404, kind: "validation" })
+  await refused({ method: "POST", path: "api/host/restart-os" }, 409, "osTierOff")
 
   const on = gateway(await put("g-on", { enabled: true, exit: home, scope: APPS }, { "If-None-Match": "*" }), "on")
   assert.deepEqual([on.enabled, on.exit, on.scope, on.version], [true, home, APPS, 1])
   const view = await state()
   assert.deepEqual(view.groups.find((g) => g.id === AURORA).usedBy, [{ kind: "slot", slot: "eu" }, { kind: "gateway" }], "after the slots by id")
-  assert.equal(view.slots.some((x) => x.id === "gateway"), false, "never among the slots")
+  const row = view.slots.find((x) => x.id === "gateway")
+  assert.deepEqual([row.ingress, row.version, row.exit, "unifi" in row, row.runtime.networkId], [{ kind: "gateway", scope: APPS }, 1, home, false, null],
+    "among the slots on, its scope its ingress, with no VPN Client or tunnel")
   await refused(write(PATH, "g-on-again", { body: { enabled: true, exit: home, scope: APPS }, headers: { "If-None-Match": "*" } }), 412, "stale")
 
+  await refused({ method: "PATCH", path: PATH, key: "g-trial-inactive", body: { kind: "tryExit", exit: direct }, headers: at(1) }, 409, "trialConflict")
+  await refused({ method: "PATCH", path: PATH, key: "g-trial-extra", body: { kind: "tryExit", exit: direct, duration: "always" }, headers: at(1) }, 400, "malformed")
+  await refused(write("api/slots/eu", "g-trial-client", { body: { kind: "tryExit", exit: direct }, headers: at(1) }), 422, "malformed")
   const away = gateway(await patch("g-away", setExit(direct, 3600), 1), "for an hour")
   assert.deepEqual([away.exit, away.back, away.version], [direct, home, 2])
   assert.deepEqual((await state()).groups.find((g) => g.id === AURORA).usedBy, [{ kind: "slot", slot: "eu" }, { kind: "gatewayRevert" }])
@@ -1212,8 +1350,10 @@ contract("the Gateway services exit: on with an Exit and a scope, its Exit edite
   await refused({ method: "PATCH", path: PATH, key: "g-rename", body: rename("Mine"), headers: at(2) }, 422, "malformed")
   await refused({ method: "PATCH", path: PATH, key: "g-stale", body: { kind: "keep" }, headers: at(1) }, 412, "stale")
 
+  await refused({ method: "PATCH", path: PATH, key: "g-ingress", body: { kind: "setIngress", ingress: { kind: "gateway", scope: APPS } }, headers: at(2) }, 400, "malformed")
   const scoped = gateway(await put("g-scope", { enabled: true, scope: { ...APPS, talk: true } }, at(2)), "a scope alone")
   assert.deepEqual([scoped.exit, scoped.back, scoped.version, scoped.scope.talk], [direct, home, 3, true], "keeps the timed switch")
+  assert.deepEqual((await listed()).ingress, { kind: "gateway", scope: { ...APPS, talk: true } }, "the view's slot takes the scope")
   const same = gateway(await put("g-same", { enabled: true, scope: { ...APPS, talk: true } }, at(3)), "the same scope")
   assert.equal(same.version, 3, "nothing to change keeps the version")
   const reapplied = gateway(await put("g-reapply", { enabled: true }, at(3)), "Re-apply")
@@ -1226,8 +1366,96 @@ contract("the Gateway services exit: on with an Exit and a scope, its Exit edite
   await refused(write(PATH, "g-off-stale", { body: { enabled: false }, headers: at(3) }), 412, "stale")
   const off = gateway(await put("g-off", { enabled: false }, at(5)), "off")
   assert.equal(off.enabled, false)
-  assert.equal((await state()).gateway.enabled, false)
+  assert.equal(await listed(), null, "off, gone from the slots")
   gateway(await put("g-off-again", { enabled: false }, at(5)), "off again")
   const back = gateway(await put("g-back", { enabled: true, exit: home }, { "If-None-Match": "*" }), "on again with no scope")
   assert.deepEqual([back.version, back.scope], [6, NONE], "its versions go on past the last row's")
+})
+
+contract("a slot's ingress: a VPN Client in UniFi, or a proxy or a forward listening on the gateway's LAN, its password never shown", async (step) => {
+  const create = { "If-None-Match": "*" }
+  const at = (version) => ({ "If-Match": `"${version}"` })
+  const state = async () => (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
+  const make = (id, key, ingress, status = 200) => step(write(`api/slots/${id}`, key, { body: { ...POOL, name: id, ingress }, headers: create }), status === 200 ? { status, schema: SlotView } : { status })
+  const edit = (id, key, ingress, version, status = 200) => step(write(`api/slots/${id}`, key, { body: { kind: "setIngress", ingress }, headers: at(version) }), status === 200 ? { status, schema: SlotView } : { status })
+  const reason = async (answers, expected, label) => assert.deepEqual([answers.real.json.kind, answers.real.json.reason], expected, label)
+  /** The slot as both answered it, which must agree on all but its times. */
+  const slot = (answers, label) => {
+    const of = ({ json }) => ({ version: json.version, ingress: json.ingress, unifi: "unifi" in json, password: JSON.stringify(json).includes("s3cret") })
+    assert.deepEqual(of(answers.real), of(answers.fake), `${label}: the daemons differ`)
+    return of(answers.real)
+  }
+  const MALFORMED = ["validation", "malformed"]
+  const LAN = { interface: "br0", address: "192.168.1.1" }
+  const PROXY = { kind: "proxy", ...LAN, port: 1080, allow: [], username: "", udp: false }
+  const FORWARD = { kind: "forward", ...LAN, port: 2222, allow: ["192.168.1.0/24", "10.0.0.0/8", "192.168.1.0/24"], target: "nas.lan", targetPort: 22, network: "tcp" }
+
+  const first = await state()
+  assert.deepEqual(first.host.interfaces, [{ name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24" }], "the gateway's LAN to listen on")
+  const eu = first.slots.find((x) => x.id === "eu")
+  assert.deepEqual([eu.ingress, eu.unifi.name], [VPN_CLIENT, "EU"], "a VPN Client has UniFi's side")
+
+  await reason(await step(write("api/slots/odd", "i-none", { body: { name: "Odd", exit: POOL.exit }, headers: create }), { status: 400 }), MALFORMED, "an ingress is required")
+  /* Not one kind's shape is no request at all; a listener's values that can't listen are refused as malformed. */
+  const odd = [
+    [{ ...PROXY, port: "1080" }, 400], [{ ...PROXY, port: 65_536 }, 400], [{ ...PROXY, udp: "no" }, 400], [{ ...PROXY, other: 1 }, 400], [[PROXY], 400], ["proxy", 400],
+    [{ ...PROXY, target: "nas.lan" }, 400], [{ kind: "proxy", ...LAN, port: 1080 }, 400], [{ ...PROXY, allow: null }, 400], [{ ...FORWARD, udp: false }, 400],
+    [{ kind: "vpnClient", interface: "br0" }, 400], [{ kind: "wireguard" }, 400],
+    [{ ...PROXY, port: 0 }, 422], [{ ...PROXY, port: 80 }, 422], [{ ...PROXY, interface: "eth0" }, 422], [{ ...PROXY, address: "br0" }, 422], [{ ...PROXY, address: "127.0.0.1" }, 422],
+    [{ ...PROXY, allow: ["192.168.1.0/33"] }, 422], [{ ...PROXY, allow: ["192.168.1.1/24"] }, 422], [{ ...PROXY, allow: ["10.0.0.7"] }, 422], [{ ...PROXY, allow: [""] }, 422],
+    [{ ...PROXY, username: "me" }, 422], [{ ...PROXY, password: "s3cret" }, 422], [{ ...PROXY, username: "a:b", password: "s3cret" }, 422], [{ ...PROXY, username: "me", password: "" }, 422],
+    [{ ...FORWARD, network: "sctp" }, 422], [{ ...FORWARD, targetPort: 0 }, 422], [{ ...FORWARD, target: "" }, 422], [{ ...FORWARD, target: "not a host" }, 422],
+  ]
+  for (const [i, [ingress, status]] of odd.entries()) await reason(await make("odd", `i-odd-${i}`, ingress, status), MALFORMED, JSON.stringify(ingress))
+  await reason(await make("odd", "i-down", { ...PROXY, interface: "br7" }, 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
+  await reason(await make("odd", "i-away", { ...PROXY, address: "192.168.9.1" }, 409), ["conflict", "interfaceDown"], "an address the bridge hasn't")
+  assert.deepEqual((await state()).slots.map((x) => x.id), ["eu"], "nothing refused was stored")
+
+  const proxy = slot(await make("socks", "i-proxy", PROXY), "a proxy open to the subnet")
+  assert.deepEqual(proxy, { version: 1, ingress: PROXY, unifi: false, password: false }, "no VPN Client in UniFi")
+  const user = slot(await make("socks-user", "i-user", { ...PROXY, port: 1081, username: "me", password: "s3cret" }), "a proxy with a user")
+  assert.deepEqual(user.ingress, { ...PROXY, port: 1081, username: "me" }, "its password written, never read")
+  const forward = slot(await make("ssh", "i-forward", FORWARD), "a forward")
+  assert.deepEqual([forward.ingress, forward.unifi], [{ ...FORWARD, allow: ["10.0.0.0/8", "192.168.1.0/24"] }, false], "its allow in order, once each")
+  slot(await make("dns", "i-apart", { ...FORWARD, allow: [], network: "udp", target: "192.168.1.53", targetPort: 53 }), "a forward on the same port's other network")
+  await reason(await make("busy", "i-busy", { ...PROXY, udp: true }, 409), ["conflict", "portBusy"], "another proxy's port")
+  await reason(await make("busy", "i-busy-forward", { ...FORWARD, port: 1081 }, 409), ["conflict", "portBusy"], "a forward on a proxy's port")
+  await reason(await make("busy", "i-busy-both", { ...FORWARD, network: "tcp,udp" }, 409), ["conflict", "portBusy"], "both networks over a forward's")
+  for (const [action, said] of [["enable", "clientNotDisabled"], ["recreate", "clientPresent"]]) {
+    await reason(await step({ method: "POST", path: `api/slots/socks/client/${action}`, key: `i-client-${action}` }, { status: 422 }), ["validation", said], `a proxy has no VPN Client to ${action}`)
+  }
+  const view = await state()
+  for (const x of view.slots) assert.equal("unifi" in x, x.ingress.kind === "vpnClient", `${x.id}: UniFi's side exactly for a VPN Client`)
+  assert.equal(JSON.stringify(view).includes("s3cret"), false, "no view holds a password")
+
+  const moved = slot(await edit("socks", "i-move", { ...PROXY, port: 1082, allow: ["192.168.1.0/25"], udp: true }, 1), "the listener moved")
+  assert.deepEqual([moved.version, moved.ingress], [2, { ...PROXY, port: 1082, allow: ["192.168.1.0/25"], udp: true }])
+  assert.equal(slot(await edit("socks", "i-same", moved.ingress, 2), "the same listener").version, 2, "nothing to change keeps the version")
+  slot(await make("socks-again", "i-freed", PROXY), "the port it left is free")
+  await reason(await edit("socks", "i-taken", { ...PROXY, port: 2222 }, 2, 409), ["conflict", "portBusy"], "a forward's port")
+  await reason(await edit("socks", "i-gone", { ...PROXY, interface: "br7", port: 1082 }, 2, 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
+  await reason(await edit("socks", "i-kind", FORWARD, 2, 422), MALFORMED, "a proxy stays a proxy")
+  await reason(await edit("eu", "i-eu", PROXY, 3, 422), MALFORMED, "a VPN Client stays one")
+  await reason(await edit("socks", "i-bad", { ...PROXY, port: 0 }, 2, 422), MALFORMED, "a listener that can't listen")
+  await step(write("api/slots/socks", "i-stale", { body: { kind: "setIngress", ingress: PROXY }, headers: at(1) }), { status: 412, kind: "staleRevision" })
+
+  const kept = slot(await edit("socks-user", "i-keep", { ...PROXY, port: 1081, username: "me", udp: true }, 1), "the same user, no password sent")
+  assert.deepEqual([kept.version, kept.ingress.username, kept.password], [2, "me", false], "keeps the password it had")
+  await reason(await edit("socks-user", "i-new-user", { ...PROXY, port: 1081, username: "you", udp: true }, 2, 422), MALFORMED, "a new user needs a password")
+  const renamed = slot(await edit("socks-user", "i-you", { ...PROXY, port: 1081, username: "you", password: "s3cret-2", udp: true }, 2), "a new user with a password")
+  assert.deepEqual([renamed.version, renamed.ingress.username, renamed.password], [3, "you", false])
+  const open = slot(await edit("socks-user", "i-open", { ...PROXY, port: 1081, udp: true }, 3), "no user")
+  assert.deepEqual([open.version, open.ingress.username], [4, ""], "a blank user clears it and its password")
+  await reason(await edit("socks-user", "i-old-user", { ...PROXY, port: 1081, username: "you", udp: true }, 4, 422), MALFORMED, "its password went with the user")
+})
+
+contract("the gateway holds 32 LAN listeners apart from UniFi's VPN Clients", async (step) => {
+  const listener = (i) => ({ kind: "forward", interface: "br0", address: "192.168.1.1", port: 20_000 + i, allow: [], target: "nas.lan", targetPort: 22, network: "tcp" })
+  for (let i = 0; i < 32; i++) await step(write(`api/slots/l${i}`, `l-${i}`, { body: { ...POOL, name: `L${i}`, ingress: listener(i) }, headers: { "If-None-Match": "*" } }), { status: 200, schema: SlotView })
+  const full = await step(write("api/slots/l32", "l-32", { body: { ...POOL, name: "L32", ingress: listener(32) }, headers: { "If-None-Match": "*" } }), { status: 409 })
+  assert.deepEqual([full.real.json.kind, full.real.json.reason], ["capacity", "slotsFull"])
+  const client = await step(write("api/slots/asia", "l-client", { body: POOL, headers: { "If-None-Match": "*" } }), { status: 200, schema: SlotView })
+  assert.deepEqual(client.real.json.ingress, VPN_CLIENT, "a VPN Client takes none of their places")
+  const busy = await step(write("api/slots/l32", "l-busy", { body: { ...POOL, name: "L32", ingress: listener(0) }, headers: { "If-None-Match": "*" } }), { status: 409 })
+  assert.equal(busy.real.json.reason, "portBusy", "a clash is told before the count")
 })

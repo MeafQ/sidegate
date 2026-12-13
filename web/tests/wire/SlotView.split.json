@@ -24,6 +24,9 @@
     "networkEstablished": true,
     "errorCode": null
   },
+  "ingress": {
+    "kind": "vpnClient"
+  },
   "unifi": {
     "name": "split",
     "interface": "pxa8",

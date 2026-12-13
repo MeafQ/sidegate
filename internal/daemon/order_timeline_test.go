@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"slices"
@@ -35,7 +34,7 @@ func (l *timeline) failOver() domain.LineageID {
 func (l *timeline) health() map[domain.LineageID]HealthDTO {
 	l.t.Helper()
 	l.r.c.publish(l.now())
-	page, err := l.r.app.Servers(context.Background(), PageQuery{})
+	page, err := l.r.app.Servers(PageQuery{})
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -210,7 +209,8 @@ func TestDormantRecordsDecayTowardTheUnknownPriceFromBothSides(t *testing.T) {
 	if co, fo := order("clean-order"), order("flaky-order"); !slices.Equal(co, []domain.LineageID{"clean", "fair-clean"}) || !slices.Equal(fo, []domain.LineageID{"fair-flaky", "flaky"}) {
 		t.Fatalf("before any decay the groups are ordered %v and %v", co, fo)
 	}
-	l.stride = 30 * time.Second
+	// Only weekly decay and dormant members are observed here.
+	l.stride = 15 * time.Minute
 	for w := 1; w <= 4; w++ {
 		l.run(week)
 		nc, nf := share("clean"), share("flaky")

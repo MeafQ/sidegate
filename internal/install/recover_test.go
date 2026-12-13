@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/lifecycle"
 
 	gateway "sidegate/internal/runtime"
 )
@@ -45,19 +46,19 @@ func (r *installRig) recover() (string, error) {
 func (r *installRig) broken() (one string, units map[string]string) {
 	r.t.Helper()
 	r.mustRun(r.request(Install, r.release("one")))
-	one = daemon.CurrentRelease(r.data)
+	one = lifecycle.CurrentRelease(r.data)
 	units = r.earlierUnits()
 	request := r.request(Upgrade, r.release("broken"))
 	request.Outcome = r.outcomeFile()
 	r.cutAfter(request, "restart "+daemonUnitName)
-	if daemon.CurrentRelease(r.data) == one {
+	if lifecycle.CurrentRelease(r.data) == one {
 		r.t.Fatal("broken isn't current, so this proves nothing")
 	}
 	return one, units
 }
 
 func (r *installRig) journalGone() bool {
-	_, err := os.Stat(journalDir(r.data))
+	_, err := os.Stat(lifecycle.JournalDir(r.data))
 	return errors.Is(err, os.ErrNotExist)
 }
 
@@ -86,7 +87,7 @@ func TestTheDaemonUnitRunsTheJournalsRecoveryBeforeEachStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), name, "sidegate")
 			unit := daemonUnit(dataDir)
-			wantPaths := []string{filepath.Join(dataDir, "current", bundleDaemon), journalBinary(dataDir)}
+			wantPaths := []string{filepath.Join(dataDir, "current", bundleDaemon), lifecycle.JournalBinary(dataDir)}
 			var paths []string
 			for _, value := range unitValues(unit, "ConditionPathExists") {
 				path, triggers := strings.CutPrefix(value, "|")
@@ -135,28 +136,28 @@ func TestTheDaemonUnitRunsTheJournalsRecoveryBeforeEachStart(t *testing.T) {
 			if !start() {
 				t.Error("with no journal the main process didn't become the daemon")
 			}
-			if _, err := os.Stat(journalDir(dataDir)); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(lifecycle.JournalDir(dataDir)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("with no journal the unit made one: %v", err)
 			}
-			if err := os.MkdirAll(journalDir(dataDir), 0o700); err != nil {
+			if err := os.MkdirAll(lifecycle.JournalDir(dataDir), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(recovery, journalBinary(dataDir)); err != nil {
+			if err := os.Symlink(recovery, lifecycle.JournalBinary(dataDir)); err != nil {
 				t.Fatal(err)
 			}
 			if got := preStart(); got != "recover\n--data-dir\n"+dataDir+"\n--yes\n" {
 				t.Errorf("the journal's sidegated ran with %q", got)
 			}
 			// A mark that can't be made doesn't keep the daemon from starting.
-			os.Chmod(journalDir(dataDir), 0o500)
+			os.Chmod(lifecycle.JournalDir(dataDir), 0o500)
 			if !start() {
 				t.Error("with a journal it can't mark, the main process didn't become the daemon")
 			}
-			os.Chmod(journalDir(dataDir), 0o700)
+			os.Chmod(lifecycle.JournalDir(dataDir), 0o700)
 			if !start() {
 				t.Error("with a journal the main process didn't become the daemon")
 			}
-			if entries, _ := os.ReadDir(journalDir(dataDir)); len(entries) != 2 {
+			if entries, _ := os.ReadDir(lifecycle.JournalDir(dataDir)); len(entries) != 2 {
 				t.Errorf("the journal holds %v, want the recovery's sidegated and the mark", entries)
 			}
 		})
@@ -174,7 +175,7 @@ func TestRecoverPutsBackASwitchCutShort(t *testing.T) {
 			owners := filepath.Join(r.root, "owners-core.service")
 			os.WriteFile(owners, []byte("the owner's own core unit"), 0o644)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := daemon.CurrentRelease(r.data)
+			one := lifecycle.CurrentRelease(r.data)
 			daemonText := "as release one wrote " + daemonUnitName
 			os.WriteFile(filepath.Join(r.units, daemonUnitName), []byte(daemonText), 0o644)
 			coreUnit := filepath.Join(r.units, gateway.CoreUnitName)
@@ -187,14 +188,14 @@ func TestRecoverPutsBackASwitchCutShort(t *testing.T) {
 			case "the candidate's daemon is gone":
 				os.Remove(filepath.Join(r.data, "current", bundleDaemon))
 			case "the old release's daemon is broken":
-				os.WriteFile(filepath.Join(daemon.ReleaseDir(r.data, one), bundleDaemon), []byte("broken"), 0o755)
+				os.WriteFile(filepath.Join(lifecycle.ReleaseDir(r.data, one), bundleDaemon), []byte("broken"), 0o755)
 			}
 			r.clearCalls()
 
 			if out, err := r.recover(); err != nil {
 				t.Fatalf("recover: %v\n%s", err, out)
 			}
-			if got := daemon.CurrentRelease(r.data); got != one {
+			if got := lifecycle.CurrentRelease(r.data); got != one {
 				t.Errorf("release %s is current, want %s back", got, one)
 			}
 			if raw, _ := os.ReadFile(filepath.Join(r.units, daemonUnitName)); string(raw) != daemonText {
@@ -282,35 +283,38 @@ func TestRecoverPutsBackOnlyWhatTheJournalSelected(t *testing.T) {
 	t.Run("before the switch", func(t *testing.T) {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := daemon.CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		request := r.request(Upgrade, r.release("two"))
 		request.Outcome = r.outcomeFile()
 		r.cutAfter(request, "record release")
 		if record, err := readRecord(r.data); err != nil || record.candidate() != r.releaseOf("two") || record.prior(r.data) != one {
 			t.Fatalf("the journal before the switch: %+v %v", record, err)
 		}
-		if raw, _ := os.ReadFile(journalBinary(r.data)); string(raw) != "two" {
+		if raw, _ := os.ReadFile(lifecycle.JournalBinary(r.data)); string(raw) != "two" {
 			t.Errorf("the journal carries %q, not the sidegated that wrote it", raw)
+		}
+		if raw, err := os.ReadFile(filepath.Join(lifecycle.JournalDir(r.data), "sidegate")); err != nil || string(raw) != "two" {
+			t.Fatalf("recovery command reads %q, %v", raw, err)
 		}
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover: %v\n%s", err, out)
 		}
-		if ended := r.readOutcome(); ended.Outcome != outcomeRefused || daemon.CurrentRelease(r.data) != one || !r.journalGone() {
-			t.Errorf("an upgrade cut short before its switch: %+v, current %s", ended, daemon.CurrentRelease(r.data))
+		if ended := r.readOutcome(); ended.Outcome != outcomeRefused || lifecycle.CurrentRelease(r.data) != one || !r.journalGone() {
+			t.Errorf("an upgrade cut short before its switch: %+v, current %s", ended, lifecycle.CurrentRelease(r.data))
 		}
 	})
 	t.Run("a journal cut short while written", func(t *testing.T) {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := daemon.CurrentRelease(r.data)
-		os.MkdirAll(journalDir(r.data)+".new", 0o700)
-		os.WriteFile(filepath.Join(journalDir(r.data)+".new", "record.json"), []byte(`{"phase": "swi`), 0o600)
+		one := lifecycle.CurrentRelease(r.data)
+		os.MkdirAll(lifecycle.JournalDir(r.data)+".new", 0o700)
+		os.WriteFile(filepath.Join(lifecycle.JournalDir(r.data)+".new", "record.json"), []byte(`{"phase": "swi`), 0o600)
 		before := r.tree()
-		if out, err := r.recover(); err != nil || !sameTree(before, r.tree()) || daemon.CurrentRelease(r.data) != one {
+		if out, err := r.recover(); err != nil || !sameTree(before, r.tree()) || lifecycle.CurrentRelease(r.data) != one {
 			t.Errorf("recover over a half-written journal: %v\n%s", err, out)
 		}
 		r.mustRun(r.request(Upgrade, r.release("two")))
-		if _, err := os.Stat(journalDir(r.data) + ".new"); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(lifecycle.JournalDir(r.data) + ".new"); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the half-written journal outlived the next upgrade: %v", err)
 		}
 	})
@@ -327,11 +331,11 @@ func TestRecoverPutsBackOnlyWhatTheJournalSelected(t *testing.T) {
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover: %v\n%s", err, out)
 		}
-		if daemon.CurrentRelease(r.data) != b.release() {
-			t.Errorf("recover moved current from the owner's choice to %s (from %s)", daemon.CurrentRelease(r.data), one)
+		if lifecycle.CurrentRelease(r.data) != b.release() {
+			t.Errorf("recover moved current from the owner's choice to %s (from %s)", lifecycle.CurrentRelease(r.data), one)
 		}
 		for path := range before {
-			if _, kept := r.tree()[path]; !kept && !strings.HasPrefix(path, journalDir(r.data)) {
+			if _, kept := r.tree()[path]; !kept && !strings.HasPrefix(path, lifecycle.JournalDir(r.data)) {
 				t.Errorf("recover removed %s", path)
 			}
 		}
@@ -345,7 +349,7 @@ func TestALaterDeliberateUpgradeAfterACutShortSwitch(t *testing.T) {
 	for _, lands := range []bool{true, false} {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := daemon.CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		r.cutAfter(r.request(Upgrade, r.release("two")), "wait for release")
 		three := r.request(Upgrade, r.release("three"))
 		if lands {
@@ -357,8 +361,8 @@ func TestALaterDeliberateUpgradeAfterACutShortSwitch(t *testing.T) {
 			if out, err := r.recover(); err != nil || !sameTree(before, r.tree()) {
 				t.Errorf("the next start after a landed upgrade: %v\n%s", err, out)
 			}
-			if daemon.CurrentRelease(r.data) != r.releaseOf("three") {
-				t.Errorf("release %s is current", daemon.CurrentRelease(r.data))
+			if lifecycle.CurrentRelease(r.data) != r.releaseOf("three") {
+				t.Errorf("release %s is current", lifecycle.CurrentRelease(r.data))
 			}
 			continue
 		}
@@ -366,8 +370,8 @@ func TestALaterDeliberateUpgradeAfterACutShortSwitch(t *testing.T) {
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover: %v\n%s", err, out)
 		}
-		if daemon.CurrentRelease(r.data) != one {
-			t.Errorf("after two cut-short upgrades, release %s is current, want %s", daemon.CurrentRelease(r.data), one)
+		if lifecycle.CurrentRelease(r.data) != one {
+			t.Errorf("after two cut-short upgrades, release %s is current, want %s", lifecycle.CurrentRelease(r.data), one)
 		}
 	}
 }
@@ -382,7 +386,7 @@ func TestRecoverPutsTheCoreBackWithinTheBoot(t *testing.T) {
 		os.MkdirAll(filepath.Dir(bootID), 0o755)
 		os.WriteFile(bootID, []byte("boot one\n"), 0o644)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := daemon.CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		r.runCore()
 		old := r.coreExe()
 		r.coreBytes = []byte("core two")
@@ -399,8 +403,8 @@ func TestRecoverPutsTheCoreBackWithinTheBoot(t *testing.T) {
 		if out, err := r.recover(); err != nil {
 			t.Fatalf("recover, rebooted %v: %v\n%s", rebooted, err, out)
 		}
-		if daemon.CurrentRelease(r.data) != one {
-			t.Errorf("rebooted %v: release %s is current", rebooted, daemon.CurrentRelease(r.data))
+		if lifecycle.CurrentRelease(r.data) != one {
+			t.Errorf("rebooted %v: release %s is current", rebooted, lifecycle.CurrentRelease(r.data))
 		}
 		switch {
 		case rebooted && strings.Contains(r.callLog(), "start sidegate-core.service"):
@@ -416,7 +420,7 @@ func TestRecoverPutsTheCoreBackWithinTheBoot(t *testing.T) {
 func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	r := newInstallRig(t)
 	r.cutAfter(r.request(Install, r.release("one")), "enable")
-	if daemon.CurrentRelease(r.data) == "" {
+	if lifecycle.CurrentRelease(r.data) == "" {
 		t.Fatal("one isn't current, so this proves nothing")
 	}
 	if out, err := r.recover(); err != nil {
@@ -443,7 +447,7 @@ func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 func TestAnAnswerFromAnotherReleaseIsNoAnswer(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	request := r.request(Upgrade, r.release("two"))
 	plan, err := PlanLifecycle(context.Background(), request)
 	if err != nil {
@@ -471,14 +475,14 @@ func TestAnAnswerFromAnotherReleaseIsNoAnswer(t *testing.T) {
 func TestARetryAfterACutShortSwitchGoesBackToTheReleaseThatAnswered(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	broken := r.release("broken")
 	r.cutAfter(r.request(Upgrade, broken), "make release")
 	r.pointCoreElsewhere()
 	if _, out, err := r.run(r.request(Upgrade, broken)); outcomeOf(err) != outcomeRolledBack {
 		t.Fatalf("the retry: %v\n%s", err, out)
 	}
-	if daemon.CurrentRelease(r.data) != one {
-		t.Errorf("release %s is current, want %s", daemon.CurrentRelease(r.data), one)
+	if lifecycle.CurrentRelease(r.data) != one {
+		t.Errorf("release %s is current, want %s", lifecycle.CurrentRelease(r.data), one)
 	}
 }

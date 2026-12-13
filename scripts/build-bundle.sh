@@ -3,7 +3,7 @@
 # Xray by digest. Usage: scripts/build-bundle.sh [VERSION [RELEASES]]. Prints the tarball's path.
 # VERSION is a tag such as v0.1.0, or dev-<git describe> by default. RELEASES is the releases
 # page the build trusts for updates, such as https://github.com/MeafQ/sidegate/releases.
-# On the gateway: tar -xzf BUNDLE sidegated && ./sidegated install --bundle BUNDLE
+# On the gateway: tar -xzf BUNDLE sidegated && mv sidegated sidegate && ./sidegate install --bundle BUNDLE
 set -eu
 cd "$(dirname -- "$0")/.."
 . deploy/xray.pin

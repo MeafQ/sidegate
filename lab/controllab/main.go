@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -186,7 +185,7 @@ func (l lab) listen() {
 	}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			json.NewEncoder(w).Encode(daemon.ServerPage{Items: allServers(l.ctx, l.app.Servers)})
+			json.NewEncoder(w).Encode(daemon.ServerPage{Items: allServers(l.app)})
 			return
 		}
 		var spec worldSpec
@@ -330,31 +329,13 @@ func (l lab) putGroup(g groupSpec) error {
 		return err
 	}
 	_, err = l.execute(func() daemon.Command {
-		cmd := daemon.PutGroup{Request: request("group-" + g.ID), ID: domain.GroupID(g.ID), Name: g.ID, Members: members, Ticked: slices.Compact(slices.Sorted(slices.Values(ticked)))}
+		cmd := daemon.PutGroup{Request: request("group-" + g.ID), ID: domain.GroupID(g.ID), Name: g.ID, Members: members, Ticked: append([]domain.LineageID{}, slices.Compact(slices.Sorted(slices.Values(ticked)))...)}
 		if group, ok := l.group(g.ID); ok {
-			cmd.Expected, cmd.Ticked = domain.IntentRevision(group.Revision), nil
+			cmd.Expected = domain.IntentRevision(group.Revision)
 		}
 		return cmd
 	})
-	if err != nil {
-		return err
-	}
-	group, _ := l.group(g.ID)
-	ticks := map[domain.LineageID]bool{}
-	for _, id := range group.Ticked {
-		ticks[id] = false
-	}
-	for _, id := range ticked {
-		ticks[id] = true
-	}
-	for _, id := range slices.Sorted(maps.Keys(ticks)) {
-		if _, err := l.execute(func() daemon.Command {
-			return daemon.TickServer{Request: request(fmt.Sprintf("tick-%s-%s-%t", g.ID, id, ticks[id])), Group: domain.GroupID(g.ID), Server: id, Ticked: ticks[id]}
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return err
 }
 
 // members is a group's rule, and the servers it ticks: its labels, when it names them, as "box is
@@ -441,7 +422,7 @@ func (l lab) parsed(id string) bool {
 // lineage waits up to a minute for a server whose label holds label, for a feed still being fetched.
 func (l lab) lineage(label string) domain.LineageID {
 	for deadline := time.Now().Add(time.Minute); l.ctx.Err() == nil && time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-		for _, s := range allServers(l.ctx, l.app.Servers) {
+		for _, s := range allServers(l.app) {
 			if strings.Contains(s.Label, label) {
 				return s.ID
 			}
@@ -450,10 +431,16 @@ func (l lab) lineage(label string) domain.LineageID {
 	return ""
 }
 
-func allServers(ctx context.Context, read func(context.Context, daemon.PageQuery) (daemon.ServerPage, error)) []daemon.ServerView {
+// allServers is every server the running daemon lists, read again from the first page when the catalogue
+// changes between pages, up to 3 times, and as far as it got on another error.
+func allServers(app *daemon.App) []daemon.ServerView {
 	var out []daemon.ServerView
-	for cursor := daemon.Cursor(""); ; {
-		page, err := read(ctx, daemon.PageQuery{Cursor: cursor})
+	for cursor, restarts := daemon.Cursor(""), 0; ; {
+		page, err := app.Servers(daemon.PageQuery{Cursor: cursor})
+		if errors.Is(err, daemon.ErrCatalogueChanged) && restarts < 3 {
+			out, cursor, restarts = nil, "", restarts+1
+			continue
+		}
 		if err != nil {
 			return out
 		}
@@ -514,7 +501,8 @@ func queries() (*daemon.Queries, error) {
 // labels names a lineage by its feed label, since the IDs are hashes.
 func labels(ctx context.Context, q *daemon.Queries) func(domain.LineageID) string {
 	names := map[domain.LineageID]string{}
-	for _, l := range allServers(ctx, q.Servers) {
+	stored, _ := q.StoredServers(ctx)
+	for _, l := range stored {
 		names[l.ID] = strings.ReplaceAll(l.Label, " ", "/")
 	}
 	return func(id domain.LineageID) string {
@@ -657,7 +645,9 @@ func dump(ctx context.Context, kind, from, to string) error {
 	case "switches":
 		value, err = q.Switches(ctx)
 	case "servers":
-		value = daemon.ServerPage{Items: allServers(ctx, q.Servers)}
+		var items []daemon.ServerView
+		items, err = q.StoredServers(ctx)
+		value = daemon.ServerPage{Items: items}
 	case "replaced":
 		value, err = q.Replaced(ctx)
 	case "analytics":

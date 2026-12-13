@@ -3,12 +3,13 @@ import { after, afterEach, beforeEach, describe, mock, test } from "node:test"
 import type { GatewayInput, GatewayScope, GroupId, LineageId, SlotEdit, SlotId, SourceId } from "./schema.ts"
 import { turnOffConflict } from "./slots.ts"
 import { IDLE, NO_FLIGHT, READ_TIMEOUT_MS, REREAD_MS, chased, flown, formConflict, isPending, moved, noAnswer, formDirty, step, toastOf, type Action, type Answer, type Conflicted, type ControlKey, type Ending, type Form, type Pending, type PressHow, type ReadName, type Reads, type Seq, type Write } from "./write.ts"
+import { boxAction } from "../../tests/box-action.ts"
 import { actions, closeModules, viewOf, world, type Fetch, type ModelDaemon } from "../../tests/write-world.ts"
 
 const EU = "eu" as GroupId
 const AMS = "l-ams" as LineageId
 const PAR = "l-par" as LineageId
-const tickPath = (server: LineageId) => `api/groups/eu/ticked/${server}`
+const tickPath = (server: LineageId) => boxAction(server).path
 const ticked = (w: ReturnType<typeof world>, server: LineageId) => viewOf(w.cached())?.items[tickPath(server)]?.value.ticked ?? false
 const NO_CONNECTION: Answer = { kind: "unknown", status: 0 }
 
@@ -19,7 +20,7 @@ after(() => closeModules())
 describe("the table of orderings", () => {
   test("an answer held while the reader clicks again: one request, the second press ignored, Pending until the read passes the answer", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     assert.equal(w.press(box, { ticked: true }), w.sent[0]?.write.key ?? "no write sent", "a press gives its write's key")
     assert.equal(w.press(box, { ticked: false }), null, "an ignored press gives none")
     assert.equal(w.sent.length, 1)
@@ -35,7 +36,7 @@ describe("the table of orderings", () => {
 
   test("an answer held while another tab unticks: settled on the view past the answer, which shows the untick, with no toast", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     const answer = w.reach(0)
     w.daemon.other(tickPath(AMS), { ticked: false })
@@ -49,7 +50,7 @@ describe("the table of orderings", () => {
 
   test("a retry whose first attempt landed: one key, two attempts, settled on the view at the first answer's revision", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     w.lose(0)
     await w.wait(1_000)
@@ -65,7 +66,7 @@ describe("the table of orderings", () => {
 
   test("a retry whose first attempt never arrived: one key, settled once", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.refuse(0, NO_CONNECTION)
     await w.wait(1_000)
@@ -80,7 +81,7 @@ describe("the table of orderings", () => {
 
   test("a replayed answer after another tab's change settles at once on the view the page holds, which shows the other tab's value", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     const answer = w.reach(0)
     for (let i = 0; i < 3; i++) w.daemon.other(tickPath(AMS), { ticked: i % 2 === 1 })
@@ -92,7 +93,7 @@ describe("the table of orderings", () => {
 
   test("reads failing after a yes: Pending with no toast, settled by the first read at or past the answer", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.land(0)
     w.begin()
@@ -106,7 +107,7 @@ describe("the table of orderings", () => {
 
   test("a read hanging for ever after a yes: still Pending, and no toast says otherwise", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.land(0)
     w.begin()
@@ -117,7 +118,7 @@ describe("the table of orderings", () => {
 
   test("a yes whose read is a second away: the control is slow once Pending a second, answered or not, and slow ends with it", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.land(0)
     assert.equal(w.writes.shown(box.control).slow, false, "answered at once, and waiting for its read")
@@ -134,7 +135,7 @@ describe("the table of orderings", () => {
 
   test("paused offline after a yes: a pause and a continue that bring old data settle nothing", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     const old = w.cached()
     w.press(box, { ticked: true })
     await w.land(0)
@@ -147,7 +148,7 @@ describe("the table of orderings", () => {
 
   test("unmounted and mounted again while out: the same record, the resend went, Pending shown on the new mount", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     const unmount = w.writes.subscribe(() => {})
     w.press(box, { ticked: true })
     unmount()
@@ -164,7 +165,7 @@ describe("the table of orderings", () => {
 
   test("UniFi signs the session out between attempts: 'session expired' with Sign in at once, and the control waits for a fresh read", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.refuse(0, NO_CONNECTION)
     await w.wait(1_000)
@@ -182,7 +183,7 @@ describe("the table of orderings", () => {
 
   test("a stale CSRF token heals at once: the session reread and a resend, and a yes settles with no toast", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.refuse(0, { kind: "token", status: 403 })
     assert.equal(w.sent.length, 2)
@@ -196,7 +197,7 @@ describe("the table of orderings", () => {
 
   test("a 413 from in front is refused at once with its code, after one attempt", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.refuse(0, { kind: "front", status: 413, retry: false })
     assert.equal(isPending(w.writes.shown(box.control).phase), false)
@@ -207,7 +208,7 @@ describe("the table of orderings", () => {
 
   test("a 429 from in front is refused at once, its toast's Retry resending under the same key", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.refuse(0, { kind: "front", status: 429, retry: true })
     assert.equal(isPending(w.writes.shown(box.control).phase), false)
@@ -221,7 +222,7 @@ describe("the table of orderings", () => {
 
   test("a 502 or 503 answered every time but the last attempt's: six attempts under one key, at 30 s one toast naming the last server error, with Retry, which resends the same key", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     for (const [i, ms] of [1_000, 1_000, 2_000, 4_000, 7_000].entries()) {
       await w.refuse(i, { kind: "unknown", status: i % 2 === 0 ? 502 : 503 })
@@ -241,6 +242,13 @@ describe("the table of orderings", () => {
     assert.equal(w.sent.length, 7)
   })
 
+  test("the page allows time to download a replacement subscription before saving it", () => {
+    const source = actions.source("aurora" as SourceId)
+    const origin = { kind: "remote", userAgent: "Happ", paused: false, refreshEverySeconds: 3600 }
+    assert.equal(source.endMs?.({ name: "Aurora", origin: { ...origin, url: null } }), 30_000)
+    assert.equal(source.endMs?.({ name: "Aurora", origin: { ...origin, url: "https://sub.example/new" } }), 60_000)
+  })
+
   test("a list's write ends at 30 s as any write's does; a feed's new URL is read first, so it waits 60 s", () => {
     for (const list of [actions.list("l1"), actions.addList("o1")]) {
       assert.equal(list.endMs?.({ kind: "manual", name: "Mine", text: "a.example\n" }), 30_000)
@@ -256,7 +264,7 @@ describe("the table of orderings", () => {
 
   test("a 503 answered to every attempt ends the write as the last one comes back, not at 30 s, and names the 503", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     for (const [i, ms] of [1_000, 1_000, 2_000, 4_000, 7_000].entries()) {
       await w.refuse(i, { kind: "unknown", status: 503 })
@@ -274,7 +282,7 @@ describe("the table of orderings", () => {
 
   test("no connection on every attempt ends as they all come back, still timed out: no server error was answered", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     for (const [i, ms] of [1_000, 1_000, 2_000, 4_000, 7_000].entries()) {
       await w.refuse(i, NO_CONNECTION)
@@ -286,7 +294,7 @@ describe("the table of orderings", () => {
 
   test("a read that began before the 30 s end and lands after it settles nothing; the next one does", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     const early = w.begin()
     await w.wait(30_000)
@@ -298,7 +306,7 @@ describe("the table of orderings", () => {
 
   test("a refusal for an attempt already abandoned is dropped; the toast stays; a fresh read settles the control", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.wait(30_000)
     await w.refuse(2, { kind: "refused", revision: 40, status: 422, code: "validation", reason: "serverGone", detail: null, message: "That server is gone." })
@@ -310,7 +318,7 @@ describe("the table of orderings", () => {
 
   test("an answer to an attempt abandoned at 30 s, arriving once Retry's write is out, moves nothing: Retry waits for its own", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.wait(30_000)
     w.said[0].act()
@@ -498,6 +506,23 @@ describe("the table of orderings", () => {
       assert.deepEqual(sentAt(w), [5])
     })
 
+    test("a rename cannot acknowledge a competing edit hidden by an open draft", async () => {
+      const w = seeded()
+      const sheet = on(w)
+      sheet.edit({ exit: "direct" })
+      w.daemon.other(PATH, { exit: "theirs" })
+      await w.read()
+      w.writes.press(slot, { name: "New name", exit: "theirs", rules: [] } as never, { what: "EU", way: "tile", precondition: { kind: "replace", revision: 5 } })
+      await w.land(0)
+      await w.read()
+      sheet.save()
+      assert.deepEqual(sentAt(w), [5, 4])
+      await w.land(1)
+      await w.read()
+      assert.equal(viewOf(w.cached())?.items[PATH]?.value.exit, "theirs")
+      assert.equal(sheet.view().dirty, true)
+    })
+
     test("another way's conflict on the control leaves it where it was", async () => {
       const w = seeded()
       const sheet = on(w)
@@ -551,15 +576,15 @@ describe("the table of orderings", () => {
       d.refusing.set(tickPath(AMS), { status: 422, reason: "serverGone", message: "That server is gone." })
       d.refusing.set(tickPath(PAR), { status: 422, reason: "serverGone", message: "That server is gone." })
     })
-    w.press(actions.tick(EU, AMS), { ticked: true }, { what: "Amsterdam" })
-    w.press(actions.tick(EU, PAR), { ticked: true }, { what: "Paris" })
+    w.press(boxAction(AMS), { ticked: true }, { what: "Amsterdam" })
+    w.press(boxAction(PAR), { ticked: true }, { what: "Paris" })
     assert.deepEqual(w.keys(), ["k1", "k2"])
     await w.land(1)
-    assert.equal(isPending(w.writes.shown(actions.tick(EU, PAR).control).phase), false)
-    assert.equal(isPending(w.writes.shown(actions.tick(EU, AMS).control).phase), true)
+    assert.equal(isPending(w.writes.shown(boxAction(PAR).control).phase), false)
+    assert.equal(isPending(w.writes.shown(boxAction(AMS).control).phase), true)
     await w.land(0)
     assert.deepEqual(w.toasts(), ["Paris · server gone", "Amsterdam · server gone"])
-    assert.equal(isPending(w.writes.shown(actions.tick(EU, AMS).control).phase), false)
+    assert.equal(isPending(w.writes.shown(boxAction(AMS).control).phase), false)
   })
 
   test("a 412 on a create is that create, landed earlier: settled on the landmark with no toast", async () => {
@@ -577,12 +602,23 @@ describe("the table of orderings", () => {
 
   test("a tick's 422 settles at once on the view the page holds, in its reason's words", async () => {
     const w = world((d) => d.refusing.set(tickPath(AMS), { status: 422, reason: "serverGone", message: "That server is gone." }))
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.land(0)
     assert.equal(isPending(w.writes.shown(box.control).phase), false)
     assert.deepEqual(w.toasts(), ["EU · server gone"])
     assert.equal(w.said[0].toast.stays, false, "with no button it leaves by itself")
+  })
+
+  test("a Test's yes is in its server's record by then: the servers and the charts are read again, and a refused Test reads nothing", async () => {
+    const w = world((d) => d.refusing.set(`api/servers/${PAR}/probe`, { status: 404, reason: "untestable", message: "Untestable." }))
+    w.press(actions.probe(AMS), undefined)
+    await w.land(0)
+    assert.equal(isPending(w.writes.shown(actions.probe(AMS).control).phase), false)
+    assert.deepEqual(w.staled, [["servers"], ["analytics"]])
+    w.press(actions.probe(PAR), undefined)
+    await w.land(1)
+    assert.deepEqual(w.staled, [["servers"], ["analytics"]], "a refusal stales nothing")
   })
 })
 
@@ -1294,7 +1330,7 @@ describe("a refusal's field, fixed by its press", () => {
 describe("the cases from the reviews of rows 1 and 2", () => {
   test("a read of the state that never ends after a tick's yes: the box stays Pending, and the next read past the answer settles it", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.land(0)
     w.begin()
@@ -1307,7 +1343,7 @@ describe("the cases from the reviews of rows 1 and 2", () => {
 
   test("a retry refused at UniFi's login after the first attempt landed, every read refused: the box stays Pending on the tick, never the old view, until a read shows the daemon's", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     w.lose(0)
     await w.wait(1_000)
@@ -1324,7 +1360,7 @@ describe("the cases from the reviews of rows 1 and 2", () => {
 
   test("going offline after a write's yes: a read that brings the old view settles nothing", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     const old = w.cached()
     w.press(box, { ticked: true })
     await w.land(0)
@@ -1337,7 +1373,7 @@ describe("the cases from the reviews of rows 1 and 2", () => {
 
   test("a retry whose first attempt never reached the daemon lands over another tab's newer change: settled on the view that shows it", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.refuse(0, NO_CONNECTION)
     w.daemon.other(tickPath(AMS), { ticked: false })
@@ -1445,7 +1481,7 @@ describe("the faults the foundation's review reproduced", () => {
 
   test("a yes whose read joined the page's first read, which lands older, is read again at once", async () => {
     const w = world(() => {}, { firstRead: true })
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     const first = w.running()
     const before = w.daemon.view("state")
     w.press(box, { ticked: true })
@@ -1463,7 +1499,7 @@ describe("the faults the foundation's review reproduced", () => {
 
   test("a write ended with no answer, whose read joined one begun before it ended, is read again at once", async () => {
     const w = world(() => {}, { firstRead: true })
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     const first = w.running()
     w.press(box, { ticked: true })
     await w.wait(30_000)
@@ -1479,7 +1515,7 @@ describe("the faults the foundation's review reproduced", () => {
 
   test("a view that stays behind a yes is read at once, then 1, 2, 4 and 8 s after each read ends, then every 10 s, one read at a time", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     const old = w.cached()
     w.press(box, { ticked: true })
     await w.land(0)
@@ -1519,7 +1555,7 @@ describe("a landing's remainder", () => {
 
   test("every landing counts, with or without a draft, and a box's moves no saved count", async () => {
     const w = world()
-    const box = actions.tick(EU, AMS)
+    const box = boxAction(AMS)
     w.press(box, { ticked: true })
     await w.land(0)
     await w.read()
@@ -1750,7 +1786,7 @@ describe("asking a read again", () => {
 
 describe("the machine of one write", () => {
   test("a timer of an earlier press moves nothing on a later press's write", () => {
-    const box = actions.tick(EU, AMS) as Action<unknown, unknown>
+    const box = boxAction(AMS) as Action<unknown, unknown>
     const write: Write<unknown> = { key: "k2", method: "PUT", path: box.path, bytes: '{"ticked":true}', precondition: null, made: null, pressed: { ticked: true }, edits: new Map() }
     const record: Pending<unknown> = { write, action: box, how: { what: "EU" }, startedAt: 7 as Seq, slow: false, phase: { kind: "out", attempts: 1, front: 0, unsure: false, resent: 0, failed: 0, status: null } }
     const reads: Reads = { state: { data: undefined, landedBeganAt: null }, settings: { data: undefined, landedBeganAt: null } }
@@ -1820,7 +1856,7 @@ const awayOf = (why: string | null | undefined): Away =>
 describe("random runs", () => {
   test(`${RUNS} random sequences of press, edit, answer, timer, read and another tab keep every invariant, and settle once reads land`, async () => {
     const exits = ["fast-eu", "steady", "acme"] as const
-    const boxes = [actions.tick(EU, AMS), actions.tick(EU, PAR)]
+    const boxes = [boxAction(AMS), boxAction(PAR)]
     const slot = actions.slot("eu" as SlotId)
     const remove = actions.deleteSlot("eu" as SlotId)
     const doomed = actions.deleteSource("aurora" as SourceId)
@@ -2181,7 +2217,7 @@ describe("random runs", () => {
 })
 
 describe("the Gateway services exit's writes", () => {
-  const PATH = "api/gateway"
+  const PATH = "api/slots/gateway"
   const NONE: GatewayScope = { protect: false, drive: false, access: false, talk: false, connect: false }
   const TIMED = { exit: { kind: "server", server: AMS }, revert: { exit: { kind: "group", group: EU }, at: "2026-11-04T12:00:00Z" }, scope: NONE }
   const ON = { ...TIMED, createdAt: "2026-11-01T00:00:00Z" }

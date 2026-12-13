@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useRef, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { ActivityIcon, ChevronDownIcon, MegaphoneIcon, PlusIcon, SettingsIcon } from "lucide-react"
+import { HistoryIcon, ChevronDownIcon, MegaphoneIcon, PlusIcon, SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Item, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -20,7 +20,7 @@ import type { Rating } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { useLocale } from "@/lib/use-locale"
 import { announcementOf, groupState, listsTrouble, saysEmpty, sidebarTroubles, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble, type Week } from "@/lib/troubles"
-import { scrollBehavior } from "@/lib/focus"
+import { focusQuietly, scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
 import type { GroupView, ServerView, SlotView, SourceView } from "@/lib/schema"
 import { cn } from "@/lib/utils"
@@ -118,8 +118,8 @@ export function useBoardTrouble(): Trouble[] {
 export function showTile(id: SlotView["id"]) {
   const tile = document.querySelector<HTMLElement>(`[data-tile="${CSS.escape(id)}"]`)
   if (!tile) return
-  tile.scrollIntoView({ behavior: scrollBehavior(), block: "nearest" })
-  tile.focus({ preventScroll: true })
+  tile.scrollIntoView({ behavior: scrollBehavior(), block: "center" })
+  focusQuietly(tile)
 }
 
 /** The list's worst dot, Rulesets' and the Dashboard's troubles among them, red before amber, or null while nothing in it is in
@@ -149,9 +149,8 @@ const AnnouncementMark = () => (
 )
 
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
- * order. Each wraps whole, and a muted " ·" ends the line it parts. A count whose read failed is a quiet dash. `offered` is the
- * release a newer one's mark names there. `notice` marks an unread provider message. */
-function ListItem({ to, label, count, media, troubles = [], at, rating, offered, notice = false }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; offered?: string; notice?: boolean }) {
+ * order. Each wraps whole, and a muted " ·" ends the line it parts. A count whose read failed is a quiet dash. `notice` marks an unread provider message. */
+function ListItem({ to, label, count, media, troubles = [], at, rating, notice = false }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; notice?: boolean }) {
   return (
     <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
       <Link to={to} aria-current={at ? "page" : undefined}>
@@ -160,10 +159,9 @@ function ListItem({ to, label, count, media, troubles = [], at, rating, offered,
           <ItemTitle className="font-normal">
             <span className={cn("truncate", at && "font-medium")} title={typeof label === "string" ? label : undefined}>{label}</span>
             {notice && <AnnouncementMark />}
-            {(count !== undefined || offered !== undefined) && (
+            {count !== undefined && (
               <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                {count === "pending" ? <CountSpinner /> : count !== undefined && <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
-                {offered !== undefined && <UpdateMark version={offered} />}
+                {count === "pending" ? <CountSpinner /> : <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
               </span>
             )}
           </ItemTitle>
@@ -209,10 +207,11 @@ function ListWaiting({ failed }: { failed: boolean }) {
 
 /** The whole app's list: the dashboard, then every source, group and route, then the pages about the daemon itself. */
 export function Nav({ onAdd }: { onAdd: () => void }) {
-  const { pathname } = useLocation()
+  const { pathname, hash } = useLocation()
   const navigate = useNavigate()
   const view = useView()
   const offered = useOffered()
+  const updatesAt = offered !== null && pathname === "/settings" && hash === "#updates"
   const viewFailed = useRead(stateRead).state === "failed"
   const { all, rows, standings, list: servers } = useStandings()
   const lists = useListsTrouble()
@@ -283,8 +282,9 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
       </DropdownMenu>
       <div className="flex flex-col gap-0.5">
         <ListItem to={LISTS} at={listsAt} label={t("nav.rulesets")} count={view.data?.lists.length || undefined} media={<EntityIcon kind="rulesets" tone={troubleTone(lists)} surface="sidebar" />} troubles={sidebarTroubles(lists)} rating={troubleRating(lists)} />
-        <ListItem to="/events" at={pathname === "/events"} label={t("nav.events")} media={<ActivityIcon />} />
-        <ListItem to="/settings" at={pathname === "/settings"} label={t("nav.settings")} media={<SettingsIcon />} offered={offered?.version} />
+        <ListItem to="/events" at={pathname === "/events"} label={t("nav.events")} media={<HistoryIcon />} />
+        {offered && <ListItem to="/settings#updates" at={updatesAt} label={t("nav.updateAvailable")} media={<UpdateMark version={offered.version} />} />}
+        <ListItem to="/settings" at={pathname === "/settings" && !updatesAt} label={t("nav.settings")} media={<SettingsIcon />} />
       </div>
     </nav>
   )

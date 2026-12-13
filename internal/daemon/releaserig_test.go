@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"sidegate/internal/durable"
+	"sidegate/internal/lifecycle"
 )
 
 // installedCore is the core the rig's release runs, by its digest.
@@ -26,11 +29,11 @@ func newReleaseRig(t *testing.T) *releaseRig {
 	t.Helper()
 	root := t.TempDir()
 	r := &releaseRig{t: t, root: root, data: filepath.Join(root, "data", "sidegate")}
-	release := ReleaseDir(r.data, "one")
+	release := lifecycle.ReleaseDir(r.data, "one")
 	if err := os.MkdirAll(release, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(release, BinaryName), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(release, lifecycle.BinaryName), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(filepath.Join("releases", "one"), filepath.Join(r.data, "current")); err != nil {
@@ -43,7 +46,7 @@ func (r *releaseRig) lockPath() string { return filepath.Join(r.root, "lifecycle
 
 func (r *releaseRig) holdLock() *os.File {
 	r.t.Helper()
-	lock, err := HoldLifecycle(r.lockPath(), 0)
+	lock, err := lifecycle.Hold(r.lockPath(), 0)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -53,8 +56,8 @@ func (r *releaseRig) holdLock() *os.File {
 
 func (r *releaseRig) lockIsFree() bool {
 	r.t.Helper()
-	lock, err := HoldLifecycle(r.lockPath(), 0)
-	if errors.Is(err, ErrLifecycleBusy) {
+	lock, err := lifecycle.Hold(r.lockPath(), 0)
+	if errors.Is(err, lifecycle.ErrBusy) {
 		return false
 	}
 	if err != nil {
@@ -65,7 +68,7 @@ func (r *releaseRig) lockIsFree() bool {
 }
 
 func (r *releaseRig) journalGone() bool {
-	_, err := os.Stat(JournalDir(r.data))
+	_, err := os.Stat(lifecycle.JournalDir(r.data))
 	return errors.Is(err, os.ErrNotExist)
 }
 
@@ -173,7 +176,7 @@ func (fakeInstaller) UnpackDaemon(bundle, to string) error {
 	if !ok {
 		return fmt.Errorf("%s isn't a bundle", bundle)
 	}
-	return CopyAtomic(to, strings.NewReader(sidegated), 0o755)
+	return durable.CopyAtomic(to, strings.NewReader(sidegated), 0o755)
 }
 
 func (fakeInstaller) ConfirmPutBack(context.Context, string, string, *string) {}

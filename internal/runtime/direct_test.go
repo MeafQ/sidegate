@@ -55,7 +55,8 @@ func TestAFlipIsANewPlanAndNoNewRules(t *testing.T) {
 
 func TestDirectOutboundNeverReachesTheGatewayOrItsNetworks(t *testing.T) {
 	var settings struct {
-		FinalRules []struct {
+		DomainStrategy string
+		FinalRules     []struct {
 			Action string
 			IP     []string
 		}
@@ -67,10 +68,17 @@ func TestDirectOutboundNeverReachesTheGatewayOrItsNetworks(t *testing.T) {
 	if len(settings.FinalRules) != 1 || settings.FinalRules[0].Action != "block" {
 		t.Fatalf("rules %+v", settings.FinalRules)
 	}
-	for _, private := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::1/128", "fc00::/7", "fe80::/10"} {
+	// The kernel's guard on directMark is IPv4's alone, so every IPv6 address is blocked here.
+	for _, private := range []string{"127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "::/0"} {
 		if !slices.Contains(settings.FinalRules[0].IP, private) {
 			t.Errorf("%s isn't blocked", private)
 		}
+	}
+	if settings.DomainStrategy != "ForceIPv4" {
+		t.Errorf("a name resolves %q, which can leave by IPv6", settings.DomainStrategy)
+	}
+	if mark := directOutbound()["streamSettings"].(obj)["sockopt"].(obj)["mark"]; mark != directMark {
+		t.Errorf("direct dials with mark %v, want %#x", mark, directMark)
 	}
 }
 

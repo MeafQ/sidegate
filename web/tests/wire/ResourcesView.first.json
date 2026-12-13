@@ -1,0 +1,24 @@
+{
+  "daemon": {
+    "running": true,
+    "cpuPercent": null,
+    "rssBytes": null,
+    "uptimeSeconds": null
+  },
+  "core": {
+    "running": false,
+    "cpuPercent": null,
+    "rssBytes": null,
+    "uptimeSeconds": null
+  },
+  "host": {
+    "cpus": 1,
+    "memTotalBytes": null
+  },
+  "storage": {
+    "stateDbBytes": 0,
+    "metricsDbBytes": 0,
+    "dataDirBytes": 4096,
+    "diskFreeBytes": null
+  }
+}

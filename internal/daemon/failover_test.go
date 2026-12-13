@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 // holdPassiveRounds empties the bucket for good, which is the worst noise can do to it.
@@ -33,12 +34,12 @@ func TestSlownessBehindAHeldPassiveRound(t *testing.T) {
 			l := newTimeline(t, pings)
 			l.slots(groups)
 			for range beatMinSamples + 3 {
-				l.run(heartbeatServing)
+				l.run(policy.ServingHeartbeat)
 			}
 			l.moves = nil
 			target := heads[len(heads)-1]
 			slot := domain.SlotID("s" + target)
-			for l.loop.nextBeat[l.r.ref(string(target))].Sub(l.now()) != heartbeatServing {
+			for l.loop.nextBeat[l.r.ref(string(target))].Sub(l.now()) != policy.ServingHeartbeat {
 				l.step()
 			}
 			l.holdPassiveRounds()
@@ -94,7 +95,7 @@ func TestAProvenRoundHeldNearlyToItsExpiryStillAnswers(t *testing.T) {
 	slot := domain.SlotID("s" + target)
 	ref := l.r.ref(string(target))
 	l.holdPassiveRounds()
-	for l.loop.nextBeat[ref].Sub(l.now()) != heartbeatServing {
+	for l.loop.nextBeat[ref].Sub(l.now()) != policy.ServingHeartbeat {
 		l.step()
 	}
 	l.run(5 * time.Second)
@@ -114,7 +115,7 @@ func TestAProvenRoundHeldNearlyToItsExpiryStillAnswers(t *testing.T) {
 	if !m.at.After(expiry) {
 		t.Fatalf("moved before the expiry, so this proves nothing: %s", expiry.Sub(m.at))
 	}
-	if took >= 2*heartbeatServing {
+	if took >= 2*policy.ServingHeartbeat {
 		t.Errorf("moved after %s, which lost a heartbeat", took)
 	}
 }
@@ -133,7 +134,7 @@ func TestAHeartbeatInFlightWhenAHeldCampaignExpiresIsRead(t *testing.T) {
 	slot := domain.SlotID("s" + target)
 	ref := l.r.ref(string(target))
 	l.holdPassiveRounds()
-	for l.loop.nextBeat[ref].Sub(l.now()) != heartbeatServing {
+	for l.loop.nextBeat[ref].Sub(l.now()) != policy.ServingHeartbeat {
 		l.step()
 	}
 	l.run(2 * time.Second)
@@ -264,7 +265,7 @@ func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 		}
 		// A wait for the next heartbeat, its timeout, and two rounds: what one death alone costs, with
 		// no failure waiting on another.
-		alone := heartbeatServing + probeTimeout + 2*probeTimeout + time.Second
+		alone := policy.ServingHeartbeat + probeTimeout + 2*probeTimeout + time.Second
 		for _, m := range l.moves {
 			if took := m.at.Sub(start); took > alone+time.Second {
 				t.Errorf("slot %s moved after %s, and one death alone takes %s", m.slot, took, alone)
@@ -276,7 +277,7 @@ func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 			for id := range l.servers {
 				l.servers[id] = excludedAll()
 			}
-			l.wan.read(domain.WANDown, l.now(), l.now())
+			l.wan.Observe(domain.WANDown, l.now(), l.now())
 		}, false)
 		if spent > structuralSustained {
 			t.Errorf("%.0f round probes a minute, past %d", spent, structuralSustained)
@@ -287,7 +288,7 @@ func TestTheStructuralWorstCaseOfFailureRounds(t *testing.T) {
 			for _, h := range heads {
 				good := l.servers[h]
 				l.set(domain.LineageID(h), func(purpose domain.ProbePurpose) reply {
-					if !asksPing(purpose) {
+					if purpose == domain.Heartbeat {
 						return reply{verdict: domain.Failed, took: killedFails}
 					}
 					return good(purpose)
@@ -594,13 +595,13 @@ func TestADeathAfterAnOutageTakesWhatAnyDeathTakes(t *testing.T) {
 			}
 			// The WAN reads down only after the second failed baseline.
 			l.run(8 * time.Second)
-			l.wan.read(domain.WANDown, l.now(), l.now())
+			l.wan.Observe(domain.WANDown, l.now(), l.now())
 			l.frame(nil)
 			l.run(22 * time.Second)
 			for id, b := range saved {
 				l.servers[id] = b
 			}
-			l.wan.read(domain.WANUp, l.now(), l.now())
+			l.wan.Observe(domain.WANUp, l.now(), l.now())
 			l.frame(nil)
 			l.run(after)
 			if l.moved() {
@@ -693,19 +694,19 @@ func TestASweepDelaysNoServingHeartbeat(t *testing.T) {
 					}
 				}
 			}
-			t.Logf("calculated: worst gap between serving heartbeats beside the sweep: %s, nominal %s", worst.Round(50*time.Millisecond), heartbeatServing)
+			t.Logf("calculated: worst gap between serving heartbeats beside the sweep: %s, nominal %s", worst.Round(50*time.Millisecond), policy.ServingHeartbeat)
 			// A serving server dies just after a beat, while the sweep runs.
-			for l.loop.nextBeat[l.r.ref(string(heads[0]))].Sub(l.now()) != heartbeatServing {
+			for l.loop.nextBeat[l.r.ref(string(heads[0]))].Sub(l.now()) != policy.ServingHeartbeat {
 				l.step()
 			}
 			l.set(heads[0], silent(0))
 			start := l.now()
-			l.runUntil(heartbeatServing+probeTimeout+10*time.Second, "failed heartbeat", func() bool {
+			l.runUntil(policy.ServingHeartbeat+probeTimeout+10*time.Second, "failed heartbeat", func() bool {
 				r := l.r.c.evidence.results(l.r.ref(string(heads[0])))
 				return len(r) > 0 && r[len(r)-1].Verdict == domain.Failed
 			})
-			t.Logf("calculated: the serving server's failure landed %s after its death, nominal %s", l.now().Sub(start).Round(50*time.Millisecond), heartbeatServing+probeTimeout)
-			if worst > heartbeatServing+timelineStep {
+			t.Logf("calculated: the serving server's failure landed %s after its death, nominal %s", l.now().Sub(start).Round(50*time.Millisecond), policy.ServingHeartbeat+probeTimeout)
+			if worst > policy.ServingHeartbeat+timelineStep {
 				t.Errorf("a sweep delayed a serving heartbeat to a %s gap", worst)
 			}
 		})

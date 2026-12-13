@@ -1,0 +1,23 @@
+{
+  "name": "G",
+  "members": {
+    "sources": {
+      "not": false,
+      "values": [
+        "s"
+      ]
+    },
+    "countries": {
+      "not": false,
+      "values": []
+    },
+    "protocols": {
+      "not": false,
+      "values": []
+    },
+    "include": "",
+    "exclude": "",
+    "box": null
+  },
+  "ticked": []
+}

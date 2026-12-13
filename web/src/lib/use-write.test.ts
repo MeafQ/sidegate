@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { after, afterEach, describe, mock, test } from "node:test"
+import { after, afterEach, beforeEach, describe, mock, test } from "node:test"
 import { createElement } from "react"
 import { renderToString } from "react-dom/server"
 import { onlineManager, QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query"
-import type { GroupId, LineageId, View } from "./schema.ts"
+import { boxAction } from "../../tests/box-action.ts"
+import type { View } from "./schema.ts"
 import { isPending, type Action, type Answer, type ControlKey, type Form, type ReadSource, type Shown, type Toast, type Writes, type WritesIo } from "./write.ts"
 
 const { pageModules } = await import(new URL("../../tests/page-modules.mjs", import.meta.url).href)
@@ -14,10 +15,10 @@ const { writesFor, cacheReads, useControl, useForm } = loaded.modules[0] as {
   useControl: <B, R>(action: Action<B, R>) => Shown<B, R>
   useForm: <D extends object>(form: Form<D, unknown, unknown>) => { shown: D; phase: string }
 }
-const { actions } = loaded.modules[1] as { actions: { tick: (g: GroupId, s: LineageId) => Action<{ ticked: boolean }, unknown>; settings: Action<Record<string, unknown>, unknown> } }
+const { actions } = loaded.modules[1] as { actions: { settings: Action<Record<string, unknown>, unknown> } }
 after(() => loaded.close())
 
-const box = actions.tick("eu" as GroupId, "l-ams" as LineageId)
+const box = boxAction("l-ams")
 const view = (revision: number) => ({ revision }) as unknown as View
 const flush = () => new Promise((r) => setImmediate(r))
 
@@ -61,6 +62,8 @@ function page() {
   return { qc, io, reads, answers, said, observe }
 }
 
+// Pending writes deliberately outlive their form. Their deadlines must end with the test.
+beforeEach(() => { mock.timers.enable({ apis: ["setTimeout"] }) })
 afterEach(() => { mock.timers.reset(); onlineManager.setOnline(true) })
 
 describe("the page's one store", () => {
@@ -155,7 +158,6 @@ describe("what the store reads of the query cache", () => {
   })
 
   test("a read cancelled before its first landing, with no observer, is asked again for the write that waits on it", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const p = page()
     const asked: ((v: View) => void)[] = []
     const first = p.qc.fetchQuery({ queryKey: ["state"], queryFn: () => new Promise<View>((resolve) => { asked.push(resolve) }) }).catch(() => null)
@@ -178,7 +180,6 @@ describe("what the store reads of the query cache", () => {
   test("data the page puts in the cache itself is not a read: it settles no write that ended unanswered", async () => {
     const p = page()
     p.qc.setQueryData(["state"], view(40))
-    mock.timers.enable({ apis: ["setTimeout"] })
     const writes = writesFor(p.qc, p.io)
     writes.press(box, { ticked: true }, { what: "Amsterdam" })
     mock.timers.tick(30_000)
@@ -284,7 +285,6 @@ describe("a form's draft", () => {
   }
 
   test("a draft whose form closes as its toast's Retry goes out, in one task, is held by that write and kept by its refusal", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const { p, writes, toasts } = withToasts()
     const release = writes.mount(control, null)
     writes.edit(settings.action, null, { analyticsRetentionDays: 60 })
@@ -320,7 +320,6 @@ describe("a form's draft", () => {
   })
 
   test("a form closed while its write has no answer keeps its draft for when it opens again; one closed after a definite 429 drops it", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const unheard = withToasts()
     const release = unheard.writes.mount(control, null)
     unheard.writes.edit(settings.action, null, { analyticsRetentionDays: 60 })
@@ -344,7 +343,6 @@ describe("a form's draft", () => {
   })
 
   test("a form that draws its own no answer says no toast of it while open, and the toast with its Retry once it closes with the write kept", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const { p, writes, toasts } = withToasts()
     const owning = { ...settings, ownsNoAnswer: true }
     const release = writes.mount(control, null)
@@ -361,7 +359,6 @@ describe("a form's draft", () => {
   })
 
   test("a form that draws its own no answer, answered by its Retry before it closes, says no toast at all", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const { p, writes, toasts } = withToasts()
     const owning = { ...settings, ownsNoAnswer: true }
     const release = writes.mount(control, null)
@@ -378,7 +375,6 @@ describe("a form's draft", () => {
   })
 
   test("a control mounted to draw its own no answer says no toast while mounted and the toast once it goes, and a Retry pressed once it is back waits again", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const { writes, toasts } = withToasts()
     const own = { what: "Retention", ownsNoAnswer: true, away: () => writes.away(control) }
     const release = writes.mount(control, null)
@@ -398,7 +394,6 @@ describe("a form's draft", () => {
   })
 
   test("returning to a form whose no-answer toast is staying dismisses the toast, and closing it again raises the toast again", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const { writes, toasts, dismissed } = withToasts()
     const owning = { ...settings, ownsNoAnswer: true }
     const first = writes.mount(control, null)
@@ -417,7 +412,6 @@ describe("a form's draft", () => {
   })
 
   test("a form's view is slow once its Save has been out a second, retries and all, and not before", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const { writes } = withToasts()
     const release = writes.mount(control, null)
     writes.edit(settings.action, null, { analyticsRetentionDays: 60 })
@@ -433,7 +427,6 @@ describe("a form's draft", () => {
   })
 
   test("a draft discarded while its no-answer toast offers Retry takes the toast with it, and nothing is sent after", async () => {
-    mock.timers.enable({ apis: ["setTimeout"] })
     const { p, writes, toasts, dismissed } = withToasts()
     writes.mount(control, null)
     writes.edit(settings.action, null, { analyticsRetentionDays: 60 })

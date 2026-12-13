@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -179,7 +180,7 @@ func (p corePlan) others(rules []routeRule) others {
 func (c *corePass) slot(ctx context.Context, s coreSlot, obs *coreObservation, outbounds map[string]bool, others others) error {
 	lists, held := s.held(ownRules(s.ID, obs.rules), c.verified[s.ID])
 	held = held && !others.foreign
-	as, listens := obs.listens(s.ID, s.sniffs())
+	as, listens := obs.listens(s.ID, s.mode())
 	if !listens {
 		obs.checks[s.ID] = checkUnmade
 		return nil
@@ -221,7 +222,7 @@ func (c *corePass) slot(ctx context.Context, s coreSlot, obs *coreObservation, o
 		if current {
 			obs.checks[s.ID] = checkPassed
 		}
-	case as != s.sniffs() && current:
+	case as != s.mode() && current:
 		obs.checks[s.ID] = checkUnmade // The cutover waits for no rewrite.
 	case current && slices.Equal(live, overrides[:1]) && s.moves(overrides):
 		obs.checks[s.ID] = checkOverrideOnly
@@ -253,15 +254,15 @@ func (c *corePass) balancer(ctx context.Context, route domain.RouteKey) (balance
 var routeSamples = []uint32{443, 49152}
 
 // routed asks the router where the default route's next TCP and UDP connections to each
-// sample port go, and returns every answer it got. They go in by the TCP inbound that sniffs or by the
-// one that doesn't, and to no destination, so no rule's list matches. live is nothing unless every
+// sample port go, and returns every answer it got. They go in by the slot's inbounds as m has them, and
+// to no destination, so no rule's list matches. live is nothing unless every
 // answer is a live outbound: an override naming a missing tag, or no matching
 // rule, sends traffic to the default outbound, block. It is a check, not a proof.
 // ListRule shows no matchers, and a rule can match only the destinations nobody
 // asked about, so readback never proves the core routes as planned. That is why
 // reconcile rewrites routing from the plan before a gate opens.
-func (c *corePass) routed(ctx context.Context, slot domain.SlotID, sniffs bool, outbounds map[string]bool) (routes []answer, live []string, err error) {
-	inbounds := listeners(slot, sniffs)
+func (c *corePass) routed(ctx context.Context, slot domain.SlotID, m listenMode, outbounds map[string]bool) (routes []answer, live []string, err error) {
+	inbounds := listeners(slot, m)
 	for i, network := range slotNetworks {
 		for _, port := range routeSamples {
 			tag, ok, err := c.x.api.routeOf(ctx, inbounds[i], network.code, port)
@@ -412,6 +413,16 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			c.remarked = append(c.remarked, ref)
 		}
 	}
+	// A core an older release started holds its direct with no mark, under another tag: this one comes
+	// first, so a route moved onto it below never meets a missing outbound, and the old one goes with what
+	// nothing references.
+	if !held[directTag] {
+		if err := c.addConfig(ctx, noSlot, "ado", obj{"outbounds": []obj{directOutbound()}}); err != nil {
+			errs = append(errs, err)
+		} else {
+			steps = append(steps, "core add outbound "+directTag)
+		}
+	}
 	for _, ref := range installed {
 		if !held[outboundTag(ref)] {
 			missing = append(missing, ref)
@@ -434,8 +445,8 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	var inbounds []obj
 	listed, leaving := setOf(obs.inbounds), map[string]bool{}
 	for _, s := range want.Slots {
-		if other := tcpListener(s.ID, !s.sniffs()); listed[other] {
-			leaving[tcpListener(s.ID, s.sniffs())], leaving[other] = true, true // cutOver's.
+		if other := tcpListener(s.ID, s.mode().resniffed()); listed[other] {
+			leaving[tcpListener(s.ID, s.mode())], leaving[other] = true, true // cutOver's.
 		}
 	}
 	for _, in := range renderInbounds(want, c.x.sockets) {
@@ -532,7 +543,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	// goes whatever its tag.
 	keepIn := map[string]bool{apiTag: true, probeTag: true}
 	for _, s := range want.Slots {
-		for _, t := range listeners(s.ID, s.sniffs()) {
+		for _, t := range listeners(s.ID, s.mode()) {
 			keepIn[t] = true
 		}
 	}
@@ -596,14 +607,14 @@ func (c *corePass) point(ctx context.Context, s coreSlot, only func(domain.Selec
 }
 
 // cutOver replaces the TCP inbound of each slot that must begin to sniff or stop. The slot's rules come
-// first, and the old inbound goes before the new one comes: the two share the port, and a connection the
-// old one took would be matched by its address alone. landed says this pass's rewrite put every slot's
-// rules in place. Otherwise a slot waits until they read back as planned.
+// first, and the old inbound goes before the new one comes: the two share the port, or a listener slot's
+// socket, and a connection the old one took would be matched by its address alone. landed says this
+// pass's rewrite put every slot's rules in place. Otherwise a slot waits until they read back as planned.
 func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservation, landed bool) ([]string, error) {
 	var steps []string
 	var errs []error
 	for _, s := range want.Slots {
-		old := tcpListener(s.ID, !s.sniffs())
+		old := tcpListener(s.ID, s.mode().resniffed())
 		if !slices.Contains(obs.inbounds, old) {
 			continue
 		}
@@ -615,7 +626,7 @@ func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservati
 			continue
 		}
 		steps = append(steps, "core remove inbound "+old)
-		did, err := c.addInbounds(ctx, []obj{slotInbound(s, "tcp")})
+		did, err := c.addInbounds(ctx, []obj{slotInbound(s, "tcp", c.x.sockets)})
 		steps = append(steps, did...)
 		errs = append(errs, err)
 	}
@@ -676,17 +687,19 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 
 // relisten replaces a slot's UDP inbound, the one way to move its UDP. The core holds one session per
 // client address, and a destroyed reply socket only gets it another (PacketWriter), but a closed
-// worker's sessions get no more datagrams, so the next one starts a session on the current override.
+// worker's sessions get no more datagrams, so the next one starts a session on the current override. A
+// listener slot's UDP streams are the ingress's connections to its socket, which removing the inbound
+// need not end, so the ingress ends them itself.
 // The TCP inbound stays, so a connection opened meanwhile meets its listener. Datagrams that arrive
 // in the UDP gap, a few ms (lab step swapgap), are dropped. before is the start its caller read just
 // before, nil when that read failed. The write is heard once, before the removal, so the add follows
 // the removal straight away.
 func (c *corePass) relisten(ctx context.Context, s coreSlot, before *domain.CoreEpoch) error {
 	c.hear(slotScope(s.ID))
-	if err := c.send(ctx, noSlot, handlerService+"RemoveInbound", pbString(nil, 1, inboundTag(s.ID, "udp"))); err != nil {
+	if err := c.send(ctx, noSlot, handlerService+"RemoveInbound", pbString(nil, 1, s.mode().tag(s.ID, "udp"))); err != nil {
 		return err
 	}
-	_, err := c.addInbound(ctx, slotInbound(s, "udp"), noSlot, before, true)
+	_, err := c.addInbound(ctx, slotInbound(s, "udp", c.x.sockets), noSlot, before, true)
 	return err
 }
 
@@ -756,7 +769,10 @@ func known(epoch domain.CoreEpoch, err error) *domain.CoreEpoch {
 // the same on both sides, since only this Worker writes inbounds: a core started between them holds
 // its config's inbounds, bound, and keeps them.
 func (c *corePass) addInbound(ctx context.Context, inbound obj, scope wrote, before *domain.CoreEpoch, absent bool) (added, error) {
-	err := c.addConfig(ctx, scope, "adi", obj{"inbounds": []obj{inbound}})
+	err := c.clearSocket(inbound)
+	if err == nil {
+		err = c.addConfig(ctx, scope, "adi", obj{"inbounds": []obj{inbound}})
+	}
 	tag := inbound["tag"].(string)
 	switch {
 	case err == nil:
@@ -789,6 +805,17 @@ func (c *corePass) addInbound(ctx context.Context, inbound obj, scope wrote, bef
 		return addUnbound, errors.Join(err, fmt.Errorf("remove %s, which the failed add left listed: %w", tag, rmErr))
 	}
 	return addUnbound, err
+}
+
+// clearSocket takes away a socket no live listener holds where inbound would listen, which would keep
+// it from binding: one a core that died left, if its stop hook never ran.
+func (c *corePass) clearSocket(inbound obj) error {
+	listen, _ := inbound["listen"].(string)
+	path, ok := strings.CutSuffix(listen, ",0600")
+	if !ok || filepath.Dir(path) != c.x.sockets {
+		return nil
+	}
+	return removeSocket(path)
 }
 
 // twice runs read, and once more if it fails.

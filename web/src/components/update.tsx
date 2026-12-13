@@ -12,7 +12,8 @@ import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { updateRead } from "@/lib/queries"
+import { isListener } from "@/lib/slots"
+import { stateRead, updateRead } from "@/lib/queries"
 import { standingOf, type Ended, type Offer, type Standing } from "@/lib/update"
 import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
 import { useCheck, useUpdate } from "@/lib/use-update"
@@ -30,7 +31,7 @@ export const VersionWaiting = () => <span className="flex h-[1.625em] items-cent
  * reader. */
 export function VersionLine({ running, next, heard }: { running: string; next: string; heard: string }) {
   return (
-    <span className="flex items-center gap-1.5 tabular-nums">
+    <span className="flex min-w-0 items-center gap-1.5 wrap-anywhere tabular-nums">
       <span><span className="sr-only">{t("update.runningSr")}</span>{running}</span>
       <ArrowRightIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
       <Quiet><span className="sr-only">{heard}</span>{next}</Quiet>
@@ -38,14 +39,17 @@ export function VersionLine({ running, next, heard }: { running: string; next: s
   )
 }
 
-/** The confirm of the offer it opened with, which is what its press sends. Its one line is there only when clients will drop. */
+/** The confirm of the offer it opened with, which is what its press sends. Its lines are there only when clients will drop. */
 function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdate: () => void; onClose: () => void; onClosed: () => void }) {
+  const state = useRead(stateRead)
+  const listeners = state.state === "read" && state.data.slots.some(isListener)
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <AlertDialogContent onCloseAutoFocus={(e) => { e.preventDefault(); onClosed() }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("update.confirmTitle", { version: offer.version })}</AlertDialogTitle>
           {offer.restartsCore && <AlertDialogDescription>{t("update.confirmDisconnect")}</AlertDialogDescription>}
+          {!offer.restartsCore && listeners && <AlertDialogDescription>{t("update.confirmListeners")}</AlertDialogDescription>}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>
@@ -92,7 +96,7 @@ function Check({ keys, unchecked }: { keys: ReturnType<typeof useHoldsKeys>; unc
 
 /** Updates card body for a release build: header action (`Check`, `Up to date`, check failure card, or primary `Update` / failure
  * `EndedMark`), an inline offer bar (`v0.1.0 → v0.2.0` + `Release notes`) whenever a newer release is offered or updating, and the
- * `Automatic checks` switch slot below. */
+ * switches' slot below. */
 function UpdatesHeader({ standing }: { standing: Standing }) {
   const { version, to, ended, press, guide } = standing
   const update = useUpdate()
@@ -118,9 +122,9 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
   return (
     <>
       <div data-slot="update-line" data-control={`${updateControls.update} ${updateControls.check}`} className="flex flex-col gap-(--card-spacing)">
-        <CardHeader className="items-center">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-2">
           <CardTitle>{t("update.title")}</CardTitle>
-          <CardAction ref={actionsRef} className="flex min-h-7 flex-wrap items-center justify-end gap-2">
+          <CardAction ref={actionsRef} className="flex min-h-7 max-w-full flex-wrap items-center gap-2 self-center">
             {press?.kind === "check" && <Check keys={checkKeys} unchecked={press.unchecked} />}
             {ended && !pending && <EndedMark ended={ended} guide={guide} onRetry={drawn === "retry" ? ask : null} />}
             {drawn === "update" && (
@@ -132,7 +136,7 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
           <div className="bg-muted/50 mx-(--card-spacing) flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
             <VersionLine running={version} next={to.version} heard={t("update.newerSr")} />
             {to.notes && (
-              <Button asChild size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 px-1.5">
+              <Button asChild size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 h-auto min-h-7 max-w-full px-1.5 py-1 text-left whitespace-normal @max-[16rem]/main:my-0">
                 <ExternalLink href={to.notes} label={t("update.releaseNotesFor", { version: to.version })}>{t("update.releaseNotes")}</ExternalLink>
               </Button>
             )}
@@ -148,9 +152,10 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
 }
 
 /** The Updates card on Settings: Check / Update action in the header, offered release banner when newer, and the Automatic checks
- * switch. Omitted completely on development builds (which have no releases to check for). Keeps `automatic` in one stable tree slot
- * so the switch never remounts when the update read lands. */
-export function UpdatesCard({ automatic }: { automatic: ReactNode }) {
+ * and Release candidates switches. Omitted completely on development builds (which have no releases to check for). Keeps
+ * `switches` in one stable tree slot so they never remount when the update read lands, each a row apart from the next by enough
+ * that their 44px coarse hit areas never meet. */
+export function UpdatesCard({ switches }: { switches: ReactNode }) {
   const update = useRead(updateRead)
   const recovered = useRecovered(update.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot=update-line]")))
   if (update.state === "read" && !update.data.releases) return null
@@ -161,7 +166,7 @@ export function UpdatesCard({ automatic }: { automatic: ReactNode }) {
       ) : (
         <CardHeader className="items-center"><CardTitle>{t("update.title")}</CardTitle></CardHeader>
       )}
-      <CardContent>{automatic}</CardContent>
+      <CardContent className="flex flex-col gap-4">{switches}</CardContent>
     </Card>
   )
 }

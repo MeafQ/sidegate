@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"sidegate/internal/lifecycle"
 )
 
 // The job's tests run a stand-in candidate, whose upgrade is a script: internal/install's tests run the
@@ -25,7 +27,7 @@ func TestAnUpdateLands(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	r.systemd.says(unitGone)
-	if now := CurrentRelease(r.data); now != "v0.0.2" {
+	if now := lifecycle.CurrentRelease(r.data); now != "v0.0.2" {
 		t.Errorf("current names %s", now)
 	}
 	if last := r.wantLast(UpdateLanded, ""); last.Attempt != id || last.Version != "v0.0.2" || last.Message != nil {
@@ -48,7 +50,7 @@ func TestAnUpdateLands(t *testing.T) {
 func TestAnUpdateWithANewCoreLandsAsConfirmed(t *testing.T) {
 	r := newUpdateRig(t)
 	r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), ":"), strings.Repeat("d", 64))
-	one := CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	r.mustCheck(false)
 	if offer := r.mustView().Offer; offer == nil || !offer.RestartsCore {
 		t.Fatalf("offered %+v", offer)
@@ -58,7 +60,7 @@ func TestAnUpdateWithANewCoreLandsAsConfirmed(t *testing.T) {
 	}
 	r.wantLast(UpdateFailed, ReasonPlanChanged)
 	r.wantUntouched(one)
-	if _, err := r.u.launch(context.Background(), "v0.0.2", true); err != nil {
+	if _, err := r.u.launch(context.Background(), "v0.0.2", true, false); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := readAttempt(r.data)
@@ -80,7 +82,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 		}
 	}
 	bundleIs := func(f http.HandlerFunc) func(*updateRig) {
-		return func(r *updateRig) { r.server.answer("/download/v0.0.2/"+r.m.Bundle, f) }
+		return func(r *updateRig) { r.server.answer("/releases/download/v0.0.2/"+r.m.Bundle, f) }
 	}
 	candidateIs := func(entries func(r *updateRig) string) func(*updateRig) {
 		return func(r *updateRig) { r.m = r.server.publish(r.t, "v0.0.2", entries(r), installedCore) }
@@ -91,7 +93,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 		arrange func(*updateRig)
 	}{
 		"the latest release moved on": {ReasonOfferChanged, manifestSays(func(m *manifest) { m.Version, m.Bundle = "v0.0.3", bundleName("v0.0.3") })},
-		"no manifest":                 {ReasonDownloadFailed, func(r *updateRig) { r.server.answer("/latest/download/"+manifestName, http.NotFound) }},
+		"no manifest":                 {ReasonDownloadFailed, func(r *updateRig) { r.server.answer(manifestPath(false), http.NotFound) }},
 		"a manifest that isn't one":   {ReasonDownloadFailed, manifestSays(func(m *manifest) { m.SHA256 = "x" })},
 		"a core restart nobody saw":   {ReasonPlanChanged, manifestSays(func(m *manifest) { m.Core = strings.Repeat("d", 64) })},
 		"a core nobody can judge": {ReasonPlanChanged, func(r *updateRig) {
@@ -104,7 +106,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 		"no bundle":               {ReasonDownloadFailed, bundleIs(http.NotFound)},
 		"a bundle redirected to http": {ReasonDownloadFailed, func(r *updateRig) {
 			body, _ := os.ReadFile(r.candidate("v0.0.2", r.server.address(), ":"))
-			r.server.redirect("/download/v0.0.2/"+r.m.Bundle, plainly(r.t, body))
+			r.server.redirect("/releases/download/v0.0.2/"+r.m.Bundle, plainly(r.t, body))
 		}},
 		"a bundle cut short": {ReasonDownloadFailed, bundleIs(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Length", "999999")
@@ -129,7 +131,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := shared.again(t)
-			one := CurrentRelease(r.data)
+			one := lifecycle.CurrentRelease(r.data)
 			r.mustCheck(false)
 			c.arrange(r)
 			if err := r.applied(); err == nil {
@@ -155,7 +157,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 
 	t.Run("not newer", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		r.u.build.Version = "v0.0.2"
 		if err := r.applied(); err == nil {
 			t.Error("the job passed")
@@ -166,7 +168,7 @@ func TestEachRefusalOfTheJob(t *testing.T) {
 	// The candidate's bundle is right, and its own upgrade refuses it.
 	t.Run("refused by the upgrade", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), `printf '{"outcome":"refused","message":"not pinned"}\n' >"$outcome"; exit 1`), installedCore)
 		if err := r.applied(); err == nil {
 			t.Error("the job passed")
@@ -184,7 +186,7 @@ func (zeroes) Read(p []byte) (int, error) { return len(p), nil }
 func TestADownloadReadsAtMostItsSize(t *testing.T) {
 	s := newReleaseServer(t)
 	read := make(chan int, 1)
-	s.answer("/download/v0.0.2/"+bundleName("v0.0.2"), func(w http.ResponseWriter, _ *http.Request) {
+	s.answer("/releases/download/v0.0.2/"+bundleName("v0.0.2"), func(w http.ResponseWriter, _ *http.Request) {
 		n := 0
 		for {
 			wrote, err := w.Write(make([]byte, 64<<10))
@@ -213,7 +215,7 @@ func TestADownloadReadsAtMostItsSize(t *testing.T) {
 // command changed decides. An uninstall leaves it nothing to do, and an upgrade over SSH makes it moved.
 func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 	start := func(r *updateRig) (release func(), ended chan error) {
-		lock, err := HoldLifecycle(r.lockPath(), 0)
+		lock, err := lifecycle.Hold(r.lockPath(), 0)
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -225,7 +227,7 @@ func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 		if !sameTree(before, r.tree()) {
 			r.t.Error("the job changed a file before it held the lock")
 		}
-		return func() { DropLifecycle(lock, r.lockPath()) }, ended
+		return func() { lifecycle.Drop(lock, r.lockPath()) }, ended
 	}
 	t.Run("uninstalled", func(t *testing.T) {
 		r := newUpdateRig(t)
@@ -250,7 +252,7 @@ func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 		r.launched()
 		release, ended := start(r)
 		// The upgrade by hand makes another release current under the lock.
-		if err := os.MkdirAll(ReleaseDir(r.data, "by-hand"), 0o700); err != nil {
+		if err := os.MkdirAll(lifecycle.ReleaseDir(r.data, "by-hand"), 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Remove(filepath.Join(r.data, "current")); err != nil {
@@ -259,7 +261,7 @@ func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 		if err := os.Symlink(filepath.Join("releases", "by-hand"), filepath.Join(r.data, "current")); err != nil {
 			t.Fatal(err)
 		}
-		os.RemoveAll(ReleaseDir(r.data, "one"))
+		os.RemoveAll(lifecycle.ReleaseDir(r.data, "one"))
 		release()
 		if err := <-ended; err == nil {
 			t.Error("the job ran")
@@ -287,7 +289,7 @@ func TestAJobWaitsForTheLockAndReadsWhatIsThere(t *testing.T) {
 func TestTheJobHoldsTheLockWhileItDownloads(t *testing.T) {
 	r := newUpdateRig(t)
 	asked, answer := make(chan struct{}), make(chan struct{})
-	r.server.answer("/download/v0.0.2/"+r.m.Bundle, func(w http.ResponseWriter, r *http.Request) {
+	r.server.answer("/releases/download/v0.0.2/"+r.m.Bundle, func(w http.ResponseWriter, r *http.Request) {
 		close(asked)
 		<-answer
 		http.NotFound(w, r)
@@ -296,7 +298,7 @@ func TestTheJobHoldsTheLockWhileItDownloads(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- r.u.apply(context.Background(), id, io.Discard) }()
 	<-asked
-	if _, err := HoldLifecycle(r.lockPath(), 0); !errors.Is(err, ErrLifecycleBusy) {
+	if _, err := lifecycle.Hold(r.lockPath(), 0); !errors.Is(err, lifecycle.ErrBusy) {
 		t.Errorf("a lifecycle command during the download: %v", err)
 	}
 	close(answer)
@@ -308,9 +310,9 @@ func TestTheJobHoldsTheLockWhileItDownloads(t *testing.T) {
 func TestAStoppedJob(t *testing.T) {
 	t.Run("in the download", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		ctx, stop := context.WithCancel(context.Background())
-		r.server.answer("/download/v0.0.2/"+r.m.Bundle, func(w http.ResponseWriter, r *http.Request) {
+		r.server.answer("/releases/download/v0.0.2/"+r.m.Bundle, func(w http.ResponseWriter, r *http.Request) {
 			stop()
 			<-r.Context().Done()
 		})
@@ -323,7 +325,7 @@ func TestAStoppedJob(t *testing.T) {
 	})
 	t.Run("in the upgrade", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		// Past its boundary the upgrade puts the old release back on a SIGTERM, and says so.
 		r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), `trap 'ln -sfn releases/one "$data/current"; printf '"'"'{"outcome":"rolledBack","message":"stopped"}\n'"'"' >"$outcome"; exit 1' TERM
     ln -sfn releases/v0.0.2 "$data/current"
@@ -331,7 +333,7 @@ func TestAStoppedJob(t *testing.T) {
 		ctx, stop := context.WithCancel(context.Background())
 		defer stop()
 		go func() {
-			for CurrentRelease(r.data) == one {
+			for lifecycle.CurrentRelease(r.data) == one {
 				time.Sleep(time.Millisecond)
 			}
 			stop()
@@ -344,7 +346,7 @@ func TestAStoppedJob(t *testing.T) {
 		if end := r.mustView().Last; end == nil || end.Outcome != UpdateRolledBack {
 			t.Fatalf("it ended %+v\n%s", end, out.String())
 		}
-		if now := CurrentRelease(r.data); now != one {
+		if now := lifecycle.CurrentRelease(r.data); now != one {
 			t.Errorf("current names %s", now)
 		}
 	})
@@ -356,7 +358,7 @@ func TestAStoppedJob(t *testing.T) {
 func TestAnUpgradeThatDiesWithoutAWord(t *testing.T) {
 	t.Run("before its journal", func(t *testing.T) {
 		r := newUpdateRig(t)
-		one := CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), "kill -9 $$"), installedCore)
 		if err := r.applied(); err == nil {
 			t.Error("the job passed")
@@ -398,12 +400,12 @@ func TestUpdateOverSSH(t *testing.T) {
 		says   string
 	}{
 		"a development build": {func(r *updateRig) { r.u.build = Build{Version: "dev-1234"} }, "takes no updates"},
-		"a bundle's own":      {func(r *updateRig) { r.u.release = nil }, "current/sidegated update"},
+		"a bundle's own":      {func(r *updateRig) { r.u.release = nil }, "current/sidegate update"},
 		"a release that isn't current": {func(r *updateRig) {
 			other := "0123456789ab"
 			r.u.release = &other
-		}, "current/sidegated update"},
-		"no manifest": {func(r *updateRig) { r.server.answer("/latest/download/"+manifestName, http.NotFound) }, "nothing changed"},
+		}, "current/sidegate update"},
+		"no manifest": {func(r *updateRig) { r.server.answer(manifestPath(false), http.NotFound) }, "nothing changed"},
 	} {
 		r := newUpdateRig(t)
 		c.change(r)
@@ -414,7 +416,7 @@ func TestUpdateOverSSH(t *testing.T) {
 	m := r.m
 	m.Version, m.Bundle = "v0.0.1", bundleName("v0.0.1")
 	r.server.latest(m)
-	if out, err := run(r, true); err != nil || !strings.Contains(out, "v0.0.1 is the newest release") || len(r.systemd.launches()) != 0 {
+	if out, err := run(r, true); err != nil || !strings.Contains(out, "Nothing in the stable releases is newer than sidegate v0.0.1") || len(r.systemd.launches()) != 0 {
 		t.Errorf("nothing newer: %v %s", err, out)
 	}
 	r.server.latest(r.m)
@@ -438,7 +440,7 @@ func TestUpdateOverSSH(t *testing.T) {
 		t.Errorf("followed to its landing: %v %s", err, out)
 	}
 	bad := newUpdateRig(t)
-	bad.server.answer("/download/v0.0.2/"+bad.m.Bundle, http.NotFound)
+	bad.server.answer("/releases/download/v0.0.2/"+bad.m.Bundle, http.NotFound)
 	if out, err := follow(bad); err == nil || !strings.Contains(err.Error(), "downloadFailed") {
 		t.Errorf("followed to its failure: %v %s", err, out)
 	}
@@ -468,7 +470,8 @@ func TestTheUpdateRoutes(t *testing.T) {
 	}
 	set := func(on bool) {
 		t.Helper()
-		if _, err := app.Execute(context.Background(), PutCheckForUpdates{On: on}); err != nil {
+		settings := app.Settings()
+		if _, err := app.Execute(context.Background(), PutUpdatePreferences{Expected: settings.Revision, CheckForUpdates: on, ReleaseCandidates: settings.ReleaseCandidates}); err != nil {
 			t.Fatal(err)
 		}
 	}

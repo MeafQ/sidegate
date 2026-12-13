@@ -3,6 +3,7 @@
 // answered with its first response and refused with any other, If-Match on replace, If-None-Match: * on create, a 412
 // that names the revision stored, and an SSE change feed. With `unifi` set to a token it also plays UniFi's login in front:
 // see `unifiLogin`.
+import { above, parseRelease } from "../../shared/version.ts"
 import LIMITS from "../wire/limits.json" with { type: "json" }
 import ACME_FEED from "../../../internal/catalogue/testdata/acme-shape.json" with { type: "json" }
 import { checkKey, KEY_REUSED, rememberAnswer } from "./idempotency.mjs"
@@ -55,6 +56,31 @@ const oneFlag = (text) => {
   const codes = new Set([...text.matchAll(/([\u{1F1E6}-\u{1F1FF}])([\u{1F1E6}-\u{1F1FF}])/gu)].map((m) => String.fromCharCode(m[1].codePointAt(0) - 0x1f1e6 + 65, m[2].codePointAt(0) - 0x1f1e6 + 65)))
   return codes.size === 1 ? [...codes][0] : null
 }
+/** Go's isoCodes, roleCodes and asWords. */
+const ISO_CODES = new Set(`AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH
+  CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU
+  GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF
+  MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS
+  RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG
+  VI VN VU WF WS YE YT ZA ZM ZW UK`.split(/\s+/))
+const ROLE_CODES = new Set(["AI", "TV", "IO", "FM", "WS", "CF", "SS", "TG"])
+const AS_WORDS = new Set(["AM", "AS", "AT", "BE", "BY", "DO", "ID", "IN", "IS", "IT", "ME", "MY", "NO", "SO", "TO"])
+/** Go's labelCode: an upper-case ISO code alone, with a number, or ahead of more of a name. */
+const labelCode = (label) => {
+  const text = (label ?? "").trim()
+  const head = text.slice(0, 2)
+  if (!/^[A-Z]{2}$/.test(head) || !ISO_CODES.has(head) || ROLE_CODES.has(head)) return null
+  const code = head === "UK" ? "GB" : head
+  const rest = text.slice(2)
+  if (rest === "" || /^[-#_. \t]*\d+$/.test(rest)) return code
+  const after = rest.replace(/^\s+/u, "")
+  if (/^[-|·:/]/u.test(after)) return /^[-|·:/]\s*\S/u.test(after) ? code : null
+  return after.length < rest.length && !AS_WORDS.has(head) ? code : null
+}
+const oneCode = (labels) => {
+  const codes = new Set(labels.map(labelCode).filter(Boolean))
+  return codes.size === 1 ? [...codes][0] : null
+}
 /** Pings that rank the six servers named after a config in neither feed nor name order. */
 const ACME_PING = { DE: 40, NL: 25, SE: 55, BG: 30, US: 120, RO: 35 }
 
@@ -74,7 +100,8 @@ const newName = (remarks, tag) => {
 /** Go's nameServers over one document, each server a list of { config, remarks, tag } places. A tag is a role when it sits on different
  * servers in different configs. A place is a home when its tag is a role, its config holds no other server, or its config is the only
  * one the server sits in. The home whose remarks, then tag, sort first names the server by the parts it has, which can be none, else
- * its most frequent tag alone. A part of flags alone is no part. Its country is the one flag its tags carry, else the home's remarks'. */
+ * its most frequent tag alone. A part of flags alone is no part. Its country is the one flag its tags carry, else the home's remarks',
+ * else the one country code its tags open with, else the home's remarks'. */
 const nameServers = (places) => {
   const holds = new Map()
   const sittings = new Map()
@@ -92,7 +119,8 @@ const nameServers = (places) => {
     const tags = list.map((p) => p.tag).filter(Boolean)
     const home = list.filter((p) => role(p.tag) || holds.get(p.config).size === 1 || configs.size === 1)
       .toSorted((a, b) => bytewise(a.remarks, b.remarks) || bytewise(a.tag, b.tag))[0]
-    const country = oneFlag(tags.join(" ")) ? { code: oneFlag(tags.join(" ")), source: "tagFlag" } : home && oneFlag(home.remarks) ? { code: oneFlag(home.remarks), source: "configFlag" } : { code: null, source: "unknown" }
+    const country = oneFlag(tags.join(" ")) ? { code: oneFlag(tags.join(" ")), source: "tagFlag" } : home && oneFlag(home.remarks) ? { code: oneFlag(home.remarks), source: "configFlag" }
+      : oneCode(tags) ? { code: oneCode(tags), source: "labelCode" } : home && labelCode(home.remarks) ? { code: labelCode(home.remarks), source: "labelCode" } : { code: null, source: "unknown" }
     if (home) return { name: newName(home.remarks, home.tag), home: home.config, country }
     return { name: tags.length > 0 ? newName("", mostFrequent(tags)) : null, home: null, country }
   })
@@ -194,8 +222,88 @@ const NO_RELEASES = { status: 422, kind: "unsupported", reason: "noReleases", me
 const EXIT = { kind: "string", server: "string", group: "string", source: "string", route: "string" }
 const SLOT = { name: "string", exit: EXIT }
 /** As Go's decodeSlotEdit: each arm of a slot's edit by its keys, spelled exactly. */
-const SLOT_EDIT_FIELDS = { rename: ["kind", "name"], setExit: ["duration", "exit", "kind"], keep: ["kind"], revertNow: ["kind"] }
-const SLOT_EDIT_ARMS = { status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setExit with a duration, a keep or a revertNow." }
+const SLOT_EDIT_FIELDS = { tryExit: ["exit", "kind"], rename: ["kind", "name"], setExit: ["duration", "exit", "kind"], keep: ["kind"], revertNow: ["kind"], setIngress: ["ingress", "kind"] }
+const SLOT_EDIT_ARMS = { status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setExit with a duration, a keep, a revertNow or a setIngress." }
+/** Every field an ingress as sent can hold, by its JSON type, as Go's ingressInput decodes it: one off this list, or of another type, is
+ * no ingress at all, and a null is a field left out. A port is Go's uint16. */
+const INGRESS = { kind: "string", scope: { protect: "bool", drive: "bool", access: "bool", talk: "bool", connect: "bool" }, interface: "string", address: "string", port: "port", allow: ["string"], username: "string", password: "string", udp: "bool", target: "string", targetPort: "port", network: "string" }
+/** Go's decode of an ingress: its fields as sent, nulls dropped, or 400's UNFORMED. */
+function decodeIngress(value) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return { refusal: UNFORMED }
+  const given = {}
+  for (const [key, field] of Object.entries(value)) {
+    if (!(key in INGRESS)) return { refusal: UNFORMED }
+    if (field === null) continue
+    const ok = INGRESS[key] === "port" ? Number.isInteger(field) && field >= 0 && field <= 65535 : goDecode(INGRESS[key], field) !== undefined
+    if (!ok) return { refusal: UNFORMED }
+    given[key] = field
+  }
+  return { ingress: given }
+}
+const INGRESS_REFUSED = (message) => ({ status: 422, kind: "validation", reason: "malformed", message })
+/** As Go's ingressInput.change: the ingress as one kind's, a listener's normalized as Go stores it (its allow sorted, once each) with
+ * the password sent apart, or the refusal. A VPN Client's carries nothing and is never edited; a proxy names its user, or "", and
+ * UDP; a forward neither; each listener its allow, [] for the interface's subnet; and none the Gateway services' scope. */
+function ingressChange(given, editing) {
+  const has = (k) => k in given
+  const zero = (...keys) => keys.every((k) => !has(k) || given[k] === "" || given[k] === 0)
+  if (has("scope")) return { refusal: UNFORMED }
+  if (given.kind === "vpnClient") {
+    return editing || ["allow", "username", "udp", "password"].some(has) || !zero("interface", "address", "port", "target", "targetPort", "network") ? { refusal: UNFORMED } : { ingress: VPN_CLIENT, password: null }
+  }
+  if (given.kind === "proxy") {
+    if (!has("username") || !has("udp") || !zero("target", "targetPort", "network")) return { refusal: UNFORMED }
+    if (has("password") && (byteLength(given.password) === 0 || byteLength(given.password) > 255 || given.username === "")) return { refusal: INGRESS_REFUSED("Use a username and a password of 1 to 255 bytes.") }
+  } else if (given.kind === "forward") {
+    if (["username", "password", "udp"].some(has)) return { refusal: UNFORMED }
+  } else return { refusal: UNFORMED }
+  if (!has("allow")) return { refusal: UNFORMED }
+  if (given.allow.some((a) => a === "" || a.includes(","))) return { refusal: INGRESS_REFUSED("Each allowed network must be an IPv4 prefix.") }
+  const common = { kind: given.kind, interface: given.interface ?? "", address: given.address ?? "", port: given.port ?? 0, allow: [...new Set(given.allow)].toSorted() }
+  const ingress = given.kind === "proxy" ? { ...common, username: given.username, udp: given.udp }
+    : { ...common, target: given.target ?? "", targetPort: given.targetPort ?? 0, network: given.network ?? "" }
+  return { ingress, password: has("password") ? given.password : undefined }
+}
+/** A dotted IPv4 address's octets, as Go's netip reads one, or null. */
+const octetsOf = (text) => {
+  const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text)
+  return parts && parts.slice(1).every((o) => Number(o) <= 255 && (o === "0" || !o.startsWith("0"))) ? parts.slice(1).map(Number) : null
+}
+/** Go's netip.Addr.IsGlobalUnicast of an IPv4 address: not unspecified, loopback, link-local, multicast or the broadcast. */
+const globalUnicast = (text) => {
+  const o = octetsOf(text)
+  return o !== null && o[0] !== 0 && o[0] !== 127 && !(o[0] === 169 && o[1] === 254) && o[0] < 224 && text !== "255.255.255.255"
+}
+/** An IPv4 prefix as Go's netip.ParsePrefix reads it, already masked. */
+const maskedPrefix = (entry) => {
+  const [address, bits, ...more] = entry.split("/")
+  const o = octetsOf(address ?? "")
+  if (more.length || o === null || bits === undefined || !/^(0|[1-9]\d?)$/.test(bits) || Number(bits) > 32) return false
+  const n = ((o[0] << 24) | (o[1] << 16) | (o[2] << 8) | o[3]) >>> 0
+  const mask = Number(bits) === 0 ? 0 : (0xffffffff << (32 - Number(bits))) >>> 0
+  return ((n & mask) >>> 0) === n
+}
+const HOST_LABEL = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/
+/** Go's validForwardTarget: a global unicast IPv4 address, or a hostname. */
+const forwardTarget = (name) => (octetsOf(name) !== null ? globalUnicast(name) : name.length <= 253 && name.replace(/[0-9.]/g, "") !== "" && name.split(".").every((l) => HOST_LABEL.test(l)))
+/** As Go's Ingress.Validate of a listener with `password` its stored one or null: why it can't listen, or null. */
+function listenerInvalid(l, password) {
+  if (!/^br\d{1,13}$/.test(l.interface) || !globalUnicast(l.address) || l.port < 1024) return "choose a LAN bridge, its IPv4 address and a port from 1024 to 65535"
+  if (l.allow.length > 64) return "at most 64 allowed networks"
+  if (!l.allow.every(maskedPrefix)) return "allowed clients must be IPv4 network prefixes"
+  if (l.kind === "proxy") {
+    const control = [...l.username].some((c) => c.charCodeAt(0) < 0x20 || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) < 0xa0))
+    const odd = byteLength(l.username) > 255 || l.username.includes(":") || control || l.username.trim() !== l.username
+    return (l.username === "") !== (password === null) || odd ? "use a proxy username and password together, without a colon in the username" : null
+  }
+  if (!["tcp", "udp", "tcp,udp"].includes(l.network)) return "choose TCP, UDP or both"
+  return l.targetPort === 0 || !forwardTarget(l.target) ? "a forward needs a hostname or IPv4 address and destination port" : null
+}
+/** Go's AllocateListener: two listeners at one address and port clash unless both are forwards on apart networks. */
+const clashes = (a, b) => a.address === b.address && a.port === b.port && (a.kind === "proxy" || b.kind === "proxy" || a.network === b.network || a.network === "tcp,udp" || b.network === "tcp,udp")
+const isListener = (ingress) => ingress.kind === "proxy" || ingress.kind === "forward"
+/** Go's MaxListeners: the LAN listeners the gateway holds at most, apart from UniFi's VPN Clients. */
+const MAX_LISTENERS = 32
 /** The lengths a timed switch holds for, in seconds: Go's Holds. */
 export const HOLDS = LIMITS.holdSeconds
 const HOLD_REFUSED = { status: 422, kind: "validation", reason: "malformed", message: "A timed switch holds for 1, 4 or 24 hours." }
@@ -210,6 +318,7 @@ function decodeSlotEdit(value, raw = "") {
   if (Object.values(value).includes(null)) return { refusal: UNFORMED }
   if ("name" in value && typeof value.name !== "string") return { refusal: UNFORMED }
   if ("exit" in value && goDecode(EXIT, value.exit) === undefined) return { refusal: UNFORMED }
+  if ("ingress" in value && decodeIngress(value.ingress).refusal) return { refusal: UNFORMED }
   if ("duration" in value) {
     const d = value.duration
     const rawInt = !/"seconds"\s*:\s*[^,}\s]*[.eE]/.test(raw)
@@ -221,7 +330,7 @@ function decodeSlotEdit(value, raw = "") {
 const ROUTE = { name: "string", default: EXIT, rules: [{ id: "string", inline: ["string"], refs: [{ source: "string", slice: "string" }], exit: EXIT }] }
 const LIST = { kind: "string", name: "string", text: "*string", url: "*string", refreshEverySeconds: "*float", paused: "*bool" }
 const MATCH = { query: "string", draft: { pointer: { rules: [{ id: "string", inline: ["string"], refs: [{ source: "string", slice: "string" }] }] } } }
-const SOURCE = { name: "string", origin: { kind: "string", url: "*string", userAgent: "string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
+const SOURCE = { name: "string", confirmReplacement: "*string", origin: { kind: "string", url: "*string", userAgent: "string", refreshEverySeconds: "float", paused: "bool", text: "*string" } }
 const MEMBERS = { sources: AMONG, countries: AMONG, protocols: AMONG, include: "string", exclude: "string", box: "*string" }
 /** A rule as Go's decoder leaves it, a nil list as an empty one, or undefined. */
 const decodeMembers = (members) => members && { ...members, ...Object.fromEntries(["sources", "countries", "protocols"].map((k) => [k, { ...members[k], values: members[k].values ?? [] }])) }
@@ -622,26 +731,38 @@ export const ruleView = (id, exit, rest = {}, catalogue = undefined) => {
   return { id, exit, status, downReason, server, appliedServer, applied, leavingBy: null, pending: false, entriesPending: false, ...rest }
 }
 
-/** A slot running on what was asked of it. On a route (`exit.kind === "route"`) its default and rules are the route's in `routes`, or
- * `input.default` and `input.rules`, each a stored rule or a rule view. */
+/** How traffic comes into a slot when nothing says otherwise: UniFi's VPN Client. */
+export const VPN_CLIENT = { kind: "vpnClient" }
+/** The gateway's interface the fake has, and Go's page daemon too: the LAN bridge. */
+export const BR0 = { name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24" }
+
+/** A slot running on what was asked of it, taking traffic in by `input.ingress` (a VPN Client unless it says), as a view holds it: a
+ * proxy's password never. Only a VPN Client has UniFi's side and a tunnel's network. On a route (`exit.kind === "route"`) its default
+ * and rules are the route's in `routes`, or `input.default` and `input.rules`, each a stored rule or a rule view. */
 export const slotView = (id, version, input, routes = undefined, catalogue = undefined) => {
   const route = input.exit?.kind === "route" ? routes?.get(input.exit.route) : undefined
   const leafExit = input.default ?? route?.default ?? input.exit
   const { applied, ...now } = running(leafExit, catalogue)
   const rawRules = input.rules ?? route?.rules ?? []
   const rules = rawRules.map((r) => (r.status ? r : ruleView(r.id, r.exit, {}, catalogue)))
+  const { password: _password, ...ingress } = input.ingress ?? VPN_CLIENT
+  const client = ingress.kind === "vpnClient"
   return {
     createdAt: new Date(wall()).toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
-    runtime: { phase: "ready", applied, networkId: "n1", networkEstablished: true, errorCode: null },
-    unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null }, backups: ["l-fra"], rules,
+    runtime: { phase: "ready", applied, networkId: client ? "n1" : null, networkEstablished: client, errorCode: null }, ingress,
+    ...(client ? { unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null } } : {}), backups: ["l-fra"], rules,
   }
 }
 
-/** A slot after a change: what UniFi holds for it stays, as it does on the gateway. */
+/** A slot's UniFi side renamed, while it has one. */
+const unifiNamed = (slot, name) => (slot.unifi ? { unifi: { ...slot.unifi, name } } : {})
+
+/** A slot after a change: what UniFi holds for it stays, as it does on the gateway, and so does how traffic comes in unless the change
+ * says. */
 const revised = (existing, id, version, input, routes = undefined, catalogue = undefined) => {
-  const next = slotView(id, version, input, routes, catalogue)
+  const next = slotView(id, version, { ...input, ingress: input.ingress ?? existing?.ingress }, routes, catalogue)
   if (existing) next.createdAt = existing.createdAt
-  return existing ? { ...next, runtime: { ...existing.runtime, applied: next.runtime.applied }, unifi: { ...existing.unifi, name: input.name } } : next
+  return existing ? { ...next, runtime: { ...existing.runtime, applied: next.runtime.applied }, ...unifiNamed(existing, input.name) } : next
 }
 
 const AURORA_GROUP = "all-aurora"
@@ -678,7 +799,7 @@ export const groupView = (id, revision, input, usedBy = [], catalogue = auroraSe
 
 const auroraGroup = (usedBy) => groupView(AURORA_GROUP, 1, { name: "All Aurora", members: { sources: { not: false, values: ["aurora"] }, countries: NOT_SET, protocols: NOT_SET, include: "", exclude: "", box: null } }, usedBy)
 
-const SETTINGS = { analyticsRetentionDays: 30, checkForUpdates: true }
+const SETTINGS = { analyticsRetentionDays: 30, checkForUpdates: true, releaseCandidates: false }
 /** The release's Xray, which the fake runs unless a check says an older one still does. */
 export const XRAY = "26.10.31"
 
@@ -875,28 +996,41 @@ const fetchRefusal = (code, missing = []) => {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/gateway/restart-os"]
+const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os"]
 
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
+const TRIAL_CONFLICT = { status: 409, kind: "conflict", reason: "trialConflict", message: "A trial is running: keep it or revert it first." }
 const GATEWAY = "gateway"
 const GATEWAY_NAME = "Gateway services"
 const NO_SCOPE = { protect: false, drive: false, access: false, talk: false, connect: false }
 const GATEWAY_INPUT = { enabled: "*bool", exit: { pointer: EXIT }, scope: { pointer: { protect: "bool", drive: "bool", access: "bool", talk: "bool", connect: "bool" } } }
-/** The gateway as the fake has it, off: Protect and Access installed, unifi-core.service loaded (`core`) with its group (`group`),
- * and its drop-in not in place. */
+/** The gateway as the fake has it, its Gateway services slot off: Protect and Access installed, unifi-core.service loaded (`core`) with
+ * its group (`group`), its drop-in not in place, and the LAN bridge alone to listen on. */
 export const gatewayHost = (rest = {}) => ({
-  row: null, available: { ...NO_SCOPE, protect: true, access: true }, core: true, group: true, placed: false, live: false, retired: 0, restarts: 0, ...rest,
+  row: null, available: { ...NO_SCOPE, protect: true, access: true }, core: true, group: true, placed: false, live: false, retired: 0, restarts: 0, interfaces: [BR0], ...rest,
 })
+/** The Gateway services slot's row, at `version`, on `exit` and taking `scope`'s apps. */
+export const gatewayRow = (version, exit, scope = NO_SCOPE, rest = {}) => ({ ...slotView(GATEWAY, version, { name: GATEWAY_NAME, exit, ingress: { kind: "gateway", scope } }), ...rest })
 
-const RELEASE = /^v(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/
-/** Go's releaseVersion.above. */
-const above = (a, b) => {
-  const [x, y] = [a, b].map((v) => RELEASE.exec(v)?.slice(1).map(Number))
-  const at = x && y ? x.findIndex((n, i) => n !== y[i]) : -1
-  return at >= 0 && x[at] > y[at]
-}
 const RELEASES = "https://example.test/OWNER/sidegate/releases"
 const DAY = 24 * 3600e3
+
+/** Numbers the catalogues the fake holds, from a random start, as Go numbers its domain.Catalogue instances. */
+let catalogues = Math.floor(Math.random() * 2 ** 32)
+/** Go's server page cap. */
+const MAX_SERVER_PAGE = LIMITS.maxServerPage
+/** A server page's cursor, as opaque as Go's: the catalogue it read, then the last ID it gave. */
+const serverCursor = (instance, last) => btoa(String.fromCharCode(...UTF8.encode(`${instance}:${last}`))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+/** A cursor's catalogue and ID, or null for one the fake never gave. */
+function readServerCursor(cursor) {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(cursor.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)))
+    const match = /^(\d+):(.+)$/s.exec(text)
+    return match ? { instance: Number(match[1]), after: match[2] } : null
+  } catch {
+    return null
+  }
+}
 
 /** Pure in-memory fake daemon core. Serves both the Node HTTP test server and the browser static demo. */
 export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, recordLog = true } = {}) {
@@ -909,8 +1043,14 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const catalogue = auroraServers()
     s = {
       token: "token-1", stopped: false, sessionFails: 0, writeFails: 0, eventsFail: 0, badShape: false, trimNames: false, cursor: 100, revision: 41,
-      catalogue,
+      /* Each list set as the catalogue is another instance, as each catalogue Go builds is, and a server page's cursor names the one
+       * it read. Go keeps a Test's health apart from its catalogue, so the probe writes `lineages` alone. */
+      lineages: catalogue, catalogueInstance: ++catalogues,
+      get catalogue() { return this.lineages },
+      set catalogue(list) { this.lineages = list; this.catalogueInstance = ++catalogues },
       slots: new Map([["eu", slotView("eu", 3, slotInput("EU"))]]),
+      /** Each proxy slot's password, which no view holds. */
+      passwords: new Map(),
       /** The Gateway services exit: its row while on, a slot's with its scope, and what the gateway's own read says of its tiers
        * and unifi-core's drop-in (`placed`, loaded with it, and `live`, unifi-core restarted into its group). */
       gateway: gatewayHost(),
@@ -949,21 +1089,34 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       replaced: [],
       wan: "up",
       vpnClients: noVpnClients,
+      hostname: "gateway",
       unifiTrouble: null,
       /** When UniFi last answered the key, or null since a start until it does. */
       unifiAcceptedAt: new Date(wall() - 60e3).toISOString(),
       /** How UniFi answers a try of a key: null takes it, `keyRefused` or `notAnswering` refuses it. */
       unifiKeyAnswer: null,
       core: { version: XRAY, running: XRAY },
+      activity: { tcpAvailable: true, items: [] },
+      /** GET /api/resources: what sidegated and Xray take of the gateway and what /data holds, as Go's ResourcesView. */
+      resources: {
+        daemon: { running: true, cpuPercent: 1.4, rssBytes: 37_548_032, uptimeSeconds: 18_240 },
+        core: { running: true, cpuPercent: 0.3, rssBytes: 28_413_952, uptimeSeconds: 18_240 },
+        host: { cpus: 4, memTotalBytes: 3_221_225_472 },
+        storage: { stateDbBytes: 5_749_728, metricsDbBytes: 1_922_136, dataDirBytes: 81_920_000, diskFreeBytes: 12_456_789_012 },
+      },
       /** The build api/session names: a release's tag and content name, or a checkout's "dev-…" and null. */
       version: "v0.1.0",
       release: "0123456789ab",
       /** The release the releases address has marked Latest, or null for a 404, and whether it carries another core. */
       latest: "v0.1.0",
       latestRestartsCore: false,
+      /** The head of the release candidates' channel, which its own address names, or null for a 404, and whether it carries another core. */
+      candidate: null,
+      candidateRestartsCore: false,
       /** Why a check learns nothing, when that is no 404, or null. */
       checkFails: null,
-      /** What the updater keeps: when the last check began, api/update's `check`, `running`, with when it was pressed, and `last`, and the release a check found. */
+      /** What the updater keeps: when the last check began, api/update's `check`, `running`, with when it was pressed, and `last`, and the release a check found.
+       * `candidates` is the channel the check was of, and `attemptCandidates` the one the last press was of; left out, the stable releases. */
       update: { startedAt: null, check: { at: null, failure: null }, found: null, running: null, pressedAt: null, last: null },
       /** Milliseconds a GET of a path waits before it is answered, so a check can see what the page shows meanwhile. */
       /** UniFi's CSRF token while the fake plays UniFi's login in front of it, or null. */
@@ -1201,7 +1354,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const exitChanged = !sameExit(intent.exit, existing.exit)
     const version = existing.version + 1
     const made = exitChanged ? revised(existing, id, version, intent, s.routes, s.catalogue)
-      : { ...existing, name: intent.name, revert: intent.revert, version, unifi: { ...existing.unifi, name: intent.name } }
+      : { ...existing, name: intent.name, revert: intent.revert, ingress: intent.ingress ?? existing.ingress, version, ...unifiNamed(existing, intent.name) }
     const next = s.holdReadback && exitChanged
       ? { ...made, appliedServer: existing.appliedServer, pending: true, runtime: { ...made.runtime, applied: existing.runtime.applied } }
       : made
@@ -1221,16 +1374,17 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const row = s.gateway.row
     if (row?.revert && clockNow() >= Date.parse(row.revert.at)) {
       editGateway(row, { exit: row.revert.exit, revert: null })
-      emit("gateway")
+      emit("slot", { slot: GATEWAY })
     }
   }
-  /** The Gateway services exit's next intent, as a slot's edit is: a new Exit runs as any pick does, a keep or a new scope leaves
+  /** The Gateway services slot's next intent, as a slot's edit is: a new Exit runs as any pick does, a keep or a new scope leaves
    * its routes as they are. */
-  const editGateway = (existing, { exit = existing.exit, revert = existing.revert, scope = existing.scope }) => {
+  const editGateway = (existing, { exit = existing.exit, revert = existing.revert, scope = existing.ingress.scope }) => {
     const version = existing.version + 1
+    const ingress = { kind: "gateway", scope }
     const next = !sameExit(exit, existing.exit)
-      ? { ...revised(existing, GATEWAY, version, { name: GATEWAY_NAME, exit, revert }, s.routes, s.catalogue), scope }
-      : { ...existing, revert, scope, version }
+      ? revised(existing, GATEWAY, version, { name: existing.name, exit, revert, ingress }, s.routes, s.catalogue)
+      : { ...existing, revert, ingress, version }
     s.gateway.row = next
     refreshUsedBy()
     return next
@@ -1252,6 +1406,25 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       default: return null
     }
   }
+  /** As Go's prepareListener for slot `id`, its ingress `was` before (undefined for a new one), and `change` as ingressChange read
+   * it: the listener and its password, or the refusal. A password sent is a new one; none sent keeps the one it had for the same user.
+   * Then it must validate, take an address and port no other listener clashes on, find one of the 32 listener places free, and, moved,
+   * be on an interface the gateway has up at that address. */
+  const prepareListener = (id, was, { ingress, password: sent }) => {
+    const password = sent !== undefined ? sent : ingress.kind === "proxy" && ingress.username !== "" && was?.username === ingress.username ? s.passwords.get(id) ?? null : null
+    const invalid = listenerInvalid(ingress, password)
+    if (invalid) return { refusal: INGRESS_REFUSED(invalid) }
+    const others = [...s.slots.values()].filter((other) => other.id !== id && isListener(other.ingress))
+    if (others.some((other) => clashes(ingress, other.ingress))) return { refusal: { status: 409, kind: "conflict", reason: "portBusy", message: "Another slot already uses that LAN port." } }
+    if (!was && others.length >= MAX_LISTENERS) return { refusal: { status: 409, kind: "capacity", reason: "slotsFull", message: "All LAN listener slots are taken." } }
+    const moved = was?.interface !== ingress.interface || was?.address !== ingress.address
+    if (moved && !s.gateway.interfaces.some((i) => i.name === ingress.interface && i.address === ingress.address)) {
+      return { refusal: { status: 409, kind: "conflict", reason: "interfaceDown", message: "That LAN address is no longer available." } }
+    }
+    return { ingress, password, changed: sent !== undefined || JSON.stringify(ingress) !== JSON.stringify(was) }
+  }
+  /** Stores slot `id`'s proxy password, or forgets it for null. */
+  const keepPassword = (id, password) => (password === null ? s.passwords.delete(id) : s.passwords.set(id, password))
   /** As Go's PutGateway.perform, under the version `expected` (0 for If-None-Match: *): the refusal, or null once done, which commits
    * whether or not it changed anything. */
   const putGateway = (input, expected) => {
@@ -1267,19 +1440,20 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     if (!row && expected !== 0) return { status: 404, kind: "validation", reason: "gatewayOff", message: "The Gateway services exit is off." }
     if (row && expected !== row.version) return stale()
-    const scope = input.scope ?? row?.scope ?? NO_SCOPE
+    const scope = input.scope ?? row?.ingress.scope ?? NO_SCOPE
     if (!row) {
       if (!input.exit) return { status: 422, kind: "validation", reason: "malformed", message: "Turning the Gateway services exit on names its Exit." }
       const refused = exitRefusalOf(input.exit, true)
       if (refused) return refused
-      s.gateway.row = { ...revised(undefined, GATEWAY, s.gateway.retired + 1, { name: GATEWAY_NAME, exit: input.exit }, s.routes, s.catalogue), scope }
+      s.gateway.row = revised(undefined, GATEWAY, s.gateway.retired + 1, { name: GATEWAY_NAME, exit: input.exit, ingress: { kind: "gateway", scope } }, s.routes, s.catalogue)
       refreshUsedBy()
       return null
     }
+    if (row.revert?.trial && input.exit) return TRIAL_CONFLICT
     /* An Exit named is the exit's for good: it ends a timed switch. A scope alone keeps one. */
     const exit = input.exit ?? row.exit
     const revert = input.exit ? null : row.revert
-    if (sameExit(exit, row.exit) && JSON.stringify(revert) === JSON.stringify(row.revert) && JSON.stringify(scope) === JSON.stringify(row.scope)) return null
+    if (sameExit(exit, row.exit) && JSON.stringify(revert) === JSON.stringify(row.revert) && JSON.stringify(scope) === JSON.stringify(row.ingress.scope)) return null
     const refused = !sameExit(exit, row.exit) ? exitRefusalOf(exit, true) : null
     if (refused) return refused
     editGateway(row, { exit, revert, scope })
@@ -1291,14 +1465,17 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (!row || !core) return "inactive"
     return !placed ? "missing" : !live ? "restartRequired" : "active"
   }
-  /** View.gateway: off, its facts alone; on, its row as a SlotView less its name, UniFi's and the tunnel's network. */
+  /** A write's answer of api/slots/gateway, a GatewayView: off, its facts alone; on, its row as a SlotView less its name, its ingress,
+   * which gives its scope, and the tunnel's network. */
   const gatewayOut = () => {
     const { row, available } = s.gateway
-    const facts = { scope: row?.scope ?? NO_SCOPE, available, osStatus: osStatus() }
+    const facts = { scope: row?.ingress.scope ?? NO_SCOPE, available, osStatus: osStatus() }
     if (!row) return { enabled: false, ...facts }
-    const { name: _name, unifi: _unifi, scope: _scope, runtime: { networkId: _id, networkEstablished: _up, ...runtime }, ...slot } = row
+    const { name: _name, ingress: _ingress, runtime: { networkId: _id, networkEstablished: _up, ...runtime }, ...slot } = row
     return { enabled: true, ...facts, ...slot, runtime }
   }
+  /** View.host: the apps this gateway has installed, how unifi-core stands, and the interfaces a slot can listen on. */
+  const hostOut = () => ({ hostname: s.hostname, available: s.gateway.available, osStatus: osStatus(), interfaces: s.gateway.interfaces })
   const builtInOut = () => {
     const resolved = allServers()
     const order = ranked(resolved, s.catalogue)
@@ -1318,37 +1495,56 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
 
   const view = () => ({
-    revision: s.revision, generatedAt: now(), slots: [...s.slots.values()], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
+    revision: s.revision, generatedAt: now(), slots: [...s.slots.values(), ...(s.gateway.row ? [s.gateway.row] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
     routes: [...s.routes.values()].map(routeOut).toSorted((a, b) => bytewise(a.id, b.id)),
     lists: [...s.lists.values()].map((l) => listOut(l)).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
     /* A row a test writes without a trouble has none. */
     vpnClients: { ...s.vpnClients, foreign: s.vpnClients.foreign.map((f) => ({ trouble: null, ...f })) },
-    gateway: gatewayOut(),
+    host: hostOut(),
   })
 
-  /** As Go's: the last update, pressed no earlier than the check, found another release the latest than the one it offers. */
-  const superseded = () => {
-    const { found, last, startedAt } = s.update
-    return last?.reason === "offerChanged" && last.version === found?.version && !(Date.parse(startedAt) > Date.parse(last.at))
+  /** As Go's: settings stored at the next revision. A move of the channel discards the last check, what it found, why it failed and
+   * when the automatic one is due. */
+  const storeSettings = (patch) => {
+    if (patch.releaseCandidates !== undefined && patch.releaseCandidates !== s.settings.releaseCandidates) {
+      s.update = { ...s.update, candidates: patch.releaseCandidates, startedAt: null, check: { at: null, failure: null }, found: null }
+    }
+    s.settings = { ...s.settings, ...patch, revision: s.settings.revision + 1 }
+    emit("settings")
   }
-  /** As Go's UpdateView: a development build has no check and no update, and only a newer release is offered, unless the last
-   * update found another one the latest. */
+  /** As Go's check.json: the last check of the owner's channel, or none while the last was of the other. */
+  const checked = () => (s.update.candidates ?? false) === s.settings.releaseCandidates ? s.update : { startedAt: null, check: { at: null, failure: null }, found: null }
+  /** As Go's: the last update, pressed on the owner's channel no earlier than its check, found another release the latest than the one it offers. */
+  const superseded = () => {
+    const { found, startedAt } = checked()
+    const { last } = s.update
+    return (s.update.attemptCandidates ?? false) === s.settings.releaseCandidates && last?.reason === "offerChanged" && last.version === found?.version && !(Date.parse(startedAt) > Date.parse(last.at))
+  }
+  /** As Go's offerOf: never back, and a candidate only to the owner who takes them. */
+  const offers = (tag) => above(tag, s.version) && (s.settings.releaseCandidates || !tag.includes("-rc."))
+  /** As Go's UpdateView, of the owner's channel: a development build has no check and no update, and only a newer release is
+   * offered, unless the last update found another one the latest. */
   const updateView = () => {
     const bare = { version: s.version, releases: false, guide: null, check: { at: null, failure: null }, offered: null, running: null, last: null }
-    if (!RELEASE.test(s.version) || s.release === null) return bare
-    const { check, found, running, last } = s.update
-    const offered = found && above(found.version, s.version) && !superseded() ? { ...found, notes: `${RELEASES}/tag/${found.version}` } : null
+    if (!parseRelease(s.version) || s.release === null) return bare
+    const { running, last } = s.update
+    const { check, found } = checked()
+    const offered = found && offers(found.version) && !superseded() ? { ...found, notes: `${RELEASES}/tag/${found.version}` } : null
     return { ...bare, releases: true, guide: RELEASES.replace(/releases$/, `blob/${s.version}/docs/operate.md`), check, offered, running, last: running ? null : last }
   }
-  /** As Go's: an automatic check is due a day after the last one began, whatever came of it, or once the last update found
-   * another release the latest. A failure keeps what was found. */
+  /** As Go's: a check fetches the head of the owner's channel. An automatic one is due a day after the channel's last began,
+   * whatever came of it, at once on a channel not yet checked, or once the last update found another release the latest. A failure
+   * keeps what the channel found. */
   const checkForUpdate = (auto) => {
-    const due = s.update.startedAt === null || wall() - Date.parse(s.update.startedAt) >= DAY || superseded()
+    const record = checked()
+    const due = record.startedAt === null || wall() - Date.parse(record.startedAt) >= DAY || superseded()
     if (auto && (!s.settings.checkForUpdates || !due)) return
-    const failure = s.checkFails ?? (s.latest === null ? "filesUnavailable" : null)
-    const found = failure ? s.update.found : { version: s.latest, restartsCore: s.latestRestartsCore }
-    s.update = { ...s.update, startedAt: now(), check: { at: now(), failure }, found }
+    const candidates = s.settings.releaseCandidates
+    const newerCandidate = candidates && s.candidate !== null && (s.latest === null || above(s.candidate, s.latest))
+    const head = newerCandidate ? { version: s.candidate, restartsCore: s.candidateRestartsCore } : { version: s.latest, restartsCore: s.latestRestartsCore }
+    const failure = s.checkFails ?? (head.version === null ? "filesUnavailable" : null)
+    s.update = { ...s.update, candidates, startedAt: now(), check: { at: now(), failure }, found: failure ? record.found : head }
   }
 
   /** A versioned PUT: create with If-None-Match: *, replace with If-Match, nothing else. A refusal names the revision
@@ -1448,10 +1644,22 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       return json(200, { user: "owner", csrf: s.token, version: s.version, release: s.release })
     }
     if (GET && rel === "api/state") return json(200, view())
+    /* As Go's: one page in ID order of the catalogue a cursor came from, or a refusal once another catalogue is held. */
     if (GET && rel === "api/servers") {
-      const limit = url.searchParams.get("limit")
-      if (limit !== null && !(Number(limit) >= 1)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "limit must be a positive number." })
-      return json(200, { items: s.catalogue, next: "" })
+      const query = url.searchParams
+      const limit = query.get("limit")
+      if (limit !== null && !(/^[+-]?\d+$/.test(limit) && Number(limit) >= 1)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "limit must be a positive number." })
+      const cursor = query.get("cursor") ?? ""
+      const read = cursor === "" ? { instance: s.catalogueInstance, after: "" } : readServerCursor(cursor)
+      if (read === null) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "cursor isn't one this daemon gave." })
+      if (read.instance !== s.catalogueInstance) return fail({ status: 409, kind: "conflict", reason: "catalogueChanged", message: "The servers changed since that page. Read them again from the first page." })
+      const size = limit === null ? MAX_SERVER_PAGE : Math.min(Number(limit), MAX_SERVER_PAGE)
+      const source = query.get("source") ?? ""
+      const country = query.get("country") ?? ""
+      const items = s.catalogue.filter((l) => (source === "" || l.source === source) && (country === "" || l.country.code === country) && bytewise(l.id, read.after) > 0)
+        .toSorted((a, b) => bytewise(a.id, b.id))
+      const page = items.slice(0, size)
+      return json(200, { items: page, next: items.length > size ? serverCursor(s.catalogueInstance, page[size - 1].id) : "" })
     }
     if (GET && (rel === "api/analytics" || rel === "api/analytics/sources")) {
       /* As the gateway's nginx answers for a daemon that fails the read. */
@@ -1466,6 +1674,16 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (GET && rel === "api/switches") return json(200, s.switches)
     if (GET && rel === "api/replaced") return json(200, s.replaced)
     if (GET && rel === "api/settings") return json(200, s.settings)
+    if (GET && rel === "api/activity") {
+
+      const slot = url.searchParams.get("slot")
+      const slots = view().slots
+      if (slot && !slots.some((s) => s.id === slot)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Unknown connection." })
+      const rows = s.activity.items.filter((row) => (!slot || row.slot === slot) && slots.some((s) => s.id === row.slot))
+      rows.sort((a, b) => (b.up + b.down) - (a.up + a.down) || bytewise(a.slot, b.slot) || bytewise(a.destination, b.destination) || bytewise(a.network, b.network))
+      return json(200, { tcpAvailable: s.activity.tcpAvailable, total: rows.length, items: rows.slice(0, 256) })
+    }
+    if (GET && rel === "api/resources") return json(200, s.resources)
     if (rel === "api/settings" && req.method === "PUT") {
       const problem = precondition(req, s.settings, "malformed")
       if (problem) return fail(problem)
@@ -1475,17 +1693,17 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!input) return fail(UNFORMED)
       const [least, most] = [LIMITS.minRetentionDays, LIMITS.maxRetentionDays]
       if (input.analyticsRetentionDays < least || input.analyticsRetentionDays > most) return fail({ status: 422, kind: "validation", reason: "retentionRange", message: `analyticsRetentionDays is outside ${least}..${most}.` })
-      s.settings = { ...s.settings, ...input, revision: s.settings.revision + 1 }
-      emit("settings")
+      storeSettings(input)
       return json(200, s.settings)
     }
-    /* As Go's: the check is true or false, present, with no precondition, and moves the settings revision. */
-    if (rel === "api/settings/check-for-updates" && req.method === "PUT") {
+    if (rel === "api/settings/updates" && req.method === "PUT") {
+      const problem = precondition(req, s.settings, "malformed")
+      if (problem) return fail(problem)
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
-      if (!goDecode({ checkForUpdates: "bool" }, value) || typeof value?.checkForUpdates !== "boolean") return fail(UNFORMED)
-      s.settings = { ...s.settings, checkForUpdates: value.checkForUpdates, revision: s.settings.revision + 1 }
-      emit("settings")
+      const input = goDecode({ checkForUpdates: "*bool", releaseCandidates: "*bool" }, value)
+      if (!input || input.checkForUpdates === null || input.releaseCandidates === null) return fail(UNFORMED)
+      storeSettings(input)
       return json(200, s.settings)
     }
     if (GET && rel === "api/update") return json(200, updateView())
@@ -1507,7 +1725,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!running) {
         if (!offered) return fail({ status: 422, kind: "validation", reason: "nothingNewer", message: "No newer release is offered." })
         if (offered.version !== value.version || offered.restartsCore !== value.restartsCore) return fail({ status: 422, kind: "validation", reason: "offerChanged", message: "That isn't what is offered now." })
-        s.update = { ...s.update, running: { attempt: (++s.cursor).toString(16).padStart(16, "0"), version: offered.version }, pressedAt: now() }
+        s.update = { ...s.update, running: { attempt: (++s.cursor).toString(16).padStart(16, "0"), version: offered.version }, pressedAt: now(), attemptCandidates: s.settings.releaseCandidates }
       }
       return json(202, updateView())
     }
@@ -1534,10 +1752,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       return
     }
     const exitRefusal = exitRefusalOf
-    /* As Go's putGateway and PutGateway: off, If-None-Match: * with its Exit, and its apps or none, turns it on; on, If-Match with
-     * its version replaces its apps, its Exit (which ends a timed switch) or both, or turns it off. Never Block. A write that leaves
-     * it on, on a gateway with unifi-core.service, puts unifi-core's drop-in in place first, and refuses without its group. */
-    if (rel === "api/gateway" && req.method === "PUT") {
+    /* As Go's putGateway and PutGateway, at the Gateway services slot's reserved ID: off, If-None-Match: * with its Exit, and its
+     * apps or none, turns it on; on, If-Match with its version replaces its apps, its Exit (which ends a timed switch) or both, or
+     * turns it off. Never Block. A write that leaves it on, on a gateway with unifi-core.service, puts unifi-core's drop-in in place
+     * first, and refuses without its group. */
+    const GATEWAY_PATH = `api/slots/${GATEWAY}`
+    if (rel === GATEWAY_PATH && req.method === "PUT") {
       const missing = preconditionMissing(req)
       if (missing) return fail(missing)
       const { value, problem: unread } = parse()
@@ -1559,33 +1779,44 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
        * gateway's read's news, which moves no revision. */
       if (!g.row) Object.assign(g, { placed: false, live: false })
       if (refusal) {
-        if (g.placed !== placed) announce("gateway")
+        if (g.placed !== placed) announce("host")
         return fail(refusal)
       }
-      emit("gateway")
+      emit("slot", { slot: GATEWAY })
       return json(200, gatewayOut())
     }
-    /* As Go's EditGateway: a slot's edit of the exit while it is on, never a rename, never to Block. */
-    if (rel === "api/gateway" && req.method === "PATCH") {
+    /* As Go's EditGateway: a slot's edit of the exit while it is on, never a rename or a new ingress, never to Block. */
+    if (rel === GATEWAY_PATH && req.method === "PATCH") {
       const missing = preconditionMissing(req)
       if (missing) return fail(missing)
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
       const { edit, refusal } = decodeSlotEdit(value, body)
       if (refusal) return fail(refusal)
+      /* Its apps change by a PUT: its edit takes a slot's arms but setIngress. */
+      if (edit.kind === "setIngress") return fail({ status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setIngress, a setExit with a duration, a keep or a revertNow." })
       if (edit.kind === "rename") return fail({ status: 422, kind: "validation", reason: "malformed", message: "The Gateway services exit has no name to change." })
-      if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
+      const trial = edit.kind === "tryExit"
+      if ((trial || edit.kind === "setExit") && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
       const BLOCKED = { status: 422, kind: "validation", reason: "gatewayBlock", message: "The Gateway services exit can't be Block: choose Direct, or turn it off." }
-      if (edit.kind === "setExit" && edit.exit.kind === "block") return fail(BLOCKED)
+      if ((trial || edit.kind === "setExit") && edit.exit.kind === "block") return fail(BLOCKED)
       const row = s.gateway.row
       if (!row) return fail({ status: 404, kind: "validation", reason: "gatewayOff", message: "The Gateway services exit is off." })
       if (req.headers["if-match"] !== `"${row.version}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: row.version })
+      if (trial && osStatus() !== "active") return fail({ ...TRIAL_CONFLICT, message: "A trial needs UniFi OS running through the Gateway services exit." })
+      if (row.revert?.trial && (trial || edit.kind === "setExit")) return fail(TRIAL_CONFLICT)
+      if (trial && row.revert) return fail({ ...TRIAL_CONFLICT, message: "A timed switch is running: keep it or revert it first." })
+      if (trial && sameExit(edit.exit, row.exit)) return fail({ ...TRIAL_CONFLICT, message: "The Gateway services exit is on that Exit already." })
       const base = row.revert?.exit ?? row.exit
       let { exit, revert } = row
       switch (edit.kind) {
         case "keep": revert = null; break
         case "revertNow": exit = base; revert = null; break
+        case "tryExit":
+          exit = edit.exit
+          revert = { exit: base, at: new Date(clockNow() + 5 * 60_000).toISOString(), trial: true }
+          break
         case "setExit":
           exit = edit.exit
           revert = edit.duration !== "always" && !sameExit(edit.exit, base) ? { exit: base, at: new Date(clockNow() + edit.duration.seconds * 1000).toISOString() } : null
@@ -1595,17 +1826,17 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const refusedExit = changes && !sameExit(exit, row.exit) && !sameExit(exit, base) ? exitRefusal(exit, true) : null
       if (refusedExit) return fail(refusedExit)
       if (changes) editGateway(row, { exit, revert })
-      emit("gateway")
+      emit("slot", { slot: GATEWAY })
       return json(200, gatewayOut())
     }
     /* As Go's restartOS: unifi-core restarts into its group while the exit takes it and the drop-in is in place. */
-    if (rel === "api/gateway/restart-os" && req.method === "POST") {
+    if (rel === "api/host/restart-os" && req.method === "POST") {
       const g = s.gateway
       if (!g.row || !g.core) return fail({ status: 409, kind: "conflict", reason: "osTierOff", message: "The Gateway services exit doesn't take UniFi OS." })
       if (!g.placed) return fail({ status: 409, kind: "conflict", reason: "dropInMissing", message: "unifi-core's drop-in isn't in place and loaded. Re-apply Gateway services to put it back." })
       g.live = true
       g.restarts++
-      emit("gateway")
+      emit("host")
       return json(202, {})
     }
     const slotRoute = rel.match(/^api\/slots\/([^/]+)$/)
@@ -1618,14 +1849,23 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (missing) return fail(missing)
       const { value: input, problem: unread } = parse()
       if (unread) return fail(unread)
-      if (!goDecode(SLOT, input)) return fail(UNFORMED)
+      /* As Go's SlotInputDTO: an ingress left out or null is one of no kind. */
+      const whole = input !== null && typeof input === "object" && !Array.isArray(input)
+      const { ingress: sent = null, ...rest } = whole ? input : {}
+      const decoded = sent === null ? { ingress: {} } : decodeIngress(sent)
+      if (!goDecode(SLOT, whole ? rest : input) || decoded.refusal) return fail(UNFORMED)
       if (badExit(input?.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
+      const change = ingressChange(decoded.ingress, false)
+      if (change.refusal) return fail(change.refusal)
       const problem = precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
-      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit }, s.routes, s.catalogue)
+      const listener = isListener(change.ingress) ? prepareListener(id, undefined, change) : { ingress: change.ingress, password: null }
+      if (listener.refusal) return fail(listener.refusal)
+      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
+      keepPassword(id, listener.password)
       s.slots.set(id, next)
       refreshUsedBy()
       emit("slot", { slot: id })
@@ -1641,11 +1881,29 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (unread) return fail(unread)
       const { edit, refusal } = decodeSlotEdit(value, body)
       if (refusal) return fail(refusal)
+      if (edit.kind === "tryExit") return fail({ status: 422, kind: "validation", reason: "malformed", message: "Only the Gateway services exit takes a trial." })
       if (edit.kind === "rename" && !edit.name.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
+      const change = edit.kind === "setIngress" ? ingressChange(decodeIngress(edit.ingress).ingress, true) : null
+      if (change?.refusal) return fail(change.refusal)
       const problem = precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
+      /* As Go's EditSlot.perform: a setIngress changes how a listener listens, never its kind, and one that changes nothing keeps
+       * the version. */
+      if (change) {
+        if (!isListener(existing.ingress) || existing.ingress.kind !== change.ingress.kind) return fail(INGRESS_REFUSED("A slot keeps its ingress type."))
+        const listener = prepareListener(id, existing.ingress, change)
+        if (listener.refusal) return fail(listener.refusal)
+        if (!listener.changed) {
+          emit("slot", { slot: id })
+          return json(200, existing)
+        }
+        keepPassword(id, listener.password)
+        const next = editSlot(id, existing, { name: existing.name, exit: existing.exit, revert: existing.revert, ingress: listener.ingress })
+        emit("slot", { slot: id })
+        return json(200, next)
+      }
       if (edit.kind === "rename" && [...s.slots.values()].some((other) => other.id !== id && other.name.trim().toLowerCase() === edit.name.trim().toLowerCase())) {
         return fail({ status: 422, kind: "validation", reason: "nameTaken", message: "Another VPN Client already has that name." })
       }
@@ -1682,6 +1940,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (s.referenced.has(id)) return fail({ status: 409, kind: "referenced", reason: "routed", message: "UniFi routes still point at this slot." })
       s.deletedAt.set(id, existing.version)
       s.slots.delete(id)
+      s.passwords.delete(id)
       refreshUsedBy()
       emit("slot", { slot: id })
       return json(200, {})
@@ -1802,24 +2061,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (refusedMembers) return fail(refusedMembers)
       return json(200, { matched: matchedBy(input.members, s.catalogue, s.reads) })
     }
-    const tickRoute = rel.match(/^api\/groups\/([^/]+)\/ticked\/([^/]+)$/)
-    if (tickRoute && req.method === "PUT") {
-      const [id, server] = [decodeURIComponent(tickRoute[1]), decodeURIComponent(tickRoute[2])]
-      const { value, problem: unread } = parse()
-      if (unread) return fail(unread)
-      const input = goDecode({ ticked: "bool" }, value)
-      if (!input) return fail(UNFORMED)
-      const existing = s.groups.get(id)
-      if (!existing) return fail({ status: 404, kind: "validation", reason: "groupGone", message: "That group is gone." })
-      const on = input.ticked === true
-      const known = s.catalogue.find((l) => l.id === server)
-      if (on && !existing.ticked.includes(server) && (!known || known.presence === "tombstone")) return fail({ status: 422, kind: "validation", reason: "serverGone", message: "That server is gone." })
-      const ticked = on ? [...new Set([...existing.ticked, server])] : existing.ticked.filter((l) => l !== server)
-      const next = groupView(id, existing.revision, { name: existing.name, members: existing.members, ticked }, existing.usedBy, s.catalogue, s.reads)
-      s.groups.set(id, next)
-      emit("group")
-      return json(200, groupOut(next))
-    }
     if (groupRoute && req.method === "PUT") {
       const id = decodeURIComponent(groupRoute[1])
       const existing = s.groups.get(id)
@@ -1827,25 +2068,25 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (missing) return fail(missing)
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
-      /* As Go's: the body is read and its rule and ticks admitted before the stored revision is. A create carries its
-       * ticks, [] for none; a replace keeps the stored ones and carries none. */
       const creates = req.headers["if-none-match"] === "*"
-      const input = goDecode(creates ? { name: "string", members: MEMBERS, ticked: ["string"] } : { name: "string", members: MEMBERS }, value)
-      const ticks = creates ? input?.ticked : []
+      const input = goDecode({ name: "string", members: MEMBERS, ticked: ["string"] }, value)
+      const ticks = input?.ticked
       if (!input || !ticks) return fail(UNFORMED)
       input.members = decodeMembers(input.members)
       const refusedMembers = membersRefusal(input.members)
       if (refusedMembers) return fail(refusedMembers)
-      if (ticks.some((l, i) => !l || ticks.indexOf(l) !== i)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "A server is empty or repeated." })
+      if (ticks.includes("") || new Set(ticks).size !== ticks.length) return fail({ status: 422, kind: "validation", reason: "malformed", message: "A server is empty or repeated." })
       const problem = precondition(req, existing, "groupGone")
       if (problem) return fail(problem)
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A group needs a name." })
       const known = input.members.sources.values.filter((source) => s.sources.has(source))
       if (known.length === 0 && input.members.sources.values.length > 0) return fail({ status: 422, kind: "validation", reason: "sourcesGone", message: "Every source this group named is gone." })
       const members = { ...input.members, sources: { ...input.members.sources, values: known } }
-      if (creates && ticks.some((l) => !s.catalogue.some((x) => x.id === l && x.presence !== "tombstone"))) return fail({ status: 422, kind: "validation", reason: "serverGone", message: "That server is gone." })
+      const retained = new Set(existing?.ticked)
+      const present = new Set(s.catalogue.filter((x) => x.presence !== "tombstone").map((x) => x.id))
+      if (ticks.some((l) => !retained.has(l) && !present.has(l))) return fail({ status: 422, kind: "validation", reason: "serverGone", message: "That server is gone." })
       if (creates && (!conditioned(members) || (members.box === "ticked" && ticks.length === 0))) return fail({ status: 422, kind: "validation", reason: "ruleMissing", message: "A new group needs a filter, or Box is ticked with a server ticked." })
-      const next = groupView(id, (existing?.revision ?? s.deletedAt.get(`group/${id}`) ?? 0) + 1, { name: stored(input.name), members, ticked: creates ? ticks : existing.ticked }, existing?.usedBy ?? [], s.catalogue, s.reads)
+      const next = groupView(id, (existing?.revision ?? s.deletedAt.get(`group/${id}`) ?? 0) + 1, { name: stored(input.name), members, ticked: ticks }, existing?.usedBy ?? [], s.catalogue, s.reads)
       s.groups.set(id, next)
       emit("group")
       return json(200, groupOut(next))
@@ -1902,6 +2143,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       } else {
         if (!existing && !origin?.url) return fail({ status: 422, kind: "validation", reason: "urlMissing", message: "A new source needs a URL." })
         if (origin.url && !/^https:\/\/[^/]/i.test(origin.url)) return fail({ status: 422, kind: "validation", reason: "notHttps", message: "The source URL must be an https address." })
+        if (existing && origin.url === "https://typo.example/source" && origin.url !== s.secrets.get(id)?.url) return fail(fetchRefusal("http_404"))
         const base = existing ?? { ...source(revision), addedAt: now(), origin: { ...source(revision).origin, provider: { ...source(revision).origin.provider, title: "" } } }
         const host = () => new URL(origin.url ?? s.secrets.get(id)?.url).hostname
         next = { ...base, revision, id, name: stored(input.name) || base.origin.provider.title || host(), nameSet: input.name !== "" }
@@ -2002,7 +2244,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const target = s.slots.get(decodeURIComponent(recreate[1]))
       if (!target) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
       const needs = recreate[2] === "enable" ? "disabled" : "deleted"
-      if (target.unifi.client !== needs) return fail({ status: 422, kind: "validation", reason: needs === "disabled" ? "clientNotDisabled" : "clientPresent", message: needs === "disabled" ? "This slot's VPN Client isn't turned off in UniFi." : "This slot's VPN Client is still in UniFi." })
+      /* A proxy's or a forward's slot has no VPN Client in UniFi, so none to turn on or make again. */
+      if ((target.unifi?.client ?? "none") !== needs) return fail({ status: 422, kind: "validation", reason: needs === "disabled" ? "clientNotDisabled" : "clientPresent", message: needs === "disabled" ? "This slot's VPN Client isn't turned off in UniFi." : "This slot's VPN Client is still in UniFi." })
       s.slots.set(target.id, { ...target, unifi: { ...target.unifi, client: "present" } })
       emit("slot", { slot: target.id })
       return json(202, {})
@@ -2045,7 +2288,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const id = probe[1]
       if (!s.catalogue.some((l) => l.id === id)) return fail({ status: 404, kind: "validation", reason: "notTestable", message: "The core can't run that server, or it left its source." })
       const value = id === "l-ams" ? 111 : 222
-      return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at: now() })
+      const at = now()
+      /* As Go's: the answer comes once the server's record holds the pass, so the servers read right after show it online. */
+      s.lineages = s.lineages.map((l) => (l.id !== id ? l : {
+        ...l, health: { ...l.health, verdict: "succeeded", current: true, checkedAt: at, pingAt: at, lastOnlineAt: at, pingP50Ms: l.health.pingP50Ms ?? value, pingP95Ms: l.health.pingP95Ms ?? value },
+      }))
+      return json(200, { lineage: id, verdict: "succeeded", pingMs: value, newConnectionMs: value, at })
     }
     /* As Go's lists: a feed's URL read before the write that needs it, refused by why it failed, and holding what the read found. */
     /** What a URL holds as the fake reads it: a code a test seeds, a profile, a bundle, or one list. */
@@ -2199,10 +2447,17 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (l?.kind !== "feed") return listGone()
         /* As Go's: the read runs after the 202, and its outcome lands as the feed's next check. */
         setTimeout(() => {
-          const now_ = s.lists.get(l.id)
-          if (now_?.kind !== "feed") return
+          const current = s.lists.get(l.id)
+          if (current?.kind !== "feed") return
           const at = now()
-          s.lists.set(l.id, { ...now_, fetch: { ...now_.fetch, checkedAt: at, ...(now_.fetch.outcome !== "failed" && { updatedAt: at }) } })
+          // A successful re-read of the same feed resets its displayed age. Only new contents move updatedAt.
+          const fetch = { ...current.fetch, checkedAt: at }
+          if (fetch.outcome !== "failed") {
+            fetch.workedAt = at
+            fetch.outcome = fetch.updatedAt === null ? "ok" : "unchanged"
+            fetch.updatedAt ??= at
+          }
+          s.lists.set(l.id, { ...current, fetch })
           emit("list")
         }, 250)
         emit("list")
@@ -2276,7 +2531,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const out = {
         kind: dest.kind, normalized: dest.normalized,
         matchedSlices: allSlices().filter((sl) => destinationIn(dest, sl)).map(({ source, slice: name }) => ({ source, slice: name })),
-        routes: [...s.routes.values()].toSorted((a, b) => bytewise(a.id, b.id)).map((r) => ({ route: r.id, ...verdictOf(r.rules) })),
+        routes: [...s.routes.values()].toSorted((a, b) => bytewise(a.id, b.id)).map((r) => ({ route: r.id, revision: r.revision, ...verdictOf(r.rules) })),
       }
       if (draft === null) return json(200, out)
       const [unloadedRefs, faults] = [[], []]
@@ -2324,16 +2579,18 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         s.gateway = gatewayHost(host)
         refreshUsedBy()
       },
-      /** The gateway's own read changes: its tiers, the drop-in placed or gone, unifi-core restarted into its group. */
+      /** The gateway's own read changes: its tiers, its interfaces, the drop-in placed or gone, unifi-core restarted into its group. */
       changeHost(patch) {
         Object.assign(s.gateway, patch)
-        emit("gateway")
+        emit("host")
       },
-      /** The daemon's word of the Gateway services exit's row changes: `patch` over it as it stands. */
+      /** The daemon's word of the Gateway services slot's row changes: `patch` over it as it stands. */
       changeGateway(patch) {
         s.gateway.row = { ...s.gateway.row, ...patch }
-        emit("gateway")
+        emit("slot", { slot: GATEWAY })
       },
+      /** A proxy slot's password as stored, which no view holds, or undefined. */
+      password: (id) => s.passwords.get(id),
       /** Holds every GET of `rel` not yet answered until the release, which answers each as things then stand. Held here, where
        * the answer is made, a change made meanwhile is in no answer before the release, whenever the page sent its read. */
       holdReads(rel) {
@@ -2444,16 +2701,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (patch === null) {
           s.deletedAt.set(id, current.version)
           s.slots.delete(id)
-        } else s.slots.set(id, { ...current, ...patch, unifi: { ...current.unifi, name: patch.name ?? current.unifi.name }, version: current.version + 1 })
+        } else s.slots.set(id, { ...current, ...patch, ...unifiNamed(current, patch.name ?? current.unifi?.name), version: current.version + 1 })
         refreshUsedBy()
         if (announce) emit("slot", { slot: id })
         else s.revision++
       },
       /** Another writer changes a setting. */
-      changeSettings(patch) {
-        s.settings = { ...s.settings, ...patch, revision: s.settings.revision + 1 }
-        emit("settings")
-      },
+      changeSettings: (patch) => storeSettings(patch),
       /** A refresh changes the source's servers without moving its revision. `announce` false is one the page hasn't heard of. */
       refreshDocument(id, { addServer, announce = true } = {}) {
         const current = s.sources.get(id)

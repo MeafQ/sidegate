@@ -3,8 +3,8 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupCreate, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
-  SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
+  ActivityView, AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, CountrySource, GatewayEdit, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_LISTENERS, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, ResourcesView, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
+  SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdatePreferences, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
@@ -16,8 +16,8 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && !["enums.json", "limits.json"].includes(f)).map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, GatewayInput, GatewayView, GroupCreate, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, ReplacedEvent, RouteInput, RouteView, ServerPage, Session, SettingsView,
-  SlotEdit, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, UpdateView, View, VpnClients,
+  ActivityView, AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, GatewayEdit, GatewayInput, GatewayView, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, ReplacedEvent, ResourcesView, RouteInput, RouteView, ServerPage, Session, SettingsView,
+  SlotEdit, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, UpdatePreferences, UpdateView, View, VpnClients,
 }
 
 test("every sample parses with its schema and comes back whole", () => {
@@ -70,7 +70,7 @@ test("a route's default and rules never hold another route, though a slot's Exit
     assert.equal(schema.safeParse({ ...sample, default: nested }).success, false, `${name} refuses a nested default`)
     assert.equal(schema.safeParse({ ...sample, rules: sample.rules.map((r) => ({ ...r, exit: nested })) }).success, false, `${name} refuses a nested rule`)
   }
-  assert.equal(SlotInput.safeParse({ name: "TV", exit: nested }).success, true)
+  assert.equal(SlotInput.safeParse({ name: "TV", exit: nested, ingress: { kind: "vpnClient" } }).success, true)
 })
 
 test("every union arm has a sample", () => {
@@ -86,7 +86,7 @@ test("every union arm has a sample", () => {
   arms(within("RouteInput."), "kind", ["direct", "group", "all", "block"])
   arms(within("GroupView."), "kind", ["slot", "slotRevert", "route", "gateway"])
   arms(within("RouteView."), "kind", ["slot", "slotRevert"])
-  arms(within("SlotEdit."), "kind", ["rename", "setExit", "keep", "revertNow"])
+  arms(within("SlotEdit."), "kind", ["rename", "setExit", "keep", "revertNow", "setIngress"])
   arms(within("SourceView."), "kind", ["remote", "manual"])
   arms(within("MatchSourceView."), "kind", ["manual", "feed", "single", "geodat", "profile", "route"])
   arms(within("MatchSourceView."), "outcome", ["ok", "unchanged", "failed"])
@@ -120,7 +120,7 @@ test("a slot's edit is one arm with exactly its fields, and a timed switch holds
 
 test("every Go enum equals the schema's", () => {
   const enums = read("enums.json") as Record<string, string[]>
-  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, FailureCode, SliceFailureCode, DiagnosticCode, UpdateOutcome, UpdateReason, CheckFailure }
+  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, CountrySource, FailureCode, SliceFailureCode, DiagnosticCode, UpdateOutcome, UpdateReason, CheckFailure }
   assert.deepEqual(Object.keys(enums).filter((name) => name !== "RefusalReason").toSorted(), Object.keys(ours).toSorted())
   for (const [name, schema] of Object.entries(ours)) {
     assert.deepEqual([...schema.options].toSorted(), enums[name], `${name} differs between Go and schema.ts`)
@@ -129,6 +129,7 @@ test("every Go enum equals the schema's", () => {
 
 test("the page's caps and their words are Go's", () => {
   const limits = read("limits.json") as Record<string, number> & { holdSeconds: number[] }
+  assert.equal(MAX_LISTENERS, limits.maxListeners)
   assert.deepEqual([...HOLD_SECONDS], limits.holdSeconds, "a timed switch's lengths differ from Go's Holds")
   for (const seconds of limits.holdSeconds) assert.ok(SlotHold.safeParse({ seconds }).success, `a timed switch holds for ${seconds}s`)
   for (const hold of [{ seconds: "always" }, { seconds: 60 }, {}, { seconds: 3600, extra: 1 }]) assert.equal(SlotHold.safeParse(hold).success, false, `${JSON.stringify(hold)} is no timed switch`)

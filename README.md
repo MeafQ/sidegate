@@ -45,10 +45,14 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 1. Open `https://<gateway-ip>/sidegate/` and add a UniFi Network API key in **Settings**.
 2. Go to **Add → Source** to import a subscription or paste server links.
-3. Click **Add client** on the **Dashboard** and pick an exit or route.
+3. On the **Dashboard**, choose **Add connection → VPN Client** and pick an exit or route.
 4. Send devices or VLANs through that VPN Client in UniFi's **Policy Table**.
 
+In a root shell on the gateway, run `sidegate` to open the [interactive menu](docs/operate.md#recovery-in-debug) or `sidegate status` for a quick check.
+
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
+
+**Remote access:** sidegate has no relay of its own. Open `/sidegate/` over the site's existing private route, such as a VPN, and sign in to UniFi as usual. [Several sites, safe changes and a field check](docs/operate.md#remote-access).
 
 ---
 
@@ -103,6 +107,12 @@ Import subscription URLs or paste server links directly. Subscriptions refresh o
 
 ---
 
+### Live traffic
+
+On the gateway's Dashboard, open **Live traffic** beside **Add connection**. Filter by connection or search for a destination. Expand a row to see the current exit or test the destination against the current route. An IP test can differ from the original decision when Xray recognized a hostname.
+
+VPN Clients and UniFi OS show established TCP connections. LAN proxies and forwards also show UDP. The byte counts cover only open flows. Sidegate keeps no destination history.
+
 ### Events
 
 A log of recent failovers showing when traffic switched servers and why.
@@ -110,6 +120,10 @@ A log of recent failovers showing when traffic switched servers and why.
 <img src="docs/img/events.png" alt="Events page with an expanded failover entry" width="100%" />
 
 ---
+
+### LAN proxies and port forwards
+
+Point a desktop at an HTTP or SOCKS5 proxy, including SOCKS5 UDP, or forward TCP and UDP to a fixed destination. Each listener uses a LAN address and its own exit or route. Up to 32 listeners share no VPN Client capacity. [Setup and limits](docs/operate.md#lan-listeners).
 
 ### UniFi OS
 
@@ -119,6 +133,7 @@ A log of recent failovers showing when traffic switched servers and why.
       <p>Route traffic from the gateway itself — UniFi OS, Network, and optional apps like Protect or Drive — through any exit or route.</p>
       <ul>
         <li>Falls back to WAN if the exit is offline</li>
+        <li><a href="docs/operate.md#try-an-exit-for-5-minutes">Try an exit for 5 minutes</a>, then keep it or let it revert</li>
         <li>Local and LAN traffic stays direct</li>
       </ul>
     </td>
@@ -146,7 +161,7 @@ A log of recent failovers showing when traffic switched servers and why.
 - **No QUIC or ping through a VPN Client.** UDP/443 and ICMP are dropped on VPN Client slots; browsers fall back to TCP.
 - **Direct still passes through Xray.** A **Direct** exit leaves over WAN, but via the gateway's Xray, not around it.
 - **8 VPN Client limit.** Shared with UniFi's built-in cap (including disabled clients). The UniFi OS client doesn't count toward it.
-- **Major UniFi OS updates.** Normal updates keep sidegate running, but a major OS reset of `/etc/systemd/system` requires [re-registering](docs/operate.md#after-a-unifi-os-firmware-update) over SSH (config stays intact).
+- **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
 
 ---
 

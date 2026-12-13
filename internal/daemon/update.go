@@ -17,12 +17,16 @@ import (
 	"syscall"
 	"time"
 
+	"sidegate/internal/durable"
 	"sidegate/internal/fetch"
+	"sidegate/internal/lifecycle"
+	"sidegate/internal/version"
 )
 
 // The updater's files are update/ in the data dir. check.json is the last check, the daemon's alone.
 // attempt.json is the last attempt, which a launcher writes before it starts the job, and the job
-// alone after that. Both hold the lifecycle lock to write it. update/<attempt>/ is that attempt's:
+// alone after that. Each names the channel it was of: the stable releases, or with candidates the release
+// candidates too. A check of the other channel than the owner's reads as none. Both hold the lifecycle lock to write it. update/<attempt>/ is that attempt's:
 // outcome.json, how it ended, and staged/, which goes when its job does.
 func updateDir(dataDir string) string { return filepath.Join(dataDir, "update") }
 
@@ -45,7 +49,7 @@ const (
 	updateUnit     = "sidegate-update.service"
 	updateRunLimit = 20 * time.Minute
 	// How long systemd lets a stopped job end: its upgrade may have all of its rollback to run.
-	updateStopLimit = RollbackLimit + 3*time.Minute
+	updateStopLimit = lifecycle.RollbackLimit + 3*time.Minute
 	jobLockWait     = 5 * time.Minute
 	collectWait     = 3 * time.Second
 )
@@ -92,7 +96,8 @@ func (f updateFailure) Unwrap() error { return f.err }
 type updateAttempt struct {
 	Attempt      string    `json:"attempt"`
 	Version      string    `json:"version"`
-	Expect       string    `json:"expect"` // The release updated from.
+	Candidates   bool      `json:"candidates"` // The channel it was offered on, whose head the job reads.
+	Expect       string    `json:"expect"`     // The release updated from.
 	RestartsCore bool      `json:"restartsCore"`
 	At           time.Time `json:"at"`
 	Started      bool      `json:"started"`
@@ -115,7 +120,7 @@ func writeJSON(path string, value any) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(path, append(data, '\n'), 0o600)
+	return durable.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 // An attempt's id names its directory, so one that isn't an id of ours is no attempt.
@@ -201,9 +206,10 @@ type UpdateLast struct {
 	Message *string       `json:"message"`
 }
 
-// checkRecord is check.json. StartedAt is written before the fetch, so a check a restart cut short counts
-// as one. A failure keeps what was offered.
+// checkRecord is check.json, of one channel. StartedAt is written before the fetch, so a check a restart
+// cut short counts as one. A failure keeps what the channel offered.
 type checkRecord struct {
+	updateChannel
 	StartedAt time.Time     `json:"startedAt"`
 	At        *time.Time    `json:"at"`
 	Failure   *CheckFailure `json:"failure"`
@@ -231,15 +237,16 @@ func readUpdateFiles(dataDir string) updateFiles {
 	if a, _ := f.attempt(); a != nil {
 		f.endText = text(attemptOutcome(dataDir, a.Attempt))
 	}
-	_, err := os.Stat(JournalDir(dataDir))
+	_, err := os.Stat(lifecycle.JournalDir(dataDir))
 	f.journal = err == nil
 	return f
 }
 
-func (f updateFiles) check() checkRecord {
+// check is the last check of the channel: none, when the last was of the other one.
+func (f updateFiles) check(channel updateChannel) checkRecord {
 	var record checkRecord
-	if json.Unmarshal([]byte(f.checkText), &record) != nil {
-		return checkRecord{}
+	if json.Unmarshal([]byte(f.checkText), &record) != nil || record.updateChannel != channel {
+		return checkRecord{updateChannel: channel}
 	}
 	return record
 }
@@ -252,12 +259,13 @@ func (f updateFiles) attempt() (*updateAttempt, *updateEnd) {
 	return &a, parseEnd(f.endText)
 }
 
-// superseded says the last attempt found another release the latest than the one the check offers.
-func (f updateFiles) superseded() bool {
-	c := f.check()
+// superseded says the last attempt, of the channel, found another release its head than the one the
+// channel's check offers.
+func (f updateFiles) superseded(channel updateChannel) bool {
+	c := f.check(channel)
 	a, end := f.attempt()
-	return c.Found != nil && a != nil && end != nil && end.Reason != nil && *end.Reason == ReasonOfferChanged &&
-		a.Version == c.Found.Version && !c.StartedAt.After(a.At)
+	return c.Found != nil && a != nil && a.Candidates == channel.Candidates && end != nil && end.Reason != nil &&
+		*end.Reason == ReasonOfferChanged && a.Version == c.Found.Version && !c.StartedAt.After(a.At)
 }
 
 // due says an automatic check may fetch: none started in the last day, by a clock that hasn't gone back since.
@@ -278,16 +286,46 @@ type updater struct {
 	free      func(path string) (uint64, error)
 	now       func() time.Time
 	lockWait  time.Duration // How long a launch waits for another command's lock.
+	// selected reads the channel and its revision from one publication.
+	selected func() updateChannel
 
 	mu       sync.Mutex
-	fetching chan struct{} // Closed when the check that runs ends. Nil when none does.
+	fetching *checkRun // The check whose result check.json is to hold. Nil when none runs.
 	pressing sync.Mutex
+}
+
+// checkRun is a fetch of one channel's head. done closes when it ends, whether or not it was kept.
+type checkRun struct {
+	channel updateChannel
+	done    chan struct{}
+}
+
+// Since identifies the settings write that selected this channel. A switch
+// away and back must not revive a check or an in-flight fetch, even after restart.
+type updateChannel struct {
+	Candidates bool   `json:"candidates"`
+	Since      uint64 `json:"since"`
+}
+
+func (u *updater) channel() updateChannel {
+	if u.selected == nil {
+		return updateChannel{}
+	}
+	return u.selected()
+}
+
+// channelName is how the CLI and the job's log say a channel.
+func channelName(candidates bool) string {
+	if candidates {
+		return "the release candidates"
+	}
+	return "the stable releases"
 }
 
 // newUpdater checks and downloads over the direct WAN, and through exits when it gets no answer.
 func newUpdater(dataDir string, build Build, release *string, installer Installer, exits fetch.Exits) *updater {
 	return &updater{dataDir: dataDir, build: build, release: release, installer: installer, source: newReleaseSource(build.Releases, nil, exits),
-		lockPath: LifecycleLockPath, proc: "/proc", run: RunTool, free: freeSpace, now: time.Now, lockWait: 5 * time.Second}
+		lockPath: lifecycle.LockPath, proc: "/proc", run: RunTool, free: freeSpace, now: time.Now, lockWait: 5 * time.Second}
 }
 
 // updates says this build takes updates: it is a release, runs from releases/, and has its installer.
@@ -327,14 +365,17 @@ func (u *updater) steady(ctx context.Context, between func(updateFiles) error) (
 
 func filesAlone(updateFiles) error { return nil }
 
-// check asks the releases address for the latest release, unless an automatic one isn't due. Overlapping
-// checks are one fetch, which outlives a caller that gives up.
+// check asks the releases address for the head of the owner's channel, unless an automatic one isn't due.
+// Overlapping checks of a channel are one fetch, which outlives a caller that gives up. A check of the other
+// channel joins none: it starts its own, and the one it replaced keeps nothing.
 func (u *updater) check(ctx context.Context, auto bool) error {
 	u.mu.Lock()
-	if u.fetching == nil {
+	channel := u.channel()
+	run := u.fetching
+	if run == nil || run.channel != channel {
 		files, err := u.steady(ctx, filesAlone)
-		record := files.check()
-		if err != nil || auto && !record.due(u.now()) && !files.superseded() {
+		record := files.check(channel)
+		if err != nil || auto && !record.due(u.now()) && !files.superseded(channel) {
 			u.mu.Unlock()
 			return err
 		}
@@ -347,21 +388,21 @@ func (u *updater) check(ctx context.Context, auto bool) error {
 			u.mu.Unlock()
 			return err
 		}
-		u.fetching = make(chan struct{})
-		go u.fetch(record)
+		run = &checkRun{channel: channel, done: make(chan struct{})}
+		u.fetching = run
+		go u.fetch(run, record)
 	}
-	done := u.fetching
 	u.mu.Unlock()
 	select {
-	case <-done:
+	case <-run.done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func (u *updater) fetch(record checkRecord) {
-	m, err := u.source.latest(context.Background())
+func (u *updater) fetch(run *checkRun, record checkRecord) {
+	m, err := u.source.latest(context.Background(), run.channel.Candidates)
 	at := u.now()
 	record.At, record.Failure = &at, nil
 	if err != nil {
@@ -373,26 +414,31 @@ func (u *updater) fetch(record checkRecord) {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	defer close(run.done)
+	if u.fetching != run {
+		return // A check of the other channel has check.json now.
+	}
+	u.fetching = nil
 	if err := writeJSON(checkFile(u.dataDir), record); err != nil {
 		log.Printf("the check for a newer release isn't kept: %v", err)
 	}
-	close(u.fetching)
-	u.fetching = nil
 }
 
-// offer is what the last check offers over the build that runs.
-func (u *updater) offer(ctx context.Context, files updateFiles) *UpdateOffer {
-	found := files.check().Found
-	if found == nil || files.superseded() {
+// offer is what the channel's last check offers over the build that runs.
+func (u *updater) offer(ctx context.Context, files updateFiles, channel updateChannel) *UpdateOffer {
+	found := files.check(channel).Found
+	if found == nil || files.superseded(channel) {
 		return nil
 	}
-	return u.offerOf(ctx, found.Version, found.Core)
+	return u.offerOf(ctx, found.Version, found.Core, channel.Candidates)
 }
 
-func (u *updater) offerOf(ctx context.Context, version, core string) *UpdateOffer {
+// offerOf is the channel's head, when it is newer than the build that runs: an update never goes back, and
+// a release candidate's own release is newer than it.
+func (u *updater) offerOf(ctx context.Context, tag, core string, candidates bool) *UpdateOffer {
 	running, _ := u.build.release()
-	next, ok := parseReleaseVersion(version)
-	if !ok || !next.above(running) {
+	next, ok := version.Parse(tag)
+	if !ok || next.Candidate() && !candidates || next.Compare(running) <= 0 {
 		return nil
 	}
 	restarts, err := u.restartsCore(ctx, core)
@@ -401,7 +447,7 @@ func (u *updater) offerOf(ctx context.Context, version, core string) *UpdateOffe
 		log.Printf("whether an update restarts the core: %v", err)
 		restarts = true
 	}
-	return &UpdateOffer{Version: version, RestartsCore: restarts, Notes: u.build.Releases + "/tag/" + version}
+	return &UpdateOffer{Version: tag, RestartsCore: restarts, Notes: u.build.Releases + "/tag/" + tag}
 }
 
 // restartsCore is the upgrade's own answer for a release with this core.
@@ -411,8 +457,13 @@ func (u *updater) restartsCore(ctx context.Context, core string) (bool, error) {
 
 var saysCore = map[bool]string{true: "restarts the core", false: "keeps the core running"}
 
-// view is what api/update answers. Its error is systemd's: nothing says whether an update runs.
-func (u *updater) view(ctx context.Context) (UpdateView, error) {
+// view is what api/update answers, of the owner's channel. Its error is systemd's: nothing says whether an
+// update runs.
+func (u *updater) view(ctx context.Context) (UpdateView, error) { return u.viewOf(ctx, u.channel()) }
+
+// viewOf reads the check and its offer of one channel. The update that runs and the last that ended are the
+// gateway's, whichever channel offered them.
+func (u *updater) viewOf(ctx context.Context, channel updateChannel) (UpdateView, error) {
 	view := UpdateView{Version: u.build.Version, Releases: u.updates()}
 	if !view.Releases {
 		return view, nil
@@ -423,14 +474,14 @@ func (u *updater) view(ctx context.Context) (UpdateView, error) {
 	files, err := u.steady(ctx, func(files updateFiles) (err error) {
 		running, err = u.running(ctx, files)
 		if err == nil {
-			view.Offer = u.offer(ctx, files)
+			view.Offer = u.offer(ctx, files, channel)
 		}
 		return err
 	})
 	if err != nil {
 		return view, err
 	}
-	record := files.check()
+	record := files.check(channel)
 	view.Check = UpdateCheck{At: record.At, Failure: record.Failure}
 	a, end := files.attempt()
 	switch {
@@ -451,7 +502,7 @@ func (u *updater) running(ctx context.Context, files updateFiles) (bool, error) 
 	launching := false
 	if a, end := files.attempt(); a != nil && !a.Started && end == nil {
 		var err error
-		if launching, err = lifecycleHeld(u.lockPath); err != nil {
+		if launching, err = lifecycle.Held(u.lockPath); err != nil {
 			return false, err
 		}
 	}
@@ -496,13 +547,14 @@ func (u *updater) job(ctx context.Context) (jobState, error) {
 
 var errUpdateRunning = errors.New("an update is running")
 
-// launch starts an update of this release to version as a systemd job, which outlives the daemon it
-// restarts. It persists the attempt before the job can run, so neither a daemon's restart nor a job that
-// never starts loses it, and holds the lifecycle lock over both, so nothing comes between them: the job
+// launch starts an update of this release to version, the head of the candidates' channel, as a systemd
+// job, which outlives the daemon it restarts. It persists the attempt, and its channel, before the job can
+// run, so neither a daemon's restart nor a job that never starts loses it, and a toggle after it doesn't
+// change what the job reads. It holds the lifecycle lock over both, so nothing comes between them: the job
 // waits for that lock. It answers with the attempt's id. A job that didn't start is an attempt that says so.
-func (u *updater) launch(ctx context.Context, version string, restartsCore bool) (string, error) {
-	lock, err := WaitLifecycle(ctx, u.lockPath, u.lockWait)
-	if errors.Is(err, ErrLifecycleBusy) {
+func (u *updater) launch(ctx context.Context, version string, restartsCore, candidates bool) (string, error) {
+	lock, err := lifecycle.Wait(ctx, u.lockPath, u.lockWait)
+	if errors.Is(err, lifecycle.ErrBusy) {
 		if job, jerr := u.job(ctx); jerr == nil && job == jobRunning {
 			return "", errUpdateRunning
 		}
@@ -510,7 +562,7 @@ func (u *updater) launch(ctx context.Context, version string, restartsCore bool)
 	if err != nil {
 		return "", err
 	}
-	defer DropLifecycle(lock, u.lockPath)
+	defer lifecycle.Drop(lock, u.lockPath)
 	job, err := u.job(ctx)
 	for until := time.Now().Add(collectWait); err == nil && job == jobEnded && time.Now().Before(until); job, err = u.job(ctx) {
 		time.Sleep(100 * time.Millisecond)
@@ -525,7 +577,7 @@ func (u *updater) launch(ctx context.Context, version string, restartsCore bool)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
-	a := updateAttempt{Attempt: hex.EncodeToString(raw), Version: version, Expect: *u.release, RestartsCore: restartsCore, At: u.now()}
+	a := updateAttempt{Attempt: hex.EncodeToString(raw), Version: version, Candidates: candidates, Expect: *u.release, RestartsCore: restartsCore, At: u.now()}
 	if err := os.MkdirAll(attemptStaged(u.dataDir, a.Attempt), 0o700); err != nil {
 		return "", err
 	}
@@ -533,7 +585,7 @@ func (u *updater) launch(ctx context.Context, version string, restartsCore bool)
 		return "", err
 	}
 	dropAttempts(u.dataDir, a.Attempt)
-	binary := filepath.Join(ReleaseDir(u.dataDir, a.Expect), BinaryName)
+	binary := filepath.Join(lifecycle.ReleaseDir(u.dataDir, a.Expect), lifecycle.BinaryName)
 	if _, err := u.run(ctx, "systemd-run", jobLine(u.dataDir, binary, a.Attempt)...); err != nil {
 		if job, jerr := u.job(context.WithoutCancel(ctx)); jerr != nil || job == jobRunning {
 			return a.Attempt, jerr
@@ -567,19 +619,21 @@ func jobLine(dataDir, binary, attempt string) []string {
 	return []string{"--unit=" + strings.TrimSuffix(updateUnit, ".service"), "--collect", "--no-block", "--quiet",
 		"-p", "RuntimeMaxSec=" + seconds(updateRunLimit), "-p", "TimeoutStopSec=" + seconds(updateStopLimit),
 		"-p", "ExecStopPost=-/bin/rm -rf " + word(arg(attemptStaged(dataDir, attempt))),
-		"-p", "ExecStopPost=-" + word(journalBinary(dataDir)) + " settle-update --data-dir " + word(arg(dataDir)),
+		"-p", "ExecStopPost=-" + word(lifecycle.JournalBinary(dataDir)) + " settle-update --data-dir " + word(arg(dataDir)),
 		"--", binary, "apply-update", "--data-dir", arg(dataDir), "--attempt", attempt}
 }
 
-// press starts the update the owner confirmed, as the last check offers it. One that runs already is the
-// answer, so two presses are one update.
+// press starts the update the owner confirmed, as the last check of their channel offers it. One that runs
+// already is the answer, so two presses are one update. A press that meets a toggle of the channel starts
+// nothing, and the job it does start reads the head of the channel it was offered on.
 func (u *updater) press(ctx context.Context, version string, restartsCore bool) (*UpdateView, *Answer) {
 	if !u.updates() {
 		return nil, noReleases()
 	}
 	u.pressing.Lock()
 	defer u.pressing.Unlock()
-	view, err := u.view(ctx)
+	channel := u.channel()
+	view, err := u.viewOf(ctx, channel)
 	if err != nil {
 		log.Printf("update: %v", err)
 		return nil, unavailable()
@@ -589,13 +643,13 @@ func (u *updater) press(ctx context.Context, version string, restartsCore bool) 
 		return &view, nil
 	case offer == nil:
 		return nil, invalid(RefusedNothingNewer, "No newer release is offered.")
-	case offer.Version != version || offer.RestartsCore != restartsCore:
+	case offer.Version != version || offer.RestartsCore != restartsCore || u.channel() != channel:
 		return nil, invalid(RefusedOfferChanged, "That isn't what is offered now.")
 	}
 	// A press the owner left still starts whole, or not at all.
-	_, err = u.launch(context.WithoutCancel(ctx), version, restartsCore)
+	_, err = u.launch(context.WithoutCancel(ctx), version, restartsCore, channel.Candidates)
 	switch {
-	case errors.Is(err, ErrLifecycleBusy):
+	case errors.Is(err, lifecycle.ErrBusy):
 		return nil, webRefusal(http.StatusConflict, string(KindCapacity), RefusedLifecycle, "Another install, upgrade or uninstall is running.")
 	case err != nil && !errors.Is(err, errUpdateRunning):
 		log.Printf("update to %s: %v", version, err)

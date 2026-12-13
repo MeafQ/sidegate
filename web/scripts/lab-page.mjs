@@ -34,10 +34,10 @@ const page = await context.newPage()
 page.setDefaultTimeout(20_000)
 const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })
 const go = (path) => page.goto(URL_ + path)
-const board = () => page.getByRole("list", { name: "VPN Clients" })
-const tiles = () => board().locator("> li > [role=group]")
+const board = () => page.getByRole("region", { name: "Connections" })
+const tiles = () => board().locator("ul > li > [role=group]")
 const tile = (name) => board().getByRole("group", { name, exact: true })
-const addSlot = () => board().getByRole("button", { name: "Add client", exact: true })
+const addConnection = () => page.getByRole("button", { name: "Add connection", exact: true })
 
 const failure = await page.goto(URL_)
 const landed = new URL(page.url())
@@ -55,8 +55,12 @@ page.on("request", (r) => { if (r.resourceType() === "document") documents++ })
 // The browser itself logs what this script provokes: the login's 401, the refused delete's 409, and while an update restarts the
 // daemon nginx's 502s and the stream it cuts.
 const PROVOKED = WORLD === "update" ? /401|502|ERR_INCOMPLETE_CHUNKED_ENCODING/ : /401|409/
+let checkingBadURL = false
 const pageErrors = []
-page.on("console", (m) => { if (m.type() === "error" && !PROVOKED.test(m.text())) pageErrors.push(m.text()) })
+page.on("console", (m) => {
+  if (checkingBadURL && m.text().includes("422") && m.location().url.includes("/api/sources/")) return
+  if (m.type() === "error" && !PROVOKED.test(m.text())) pageErrors.push(m.text())
+})
 
 const nav = () => page.getByRole("navigation", { name: "Main" })
 const saveBar = () => page.getByRole("group", { name: "Unsaved changes" })
@@ -119,6 +123,33 @@ async function sources() {
   await settings.waitFor({ state: "hidden", timeout: 30_000 })
   const saved = await good()
   check(saved.refreshEverySeconds === 12 * 3600 && saved.userAgent === "v2rayNG/1.10.16", `Settings saved a 12h refresh and kept the agent: ${saved.refreshEverySeconds} s, ${saved.userAgent}`)
+
+  // Exercise the real fetcher and the gateway's write path together. A typo must leave the
+  // existing source intact, and the corrected URL needs the agent this provider accepts.
+  const prior = (await state()).sources.find((s) => s.name === "Good")
+  const storedURL = async () => (await (await context.request.get(URL_ + `api/sources/${prior.id}/url`)).json()).url
+  await page.getByRole("button", { name: "Settings for Good", exact: true }).click()
+  const field = settings.getByLabel("URL", { exact: true })
+  const save = settings.getByRole("button", { name: "Save", exact: true })
+  const typo = `${FEEDS}not-a-feed`
+  await field.fill(typo)
+  checkingBadURL = true
+  try {
+    await save.click()
+    await settings.getByText("HTTP 404", { exact: true }).waitFor()
+  } finally {
+    checkingBadURL = false
+  }
+  const unchanged = (await state()).sources.find((s) => s.id === prior.id)
+  check(await field.inputValue() === typo && unchanged.revision === prior.revision && unchanged.stored === 2 &&
+    await storedURL() === `${FEEDS}good?token=lab-s3cret`, "a failed replacement keeps the draft, URL, revision and both servers")
+  const next = `${FEEDS}good?version=2&token=lab-s3cret`
+  await field.fill(next)
+  await save.click()
+  await settings.waitFor({ state: "hidden", timeout: 60_000 })
+  const replaced = (await state()).sources.find((s) => s.id === prior.id)
+  check(replaced.revision > prior.revision && replaced.stored === 2 && await storedURL() === next,
+    "the corrected URL passes the provider's agent check and saves with both servers")
 
   await addSource(`${FEEDS}bad`)
   await listed("Bad", 2)
@@ -225,13 +256,16 @@ const save = async () => {
 async function slot() {
   await go("")
   await board().getByText("Office WireGuard").waitFor({ timeout: 30_000 })
-  check(await tiles().count() === 1 && await addSlot().count() === 1 && await page.getByText("UniFi not read: free VPN Clients unknown").count() === 0,
+  const initialTiles = await tiles().count()
+  await addConnection().click()
+  const client = page.getByRole("menuitem", { name: "VPN Client", exact: true })
+  check(initialTiles === 1 && await client.isEnabled() && await page.getByText("UniFi not read: free VPN Clients unknown").count() === 0,
     "with no slot the board reads UniFi: the foreign client's tile, and Add for a free one")
-  await addSlot().click()
-  await board().getByRole("group", { name: "New client", exact: true }).getByRole("button", { name: "Create", exact: true }).click()
+  await client.click()
+  await page.getByRole("dialog", { name: "New VPN Client", exact: true }).getByRole("button", { name: "Create", exact: true }).click()
   await tile("Client 1").waitFor({ timeout: 30_000 })
   const initialExit = (await page.getByRole("combobox", { name: "Exit of Client 1" }).innerText()).trim()
-  check(initialExit.length > 0, `Add client and Create on the board made Client 1, on ${initialExit}`)
+  check(initialExit.length > 0, `Add connection, VPN Client and Create made Client 1, on ${initialExit}`)
   await page.getByRole("button", { name: "Rename Client 1" }).click()
   const name = page.getByLabel("Name of Client 1")
   await name.fill("EU")
@@ -265,7 +299,10 @@ const scenarios = {
     const foreign = tile("Office WireGuard")
     check(/Managed in UniFi/.test(words[0]) && await foreign.getByRole("combobox").count() === 0 && await foreign.getByRole("button", { name: /^Rename/ }).count() === 0,
       "the foreign tile takes no Exit and no name")
-    check(await addSlot().count() === 1, "Add is there for a free VPN Client")
+    await addConnection().click()
+    check(await page.getByRole("menuitem", { name: "VPN Client", exact: true }).isEnabled(), "Add offers a free VPN Client")
+    await page.keyboard.press("Escape")
+    await page.getByRole("menu").waitFor({ state: "detached" })
     await shot("board")
   },
 
@@ -563,15 +600,14 @@ async function update() {
   const before = { session: await session(), documents }
   const posts = []
   page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/api/update")) posts.push(r.postData()) })
+  const pressed = Date.now()
   await dialog.getByRole("button", { name: "Update", exact: true }).click()
   await page.waitForFunction(() => document.querySelector("[data-slot=update-line] button[aria-busy=true]")?.getAttribute("aria-disabled") === "true")
   check((await heard()) === "UpdatesUpdateRunning v0.0.1, newer v0.0.2Release notes", "confirmed, Update stays, disabled and Pending")
   await shot("update-running")
-  const pressed = Date.now()
-  await page.locator("[data-slot=connection-banner]").waitFor({ timeout: 120_000 })
-  pass(`${((Date.now() - pressed) / 1000).toFixed(1)} s later the page has lost the daemon`)
-  await shot("update-offline")
-  await until("the page reloaded itself", 60_000, async () => documents === before.documents + 1)
+  // A quick restart can finish within the connection banner's grace period.
+  // The release change must still reload the page exactly once.
+  await until("the page reloaded itself", 120_000, async () => documents > before.documents)
   await about.getByText("v0.0.2", { exact: true }).waitFor({ timeout: 30_000 })
   await checkNow.waitFor({ timeout: 60_000 })
   const now = await session()

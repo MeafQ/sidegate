@@ -1,22 +1,29 @@
 name: release
 on:
   push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+    # A stable release, vX.Y.Z, or a release candidate, vX.Y.Z-rc.N.
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+"]
+  # Run workflow on main points the rc channel again, and nothing else: after a release is withdrawn, or
+  # when a channel job failed and can't be re-run. It takes no input, so it can't name a version.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   checks:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
   release:
     needs: checks
+    if: github.event_name == 'push'
     permissions:
       contents: write
     # arm64, so release-files.sh can run the bundle's own sidegated and read what it says.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    # One tag's run at a time, so each decides Latest against what is already published.
+    # One tag's run at a time, so each decides Latest, and whether a candidate's stable release is out,
+    # against what is already published.
     concurrency:
       group: release
       cancel-in-progress: false
@@ -25,15 +32,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A malformed tag, or one already published, stops here, before anything is built.
+      # A malformed tag, one already published, or a candidate whose stable release is, stops here, before anything is built.
       - name: The tag is a new release version
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: scripts/release-latest.sh "$TAG" >/dev/null
-      - name: The tag is on main
-        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      # A stable release from main; a candidate from main or its vX.Y branch.
+      - name: The tag is on its branch
+        env:
+          TAG: ${{ github.ref_name }}
+        run: scripts/release-branch.sh "$TAG" "$GITHUB_SHA"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
@@ -58,7 +68,44 @@ jobs:
           if [ "$(gh release view "$TAG" --json isDraft -q .isDraft 2>/dev/null)" = true ]; then
             gh release delete "$TAG" --yes
           fi
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" \
+          # A candidate is a prerelease, and release-latest.sh never makes it Latest.
+          case $TAG in *-rc.*) prerelease=true ;; *) prerelease=false ;; esac
+          gh release create "$TAG" --draft --verify-tag --prerelease="$prerelease" --title "$TAG" \
             --notes-file dist/release/NOTES.md dist/release/files/*
           latest=$(scripts/release-latest.sh "$TAG")
-          gh release edit "$TAG" --draft=false --latest="$latest"
+          gh release edit "$TAG" --draft=false --prerelease="$prerelease" --latest="$latest"
+  # Points the rc branch at the highest published release, this one or another. A job of its
+  # own, so a failed run's Re-run failed jobs runs it alone, and any later run puts it right too. A tag's run
+  # reaches it only once its release is published; Run workflow reaches it alone, with checks and release skipped.
+  channel:
+    needs: release
+    if: ${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One at a time, each reading what is published when it starts. A newer run's waiting job replaces
+    # an older one's, which is fine: the newer reads at least as much.
+    concurrency:
+      group: release-channel
+      cancel-in-progress: false
+    steps:
+      # Run workflow from main alone, so the scripts that run are main's.
+      - name: Run workflow is from main
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != refs/heads/main ]; then
+            echo "Run workflow from main, not $REF: it runs that branch's scripts" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Point the rc channel at the highest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+        run: scripts/release-channel.sh

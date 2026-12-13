@@ -1,5 +1,6 @@
 {
   "analyticsRetentionDays": 30,
   "checkForUpdates": true,
+  "releaseCandidates": false,
   "revision": 1
 }

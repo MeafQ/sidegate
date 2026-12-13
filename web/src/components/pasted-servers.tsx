@@ -23,7 +23,8 @@ import { counted } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { serverTextRead, useServerIndex, useView } from "@/lib/queries"
 import type { ServerView, SourceView, View } from "@/lib/schema"
-import { removalReach } from "@/lib/slots"
+import { losesGatewayServer, removalReach } from "@/lib/slots"
+import { ToneNote } from "@/components/status"
 import { readSourceText } from "@/lib/source-text"
 import { refusalWords } from "@/lib/troubles"
 import { isPending, noAnswer, useControl, useForm } from "@/lib/use-write"
@@ -159,6 +160,7 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
   const view = useView()
   const servers = useServerIndex()
   const reach = removalReach(view.data, servers, server.id)
+  const losesServer = reach.pinned.length === 0 && losesGatewayServer(view.data, servers, (s) => s.id === server.id)
   const [asked, setAsked] = useState(false)
   const [pressedAt, setPressedAt] = useState<number | null>(null)
   const landed = pressedAt !== null && remove.landings > pressedAt
@@ -185,7 +187,8 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="[overflow-wrap:anywhere]">{t("source.removeServerTitle", { name: server.label })}</AlertDialogTitle>
-          <AlertDialogDescription>{removalWords(source, reach)}</AlertDialogDescription>
+          <AlertDialogDescription>{losesServer ? t("source.removeServerGoes", { source: source.name }) : removalWords(source, reach)}</AlertDialogDescription>
+          {losesServer && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
           {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
           {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
         </AlertDialogHeader>

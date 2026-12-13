@@ -58,6 +58,8 @@ func wireRig(t *testing.T) *rig {
 	if _, err := r.take(PutGateway{Enabled: true, Exit: &hostExit, Scope: &hostScope}); err != nil {
 		t.Fatal(err)
 	}
+	r.c.hostname = "gateway"
+	r.c.lans = []LANView{{"br0", "192.168.1.1", "192.168.1.0/24"}}
 	r.c.host = hostInspection{hostUnits: hostUnits{available: domain.HostScope{Protect: true, Access: true}, core: true}, placed: true, loaded: true}
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20), r.probe("d", domain.Failed, 0))
 	r.reportApplied("block")
@@ -99,6 +101,16 @@ func wireSamples(t *testing.T) map[string]any {
 	for _, s := range view.Slots {
 		samples["SlotView."+string(s.ID)] = s
 	}
+	for _, fixture := range []struct{ id, config string }{{"proxy", deskProxy}, {"forward", gameForward}} {
+		var in ingressInput
+		if err := json.Unmarshal([]byte(fixture.config), &in); err != nil {
+			t.Fatal(err)
+		}
+		samples["SlotInput."+fixture.id] = SlotInputDTO{Ingress: in, Name: fixture.id, Exit: ExitDTO{Kind: "direct"}}
+		samples["SlotEdit."+fixture.id] = SlotEditDTO{Kind: "setIngress", Ingress: &in}
+		slot := slotAnswered(t, r.putSlotBody(domain.SlotID(fixture.id), "sample-"+fixture.id, creates, listenerBody(fixture.id, fixture.config)))
+		samples["SlotView."+fixture.id] = slot
+	}
 	for _, g := range view.Groups {
 		samples["GroupView."+string(g.ID)] = g
 	}
@@ -111,10 +123,12 @@ func wireSamples(t *testing.T) map[string]any {
 	for _, b := range view.BuiltIns {
 		samples["BuiltInExitView."+string(b.ID)] = b
 	}
-	samples["GatewayView.on"] = view.Gateway
+	gatewayRow, enabled := r.c.gateway()
+	samples["GatewayView.on"] = r.c.gatewayView(gatewayRow, enabled, r.c.host, r.c.state.owners, r.c.reportOf(hostSlotID), view.GeneratedAt, r.c.world)
 	samples["GatewayView.off"] = GatewayView{Available: HostScopeDTO{Protect: true, Talk: true}, OSStatus: osInactive}
 	samples["GatewayInput.on"] = GatewayInputDTO{Enabled: ptr(true), Exit: &ExitDTO{Kind: "group", Group: "mine"}, Scope: &HostScopeDTO{Protect: true, Drive: true}}
 	samples["GatewayInput.off"] = GatewayInputDTO{Enabled: ptr(false)}
+	samples["GatewayEdit.trial"] = SlotEditDTO{Kind: "tryExit", Exit: &ExitDTO{Kind: "direct"}}
 
 	ms := func(n int) *time.Duration {
 		d := time.Duration(n) * time.Millisecond
@@ -259,6 +273,16 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["ProbeResult.ok"] = ProbeResult{Lineage: "a", Verdict: "succeeded", PingMs: millis(ms(5)), NewConnectionMs: millis(ms(9)), At: at}
 	samples["ProbeResult.failed"] = ProbeResult{Lineage: "a", Verdict: "failed", At: at}
 	samples["SettingsView.defaults"] = SettingsView{Settings: DefaultSettings(), Revision: 1}
+	cpu, coreCPU, rss, coreRSS, uptime, mem, free := 1.4, 0.3, uint64(37_548_032), uint64(28_413_952), uint64(18_240), uint64(3_221_225_472), uint64(12_456_789_012)
+	storage := StorageResources{StateDBBytes: 5_749_728, MetricsDBBytes: 1_922_136, DataDirBytes: 81_920_000, DiskFreeBytes: &free}
+	samples["ResourcesView.running"] = ResourcesView{Daemon: ProcessResources{Running: true, CPUPercent: &cpu, RSSBytes: &rss, UptimeSeconds: &uptime},
+		Core: ProcessResources{Running: true, CPUPercent: &coreCPU, RSSBytes: &coreRSS, UptimeSeconds: &uptime}, Host: HostResources{CPUs: 4, MemTotalBytes: &mem}, Storage: storage}
+	upload, download := uint64(123), uint64(456)
+	samples["ActivityView.open"] = ActivityView{TCPAvailable: true, Total: 2, Items: []ActivityItem{
+		{Slot: "serving", Network: "tcp", Destination: "192.0.2.5:443", Flows: 2, Up: &upload, Down: &download},
+		{Slot: "proxy", Network: "udp", Destination: "example.org:443", Flows: 1},
+	}}
+	samples["ResourcesView.first"] = ResourcesView{Daemon: ProcessResources{Running: true}, Host: HostResources{CPUs: 1}, Storage: StorageResources{DataDirBytes: 4096}}
 	release := "0123456789ab"
 	noStart, unreachable, message := ReasonNoStart, CheckUnreachable, "the update didn't start"
 	offer := &UpdateOffer{Version: "v0.2.0", Notes: "https://example.test/OWNER/sidegate/releases/tag/v0.2.0"}
@@ -291,13 +315,13 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["VpnClients.unknown"] = vpnClientsDTO()
 	samples["VpnClients.known"] = VpnClients{Known: true, Limit: 8, Foreign: []ForeignClientDTO{{ID: "n", Name: "Theirs", Enabled: true}}}
 
-	samples["SlotInput.group"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}}
-	samples["SlotInput.server"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}}
-	samples["SlotInput.source"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "source", Source: "s"}}
-	samples["SlotInput.route"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "route", Route: "sr-split"}}
-	samples["SlotInput.direct"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "direct"}}
-	samples["SlotInput.block"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "block"}}
-	samples["SlotInput.all"] = SlotInputDTO{Name: "S", Exit: ExitDTO{Kind: "all"}}
+	samples["SlotInput.group"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}}
+	samples["SlotInput.server"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}}
+	samples["SlotInput.source"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "source", Source: "s"}}
+	samples["SlotInput.route"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "route", Route: "sr-split"}}
+	samples["SlotInput.direct"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "direct"}}
+	samples["SlotInput.block"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "block"}}
+	samples["SlotInput.all"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "all"}}
 	samples["RouteInput.rules"] = RouteInputDTO{Name: "Home", Default: ExitDTO{Kind: "direct"}, Rules: []RouteRuleInputDTO{
 		{ID: "r1", Inline: []string{}, Refs: []SliceRefDTO{{Source: "streaming"}}, Exit: ExitDTO{Kind: "group", Group: "mine"}},
 		{Inline: []string{"Tracker.Example", "192.0.2.0/24"}, Refs: []SliceRefDTO{{Source: "bundle", Slice: "netflix"}, {Source: "bundle", Slice: "youtube"}}, Exit: ExitDTO{Kind: "all"}},
@@ -309,10 +333,13 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["MatchSourceInput.keepURL"] = MatchSourceInputDTO{Kind: "feed", Name: "Ads", Paused: &paused}
 	samples["MatchInput.draft"] = MatchInputDTO{Query: "www.video.example", Draft: &MatchDraftDTO{Rules: []MatchDraftRuleDTO{{ID: "r1", Inline: []string{"video.example"}, Refs: []SliceRefDTO{{Source: "streaming"}}}}}}
 	samples["GroupInput.rule"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{"s"}}, Countries: AmongDTO[string]{Not: true, Values: []string{"DE"}},
-		Protocols: AmongDTO[string]{Values: []string{"vless"}}, Include: "a", Exclude: "b", Box: boxDTO(domain.BoxUnticked)}}
+		Protocols: AmongDTO[string]{Values: []string{"vless"}}, Include: "a", Exclude: "b", Box: boxDTO(domain.BoxUnticked)}, Ticked: []domain.LineageID{"a"}}
 	samples["GroupInput.list"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{}}, Countries: AmongDTO[string]{Values: []string{}},
-		Protocols: AmongDTO[string]{Values: []string{}}, Box: boxDTO(domain.BoxTicked)}}
-	samples["GroupCreate.picked"] = GroupCreateDTO{GroupInputDTO: samples["GroupInput.list"].(GroupInputDTO), Ticked: []domain.LineageID{"a", "b"}}
+		Protocols: AmongDTO[string]{Values: []string{}}, Box: boxDTO(domain.BoxTicked)}, Ticked: []domain.LineageID{"a", "b"}}
+	samples["GroupInput.none"] = GroupInputDTO{Name: "G", Members: MembersDTO{Sources: AmongDTO[domain.SourceID]{Values: []domain.SourceID{"s"}}, Countries: AmongDTO[string]{Values: []string{}},
+		Protocols: AmongDTO[string]{Values: []string{}}}, Ticked: []domain.LineageID{}}
+	samples["UpdatePreferences.both"] = UpdatePreferencesDTO{CheckForUpdates: ptr(true), ReleaseCandidates: ptr(true)}
+	samples["UpdatePreferences.neither"] = UpdatePreferencesDTO{CheckForUpdates: ptr(false), ReleaseCandidates: ptr(false)}
 	living := "Living room"
 	samples["SlotEdit.rename"] = SlotEditDTO{Kind: "rename", Name: &living}
 	samples["SlotEdit.setExitPermanent"] = SlotEditDTO{Kind: "setExit", Exit: &ExitDTO{Kind: "group", Group: "mine"}, Duration: &HoldDTO{}}
@@ -406,7 +433,7 @@ func wireEnums(t *testing.T) map[string][]string {
 	sliceFailures := []string{string(rulelist.FailMissingTag), string(rulelist.FailMissingUpstream), string(fetch.FailNoUsableEntries), string(fetch.FailTooManyEntries)}
 	slices.Sort(sliceFailures)
 	return map[string][]string{"DownReason": names(downNames), "SwitchReason": names(reasonNames), "SignalKind": names(kindNames),
-		"Verdict": names(verdictNames), "RuntimePhase": names(phaseNames), "UDPState": names(udpNames),
+		"Verdict": names(verdictNames), "RuntimePhase": names(phaseNames), "UDPState": names(udpNames), "CountrySource": names(countrySources),
 		"FailureCode": failures, "SliceFailureCode": sliceFailures, "DiagnosticCode": constsOf(t, "../catalogue", "DiagnosticCode"),
 		"RefusalReason": constsOf(t, ".", "Reason"),
 		"UpdateOutcome": constsOf(t, ".", "UpdateOutcome"), "UpdateReason": constsOf(t, ".", "UpdateReason"), "CheckFailure": constsOf(t, ".", "CheckFailure")}
@@ -419,12 +446,12 @@ func wireLimits() map[string]any {
 		holds[i] = int64(d / time.Second)
 	}
 	return map[string]any{
-		"maxNameLength": domain.MaxNameLength,
-		"maxRules":      domain.MaxRules, "maxInlineEntries": domain.MaxInline, "maxInlineBytes": domain.MaxInlineBytes, "maxRefs": domain.MaxRefs,
+		"maxNameLength": domain.MaxNameLength, "maxListeners": domain.MaxListeners,
+		"maxRules": domain.MaxRules, "maxInlineEntries": domain.MaxInline, "maxInlineBytes": domain.MaxInlineBytes, "maxRefs": domain.MaxRefs,
 		"maxTotalRuleEntries": MaxTotalRuleEntries, "maxTotalRuleBytes": MaxTotalRuleBytes,
 		"maxRuleEntries": rulelist.MaxEntries, "maxManualRuleBytes": rulelist.MaxManualBytes,
 		"minRefreshSeconds": int64(fetch.MinRefresh / time.Second), "maxRefreshSeconds": int64(fetch.MaxRefresh / time.Second),
-		"holdSeconds": holds, "minRetentionDays": MinRetentionDays, "maxRetentionDays": MaxRetentionDays,
+		"holdSeconds": holds, "minRetentionDays": MinRetentionDays, "maxRetentionDays": MaxRetentionDays, "maxServerPage": maxPage,
 	}
 }
 
@@ -498,12 +525,15 @@ func TestWireInputsAdmit(t *testing.T) {
 				t.Errorf("%s: %v", name, err)
 				continue
 			}
-			back := SlotInputDTO{Name: intent.Name(), Exit: exitDTO(intent.Exit())}
+			if _, refused := dto.Ingress.change(false); refused != nil {
+				t.Errorf("%s: %s", name, refused.Body)
+			}
+			back := SlotInputDTO{Ingress: dto.Ingress, Name: intent.Name(), Exit: exitDTO(intent.Exit())}
 			if got := encodedSample(t, back); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
 		case GatewayInputDTO:
-			r := httptest.NewRequest(http.MethodPut, "/api/gateway", nil)
+			r := httptest.NewRequest(http.MethodPut, "/api/slots/gateway", nil)
 			r.Header.Set("If-Match", `"1"`)
 			if _, refused := parsePutGateway(r, body); refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
@@ -512,6 +542,22 @@ func TestWireInputsAdmit(t *testing.T) {
 			var dto SlotEditDTO
 			if refused := decode(body, &dto); refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
+				continue
+			}
+			if dto.Kind == "tryExit" {
+				req := httptest.NewRequest(http.MethodPatch, "/api/slots/gateway", nil)
+				req.Header.Set("If-Match", `"1"`)
+				if _, refused := parseEditGateway(req, body); refused != nil {
+					t.Errorf("%s: %s", name, refused.Body)
+				}
+				continue
+			}
+			if dto.Kind == "setIngress" {
+				req := httptest.NewRequest(http.MethodPut, "/api/slots/desk", nil)
+				req.Header.Set("If-Match", `"1"`)
+				if _, refused := parsePutSlot(req, body); refused != nil {
+					t.Errorf("%s: %s", name, refused.Body)
+				}
 				continue
 			}
 			edit, refused := dto.admit()
@@ -573,34 +619,32 @@ func TestWireInputsAdmit(t *testing.T) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
 		case GroupInputDTO:
-			var dto GroupInputDTO
-			if refused := decode(body, &dto); refused != nil {
+			req := httptest.NewRequest(http.MethodPut, "/api/groups/g", nil)
+			req.Header.Set("If-Match", `"1"`)
+			cmd, refused := parsePutGroup(req, body)
+			if refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
+				continue
 			}
-			members, err := dto.Members.admit()
+			put := cmd.(PutGroup)
+			ticked, err := domain.AdmitTicked(put.Ticked)
 			if err != nil {
 				t.Errorf("%s: %v", name, err)
 				continue
 			}
-			if got := encodedSample(t, GroupInputDTO{Name: dto.Name, Members: membersDTO(members)}); !bytes.Equal(got, body) {
+			if got := encodedSample(t, GroupInputDTO{Name: put.Name, Members: membersDTO(put.Members), Ticked: append([]domain.LineageID{}, ticked...)}); !bytes.Equal(got, body) {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
-		case GroupCreateDTO:
-			var dto GroupCreateDTO
-			if refused := decode(body, &dto); refused != nil {
+		case UpdatePreferencesDTO:
+			req := httptest.NewRequest(http.MethodPut, "/api/settings/updates", nil)
+			req.Header.Set("If-Match", `"1"`)
+			cmd, refused := parsePutUpdatePreferences(req, body)
+			if refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
-			}
-			members, err := dto.Members.admit()
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
 				continue
 			}
-			ticked, err := domain.AdmitTicked(dto.Ticked)
-			if err != nil {
-				t.Errorf("%s: %v", name, err)
-				continue
-			}
-			if got := encodedSample(t, GroupCreateDTO{GroupInputDTO{Name: dto.Name, Members: membersDTO(members)}, ticked}); !bytes.Equal(got, body) {
+			put := cmd.(PutUpdatePreferences)
+			if got := encodedSample(t, UpdatePreferencesDTO{CheckForUpdates: &put.CheckForUpdates, ReleaseCandidates: &put.ReleaseCandidates}); !bytes.Equal(got, body) || put.Expected != 1 {
 				t.Errorf("%s doesn't round-trip:\n%s\n%s", name, body, got)
 			}
 		}

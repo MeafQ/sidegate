@@ -15,6 +15,7 @@ import (
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -50,7 +51,7 @@ type rig struct {
 	clock  time.Time
 	writer *metrics.Writer
 	page   http.Handler // The page's handler, once a test writes through it.
-	wan    wanBelief    // What the frames a test plays say of the WAN.
+	wan    policy.WAN   // What the frames a test plays say of the WAN.
 }
 
 func newRig(t *testing.T, dir string) *rig {
@@ -209,14 +210,14 @@ func (r *rig) putSlot(id domain.SlotID, intent domain.SlotIntent) {
 
 func (r *rig) frame(wan domain.WANState, signals ...domain.Signal) {
 	r.t.Helper()
-	r.wan.read(wan, r.clock, r.clock)
+	r.wan.Observe(wan, r.clock, r.clock)
 	r.c.ingest(signalFrame{Signals: signals, WAN: r.wan})
 	r.settle()
 }
 
 // wanReads hands the controller a frame in which the WAN reads state now, and nothing else.
 func (r *rig) wanReads(state domain.WANState) {
-	r.wan.read(state, r.clock, r.clock)
+	r.wan.Observe(state, r.clock, r.clock)
 	r.c.ingest(signalFrame{WAN: r.wan})
 }
 
@@ -381,7 +382,7 @@ func TestRestartKeepsWhatServes(t *testing.T) {
 	r := newRig(t, dir)
 	electA(t, r)
 	r.settle()
-	wantKey := r.c.planKey
+	want := r.desired()
 	generation := r.c.state.runtimeGeneration
 	r.close()
 
@@ -391,8 +392,8 @@ func TestRestartKeepsWhatServes(t *testing.T) {
 	}
 	// No evidence yet and an unknown WAN: nothing may move.
 	r2.settle()
-	if r2.c.planKey != wantKey {
-		t.Fatalf("plan changed across a restart:\n%s\nwant\n%s", r2.c.planKey, wantKey)
+	if got := r2.desired(); !samePlan(got, want) {
+		t.Fatalf("plan changed across a restart:\n%+v\nwant\n%+v", got.Slots(), want.Slots())
 	}
 	if r2.c.state.runtimeGeneration <= generation {
 		t.Fatalf("generation went from %d to %d", generation, r2.c.state.runtimeGeneration)
@@ -801,8 +802,9 @@ func TestStoreRefusesAnotherSchemaVersion(t *testing.T) {
 		{15, "uninstall --purge"},
 		{17, "uninstall --purge"},
 		{19, "uninstall --purge"},
-		{22, "rollback/sidegated recover"},
-		{99, "rollback/sidegated recover"},
+		{20, "uninstall --purge"},
+		{stateSchemaVersion + 1, "rollback/sidegate recover"},
+		{99, "rollback/sidegate recover"},
 	} {
 		version := c.version
 		dir := t.TempDir()

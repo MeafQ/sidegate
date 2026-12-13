@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/ingress"
 )
 
 // RouteAt is ref's probe route on the core whose run dir is runDir, for a process other than the
@@ -29,12 +30,31 @@ func RouteAt(runDir string, ref domain.ServerRef) ProbeRoute {
 // TLS. The response header is read lazily on the first Read, so a dial costs no
 // round trip.
 func (r ProbeRoute) Dial(ctx context.Context, network, address string) (net.Conn, error) {
-	header, err := vlessRequest(r.user, network, address)
+	return vlessDial(ctx, r.inbound, r.user, network, address)
+}
+
+// listenerDial is a listener slot's dial into the core: each stream goes in by the slot's inbound for its
+// network, on its socket under sockets, as the slot's one user, and the core routes it as the slot's.
+// It speaks as ProbeRoute.Dial does. A slot the core doesn't serve, or serves as a port slot, has no
+// socket there, so its dial fails.
+func listenerDial(sockets string, slot domain.SlotID) ingress.Dial {
+	user := listenerUser(slot)
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" && network != "udp" {
+			return nil, fmt.Errorf("listener network %q is not tcp or udp", network)
+		}
+		return vlessDial(ctx, listenerSocket(sockets, slot, network), user, network, address)
+	}
+}
+
+// vlessDial opens a VLESS stream as user to address through the inbound listening at socket.
+func vlessDial(ctx context.Context, socket string, user [16]byte, network, address string) (net.Conn, error) {
+	header, err := vlessRequest(user, network, address)
 	if err != nil {
 		return nil, err
 	}
 	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", r.inbound)
+	conn, err := d.DialContext(ctx, "unix", socket)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +105,16 @@ type vlessConn struct {
 	reader *bufio.Reader
 	once   sync.Once
 	err    error
+}
+
+// CloseWrite passes a client's end of request through the Unix socket without
+// dropping replies still on the way back from the destination.
+func (c *vlessConn) CloseWrite() error {
+	w, ok := c.Conn.(interface{ CloseWrite() error })
+	if !ok {
+		return errors.ErrUnsupported
+	}
+	return w.CloseWrite()
 }
 
 func (c *vlessConn) readHeader() error {

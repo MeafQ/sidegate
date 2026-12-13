@@ -29,12 +29,12 @@ jobs:
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
-      - run: scripts/check-skeleton.sh
-      - run: scripts/check-writes.sh
-      - run: go test -short -count=1 ./...
+      - run: scripts/quick.sh go
+      - run: go test -short -race -count=1 ./internal/fetch ./internal/metrics ./internal/ingress ./internal/runtime ./internal/lifecycle ./internal/install ./internal/rulelist
   web:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 20
+    # The browser suite limits parallelism to the cores the runner has.
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: web
@@ -48,7 +48,10 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - run: npm run -s typecheck
-      - run: npm run -s lint
-      - run: npm test
+      # The contract tests build the daemon.
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - run: node_modules/.bin/playwright-core install --with-deps --no-shell chromium
+      - run: ../scripts/quick.sh page
       - run: npm run -s build:demo

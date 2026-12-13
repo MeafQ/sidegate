@@ -10,6 +10,8 @@ Requires Lima 2.x and Go on macOS (Ubuntu 20.04 arm64 guest, kernel 5.4, `iptabl
 lab/up.sh               # create or start unifi-lab and provision it
 lab/verify-datapath.sh  # rebuild topology, verify TPROXY + WireGuard isolation
 lab/verify-runtime.sh   # reboot VM, let runtime Worker build slots and run checks
+lab/verify-listeners.sh # check live TCP attribution, SOCKS5 TCP/UDP, HTTP and forwards in isolated namespaces
+lab/verify-recovery.sh  # test the UniFi OS exit, selective management loss and the five-minute return
 lab/verify-control.sh   # run controller against a real Xray core on stand-in servers
 lab/verify-page.sh      # run sidegated behind nginx + stand-in login and drive Playwright
 lab/verify-lifecycle.sh # test install, reboots, mid-switch kills, rollback, upgrade, and uninstall
@@ -18,7 +20,7 @@ lab/step.sh SUITE STEP  # run one step from control, runtime, page, lifecycle, o
 lab/down.sh             # delete the VM and lab/.state
 ```
 
-All verification scripts write logs to `lab/results/<suite>-<date>.md` (gitignored), exit non-zero on failure, and are safe to rerun. Pass `--keep` to reuse a control step's world across calls. `lab/step.sh page update` runs only the in-browser upgrade scenario.
+The listener check prints its result to the terminal. The other verification scripts write logs to `lab/results/<suite>-<date>.md` (gitignored), exit non-zero on failure, and are safe to rerun. Pass `--keep` to reuse a control step's world across calls. `lab/step.sh page update` runs only the in-browser upgrade scenario.
 
 To click around the lab UI manually, run `lab/live.sh LAN_IP` (`http://LAN_IP:5465/sidegate/`, Ctrl-C to stop). It remembers its database across resets under `/var/lib/unifi-lab/live`; pass `--fresh` to wipe or `--real-targets` to probe public endpoints instead of lab stand-ins.
 
@@ -31,7 +33,7 @@ limactl shell unifi-lab sudo /opt/unifi-lab/checks.sh c
 
 ## Checks
 
-`scripts/quick.sh` (`go`, `page`, or both) is the fast local gate: `check-skeleton.sh`, `check-writes.sh`, `go test -short ./...`, lab runtime unit tests, `lab/labweb`, `typecheck`, `lint`, web unit tests, `fuzz.mjs --smoke`, contract tests, and Playwright E2E (`npm run test:e2e`). Set `E2E_PORT` to shift ports.
+`scripts/quick.sh` (`go`, `page`, or both) runs `check-skeleton.sh`, `check-writes.sh`, `go test -short ./...`, lab runtime unit tests, `lab/labweb`, `typecheck`, `lint`, web unit tests, `fuzz.mjs --smoke`, contract tests, and Playwright E2E (`npm run test:e2e`). Set `E2E_PORT` to shift ports.
 
 Slow checks (run from `web/` or repo root with the Lima VM running):
 
@@ -43,10 +45,23 @@ Slow checks (run from `web/` or repo root with the Lima VM running):
 | Fuzz | randomized concurrent-write sequences | `npm run test:fuzz` |
 | Runtime lab | Xray + kernel plumbing on kernel 5.4 | `lab/verify-runtime.sh` |
 | Control lab | controller with real Xray core and stand-in servers | `lab/verify-control.sh` |
+| Gateway recovery | compare two paths to one service, trial expiry, daemon restart and group fallback | `lab/verify-recovery.sh` |
 | Page lab | built UI behind real nginx hook + stand-in login | `lab/verify-page.sh` |
 | Lifecycle lab | install, update job, rollback recovery, uninstall | `lab/verify-lifecycle.sh` |
 | Data path | TPROXY + WireGuard leak checks | `lab/verify-datapath.sh` |
 | Network Application lab | UniFi Network API contract checks | `lab/net/verify.sh` |
+
+## Gateway recovery
+
+Run `lab/verify-recovery.sh` with an idle `unifi-lab` VM. It uses the page lab's nginx hook, sign-in stand-in and real daemon. A temporary `unifi-core` unit gives test traffic the group selected by the UniFi OS slot. The LAN client and a peer in the VM provide independent access to the same gateway. There is no second site.
+
+The service in the web namespace answers HTTPS on 443 and 8883. The latter stands in for a separate management connection. Each request reports the source address it sees, so the test checks actual egress as well as the daemon's state.
+
+- Compare both exits through the core's existing probe routes without moving the gateway. Lose only the management path on one exit, then on both, while ordinary HTTPS still works.
+- Try the impaired exit. Stop making page requests and wait the full five minutes. Verify that fresh traffic returns via the original exit. Repeat with a daemon restart during the trial.
+- Stop both providers one at a time, then deny the management path on direct WAN too. Verify local status, fresh sign-ins on the independent paths and recovery when the providers return.
+
+The test uses normal failure timers. The times in `lab/results/recovery-<date>.md` are observations from that run. A successful TLS request cannot establish that a real UniFi account can control the site. See the [field check](../docs/operate.md#field-check) for that distinction.
 
 ## Network Application lab
 

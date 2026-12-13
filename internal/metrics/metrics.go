@@ -30,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -96,9 +97,13 @@ func DefaultOptions() Options {
 const (
 	inbox        = 2048
 	flushRows    = 500
+	maxGaps      = 64 // Gap reasons held while flushes fail; past it each counts as dropped.
 	deleteBatch  = 2000
 	minRawKept   = 6 * time.Hour
 	maintainEach = time.Hour
+	// markRefresh is how stale an idle counter's mark may grow before an unchanged sample rewrites
+	// its seen, so retention, a day at least, never takes the watermark of a counter still sampled.
+	markRefresh = time.Hour
 )
 
 // Writer is the only writer of metrics.db.
@@ -119,9 +124,12 @@ type markKey struct {
 	digest  domain.Digest
 }
 
+// mark is a counter_mark row. Writer.marks holds the rows this Writer has read or written, and
+// loses each when retention deletes its row, so a running Writer counts as a restarted one would.
 type mark struct {
 	epoch    domain.CoreEpoch
 	up, down uint64
+	seen     int64 // Unix ms.
 }
 
 func open(path, query string) (*sql.DB, error) {
@@ -273,8 +281,9 @@ func (w *Writer) Gap(reason string) {
 // Run batches inserts (every FlushEvery or 500 rows, one transaction). Once an hour it
 // rolls up closed hours, applies retention in small batches and the size bound, then
 // runs an incremental vacuum and a WAL checkpoint. A failed batch stays in memory until
-// the next try, up to the row limit, and then counts as dropped. Cancelling it writes what
-// is waiting, so the actors that record must have stopped first.
+// the next try: the tick, or each further 500 rows. At four times that it counts as
+// dropped, as does each gap reason past maxGaps. Cancelling it writes what is waiting,
+// samples and gaps, so the actors that record must have stopped first.
 func (w *Writer) Run(ctx context.Context) error {
 	flush := time.NewTicker(w.options.FlushEvery)
 	defer flush.Stop()
@@ -282,9 +291,16 @@ func (w *Writer) Run(ctx context.Context) error {
 	defer maintain.Stop()
 	var batch []domain.Signal
 	var gaps []string
+	gap := func(g string) {
+		if len(gaps) >= maxGaps {
+			w.dropped.Add(1)
+			return
+		}
+		gaps = append(gaps, g)
+	}
 	write := func() {
 		if err := w.flush(ctx, batch, gaps); err != nil {
-			if len(batch) > 4*flushRows {
+			if len(batch) >= 4*flushRows {
 				w.dropped.Add(uint64(len(batch)))
 				batch = batch[:0]
 			}
@@ -300,13 +316,20 @@ func (w *Writer) Run(ctx context.Context) error {
 			for len(w.in) > 0 {
 				batch = append(batch, <-w.in)
 			}
-			return w.flush(last, batch, gaps)
+			for len(w.gaps) > 0 {
+				gap(<-w.gaps)
+			}
+			if err := w.flush(last, batch, gaps); err != nil {
+				return fmt.Errorf("metrics.db: %d samples, %d gaps and %d dropped went unwritten at stop: %w", len(batch), len(gaps), w.dropped.Load(), err)
+			}
+			return nil
 		case s := <-w.in:
-			if batch = append(batch, s); len(batch) >= flushRows {
+			// Each 500th row, not each row past it, so a failing flush is retried once per 500.
+			if batch = append(batch, s); len(batch)%flushRows == 0 {
 				write()
 			}
 		case g := <-w.gaps:
-			gaps = append(gaps, g)
+			gap(g)
 		case <-flush.C:
 			if len(batch) > 0 || len(gaps) > 0 || w.dropped.Load() > 0 {
 				write()
@@ -314,7 +337,7 @@ func (w *Writer) Run(ctx context.Context) error {
 		case <-maintain.C:
 			write()
 			if err := w.maintain(ctx); err != nil {
-				gaps = append(gaps, "maintenance failed")
+				gap("maintenance failed")
 			}
 		}
 	}
@@ -402,7 +425,9 @@ func (w *Writer) flush(ctx context.Context, batch []domain.Signal, gaps []string
 // countTraffic turns a cumulative counter into a delta against its persisted mark. The
 // core outlives the daemon, so a restart within an epoch continues from the mark. A new
 // epoch or a decrease means the counter started over from zero, so its whole value is
-// new, and what the old one counted after its last sample is lost: that is a gap.
+// new, and what the old one counted after its last sample is lost: that is a gap. Its new
+// mark is written even at zero, so the next sample counts from there. A sample equal to
+// the mark writes nothing, unless the mark is markRefresh old.
 func (w *Writer) countTraffic(tx *sql.Tx, s domain.Signal, pending map[markKey]mark, gaps *[]string) error {
 	if s.Up == nil || s.Down == nil {
 		return nil
@@ -414,27 +439,31 @@ func (w *Writer) countTraffic(tx *sql.Tx, s domain.Signal, pending map[markKey]m
 	}
 	if !ok {
 		var epoch string
-		var up, down int64
-		err := tx.QueryRow(`SELECT epoch, up, down FROM counter_mark WHERE lineage=? AND digest=?`, string(key.lineage), key.digest[:]).Scan(&epoch, &up, &down)
+		var up, down, seen int64
+		err := tx.QueryRow(`SELECT epoch, up, down, seen FROM counter_mark WHERE lineage=? AND digest=?`, string(key.lineage), key.digest[:]).Scan(&epoch, &up, &down, &seen)
 		switch {
 		case err == nil:
-			prev, ok = mark{domain.CoreEpoch(epoch), uint64(up), uint64(down)}, true
+			prev, ok = mark{domain.CoreEpoch(epoch), uint64(up), uint64(down), seen}, true
+			// An unchanged counter can stay idle for hours after a restart.
+			// Cache its persisted mark on commit even if it needs no write.
+			pending[key] = prev
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
 	}
-	up, down := *s.Up, *s.Down
+	next := mark{s.Stamp.Epoch, *s.Up, *s.Down, s.Stamp.At.UnixMilli()}
+	if ok && next.epoch == prev.epoch && next.up == prev.up && next.down == prev.down && next.seen-prev.seen < markRefresh.Milliseconds() {
+		return nil
+	}
+	up, down := next.up, next.down
 	switch {
 	case !ok:
-	case prev.epoch == s.Stamp.Epoch && up >= prev.up && down >= prev.down:
+	case prev.epoch == next.epoch && up >= prev.up && down >= prev.down:
 		up, down = up-prev.up, down-prev.down
 	default:
 		*gaps = append(*gaps, "counter restarted")
 	}
-	if ok && up == 0 && down == 0 && prev.epoch == s.Stamp.Epoch {
-		return nil
-	}
-	pending[key] = mark{s.Stamp.Epoch, *s.Up, *s.Down}
+	pending[key] = next
 	minute := s.Stamp.At.Unix() / 60
 	if up > 0 || down > 0 {
 		if _, err := tx.Exec(`INSERT INTO traffic VALUES(?,?,?,?) ON CONFLICT(minute, lineage) DO UPDATE SET up=up+excluded.up, down=down+excluded.down`,
@@ -444,7 +473,7 @@ func (w *Writer) countTraffic(tx *sql.Tx, s domain.Signal, pending map[markKey]m
 	}
 	_, err := tx.Exec(`INSERT INTO counter_mark VALUES(?,?,?,?,?,?) ON CONFLICT(lineage, digest)
 		DO UPDATE SET epoch=excluded.epoch, up=excluded.up, down=excluded.down, seen=excluded.seen`,
-		string(key.lineage), key.digest[:], string(s.Stamp.Epoch), int64(*s.Up), int64(*s.Down), s.Stamp.At.UnixMilli())
+		string(key.lineage), key.digest[:], string(next.epoch), int64(next.up), int64(next.down), next.seen)
 	return err
 }
 
@@ -483,6 +512,7 @@ func (w *Writer) maintain(ctx context.Context) error {
 			return err
 		}
 	}
+	maps.DeleteFunc(w.marks, func(_ markKey, m mark) bool { return m.seen < rollCut })
 	if err := w.bound(ctx, now); err != nil {
 		return err
 	}

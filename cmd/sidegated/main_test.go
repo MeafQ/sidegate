@@ -42,6 +42,24 @@ func TestTheSessionCarriesTheVersionTheBuildLinked(t *testing.T) {
 	if out, err := exec.Command(daemonBinary, "version").Output(); err != nil || string(out) != linkedVersion+"\n"+linkedReleases+"\n" {
 		t.Fatalf("sidegated version: %q %v", out, err)
 	}
+	command := filepath.Join(dir, "sidegate")
+	if err := os.Symlink(daemonBinary, command); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(command, "version").Output(); err != nil || string(out) != linkedVersion+"\n"+linkedReleases+"\n" {
+		t.Fatalf("sidegate version: %q %v", out, err)
+	}
+	menuDir := newFakeDaemon(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/sg/api/state" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		w.Write([]byte(menuState))
+	})
+	menu := exec.Command(command, "--data-dir", menuDir)
+	menu.Stdin = strings.NewReader("q\n")
+	if out, err := menu.CombinedOutput(); err != nil || !strings.Contains(string(out), "Home · WAN up") || !strings.Contains(string(out), "q quit") {
+		t.Fatalf("sidegate: %q %v", out, err)
+	}
 	checkoutBinary := filepath.Join(dir, "checkout-sidegated")
 	if out, err := exec.Command("go", "build", "-trimpath", "-o", checkoutBinary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)

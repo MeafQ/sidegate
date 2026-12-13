@@ -14,23 +14,25 @@ import { bare, conditioned, isMember } from "@/lib/membership"
 import { isPending, noAnswer, useControl, useControls, useForm } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { REFUSAL_WORDS } from "@/lib/troubles"
-import type { Box, GroupCreate, GroupId, GroupInput, GroupView, LineageId, Members, ServerView, View } from "@/lib/schema"
+import type { Box, GroupId, GroupInput, GroupView, LineageId, Members, ServerView, UsageRef, View } from "@/lib/schema"
 
 export const NO_MEMBERS: Members = { sources: { not: false, values: [] }, countries: NOT_SET, protocols: { not: false, values: [] }, include: "", exclude: "", box: null }
 
 /** A group as its tab edits it: its name and each filter of its rule, a field each, so a conflict names the filters that moved. A
  * set's values are kept sorted, since their order means nothing. */
-type GroupDraft = { name: string; pattern: Pattern; country: Among; source: Among; protocol: Among; box: Box }
+type GroupDraft = { name: string; pattern: Pattern; country: Among; source: Among; protocol: Among; box: Box; ticked: LineageId[] }
 const sorted = ({ not, values }: Among): Among => ({ not, values: values.toSorted() })
-const draftOf = (g: GroupView): GroupDraft => ({
+const draftOf = (g: Pick<GroupView, "name" | "members" | "ticked">): GroupDraft => ({
   name: g.name, pattern: { include: g.members.include, exclude: g.members.exclude }, country: sorted(g.members.countries), source: sorted(g.members.sources),
-  protocol: sorted(g.members.protocols), box: g.members.box,
+  protocol: sorted(g.members.protocols), box: g.members.box, ticked: g.ticked,
 })
 const membersOf = (d: GroupDraft): Members => ({
   sources: d.source as Members["sources"], countries: d.country as Members["countries"], protocols: d.protocol as Members["protocols"],
   include: d.pattern.include, exclude: d.pattern.exclude, box: d.box,
 })
-const BLANK: GroupDraft = draftOf({ name: "", members: NO_MEMBERS } as GroupView)
+const groupInput = (draft: GroupDraft): GroupInput => ({ name: draft.name.trim(), members: membersOf(draft), ticked: draft.ticked })
+const toggle = (selected: LineageId[], id: LineageId) => selected.includes(id) ? selected.filter((l) => l !== id) : [...selected, id].toSorted()
+const BLANK: GroupDraft = draftOf({ name: "", members: NO_MEMBERS, ticked: [] })
 /** A filter is named in a conflict by its column, never by its chips. */
 const FILTER_WORDS: Record<Exclude<keyof GroupDraft, "name">, string> = {
   get pattern() { return t("group.filter.name") },
@@ -38,12 +40,15 @@ const FILTER_WORDS: Record<Exclude<keyof GroupDraft, "name">, string> = {
   get source() { return t("group.filter.source") },
   get protocol() { return t("group.filter.protocol") },
   get box() { return t("group.filter.box") },
+  get ticked() { return t("server.col.selection") },
 }
 
 /** A group's rule as one form of the write path, over what is stored. Its name is in the form's body as stored: a rename is a
  * single control of its own. */
-const groupForm = (id: GroupId, what: string): Form<GroupDraft, GroupInput, GroupView, ItemWay> => ({
+const groupForm = (id: GroupId, what: string, revision: number): Form<GroupDraft, GroupInput, GroupView, ItemWay> => ({
   action: actions.group(id),
+  // A server selection replaces the entire set. Reject concurrent edits before overwriting another tab's choices.
+  pinRevision: revision,
   way: "save",
   what,
   blank: BLANK,
@@ -51,7 +56,7 @@ const groupForm = (id: GroupId, what: string): Form<GroupDraft, GroupInput, Grou
     const group = (data as View | undefined)?.groups.find((g) => g.id === id)
     return group ? { value: draftOf(group), revision: group.revision } : null
   },
-  body: (shown) => ({ name: shown.name.trim(), members: membersOf(shown) }),
+  body: groupInput,
   print: (field, value) => (field === "name" ? t("source.printName", { value: value as string }) : FILTER_WORDS[field]),
   shows: () => false,
   ownsNoAnswer: true,
@@ -74,15 +79,13 @@ export type GroupShown = {
   isTicked: (id: ServerView["id"]) => boolean
   busy: (id: ServerView["id"]) => Busy | undefined
   tick: (server: ServerView) => void
-  /** The box's control, which a toast about its tick reports on. */
+  /** The control that saves this group. */
   control: (id: ServerView["id"]) => string
   placed: Placed
 }
 
 /** Where a group's rows stand: the rows `has` holds first, then the rest in feed order. `order` ranks those first rows: the daemon's
- * order for the rule as saved, or null for a draft's filters, ranked as the daemon would rank them, best score first. No box moves
- * its row: a tick saves at once and can change who is in, so the rows keep the places the rule's last saved revision or the
- * filters' last edit gave them. */
+ * order for the rule as saved, or null for a draft's filters, ranked as the daemon would rank them, best score first. Selecting a server holds the rows in place until Save or the next filter edit. */
 export type Placed = { has: (id: ServerView["id"]) => boolean; order: GroupView["order"] | null }
 
 /** The rule as saved: its members in the daemon's order, as of its last revision. */
@@ -117,6 +120,12 @@ const draftPlaced = (filter: Filtering | null): Placed | null => {
   return { has: (id) => isMember(id, matched, members.box, ticked), order: null }
 }
 
+/** The gateway may use the group through a route, including one it is due to return to. */
+function gatewayUses(group: GroupView, view: View) {
+  const host = (use: UsageRef) => use.kind === "gateway" || use.kind === "gatewayRevert"
+  return group.usedBy.some((use) => host(use) || (use.kind === "route" && view.routes.some((r) => r.id === use.route && r.usedBy.some(host))))
+}
+
 /** A stored group's settings, above its servers. A server is in when every set condition matches it, the box among them. */
 export function GroupDetails({ group, view, servers, heading, naming, onNamed, below }: {
   group: GroupView
@@ -132,45 +141,49 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
 }) {
   const now = view.groups.find((g) => g.id === group.id) ?? group
   const stored = draftOf(now)
-  const form = useForm(groupForm(group.id, stored.name))
+  const form = useForm(groupForm(group.id, stored.name, now.revision))
   const out = form.phase === "out"
   const draft = form.shown
   const set = (patch: Partial<GroupDraft>) => form.edit(patch)
   const members = membersOf(draft)
-  const otherEdits = RULE.some((k) => !sameJson(draft[k], stored[k]))
+  const filtersChanged = RULE.some((k) => form.changed.has(k))
   /* The rename is a single control, as a slot's is: the name over the group as stored, apart from the rule's draft. On a conflict
    * the name goes back to what is stored, and Keep mine renames over the group as it is then. */
   const rename = useControl(actions.group(group.id), "rename")
-  const pressRename = (name: string, canDraw: () => boolean) => rename.press({ name, members: now.members }, {
+  const pressRename = (name: string, canDraw: () => boolean) => rename.press({ name, members: now.members, ticked: now.ticked }, {
     what: stored.name, precondition: { kind: "replace", revision: now.revision },
     /* A refused name is its field's to draw while the field can, and otherwise its toast's. */
     shows: (refusal) => NAME_REFUSALS.has(refusal.reason) && canDraw(),
     conflict: (data) => {
       const then = (data as View).groups.find((g) => g.id === group.id)
       if (!then) return null
-      return { kind: "control", theirs: then.name, mine: name, again: { pressed: { name, members: then.members }, precondition: { kind: "replace", revision: then.revision } } }
+      return { kind: "control", theirs: then.name, mine: name, again: { pressed: { name, members: then.members, ticked: then.ticked }, precondition: { kind: "replace", revision: then.revision } } }
     },
   })
-  const { refused, matched } = useRuleRead(members, group.resolved)
-  const canSave = form.dirty && !out && refused === null
+  const { refused, matched, current, failed } = useRuleRead(members, group.resolved)
+  const forGateway = form.dirty && gatewayUses(now, view)
+  const checking = forGateway && !current && !failed
+  const canSave = form.dirty && !out && refused === null && !checking
   /* The rename, the rule's Save and the group's Delete are three ways into its one write: each spins only for its own press. */
   const save = () => { if (canSave) form.press() }
-  /* A box shows the daemon's tick, or the one sent while its write is out. A tick saves at once, apart from the rule's Save. */
-  const boxes = useControls()
-  const boxOf = (id: ServerView["id"]) => boxes.shown(actions.tick(group.id, id))
-  const isTicked = (id: ServerView["id"]) => boxOf(id).sent?.ticked ?? group.ticked.includes(id)
-  const ticked = new Set((servers ?? []).map((s) => s.id).filter(isTicked))
-  const busy = (id: ServerView["id"]): Busy | undefined => {
-    const box = boxOf(id)
-    return isPending(box.phase) ? { slow: box.slow } : undefined
+  // Work from the complete saved selection, including servers absent from the current page.
+  const ticked = new Set(draft.ticked)
+  const tick = (server: ServerView) => {
+    if (isPending(form.phase)) return
+    const next = toggle(draft.ticked, server.id)
+    if (form.unheard || !sameJson(next, stored.ticked)) set({ ticked: next })
+    else if (filtersChanged) form.edit({}, ["ticked"])
+    else form.discard()
   }
-  const tick = (server: ServerView) => boxes.press(actions.tick(group.id, server.id), { ticked: !isTicked(server.id) }, { what: server.label })
   /* Filters edited and not yet saved place their own matches first; as saved, or once discarded, the saved rule's do. */
   const saved = useSavedPlaced(group)
-  const placed = useDraftPlaced(otherEdits ? { members, matched, ticked } : null) ?? saved
+  const placed = useDraftPlaced(filtersChanged ? { members, matched, ticked } : null) ?? saved
   const isIn = (id: ServerView["id"]) => isMember(id, matched, members.box, ticked)
-  /* Leaving with the rule's filters edited asks first. A tick saves at once, so it leaves nothing to ask about. */
-  const { blocker, asks, drafts } = useLeaveBlocker({ leaves: (current, next) => otherEdits && !out && next.pathname !== current.pathname })
+  const emptyForGateway = forGateway && current && servers !== null
+    && servers.some((s) => s.presence === "present" && s.supported && now.resolved.includes(s.id))
+    && !servers.some((s) => s.presence === "present" && s.supported && isIn(s.id))
+  /* Leaving asks about a draft of the selection or the filters. */
+  const { blocker, asks, drafts } = useLeaveBlocker({ leaves: (current, next) => form.dirty && !out && next.pathname !== current.pathname })
   const box = useRef<HTMLDivElement>(null)
   const saveButton = () => box.current?.querySelector<HTMLElement>(`[role=group][aria-label="${t("group.unsavedChanges")}"] button:last-child`) ?? null
   /* A pasted server's Edit, from its details in the table, holds the leave as the rule's edits do. */
@@ -184,14 +197,19 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
           out,
         )}
         {below({
-          dimmed: (id) => !isIn(id), isTicked, busy, tick, placed, control: (id) => actions.tick(group.id, id).control,
-          fields: ruleFields(draft, set, refused),
+          dimmed: (id) => !isIn(id), isTicked: (id) => ticked.has(id), busy: () => isPending(form.phase) ? { slow: form.slow || form.phase === "unanswered" } : undefined, tick, placed,
+          control: () => actions.group(group.id).control,
+          fields: ruleFields(draft, set, refused, out),
           end: <LineEnd count={refused === null && servers !== null ? counted(heldCount(servers, isIn), "server") : null} />,
         })}
         {/* The rule's Discard and Save stand in the page's draft bar, so the chip line above the rows never moves as they come; a
             Save with no answer says so there, with its Retry. */}
-        {(otherEdits || out || form.unheard) && (
-          <DraftBar status={form.unheard ? <NoAnswerRetry status={form.failedWith} onRetry={form.retry} /> : <Quiet>{t("group.unsavedChanges")}</Quiet>} actions={(
+        {(form.dirty || out || form.unheard) && (
+          <DraftBar status={form.unheard ? <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />
+            : checking ? <Quiet>{t("group.gatewayPreview")}</Quiet>
+            : forGateway && (failed || servers === null) ? <ToneNote tone="warn">{t("group.gatewayUnknown")}</ToneNote>
+            : emptyForGateway ? <ToneNote tone="warn">{t("group.gatewayEmpty")}</ToneNote>
+            : <Quiet>{t("group.unsavedChanges")}</Quiet>} actions={(
             <DraftActions label={t("group.unsavedChanges")} busy={out} spinning={form.way === "save"} slow={form.slow} canSave={canSave} onDiscard={form.discard} onSave={save}
               control={actions.group(group.id).control} />
           )} />
@@ -213,7 +231,8 @@ function useRuleRead(members: Members, before: readonly string[]) {
   const refused = !none && preview.state === "failed" && preview.error instanceof ApiError && preview.error.kind === "validation" ? errorWords(preview.error) : null
   const last = preview.state === "waiting" ? null : preview.matched
   const matched = useMemo(() => new Set<string>(none ? [] : last ?? before), [none, last, before])
-  return { refused, matched }
+  const current = none || (preview.state === "read" && preview.current && sameJson(members, asked))
+  return { refused, matched, current, failed: !none && preview.state === "failed" && sameJson(members, asked) }
 }
 
 /** A rule's filters, one field each, in the columns' order; `held` while they take no edit. */
@@ -233,20 +252,20 @@ export const NEW_GROUP = "/groups/new"
 
 /** A new group's draft: its name, its rule's filters and the servers ticked in it. It lives on the page alone until Save.
  * `byTick`: Box is ticked was set by the first tick, so the last box unticked takes it away while it is the only condition. */
-type NewDraft = GroupDraft & { ticked: LineageId[]; byTick: boolean }
+type NewDraft = GroupDraft & { byTick: boolean }
 
 /** A new group as one form of the write path, on the draft's own control. Nothing is stored until Save, which sends the name, the
  * rule and the ticks in one create at an id the store picks; once the view has the group its last Save made, the form reads it as
  * stored. */
-const newGroupForm = (opening: string, blank: NewDraft, what: string): Form<NewDraft, GroupCreate, GroupView> => ({
+const newGroupForm = (opening: string, blank: NewDraft, what: string): Form<NewDraft, GroupInput, GroupView> => ({
   action: actions.createGroup(opening),
   what,
   blank,
   stored: (data, made) => {
     const group = (data as View | undefined)?.groups.find((g) => g.id === made)
-    return group ? { value: { ...draftOf(group), ticked: group.ticked, byTick: false }, revision: group.revision } : null
+    return group ? { value: { ...draftOf(group), byTick: false }, revision: group.revision } : null
   },
-  body: (shown) => ({ name: shown.name.trim(), members: membersOf(shown), ticked: shown.ticked }),
+  body: groupInput,
   /* A create meets no conflict: a 412 there is the create, landed earlier. */
   print: () => null,
   shows: () => false,
@@ -279,7 +298,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   const location = useLocation()
   const [free] = useState(() => freeName(view.groups))
   const [opening] = useState(newId)
-  const blank: NewDraft = { ...BLANK, name: free, ticked: [], byTick: false }
+  const blank: NewDraft = { ...BLANK, name: free, byTick: false }
   /* Its toasts name the group as typed. */
   const [what, setWhat] = useState(free)
   /* The name as typed in its field before Enter or leaving it, null while the field is closed: what Create and leaving go by. */
@@ -308,7 +327,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
   }
   const tick = (server: ServerView) => {
     const on = !ticked.has(server.id)
-    const next = on ? [...draft.ticked, server.id].toSorted() : draft.ticked.filter((l) => l !== server.id)
+    const next = toggle(draft.ticked, server.id)
     if (on && ticked.size === 0 && !conditioned(members)) change({ ticked: next, box: "ticked", byTick: true })
     else change(next.length === 0 && tickedAlone ? { ticked: next, box: null, byTick: false } : { ticked: next })
   }

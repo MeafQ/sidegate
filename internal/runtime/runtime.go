@@ -34,8 +34,10 @@ type KeyMaterial struct {
 // SlotTarget is where a slot takes new connections: each rule's in order, and then the default's, which
 // is one server or the WAN, or why it is closed.
 type SlotTarget struct {
-	Slot      domain.Slot
-	Keys      KeyMaterial
+	Slot domain.Slot
+	Keys KeyMaterial
+	// Password is a LAN proxy's, which its Allocation's Ingress names by reference. Nothing else has one.
+	Password  domain.Secret
 	Selection domain.Selection
 	Passage   Passage
 	Operation domain.EventID
@@ -104,7 +106,9 @@ type Plan struct {
 // NewPlan checks that every selection has a server, that every passage has a deadline and somewhere to
 // stay other than the selection's own server, that every rule holds a list, and that no two slots share
 // an ID, ordinal, or port. Of the slots, one at most is the host's, on HostAllocation and with no keys;
-// every other is a VPN Client's, with its tunnel, its keys and its peer port. A move's server needs no server in the plan: a rotated prior's closure is no
+// a LAN listener's holds a valid Ingress on a listener ordinal, its password when the Ingress names one,
+// and nothing of a VPN Client's; every other is a VPN Client's, with its tunnel, its keys and its peer
+// port. A move's server needs no server in the plan: a rotated prior's closure is no
 // longer in the catalogue, and the Worker's drain map holds it for the same 30 s. An empty plan with
 // removals is uninstall's teardown.
 func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef]domain.Server,
@@ -119,14 +123,26 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 			return Plan{}, fmt.Errorf("slot %q is malformed or repeated", t.Slot.ID)
 		case ordinals[a.Ordinal]:
 			return Plan{}, fmt.Errorf("slot %s: ordinal %d is taken", t.Slot.ID, a.Ordinal)
-		case a.Host && hosted:
+		case a.Ingress.Validate() != nil:
+			return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, a.Ingress.Validate())
+		case !a.IsListener() && !t.Password.IsZero():
+			return Plan{}, fmt.Errorf("slot %s: only a LAN proxy has a password", t.Slot.ID)
+		case a.IsListener() && (a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal ||
+			a.TPROXYPort != 0 || a.PeerListenPort != 0 || a.Tunnel.IsValid() || a.Keys != domain.SlotKeys{} ||
+			!t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
+			return Plan{}, fmt.Errorf("slot %s: a LAN slot is on ordinal %d to %d, with nothing of a VPN Client's",
+				t.Slot.ID, domain.FirstListenerOrdinal, domain.LastListenerOrdinal)
+		case a.IsListener() && (a.Ingress.Password == "") != t.Password.IsZero():
+			return Plan{}, fmt.Errorf("slot %s: a LAN proxy's password comes with its reference, and only then", t.Slot.ID)
+		case a.IsListener():
+		case a.IsHost() && hosted:
 			return Plan{}, fmt.Errorf("slot %s: a plan holds one host slot at most", t.Slot.ID)
-		case a.Host && (!hostAllocation(a) || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
+		case a.IsHost() && (!hostAllocation(a) || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
 			return Plan{}, fmt.Errorf("slot %s: a host slot is on ordinal %d and port %d alone, with nothing of a VPN Client's",
 				t.Slot.ID, domain.HostOrdinal, domain.HostTPROXYPort)
-		case a.Host && ports[a.TPROXYPort]:
+		case a.IsHost() && ports[a.TPROXYPort]:
 			return Plan{}, fmt.Errorf("slot %s: port %d is taken", t.Slot.ID, a.TPROXYPort)
-		case a.Host:
+		case a.IsHost():
 		case a.PeerListenPort == 0 || a.TPROXYPort == 0 || a.PeerListenPort == a.TPROXYPort ||
 			ports[a.PeerListenPort] || ports[a.TPROXYPort]:
 			return Plan{}, fmt.Errorf("slot %s: ports %d/%d are missing or taken", t.Slot.ID, a.PeerListenPort, a.TPROXYPort)
@@ -135,9 +151,11 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 		case t.Keys.Host.IsZero() || a.Keys.ClientPublic == "":
 			return Plan{}, fmt.Errorf("slot %s: missing WireGuard keys", t.Slot.ID)
 		}
-		ids[t.Slot.ID], ordinals[a.Ordinal] = true, true
-		ports[a.TPROXYPort], hosted = true, hosted || a.Host
-		if !a.Host {
+		ids[t.Slot.ID], ordinals[a.Ordinal], hosted = true, true, hosted || a.IsHost()
+		if !a.IsListener() {
+			ports[a.TPROXYPort] = true
+		}
+		if a.IsVPNClient() {
 			ports[a.PeerListenPort] = true
 		}
 		rules := map[domain.RuleID]bool{}
@@ -170,6 +188,12 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 func hostAllocation(a domain.Allocation) bool {
 	a.Unrouted = false
 	return a == domain.HostAllocation()
+}
+
+// WithGeneration stamps a validated plan once the controller has reserved its generation.
+func (p Plan) WithGeneration(generation uint64) Plan {
+	p.generation = generation
+	return p
 }
 
 // WithHost is p with whose connections its host slot takes. A plan with no host slot takes none.
@@ -217,7 +241,7 @@ func HostOSGID(group string) (uint32, error) {
 // user the gateway lacks is skipped, and root is never one. A plan with no host slot takes none. A file
 // that can't be read, or a group HostOSGID refuses, takes none of what it names, and says why.
 func (p Plan) hostOwners() (hostOwners, error) {
-	if !slices.ContainsFunc(p.slots, func(t SlotTarget) bool { return t.Slot.Allocation.Host }) {
+	if !slices.ContainsFunc(p.slots, func(t SlotTarget) bool { return t.Slot.Allocation.IsHost() }) {
 		return hostOwners{}, nil
 	}
 	var o hostOwners
@@ -402,7 +426,10 @@ type Topology struct {
 	CorePID    int // The core unit's MainPID; signals attribute sockets to it.
 	// Marks is the server each routed server's mark names, so a socket the core holds is its server's by
 	// its SO_MARK alone, whatever address it dials: a hostname, or one another server shares.
-	Marks  map[uint32]domain.ServerRef
+	Marks map[uint32]domain.ServerRef
+	// Slots is each VPN Client or host slot the read shows the core serving as planned, by the flowMark
+	// its inbound's accepted sockets carry. A LAN slot has no inbound socket, so none is here.
+	Slots  map[uint32]domain.SlotID
 	Probes []ProbeRoute
 }
 
@@ -549,6 +576,11 @@ type Worker struct {
 	// closeTries, which a try that fails nothing reaches at once, so a repeated plan or pass can't close
 	// twice.
 	flowsClosed map[domain.SlotID]map[domain.EventID]int
+	// unbound is each LAN slot's code for why its last bind failed, until one lands or its gate is no
+	// longer to open.
+	unbound map[domain.SlotID]string
+	// activity reads the core's sockets for Activity.
+	activity activityReads
 }
 
 // closeTries bounds the tries of one close. A try resets every connection the slot holds, those that
@@ -571,7 +603,7 @@ func Open(options Options) (*Worker, error) {
 	case options.DataDir == "" || options.RunDir == "":
 		return nil, errors.New("runtime needs a data dir and a run dir")
 	}
-	g := &gates{write: writeLink, rule: writeHostRule}
+	g := &gates{write: writeLink, rule: writeHostRule, listen: bindsListeners(coreSockets(options.RunDir))}
 	w := &Worker{
 		core:     newXray(options),
 		kernel:   &kernel{gateLock: gateLock(options.RunDir), gates: g},
@@ -586,6 +618,8 @@ func Open(options Options) (*Worker, error) {
 
 		destroyFlows: options.CloseFlows,
 		flowsClosed:  map[domain.SlotID]map[domain.EventID]int{},
+		unbound:      map[domain.SlotID]string{},
+		activity:     kernelActivity,
 	}
 	w.core.learned = w.nudge
 	return w, nil
@@ -598,8 +632,8 @@ func Open(options Options) (*Worker, error) {
 // and reports the wait once it outlasts any tool's bound. Startup is adoption:
 // nothing changes until the first Plan, and the first pass keeps every gate it can
 // prove from readback. Plans arrive through intake and verdicts through judging, so
-// neither waits for a pass, and a pass waits for neither. Cancellation leaves the core and open gates serving;
-// teardown is an empty Plan, not exit.
+// neither waits for a pass, and a pass waits for neither. Cancellation leaves the core and open gates serving,
+// but for the LAN listeners, which are this process's and close with it; teardown is an empty Plan, not exit.
 func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Report, telemetry chan<- Telemetry) error {
 	lock, err := awaitLock(ctx, w.lockPath, commandTimeout, func() {
 		select {
@@ -614,15 +648,16 @@ func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Repo
 		return nil
 	}
 	defer lock.Close()
+	defer w.gates.closeListeners()
 	w.kernel.tools, w.core.tools = tools{lock}, tools{lock}
-	if telemetry != nil {
-		go w.core.telemetry(ctx, telemetryInterval, w.currentTopology, telemetry)
-	}
 	ctx, cancel := context.WithCancel(ctx)
 	var actors sync.WaitGroup
 	defer w.core.reads.Wait()
 	defer actors.Wait()
 	defer cancel()
+	if telemetry != nil {
+		actors.Go(func() { w.core.telemetry(ctx, telemetryInterval, w.currentTopology, telemetry) })
+	}
 	actors.Go(func() { w.intake(ctx, goals) })
 	actors.Go(func() { w.judging(ctx) })
 	var seen *Plan
@@ -910,12 +945,19 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		coreRead := core.readErr == nil && !refuted
 		// A pass can outlast a deadline, so the deadline is read when the gate is.
 		at := time.Now()
-		return gate{
+		g := gate{
 			up: up, wanted: wanted(t), blind: kernelBlind || coreBlind, coreRead: coreRead || refuted, kernelRead: kernelRead,
-			ingress: kernelRead && (a.Host || slices.Contains(have.rules, ingressRule(linkName(a)))), passed: coreRead && passedNow(t, core, at), routine: routine,
+			ingress: kernelRead && (a.IsHost() || slices.Contains(have.rules, ingressRule(linkName(a)))), passed: coreRead && passedNow(t, core, at), routine: routine,
 			onInstalled: coreRead && onInstalled(t, core, at, routine), moving: t.moving(at), stays: t.mayBeUp(at, w.gates.vouches(t.Slot.ID)),
 			plumbed: kernelRead && ready(spec, have, t.Slot.ID), settled: now.Sub(w.drifted[t.Slot.ID]) >= w.poll,
 		}
+		if a.IsListener() {
+			// A LAN slot's gate is its listener, which has no plumbing of its own: it waits only for the
+			// core's guards, the one part of the kernel it stands on.
+			g.up, g.kernelRead, g.ingress = w.gates.listening(gateName(a)), have.chainsRead, true
+			g.plumbed = have.chainsRead && guarded(spec, have)
+		}
+		return g
 	}
 	if core.readErr == nil {
 		w.observeChecks(plan, wanted, rulesKey(cp), routine, core, now)
@@ -929,10 +971,13 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind
 		return want
 	}
+	steps, keepErrs := w.keepListeners(plan, func(t SlotTarget) bool { return gateOf(t).keep() })
+	report.Steps = steps
+	problems = append(problems, keepErrs...)
 	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).keep() }))
 	have, steps, err := w.kernel.converge(ctx, spec, have, nil)
 	w.gated(plan, have)
-	report.Steps = steps
+	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, err)
 
 	// The core runs only while its guards read back first in OUTPUT.
@@ -950,8 +995,9 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, err, have.readErr, core.readErr)
-	// Flows close only once the core and the kernel both read after repair.
-	if core.readErr == nil && have.readErr == nil {
+	// Flows close only once the core and the kernel both read after repair. A LAN slot's sessions are
+	// this process's, so they wait for the core's read alone.
+	if core.readErr == nil {
 		steps, closeErrs := w.closeFlows(ctx, c, plan, cp, have)
 		report.Steps = append(report.Steps, steps...)
 		problems = append(problems, closeErrs...)
@@ -968,6 +1014,11 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 			problems = append(problems, err)
 		}
 	}
+	// LAN listeners open last, after their closes: one a close just ended comes back in this pass, with
+	// no session left on the path the close was for.
+	steps, listenErrs := w.openListeners(ctx, planned, func(t SlotTarget) bool { return gateOf(t).open() }, w.confirm(c, planned, cp, core))
+	report.Steps = append(report.Steps, steps...)
+	problems = append(problems, listenErrs...)
 	links, err := w.kernel.sample()
 	w.sampled(plan, links)
 	w.verify(plan, c.view)
@@ -1031,12 +1082,23 @@ func (w *Worker) verify(plan Plan, v *view) {
 // UDP sessions end with their inbound, and its TCP connections by their mark, on the process the view
 // read. A crash before this leaves flows draining or, while the move is still pending, closes them on
 // restart. A try that fails anything is made again by a later pass that finds the operation landed,
-// until closeTries spends it.
+// until closeTries spends it. A LAN slot's sessions are this process's, every one of them through its
+// listener, so its close is the listener's, which ends them all, and the pass that made it opens the
+// listener again. One the listener doesn't hold has no session to end: its operation lands on the claim
+// alone, or on the slot's being closed, and is spent with nothing to do. Every other slot's close waits
+// for have to be a whole read after repair.
 func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp corePlan, have kernelObs) ([]string, []error) {
 	v := c.view
 	var steps []string
 	var errs []error
 	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
+		if a.IsListener() {
+			steps, errs = w.closeSessions(id, gateName(a), v.claim(id) == claimShown, landed, steps, errs)
+			return
+		}
+		if have.readErr != nil {
+			return
+		}
 		due := func() []domain.EventID {
 			up, _ := have.gate(a)
 			ops := landed(up && v.claim(id) == claimShown, !up && v.since == nil && v.read != nil)
@@ -1126,26 +1188,43 @@ func (t SlotTarget) landed(shown bool, applied slotShown, ended bool) []domain.E
 // nothing, so a stalled core holds up no pass behind it. The backoff records each up it lands, because
 // the link can close again before any read shows it up.
 func (w *Worker) opening(c *corePass, planned *Plan, cp corePlan, verified coreObservation) openFunc {
+	confirm := w.confirm(c, planned, cp, verified)
 	return func(ctx context.Context, slot domain.SlotID) error {
-		if err := w.gates.stale(planned, slot); err != nil {
+		shown, err := confirm(ctx, slot)
+		if err != nil {
 			return err
+		}
+		if err := w.gates.open(planned, slot, shown); err != nil {
+			return err
+		}
+		w.backoff.gated(slot, true)
+		return nil
+	}
+}
+
+// confirmFunc is an opening's confirmation: what a fresh read shows slot applied on, once it has shown
+// the core verified still running and serving it as planned.
+type confirmFunc func(ctx context.Context, slot domain.SlotID) (slotShown, error)
+
+// confirm re-reads the core for an opening of planned: no read when a newer plan or a deadline already
+// holds the slot closed, and else what the same running core as verified shows it applied on.
+func (w *Worker) confirm(c *corePass, planned *Plan, cp corePlan, verified coreObservation) confirmFunc {
+	return func(ctx context.Context, slot domain.SlotID) (slotShown, error) {
+		if err := w.gates.stale(planned, slot); err != nil {
+			return unclaimed, err
 		}
 		now, err := c.observe(ctx, cp)
 		target, _ := planned.target(slot)
 		switch {
 		case err != nil:
-			return err
+			return unclaimed, err
 		case !now.Running || now.Epoch != verified.Epoch || now.PID != verified.PID:
-			return fmt.Errorf("core changed before %s opened: epoch %q pid %d, verified %q pid %d",
+			return unclaimed, fmt.Errorf("core changed before %s opened: epoch %q pid %d, verified %q pid %d",
 				slot, now.Epoch, now.PID, verified.Epoch, verified.PID)
 		case !passedNow(target, now, time.Now()):
-			return fmt.Errorf("slot %s no longer reads back as applied", slot)
+			return unclaimed, fmt.Errorf("slot %s no longer reads back as applied", slot)
 		}
-		if err := w.gates.open(planned, slot, now.Applied[slot]); err != nil {
-			return err
-		}
-		w.backoff.gated(slot, true)
-		return nil
+		return now.Applied[slot], nil
 	}
 }
 
@@ -1293,34 +1372,46 @@ func (w *Worker) observeChecks(plan Plan, wanted func(SlotTarget) bool, routing 
 }
 
 // sampled records each planned slot's gate in its backoff as the final sample shows it: the links it
-// shows ours. A sample that wasn't whole records nothing.
+// shows ours. A sample that wasn't whole records nothing. A LAN slot's gate is its listener, which the
+// gates always know.
 func (w *Worker) sampled(plan Plan, links map[string]linkSample) {
 	for _, t := range plan.slots {
-		if l := links[gateName(t.Slot.Allocation)]; l.ours {
+		if a := t.Slot.Allocation; a.IsListener() {
+			w.backoff.gated(t.Slot.ID, w.gates.listening(gateName(a)))
+		} else if l := links[gateName(a)]; l.ours {
 			w.backoff.gated(t.Slot.ID, l.up)
 		}
 	}
 }
 
 // gated records each planned slot's gate in its backoff as a kernel read shows it. A link the read
-// stopped short of is unknown, and records nothing.
+// stopped short of is unknown, and records nothing. A LAN slot's listener is recorded as it stands.
 func (w *Worker) gated(plan Plan, have kernelObs) {
 	for _, t := range plan.slots {
-		if up, read := have.gate(t.Slot.Allocation); read {
+		if a := t.Slot.Allocation; a.IsListener() {
+			w.backoff.gated(t.Slot.ID, w.gates.listening(gateName(a)))
+		} else if up, read := have.gate(a); read {
 			w.backoff.gated(t.Slot.ID, up)
 		}
 	}
 }
 
+// kernel is the kernel's target. A LAN slot, planned or removed, has nothing in it: its gate is a
+// listener of this process, and the core's guards cover what its sessions dial.
 func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 	want := kernelWant{core: core}
 	for _, t := range p.slots {
+		if t.Slot.Allocation.IsListener() {
+			continue
+		}
 		reason, down := t.Selection.Down()
 		want.slots = append(want.slots, plumbing{Slot: t.Slot.ID, Allocation: t.Slot.Allocation, HostKey: t.Keys.Host, Open: open(t),
 			Refused: down && reason == domain.PlumbingUnavailable})
 	}
 	for _, r := range p.removals {
-		want.retired = append(want.retired, linkName(r.Allocation))
+		if !r.Allocation.IsListener() {
+			want.retired = append(want.retired, linkName(r.Allocation))
+		}
 	}
 	return want
 }
@@ -1398,7 +1489,11 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		if !carries {
 			continue
 		}
-		s := coreSlot{ID: t.Slot.ID, Port: t.Slot.Allocation.TPROXYPort, Mark: flowMark(t.Slot.Allocation), Selection: resolved[""]}
+		a := t.Slot.Allocation
+		s := coreSlot{ID: t.Slot.ID, Port: a.TPROXYPort, Listener: a.IsListener(), Selection: resolved[""]}
+		if !s.Listener {
+			s.Mark = flowMark(a)
+		}
 		for _, r := range t.Rules {
 			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: resolved[r.ID]})
 		}
@@ -1419,14 +1514,22 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 	if on := v.current(); on != nil {
 		epoch = *on
 	}
+	var slots map[uint32]domain.SlotID
 	for _, t := range plan.slots {
 		shown := v.claim(t.Slot.ID) == claimShown
+		if a := t.Slot.Allocation; shown && core.Running && !a.IsListener() {
+			if slots == nil {
+				slots = map[uint32]domain.SlotID{}
+			}
+			slots[flowMark(a)] = t.Slot.ID
+		}
 		var applied slotShown
 		if shown {
 			applied = v.read.Applied[t.Slot.ID]
 		}
+		a := t.Slot.Allocation
 		phase := Unknown
-		if l := links[gateName(t.Slot.Allocation)]; links != nil && (!l.ours || !l.up) {
+		if l := links[gateName(a)]; links != nil && (!l.ours || !l.up) {
 			phase = Closed
 		} else if links != nil && shown {
 			phase = Ready
@@ -1435,9 +1538,20 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		if server, serving := t.Selection.Server(); serving && refused[server] {
 			code = ErrorCodeServerRefused
 		}
-		established := tunnelAlive(have.links[linkName(t.Slot.Allocation)], report.At)
-		if t.Slot.Allocation.Host {
+		established := tunnelAlive(have.links[linkName(a)], report.At)
+		switch {
+		case a.IsHost():
 			established = have.hostUp
+		case a.IsListener():
+			// A listener is always known: Ready on a claim, and else Unknown while it listens.
+			established, phase = w.gates.listening(gateName(a)), Closed
+			if established {
+				phase = Unknown
+				if shown {
+					phase = Ready
+				}
+			}
+			code = cmp.Or(w.unbound[t.Slot.ID], code)
 		}
 		report.Slots = append(report.Slots, SlotReport{
 			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase,
@@ -1448,12 +1562,17 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		})
 	}
 	for _, r := range plan.removals {
-		if have.readErr == nil && !have.holds(r.Allocation) {
+		gone := have.readErr == nil && !have.holds(r.Allocation)
+		if r.Allocation.IsListener() {
+			gone = !w.gates.holds(gateName(r.Allocation))
+		}
+		if gone {
 			report.Deleted = append(report.Deleted, r.ID)
 		}
 	}
 	topology := Topology{Epoch: core.Epoch, Generation: plan.generation, CorePID: core.PID}
 	if core.Running {
+		topology.Slots = slots
 		for _, ref := range cp.Probes {
 			if mark, ok := cp.Marks[ref]; ok {
 				if _, _, attributed := markID(mark); attributed {

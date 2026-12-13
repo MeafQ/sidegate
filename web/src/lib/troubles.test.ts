@@ -52,7 +52,7 @@ describe("a source's failovers in a week", () => {
     assert.equal(dropRate(5, 30 * 60_000), null, "under 1h active time has no rate")
     assert.equal(weekFailoverTrouble({ failovers: 2, inUse: 2 * HR }), null, "under 3 drops stays calm")
     assert.equal(weekFailoverTrouble({ failovers: 80, inUse: 100 * HR }), null, "0.8/h normal hostile churn stays calm")
-    assert.equal(weekFailoverTrouble({ failovers: 12, inUse: 10 * HR })?.words, "1.2/h drops")
+    assert.equal(weekFailoverTrouble({ failovers: 12, inUse: 10 * HR })?.words, "1.2/h failovers")
   })
   test("pool reachability warns only when confirmed-down servers exceed half of the listed pool, ignoring lazy-probed subsets", () => {
     assert.deepEqual(troubles(sub(), [server("a"), down("b"), down("c")]), ["warn 2/3 down"])
@@ -204,7 +204,7 @@ describe("a source's refreshes", () => {
     assert.deepEqual(troubles(sub({ fetch: { failures: 2, failureCode: "http_503", updatedAt: at(-30) } })), ["warn Refresh failing"], "2 failures past 24h stale warns")
     assert.deepEqual(troubles(sub({ fetch: { failures: 3, failureCode: "http_503", updatedAt: at(-2) } })), ["warn Refresh failing"], "3 consecutive failures warns")
     assert.deepEqual(troubles(sub({ fetch: { failures: 1, failureCode: "http_403", updatedAt: at(-2) } })), ["warn Refresh failing"], "403 warns immediately")
-    const calm = sidebarTroubles([{ kind: "failovers", tone: "warn", words: "1.2/h drops" }, { kind: "refresh", tone: "warn", words: "Refresh failing" }, { kind: "servers", tone: "bad", words: "No server up" }])
+    const calm = sidebarTroubles([{ kind: "failovers", tone: "warn", words: "1.2/h failovers" }, { kind: "refresh", tone: "warn", words: "Refresh failing" }, { kind: "servers", tone: "bad", words: "No server up" }])
     assert.deepEqual(calm.map((t) => t.kind), ["refresh", "servers"], "sidebar sublines keep only outages and persistent refresh failures")
   })
   test("until one worked or read its quota, a subscription has no facts, and a failing one says its first refresh failed", () => {

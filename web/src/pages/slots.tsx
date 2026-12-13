@@ -3,6 +3,8 @@ import { Link } from "react-router"
 import { CheckIcon, KeyRoundIcon, ListChecksIcon, PlusIcon, SettingsIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { UNIFI_PART, useAdd } from "@/components/app-shell"
+import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
+import { DialogDrafts } from "@/components/form-dialog"
 import { EmptyState, Loaded } from "@/components/page"
 import { Board, BoardWaiting } from "@/components/slot-board"
 import { ToneNote } from "@/components/status"
@@ -34,8 +36,7 @@ function Step({ n, done = false, tone, title, about, children }: { n: number; do
 
 const SETTINGS_UNIFI = { pathname: "/settings", hash: UNIFI_PART }
 
-/** The setup's steps on an empty board, each done one ticked and each other with the control that does it, until UniFi has a key and
- * there is a source. */
+/** The setup's steps on an empty board, each done one ticked and each other with the control that does it, until the first connection is made. */
 function GetStarted({ view, add }: { view: View; add: () => void }) {
   const trouble = view.unifiTrouble
   const sourced = view.sources.length > 0
@@ -53,7 +54,7 @@ function GetStarted({ view, add }: { view: View; add: () => void }) {
             </Step>
           )}
         {sourced ? <Step n={2} done title={t("onboarding.sourceAdded")} /> : (
-          <Step n={2} title={t("onboarding.addProxySource")} about={t("onboarding.addProxySourceAbout")}>
+          <Step n={2} title={t("onboarding.addServerSource")} about={t("onboarding.addServerSourceAbout")}>
             <Button size="sm" variant={trouble === "noKey" ? "outline" : "default"} className="min-w-28 shrink-0 @max-row/main:w-full" onClick={add}><PlusIcon />{t("source.addTitle")}</Button>
           </Step>
         )}
@@ -63,19 +64,22 @@ function GetStarted({ view, add }: { view: View; add: () => void }) {
   )
 }
 
-/** What's connected to what, and whether it works. The board stands once it has a VPN Client, ours or one UniFi manages, or once
- * the setup is done. */
+/** LAN connections and UniFi OS don't require the VPN Client setup. Keep Add connection available even on a fresh install. A leave
+ * of the page while a connection dialog or a name typed on a tile holds a draft asks first. */
 export function SlotsPage() {
   const add = useAdd()
+  const { blocker, asks, drafts } = useLeaveBlocker({})
   return (
-    <div className="flex flex-col gap-4">
-      <Loaded query={stateRead} skeleton={<BoardWaiting />}>
-        {(data) => {
-          const clients = data.slots.length > 0 || data.gateway.enabled || (data.vpnClients.known && data.vpnClients.foreign.length > 0)
-          if (!clients && (data.sources.length === 0 || data.unifiTrouble === "noKey")) return <GetStarted view={data} add={add} />
-          return <Board data={data} />
-        }}
-      </Loaded>
-    </div>
+    <DialogDrafts.Provider value={drafts}>
+      <div className="flex flex-col gap-4">
+        <Loaded query={stateRead} skeleton={<BoardWaiting />}>
+          {(data) => {
+            const empty = data.slots.length === 0 && !(data.vpnClients.known && data.vpnClients.foreign.length > 0)
+            return <Board data={data}>{empty && <GetStarted view={data} add={add} />}</Board>
+          }}
+        </Loaded>
+      </div>
+      <LeaveDialog open={asks} blocker={blocker} back={() => null} onDiscard={() => {}} />
+    </DialogDrafts.Provider>
   )
 }

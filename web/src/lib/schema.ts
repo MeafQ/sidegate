@@ -58,8 +58,48 @@ export type Exit = z.infer<typeof Exit>
 /** Whether `exit` goes through servers. */
 export const isServerExit = (exit: Exit): exit is ServerExit => exit.kind !== "direct" && exit.kind !== "block" && exit.kind !== "route"
 
-/** PUT /api/slots/{id}'s create (If-None-Match: *): a slot is made on its Exit for good. */
-export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit })
+/** The optional UniFi apps the Gateway services exit takes besides UniFi OS and Network, which it always takes. */
+export const GatewayScope = z.strictObject({ protect: z.boolean(), drive: z.boolean(), access: z.boolean(), talk: z.boolean(), connect: z.boolean() })
+export type GatewayScope = z.infer<typeof GatewayScope>
+
+/** The most LAN listeners, proxies and forwards together, the gateway holds: apart from UniFi's VPN Clients, whose limit is its own. */
+export const MAX_LISTENERS = 32
+
+/** A TCP or UDP port a listener takes or a forward sends to. */
+const Port = z.number().int().min(1).max(65535)
+/** Who may reach a listener: IPv4 CIDRs, or none for its interface's subnet. */
+const Allow = z.array(z.string().min(1))
+/** What a forward carries: TCP, UDP, or both. */
+export const ForwardNetwork = z.enum(["tcp", "udp", "tcp,udp"])
+export type ForwardNetwork = z.infer<typeof ForwardNetwork>
+
+/** A LAN proxy: one TCP port speaking HTTP and SOCKS5 both, with SOCKS5's UDP while `udp`. `username` "" takes no sign-in; its
+ * password is written and never read back. */
+const ProxyIngress = z.strictObject({ kind: z.literal("proxy"), interface: z.string().min(1), address: z.string().min(1), port: Port, allow: Allow, username: z.string(), udp: z.boolean() })
+/** A LAN port forward: what reaches `port` goes to `target`:`targetPort` through the slot's Exit. */
+const ForwardIngress = z.strictObject({
+  kind: z.literal("forward"), interface: z.string().min(1), address: z.string().min(1), port: Port, allow: Allow, target: z.string().min(1), targetPort: Port, network: ForwardNetwork,
+})
+/** Where a slot's traffic comes in: a UniFi VPN Client, the gateway's own services (the slot at id `gateway`), or a listener on a LAN
+ * interface. */
+export const Ingress = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("vpnClient") }),
+  z.strictObject({ kind: z.literal("gateway"), scope: GatewayScope }),
+  ProxyIngress,
+  ForwardIngress,
+])
+export type Ingress = z.infer<typeof Ingress>
+/** A listener's ingress: a proxy's or a forward's. */
+export type ListenerIngress = Extract<Ingress, { kind: "proxy" | "forward" }>
+
+/** A listener's ingress as a write sends it: a proxy's password with it, where one is set or changed. Left out on a setIngress with
+ * the same username, the stored one stays. */
+export const ListenerInput = z.discriminatedUnion("kind", [ProxyIngress.extend({ password: z.string().optional() }), ForwardIngress])
+export type ListenerInput = z.infer<typeof ListenerInput>
+
+/** PUT /api/slots/{id}'s create (If-None-Match: *): a slot is made on its Exit for good, with where its traffic comes in. The
+ * Gateway services exit is made at its own address alone. */
+export const SlotInput = z.strictObject({ name: z.string().min(1), exit: Exit, ingress: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("vpnClient") }), ...ListenerInput.options]) })
 export type SlotInput = z.infer<typeof SlotInput>
 
 /** The lengths a timed switch holds for, in seconds: 1, 4 and 24 hours. */
@@ -76,8 +116,17 @@ export const SlotEdit = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("setExit"), exit: Exit, duration: SlotHold }),
   z.strictObject({ kind: z.literal("keep") }),
   z.strictObject({ kind: z.literal("revertNow") }),
+  /** A listener's settings, replaced whole, of the kind it is. */
+  z.strictObject({ kind: z.literal("setIngress"), ingress: ListenerInput }),
 ])
 export type SlotEdit = z.infer<typeof SlotEdit>
+
+/** How long a UniFi OS trial holds before the gateway returns it, in seconds. */
+export const TRIAL_SECONDS = 300
+/** PATCH /api/slots/gateway's edit (If-Match): a slot's edit, or a trial of `exit` for TRIAL_SECONDS that returns to the Exit it is
+ * on unless kept. Only while UniFi OS is active on the exit and no timed switch holds; else 409 trialConflict. */
+export const GatewayEdit = z.discriminatedUnion("kind", [...SlotEdit.options, z.strictObject({ kind: z.literal("tryExit"), exit: Exit })])
+export type GatewayEdit = z.infer<typeof GatewayEdit>
 
 /** What references a group, source, list or route: a slot on it, a slot whose timed switch returns to it, a route's default
  * (rule: null) or rule, or the Gateway services exit on it or returning to it. */
@@ -194,8 +243,9 @@ export const SlotRuleView = z.strictObject({
 })
 export type SlotRuleView = z.infer<typeof SlotRuleView>
 
-/** A timed switch's way back: the Exit the slot returns to, at `at`. */
-export const SlotRevert = z.strictObject({ exit: Exit, at: Time })
+/** A timed switch's way back: the Exit the slot returns to, at `at`. `trial`: the Gateway services exit's UniFi OS trial, which
+ * only Keep makes for good. */
+export const SlotRevert = z.strictObject({ exit: Exit, at: Time, trial: z.literal(true).optional() })
 export type SlotRevert = z.infer<typeof SlotRevert>
 
 export const SlotView = z.strictObject({
@@ -215,17 +265,21 @@ export const SlotView = z.strictObject({
   leavingBy: Time.nullable(),
   pending: z.boolean(),
   runtime: SlotReport,
-  unifi: SlotUnifi,
+  /** Where its traffic comes in. */
+  ingress: Ingress,
+  /** UniFi's VPN Client of it: a VPN Client's alone. */
+  unifi: SlotUnifi.optional(),
   /** What the slot would fall back to, best first. */
   backups: z.array(LineageId),
   /** In the order they match. */
   rules: z.array(SlotRuleView),
-})
+}).refine((slot) => (slot.ingress.kind === "vpnClient") === (slot.unifi !== undefined), { message: "unifi is a VPN Client's alone", path: ["unifi"] })
 export type SlotView = z.infer<typeof SlotView>
 
-/** The optional UniFi apps the Gateway services exit takes besides UniFi OS and Network, which it always takes. */
-export const GatewayScope = z.strictObject({ protect: z.boolean(), drive: z.boolean(), access: z.boolean(), talk: z.boolean(), connect: z.boolean() })
-export type GatewayScope = z.infer<typeof GatewayScope>
+/** Why a listener isn't taking connections, as its runtime's errorCode says it: its port held by another process, its interface down or
+ * gone, or its listen failing otherwise. */
+export const ListenerFault = z.enum(["port_busy", "interface_down", "listener_failed"])
+export type ListenerFault = z.infer<typeof ListenerFault>
 
 /** How unifi-core stands with the exit: not taken, while off or on a gateway without it; its drop-in not in place or not loaded;
  * still running in another group until a restart; or running in the unifi-core group. */
@@ -238,9 +292,9 @@ const GatewayReport = z.strictObject({ phase: RuntimePhase, applied: Selection, 
 /** The apps the exit takes, the ones this gateway has installed, and how unifi-core stands, on or off. */
 const GATEWAY_FACTS = { scope: GatewayScope, available: GatewayScope, osStatus: GatewayOsStatus }
 
-/** View.gateway: the traffic the gateway itself sends, apart from the slots. Off, its facts alone, `scope` all false; on, a SlotView's
- * fields but for its name and UniFi's, at the id `gateway`. Its Exit is never Block, and a route of it with no server up fails open
- * to the WAN. */
+/** What PUT and PATCH /api/slots/gateway answer: the traffic the gateway itself sends. Off, its facts alone, `scope` all false; on, a
+ * SlotView's fields but for its name and UniFi's, at the id `gateway`. Its Exit is never Block, and a route of it with no server up
+ * fails open to the WAN. The view holds it as the slot at id `gateway` and the host's facts. */
 export const GatewayView = z.discriminatedUnion("enabled", [
   z.strictObject({ enabled: z.literal(false), ...GATEWAY_FACTS }),
   z.strictObject({
@@ -251,10 +305,8 @@ export const GatewayView = z.discriminatedUnion("enabled", [
   }),
 ])
 export type GatewayView = z.infer<typeof GatewayView>
-/** The Gateway services exit while it is on. */
-export type GatewayOn = Extract<GatewayView, { enabled: true }>
 
-/** PUT /api/gateway: turning it on (If-None-Match: *) names its Exit, and its apps or none; while on (If-Match), one left out keeps
+/** PUT /api/slots/gateway: turning it on (If-None-Match: *) names its Exit, and its apps or none; while on (If-Match), one left out keeps
  * what it is, and an Exit sent is its own for good, ending a timed switch; turning it off sends neither. */
 export const GatewayInput = z.discriminatedUnion("enabled", [
   z.strictObject({ enabled: z.literal(true), exit: Exit.optional(), scope: GatewayScope.optional() }),
@@ -279,13 +331,9 @@ export const Members = z.strictObject({
 })
 export type Members = z.infer<typeof Members>
 
-/** PUT /api/groups/{id} with If-Match: a replace, whose ticks stay as stored. */
-export const GroupInput = z.strictObject({ name: z.string().min(1), members: Members })
+/** A group's rule and selected servers are a single revision, both at creation and on Save. */
+export const GroupInput = z.strictObject({ name: z.string().min(1), members: Members, ticked: z.array(LineageId) })
 export type GroupInput = z.infer<typeof GroupInput>
-
-/** PUT /api/groups/{id} with If-None-Match: a create, its ticks in the one write. The daemon refuses one that can hold no server. */
-export const GroupCreate = GroupInput.extend({ ticked: z.array(LineageId) })
-export type GroupCreate = z.infer<typeof GroupCreate>
 
 /** resolved comes from Go, because RE2 runs only there. */
 export const GroupView = z.strictObject({
@@ -566,7 +614,7 @@ export type RuleEntryFault = z.infer<typeof RuleEntryFault>
 const Verdicts = {
   winner: Count.nullable(), shadowed: z.array(Count), earlierOtherKind: z.array(Count), matchedRefs: z.array(MatchedRef), matchedInline: z.array(MatchedInline),
 }
-export const RouteMatch = z.strictObject({ route: RouteId, ...Verdicts })
+export const RouteMatch = z.strictObject({ route: RouteId, revision: Count, ...Verdicts })
 export type RouteMatch = z.infer<typeof RouteMatch>
 /** The draft's verdict, with the refs that hold nothing stored to match and the entries that are none. */
 export const DraftMatch = z.strictObject({ ...Verdicts, unloadedRefs: z.array(MatchedRef), faults: z.array(RuleEntryFault) })
@@ -605,6 +653,15 @@ export type CoreView = z.infer<typeof CoreView>
 export const UnifiView = z.strictObject({ acceptedAt: Time.nullable() })
 export type UnifiView = z.infer<typeof UnifiView>
 
+/** One of the gateway's LAN interfaces a listener can take: its name, its IPv4 address and its masked IPv4 network, as the host reads them. */
+export const HostInterface = z.strictObject({ name: z.string().min(1), address: z.string(), prefix: z.string() })
+export type HostInterface = z.infer<typeof HostInterface>
+
+/** The gateway itself: the apps it has installed that the Gateway services exit can take, how unifi-core stands with it, on or off, and
+ * the LAN interfaces a listener can take. */
+export const HostView = z.strictObject({ hostname: z.string(), available: GatewayScope, osStatus: GatewayOsStatus, interfaces: z.array(HostInterface) })
+export type HostView = z.infer<typeof HostView>
+
 export const View = z.strictObject({
   revision: Count,
   generatedAt: Time,
@@ -619,7 +676,7 @@ export const View = z.strictObject({
   core: CoreView,
   unifi: UnifiView,
   unifiTrouble: UnifiTrouble.nullable(),
-  gateway: GatewayView,
+  host: HostView,
 })
 export type View = z.infer<typeof View>
 
@@ -646,9 +703,9 @@ export const Name = z.union([
 ])
 export type Name = z.infer<typeof Name>
 
-/** Where a server's country came from: an owner's rule over its name, the one flag its tags carry, or the one flag its home's remarks
- * carry. */
-export const CountrySource = z.enum(["rule", "tagFlag", "configFlag", "unknown"])
+/** Where a server's country came from: an owner's rule over its name, the one flag its tags carry, the one flag its home's remarks
+ * carry, or a leading ISO country code in its name. */
+export const CountrySource = z.enum(["rule", "tagFlag", "configFlag", "labelCode", "unknown"])
 export type CountrySource = z.infer<typeof CountrySource>
 
 export const ServerView = z.strictObject({
@@ -828,19 +885,47 @@ export const ChangeEvent = z.strictObject({
 })
 export type ChangeEvent = z.infer<typeof ChangeEvent>
 
-/** PUT /api/settings: the Retention form's one field. A replace keeps checkForUpdates, which changes only by its own PUT. */
+/** PUT /api/settings changes only retention. */
 export const Settings = z.strictObject({
   analyticsRetentionDays: z.number().int().min(1).max(365),
 })
 export type Settings = z.infer<typeof Settings>
 
-/** PUT /api/settings/check-for-updates: whether the page checks for a newer release, saved at once with no precondition. */
-export const CheckForUpdates = z.strictObject({ checkForUpdates: z.boolean() })
-export type CheckForUpdates = z.infer<typeof CheckForUpdates>
+/** PUT /api/settings/updates changes both preferences in one write. */
+export const UpdatePreferences = z.strictObject({ checkForUpdates: z.boolean(), releaseCandidates: z.boolean() })
+export type UpdatePreferences = z.infer<typeof UpdatePreferences>
 
-/** The stored settings and their revision, which a PUT of Settings names in If-Match. */
-export const SettingsView = Settings.extend({ checkForUpdates: z.boolean(), revision: Count })
+/** Both sections use the stored settings revision in If-Match. */
+export const SettingsView = Settings.extend({ ...UpdatePreferences.shape, revision: Count })
 export type SettingsView = z.infer<typeof SettingsView>
+
+/** Open flows grouped by connection, transport and destination. No per-flow routing inference. */
+export const ActivityItem = z.strictObject({
+  slot: SlotId, network: z.enum(["tcp", "udp"]), destination: z.string(), flows: Count.positive(),
+  up: Count.nullable(), down: Count.nullable(),
+})
+export type ActivityItem = z.infer<typeof ActivityItem>
+export const ActivityView = z.strictObject({ tcpAvailable: z.boolean(), total: Count, items: z.array(ActivityItem) })
+export type ActivityView = z.infer<typeof ActivityView>
+
+/** One process as api/resources samples it. `cpuPercent` is of the whole host since the read before, null on a process's first
+ * read; each figure is null where the gateway doesn't say it. */
+export const ProcessResources = z.strictObject({
+  running: z.boolean(),
+  cpuPercent: z.number().min(0).max(100).nullable(),
+  rssBytes: Count.nullable(),
+  uptimeSeconds: Count.nullable(),
+})
+export type ProcessResources = z.infer<typeof ProcessResources>
+
+/** What sidegated and its core take of the gateway, and what the data dir holds, sampled when asked. */
+export const ResourcesView = z.strictObject({
+  daemon: ProcessResources,
+  core: ProcessResources,
+  host: z.strictObject({ cpus: z.number().int().min(1), memTotalBytes: Count.nullable() }),
+  storage: z.strictObject({ stateDbBytes: Count, metricsDbBytes: Count, dataDirBytes: Count, diskFreeBytes: Count.nullable() }),
+})
+export type ResourcesView = z.infer<typeof ResourcesView>
 
 /** Who is signed in, the daemon's CSRF token, and the build that answers: its version, a tag such as "v0.1.0" or "dev-…" from a
  * checkout, and the release under releases/ it runs from, null for a daemon run from anywhere else. */
@@ -878,9 +963,11 @@ export const UpdateView = z.strictObject({
 export type UpdateView = z.infer<typeof UpdateView>
 
 /** PUT /api/sources/{id}. A null URL or text keeps what is stored. A subscription's empty name follows the provider's title or the URL's
- * host, and its refresh of 0 follows the provider's interval. */
+ * host, and its refresh of 0 follows the provider's interval. `confirmReplacement` is the token a `409 replacementImpact` gave for the
+ * reviewed change: the same body sent with it replaces the URL. */
 export const SourceInput = z.strictObject({
   name: z.string(),
+  confirmReplacement: z.string().min(1).optional(),
   origin: z.discriminatedUnion("kind", [
     z.strictObject({ kind: z.literal("remote"), url: z.url().nullable(), userAgent: z.string().min(1), refreshEverySeconds: Seconds, paused: z.boolean() }),
     z.strictObject({ kind: z.literal("manual"), text: z.string().nullable() }),

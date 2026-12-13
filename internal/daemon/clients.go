@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/durable"
 	"sidegate/internal/unifi"
 )
 
@@ -202,7 +203,7 @@ func writeWaiting(path string, key domain.Secret) error {
 		err = closed
 	}
 	if err == nil {
-		err = SyncDir(filepath.Dir(path))
+		err = durable.SyncDir(filepath.Dir(path))
 	}
 	return err
 }
@@ -251,7 +252,7 @@ func settleKey(b *Bootstrap, accepted uint64) error {
 	if err != nil {
 		return err
 	}
-	if err := WriteFileAtomic(BootstrapPath(b.DataDir), append(data, '\n'), 0o600); err != nil {
+	if err := durable.WriteFileAtomic(BootstrapPath(b.DataDir), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	b.NetworkCredentialFile = path
@@ -263,7 +264,7 @@ func (c *controller) sendWants() {
 	wants := []unifi.Want{}
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		row := c.state.slots[id]
-		if row.Deleting || row.isHost() {
+		if row.Deleting || !row.Slot.Allocation.IsVPNClient() {
 			continue
 		}
 		want, err := c.wantOf(row)
@@ -336,7 +337,7 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) error {
 		if !ok {
 			client = row.Slot.Allocation.NetworkID
 		}
-		if client == "" || row.isHost() {
+		if client == "" || !row.Slot.Allocation.IsVPNClient() {
 			continue
 		}
 		if next, changed := row.withClient(client, !r.Report.Inventory.Routed(client)); changed {

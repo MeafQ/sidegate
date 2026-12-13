@@ -23,8 +23,11 @@ import (
 
 	"sidegate/deploy"
 	"sidegate/internal/daemon"
+	"sidegate/internal/durable"
+	"sidegate/internal/lifecycle"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
+	"sidegate/internal/version"
 )
 
 // Action is a lifecycle command.
@@ -45,7 +48,7 @@ const (
 	daemonUnitName    = "sidegated.service"
 	defaultUnitDir    = "/etc/systemd/system"
 	defaultHookDir    = "/data/unifi-core/config/http"
-	bundleDaemon      = daemon.BinaryName
+	bundleDaemon      = lifecycle.BinaryName
 	bundleCore        = "xray"
 	teardownLimit     = 90 * time.Second
 	answeringLimit    = 45 * time.Second
@@ -76,18 +79,21 @@ type LifecycleRequest struct {
 	LockFD       int    // The caller holds the lifecycle lock on this descriptor. 0 takes it here.
 	Outcome      string // RunLifecycle writes how it ended here, for the updater to read.
 
-	lockPath  string
-	unitDir   string
-	hookDir   string
-	teardown  func(context.Context, daemon.Bootstrap) error
-	syncer    unifi.Syncer
-	answering time.Duration
-	proc      string
-	steady    steadiness
+	lockPath    string
+	unitDir     string
+	commandPath string
+	hookDir     string
+	teardown    func(context.Context, daemon.Bootstrap) error
+	syncer      unifi.Syncer
+	answering   time.Duration
+	proc        string
+	steady      steadiness
 	// Whether state.db gives the core anything to run.
 	coreNeeded func(ctx context.Context, dataDir string) (bool, error)
 	// The sidegated a switch's journal carries to put it back: this process's own binary.
 	recoveryBinary string
+	// What install probes the console for before it plans. Nil probes nothing, as for a test's harmless hook dir.
+	preflight func(context.Context) Preflight
 }
 
 // installation is what the data dir holds between lifecycle commands, read once before each plans:
@@ -103,11 +109,11 @@ type installation struct {
 }
 
 func readInstallation(dataDir string) (installation, error) {
-	state := installation{release: daemon.CurrentRelease(dataDir)}
+	state := installation{release: lifecycle.CurrentRelease(dataDir)}
 	if binary, err := os.Stat(filepath.Join(dataDir, "current", bundleDaemon)); err != nil || !binary.Mode().IsRegular() {
 		state.release = ""
 	}
-	_, err := os.Stat(journalDir(dataDir))
+	_, err := os.Stat(lifecycle.JournalDir(dataDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
@@ -194,11 +200,17 @@ func PlanLifecycle(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 	if request.Out == nil {
 		request.Out = io.Discard
 	}
+	if request.commandPath == "" && request.DataDir == DefaultDataDir {
+		request.commandPath = commandPath
+	}
 	if request.unitDir == "" {
 		request.unitDir = defaultUnitDir
 	}
 	if request.hookDir == "" {
 		request.hookDir = defaultHookDir
+		if request.preflight == nil {
+			request.preflight = installPreflight(request.DataDir, request.hookDir)
+		}
 	}
 	if request.teardown == nil {
 		request.teardown = tearDownRuntime
@@ -235,10 +247,16 @@ func PlanLifecycle(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 		if err != nil {
 			return LifecyclePlan{}, err
 		}
+		var plan LifecyclePlan
 		if request.Action == Install {
-			return planInstall(request, state)
+			plan, err = planInstall(ctx, request, state)
+		} else {
+			plan, err = planUpgrade(ctx, request, state)
 		}
-		return planUpgrade(ctx, request, state)
+		if err == nil && request.commandPath != "" {
+			plan.steps = append(plan.steps, request.commandStep())
+		}
+		return plan, err
 	}
 	return LifecyclePlan{}, fmt.Errorf("unknown lifecycle action %d", request.Action)
 }
@@ -276,7 +294,7 @@ func outcomeOf(err error) outcome {
 		return outcomeLanded
 	case errors.As(err, &ended):
 		return ended.outcome
-	case errors.Is(err, daemon.ErrLifecycleBusy):
+	case errors.Is(err, lifecycle.ErrBusy):
 		return outcomeBusy
 	}
 	return outcomeRefused
@@ -295,7 +313,7 @@ func writeOutcome(path string, err error) error {
 	if merr != nil {
 		return merr
 	}
-	return daemon.WriteFileAtomic(path, append(data, '\n'), 0o600)
+	return durable.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 // sameFile compares files, not spellings, so a hard link or another path to a file is that file. A
@@ -318,7 +336,7 @@ func RunLifecycle(ctx context.Context, request LifecycleRequest) (err error) {
 		request.Out = io.Discard
 	}
 	if request.lockPath == "" {
-		request.lockPath = daemon.LifecycleLockPath
+		request.lockPath = lifecycle.LockPath
 	}
 	if request.Outcome != "" {
 		// Writing the outcome renames a new file over its path, which would split the lock in two.
@@ -327,12 +345,12 @@ func RunLifecycle(ctx context.Context, request LifecycleRequest) (err error) {
 		}
 		defer func() { err = errors.Join(err, writeOutcome(request.Outcome, err)) }()
 	}
-	lock, err := daemon.HoldLifecycle(request.lockPath, request.LockFD)
+	lock, err := lifecycle.Hold(request.lockPath, request.LockFD)
 	if err != nil {
 		return err
 	}
 	if request.LockFD == 0 {
-		defer func() { err = errors.Join(err, daemon.DropLifecycle(lock, request.lockPath)) }()
+		defer func() { err = errors.Join(err, lifecycle.Drop(lock, request.lockPath)) }()
 	} else {
 		// The caller that handed the lock holds it on and owns its file.
 		defer lock.Close()
@@ -384,7 +402,7 @@ func (p LifecyclePlan) refuse(err error) error {
 }
 
 func rollBack(ctx context.Context, plan LifecyclePlan, out io.Writer, failed error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), daemon.RollbackLimit)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lifecycle.RollbackLimit)
 	defer cancel()
 	for _, r := range plan.rollback {
 		fmt.Fprintf(out, "- %s\n", r.say)
@@ -440,7 +458,7 @@ func walkBundle(path string, visit func(name string, content io.Reader) error) e
 		if name == "." || name == "" {
 			continue
 		}
-		if header.Typeflag != tar.TypeReg || (name != bundleDaemon && name != bundleCore) || header.Size > daemon.MaxBundleFile {
+		if header.Typeflag != tar.TypeReg || (name != bundleDaemon && name != bundleCore) || header.Size > lifecycle.MaxBundleFile {
 			return fmt.Errorf("%s holds %q, which no bundle should", path, header.Name)
 		}
 		if err := visit(name, reader); err != nil {
@@ -472,9 +490,9 @@ func inspectBundle(path, self string) (bundle, error) {
 	case b.daemonSHA == "" || b.coreSHA == "":
 		return bundle{}, fmt.Errorf("%s needs both %s and %s", path, bundleDaemon, bundleCore)
 	case b.coreSHA != pinnedCore:
-		return bundle{}, fmt.Errorf("%s carries core %s, and this build pins %s. Run the bundle's own sidegated", path, b.coreSHA, pinnedCore)
+		return bundle{}, fmt.Errorf("%s carries core %s, and this build pins %s. Run ./sidegate from this bundle", path, b.coreSHA, pinnedCore)
 	case fileSHA(self) != b.daemonSHA:
-		return bundle{}, fmt.Errorf("%s carries sidegated %s, and this is %s. Run the bundle's own sidegated", path, short(b.daemonSHA), self)
+		return bundle{}, fmt.Errorf("%s carries executable %s, and this is %s. Run ./sidegate from this bundle", path, short(b.daemonSHA), self)
 	}
 	return b, nil
 }
@@ -487,7 +505,7 @@ func coreDir(dataDir, digest string) string { return filepath.Join(dataDir, "cor
 // directory itself is never replaced, so a release current names is never missing while it is put
 // right, and an entry already right is left as it is.
 func (b bundle) place(dataDir string, withCore bool) error {
-	release := daemon.ReleaseDir(dataDir, b.release())
+	release := lifecycle.ReleaseDir(dataDir, b.release())
 	core := filepath.Join(coreDir(dataDir, b.coreSHA), bundleCore)
 	for _, dir := range []string{filepath.Dir(core), release} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -501,9 +519,12 @@ func (b bundle) place(dataDir string, withCore bool) error {
 		if right[name] {
 			return nil
 		}
-		return daemon.CopyAtomic(map[string]string{bundleDaemon: binary, bundleCore: core}[name], content, 0o755)
+		return durable.CopyAtomic(map[string]string{bundleDaemon: binary, bundleCore: core}[name], content, 0o755)
 	})
 	if err != nil {
+		return err
+	}
+	if err := linkCommand(release); err != nil {
 		return err
 	}
 	return symlinkAtomic(filepath.Join("..", "..", "cores", b.coreSHA, bundleCore), filepath.Join(release, bundleCore))
@@ -543,7 +564,7 @@ func symlinkAtomic(target, link string) error {
 	if err := os.Rename(temp, link); err != nil {
 		return err
 	}
-	return daemon.SyncDir(filepath.Dir(link))
+	return durable.SyncDir(filepath.Dir(link))
 }
 
 func currentCore(dataDir string) string { return linkedCore(filepath.Join(dataDir, "current")) }
@@ -576,7 +597,7 @@ func readLiveCore(ctx context.Context, proc string) liveCore {
 // none goes.
 func pruneReleases(ctx context.Context, dataDir, proc string) error {
 	used := map[string]func(name string) bool{
-		"releases": func(name string) bool { return name == daemon.CurrentRelease(dataDir) },
+		"releases": func(name string) bool { return name == lifecycle.CurrentRelease(dataDir) },
 		"cores": func(name string) bool {
 			live := readLiveCore(ctx, proc)
 			return live == coreUnknown || name == string(live) || name == currentCore(dataDir)
@@ -607,7 +628,7 @@ func storeAPIKey(dataDir string, source io.Reader) error {
 	if key == "" || len(raw) > daemon.MaxAPIKey || strings.ContainsAny(key, " \t\r\n") {
 		return errors.New("the API key on stdin must be one non-empty line")
 	}
-	return daemon.WriteFileAtomic(filepath.Join(dataDir, daemon.NetworkKeyName), []byte(key), 0o600)
+	return durable.WriteFileAtomic(filepath.Join(dataDir, daemon.NetworkKeyName), []byte(key), 0o600)
 }
 
 // writeBootstrap sets only what install owns, and keeps whatever else the owner put there.
@@ -632,7 +653,7 @@ func writeBootstrap(dataDir, hookDir, group string) error {
 	if err != nil {
 		return err
 	}
-	return daemon.WriteFileAtomic(path, append(data, '\n'), 0o600)
+	return durable.WriteFileAtomic(path, append(data, '\n'), 0o600)
 }
 
 var nginxUserLine = regexp.MustCompile(`(?m)^\s*user\s+([^\s;]+)(?:\s+([^\s;]+))?\s*;`)
@@ -681,7 +702,7 @@ func nginxWorkerGroup(ctx context.Context) (string, error) {
 // the recovery.
 func daemonUnit(dataDir string) []byte {
 	binary := filepath.Join(dataDir, "current", bundleDaemon)
-	word, recovery := gateway.UnitWord, journalBinary(dataDir)
+	word, recovery := gateway.UnitWord, lifecycle.JournalBinary(dataDir)
 	return fmt.Appendf(nil, `[Unit]
 Description=sidegate gateway daemon
 After=network.target
@@ -702,7 +723,7 @@ TimeoutStopSec=30s
 [Install]
 WantedBy=multi-user.target
 `, gateway.UnitText(binary), gateway.UnitText(recovery), word(recovery), word(dataDir),
-		word(journalDir(dataDir)), word(startedMark(dataDir)), word(binary), word(dataDir), bundleDaemon)
+		word(lifecycle.JournalDir(dataDir)), word(startedMark(dataDir)), word(binary), word(dataDir), bundleDaemon)
 }
 
 // unitsCarry refuses a path writeUnits would put in a unit that can't hold it.
@@ -729,7 +750,7 @@ func writeUnits(ctx context.Context, request LifecycleRequest) error {
 	}
 	coreText := gateway.CoreUnit(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir})
 	for name, text := range map[string][]byte{daemonUnitName: daemonUnit(request.DataDir), gateway.CoreUnitName: coreText} {
-		if err := daemon.WriteFileAtomic(filepath.Join(request.unitDir, name), text, 0o644); err != nil {
+		if err := durable.WriteFileAtomic(filepath.Join(request.unitDir, name), text, 0o644); err != nil {
 			return err
 		}
 	}
@@ -789,21 +810,38 @@ func waitAnswering(ctx context.Context, dataDir, release string, limit time.Dura
 	}
 }
 
+// OtherReleaseError tells the bundle installer that the gateway already has
+// another release. Only an explicit upgrade needs the checked bundle.
+type OtherReleaseError struct {
+	message    string
+	UseUpdater bool
+}
+
+func (e *OtherReleaseError) Error() string { return e.message }
+
 // installedOther is install's refusal over another release, in versions and the command that works: a newer
-// release is update's, and anything else is the bundle's own upgrade.
+// stable release is update's, and anything else is the bundle's own upgrade. A candidate is never update's:
+// a release before the candidate channel never offers one, and only a gateway that takes candidates would.
+// deploy/install.sh reads this refusal, and keeps the checked bundle for that upgrade.
 func installedOther(request LifecycleRequest, installed string) error {
 	is, this := daemon.Build{Version: "release " + installed}, request.Build
-	if said, err := daemon.VersionOf(context.Background(), filepath.Join(daemon.ReleaseDir(request.DataDir, installed), bundleDaemon)); err == nil {
+	if said, err := daemon.VersionOf(context.Background(), filepath.Join(lifecycle.ReleaseDir(request.DataDir, installed), bundleDaemon)); err == nil {
 		is = said
 	}
 	says := fmt.Sprintf("sidegate %s is installed, and this is %s.", is.Version, this.Version)
-	if this.Supersedes(is) {
-		return fmt.Errorf("%s Update it: %s update --yes", says, filepath.Join(request.DataDir, "current", bundleDaemon))
+	if v, _ := version.Parse(this.Version); this.Supersedes(is) && !v.Candidate() {
+		// A release installed before the CLI shipped can still update from Settings.
+		advice := "Update it in Settings → Updates."
+		command := lifecycle.CurrentCommand(request.DataDir)
+		if sameFile(command, filepath.Join(request.DataDir, "current", bundleDaemon)) {
+			advice = fmt.Sprintf("Update it: %s update --yes", command)
+		}
+		return &OtherReleaseError{UseUpdater: true, message: says + " " + advice}
 	}
-	return fmt.Errorf("%s To change to it, run upgrade --bundle with the bundle's own sidegated", says)
+	return &OtherReleaseError{message: says + " To switch versions, run ./sidegate upgrade --bundle FILE --yes from the downloaded release."}
 }
 
-func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, error) {
+func planInstall(ctx context.Context, request LifecycleRequest, state installation) (LifecyclePlan, error) {
 	installed := state.release
 	plan := LifecyclePlan{Action: Install, Release: installed}
 	var from bundle
@@ -818,6 +856,15 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 		}
 	} else if installed == "" {
 		return plan, errors.New("nothing is installed yet, so install needs --bundle")
+	}
+	// Once the bundle is known good, the console is probed, so one that lacks what the runtime needs is refused before any
+	// step writes.
+	if request.preflight != nil {
+		report := request.preflight(ctx)
+		report.Print(request.Out)
+		if failed := report.Failed(); len(failed) > 0 {
+			return plan, fmt.Errorf("install refused, nothing changed: this console lacks %s. run ./sidegate check for details", strings.Join(failed, ", "))
+		}
 	}
 	if _, err := daemon.ReadAuthInclude(request.hookDir); err != nil {
 		return plan, err
@@ -866,13 +913,13 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 	journaled := from.path != "" && installed == "" && !(state.interrupted && switchBegan(dataDir))
 	var record rollbackRecord
 	if journaled {
-		plan.steps = append(plan.steps, lifecycleStep{"record what current names, with this sidegated to put it back at the next start", func(context.Context) error {
+		plan.steps = append(plan.steps, lifecycleStep{"record what current names, with the recovery tool to put it back at the next start", func(context.Context) error {
 			record = rollbackRecord{Phase: phasePlanned, Selected: []string{plan.Release}, Links: map[string]was{}, Units: map[string]was{}, Boot: bootID(request.proc)}
 			if err := remember(record.Links, filepath.Join(dataDir, "current")); err != nil {
 				return err
 			}
 			// A journal there is of a switch that never began: its copy of state.db and its answer aren't this one's.
-			if err := errors.Join(daemon.RemoveIfPresent(journalState(dataDir)), daemon.RemoveIfPresent(answeredMark(dataDir))); err != nil {
+			if err := errors.Join(durable.RemoveIfPresent(journalState(dataDir)), durable.RemoveIfPresent(answeredMark(dataDir))); err != nil {
 				return err
 			}
 			if err := recordSwitch(dataDir, request.recoveryBinary, record); err != nil {
@@ -894,7 +941,7 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 			selects = record.begins(dataDir, selects)
 		}
 		plan.steps = append(plan.steps, selects)
-		put := lifecycleStep{"remove current again: nothing was current", func(context.Context) error { return daemon.RemoveIfPresent(current) }}
+		put := lifecycleStep{"remove current again: nothing was current", func(context.Context) error { return durable.RemoveIfPresent(current) }}
 		plan.back = "Nothing is current again"
 		if err == nil {
 			plan.Prior = filepath.Base(was)
@@ -915,7 +962,14 @@ func planInstall(request LifecycleRequest, state installation) (LifecyclePlan, e
 	plan.steps = append(plan.steps,
 		lifecycleStep{
 			fmt.Sprintf("write %s and %s in %s", daemonUnitName, gateway.CoreUnitName, request.unitDir),
-			func(ctx context.Context) error { return writeUnits(ctx, request) },
+			func(ctx context.Context) error {
+				if from.path == "" {
+					if err := linkCommand(filepath.Join(dataDir, "current")); err != nil {
+						return err
+					}
+				}
+				return writeUnits(ctx, request)
+			},
 		},
 		lifecycleStep{
 			fmt.Sprintf("enable %s at boot and start it. It starts the core. %s stays not enabled", daemonUnitName, gateway.CoreUnitName),
@@ -990,7 +1044,7 @@ func readSwitchBase(ctx context.Context, dataDir, proc string, state installatio
 	switch base.live {
 	case coreStopped:
 		// Not what current names: after a cut-short switch that is a core nothing has judged.
-		base.running = liveCore(linkedCore(daemon.ReleaseDir(dataDir, base.prior)))
+		base.running = liveCore(linkedCore(lifecycle.ReleaseDir(dataDir, base.prior)))
 	case coreUnknown:
 		base.running = liveCore(currentCore(dataDir))
 	}
@@ -1041,7 +1095,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	if !takenOver {
 		record.CoreRequired = coreRequired(ctx, request.coreNeeded, dataDir, live)
 	}
-	newCore := from.coreSHA != linkedCore(daemon.ReleaseDir(dataDir, prior))
+	newCore := from.coreSHA != linkedCore(lifecycle.ReleaseDir(dataDir, prior))
 	record.Outcome, record.Boot = outcomePath, bootID(request.proc)
 	if !slices.Contains(record.Selected, plan.Release) {
 		record.Selected = append(slices.Clip(record.Selected), plan.Release)
@@ -1056,7 +1110,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	core := filepath.Join(coreDir(dataDir, from.coreSHA), bundleCore)
 	coreLive := false
 	if link, err := os.Readlink(filepath.Join(dataDir, "current", bundleCore)); err == nil {
-		coreLive = filepath.Join(daemon.ReleaseDir(dataDir, installed), link) == core
+		coreLive = filepath.Join(lifecycle.ReleaseDir(dataDir, installed), link) == core
 	}
 	// An answered switch this upgrade hasn't kept yet stays for its daemon or the next start to keep.
 	keptEarlier := false
@@ -1070,7 +1124,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		}})
 	}
 	room := roomFor(dataDir, request.recoveryBinary, from)
-	plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("check %s has %s free: the release's binaries, the journal's sidegated, and three times state.db with its WAL", dataDir, mib(room)), func(context.Context) error {
+	plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("check %s has %s free: the release's binaries, the recovery tool, and three times state.db with its WAL", dataDir, mib(room)), func(context.Context) error {
 		return hasRoom(dataDir, room)
 	}})
 	if !placedLive {
@@ -1084,10 +1138,10 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		}})
 	}
 	plan.steps = append(plan.steps, lifecycleStep{
-		fmt.Sprintf("record release %s to put back, with this sidegated to put it back at the next start: current, its core link and the units. Flush it all to disk", prior),
+		fmt.Sprintf("record release %s to put back, with the recovery tool to put it back at the next start: current, its core link and the units. Flush it all to disk", prior),
 		func(context.Context) error {
 			current := filepath.Join(dataDir, "current")
-			paths := []string{current, filepath.Join(daemon.ReleaseDir(dataDir, prior), bundleCore)}
+			paths := []string{current, filepath.Join(lifecycle.ReleaseDir(dataDir, prior), bundleCore)}
 			var errs []error
 			for _, path := range paths {
 				errs = append(errs, remember(record.Links, path))
@@ -1097,7 +1151,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 			}
 			if !takenOver {
 				// A copy of state.db only a switch under this record may put back, and an answer only its own.
-				errs = append(errs, daemon.RemoveIfPresent(journalState(dataDir)), daemon.RemoveIfPresent(answeredMark(dataDir)))
+				errs = append(errs, durable.RemoveIfPresent(journalState(dataDir)), durable.RemoveIfPresent(answeredMark(dataDir)))
 			}
 			if err := errors.Join(errs...); err != nil {
 				return err
@@ -1111,19 +1165,19 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 		},
 	})
 	created := []string{}
-	for _, dir := range []string{daemon.ReleaseDir(dataDir, plan.Release), coreDir(dataDir, from.coreSHA)} {
+	for _, dir := range []string{lifecycle.ReleaseDir(dataDir, plan.Release), coreDir(dataDir, from.coreSHA)} {
 		if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 			created = append(created, dir)
 		}
 	}
 	plan.unstage = func() error {
-		errs := []error{os.RemoveAll(journalDir(dataDir) + ".new")}
+		errs := []error{os.RemoveAll(lifecycle.JournalDir(dataDir) + ".new")}
 		switch {
 		case aside:
 			errs = append(errs, bringJournalBack(dataDir))
 		case unparsed:
 		case kept != nil:
-			errs = append(errs, daemon.WriteFileAtomic(journalRecord(dataDir), kept, 0o600))
+			errs = append(errs, durable.WriteFileAtomic(journalRecord(dataDir), kept, 0o600))
 		case base.answered != nil && !keptEarlier:
 		default:
 			errs = append(errs, dropJournal(dataDir))
@@ -1281,6 +1335,9 @@ func planUninstall(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 			return removeOwnedClients(ctx, syncer, request.Out)
 		}})
 	}
+	if request.commandPath != "" {
+		plan.steps = append(plan.steps, request.commandStep())
+	}
 	remove := "remove the release, proof, analytics and run dirs, keeping saved sources, keys and our VPN Clients. --purge removes those too"
 	if request.Purge {
 		remove = fmt.Sprintf("remove %s, with saved sources and keys, and the run dirs", dataDir)
@@ -1341,7 +1398,7 @@ func removeUnits(ctx context.Context, unitDir string) error {
 		if _, err := os.Stat(path); err == nil {
 			removed = true
 		}
-		if err := daemon.RemoveIfPresent(path); err != nil {
+		if err := durable.RemoveIfPresent(path); err != nil {
 			return err
 		}
 	}
@@ -1358,7 +1415,7 @@ func removeUnits(ctx context.Context, unitDir string) error {
 }
 
 func removeFiles(request LifecycleRequest, b daemon.Bootstrap) error {
-	if err := errors.Join(os.RemoveAll(b.RunDir), daemon.RemoveIfPresent(b.ListenSocket)); err != nil {
+	if err := errors.Join(os.RemoveAll(b.RunDir), durable.RemoveIfPresent(b.ListenSocket)); err != nil {
 		return err
 	}
 	// The socket's directory goes only if nothing else is in it: bootstrap.json names it.
@@ -1430,7 +1487,7 @@ func tearDownRuntime(ctx context.Context, b daemon.Bootstrap) error {
 
 // Status says what is installed, whether or not the daemon is up.
 func Status(ctx context.Context, dataDir string, out io.Writer) {
-	release := daemon.CurrentRelease(dataDir)
+	release := lifecycle.CurrentRelease(dataDir)
 	if release == "" {
 		release = "none"
 	}
@@ -1462,7 +1519,7 @@ func firstLine(text string) string {
 
 // journalStatus says what switch the journal holds open, if any, and what owns it next.
 func journalStatus(dataDir string) string {
-	if _, err := os.Stat(journalDir(dataDir)); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(lifecycle.JournalDir(dataDir)); errors.Is(err, os.ErrNotExist) {
 		return "switch: none unfinished"
 	}
 	record, err := readRecord(dataDir)
@@ -1477,7 +1534,7 @@ func journalStatus(dataDir string) string {
 	if record.answered(dataDir) {
 		said += ", and release " + record.candidate() + " answered: its daemon or the next start keeps it"
 	}
-	return fmt.Sprintf("%s. %s recover finishes it", said, journalBinary(dataDir))
+	return fmt.Sprintf("%s. %s recover finishes it", said, filepath.Join(lifecycle.JournalDir(dataDir), lifecycle.CommandName))
 }
 
 // roomFor is what an upgrade from b writes to the data dir at most: the release's daemon, its core unless

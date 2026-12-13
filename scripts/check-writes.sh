@@ -1,18 +1,18 @@
 #!/bin/sh
 # Fails when a write crosses the page's one write path. Components press writes through the hooks of
 # web/src/lib/use-write.ts and name them by `actions`; only use-write.ts runs the machine or sends an attempt, and
-# only lib/api.ts sends a request: a fetch, an XMLHttpRequest or a beacon anywhere else could write around the path.
+# only lib/api.ts sends a request through the transport. The browser adapter owns the native fetch.
 set -eu
 cd "$(dirname -- "$0")/../web/src"
 
 failed=0
 for file in $(find . -name '*.ts' -o -name '*.tsx' | sed 's|^\./||' | grep -v '\.test\.ts$' | sort); do
-	[ "$file" = lib/api.ts ] && continue
+	[ "$file" = lib/transport.ts ] && continue
 	if perl -0777 -ne 'exit(/(?<![\w.\$])(?:(?:window|globalThis|self)\.)?fetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\s*\(/ ? 0 : 1)' "$file"; then
-		echo "$file: sends a request itself; only lib/api.ts does, and writes are pressed through use-write.ts" >&2
+		echo "$file: sends a request itself. Use lib/api.ts and press writes through use-write.ts" >&2
 		failed=1
 	fi
-	[ "$file" = lib/use-write.ts ] && continue
+	[ "$file" = lib/api.ts ] && continue
 	# Each import or re-export as "module|type|names": the module resolved from `@/` or from the file's own folder, with
 	# no extension, in either quote, and a namespace or dynamic import's names as "*".
 	imports=$(perl -0777 -e '
@@ -32,6 +32,11 @@ for file in $(find . -name '*.ts' -o -name '*.tsx' | sed 's|^\./||' | grep -v '\
 			$from =~ s/\.tsx?$//;
 			print "$from|$type|$names\n";
 		}' "$file")
+	if printf '%s\n' "$imports" | grep -E '^lib/transport\|\|' | grep -qE '(^|[ ,|])(transport|browserTransport|\*)([ ,]|$)'; then
+		echo "$file: calls the transport directly. Send requests through lib/api.ts" >&2
+		failed=1
+	fi
+	[ "$file" = lib/use-write.ts ] && continue
 	if printf '%s\n' "$imports" | grep -E '^lib/api\|\|' | grep -qE '(^|[ ,|])(attempt|session|\*)([ ,]|$)'; then
 		echo "$file: sends attempts itself; press through use-write.ts" >&2
 		failed=1

@@ -225,6 +225,16 @@ export function timeLeft(endsAt: string, now: number): { shown: string; heard: s
   return { shown: spanWords(left), heard: spanSpoken(left) }
 }
 
+/** What a UniFi OS trial has left, on the gateway's clock: its end less the view's `generatedAt`, less what this page's clock has
+ * counted since it read that view (`readAt`), so a browser whose clock is wrong still counts the gateway's minutes. "4:12", heard
+ * "5 minutes"; at its end "0:00", heard as returning. */
+export function trialLeft(endsAt: string, generatedAt: string, readAt: number, now: number): { ms: number; shown: string; heard: string } {
+  const ms = Math.max(0, Date.parse(endsAt) - Date.parse(generatedAt) - Math.max(0, now - readAt))
+  const seconds = Math.ceil(ms / 1000)
+  const shown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
+  return { ms, shown, heard: ms > 0 ? tp("unit.minute", Math.ceil(ms / MINUTE)) : t("trial.returning") }
+}
+
 /** When a pin the daemon holds wears off, by its end: "in 2h", heard "in 2 hours", counted as a timed switch's time left. The pin
  * holds firm for the 1, 4 or 24 hours its press asked for and ends whole at its end; a failover moves the slots off it sooner but
  * leaves the pin. A pin made since the page's clock last ticked reads its own length, 1h and not 2h. */
@@ -241,8 +251,11 @@ type SizeUnit = keyof typeof BYTES
 const SIZE_UNIT_KEY = { MB: "format.sizeUnit.MB", GB: "format.sizeUnit.GB", TB: "format.sizeUnit.TB" } as const
 const sizeUnitWords = (unit: SizeUnit) => t(SIZE_UNIT_KEY[unit])
 const tenths = (v: number) => Math.round(v * 10) / 10
+const TENTHS = { maximumFractionDigits: 1, useGrouping: false } as const
+/** One decimal with the page's decimal mark: "12.5", "12,5" in Russian. */
+export const decimal = (v: number) => v.toLocaleString(intlLocale(), { ...TENTHS, minimumFractionDigits: 1 })
 /** One decimal under 100 and none from 100, judged after rounding. */
-const figure = (v: number) => (tenths(v) < 100 ? tenths(v).toFixed(1) : String(Math.round(v)))
+const figure = (v: number) => (tenths(v) < 100 ? decimal(tenths(v)) : String(Math.round(v)))
 
 /** MB under 1 GB, GB, and TB from 1000 GB, each judged after rounding. */
 export function unitOf(bytes: number): SizeUnit {
@@ -256,6 +269,14 @@ export function size(bytes: number): string {
   return unit === "MB" && tenths(bytes / BYTES.MB) === 0 ? `0 ${sizeUnitWords("MB")}` : `${figure(bytes / BYTES[unit])} ${sizeUnitWords(unit)}`
 }
 
+/** Short-lived connections often have only a few bytes in flight. */
+export function transferSize(bytes: number | null): string {
+  if (bytes === null) return "—"
+  if (bytes < 1024) return `${bytes} ${t("format.sizeUnit.B")}`
+  if (bytes < BYTES.MB) return `${figure(bytes / 1024)} ${t("format.sizeUnit.KB")}`
+  return size(bytes)
+}
+
 /** A part in its whole's unit: "100 of 250 GB", and "0 of 250 GB" for nothing, or "100 / 250 GB" with "/" between. */
 export const sizeOf = (part: number, whole: number, between: "of" | "/" = "of") =>
   `${part > 0 ? figure(part / BYTES[unitOf(whole)]) : "0"} ${between === "of" ? t("format.of") : "/"} ${size(whole)}`
@@ -264,13 +285,13 @@ export const sizeOf = (part: number, whole: number, between: "of" | "/" = "of") 
 export const noSize = (whole: number) => `0 ${sizeUnitWords(unitOf(whole))}`
 
 /** A count in a table's cell: "14", "1.5k", "25k". */
-export const compact = (n: number) => (n < 1000 ? String(n) : `${tenths(n / 1000)}k`)
+export const compact = (n: number) => (n < 1000 ? String(n) : `${tenths(n / 1000).toLocaleString(intlLocale(), TENTHS)}k`)
 
 const COUNT_KEYS = {
   rule: "count.rule",
   failover: "count.failover",
   server: "count.server",
-  client: "count.client",
+  connection: "count.connection",
   route: "count.route",
   exit: "count.exit",
   link: "count.link",

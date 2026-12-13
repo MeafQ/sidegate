@@ -34,7 +34,7 @@ func (r *coreRig) adopted(p *Plan) {
 	var balancers, inbounds []string
 	r.mu.Lock()
 	for _, s := range cp.Slots {
-		inbounds = append(inbounds, listeners(s.ID, s.sniffs())...)
+		inbounds = append(inbounds, listeners(s.ID, s.mode())...)
 		for _, route := range s.routes() {
 			tag := balancerTag(route.key)
 			balancers = append(balancers, tag)
@@ -91,7 +91,7 @@ func TestASwitchOwesNoRewrite(t *testing.T) {
 		overrideStep string
 	}{
 		{"between servers", onSrv, onNext, "core override b.slot1.r1 -> " + outboundTag(testRef("next"))},
-		{"to Direct", onSrv, domain.Direct(), "core override b.slot1.r1 -> direct"},
+		{"to Direct", onSrv, domain.Direct(), "core override b.slot1.r1 -> " + directTag},
 		{"to Block", onSrv, domain.Blocked(), "core override b.slot1.r1 -> block"},
 		{"from Block", domain.Blocked(), onNext, "core override b.slot1.r1 -> " + outboundTag(testRef("next"))},
 	} {
@@ -241,7 +241,7 @@ func TestARulesClosureHoldsItsSlotToItsDeadline(t *testing.T) {
 // listener goes before the new one comes, so no connection meets the one that can't read its name. The
 // link stays up.
 func TestALastOrFirstRuleCutsTheTCPListenerOver(t *testing.T) {
-	plain, sniffing := tcpListener("slot1", false), tcpListener("slot1", true)
+	plain, sniffing := tcpListener("slot1", listenMode{}), tcpListener("slot1", listenMode{sniffs: true})
 	rule := ruleOn("r1", "aaaaaaaa", domain.Blocked())
 	for _, c := range []struct {
 		name     string
@@ -275,7 +275,7 @@ func TestALastOrFirstRuleCutsTheTCPListenerOver(t *testing.T) {
 			if !slices.Equal(removals, []string{strings.Join(c.rules, " ")}) {
 				t.Errorf("the old listener went with the rules at %q, want once at %q", removals, c.rules)
 			}
-			if in := r.inbounds(); slices.Contains(in, c.old) || !slices.Contains(in, c.new) || !slices.Contains(in, tcpListener("slot2", false)) {
+			if in := r.inbounds(); slices.Contains(in, c.old) || !slices.Contains(in, c.new) || !slices.Contains(in, tcpListener("slot2", listenMode{})) {
 				t.Errorf("listeners %v", in)
 			}
 			if len(r.flagWrites()) != 0 {
@@ -295,7 +295,7 @@ func TestALastOrFirstRuleCutsTheTCPListenerOver(t *testing.T) {
 // A cutover waits for its rules, and adds no listener while the old one stays. Either way the gate closes
 // on a slot that isn't as planned, and the next pass that can finishes it.
 func TestACutoverThatCantFinishLeavesOneListener(t *testing.T) {
-	plain, sniffing := tcpListener("slot1", false), tcpListener("slot1", true)
+	plain, sniffing := tcpListener("slot1", listenMode{}), tcpListener("slot1", listenMode{sniffs: true})
 	rule := ruleOn("r1", "aaaaaaaa", domain.Blocked())
 	t.Run("its rules don't land", func(t *testing.T) {
 		r := newCoreRig(t)
@@ -504,10 +504,10 @@ func TestACutoverWaitsForRulesThatAreHeld(t *testing.T) {
 	cp := r.w.corePlan(*r.ruled(1, onSrv, ruleOn("r1", "aaaaaaaa", domain.Blocked())), time.Now(), nil)
 	c := r.w.corePass()
 	obs := c.read(t.Context(), cp)
-	if _, err := c.cutOver(t.Context(), cp, obs, false); err != nil || !slices.Contains(r.inbounds(), tcpListener("slot1", false)) {
+	if _, err := c.cutOver(t.Context(), cp, obs, false); err != nil || !slices.Contains(r.inbounds(), tcpListener("slot1", listenMode{})) {
 		t.Errorf("listeners %v, error %v", r.inbounds(), err)
 	}
-	if _, err := c.cutOver(t.Context(), cp, obs, true); err != nil || slices.Contains(r.inbounds(), tcpListener("slot1", false)) {
+	if _, err := c.cutOver(t.Context(), cp, obs, true); err != nil || slices.Contains(r.inbounds(), tcpListener("slot1", listenMode{})) {
 		t.Errorf("once they landed: listeners %v, error %v", r.inbounds(), err)
 	}
 }

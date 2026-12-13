@@ -2,14 +2,14 @@ import assert from "node:assert/strict"
 import { afterEach, describe, test } from "node:test"
 import { COUNTRY_REGIONS } from "./countries.ts"
 import { MARKS_NAMED, stabilityWord } from "./failures.ts"
-import { ago, countryName, dayLetter, every, listed, ms, msPair, size, sizeOf, spanSpoken, wearsOff, weekday } from "./format.ts"
+import { ago, compact, countryName, dayLetter, decimal, every, listed, ms, msPair, size, sizeOf, spanSpoken, wearsOff, weekday } from "./format.ts"
 import { RATING_WORDS, STANDING_WORDS, lastOnlineWords } from "./health.ts"
 import { getLocale, setLocale, subscribeLocale, t, tp } from "./i18n.ts"
 import { en, enPlurals } from "./locales/en.ts"
 import { ru, ruPlurals } from "./locales/ru.ts"
 import { bucketLabel, countWords, entryKind } from "./lists.ts"
 import { exitWords, pastDownWords, routeNoteWords } from "./slots.ts"
-import { CLIENT_TROUBLES, REFUSAL_WORDS, UNIFI_TROUBLES, toastWhy } from "./troubles.ts"
+import { CLIENT_TROUBLES, REFUSAL_WORDS, UNIFI_TROUBLES, formatDropRate, toastWhy } from "./troubles.ts"
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).toSorted()
 
@@ -110,5 +110,67 @@ describe("Russian localization", () => {
     assert.equal(countWords({ domains: 12, ips: 2 }), "12 + 2 диапазона")
     assert.equal(entryKind("full:example.com"), "Точный домен")
     assert.equal(t("common.block"), "Блокировка")
+  })
+})
+
+describe("numbers and counts in each language", () => {
+  const GB = 1024 ** 3
+  test("a decimal takes the language's mark: a point in English, a comma in Russian", () => {
+    assert.deepEqual([decimal(12.34), size(12.5 * GB), compact(1500), compact(25_000), formatDropRate(0.9), formatDropRate(0.05), formatDropRate(12)],
+      ["12.3", "12.5 GB", "1.5k", "25k", "0.9/h", "<0.1/h", "12/h"])
+    setLocale("ru")
+    assert.deepEqual([decimal(12.34), size(12.5 * GB), compact(1500), compact(25_000), formatDropRate(0.9), formatDropRate(0.05), formatDropRate(12)],
+      ["12,3", "12,5 ГБ", "1,5k", "25k", "0,9/ч", "<0,1/ч", "12/ч"])
+    assert.equal(sizeOf(1.5 * GB, 250 * GB), "1,5 из 250 ГБ")
+  })
+
+  test("so many shown of a total puts the total's noun in the genitive in Russian", () => {
+    assert.equal(tp("count.serverShownOf", 21, { shown: 3 }), "3 of 21 servers")
+    assert.equal(tp("count.serverShownOf", 1, { shown: 1 }), "1 of 1 server")
+    assert.equal(tp("count.tagShownOf", 6, { shown: 1, count: "6" }), "1 of 6 tags")
+    setLocale("ru")
+    assert.deepEqual([1, 2, 5, 21, 22, 111].map((n) => tp("count.serverShownOf", n, { shown: 1 })),
+      ["1 из 1 сервера", "1 из 2 серверов", "1 из 5 серверов", "1 из 21 сервера", "1 из 22 серверов", "1 из 111 серверов"])
+    assert.deepEqual([1, 6, 21].map((n) => tp("count.tagShownOf", n, { shown: 1, count: String(n) })), ["1 из 1 тега", "1 из 6 тегов", "1 из 21 тега"])
+  })
+
+  test("rulesets that hold a destination agree with their count in Russian", () => {
+    setLocale("ru")
+    assert.deepEqual([1, 3, 5, 21].map((n) => tp("count.rulesetMatches", n)), ["1 список содержит", "3 списка содержат", "5 списков содержат", "21 список содержит"])
+    assert.equal(t("lists.noRulesetMatches"), "Ни один список не содержит")
+  })
+})
+
+describe("words that keep two things apart", () => {
+  test("a failover and a server's failure are different counts; a failover's rate and its count share one noun", () => {
+    assert.equal(t("trouble.drops", { rate: "0.9/h" }), "0.9/h failovers")
+    setLocale("ru")
+    assert.equal(t("chart.failovers"), "Переключения")
+    assert.match(t("chart.weekSummary", { failovers: 2, inUse: "3ч" }), /^Переключения: 2/)
+    assert.equal(t("trouble.drops", { rate: "0,9/ч" }), "переключения 0,9/ч")
+    assert.equal(tp("count.failover", 2), "2 переключения")
+    assert.equal(t("stability.failures7d"), "Сбои (7д)")
+  })
+
+  test("the Discard ask names the destructive button's verb, and its safe button names editing", () => {
+    setLocale("ru")
+    assert.equal(t("discard.title"), "Сбросить изменения?")
+    assert.ok(t("discard.titleNamed", { name: "EU" }).startsWith(t("commit.discard")))
+    assert.equal(t("discard.keepEditing"), "Продолжить редактирование")
+  })
+
+  test("a rule's own entries are not called what a manual ruleset is", () => {
+    assert.notEqual(t("rule.group.custom"), t("list.refKind.manual"))
+    setLocale("ru")
+    assert.equal(t("rule.group.custom"), "Свои записи")
+    assert.notEqual(t("rule.group.custom"), t("list.refKind.manual"))
+  })
+
+  test("Russian keeps subscription for a source's provider and port forward as one word", () => {
+    setLocale("ru")
+    for (const key of ["list.kind.single", "list.kind.bundle", "list.kind.profile", "list.refKind.single", "lists.bundlesValue"] as const) assert.doesNotMatch(t(key), /подпис/i, key)
+    assert.match(t("servers.renewSubscription"), /подпис/)
+    for (const key of ["connections.forward", "connections.forwards", "listener.newForward", "listener.forwardAbout"] as const) assert.match(t(key), /проброс|пробрасыв/i, key)
+    assert.deepEqual(Object.entries(ru).filter(([, words]) => /перенаправл/i.test(words)).map(([key]) => key).toSorted(), ["failure.redirect_refused", "failure.too_many_redirects"])
   })
 })

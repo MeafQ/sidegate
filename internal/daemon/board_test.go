@@ -72,7 +72,7 @@ func TestTheBoardReadsForeignClientsFromAPass(t *testing.T) {
 		for {
 			select {
 			case e := <-feed:
-				heard = heard || e.Kind == "slot" && e.Slot == nil
+				heard = heard || e.Kind == "state"
 			default:
 				return heard
 			}

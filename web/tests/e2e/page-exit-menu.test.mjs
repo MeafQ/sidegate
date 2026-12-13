@@ -12,6 +12,7 @@ servePage()
 describe("the Exit menu", () => {
   test("17. over 80 servers the Exit menu draws the first 80 and Show all, which draws the rest with the highlight on the first of them; a search finds any of them without it, and 80 are all drawn with none", async () => {
     manyServers(358)
+    const ordered = daemon.catalogue().map((row) => "server:" + row.id).toSorted()
     const { page, close } = await open("")
     try {
       const menu = page.getByRole("dialog")
@@ -37,12 +38,12 @@ describe("the Exit menu", () => {
       assert.equal(await menu.locator("[cmdk-item]").last().innerText(), await all.innerText(), "last, whatever the search ranks")
       await search.fill("")
       await until(async () => (await all.innerText()) === "Show all 358 servers", "the whole list again")
-      assert.deepEqual(await options.evaluateAll((os) => os.map((o) => o.dataset.value)), Array.from({ length: 80 }, (_, i) => `server:l-${i + 1}`), "in its own order")
+      assert.deepEqual(await options.evaluateAll((os) => os.map((o) => o.dataset.value)), ordered.slice(0, 80), "in its own order")
 
       await all.click()
       await until(async () => (await options.count()) === 358, "every server")
       assert.equal(await all.count(), 0)
-      await until(async () => JSON.stringify(await highlightOf(menu)) === JSON.stringify({ drawn: ["server:l-81"], named: "server:l-81" }), "the highlight on the first of the rest")
+      await until(async () => JSON.stringify(await highlightOf(menu)) === JSON.stringify({ drawn: [ordered[80]], named: ordered[80] }), "the highlight on the first of the rest")
       await page.keyboard.press("Escape")
       await menu.waitFor({ state: "detached" })
       await openMenu()
@@ -469,7 +470,7 @@ describe("the Exit menu", () => {
   })
 
   test("17. End on the Exit menu's Retry gives the keys to the search, which highlights the last server, scrolls it into view and names it its active option, so Enter picks it", async () => {
-    const zurich = Array.from({ length: 30 }, (_, i) => server(`l-z${i}`, `Zurich ${i}`, "CH", 20 + i))
+    const zurich = Array.from({ length: 30 }, (_, i) => server(`l-z${String(i).padStart(2, "0")}`, `Zurich ${i}`, "CH", 20 + i))
     daemon.set({ ...onAmsterdam(), catalogue: [...daemon.catalogue(), ...zurich] })
     const { page, close } = await open("")
     try {
@@ -985,7 +986,7 @@ describe("the Exit menu", () => {
       let release
       const held = new Promise((done) => { release = done })
       let out = false
-      await page.route("**/api/servers?*", async (r) => { out = true; await held; await r.continue() })
+      await page.route((url) => url.pathname.endsWith("/api/servers"), async (r) => { out = true; await held; await r.continue() })
       daemon.set({ readFails: {} })
       await page.keyboard.press("Enter")
       await until(() => out, "Retry's read is out")
@@ -1059,7 +1060,7 @@ describe("the Exit menu", () => {
       let release
       const held = new Promise((done) => { release = done })
       let out = false
-      await page.route("**/api/servers?*", async (r) => { out = true; await held; await r.continue() })
+      await page.route((url) => url.pathname.endsWith("/api/servers"), async (r) => { out = true; await held; await r.continue() })
       daemon.set({ readFails: {} })
       await retry.click()
       await until(() => out, "Retry's read is out")

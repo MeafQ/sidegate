@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"sync"
@@ -9,17 +10,25 @@ import (
 	"sidegate/internal/domain"
 )
 
-// gates is the one writer of this process's gates: each VPN Client slot's pxa link flag, and the host
-// slot's rule. A gate is named as gateName names it. The newest plan, the claims, and every up and down
-// this process writes change under mu, so an opening that began before a plan or a deadline closed its
-// slot cannot land after the close. Nothing under mu runs a tool, and no caller holds mu across a core
-// call, so intake waits at most one flag or rule write or one event heard.
+// gates is the one writer of this process's gates: each VPN Client slot's pxa link flag, the host
+// slot's rule, and each LAN slot's listener. A gate is named as gateName names it. The newest plan, the
+// claims, and every up and down this process writes change under mu, so an opening that began before a
+// plan or a deadline closed its slot cannot land after the close. Nothing under mu runs a tool or binds
+// a socket, and no caller holds mu across a core call, so intake waits at most one flag or rule write,
+// one listener's close, or one event heard.
 type gates struct {
 	mu     sync.Mutex
 	plan   *Plan
 	claims claims
 	write  func(link string, up bool) error // SIOCSIFFLAGS. Tests and the lab wrap it.
 	rule   func(up bool) (bool, error)      // RTM_NEWRULE and RTM_DELRULE of hostRule, saying whether one landed. Tests wrap it.
+	// listen binds a LAN slot's listener, whose sessions dial the slot's core route. Tests wrap it.
+	listen    func(in domain.Ingress, password domain.Secret, slot domain.SlotID) (socketListener, error)
+	listeners map[string]listening // Each LAN gate that holds a listener, by name.
+	// lapses counts each LAN gate's closes, whether or not one was held, so a listener bound outside mu
+	// installs only while no close came between its bind and its install.
+	lapses   map[string]uint64
+	detached []socketListener // Listeners closed under mu, which release closes once mu is let go.
 }
 
 // claims is what the gates trust across passes. of is what the last good read after repair showed
@@ -48,6 +57,7 @@ func (g *gates) newest() *Plan {
 // when it has none. It reads the clock once it holds mu, so a deadline that came due while it waited
 // on an opening closes now.
 func (g *gates) take(p *Plan) time.Time {
+	defer g.release()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if p != nil {
@@ -62,7 +72,8 @@ func (g *gates) take(p *Plan) time.Time {
 	return next
 }
 
-// closeForbidden closes every owned gate the newest plan refuses at now under the claims. mu is held.
+// closeForbidden closes every owned gate the newest plan refuses at now under the claims, and every
+// listener it no longer holds as it was bound. mu is held.
 func (g *gates) closeForbidden(now time.Time) {
 	if g.plan == nil {
 		return
@@ -70,6 +81,7 @@ func (g *gates) closeForbidden(now time.Time) {
 	for _, gate := range g.plan.closing(now, g.claims.of) {
 		_, _ = g.set(gate, false)
 	}
+	g.retainListeners()
 }
 
 // publish stores what a good read after repair showed, once a pass, every slot of it vouched.
@@ -85,6 +97,7 @@ func (g *gates) publish(c claims) {
 // against any route of a slot ends its unread ride, and a good read on the claims' start that shows it
 // as claimed brings the ride back.
 func (g *gates) hear(e event) {
+	defer g.release()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	switch e := e.(type) {
@@ -175,20 +188,29 @@ func (g *gates) refuses(planned *Plan, slot domain.SlotID, shown slotShown) erro
 	return nil
 }
 
-// close sets gate down, saying whether it changed anything. It is every down a pass writes.
+// close sets gate down, saying whether it changed anything. It is every down a pass writes. A
+// listener's close has ended its sessions by the time it returns.
 func (g *gates) close(gate string) (bool, error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.set(gate, false)
+	changed, err := g.set(gate, false)
+	g.mu.Unlock()
+	return changed, errors.Join(err, g.release())
 }
 
 // set is every gate write. The host's is its rule, which names marker, so a delete takes no rule but
 // ours. A link's reads its group just before the ioctl and writes only a link in ours: another program
-// can take the name between the pass's read and the write. It says whether the write changed anything:
-// a rule's add or delete may find nothing to do, and a link's flag is taken to have moved. mu is held.
+// can take the name between the pass's read and the write. A LAN slot's is its listener, which set only
+// closes: one opens through its own opening, which binds outside mu. It says whether the write changed
+// anything: a rule's add or delete may find nothing to do, a listener's close may find none held, and a
+// link's flag is taken to have moved. mu is held.
 func (g *gates) set(gate string, up bool) (bool, error) {
-	if gate == hostGate {
+	switch {
+	case gate == hostGate:
 		return g.rule(up)
+	case listenerGate(gate) && up:
+		return false, fmt.Errorf("listener %s opens only through its opening", gate)
+	case listenerGate(gate):
+		return g.closeListener(gate), nil
 	}
 	if !linkOwned(gate) {
 		return false, fmt.Errorf("link %s isn't in our group, so its flag is left as it is", gate)

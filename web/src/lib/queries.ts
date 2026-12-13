@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 import { ApiError, api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
-import { keys, STALE_BY_KIND } from "@/lib/keys"
-import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
+import { keys, refreshChanged } from "@/lib/keys"
+import { ActivityView, AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ResourcesView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, disconnected since the feed first failed, or signed out once a
  * failed feed's session check answered 401 or 403. A disconnected or signed-out page is connected again once the feed is back
@@ -27,20 +27,32 @@ function connectionAfter(c: Connection, e: FeedEvent): Connection {
 
 const STATE_HASH = hashKey(keys.state)
 
+/** How long a connected page waits on a lost feed before it shows the gateway unreachable: a phone's page shown again finds its
+ * socket gone, and the feed's try at once is back well within it. */
+export const LOST_GRACE_MS = 2_500
+
 /** The feed's connection, and Reconnect: `reconnect` tries the feed now, and `reconnecting` holds from its press until the try is
  * lost or a read of the state after it answers or fails. */
 export type LiveUpdates = { connection: Connection; reconnect: () => void; reconnecting: boolean }
 
 /** Keeps every page current from the daemon's event feed; a quiet gateway sends nothing. After a reconnect every
  * read is fetched again, since changes may have gone by unseen. A read still out from before is cancelled first: a refetch of a
- * query with nothing cached joins the request already out, whose answer may be older than the reconnect. */
+ * query with nothing cached joins the request already out, whose answer may be older than the reconnect. A connected page shows
+ * a lost feed only once it has stayed lost for LOST_GRACE_MS, unreachable since it was lost; a signed-out one at once. */
 export function useLiveUpdates(): LiveUpdates {
   const qc = useQueryClient()
   const [connection, setConnection] = useState<Connection>({ kind: "connected" })
   const [reconnecting, setReconnecting] = useState(false)
   const feed = useRef<{ reconnect: () => void } | null>(null)
   useEffect(() => {
-    const step = (e: FeedEvent) => setConnection((c) => connectionAfter(c, e))
+    /* What the page shows, and the wait on a lost feed while it still shows it connected, which the feed back or signed out ends. */
+    const live: { shown: Connection; grace?: ReturnType<typeof setTimeout> } = { shown: { kind: "connected" } }
+    const settle = () => { clearTimeout(live.grace); live.grace = undefined }
+    const step = (e: FeedEvent) => {
+      if (e.kind === "back" || e.kind === "signedOut") settle()
+      live.shown = connectionAfter(live.shown, e)
+      setConnection(live.shown)
+    }
     /* Only a read counts: a write's answer patched into the state leaves the rest of it as old as it was. A state read that fails
      * ends a Reconnect too, which leaves the page disconnected. */
     const unwatch = qc.getQueryCache().subscribe((event) => {
@@ -58,14 +70,12 @@ export function useLiveUpdates(): LiveUpdates {
       step({ kind: "read" })
     })
     const events = api.events({
-      change: (event) => {
-        const stale = event.resync ? undefined : STALE_BY_KIND[event.kind]
-        if (!stale) void qc.invalidateQueries()
-        else stale.forEach((queryKey) => void qc.invalidateQueries({ queryKey }))
-      },
+      change: (event) => void refreshChanged(qc, event.resync ? undefined : event.kind),
       lost: () => {
         setReconnecting(false)
-        step({ kind: "lost", at: new Date().toISOString() })
+        const lost: FeedEvent = { kind: "lost", at: new Date().toISOString() }
+        if (live.shown.kind !== "connected") step(lost)
+        else live.grace ??= setTimeout(() => { live.grace = undefined; step(lost) }, LOST_GRACE_MS)
       },
       signedOut: (status) => {
         setReconnecting(false)
@@ -73,24 +83,24 @@ export function useLiveUpdates(): LiveUpdates {
       },
       resync: () => {
         step({ kind: "back" })
-        void qc.cancelQueries().then(() => qc.invalidateQueries())
+        void refreshChanged(qc)
       },
     })
     feed.current = events
-    return () => { unwatch(); events.close(); feed.current = null }
-  }, [qc])
-  /* While signed out, signing in from another tab reconnects automatically as soon as this tab regains focus. */
-  const isSignedOut = connection.kind === "signedOut"
-  useEffect(() => {
-    if (!isSignedOut) return
-    const check = () => { if (document.visibilityState === "visible") feed.current?.reconnect() }
-    window.addEventListener("focus", check)
-    document.addEventListener("visibilitychange", check)
+    /* The page shown again tries a feed that is down at once rather than after its wait, as a phone's page reopened finds it, and
+     * a signed-out one asks the session again, so signing in from another tab reconnects. An open feed stays as it is. */
+    const wake = () => { if (document.visibilityState === "visible") events.wake() }
+    window.addEventListener("focus", wake)
+    document.addEventListener("visibilitychange", wake)
     return () => {
-      window.removeEventListener("focus", check)
-      document.removeEventListener("visibilitychange", check)
+      window.removeEventListener("focus", wake)
+      document.removeEventListener("visibilitychange", wake)
+      settle()
+      unwatch()
+      events.close()
+      feed.current = null
     }
-  }, [isSignedOut])
+  }, [qc])
   const reconnect = () => {
     if (reconnecting) return
     setReconnecting(true)
@@ -103,11 +113,28 @@ export function useLiveUpdates(): LiveUpdates {
  * Retry. A read is tried once: offline it fails, and is never parked to be sent later. */
 const READ = { networkMode: "always", retry: false } as const
 
+/** How many times a read of every server starts over for a catalogue that changed under it. */
+export const SERVER_READ_RESTARTS = 3
+
+/** Every server, a page at a time at the daemon's size. A cursor reads on in the catalogue it came from, and once another is out the
+ * daemon refuses it as catalogueChanged: the read starts over from the first page, keeping nothing of the pages before, up to
+ * SERVER_READ_RESTARTS times. Any other failure ends it, a cancelled read's too. */
 async function allServers(signal: AbortSignal): Promise<ServerView[]> {
+  for (let restarts = 0; ; restarts++) {
+    try {
+      return await serverPages(signal)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (!(error instanceof ApiError && error.reason === "catalogueChanged") || restarts === SERVER_READ_RESTARTS) throw error
+    }
+  }
+}
+
+async function serverPages(signal: AbortSignal): Promise<ServerView[]> {
   const items: ServerView[] = []
   let cursor = ""
   do {
-    const page = await read(ServerPage, `api/servers?limit=500&cursor=${encodeURIComponent(cursor)}`, signal)
+    const page = await read(ServerPage, cursor === "" ? "api/servers" : `api/servers?cursor=${encodeURIComponent(cursor)}`, signal)
     items.push(...page.items)
     cursor = page.next
   } while (cursor)
@@ -126,11 +153,30 @@ function analyticsPath(q: AnalyticsQuery): string {
 export const stateRead = queryOptions({ ...READ, queryKey: keys.state, queryFn: ({ signal }) => read(View, "api/state", signal) })
 export const settingsRead = queryOptions({ ...READ, queryKey: keys.settings, queryFn: ({ signal }) => read(SettingsView, "api/settings", signal) })
 
+
 export const serversRead = queryOptions({ ...READ, queryKey: keys.servers, queryFn: ({ signal }) => allServers(signal) })
 /** The build that answers. The page reloads itself over another release's. The CSRF token api.ts keeps is read on its own. */
 export const sessionRead = queryOptions({ ...READ, queryKey: keys.session, queryFn: ({ signal }) => read(Session, "api/session", signal) })
 /** The build About shows, what is offered over it, and the update that runs or ended last. */
 export const updateRead = queryOptions({ ...READ, queryKey: keys.update, queryFn: ({ signal }) => read(UpdateView, "api/update", signal) })
+/** How often Settings reads api/resources while it shows them. */
+export const RESOURCES_POLL_MS = 5_000
+/** What sidegated and Xray take of the gateway and what /data holds. The daemon samples it only when asked, so it is read every
+ * RESOURCES_POLL_MS only while Settings is open and the tab is shown, and a hidden tab asks nothing. */
+export const resourcesRead = queryOptions({
+  ...READ, queryKey: keys.resources, queryFn: ({ signal }) => read(ResourcesView, "api/resources", signal),
+  refetchInterval: () => (document.hidden ? false : RESOURCES_POLL_MS), refetchIntervalInBackground: false,
+})
+/** Only the open inspector owns these reads. Forget both the sample and the inspected address on unmount. */
+export const activityRead = (slot: string) => queryOptions({
+  ...READ, queryKey: keys.activity(slot), gcTime: 0, staleTime: 0,
+  queryFn: ({ signal }) => read(ActivityView, slot ? `api/activity?slot=${encodeURIComponent(slot)}` : "api/activity", signal),
+  refetchInterval: () => document.hidden ? false : 3_000, refetchIntervalInBackground: false,
+})
+export const activityMatch = (host: string, revision: number) => queryOptions({
+  ...READ, queryKey: keys.activityMatch(host, revision), gcTime: 0,
+  queryFn: ({ signal }) => api.match({ query: host }, signal),
+})
 export const switchesRead = queryOptions({ ...READ, queryKey: keys.switches, queryFn: ({ signal }) => read(z.array(SwitchEvent), "api/switches", signal) })
 export const analyticsRead = (q: AnalyticsQuery, enabled = true) =>
   queryOptions({ ...READ, queryKey: keys.analytics(q), queryFn: ({ signal }) => read(AnalyticsReport, analyticsPath(q), signal), placeholderData: (prev) => prev, enabled })
@@ -145,7 +191,10 @@ export const useReplaced = () => useQuery({ ...READ, queryKey: keys.replaced, qu
 export const useRefreshes = (id: SourceId, enabled = true) =>
   useQuery({ ...READ, queryKey: keys.refreshes(id), queryFn: ({ signal }) => read(z.array(RefreshEvent), `api/sources/${id}/refreshes`, signal), enabled })
 /** The release offered over the one that runs, for the marks that lead to it. */
-export const useOffered = () => useQuery(updateRead).data?.offered ?? null
+export function useOffered() {
+  const { data } = useQuery(updateRead)
+  return data?.running ? null : data?.offered ?? null
+}
 const StoredUrl = z.strictObject({ url: z.string() })
 /** A source's stored URL, read for the source as the page last saw it, at `revision`, only while the reader asks to see it, and
  * forgotten once no one shows it. */

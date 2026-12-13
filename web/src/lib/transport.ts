@@ -1,0 +1,56 @@
+// The page's one way to its daemon: each API request and the change feed. The gateway's own page goes over the browser's
+// fetch and EventSource; the demo page hands `mount` its own, which carries this traffic alone.
+
+export interface ApiRequest {
+  method: string
+  headers: Record<string, string>
+  body?: string
+  signal?: AbortSignal
+}
+
+/** Callbacks run only after `events` returns and never after `close`.
+ * A feed opens once, sends a message per frame and closes on the first error. */
+export interface FeedEvents {
+  open(): void
+  message(data: string): void
+  error(): void
+}
+
+export interface ApiTransport {
+  /** `url` is the page's own, `${BASE}api/…` with its query. Answers as fetch does: rejects when no answer came, an AbortError once `signal` aborts. */
+  fetch(url: string, req: ApiRequest): Promise<Response>
+  /** Opens the feed at `url`, the page's own as for fetch. */
+  events(url: string, on: FeedEvents): { close(): void }
+}
+
+export const browserTransport: ApiTransport = {
+  fetch: (url, { method, headers, body, signal }) => fetch(url, { method, headers, body, credentials: "same-origin", signal }),
+  events(url, on) {
+    const source = new EventSource(url)
+    const close = () => {
+      if (!source.onerror) return
+      source.onopen = source.onmessage = source.onerror = null
+      source.close()
+    }
+    source.onopen = () => on.open()
+    source.onmessage = (event: MessageEvent<string>) => on.message(event.data)
+    /* EventSource would retry on its own schedule; the page owns its retries, so an error ends this stream. */
+    source.onerror = () => {
+      close()
+      on.error()
+    }
+    return { close }
+  },
+}
+
+let current = browserTransport
+
+export const transport = (): ApiTransport => current
+
+/** Carries the page's API over `next` from now on, until the returned dispose puts the browser's back. `mount` calls it before the page starts. */
+export function installTransport(next: ApiTransport): () => void {
+  current = next
+  return () => {
+    if (current === next) current = browserTransport
+  }
+}

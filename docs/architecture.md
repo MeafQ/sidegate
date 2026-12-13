@@ -4,7 +4,7 @@
 
 `sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It pairs Xray with native UniFi WireGuard VPN Clients so device and VLAN routing stays in UniFi's Policy Table while the daemon handles health checks, failover, analytics, and the embedded web UI.
 
-A **slot** maps 1-to-1 to a UniFi VPN Client. Its exit can be a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **route** (ordered domain/IPv4/ruleset rules with a default fallback exit).
+A **slot** connects one ingress to an exit. The ingress is a UniFi VPN Client, gateway services, a LAN proxy or a port forward. Its exit can be a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **route** (ordered domain/IPv4/ruleset rules with a default fallback exit).
 
 ## Data path
 
@@ -43,6 +43,14 @@ Claimed UniFi process (UID or unifi-core GID)
 - **UDP and IPv6.** `raw OUTPUT` marks Xray's host-slot UDP replies (`0x172/0xffff`) `CT --notrack` so forged full-cone replies across `lo` don't flip conntrack direction. Unlike `pxaN` slots, UDP/443 is passed through (VLESS Vision outbounds are rendered with `xtls-rprx-vision-udp443` at runtime). Global IPv6 (`2000::/3`, `! -o lo`) is rejected for claimed owners so dual-stack services fall back to proxied IPv4.
 - **Fail-open gate.** The host slot's gate is `ip rule 98` (managed over netlink). If its exit is offline or Xray stops, the rule is removed so gateway services fall back to WAN instead of locking out remote access.
 
+### LAN listeners (10–41)
+
+The daemon owns each bridge-bound socket, checks the source network and handles proxy sign-in. It sends each stream or datagram flow to a private per-slot VLESS socket in Xray. The runtime checks the live routing and OUTPUT rules before admitting traffic. Direct uses mark `0x2000` and IPv4. The kernel guards also reject marked traffic to local addresses, LAN bridges and IPv6 destinations. Changing the bind or credentials closes existing sessions. A stopped core cannot carry new dials. The daemon closes its listeners at reconciliation.
+
+### Live traffic
+
+A Dashboard request samples TCP sockets owned by the running Xray process. For an accepted transparent socket, its mark identifies the slot and its local endpoint gives the original destination. The worker discards a sample if the core or slot mapping changes during the read. Proxy and forward listeners count bytes on their existing upstream connections. The daemon groups the sample in memory and returns the busiest destinations. Neither the state database nor the metrics writer receives addresses. Route tests use the same saved rules as the route editor.
+
 ## Fail-closed gates
 
 A VPN Client slot's gate is its `pxaN` link (`UP` = open, `DOWN` = closed). The runtime Worker only opens a gate after verifying both Xray's live routing state (inbounds, rules, balancers, and `TestRoute` for TCP/UDP) and the kernel plumbing (links, rules, iptables chains).
@@ -50,9 +58,11 @@ A VPN Client slot's gate is its `pxaN` link (`UP` = open, `DOWN` = closed). The 
 - **While running:** Every reconciliation pass re-checks live state. Any mismatch closes the affected gate; prolonged inability to read kernel or Xray state closes all gates.
 - **On Xray exit:** `sidegate-core.service` calls `sidegated close-gates` in `ExecStopPost`, taking down `pxaN` links and `ip rule 98` immediately even if `sidegated` itself is stopped.
 - **Offline exits:** A failed rule exit inside a split route switches its balancer to `blackhole` instead of falling through. When a slot's whole exit fails, its gate closes and UniFi marks the VPN Client disconnected.
-- **Hitless switches:** Changing servers adds the new outbound, updates the balancer override, and removes the old outbound without touching unrelated slots. Because Xray runs in its own unit, restarting `sidegated` keeps active flows alive. Runtime generations are reserved in blocks in `state.db` so they stay monotonic across restarts without writing on every plan.
+- **Hitless switches:** Changing servers adds the new outbound, updates the balancer override, and removes the old outbound without touching unrelated slots. Because Xray runs in its own unit, restarting `sidegated` preserves Xray-owned VPN Client flows. Runtime generations are reserved in blocks in `state.db` so they stay monotonic across restarts without writing on every plan.
 
 ## Selection and failover
+
+Routine UDP checks are staggered every five minutes. A group with alternatives brings the next check forward to one minute after each of the first two attributed failures. This spreads three samples over at least two minutes. Shared failures do not count against the group’s active server. A move requires three attributed failures, three consecutive recent UDP passes from the same alternative and the normal confirmation rounds. Probes still share the attempt budget and leave a worker free for heartbeats.
 
 Xray's built-in observatory is disabled; the daemon owns all server ranking and switching. A source, a group, or **All servers** shares one active pick across every slot or rule that uses it. Exact intervals and thresholds live in [internal/daemon/schedule.go](../internal/daemon/schedule.go) and [internal/daemon/rules.go](../internal/daemon/rules.go).
 
@@ -76,9 +86,25 @@ sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are ad
 
 See [web/API.md](../web/API.md) for the HTTP API contract.
 
+## Remote access
+
+sidegate opens no remote path of its own. A remote browser reaches `/sidegate/` over the site's private network and goes through the same nginx hook and UniFi sign-in as a local one. The release removes the relay, pairing, tunnel authorization and their release files. A transactional migration deletes pairing state and remote-only keys, keeps other settings, receipts and credentials, and leaves the database unchanged if it fails.
+
+### UniFi OS trial
+
+**Try for 5 min** is a timed switch of the host slot's exit, kept apart from the 1, 4 and 24 hour switches. It needs a running UniFi OS slot and no other timed switch. The trial and its return exit are saved together. Elapsed time runs on a monotonic clock, so a wrong wall clock does not stretch it. The gateway owns expiry. An unconfirmed trial ends on daemon startup before the first plan is published. Ordinary timed switches keep their usual behavior across restarts.
+
+**Keep** confirms only the current trial version. Stale confirmations and conflicting exit writes are refused, and a retry of the same write does not restart the clock. Opening the page or a passing probe never confirms a trial. The return exit is a reference and counts as in use. On return, the referenced group's current members, normal failover and the host WAN fallback apply. The trial restores only the exit, never unrelated settings or removed credentials.
+
+### Subscription URL replacement
+
+An explicit URL change on an existing source fetches the new URL through the normal path, with its user agent, device identity and allowed fallback exits. It runs the parser and placeholder checks of a refresh and needs at least one usable entry. A failure leaves the old URL and catalogue untouched. The checked document is reconciled against current references, and a pinned server that would disappear or an in-use group that would become empty must be confirmed. The commit rechecks revisions and stores the URL, the exact checked document and refresh state together. Automatic refresh does not depend on a sample of pings.
+
 ## Updates and rollback
 
-Releases live under `/data/sidegate/releases/<id>/` with Xray binaries deduplicated under `cores/<digest>/`, flipped atomically via the `current` symlink. Updates that keep the same Xray digest restart only `sidegated`, leaving live flows untouched.
+The default channel reads only stable Latest. Opting in adds the candidate manifest and chooses the higher release. Checks belong to the settings revision that selected the channel. Each launched job keeps its own channel and rechecks the selected version before staging.
+
+Releases live under `/data/sidegate/releases/<id>/` with Xray binaries deduplicated under `cores/<digest>/`, flipped atomically via the `current` symlink. Updates that keep the same Xray digest restart only `sidegated`, preserving Xray-owned flows. LAN listener sessions close on every daemon restart.
 
 Clicking **Update** launches a detached `sidegate-update` one-shot systemd job that downloads and checksum-verifies the bundle, writes a rollback snapshot (previous symlink, units, binary, and `state.db`) under `/data/sidegate/rollback/`, and runs the new binary's `upgrade`. If the new daemon or core fails to come up — or power drops mid-switch — `ExecStartPre` runs `rollback/sidegated recover` to restore the previous release.
 
@@ -86,13 +112,19 @@ Clicking **Update** launches a detached `sidegate-update` one-shot systemd job t
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/sidegated` | CLI entry points (`serve`, `close-gates`, `status`, `install`, `upgrade`, `update`, `recover`, `uninstall`) |
+| `cmd/sidegated` | CLI entry points (interactive `sidegate` menu, `status`, `check`, `serve`, `close-gates`, `install`, `upgrade`, `update`, `recover`, `uninstall`) |
 | `internal/domain` | Core validated types for servers, sources, groups, slots, routes, and rulesets |
+| `internal/version` | Release tag parsing and ordering for the updater. The publish scripts and browser use the same test cases. |
+| `internal/policy` | WAN state transitions, probe round results and the margins for switching servers |
+| `internal/durable` | Atomic file replacement, removal and directory sync |
+| `internal/lifecycle` | Shared lifecycle lock, release paths and rollback layout |
+| `web/src/lib/transport.ts`, `web/shared/transport.ts` | The page sends API requests and change events through the browser or demo transport selected at startup. |
 | `internal/fetch` | HTTPS client with SSRF/redirect guards, size limits, refresh cadence, backoff, and proxied fallback |
 | `internal/catalogue` | Subscription parsing (share links, Xray, sing-box, Clash, SIP008) and server lineage tracking |
 | `internal/rulelist` | Manual and remote ruleset parsing (text, Clash, Surge, sing-box, AdGuard, hosts, `.srs`, `.mrs`, routing profiles) and `.dat` compilation |
-| `internal/runtime` | Single-worker reconciler for Xray config/API, WireGuard links, `iptables`, and `ip rule` |
+| `internal/ingress` | Bridge-bound HTTP/SOCKS5 and TCP/UDP forwarding sessions |
+| `internal/runtime` | Runtime plan comparison and single-worker reconciliation of Xray config/API, WireGuard links, `iptables`, and `ip rule` |
 | `internal/unifi` | UniFi Network API client for sidegate-owned VPN Clients and route deletion guards |
 | `internal/metrics` | Batched `metrics.db` telemetry, rollups, and retention |
 | `internal/daemon` | Single-writer controller (`state.db`), probing and failover policy, HTTP/SSE API, nginx hook, `unifi-core` drop-in, and updater |
-| `internal/install` | Bundle staging, systemd unit rendering, lifecycle lock, rollback journal, and recovery |
+| `internal/install` | Bundle staging, systemd unit rendering, rollback journal, and recovery |

@@ -20,7 +20,7 @@ func TestB05PlanNamesPastedServersApartFromAFeeds(t *testing.T) {
 	r.putSlot("us", electedAs(t, "US", "own"))
 	r.frame(domain.WANUp)
 
-	plan, _, err := r.c.desired()
+	plan, err := r.c.desired()
 	if err != nil {
 		t.Fatal(err)
 	}

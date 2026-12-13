@@ -2,12 +2,12 @@ package daemon
 
 import (
 	"fmt"
-	"hash/fnv"
 	"maps"
 	"slices"
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 // policyMemory is one owner's decisions and timing, never a lasting Degraded flag. Selection,
@@ -236,7 +236,7 @@ func (e *evaluation) propose(selection domain.Selection, reason domain.Reason, e
 }
 
 func (e *evaluation) wanUp() bool {
-	return e.ev.wan.upWithin(e.now, e.t.WANTTL)
+	return e.ev.wan.UpWithin(e.now, e.t.WANTTL)
 }
 
 // reopen moves onto the best of what is ready, at once when its pass is fresh and otherwise once an
@@ -399,7 +399,7 @@ func (e *evaluation) compares() bool { return !e.pool.fixed && len(e.pool.member
 // while the line is full waits until it isn't.
 func (e *evaluation) compare(current domain.ServerRef) decision {
 	if e.memory.CompareAt.IsZero() {
-		e.memory.CompareAt = compareSlot(e.who, e.now, e.t.CompareEvery)
+		e.memory.CompareAt = policy.NextComparison(e.who, e.now, e.t.CompareEvery)
 	}
 	if e.memory.ComparedAt.IsZero() {
 		e.memory.ComparedAt = e.now
@@ -413,7 +413,7 @@ func (e *evaluation) compare(current domain.ServerRef) decision {
 		return decision{Memory: e.memory}
 	}
 	if due {
-		e.memory.CompareAt = compareSlot(e.who, e.now, e.t.CompareEvery)
+		e.memory.CompareAt = policy.NextComparison(e.who, e.now, e.t.CompareEvery)
 	}
 	e.memory.ComparedAt = e.now
 	rivals := e.rivals(current, improvePath)
@@ -442,11 +442,11 @@ func (e *evaluation) outpaces(rival, current domain.LineageID) bool {
 	}
 	site, records := e.orderSite(), e.ev.book.records
 	mine, priced := price(records[current], site, e.now)
-	if !priced || mine < climbGap {
+	if !priced {
 		return false
 	}
 	theirs, priced := price(records[rival], site, e.now)
-	return priced && theirs*climbRatio <= mine && mine-theirs >= climbGap
+	return priced && policy.Outpaces(mine, theirs)
 }
 
 // explores is the one more server a comparison in a large pool measures, so a server ranked below the
@@ -476,17 +476,6 @@ func (e *evaluation) explores(current domain.ServerRef, rivals []domain.ServerRe
 	at := records[pick.ID].Checked
 	fresh := at.After(e.now.Add(-e.t.CompareEvery)) && !slices.ContainsFunc(rivals, func(ref domain.ServerRef) bool { return at.Before(records[ref.Lineage].Checked) })
 	return pick.Ref, e.memory.Streaks[pick.ID] > 0 || !fresh
-}
-
-func compareSlot(o domain.Owner, now time.Time, every time.Duration) time.Time {
-	h := fnv.New64a()
-	h.Write([]byte(o.String()))
-	phase := time.Duration(h.Sum64() % uint64(every))
-	wait := (phase - time.Duration(now.UnixNano()%int64(every)) + every) % every
-	if wait == 0 {
-		wait = every
-	}
-	return now.Add(wait)
 }
 
 // compared judges a comparison round once every participant has answered. A rival wins when it is ready
@@ -552,16 +541,11 @@ func (e *evaluation) compared(c campaign) decision {
 // together, all in measured time, so jitter on a noisy line can't flap a group between two servers.
 func (e *evaluation) wins(incumbent, rival domain.Signal) bool {
 	l, allowed := e.pool.member(rival.Server.Lineage)
-	if !allowed || l.Ref != rival.Server || !e.ready(l) || rival.Verdict != domain.Succeeded || incumbent.Ping == nil || rival.Ping == nil {
+	if !allowed || l.Ref != rival.Server || !e.ready(l) {
 		return false
 	}
 	records := e.ev.book.records
-	mine := time.Duration(float64(*incumbent.Ping) * factor(records[incumbent.Server.Lineage], e.now))
-	theirs := time.Duration(float64(*rival.Ping) * factor(records[rival.Server.Lineage], e.now))
-	if incumbent.PingSpread != nil && rival.PingSpread != nil && *incumbent.Ping-*rival.Ping <= *incumbent.PingSpread+*rival.PingSpread {
-		return false
-	}
-	return beatsByGain(mine, theirs)
+	return policy.WinsComparison(incumbent, rival, factor(records[incumbent.Server.Lineage], e.now), factor(records[rival.Server.Lineage], e.now))
 }
 
 // leave is the one rule for a current server the Exit no longer allows. It moves as soon as a ready
@@ -670,10 +654,19 @@ func (e *evaluation) udpBroken(server domain.ServerRef) bool {
 	return e.ev.udp(server).state == udpBroken
 }
 
-// udpRival says a server isn't broken and has passed a check, which is what a move for broken UDP may
-// go to. A server nobody has checked might be no better than the one being left.
+// Require one rival to pass as consistently as the incumbent failed. During
+// partial WAN loss, alternating lucky answers don't make any one path better.
 func (e *evaluation) udpRival(server domain.ServerRef) bool {
-	return e.ev.udp(server).state == udpPassed
+	u := e.ev.udp(server)
+	oldest := u.passes[len(u.passes)-1]
+	if u.state != udpPassed || oldest.IsZero() || e.now.Sub(oldest) > udpBrokenAfter*e.t.UDPCheckEvery ||
+		e.now.Sub(u.passes[0]) > 2*e.t.UDPCheckEvery {
+		return false
+	}
+	// A different rival may have confirmed the failure. Don't choose this
+	// one while its own answer to that check is still outstanding.
+	current, serving := e.memory.Selection.Server()
+	return serving && !u.passes[0].Before(e.ev.udp(current).lastFailed.Stamp.At)
 }
 
 // udpRivals ranks who a move for broken UDP may go to, spread first across hosts, since broken UDP is
@@ -747,10 +740,6 @@ func (e *evaluation) slowAt(beats []domain.Signal, i, before int) bool {
 	}
 	median := domain.Median(earlier)
 	return *last.NewConn >= beatRatio*median && *last.NewConn-median >= beatFloor
-}
-
-func beatsByGain(mine, theirs time.Duration) bool {
-	return float64(theirs) <= float64(mine)*(1-gainFraction) && mine-theirs >= gainAbsolute
 }
 
 func (e *evaluation) others(exclude []domain.ServerRef) []domain.Lineage {
@@ -917,7 +906,13 @@ func (e *evaluation) advance(c campaign, current domain.ServerRef) decision {
 		}
 		return decision{Memory: e.memory}
 	}
-	r := judgeRound(c, incumbent, rivals, e.slowness())
+	mode := policy.LivenessOnly
+	if c.Cause == udpFailure {
+		mode = policy.UDPFailure
+	} else if e.slowness() {
+		mode = policy.CompareLatency
+	}
+	r := mode.Judge(incumbent, rivals)
 	switch {
 	case r.Inconclusive && e.rivalRotated(c):
 		c.Rivals, c.Wins = e.followRivals(c)
@@ -1145,113 +1140,6 @@ func moveReason(c campaign) domain.Reason {
 		return domain.UDPMove
 	}
 	return domain.SlownessMove
-}
-
-// roundResult is what one round says. Beat has one entry per rival, and a rival that beat the
-// incumbent has won this round.
-type roundResult struct {
-	Inconclusive, Failed, Slow, Lost bool
-	Noisy                            bool // Most passing rivals showed loss too, so whatever slowness the round read is the line's.
-	Beat                             []bool
-}
-
-// judgeRound is pure. A failed incumbent needs only a rival that passed, so a rival with no Ping can
-// still win it. Where the round compares a passing incumbent, a rival it can't compare can't beat
-// it, and a round in which nothing could be compared is inconclusive, which blames no one. A round for
-// broken UDP compares only liveness, since the checks have decided. A passing incumbent never fails a
-// round, so broken UDP alone can't close a slot. A rival the round had no route to was never asked: it
-// beats no one and leaves the round as conclusive as the rest make it.
-func judgeRound(c campaign, incumbent domain.Signal, rivals []domain.Signal, severe bool) roundResult {
-	r := roundResult{Beat: make([]bool, len(rivals))}
-	unknown := slices.ContainsFunc(rivals, func(s domain.Signal) bool { return s.Verdict == domain.Unknown && !s.Unasked })
-	switch incumbent.Verdict {
-	case domain.Unknown:
-		r.Inconclusive = true
-		return r
-	case domain.Failed:
-		r.Failed = true
-		won := false
-		for i, s := range rivals {
-			r.Beat[i] = s.Verdict == domain.Succeeded
-			won = won || r.Beat[i]
-		}
-		if !won && unknown {
-			return roundResult{Inconclusive: true, Beat: r.Beat}
-		}
-		return r
-	}
-	if c.Cause == udpFailure {
-		for i, s := range rivals {
-			r.Beat[i] = s.Verdict == domain.Succeeded
-			r.Lost = r.Lost || r.Beat[i]
-		}
-		r.Inconclusive = !r.Lost && unknown
-		return r
-	}
-	if !severe {
-		return r
-	}
-	compared, won := false, false
-	for i, s := range rivals {
-		if s.Verdict != domain.Succeeded {
-			continue
-		}
-		var comparable bool
-		r.Beat[i], comparable = severelyBeats(incumbent, s)
-		compared = compared || comparable
-		won = won || r.Beat[i]
-	}
-	if !compared {
-		r.Inconclusive = unknown || slices.ContainsFunc(rivals, func(s domain.Signal) bool { return s.Verdict == domain.Succeeded })
-	}
-	if commonMode(rivals) {
-		// Most rivals losing packets in the same round says the line or the ISP is, not the incumbent, so
-		// the round shows no slowness and nobody won it on the severe line.
-		r.Noisy, won = true, false
-		clear(r.Beat)
-	}
-	r.Slow = compared && won
-	return r
-}
-
-// commonMode says a strict majority of rivals that passed the round (including a lone passing rival)
-// show loss themselves: their reused requests spread by severeSpread, which a lost packet causes and
-// distance never does. Then the line or the ISP is losing packets, not the incumbent. Among two or more
-// passing rivals, a single far, chained, or chronically lossy rival can't veto clean ones, and a rival's
-// new connection is never weighed against another's, since a far or chained one is slow to connect with
-// no loss at all. It can only withhold slowness, never make it.
-func commonMode(rivals []domain.Signal) bool {
-	passing, noisy := 0, 0
-	for _, s := range rivals {
-		if s.Verdict != domain.Succeeded {
-			continue
-		}
-		passing++
-		if s.PingSpread != nil && *s.PingSpread >= severeSpread {
-			noisy++
-		}
-	}
-	return noisy > passing/2
-}
-
-// severelyBeats is the severe line: Ping apart by at least the larger of severePing and the rival's
-// whole Ping, the reused requests' spread apart by severeSpread, or new connection apart by both its
-// ratio and its floor. The last two catch loss, where a lucky request or two can show a normal Ping over
-// a new connection of two seconds, and neither can move a slot off a server that is only far away.
-func severelyBeats(incumbent, rival domain.Signal) (beat, comparable bool) {
-	if incumbent.Ping != nil && rival.Ping != nil {
-		comparable = true
-		beat = *incumbent.Ping-*rival.Ping >= max(severePing, *rival.Ping)
-	}
-	if incumbent.PingSpread != nil && rival.PingSpread != nil {
-		comparable = true
-		beat = beat || *incumbent.PingSpread-*rival.PingSpread >= severeSpread
-	}
-	if incumbent.NewConn != nil && rival.NewConn != nil {
-		comparable = true
-		beat = beat || *incumbent.NewConn >= severeConnRatio**rival.NewConn && *incumbent.NewConn-*rival.NewConn >= severeConnFloor
-	}
-	return beat, comparable
 }
 
 // preferred breaks a tie between rivals with equal wins: working UDP first, then the better ranked.

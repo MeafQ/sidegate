@@ -1,7 +1,7 @@
 // Full realistic gateway seed shared by `npm run dev` (.preview.mjs) and the static GitHub Pages demo.
-import { groupView, homeLibrary, pastedServers, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
+import { BR0, gatewayRow, groupView, homeLibrary, pastedServers, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
 
-export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", gateway = true } = {}) {
+export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true } = {}) {
   const H = (hours) => new Date(nowMs - hours * 3600e3).toISOString()
   const health = (p50, p95 = Math.round(p50 * 1.5)) => ({
     verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true,
@@ -98,6 +98,13 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     return { ...slot, createdAt: H(1000 - ordinal), unifi: unifi(name, ordinal, []) }
   }
   const ROUTE_SLOTS = [onRoute("appletv", 8, "Apple TV", "home", ["h5"]), onRoute("laptop", 9, "Work laptop", "work")]
+  /* Slots with no VPN Client in UniFi: a SOCKS proxy on the LAN with a user, and a port forward to a NAS's SSH. */
+  const LAN = { interface: BR0.name, address: BR0.address }
+  const listening = (id, ordinal, input, rest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: "de", server: "de", ...rest })
+  const LISTENER_SLOTS = [
+    listening("socks", 10, { name: "Laptop proxy", exit: { kind: "group", group: "mine" }, ingress: { kind: "proxy", ...LAN, port: 1080, allow: [], username: "family", udp: true } }),
+    listening("nas", 11, { name: "NAS SSH", exit: { kind: "server", server: "nl" }, ingress: { kind: "forward", ...LAN, port: 2222, allow: ["192.168.1.0/25"], target: "192.168.1.20", targetPort: 22, network: "tcp" } }, { appliedServer: "nl", server: "nl" }),
+  ]
 
   const rule = (sources, countries = [], box = null) => ({ sources: { not: false, values: sources }, countries: { not: false, values: countries }, protocols: { not: false, values: [] }, include: "", exclude: "", box })
   const GROUPS = [
@@ -106,6 +113,8 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   ]
 
   const SWITCHES = [
+    { id: "fast-eu", owner: { kind: "group", group: "mine" }, slots: ["gateway", "socks"], intent: 2, from: { kind: "up", server: "l-fra" }, to: { kind: "up", server: "de" }, reason: "failureMove", requestedAt: H(1), appliedAt: H(1),
+      evidence: [{ server: "l-fra", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at: H(1), pingMs: null, newConnectionMs: null }] },
     { id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "nl" }, to: { kind: "up", server: "de" }, reason: "failureMove", requestedAt: H(2), appliedAt: H(2),
       evidence: [{ server: "nl", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at: H(2), pingMs: null, newConnectionMs: null }] },
     ...[[8, "de", "nl", "slownessMove"], [8.4, "nl", "de", "improvementMove"], [40, "de", "nl", "failureMove"], [90, "de", "bg", "failureMove"]].map(([hours, from, to, reason], i) => ({ id: `eu${i}`, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: from }, to: { kind: "up", server: to }, reason, requestedAt: H(hours), appliedAt: H(hours), evidence: [] })),
@@ -156,7 +165,14 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     sources: new Map([["acme", ACME], ["aurora", AURORA], ["manual", MANUAL]]),
     secrets: new Map([["acme", { url: "https://sub.acme.example/s/fake-token-3f9a1c7e" }], ["aurora", { url: "https://aurora.example/sub/fake-token-a81d" }]]),
     pastedItems: new Map([["manual", manualItems]]),
-    slots: new Map([...SLOTS, ...ROUTE_SLOTS].map((s) => [s.id, s])),
+    slots: new Map([...SLOTS, ...ROUTE_SLOTS, ...LISTENER_SLOTS].map((s) => [s.id, s])),
+    activity: { tcpAvailable: true, items: [
+      { slot: "appletv", network: "tcp", destination: "203.0.113.8:443", flows: 4, up: 85192, down: 23890123 },
+      { slot: "socks", network: "udp", destination: "video.example.com:443", flows: 1, up: 16222, down: 7231890 },
+      { slot: "laptop", network: "tcp", destination: "192.0.2.12:443", flows: 2, up: 92300, down: 3181201 },
+      { slot: "nas", network: "tcp", destination: "192.168.1.20:22", flows: 1, up: 3988, down: 26540 },
+    ] },
+    passwords: new Map([["socks", "demo-password"]]),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
     ...LIBRARY,
     listProfiles: new Map([["https://routing.example/roscom.json", PROFILE], ["https://routing.example/happ.json", { ...PROFILE, name: "Happ Default" }]]),
@@ -166,14 +182,12 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     analytics: fakeAnalytics,
     latest,
     latestRestartsCore: true,
+    candidate,
+    candidateRestartsCore: true,
   })
   if (gateway) {
     daemon.setGateway({
-      row: {
-        ...slotView("gateway", 1, { name: "UniFi OS", exit: { kind: "group", group: "mine" } }),
-        appliedServer: "de", server: "de", backups: ["nl", "se"],
-        scope: { protect: true, drive: false, access: false, talk: false, connect: false },
-      },
+      row: gatewayRow(1, { kind: "group", group: "mine" }, { protect: true, drive: false, access: false, talk: false, connect: false }, { name: "UniFi OS", appliedServer: "de", server: "de", backups: ["nl", "se"] }),
       placed: true, live: true,
     })
   }

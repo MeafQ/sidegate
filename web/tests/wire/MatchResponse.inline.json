@@ -5,6 +5,7 @@
   "routes": [
     {
       "route": "sr-split",
+      "revision": 1,
       "winner": 2,
       "shadowed": [],
       "earlierOtherKind": [

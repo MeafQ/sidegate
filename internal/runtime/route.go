@@ -175,12 +175,13 @@ func (r route) resolve(now time.Time, kept, refused func(domain.ServerRef) bool)
 }
 
 // slotShown is what a read showed of a slot the core serves as planned: what each route is on, the
-// default under "", the lists its rules hold in order, and how it listens. The zero slotShown is a slot
-// no claim is read of, so a move past its deadline is then overdue.
+// default under "", the lists its rules hold in order, and how it listens, mode being its listenMode:
+// on its port or its sockets, sniffing or not. The zero slotShown is a slot no claim is read of, so a
+// move past its deadline is then overdue.
 type slotShown struct {
 	routes map[domain.RuleID]domain.Selection
 	lists  []shownList
-	sniffs bool
+	mode   listenMode
 }
 
 // shownList is the list one of a slot's rules holds in the core, by the tags of the core's rules for it.
@@ -197,7 +198,7 @@ func (l shownList) equal(o shownList) bool {
 }
 
 func (s slotShown) equal(o slotShown) bool {
-	return maps.Equal(s.routes, o.routes) && slices.EqualFunc(s.lists, o.lists, shownList.equal) && s.sniffs == o.sniffs
+	return maps.Equal(s.routes, o.routes) && slices.EqualFunc(s.lists, o.lists, shownList.equal) && s.mode == o.mode
 }
 
 // holds says the slot's rules hold the lists t plans.

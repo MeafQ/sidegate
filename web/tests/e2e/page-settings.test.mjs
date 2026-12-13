@@ -786,6 +786,183 @@ describe("Settings", () => {
   })
 })
 
+describe("Resources", () => {
+  const card = (page) => page.locator("#resources")
+  const metric = (page, word) => card(page).getByRole("button", { name: new RegExp("^" + word + " ") })
+  const popup = (page) => page.locator('[role="tooltip"]')
+  const set = (daemon_, core, host = { cpus: 4, memTotalBytes: null }) =>
+    daemon.set({ resources: { daemon: daemon_, core, host, storage: { stateDbBytes: 0, metricsDbBytes: 0, dataDirBytes: 0, diskFreeBytes: null } } })
+  const STOPPED = { running: false, cpuPercent: null, rssBytes: null, uptimeSeconds: null }
+
+  test("each total opens its own breakdown on hover and on focus, with the largest contributors first", async () => {
+    const { page, close } = await open("settings")
+    try {
+      const cpu = metric(page, "CPU")
+      await cpu.waitFor()
+      assert.equal(await shownWords(card(page)), "Resources CPU 1.7% RAM 62.9 MB (2.0%) Storage 78.1 MB")
+      assert.equal(await toneOf(cpu.getByText("CPU", { exact: true })), "muted")
+      assert.equal(await card(page).getByRole("button").count(), 3)
+      const areas = await card(page).getByRole("button").evaluateAll((buttons) => buttons.map((b) => b.getBoundingClientRect()))
+      for (const area of areas) {
+        assert.ok(Math.abs(area.width - areas[0].width) < 1 && area.height === areas[0].height)
+      }
+      assert.ok(areas[0].width > 150, "the hover area reaches well past the CPU value")
+      await cpu.hover({ position: { x: areas[0].width - 8, y: 15 } })
+      await popup(page).waitFor()
+      assert.equal(await shownWords(popup(page)), "sidegated up 5h 1.4% xray up 5h 0.3%")
+      await page.mouse.move(1, 1)
+      await popup(page).waitFor({ state: "detached" })
+      await cpu.focus()
+      await popup(page).waitFor()
+      await page.keyboard.press("Tab")
+      await popup(page).getByText("35.8 MB", { exact: true }).waitFor()
+      assert.equal(await shownWords(popup(page)), "sidegated 35.8 MB (1.2%) xray 27.1 MB (0.9%)")
+      await page.keyboard.press("Tab")
+      await popup(page).getByText("state.db", { exact: true }).waitFor()
+      assert.equal(await shownWords(popup(page)), "Other files 70.8 MB state.db 5.5 MB metrics.db 1.8 MB Free on /data 11.6 GB")
+      await page.keyboard.press("Escape")
+      await popup(page).waitFor({ state: "detached" })
+      assert.ok(await metric(page, "Storage").evaluate((el) => el === document.activeElement))
+      assert.equal(await page.getByText("Xray", { exact: true }).count(), 1, "About's Xray stays the one")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a stopped core stays visible and a first read's unknown CPU is never zero", async () => {
+    set({ running: true, cpuPercent: null, rssBytes: 37_548_032, uptimeSeconds: 59 }, STOPPED)
+    const { page, close } = await open("settings")
+    try {
+      await metric(page, "CPU").waitFor()
+      assert.equal(await shownWords(card(page)), "Resources xray stopped CPU — RAM 35.8 MB Storage 0 MB")
+      await card(page).getByRole("button", { name: /CPU measured at the next read.*xray Stopped/ }).focus()
+      await popup(page).waitFor()
+      assert.equal(await shownWords(popup(page)), "sidegated up 1m — xray Stopped")
+      assert.equal(await toneOf(popup(page).getByText("Stopped", { exact: true })), "muted")
+      await metric(page, "Storage").focus()
+      await popup(page).getByText("state.db", { exact: true }).waitFor()
+      assert.equal(await shownWords(popup(page)), "state.db 0 MB metrics.db 0 MB Other files 0 MB Free on /data —")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a missing RAM sample leaves its total unknown and CPU ranks the busier process first", async () => {
+    set({ running: true, cpuPercent: 0.3, rssBytes: 37_548_032, uptimeSeconds: 18_240 }, { running: true, cpuPercent: 1.4, rssBytes: null, uptimeSeconds: null }, { cpus: 4, memTotalBytes: 3_221_225_472 })
+    const { page, close } = await open("settings")
+    try {
+      await metric(page, "RAM").waitFor()
+      assert.equal(await shownWords(card(page)), "Resources CPU 1.7% RAM — Storage 0 MB")
+      await metric(page, "RAM").focus()
+      await popup(page).waitFor()
+      assert.equal(await shownWords(popup(page)), "sidegated 35.8 MB (1.2%) xray —")
+      await metric(page, "CPU").focus()
+      await popup(page).getByText("1.4%", { exact: true }).waitFor()
+      assert.equal(await shownWords(popup(page)), "xray 1.4% sidegated up 5h 0.3%")
+    } finally {
+      await close()
+    }
+  })
+
+  test("Russian totals fit in one row on a phone, and a tap shows the whole breakdown even with large text", async () => {
+    for (const [width, scale] of [[390, 100], [320, 100], [320, 150]]) {
+      const { page, close } = await open("settings", { width, locale: "ru-RU", touch: true })
+      try {
+        await page.evaluate((size) => { document.documentElement.style.fontSize = size + "%" }, scale)
+        const metrics = card(page).getByRole("button")
+        await metrics.first().waitFor()
+        const rects = await metrics.evaluateAll((els) => els.map((el) => el.getBoundingClientRect()))
+        assert.equal(rects.length, 3)
+        if (scale === 100) assert.equal(new Set(rects.map((r) => r.top)).size, 1, "all three totals in a row")
+        for (const r of rects) assert.ok(r.height >= 44 && r.width >= 44 && r.left >= 0 && r.right <= width)
+        assert.equal(await shownWords(card(page)), "Ресурсы ЦП 1,7% ОЗУ 62,9 МБ (2,0%) Данные 78,1 МБ")
+        for (const [idx, text] of ["1,4%", "35,8 МБ", "70,8 МБ"].entries()) {
+          await metrics.nth(idx).tap()
+          const tip = popup(page)
+          const value = tip.getByText(text, { exact: true })
+          await value.waitFor()
+          const bounds = await tip.boundingBox()
+          assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width)
+          assert.ok(await value.evaluate((e) => {
+            const range = document.createRange()
+            range.selectNodeContents(e)
+            return range.getClientRects().length === 1
+          }), `${width} at ${scale}%: ${text} fits on one line`)
+          await metrics.nth(idx).tap()
+          await tip.waitFor({ state: "detached" })
+        }
+        assert.ok(await card(page).evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("a failed read stands in the card with its Retry", async () => {
+    daemon.set({ readFails: { "api/resources": 1 } })
+    const { page, close } = await open("settings")
+    try {
+      const retry = card(page).getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      await retry.click()
+      await metric(page, "CPU").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("Resources are read every 5 s while Settings is shown, keeping the current breakdown open, never while the tab is hidden, and not once Settings is left", async () => {
+    const { page, close } = await open("settings", { clock: true })
+    try {
+      const reads = () => requests("GET", "api/resources").length
+      await metric(page, "CPU").focus()
+      await popup(page).getByText("1.4%", { exact: true }).waitFor()
+      const first = reads()
+      set({ running: true, cpuPercent: 2.6, rssBytes: 37_548_032, uptimeSeconds: 18_240 }, { running: true, cpuPercent: 0.3, rssBytes: 28_413_952, uptimeSeconds: 18_240 })
+      await page.clock.fastForward(5_000)
+      await until(() => reads() === first + 1, "the read 5 s on")
+      await card(page).getByText("2.9%", { exact: true }).waitFor()
+      await popup(page).getByText("2.6%", { exact: true }).waitFor()
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" })
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => true })
+        document.dispatchEvent(new Event("visibilitychange"))
+      })
+      const hidden = reads()
+      await page.clock.fastForward(20_000)
+      await new Promise((r) => setTimeout(r, 300))
+      assert.equal(reads(), hidden, "a hidden tab reads nothing")
+      await page.evaluate(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" })
+        Object.defineProperty(document, "hidden", { configurable: true, get: () => false })
+        document.dispatchEvent(new Event("visibilitychange"))
+      })
+      await until(() => reads() > hidden, "a read once the tab is shown again")
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await card(page).waitFor({ state: "detached" })
+      await new Promise((r) => setTimeout(r, 300))
+      const left = reads()
+      await page.clock.fastForward(20_000)
+      await new Promise((r) => setTimeout(r, 300))
+      assert.equal(reads(), left, "a page that isn't Settings reads nothing")
+    } finally {
+      await close()
+    }
+  })
+})
+
+test("Settings has no remote access card and reads no api/remote", async () => {
+  const { page, close } = await open("settings")
+  try {
+    await page.locator("#analytics [data-slot=card]").waitFor()
+    assert.equal(await page.getByText("Remote access", { exact: true }).count(), 0)
+    assert.equal(await page.locator("#remote").count(), 0)
+    assert.equal(requests("GET", "api/remote").length, 0)
+  } finally {
+    await close()
+  }
+})
+
 describe("Updates", () => {
   const FOUND = { version: "v0.2.0", restartsCore: false }
   const ago = (hours) => new Date(Date.now() - hours * 3600e3).toISOString()
@@ -838,7 +1015,7 @@ describe("Updates", () => {
     }
   })
 
-  test("17. a newer release is the mark on Settings, at 390 on Menu too beside the outage dot, and About's arrow, notes and Update in place of Check; the mark adds no word", async () => {
+  test("17. an available release links straight to Updates beside Settings, including in the phone menu", async () => {
     updater({ found: FOUND })
     const aurora = daemon.source("aurora")
     daemon.set({ sources: new Map([["aurora", { ...aurora, origin: { ...aurora.origin, provider: { ...aurora.origin.provider, quota: { ...aurora.origin.provider.quota, expires: ago(-71) } } } }]]) })
@@ -857,17 +1034,23 @@ describe("Updates", () => {
           const [disc, dot] = await menu.evaluate((b) => ["svg[role=img]", "span.size-1\\.5"].map((q) => b.querySelector(q).getBoundingClientRect().toJSON()))
           assert.ok(dot.bottom <= disc.top || dot.left >= disc.right, `the dot and the mark don't meet: ${JSON.stringify([dot, disc])}`)
           await menu.tap()
-          await page.getByRole("dialog").getByRole("link", { name: "Settings" }).getByRole("img", { name: "Update to v0.2.0" }).waitFor()
+          await page.getByRole("dialog").getByRole("link", { name: "Settings", exact: true }).waitFor()
         } else {
           assert.equal(size.height, 28, `Update is Save's 28 px: ${size.height}`)
           assert.equal(await updateButton(page).getAttribute("data-variant"), "default", "the page's one call to act, in the primary")
           const entry = nav(page).getByRole("link", { name: "Settings" })
-          assert.equal(await entry.getByRole("img", { name: "Update to v0.2.0" }).count(), 1)
+          assert.equal(await entry.getByRole("img", { name: "Update to v0.2.0" }).count(), 0)
           assert.equal((await entry.innerText()).trim(), "Settings")
           await nav(page).getByRole("link", { name: "Dashboard" }).click()
           await tile(page, "EU").waitFor()
           assert.equal(await mark(page).count(), 1, "on every tab")
         }
+        const shortcut = page.getByRole("link", { name: /Update available/ })
+        await shortcut.getByRole("img", { name: "Update to v0.2.0" }).waitFor()
+        await shortcut.click()
+        await page.waitForURL(/settings#updates$/)
+        await until(() => updateButton(page).evaluate((b) => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().top > 0), "update button in view")
+        assert.equal(await confirm(page).count(), 0, "the shortcut never starts an update")
       } finally {
         await close()
       }
@@ -1006,8 +1189,9 @@ describe("Updates", () => {
       await page.getByLabel(/^Name of /).fill("Boreal")
     }, async (page) => assert.equal(await page.getByLabel(/^Name of /).inputValue(), "Boreal")],
     ["a write out", "settings", async (page) => {
-      await page.route("**/api/settings/check-for-updates", () => {})
+      await page.route("**/api/settings/updates", () => {})
       await page.getByRole("switch", { name: "Automatic checks" }).click()
+      await page.locator("button[data-control=update-preferences]").click()
     }, async (page) => assert.equal(await page.getByRole("switch", { name: "Automatic checks" }).isChecked(), false)],
   ]) {
     test(`17. a page with ${what} isn't reloaded: a toast names the release that came back and its Reload does it`, async () => {
@@ -1199,8 +1383,8 @@ describe("Updates", () => {
       lands = false
       await card(page).getByRole("button", { name: "Retry" }).click()
       await confirm(page).getByRole("button", { name: "Update", exact: true }).click()
-      await toast(page, "timed out").waitFor()
-      assert.equal((await toast(page, "timed out").innerText()).replace(/\s+/g, " ").trim(), "Update timed out")
+      await toast(page, "HTTP 503").waitFor()
+      assert.equal((await toast(page, "HTTP 503").innerText()).replace(/\s+/g, " ").trim(), "Update HTTP 503")
       await button(page, "Update: Checksum mismatch").waitFor()
       assert.equal(sent, 2)
     } finally {
@@ -1296,8 +1480,8 @@ describe("Updates", () => {
       await checkButton(page).waitFor()
       await page.route("**/api/update/check", (r) => r.abort())
       await checkButton(page).click()
-      await toast(page, "timed out").waitFor()
-      assert.equal((await toast(page, "timed out").innerText()).replace(/\s+/g, " ").trim(), "Update check timed out")
+      await toast(page, "gateway not answering").waitFor()
+      assert.equal((await toast(page, "gateway not answering").innerText()).replace(/\s+/g, " ").trim(), "Update check gateway not answering")
       assert.equal(await checkButton(page).isEnabled(), true)
     } finally {
       await close()
@@ -1355,6 +1539,242 @@ describe("Updates", () => {
     }
   })
 
+  const CANDIDATE = "v0.3.0-rc.1"
+  const candidates = (page) => page.getByRole("switch", { name: "Release candidates" })
+  const preferences = (page) => page.getByRole("group", { name: "Update preferences" })
+  const savePreferences = (page) => preferences(page).getByRole("button", { name: "Save" })
+
+  test("Updates holds both edits for one Save, and Discard restores both without an offer, a check or a write", async () => {
+    const { page, close } = await open("settings", { width: 390, touch: true })
+    try {
+      const automatic = page.getByRole("switch", { name: "Automatic checks" })
+      await until(async () => (await automatic.isChecked()) && checks().length === 1, "initial check")
+      const stored = daemon.settings()
+      const begin = async () => { await candidates(page).tap(); await automatic.tap() }
+      await begin()
+      assert.equal(await automatic.isChecked(), false)
+      assert.equal(await candidates(page).isChecked(), true)
+      await preferences(page).getByRole("button", { name: "Discard" }).tap()
+      await preferences(page).waitFor({ state: "detached" })
+      assert.equal(await automatic.isChecked(), true)
+      assert.equal(await candidates(page).isChecked(), false)
+      assert.deepEqual(daemon.settings(), stored)
+      assert.equal(requests("PUT", "api/settings/updates").length, 0)
+      assert.equal(checks().length, 1)
+      await begin()
+      await savePreferences(page).tap()
+      await preferences(page).waitFor({ state: "detached" })
+      assert.deepEqual(daemon.settings(), { ...stored, checkForUpdates: false, releaseCandidates: true, revision: stored.revision + 1 })
+      assert.equal(requests("PUT", "api/settings/updates").length, 1)
+      assert.equal(checks().length, 1, "saving both never auto-checks the candidate channel while checks are off")
+      await page.reload()
+      await until(async () => await candidates(page).isChecked(), "both values read after a reload")
+      assert.equal(await automatic.isChecked(), false)
+    } finally {
+      await close()
+    }
+  })
+
+  test("an unanswered Updates Save retries both preferences under the same key and keeps edits made after it", async () => {
+    const { page, close } = await open("settings", { clock: true })
+    try {
+      const automatic = page.getByRole("switch", { name: "Automatic checks" })
+      await until(async () => await automatic.isChecked(), "initial settings")
+      const keys = []
+      let sending = false
+      await page.route("**/api/settings/updates", (r) => {
+        keys.push(r.request().headers()["idempotency-key"])
+        return sending ? r.continue() : r.abort()
+      })
+      await automatic.click()
+      await candidates(page).click()
+      await savePreferences(page).click()
+      await page.clock.fastForward(31_000)
+      const updates = page.locator("#updates")
+      await updates.getByText("Request timed out", { exact: true }).waitFor()
+      assert.equal(await toast(page, "timed out").count(), 0)
+      await candidates(page).click()
+      assert.equal(await candidates(page).isChecked(), false, "the new preference matches the value before Save")
+      sending = true
+      await updates.getByRole("button", { name: "Retry", exact: true }).click()
+      await until(() => daemon.settings().releaseCandidates && !daemon.settings().checkForUpdates, "Retry uses the original snapshot")
+      await updates.getByText("Request timed out", { exact: true }).waitFor({ state: "hidden" })
+      assert.ok(keys.length >= 2 && keys[0] && keys.every((key) => key === keys[0]))
+      await savePreferences(page).waitFor()
+      assert.equal(await candidates(page).isChecked(), false, "the later edit stays local")
+      await savePreferences(page).click()
+      await preferences(page).waitFor({ state: "hidden" })
+      assert.equal(daemon.settings().releaseCandidates, false)
+      assert.notEqual(keys.at(-1), keys[0])
+    } finally {
+      await close()
+    }
+  })
+
+  test("the Updates draft can survive a leave and follow an untouched field edited in another tab", async () => {
+    const { page, close } = await open("settings")
+    try {
+      const automatic = page.getByRole("switch", { name: "Automatic checks" })
+      await until(async () => automatic.isChecked(), "initial settings")
+      await candidates(page).click()
+      await page.getByRole("link", { name: "Events" }).first().click()
+      const ask = page.getByRole("alertdialog")
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await until(() => candidates(page).evaluate((e) => e === document.activeElement), "Keep editing returns to the last switch")
+      assert.ok(await candidates(page).isChecked())
+      assert.equal(daemon.settings().releaseCandidates, false)
+      daemon.changeSettings({ checkForUpdates: false })
+      await until(async () => !await automatic.isChecked(), "other writer's automatic checks")
+      await savePreferences(page).click()
+      await preferences(page).waitFor({ state: "detached" })
+      assert.equal(daemon.settings().releaseCandidates, true)
+      assert.equal(daemon.settings().checkForUpdates, false)
+    } finally {
+      await close()
+    }
+  })
+  const shown = (page, words, what) => until(async () => (await shownWords(line(page))) === words, what)
+  /** Whether `words` stood in Updates' line at any moment from now on. */
+  async function everShown(page, words) {
+    await page.evaluate((words) => {
+      window.everShown = false
+      const look = () => { if (document.querySelector("[data-slot=update-line]")?.textContent.includes(words)) window.everShown = true }
+      new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true })
+    }, words)
+    return () => page.evaluate(() => window.everShown)
+  }
+
+  test("release candidates are off at first and say what they do; after Save the candidate is offered where checks are automatic, and given up the stable release is again, the candidate's offer never back", async () => {
+    updater({ found: FOUND })
+    daemon.set({ candidate: CANDIDATE })
+    const { page, close } = await open("settings")
+    try {
+      await updateButton(page).waitFor()
+      const box = candidates(page)
+      assert.equal(await box.getAttribute("aria-checked"), "false", "the stable releases by default")
+      const ABOUT = "Offers test builds before they become stable. Switching it off keeps the installed version."
+      assert.equal(await page.getByText(ABOUT).isVisible(), false, "nothing said at rest")
+      assert.equal(await box.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent), ABOUT)
+      const about = page.getByRole("button", { name: ABOUT })
+      await about.click()
+      await page.locator("[role=tooltip]").getByText(ABOUT, { exact: true }).waitFor()
+      await page.keyboard.press("Escape")
+      await page.locator("[role=tooltip]").waitFor({ state: "detached" })
+      await page.keyboard.press("Enter")
+      await page.locator("[role=tooltip]").getByText(ABOUT, { exact: true }).waitFor()
+      await page.keyboard.press("Escape")
+      await until(() => checks().length === 1, "the load's automatic check")
+      await box.click()
+      await savePreferences(page).click()
+      await shown(page, `Updates Update v0.1.0 ${CANDIDATE} Release notes`, "the candidate offered")
+      assert.deepEqual(requests("PUT", "api/settings/updates").map((r) => JSON.parse(r.body)), [{ checkForUpdates: true, releaseCandidates: true }])
+      assert.deepEqual(checks().map((r) => r.body), ['{"auto":true}', '{"auto":true}'], "the move's own automatic check")
+      assert.equal(await box.getAttribute("aria-checked"), "true")
+      await box.click()
+      await savePreferences(page).click()
+      await shown(page, "Updates Update v0.1.0 v0.2.0 Release notes", "the stable release offered again")
+      const seen = await everShown(page, CANDIDATE)
+      await until(() => checks().length === 3, "the stable channel checked again, its last check the candidates'")
+      await page.waitForTimeout(500)
+      assert.equal(await seen(), false, "the candidate's offer never comes back")
+      assert.equal(daemon.settings().releaseCandidates, false)
+      assert.equal(await mark(page).count(), 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("with checks not automatic, a move of the channel takes the other's offer away and leaves Check alone, which then fetches the channel's head", async () => {
+    updater({ found: FOUND })
+    daemon.set({ candidate: CANDIDATE, settings: { ...daemon.settings(), checkForUpdates: false } })
+    const { page, close } = await open("settings")
+    try {
+      await updateButton(page).waitFor()
+      await until(() => checks().length === 1, "the load's automatic check")
+      await candidates(page).click()
+      await savePreferences(page).click()
+      await shown(page, "Updates Check", "the stable offer goes, and nothing stands beside Check")
+      assert.equal(await mark(page).count(), 0)
+      await page.waitForTimeout(300)
+      assert.equal(checks().length, 1, "no check while checks aren't automatic")
+      await checkButton(page).click()
+      await shown(page, `Updates Update v0.1.0 ${CANDIDATE} Release notes`, "Check finds the candidate")
+      assert.deepEqual(checks().map((r) => r.body), ['{"auto":true}', '{"auto":false}'])
+    } finally {
+      await close()
+    }
+  })
+
+  test("a move of the channel from another tab is heard, and a check it overtook offers nothing it found nor says Up to date", async () => {
+    daemon.set({ latest: "v0.2.0", candidate: CANDIDATE, settings: { ...daemon.settings(), checkForUpdates: false } })
+    const { page, close } = await open("settings")
+    try {
+      await checkButton(page).waitFor()
+      await until(() => checks().length === 1, "the load's automatic check")
+      let answer = null
+      await page.route("**/api/update/check", async (route) => { const response = await route.fetch(); answer = () => route.fulfill({ response }) })
+      await checkButton(page).click()
+      await until(() => answer !== null, "the daemon answered the press, from the stable channel")
+      daemon.changeSettings({ releaseCandidates: true })
+      await until(async () => (await candidates(page).getAttribute("aria-checked")) === "true", "the other tab's move heard")
+      const seen = await everShown(page, "v0.2.0")
+      await answer()
+      await until(async () => (await checkButton(page).getAttribute("aria-busy")) === null, "the press ends")
+      await page.waitForTimeout(300)
+      assert.equal(await shownWords(line(page)), "Updates Check", "nothing found on the other channel, and no Up to date for a channel the press didn't check")
+      assert.equal(await seen(), false, "the stable offer never stood")
+      await page.unroute("**/api/update/check")
+      await checkButton(page).click()
+      await shown(page, `Updates Update v0.1.0 ${CANDIDATE} Release notes`, "the next press checks the candidates")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a candidate that runs is offered no older stable release once candidates are given up, and its own stable release is newer", async () => {
+    daemon.set({ version: "v0.3.0-rc.1", latest: "v0.2.0", candidate: CANDIDATE, settings: { ...daemon.settings(), checkForUpdates: false, releaseCandidates: true } })
+    const { page, close } = await open("settings")
+    try {
+      await checkButton(page).waitFor()
+      await candidates(page).click()
+      await savePreferences(page).click()
+      await until(() => daemon.settings().releaseCandidates === false, "given up")
+      await checkButton(page).click()
+      await shown(page, "Updates Up to date Check", "v0.2.0 is older than what runs")
+      daemon.set({ latest: "v0.3.0" })
+      await checkButton(page).click()
+      await shown(page, `Updates Update ${CANDIDATE} v0.3.0 Release notes`, "the candidate's own release")
+    } finally {
+      await close()
+    }
+  })
+
+  test("saving the update channel keeps Retention's pick a draft, which its Save then stores beside the channel", async () => {
+    updater({ found: FOUND })
+    daemon.set({ candidate: CANDIDATE })
+    const { page, close } = await open("settings")
+    try {
+      await updateButton(page).waitFor()
+      const save = page.locator("button[data-control=settings]")
+      await until(async () => (await picked(page)) === "30d", "the settings form")
+      await retention(page, "90d").click()
+      await candidates(page).click()
+      await savePreferences(page).click()
+      await shown(page, `Updates Update v0.1.0 ${CANDIDATE} Release notes`, "the candidate offered")
+      await until(async () => (await candidates(page).getAttribute("aria-disabled")) === null, "the switch settles")
+      assert.equal(await picked(page), "90d", "the pick stays")
+      assert.equal(await save.isEnabled(), true, "Save still holds the pick")
+      assert.equal(requests("PUT", "api/settings").length, 0, "the switch carried no Retention pick")
+      await save.click()
+      await until(() => daemon.settings().analyticsRetentionDays === 90, "Retention saves")
+      const { analyticsRetentionDays, checkForUpdates, releaseCandidates } = daemon.settings()
+      assert.deepEqual({ analyticsRetentionDays, checkForUpdates, releaseCandidates }, { analyticsRetentionDays: 90, checkForUpdates: true, releaseCandidates: true })
+      assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "no conflict")
+    } finally {
+      await close()
+    }
+  })
+
   test("on a coarse pointer, Check for updates owns a 44x44 hit area without overlapping Check now", async () => {
     updater()
     const { page, close } = await open("settings", { width: 390, height: 844, touch: true })
@@ -1375,9 +1795,9 @@ describe("Updates", () => {
           return Boolean(hit && box.contains(hit))
         })
         const checkHit = document.elementFromPoint(cr.left + cr.width / 2, cr.top + cr.height / 2)
-        return { owns, checkOk: Boolean(checkHit && check.contains(checkHit)) }
+        return { owns, checkOk: Boolean(checkHit && check.contains(checkHit)), separate: by - (cr.top + cr.height / 2) >= 44 }
       })
-      assert.deepEqual(res, { owns: true, checkOk: true })
+      assert.deepEqual(res, { owns: true, checkOk: true, separate: true })
     } finally {
       await close()
     }
@@ -1410,7 +1830,57 @@ describe("Updates", () => {
       }
       const notes = line(page).getByRole("link", { name: /^Release notes for v0\.2\.0/ })
       await updateButton(page).waitFor()
+      /* Hit-testing reads the viewport only: the Updates card stands below Analytics, past a phone's first screen. */
+      await updateButton(page).scrollIntoViewIfNeeded()
       assert.deepEqual(await ownBands(notes, await updateButton(page).elementHandle()), { owns: [true, true], apart: true }, "notes and Update")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("Settings' layout", () => {
+  /** The part at the page's top inset, or, one too near the end to reach it, in sight with the page scrolled to its end. */
+  const atTop = (page, part) => page.evaluate((part) => {
+    const scroller = document.querySelector("[data-scroller]")
+    const inset = parseFloat(getComputedStyle(document.getElementById(part)).scrollMarginTop)
+    const gap = document.getElementById(part).getBoundingClientRect().top - scroller.getBoundingClientRect().top
+    const end = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+    return scroller.scrollTop > 0 && (Math.abs(gap - inset) <= 2 || (end && gap >= inset - 2 && gap < scroller.clientHeight))
+  }, part)
+
+  test("the cards stand in one column with no sections menu, wide or narrow", async () => {
+    for (const width of [390, 1440]) {
+      const { page, close } = await open("settings", { width, height: 700 })
+      try {
+        await page.locator("#about").getByText("v0.1.0", { exact: true }).waitFor()
+        assert.equal(await page.locator("main nav").count(), 0, `${width}: no index`)
+        const lefts = await page.locator("main [data-slot=card]").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)))
+        assert.equal(new Set(lefts).size, 1, `${width}: one column`)
+      } finally { await close() }
+    }
+  })
+
+  test("a direct link brings its card to the page's top inset on a cold load and keeps it there as the cards above it read", async () => {
+    for (const [width, part] of [[390, "resources"], [1440, "resources"], [390, "analytics"]]) {
+      const { page, close } = await open(`settings#${part}`, { width, height: 700 })
+      try {
+        await page.locator("#about").getByText("v0.1.0", { exact: true }).waitFor()
+        const at = () => atTop(page, part)
+        await until(at, `${width}: ${part} at the top`)
+        await page.reload()
+        await page.locator("#about").getByText("v0.1.0", { exact: true }).waitFor()
+        await until(at, `${width}: ${part} at the top after a reload`)
+      } finally { await close() }
+    }
+  })
+
+  test("a development build, which has no Updates card, leaves no part nor its gap", async () => {
+    daemon.set({ version: "dev-7990743", release: null })
+    const { page, close } = await open("settings")
+    try {
+      await page.locator("#about").getByText("dev-7990743", { exact: true }).waitFor()
+      assert.equal(await page.locator("#updates").isVisible(), false)
     } finally {
       await close()
     }

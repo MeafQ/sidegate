@@ -11,12 +11,10 @@ import { createContext, useContext, useId, useLayoutEffect, useRef, useState, ty
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { DiscardDialog } from "@/components/discard-dialog"
+import { DiscardDialog, useEditorFocus } from "@/components/discard-dialog"
 import { fingerPointer, focusBack, focusQuietly, openerOf } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
-
-const FIELDS = "input:not([type=hidden]), textarea, select, [role=combobox]"
 
 /** A page that asks before a leave drops a draft hears here whether a dialog or a name over it holds one, each by its own key, so
  * one's going clean never hides another's draft. */
@@ -55,7 +53,7 @@ export function FormDialog({ title, description, described = false, held, dirty 
     e.preventDefault()
     focusQuietly(content.current)
   }
-  const lastField = useRef<HTMLElement | null>(null)
+  const editor = useEditorFocus()
   const stay = (e: Event) => { if (held) e.preventDefault() }
   const leave = () => { if (dirty) setAsking(true); else onClose() }
   const backToOpener = (e: Event) => {
@@ -64,24 +62,18 @@ export function FormDialog({ title, description, described = false, held, dirty 
     e.preventDefault()
     focusBack(opener)
   }
-  const backToField = (e: Event) => {
-    const field = lastField.current?.isConnected ? lastField.current : content.current?.querySelector<HTMLElement>(FIELDS)
-    if (!field) return
-    e.preventDefault()
-    field.focus()
-  }
   return (
     <Dialog open onOpenChange={(o) => { if (!o && !held) leave() }}>
       <DialogContent ref={content} showCloseButton={!held} onOpenAutoFocus={quietOpen} onEscapeKeyDown={stay} onInteractOutside={stay} onCloseAutoFocus={backToOpener}
-        onFocus={(e) => { if (e.target instanceof HTMLElement && e.target.matches(FIELDS)) lastField.current = e.target }}
-        className={cn("max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl", className)}>
+        onFocus={editor.onFocus}
+        className={cn("max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl", className)}>
         {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">{t("commit.close")}</span></Button>}
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+        <DialogHeader className="wrap-anywhere">
+          <DialogTitle className="pr-6">{title}</DialogTitle>
           <DialogDescription className={cn(!described && "sr-only")}>{description}</DialogDescription>
         </DialogHeader>
         {children}
-        <DiscardDialog open={asking} onOpenChange={setAsking} onCloseAutoFocus={backToField} onDiscard={() => { setAsking(false); onClose() }} />
+        <DiscardDialog open={asking} onOpenChange={setAsking} onCloseAutoFocus={(e) => editor.resume(e, content.current)} onDiscard={() => { setAsking(false); onClose() }} />
       </DialogContent>
     </Dialog>
   )

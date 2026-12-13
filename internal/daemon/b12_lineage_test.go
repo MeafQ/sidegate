@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -35,93 +34,6 @@ func storedFetch(t *testing.T, fs catalogue.FetchState) string {
 		t.Fatal(err)
 	}
 	return string(body)
-}
-
-// C59: a source moved to another URL keeps nothing the old host said: no Retry-After floor holds its
-// first fetch, no validator of the old host reaches the new one, no old provider's word shows, and an
-// announcement marked read was the old provider's.
-func TestAURLChangeForgetsTheOldHostsFetchState(t *testing.T) {
-	ctx := context.Background()
-	r := newRig(t, t.TempDir())
-	remoteSource(t, r, "acme")
-	old := fetchStateOf(t, map[string]any{
-		"etag": `"old-v1"`, "last_modified": "Tue, 03 Nov 2026 10:00:00 GMT", "checked_at": r.clock, "updated_at": r.clock,
-		"retry_after": r.clock.Add(7 * 24 * time.Hour), "metadata": map[string]any{"Title": "OldProvider", "Announcement": "Moving hosts"},
-	})
-	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443"), old)
-	if _, err := r.c.accept(ctx, r.c.now(), MarkAnnouncement{ID: "acme", Seen: "Moving hosts"}); err != nil {
-		t.Fatal(err)
-	}
-
-	r.clock = r.clock.Add(time.Minute)
-	revision := domain.IntentRevision(r.c.state.sources["acme"].Revision)
-	if _, err := r.c.accept(ctx, r.c.now(), PutSource{ID: "acme", Expected: revision, Input: SourceInput{Name: "Acme",
-		Remote: &RemoteInput{URL: domain.NewSecret("https://new.example.org/f"), RefreshEvery: 6 * time.Hour}}}); err != nil {
-		t.Fatal(err)
-	}
-	zero := storedFetch(t, catalogue.FetchState{})
-	if got := storedFetch(t, r.c.state.fetches["acme"]); got != zero {
-		t.Errorf("fetch state after the URL change = %s, want none", got)
-	}
-	if remote, _ := r.c.state.sources["acme"].Origin.Remote(); remote.SeenAnnouncement != "" {
-		t.Errorf("seen announcement = %q, want none", remote.SeenAnnouncement)
-	}
-	r.c.startFetches(r.clock)
-	select {
-	case job := <-r.c.fetchJobs:
-		if job.Basis().Revision != r.c.state.sources["acme"].Revision {
-			t.Errorf("the fetch's basis = %+v", job.Basis())
-		}
-	default:
-		t.Error("the new URL waits for the old host's Retry-After")
-	}
-
-	r.close()
-	r = newRigAt(t, r.dir, r.clock)
-	if got := storedFetch(t, r.c.state.fetches["acme"]); got != zero {
-		t.Errorf("after a restart the fetch state = %s, want none", got)
-	}
-}
-
-// C59: the page's save of another URL answers, and keeps as its receipt, the source with nothing the
-// old host said: no provider's word, no last check, no failures, a name that follows the new host,
-// and a fetch due at once.
-func TestAURLChangeAnswersWithTheNewHostsFetchState(t *testing.T) {
-	ctx := context.Background()
-	r := newRig(t, t.TempDir())
-	remoteSource(t, r, "acme")
-	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443"), fetchStateOf(t, map[string]any{
-		"checked_at": r.clock, "updated_at": r.clock, "failures": 2, "failure": fetch.HTTPFailure(503), "retry_after": r.clock.Add(24 * time.Hour),
-		"metadata": map[string]any{"Title": "OldProvider", "Announcement": "Moving hosts", "SupportURL": "https://old.example/help"},
-	}))
-	r.clock = r.clock.Add(time.Minute)
-	body, err := json.Marshal(map[string]any{"name": "", "origin": map[string]any{"kind": "remote", "url": "https://new.example.org/f",
-		"userAgent": "", "refreshEverySeconds": 21600, "paused": false}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	answer := r.write(http.MethodPut, "api/sources/acme", "rotate", sourceMatch(r.c.state.sources["acme"].Revision), string(body))
-	if answer.status != http.StatusOK {
-		t.Fatalf("answered %d %s", answer.status, answer.body)
-	}
-	receipt, _, found, err := r.c.store.receipt(ctx, "rotate")
-	if err != nil || !found || receipt.Answer == nil || string(receipt.Answer.Body) != answer.body {
-		t.Fatalf("receipt %+v (found %v, %v), want the answer %s", receipt.Answer, found, err, answer.body)
-	}
-	var view SourceView
-	if err := json.Unmarshal(receipt.Answer.Body, &view); err != nil {
-		t.Fatal(err)
-	}
-	remote := view.Origin.RemoteOriginDTO
-	if view.Name != "new.example.org" || remote.Provider.Title != "" || remote.Provider.Announcement != "" || remote.Provider.SupportURL != "" {
-		t.Errorf("name %q, provider %+v, want the new host's name and no provider's word", view.Name, remote.Provider)
-	}
-	if f := remote.Fetch; f.CheckedAt != nil || f.UpdatedAt != nil || f.Failures != 0 || f.FailureCode != nil {
-		t.Errorf("fetch %+v, want none", f)
-	}
-	if remote.DueAt.After(r.clock) {
-		t.Errorf("due at %s, want at once", remote.DueAt)
-	}
 }
 
 // C59: another User-Agent drops the validators the old one was answered with, so a panel that picks

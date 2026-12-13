@@ -15,13 +15,14 @@ import (
 	"testing"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/lifecycle"
 
 	gateway "sidegate/internal/runtime"
 )
 
 func (r *installRig) holdLock() *os.File {
 	r.t.Helper()
-	lock, err := daemon.HoldLifecycle(r.lockPath(), 0)
+	lock, err := lifecycle.Hold(r.lockPath(), 0)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -31,7 +32,7 @@ func (r *installRig) holdLock() *os.File {
 
 func (r *installRig) lockIsFree() bool {
 	r.t.Helper()
-	lock, err := daemon.HoldLifecycle(r.lockPath(), 0)
+	lock, err := lifecycle.Hold(r.lockPath(), 0)
 	if outcomeOf(err) == outcomeBusy {
 		return false
 	}
@@ -209,7 +210,7 @@ func TestLockChild(t *testing.T) {
 	if path == "" {
 		t.Skip("TestTheLockOnFd3OutlivesEitherCopyAndNoneElse runs this in a process of its own")
 	}
-	lock, err := daemon.HoldLifecycle(path, 3)
+	lock, err := lifecycle.Hold(path, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +251,7 @@ func TestEachUpgradeOutcomeIsWritten(t *testing.T) {
 			if os.Geteuid() == 0 {
 				r.t.Skip("root removes what a read-only directory holds")
 			}
-			stale := daemon.ReleaseDir(r.data, "stale")
+			stale := lifecycle.ReleaseDir(r.data, "stale")
 			os.MkdirAll(stale, 0o700)
 			os.WriteFile(filepath.Join(stale, bundleDaemon), nil, 0o600)
 			os.Chmod(stale, 0o500)
@@ -262,11 +263,11 @@ func TestEachUpgradeOutcomeIsWritten(t *testing.T) {
 		}, "is current, not 0123456789ab"},
 		"moved, current names a release that is gone": {outcomeMoved, func(r *installRig, request *LifecycleRequest) {
 			request.Expect, request.BundlePath = r.releaseOf("one"), filepath.Join(r.root, "missing.tar.gz")
-			os.RemoveAll(daemon.ReleaseDir(r.data, r.releaseOf("one")))
+			os.RemoveAll(lifecycle.ReleaseDir(r.data, r.releaseOf("one")))
 		}, "no release is current"},
 		"moved, current's daemon is gone": {outcomeMoved, func(r *installRig, request *LifecycleRequest) {
 			request.Expect, request.BundlePath = r.releaseOf("one"), filepath.Join(r.root, "missing.tar.gz")
-			os.Remove(filepath.Join(daemon.ReleaseDir(r.data, r.releaseOf("one")), bundleDaemon))
+			os.Remove(filepath.Join(lifecycle.ReleaseDir(r.data, r.releaseOf("one")), bundleDaemon))
 		}, "no release is current"},
 		"planChanged, a core restart nobody confirmed": {outcomePlanChanged, func(r *installRig, request *LifecycleRequest) {
 			newCore(r)
@@ -310,7 +311,7 @@ func TestEachUpgradeOutcomeIsWritten(t *testing.T) {
 func TestATermMidSwitchStillPutsTheOldReleaseBack(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("two")))
 	if err != nil {
@@ -348,8 +349,8 @@ func TestARetryKeepsTheReleaseCurrentNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dir := daemon.ReleaseDir(r.data, r.releaseOf("two"))
-	if daemon.CurrentRelease(r.data) != r.releaseOf("two") {
+	dir := lifecycle.ReleaseDir(r.data, r.releaseOf("two"))
+	if lifecycle.CurrentRelease(r.data) != r.releaseOf("two") {
 		t.Fatal("two isn't current, so this test proves nothing")
 	}
 	kept, err := os.Stat(dir)
@@ -522,7 +523,7 @@ func TestARollbackRestartsTheDaemonWhateverRuns(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newInstallRig(t)
 			r.mustRun(r.request(Install, r.release("one")))
-			one := daemon.CurrentRelease(r.data)
+			one := lifecycle.CurrentRelease(r.data)
 			units := r.earlierUnits()
 			if name == "the owner stopped the daemon first" {
 				if _, err := daemon.RunTool(context.Background(), "systemctl", "stop", daemonUnitName); err != nil {
@@ -557,7 +558,7 @@ func TestARollbackRestartsTheDaemonWhateverRuns(t *testing.T) {
 func TestARetryAfterAFailedReloadReloadsTheUnits(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	units := r.earlierUnits()
 	if _, err := daemon.RunTool(context.Background(), "systemctl", "daemon-reload"); err != nil {
 		t.Fatal(err)
@@ -632,7 +633,7 @@ func TestARollbackPutsBackAllTheRecordHolds(t *testing.T) {
 	if now, _ := os.Readlink(filepath.Join(r.data, "current", bundleCore)); now != elsewhere {
 		t.Errorf("the core link points at %q, want %q back", now, elsewhere)
 	}
-	r.wantReleaseBack(daemon.CurrentRelease(r.data), units)
+	r.wantReleaseBack(lifecycle.CurrentRelease(r.data), units)
 }
 
 // A switch a leftover current.new blocks is rolled back as any other: the rollback doesn't look for
@@ -640,7 +641,7 @@ func TestARollbackPutsBackAllTheRecordHolds(t *testing.T) {
 func TestASwitchALeftoverBlocksIsRolledBack(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	units := map[string]string{}
 	for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
 		raw, _ := os.ReadFile(filepath.Join(r.units, name))
@@ -694,7 +695,7 @@ func TestAnInstallOverADamagedInstallationLandsWholeOrLeavesCurrent(t *testing.T
 		}
 	}
 	r.mustRun(r.request(Install, r.release("one")))
-	if got := daemon.CurrentRelease(r.data); got != r.releaseOf("one") {
+	if got := lifecycle.CurrentRelease(r.data); got != r.releaseOf("one") {
 		t.Errorf("release %s is current after an install that answered", got)
 	}
 }
@@ -705,7 +706,7 @@ func TestAKeptReleaseGetsItsCoreLinkBack(t *testing.T) {
 	r := newInstallRig(t)
 	one := r.release("one")
 	r.mustRun(r.request(Install, one))
-	dir := daemon.ReleaseDir(r.data, r.releaseOf("one"))
+	dir := lifecycle.ReleaseDir(r.data, r.releaseOf("one"))
 	kept, err := os.Stat(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -151,8 +151,12 @@ func TestIdleCountersWriteNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.db.QueryRow(`SELECT total_changes()`).Scan(&changes)
+	clear(w.marks) // The first sample after reopening must read the stored mark.
 	if err := w.flush(ctx, []domain.Signal{counter("a", "e1", t0.Add(time.Second), 1, 1)}, nil); err != nil {
 		t.Fatal(err)
+	}
+	if len(w.marks) != 1 {
+		t.Fatal("an idle counter would re-read its mark from disk on every sample")
 	}
 	var after int
 	w.db.QueryRow(`SELECT total_changes()`).Scan(&after)
@@ -786,5 +790,198 @@ func TestABaselinesTimeGoesToItsOwnTable(t *testing.T) {
 	}
 	if got := count("baseline"); got != 0 {
 		t.Errorf("baseline rows %d past raw retention", got)
+	}
+}
+
+func trafficTotal(t *testing.T, r *Reader) (up, down, gaps uint64) {
+	t.Helper()
+	s, err := r.Series(context.Background(), Window{From: t0.Add(-48 * time.Hour), To: time.Now().Add(time.Hour), Step: 4 * time.Hour}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range s.Traffic {
+		up, down = up+b.Up, down+b.Down
+	}
+	return up, down, s.Gaps
+}
+
+// A counter that resets to zero within its epoch counts from zero, whether the reset and the samples
+// after it share a batch, come in separate ones, or come after a restart. Repeated zeros add no gap.
+func TestACounterResetToZeroCountsFromZero(t *testing.T) {
+	samples := []domain.Signal{
+		counter("a", "e1", t0, 100, 100),
+		counter("a", "e1", t0.Add(time.Second), 0, 0),
+		counter("a", "e1", t0.Add(2*time.Second), 0, 0),
+		counter("a", "e1", t0.Add(3*time.Second), 150, 150),
+	}
+	for _, c := range []struct {
+		name    string
+		batches [][]domain.Signal
+		reopen  int // The batch before which the Writer restarts, or -1.
+	}{
+		{"one batch", [][]domain.Signal{samples}, -1},
+		{"each its own batch", [][]domain.Signal{samples[:1], samples[1:2], samples[2:3], samples[3:]}, -1},
+		{"a restart after the reset", [][]domain.Signal{samples[:1], samples[1:2], samples[2:3], samples[3:]}, 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			o := DefaultOptions()
+			path := filepath.Join(t.TempDir(), "metrics.db")
+			w, err := OpenWriter(path, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { w.Close() }()
+			r, err := OpenReader(path, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			for i, b := range c.batches {
+				if i == c.reopen {
+					w.Close()
+					if w, err = OpenWriter(path, o); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := w.flush(ctx, b, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if up, down, gaps := trafficTotal(t, r); up != 250 || down != 250 || gaps != 1 {
+				t.Fatalf("up %d, down %d, gaps %d; want 250, 250, 1", up, down, gaps)
+			}
+		})
+	}
+}
+
+// An idle counter still sampled keeps its persisted mark through retention, so it counts on from it,
+// after a restart too.
+func TestAnIdleCounterKeepsItsMarkThroughRetention(t *testing.T) {
+	ctx := context.Background()
+	o := DefaultOptions()
+	path := filepath.Join(t.TempDir(), "metrics.db")
+	w, err := OpenWriter(path, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := OpenReader(path, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	w.SetRollupRetention(24 * time.Hour)
+	now := time.Now()
+	for _, at := range []time.Time{now.Add(-30 * time.Hour), now.Add(-30*time.Hour + time.Minute), now.Add(-2 * time.Hour)} {
+		if err := w.flush(ctx, []domain.Signal{counter("a", "e1", at, 5, 5)}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.maintain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if w, err = OpenWriter(path, o); err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.flush(ctx, []domain.Signal{counter("a", "e1", now.Add(-time.Hour), 8, 8)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if up, down, gaps := trafficTotal(t, r); up != 8 || down != 8 || gaps != 0 {
+		t.Fatalf("up %d, down %d, gaps %d; want 8, 8, 0", up, down, gaps)
+	}
+}
+
+// Retention takes a mark from memory with its row, so the Writer that ran on counts as a restarted one would.
+func TestRetentionTakesMarksFromMemory(t *testing.T) {
+	ctx := context.Background()
+	o := DefaultOptions()
+	path := filepath.Join(t.TempDir(), "metrics.db")
+	now := time.Now()
+	totals := map[string]uint64{}
+	for _, restart := range []bool{false, true} {
+		w, err := OpenWriter(path+fmt.Sprint(restart), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.SetRollupRetention(24 * time.Hour)
+		for i := range 3 {
+			if err := w.flush(ctx, []domain.Signal{counter(fmt.Sprint(i), "e1", now.Add(-30*time.Hour), 5, 5)}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.flush(ctx, []domain.Signal{counter("kept", "e1", now.Add(-time.Hour), 5, 5)}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.maintain(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(w.marks) != 1 {
+			t.Fatalf("restart %v: %d marks in memory, want the one retention kept", restart, len(w.marks))
+		}
+		if restart {
+			w.Close()
+			if w, err = OpenWriter(path+fmt.Sprint(restart), o); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.flush(ctx, []domain.Signal{counter("0", "e1", now, 8, 8), counter("kept", "e1", now, 8, 8)}, nil); err != nil {
+			t.Fatal(err)
+		}
+		var up uint64
+		if err := w.db.QueryRow(`SELECT SUM(up) FROM traffic WHERE minute=?`, now.Unix()/60).Scan(&up); err != nil {
+			t.Fatal(err)
+		}
+		totals[fmt.Sprint(restart)] = up
+		w.Close()
+	}
+	if totals["false"] != totals["true"] {
+		t.Fatalf("running on counted %d, a restart %d", totals["false"], totals["true"])
+	}
+}
+
+// Stopping writes every gap waiting, not only the samples.
+func TestRunWritesWaitingGapsWhenCancelled(t *testing.T) {
+	w, r := setup(t, DefaultOptions())
+	for i := range cap(w.gaps) + 1 {
+		w.Gap(fmt.Sprint("gap ", i))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var reasons, dropped int
+	if err := r.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE dropped=0), SUM(dropped) FROM gap`).Scan(&reasons, &dropped); err != nil {
+		t.Fatal(err)
+	}
+	if reasons != cap(w.gaps) || dropped != 1 {
+		t.Fatalf("%d gaps and %d dropped, want %d and 1", reasons, dropped, cap(w.gaps))
+	}
+}
+
+// Gaps waiting for a flush are bounded; the rest count as dropped, so none goes unaccounted.
+func TestWaitingGapsAreBounded(t *testing.T) {
+	o := DefaultOptions()
+	o.FlushEvery = time.Hour
+	w, r := setup(t, o)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+	const sent = 200
+	for range sent {
+		w.gaps <- "lost upstream"
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	var reasons, dropped int
+	if err := r.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE dropped=0), SUM(dropped) FROM gap`).Scan(&reasons, &dropped); err != nil {
+		t.Fatal(err)
+	}
+	if reasons != maxGaps || reasons+dropped != sent {
+		t.Fatalf("%d gaps and %d dropped, want %d and %d", reasons, dropped, maxGaps, sent-maxGaps)
 	}
 }

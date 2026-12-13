@@ -596,22 +596,23 @@ describe("an answer after the reader has gone", () => {
     }
   })
 
-  test("17. keyboard Dismiss and Retry on a Check for updates toast return focus to the checkbox, never body", async () => {
+  test("17. keyboard Dismiss and Retry on an Updates toast return focus to the form", async () => {
     const { page, close } = await open("settings")
     try {
-      const box = page.locator('[data-control~="check-for-updates"]')
-      await box.waitFor()
+      const toggle = page.getByRole("switch", { name: "Automatic checks" })
+      await toggle.click()
+      const box = page.locator("button[data-control=update-preferences]")
       let mode = "fail"
-      await page.route("**/api/settings/check-for-updates", (r) => (r.request().method() === "PUT" && mode === "fail"
+      await page.route("**/api/settings/updates", (r) => (r.request().method() === "PUT" && mode === "fail"
         ? r.fulfill({ status: 429, contentType: "text/html", body: "<h1>429</h1>" }) : r.continue()))
       await box.click()
-      const said = toastSaying(page, "Automatic checks")
+      const said = toastSaying(page, "Updates")
       await said.waitFor()
       const closeBtn = said.getByRole("button", { name: "Dismiss" })
       await closeBtn.focus()
       await page.keyboard.press("Enter")
       await said.waitFor({ state: "detached" })
-      await until(() => box.evaluate((el) => el === document.activeElement), "Dismiss returns focus to Check for updates")
+      await until(() => box.evaluate((el) => el === document.activeElement), "Dismiss returns focus to Save")
 
       await box.click()
       await said.waitFor()
@@ -620,7 +621,7 @@ describe("an answer after the reader has gone", () => {
       await retryBtn.focus()
       await page.keyboard.press("Enter")
       await said.waitFor({ state: "detached" })
-      await until(() => box.evaluate((el) => el === document.activeElement), "Retry returns focus to Check for updates")
+      await until(() => toggle.evaluate((el) => el === document.activeElement), "Retry returns focus to the edited switch")
     } finally {
       await close()
     }

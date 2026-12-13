@@ -79,12 +79,16 @@ export const fading = (page) => page.locator('[data-slot=popover-content][data-s
 export const opened = (page) => page.locator('[data-slot=popover-content][data-state="open"]').filter({ has: page.locator("[cmdk-list]") })
 export const toast = (page, text) => page.locator("[data-sonner-toast]").filter({ hasText: text })
 export const requests = (method, path) => daemon.log().filter((r) => r.method === method && r.path === BASE + path)
-export const board = (page) => page.getByRole("list", { name: "VPN Clients" })
+export const board = (page) => page.getByRole("region", { name: "Connections", exact: true })
 export const tile = (page, name) => board(page).getByRole("group", { name, exact: true })
-export const addSlot = (page) => board(page).getByRole("button", { name: "Add client", exact: true })
+export const addConnection = (page) => page.getByRole("button", { name: "Add connection", exact: true })
+export const connectionKind = (page, name) => page.getByRole("menuitem", { name })
+export async function chooseConnection(page, name) {
+  await addConnection(page).click()
+  await connectionKind(page, name).click()
+}
 
-/** The card the board's Add becomes, and its Create, which makes the slot. */
-export const newSlot = (page) => board(page).getByRole("group", { name: "New client", exact: true })
+export const newSlot = (page) => page.getByRole("dialog", { name: "New VPN Client", exact: true })
 
 /** The slots a press of Add created: a create is a slot's PUT that names no stored revision. */
 export const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/") && r.ifNoneMatch === "*")

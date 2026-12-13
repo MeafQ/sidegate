@@ -36,6 +36,8 @@ const (
 	RefusedBadUserAgent Reason = "badUserAgent"
 	RefusedBadRefresh   Reason = "badRefresh"
 	RefusedNotHTTPS     Reason = "notHttps"
+	// A server page's cursor from a catalogue that has changed since; the list is read again from its first page.
+	RefusedCatalogueChanged Reason = "catalogueChanged"
 
 	// What the write names.
 	RefusedSlotGone    Reason = "slotGone"
@@ -48,6 +50,11 @@ const (
 	RefusedInUse       Reason = "inUse"
 	RefusedRouted      Reason = "routed"
 	RefusedSourcesGone Reason = "sourcesGone"
+	// A source's new URL would leave a live use without a server. usedBy names each, and confirmation is
+	// what a resend of the same write carries as confirmReplacement to make it anyway.
+	RefusedReplacementImpact Reason = "replacementImpact"
+	RefusedReviewExpired     Reason = "reviewExpired"
+	RefusedSubscriptionLimit Reason = "subscriptionLimit"
 
 	// A route and the lists its rules refer to.
 	RefusedBuiltInEmpty       Reason = "builtInEmpty" // An Exit on All servers while no source has one.
@@ -76,8 +83,10 @@ const (
 	RefusedBadEntry Reason = "badRuleEntry"
 
 	// Room.
-	RefusedClientsFull Reason = "clientsFull"
-	RefusedSlotsFull   Reason = "slotsFull"
+	RefusedClientsFull   Reason = "clientsFull"
+	RefusedPortBusy      Reason = "portBusy"
+	RefusedInterfaceDown Reason = "interfaceDown"
+	RefusedSlotsFull     Reason = "slotsFull"
 
 	// The Gateway services exit.
 	RefusedGatewayOff    Reason = "gatewayOff"    // An edit of the exit while it is off.
@@ -86,6 +95,7 @@ const (
 	RefusedOSTierOff     Reason = "osTierOff"     // A restart of UniFi OS while the exit doesn't take it.
 	RefusedDropInMissing Reason = "dropInMissing" // A restart of UniFi OS with unifi-core's drop-in not in place.
 	RefusedReservedID    Reason = "reservedId"    // A VPN Client's slot at the exit's own ID.
+	RefusedTrialConflict Reason = "trialConflict" // A trial while UniFi OS doesn't run through the exit, on top of a timed switch or of its own Exit, or another Exit write while one runs.
 
 	// A VPN Client in the wrong state for its fix.
 	RefusedNotDisabled  Reason = "clientNotDisabled"
@@ -148,6 +158,8 @@ type CommandError struct {
 	ExistingSource *ExistingSource
 	// UsedBy is what holds the thing an inUse refusal wouldn't delete.
 	UsedBy []UsageRef
+	// Confirmation is the review token of a replacementImpact refusal.
+	Confirmation string
 	// Rule is the route's rule a refusal is of, with the entry of it or Ref the ref of it at fault.
 	Rule *RuleFault
 	Ref  *SliceRefDTO
@@ -192,6 +204,7 @@ type errorBody struct {
 	ExistingSourceID domain.MatchSourceID `json:"existingSourceId,omitempty"`
 	ExistingName     string               `json:"existingName,omitempty"`
 	UsedBy           []UsageRef           `json:"usedBy,omitempty"`
+	Confirmation     string               `json:"confirmation,omitempty"`
 	RuleIndex        *int                 `json:"ruleIndex,omitempty"`
 	EntryIndex       *int                 `json:"entryIndex,omitempty"`
 	Entry            *string              `json:"entry,omitempty"`

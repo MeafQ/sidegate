@@ -41,6 +41,13 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		}
 		return PutSettings{Expected: r.c.state.settingsRevision, RetentionDays: days}
 	}
+	updates := func(check, candidates bool) PutUpdatePreferences {
+		return PutUpdatePreferences{Expected: r.c.state.settingsRevision, CheckForUpdates: check, ReleaseCandidates: candidates}
+	}
+	ticks := func(id domain.GroupID, ticked ...domain.LineageID) PutGroup {
+		g := r.c.world.groups[id]
+		return PutGroup{ID: id, Expected: group(id), Name: g.Name, Members: g.Members, Ticked: append([]domain.LineageID{}, ticked...)}
+	}
 
 	cases := []struct {
 		name    string
@@ -49,8 +56,11 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 	}{
 		{name: "a settings save", command: func() Command { return settings(60) }},
 		{name: "a settings save of what is stored", command: func() Command { return settings(0) }},
-		{name: "the update check turned off", command: func() Command { return PutCheckForUpdates{On: false} }},
-		{name: "the update check left as stored", command: func() Command { return PutCheckForUpdates{On: r.c.state.settings.CheckForUpdates} }},
+		{name: "candidate updates selected", command: func() Command { return updates(true, true) }},
+		{name: "the update check turned off", command: func() Command { return updates(false, true) }},
+		{name: "the update preferences left as stored", command: func() Command {
+			return updates(r.c.state.settings.CheckForUpdates, r.c.state.settings.ReleaseCandidates)
+		}},
 		{name: "a new slot", command: func() Command { return PutSlot{ID: "lab", Intent: electedAs(t, "New", "good")} }},
 		{name: "a slot renamed", command: func() Command {
 			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: RenameSlot("Lab")}
@@ -62,13 +72,13 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 			return EditSlot{ID: "lab", Expected: slot("lab").Slot.Version, Edit: SetSlotExit(domain.DirectExit(), time.Hour)}
 		}},
 		{name: "a slot's timed switch returned", command: func() Command { return returnSlot{ID: "lab"} }},
-		{name: "a tick", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
-		{name: "a tick of a ticked server", command: func() Command { return TickServer{Group: sourceGroup("good"), Server: "b", Ticked: true} }},
+		{name: "a tick", command: func() Command { return ticks(sourceGroup("good"), "b") }},
+		{name: "the ticks saved as stored", command: func() Command { return ticks(sourceGroup("good"), "b") }},
 		{name: "a new group", command: func() Command {
-			return PutGroup{ID: "de", Name: "Germany", Members: ruleMembers(t, rule{Countries: []string{"DE"}})}
+			return PutGroup{ID: "de", Name: "Germany", Members: ruleMembers(t, rule{Countries: []string{"DE"}}), Ticked: []domain.LineageID{}}
 		}},
 		{name: "a group renamed", command: func() Command {
-			return PutGroup{ID: "de", Expected: group("de"), Name: "DE", Members: ruleMembers(t, rule{Countries: []string{"DE"}})}
+			return PutGroup{ID: "de", Expected: group("de"), Name: "DE", Members: ruleMembers(t, rule{Countries: []string{"DE"}}), Ticked: []domain.LineageID{}}
 		}},
 		{name: "a group deleted", command: func() Command { return DeleteGroup{ID: "de", Expected: group("de")} }},
 		{name: "a new source", command: func() Command { return PutSource{ID: "acme", Input: remote("")} }},

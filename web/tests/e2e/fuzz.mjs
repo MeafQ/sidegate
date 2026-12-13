@@ -16,7 +16,8 @@
 // conflict with no other writer is the reader's own: that replay after their own rename landed. Exits 1 too when
 // some ending of a write, or an edit after no answer, was never reached on a form that can reach it.
 // Run with `npm run test:fuzz`; E2E_PORT moves its ports, FUZZ_SAMPLE its sample, and FUZZ_ONLY keeps the runs whose
-// "form:mode:steps" starts with it ("sourceAdd:none:sL") and prints each. `--smoke` runs one sequence per form, with a third writer, and a
+// "form:mode:steps" starts with it ("sourceAdd:none:sL") and prints each. A specific mode or sequence checks only its
+// violations. `--smoke` runs one sequence per form, with a third writer, and a
 // stale selector fails it in seconds.
 import { rmSync } from "node:fs"
 import { fileURLToPath } from "node:url"
@@ -198,6 +199,9 @@ async function run(daemon, browser, name, sequence, mode) {
   try {
     await editor.ready(page)
     const save = editor.save(page)
+    // Retention removes Save when the write lands. A missing button has
+    // finished, so check the current DOM without waiting for it to return.
+    const pending = save.and(page.locator("[aria-busy=true]"))
     const gone = async () => editor.closes && !(await page.getByRole("dialog").count())
     const noAnswer = async () => (await page.locator('[id$="-no-answer"]').count()) > 0 || (await toasts(/timed out|HTTP 502/).count()) > 0
     /** How the press ended, by what the page says: nothing on a yes, a toast or the reason under the field otherwise. */
@@ -213,7 +217,7 @@ async function run(daemon, browser, name, sequence, mode) {
     const ended = async () => {
       for (let step = 0; step < 60; step++) {
         if (await gone()) return
-        if ((await save.getAttribute("aria-busy").catch(() => null)) === null) { await sleep(60); return }
+        if (!(await pending.count())) { await sleep(60); return }
         await page.clock.runFor(1000)
         await sleep(25)
       }
@@ -242,7 +246,7 @@ async function run(daemon, browser, name, sequence, mode) {
       /* With nothing left to save, an unchanged step presses the dialog's own Retry when it offers one. */
       const retry = editor.retry?.(page)
       const button = !edited && retry && (await save.isDisabled().catch(() => true)) && (await retry.count()) > 0 ? retry : save
-      if (await button.isDisabled().catch(() => true)) { trace.push("disabled"); return }
+      if ((!edited && !(await button.count())) || await button.isDisabled().catch(() => true)) { trace.push("disabled"); return }
       fate = meets
       presses++
       first = false
@@ -316,7 +320,8 @@ async function run(daemon, browser, name, sequence, mode) {
     }
     if (!(await gone())) await press(sequence.at(-1)[0] === "e", "Y")
     await land(late)
-    await sleep(200)
+    // ended already observed the last press settle. Wait for actual routed
+    // attempts, including any that outlived that press, before checking the log.
     await Promise.all(acting)
     await page.unroute(editor.glob)
     const conflicts = await toasts("changed").count()
@@ -387,6 +392,7 @@ if (smoke) {
 }
 const ONLY = process.env.FUZZ_ONLY
 if (ONLY) jobs.splice(0, jobs.length, ...jobs.filter((job) => `${job.name}:${job.mode}:${job.sequence.join(" ")}`.startsWith(ONLY)))
+if (!jobs.length) throw new Error(`No write sequences matched FUZZ_ONLY=${ONLY}`)
 
 process.env.BASE_PATH = BASE
 rmSync(DIST, { recursive: true, force: true })
@@ -421,7 +427,8 @@ for (const r of bad) {
 }
 /* Each form reaches every ending it can, and an edit after no answer, on purpose: a run that never does proves nothing of it. */
 const unreached = []
-if (!smoke) {
+// Replaying one mode or sequence cannot exercise every ending of the form.
+if (!smoke && !ONLY?.split(":")[1]) {
   for (const [name, editor] of Object.entries(EDITORS)) {
     const runs = results.filter((r) => r.name === name)
     if (runs.length === 0) continue

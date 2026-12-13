@@ -14,7 +14,7 @@ import { REASON_WORDS, replacedWords, SIGNAL_WORDS, ago, clock, ms } from "@/lib
 import { t } from "@/lib/i18n"
 import type { LineageId, ReplacedEvent, ServerView, Selection, SourceView, SwitchEvent, SwitchReason, Verdict, View } from "@/lib/schema"
 import type { ServerRating } from "@/lib/health"
-import { clientUse, pastDownWords, routeUse, ruleNumber, usageWords, type Use } from "@/lib/slots"
+import { pastDownWords, routeUse, ruleNumber, usageWords, type Use, slotUse } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 const REASON_MARK: Record<SwitchReason, Mark> = {
@@ -36,17 +36,16 @@ const RESULT: Record<Verdict, { rating: ServerRating; words: string }> = {
 /** What names a server: the server list, the sources, and the list's read. */
 type Names = { servers: Map<LineageId, ServerView>; sources: Pick<SourceView, "id" | "name" | "origin">[]; list: Read<unknown> }
 
-/** A side of a move. A server's name keeps its room and its source's name after it gives way first, so a narrow line cuts
- * "· Acme" before "Netherlands". */
+/** Keep the server's name first. When even a short source label won't fit, wrap it clear of the arrow. */
 function SelectionWords({ selection, names }: { selection: Selection; names: Names }) {
   if (selection.kind === "down") return <Quiet>{pastDownWords(selection.reason)}</Quiet>
   if (selection.kind === "direct") return <span>{t("common.direct")}</span>
   if (selection.kind === "block") return <span>{t("common.block")}</span>
   const source = names.sources.find((s) => s.id === names.servers.get(selection.server)?.source)
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">
       <span className="inline-flex max-w-full min-w-0 shrink-0"><ServerName id={selection.server} {...names} withProvider={false} /></span>
-      {source && <span className="text-muted-foreground inline-flex min-w-0 items-center gap-1.5">·<EntityMark kind={source.origin.kind} className="size-3" /><span className="min-w-0 truncate">{source.name}</span></span>}
+      {source && <span className="text-muted-foreground inline-flex min-w-0 flex-[1_1_4rem] items-center gap-1.5"><span aria-hidden className="@max-[12rem]/event:hidden">·</span><EntityMark kind={source.origin.kind} className="size-3" /><span className="min-w-0 truncate">{source.name}</span></span>}
     </span>
   )
 }
@@ -111,7 +110,7 @@ function When({ at }: { at: string }) {
   return (
     <Fact lines={[{ words: clock(at) }]} label={`${said}, ${clock(at)}`} held={{ open, onOpenChange: setOpen }} side="left"
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(true) } }}
-      className="text-muted-foreground tap-none relative z-10 -my-1 min-h-0 shrink-0 justify-center px-0.5 py-1 tabular-nums">
+      className="text-muted-foreground tap-none relative z-10 -my-1 min-h-0 shrink-0 justify-center px-0.5 py-1 tabular-nums @max-[14rem]/event:mt-0">
       <span data-slot="when-words">{said}</span>
     </Fact>
   )
@@ -177,12 +176,13 @@ function Moved({ from, to }: { from: ReactNode; to: ReactNode }) {
 
 /** An event's two lines on its card: what happened on the first, with when at its end, and the from → to under both, the card's
  * full width, so a long move isn't cut beside an empty half. The words take the grid's place as its own lines (`LINES`), so a row's
- * press can be them with the time standing over it, never inside it. */
-const CARD = "relative grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 rounded-md px-3 py-2"
+ * press can be them with the time standing over it, never inside it. A card too narrow for its words beside the time, under large
+ * text, gives the first line the full width and puts the time and the chevron on a line of their own under the words. */
+const CARD = "@container/event relative grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 rounded-md px-3 py-2"
 const LINES = "col-span-2 col-start-1 row-start-1 grid grid-cols-subgrid gap-y-0.5 text-left"
-const FIRST = "col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2"
+const FIRST = "col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2 @max-[14rem]/event:col-span-2"
 const SECOND = "col-span-2 row-start-2 min-w-0"
-const END = "col-start-2 row-start-1 flex items-start gap-1.5"
+const END = "col-start-2 row-start-1 flex items-start gap-1.5 @max-[14rem]/event:col-span-2 @max-[14rem]/event:col-start-1 @max-[14rem]/event:row-start-auto @max-[14rem]/event:justify-between"
 
 /** A switch, naming every slot it moved. One with signals opens on a press anywhere on its row, its words the trigger; it rests on a faint ground with its chevron in a pill, apart from a row with nothing to open. The time sits
  * above the row's press, so a press on it opens its own card, and the chevron under it, so a press there opens the row. While the
@@ -237,7 +237,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
         </div>
         {opens && (
           <CollapsibleContent>
-            {inTrigger && moved.length > 0 && <div data-slot="moved-links" className="text-muted-foreground px-3 pb-2"><UseRun uses={moved} /></div>}
+            {inTrigger && moved.length > 0 && <div data-slot="moved-links" className="text-muted-foreground px-3 pb-2 pointer-coarse:pt-2"><UseRun uses={moved} /></div>}
             <Evidence event={event} names={names} />
           </CollapsibleContent>
         )}
@@ -274,13 +274,13 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
 type Moved = readonly Use[]
 
 function movedOf({ owner, slots: moved }: SwitchEvent, view: View | undefined, servers: Names["servers"]): Moved {
-  const slots = view?.slots ?? []
-  if (owner.kind !== "rule") return slots.filter((s) => moved.includes(s.id)).map((slot) => clientUse(slot, servers))
-  const slot = slots.find((s) => s.id === owner.slot)
-  if (!slot || !view) return []
+  if (!view) return []
+  if (owner.kind !== "rule") return view.slots.filter((s) => moved.includes(s.id)).map((slot) => slotUse(slot, view, servers))
+  const slot = view.slots.find((s) => s.id === owner.slot)
+  if (!slot) return []
   const route = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
   const n = ruleNumber(slot.rules, owner.rule)
-  return [clientUse(slot, servers), ...(route ? [routeUse(route, view, { rule: { id: owner.rule, n } })] : [])]
+  return [slotUse(slot, view, servers), ...(route ? [routeUse(route, view, { rule: { id: owner.rule, n } })] : [])]
 }
 
 /** "Home · Desk · Apple TV", each after its mark: links where the row's words are no press of their own, else their words alone,

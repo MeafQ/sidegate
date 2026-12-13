@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/durable"
+	"sidegate/internal/lifecycle"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -26,24 +28,25 @@ import (
 // whose own binary is broken, can't stop it, and the code that reads the record is the code that
 // wrote it. The directory is built under rollback.new and renamed into place, and goes by one rename
 // to rollback.old, so a kill leaves it whole or gone. It exists only while a switch is unfinished.
-func journalDir(dataDir string) string { return daemon.JournalDir(dataDir) }
-
-func journalRecord(dataDir string) string { return filepath.Join(journalDir(dataDir), "record.json") }
+func journalRecord(dataDir string) string {
+	return filepath.Join(lifecycle.JournalDir(dataDir), "record.json")
+}
 
 // Where a journal whose record doesn't parse stays, out of the way, until a release answers.
-func asideJournal(dataDir string) string { return journalDir(dataDir) + ".unread" }
-
-// The recovery entry point, which the unit's pre-start and the owner over SSH both run.
-func journalBinary(dataDir string) string { return filepath.Join(journalDir(dataDir), bundleDaemon) }
+func asideJournal(dataDir string) string { return lifecycle.JournalDir(dataDir) + ".unread" }
 
 // answeredMark names the candidate whose daemon answered while its switch was open. The daemon writes it
 // before it takes the lock to keep the switch, since a command that holds the lock may die without keeping
 // it, so a start after that keeps the switch too, and never puts back the state.db written under it.
-func answeredMark(dataDir string) string { return filepath.Join(journalDir(dataDir), "answered") }
+func answeredMark(dataDir string) string {
+	return filepath.Join(lifecycle.JournalDir(dataDir), "answered")
+}
 
 // startedMark is there once systemd has started the daemon since the put-back was restored. The
 // unit's main process makes it, since nothing that runs before that can say it happened.
-func startedMark(dataDir string) string { return filepath.Join(journalDir(dataDir), "started") }
+func startedMark(dataDir string) string {
+	return filepath.Join(lifecycle.JournalDir(dataDir), "started")
+}
 
 // phase is how far a switch got. Each is written before what it allows, so a kill leaves a phase whose
 // steps, run again from the first, finish it, and nothing else says which of them ran.
@@ -97,9 +100,9 @@ func (w was) putBack(path string) error {
 	case w.Link != nil:
 		return symlinkAtomic(*w.Link, path)
 	case w.Text != nil:
-		return daemon.WriteFileAtomic(path, []byte(*w.Text), 0o644)
+		return durable.WriteFileAtomic(path, []byte(*w.Text), 0o644)
 	}
-	return daemon.RemoveIfPresent(path)
+	return durable.RemoveIfPresent(path)
 }
 
 // rollbackRecord is record.json. Selected is the releases each switch under it selected: a
@@ -164,7 +167,7 @@ func (r rollbackRecord) began(dataDir string) bool {
 	case phasePlanned:
 		return false
 	case phaseSwitching:
-		return slices.Contains(r.Selected, daemon.CurrentRelease(dataDir))
+		return slices.Contains(r.Selected, lifecycle.CurrentRelease(dataDir))
 	}
 	return true
 }
@@ -180,7 +183,7 @@ func (r rollbackRecord) candidate() string { return r.Selected[len(r.Selected)-1
 // answered says the switch took: its candidate is current and its daemon answered, so keeping it is all
 // that is owed.
 func (r rollbackRecord) answered(dataDir string) bool {
-	if r.Phase != phaseSwitching || daemon.CurrentRelease(dataDir) != r.candidate() {
+	if r.Phase != phaseSwitching || lifecycle.CurrentRelease(dataDir) != r.candidate() {
 		return false
 	}
 	raw, err := os.ReadFile(answeredMark(dataDir))
@@ -214,7 +217,7 @@ func (r rollbackRecord) write(dataDir string) error {
 	if err != nil {
 		return err
 	}
-	return daemon.WriteFileAtomic(journalRecord(dataDir), append(data, '\n'), 0o600)
+	return durable.WriteFileAtomic(journalRecord(dataDir), append(data, '\n'), 0o600)
 }
 
 // enter writes that the switch is in p. A start counts for a put-back only once it is restored.
@@ -223,7 +226,7 @@ func (r *rollbackRecord) enter(dataDir string, p phase) error {
 		return nil
 	}
 	if p == phaseRestored {
-		if err := daemon.RemoveIfPresent(startedMark(dataDir)); err != nil {
+		if err := durable.RemoveIfPresent(startedMark(dataDir)); err != nil {
 			return err
 		}
 	}
@@ -261,9 +264,12 @@ func remember(into map[string]was, path string) error {
 // recordSwitch publishes the record with binary beside it, before a switch. A journal already there
 // keeps its directory, and takes the binary and then the record, each by a rename.
 func recordSwitch(dataDir, binary string, record rollbackRecord) error {
-	dir := journalDir(dataDir)
+	dir := lifecycle.JournalDir(dataDir)
 	if _, err := os.Stat(dir); err == nil {
-		if err := copyFile(binary, journalBinary(dataDir)); err != nil {
+		if err := copyFile(binary, lifecycle.JournalBinary(dataDir)); err != nil {
+			return err
+		}
+		if err := linkCommand(dir); err != nil {
 			return err
 		}
 		return record.write(dataDir)
@@ -278,17 +284,20 @@ func recordSwitch(dataDir, binary string, record rollbackRecord) error {
 	if err := copyFile(binary, filepath.Join(staged, bundleDaemon)); err != nil {
 		return err
 	}
+	if err := linkCommand(staged); err != nil {
+		return err
+	}
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	if err := daemon.WriteFileAtomic(filepath.Join(staged, "record.json"), append(data, '\n'), 0o600); err != nil {
+	if err := durable.WriteFileAtomic(filepath.Join(staged, "record.json"), append(data, '\n'), 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(staged, dir); err != nil {
 		return err
 	}
-	return daemon.SyncDir(dataDir)
+	return durable.SyncDir(dataDir)
 }
 
 func copyFile(from, to string) error {
@@ -297,7 +306,7 @@ func copyFile(from, to string) error {
 		return err
 	}
 	defer file.Close()
-	return daemon.CopyAtomic(to, file, 0o755)
+	return durable.CopyAtomic(to, file, 0o755)
 }
 
 // begins is the first step past the boundary, with the record saying so before it changes anything.
@@ -320,7 +329,7 @@ func removeJournal(dataDir string) error {
 
 // dropJournal takes the journal away in one rename, then deletes it.
 func dropJournal(dataDir string) error {
-	dir := journalDir(dataDir)
+	dir := lifecycle.JournalDir(dataDir)
 	gone := dir + ".old"
 	if err := os.RemoveAll(gone); err != nil {
 		return err
@@ -328,7 +337,7 @@ func dropJournal(dataDir string) error {
 	if err := os.Rename(dir, gone); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := daemon.SyncDir(dataDir); err != nil {
+	if err := durable.SyncDir(dataDir); err != nil {
 		return err
 	}
 	return os.RemoveAll(gone)
@@ -340,10 +349,10 @@ func setJournalAside(dataDir string) (bool, error) {
 	if err := os.RemoveAll(asideJournal(dataDir)); err != nil {
 		return false, err
 	}
-	if err := os.Rename(journalDir(dataDir), asideJournal(dataDir)); err != nil {
+	if err := os.Rename(lifecycle.JournalDir(dataDir), asideJournal(dataDir)); err != nil {
 		return false, err
 	}
-	return true, daemon.SyncDir(dataDir)
+	return true, durable.SyncDir(dataDir)
 }
 
 // bringJournalBack undoes setJournalAside. Only the command that moved it may, before its switch and
@@ -353,10 +362,10 @@ func bringJournalBack(dataDir string) error {
 	if err := dropJournal(dataDir); err != nil {
 		return err
 	}
-	if err := os.Rename(asideJournal(dataDir), journalDir(dataDir)); err != nil {
+	if err := os.Rename(asideJournal(dataDir), lifecycle.JournalDir(dataDir)); err != nil {
 		return err
 	}
-	return daemon.SyncDir(dataDir)
+	return durable.SyncDir(dataDir)
 }
 
 // putBack puts back all the record holds, whatever it looks like now and whatever an earlier run put
@@ -385,7 +394,9 @@ func putBack(dataDir string) error {
 
 // journalState is state.db as the release a switch replaces left it. A put-back gives that release the
 // file back, since the release that replaced it may have migrated the file into a form it can't read.
-func journalState(dataDir string) string { return filepath.Join(journalDir(dataDir), daemon.StateName) }
+func journalState(dataDir string) string {
+	return filepath.Join(lifecycle.JournalDir(dataDir), daemon.StateName)
+}
 
 // keepState copies state.db into the journal while no daemon holds it, unless the journal holds a copy
 // already: a switch retried keeps the one of the release it puts back. VACUUM INTO reads through the WAL a
@@ -399,11 +410,11 @@ func keepState(ctx context.Context, dataDir string) error {
 		return nil
 	}
 	staged := kept + ".new"
-	if err := daemon.RemoveIfPresent(staged); err != nil {
+	if err := durable.RemoveIfPresent(staged); err != nil {
 		return err
 	}
 	if err := daemon.CopyState(ctx, dataDir, staged); err != nil {
-		return errors.Join(err, daemon.RemoveIfPresent(staged))
+		return errors.Join(err, durable.RemoveIfPresent(staged))
 	}
 	file, err := os.OpenFile(staged, os.O_RDWR, 0)
 	if err != nil {
@@ -414,9 +425,9 @@ func keepState(ctx context.Context, dataDir string) error {
 		err = os.Rename(staged, kept)
 	}
 	if err != nil {
-		return errors.Join(err, daemon.RemoveIfPresent(staged))
+		return errors.Join(err, durable.RemoveIfPresent(staged))
 	}
-	return daemon.SyncDir(journalDir(dataDir))
+	return durable.SyncDir(lifecycle.JournalDir(dataDir))
 }
 
 // restoreState moves the journal's copy of state.db back into place, once, while sidegated runs no
@@ -431,13 +442,13 @@ func restoreState(ctx context.Context, dataDir string) error {
 		return err
 	}
 	path := daemon.StatePath(dataDir)
-	if err := errors.Join(daemon.RemoveIfPresent(path+"-wal"), daemon.RemoveIfPresent(path+"-shm")); err != nil {
+	if err := errors.Join(durable.RemoveIfPresent(path+"-wal"), durable.RemoveIfPresent(path+"-shm")); err != nil {
 		return err
 	}
 	if err := os.Rename(kept, path); err != nil {
 		return err
 	}
-	return errors.Join(daemon.SyncDir(dataDir), daemon.SyncDir(journalDir(dataDir)))
+	return errors.Join(durable.SyncDir(dataDir), durable.SyncDir(lifecycle.JournalDir(dataDir)))
 }
 
 // daemonRunning says systemd holds a main process for sidegated. Its own pre-start runs before it has one.
@@ -650,7 +661,7 @@ func coreToDaemon(ctx context.Context, dataDir, proc string, steady steadiness) 
 func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 	dataDir := request.DataDir
 	plan := LifecyclePlan{Action: Recover}
-	if _, err := os.Stat(journalDir(dataDir)); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(lifecycle.JournalDir(dataDir)); errors.Is(err, os.ErrNotExist) {
 		return plan, nil
 	}
 	record, err := readRecord(dataDir)
@@ -685,7 +696,7 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 		if said, _ := os.ReadFile(record.Outcome); !bytes.Contains(said, []byte(string(outcomePutBackFailed))) {
 			plan.steps = append(plan.steps, tell(outcomePutBackFailed, message))
 		}
-	case slices.Contains(record.Selected, daemon.CurrentRelease(dataDir)), record.Phase == phaseRestoring && record.back(dataDir):
+	case slices.Contains(record.Selected, lifecycle.CurrentRelease(dataDir)), record.Phase == phaseRestoring && record.back(dataDir):
 		goes := "nothing is current again"
 		if prior != "" {
 			goes = "release " + prior + " is current again"
@@ -726,7 +737,7 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 			}
 		}
 	default:
-		plan.steps = []lifecycleStep{tell(outcomePutBackFailed, fmt.Sprintf("current names release %s, which the switch to release %s neither selected nor put back", daemon.CurrentRelease(dataDir), candidate)), forget}
+		plan.steps = []lifecycleStep{tell(outcomePutBackFailed, fmt.Sprintf("current names release %s, which the switch to release %s neither selected nor put back", lifecycle.CurrentRelease(dataDir), candidate)), forget}
 	}
 	return plan, nil
 }
@@ -771,23 +782,23 @@ func (e owedError) Unwrap() error { return e.err }
 // confirmPutBack is one try. Under a lifecycle command it says nothing, since that command owns the record,
 // but a candidate leaves word that it answered first.
 func confirmPutBack(dataDir, lockPath string, running *string) (err error) {
-	if _, err := os.Stat(journalDir(dataDir)); err != nil {
+	if _, err := os.Stat(lifecycle.JournalDir(dataDir)); err != nil {
 		return nil
 	}
 	if err := markAnswered(dataDir, running); err != nil {
 		return owedError{err}
 	}
-	lock, err := daemon.HoldLifecycle(lockPath, 0)
+	lock, err := lifecycle.Hold(lockPath, 0)
 	if err != nil {
 		return owedError{err}
 	}
-	defer func() { err = errors.Join(err, daemon.DropLifecycle(lock, lockPath)) }()
+	defer func() { err = errors.Join(err, lifecycle.Drop(lock, lockPath)) }()
 	record, err := readRecord(dataDir)
 	if err != nil {
 		return err
 	}
 	// A keep cut after its record said committed still owes saying so and forgetting the switch.
-	kept := record.Phase == phaseCommitted && daemon.CurrentRelease(dataDir) == record.candidate()
+	kept := record.Phase == phaseCommitted && lifecycle.CurrentRelease(dataDir) == record.candidate()
 	if running != nil && *running == record.candidate() && (record.answered(dataDir) || kept) {
 		if err := record.end(dataDir, phaseCommitted); err != nil {
 			return owedError{err}
@@ -809,11 +820,11 @@ func confirmPutBack(dataDir, lockPath string, running *string) (err error) {
 // names it. It reads the record without the lock, and writes only the mark beside it.
 func markAnswered(dataDir string, running *string) error {
 	record, err := readRecord(dataDir)
-	if err != nil || running == nil || record.Phase != phaseSwitching || *running != record.candidate() || daemon.CurrentRelease(dataDir) != *running {
+	if err != nil || running == nil || record.Phase != phaseSwitching || *running != record.candidate() || lifecycle.CurrentRelease(dataDir) != *running {
 		return nil
 	}
 	if raw, err := os.ReadFile(answeredMark(dataDir)); err == nil && string(raw) == *running {
 		return nil
 	}
-	return daemon.WriteFileAtomic(answeredMark(dataDir), []byte(*running), 0o600)
+	return durable.WriteFileAtomic(answeredMark(dataDir), []byte(*running), 0o600)
 }

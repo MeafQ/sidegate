@@ -37,7 +37,7 @@ func sourceMatch(revision domain.SourceRevision) map[string]string {
 // byLabel is every server of source the page lists, by label.
 func byLabel(t *testing.T, app *App, source domain.SourceID) map[string]ServerView {
 	t.Helper()
-	page, err := app.Servers(context.Background(), PageQuery{Source: source})
+	page, err := app.Servers(PageQuery{Source: source})
 	if err != nil {
 		t.Fatal(err)
 	}

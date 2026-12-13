@@ -1,5 +1,5 @@
 {
-  "revision": 19,
+  "revision": 17,
   "generatedAt": "2026-11-04T12:00:00Z",
   "slots": [
     {
@@ -26,6 +26,9 @@
         "networkId": null,
         "networkEstablished": false,
         "errorCode": null
+      },
+      "ingress": {
+        "kind": "vpnClient"
       },
       "unifi": {
         "name": "All",
@@ -67,6 +70,9 @@
         "networkEstablished": false,
         "errorCode": null
       },
+      "ingress": {
+        "kind": "vpnClient"
+      },
       "unifi": {
         "name": "Assigned",
         "interface": "pxa2",
@@ -104,6 +110,9 @@
         "networkEstablished": false,
         "errorCode": null
       },
+      "ingress": {
+        "kind": "vpnClient"
+      },
       "unifi": {
         "name": "Block",
         "interface": "pxa5",
@@ -139,6 +148,9 @@
         "networkId": null,
         "networkEstablished": false,
         "errorCode": null
+      },
+      "ingress": {
+        "kind": "vpnClient"
       },
       "unifi": {
         "name": "Dead",
@@ -176,6 +188,9 @@
         "networkEstablished": true,
         "errorCode": null
       },
+      "ingress": {
+        "kind": "vpnClient"
+      },
       "unifi": {
         "name": "Direct",
         "interface": "pxa4",
@@ -184,6 +199,47 @@
         "trouble": null
       },
       "backups": [],
+      "rules": []
+    },
+    {
+      "createdAt": "2026-11-04T12:00:00Z",
+      "id": "gateway",
+      "version": 1,
+      "name": "UniFi OS",
+      "exit": {
+        "kind": "group",
+        "group": "mine"
+      },
+      "revert": null,
+      "status": "serving",
+      "downReason": null,
+      "server": "a",
+      "appliedServer": "a",
+      "leavingBy": null,
+      "pending": false,
+      "runtime": {
+        "phase": "ready",
+        "applied": {
+          "kind": "up",
+          "server": "a"
+        },
+        "networkId": null,
+        "networkEstablished": true,
+        "errorCode": null
+      },
+      "ingress": {
+        "kind": "gateway",
+        "scope": {
+          "protect": true,
+          "drive": false,
+          "access": false,
+          "talk": false,
+          "connect": false
+        }
+      },
+      "backups": [
+        "b"
+      ],
       "rules": []
     },
     {
@@ -211,6 +267,9 @@
         "networkId": null,
         "networkEstablished": true,
         "errorCode": null
+      },
+      "ingress": {
+        "kind": "vpnClient"
       },
       "unifi": {
         "name": "Serving",
@@ -249,6 +308,9 @@
         "networkId": null,
         "networkEstablished": false,
         "errorCode": null
+      },
+      "ingress": {
+        "kind": "vpnClient"
       },
       "unifi": {
         "name": "Source",
@@ -289,6 +351,9 @@
         "networkId": null,
         "networkEstablished": true,
         "errorCode": null
+      },
+      "ingress": {
+        "kind": "vpnClient"
       },
       "unifi": {
         "name": "split",
@@ -358,15 +423,8 @@
       ]
     }
   ],
-  "gateway": {
-    "enabled": true,
-    "scope": {
-      "protect": true,
-      "drive": false,
-      "access": false,
-      "talk": false,
-      "connect": false
-    },
+  "host": {
+    "hostname": "gateway",
     "available": {
       "protect": true,
       "drive": false,
@@ -375,32 +433,13 @@
       "connect": false
     },
     "osStatus": "restartRequired",
-    "createdAt": "2026-11-04T12:00:00Z",
-    "id": "gateway",
-    "version": 1,
-    "exit": {
-      "kind": "group",
-      "group": "mine"
-    },
-    "revert": null,
-    "status": "serving",
-    "downReason": null,
-    "server": "a",
-    "appliedServer": "a",
-    "leavingBy": null,
-    "pending": false,
-    "runtime": {
-      "phase": "ready",
-      "applied": {
-        "kind": "up",
-        "server": "a"
-      },
-      "errorCode": null
-    },
-    "backups": [
-      "b"
-    ],
-    "rules": []
+    "interfaces": [
+      {
+        "name": "br0",
+        "address": "192.168.1.1",
+        "prefix": "192.168.1.0/24"
+      }
+    ]
   },
   "sources": [
     {

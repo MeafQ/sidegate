@@ -19,10 +19,10 @@ const PLACES = [
   { what: "a source", path: "sources/pasted", name: "Pasted", put: "api/sources/pasted", row: (page) => headingOf(page).locator("> div").first(), seed: seedTroubled },
 ]
 
-/** A press on the page away from the name, its field and its buttons: the main column's bottom corner, a tap under a finger. */
+/** A press on the page away from the name, its field and its buttons: the main column's left margin, a tap under a finger. */
 async function pressAway(page, touch) {
   const box = await main(page).boundingBox()
-  const [x, y] = [box.x + 4, box.y + box.height - 4]
+  const [x, y] = [box.x + 4, Math.max(box.y, 0) + 80]
   if (touch) await page.touchscreen.tap(x, y)
   else await page.mouse.click(x, y)
 }

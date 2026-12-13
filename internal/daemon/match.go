@@ -51,7 +51,8 @@ type RuleVerdict struct {
 }
 
 type RouteMatchView struct {
-	Route domain.RouteID `json:"route"`
+	Route    domain.RouteID       `json:"route"`
+	Revision domain.RouteRevision `json:"revision"`
 	RuleVerdict
 }
 
@@ -121,7 +122,7 @@ func matchOf(dest rulelist.Destination, draft *MatchDraftDTO, lists map[domain.M
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(routes)) {
-		out.Routes = append(out.Routes, RouteMatchView{Route: id, RuleVerdict: verdictOf(dest, routes[id].Rules, all)})
+		out.Routes = append(out.Routes, RouteMatchView{Route: id, Revision: routes[id].Revision, RuleVerdict: verdictOf(dest, routes[id].Rules, all)})
 	}
 	if draft == nil {
 		return out

@@ -11,6 +11,7 @@ import (
 
 	"sidegate/internal/domain"
 	"sidegate/internal/metrics"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -27,6 +28,8 @@ const (
 	fail    = domain.Failed
 	nothing = domain.Unknown
 )
+
+func passingChecks() []domain.Verdict { return []domain.Verdict{pass, pass, pass} }
 
 func brokenChecks() []domain.Verdict { return []domain.Verdict{fail, fail, fail} }
 
@@ -73,7 +76,7 @@ func TestAUDPCheckStaysOutOfTCPHealth(t *testing.T) {
 }
 
 func TestACoreRestartForgetsUDPAsItDoesActiveResults(t *testing.T) {
-	w := newScene(domain.WANUp).checked("a", brokenChecks()...).checked("b", pass)
+	w := newScene(domain.WANUp).checked("a", brokenChecks()...).checked("b", passingChecks()...)
 	w.coreRestarted("e2")
 	if a, b := w.udp(ref("a")).state, w.udp(ref("b")).state; a != udpUnknown || b != udpUnknown {
 		t.Fatalf("after a core restart a is %s and b is %s", udpNames[a], udpNames[b])
@@ -94,19 +97,21 @@ func TestWhenBrokenUDPStartsTheFailurePath(t *testing.T) {
 		b, c   []domain.Verdict
 		rivals []string // Nil means nothing starts.
 	}{
-		{"a rival that passed", three, domain.WANUp, brokenChecks(), []domain.Verdict{pass}, []domain.Verdict{pass}, []string{"b", "c"}},
-		{"only the rival that passed goes in the round", three, domain.WANUp, brokenChecks(), []domain.Verdict{pass}, nil, []string{"b"}},
-		{"a rival two failures in still has passed", three, domain.WANUp, brokenChecks(), []domain.Verdict{pass, fail, fail}, nil, []string{"b"}},
-		{"one failure counts for nothing", three, domain.WANUp, []domain.Verdict{pass, fail}, []domain.Verdict{pass}, nil, nil},
-		{"two failures count for nothing", three, domain.WANUp, []domain.Verdict{pass, fail, fail}, []domain.Verdict{pass}, nil, nil},
+		{"one lucky pass is insufficient", three, domain.WANUp, brokenChecks(), []domain.Verdict{pass}, nil, nil},
+		{"alternating losses leave no clear winner", three, domain.WANUp, brokenChecks(), []domain.Verdict{pass, fail, pass}, []domain.Verdict{fail, pass, pass}, nil},
+		{"a rival that passed", three, domain.WANUp, brokenChecks(), passingChecks(), passingChecks(), []string{"b", "c"}},
+		{"only the rival that passed goes in the round", three, domain.WANUp, brokenChecks(), passingChecks(), nil, []string{"b"}},
+		{"a rival with a more recent failure must pass again", three, domain.WANUp, brokenChecks(), []domain.Verdict{pass, fail, fail}, nil, nil},
+		{"one failure counts for nothing", three, domain.WANUp, []domain.Verdict{pass, fail}, passingChecks(), nil, nil},
+		{"two failures count for nothing", three, domain.WANUp, []domain.Verdict{pass, fail, fail}, passingChecks(), nil, nil},
 		{"no rival at all", poolOf(lin("a")), domain.WANUp, brokenChecks(), nil, nil, nil},
-		{"a server Exit has no rival", directOf(lin("a")), domain.WANUp, brokenChecks(), []domain.Verdict{pass}, nil, nil},
+		{"a server Exit has no rival", directOf(lin("a")), domain.WANUp, brokenChecks(), passingChecks(), nil, nil},
 		{"rivals nobody has checked", three, domain.WANUp, brokenChecks(), nil, nil, nil},
 		{"rivals with no information", three, domain.WANUp, brokenChecks(), []domain.Verdict{pass, nothing}, []domain.Verdict{nothing}, nil},
 		{"every rival broken too", three, domain.WANUp, brokenChecks(), brokenChecks(), brokenChecks(), nil},
-		{"a broken rival stays out of the round", three, domain.WANUp, brokenChecks(), brokenChecks(), []domain.Verdict{pass}, []string{"c"}},
-		{"the WAN down", three, domain.WANDown, brokenChecks(), []domain.Verdict{pass}, nil, nil},
-		{"a mark one pass cleared", three, domain.WANUp, append(brokenChecks(), pass), []domain.Verdict{pass}, nil, nil},
+		{"a broken rival stays out of the round", three, domain.WANUp, brokenChecks(), brokenChecks(), passingChecks(), []string{"c"}},
+		{"the WAN down", three, domain.WANDown, brokenChecks(), passingChecks(), nil, nil},
+		{"a mark one pass cleared", three, domain.WANUp, append(brokenChecks(), pass), passingChecks(), nil, nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -139,7 +144,7 @@ func TestWhenBrokenUDPStartsTheFailurePath(t *testing.T) {
 
 func TestBrokenUDPMovesAndClosesFlows(t *testing.T) {
 	tm := defaultTimings()
-	w := newScene(domain.WANUp).healthy("a", 30).healthy("b", 40).checked("a", brokenChecks()...).checked("b", pass)
+	w := newScene(domain.WANUp).healthy("a", 30).healthy("b", 40).checked("a", brokenChecks()...).checked("b", passingChecks()...)
 	memory := policyMemory{Selection: serving("a")}
 	d := runCampaign(t, groupSlot(t), poolOf(lin("a"), lin("b")), memory, w, tm, func(c *campaign, w *scene) {
 		w.round(c, "a", pass, 30).round(c, "b", pass, 40)
@@ -167,15 +172,15 @@ func TestBrokenUDPNeverClosesASlot(t *testing.T) {
 		round func(*campaign, *scene) // Nil when no campaign may start.
 	}{
 		{"its only server broken", poolOf(lin("a")), func(w *scene) {}, nil},
-		{"a server Exit", directOf(lin("a")), func(w *scene) { w.checked("b", pass) }, nil},
+		{"a server Exit", directOf(lin("a")), func(w *scene) { w.checked("b", passingChecks()...) }, nil},
 		{"every server broken", two, func(w *scene) { w.checked("b", brokenChecks()...) }, nil},
-		{"the rival failing every round", two, func(w *scene) { w.checked("b", pass) }, func(c *campaign, w *scene) {
+		{"the rival failing every round", two, func(w *scene) { w.checked("b", passingChecks()...) }, func(c *campaign, w *scene) {
 			w.round(c, "a", pass, 30).round(c, "b", fail, 0)
 		}},
-		{"every rival failing every round", three, func(w *scene) { w.checked("b", pass).checked("c", pass) }, func(c *campaign, w *scene) {
+		{"every rival failing every round", three, func(w *scene) { w.checked("b", passingChecks()...).checked("c", passingChecks()...) }, func(c *campaign, w *scene) {
 			w.round(c, "a", pass, 30).round(c, "b", fail, 0).round(c, "c", fail, 0)
 		}},
-		{"a round that says nothing", two, func(w *scene) { w.checked("b", pass) }, func(c *campaign, w *scene) {
+		{"a round that says nothing", two, func(w *scene) { w.checked("b", passingChecks()...) }, func(c *campaign, w *scene) {
 			w.round(c, "a", pass, 30).round(c, "b", nothing, 0)
 		}},
 	} {
@@ -243,7 +248,7 @@ func TestBrokenUDPDoesntKeepAClosedSlotClosedOrBlockAFailover(t *testing.T) {
 func TestAUDPCampaignGivesWayToWhatTCPSays(t *testing.T) {
 	tm := defaultTimings()
 	start := func(t *testing.T) (*scene, decision) {
-		w := newScene(domain.WANUp).healthy("a", 30).healthy("b", 40).checked("a", brokenChecks()...).checked("b", pass)
+		w := newScene(domain.WANUp).healthy("a", 30).healthy("b", 40).checked("a", brokenChecks()...).checked("b", passingChecks()...)
 		d := decide(t0, groupSlot(t), poolOf(lin("a"), lin("b")), policyMemory{Selection: serving("a")}, w.evidence, tm)
 		if d.Memory.Campaign == nil || d.Memory.Campaign.Cause != udpFailure {
 			t.Fatalf("campaign %+v", d.Memory.Campaign)
@@ -301,7 +306,7 @@ func TestAUDPCampaignGivesWayToWhatTCPSays(t *testing.T) {
 func TestBrokenUDPRanksNothingAndBreaksATie(t *testing.T) {
 	tm := defaultTimings()
 	t.Run("a server nobody has checked ranks as it would", func(t *testing.T) {
-		w := newScene(domain.WANUp).healthy("a", 20).healthy("b", 90).checked("b", pass)
+		w := newScene(domain.WANUp).healthy("a", 20).healthy("b", 90).checked("b", passingChecks()...)
 		wantSwitch(t, decide(t0, groupSlot(t), poolOf(lin("a"), lin("b")), policyMemory{}, w.evidence, tm), domain.InitialSelection, "a")
 	})
 	t.Run("a broken server that works still beats one that failed", func(t *testing.T) {
@@ -368,7 +373,7 @@ func TestAttributionOfAUDPFailure(t *testing.T) {
 
 func TestAUDPCheckSaysNothingOfTheWAN(t *testing.T) {
 	s := testLoop(t)
-	s.wan = wanBelief{State: domain.WANDown, At: t0.Add(-time.Hour)}
+	s.wan = policy.WAN{State: domain.WANDown, At: t0.Add(-time.Hour)}
 	before := s.wan
 	s.plan = observationPlan{UDPEvery: time.Minute, Topology: gateway.Topology{Epoch: "e1"}}
 	s.routes = map[domain.ServerRef]gateway.ProbeRoute{ref("a"): {}}
@@ -722,8 +727,8 @@ func TestTimelineOfBrokenUDP(t *testing.T) {
 		if l.moves[0].reason != "udpMove" || l.moves[0].slot != "eu" {
 			t.Fatalf("moved %+v", l.moves[0])
 		}
-		if took < 2*every || took > 3*every+time.Minute {
-			t.Fatalf("moved after %s, and three checks take 10 to 15 min", took)
+		if took < 2*udpConfirmEvery || took > every+2*udpConfirmEvery+time.Minute {
+			t.Fatalf("moved after %s, want one routine check and two confirmations", took)
 		}
 		t.Logf("calculated: moved after %s", took.Round(time.Second))
 		if got := l.r.server("eu"); got != rival {
@@ -736,7 +741,7 @@ func TestTimelineOfBrokenUDP(t *testing.T) {
 			t.Fatal("the move owes no close")
 		}
 	})
-	t.Run("the selected server's UDP breaks, and one check each on the next two blames it", func(t *testing.T) {
+	t.Run("the selected server's UDP breaks, and the next two confirm it", func(t *testing.T) {
 		l := newTimeline(t, fourServers)
 		current := l.r.server("eu")
 		l.waitForChecks(string(current))
@@ -746,8 +751,8 @@ func TestTimelineOfBrokenUDP(t *testing.T) {
 			t.Fatalf("moved %+v, on %s", l.moves[0], l.r.server("eu"))
 		}
 		t.Logf("calculated: moved after %s", took.Round(time.Second))
-		if l.checks["b"] != 1 || l.checks["c"] != 1 || l.checks["d"] != 0 {
-			t.Fatalf("checks %v, want one on each of the next two, whose passes vouch for the failures after it, and none below them", l.checks)
+		if l.checks["b"] < 2 || l.checks["b"] > 3 || l.checks["c"] != l.checks["b"] || l.checks["d"] != 0 {
+			t.Fatalf("checks %v, want fresh confirmation from the next two, and none below them", l.checks)
 		}
 	})
 	t.Run("every checked server's UDP breaks at once", func(t *testing.T) {
@@ -856,7 +861,7 @@ func TestServerPageShowsUDP(t *testing.T) {
 	l.r.c.evidence.server(l.r.ref("d")).udp = udpEvidence{state: udpBroken}
 	l.r.c.evidence.server(l.r.ref("c")).udp = udpEvidence{state: udpUnknown}
 	l.r.c.publish(l.now())
-	page, err := l.r.app.Servers(context.Background(), PageQuery{})
+	page, err := l.r.app.Servers(PageQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -896,9 +901,9 @@ func TestAPassInAnotherGroupDoesntStandInForTheRivalsCheck(t *testing.T) {
 	if got := s.accepted([]domain.Signal{check(b, pass)}); len(got) != 2 || got[0].Server != a || got[0].Verdict != fail {
 		t.Fatalf("b's pass released %+v, want a's failure standing", got)
 	}
-	now = now.Add(5 * time.Minute)
-	if got := s.accepted([]domain.Signal{check(a, fail)}); len(got) != 1 || got[0].Verdict != fail {
-		t.Fatalf("a's next failure reads %+v, want it standing on b's recent pass", got)
+	now = now.Add(10 * time.Second)
+	if got := s.accepted([]domain.Signal{check(a, fail)}); len(got) != 0 || !s.udpAsk[b] {
+		t.Fatalf("a's next failure reused b's earlier pass: %+v", got)
 	}
 }
 
@@ -960,5 +965,125 @@ func TestUnverifiedMembersNeverHoldUpAUDPFailover(t *testing.T) {
 		if slices.ContainsFunc(q.servers(), func(s domain.ServerRef) bool { return unverified(l.r.record(s.Lineage)) }) {
 			t.Fatalf("a round measured an unverified member: %v", q.servers())
 		}
+	}
+}
+
+func TestSharedUDPFailureDoesNotStartAProbeLoop(t *testing.T) {
+	s, now := udpLoop(t, 5*time.Minute, "a", "b")
+	a, b := ref("a"), ref("b")
+	s.plan.UDPRivals = map[domain.ServerRef][]domain.ServerRef{a: {b}, b: {a}}
+	signal := func(ref domain.ServerRef, v domain.Verdict) domain.Signal {
+		return domain.Signal{Stamp: domain.Stamp{At: *now, Epoch: "e1"}, Server: ref, Kind: domain.ActiveProbe, Purpose: domain.UDPCheck, Verdict: v}
+	}
+	s.attributeUDP(signal(b, pass))
+	*now = now.Add(udpConfirmEvery + time.Second)
+	if got := s.attributeUDP(signal(a, fail)); len(got) != 0 || !s.udpAsk[b] {
+		t.Fatalf("old pass counted: %v", got)
+	}
+	got := s.attributeUDP(signal(b, fail))
+	if len(got) != 2 || got[0].Verdict != nothing || got[1].Verdict != nothing || len(s.udpAsk) > 0 || len(s.udpHeld) > 0 {
+		t.Fatalf("shared loss: got %v, asking %v, held %v", got, s.udpAsk, s.udpHeld)
+	}
+}
+
+func TestAnOldUDPPassDoesNotQualifyAReplacement(t *testing.T) {
+	tm := defaultTimings()
+	w := newScene(domain.WANUp).healthy("a", 30).healthy("b", 40).checked("a", brokenChecks()...).checked("b", passingChecks()...)
+	e := evaluation{ev: w.evidence, memory: policyMemory{Selection: serving("a")}, now: t0, t: tm}
+	if !e.udpRival(ref("b")) {
+		t.Fatal("fresh passes did not qualify a replacement")
+	}
+	e.now = t0.Add(2*tm.UDPCheckEvery + time.Second)
+	if e.udpRival(ref("b")) {
+		t.Fatal("a dormant rival's old UDP result qualified it")
+	}
+	e.now = t0.Add(time.Second)
+	e.ev.server(ref("a")).udp.lastFailed.Stamp.At = e.now
+	if e.udpRival(ref("b")) {
+		t.Fatal("a rival qualified without answering the latest failure")
+	}
+}
+
+func TestALateRivalCannotReviveASupersededUDPFailure(t *testing.T) {
+	for _, change := range []string{"recovered", "changed group"} {
+		t.Run(change, func(t *testing.T) {
+			s, now := udpLoop(t, 5*time.Minute, "a", "b", "c")
+			a, b := ref("a"), ref("b")
+			s.plan.UDPRivals = map[domain.ServerRef][]domain.ServerRef{a: {b}}
+			signal := func(server domain.ServerRef, v domain.Verdict) []domain.Signal {
+				*now = now.Add(time.Second)
+				return s.attributeUDP(domain.Signal{Stamp: domain.Stamp{At: *now, Epoch: "e1"}, Server: server, Kind: domain.ActiveProbe, Purpose: domain.UDPCheck, Verdict: v})
+			}
+			if got := signal(a, fail); len(got) != 0 || !s.udpAsk[b] {
+				t.Fatalf("expected a check of b, got %v", got)
+			}
+			if change == "recovered" {
+				signal(a, pass)
+			} else {
+				s.plan.UDPRivals[a] = []domain.ServerRef{ref("c")}
+			}
+			if got := signal(b, pass); len(got) != 1 || got[0].Server != b || len(s.udpHeld) > 0 {
+				t.Fatalf("old failure still counted or waiting: %v, held %v", got, s.udpHeld)
+			}
+		})
+	}
+}
+
+func TestARecheckIsSpentEvenIfThePlanDropsItAndRestoresIt(t *testing.T) {
+	s, now := udpLoop(t, 5*time.Minute, "a")
+	a := ref("a")
+	base := s.plan
+	base.Topology.Probes = []gateway.ProbeRoute{{Server: a}}
+	recheck := base
+	recheck.UDPRecheck = map[domain.ServerRef]time.Time{a: now.Add(udpConfirmEvery)}
+	s.adopt(t.Context(), recheck)
+	*now = recheck.UDPRecheck[a]
+	if got, ok := s.pickUDP(*now); !ok || got != a {
+		t.Fatal("missed the confirmation")
+	}
+	s.adopt(t.Context(), base)
+	s.adopt(t.Context(), recheck)
+	if _, ok := s.pickUDP(now.Add(time.Second)); ok {
+		t.Fatal("returning to the plan repeated the confirmation")
+	}
+}
+
+func TestAUDPFailureUsesTheRivalCheckAlreadyInFlight(t *testing.T) {
+	s, now := udpLoop(t, 5*time.Minute, "a", "b")
+	a, b := ref("a"), ref("b")
+	s.plan.UDPRivals = map[domain.ServerRef][]domain.ServerRef{a: {b}}
+	s.probing[b]++
+	s.attributeUDP(domain.Signal{Server: a, Stamp: domain.Stamp{At: *now}, Verdict: fail})
+	if got, ok := s.pickUDP(*now); ok {
+		t.Fatalf("started another probe of %s", got.Lineage)
+	}
+	s.probing[b]--
+	got := s.attributeUDP(domain.Signal{Server: b, Stamp: domain.Stamp{At: *now}, Verdict: pass})
+	if len(got) != 2 || got[0].Server != a || got[0].Verdict != fail || s.udpAsk[b] {
+		t.Fatalf("the answer didn't settle a's check: %v", got)
+	}
+}
+
+// Loss on the line can cover several checks of the incumbent while its
+// rivals still get some replies. A recovery after 100 s must keep the flows.
+func TestABurstOfPartialUDPLossKeepsTheGroupOnItsServer(t *testing.T) {
+	l := newTimeline(t, fourServers)
+	current, _ := l.beside()
+	start := l.loop.nextUDP[l.r.ref(string(current))].next
+	seen := map[string]int{}
+	for id, ms := range fourServers {
+		l.set(domain.LineageID(id), func(purpose domain.ProbePurpose) reply {
+			if purpose == domain.UDPCheck && !l.now().Before(start) && l.now().Before(start.Add(100*time.Second)) {
+				seen[id]++
+				if id == string(current) || id == "c" && seen[id] == 1 {
+					return reply{verdict: domain.Failed, took: probeTimeout}
+				}
+			}
+			return healthy(ms)(purpose)
+		})
+	}
+	l.run(start.Sub(l.now()) + 3*time.Minute)
+	if seen[string(current)] < 2 || seen["b"] == 0 || seen["c"] == 0 || l.moved() {
+		t.Fatalf("partial loss produced checks %v, moves %+v", seen, l.moves)
 	}
 }

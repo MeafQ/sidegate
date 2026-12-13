@@ -52,6 +52,7 @@ type Command interface {
 
 // PutSlot creates a slot, also at the ID of one still being deleted.
 type PutSlot struct {
+	Ingress ingressChange
 	Request domain.RequestID
 	ID      domain.SlotID
 	Intent  domain.SlotIntent
@@ -65,22 +66,25 @@ type EditSlot struct {
 	Edit     SlotEdit
 }
 
-// SlotEdit is a rename, a switch of the Exit for good or for a hold, a keep of a timed switch's Exit for
-// good, or a return now to the Exit it would return to. Its constructors build each.
+// SlotEdit is a rename, a switch of the Exit for good or for a hold, a trial of an Exit, a keep of a
+// timed switch's Exit for good, or a return now to the Exit it would return to. Its constructors build each.
 type SlotEdit struct {
-	kind slotEditKind
-	name string
-	exit domain.Exit
-	hold time.Duration // How long a timed switch holds. Zero switches for good.
+	ingress ingressChange
+	kind    slotEditKind
+	name    string
+	exit    domain.Exit
+	hold    time.Duration // How long a timed switch holds. Zero switches for good.
 }
 
 type slotEditKind uint8
 
 const (
 	editRename slotEditKind = iota + 1
+	editIngress
 	editSetExit
 	editKeep
 	editRevertNow
+	editTry
 )
 
 // Holds are the lengths a timed switch takes.
@@ -94,6 +98,10 @@ func SetSlotExit(exit domain.Exit, hold time.Duration) SlotEdit {
 	return SlotEdit{kind: editSetExit, exit: exit, hold: hold}
 }
 
+// TrySlotExit tries exit for trialHold, after which the slot returns to the Exit it is on for good. Only
+// the Gateway services exit takes one, while UniFi OS runs through it.
+func TrySlotExit(exit domain.Exit) SlotEdit { return SlotEdit{kind: editTry, exit: exit} }
+
 // KeepSlotExit makes a timed switch's Exit the slot's for good.
 func KeepSlotExit() SlotEdit { return SlotEdit{kind: editKeep} }
 
@@ -103,12 +111,16 @@ func RevertSlotNow() SlotEdit { return SlotEdit{kind: editRevertNow} }
 // next is the intent the edit leaves current in at now. Picking the Exit a timed switch returns to goes
 // back there at once, whatever the hold. Picking the Exit it is on for a hold starts the hold again,
 // toward the same return. A switch on top of a timed one returns where the first would have, and no
-// switch is timed to return where it already is.
+// switch is timed to return where it already is. A trial starts only from an Exit for good, and while it
+// runs only a keep or a return now changes the Exit.
 func (e SlotEdit) next(current domain.SlotIntent, now time.Time) (domain.SlotIntent, error) {
 	name, exit, base := current.Name(), current.Exit(), current.Base()
 	var back *domain.Revert
 	if r, armed := current.Revert(); armed {
 		back = &r
+	}
+	if refused := trialConflict(e, current); refused != nil {
+		return domain.SlotIntent{}, refused
 	}
 	switch e.kind {
 	case editRename:
@@ -117,6 +129,8 @@ func (e SlotEdit) next(current domain.SlotIntent, now time.Time) (domain.SlotInt
 		back = nil
 	case editRevertNow:
 		exit, back = base, nil
+	case editTry:
+		exit, back = e.exit, &domain.Revert{Exit: base, At: now.UTC().Add(trialHold), Trial: true}
 	case editSetExit:
 		if e.hold != 0 && !slices.Contains(Holds, e.hold) {
 			return domain.SlotIntent{}, refuse(KindValidation, RefusedMalformed, holdRefusal)
@@ -159,6 +173,9 @@ type RemoteInput struct {
 	UserAgent    string        // Empty is catalogue.DefaultUserAgent.
 	RefreshEvery time.Duration // Zero follows the provider hint.
 	Paused       bool
+	// Checked is the new URL's document, fetched before the write. An existing source takes another URL
+	// only with it.
+	Checked *CheckedFetch
 }
 
 // ManualInput carries pasted text with the document the handler parsed from it, so a
@@ -198,8 +215,8 @@ type MarkAnnouncement struct {
 	Seen    string
 }
 
-// PutGroup creates a group when Expected is zero, and replaces one otherwise. Ticked is a create's,
-// each server once: a replace keeps the ticks stored, which change only by TickServer.
+// PutGroup creates a group when Expected is zero, and replaces one otherwise: its name, rule and
+// ticks in one write. Ticked is every server ticked in it, each once, and never nil: [] for none.
 type PutGroup struct {
 	Request  domain.RequestID
 	Expected domain.IntentRevision
@@ -207,14 +224,6 @@ type PutGroup struct {
 	Name     string
 	Members  domain.Members
 	Ticked   []domain.LineageID
-}
-
-// TickServer ticks Server in Group, or unticks it.
-type TickServer struct {
-	Request domain.RequestID
-	Group   domain.GroupID
-	Server  domain.LineageID
-	Ticked  bool
 }
 
 type DeleteGroup struct {
@@ -236,19 +245,20 @@ type RecreateClient struct {
 	ID      domain.SlotID
 }
 
-// PutSettings replaces the retention. It keeps CheckForUpdates, which changes only by
-// PutCheckForUpdates, so the box and the Retention form never write over each other.
+// PutSettings replaces retention and keeps the update preferences.
 type PutSettings struct {
 	Request       domain.RequestID
 	Expected      uint64
 	RetentionDays int
 }
 
-// PutCheckForUpdates turns the page's check for a newer release on or off, at once and with no
-// precondition, as a tick is.
-type PutCheckForUpdates struct {
-	Request domain.RequestID
-	On      bool
+// PutUpdatePreferences replaces both update preferences and keeps retention: whether the page checks
+// for a newer release, and whether release candidates are offered.
+type PutUpdatePreferences struct {
+	Request           domain.RequestID
+	Expected          uint64
+	CheckForUpdates   bool
+	ReleaseCandidates bool
 }
 
 func (cmd PutSlot) request() domain.RequestID          { return cmd.Request }
@@ -261,19 +271,21 @@ func (cmd RefreshSource) request() domain.RequestID    { return cmd.Request }
 func (cmd MarkAnnouncement) request() domain.RequestID { return cmd.Request }
 func (cmd PutGroup) request() domain.RequestID         { return cmd.Request }
 func (cmd DeleteGroup) request() domain.RequestID      { return cmd.Request }
-func (cmd TickServer) request() domain.RequestID       { return cmd.Request }
 func (cmd PutSettings) request() domain.RequestID      { return cmd.Request }
 func (cmd EnableClient) request() domain.RequestID     { return cmd.Request }
 func (cmd RecreateClient) request() domain.RequestID {
 	return cmd.Request
 }
-func (cmd PutCheckForUpdates) request() domain.RequestID { return cmd.Request }
+func (cmd PutUpdatePreferences) request() domain.RequestID { return cmd.Request }
 
 func (cmd PutSlot) digest() string {
 	wire, _ := encodeIntent(cmd.Intent)
-	return fmt.Sprintf("slot %s %s", cmd.ID, wire)
+	return fmt.Sprintf("slot %s %s %s", cmd.ID, wire, cmd.Ingress.digest())
 }
 func (cmd EditSlot) digest() string {
+	if cmd.Edit.kind == editIngress {
+		return fmt.Sprintf("listener %s %d %s", cmd.ID, cmd.Expected, cmd.Edit.ingress.digest())
+	}
 	exit, _ := encodeExit(cmd.Edit.exit)
 	return fmt.Sprintf("editslot %s %d %d %q %s %d", cmd.ID, cmd.Expected, cmd.Edit.kind, cmd.Edit.name, exit, cmd.Edit.hold)
 }
@@ -290,16 +302,15 @@ func (cmd PutGroup) digest() string {
 	wire, _ := encodeGroup(domain.Group{Name: cmd.Name, Members: cmd.Members, Ticked: cmd.Ticked})
 	return fmt.Sprintf("group %s %d %s", cmd.ID, cmd.Expected, wire)
 }
-func (cmd DeleteGroup) digest() string { return fmt.Sprintf("delgroup %s %d", cmd.ID, cmd.Expected) }
-func (cmd TickServer) digest() string {
-	return fmt.Sprintf("tick %s %s %t", cmd.Group, cmd.Server, cmd.Ticked)
-}
+func (cmd DeleteGroup) digest() string    { return fmt.Sprintf("delgroup %s %d", cmd.ID, cmd.Expected) }
 func (cmd EnableClient) digest() string   { return fmt.Sprintf("enable %s", cmd.ID) }
 func (cmd RecreateClient) digest() string { return fmt.Sprintf("recreate %s", cmd.ID) }
 func (cmd PutSettings) digest() string {
 	return fmt.Sprintf("settings %d %d", cmd.Expected, cmd.RetentionDays)
 }
-func (cmd PutCheckForUpdates) digest() string { return fmt.Sprintf("checkforupdates %t", cmd.On) }
+func (cmd PutUpdatePreferences) digest() string {
+	return fmt.Sprintf("updates %d %t %t", cmd.Expected, cmd.CheckForUpdates, cmd.ReleaseCandidates)
+}
 
 func answered() (int, any) { return http.StatusOK, struct{}{} }
 
@@ -375,17 +386,13 @@ func (cmd PutGroup) answer(c *controller, s *stage) (int, any) {
 	return http.StatusOK, groupView(s.next.groups[cmd.ID], s.next, c.facts(domain.GroupOwner(cmd.ID), domain.GroupExit(cmd.ID), s.next, s.now))
 }
 
-func (cmd TickServer) answer(c *controller, s *stage) (int, any) {
-	return http.StatusOK, groupView(s.next.groups[cmd.Group], s.next, c.facts(domain.GroupOwner(cmd.Group), domain.GroupExit(cmd.Group), s.next, s.now))
-}
-
 func (cmd PutSettings) answer(_ *controller, s *stage) (int, any) { return settingsAnswer(s) }
-func (cmd PutCheckForUpdates) answer(_ *controller, s *stage) (int, any) {
+func (cmd PutUpdatePreferences) answer(_ *controller, s *stage) (int, any) {
 	return settingsAnswer(s)
 }
 
 func settingsAnswer(s *stage) (int, any) {
-	return http.StatusOK, SettingsView{Settings: *s.tx.Settings, Revision: s.tx.Meta["settings_revision"]}
+	return http.StatusOK, SettingsView{Settings: s.tx.Settings.Settings, Revision: s.tx.Meta["settings_revision"]}
 }
 
 func (cmd PutSlot) perform(c *controller, s *stage) error {
@@ -406,6 +413,9 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	if err := admitExit(cmd.Intent.Exit(), c.world, c.state.sources); err != nil {
 		return err
 	}
+	if exists && row.Slot.Allocation.Ingress.Kind != cmd.Ingress.config.Kind {
+		return refuse(KindConflict, RefusedPortBusy, "Wait for removal before changing the slot type.")
+	}
 	before := row
 	next := domain.IntentRevision(c.state.retired[retiredSlot(cmd.ID)]) + 1
 	if exists {
@@ -414,11 +424,21 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		next = row.Slot.Version + 1
 		row = row.remade()
 		c.endRoutes(s, before.ruleKeys(c.world.routes))
-	} else {
-		// The host slot holds no VPN Client, so neither its allocation nor its row counts here.
+	}
+	if cmd.Ingress.config.Kind != domain.IngressVPNClient {
+		// Reusing a deleting slot's ordinal is safe. Its sign-in belongs only to the old slot.
+		if cmd.Ingress.config.Username != "" && cmd.Ingress.password.IsZero() {
+			return refuse(KindValidation, RefusedMalformed, "A new proxy with a username needs a password.")
+		}
+		a, err := c.prepareListener(s, cmd.ID, row.Slot.Allocation, cmd.Ingress)
+		if err != nil {
+			return err
+		}
+		row.Slot.ID, row.Slot.Allocation = cmd.ID, a
+	} else if !exists {
 		var taken []domain.Allocation
 		for _, other := range c.state.slots {
-			if !other.isHost() {
+			if other.Slot.Allocation.IsVPNClient() {
 				taken = append(taken, other.Slot.Allocation)
 			}
 		}
@@ -464,6 +484,25 @@ func (cmd EditSlot) perform(c *controller, s *stage) error {
 		return refuse(KindNotFound, RefusedSlotGone, "That slot is gone.")
 	case row.Slot.Version != cmd.Expected:
 		return stale(uint64(row.Slot.Version))
+	}
+	if cmd.Edit.kind == editTry {
+		return refuse(KindValidation, RefusedMalformed, "Only the Gateway services exit takes a trial.")
+	}
+	if cmd.Edit.kind == editIngress {
+		old := row.Slot.Allocation
+		if !old.IsListener() || old.Ingress.Kind != cmd.Edit.ingress.config.Kind {
+			return refuse(KindValidation, RefusedMalformed, "A slot keeps its ingress type.")
+		}
+		a, err := c.prepareListener(s, cmd.ID, old, cmd.Edit.ingress)
+		if err != nil {
+			return err
+		}
+		if a != old {
+			row.Slot.Allocation = a
+			row.Slot.Version++
+			c.stageSlot(s, row)
+		}
+		return nil
 	}
 	intent, err := cmd.Edit.next(row.Slot.Intent, s.now)
 	if err != nil {
@@ -527,7 +566,7 @@ func (c *controller) stageSlot(s *stage, row slotRow) {
 func (c *controller) expireDue(ctx context.Context, now time.Time) error {
 	for _, id := range slices.Sorted(maps.Keys(c.state.slots)) {
 		row := c.state.slots[id]
-		if r, armed := row.Slot.Intent.Revert(); !armed || row.Deleting || now.Before(r.At) {
+		if r, armed := row.Slot.Intent.Revert(); !armed || row.Deleting || !c.revertDue(row.Slot.Intent, r, now) {
 			continue
 		}
 		if _, err := c.perform(ctx, now, returnSlot{ID: id}, "", nil, false); err != nil {
@@ -707,7 +746,7 @@ func (c *controller) clientOf(id domain.SlotID, want ClientState, reason Reason,
 	switch {
 	case !ok || row.Deleting:
 		return row, refuse(KindNotFound, RefusedSlotGone, "That slot is gone.")
-	case c.clientState(row) != want:
+	case !row.Slot.Allocation.IsVPNClient() || c.clientState(row) != want:
 		return row, refuse(KindValidation, reason, refusal)
 	}
 	return row, nil
@@ -746,9 +785,12 @@ func (cmd PutSettings) perform(c *controller, s *stage) error {
 	return nil
 }
 
-func (cmd PutCheckForUpdates) perform(c *controller, s *stage) error {
+func (cmd PutUpdatePreferences) perform(c *controller, s *stage) error {
+	if cmd.Expected != c.state.settingsRevision {
+		return stale(c.state.settingsRevision)
+	}
 	settings := c.state.settings
-	settings.CheckForUpdates = cmd.On
+	settings.CheckForUpdates, settings.ReleaseCandidates = cmd.CheckForUpdates, cmd.ReleaseCandidates
 	c.storeSettings(s, settings)
 	return nil
 }
@@ -757,10 +799,15 @@ func (cmd PutCheckForUpdates) perform(c *controller, s *stage) error {
 // changed nothing included, so the page settles a write on a read at or past its answer.
 func (c *controller) storeSettings(s *stage, settings Settings) {
 	next := c.state.settingsRevision + 1
-	s.tx.Settings = &settings
+	since := c.state.channelRevision
+	if settings.ReleaseCandidates != c.state.settings.ReleaseCandidates {
+		since = next
+	}
+	s.tx.Settings = &storedSettings{Settings: settings, ChannelRevision: since}
 	s.tx.Meta["settings_revision"] = next
 	s.then(func() {
 		c.state.settings, c.state.settingsRevision = settings, next
+		c.state.channelRevision = since
 		c.app.writer.SetRollupRetention(time.Duration(settings.AnalyticsRetentionDays) * 24 * time.Hour)
 	})
 }

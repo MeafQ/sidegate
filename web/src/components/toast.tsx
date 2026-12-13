@@ -185,5 +185,6 @@ export function Toasts() {
       document.querySelector<HTMLElement>("[data-scroller]")?.style.removeProperty("--toast-room")
     }
   }, [])
-  return <div ref={host} className="contents"><Toaster position="bottom-right" expand={!stacked} /></div>
+  /* Sonner's own insets (24px, 16px to 600px), over a phone's home indicator. */
+  return <div ref={host} className="contents"><Toaster position="bottom-right" expand={!stacked} offset={{ bottom: "calc(24px + env(safe-area-inset-bottom))" }} mobileOffset={{ bottom: "calc(16px + env(safe-area-inset-bottom))" }} /></div>
 }

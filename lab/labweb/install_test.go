@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -35,7 +36,12 @@ const (
 	fakeXray    = "a stand-in for the pinned xray\n"
 )
 
-var releaseFileNames = []string{"sidegate-" + testVersion + "-arm64.tar.gz", "sidegate.json", "SHA256SUMS", "install.sh", "XRAY-LICENSE"}
+var releaseFileNames = cutFiles(testVersion)
+
+// cutFiles are what release-files.sh writes for version, its bundle first.
+func cutFiles(version string) []string {
+	return []string{"sidegate-" + version + "-arm64.tar.gz", "sidegate.json", "SHA256SUMS", "install.sh", "XRAY-LICENSE"}
+}
 
 // scriptRoot copies what release-files.sh reads into a new root, with a pin for fakeXray.
 // replace swaps a copied file's contents.
@@ -85,9 +91,9 @@ var (
 
 // stubs holds the gateway's stand-in commands, written once: macOS takes about half a second
 // over the first run of each new executable. The daemon says $SIDEGATE_TEST_SAYS to version,
-// and on install records its arguments in $SIDEGATE_TEST_RECORD, prints a log and exits
-// $SIDEGATE_TEST_INSTALL_EXIT. bin/ is a gateway's id and uname, and the others replace one.
-// ci/ is the release workflow's runner: gh, git and the two build scripts, as workflow_test.go has them.
+// and on install records its arguments in $SIDEGATE_TEST_RECORD, prints a log ending with
+// $SIDEGATE_TEST_INSTALL_SAYS and exits $SIDEGATE_TEST_INSTALL_EXIT. On upgrade it records its
+// arguments in $SIDEGATE_TEST_UPGRADED and exits $SIDEGATE_TEST_UPGRADE_EXIT. bin/ is a gateway's id and uname, and the others replace one.
 // Each of these adds its name to $SIDEGATE_TEST_RAN, with "piped" when its stdin is a pipe.
 func stubs(t *testing.T) string {
 	t.Helper()
@@ -100,15 +106,13 @@ func stubs(t *testing.T) string {
 		for name, body := range map[string]string{
 			"sidegated": ran + `case $1 in
 version) printf '%s' "$SIDEGATE_TEST_SAYS" ;;
-install) echo "$*" >"$SIDEGATE_TEST_RECORD"; echo "the install's first line"; echo "the install's last line"; exit "${SIDEGATE_TEST_INSTALL_EXIT:-0}" ;;
+install) echo "$*" >"$SIDEGATE_TEST_RECORD"; echo "the install's first line"; last="the install's last line"; echo "${SIDEGATE_TEST_INSTALL_SAYS:-$last}"; exit "${SIDEGATE_TEST_INSTALL_EXIT:-0}" ;;
+upgrade) echo "$*" >"$SIDEGATE_TEST_UPGRADED"; exit "${SIDEGATE_TEST_UPGRADE_EXIT:-0}" ;;
 *) exit 2 ;;
 esac`,
 			"bin/id": ran + "echo 0", "bin/uname": ran + "echo aarch64",
 			"notroot/id": ran + "echo 501", "notarm/uname": ran + "echo x86_64",
 			"dash/sh": "exec /bin/dash \"$@\"", "sh/sh": "exec /bin/sh \"$@\"",
-			"ci/gh": ghStub, "ci/git": "exit 0",
-			"ci/build-bundle.sh":  `echo build >>"$SIDEGATE_TEST_CI_LOG"; echo "dist/sidegate-$1-arm64.tar.gz"`,
-			"ci/release-files.sh": `echo files >>"$SIDEGATE_TEST_CI_LOG"; mkdir -p "$4/files" && echo notes >"$4/NOTES.md" && echo x >"$4/files/install.sh"`,
 		} {
 			name = filepath.Join(stubDir, name)
 			if stubErr = os.MkdirAll(filepath.Dir(name), 0o755); stubErr != nil {
@@ -141,18 +145,20 @@ func releaseFilesRun(root, version, releases, bundle, out, says string) (string,
 	return string(got), err
 }
 
-// cutRelease is a release written by release-files.sh, in out.
-func cutRelease(t *testing.T, releases string) string {
+// cutRelease is testVersion's release written by release-files.sh, in out.
+func cutRelease(t *testing.T, releases string) string { return cutReleaseAt(t, testVersion, releases) }
+
+func cutReleaseAt(t *testing.T, version, releases string) string {
 	t.Helper()
 	root := scriptRoot(t, nil)
 	out := filepath.Join(t.TempDir(), "release")
-	if got, err := releaseFilesRun(root, testVersion, releases, fakeBundle(t, testVersion, fakeXray), out, testVersion+"\n"+releases+"\n"); err != nil {
+	if got, err := releaseFilesRun(root, version, releases, fakeBundle(t, version, fakeXray), out, version+"\n"+releases+"\n"); err != nil {
 		t.Fatalf("release-files.sh: %v\n%s", err, got)
 	}
 	return out
 }
 
-func TestReleaseFilesWritesTheFiveFilesAndNotes(t *testing.T) {
+func TestReleaseFilesWritesTheBundleAndNotes(t *testing.T) {
 	releases := "https://example.test/OWNER/sidegate/releases"
 	out := cutRelease(t, releases)
 	entries, err := os.ReadDir(filepath.Join(out, "files"))
@@ -203,7 +209,53 @@ func TestReleaseFilesWritesTheFiveFilesAndNotes(t *testing.T) {
 	if !strings.Contains(notes, "https://github.com/XTLS/Xray-core/tree/v26.10.31") {
 		t.Errorf("NOTES.md:\n%s", notes)
 	}
-	if got, want := oneCommand(t, out), "curl --proto '=https' --tlsv1.2 -fsSL "+releases+"/latest/download/install.sh | sh"; got != want {
+	if got, want := oneCommand(t, out), pinnedCommand(releases, testVersion); got != want {
+		t.Errorf("the one command is\n%s\nwant\n%s", got, want)
+	}
+	if strings.Contains(notes, "candidate") {
+		t.Errorf("a stable release's NOTES.md calls it a candidate:\n%s", notes)
+	}
+	// v0.4 development builds reached the page through a relay that releases no longer carry.
+	if !strings.Contains(notes, "v0.4 development build's relay or paired browser, set up and test another private path") {
+		t.Errorf("NOTES.md doesn't send relay users to another private path:\n%s", notes)
+	}
+}
+
+// pinnedCommand is the one command for version: its own install.sh, never latest's, so a candidate
+// installs itself and an older release's notes keep installing that release.
+func pinnedCommand(releases, version string) string {
+	return "curl --proto '=https' --tlsv1.2 -fsSL " + releases + "/download/" + version + "/install.sh | sh"
+}
+
+// A candidate's files are a release's, named for its vX.Y.Z-rc.N, and its notes say it is one.
+func TestReleaseFilesCutsACandidate(t *testing.T) {
+	const candidate = "v0.0.2-rc.1"
+	releases := "https://example.test/OWNER/sidegate/releases"
+	out := cutReleaseAt(t, candidate, releases)
+	for _, f := range cutFiles(candidate) {
+		if len(file(t, out, "files", f)) == 0 {
+			t.Errorf("%s is empty", f)
+		}
+	}
+	name := cutFiles(candidate)[0]
+	sum := fmt.Sprintf("%x", sha256.Sum256(file(t, out, "files", name)))
+	if got := string(file(t, out, "files", "SHA256SUMS")); got != sum+"  "+name+"\n" {
+		t.Errorf("SHA256SUMS: %q", got)
+	}
+	script := string(file(t, out, "files", "install.sh"))
+	if !strings.Contains(script, "version="+candidate+"\n") || strings.Contains(script, "@") {
+		t.Errorf("install.sh isn't filled in:\n%s", script)
+	}
+	for _, shell := range []string{"sh", "dash", "bash"} {
+		if got, err := exec.Command(shell, "-n", filepath.Join(out, "files", "install.sh")).CombinedOutput(); err != nil {
+			t.Errorf("%s -n install.sh: %v %s", shell, err, got)
+		}
+	}
+	if notes := string(file(t, out, "", "NOTES.md")); !strings.Contains(notes, "release candidate for v0.0.2") ||
+		!strings.Contains(notes, "upgrade --bundle") || !strings.Contains(notes, "schema 24") {
+		t.Errorf("NOTES.md doesn't describe candidate upgrade from v0.3.0:\n%s", notes)
+	}
+	if got, want := oneCommand(t, out), pinnedCommand(releases, candidate); got != want {
 		t.Errorf("the one command is\n%s\nwant\n%s", got, want)
 	}
 }
@@ -269,14 +321,15 @@ func oneCommand(t *testing.T, out string) string {
 }
 
 type gateway struct {
-	data, record, ran, home, ca, path string
+	data, record, upgraded, ran, home, ca, path string
 }
 
 // newGateway plays root on an arm64 UniFi OS console with /data at dir/data. shell is what its
 // /bin/sh is, dash or the Mac's sh. Each of instead, a directory of stubs, replaces a command.
 func newGateway(t *testing.T, s *httptest.Server, dir, shell string, instead ...string) gateway {
 	t.Helper()
-	g := gateway{data: filepath.Join(dir, "data"), record: filepath.Join(dir, "record"), ran: filepath.Join(dir, "ran"), home: filepath.Join(dir, "home"), ca: filepath.Join(dir, "ca.pem")}
+	g := gateway{data: filepath.Join(dir, "data"), record: filepath.Join(dir, "record"), upgraded: filepath.Join(dir, "upgraded"),
+		ran: filepath.Join(dir, "ran"), home: filepath.Join(dir, "home"), ca: filepath.Join(dir, "ca.pem")}
 	for _, d := range []string{filepath.Join(g.data, "unifi-core"), g.home} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
@@ -302,7 +355,7 @@ func (g gateway) run(t *testing.T, login, command string, env ...string) ran {
 	cmd := exec.Command(login, "-c", command)
 	cmd.Env = append([]string{
 		"PATH=" + g.path, "HOME=" + g.home, "CURL_HOME=" + g.home,
-		"CURL_CA_BUNDLE=" + g.ca, "SIDEGATE_TEST_RECORD=" + g.record, "SIDEGATE_TEST_RAN=" + g.ran,
+		"CURL_CA_BUNDLE=" + g.ca, "SIDEGATE_TEST_RECORD=" + g.record, "SIDEGATE_TEST_UPGRADED=" + g.upgraded, "SIDEGATE_TEST_RAN=" + g.ran,
 	}, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -358,14 +411,16 @@ func (g gateway) forget(t *testing.T) {
 }
 
 // publish puts a cut in the stand-in, with install.sh's /data where g has it.
-func publish(t *testing.T, dir, out string, g gateway) {
+func publish(t *testing.T, dir, out string, g gateway) { publishAt(t, dir, out, g, testVersion) }
+
+func publishAt(t *testing.T, dir, out string, g gateway, version string) {
 	t.Helper()
-	for _, f := range releaseFileNames {
+	for _, f := range cutFiles(version) {
 		body := file(t, out, "files", f)
 		if f == "install.sh" {
 			body = bytes.ReplaceAll(body, []byte("/data/"), []byte(g.data+"/"))
 		}
-		write(t, filepath.Join(dir, testVersion, f), body)
+		write(t, filepath.Join(dir, version, f), body)
 	}
 }
 
@@ -396,6 +451,35 @@ func eachGateway(t *testing.T, f func(t *testing.T, dir, command string, newG fu
 	})
 }
 
+func TestInstallShowsTheMenuCommandThatWorksInThisShell(t *testing.T) {
+	eachGateway(t, func(t *testing.T, dir, command string, newG func(t *testing.T, instead ...string) gateway, login string) {
+		g := newG(t)
+		binary := filepath.Join(g.data, "sidegate", "current", "sidegate")
+		write(t, binary, []byte("installed"))
+		if err := os.Chmod(binary, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(g.home, "sidegate")
+		g.path = g.home + ":" + g.path
+		for _, target := range []string{"/bin/sh", binary} {
+			if err := os.Symlink(target, link); err != nil {
+				t.Fatal(err)
+			}
+			want := binary
+			if target == binary {
+				want = "sidegate"
+			}
+			r := g.run(t, login, command)
+			if r.code != 0 || !strings.Contains(r.stdout, "Run "+want+" to open the menu.") {
+				t.Fatalf("target %s: exit %d\n%s%s", target, r.code, r.stdout, r.stderr)
+			}
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
 func TestTheOneCommandInstallsTheBundleItChecked(t *testing.T) {
 	eachGateway(t, func(t *testing.T, dir, command string, newG func(t *testing.T, instead ...string) gateway, login string) {
 		g := newG(t)
@@ -407,8 +491,8 @@ func TestTheOneCommandInstallsTheBundleItChecked(t *testing.T) {
 		if l.installed != installed || len(l.staging) != 0 {
 			t.Errorf("left %s", l)
 		}
-		if got := strings.Join(l.commands, " "); got != "id uname sidegated" {
-			t.Errorf("the script ran %s, want id uname sidegated, none with the script's pipe as stdin", got)
+		if got := strings.Join(l.commands, " "); got != "id uname sidegate" {
+			t.Errorf("the script ran %s, want id uname sidegate, none with the script's pipe as stdin", got)
 		}
 
 		g.forget(t)
@@ -623,6 +707,76 @@ func TestAFailedInstallKeepsOnlyItsLog(t *testing.T) {
 			t.Errorf("it keeps %v %v", kept, err)
 		}
 	})
+}
+
+func TestAnUpdateInstructionLeavesNoBundleOrSecondCommand(t *testing.T) {
+	eachGateway(t, func(t *testing.T, dir, command string, newG func(t *testing.T, instead ...string) gateway, login string) {
+		g := newG(t)
+		const advice = "Update it: /data/sidegate/current/sidegate update --yes"
+		r := g.run(t, login, command, "SIDEGATE_TEST_INSTALL_EXIT=4", "SIDEGATE_TEST_INSTALL_SAYS="+advice)
+		if l := g.left(t); r.code != 1 || len(l.staging) != 0 || strings.TrimSpace(r.stderr) != advice {
+			t.Fatalf("exit %d, left %s, stderr %q", r.code, l, r.stderr)
+		}
+	})
+}
+
+// Over another release the installer changes nothing and says so. The script keeps the bundle it checked and that
+// bundle's own sidegated, and prints the one upgrade to them, quoted, which then removes them once it succeeds.
+func TestTheOneCommandKeepsTheCheckedBundleForAnUpgradeOverAnotherRelease(t *testing.T) {
+	dir := t.TempDir()
+	s := httptest.NewTLSServer(http.StripPrefix(releasesPath+"download/", http.FileServer(http.Dir(dir))))
+	t.Cleanup(s.Close)
+	releases := s.URL + strings.TrimSuffix(releasesPath, "/")
+	for _, version := range []string{testVersion, "v0.0.2-rc.1"} {
+		out := cutReleaseAt(t, version, releases)
+		command := oneCommand(t, out)
+		bundle := cutFiles(version)[0]
+		says := "sidegate v0.0.0 is installed, and this is " + version + ". To switch versions, run ./sidegate upgrade --bundle FILE --yes from the downloaded release."
+		for _, sh := range shells {
+			t.Run(version+"/"+sh[0]+"+"+sh[1], func(t *testing.T) {
+				os.RemoveAll(filepath.Join(dir, version))
+				g := newGateway(t, s, t.TempDir(), sh[1])
+				publishAt(t, dir, out, g, version)
+				r := g.run(t, sh[0], command, "SIDEGATE_TEST_INSTALL_EXIT=3", "SIDEGATE_TEST_INSTALL_SAYS="+says)
+				l := g.left(t)
+				if r.code != 1 || l.installed == "" || len(l.staging) != 1 {
+					t.Fatalf("exit %d, left %s\n%s%s", r.code, l, r.stdout, r.stderr)
+				}
+				work := l.staging[0]
+				var kept []string
+				entries, _ := os.ReadDir(work)
+				for _, e := range entries {
+					kept = append(kept, e.Name())
+				}
+				if want := []string{"install.log", "sidegate", bundle}; !slices.Equal(kept, want) {
+					t.Errorf("it keeps %v, want %v", kept, want)
+				}
+				lines := strings.Split(strings.TrimSuffix(r.stderr, "\n"), "\n")
+				upgrade := lines[len(lines)-1]
+				want := fmt.Sprintf("'%[1]s/sidegate' upgrade --bundle '%[1]s/%[2]s' --yes && rm -rf '%[1]s'", work, bundle)
+				if upgrade != want || !strings.Contains(r.stderr, says+"\n") || !strings.Contains(r.stderr, "sidegate: install changed nothing. To switch to "+version) {
+					t.Fatalf("stderr:\n%s\nwant its last line\n%s", r.stderr, want)
+				}
+
+				// The upgrade fails: the bundle stays for another try.
+				if r := g.run(t, sh[0], upgrade, "SIDEGATE_TEST_UPGRADE_EXIT=1"); r.code != 1 {
+					t.Errorf("a failed upgrade exits %d", r.code)
+				}
+				if _, err := os.Stat(filepath.Join(work, bundle)); err != nil {
+					t.Errorf("a failed upgrade removed the bundle: %v", err)
+				}
+				if r := g.run(t, sh[0], upgrade); r.code != 0 {
+					t.Errorf("the upgrade exits %d\n%s%s", r.code, r.stdout, r.stderr)
+				}
+				if got := string(file(t, g.upgraded, "", "")); got != "upgrade --bundle "+filepath.Join(work, bundle)+" --yes\n" {
+					t.Errorf("the upgrade ran with %q", got)
+				}
+				if l := g.left(t); len(l.staging) != 0 {
+					t.Errorf("the upgrade left %v", l.staging)
+				}
+			})
+		}
+	}
 }
 
 func TestTheInstallerRefusesAMachineThatIsNotAGateway(t *testing.T) {

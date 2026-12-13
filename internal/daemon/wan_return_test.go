@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -34,20 +35,20 @@ func TestAProbeSpanningTheWANsReturnChargesNobody(t *testing.T) {
 		}
 	}
 	l.loop.baselineGood.Store(l.now().UnixNano())
-	l.run(proofOfWAN)
+	l.run(policy.ProxyProof)
 	l.loop.judgeWAN(false)
 	l.loop.judgeWAN(false)
 	if l.loop.wan.State != domain.WANDown {
 		t.Fatalf("the WAN reads %v after two missed baselines", l.loop.wan.State)
 	}
-	l.wan.read(domain.WANDown, l.now(), l.now())
+	l.wan.Observe(domain.WANDown, l.now(), l.now())
 	beats := l.count["heartbeat"][id]
-	l.runUntil(2*heartbeatServing, "a heartbeat in the outage", func() bool { return l.count["heartbeat"][id] > beats })
+	l.runUntil(2*policy.ServingHeartbeat, "a heartbeat in the outage", func() bool { return l.count["heartbeat"][id] > beats })
 	l.run(time.Second)
 	outage = false
 	l.loop.baselineGood.Store(l.now().UnixNano())
 	l.loop.judgeWAN(true)
-	l.wan.read(domain.WANUp, l.now(), l.now())
+	l.wan.Observe(domain.WANUp, l.now(), l.now())
 	l.runUntil(2*probeTimeout, "the heartbeat's answer", func() bool { return len(l.inFlight) == 0 })
 
 	after := l.r.c.evidence.book.records[id]
@@ -63,7 +64,7 @@ func TestAProbeSpanningTheWANsReturnChargesNobody(t *testing.T) {
 	if len(spanning) == 0 || spanning[0].Verdict != domain.Unknown || !spanning[0].WANExcluded {
 		t.Errorf("the heartbeat begun in the outage reads %+v, want excluded", spanning)
 	}
-	l.run(heartbeatServing)
+	l.run(policy.ServingHeartbeat)
 	if l.moved() {
 		t.Errorf("the outage moved the slot: %+v", l.moves)
 	}
@@ -93,7 +94,7 @@ func TestAProbeSpanningTheWANsReturnIsChargedOnlyAfterTheBaselinesReadBlocked(t 
 			s.now = func() time.Time { return now }
 			s.plan = observationPlan{Topology: gateway.Topology{Epoch: "e1"}}
 			s.routes = map[domain.ServerRef]gateway.ProbeRoute{ref("a"): {Server: ref("a"), Epoch: "e1"}, ref("b"): {Server: ref("b"), Epoch: "e1"}}
-			s.wan = wanBelief{State: domain.WANUp}
+			s.wan = policy.WAN{State: domain.WANUp}
 
 			s.baselineGood.Store(now.UnixNano())
 			s.judgeWAN(false)

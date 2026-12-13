@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/durable"
+	"sidegate/internal/lifecycle"
 )
 
 // Installer is what cmd/sidegated hands the daemon and its updater: the parts of an update that are a
@@ -35,7 +37,7 @@ func (Installer) UnpackDaemon(bundle, to string) error {
 			return nil
 		}
 		found = true
-		return daemon.CopyAtomic(to, content, 0o755)
+		return durable.CopyAtomic(to, content, 0o755)
 	})
 	if err == nil && !found {
 		err = fmt.Errorf("%s has no %s", bundle, bundleDaemon)
@@ -49,7 +51,7 @@ func (Installer) UnpackDaemon(bundle, to string) error {
 // lifecycle command owns the journal while it holds the lock, and one that ends without finishing it is
 // waited out. A put-back release that only has to answer is owed nothing more.
 func SettleUpdate(ctx context.Context, dataDir string, out io.Writer) error {
-	return settleUpdate(ctx, dataDir, daemon.LifecycleLockPath, out)
+	return settleUpdate(ctx, dataDir, lifecycle.LockPath, out)
 }
 
 const settleTries = 5
@@ -60,15 +62,15 @@ var settlePause = time.Second
 func settleUpdate(ctx context.Context, dataDir, lockPath string, out io.Writer) error {
 	for range settleTries {
 		// The lock is only looked at. The recovery takes it itself.
-		lock, err := daemon.WaitLifecycle(ctx, lockPath, 0)
+		lock, err := lifecycle.Wait(ctx, lockPath, 0)
 		if err != nil {
 			return err
 		}
 		record, rerr := readRecord(dataDir)
-		if err := daemon.DropLifecycle(lock, lockPath); err != nil {
+		if err := lifecycle.Drop(lock, lockPath); err != nil {
 			return err
 		}
-		if _, err := os.Stat(journalDir(dataDir)); errors.Is(err, os.ErrNotExist) || rerr == nil && record.Phase == phaseRestored {
+		if _, err := os.Stat(lifecycle.JournalDir(dataDir)); errors.Is(err, os.ErrNotExist) || rerr == nil && record.Phase == phaseRestored {
 			return nil
 		}
 		if rerr != nil {
@@ -84,5 +86,5 @@ func settleUpdate(ctx context.Context, dataDir, lockPath string, out io.Writer) 
 		case <-time.After(settlePause):
 		}
 	}
-	return fmt.Errorf("the switch the update left is still to be put back: %s recover --yes", journalBinary(dataDir))
+	return fmt.Errorf("the switch the update left is still to be put back: %s recover --yes", lifecycle.JournalBinary(dataDir))
 }

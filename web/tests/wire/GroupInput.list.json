@@ -16,5 +16,9 @@
     "include": "",
     "exclude": "",
     "box": "ticked"
-  }
+  },
+  "ticked": [
+    "a",
+    "b"
+  ]
 }

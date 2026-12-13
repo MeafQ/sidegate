@@ -420,13 +420,16 @@ describe("the Stability column", () => {
       await page.getByPlaceholder("Search").pressSequentially("proxy")
       await menuOption(page)("Lithuania · proxy").locator("[data-slot=bars]").hover()
       await until(async () => (await menuCards(page))[0]?.first === first("Lithuania · proxy"), "the mouse opens Lithuania's card")
+      const last = page.getByRole("dialog").locator('[cmdk-item][data-value^="server:"]').last()
+      const id = (await last.getAttribute("data-value")).slice("server:".length)
+      const label = daemon.catalogue().find((s) => s.id === id).label
       await page.keyboard.press("End")
-      await until(async () => (await highlighted()).includes("Austria · proxy"), "End highlights Austria")
+      await until(async () => (await highlighted()).includes(label), "End highlights the last server")
       await page.waitForTimeout(HOVER_SETTLES_MS)
       assert.deepEqual(await menuCards(page), [], "no card stays open, nor opens for the highlight")
       await page.keyboard.press("Enter")
       const put = await until(() => requests("PUT", "api/slots/eu")[0], "Enter picks the server")
-      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: "f-at" })
+      assert.deepEqual(JSON.parse(put.body).exit, { kind: "server", server: id })
     } finally {
       await close()
     }

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -96,17 +98,20 @@ func (dto ExitDTO) admit() (domain.Exit, error) {
 
 // SlotInputDTO is schema.ts's SlotInput.
 type SlotInputDTO struct {
-	Name string  `json:"name"`
-	Exit ExitDTO `json:"exit"`
+	Ingress ingressInput `json:"ingress"`
+	Name    string       `json:"name"`
+	Exit    ExitDTO      `json:"exit"`
 }
 
 // SlotEditDTO is schema.ts's SlotEdit, one arm by Kind: "rename" with a name, "setExit" with an Exit and
-// a duration, "keep" or "revertNow" with neither.
+// a duration, "setIngress" with listener settings, "keep" or "revertNow" with neither. "tryExit" with an
+// Exit is the Gateway services exit's alone.
 type SlotEditDTO struct {
-	Kind     string   `json:"kind"`
-	Name     *string  `json:"name,omitempty"`
-	Exit     *ExitDTO `json:"exit,omitempty"`
-	Duration *HoldDTO `json:"duration,omitempty"`
+	Ingress  *ingressInput `json:"ingress,omitempty"`
+	Kind     string        `json:"kind"`
+	Name     *string       `json:"name,omitempty"`
+	Exit     *ExitDTO      `json:"exit,omitempty"`
+	Duration *HoldDTO      `json:"duration,omitempty"`
 }
 
 // HoldDTO is schema.ts's SlotHold: "always", or {"seconds": n} for a timed switch.
@@ -169,11 +174,28 @@ func (dto SlotEditDTO) admit() (SlotEdit, *Answer) {
 			return KeepSlotExit(), nil
 		}
 		return RevertSlotNow(), nil
+	case dto.Kind == "tryExit":
+		return SlotEdit{}, invalid(RefusedMalformed, "Only the Gateway services exit takes a trial.")
 	}
 	return SlotEdit{}, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, slotEditArms)
 }
 
-const slotEditArms = "A slot's edit is a rename, a setExit with a duration, a keep or a revertNow."
+// admitGateway is admit for the Gateway services exit, which takes a tryExit with an Exit too.
+func (dto SlotEditDTO) admitGateway() (SlotEdit, *Answer) {
+	if dto.Kind != "tryExit" {
+		return dto.admit()
+	}
+	if dto.Name != nil || dto.Exit == nil || dto.Duration != nil || dto.Ingress != nil {
+		return SlotEdit{}, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, slotEditArms)
+	}
+	exit, err := dto.Exit.admit()
+	if err != nil {
+		return SlotEdit{}, admission(err)
+	}
+	return TrySlotExit(exit), nil
+}
+
+const slotEditArms = "A slot's edit is a rename, a setIngress, a setExit with a duration, a keep or a revertNow."
 
 func (dto SlotInputDTO) admit() (domain.SlotIntent, error) {
 	exit, err := dto.Exit.admit()
@@ -335,15 +357,20 @@ type SlotView struct {
 	LeavingBy     *time.Time            `json:"leavingBy"`
 	Pending       bool                  `json:"pending"`
 	Runtime       SlotReportDTO         `json:"runtime"`
-	Unifi         SlotUnifi             `json:"unifi"`
+	Ingress       IngressDTO            `json:"ingress"`
+	Unifi         *SlotUnifi            `json:"unifi,omitempty"`
 	Backups       []domain.LineageID    `json:"backups"`
 	Rules         []SlotRuleView        `json:"rules"`
 }
 
-// RevertDTO is schema.ts's SlotRevert: the Exit a timed switch returns to, and when, in UTC.
+// RevertDTO is schema.ts's SlotRevert: the Exit a timed switch returns to, and when, in UTC. Trial is
+// set, and true, only on the Gateway services exit's trial.
 type RevertDTO struct {
-	Exit ExitDTO   `json:"exit"`
-	At   time.Time `json:"at"`
+	Exit  ExitDTO   `json:"exit"`
+	At    time.Time `json:"at"`
+	Trial bool      `json:"trial,omitempty"`
+	// Captured at publication so a state read can show the time left without reading controller state.
+	trialEnds time.Duration
 }
 
 // SlotRuleView is schema.ts's SlotRuleView: one rule as its slot's default route is in SlotView.
@@ -526,16 +553,11 @@ func (dto MembersDTO) admit() (domain.Members, error) {
 	return domain.AdmitMembers(m)
 }
 
-// GroupInputDTO is schema.ts's GroupInput: a replace's body.
+// GroupInputDTO is schema.ts's GroupInput: a create's or a replace's body, the group's ticks with it.
 type GroupInputDTO struct {
-	Name    string     `json:"name"`
-	Members MembersDTO `json:"members"`
-}
-
-// GroupCreateDTO is schema.ts's GroupCreate: a create's body, the group's ticks with it.
-type GroupCreateDTO struct {
-	GroupInputDTO
-	Ticked []domain.LineageID `json:"ticked"`
+	Name    string             `json:"name"`
+	Members MembersDTO         `json:"members"`
+	Ticked  []domain.LineageID `json:"ticked"`
 }
 
 // GroupView is schema.ts's GroupView. Resolved comes from Go, because RE2 runs only here.
@@ -700,7 +722,7 @@ type View struct {
 	Revision     domain.IntentRevision `json:"revision"`
 	GeneratedAt  time.Time             `json:"generatedAt"`
 	Slots        []SlotView            `json:"slots"`
-	Gateway      GatewayView           `json:"gateway"`
+	Host         HostView              `json:"host"`
 	Sources      []SourceView          `json:"sources"`
 	Groups       []GroupView           `json:"groups"`
 	Routes       []RouteView           `json:"routes"`
@@ -854,8 +876,15 @@ func switchEvent(s domain.Switch) SwitchEvent {
 
 // SettingsView is schema.ts's SettingsView.
 type SettingsView struct {
+	channelRevision uint64
 	Settings
 	Revision uint64 `json:"revision"`
+}
+
+// UpdatePreferencesDTO is schema.ts's UpdatePreferences: both update preferences, each required.
+type UpdatePreferencesDTO struct {
+	CheckForUpdates   *bool `json:"checkForUpdates"`
+	ReleaseCandidates *bool `json:"releaseCandidates"`
 }
 
 // ProbeResult is schema.ts's ProbeResult.
@@ -916,6 +945,29 @@ type SourceReport struct {
 }
 
 type Cursor string
+
+// ErrBadCursor is a server page's cursor this daemon never gave. ErrCatalogueChanged is one of a catalogue
+// that isn't the current one: its next page could skip or repeat servers, so the list is read again
+// from the first page.
+var (
+	ErrBadCursor        = errors.New("that cursor isn't one this daemon gave")
+	ErrCatalogueChanged = errors.New("the servers changed since the page that cursor came from")
+)
+
+// serverCursor is where a server page ends: the instance of the catalogue it read, then the last ID it
+// gave, as opaque text.
+func serverCursor(instance uint64, last domain.LineageID) Cursor {
+	return Cursor(base64.RawURLEncoding.EncodeToString(append(binary.BigEndian.AppendUint64(nil, instance), last...)))
+}
+
+// readCursor is serverCursor's instance and ID, or ErrBadCursor.
+func readCursor(c Cursor) (uint64, domain.LineageID, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(string(c))
+	if err != nil || len(raw) <= 8 {
+		return 0, "", ErrBadCursor
+	}
+	return binary.BigEndian.Uint64(raw), domain.LineageID(raw[8:]), nil
+}
 
 type PageQuery struct {
 	Source  domain.SourceID
@@ -1009,7 +1061,7 @@ type ServerPage struct {
 var presenceNames = map[domain.Presence]string{domain.Present: "present", domain.Missing: "missing", domain.Tombstone: "tombstone"}
 
 var countrySources = map[domain.CountrySource]string{domain.CountryUnknown: "unknown", domain.CountryRule: "rule", domain.CountryTagFlag: "tagFlag",
-	domain.CountryConfigFlag: "configFlag"}
+	domain.CountryConfigFlag: "configFlag", domain.CountryLabelCode: "labelCode"}
 
 // Queries answers the page's reads from state.db and metrics.db, read-only, so it can
 // run beside a live daemon. App embeds it.
@@ -1099,24 +1151,17 @@ func (q *Queries) Replaced(ctx context.Context) ([]ReplacedEvent, error) {
 	return q.state.replaced(ctx, maxSwitchEvents)
 }
 
-// Servers lists one page of servers. Supported and health are the caller's to fill,
-// since they live in the running daemon.
-func (q *Queries) Servers(ctx context.Context, page PageQuery) (ServerPage, error) {
-	limit := page.Limit
-	if limit <= 0 || limit > maxPage {
-		limit = maxPage
-	}
-	rows, err := q.state.lineagePage(ctx, page.Source, page.Country, string(page.Cursor), limit+1)
+// StoredServers lists every server state.db holds, in ID order, as a process other than the daemon reads
+// them: without health, refusals or UDP checks, which only the running daemon knows. The daemon's own
+// list is App.Servers.
+func (q *Queries) StoredServers(ctx context.Context) ([]ServerView, error) {
+	lineages, err := q.state.storedLineages(ctx)
 	if err != nil {
-		return ServerPage{}, err
+		return nil, err
 	}
-	out := ServerPage{Items: []ServerView{}}
-	if len(rows) > limit {
-		rows = rows[:limit]
-		out.Next = Cursor(rows[limit-1].ID)
-	}
-	for _, l := range rows {
-		out.Items = append(out.Items, serverView(l))
+	out := make([]ServerView, 0, len(lineages))
+	for _, l := range lineages {
+		out = append(out, serverView(l))
 	}
 	return out, nil
 }
@@ -1502,7 +1547,7 @@ var refusalStatus = map[CommandKind]int{
 // answer is the refusal as web/API.md words it. A missing item is a validation refusal
 // with a 404, which is how the page tells it from any other 404.
 func (e *CommandError) answer() *Answer {
-	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message, Detail: e.Detail, UsedBy: e.UsedBy}
+	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message, Detail: e.Detail, UsedBy: e.UsedBy, Confirmation: e.Confirmation}
 	if e.Kind == KindNotFound || e.Kind == KindPrecondition {
 		body.Kind = string(KindValidation)
 	}

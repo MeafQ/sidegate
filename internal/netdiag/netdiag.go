@@ -17,21 +17,26 @@ const (
 
 // TCPSocket is one socket from an inet_diag dump. Absent fields stay nil.
 type TCPSocket struct {
-	Remote       netip.AddrPort
-	Inode        uint32
-	UID          uint32
-	Mark         uint32
-	id           [48]byte // struct inet_diag_sockid, which is what SOCK_DESTROY names a socket by.
-	SRTT, RTTVar *time.Duration
-	Unacked      *uint32
-	LastAckRecv  *time.Duration
-	TotalRetrans *uint32
-	SegsOut      *uint32
-	BytesAcked   *uint64
-	DeliveryRate *uint64
+	// Local is the socket's own address. An accepted TPROXY socket's is the flow's original destination.
+	Local         netip.AddrPort
+	Remote        netip.AddrPort
+	Inode         uint32
+	UID           uint32
+	Mark          uint32
+	Marked        bool     // The kernel sent INET_DIAG_MARK, which it sends only to a reader with CAP_NET_ADMIN.
+	id            [48]byte // struct inet_diag_sockid, which is what SOCK_DESTROY names a socket by.
+	SRTT, RTTVar  *time.Duration
+	Unacked       *uint32
+	LastAckRecv   *time.Duration
+	TotalRetrans  *uint32
+	SegsOut       *uint32
+	BytesAcked    *uint64
+	BytesReceived *uint64
+	DeliveryRate  *uint64
 }
 
 const (
+	tcpCloseWait  = 8
 	diagMsgHeader = 72 // struct inet_diag_msg.
 	attrTCPInfo   = 2  // INET_DIAG_INFO.
 	attrMark      = 15 // INET_DIAG_MARK, sent to a reader with CAP_NET_ADMIN.
@@ -55,19 +60,19 @@ func parseDiagMessage(msg []byte) (TCPSocket, bool) {
 	if len(msg) < diagMsgHeader {
 		return TCPSocket{}, false
 	}
-	family := msg[0]
-	port := binary.BigEndian.Uint16(msg[6:8])
-	var addr netip.Addr
-	switch family {
+	// struct inet_diag_sockid: sport, dport, src[4], dst[4], in network order.
+	var local, remote netip.Addr
+	switch msg[0] {
 	case AFInet:
-		addr = netip.AddrFrom4([4]byte(msg[24:28]))
+		local, remote = netip.AddrFrom4([4]byte(msg[8:12])), netip.AddrFrom4([4]byte(msg[24:28]))
 	case AFInet6:
-		addr = netip.AddrFrom16([16]byte(msg[24:40])).Unmap()
+		local, remote = netip.AddrFrom16([16]byte(msg[8:24])).Unmap(), netip.AddrFrom16([16]byte(msg[24:40])).Unmap()
 	default:
 		return TCPSocket{}, false
 	}
 	sock := TCPSocket{
-		Remote: netip.AddrPortFrom(addr, port),
+		Local:  netip.AddrPortFrom(local, binary.BigEndian.Uint16(msg[4:6])),
+		Remote: netip.AddrPortFrom(remote, binary.BigEndian.Uint16(msg[6:8])),
 		UID:    binary.LittleEndian.Uint32(msg[64:68]),
 		Inode:  binary.LittleEndian.Uint32(msg[68:72]),
 		id:     [48]byte(msg[4:52]),
@@ -82,7 +87,7 @@ func parseDiagMessage(msg []byte) (TCPSocket, bool) {
 		case kind == attrTCPInfo:
 			parseTCPInfo(rest[4:length], &sock)
 		case kind == attrMark && length >= 8:
-			sock.Mark = binary.LittleEndian.Uint32(rest[4:8])
+			sock.Mark, sock.Marked = binary.LittleEndian.Uint32(rest[4:8]), true
 		}
 		rest = rest[min((length+3)&^3, len(rest)):]
 	}
@@ -121,6 +126,12 @@ func parseTCPInfo(info []byte, sock *TCPSocket) {
 	sock.SRTT, sock.RTTVar = micros(68), micros(72)
 	sock.TotalRetrans = u32(100)
 	sock.BytesAcked = u64(120)
+	sock.BytesReceived = u64(128)
+	// In CLOSE_WAIT Linux includes the peer's FIN in bytes_received. Count
+	// application bytes only, as on a connection that is still sending.
+	if n := sock.BytesReceived; n != nil && info[0] == tcpCloseWait && *n > 0 {
+		*n--
+	}
 	sock.SegsOut = u32(136)
 	sock.DeliveryRate = u64(160)
 }

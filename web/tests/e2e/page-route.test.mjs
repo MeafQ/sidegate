@@ -120,7 +120,7 @@ describe("A route's rules", () => {
     }
   })
 
-  test("on a phone a box displays every chip with a full-height + on the right, no +N overflow button, and its rule's menu edits its matches", async () => {
+  test("on a phone a box displays every chip with a full-height + on the right, no +N overflow button, and a tap on its + edits its matches", async () => {
     seed()
     const { page, close } = await open("routes/home", { width: 390, touch: true })
     try {
@@ -137,7 +137,10 @@ describe("A route's rules", () => {
       assert.ok(x.y - firstChip.y >= 2.5 && firstChip.y + firstChip.height - (x.y + x.height) >= 2.5 && firstChip.x + firstChip.width - (x.x + x.width) >= 2.5,
         `a chip's × sits cleanly inside its borders under a finger: chip=${JSON.stringify(firstChip)} x=${JSON.stringify(x)}`)
       await card(page, 1).getByRole("button", { name: "More for rule 1" }).click()
-      await page.getByRole("menuitem", { name: "Edit matches" }).click()
+      await page.getByRole("menuitem", { name: "Move up" }).waitFor()
+      assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Move up", "Move down", "Remove"])
+      await page.keyboard.press("Escape")
+      await box(page, 1).tap()
       const input = smart(page, 1)
       await input.waitFor()
       await input.fill("a.example\nb.example\nc.example\nd.example\ne.example")
@@ -191,6 +194,11 @@ describe("A route's rules", () => {
       }
       assert.equal(await focusedIs(page, "[data-part=matches]"), true, "the last gone, the box's press takes the keys")
       assert.match(await box(page, 1).innerText(), /Add domains, IPs, or rulesets…/)
+      assert.equal(await card(page, 1).getByRole("button", { name: "Add domains, IPs, or rulesets… Rule 1", exact: true }).count(), 1)
+      await page.getByRole("button", { name: "Remove geosite.dat:category-ads-all", exact: true }).first().press("Enter")
+      await until(() => focusedIs(page, "[data-part=remove-match]"), "focus moves to another match")
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      assert.equal(await page.locator("[role=tooltip]").filter({ hasText: /^Remove$/ }).count(), 0, "automatic focus doesn't open a tip for another match")
     } finally {
       await close()
     }
@@ -795,7 +803,7 @@ describe("The route's search", () => {
     }
   })
 
-  test("a domain is tested against the draft: the winner draws the brand's edge and its lit chip, a shadowed rule its own, in no words and no marks", async () => {
+  test("a domain test names one winner and distinguishes the matching chips on winning and shadowed rules", async () => {
     seed()
     const { page, close } = await open("routes/home")
     try {
@@ -816,13 +824,49 @@ describe("The route's search", () => {
       assert.equal(await def.getAttribute("data-match"), "missed")
       assert.equal(await dims(def), true)
       const words = await page.locator("main").innerText()
-      assert.doesNotMatch(words, /Matched|Shadowed by|\bhas youtube|UDP\/443/, "the verdict is drawn, never said")
+      assert.doesNotMatch(words, /Matched|Shadowed by|\bhas youtube|UDP\/443/, "the rows need no duplicate verdict text")
+      const answer = page.getByRole("status").getByRole("button", { name: /^Rule 1 → / })
+      await answer.waitFor()
+      assert.ok(await search(page).evaluate((el) => el === document.activeElement), "typing leaves the keys in the search field")
+      await answer.focus()
+      await page.keyboard.press("Enter")
+      assert.ok(await card(page, 1).evaluate((el) => el === document.activeElement))
       const match = requests("POST", "api/match").at(-1)
       assert.equal(bodyOf(match).draft.rules.length, 5, "the draft's rules go with the test")
       assert.equal(requests("PUT", "api/routes/home").length, 0, "a test writes nothing")
       await box(page, 1).click()
       await opened(page).locator("[cmdk-item][data-lit=won]").first().waitFor()
       assert.doesNotMatch(await opened(page).innerText(), /\bhas /)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a phone gets one answer under the field and a tap reveals the late or default rule", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 320, touch: true })
+    try {
+      const field = search(page)
+      const result = page.getByRole("status").getByRole("button")
+      for (const [destination, words, target] of [
+        ["claude.ai", "Rule 5 → Paris", card(page, 5)],
+        ["nothing.example", "Everything else → Direct", page.getByRole("region", { name: "Everything else" })],
+        ["192.0.2.12", "Rule 4 → Direct", card(page, 4)],
+      ]) {
+        await field.fill(destination)
+        await field.press("Enter")
+        await result.filter({ hasText: words }).waitFor()
+        assert.equal(await result.count(), 1)
+        const input = await field.boundingBox()
+        const answer = await result.boundingBox()
+        assert.ok(answer.y >= input.y + input.height && answer.y + answer.height <= page.viewportSize().height)
+        assert.ok(await field.evaluate((el) => el === document.activeElement))
+        await result.tap()
+        await until(() => target.evaluate((el) => el === document.activeElement && el.getBoundingClientRect().bottom > 0 && el.getBoundingClientRect().top < innerHeight), "focus and scroll reach the winning card")
+        await field.fill("custom")
+        assert.equal(await result.count(), 0, "plain search clears the old result")
+      }
+      assert.equal(puts().length, 0)
     } finally {
       await close()
     }
@@ -841,6 +885,7 @@ describe("The route's search", () => {
       await search(page).fill("10.1.2.3")
       await search(page).press("Enter")
       await page.locator("[data-slot=test-status]").filter({ hasText: /Private/ }).waitFor()
+      assert.equal(await page.getByRole("status").getByRole("button").count(), 0)
     } finally {
       await close()
     }

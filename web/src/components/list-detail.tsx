@@ -15,6 +15,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { DraftActions, NoAnswerRetry } from "@/components/commit"
+import { useEditorFocus } from "@/components/discard-dialog"
 import { everyOf, Limits } from "@/components/list-dialogs"
 import { UsedBy } from "@/components/entity"
 import { Flag, ruleUses, sliceTone, type FoundSlice } from "@/components/list-parts"
@@ -39,14 +40,17 @@ const HIT = "data-[hit]:bg-brand/8"
 /** The slices a destination test found, each with whether a winning rule takes the destination through it. */
 type Hit = ReadonlyMap<string, boolean>
 
-/** What the page hears of an expanded list's draft: how to drop it while it holds one, else null. */
-export type HoldDraft = (id: ListId, discard: (() => void) | null) => void
+/** How to discard or resume this particular row when several editors are open. */
+export type HeldDraft = { discard: () => void; resume: (e: Event) => void }
+export type HoldDraft = (id: ListId, draft: HeldDraft | null) => void
 
 /** A form's draft as the page hears it, each render: held while dirty, released once clean or gone. */
 function useHeld(id: ListId, form: { dirty: boolean; discard: () => void }, saving: boolean, hold: HoldDraft) {
   /* A draft whose Save is out is the write's now, not the draft's to drop; a rename or a delete out leaves it the reader's. */
-  useEffect(() => { hold(id, form.dirty && !saving ? form.discard : null) })
+  const { onFocus, resume } = useEditorFocus()
+  useEffect(() => { hold(id, form.dirty && !saving ? { discard: form.discard, resume } : null) })
   useEffect(() => () => hold(id, null), [id, hold])
+  return onFocus
 }
 
 /* ───── a pasted list's entries ───── */
@@ -89,7 +93,7 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
   const form = useForm(textForm(list, text))
   /* Its own Save out, not the control's rename or delete. */
   const saving = form.phase === "out" && form.way === "save"
-  useHeld(list.id, form, saving, hold)
+  const onFocus = useHeld(list.id, form, saving, hold)
   const draft = form.shown.text
   const entries = draft === null ? null : countEntries(draft)
   const refused = form.refusal !== null ? refusalWords(form.refusal) : null
@@ -100,7 +104,7 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
     else form.press()
   }
   return (
-    <div data-slot="entries" className="flex min-w-0 flex-col gap-2" data-control={actions.list(list.id).control}>
+    <div data-slot="entries" onFocus={onFocus} className="flex min-w-0 flex-col gap-2" data-control={actions.list(list.id).control}>
       <Field className="gap-1.5">
         <div className="flex items-baseline justify-between gap-2">
           <FieldLabel htmlFor={`${id}-text`}>{t("lists.entries")}</FieldLabel>
@@ -202,7 +206,7 @@ function FeedSource({ feed, hold }: { feed: FeedView; hold: HoldDraft }) {
   const form = useForm(feedForm(feed))
   /* Its own Save out, not the control's rename or delete. */
   const saving = form.phase === "out" && form.way === "save"
-  useHeld(feed.id, form, saving, hold)
+  const onFocus = useHeld(feed.id, form, saving, hold)
   const draft = form.shown
   const refusedAt = (field: keyof FeedDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
   const url = checkUrl(draft.url ?? "")
@@ -214,7 +218,7 @@ function FeedSource({ feed, hold }: { feed: FeedView; hold: HoldDraft }) {
     else form.press()
   }
   return (
-    <div data-slot="feed-source" className="flex min-w-0 flex-col gap-2" data-control={actions.list(feed.id).control}>
+    <div data-slot="feed-source" onFocus={onFocus} className="flex min-w-0 flex-col gap-2" data-control={actions.list(feed.id).control}>
       <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-3">
         <div className="min-w-0 flex-1 basis-64">
           <FeedUrlField id={id} feed={feed} value={draft.url} disabled={saving} refused={refusedAt("url")} onType={(next) => form.edit({ url: next })} onKeep={() => form.edit({}, ["url"])} />
@@ -256,7 +260,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
       {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>{t("lists.pinnedMatchesFor")}</TestNote>}
       <div className="flex min-w-0 items-center gap-2">
         <SearchField value={search} onValueChange={setSearch} label={t("lists.searchTags")} placeholder={t("lists.searchTagsPlaceholder")} className="min-w-0 flex-1" />
-        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{t("server.shownOf", { shown: count(found.length), total: tp("count.tag", tags.length, { count: count(tags.length) }) })}</Quiet>}
+        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{tp("count.tagShownOf", tags.length, { shown: count(found.length), count: count(tags.length) })}</Quiet>}
       </div>
       {catalog.state === "failed" ? (
         <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><ReadFailed place="empty" {...catalog} /></div>

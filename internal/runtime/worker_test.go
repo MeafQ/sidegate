@@ -123,7 +123,7 @@ func TestALiveOutboundIsntRemovedWhileItWaits(t *testing.T) {
 	})}
 	server := testServer(t, vlessHop(t, "root", "198.51.100.1", ""))
 	want := corePlan{Waiting: map[domain.ServerRef]domain.Server{waiting: server}}
-	steps, err := passOn(x).hotApply(context.Background(), want, coreObservation{inbounds: []string{probeTag}, outbounds: []string{outboundTag(waiting), "o.gone"}}, false)
+	steps, err := passOn(x).hotApply(context.Background(), want, coreObservation{inbounds: []string{probeTag}, outbounds: []string{blockTag, directTag, outboundTag(waiting), "o.gone"}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func upgradedCore(t *testing.T, plan Plan, pinned string, restartAt int) *Worker
 		t.Fatal(err)
 	}
 	guardedKernel(t, plan)
-	outbounds, inbounds := []string{blockTag, directTag}, listeners("slot1", false)
+	outbounds, inbounds := []string{blockTag, directTag}, listeners("slot1", listenMode{})
 	for ref := range plan.servers {
 		outbounds = append(outbounds, outboundTag(ref))
 	}
@@ -245,7 +245,7 @@ fi`, 0)
 	goals <- plan
 	for limit := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		config, _ := os.ReadFile(w.core.configPath)
-		if strings.Contains(string(config), listeners("slot1", false)[0]) {
+		if strings.Contains(string(config), listeners("slot1", listenMode{})[0]) {
 			break
 		}
 		if time.Now().After(limit) {
@@ -334,7 +334,7 @@ fi`, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(config), listeners("slot1", false)[0]) || !strings.Contains(string(config), outboundTag(prior)) {
+	if !strings.Contains(string(config), listeners("slot1", listenMode{})[0]) || !strings.Contains(string(config), outboundTag(prior)) {
 		t.Fatalf("the config a restart loads doesn't serve slot1 on its accepted Prior:\n%s", config)
 	}
 	if strings.Contains(string(config), "next-key") {
@@ -974,7 +974,7 @@ type openingRig struct {
 
 func newOpeningRig(t *testing.T) *openingRig {
 	t.Helper()
-	core := newInboundCore(t, probeRulePlan(t), append(listeners("slot1", false), probeTag)...)
+	core := newInboundCore(t, probeRulePlan(t), append(listeners("slot1", listenMode{}), probeTag)...)
 	r := &openingRig{t: t, worker: core.daemon(), core: core, goals: make(chan Plan, 1),
 		servers: map[domain.ServerRef]domain.Server{testRef("srv"): testServer(t, vlessHop(t, "root", "198.51.100.1", ""))}}
 	t.Cleanup(r.worker.core.reads.Wait)

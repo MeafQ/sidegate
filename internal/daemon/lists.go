@@ -480,7 +480,7 @@ func (c *controller) applyListRead(ctx context.Context, res listResult) error {
 		}
 		return nil
 	}
-	if wanFailure(res.read) && !c.evidence.wan.upThroughout(c.listQueue.Since(id)) {
+	if wanFailure(res.read) && !c.evidence.wan.UpThroughout(c.listQueue.Since(id)) {
 		if !f.Paused {
 			c.listQueue.Set(id, now.Add(time.Minute))
 		}

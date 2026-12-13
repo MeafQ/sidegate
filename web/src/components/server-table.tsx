@@ -262,7 +262,7 @@ const sourceName = (sources: readonly SourceView[], id: string) => sources.find(
 const draw = (facet: Facet, value: string, { sources }: Pick<Row, "sources">, wordsClassName?: string, titled = true) =>
   facet.values && <Drawn facet={facet.key} drawing={facet.values.draw(value, { sources, ticked: null })} wordsClassName={wordsClassName} titled={titled} />
 
-/** The box: a server's tick in the group, saved at once (`TickBox`). It says nothing of membership, which the rows' dimming does. Its
+/** The box shows the draft selection. A row dims when the combined filters leave that server out. Its
  * 44px coarse hit area fits the row, which is as tall under a finger. */
 function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: ServerView; box: RowBox; tick: (s: ServerView) => void }) {
   return <TickBox ticked={ticked} waits={waits} aria-label={t("server.selectLabel", { name: server.label })} data-control={control} onToggle={() => tick(server)} />

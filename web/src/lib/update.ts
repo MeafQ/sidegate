@@ -1,4 +1,5 @@
 /* The updater as About draws it, pure: what stands after the version, from the daemon's one view. */
+import { above } from "../../shared/version.ts"
 import { t } from "./i18n.ts"
 import type { CheckFailure, UpdateOutcome, UpdateReason, UpdateView } from "./schema.ts"
 import { REFUSAL_WORDS } from "./troubles.ts"
@@ -40,16 +41,6 @@ export const OUTCOME_WORDS: Record<Exclude<UpdateOutcome, "landed" | "failed">, 
  * `interrupted`: what it switched is still to be put back, or the put-back release is still to say it answers, so the view is read
  * on. `recovery`: neither release for sure, and the fix is over SSH. `untidy`: the new release runs, and a later step failed. */
 export type Ended = { readonly kind: "failed" | "interrupted" | "recovery" | "untidy"; readonly words: string }
-
-/** A release's three numbers, or null for a build that is none. */
-const numbers = (version: string) => /^v(\d+)\.(\d+)\.(\d+)$/.exec(version)?.slice(1).map(Number) ?? null
-
-function above(a: string, b: string): boolean {
-  const [x, y] = [numbers(a), numbers(b)]
-  if (x === null || y === null) return false
-  const at = x.findIndex((n, i) => n !== y[i])
-  return at >= 0 && (x[at] as number) > (y[at] as number)
-}
 
 function endOf(last: NonNullable<UpdateView["last"]>): Ended | null {
   switch (last.outcome) {

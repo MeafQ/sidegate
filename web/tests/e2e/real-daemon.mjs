@@ -15,7 +15,7 @@ export async function startRealDaemon({ port, dist, base }) {
   const built = spawnSync("go", ["test", "-c", "-o", binary, "./internal/daemon"], { cwd: REPO, stdio: "inherit" })
   if (built.status !== 0) throw new Error("the daemon's test binary didn't build")
   const child = spawn(binary, ["-test.run", "^TestPageDaemon$", "-test.timeout", "0"], {
-    env: { ...process.env, PAGE_DAEMON_PORT: String(port), PAGE_DAEMON_DIST: dist, PAGE_DAEMON_BASE: base },
+    env: { ...process.env, TMPDIR: dir, PAGE_DAEMON_PORT: String(port), PAGE_DAEMON_DIST: dist, PAGE_DAEMON_BASE: base },
     stdio: ["ignore", "pipe", "inherit"],
   })
   await new Promise((resolve, reject) => {

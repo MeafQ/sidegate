@@ -9,6 +9,44 @@ import {
 
 servePage()
 
+test("a group UniFi OS will return to warns before removing its last server and clears the warning on repair", async () => {
+  const group = groupView("mine", 1, { name: "Management", members: rule([], [], "ticked"), ticked: ["l-ams"] }, [{ kind: "gatewayRevert" }])
+  daemon.set({ groups: new Map([["mine", group]]) })
+  const { page, close } = await open("groups/mine", { width: 390 })
+  try {
+    const warning = page.getByText(/UniFi OS uses this group/)
+    await boxOf(page, "Amsterdam").click()
+    await warning.waitFor()
+    assert.equal(requests("PUT", "api/groups/mine").length, 0)
+    await showOthers(page)
+    await boxOf(page, "Frankfurt").click()
+    await warning.waitFor({ state: "hidden" })
+    assert.ok(await saveButton(page).isEnabled())
+  } finally {
+    await close()
+  }
+})
+
+test("a gateway group waits for its filter preview before saving the last member away", async () => {
+  const group = groupView("mine", 1, { name: "Management", members: rule(["aurora"], [], "ticked"), ticked: ["l-ams"] }, [{ kind: "gateway" }])
+  daemon.set({ groups: new Map([["mine", group]]) })
+  const { page, close } = await open("")
+  const { promise, resolve } = Promise.withResolvers()
+  try {
+    await page.route("**/api/groups/preview", async (r) => { await promise; await r.continue() })
+    await page.goto(daemon.url + "groups/mine")
+    await boxOf(page, "Amsterdam").click()
+    await page.getByText(/Checking servers…/).waitFor()
+    assert.ok(await saveButton(page).isDisabled())
+    resolve()
+    await page.getByText(/Saving leaves it without a server/).waitFor()
+    assert.ok(await saveButton(page).isEnabled())
+  } finally {
+    resolve()
+    await close()
+  }
+})
+
 describe("a new group's draft", () => {
   /** What the group writes sent: creates and replaces, not the previews. */
   const groupPuts = () => daemon.log().filter((r) => r.method === "PUT" && /\/api\/groups\/[^/]+$/.test(r.path))
@@ -583,7 +621,7 @@ describe("a group's ticks", () => {
     }
   })
 
-  test("17. a tick with no box condition saves at once and changes no lit row, the count among them, and no Save; Selected in the Selection header dims every unticked row and shows Save; after Save the members are the ticked servers the rule matches, and with Not selected the unticked ones; no click moves a row", async () => {
+  test("17. membership and filters preview together, keep their rows in place and reach the daemon in a single Save", async () => {
     daemon.set({ groups: new Map([["eu", groupView("eu", 1, { name: "Europe", members: rule([], ["DE", "NL"]) })]]) })
     const { page, close } = await open("groups/eu")
     try {
@@ -598,11 +636,12 @@ describe("a group's ticks", () => {
       const before = await order()
       assert.deepEqual(await looks(), { Frankfurt: "false lit/lit", Amsterdam: "false lit/lit", Paris: "false lit/dim" })
       await boxOf(page, "Frankfurt").click()
-      await until(() => JSON.stringify(daemon.group("eu").ticked) === '["l-fra"]', "the tick stored by the daemon at once")
+      assert.deepEqual(daemon.group("eu").ticked, [], "the selection is still local")
       await boxOf(page, "Paris").click()
-      await until(() => JSON.stringify(daemon.group("eu").ticked) === '["l-fra","l-par"]', "a tick on a row the rule leaves out stored too")
+      assert.deepEqual(daemon.group("eu").ticked, [], "the selection is still local")
       assert.deepEqual(await looks(), { Frankfurt: "true lit/lit", Amsterdam: "false lit/lit", Paris: "true lit/dim" }, "ticks change no lit row")
-      assert.equal(await saveBar(page).count(), 0, "a tick shows no Save or Discard")
+      await saveBar(page).waitFor()
+      assert.equal(requests("PUT", "api/groups/eu").length, 0)
       assert.equal((await tableOf(page)).count, "2 servers", "nor the count")
       assert.equal(daemon.group("eu").revision, 1, "a tick keeps the rule's revision")
 
@@ -616,6 +655,10 @@ describe("a group's ticks", () => {
       assert.deepEqual(await order(), before, "neither a tick nor an unsaved filter moves a row")
       await saveButton(page).click()
       await saveBar(page).waitFor({ state: "hidden" })
+      const writes = requests("PUT", "api/groups/eu")
+      assert.equal(writes.length, 1)
+      const sent = JSON.parse(writes[0].body)
+      assert.deepEqual([sent.ticked, sent.members.box, daemon.group("eu").revision], [["l-fra", "l-par"], "ticked", 2])
       assert.deepEqual([daemon.group("eu").members.box, daemon.group("eu").resolved], ["ticked", ["l-fra"]], "the ticked servers the other conditions match")
 
       const box = await openFilter(page, "Selection")
@@ -630,8 +673,8 @@ describe("a group's ticks", () => {
 
       await boxOf(page, "Amsterdam").click()
       await until(async () => (await looks()).Amsterdam === "true lit/dim", "under a box condition a tick changes who is in at once")
-      assert.equal(await saveBar(page).count(), 0, "still with no Save")
-      assert.deepEqual(daemon.group("eu").resolved, [], "and the daemon's members follow")
+      await saveBar(page).waitFor()
+      assert.deepEqual(daemon.group("eu").resolved, ["l-ams"], "the live membership is unchanged until Save")
       await page.waitForTimeout(300)
       assert.deepEqual(await order(), saved, "a tick that changes who is in moves no row")
     } finally {
@@ -639,7 +682,7 @@ describe("a group's ticks", () => {
     }
   })
 
-  test("17. a tick stays across a reload and a refresh of its source, a new server comes in unticked, and an untick saves at once", async () => {
+  test("17. a tick stays across a reload and a refresh of its source, a new server comes in unticked, and an untick waits for Save", async () => {
     daemon.set({ groups: new Map([["all", groupView("all", 1, { name: "All Aurora", members: rule(["aurora"], [], "unticked"), ticked: ["l-fra"] })]]) })
     const { page, close } = await open("groups/all")
     try {
@@ -654,28 +697,29 @@ describe("a group's ticks", () => {
       assert.ok(await tickedOf(page, "Frankfurt"), "and the ticked one stays ticked")
       await boxOf(page, "Frankfurt").click()
       await until(async () => !(await tickedOf(page, "Frankfurt")) && !(await dimmed(page, "Frankfurt")), "an untick puts it back")
-      await until(() => daemon.group("all").ticked.length === 0, "stored at once")
-      assert.equal(await saveBar(page).count(), 0, "with no Save")
+      assert.deepEqual(daemon.group("all").ticked, ["l-fra"])
+      await saveButton(page).click()
+      await saveBar(page).waitFor({ state: "hidden" })
+      assert.deepEqual(daemon.group("all").ticked, [])
     } finally {
       await close()
     }
   })
 
-  /** Each tick request the daemon has had for `server` in `group`: what it asked, and its Idempotency-Key. */
-  const tickRequests = (group, server) => requests("PUT", `api/groups/${group}/ticked/${server}`).map((r) => ({ ticked: JSON.parse(r.body).ticked, key: r.idempotencyKey, status: r.status }))
-  const boxOpacity = (page, name) => boxOf(page, name).evaluate((el) => getComputedStyle(el).opacity)
+  /** The state of one server in each Save of the group. */
+  const tickRequests = (group, server) => requests("PUT", `api/groups/${group}`).map((r) => ({ ticked: JSON.parse(r.body).ticked.includes(server), status: r.status }))
   /** A box as it looks: ticked, closed to clicks, busy, and its strength. */
   const boxLooks = (page, name) => boxOf(page, name).evaluate((el) => [el.ariaChecked, el.ariaDisabled, el.ariaBusy, getComputedStyle(el).opacity].map(String).join(" "))
   const SETTLED_TICKED = "true null null 1"
   const SETTLED_UNTICKED = "false null null 1"
   const BUSY_TICKED = "true true true 0.5"
   const tickedGroup = () => daemon.set({ groups: new Map([["all", groupView("all", 1, { name: "All Aurora", members: rule(["aurora"], [], "ticked") })]]) })
-  /** A route that holds `server`'s tick requests in `all` while `hold(n)` says so for the nth, and records each one's key. */
-  const holdTicks = async (page, server, hold) => {
+  /** Intercept each attempt at saving the group and record its key. */
+  const holdSave = async (page, hold) => {
     let release
     const held = new Promise((r) => { release = r })
     const keys = []
-    await page.route(`**/api/groups/all/ticked/${server}`, async (r) => {
+    await page.route("**/api/groups/all", async (r) => {
       keys.push(r.request().headers()["idempotency-key"])
       await hold(keys.length, r, held)
     })
@@ -691,6 +735,7 @@ describe("a group's ticks", () => {
       let failed = 0
       await page.route("**/api/state", (r) => { failed++; return r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ kind: "unavailable", reason: "unavailable", message: "State busy." }) }) })
       await boxOf(page, "Amsterdam").click()
+      await saveButton(page).click()
       await until(() => daemon.group("all").ticked.includes("l-ams"), "the tick stored")
       await until(() => failed > 0, "a read of the state after it, failing")
       await page.waitForTimeout(1500)
@@ -706,19 +751,21 @@ describe("a group's ticks", () => {
     }
   })
 
-  test("17. a click on a busy box sends nothing: three quick clicks with the first unanswered send one tick, and the box shows it until it settles", async () => {
+  test("17. a click on a busy box cannot change the selection while the group is being saved", async () => {
     tickedGroup()
     const { page, close } = await open("groups/all")
     try {
       await rowOf(page, "Amsterdam").waitFor()
-      const { release } = await holdTicks(page, "l-ams", async (n, r, held) => { if (n === 1) await held; await r.continue() })
+      const { release } = await holdSave(page, async (n, r, held) => { if (n === 1) await held; await r.continue() })
       await boxOf(page, "Amsterdam").click()
+      await saveButton(page).click()
       for (let i = 0; i < 2; i++) await boxOf(page, "Amsterdam").click({ force: true })
       assert.equal(await boxLooks(page, "Amsterdam"), "true true null 1", "the first click shown, closed to clicks")
       release()
       await until(async () => (await boxLooks(page, "Amsterdam")) === SETTLED_TICKED, "the answer and the read after it settle the box")
       assert.deepEqual(tickRequests("all", "l-ams").map((r) => r.ticked), [true], "the clicks on the busy box sent nothing")
       await boxOf(page, "Amsterdam").click()
+      await saveButton(page).click()
       await until(() => daemon.group("all").ticked.length === 0, "a click on the settled box unticks")
       assert.deepEqual(tickRequests("all", "l-ams").map((r) => r.ticked), [true, false])
       await until(async () => (await boxLooks(page, "Amsterdam")) === SETTLED_UNTICKED, "and settles")
@@ -734,13 +781,15 @@ describe("a group's ticks", () => {
     try {
       await rowOf(a.page, "Amsterdam").waitFor()
       await rowOf(b.page, "Amsterdam").waitFor()
-      const { release } = await holdTicks(a.page, "l-ams", async (n, r, held) => { const response = await r.fetch(); await held; await r.fulfill({ response }).catch(() => {}) })
+      const { release } = await holdSave(a.page, async (n, r, held) => { const response = await r.fetch(); await held; await r.fulfill({ response }).catch(() => {}) })
       await boxOf(a.page, "Amsterdam").click()
+      await saveButton(a.page).click()
       await until(() => daemon.group("all").ticked.includes("l-ams"), "A's tick stored, its answer held")
       await boxOf(a.page, "Amsterdam").click({ force: true })
       assert.ok(await tickedOf(a.page, "Amsterdam"), "A's untick on its busy box is not taken")
       await until(async () => tickedOf(b.page, "Amsterdam"), "B sees the tick")
       await boxOf(b.page, "Amsterdam").click()
+      await saveButton(b.page).click()
       await until(() => daemon.group("all").ticked.length === 0, "B's untick stored")
       await boxOf(a.page, "Amsterdam").click({ force: true })
       assert.ok(await tickedOf(a.page, "Amsterdam"), "A's busy box took neither click")
@@ -749,9 +798,10 @@ describe("a group's ticks", () => {
       release()
       await until(async () => (await boxLooks(a.page, "Amsterdam")) === SETTLED_UNTICKED, "A's box settles on what the daemon holds")
       /* Past a second unanswered A's tick goes again under its key, which the daemon answers from its record and doesn't apply. */
-      const applied = requests("PUT", "api/groups/all/ticked/l-ams").filter((r) => !r.replayed).map((r) => JSON.parse(r.body).ticked)
+      const applied = requests("PUT", "api/groups/all").filter((r) => !r.replayed).map((r) => JSON.parse(r.body).ticked.includes("l-ams"))
       assert.deepEqual(applied, [true, false], "A's tick and B's untick, and nothing more")
       await boxOf(a.page, "Amsterdam").click()
+      await saveButton(a.page).click()
       await until(() => daemon.group("all").ticked.includes("l-ams"), "a click on A's settled box ticks")
     } finally {
       await a.close()
@@ -764,8 +814,9 @@ describe("a group's ticks", () => {
     const { page, close } = await open("groups/all", { clock: true })
     try {
       await rowOf(page, "Amsterdam").waitFor()
-      const { keys, release } = await holdTicks(page, "l-ams", async (n, r, held) => { if (n <= 2) await held; await r.continue().catch(() => {}) })
+      const { keys, release } = await holdSave(page, async (n, r, held) => { if (n <= 2) await held; await r.continue().catch(() => {}) })
       await boxOf(page, "Amsterdam").click()
+      await saveButton(page).click()
       await until(async () => (await boxOf(page, "Amsterdam").getAttribute("aria-busy")) === "true", "busy a second")
       await nav(page).getByRole("link", { name: /All servers/ }).click()
       await boxOf(page, "Amsterdam").waitFor({ state: "hidden" })
@@ -781,6 +832,7 @@ describe("a group's ticks", () => {
       const ticks = keys.length
       assert.deepEqual([...new Set(keys)], [keys[0]], "under its key")
       await boxOf(page, "Amsterdam").click()
+      await saveButton(page).click()
       await until(async () => (await boxLooks(page, "Amsterdam")) === SETTLED_UNTICKED, "an untick settles")
       await page.clock.fastForward(30_000)
       await page.waitForTimeout(500)
@@ -790,82 +842,85 @@ describe("a group's ticks", () => {
     }
   })
 
-  test("17. a tick the daemon hasn't answered keeps no other box waiting, and after a second its box stands at half strength and busy until the answer", async () => {
+  test("one group Save holds the whole selection and retries the same body and key after a 503 and a dropped response", async () => {
     tickedGroup()
     const { page, close } = await open("groups/all")
     try {
       await rowOf(page, "Amsterdam").waitFor()
-      let release
-      const held = new Promise((r) => { release = r })
-      await page.route("**/api/groups/all/ticked/l-ams", async (r) => { await held; await r.continue().catch(() => {}) })
-      await boxOf(page, "Amsterdam").click()
+      const bodies = []
+      const { keys, release } = await holdSave(page, async (n, r, held) => {
+        bodies.push(r.request().postData())
+        if (n === 1) return r.fulfill({ status: 503, body: "Busy" })
+        if (n === 2) return r.abort("connectionreset")
+        await held
+        await r.continue().catch(() => {})
+      })
       await boxOf(page, "Paris").click()
-      await until(() => daemon.group("all").ticked.includes("l-par"), "Paris stored while Amsterdam waits")
-      await until(async () => (await boxOf(page, "Amsterdam").getAttribute("aria-busy")) === "true", "a second unanswered marks the box busy")
-      assert.deepEqual([await tickedOf(page, "Amsterdam"), await boxOpacity(page, "Amsterdam")], [true, "0.5"], "the click it waits on, at half strength")
-      assert.deepEqual([await boxOf(page, "Paris").getAttribute("aria-busy"), await boxOpacity(page, "Paris")], [null, "1"], "the stored one at full strength")
-      assert.equal(await toast(page, "").count(), 0, "waiting says nothing")
+      await boxOf(page, "Amsterdam").click()
+      assert.equal(keys.length, 0)
+      await saveButton(page).click()
+      await until(async () => (await boxLooks(page, "Amsterdam")) === BUSY_TICKED && (await boxLooks(page, "Paris")) === BUSY_TICKED, "both busy after the failure")
+      assert.deepEqual(daemon.group("all").ticked, [])
       release()
-      await until(async () => (await boxOf(page, "Amsterdam").getAttribute("aria-busy")) === null, "the answer ends the wait")
-      assert.deepEqual([daemon.group("all").ticked, await boxOpacity(page, "Amsterdam")], [["l-ams", "l-par"], "1"])
+      await saveBar(page).waitFor({ state: "hidden" })
+      assert.deepEqual(daemon.group("all").ticked, ["l-ams", "l-par"])
+      assert.equal(daemon.group("all").revision, 2)
+      assert.ok(keys.length >= 3 && keys[0] && keys.every((key) => key === keys[0]))
+      assert.equal(new Set(bodies).size, 1)
+      assert.equal(await toast(page, "").count(), 0)
     } finally {
       await close()
     }
   })
 
-  test("17. a tick answered only after the tab's rule edit was saved keeps both the tick and the rule", async () => {
-    daemon.set({ groups: new Map([["all", groupView("all", 1, { name: "All Aurora", members: rule(["aurora"]) })]]) })
-    const { page, close } = await open("groups/all")
+  test("Retry keeps a later untick, even when it restores the pre-Save selection", async () => {
+    tickedGroup()
+    const { page, close } = await open("groups/all", { clock: true })
     try {
-      await rowOf(page, "Amsterdam").waitFor()
-      await (await openFilter(page, "Selection")).getByRole("radio", { name: /^Selected/ }).click()
-      await page.keyboard.press("Escape")
-      await saveBar(page).waitFor()
-      let release
-      const held = new Promise((r) => { release = r })
-      let answered = false
-      await page.route("**/api/groups/all/ticked/l-ams", async (r) => { const response = await r.fetch(); await held; await r.fulfill({ response }); answered = true })
+      let down = true
+      const { keys } = await holdSave(page, async (_, r) => down ? r.abort() : r.continue())
       await boxOf(page, "Amsterdam").click()
-      await until(() => daemon.group("all").ticked.includes("l-ams"), "the daemon stored the tick, its answer held")
+      await saveButton(page).click()
+      await page.clock.fastForward(31_000)
+      const bar = page.locator("[data-slot=draft-bar]")
+      await bar.getByText("Request timed out", { exact: true }).waitFor()
+      await until(() => boxOf(page, "Amsterdam").isEnabled(), "the read settles")
+      await boxOf(page, "Amsterdam").click()
+      assert.equal(await tickedOf(page, "Amsterdam"), false)
+      down = false
+      await bar.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.group("all").ticked.includes("l-ams"), "the original Save lands")
+      await until(() => saveButton(page).isEnabled(), "the new draft can be saved")
+      assert.ok(keys.length > 1 && keys[0] && keys.every((key) => key === keys[0]))
+      assert.equal(await tickedOf(page, "Amsterdam"), false)
       await saveButton(page).click()
       await saveBar(page).waitFor({ state: "hidden" })
-      release()
-      await until(() => answered, "the tick's answer, older than the rule")
-      await page.waitForTimeout(500)
-      const g = daemon.group("all")
-      assert.deepEqual([g.revision, g.members.box, g.ticked, g.resolved], [2, "ticked", ["l-ams"], ["l-ams"]], "the daemon holds both")
-      assert.equal(await saveBar(page).count(), 0, "the page still shows the rule saved")
-      assert.equal((await tableOf(page)).chips[0], "☑ Selected")
-      await showOthers(page)
-      assert.ok((await tickedOf(page, "Amsterdam")) && !(await dimmed(page, "Amsterdam")) && (await dimmed(page, "Paris")), "and the tick under it")
-      assert.equal(await page.getByRole("alert").count(), 0, "with no conflict")
-    } finally {
-      await close()
-    }
+      assert.deepEqual(daemon.group("all").ticked, [])
+      assert.notEqual(keys.at(-1), keys[0])
+    } finally { await close() }
   })
 
-  test("17. a tick answered with a 503, or whose connection drops, goes again under its key and settles with no toast", async () => {
+  test("a stale selection cannot silently replace another tab's membership", async () => {
     tickedGroup()
-    const { page, close } = await open("groups/all")
+    const a = await open("groups/all")
+    const b = await open("groups/all")
     try {
-      await rowOf(page, "Amsterdam").waitFor()
-      let go
-      const later = new Promise((r) => { go = r })
-      const unavailable = await holdTicks(page, "l-ams", async (n, r) => n === 1
-        ? r.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ kind: "unavailable", reason: "unavailable", message: "Daemon busy." }) })
-        : later.then(() => r.continue().catch(() => {})))
-      const dropped = await holdTicks(page, "l-par", async (n, r) => (n === 1 ? r.abort("connectionreset") : later.then(() => r.continue().catch(() => {}))))
-      await boxOf(page, "Amsterdam").click()
-      await boxOf(page, "Paris").click()
-      await until(async () => (await boxLooks(page, "Amsterdam")) === BUSY_TICKED && (await boxLooks(page, "Paris")) === BUSY_TICKED, "both busy after their failures")
-      assert.deepEqual(daemon.group("all").ticked, [], "nothing stored yet")
-      go()
-      await until(async () => (await boxLooks(page, "Amsterdam")) === SETTLED_TICKED && (await boxLooks(page, "Paris")) === SETTLED_TICKED, "both sent again, stored and settled")
-      assert.deepEqual(daemon.group("all").ticked, ["l-ams", "l-par"])
-      for (const { keys } of [unavailable, dropped]) assert.ok(keys.length >= 2 && keys.every((key) => key === keys[0]), "each sent again under its key")
-      assert.equal(await toast(page, "").count(), 0, "with no toast")
+      await boxOf(a.page, "Amsterdam").click()
+      await boxOf(b.page, "Paris").click()
+      await saveButton(b.page).click()
+      await saveBar(b.page).waitFor({ state: "hidden" })
+      assert.deepEqual(daemon.group("all").ticked, ["l-par"])
+      await until(() => requests("GET", "api/state").length >= 4, "both tabs reread the saved group")
+      await saveButton(a.page).click()
+      await until(() => requests("PUT", "api/groups/all").some((r) => r.status === 412), "the first draft keeps its original revision")
+      assert.deepEqual(daemon.group("all").ticked, ["l-par"])
+      await saveBar(a.page).waitFor()
+      assert.ok(await tickedOf(a.page, "Amsterdam"), "the draft is kept on conflict")
+      await saveBar(a.page).getByRole("button", { name: "Discard" }).click()
+      await until(async () => (await tickedOf(a.page, "Paris")), "Discard reveals the current membership")
     } finally {
-      await close()
+      await a.close()
+      await b.close()
     }
   })
 
@@ -874,17 +929,18 @@ describe("a group's ticks", () => {
     const { page, close } = await open("groups/all", { clock: true })
     try {
       await rowOf(page, "Amsterdam").waitFor()
-      const { keys } = await holdTicks(page, "l-ams", async (n, r) => {
+      const { keys } = await holdSave(page, async (n, r) => {
         if (n > 1) return r.fulfill({ status: 401, contentType: "text/html", body: "<html>Unauthorized</html>" })
         await r.fetch()
         await r.abort("connectionreset")
       })
       await page.route("**/api/state", (r) => r.fulfill({ status: 401, contentType: "text/html", body: "<html>Unauthorized</html>" }))
       await boxOf(page, "Amsterdam").click()
+      await saveButton(page).click()
       await until(() => daemon.group("all").ticked.includes("l-ams"), "the first attempt stored the tick, its answer lost")
-      const said = toast(page, "Amsterdam")
+      const said = toast(page, "All Aurora")
       await said.waitFor()
-      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "Amsterdam session expired Sign in", "UniFi refused the resend")
+      assert.equal((await said.innerText()).replace(/\s+/g, " ").trim(), "All Aurora session expired Sign in", "UniFi refused the resend")
       assert.ok(keys.length >= 2 && keys.every((key) => key === keys[0]), "the resend went under its key")
       await page.waitForTimeout(500)
       assert.equal(await boxLooks(page, "Amsterdam"), BUSY_TICKED, "the box keeps what was sent, which the daemon holds, while every read is refused")
@@ -909,6 +965,7 @@ describe("a group's ticks", () => {
       let hanging = true
       await page.route("**/api/state", (r) => (hanging ? new Promise(() => {}) : r.continue().catch(() => {})))
       await boxOf(page, "Amsterdam").click()
+      await saveButton(page).click()
       await until(() => tickRequests("all", "l-ams").some((r) => r.status === 200), "the tick answered yes")
       await context.setOffline(true)
       hanging = false

@@ -24,6 +24,9 @@
     "networkEstablished": false,
     "errorCode": null
   },
+  "ingress": {
+    "kind": "vpnClient"
+  },
   "unifi": {
     "name": "Source",
     "interface": "pxa3",

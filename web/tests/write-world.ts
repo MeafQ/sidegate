@@ -1,7 +1,7 @@
 /* The table's and the random runs' world: the page's real store and actions, loaded as Vite builds them, against a
  * model daemon that keeps keys and revisions as API.md says, a model query cache, and node's mock timers. */
 import { mock } from "node:test"
-import type { GatewayInput, GroupId, LineageId, MatchSourceInput, RouteInput, SettingsView, SlotEdit, SlotId, SourceId, View } from "../src/lib/schema.ts"
+import type { GatewayInput, LineageId, MatchSourceInput, RouteInput, SettingsView, SlotEdit, SlotId, SourceId, View } from "../src/lib/schema.ts"
 import type { Action, Answer, ControlKey, PressHow, ReadData, ReadEvent, ReadName, Toast, Write, Writes, WritesIo } from "../src/lib/write.ts"
 
 /** api.ts's, which node's own TypeScript can't read. */
@@ -10,7 +10,6 @@ type SlotWay = "tile" | "sheet" | "repoint" | "delete"
 type Actions = {
   slot: (id: SlotId) => Action<SlotEdit, unknown, SlotWay>
   deleteSlot: (id: SlotId) => Action<void, unknown, SlotWay>
-  tick: (group: GroupId, server: LineageId) => Action<{ ticked: boolean }, unknown>
   refresh: (id: SourceId) => Action<{ userAgent?: string }, unknown>
   settings: Action<Record<string, unknown>, unknown>
   source: (id: SourceId) => Action<Record<string, unknown>, unknown>
@@ -76,7 +75,7 @@ export class ModelDaemon {
       return { kind: "yes", revision: ++this.revision, body: {} }
     }
     /* Turning the Gateway services exit off ends it: its next Turn on is a create, a making of its own. */
-    if (write.path === "api/gateway" && (JSON.parse(write.bytes ?? "{}") as { enabled?: boolean }).enabled === false) {
+    if (write.path === "api/slots/gateway" && (JSON.parse(write.bytes ?? "{}") as { enabled?: boolean }).enabled === false) {
       this.items.delete(write.path)
       return { kind: "yes", revision: ++this.revision, body: {} }
     }
@@ -99,9 +98,10 @@ export class ModelDaemon {
     }
     /* The sources as the page's view lists them, each made when its stored value's addedAt says. */
     const sources = [...this.items].filter(([path]) => /^api\/sources\/[^/]+$/.test(path)).map(([path, item]) => ({ id: path.slice("api/sources/".length), addedAt: item.value.addedAt ?? null }))
-    /* The Gateway services exit as the view has it: on while stored, made when its stored value's createdAt says. */
-    const gateway = this.items.get("api/gateway")
-    return { revision: this.revision, items: Object.fromEntries(this.items), sources, gateway: gateway ? { enabled: true, createdAt: gateway.value.createdAt ?? "" } : { enabled: false } } as unknown as View
+    /* The Gateway services exit as the view has it: its slot while stored, made when its stored value's createdAt says. */
+    const gateway = this.items.get("api/slots/gateway")
+    const slots = gateway ? [{ id: "gateway", ingress: { kind: "gateway", scope: gateway.value.scope }, createdAt: gateway.value.createdAt ?? "" }] : []
+    return { revision: this.revision, items: Object.fromEntries(this.items), sources, slots, host: { hostname: "gateway", available: {}, osStatus: "inactive", interfaces: [] } } as unknown as View
   }
 }
 
@@ -138,6 +138,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
   let order = 0
   const dismissed: ControlKey[] = []
   const asked: ReadName[] = []
+  const staled: (readonly unknown[])[] = []
   const listeners = new Set<(event: ReadEvent) => void>()
   const cache: Record<ReadName, ReadData | undefined> = { state: firstRead ? undefined : daemon.view("state"), settings: daemon.view("settings") }
   let keys = 0
@@ -175,6 +176,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
         asked.push(read)
         if (running[read] === null || cache[read] !== undefined) begin(read)
       },
+      stale: (keys) => { staled.push(...keys) },
     },
     say: (toast, act) => { said.push({ toast, act, order: ++order }) },
     dismiss: (id) => { dismissed.push(id) },
@@ -186,7 +188,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
   if (firstRead) begin("state")
 
   return {
-    daemon, writes, sent, said, dismissed, asked, flush,
+    daemon, writes, sent, said, dismissed, asked, staled, flush,
     get signedIn() { return signedIn },
     press<B>(action: Action<B, unknown>, pressed: B, how: PressHow<B> = { what: "EU" }) { return writes.press(action, pressed, how) },
     /** Moves mock time on, firing the store's timers on the way. */

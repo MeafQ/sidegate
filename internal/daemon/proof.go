@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"sidegate/internal/durable"
 )
 
 // ProofPath is the root-only file that holds what the nginx hook sends as ProofHeader.
@@ -40,7 +42,7 @@ func ensureProof(dataDir string) ([]byte, error) {
 		return nil, err
 	}
 	proof := []byte(base64.RawURLEncoding.EncodeToString(raw))
-	return proof, WriteFileAtomic(ProofPath(dataDir), proof, 0o600)
+	return proof, durable.WriteFileAtomic(ProofPath(dataDir), proof, 0o600)
 }
 
 func readProof(dataDir string) ([]byte, error) {

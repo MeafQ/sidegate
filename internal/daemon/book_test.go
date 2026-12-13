@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -148,7 +149,7 @@ func TestThePageReadsTheRecordAndTheGroupsOrder(t *testing.T) {
 	electA(t, r)
 	outageOfA(t, r, "a")
 	r.c.publish(r.clock)
-	page, err := r.app.Servers(context.Background(), PageQuery{})
+	page, err := r.app.Servers(PageQuery{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,7 +420,7 @@ func TestASlownessMoveAndItsIncidentCommitTogether(t *testing.T) {
 		for _, s := range []*domain.Signal{&a, &b} {
 			s.Purpose, s.Campaign, s.Round = domain.Confirmation, c.ID, c.Round
 		}
-		r.c.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: r.clock}, Signals: []domain.Signal{a, b}})
+		r.c.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: r.clock}, Signals: []domain.Signal{a, b}})
 		if round == 0 {
 			r.settle()
 			continue

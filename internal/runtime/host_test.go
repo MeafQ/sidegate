@@ -73,6 +73,7 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 		},
 		mangleOutput: {
 			"-A sidegate-output -m addrtype --dst-type LOCAL -j RETURN",
+			"-A sidegate-output -o br+ -j RETURN",
 			"-A sidegate-output -d 0.0.0.0/8 -j RETURN",
 			"-A sidegate-output -d 10.0.0.0/8 -j RETURN",
 			"-A sidegate-output -d 100.64.0.0/10 -j RETURN",

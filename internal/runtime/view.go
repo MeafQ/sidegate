@@ -69,7 +69,7 @@ type (
 
 // A slot not listening on exactly its own inbounds serves nothing.
 func (l inboundList) rulesOut(slot domain.SlotID, s slotShown) bool {
-	return !coreObservation{inbounds: l}.listening(slot, s.sniffs)
+	return !coreObservation{inbounds: l}.listening(slot, s.mode)
 }
 
 // A Selection whose served tag isn't a live outbound fails closed.

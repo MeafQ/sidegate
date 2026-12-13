@@ -2,10 +2,12 @@ import { z } from "zod"
 import { httpStatus } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { refusalWords } from "@/lib/troubles"
+import { keys } from "@/lib/keys"
+import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
   ChangeEvent, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
-  type CheckForUpdates, type GatewayInput, type GroupCreate, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
+  type UpdatePreferences, type GatewayEdit, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -30,30 +32,34 @@ export interface Api {
   checkForUpdate(auto: boolean): Promise<UpdateView>
   /** One press of Update, sent once: what became of it is read from api/update. */
   update(confirmed: { version: string; restartsCore: boolean }): Promise<UpdateView>
-  /** One press of Restart UniFi OS, sent once: what became of it is read from the view's `gateway.osStatus`. */
+  /** One press of Restart UniFi OS, sent once: what became of it is read from the view's `host.osStatus`. */
   restartGatewayOs(): Promise<unknown>
   /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
-   * 401 or 403 (stopping retries until `reconnect`), and `resync` after a reconnect, when changes may have been missed. Returns
-   * `close`, the unsubscribe, and `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs. */
-  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }): { close: () => void; reconnect: () => void }
+   * 401 or 403 (stopping retries until `reconnect` or `wake`), and `resync` after a reconnect, when changes may have been missed.
+   * Returns `close`, the unsubscribe; `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs;
+   * and `wake`, for the page shown again, which tries a stream that is down now and leaves one open or opening be. */
+  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }): { close: () => void; reconnect: () => void; wake: () => void }
 }
 
 /** `login`: a 401 or 403 that names no kind, so the login stopped the request: UniFi's in front of the daemon, or the
  * daemon's own check that nginx vouched for one. */
 export type ApiErrorKind = "validation" | "staleRevision" | "unsupported" | "capacity" | "referenced" | "conflict" | "unavailable" | "retryable" | "csrf" | "login" | "network" | "mismatch" | "unknown"
 
-/** A failed read or preview. A daemon refusal names its `reason`, and a refused pattern its `detail`; anything else has neither. */
+/** A failed read or preview. A daemon refusal names its `reason`, and a refused pattern its `detail`; anything else has neither.
+ * A `network` failure is `timedOut` when the request's own limit ended it, and otherwise came back with no answer at all. */
 export class ApiError extends Error {
   readonly status: number
   readonly kind: ApiErrorKind
   readonly reason: string | null
   readonly detail: string | null
-  constructor({ status, kind, message, reason = null, detail = null }: { status: number; kind: ApiErrorKind; message: string; reason?: string | null; detail?: string | null }) {
+  readonly timedOut: boolean
+  constructor({ status, kind, message, reason = null, detail = null, timedOut = false }: { status: number; kind: ApiErrorKind; message: string; reason?: string | null; detail?: string | null; timedOut?: boolean }) {
     super(message)
     this.status = status
     this.kind = kind
     this.reason = reason
     this.detail = detail
+    this.timedOut = timedOut
   }
 }
 
@@ -80,7 +86,7 @@ const listFetches = (pressed: MatchSourceInput) => (pressed.kind === "feed" && p
 /** A reason the page doesn't know, or none, is worded by the message. */
 const ErrorBody = z.object({
   kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional(),
-  existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(),
+  existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(), confirmation: z.string().optional(),
   ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), fault: EntryFault.optional(), ref: SliceRef.optional(),
 })
 const KINDS: readonly ApiErrorKind[] = ["validation", "staleRevision", "unsupported", "capacity", "referenced", "conflict", "unavailable", "retryable", "csrf"]
@@ -119,12 +125,13 @@ function answerOf(res: Response, text: string, schema: z.ZodType<unknown>): Answ
   if (revision === null) return { kind: "unknown", status: res.status }
   const stored = res.status === 412 ? daemon.data.revision ?? etagRevision(res) : null
   if (stored !== null) return { kind: "conflict", revision, stored }
-  const { existingSourceId, existingName, ruleIndex, entryIndex, entry, fault, ref } = daemon.data
+  const { existingSourceId, existingName, ruleIndex, entryIndex, entry, fault, ref, confirmation, usedBy } = daemon.data
   const pinned = ruleIndex === undefined ? undefined : { ruleIndex, ...(entryIndex === undefined ? {} : { entryIndex }), ...(entry === undefined ? {} : { entry }), ...(fault === undefined ? {} : { fault }), ...(ref === undefined ? {} : { ref }) }
   return {
     kind: "refused", revision, status: res.status, code: kind, reason, detail: daemon.data.detail ?? null, message,
     ...(existingSourceId === undefined ? {} : { existing: { sourceId: existingSourceId, name: existingName ?? "" } }),
     ...(pinned === undefined ? {} : { pinned }),
+    ...(reason === "replacementImpact" && confirmation ? { replacement: { confirmation, usedBy: usedBy ?? [] } } : {}),
   }
 }
 
@@ -157,7 +164,7 @@ function liveApi(): Api & {
 
   async function call(method: string, path: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal): Promise<Response> {
     try {
-      const res = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin", signal })
+      const res = await transport().fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal })
       heard(res)
       return res
     } catch {
@@ -218,7 +225,7 @@ function liveApi(): Api & {
     if (write.precondition?.kind === "create") headers["If-None-Match"] = "*"
     if (write.precondition?.kind === "replace") headers["If-Match"] = `"${write.precondition.revision}"`
     try {
-      const res = await fetch(BASE + write.path, { method: write.method, headers, body: write.bytes ?? undefined, credentials: "same-origin", signal })
+      const res = await transport().fetch(BASE + write.path, { method: write.method, headers, body: write.bytes ?? undefined, signal })
       heard(res)
       return answerOf(res, await res.text(), schema)
     } catch {
@@ -233,7 +240,7 @@ function liveApi(): Api & {
     try {
       return await send(signal ? AbortSignal.any([signal, limit.signal]) : limit.signal)
     } catch (error) {
-      throw limit.signal.aborted ? new ApiError({ status: 0, kind: "network", message: t("api.noAnswer") }) : error
+      throw limit.signal.aborted ? new ApiError({ status: 0, kind: "network", message: t("api.noAnswer"), timedOut: true }) : error
     } finally {
       clearTimeout(timer)
     }
@@ -263,14 +270,17 @@ function liveApi(): Api & {
     match: (input, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(MatchResponse, "api/match", input, limited), signal),
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
     update: (confirmed) => within(END_MS, (signal) => unkeyed(UpdateView, "api/update", confirmed, signal)),
-    restartGatewayOs: () => within(READ_TIMEOUT_MS, (signal) => unkeyed(z.strictObject({}), "api/gateway/restart-os", undefined, signal)),
+    restartGatewayOs: () => within(READ_TIMEOUT_MS, (signal) => unkeyed(z.strictObject({}), "api/host/restart-os", undefined, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
-     * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure closes the
-     * stream and a new one opens after a wait that doubles to 30 s. The wait starts over only once a connection has
-     * stayed up for 30 s: a feed that opens and drops at once is failing too, and each of its opens costs a resync.
+     * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure ends the
+     * stream and a new one opens: at once after a connection that was up, as a phone's suspended page finds its socket gone, and
+     * then after a wait that doubles from 1 s to 30 s. The wait starts over only once a connection has stayed up for 30 s: a feed
+     * that opens and drops at once is failing too, and each of its opens costs a resync.
      * Any connection that follows a failure, the first included, resyncs, since changes may have gone by unseen. */
     events({ change, lost, signedOut, resync }) {
-      let source: EventSource | undefined
+      /** The feed, and whether it is up; null once it failed or was closed. */
+      let source: { close(): void } | null = null
+      let up = false
       let retry: ReturnType<typeof setTimeout> | undefined
       let healthy: ReturnType<typeof setTimeout> | undefined
       let probe: AbortController | undefined
@@ -283,7 +293,7 @@ function liveApi(): Api & {
         probe = ac
         const timer = setTimeout(() => ac.abort(), READ_TIMEOUT_MS)
         try {
-          const res = await fetch(BASE + "api/session", { headers: { Accept: "application/json" }, signal: ac.signal })
+          const res = await transport().fetch(BASE + "api/session", { method: "GET", headers: { Accept: "application/json" }, signal: ac.signal })
           if (closed || ac.signal.aborted) return "aborted"
           if (res.status === 401 || res.status === 403) return res.status
           return res.ok ? "ok" : "down"
@@ -295,33 +305,64 @@ function liveApi(): Api & {
         }
       }
       const connect = () => {
-        const current = new EventSource(BASE + "api/events")
+        up = false
+        const current = transport().events(BASE + "api/events", {
+          open: () => {
+            up = true
+            authLost = false
+            if (failures > 0) resync()
+            healthy = setTimeout(() => { failures = 0 }, 30_000)
+          },
+          message: (frame) => {
+            let data: unknown = null
+            try { data = JSON.parse(frame) } catch { /* a malformed frame is dropped, as an unknown one is */ }
+            const parsed = ChangeEvent.safeParse(data)
+            if (parsed.success) change(parsed.data)
+          },
+          error: () => {
+            if (source === current) source = null
+            lost()
+            clearTimeout(healthy)
+            if (failures++ === 0) connect()
+            else retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** (failures - 2)))
+            const active = source
+            void probeAuth().then((status) => {
+              if (closed || source !== active) return
+              if (status === 401 || status === 403) {
+                authLost = true
+                clearTimeout(retry)
+                stop()
+                signedOut(status)
+              }
+            })
+          },
+        })
         source = current
-        current.onopen = () => {
-          authLost = false
-          if (failures > 0) resync()
-          healthy = setTimeout(() => { failures = 0 }, 30_000)
-        }
-        current.onmessage = (message) => {
-          let data: unknown = null
-          try { data = JSON.parse(message.data) } catch { /* a malformed frame is dropped, as an unknown one is */ }
-          const parsed = ChangeEvent.safeParse(data)
-          if (parsed.success) change(parsed.data)
-        }
-        current.onerror = () => {
-          lost()
-          clearTimeout(healthy)
-          current.close()
-          retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** failures++))
+      }
+      const stop = () => {
+        source?.close()
+        source = null
+      }
+      /** Tries now a stream that is down, signed out or waiting out its backoff; one open or opening stays as it is. */
+      const wake = () => {
+        if (closed) return
+        if (authLost) {
           void probeAuth().then((status) => {
-            if (closed || source !== current) return
-            if (status === 401 || status === 403) {
-              authLost = true
-              clearTimeout(retry)
+            if (closed || !authLost) return
+            if (status === "ok") {
+              authLost = false
+              failures = Math.max(failures, 1)
+              connect()
+            } else if (status === 401 || status === 403) {
               signedOut(status)
             }
           })
+          return
         }
+        if (source !== null) return
+        clearTimeout(retry)
+        probe?.abort()
+        connect()
       }
       connect()
       return {
@@ -330,28 +371,13 @@ function liveApi(): Api & {
           clearTimeout(retry)
           clearTimeout(healthy)
           probe?.abort()
-          source?.close()
+          stop()
         },
         reconnect: () => {
-          if (authLost) {
-            void probeAuth().then((status) => {
-              if (closed || !authLost) return
-              if (status === "ok") {
-                authLost = false
-                failures = Math.max(failures, 1)
-                connect()
-              } else if (status === 401 || status === 403) {
-                signedOut(status)
-              }
-            })
-            return
-          }
-          if (source?.readyState === EventSource.OPEN) return resync()
-          if (source?.readyState === EventSource.CONNECTING) return
-          clearTimeout(retry)
-          probe?.abort()
-          connect()
+          if (!authLost && source !== null && up) return resync()
+          wake()
         },
+        wake,
       }
     },
   }
@@ -379,22 +405,22 @@ const sourceMade = (id: SourceId) => (data: ReadData) => {
   const source = (data as View).sources.find((s) => s.id === id)
   return source === undefined ? null : (source.addedAt ?? "")
 }
-/** Which making of the Gateway services exit the view lists: each Turn on makes it anew, and Turn off ends it, with what was held
- * for it. */
-const gatewayMade = (data: ReadData) => {
-  const gateway = (data as View).gateway
-  return gateway.enabled ? gateway.createdAt : null
-}
+/** Which making of the Gateway services exit the view lists, its slot at the id `gateway`: each Turn on makes it anew, and Turn off
+ * ends it, with what was held for it. */
+const gatewayMade = (data: ReadData) => (data as View).slots.find((slot) => slot.ingress.kind === "gateway")?.createdAt ?? null
 
-/** The ways into a slot's one write: its tile, a delete dialog's blocker row, and Delete. */
-const SLOT_WAYS = ["tile", "repoint", "delete"] as const
+/** The Gateway services exit's address, reserved among the slots': its writes alone go there. */
+const GATEWAY_PATH = "api/slots/gateway"
+
+/** The ways into a slot's one write: its tile, a delete dialog's blocker row, a listener's settings, and Delete. */
+const SLOT_WAYS = ["tile", "repoint", "settings", "delete"] as const
 export type SlotWay = (typeof SLOT_WAYS)[number]
 /** The ways into a source's, group's, route's or list's one write: heading rename, Save, delete-dialog repoint, and Delete. */
 const ITEM_WAYS = ["rename", "save", "repoint", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
 /** The ways into the Gateway services exit's one control: its tile's Exit, a delete dialog's blocker row, turning it on, an app's box,
- * Re-apply, and Turn off. */
-const GATEWAY_WAYS = ["tile", "repoint", "create", "scope", "reapply", "off"] as const
+ * Re-apply, Turn off, and the UniFi OS trial's strip across pages. */
+const GATEWAY_WAYS = ["tile", "repoint", "create", "scope", "reapply", "off", "trial"] as const
 export type GatewayWay = (typeof GATEWAY_WAYS)[number]
 /** The ways into one pasted server's write: its editor's Save, and Remove. */
 const SERVER_WAYS = ["save", "remove"] as const
@@ -406,20 +432,21 @@ export type RefreshWay = (typeof REFRESH_WAYS)[number]
 /** Every write the page makes, by control. Two actions on one control share its key, so a source's save and its delete
  * can't both be out. Components press these through use-write.ts and never send them themselves. */
 export const actions = {
-  /** A slot's edit, one arm of SlotEdit as it is sent: a rename, an Exit for good or for a while, a Keep or a Revert now. A create
-   * is `newSlot`'s, the slot's name and Exit. */
+  /** A slot's edit, one arm of SlotEdit as it is sent: a rename, an Exit for good or for a while, a Keep or a Revert now, or a
+   * listener's settings. A create is `newSlot`'s, the slot's name, Exit and ingress. */
   slot: (id: SlotId): Action<SlotEdit, SlotView, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "PUT", path: `api/slots/${id}`, body: whole, settles: "state", answer: SlotView }),
   deleteSlot: (id: SlotId): Action<void, unknown, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
-  /** The board's one Add: a new slot at an id of its own, on one control so a second Add waits for the first. */
+  /** The board's Add, of a VPN Client, a proxy or a forward: a new slot at an id of its own, on one control so a second Add waits for
+   * the first. */
   newSlot: { control: control("slot:new"), method: "PUT", path: "api/slots", creates: SLOTS, body: whole<SlotInput>, settles: "state", answer: SlotView } satisfies Action<SlotInput, SlotView>,
   /** The Gateway services exit on, its apps, or off: an Exit sent is its own for good, so an app's box leaves it out and keeps a
-   * timed switch. Its PATCH is one SlotEdit but a rename, on the same control. */
-  gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: "api/gateway", creation: gatewayMade, body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,
-  gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: "api/gateway", creation: gatewayMade, body: whole<SlotEdit>, settles: "state", answer: GatewayView } satisfies Action<SlotEdit, GatewayView, GatewayWay>,
+   * timed switch. Its PATCH is one SlotEdit but a rename, or a UniFi OS trial, on the same control. */
+  gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: GATEWAY_PATH, creation: gatewayMade, body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,
+  gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: GATEWAY_PATH, creation: gatewayMade, body: whole<GatewayEdit>, settles: "state", answer: GatewayView } satisfies Action<GatewayEdit, GatewayView, GatewayWay>,
   enableClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/enable`, body: none, settles: "state", answer: accepted }),
   recreateClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/recreate`, body: none, settles: "state", answer: accepted }),
-  /** A stored source's settings and its rename. */
-  source: (id: SourceId): Action<SourceInput, SourceView, ItemWay> => ({ control: control(`source:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/sources/${id}`, creation: sourceMade(id), body: whole, settles: "state", answer: SourceView }),
+  /** A changed subscription URL can take the full 30 s fetch deadline before the write. */
+  source: (id: SourceId): Action<SourceInput, SourceView, ItemWay> => ({ control: control(`source:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/sources/${id}`, creation: sourceMade(id), body: whole, settles: "state", answer: SourceView, endMs: ({ origin }) => origin?.kind === "remote" && origin.url !== null ? LIST_FETCH_MS : END_MS }),
   /** One opening of Add source, on a control of its own apart from the id it adds at, which changes with the request. */
   addSource: (opening: string): Action<SourceInput, SourceView> => ({ control: control(`add:${opening}`), method: "PUT", path: "api/sources", creates: SOURCES, body: whole, settles: "state", answer: SourceView }),
   deleteSource: (id: SourceId): Action<void, unknown, ItemWay> => ({ control: control(`source:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/sources/${id}`, creation: sourceMade(id), body: none, settles: "state", answer: accepted }),
@@ -443,9 +470,9 @@ export const actions = {
   group: (id: GroupId): Action<GroupInput, GroupView, ItemWay> => ({ control: control(`group:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/groups/${id}`, body: whole, settles: "state", answer: GroupView }),
   deleteGroup: (id: GroupId): Action<void, unknown, ItemWay> => ({ control: control(`group:${id}`), ways: ITEM_WAYS, method: "DELETE", path: `api/groups/${id}`, body: none, settles: "state", answer: accepted }),
   /** A new group's Save: its name, rule and ticks in one create, on the control the group keeps once it is stored. */
-  createGroup: (opening: string): Action<GroupCreate, GroupView> => ({ control: control(`new-group:${opening}`), method: "PUT", path: "api/groups", creates: GROUPS, body: whole, settles: "state", answer: GroupView }),
+  createGroup: (opening: string): Action<GroupInput, GroupView> => ({ control: control(`new-group:${opening}`), method: "PUT", path: "api/groups", creates: GROUPS, body: whole, settles: "state", answer: GroupView }),
   /** Save as group: a new group at once, on one control so a second waits for the first. */
-  newGroup: { control: control("group:new"), method: "PUT", path: "api/groups", creates: GROUPS, body: whole<GroupCreate>, settles: "state", answer: GroupView } satisfies Action<GroupCreate, GroupView>,
+  newGroup: { control: control("group:new"), method: "PUT", path: "api/groups", creates: GROUPS, body: whole<GroupInput>, settles: "state", answer: GroupView } satisfies Action<GroupInput, GroupView>,
   /** A stored route's one document: its name, rules and default, in one write under one If-Match. A save that newly refers to a bundle's
    * tag not loaded yet reads it first, so it waits LIST_FETCH_MS. */
   route: (id: RouteId): Action<RouteInput, RouteView, ItemWay> => ({ control: control(`route:${id}`), ways: ITEM_WAYS, method: "PUT", path: `api/routes/${id}`, body: whole, settles: "state", answer: RouteView, endMs: () => LIST_FETCH_MS }),
@@ -457,16 +484,15 @@ export const actions = {
   /** One opening of Add list: pasted text, or a feed's URL the daemon reads before it lands, at an id the daemon makes. */
   addList: (opening: string): Action<MatchSourceInput, MatchSourceView> => ({ control: control(`add-list:${opening}`), method: "PUT", path: "api/lists", body: whole, settles: "state", answer: MatchSourceView, endMs: listFetches }),
   refreshList: (id: ListId): Action<void, unknown> => ({ control: control(`refresh-list:${id}`), method: "POST", path: `api/lists/${id}/refresh`, body: none, settles: "state", answer: accepted }),
-  tick: (group: GroupId, server: LineageId): Action<{ ticked: boolean }, GroupView> => ({
-    control: control(`tick:${group}:${server}`), method: "PUT", path: `api/groups/${group}/ticked/${server}`, body: ({ ticked }) => ({ ticked }), settles: "state", answer: GroupView,
-  }),
   settings: { control: control("settings"), method: "PUT", path: "api/settings", body: whole, settles: "settings", answer: SettingsView } satisfies Action<Settings, SettingsView>,
-  /** About's box: the update check on or off, at once, apart from Retention's Save. */
-  checkForUpdates: { control: control("check-for-updates"), method: "PUT", path: "api/settings/check-for-updates", body: whole<CheckForUpdates>, settles: "settings", answer: SettingsView } satisfies Action<CheckForUpdates, SettingsView>,
+  updatePreferences: { control: control("update-preferences"), method: "PUT", path: "api/settings/updates", body: whole<UpdatePreferences>, settles: "settings", answer: SettingsView } satisfies Action<UpdatePreferences, SettingsView>,
   /** A key for UniFi, tried on UniFi before it is stored. The key is the body alone and never comes back. */
   unifiKey: { control: control("unifi:key"), method: "PUT", path: "api/unifi/key", body: (key) => ({ key }), settles: "state", answer: accepted } satisfies Action<string, unknown>,
-  /** A Test: its answer is the result, and it changes nothing to read. */
-  probe: (id: LineageId): Action<void, ProbeResult> => ({ control: control(`probe:${id}`), method: "POST", path: `api/servers/${id}/probe`, body: none, settles: "none", answer: ProbeResult }),
+  /** A Test: its answer is the result, which the daemon has put in the server's record by then, so the servers and the charts are
+   * read again. */
+  probe: (id: LineageId): Action<void, ProbeResult> => ({
+    control: control(`probe:${id}`), method: "POST", path: `api/servers/${id}/probe`, body: none, settles: "none", stales: [keys.servers, ["analytics"]], answer: ProbeResult,
+  }),
 } as const
 
 /** What the page says beside its writes, each under a control of its own: a press of Update, a press of Check, and the release that

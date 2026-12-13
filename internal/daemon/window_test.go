@@ -23,11 +23,7 @@ func manyServers(n int, ping func(i int) int) map[string]int {
 // planned is the servers the runtime plan holds now.
 func (r *rig) planned() []domain.ServerRef {
 	r.t.Helper()
-	plan, _, err := r.c.desired()
-	if err != nil {
-		r.t.Fatal(err)
-	}
-	return plan.Servers()
+	return r.desired().Servers()
 }
 
 // largePool is a slot on a group of n servers, none of them probed.
@@ -69,15 +65,15 @@ func TestALargePoolIsDiscoveredThroughABoundedWindow(t *testing.T) {
 		t.Fatalf("%d servers may be used, want all %d", got, n)
 	}
 	l.stride = 200 * time.Millisecond
-	last, turned, changes, peak := l.r.c.planKey, l.r.c.window.turned, 0, 0
+	last, turned, changes, peak := l.r.c.state.runtimeGeneration, l.r.c.window.turned, 0, 0
 	l.onStep = func() {
 		servers := l.r.planned()
 		peak = max(peak, len(servers))
 		if current, serving := l.r.c.state.slots["eu"].Selection.Server(); serving && !slices.Contains(servers, current) {
 			t.Fatalf("the plan dropped %s, which the slot is on", current.Lineage)
 		}
-		if l.r.c.planKey != last {
-			last, changes = l.r.c.planKey, changes+1
+		if sent := l.r.c.state.runtimeGeneration; sent != last {
+			last, changes = sent, changes+1
 		}
 		if at := l.r.c.window.turned; !at.Equal(turned) {
 			if gap := at.Sub(turned); gap < rotateEvery {
@@ -190,7 +186,7 @@ func TestAServerThePlanNeedsIsAlwaysMounted(t *testing.T) {
 		want(what, ids...)
 		for range 20 {
 			r.clock = r.clock.Add(rotateEvery)
-			r.wan.read(domain.WANUp, r.clock, r.clock)
+			r.wan.Observe(domain.WANUp, r.clock, r.clock)
 			r.c.evidence.wan = r.wan
 			r.settle()
 			want(what+", later", ids...)
@@ -254,7 +250,7 @@ func TestATestOfAServerOutsideTheWindowGetsItsRoute(t *testing.T) {
 	}
 	b := newRoundBench(t)
 	reply := make(chan domain.Signal, 1)
-	b.s.manual(b.ctx, &b.wg, manualProbe{Server: outside, Reply: reply}, make(chan domain.Signal, 1))
+	b.s.manual(b.ctx, &b.wg, manualProbe{Server: outside, Reply: reply}, make(chan testAnswer, 1))
 	out := make(chan signalFrame, 1)
 	b.s.emit(out, nil)
 	r.c.ingest(<-out)
@@ -356,11 +352,11 @@ func TestAWindowWithNothingDueHoldsStill(t *testing.T) {
 	}
 	r.reportApplied("eu")
 	r.settle()
-	key := r.c.planKey
+	generation := r.c.state.runtimeGeneration
 	for i := range 60 {
 		r.clock = r.clock.Add(10 * time.Second)
 		r.frame(domain.WANUp, r.probe(string(r.server("eu")), domain.Succeeded, 50+i%9))
-		if r.c.planKey != key {
+		if r.c.state.runtimeGeneration != generation {
 			t.Fatalf("the plan changed %s in, with no check due", time.Duration(i+1)*10*time.Second)
 		}
 	}

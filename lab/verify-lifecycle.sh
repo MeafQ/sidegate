@@ -62,6 +62,7 @@ step contract
 step configure
 step connect
 step status
+step lose_command
 reboot_vm
 step booted
 step page

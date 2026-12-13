@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/durable"
 	"sidegate/internal/fetch"
 	gateway "sidegate/internal/runtime"
 )
@@ -243,7 +244,7 @@ func writeExits(runDir string, refs []domain.ServerRef) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(filepath.Join(runDir, exitsFile), append(data, '\n'), 0o600)
+	return durable.WriteFileAtomic(filepath.Join(runDir, exitsFile), append(data, '\n'), 0o600)
 }
 
 // readExits is the exits exits.json under runDir names, and none when it is missing or anything in it

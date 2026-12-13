@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 // Probe and comparison cadence constants (see docs/architecture.md).
 const (
-	heartbeatServing  = 60 * time.Second // The serving server, flowing or idle: bytes moving don't prove a new connection would succeed.
 	heartbeatSuspect  = 10 * time.Second // The serving server while a suspicion is raised on it.
 	heartbeatClosed   = 5 * time.Second  // Often enough that a flicker can't hide between samples.
 	heartbeatSweep    = 20 * time.Second // What else a closed slot could use, as often as the workers allow.
@@ -112,7 +112,7 @@ func serveBeat(e *evaluation, s *schedule) {
 	if !serving {
 		return
 	}
-	every := heartbeatServing
+	every := policy.ServingHeartbeat
 	switch {
 	case e.looking():
 		every = heartbeatClosed
@@ -138,7 +138,7 @@ func (e *evaluation) suspicious() bool {
 	if e.ev.book.records[current.Lineage].standing() == failing || e.ev.doubted(e.lineageOf(current)) {
 		return true
 	}
-	return e.ev.wan.up() && e.slowness() && !e.now.Before(e.memory.SlowQuietUntil) && e.slowOnce(current)
+	return e.ev.wan.Up() && e.slowness() && !e.now.Before(e.memory.SlowQuietUntil) && e.slowOnce(current)
 }
 
 func search(e *evaluation, s *schedule) {
@@ -202,7 +202,7 @@ func (e *evaluation) sweepClock() {
 	for _, l := range e.pool.members {
 		from = latest(from, e.ev.book.passedAt(l.ID, e.ev.book.records[l.ID]))
 	}
-	if e.ev.wan.up() {
+	if e.ev.wan.Up() {
 		from = latest(from, e.ev.wan.UpSince)
 	}
 	if from.After(e.now) {

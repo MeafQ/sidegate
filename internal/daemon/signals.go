@@ -20,6 +20,7 @@ import (
 	"sidegate/internal/domain"
 	"sidegate/internal/metrics"
 	"sidegate/internal/netdiag"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -53,16 +54,15 @@ const (
 	passiveEvery         = 5 * time.Second
 	passiveRecord        = time.Minute
 	baselineReuse        = 2 * time.Second
-	proofOfWAN           = 5 * time.Second      // A proxied success this recent proves the WAN whatever the baseline says.
-	blockedProofOfWAN    = 2 * heartbeatServing // Once the baselines are blocked, a proxied success that came while they were vouches this long.
-	baselineBodyCap      = 4 << 10              // What of a baseline's answer is read for its expected text.
-	baselineRecordEvery  = time.Minute          // A baseline's time to answer goes to metrics.db at most this often.
-	improveCapacity      = 1                    // Improvement rounds at once. The failure lane has no such bound.
-	counterStreak        = 3                    // Samples of uplink without downlink before suspicion, 15 s at 5 s each.
-	testRouteWait        = 15 * time.Second     // How long a Test waits for the route the core is given for it.
-	rivalRouteWait       = 10 * time.Second     // How long a comparison waits for the routes of all its rivals.
-	failureRouteWait     = 3 * time.Second      // How long a failure's round waits for them, so a widened round asks every corner it named.
-	discoverySpare       = 2                    // Workers first checks leave to UDP checks and checks of servers already probed.
+
+	baselineBodyCap     = 4 << 10          // What of a baseline's answer is read for its expected text.
+	baselineRecordEvery = time.Minute      // A baseline's time to answer goes to metrics.db at most this often.
+	improveCapacity     = 1                // Improvement rounds at once. The failure lane has no such bound.
+	counterStreak       = 3                // Samples of uplink without downlink before suspicion, 15 s at 5 s each.
+	testRouteWait       = 15 * time.Second // How long a Test waits for the route the core is given for it.
+	rivalRouteWait      = 10 * time.Second // How long a comparison waits for the routes of all its rivals.
+	failureRouteWait    = 3 * time.Second  // How long a failure's round waits for them, so a widened round asks every corner it named.
+	discoverySpare      = 2                // Workers first checks leave to UDP checks and checks of servers already probed.
 )
 
 // observationPlan is what signals may measure, published whole by the controller.
@@ -79,6 +79,7 @@ type observationPlan struct {
 	Ranking    domain.TargetID // Where a new loop starts ranking: where the last process ranked. A running loop's judge owns it.
 	Budget     probeBudget
 	Rounds     []roundRequest                          // The rounds that should exist now, one per running campaign.
+	UDPRecheck map[domain.ServerRef]time.Time          // After an attributed failure, one earlier check at this time.
 	UDPEvery   time.Duration                           // How often each server in Serving has its UDP checked. Zero checks nothing.
 	UDPRivals  map[domain.ServerRef][]domain.ServerRef // Who a serving server's failed UDP check is weighed against.
 }
@@ -106,18 +107,25 @@ func (q roundRequest) servers() []domain.ServerRef {
 type signalFrame struct {
 	Sequence      uint64
 	Signals       []domain.Signal
-	WAN           wanBelief
+	WAN           policy.WAN
 	Gap           bool
 	Ranking       domain.TargetID    // Empty before the loop has its first plan.
 	LineBusyUntil time.Time          // Until when the line counts as full: lineBusyLatch past the last telemetry whose total through our outbounds was past lineGuard.
 	Tests         []domain.ServerRef // Servers a Test waits on or runs on, each of which needs a route until it answers.
 	Probing       []domain.ServerRef // Servers a probe is in flight to, each of which needs its route until it answers.
+	Answers       []testAnswer       // Tests among Signals whose callers the controller answers once it has published their records.
 }
 
 // manualProbe is one owner-requested probe, answered on reply, capacity 1.
 type manualProbe struct {
 	Server domain.ServerRef
 	Reply  chan domain.Signal
+}
+
+// testAnswer is a Test's result and the caller waiting on it.
+type testAnswer struct {
+	Signal domain.Signal
+	Reply  chan<- domain.Signal
 }
 
 // waitingTest is a Test whose server has no route yet.
@@ -175,7 +183,7 @@ type signalLoop struct {
 	routes     map[domain.ServerRef]gateway.ProbeRoute
 	sequence   uint64
 	gap        bool
-	wan        wanBelief
+	wan        policy.WAN
 	nextBeat   map[domain.ServerRef]time.Time
 	targetTurn map[domain.ServerRef]int
 	// The ranking target is the one site whose pings compare like with like.
@@ -195,10 +203,10 @@ type signalLoop struct {
 	passive       map[domain.ServerRef]*passiveWindow
 	logOffset     int64
 	checked       map[domain.ServerRef]time.Time // When each check due in the plan started, until the plan wants one due after it.
-	nextUDP       map[domain.ServerRef]time.Time
-	udpPassed     map[domain.ServerRef]time.Time // When each server whose newest UDP check passed passed it.
-	udpAsk        map[domain.ServerRef]bool      // Rivals owed one UDP check now, for a failure that waits on them.
-	udpHeld       map[domain.ServerRef]heldUDP   // A serving server's failed check, until its rivals answer.
+	nextUDP       map[domain.ServerRef]udpSchedule
+	udpLatest     map[domain.ServerRef]udpObservation
+	udpAsk        map[domain.ServerRef]bool    // Rivals owed one UDP check now, for a failure that waits on them.
+	udpHeld       map[domain.ServerRef]heldUDP // A serving server's failed check, until its rivals answer.
 	udpTurn       int
 	waiting       []waitingTest
 	tests         map[domain.ServerRef]int // Tests waiting or running, by server.
@@ -290,7 +298,7 @@ func newSignalLoop(sink *metrics.Writer, baselines []probeTarget, warnLog string
 		routeStops: map[domain.ServerRef]routeStop{}, started: map[roundKey]bool{},
 		lanes:    [pathCount]roundLane{failurePath: {capacity: math.MaxInt}, improvePath: {capacity: improveCapacity}},
 		counters: map[domain.ServerRef]*counterWindow{}, sockets: map[uint32]socketMark{}, passive: map[domain.ServerRef]*passiveWindow{},
-		nextUDP: map[domain.ServerRef]time.Time{}, udpPassed: map[domain.ServerRef]time.Time{}, checked: map[domain.ServerRef]time.Time{},
+		nextUDP: map[domain.ServerRef]udpSchedule{}, udpLatest: map[domain.ServerRef]udpObservation{}, checked: map[domain.ServerRef]time.Time{},
 		udpAsk: map[domain.ServerRef]bool{}, udpHeld: map[domain.ServerRef]heldUDP{}, tests: map[domain.ServerRef]int{}, probing: map[domain.ServerRef]int{},
 	}
 }
@@ -312,7 +320,7 @@ func (s *signalLoop) run(ctx context.Context, plans <-chan observationPlan,
 	baseline := time.NewTicker(baselineEvery)
 	defer baseline.Stop()
 	results := make(chan domain.Signal, 16)
-	manuals := make(chan domain.Signal, 4)
+	manuals := make(chan testAnswer) // Unbuffered, so a Test this loop never takes answers its caller itself.
 	rounds := make(chan roundDone, 4)
 	baselines := make(chan bool, 1)
 	var wg sync.WaitGroup
@@ -344,10 +352,10 @@ func (s *signalLoop) run(ctx context.Context, plans <-chan observationPlan,
 		case m := <-manual:
 			s.manual(ctx, &wg, m, manuals)
 			s.emit(out, nil)
-		case sig := <-manuals:
-			s.tested(sig.Server)
-			s.judgeRanking(sig)
-			s.emit(out, []domain.Signal{sig})
+		case t := <-manuals:
+			s.tested(t.Signal.Server)
+			s.judgeRanking(t.Signal)
+			s.answer(out, t)
 		case t := <-telemetry:
 			s.emit(out, s.counted(t))
 		case sig := <-results:
@@ -398,7 +406,7 @@ func (s *signalLoop) adopt(ctx context.Context, p observationPlan) {
 	if p.Topology.Epoch != s.plan.Topology.Epoch {
 		clear(s.counters)
 		clear(s.sockets)
-		clear(s.udpPassed)
+		clear(s.udpLatest)
 		clear(s.udpAsk)
 		clear(s.udpHeld)
 	}
@@ -422,7 +430,7 @@ func (s *signalLoop) adopt(ctx context.Context, p observationPlan) {
 			delete(s.counters, ref)
 			delete(s.passive, ref)
 			delete(s.nextUDP, ref)
-			delete(s.udpPassed, ref)
+			delete(s.udpLatest, ref)
 			delete(s.udpAsk, ref)
 			delete(s.udpHeld, ref)
 		}
@@ -658,7 +666,7 @@ func (s *signalLoop) pickBeat(now time.Time, closed bool) (domain.ServerRef, boo
 // ahead of the rest on a budget and workers of its own, so a large pool is known in minutes and nothing
 // else is hurried. The rest spend the attempts budget.
 func (s *signalLoop) pickCheck(now time.Time) (domain.ServerRef, bool) {
-	if !s.wan.up() {
+	if !s.wan.Up() {
 		return domain.ServerRef{}, false
 	}
 	b := s.plan.Budget
@@ -849,7 +857,7 @@ func (s *signalLoop) roundTarget(round uint8) probeTarget {
 
 // manual runs a Test, or holds it until its server has a route. Every frame names the servers Tests
 // hold, so the controller gives each a route until its Test answers.
-func (s *signalLoop) manual(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- domain.Signal) {
+func (s *signalLoop) manual(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- testAnswer) {
 	s.tests[m.Server]++
 	if _, ok := s.routes[m.Server]; ok {
 		s.runTest(ctx, wg, m, done)
@@ -861,7 +869,7 @@ func (s *signalLoop) manual(ctx context.Context, wg *sync.WaitGroup, m manualPro
 // startTests runs each waiting Test whose route has come, and answers Unknown to one whose route
 // didn't in time. A missing route says nothing about the server, so that answer reaches no record. It
 // says whether any Test let go of its server.
-func (s *signalLoop) startTests(ctx context.Context, wg *sync.WaitGroup, done chan<- domain.Signal) bool {
+func (s *signalLoop) startTests(ctx context.Context, wg *sync.WaitGroup, done chan<- testAnswer) bool {
 	now, released := s.now(), false
 	s.waiting = slices.DeleteFunc(s.waiting, func(w waitingTest) bool {
 		if _, ok := s.routes[w.probe.Server]; ok {
@@ -885,8 +893,9 @@ func (s *signalLoop) tested(server domain.ServerRef) {
 	}
 }
 
-// runTest answers its caller and tells the controller too, since a Test is a result the record keeps.
-func (s *signalLoop) runTest(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- domain.Signal) {
+// runTest hands its result to the loop, which sends it on to the controller, since a Test is a result
+// the record keeps. A loop that has stopped takes none, so the Test answers its caller itself.
+func (s *signalLoop) runTest(ctx context.Context, wg *sync.WaitGroup, m manualProbe, done chan<- testAnswer) {
 	route := s.routes[m.Server]
 	target := s.nextTarget(m.Server)
 	wg.Add(1)
@@ -894,12 +903,26 @@ func (s *signalLoop) runTest(ctx context.Context, wg *sync.WaitGroup, m manualPr
 		defer wg.Done()
 		sig := s.probe(ctx, route, target, domain.ManualProbe, s.wanAlone)
 		s.sink.Record(sig)
-		m.Reply <- sig
 		select {
-		case done <- sig:
+		case done <- testAnswer{sig, m.Reply}:
 		case <-ctx.Done():
+			m.Reply <- sig
 		}
 	}()
+}
+
+// answer sends a Test's result to the controller, which answers its caller once the published records
+// hold it, so a read right after the answer shows it. An unknown result reaches no record, and a frame
+// the controller is too far behind to take reaches nothing, so either answers its caller here.
+func (s *signalLoop) answer(out chan<- signalFrame, t testAnswer) {
+	if t.Signal.Verdict == domain.Unknown {
+		t.Reply <- t.Signal
+		s.emit(out, []domain.Signal{t.Signal})
+		return
+	}
+	if !s.emit(out, []domain.Signal{t.Signal}, t) {
+		t.Reply <- t.Signal
+	}
 }
 
 // accepted drops results whose route no longer exists: the core restarted or the plan
@@ -931,7 +954,7 @@ func (s *signalLoop) accepted(signals []domain.Signal) []domain.Signal {
 			sig.Verdict, sig.NewConn, sig.Ping, sig.PingSpread, sig.NoReuse = domain.Unknown, nil, nil, nil, false
 		}
 		if sig.Verdict == domain.Succeeded {
-			s.wan.proxied(sig.Stamp.At, s.now(), s.baselinesBlocked())
+			s.wan.Proxied(sig.Stamp.At, s.now(), s.baselinesBlocked())
 		}
 		if sig.Verdict == domain.Failed && s.readDownSince(sig.Stamp.At) {
 			sig.Verdict, sig.WANExcluded = domain.Unknown, true
@@ -943,19 +966,22 @@ func (s *signalLoop) accepted(signals []domain.Signal) []domain.Signal {
 	return out
 }
 
-func (s *signalLoop) emit(out chan<- signalFrame, signals []domain.Signal) {
+// emit sends a frame, and says whether the controller took it.
+func (s *signalLoop) emit(out chan<- signalFrame, signals []domain.Signal, answers ...testAnswer) bool {
 	s.sequence++
 	frame := signalFrame{Sequence: s.sequence, Signals: signals, WAN: s.wan, Gap: s.gap, LineBusyUntil: s.lineBusyUntil(),
-		Tests: slices.SortedFunc(maps.Keys(s.tests), compareRefs), Probing: s.probingNow()}
+		Tests: slices.SortedFunc(maps.Keys(s.tests), compareRefs), Probing: s.probingNow(), Answers: answers}
 	if len(s.plan.Targets) > 0 {
 		frame.Ranking = s.rankingTarget().ID
 	}
 	select {
 	case out <- frame:
 		s.gap, s.probingSent = false, frame.Probing
+		return true
 	default:
 		s.gap = true
 		s.sink.Gap("controller behind")
+		return false
 	}
 }
 
@@ -966,11 +992,11 @@ func (s *signalLoop) probingNow() []domain.ServerRef {
 // judgeWAN folds in a finished baseline. A change is recorded, not every sample.
 func (s *signalLoop) judgeWAN(ok bool) {
 	now := s.now()
-	if !s.wan.judged(ok, now, s.baselinesBlocked()) {
+	if !s.wan.Baseline(ok, now, s.baselinesBlocked()) {
 		return
 	}
 	verdict := domain.Failed
-	if s.wan.up() {
+	if s.wan.Up() {
 		verdict = domain.Succeeded
 	}
 	s.sink.Record(domain.Signal{Stamp: domain.Stamp{At: now}, Kind: domain.WANBaseline, Verdict: verdict})
@@ -1085,7 +1111,7 @@ func (t *targetState) blamed() bool {
 // outage the probe began in. Blocked baselines say nothing of the WAN, so there the probe's own
 // proof stands, as wanAlone takes it.
 func (s *signalLoop) readDownSince(start time.Time) bool {
-	return !s.baselinesBlocked() && s.wan.downSince(start)
+	return !s.baselinesBlocked() && s.wan.DownSince(start)
 }
 
 // wanAlone is what proves the WAN to a probe with no round around it: a baseline or, once the

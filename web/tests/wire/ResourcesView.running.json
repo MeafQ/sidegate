@@ -1,0 +1,24 @@
+{
+  "daemon": {
+    "running": true,
+    "cpuPercent": 1.4,
+    "rssBytes": 37548032,
+    "uptimeSeconds": 18240
+  },
+  "core": {
+    "running": true,
+    "cpuPercent": 0.3,
+    "rssBytes": 28413952,
+    "uptimeSeconds": 18240
+  },
+  "host": {
+    "cpus": 4,
+    "memTotalBytes": 3221225472
+  },
+  "storage": {
+    "stateDbBytes": 5749728,
+    "metricsDbBytes": 1922136,
+    "dataDirBytes": 81920000,
+    "diskFreeBytes": 12456789012
+  }
+}

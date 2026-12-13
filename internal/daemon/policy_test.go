@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 )
 
 var t0 = time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
@@ -61,7 +62,7 @@ type scene struct{ *evidence }
 
 func newScene(wan domain.WANState) *scene {
 	w := &scene{newEvidence("t1", nil)}
-	w.wan, w.epoch = wanBelief{State: wan, At: t0}, "e1"
+	w.wan, w.epoch = policy.WAN{State: wan, At: t0}, "e1"
 	return w
 }
 
@@ -453,62 +454,6 @@ func TestPassiveSuspicionOnlyStartsAConfirmation(t *testing.T) {
 func improvingOn(rival string) policyMemory {
 	return policyMemory{Selection: serving("a"), Campaigns: 1, Campaign: &campaign{ID: "g/1", Path: improvePath, Epoch: "e1",
 		Incumbent: ref("a"), Rivals: []domain.ServerRef{ref(rival)}, Wins: []tally{{}}, Due: t0, Round: 1, Target: "t1"}}
-}
-
-func TestJudgeRound(t *testing.T) {
-	failure := campaign{Path: failurePath}
-	group, server := true, false
-	sig := func(v domain.Verdict, ping, newConn *time.Duration) domain.Signal {
-		return domain.Signal{Verdict: v, Ping: ping, NewConn: newConn}
-	}
-	spreadOf := func(s domain.Signal, spread int) domain.Signal {
-		s.PingSpread = ms(spread)
-		return s
-	}
-	up, down, unknown := domain.Succeeded, domain.Failed, domain.Unknown
-	fast := sig(up, ms(67), ms(300))
-	cases := []struct {
-		name      string
-		c         campaign
-		severe    bool
-		incumbent domain.Signal
-		rivals    []domain.Signal
-		want      roundResult
-	}{
-		{"an unknown incumbent blames no one", failure, group, sig(unknown, nil, nil), []domain.Signal{fast}, roundResult{Inconclusive: true}},
-		{"a failed incumbent loses to a rival that passed", failure, group, sig(down, nil, nil), []domain.Signal{fast}, roundResult{Failed: true, Beat: []bool{true}}},
-		{"a rival with no Ping still wins against a failure", failure, group, sig(down, nil, nil), []domain.Signal{sig(up, nil, nil)}, roundResult{Failed: true, Beat: []bool{true}}},
-		{"everything failing is a failure with no winner", failure, group, sig(down, nil, nil), []domain.Signal{sig(down, nil, nil)}, roundResult{Failed: true, Beat: []bool{false}}},
-		{"a failed incumbent alone is a failure", failure, server, sig(down, nil, nil), nil, roundResult{Failed: true}},
-		{"failed, with only unknown rivals, blames no one", failure, group, sig(down, nil, nil), []domain.Signal{sig(unknown, nil, nil), sig(down, nil, nil)}, roundResult{Inconclusive: true}},
-		{"failed, with one rival passing, doesn't wait for an unknown one", failure, group, sig(down, nil, nil), []domain.Signal{sig(unknown, nil, nil), fast}, roundResult{Failed: true, Beat: []bool{false, true}}},
-
-		{"300 ms added crosses the severe line", failure, group, sig(up, ms(367), ms(1530)), []domain.Signal{fast}, roundResult{Slow: true, Beat: []bool{true}}},
-		{"USA stays against a 67 ms rival, 151 ms apart", failure, group, sig(up, ms(218), ms(894)), []domain.Signal{sig(up, ms(67), ms(333))}, roundResult{Beat: []bool{false}}},
-		{"USA stays with its requests steady", failure, group, spreadOf(sig(up, ms(218), ms(894)), 5), []domain.Signal{spreadOf(sig(up, ms(67), ms(333)), 3)}, roundResult{Beat: []bool{false}}},
-		{"a lost packet shows as spread under a median Ping that looks fine", failure, group, spreadOf(sig(up, ms(104), ms(15)), 207), []domain.Signal{spreadOf(sig(up, ms(1), ms(15)), 1)}, roundResult{Slow: true, Beat: []bool{true}}},
-		{"spread the rival shares says nothing", failure, group, spreadOf(sig(up, ms(104), ms(15)), 207), []domain.Signal{spreadOf(sig(up, ms(104), ms(15)), 207)}, roundResult{Beat: []bool{false}}},
-		{"Ping must clear the rival's whole Ping too", failure, group, sig(up, ms(700), ms(700)), []domain.Signal{sig(up, ms(400), ms(600))}, roundResult{Beat: []bool{false}}},
-		{"loss: a normal Ping over a slow new connection", failure, group, sig(up, ms(70), ms(2000)), []domain.Signal{fast}, roundResult{Slow: true, Beat: []bool{true}}},
-		{"new connection needs its ratio", failure, group, sig(up, ms(70), ms(2000)), []domain.Signal{sig(up, ms(67), ms(900))}, roundResult{Beat: []bool{false}}},
-		{"new connection needs its floor", failure, group, sig(up, ms(70), ms(900)), []domain.Signal{sig(up, ms(67), ms(100))}, roundResult{Beat: []bool{false}}},
-		{"no Ping, but the new-connection arm still reads", failure, group, sig(up, nil, ms(2000)), []domain.Signal{sig(up, nil, ms(300))}, roundResult{Slow: true, Beat: []bool{true}}},
-		{"nothing to compare is inconclusive", failure, group, sig(up, nil, nil), []domain.Signal{sig(up, nil, nil)}, roundResult{Inconclusive: true, Beat: []bool{false}}},
-		{"a passing incumbent over failed rivals is simply alive", failure, group, sig(up, ms(70), ms(300)), []domain.Signal{sig(down, nil, nil)}, roundResult{Beat: []bool{false}}},
-		{"a passing incumbent alone is simply alive", failure, group, sig(up, ms(70), ms(300)), nil, roundResult{}},
-		{"a server Exit counts only failures: slow stays", failure, server, sig(up, ms(900), ms(5000)), []domain.Signal{fast}, roundResult{Beat: []bool{false}}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := judgeRound(c.c, c.incumbent, c.rivals, c.severe)
-			if got.Inconclusive != c.want.Inconclusive || got.Failed != c.want.Failed || got.Slow != c.want.Slow || got.Lost != c.want.Lost {
-				t.Fatalf("got %+v, want %+v", got, c.want)
-			}
-			if !c.want.Inconclusive && len(c.rivals) > 0 && !slices.Equal(got.Beat, c.want.Beat) {
-				t.Fatalf("beat %v, want %v", got.Beat, c.want.Beat)
-			}
-		})
-	}
 }
 
 func TestSlowHeartbeatStartsRoundsOnlyInStablePing(t *testing.T) {
@@ -1407,22 +1352,6 @@ func TestTheNearServersAreTheCurrentOneAndTheTopFewWhileLooking(t *testing.T) {
 	}
 }
 
-// The measured table: Germany 65 to 68 ms, Bulgaria 67, Netherlands 74 to 75, Sweden 100, USA 218.
-func TestGainMarginsOnTheMeasuredTable(t *testing.T) {
-	cases := []struct {
-		mine, theirs int
-		want         bool
-	}{
-		{68, 65, false}, {75, 65, false}, {74, 67, false}, {100, 67, true}, {218, 67, true},
-		{1000, 900, false}, {40, 25, false},
-	}
-	for _, c := range cases {
-		if got := beatsByGain(time.Duration(c.mine)*time.Millisecond, time.Duration(c.theirs)*time.Millisecond); got != c.want {
-			t.Errorf("%d ms against %d ms: %v, want %v", c.mine, c.theirs, got, c.want)
-		}
-	}
-}
-
 // Ranking reads the record's class and then its score, which a heartbeat's new connection doesn't move.
 func TestRankingIsClassThenScore(t *testing.T) {
 	w := newScene(domain.WANUp).healthy("b", 20).healthy("c", 900).probe("a", time.Second, domain.Failed, 0)
@@ -1503,7 +1432,7 @@ func TestARivalUnverifiedBeforeItsRoundCantWinIt(t *testing.T) {
 	w.book.put("b", r, true)
 	e := evaluation{now: t0, who: groupSlot(t), pool: poolOf(lin("a"), lin("b")), memory: policyMemory{Selection: serving("a")}, ev: w.evidence, t: defaultTimings()}
 	d := e.begin(failurePath, suspect{cause: passiveSuspicion}, ref("a"), e.rivals(ref("a"), failurePath))
-	w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: t0}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: t0, Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Check, Verdict: domain.Failed}}})
+	w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: t0}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: t0, Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Check, Verdict: domain.Failed}}})
 	if !unverified(w.book.records["b"]) {
 		t.Fatal("the sixth retry left b on the ladder")
 	}
@@ -1511,7 +1440,7 @@ func TestARivalUnverifiedBeforeItsRoundCantWinIt(t *testing.T) {
 		e.memory = d.Memory
 		c := *e.memory.Campaign
 		e.now = t0.Add(time.Duration(n) * 5 * time.Second)
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: e.now}, Signals: []domain.Signal{
+		w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: e.now}, Signals: []domain.Signal{
 			{Stamp: domain.Stamp{At: e.now, Epoch: "e1"}, Server: ref("a"), Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Verdict: domain.Failed, Campaign: c.ID, Round: c.Round},
 			{Stamp: domain.Stamp{At: e.now, Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Verdict: domain.Succeeded, Campaign: c.ID, Round: c.Round},
 		}})
@@ -1538,7 +1467,7 @@ func TestARivalWhoseLastRetryPassesCanWinItsRound(t *testing.T) {
 		if len(d.Memory.Campaign.Rivals) != 1 {
 			t.Fatalf("after %d failed retries b is not a's rival", spent)
 		}
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: t0.Add(time.Second)}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: t0.Add(time.Second), Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Check, Verdict: domain.Succeeded}}})
+		w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: t0.Add(time.Second)}, Signals: []domain.Signal{{Stamp: domain.Stamp{At: t0.Add(time.Second), Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Check, Verdict: domain.Succeeded}}})
 		if unverified(w.book.records["b"]) {
 			t.Fatalf("a passing retry after %d failed ones made b unverified", spent)
 		}
@@ -1546,7 +1475,7 @@ func TestARivalWhoseLastRetryPassesCanWinItsRound(t *testing.T) {
 			e.memory = d.Memory
 			c := *e.memory.Campaign
 			e.now = t0.Add(time.Duration(n) * 5 * time.Second)
-			w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: e.now}, Signals: []domain.Signal{
+			w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: e.now}, Signals: []domain.Signal{
 				{Stamp: domain.Stamp{At: e.now, Epoch: "e1"}, Server: ref("a"), Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Verdict: domain.Failed, Campaign: c.ID, Round: c.Round},
 				{Stamp: domain.Stamp{At: e.now, Epoch: "e1"}, Server: ref("b"), Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Verdict: domain.Succeeded, Campaign: c.ID, Round: c.Round},
 			}})
@@ -1580,7 +1509,7 @@ func TestAReadyRivalPassingTheDecisiveRoundBeatsARecoveringOne(t *testing.T) {
 		for id, v := range verdicts {
 			signals = append(signals, domain.Signal{Stamp: domain.Stamp{At: e.now, Epoch: "e1"}, Server: ref(id), Kind: domain.ActiveProbe, Purpose: domain.Confirmation, Verdict: v, Campaign: c.ID, Round: c.Round})
 		}
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: e.now}, Signals: signals})
+		w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: e.now}, Signals: signals})
 		d = e.advance(c, ref("a"))
 	}
 	if d.Switch == nil {
@@ -1607,7 +1536,7 @@ func slowRounds(t *testing.T, measured map[string]domain.Signal) decision {
 			s.Stamp, s.Server, s.Kind, s.Purpose, s.Verdict, s.Campaign, s.Round = domain.Stamp{At: e.now, Epoch: "e1"}, ref(id), domain.ActiveProbe, domain.Confirmation, domain.Succeeded, c.ID, c.Round
 			signals = append(signals, s)
 		}
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: e.now}, Signals: signals})
+		w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: e.now}, Signals: signals})
 		d = e.advance(c, ref("a"))
 	}
 	if w.book.records["b"].standing() != recovering || !e.ready(lin("c")) {
@@ -1693,14 +1622,14 @@ func udpCampaign(t *testing.T, w *scene, pool pool) (decision, func(d decision, 
 			s.Stamp, s.Server, s.Kind, s.Purpose, s.Campaign, s.Round = domain.Stamp{At: at, Epoch: "e1"}, ref(id), domain.ActiveProbe, domain.Confirmation, c.ID, c.Round
 			signals = append(signals, s)
 		}
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: at}, Signals: signals})
+		w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: at}, Signals: signals})
 		return decide(at, owner, pool, d.Memory, w.evidence, tm)
 	}
 	slow := func(d decision, at time.Time) decision {
 		beat := func(at time.Time) domain.Signal {
 			return domain.Signal{Stamp: domain.Stamp{At: at, Epoch: "e1"}, Server: ref("a"), Kind: domain.ActiveProbe, Purpose: domain.Heartbeat, Verdict: pass, NewConn: ms(400)}
 		}
-		w.ingest(signalFrame{WAN: wanBelief{State: domain.WANUp, At: at}, Signals: []domain.Signal{beat(at.Add(-500 * time.Millisecond)), beat(at)}})
+		w.ingest(signalFrame{WAN: policy.WAN{State: domain.WANUp, At: at}, Signals: []domain.Signal{beat(at.Add(-500 * time.Millisecond)), beat(at)}})
 		d = decide(at, owner, pool, d.Memory, w.evidence, tm)
 		if d.Memory.Campaign == nil || d.Memory.Campaign.Cause != slowHeartbeat {
 			t.Fatalf("campaign %+v, want a slow heartbeat to prove it", d.Memory.Campaign)
@@ -1715,7 +1644,7 @@ func udpCampaign(t *testing.T, w *scene, pool pool) (decision, func(d decision, 
 // slower than a: a move for slowness counts only wins on the severe line, b has none, so nothing moves.
 func TestWinsBrokenUDPGaveTakeNoMoveForSlownessAfterASlowHeartbeat(t *testing.T) {
 	w := newScene(domain.WANUp).healthy("a", 40).probe("b", time.Second, fail, 0).probe("c", time.Second, fail, 0).
-		checked("a", brokenChecks()...).checked("b", pass).checked("c", pass)
+		checked("a", brokenChecks()...).checked("b", passingChecks()...).checked("c", passingChecks()...)
 	d, round, slow := udpCampaign(t, w, poolOf(lin("a"), lin("b"), lin("c")))
 	alike := map[string]domain.Signal{"a": {Verdict: pass, Ping: ms(40)}, "b": {Verdict: pass, Ping: ms(40)}, "c": {Verdict: nothing}}
 	d = round(d, t0.Add(5*time.Second), alike)
@@ -1734,7 +1663,7 @@ func TestWinsBrokenUDPGaveTakeNoMoveForSlownessAfterASlowHeartbeat(t *testing.T)
 // Ready b wins one round of a's broken-UDP campaign on liveness alone, then a slow heartbeat proves it.
 // Its first win on the severe line is not a second: the move for slowness waits for the next one.
 func TestAWinBrokenUDPGaveDoesNotCountTowardAMoveForSlowness(t *testing.T) {
-	w := newScene(domain.WANUp).healthy("a", 40).healthy("b", 40).checked("a", brokenChecks()...).checked("b", pass)
+	w := newScene(domain.WANUp).healthy("a", 40).healthy("b", 40).checked("a", brokenChecks()...).checked("b", passingChecks()...)
 	d, round, slow := udpCampaign(t, w, poolOf(lin("a"), lin("b")))
 	d = round(d, t0.Add(5*time.Second), map[string]domain.Signal{"a": {Verdict: pass, Ping: ms(40)}, "b": {Verdict: pass, Ping: ms(40)}})
 	if d.Memory.Campaign == nil || d.Memory.Campaign.Wins[0].All != 1 {
@@ -1759,19 +1688,18 @@ func (w *scene) unasked(c *campaign, id string) *scene {
 // A rival a round had no route to wasn't asked: the round is judged on the rest, so a failed incumbent
 // beside failed rivals is a failed round, not an inconclusive one, and the next round asks that rival.
 func TestARivalWithNoRouteLeavesTheRoundToTheRest(t *testing.T) {
-	c := campaign{Path: failurePath, Cause: failedProbe}
 	incumbent := domain.Signal{Verdict: domain.Failed}
-	if r := judgeRound(c, incumbent, []domain.Signal{{Verdict: domain.Failed}, {Unasked: true}}, true); r.Inconclusive || !r.Failed || slices.Contains(r.Beat, true) {
+	if r := policy.CompareLatency.Judge(incumbent, []domain.Signal{{Verdict: domain.Failed}, {Unasked: true}}); r.Inconclusive || !r.Failed || slices.Contains(r.Beat, true) {
 		t.Fatalf("round %+v, want failed", r)
 	}
-	if r := judgeRound(c, incumbent, []domain.Signal{{Verdict: domain.Failed}, {Verdict: domain.Unknown}}, true); !r.Inconclusive {
+	if r := policy.CompareLatency.Judge(incumbent, []domain.Signal{{Verdict: domain.Failed}, {Verdict: domain.Unknown}}); !r.Inconclusive {
 		t.Fatalf("round %+v, want an unknown rival to leave it inconclusive", r)
 	}
 
 	pool := poolOf(fromSource("a0", "A"), fromSource("a1", "A"), fromSource("a2", "A"), fromSource("b1", "B"))
 	w := newScene(domain.WANUp).probe("a0", time.Second, domain.Failed, 0)
 	d := decide(t0, groupSlot(t), pool, policyMemory{Selection: serving("a0")}, w.evidence, defaultTimings())
-	c = *d.Memory.Campaign
+	c := *d.Memory.Campaign
 	if !slices.Equal(c.Rivals, []domain.ServerRef{ref("a1"), ref("a2"), ref("b1")}) {
 		t.Fatalf("rivals %v", c.Rivals)
 	}

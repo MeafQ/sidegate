@@ -31,7 +31,7 @@ import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
 import { DialogDrafts } from "@/components/form-dialog"
-import { ListDetail, type HoldDraft } from "@/components/list-detail"
+import { ListDetail, type HeldDraft, type HoldDraft } from "@/components/list-detail"
 import { foundIn, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
@@ -176,10 +176,10 @@ function NameCell({ row, view, opens, detailPrefix, withCount, alignCount = fals
   const { list } = row
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      <span className={cn("group/list-name flex min-w-0 items-center gap-3.5", !alignCount && "-my-0.5")}>
+      <span className={cn("group/list-name flex min-w-0 items-center gap-x-3.5 gap-y-2", alignCount ? "@max-[18rem]/main:flex-wrap" : "-my-0.5")}>
         <ListName list={list} view={view} open={opens.expanded.has(list.id)} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
         {/* The count makes way while the name is typed, so the field's Save and Cancel never meet it. */}
-        {withCount && <span className={cn("flex shrink-0 group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden", alignCount && "ml-auto")}><ListCount list={list} /></span>}
+        {withCount && <span className={cn("flex shrink-0 group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden", alignCount && "ml-auto @max-[18rem]/main:ml-0 @max-[18rem]/main:basis-full")}><ListCount list={list} /></span>}
       </span>
       <Found row={row} />
     </span>
@@ -237,7 +237,7 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
 function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
   const navigate = useNavigate()
   return (
-    <span className="inline-flex items-center gap-1.5">
+    <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-2">
       {list.kind === "feed" && <FeedRefresh feed={list} />}
       {list.kind === "feed" && list.holds.kind === "profile" && (
         <Tip lines={[{ words: t("lists.createRoute") }]}>
@@ -333,7 +333,7 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount alignCount />
             <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
               {uses.length > 0 && <UsedBy labelled dense uses={uses} className="max-w-full flex-1 basis-28" />}
-              <span className="ml-auto flex shrink-0 items-center"><RowActions list={row.list} onDelete={opens.onDelete} /></span>
+              <span className="ml-auto flex min-w-0 max-w-full items-center"><RowActions list={row.list} onDelete={opens.onDelete} /></span>
             </div>
             {open && <div data-slot="card-detail" className="cursor-auto border-t pt-3"><RowDetail row={row} detail={detail} idPrefix="list-card-detail" /></div>}
           </li>
@@ -396,17 +396,17 @@ function Lists({ view }: { view: View }) {
   const [openings, setOpenings] = useState<Record<ListId, number>>({})
   /* The row a link or Add asked to scroll into view. */
   const reveal = useRef<ListId | null>([...expanded][0] ?? null)
-  /* Dirty drafts across every expanded row: how to drop each one. */
-  const drafts = useRef<Map<ListId, () => void>>(new Map())
+  const drafts = useRef(new Map<ListId, HeldDraft>())
+  const resume = useRef<HeldDraft["resume"] | null>(null)
   /* Drawn copy of dirty IDs: a row holding a draft stays in the table whatever filters it, so filtering never drops its draft. */
   const [dirtyIds, setDirtyIds] = useState<ReadonlySet<ListId>>(() => new Set())
-  const hold: HoldDraft = useCallback((id, discard) => {
+  const hold: HoldDraft = useCallback((id, draft) => {
     const had = drafts.current.has(id)
-    if (discard === null) {
+    if (draft === null) {
       if (!had) return
       drafts.current.delete(id)
     } else {
-      drafts.current.set(id, discard)
+      drafts.current.set(id, draft)
       if (had) return
     }
     setDirtyIds(new Set(drafts.current.keys()))
@@ -513,10 +513,15 @@ function Lists({ view }: { view: View }) {
       )}
       {doomed && <DeleteDialog doomed={{ kind: "list", list: doomed }} view={view} servers={servers} list={serverList} onClose={() => setDeleting(null)} />}
       <DiscardDialog open={asking !== null} name={asking !== null ? view.lists.find((l) => l.id === asking)?.name : undefined}
-        onOpenChange={(on) => { if (!on) setAsking(null) }}
-        onCloseAutoFocus={() => {}} onDiscard={() => {
+        onOpenChange={(on) => {
+          if (!on && asking !== null) {
+            resume.current = drafts.current.get(asking)?.resume ?? null
+            setAsking(null)
+          }
+        }}
+        onCloseAutoFocus={(e) => { resume.current?.(e); resume.current = null }} onDiscard={() => {
           if (asking !== null) {
-            drafts.current.get(asking)?.()
+            drafts.current.get(asking)?.discard()
             hold(asking, null)
             closeRow(asking)
           }
@@ -524,7 +529,7 @@ function Lists({ view }: { view: View }) {
         }} />
       <LeaveDialog open={asks} name={soleDirtyName} blocker={blocker}
         back={() => [...document.querySelectorAll<HTMLElement>("[data-slot=list-detail] textarea, [data-slot=list-detail] input")].find((e) => e.getClientRects().length > 0) ?? null}
-        onDiscard={() => { for (const discard of [...drafts.current.values()]) discard() }} />
+        onDiscard={() => { for (const draft of drafts.current.values()) draft.discard() }} />
     </>
   )
 

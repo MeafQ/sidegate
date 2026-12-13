@@ -5,11 +5,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router"
 import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type CollisionDetection, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable"
-import { CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
+import { ArrowDownIcon, CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { FieldError } from "@/components/ui/field"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { Fact } from "@/components/card"
+import { Fact, LinkWords, TextLink } from "@/components/card"
 import { DraftActions, DraftBar, NoAnswerRetry } from "@/components/commit"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
@@ -33,7 +33,7 @@ import { t } from "@/lib/i18n"
 import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefault, profileRules, refKey } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
-import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
+import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, isGateway, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
 import type { Form, Refusal } from "@/lib/write"
@@ -144,7 +144,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const destination = entered === q ? q : settled === q ? q : ""
   const testing = destination !== "" && looksLikeDestination(destination)
   const match = useMatch(testing ? { query: destination, draft: { rules: rules.map((r) => ({ ...(r.id && { id: r.id }), inline: [...r.inline], refs: [...r.refs] })) } } : null)
-  const drawn: Drawn | null = testing && match.data ? drawnOf(match.data, rules) : null
+  const drawn: Drawn | null = testing && !match.isError && match.data ? drawnOf(match.data, rules) : null
   const matchError = testing && match.isError ? match.error : null
   /* A destination still settling or on its way draws nothing: no rule dims and Everything else wins nothing until its answer lands. */
   const pending = looksLikeDestination(q) && matchError === null && (!testing || match.data === undefined)
@@ -154,7 +154,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
    * beside the page still tells them all, so a route with one shows before it is opened. */
   const troubles = stored ? routeTroubles(stored, view).filter((t) => t.kind !== "lists") : []
   const troubleTone = troubles.some((t) => t.tone === "bad") ? "bad" : "warn"
-  const present = stored ? view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === stored.id && s.unifi.client === "present") : []
+  const present = stored ? view.slots.filter((s) => !isGateway(s) && s.exit.kind === "route" && s.exit.route === stored.id && (s.unifi === undefined || s.unifi.client === "present")) : []
   /* A rule's live state is the first client UniFi has on the route, while the draft holds the rule as stored. */
   const live = present[0] ?? null
   const factsOf = useRouteFacts(view, servers, list)
@@ -207,6 +207,21 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }
   /* An address tested may meet a domain rule above its winner first on TCP, which a quiet note beside the search says. */
   const winner = drawn?.winner ?? null
+  const winningExit = winner === null ? defaultExit : rules[winner]?.exit
+  const answer = drawn && (winner === null || rules[winner]) ? (
+    <TextLink className="max-w-full gap-1.5 font-medium" onClick={() => {
+      const target = box.current?.querySelector<HTMLElement>('[data-match="won"]')
+      if (!target) return
+      target.scrollIntoView({ block: "center" })
+      focusQuietly(target)
+    }}>
+      <LinkWords className="min-w-0 wrap-anywhere">
+        {winner === null ? t("delete.everythingElse") : t("rule.numbered", { n: winner + 1 })}
+        {" → "}{winningExit ? exitWords(winningExit, view.groups, view.sources, servers, view.routes) : t("exit.selectExit")}
+      </LinkWords>
+      <ArrowDownIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" />
+    </TextLink>
+  ) : null
   const earlier = drawn?.kind === "ipv4" && winner !== null ? drawn.earlierOtherKind.find((x) => x < winner) : undefined
   useEffect(() => {
     if (linked === null) return
@@ -373,14 +388,17 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           <UsedBy labelled uses={users} />
         </div>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <div className="w-full max-w-xl min-w-0 flex-1 basis-64" onKeyDown={(e) => { if (e.key === "Enter") setEntered(q) }}>
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="w-full max-w-xl min-w-0" onKeyDown={(e) => { if (e.key === "Enter") setEntered(q) }}>
             <SearchField value={search} onValueChange={setSearch} label={t("route.searchLabel")} placeholder={t("route.searchPlaceholder")}
               icon={pending ? <Spinner aria-label={t("server.testing")} className="size-3.5" /> : undefined} />
           </div>
-          {matchError !== null ? (
-            <ToneNote tone="warn" role="status" data-slot="test-status">{testFailedWords(matchError)}</ToneNote>
-          ) : earlier !== undefined && <Quiet>{t("route.earlierDomain", { n: earlier + 1 })}</Quiet>}
+          <div role="status" aria-atomic="true" className="flex min-w-0 flex-col items-start gap-1 empty:hidden">
+            {matchError !== null ? (
+              <ToneNote tone="warn" data-slot="test-status">{testFailedWords(matchError)}</ToneNote>
+            ) : answer}
+            {earlier !== undefined && <Quiet>{t("route.earlierDomain", { n: earlier + 1 })}</Quiet>}
+          </div>
         </div>
 
         <div className="flex flex-col gap-2">
@@ -414,9 +432,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
           <section ref={fallback} aria-label={t("delete.everythingElse")} data-match={defState ?? undefined}
             className={cn(CARD, defState === "won" ? (defSegment.down ? WON_DOWN : WON) : [FALLBACK, defSegment.down && DOWN], defState === "missed" && DIM)}>
             <div className={HEADER}>
-              <span aria-hidden className={cn(LEAD, "justify-center")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @min-[52rem]/main:block" /></span>
-              <div className={cn(MATCHES, "flex min-h-6 min-w-0 items-center px-2 @min-[52rem]/main:min-h-10")}>
-                <Fact label={t("delete.everythingElse")} lines={[{ words: t("route.everythingElseAbout") }]} side="top" className="w-fit flex-row items-center gap-1.5 font-medium whitespace-nowrap">
+              <span aria-hidden className={cn(LEAD, "justify-center @max-[19rem]/main:hidden")}><CornerDownRightIcon className="text-muted-foreground hidden size-3.5 @min-[52rem]/main:block" /></span>
+              <div className={cn(MATCHES, "flex min-h-6 min-w-0 items-center px-2 @max-[19rem]/main:col-span-full @min-[52rem]/main:min-h-10")}>
+                <Fact label={t("delete.everythingElse")} lines={[{ words: t("route.everythingElseAbout") }]} side="top" className="w-fit min-w-0 flex-row items-center gap-1.5 font-medium">
                   <span>{t("delete.everythingElse")}</span>
                   <InfoIcon aria-hidden className="text-muted-foreground/70 size-3.5 shrink-0" />
                 </Fact>

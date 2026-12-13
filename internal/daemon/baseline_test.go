@@ -94,49 +94,6 @@ func TestABaselineTargetMustNameItsStatus(t *testing.T) {
 	}
 }
 
-// With the baselines blocked, a proxied success heard while they were vouches for the WAN for two
-// heartbeats; one heard before they went silent vouches only proofOfWAN, as an outage silences both.
-func TestABlockedBaselineLeansOnProxiedSuccessForTwoHeartbeats(t *testing.T) {
-	at := t0
-	var w wanBelief
-	w.proxied(at, at, true)
-	for _, c := range []struct {
-		after time.Duration
-		up    bool
-	}{
-		{30 * time.Second, true},
-		{blockedProofOfWAN - time.Second, true},
-		{blockedProofOfWAN, true}, // The one miss with the WAN up waits for the retry.
-		{blockedProofOfWAN + time.Second, false},
-	} {
-		w.judged(false, at.Add(c.after), true)
-		if w.up() != c.up {
-			t.Fatalf("%v after a blocked-time success: up %v, want %v", c.after, w.up(), c.up)
-		}
-	}
-
-	var early wanBelief
-	early.proxied(at, at, false) // Heard while the baselines still answered.
-	early.judged(false, at.Add(proofOfWAN-time.Second), true)
-	if !early.up() {
-		t.Fatal("a success within proofOfWAN didn't prove the WAN")
-	}
-	early.judged(false, at.Add(time.Minute), true)
-	early.judged(false, at.Add(time.Minute+baselineRetry), true)
-	if early.up() {
-		t.Fatal("a success from before the baselines went silent vouched for a minute")
-	}
-
-	// Not blocked: the vouch doesn't apply even to a success heard while they were.
-	var answering wanBelief
-	answering.proxied(at, at, true)
-	answering.judged(false, at.Add(30*time.Second), false)
-	answering.judged(false, at.Add(31*time.Second), false)
-	if answering.up() {
-		t.Fatal("the blocked vouch held with the baselines answering")
-	}
-}
-
 // A baseline's time to its first good answer goes to metrics.db at most once a minute.
 func TestABaselinesTimeIsRecordedOnceAMinute(t *testing.T) {
 	s := testLoop(t)

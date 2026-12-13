@@ -8,7 +8,8 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { actions } from "@/lib/api"
 import { keys } from "@/lib/keys"
 import { refusalWords } from "@/lib/troubles"
-import type { GroupId, LineageId, View } from "@/lib/schema"
+import { boxAction } from "../box-action"
+import type { View } from "@/lib/schema"
 import { useControl, useForm, writesFor } from "@/lib/use-write"
 import { isPending, noAnswer, type Answer, type Form, type Write } from "@/lib/write"
 
@@ -55,7 +56,7 @@ function page(strict = true) {
 }
 
 const view = (revision: number) => ({ revision }) as unknown as View
-const box = actions.tick("eu" as GroupId, "l-ams" as LineageId)
+const box = boxAction("l-ams")
 
 type Settings = { analyticsRetentionDays: number }
 const settingsForm: Form<Settings, Settings, unknown> = {
@@ -99,7 +100,7 @@ function Box({ readState }: { readState: () => Promise<View> }) {
 const cases: Record<string, (strict?: boolean) => Promise<void>> = {
   async strictModeKeepsARefusedDraft() {
     const p = page()
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, revision: 5 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, releaseCandidates: false, revision: 5 })
     const control = settingsForm.action.control
     const release = p.writes.mount(control, null)
     p.writes.edit(settingsForm.action, null, { analyticsRetentionDays: 60 })
@@ -122,7 +123,7 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
 
   async closedAsItsRefusalLandsKeepsTheDraft() {
     const p = page()
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, revision: 5 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, releaseCandidates: false, revision: 5 })
     const input = () => p.container.querySelector("input")
     flushSync(() => p.render(<Retention />))
     p.writes.edit(settingsForm.action, null, { analyticsRetentionDays: 60 })
@@ -144,7 +145,7 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
 
   async closedAsItsConflictLandsKeepsTheDraft() {
     const p = page()
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, revision: 5 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, releaseCandidates: false, revision: 5 })
     const input = () => p.container.querySelector("input")
     flushSync(() => p.render(<Retention />))
     p.writes.edit(settingsForm.action, null, { analyticsRetentionDays: 60 })
@@ -153,7 +154,7 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
     await turn()
     expect(p.writes.form(settingsForm).phase === "out", "the conflict waits for the settings at 6 when the form closes")
     flushSync(() => p.render(null))
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 45, checkForUpdates: true, revision: 6 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 45, checkForUpdates: true, releaseCandidates: false, revision: 6 })
     await turn()
     const kept = p.writes.form(settingsForm)
     expect(kept.phase !== "out", "the conflict ended on the settings at 6")
@@ -166,7 +167,7 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
 
   async aClosedDraftsRetryAnsweredYesKeepsLaterTyping(strict) {
     const p = page(strict)
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, revision: 5 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, releaseCandidates: false, revision: 5 })
     const input = () => p.container.querySelector("input")
     flushSync(() => p.render(<Retention />))
     p.writes.edit(settingsForm.action, null, { analyticsRetentionDays: 60 })
@@ -181,7 +182,7 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
     expect(p.attempts.length === 2 && p.attempts[1].write.key === p.attempts[0].write.key && p.attempts[1].write.bytes === p.attempts[0].write.bytes, "Retry sends the 60 again under its key")
     p.attempts[1].answer({ kind: "yes", revision: 41, body: { revision: 6 } })
     await turn()
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 60, checkForUpdates: true, revision: 6 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 60, checkForUpdates: true, releaseCandidates: false, revision: 6 })
     await turn()
     expect(p.writes.form(settingsForm).phase !== "out", "Retry's yes settled on the settings at 6")
     flushSync(() => p.render(<Retention />))
@@ -193,7 +194,7 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
 
   async aClosedDraftsRetryLeavingOnlyWhatIsStoredReleasesIt(strict) {
     const p = page(strict)
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, revision: 5 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 30, checkForUpdates: true, releaseCandidates: false, revision: 5 })
     const input = () => p.container.querySelector("input")
     flushSync(() => p.render(<Retention />))
     p.writes.edit(settingsForm.action, null, { analyticsRetentionDays: 60 })
@@ -207,10 +208,10 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
     expect(p.attempts.length === 2 && p.attempts[1].write.key === p.attempts[0].write.key, "Retry sends the 60 again under its key")
     p.attempts[1].answer({ kind: "yes", revision: 41, body: { revision: 6 } })
     await turn()
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 60, checkForUpdates: true, revision: 6 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 60, checkForUpdates: true, releaseCandidates: false, revision: 6 })
     await turn()
     expect(p.writes.form(settingsForm).phase !== "out", "Retry's yes settled on the settings at 6")
-    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 45, checkForUpdates: true, revision: 7 })
+    p.qc.setQueryData(keys.settings, { analyticsRetentionDays: 45, checkForUpdates: true, releaseCandidates: false, revision: 7 })
     flushSync(() => p.render(<Retention />))
     await turn()
     const reopened = p.writes.form(settingsForm)

@@ -1,4 +1,7 @@
 {
+  "ingress": {
+    "kind": "vpnClient"
+  },
   "name": "S",
   "exit": {
     "kind": "group",

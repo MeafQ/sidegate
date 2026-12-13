@@ -81,7 +81,7 @@ func fiveServers() map[string]int { return map[string]int{"a": 40, "b": 50, "c":
 func TestAnIntroductionThenSilence(t *testing.T) {
 	t.Parallel()
 	l := freshTimeline(t, fiveServers())
-	l.stride = time.Second
+	l.stride = 5 * time.Second
 	l.run(49 * time.Hour)
 	for id := range fiveServers() {
 		if got := l.count["check"][domain.LineageID(id)]; got != 11 {
@@ -453,7 +453,7 @@ func TestAnExitChangeStartsTheNewPoolsRefillOpen(t *testing.T) {
 	r.putSlot("eu", exitIntent(t, "EU", domain.DirectExit()))
 	r.clock = t0
 	r.c.evidence = refillEvidence()
-	r.c.evidence.wan.read(domain.WANUp, r.clock, r.clock)
+	r.c.evidence.wan.Observe(domain.WANUp, r.clock, r.clock)
 	if err := r.c.evaluate(ctx, r.clock); err != nil {
 		t.Fatal(err)
 	}

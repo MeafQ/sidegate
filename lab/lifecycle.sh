@@ -2,7 +2,7 @@
 # Runs as root inside the VM, one lifecycle step per call. The bundle's own sidegated runs
 # with no lab flags, on the gateway's real paths: /data/sidegate, /data/unifi-core/config/http
 # and the system's nginx, whose config here is a stand-in for UniFi's. Usage:
-# lifecycle.sh <prepare|net|watch|snapshot NAME|job|launcher|apply RUN|plan|command unarrived|unchecked|install|again|other|together|refused|interrupted install|uninstall|first-daemon|daemon|install|page|forged|contract|configure|connect|traffic|status|booted|break|broken|repair|heal|upgrade|rollback|update install|plan|refused|busy|moved|nostart|hung|unsaid|land|core|uninstall|paths|offer|cut kill|missing|gone|prior|core|recovery|reboot|back|deadcore|downcore|deliberate|busy|key|keep|reinstall|purge|paths|teardown>
+# lifecycle.sh <prepare|net|watch|snapshot NAME|job|launcher|apply RUN|plan|command unarrived|unchecked|install|again|other|together|refused|interrupted install|uninstall|first-daemon|daemon|install|page|forged|contract|configure|connect|traffic|status|lose_command|booted|break|broken|repair|heal|upgrade|rollback|update install|plan|refused|busy|moved|nostart|hung|unsaid|land|core|uninstall|paths|offer|cut kill|missing|gone|prior|core|recovery|reboot|back|deadcore|downcore|deliberate|busy|key|keep|reinstall|purge|paths|teardown>
 set -uo pipefail
 
 # This script uses the gateway's real paths, so on the gateway it would do real damage.
@@ -25,6 +25,7 @@ LOGIN="Cookie: UNIFI_TOKEN=lab-login"
 URL=http://127.0.0.1:8080
 CORE=${CORE_UNIT%.service}
 DAEMON=$DAEMON_BIN
+COMMAND=/usr/local/bin/sidegate
 UUID=6f1c1e52-0d3c-4b8e-9a51-2c1f7c0a5e11
 STATE=/var/lib/unifi-lab
 CONF=/etc/unifi-lab
@@ -176,6 +177,7 @@ unit() {
 # Removes only what this script made, by exact name. rmdir takes a directory only if empty.
 remove_stand_ins() {
   rm -f "$HOOKS/auth.conf" "$HOOKS/shared-runnable-network.conf" "$HOOKS/shared-runnable-zz-conflict.conf" "$HOOKS/shared-runnable-zz-noauth.conf" "$HOOK"
+  if [ "$(readlink "$COMMAND")" = "$DATA/current/$DAEMON_BIN" ]; then rm -f "$COMMAND"; fi
   rm -rf -- "$DATA" "$AUTH_CACHE"
   rmdir "$HOOKS" /data/unifi-core/config /data/unifi-core /data 2>/dev/null
 }
@@ -429,14 +431,15 @@ mode() { rm -f "$RELEASE_DIR/served"; /opt/unifi-lab/labweb release-mode "$@" ||
 # What the stand-in answered since the mode was set, as it recorded it: each file, how, and the status.
 served() { cat "$RELEASE_DIR/served" 2>/dev/null; }
 
-one_command() { grep '^curl ' "$WORK/release/v0.0.1/NOTES.md"; }
+one_command() { grep '^curl ' "$WORK/release/${1:-v0.0.1}/NOTES.md"; }
+latest_command() { printf "curl --proto '=https' --tlsv1.2 -fsSL %s/latest/download/install.sh | sh\n" "$RELEASES"; }
 
 # paste_command types the one command into root's login shell on a terminal, and keeps what the
 # terminal showed in $TERMINAL. PASTE_ENV is what else that shell's environment holds.
 TERMINAL=$WORK/terminal
 PASTE_ENV=()
 paste_command() {
-  printf '%s\nexit\n' "$(one_command)" |
+  printf '%s\nexit\n' "${1:-$(one_command)}" |
     env -i HOME=/root USER=root LOGNAME=root SHELL=/bin/bash TERM=vt100 HISTFILE= PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
       "${PASTE_ENV[@]}" script -qec 'bash -il' /dev/null | tr -d '\r' >"$TERMINAL"
   return "${PIPESTATUS[1]}"
@@ -544,6 +547,7 @@ command_install() {
   expect_version v0.0.1
   expect "the daemon is the served bundle's" "$(sha256sum <"$DATA/current/$DAEMON_BIN")" "$(tar -xzOf "$RELEASE_DIR/v0.0.1/sidegate-v0.0.1-arm64.tar.gz" $DAEMON_BIN | sha256sum)"
   expect "$DAEMON" "$(active $DAEMON)" active
+  expect "the sidegate command" "$(readlink "$COMMAND")" "$DATA/current/$DAEMON_BIN"
   expect "$DAEMON at boot" "$(systemctl is-enabled $DAEMON)" enabled
   wait_for "the signed-in page answers through nginx" 30 page_up
   expect "the version it says" "$(session_version)" v0.0.1
@@ -565,13 +569,12 @@ command_again() {
 
 # Over another release the command refuses in both directions, and names the command that moves a newer one.
 command_other() {
-  local pid out says="sidegate v0.0.1 is installed, and this is v0.0.2. Update it: $DATA/current/$DAEMON_BIN update --yes"
+  local pid out says="sidegate v0.0.1 is installed, and this is v0.0.2. Update it: $DATA/current/sidegate update --yes"
   pid=$(pid_of $DAEMON)
   publish v0.0.1 v0.0.2
-  paste_command; expect "the command over v0.0.1, with v0.0.2 the latest, exits" "$?" 1
+  paste_command "$(latest_command)"; expect "the command over v0.0.1, with v0.0.2 the latest, exits" "$?" 1
   expect_showed "$says"
-  expect_kept_log "$says"
-  rm -rf -- "$(staging)"
+  expect_no_staging
   expect_version v0.0.1
   expect "the daemon's PID" "$(pid_of $DAEMON)" "$pid"
   expect "the version the page says" "$(session_version)" v0.0.1
@@ -579,14 +582,16 @@ command_other() {
   echo "$out" | cut -c1-160 | indent
   expect_version v0.0.2
   wait_for "the signed-in page says v0.0.2" 30 serves_version v0.0.2
-  paste_command; expect "the command over v0.0.2, now the latest, exits" "$?" 0
+  paste_command "$(latest_command)"; expect "the command over v0.0.2, now the latest, exits" "$?" 0
   expect_no_staging
   publish v0.0.1
-  says="sidegate v0.0.2 is installed, and this is v0.0.1. To change to it, run upgrade --bundle with the bundle's own sidegated"
-  paste_command; expect "the command over v0.0.2, with v0.0.1 the latest, exits" "$?" 1
+  says="sidegate v0.0.2 is installed, and this is v0.0.1. To switch versions, run ./sidegate upgrade --bundle FILE --yes from the downloaded release."
+  paste_command "$(latest_command)"; expect "the command over v0.0.2, with v0.0.1 the latest, exits" "$?" 1
   expect_showed "$says"
-  expect_kept_log "$says"
-  rm -rf -- "$(staging)"
+  local work; work=$(staging)
+  [ -x "$work/sidegate" ] && [ -f "$work/sidegate-v0.0.1-arm64.tar.gz" ] && pass "the checked bundle and its command remain" || fail "missing upgrade files"
+  expect_showed "'$work/sidegate' upgrade --bundle"
+  rm -rf -- "$work"
   expect_version v0.0.2
   wait_for "the signed-in page still says v0.0.2" 30 serves_version v0.0.2
   command_uninstall
@@ -625,7 +630,7 @@ command_together() {
 step_command() {
   local how=$2
   publish v0.0.1
-  expect "the command the release's notes give" "$(one_command)" "curl --proto '=https' --tlsv1.2 -fsSL $RELEASES/latest/download/install.sh | sh"
+  expect "the command the release's notes give" "$(one_command v0.0.1)" "curl --proto '=https' --tlsv1.2 -fsSL $RELEASES/download/v0.0.1/install.sh | sh"
   traces >"$WORK/traces-before"
   "command_$how"
   rm -rf -- "$RELEASE_DIR"
@@ -691,11 +696,11 @@ update_plan() {
   expect_untouched
   publish v0.0.1
   update_ssh --yes; expect "update --yes with nothing newer exits" "$?" 0
-  grep -q 'v0.0.1 is the newest release' "$UPDATE_OUT" && pass "it says so" || fail "it says $(cat "$UPDATE_OUT")"
+  grep -q 'Nothing in the stable releases is newer than sidegate v0.0.1\.' "$UPDATE_OUT" && pass "it says so" || fail "it says $(cat "$UPDATE_OUT")"
   "$ONE" update --yes >"$UPDATE_OUT" 2>&1; expect "a development build's update exits" "$?" 1
   grep -q 'takes no updates' "$UPDATE_OUT" && pass "it says so" || fail "it says $(cat "$UPDATE_OUT")"
   "$WORK/repo/$DAEMON_BIN" update --yes >"$UPDATE_OUT" 2>&1; expect "a bundle's own update exits" "$?" 1
-  grep -q "run the installed sidegated" "$UPDATE_OUT" && pass "it says so" || fail "it says $(cat "$UPDATE_OUT")"
+  grep -q "run the installed command" "$UPDATE_OUT" && pass "it says so" || fail "it says $(cat "$UPDATE_OUT")"
 }
 
 # Every refusal of the job leaves the gateway as it was, and the next launch runs at once.
@@ -720,7 +725,7 @@ CASES
   mode
   mode sidegate.json 404
   update_ssh --yes; expect "update --yes with no manifest exits" "$?" 1
-  grep -q 'the latest release isn.t known, and nothing changed' "$UPDATE_OUT" && pass "it says so" || fail "it says $(cat "$UPDATE_OUT")"
+  grep -q 'the newest of the stable releases isn.t known, and nothing changed' "$UPDATE_OUT" && pass "it says so" || fail "it says $(cat "$UPDATE_OUT")"
   expect "a check through the page" "$(post_update update/check '{"auto": false}') $(answered .check.failure)" "200 filesUnavailable"
   mode
   # The files are another release's: v0.0.3's name over v0.0.2's bundle.
@@ -1151,7 +1156,7 @@ step_configure() {
   expect "a source through the hook" "$(mutate PUT sources/good lab-source-1 'If-None-Match: *' "$(jq -n --arg url "$FEED" '{name: "good", origin: {kind: "remote", url: $url, userAgent: "Happ/3.0.0", refreshEverySeconds: 3600, paused: false}}')")" 200
   wait_for "its servers arrive" 40 servers_present
   expect "a group through the hook" "$(mutate PUT groups/lab-eu lab-group-1 'If-None-Match: *' '{"name":"EU","members":{"sources":{"not":false,"values":[]},"countries":{"not":false,"values":["DE"]},"protocols":{"not":false,"values":[]},"include":"","exclude":"","box":null},"ticked":[]}')" 200
-  expect "a slot through the hook" "$(mutate PUT slots/eu lab-slot-1 'If-None-Match: *' '{"name":"EU","exit":{"kind":"group","group":"lab-eu"}}')" 200
+  expect "a slot through the hook" "$(mutate PUT slots/eu lab-slot-1 'If-None-Match: *' '{"name":"EU","ingress":{"kind":"vpnClient"},"exit":{"kind":"group","group":"lab-eu"}}')" 200
   wait_for "the slot opens" 90 slot_ready
   local forged; forged=$(sudo -u www-data curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "$AUTH_HEADER: 200" -H 'Idempotency-Key: forged' -H "$CSRF_HEADER: $(curl -s -H "$LOGIN" "$URL${BASE_PATH}api/session" | jq -r .csrf)" --unix-socket "$SOCKET" http://x${BASE_PATH}api/sources/good)
   expect "the reviewer's forged delete" "$forged" 401
@@ -1184,15 +1189,28 @@ PY
 }
 
 step_status() {
-  local out; out=$("$DATA/current/$DAEMON_BIN" status 2>&1); expect "status exits" "$?" 0
+  local out; out=$(sidegate status 2>&1); expect "status exits" "$?" 0
   echo "$out" | cut -c1-160 | indent
   grep -q '^release ' <<<"$out" && grep -q 'nginx hook: present' <<<"$out" && grep -q '^wan ' <<<"$out" && pass "status prints the install and the daemon's view" || fail "status: $out"
+  out=$(sidegate <<<q 2>&1); expect "the menu exits" "$?" 0
+  grep -q "q quit" <<<"$out" && pass "sidegate opens the menu" || fail "menu: $out"
+}
+
+# Simulate a firmware update losing /usr/local/bin while keeping the service.
+step_lose_command() {
+  if [ "$(readlink "$COMMAND")" = "$DATA/current/$DAEMON_BIN" ]; then
+    rm "$COMMAND" && pass "removed the command before reboot" || fail "couldn't remove the command"
+  else
+    fail "unexpected command link"
+  fi
 }
 
 daemon_active() { [ "$(active $DAEMON)" = active ]; }
 
 step_booted() {
   wait_for "the daemon came back with no command" 60 daemon_active
+  expect "the recovery command is the current release" "$("$DATA/current/sidegate" version)" one
+  expect "the daemon restored the command at boot" "$(readlink "$COMMAND")" "$DATA/current/$DAEMON_BIN"
   wait_for "the page through the hook" 60 page_up
   wait_for "the slot opens" 120 slot_ready
   expect "the core at boot, started by the daemon" "$(active $CORE)" active
@@ -1576,6 +1594,7 @@ step_key() {
 
 step_keep() {
   local out; out=$("$TWO" uninstall --yes 2>&1); expect "uninstall exits" "$?" 0
+  [ ! -L "$COMMAND" ] && pass "the command is gone" || fail "the command stayed"
   echo "$out" | cut -c1-200 | indent
   grep -q "aren't known" <<<"$out" && pass "with no app answering, it says routes aren't known" || fail "no word on routes"
   compare_with_pre keep "rules links routes iptables ip6tables sysctl nginx nginx-live hooks units units-loaded run"
@@ -1595,6 +1614,7 @@ step_reinstall() {
 
 step_purge() {
   local out; out=$("$TWO" uninstall --purge --yes 2>&1); expect "uninstall --purge exits" "$?" 0
+  [ ! -L "$COMMAND" ] && pass "the command is gone" || fail "the command stayed"
   echo "$out" | cut -c1-200 | indent
   compare_with_pre purge
   out=$("$TWO" uninstall --purge --yes 2>&1); expect "uninstall again exits" "$?" 0

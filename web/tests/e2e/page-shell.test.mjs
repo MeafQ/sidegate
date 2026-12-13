@@ -3,11 +3,32 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, reconnectOf, unreachable, unreachableSince, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
-  refreshButton, requests, rowOf, rule, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
+  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
+  refreshButton, requests, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
 servePage()
+
+test("two gateways with the same name are distinct in tabs, on the UniFi link and after navigation", async () => {
+  const { page, context, close } = await open("")
+  try {
+    const second = await context.newPage()
+    await second.goto(daemon.url.replace("127.0.0.1", "localhost") + "settings")
+    for (const tab of [page, second]) {
+      const site = `gateway (${new URL(tab.url()).host})`
+      await until(async () => (await tab.title()).startsWith(site), "the site first in the tab")
+      const link = tab.locator("header").getByRole("link", { name: /Open UniFi/ })
+      assert.equal(await link.getAttribute("aria-description"), site)
+      await link.focus()
+      await tab.getByText(site, { exact: true }).waitFor()
+    }
+    await nav(page).getByRole("link", { name: "Settings" }).click()
+    await until(async () => (await page.title()).includes("Settings"), "the new page in the tab")
+    assert.notEqual(await page.title(), await second.title())
+  } finally {
+    await close()
+  }
+})
 
 /** A moment `ms` before now, but never before today's midnight, so the time a row shows is the bare clock and never a date: two hours
  * ago at 01:00 would be yesterday's. */
@@ -67,6 +88,7 @@ describe("the list folded away", () => {
     try {
       const menu = page.getByRole("button", { name: "Menu" })
       await until(async () => (await menu.locator("span.bg-destructive").count()) === 1, "the Menu button's dot is red")
+      assert.equal(await menu.getAttribute("aria-description"), "Items in the menu have errors")
       await menu.click()
       const viewport = nav(page).locator("[data-slot=scroll-area-viewport]")
       await nav(page).getByRole("link", { name: /^All servers/ }).waitFor()
@@ -85,6 +107,111 @@ describe("the list folded away", () => {
       await until(async () => page.evaluate(() => document.activeElement?.getAttribute("aria-current") === "page"), "drawer opens focused on current page link")
       await page.keyboard.press("Escape")
       await until(async () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Menu"), "Escape returns focus to Menu")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("the phone's top bar", () => {
+  /** What the top bar holds, left to right: each control's or mark's box, and the title's. */
+  const headerParts = (page) => page.locator("header").evaluate((header) => [...header.querySelectorAll(":scope > button, :scope > h1, :scope > span > *")]
+    .map((el) => getComputedStyle(el).display === "contents" ? el.firstElementChild : el)
+    .filter((el) => el && el.getClientRects().length > 0)
+    .map((el) => { const r = el.getBoundingClientRect(); return { name: el.getAttribute("aria-label") ?? el.textContent.trim(), left: r.left, right: r.right } }))
+
+  test("on a phone in English and Russian, with UniFi's and the WAN's marks up, the top bar holds Menu first and every control side by side on the screen, and nothing else navigates at rest", async () => {
+    daemon.set({ wan: "down", unifiTrouble: "keyRefused" })
+    for (const locale of ["en-US", "ru-RU"]) {
+      for (const width of [320, 360, 390]) {
+        const { page, close } = await open("", { width, height: 700, touch: true, locale })
+        try {
+          await page.locator("header [data-slot=wan-cue]").waitFor()
+          await page.locator("header [data-slot=unifi-cue]").waitFor()
+          const parts = await headerParts(page)
+          const at = `${locale} at ${width} px`
+          assert.equal(parts.length, 7, `${at}: Menu, the title, UniFi's and the WAN's marks, language, theme and UniFi: ${JSON.stringify(parts)}`)
+          assert.equal(parts[0].name, locale === "en-US" ? "Menu" : "Меню", `${at}: Menu stands first`)
+          for (const [a, b] of parts.slice(0, -1).map((p, i) => [p, parts[i + 1]])) assert.ok(a.right <= b.left + 0.5, `${at}: ${a.name} and ${b.name} don't overlap`)
+          assert.ok(parts[0].left >= 0 && parts.at(-1).right <= width, `${at}: the top bar stays on the screen`)
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${at}: nothing past the screen's edge`)
+          assert.equal(await page.getByRole("navigation").count(), 0, `${at}: the list waits in Menu, no other bar of links stands`)
+        } finally {
+          await close()
+        }
+      }
+    }
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await nav(page).waitFor()
+      assert.equal(await page.getByRole("button", { name: "Menu" }).count(), 0, "beside the sidebar there is no Menu")
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a phone Menu says its sheet is open, a link in it opens its page and closes it, and its Close gives the keys back to Menu", async () => {
+    const { page, close } = await open("", { width: 390, height: 844, touch: true })
+    try {
+      const menu = page.getByRole("button", { name: "Menu" })
+      assert.equal(await menu.getAttribute("aria-expanded"), "false")
+      await menu.tap()
+      await nav(page).getByRole("link", { name: /^Events/ }).waitFor()
+      assert.equal(await page.locator("header button[aria-label=Menu]").getAttribute("aria-expanded"), "true", "Menu says its sheet is open")
+      await nav(page).getByRole("link", { name: /^Events/ }).tap()
+      await until(async () => new URL(page.url()).pathname === `${BASE}events`, "Events in the sheet opens its page")
+      await nav(page).waitFor({ state: "hidden" })
+      assert.equal(await page.locator("header h1").innerText(), "Events")
+      assert.equal(await menu.getAttribute("aria-expanded"), "false", "Menu says its sheet is shut")
+      await menu.tap()
+      await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click()
+      await nav(page).waitFor({ state: "hidden" })
+      await until(async () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Menu"), "Close gives the keys back to Menu")
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a phone nothing stands over a toast or a draft's bar at the screen's bottom", async () => {
+    /** Whether a press at the middle of what `locator` finds lands on it, and it is all on the screen. */
+    const clear = (locator) => locator.evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+      return r.top >= 0 && r.bottom <= innerHeight && hit !== null && el.contains(hit)
+    })
+    {
+      const { page, close } = await open("sources/aurora", { width: 390, height: 844, touch: true })
+      try {
+        await page.locator("[data-slot=source-heading]").locator("button[aria-label^='Rename ']").click()
+        await page.getByLabel("Name of Aurora").fill("Mine")
+        let theirs = false
+        await page.route("**/api/sources/aurora", async (r) => {
+          if (r.request().method() === "PUT" && !theirs) {
+            theirs = true
+            daemon.renameSource("aurora", "Theirs")
+          }
+          await r.continue()
+        })
+        await page.keyboard.press("Enter")
+        const said = toast(page, "changed to")
+        await said.waitFor()
+        for (const width of [320, 390, 700]) {
+          await page.setViewportSize({ width, height: 844 })
+          await until(() => clear(said), `the toast is in sight and on top at ${width} px`)
+        }
+      } finally {
+        await close()
+      }
+    }
+    const { page, close } = await open("servers", { width: 390, height: 844, touch: true })
+    try {
+      await page.getByRole("button", { name: "Menu" }).tap()
+      await draftGroup(page)
+      await saveBar(page).getByRole("button", { name: "Create", exact: true }).waitFor()
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 })
+        await until(() => clear(saveBar(page)), `the draft's bar is in sight and on top at ${width} px`)
+      }
     } finally {
       await close()
     }
@@ -181,7 +308,7 @@ describe("an unreachable gateway", () => {
       daemon.stop()
       await unreachable(page).waitFor({ timeout: 10_000 })
       const said = await unreachableSince(page)
-      /* Four failed tries in, the feed's own next one is 8 s off, and one more failure makes it 16. */
+      /* Four failed tries in, at once and then 1, 2 and 4 s apart, the feed's own next one is 8 s off. */
       await page.waitForTimeout(7500)
       const reconnect = reconnectOf(page)
       await reconnect.click()
@@ -284,6 +411,53 @@ describe("an unreachable gateway", () => {
     }
   })
 
+  test("17. a feed dropped and back at once, as a phone's page shown again finds it, never shows the banner or dims the page, and catches up", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      await until(() => daemon.sseClients() > 0, "the stream open")
+      const drawn = []
+      await page.exposeFunction("bannerDrawn", () => drawn.push(Date.now()))
+      await page.evaluate(() => new MutationObserver(() => {
+        if (document.querySelector("[data-slot=connection-banner], [data-stale]")) window.bannerDrawn()
+      }).observe(document.body, { childList: true, subtree: true, attributes: true }))
+      daemon.set({ eventsFail: 1 })
+      daemon.dropEvents()
+      daemon.renameSlot("eu", "Europe")
+      await tile(page, "Europe").waitFor()
+      await page.waitForTimeout(3000)
+      assert.deepEqual(drawn, [], "no banner and nothing dimmed while the feed came back within its wait")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. the page shown again tries a feed that is down at once, not after its wait, and leaves an open one be", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      const tries = () => daemon.log().filter((r) => r.path === BASE + "api/events").length
+      const before = tries()
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await page.waitForTimeout(500)
+      assert.equal(tries(), before, "focus leaves an open feed be")
+      daemon.stop()
+      await unreachable(page).waitFor({ timeout: 10_000 })
+      /* Tries at once, 1 s and 3 s after the drop put the next 4 s after the third. */
+      await until(() => tries() >= before + 4, "the feed's own tries", 10_000)
+      daemon.renameSlot("eu", "Europe")
+      daemon.start()
+      const shown = Date.now()
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+      await unreachable(page).waitFor({ state: "detached", timeout: 5000 })
+      assert.ok(Date.now() - shown < 3000, "back long before the feed's own next try")
+      await tile(page, "Europe").waitFor()
+    } finally {
+      daemon.start()
+      await close()
+    }
+  })
+
   test("17. a first state read asked before the stream dropped and answered after it is back clears no banner: the page reads the state again and shows the change made meanwhile", async () => {
     const { page, close } = await open("")
     try {
@@ -303,7 +477,8 @@ describe("an unreachable gateway", () => {
       await page.reload({ waitUntil: "commit" })
       await until(() => stateReads().length === 1 && daemon.sseClients() > 0, "the first state read answered by the daemon, held, and the stream open")
       const mark = unreachable(page)
-      daemon.set({ eventsFail: 1 })
+      /* Failing at once, 1 s and 3 s after the drop, the feed is still down when the page's wait on it ends. */
+      daemon.set({ eventsFail: 3 })
       daemon.dropEvents()
       await mark.waitFor({ timeout: 10_000 })
       daemon.renameSlot("eu", "Europe")
@@ -758,7 +933,7 @@ describe("Events", () => {
       await until(async () => (await lit()) === "", "the pointer's highlight gone with the pointer")
       while ((await option.getAttribute("data-highlighted")) === null) {
         const was = await lit()
-        assert.notEqual(was, "UDP broken", "the keyboard passes Server failed")
+        assert.notEqual(was, "UDP failed", "the keyboard passes Server failed")
         await page.keyboard.press("ArrowDown")
         await until(async () => (await lit()) !== was, "the keyboard moves the highlight")
       }
@@ -853,12 +1028,12 @@ describe("Events at a glance", () => {
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
 
-  test("17. Events' Client and Reason filters are a standard control's height, 28 px, on a wide screen, and 32 px under a finger on a phone", async () => {
+  test("17. Events' connection, group and reason filters are a standard control's height, 28 px, on a wide screen, and 32 px under a finger on a phone", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", [])] })
     for (const [width, height] of [[1280, 28], [360, 32]]) {
       const { page, close } = await open("events", { width, touch: width < 640 })
       try {
-        for (const name of ["Client", "Reason"]) {
+        for (const name of ["Connections", "Groups", "Reason"]) {
           const filter = page.getByRole("combobox", { name, exact: true })
           await filter.waitFor()
           assert.equal((await filter.boundingBox()).height, height, `${width} px: ${name} is ${height} px tall`)
@@ -869,20 +1044,20 @@ describe("Events at a glance", () => {
     }
   })
 
-  test("Events' Client and Reason filters persist in the URL across reload, degrade bogus params, and stay synced after clicking the sidebar link", async () => {
+  test("Events' Connections and Reason filters persist in the URL across reload, degrade bogus params, and stay synced after clicking the sidebar link", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
     const { page, close } = await open("events", { width: 1280 })
     try {
-      await page.getByRole("combobox", { name: "Client", exact: true }).click()
+      await page.getByRole("combobox", { name: "Connections", exact: true }).click()
       await page.getByRole("option", { name: "EU", exact: true }).click()
       await until(async () => new URL(page.url()).searchParams.get("client") === "eu", "client written to URL")
       await page.reload()
-      await until(async () => (await page.getByRole("combobox", { name: "Client", exact: true }).innerText()) === "EU", "client filter survives reload")
+      await until(async () => (await page.getByRole("combobox", { name: "Connections", exact: true }).innerText()) === "EU", "connection filter survives reload")
       await nav(page).getByRole("link", { name: "Events", exact: true }).click()
       await until(async () => new URL(page.url()).searchParams.get("client") === "eu", "same-page sidebar click keeps address synced with mounted filter")
       await page.goto(`${daemon.url}events?client=eu&reason=bogus`)
-      await until(async () => (await page.getByRole("combobox", { name: "Client", exact: true }).innerText()) === "EU", "client loaded from URL")
-      assert.equal(await page.getByRole("combobox", { name: "Reason", exact: true }).innerText(), "Reason: all", "bogus reason degrades to all")
+      await until(async () => (await page.getByRole("combobox", { name: "Connections", exact: true }).innerText()) === "EU", "client loaded from URL")
+      assert.equal(await page.getByRole("combobox", { name: "Reason", exact: true }).innerText(), "All reasons", "bogus reason degrades to all")
     } finally {
       await close()
     }
@@ -1397,7 +1572,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     }
   })
 
-  test("17. Events' Clear gives the keys to the Client filter", async () => {
+  test("17. Events' Clear gives the keys to the Connections filter", async () => {
     const at = new Date(Date.now() - 3600e3).toISOString()
     daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: at, appliedAt: at, evidence: [] }] })
     const { page, close } = await open("events", { width: 360, touch: true })
@@ -1408,7 +1583,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       await page.getByText("No match", { exact: true }).waitFor()
       await page.getByRole("button", { name: "Clear", exact: true }).click()
       await page.locator("li").filter({ hasText: "Exit changed" }).waitFor()
-      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Client")
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Connections")
     } finally {
       await close()
     }
@@ -1490,7 +1665,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     try {
       const cdp = await context.newCDPSession(page)
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
-      await page.getByRole("list", { name: "VPN Clients" }).waitFor()
+      await page.getByRole("region", { name: "Connections" }).waitFor()
       const mainX = () => page.locator("[data-slot=main]").evaluate((el) => Math.round(el.getBoundingClientRect().left))
       assert.equal(await mainX(), 0, "hidden skip link does not push main sideways on coarse pointer")
       const skip = page.getByRole("link", { name: "Skip to content" })
@@ -1520,7 +1695,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
 
       daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: today(3600e3), appliedAt: today(3600e3), evidence: [] }] })
       await page.goto(daemon.url + "events")
-      await page.getByRole("combobox", { name: "Client", exact: true }).click()
+      await page.getByRole("combobox", { name: "Connections", exact: true }).click()
       const opt = page.getByRole("option", { name: "EU", exact: true })
       await opt.waitFor()
       assert.ok((await opt.evaluate((el) => el.offsetHeight)) >= 44, "SelectItem is >= 44px on touch")

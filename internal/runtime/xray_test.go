@@ -157,7 +157,7 @@ func TestTheCheckFailsWhenTheSlotsRuleLacksEitherInbound(t *testing.T) {
 		rule []string
 		pass bool
 	}{
-		{"both inbounds", listeners("slot1", false), true},
+		{"both inbounds", listeners("slot1", listenMode{}), true},
 		{"the TCP inbound alone", []string{inboundTag("slot1", "tcp")}, false},
 		{"the UDP inbound alone", []string{inboundTag("slot1", "udp")}, false},
 	} {
@@ -170,7 +170,7 @@ func TestTheCheckFailsWhenTheSlotsRuleLacksEitherInbound(t *testing.T) {
 				}
 				return nil, "2"
 			})}
-			_, live, err := passOn(x).routed(context.Background(), "slot1", false, setOf([]string{blockTag, directTag, served}))
+			_, live, err := passOn(x).routed(context.Background(), "slot1", listenMode{}, setOf([]string{blockTag, directTag, served}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -188,7 +188,7 @@ func TestASlotMissingEitherInboundReadsBackUnapplied(t *testing.T) {
 	srv := testRef("srv")
 	cp := corePlan{Servers: map[domain.ServerRef]domain.Server{srv: testServer(t, vlessHop(t, "root", "198.51.100.1", ""))},
 		Slots: []coreSlot{{ID: "slot1", Port: 12341, Selection: domain.Serving(srv)}}}
-	for _, held := range [][]string{listeners("slot1", false), {inboundTag("slot1", "tcp")}, {inboundTag("slot1", "udp")}} {
+	for _, held := range [][]string{listeners("slot1", listenMode{}), {inboundTag("slot1", "tcp")}, {inboundTag("slot1", "udp")}} {
 		w, _ := fakeTools(t, activeCore, time.Hour)
 		w.core.api = fakeCore(t, func(method string, _ []byte) ([]byte, string) {
 			var resp []byte
@@ -248,11 +248,11 @@ func TestACoreWithOneInboundForBothNetworksEndsWithOnePerNetwork(t *testing.T) {
 				added = append(added, in.Tag)
 			}
 		case strings.HasPrefix(cmd, "api adrules --server"):
-			rewritten = strings.Contains(payload, `"inboundTag":["s.slot1.tcp","s.slot1.tcp.s","s.slot1.udp"]`)
+			rewritten = strings.Contains(payload, `"inboundTag":`+string(marshal(matchedInbounds("slot1"))))
 		}
 	}
-	if !slices.Equal(added, listeners("slot1", false)) {
-		t.Errorf("added inbounds %v, want %v", added, listeners("slot1", false))
+	if !slices.Equal(added, listeners("slot1", listenMode{})) {
+		t.Errorf("added inbounds %v, want %v", added, listeners("slot1", listenMode{}))
 	}
 	if !rewritten {
 		t.Errorf("routing was not rewritten onto both inbounds: %q", core.commands(t))

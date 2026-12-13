@@ -91,9 +91,11 @@ describe("the page's source", () => {
     const viewport = [
       ...UI,
       "components/app-shell.tsx", // the shell: its sidebar, its top bar and the page's insets
+      "components/live-traffic.tsx", // the portalled traffic dialog
       "components/form-dialog.tsx", // a dialog, over the viewport
       "components/delete-dialog.tsx", // an alert dialog, over the viewport
       "components/source-details.tsx", // its forms stand in a FormDialog
+      "components/listener-form.tsx", // its form stands in a FormDialog
       "components/filter-chips.tsx", // the filters' popover, a portal
       "components/pickers.tsx", // a picker's popover, a portal
     ]

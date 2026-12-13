@@ -3,218 +3,208 @@ package daemon
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
 
-	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 )
 
-// Schema 20, v0.2.0's, differs from 21 only in a lineage's body: a hop's transport kept a Hysteria hop's
-// Salamander password on its own and each TCP mask as fields of its type, where 21 keeps every mask as its
-// type and canonical settings. A server's identity is derived anew too: its keys hash a mask's settings,
-// and no longer a Salamander bit on every hop. Its revision, which names it to slots, owners, records and
-// the running core's outbounds, is kept: the server is the one it was.
-
-// salamanderWire20 and tcpMaskWire20 are what schema 20 kept of a transport's masks.
-type salamanderWire20 struct {
-	Salamander string          `json:"salamander"`
-	TCPMasks   []tcpMaskWire20 `json:"tcpMasks"`
+// migrations bring a file up one schema version each: migrations[i] takes oldestSchemaVersion+i to the
+// next. migrate runs every step a file owes in one transaction, so a step that fails leaves the file as
+// it was.
+var migrations = [...]func(context.Context, *sql.Tx) error{
+	migrateRemote,       // 21, v0.3.0's, to 22.
+	migrateIngresses,    // 22, the v0.4 dev builds', to 23.
+	migrateRetireRemote, // 23, the v0.4 dev builds', to 24.
 }
 
-type tcpMaskWire20 struct {
-	Type         string              `json:"type"`
-	Fragment     *fragmentWire20     `json:"fragment"`
-	HeaderCustom *headerCustomWire20 `json:"headerCustom"`
+// Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
+// adds nothing.
+func migrateRemote(context.Context, *sql.Tx) error { return nil }
+
+// Schema 22 differs from 23 only in how a slot's allocation is encoded. 22's has no kind: the host slot's
+// is {"host":true,"scope":…}, and any other a VPN Client's, which a build older than 21 may have written
+// with its binding's phase, or without unrouted. 23 tags every allocation with its ingress kind, in
+// encodeAllocation's one encoding, and reads no other.
+
+// legacyAllocation is every allocation schemas 21 and 22 hold, read as their builds read it: the host
+// slot's by its host field alone, and any field they didn't know skipped.
+type legacyAllocation struct {
+	Host           bool             `json:"host"`
+	Scope          scopeWire        `json:"scope"`
+	Ordinal        uint8            `json:"ordinal"`
+	Tunnel         string           `json:"tunnel"`
+	PeerListenPort uint16           `json:"peerPort"`
+	TPROXYPort     uint16           `json:"tproxyPort"`
+	Keys           domain.SlotKeys  `json:"keys"`
+	NetworkID      domain.NetworkID `json:"networkId"`
+	Unrouted       bool             `json:"unrouted"`
 }
 
-type fragmentWire20 struct {
-	Packets  string   `json:"packets,omitempty"`
-	Length   string   `json:"length,omitempty"`
-	Delay    string   `json:"delay,omitempty"`
-	Lengths  []string `json:"lengths,omitempty"`
-	Delays   []string `json:"delays,omitempty"`
-	MaxSplit string   `json:"maxSplit,omitempty"`
-}
-
-type headerCustomWire20 struct {
-	Clients [][]customItemWire20 `json:"clients,omitempty"`
-	Servers [][]customItemWire20 `json:"servers,omitempty"`
-	Errors  [][]customItemWire20 `json:"errors,omitempty"`
-}
-
-// customItemWire20 is one header-custom item. Its packet was decoded bytes, which v0.2.0 sent the core
-// as base64, and goes to it so again.
-type customItemWire20 struct {
-	Delay     string `json:"delay,omitempty"`
-	Rand      int32  `json:"rand,omitempty"`
-	RandRange string `json:"randRange,omitempty"`
-	Capture   string `json:"capture,omitempty"`
-	Reuse     string `json:"reuse,omitempty"`
-	Packet    []byte `json:"packet,omitempty"`
-}
-
-// migrateLineages rewrites every lineage of a schema 20 file as schema 21 keeps it, in tx.
-func migrateLineages(ctx context.Context, tx *sql.Tx) error {
-	type row struct {
-		id, source string
-		body       []byte
+// migrateIngresses brings a schema 22 file to 23, in tx: each slot's allocation, rewritten tagged.
+func migrateIngresses(ctx context.Context, tx *sql.Tx) error {
+	type slot struct {
+		id         string
+		allocation []byte
 	}
-	var rows []row
-	if err := scanAll(ctx, tx, `SELECT id, source, body FROM lineages`, func(r *sql.Rows) error {
-		var x row
-		err := r.Scan(&x.id, &x.source, &x.body)
-		rows = append(rows, x)
-		return err
-	}); err != nil {
+	var slots []slot
+	rows, err := tx.QueryContext(ctx, `SELECT id, allocation FROM slots ORDER BY id`)
+	if err != nil {
 		return err
 	}
-	for _, r := range rows {
-		body, err := lineage20(domain.LineageID(r.id), domain.SourceID(r.source), r.body)
-		if err != nil {
-			return fmt.Errorf("lineage %s: %w", r.id, err)
+	for rows.Next() {
+		var s slot
+		if err := rows.Scan(&s.id, &s.allocation); err != nil {
+			rows.Close()
+			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE lineages SET body=? WHERE id=?`, body, r.id); err != nil {
+		slots = append(slots, s)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, s := range slots {
+		allocation, err := retagAllocation(s.allocation)
+		if err != nil {
+			return fmt.Errorf("slot %s allocation: %w", s.id, err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE slots SET allocation=? WHERE id=?`, allocation, s.id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// lineage20 is a schema 20 lineage body as schema 21 keeps it.
-func lineage20(id domain.LineageID, source domain.SourceID, body []byte) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil {
+// retagAllocation is a schema 22 allocation in schema 23's encoding.
+func retagAllocation(data []byte) ([]byte, error) {
+	var w legacyAllocation
+	if err := json.Unmarshal(data, &w); err != nil {
 		return nil, err
 	}
-	var hops []map[string]json.RawMessage
-	if raw, ok := fields["hops"]; ok {
-		if err := json.Unmarshal(raw, &hops); err != nil {
-			return nil, err
-		}
+	if w.Host {
+		return encodeAllocation(domain.HostAllocation(), domain.HostScope(w.Scope))
 	}
-	for _, hop := range hops {
-		transport, err := transport20(hop["transport"])
-		if err != nil {
-			return nil, fmt.Errorf("hop %s: %w", string(hop["id"]), err)
-		}
-		hop["transport"] = transport
-	}
-	if hops != nil {
-		raw, err := json.Marshal(hops)
-		if err != nil {
-			return nil, err
-		}
-		fields["hops"] = raw
-	}
-	raw, err := json.Marshal(fields)
+	tunnel, err := netip.ParsePrefix(w.Tunnel)
 	if err != nil {
 		return nil, err
 	}
-	l, err := decodeLineage(id, source, raw)
-	if err != nil {
-		return nil, err
-	}
-	l.Identity = catalogue.Reidentify(l)
-	return encodeLineage(l)
+	return encodeAllocation(domain.Allocation{Ordinal: w.Ordinal, Tunnel: tunnel, PeerListenPort: w.PeerListenPort,
+		TPROXYPort: w.TPROXYPort, Keys: w.Keys, NetworkID: w.NetworkID, Unrouted: w.Unrouted}, domain.HostScope{})
 }
 
-// transport20 is a schema 20 transport as schema 21 keeps it: its Salamander password the UDP mask a
-// parse of it makes, and its TCP masks read as the core's finalmask holds them.
-func transport20(raw json.RawMessage) (json.RawMessage, error) {
-	var fields map[string]json.RawMessage
-	var old salamanderWire20
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil, err
+// Schema 24 differs from 23 only in lacking remote access through a relay: it has no remote_devices table,
+// no remote key in the settings row, no relay secrets and no receipt of a remote write. Everything else
+// stays as it is, the settings' channelRevision among it.
+
+// remoteSecretRefs are the secrets only remote access held: its noise key and the relay's tags.
+var remoteSecretRefs = []string{"remote/noise-key", "remote/gw-tag", "remote/cl-tag"}
+
+// remoteReasons are the refusals only a remote write answered with.
+var remoteReasons = []string{"localOnly", "secretDenied", "remoteEvents", "remoteOff", "badRelayUrl", "badRelaySecret", "deviceGone", "pairingsFull"}
+
+// migrateRetireRemote brings a schema 23 file to 24, in tx: the paired devices, the remote settings, the
+// remote secrets and the receipts of remote writes go, and the file owes the erase that wipes them from
+// its free pages and WAL.
+func migrateRetireRemote(ctx context.Context, tx *sql.Tx) error {
+	forgot := false
+	var devices int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='remote_devices'`).Scan(&devices); err != nil {
+		return err
 	}
-	if err := json.Unmarshal(raw, &old); err != nil {
-		return nil, err
-	}
-	delete(fields, "salamander")
-	delete(fields, "tcpMasks")
-	if old.Salamander != "" {
-		udp, err := json.Marshal(masksToWire([]domain.Mask{catalogue.SalamanderMask(old.Salamander)}))
-		if err != nil {
-			return nil, err
+	if devices > 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM remote_devices`).Scan(&devices); err != nil {
+			return err
 		}
-		fields["udpMasks"] = udp
+		if _, err := tx.ExecContext(ctx, `DROP TABLE remote_devices`); err != nil {
+			return err
+		}
+		forgot = devices > 0
 	}
-	if len(old.TCPMasks) > 0 {
-		list := make([]map[string]any, 0, len(old.TCPMasks))
-		for _, m := range old.TCPMasks {
-			settings, err := m.settings()
-			if err != nil {
-				return nil, err
+
+	var body []byte
+	switch err := tx.QueryRowContext(ctx, `SELECT body FROM settings WHERE id=1`).Scan(&body); {
+	case err == nil:
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(body, &fields); err != nil {
+			return fmt.Errorf("settings: %w", err)
+		}
+		if _, ok := fields["remote"]; ok {
+			delete(fields, "remote")
+			if body, err = json.Marshal(fields); err != nil {
+				return err
 			}
-			list = append(list, map[string]any{"type": m.Type, "settings": settings})
+			if _, err := tx.ExecContext(ctx, `UPDATE settings SET body=? WHERE id=1`, body); err != nil {
+				return err
+			}
+			forgot = true
 		}
-		doc, err := json.Marshal(list)
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+
+	for _, ref := range remoteSecretRefs {
+		r, err := tx.ExecContext(ctx, `DELETE FROM secrets WHERE ref=?`, ref)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		masks, err := catalogue.TCPMasks(doc)
-		if err != nil {
-			return nil, fmt.Errorf("TCP masks: %w", err)
-		}
-		if fields["tcpMasks"], err = json.Marshal(masksToWire(masks)); err != nil {
-			return nil, err
+		if n, err := r.RowsAffected(); err != nil {
+			return err
+		} else if n > 0 {
+			forgot = true
 		}
 	}
-	return json.Marshal(fields)
+
+	var receipts []string
+	if err := scanAll(ctx, tx, `SELECT request, body FROM request_receipts WHERE body IS NOT NULL`, func(r *sql.Rows) error {
+		var request string
+		var body []byte
+		if err := r.Scan(&request, &body); err != nil {
+			return err
+		}
+		if remoteAnswer(body) {
+			receipts = append(receipts, request)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, request := range receipts {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM request_receipts WHERE request=?`, request); err != nil {
+			return err
+		}
+		forgot = true
+	}
+
+	if forgot {
+		_, err := tx.ExecContext(ctx, `INSERT INTO meta VALUES(?,1) ON CONFLICT(key) DO UPDATE SET value=1`, eraseOwedKey)
+		return err
+	}
+	return nil
 }
 
-// settings is the mask's settings as Xray's finalmask holds them, as v0.2.0 sent them to the core.
-func (m tcpMaskWire20) settings() (map[string]any, error) {
+// remoteAnswer is whether a receipt's body answered a remote write: remote access's view, a paired
+// device's, the devices an unpairing took, or a refusal only a remote write gave.
+func remoteAnswer(body []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		return false
+	}
+	has := func(key string) bool { _, ok := fields[key]; return ok }
 	switch {
-	case m.Type == domain.MaskFragment && m.Fragment != nil && m.HeaderCustom == nil:
-		f := m.Fragment
-		s := map[string]any{}
-		for key, v := range map[string]string{"packets": f.Packets, "length": f.Length, "delay": f.Delay, "maxSplit": f.MaxSplit} {
-			if v != "" {
-				s[key] = v
-			}
-		}
-		for key, v := range map[string][]string{"lengths": f.Lengths, "delays": f.Delays} {
-			if len(v) > 0 {
-				s[key] = v
-			}
-		}
-		return s, nil
-	case m.Type == domain.MaskHeaderCustom && m.HeaderCustom != nil && m.Fragment == nil:
-		c := m.HeaderCustom
-		s := map[string]any{}
-		for key, sequences := range map[string][][]customItemWire20{"clients": c.Clients, "servers": c.Servers, "errors": c.Errors} {
-			if len(sequences) == 0 {
-				continue
-			}
-			out := make([][]map[string]any, 0, len(sequences))
-			for _, items := range sequences {
-				sequence := make([]map[string]any, 0, len(items))
-				for _, i := range items {
-					sequence = append(sequence, i.settings())
-				}
-				out = append(out, sequence)
-			}
-			s[key] = out
-		}
-		return s, nil
+	case has("noisePubkey"), has("pairedBy") && has("allowSecrets"), len(fields) == 1 && has("deleted"):
+		return true
+	case has("reason"):
+		var reason, message string
+		json.Unmarshal(fields["reason"], &reason)
+		json.Unmarshal(fields["message"], &message)
+		return slices.Contains(remoteReasons, reason) || strings.HasPrefix(message, "A device")
 	}
-	return nil, fmt.Errorf("a TCP mask of type %q that schema 20 never kept", m.Type)
-}
-
-func (i customItemWire20) settings() map[string]any {
-	s := map[string]any{}
-	for key, v := range map[string]string{"delay": i.Delay, "randRange": i.RandRange, "capture": i.Capture, "reuse": i.Reuse} {
-		if v != "" {
-			s[key] = v
-		}
-	}
-	if i.Rand != 0 {
-		s["rand"] = i.Rand
-	}
-	if len(i.Packet) > 0 {
-		s["type"], s["packet"] = "base64", base64.StdEncoding.EncodeToString(i.Packet)
-	}
-	return s
+	return false
 }

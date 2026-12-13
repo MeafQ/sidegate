@@ -126,6 +126,33 @@ describe("the Servers table", () => {
     }
   })
 
+  test("17. a server's card on a tile says when a ping over a day old was measured, seen and heard, as its row in the table does", async () => {
+    daemon.set({ catalogue: daemon.catalogue().map((l) => (l.id === "l-ams" ? { ...l, health: { ...l.health, pingAt: H(72) } } : l)) })
+    const { page, close } = await open("")
+    try {
+      const fact = page.getByRole("button", { name: /^Server: Amsterdam/ }).first()
+      assert.match(await fact.getAttribute("aria-label"), /Ping 15 \/ 21 ms, measured 3d ago\./)
+      await fact.hover()
+      assert.match(await card(page).innerText(), /Ping\s+15 \/ 21 ms\s+3d ago\s+Stability/)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. best first puts a server whose checks fail last, as the daemon ranks it, whatever its score, after one with no score", async () => {
+    daemon.set({
+      catalogue: daemon.catalogue().map((l) => (l.id === "l-fra" ? { ...l, health: { ...l.health, verdict: "failed" } }
+        : l.id === "l-par" ? server("l-par", "Paris", "FR", null) : l)),
+    })
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Frankfurt").waitFor()
+      assert.deepEqual((await names(page)).map((x) => x.trim()), ["Amsterdam", "Paris", "Frankfurt"], "a failing server ranks after one never measured")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a server both missing and unsupported reads Unsupported alike in its row, its details and the Exit menu, which takes no pick of it, and offers no Test", async () => {
     /* A tick of a group whose box is set names it, so it stays in sight while missing. */
     daemon.set({
@@ -852,6 +879,26 @@ describe("the Servers table at rest", () => {
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
       await dialog.locator(".line-through").waitFor()
       await dialog.getByText("Last online").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. one Test that passes brings an offline server online at once: its dot, its row and its details, with no second press", async () => {
+    daemon.set({ catalogue: auroraWithDown("l-fra") })
+    const { page, close } = await open("servers", { width: 1280 })
+    try {
+      const row = rowOf(page, "Frankfurt")
+      await row.getByRole("button", { name: "Frankfurt", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Frankfurt" })
+      await dialog.locator(".line-through").waitFor()
+      await dialog.getByRole("button", { name: "Test", exact: true }).click()
+      await dialog.getByText("222 ms", { exact: true }).waitFor()
+      await dialog.locator(".line-through").waitFor({ state: "detached" })
+      await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(await row.getAttribute("data-offline"), null, "the row online after one press")
+      assert.notEqual(await row.locator("[data-col=status] [role=img]").getAttribute("aria-label"), "Offline")
     } finally {
       await close()
     }

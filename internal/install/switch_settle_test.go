@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/lifecycle"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -19,7 +20,7 @@ import (
 func TestTheSwitchKeepsTheStateBeforeItSelectsTheCandidate(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	r.writeMark(1)
 	plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("broken")))
 	if err != nil {
@@ -54,12 +55,12 @@ func TestTheSwitchKeepsTheStateBeforeItSelectsTheCandidate(t *testing.T) {
 func (r *installRig) answeredSwitch() (one, two string) {
 	r.t.Helper()
 	r.mustRun(r.request(Install, r.release("one")))
-	one = daemon.CurrentRelease(r.data)
+	one = lifecycle.CurrentRelease(r.data)
 	r.writeMark(1)
 	request := r.request(Upgrade, r.release("two"))
 	request.Outcome = r.outcomeFile()
 	r.cutAfter(request, "restart the core onto core")
-	two = daemon.CurrentRelease(r.data)
+	two = lifecycle.CurrentRelease(r.data)
 	if two == one || r.journalGone() {
 		r.t.Fatalf("setup: current %s, journal gone %v", two, r.journalGone())
 	}
@@ -90,14 +91,14 @@ func TestAnAnsweredSwitchIsKeptByTheReleaseThatAnswers(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				os.Chmod(journalDir(r.data), 0o500)
+				os.Chmod(lifecycle.JournalDir(r.data), 0o500)
 				err = applyLifecycle(context.Background(), LifecyclePlan{Action: Upgrade, Release: plan.Release, steps: plan.steps[keep:], rollback: plan.rollback}, &bytes.Buffer{})
-				os.Chmod(journalDir(r.data), 0o700)
+				os.Chmod(lifecycle.JournalDir(r.data), 0o700)
 				if outcomeOf(err) != outcomeLandedWithError {
 					t.Fatalf("want landedWithError, got %v", err)
 				}
 			}
-			two := daemon.CurrentRelease(r.data)
+			two := lifecycle.CurrentRelease(r.data)
 			running := two
 			if err := confirmPutBack(r.data, r.lockPath(), &running); err != nil {
 				t.Fatal(err)
@@ -113,7 +114,7 @@ func TestAnAnsweredSwitchIsKeptByTheReleaseThatAnswers(t *testing.T) {
 			if out, err := r.recover(); err != nil {
 				t.Fatalf("recover: %v\n%s", err, out)
 			}
-			if got := daemon.CurrentRelease(r.data); got != two || r.mark() != 7 {
+			if got := lifecycle.CurrentRelease(r.data); got != two || r.mark() != 7 {
 				t.Errorf("a later start left release %s on state.db marked %d, want %s on 7", got, r.mark(), two)
 			}
 		})
@@ -130,7 +131,7 @@ func TestAnAnsweredSwitchIsNeverPutBack(t *testing.T) {
 	if err := confirmPutBack(r.data, r.lockPath(), &running); err == nil {
 		t.Fatal("the confirm passed under a lock held elsewhere")
 	}
-	if err := daemon.DropLifecycle(lock, r.lockPath()); err != nil {
+	if err := lifecycle.Drop(lock, r.lockPath()); err != nil {
 		t.Fatal(err)
 	}
 	r.writeMark(7)
@@ -138,7 +139,7 @@ func TestAnAnsweredSwitchIsNeverPutBack(t *testing.T) {
 	if out, err := r.recover(); err != nil {
 		t.Fatalf("recover: %v\n%s", err, out)
 	}
-	if got := daemon.CurrentRelease(r.data); got != two || r.mark() != 7 {
+	if got := lifecycle.CurrentRelease(r.data); got != two || r.mark() != 7 {
 		t.Errorf("a later start left release %s on state.db marked %d, want %s on 7", got, r.mark(), two)
 	}
 	if !r.journalGone() {
@@ -157,14 +158,14 @@ func TestAnUpgradeOverAnAnsweredSwitchGoesBackToTheReleaseThatAnswered(t *testin
 	lock := r.holdLock()
 	running := two
 	confirmPutBack(r.data, r.lockPath(), &running)
-	if err := daemon.DropLifecycle(lock, r.lockPath()); err != nil {
+	if err := lifecycle.Drop(lock, r.lockPath()); err != nil {
 		t.Fatal(err)
 	}
 	r.writeMark(7)
 	if _, out, err := r.run(r.request(Upgrade, r.release("broken"))); outcomeOf(err) != outcomeRolledBack {
 		t.Fatalf("an upgrade that doesn't answer: %v\n%s", err, out)
 	}
-	if got := daemon.CurrentRelease(r.data); got != two || r.mark() != 7 {
+	if got := lifecycle.CurrentRelease(r.data); got != two || r.mark() != 7 {
 		t.Errorf("the rollback left release %s on state.db marked %d, want %s on 7", got, r.mark(), two)
 	}
 }
@@ -173,7 +174,7 @@ func TestAnUpgradeOverAnAnsweredSwitchGoesBackToTheReleaseThatAnswered(t *testin
 func TestStatusSaysWhatTheJournalHolds(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	r.cutAfter(r.request(Upgrade, r.release("two")), "restart "+daemonUnitName)
 	var out bytes.Buffer
 	Status(context.Background(), r.data, &out)
@@ -189,7 +190,7 @@ func TestStatusSaysWhatTheJournalHolds(t *testing.T) {
 func TestRecoverPutsTheStateBackBeforeTheCore(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	r.runCore()
 	r.needCore()
 	db := r.state(r.data)
@@ -216,7 +217,7 @@ func TestRecoverPutsTheStateBackBeforeTheCore(t *testing.T) {
 		}
 	}
 	r.recover()
-	if got := daemon.CurrentRelease(r.data); got != one {
+	if got := lifecycle.CurrentRelease(r.data); got != one {
 		t.Fatalf("current = %s, want %s", got, one)
 	}
 	if version, _ := r.schema(); version != 15 {
@@ -285,21 +286,21 @@ func TestABundleIsOnlyItsOwnSidegateds(t *testing.T) {
 	t.Run("upgrade", func(t *testing.T) {
 		r := newInstallRig(t)
 		r.mustRun(r.request(Install, r.release("one")))
-		one := daemon.CurrentRelease(r.data)
+		one := lifecycle.CurrentRelease(r.data)
 		before := r.tree()
 		r.clearCalls()
 		err := RunLifecycle(context.Background(), foreign(r, r.request(Upgrade, r.release("two"))))
-		if outcomeOf(err) != outcomeRefused || !strings.Contains(fmtErr(err), "own sidegated") {
+		if outcomeOf(err) != outcomeRefused || !strings.Contains(fmtErr(err), "Run ./sidegate from this bundle") {
 			t.Errorf("an upgrade run by another sidegated: %v", err)
 		}
-		if change := r.changed(before); change != "" || daemon.CurrentRelease(r.data) != one {
+		if change := r.changed(before); change != "" || lifecycle.CurrentRelease(r.data) != one {
 			t.Errorf("a refusal changed the host: %s", change)
 		}
 	})
 	t.Run("install", func(t *testing.T) {
 		r := newInstallRig(t)
 		err := RunLifecycle(context.Background(), foreign(r, r.request(Install, r.release("one"))))
-		if outcomeOf(err) != outcomeRefused || !strings.Contains(fmtErr(err), "own sidegated") || daemon.CurrentRelease(r.data) != "" {
+		if outcomeOf(err) != outcomeRefused || !strings.Contains(fmtErr(err), "Run ./sidegate from this bundle") || lifecycle.CurrentRelease(r.data) != "" {
 			t.Errorf("an install run by another sidegated: %v", err)
 		}
 	})
@@ -317,7 +318,7 @@ func fmtErr(err error) string {
 func TestAnUpgradeWithoutRoomForTheStateIsRefused(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	state, err := os.OpenFile(daemon.StatePath(r.data), os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
@@ -333,8 +334,8 @@ func TestAnUpgradeWithoutRoomForTheStateIsRefused(t *testing.T) {
 	if outcomeOf(err) != outcomeRefused || !strings.Contains(fmtErr(err), "free") {
 		t.Errorf("an upgrade with no room for state.db: %v\n%s", err, out)
 	}
-	if daemon.CurrentRelease(r.data) != one || !r.journalGone() || strings.Contains(r.callLog(), "systemctl stop") {
-		t.Errorf("a refusal changed the host: current %s, journal gone %v\n%s", daemon.CurrentRelease(r.data), r.journalGone(), r.callLog())
+	if lifecycle.CurrentRelease(r.data) != one || !r.journalGone() || strings.Contains(r.callLog(), "systemctl stop") {
+		t.Errorf("a refusal changed the host: current %s, journal gone %v\n%s", lifecycle.CurrentRelease(r.data), r.journalGone(), r.callLog())
 	}
 	if entries, _ := os.ReadDir(filepath.Join(r.data, "releases")); len(entries) != 1 {
 		t.Errorf("releases left: %v", entries)
@@ -371,7 +372,7 @@ func TestAuditRW3SameBundleRetakeKeepsCandidateEdits(t *testing.T) {
 func TestAuditRW3TakeoverRollbackStillRestoresPriorState(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	r.writeMark(1)
 	r.cutAfter(r.request(Upgrade, r.release("broken")), "restart "+daemonUnitName)
 	r.writeMark(2)
@@ -380,7 +381,7 @@ func TestAuditRW3TakeoverRollbackStillRestoresPriorState(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Release "+one+" is back and answers") {
 		t.Fatalf("takeover by a second candidate that doesn't answer: %v", err)
 	}
-	if got := daemon.CurrentRelease(r.data); got != one {
+	if got := lifecycle.CurrentRelease(r.data); got != one {
 		t.Fatalf("current = %s, want %s", got, one)
 	}
 	if got := r.mark(); got != 1 {
@@ -432,7 +433,7 @@ func TestAnUpgradeStoppedBeforeItKeptAnAnsweredSwitchLeavesIt(t *testing.T) {
 			lock := r.holdLock()
 			running := two
 			confirmPutBack(r.data, r.lockPath(), &running)
-			if err := daemon.DropLifecycle(lock, r.lockPath()); err != nil {
+			if err := lifecycle.Drop(lock, r.lockPath()); err != nil {
 				t.Fatal(err)
 			}
 			plan, err := PlanLifecycle(context.Background(), r.request(Upgrade, r.release("three")))
@@ -449,8 +450,8 @@ func TestAnUpgradeStoppedBeforeItKeptAnAnsweredSwitchLeavesIt(t *testing.T) {
 			if out, err := r.recover(); err != nil {
 				t.Fatalf("recover: %v\n%s", err, out)
 			}
-			if ended := r.readOutcome(); ended.Outcome != outcomeLanded || daemon.CurrentRelease(r.data) != two || !r.journalGone() {
-				t.Errorf("the answered switch ended %+v with release %s current", ended, daemon.CurrentRelease(r.data))
+			if ended := r.readOutcome(); ended.Outcome != outcomeLanded || lifecycle.CurrentRelease(r.data) != two || !r.journalGone() {
+				t.Errorf("the answered switch ended %+v with release %s current", ended, lifecycle.CurrentRelease(r.data))
 			}
 		})
 	}

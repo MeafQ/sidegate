@@ -163,6 +163,11 @@ func NewRequest(basis Basis, userAgent string, location, hwid domain.Secret, sta
 
 func (r Request) Basis() Basis { return r.basis }
 
+// Identity is whom the request asks as: its User-Agent, its location and the device ID it names.
+func (r Request) Identity() (userAgent string, location, hwid domain.Secret) {
+	return r.userAgent, r.location, r.hwid
+}
+
 // Refresh is created only by Fetcher. Document is set only when Outcome is
 // fetch.Updated. Next replaces the source's FetchState when the controller commits.
 type Refresh struct {

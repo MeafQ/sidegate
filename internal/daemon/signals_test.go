@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -93,7 +94,8 @@ func TestWANJudgment(t *testing.T) {
 	if s.wan.State != domain.WANDown {
 		t.Fatal("two failed baselines in a row left the WAN up")
 	}
-	s.wan.lastProxy = t0.Add(-time.Second)
+	s.wan.Proxied(t0.Add(-time.Second), t0, false)
+	s.judgeWAN(false)
 	s.judgeWAN(false)
 	if s.wan.State != domain.WANUp {
 		t.Fatal("a recent proxied success did not prove the WAN")
@@ -661,7 +663,7 @@ func TestLanesSpendTheirOwnBudgets(t *testing.T) {
 // nor the budget, even when a closed slot's watch has given it a closed slot's period.
 func TestAServingHeartbeatWaitsForNoWorkerAndNoBudget(t *testing.T) {
 	slowTest(t)
-	for _, every := range []time.Duration{heartbeatServing, heartbeatClosed} {
+	for _, every := range []time.Duration{policy.ServingHeartbeat, heartbeatClosed} {
 		b := newRoundBench(t)
 		p := b.plan()
 		p.Beats = map[domain.ServerRef]time.Duration{ref("a"): heartbeatSweep, ref("d"): every}

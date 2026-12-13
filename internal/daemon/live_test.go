@@ -15,6 +15,7 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/netdiag"
+	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
 
@@ -219,7 +220,7 @@ func (l *live) probedDead() time.Time {
 	select {
 	case at := <-l.deadProbes:
 		return at
-	case <-time.After(heartbeatServing + 5*time.Second):
+	case <-time.After(policy.ServingHeartbeat + 5*time.Second):
 		l.t.Fatal("nothing probed a since its death")
 		return time.Time{}
 	}

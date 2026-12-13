@@ -19,14 +19,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"sidegate/internal/durable"
 	"sidegate/internal/fetch"
+	"sidegate/internal/lifecycle"
 )
 
-// releaseServer stands in for the releases address. files holds what each path under it answers, after a
+// releaseServer stands in for the repository. files holds what each path under it answers, after a
 // redirect to an asset path as GitHub's, and seen every request.
 type releaseServer struct {
 	*httptest.Server
@@ -68,7 +71,7 @@ func (s *releaseServer) source() releaseSource {
 func (s *releaseServer) answer(path string, with http.HandlerFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.files["/OWNER/sidegate/releases"+path] = with
+	s.files["/OWNER/sidegate"+path] = with
 }
 
 func (s *releaseServer) serve(path string, body []byte) {
@@ -112,7 +115,16 @@ func (s *releaseServer) manifests() int {
 	return n
 }
 
+// publish makes a release the stable head.
 func (s *releaseServer) publish(t *testing.T, version, bundlePath, core string) manifest {
+	t.Helper()
+	m := s.release(t, version, bundlePath, core)
+	s.latest(m)
+	return m
+}
+
+// release serves a release's bundle, and is its manifest, which no head names yet.
+func (s *releaseServer) release(t *testing.T, version, bundlePath, core string) manifest {
 	t.Helper()
 	body, err := os.ReadFile(bundlePath)
 	if err != nil {
@@ -120,14 +132,39 @@ func (s *releaseServer) publish(t *testing.T, version, bundlePath, core string) 
 	}
 	sum := sha256.Sum256(body)
 	m := manifest{Version: version, Bundle: bundleName(version), Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:]), Core: core}
-	s.serve("/download/"+version+"/"+m.Bundle, body)
-	s.latest(m)
+	s.serve("/releases/download/"+version+"/"+m.Bundle, body)
 	return m
+}
+
+func manifestPath(rc bool) string {
+	if rc {
+		return "/raw/refs/heads/rc/sidegate.json"
+	}
+	return "/releases/latest/download/sidegate.json"
 }
 
 func (s *releaseServer) latest(m manifest) {
 	raw, _ := json.Marshal(m)
-	s.serve("/latest/download/"+manifestName, raw)
+	s.serve(manifestPath(false), raw)
+}
+
+// candidateHead makes m the head of the release candidates.
+func (s *releaseServer) candidateHead(m manifest) {
+	raw, _ := json.Marshal(m)
+	s.serve(manifestPath(true), raw)
+}
+
+// fetchesOf counts the fetches of a channel's head.
+func (s *releaseServer) fetchesOf(candidates bool) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, r := range s.seen {
+		if r.URL.Path == "/assets/OWNER/sidegate"+manifestPath(candidates) {
+			n++
+		}
+	}
+	return n
 }
 
 // fakeSystemd plays the update job's unit: what systemctl show says of it, and each systemd-run.
@@ -180,7 +217,8 @@ func (f *fakeSystemd) run(_ context.Context, name string, args ...string) (strin
 	return "", nil
 }
 
-// updateRig is a gateway with release one installed as v0.0.1, and v0.0.2 the latest of its releases.
+// updateRig is a gateway with release one installed as v0.0.1, and v0.0.2 the latest of its releases. rc is
+// the owner's channel: on, they take release candidates.
 type updateRig struct {
 	*releaseRig
 	u       *updater
@@ -188,11 +226,14 @@ type updateRig struct {
 	systemd *fakeSystemd
 	clock   time.Time
 	m       manifest
+	version string
+	rc      *atomic.Bool
 }
 
 func newUpdateRig(t *testing.T) *updateRig {
 	t.Helper()
-	r := &updateRig{releaseRig: newReleaseRig(t), server: newReleaseServer(t), systemd: &fakeSystemd{show: unitGone}, clock: time.Now().UTC().Truncate(time.Second)}
+	r := &updateRig{releaseRig: newReleaseRig(t), server: newReleaseServer(t), systemd: &fakeSystemd{show: unitGone}, clock: time.Now().UTC().Truncate(time.Second),
+		version: "v0.0.1", rc: new(atomic.Bool)}
 	r.m = r.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), ":"), installedCore)
 	r.u = r.updater()
 	return r
@@ -208,6 +249,7 @@ func (r *updateRig) again(t *testing.T) *updateRig {
 	next.releaseRig = &releaseRig{}
 	*next.releaseRig = *r.releaseRig
 	next.t = t
+	next.rc = new(atomic.Bool)
 	next.m = next.server.publish(t, "v0.0.2", r.candidate("v0.0.2", r.server.address(), ":"), installedCore)
 	next.systemd.says(unitGone)
 	next.u = next.updater()
@@ -216,9 +258,10 @@ func (r *updateRig) again(t *testing.T) *updateRig {
 
 // updater is a new process's, over the same data dir.
 func (r *updateRig) updater() *updater {
-	release := CurrentRelease(r.data)
-	u := newUpdater(r.data, Build{Version: "v0.0.1", Releases: r.server.address()}, &release, fakeInstaller{core: installedCore}, nil)
+	release := lifecycle.CurrentRelease(r.data)
+	u := newUpdater(r.data, Build{Version: r.version, Releases: r.server.address()}, &release, fakeInstaller{core: installedCore}, nil)
 	u.source, u.lockPath, u.proc, u.run = r.server.source(), r.lockPath(), filepath.Join(r.root, "proc"), r.systemd.run
+	u.selected = func() updateChannel { return updateChannel{Candidates: r.rc.Load()} }
 	u.now, u.lockWait = func() time.Time { return r.clock }, 300*time.Millisecond
 	return u
 }
@@ -241,7 +284,7 @@ func (r *updateRig) mustCheck(auto bool) {
 
 func (r *updateRig) launched() string {
 	r.t.Helper()
-	if _, err := r.u.launch(context.Background(), "v0.0.2", false); err != nil {
+	if _, err := r.u.launch(context.Background(), "v0.0.2", false, false); err != nil {
 		r.t.Fatal(err)
 	}
 	a, _ := readAttempt(r.data)
@@ -269,7 +312,7 @@ func (r *updateRig) wantLast(outcome UpdateOutcome, reason UpdateReason) UpdateL
 // wantUntouched says nothing the gateway runs from changed since the rig was made.
 func (r *updateRig) wantUntouched(one string) {
 	r.t.Helper()
-	if now := CurrentRelease(r.data); now != one {
+	if now := lifecycle.CurrentRelease(r.data); now != one {
 		r.t.Errorf("current names %s, want %s", now, one)
 	}
 	if releases, _ := os.ReadDir(filepath.Join(r.data, "releases")); len(releases) != 1 {
@@ -287,27 +330,7 @@ func (r *updateRig) wantUntouched(one string) {
 	}
 }
 
-// What is a release's version is the table's, which holds the release scripts to the same.
-func TestAReleasesVersionIsTheTables(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "release-tags.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tags []struct {
-		Tag     string
-		Release bool
-	}
-	if err := json.Unmarshal(raw, &tags); err != nil || len(tags) == 0 {
-		t.Fatalf("%v, %d tags", err, len(tags))
-	}
-	for _, c := range tags {
-		if _, ok := parseReleaseVersion(c.Tag); ok != c.Release {
-			t.Errorf("%q is a release's version: %t", c.Tag, ok)
-		}
-	}
-}
-
-func TestOnlyAReleaseIsOrderedAndUpdates(t *testing.T) {
+func TestOnlyAReleaseUpdates(t *testing.T) {
 	const address = "https://example.test/OWNER/sidegate/releases"
 	for _, c := range []struct {
 		build Build
@@ -315,21 +338,12 @@ func TestOnlyAReleaseIsOrderedAndUpdates(t *testing.T) {
 	}{
 		{Build{"v0.1.0", address}, true}, {Build{"v10.0.0", address}, true},
 		{Build{"v0.1.0", ""}, false}, {Build{"v0.1.0", "http://example.test/releases"}, false}, {Build{"v0.1.0", "https:///releases"}, false},
+		{Build{"v0.1.0-rc.1", address}, true},
 		{Build{"dev-1234", address}, false}, {Build{"v01.0.0", address}, false}, {Build{"v0.1", address}, false}, {Build{"v0.1.0-rc1", address}, false},
 		{Build{"v0.1.0\n", address}, false}, {Build{"v9999999999.0.0", address}, false},
 	} {
 		if _, ok := c.build.release(); ok != c.ok {
 			t.Errorf("%+v is a release: %t", c.build, ok)
-		}
-	}
-	order := []string{"v0.0.9", "v0.0.10", "v0.2.0", "v0.10.0", "v1.0.0"}
-	for i := range order {
-		for j := range order {
-			a, _ := parseReleaseVersion(order[i])
-			b, _ := parseReleaseVersion(order[j])
-			if a.above(b) != (i > j) {
-				t.Errorf("%s above %s: %t", order[i], order[j], a.above(b))
-			}
 		}
 	}
 }
@@ -338,7 +352,7 @@ func TestOnlyAReleaseIsOrderedAndUpdates(t *testing.T) {
 func TestACheckSaysNothingOfTheGateway(t *testing.T) {
 	s := newReleaseServer(t)
 	s.latest(manifest{"v0.0.2", bundleName("v0.0.2"), 1, strings.Repeat("a", 64), strings.Repeat("b", 64)})
-	if _, err := s.source().latest(context.Background()); err != nil {
+	if _, err := s.source().latest(context.Background(), false); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.seen) != 2 || s.seen[0].URL.String() != "/OWNER/sidegate/releases/latest/download/sidegate.json" {
@@ -362,7 +376,7 @@ func TestEachCheckFailure(t *testing.T) {
 		}
 	}
 	says := func(f http.HandlerFunc) func(*releaseServer) {
-		return func(s *releaseServer) { s.answer("/latest/download/"+manifestName, f) }
+		return func(s *releaseServer) { s.answer(manifestPath(false), f) }
 	}
 	hops := func(n int) func(*releaseServer) {
 		left := n - 1
@@ -400,19 +414,19 @@ func TestEachCheckFailure(t *testing.T) {
 		})},
 		"cut short, ended cleanly":  {CheckMalformed, says(func(w http.ResponseWriter, _ *http.Request) { w.Write(raw[:10]) })},
 		"empty":                     {CheckMalformed, says(func(http.ResponseWriter, *http.Request) {})},
-		"a redirect to http":        {CheckUnreachable, func(s *releaseServer) { s.redirect("/latest/download/"+manifestName, plainly(t, raw)) }},
+		"a redirect to http":        {CheckUnreachable, func(s *releaseServer) { s.redirect(manifestPath(false), plainly(t, raw)) }},
 		"a version that isn't one":  {CheckMalformed, with(func(m *manifest) { m.Version = "latest" })},
 		"another release's bundle":  {CheckMalformed, with(func(m *manifest) { m.Bundle = bundleName("v0.0.3") })},
 		"a bundle that is a path":   {CheckMalformed, with(func(m *manifest) { m.Bundle = "../" + m.Bundle })},
 		"a size of nothing":         {CheckMalformed, with(func(m *manifest) { m.Size = 0 })},
-		"a size no bundle has":      {CheckMalformed, with(func(m *manifest) { m.Size = MaxBundleFile + 1 })},
+		"a size no bundle has":      {CheckMalformed, with(func(m *manifest) { m.Size = lifecycle.MaxBundleFile + 1 })},
 		"a checksum that isn't one": {CheckMalformed, with(func(m *manifest) { m.SHA256 = "abc" })},
 		"a core that isn't one":     {CheckMalformed, with(func(m *manifest) { m.Core = "" })},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseServer(t)
 			c.arrange(s)
-			m, err := s.source().latest(context.Background())
+			m, err := s.source().latest(context.Background(), false)
 			switch {
 			case c.want == "" && (err != nil || m != good):
 				t.Errorf("read %+v: %v", m, err)
@@ -427,7 +441,7 @@ func TestEachCheckFailure(t *testing.T) {
 		s.latest(good)
 		source := s.source()
 		source.client.Direct().Transport.(*http.Transport).TLSClientConfig.Time = func() time.Time { return time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC) }
-		if _, err := source.latest(context.Background()); err == nil || checkFailureOf(err) != CheckClockWrong {
+		if _, err := source.latest(context.Background(), false); err == nil || checkFailureOf(err) != CheckClockWrong {
 			t.Errorf("failed as %v", err)
 		}
 	})
@@ -435,14 +449,14 @@ func TestEachCheckFailure(t *testing.T) {
 		s := newReleaseServer(t)
 		s.latest(good)
 		source := newReleaseSource(s.address(), x509.NewCertPool(), nil)
-		if _, err := source.latest(context.Background()); err == nil || checkFailureOf(err) != CheckUnreachable {
+		if _, err := source.latest(context.Background(), false); err == nil || checkFailureOf(err) != CheckUnreachable {
 			t.Errorf("failed as %v", err)
 		}
 	})
 	t.Run("an address over http", func(t *testing.T) {
 		plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("it was asked") }))
 		defer plain.Close()
-		if _, err := newReleaseSource(plain.URL, nil, nil).latest(context.Background()); err == nil {
+		if _, err := newReleaseSource(plain.URL, nil, nil).latest(context.Background(), false); err == nil {
 			t.Error("it was read")
 		}
 	})
@@ -478,7 +492,7 @@ func TestAnAutomaticCheckIsDueOnceADay(t *testing.T) {
 	r.mustCheck(true)
 	want(3, "a load a day after it")
 
-	r.server.answer("/latest/download/"+manifestName, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) })
+	r.server.answer(manifestPath(false), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) })
 	r.clock = r.clock.Add(checkEvery)
 	r.mustCheck(true)
 	view := r.mustView()
@@ -502,7 +516,7 @@ func TestOverlappingChecksAreOneFetchAndARestartMidFetchCounts(t *testing.T) {
 	r := newUpdateRig(t)
 	asked, answer := make(chan struct{}), make(chan struct{})
 	raw, _ := json.Marshal(r.m)
-	r.server.answer("/latest/download/"+manifestName, func(w http.ResponseWriter, _ *http.Request) {
+	r.server.answer(manifestPath(false), func(w http.ResponseWriter, _ *http.Request) {
 		close(asked)
 		<-answer
 		w.Write(raw)
@@ -632,7 +646,7 @@ func TestTheViewReadsTheJobAndItsFiles(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := shared.again(t)
-			os.Remove(JournalDir(r.data))
+			os.Remove(lifecycle.JournalDir(r.data))
 			id := r.launched()
 			a, _ := readAttempt(r.data)
 			a.Started = c.started
@@ -643,7 +657,7 @@ func TestTheViewReadsTheJobAndItsFiles(t *testing.T) {
 				os.WriteFile(attemptOutcome(r.data, id), []byte(c.outcome), 0o600)
 			}
 			if c.journal {
-				os.Mkdir(JournalDir(r.data), 0o700)
+				os.Mkdir(lifecycle.JournalDir(r.data), 0o700)
 			}
 			r.systemd.says(c.unit)
 			// A daemon that restarted knows the same.
@@ -711,7 +725,7 @@ func TestAReadDuringALaunchNeverSaysTheUpdateFailed(t *testing.T) {
 				out, err := r.systemd.run(ctx, tool, args...)
 				if launched == "" && len(args) > 1 && args[1] == updateUnit {
 					other := r.updater()
-					if _, err := other.launch(ctx, "v0.0.2", false); err != nil {
+					if _, err := other.launch(ctx, "v0.0.2", false, false); err != nil {
 						t.Error(err)
 					}
 					r.systemd.says(unitQueued)
@@ -733,7 +747,7 @@ func TestAReadDuringALaunchNeverSaysTheUpdateFailed(t *testing.T) {
 			}
 			return r.systemd.run(ctx, tool, args...)
 		}
-		if _, err := launcher.launch(context.Background(), "v0.0.2", false); err != nil {
+		if _, err := launcher.launch(context.Background(), "v0.0.2", false, false); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -774,7 +788,7 @@ func TestAReadTakesTheFilesAsOneMomentsOwn(t *testing.T) {
 		}()
 	}
 	write := func(path, text string) {
-		if err := WriteFileAtomic(path, []byte(text), 0o600); err != nil {
+		if err := durable.WriteFileAtomic(path, []byte(text), 0o600); err != nil {
 			t.Error(err)
 		}
 	}
@@ -785,13 +799,13 @@ func TestAReadTakesTheFilesAsOneMomentsOwn(t *testing.T) {
 		a.Started = true
 		writeJSON(attemptFile(r.data), a)
 		r.systemd.says(unitGone)
-		os.Mkdir(JournalDir(r.data), 0o700)
+		os.Mkdir(lifecycle.JournalDir(r.data), 0o700)
 		outcome := attemptOutcome(r.data, id)
 		// The first read of it finds nothing, and the put-back falls in the second.
 		during(t, outcome, "", func() {
 			during(t, outcome, "", func() {
 				write(outcome, `{"outcome":"rolledBack","message":"x"}`)
-				os.Remove(JournalDir(r.data))
+				os.Remove(lifecycle.JournalDir(r.data))
 			})
 		})
 		r.wantLast(UpdateRolledBack, "")
@@ -837,7 +851,7 @@ func TestAPressStartsOneJob(t *testing.T) {
 		t.Fatalf("%+v %+v", view, refused)
 	}
 	first := view.Running.Attempt
-	if before == nil || before.Attempt != first || before.Version != "v0.0.2" || before.Expect != CurrentRelease(r.data) || before.Started {
+	if before == nil || before.Attempt != first || before.Version != "v0.0.2" || before.Expect != lifecycle.CurrentRelease(r.data) || before.Started {
 		t.Errorf("at the launch the attempt on disk was %+v", before)
 	}
 	if !locked {
@@ -846,7 +860,7 @@ func TestAPressStartsOneJob(t *testing.T) {
 	if _, err := os.Stat(r.lockPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the press left the lock's file: %v", err)
 	}
-	if got, want := r.systemd.launches()[0], jobLine(r.data, filepath.Join(ReleaseDir(r.data, CurrentRelease(r.data)), BinaryName), first); !slices.Equal(got, want) {
+	if got, want := r.systemd.launches()[0], jobLine(r.data, filepath.Join(lifecycle.ReleaseDir(r.data, lifecycle.CurrentRelease(r.data)), lifecycle.BinaryName), first); !slices.Equal(got, want) {
 		t.Errorf("systemd-run %q", got)
 	}
 	// The job holds the lock as it runs.
@@ -860,7 +874,7 @@ func TestAPressStartsOneJob(t *testing.T) {
 					t.Errorf("a press while one runs: %+v %+v", again, refused)
 				}
 			}
-			if _, err := u.launch(context.Background(), "v0.0.2", false); !errors.Is(err, errUpdateRunning) {
+			if _, err := u.launch(context.Background(), "v0.0.2", false, false); !errors.Is(err, errUpdateRunning) {
 				t.Errorf("update over SSH while one runs: %v", err)
 			}
 		}
@@ -892,7 +906,7 @@ func TestPressesAtOnceAreOneJob(t *testing.T) {
 			}
 		})
 		wg.Go(func() {
-			if _, err := other.launch(context.Background(), "v0.0.2", false); err != nil && !errors.Is(err, errUpdateRunning) {
+			if _, err := other.launch(context.Background(), "v0.0.2", false, false); err != nil && !errors.Is(err, errUpdateRunning) {
 				t.Error(err)
 			}
 		})
@@ -967,8 +981,8 @@ func TestTheJobsLine(t *testing.T) {
 	if !slices.Equal(line, want) {
 		t.Errorf("the job's line is\n%s", strings.Join(line, "\n"))
 	}
-	if updateStopLimit < RollbackLimit+time.Minute || updateStopLimit <= time.Minute {
-		t.Errorf("a stopped job has %s, and its rollback may take %s", updateStopLimit, RollbackLimit)
+	if updateStopLimit < lifecycle.RollbackLimit+time.Minute || updateStopLimit <= time.Minute {
+		t.Errorf("a stopped job has %s, and its rollback may take %s", updateStopLimit, lifecycle.RollbackLimit)
 	}
 }
 
@@ -982,7 +996,7 @@ func TestTheSourceNeedsTLS12(t *testing.T) {
 	defer old.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(old.Certificate())
-	if _, err := newReleaseSource(old.URL+"/OWNER/sidegate/releases", roots, nil).latest(context.Background()); err == nil {
+	if _, err := newReleaseSource(old.URL+"/OWNER/sidegate/releases", roots, nil).latest(context.Background(), false); err == nil {
 		t.Error("it was read over TLS 1.1")
 	}
 }
@@ -1046,7 +1060,7 @@ func TestADownloadTheWANCutsGoesOnThroughAnExit(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newReleaseServer(t)
 			var asked int
-			s.answer("/download/v0.0.2/"+m.Bundle, func(w http.ResponseWriter, r *http.Request) {
+			s.answer("/releases/download/v0.0.2/"+m.Bundle, func(w http.ResponseWriter, r *http.Request) {
 				s.mu.Lock()
 				asked++
 				first := asked == 1
@@ -1100,15 +1114,15 @@ func TestTheReleaseCheckFallsBackOnlyWhenNothingAnswered(t *testing.T) {
 	s := newReleaseServer(t)
 	m := manifest{"v0.0.2", bundleName("v0.0.2"), 100, strings.Repeat("a", 64), strings.Repeat("b", 64)}
 	raw, _ := json.Marshal(m)
-	s.serve("/latest/download/"+manifestName, raw)
+	s.serve(manifestPath(false), raw)
 	exit := &releaseExit{s: s}
-	if got, err := viaRelease(s, resetWAN, exit.dial).latest(context.Background()); err != nil || got != m || len(exit.asked()) == 0 {
+	if got, err := viaRelease(s, resetWAN, exit.dial).latest(context.Background(), false); err != nil || got != m || len(exit.asked()) == 0 {
 		t.Fatalf("through an exit: %+v %v, exit asked %v", got, err, exit.asked())
 	}
 	dead := func(context.Context, string, string) (net.Conn, error) {
 		return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
 	}
-	if _, err := viaRelease(s, resetWAN, dead).latest(context.Background()); checkFailureOf(err) != CheckUnreachable || !errors.Is(err, syscall.ECONNRESET) {
+	if _, err := viaRelease(s, resetWAN, dead).latest(context.Background(), false); checkFailureOf(err) != CheckUnreachable || !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("a stopped core: %v", err)
 	}
 	direct := func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -1117,21 +1131,21 @@ func TestTheReleaseCheckFallsBackOnlyWhenNothingAnswered(t *testing.T) {
 	}
 	for status, want := range map[int]CheckFailure{http.StatusNotFound: CheckFilesUnavailable, http.StatusForbidden: CheckUnreachable,
 		http.StatusTooManyRequests: CheckUnreachable, http.StatusBadGateway: CheckUnreachable} {
-		s.answer("/latest/download/"+manifestName, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		s.answer(manifestPath(false), func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
 		exit := &releaseExit{s: s}
-		_, err := viaRelease(s, direct, exit.dial).latest(context.Background())
+		_, err := viaRelease(s, direct, exit.dial).latest(context.Background(), false)
 		if checkFailureOf(err) != want || len(exit.asked()) != 0 {
 			t.Errorf("%d: %v, exit asked %v", status, err, exit.asked())
 		}
 	}
-	s.redirect("/latest/download/"+manifestName, "http://releases.example.com/plain")
+	s.redirect(manifestPath(false), "http://releases.example.com/plain")
 	exit = &releaseExit{s: s}
-	if _, err := viaRelease(s, direct, exit.dial).latest(context.Background()); err == nil || len(exit.asked()) != 0 {
+	if _, err := viaRelease(s, direct, exit.dial).latest(context.Background(), false); err == nil || len(exit.asked()) != 0 {
 		t.Errorf("a redirect to plain HTTP: %v, exit asked %v", err, exit.asked())
 	}
-	s.answer("/latest/download/"+manifestName, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("{")) })
+	s.answer(manifestPath(false), func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("{")) })
 	exit = &releaseExit{s: s}
-	if _, err := viaRelease(s, direct, exit.dial).latest(context.Background()); checkFailureOf(err) != CheckMalformed || len(exit.asked()) != 0 {
+	if _, err := viaRelease(s, direct, exit.dial).latest(context.Background(), false); checkFailureOf(err) != CheckMalformed || len(exit.asked()) != 0 {
 		t.Errorf("a malformed manifest: %v, exit asked %v", err, exit.asked())
 	}
 }

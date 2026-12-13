@@ -111,10 +111,10 @@ describe("a source's page", () => {
     await page.getByLabel("Name of Aurora").fill("Borealis")
     await page.keyboard.press("Enter")
   }
-  /** The 30 s of a Save whose attempts all go unanswered, on the page's clock. While its settings are open it is their Request
+  /** Past the deadline of a Save whose attempts all go unanswered, on the page's clock. While its settings are open it is their Request
    * timed out and its Retry, and no toast; with them closed, its toast, past one a Retry dismissed on its way out. */
   const noAnswer = async (page) => {
-    await page.clock.fastForward(31_000)
+    await page.clock.fastForward(61_000)
     const said = page.locator('[data-sonner-toast][data-removed="false"]').filter({ hasText: "timed out" })
     if ((await settingsDialog(page).count()) > 0) {
       const line = settingsDialog(page).locator(':has(> [id$="-no-answer"])')
@@ -1395,8 +1395,11 @@ describe("a source's page", () => {
       assert.equal(await dialog.getByRole("radio", { name: "Off" }).getAttribute("aria-checked"), "true")
       await page.keyboard.press("Escape")
       await dialog.waitFor({ state: "hidden" })
+      const settings = page.getByRole("button", { name: "Settings for Aurora" })
+      await until(() => settings.evaluate((el) => el === document.activeElement), "focus returns to Settings")
       await refreshButton(page).focus()
-      await until(async () => (await card(page).innerText().catch(() => "")).replace(/\s+/g, " ").trim() === "Refresh Off", "Refresh's card says it is off")
+      const paused = card(page).locator('[data-slot="row"]').filter({ has: page.getByText("Refresh", { exact: true }) })
+      await paused.getByText("Off", { exact: true }).waitFor()
     } finally {
       await close()
     }

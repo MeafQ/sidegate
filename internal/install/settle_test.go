@@ -2,14 +2,18 @@ package install
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
+
 	"path/filepath"
+
 	"strings"
 	"testing"
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/lifecycle"
 )
 
 func quickSettle(t *testing.T) {
@@ -23,7 +27,7 @@ func quickSettle(t *testing.T) {
 func (r *installRig) putBack() string {
 	r.t.Helper()
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	request := r.request(Upgrade, r.release("broken"))
 	request.Outcome = r.outcomeFile()
 	r.cutAfter(request, "restart "+daemonUnitName)
@@ -39,7 +43,7 @@ func TestAnUpgradeThatDiesInItsSwitchIsSaidByThePutBack(t *testing.T) {
 	quickSettle(t)
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	request := r.request(Upgrade, r.release("broken"))
 	request.Outcome = r.outcomeFile()
 	r.cutAfter(request, "restart "+daemonUnitName)
@@ -104,7 +108,7 @@ func TestAPutBackIsSaidOnceNothingStandsInItsWay(t *testing.T) {
 		if _, err := os.Stat(r.outcomeFile()); !os.IsNotExist(err) {
 			t.Errorf("it was said under the lock: %v", err)
 		}
-		daemon.DropLifecycle(lock, r.lockPath())
+		lifecycle.Drop(lock, r.lockPath())
 		said(t, r)
 		for until := time.Now().Add(5 * time.Second); (!r.journalGone() || !r.lockIsFree()) && time.Now().Before(until); time.Sleep(20 * time.Millisecond) {
 		}
@@ -136,7 +140,7 @@ func TestAPutBackIsSaidOnceNothingStandsInItsWay(t *testing.T) {
 		if err := removeJournal(r.data); err != nil {
 			t.Fatal(err)
 		}
-		daemon.DropLifecycle(lock, r.lockPath())
+		lifecycle.Drop(lock, r.lockPath())
 		time.Sleep(confirmPause + 200*time.Millisecond)
 		if _, err := os.Stat(r.outcomeFile()); !os.IsNotExist(err) {
 			t.Errorf("the daemon said something over that command's switch: %v", err)
@@ -173,7 +177,7 @@ func TestTheStopPostLeavesAnotherCommandsSwitchAlone(t *testing.T) {
 	if err := removeJournal(r.data); err != nil {
 		t.Fatal(err)
 	}
-	daemon.DropLifecycle(lock, r.lockPath())
+	lifecycle.Drop(lock, r.lockPath())
 	if err := <-ended; err != nil || strings.Contains(r.callLog(), "restart") {
 		t.Errorf("after it: %v %s", err, r.callLog())
 	}
@@ -182,7 +186,7 @@ func TestTheStopPostLeavesAnotherCommandsSwitchAlone(t *testing.T) {
 	r.cutAfter(r.request(Upgrade, r.release("three")), "restart "+daemonUnitName)
 	r.clearCalls()
 	lock = r.holdLock()
-	time.AfterFunc(200*time.Millisecond, func() { daemon.DropLifecycle(lock, r.lockPath()) })
+	time.AfterFunc(200*time.Millisecond, func() { lifecycle.Drop(lock, r.lockPath()) })
 	settleUpdate(context.Background(), r.data, r.lockPath(), io.Discard)
 	if !strings.Contains(r.callLog(), "systemctl restart "+daemonUnitName) {
 		t.Errorf("a switch another command left wasn't taken up:\n%s", r.callLog())
@@ -193,7 +197,7 @@ func TestTheStopPostLeavesAnotherCommandsSwitchAlone(t *testing.T) {
 func TestASwitchWhoseOutcomeHasNoPlaceLeftEnds(t *testing.T) {
 	r := newInstallRig(t)
 	r.mustRun(r.request(Install, r.release("one")))
-	one := daemon.CurrentRelease(r.data)
+	one := lifecycle.CurrentRelease(r.data)
 	gone := filepath.Join(r.root, "gone")
 	os.Mkdir(gone, 0o700)
 	request := r.request(Upgrade, r.release("broken"))
@@ -219,10 +223,12 @@ func TestAnInstallOverAnotherReleaseSaysHowToMove(t *testing.T) {
 		own             bool
 		says            string
 	}{
-		"newer":                      {"v0.0.1\n" + address, "v0.0.2", true, "sidegate v0.0.1 is installed, and this is v0.0.2. Update it: %s update --yes"},
-		"older":                      {"v0.0.2\n" + address, "v0.0.1", true, "sidegate v0.0.2 is installed, and this is v0.0.1. To change to it, run upgrade --bundle with the bundle's own sidegated"},
-		"over a checkout":            {"dev-1234", "v0.0.1", true, "sidegate dev-1234 is installed, and this is v0.0.1. To change to it, run upgrade --bundle with the bundle's own sidegated"},
-		"not the bundle's own":       {"v0.0.1\n" + address, "v0.0.2", false, "Run the bundle's own sidegated"},
+		"newer":           {"v0.0.1\n" + address, "v0.0.2", true, "sidegate v0.0.1 is installed, and this is v0.0.2. Update it: %s update --yes"},
+		"older":           {"v0.0.2\n" + address, "v0.0.1", true, "sidegate v0.0.2 is installed, and this is v0.0.1. To switch versions, run ./sidegate upgrade --bundle FILE --yes from the downloaded release."},
+		"over a checkout": {"dev-1234", "v0.0.1", true, "sidegate dev-1234 is installed, and this is v0.0.1. To switch versions, run ./sidegate upgrade --bundle FILE --yes from the downloaded release."},
+		// A release's updater never offers a candidate, so moving to one is always the explicit upgrade.
+		"a candidate over a release": {"v0.3.0\n" + address, "v0.4.0-rc.1", true, "sidegate v0.3.0 is installed, and this is v0.4.0-rc.1. To switch versions, run ./sidegate upgrade --bundle FILE --yes from the downloaded release."},
+		"not the bundle's own":       {"v0.0.1\n" + address, "v0.0.2", false, "Run ./sidegate from this bundle"},
 		"a daemon that says nothing": {"", "v0.0.2", true, "sidegate release "},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -236,13 +242,32 @@ func TestAnInstallOverAnotherReleaseSaysHowToMove(t *testing.T) {
 			}
 			before := r.tree()
 			err := RunLifecycle(context.Background(), request)
-			if want := strings.ReplaceAll(c.says, "%s", filepath.Join(r.data, "current", bundleDaemon)); err == nil || !strings.Contains(err.Error(), want) {
+			if want := strings.ReplaceAll(c.says, "%s", lifecycle.CurrentCommand(r.data)); err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("it says %v, want %s", err, want)
 			}
 			if !sameTree(before, r.tree()) {
 				t.Error("it changed a file")
 			}
+			if other, ok := errors.AsType[*OtherReleaseError](err); ok != c.own || ok && other.UseUpdater != strings.Contains(c.says, "update --yes") {
+				t.Errorf("wrong installer handoff: %#v", err)
+			}
 		})
+	}
+}
+
+func TestInstallOverAReleaseWithoutTheCommand(t *testing.T) {
+	const address = "https://example.test/OWNER/sidegate/releases"
+	r := newInstallRig(t)
+	script := "#!/bin/sh\necho v0.3.0\necho " + address + "\n"
+	r.mustRun(r.request(Install, r.bundle("installed", map[string][]byte{bundleDaemon: []byte(script), bundleCore: r.coreBytes})))
+	if err := os.Remove(lifecycle.CurrentCommand(r.data)); err != nil {
+		t.Fatal(err)
+	}
+	request := r.request(Install, r.release("next"))
+	request.Build = daemon.Build{Version: "v0.4.0", Releases: address}
+	err := RunLifecycle(t.Context(), request)
+	if other, ok := errors.AsType[*OtherReleaseError](err); !ok || !other.UseUpdater || !strings.Contains(err.Error(), "Settings → Updates") {
+		t.Fatalf("expected instructions for updating through Settings, got %v", err)
 	}
 }
 

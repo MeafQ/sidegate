@@ -22,6 +22,8 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
+	"sidegate/internal/lifecycle"
+	"sidegate/internal/policy"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
@@ -42,7 +44,7 @@ func TestPageDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fmt.Println("page daemon listening")
+	fmt.Println("page daemon listening on", listener.Addr())
 	server := &http.Server{Handler: h}
 	if err := server.Serve(listener); err != nil {
 		t.Fatal(err)
@@ -72,9 +74,10 @@ type pageDaemon struct {
 	handler      http.Handler
 	stop         func()
 	token        int
+	logMu        sync.Mutex // Fault injection can write a response while holding mu.
 	log          []*logEntry
-	entries      map[*http.Request]*logEntry
 	sessionFails int
+	failingTests sync.Map // Servers whose Tests fail, by lineage. Not under mu, which a reset holds while it stops the actors.
 	writeFails   int
 	eventsFail   int
 	badShape     bool
@@ -143,7 +146,10 @@ func (h *pageDaemon) reset() {
 		h.app.feed.dropAll()
 		h.app.Close()
 	}
-	h.token, h.log, h.entries = 1, nil, map[*http.Request]*logEntry{}
+	h.token = 1
+	h.logMu.Lock()
+	h.log = nil
+	h.logMu.Unlock()
 	h.sessionFails, h.writeFails, h.eventsFail, h.badShape, h.trimNames, h.unifi, h.sourceRead, h.listFetchAnswer = 0, 0, 0, false, false, "", nil, ""
 	dir, err := os.MkdirTemp("", "page-daemon-")
 	if err != nil {
@@ -157,12 +163,17 @@ func (h *pageDaemon) reset() {
 	}
 	b := Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: h.base, ClientDNS: "1.1.1.1", NetworkEndpoint: h.keyTries[""], NetworkSite: "default",
 		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}}
+	if err := os.Mkdir(b.RunDir, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
 	app, err := Open(context.Background(), b)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	h.syncer = &fakeSyncer{routes: map[domain.SlotID][]unifi.Route{}}
 	app.control.key.syncer = h.syncer
+	app.control.hostname = "gateway"
+	app.control.lans = []LANView{{"br0", "192.168.1.1", "192.168.1.0/24"}}
 	h.seedUpdates(app)
 	app.dropIn = pageDropIn(h.t)
 	h.seed(app)
@@ -207,7 +218,7 @@ func (h *pageDaemon) seedUpdates(app *App) {
 		h.t.Fatal(err)
 	}
 	release := harnessRelease
-	for _, err := range []error{os.MkdirAll(ReleaseDir(dir, release), 0o700), os.Symlink(ReleaseDir(dir, release), filepath.Join(dir, "current"))} {
+	for _, err := range []error{os.MkdirAll(lifecycle.ReleaseDir(dir, release), 0o700), os.Symlink(lifecycle.ReleaseDir(dir, release), filepath.Join(dir, "current"))} {
 		if err != nil {
 			h.t.Fatal(err)
 		}
@@ -215,8 +226,10 @@ func (h *pageDaemon) seedUpdates(app *App) {
 	h.job = &fakeSystemd{show: unitGone}
 	u := newUpdater(dir, Build{Version: "v0.1.0", Releases: h.releases.address()}, &release, fakeInstaller{core: harnessCore}, nil)
 	u.source, u.run, u.lockPath, u.proc = h.releases.source(), h.job.run, filepath.Join(dir, "lifecycle.lock"), filepath.Join(dir, "proc")
+	u.selected = app.updateChannel
 	app.updates = u
 	h.latest("v0.1.0")
+	h.releases.answer(manifestPath(true), http.NotFound)
 }
 
 func (h *pageDaemon) latest(version string) {
@@ -241,16 +254,25 @@ func keyTries() map[string]string {
 	return map[string]string{"": answering(http.StatusOK), "keyRefused": answering(http.StatusUnauthorized), "notAnswering": silent.URL}
 }
 
+func (h *pageDaemon) testFails(id domain.LineageID) bool {
+	fails, _ := h.failingTests.Load(id)
+	return fails == true
+}
+
 func (h *pageDaemon) currentToken() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return "token-" + strconv.Itoa(h.token)
 }
 
+// Middleware copies the request when it attaches the caller. The log entry
+// travels with those copies even when two requests use the same write key.
+type logEntryKey struct{}
+
 func (h *pageDaemon) markReplayed(r *http.Request) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if e := h.entries[r]; e != nil {
+	h.logMu.Lock()
+	defer h.logMu.Unlock()
+	if e, ok := r.Context().Value(logEntryKey{}).(*logEntry); ok {
 		e.Replayed = true
 	}
 }
@@ -335,9 +357,11 @@ func (h *pageDaemon) seed(app *App) {
 		h.t.Fatal(err)
 	}
 	row := slotRow{Slot: domain.Slot{ID: "eu", Version: 3, Intent: intent, Allocation: allocation}, routeState: routeState{Selection: domain.Serving(lineages[0].Ref)}}
-	secrets["source/aurora/url"] = domain.NewSecret("https://aurora.example/source")
+	location := domain.NewSecret("https://aurora.example/sub")
+	ref := secretRefFor("aurora", "url", location)
+	secrets[ref] = location
 	source := domain.Source{ID: "aurora", Revision: 1, Name: "Aurora",
-		Origin: domain.RemoteOrigin(domain.Remote{Location: "source/aurora/url", UserAgent: catalogue.DefaultUserAgent, RefreshEvery: 6 * time.Hour})}
+		Origin: domain.RemoteOrigin(domain.Remote{Location: ref, UserAgent: catalogue.DefaultUserAgent, RefreshEvery: 6 * time.Hour})}
 	settings := DefaultSettings()
 	fs := fetchedNow()
 	members, err := domain.AdmitMembers(asMembers(rule{Sources: []domain.SourceID{source.ID}}))
@@ -348,7 +372,7 @@ func (h *pageDaemon) seed(app *App) {
 	next := c.world.with(worldChange{lineages: lineages, groups: []domain.Group{group}, uses: []exitUse{{Slot: "eu", Exit: intent.Exit()}}})
 	tx := transaction{Lineages: lineages, Groups: []domain.Group{group}, Slots: []slotRow{row}, Secrets: secrets, Sources: []domain.Source{source},
 		Owners:  map[domain.Owner]policyMemory{domain.GroupOwner(group.ID): {Selection: row.Selection}},
-		Fetches: map[domain.SourceID]catalogue.FetchState{"aurora": fs}, Settings: &settings,
+		Fetches: map[domain.SourceID]catalogue.FetchState{"aurora": fs}, Settings: &storedSettings{Settings: settings},
 		Meta: map[string]uint64{"revision": 41, "settings_revision": 5, "catalogue_revision": 1}}
 	if err := c.store.commit(ctx, tx); err != nil {
 		h.t.Fatal(err)
@@ -356,6 +380,9 @@ func (h *pageDaemon) seed(app *App) {
 	c.state.revision, c.state.settings, c.state.settingsRevision, c.state.catalogueRevision = 41, settings, 5, 1
 	c.seenSettings = 5
 	c.state.slots["eu"] = row
+	// The first Inspect can run before Reconcile, including after a control
+	// restarts the actors. UniFi already knows the client's saved network.
+	h.syncer.bound = map[domain.SlotID]domain.NetworkID{row.Slot.ID: allocation.NetworkID}
 	c.state.owners[domain.GroupOwner(group.ID)] = tx.Owners[domain.GroupOwner(group.ID)]
 	c.state.sources["aurora"] = source
 	c.state.fetches["aurora"] = fs
@@ -422,7 +449,7 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 					return
 				}
 				select {
-				case frames <- signalFrame{Signals: signals, WAN: wanBelief{State: domain.WANUp, At: time.Now()}}:
+				case frames <- signalFrame{Signals: signals, WAN: policy.WAN{State: domain.WANUp, At: time.Now()}}:
 				case <-ctx.Done():
 					return
 				}
@@ -439,8 +466,17 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 				if m.Server.Lineage == "l-ams" {
 					latency = 111 * time.Millisecond
 				}
-				m.Reply <- domain.Signal{Stamp: domain.Stamp{Epoch: "lab", At: time.Now()}, Server: m.Server, Kind: domain.ActiveProbe, Purpose: domain.ManualProbe,
+				sig := domain.Signal{Stamp: domain.Stamp{Epoch: "lab", At: time.Now()}, Server: m.Server, Kind: domain.ActiveProbe, Purpose: domain.ManualProbe,
 					Target: "t1", Verdict: domain.Succeeded, Ping: &latency, NewConn: &latency}
+				if h.testFails(m.Server.Lineage) {
+					sig.Verdict, sig.Ping, sig.NewConn = domain.Failed, nil, nil
+				}
+				// As the signal loop does: the controller answers once the published records hold the Test.
+				select {
+				case frames <- signalFrame{Signals: []domain.Signal{sig}, WAN: policy.WAN{State: domain.WANUp, At: time.Now()}, Answers: []testAnswer{{sig, m.Reply}}}:
+				case <-ctx.Done():
+					return
+				}
 			}
 		}
 	})
@@ -459,6 +495,16 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 		}
 	})
 	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientReports, time.After) })
+	// Keep replacement reads inside the harness, just like automatic refreshes.
+	document := parsedAcme(h.t, "trojan://sample@se.example:443#Stockholm")
+	failed := readFails(h.t, "http_404", time.Now())
+	app.checkFetch = func(_ context.Context, req catalogue.Request) catalogue.Refresh {
+		_, location, _ := req.Identity()
+		if location.Reveal() == "https://typo.example/source" {
+			return failed(req)
+		}
+		return catalogue.Refresh{Basis: req.Basis(), Outcome: fetch.Updated, Document: document, Next: fetchedNow()}
+	}
 	app.sourceRead = h.readSource
 	actor(func() { fetching(ctx, listJobs, listResults, app.fetchListJob) })
 	actor(func() { c.run(ctx, app.commands, results, listResults, frames, reports) })
@@ -532,13 +578,16 @@ func (h *pageDaemon) paused(change func(app *App)) {
 
 type recorder struct {
 	http.ResponseWriter
+	logMu *sync.Mutex
 	entry *logEntry
 	// handOut is UniFi's token, which nginx adds to an answer as X-Csrf-Token, or empty.
 	handOut string
 }
 
 func (r *recorder) WriteHeader(status int) {
+	r.logMu.Lock()
 	r.entry.Status = status
+	r.logMu.Unlock()
 	if r.handOut != "" && slices.Contains(handedOut, status) {
 		r.Header().Set("X-Csrf-Token", r.handOut)
 	}
@@ -593,16 +642,11 @@ func (h *pageDaemon) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	entry := &logEntry{Method: r.Method, Path: r.URL.Path, IfMatch: headerOf(r, "If-Match"), IfNoneMatch: headerOf(r, "If-None-Match"),
 		CSRF: headerOf(r, CSRFHeader), UniFiCSRF: headerOf(r, "X-Csrf-Token"), IdempotencyKey: headerOf(r, "Idempotency-Key"), ContentType: headerOf(r, "Content-Type"), Body: string(body)}
-	h.mu.Lock()
+	h.logMu.Lock()
 	h.log = append(h.log, entry)
-	h.entries[r] = entry
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.entries, r)
-		h.mu.Unlock()
-	}()
-	recorded := &recorder{ResponseWriter: rw, entry: entry}
+	h.logMu.Unlock()
+	r = r.WithContext(context.WithValue(r.Context(), logEntryKey{}, entry))
+	recorded := &recorder{ResponseWriter: rw, entry: entry, logMu: &h.logMu}
 	rw = recorded
 	if unifi := h.unifiToken(); unifi != "" && !unifiLogin(unifi, recorded, r) {
 		return
@@ -725,8 +769,8 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		h.reset()
 		reply(true)
 	case "log":
-		h.mu.Lock()
-		defer h.mu.Unlock()
+		h.logMu.Lock()
+		defer h.logMu.Unlock()
 		reply(h.log)
 	case "slot":
 		reply(slotOf(id))
@@ -782,11 +826,20 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 			}
 			h.paused(func(app *App) { app.bootstrap.NetworkEndpoint = endpoint })
 		}
+		if raw, ok := in["candidate"]; ok {
+			var version *string
+			json.Unmarshal(raw, &version)
+			if version == nil {
+				h.releases.answer(manifestPath(true), http.NotFound)
+			} else {
+				h.releases.candidateHead(manifest{*version, bundleName(*version), 1 << 20, harnessCore, harnessCore})
+			}
+		}
 		if raw, ok := in["latest"]; ok {
 			var version *string
 			json.Unmarshal(raw, &version)
 			if version == nil {
-				h.releases.answer("/latest/download/"+manifestName, http.NotFound)
+				h.releases.answer(manifestPath(false), http.NotFound)
 			} else {
 				h.latest(*version)
 			}
@@ -794,7 +847,7 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		if raw, ok := in["version"]; ok {
 			var version string
 			json.Unmarshal(raw, &version)
-			h.paused(func(app *App) { app.SetBuild(Build{Version: version}, nil) })
+			h.paused(func(app *App) { app.updates.build.Version = version })
 		}
 		if raw, ok := in["switches"]; ok {
 			var events []SwitchEvent
@@ -850,7 +903,7 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		if err != nil {
 			h.t.Error(err)
 		}
-		must(app.Execute(ctx, PutGroup{ID: g.ID, Expected: domain.IntentRevision(g.Revision), Name: text, Members: members}))
+		must(app.Execute(ctx, PutGroup{ID: g.ID, Expected: domain.IntentRevision(g.Revision), Name: text, Members: members, Ticked: append([]domain.LineageID{}, g.Ticked...)}))
 		reply(true)
 	case "endUpdate":
 		h.job.says(unitGone)
@@ -881,8 +934,10 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		settings := app.Settings()
 		encoded, _ := json.Marshal(in)
 		json.Unmarshal(encoded, &settings.Settings)
-		if _, check := in["checkForUpdates"]; check {
-			must(app.Execute(ctx, PutCheckForUpdates{On: settings.CheckForUpdates}))
+		_, check := in["checkForUpdates"]
+		_, channel := in["releaseCandidates"]
+		if check || channel {
+			must(app.Execute(ctx, PutUpdatePreferences{Expected: settings.Revision, CheckForUpdates: settings.CheckForUpdates, ReleaseCandidates: settings.ReleaseCandidates}))
 		} else {
 			must(app.Execute(ctx, PutSettings{Expected: settings.Revision, RetentionDays: settings.AnalyticsRetentionDays}))
 		}
@@ -914,11 +969,12 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		})
 		reply(true)
 	case "reference":
-		h.syncer.mu.Lock()
-		h.syncer.routes[domain.SlotID(id)] = []unifi.Route{{ID: "r1", Name: "To EU", Kind: unifi.TrafficRoute, Target: "n1", Enabled: true}}
-		h.syncer.mu.Unlock()
 		h.paused(func(app *App) {
-			app.control.owned[domain.SlotID(id)] = unifi.Owned{Routes: h.syncer.routes[domain.SlotID(id)]}
+			slot := domain.SlotID(id)
+			network := h.syncer.bound[slot]
+			routes := []unifi.Route{{ID: "r1", Name: "To EU", Kind: unifi.TrafficRoute, Target: network, Enabled: true}}
+			h.syncer.routes[slot] = routes
+			app.control.owned[slot] = unifi.Owned{Slot: slot, NetworkID: network, Routes: routes}
 		})
 		reply(true)
 	case "failFetch":

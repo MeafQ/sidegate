@@ -1,6 +1,6 @@
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
-import type { BuiltInExitView, ClientTrouble, DownReason, Exit, GatewayInput, GatewayOn, GatewayScope, GatewayView, GroupView, LineageId, MatchSourceView, RouteRuleInput, RouteRuleView, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, UnifiTrouble, View, VpnClients } from "./schema.ts"
+import { ListenerFault, MAX_LISTENERS, type BuiltInExitView, type ClientTrouble, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type LineageId, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SourceView, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
 import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
 import type { Conflicted, ReadData } from "./write.ts"
@@ -34,23 +34,40 @@ export function exitAt(exit: Exit): string | null {
 /** The Dashboard's state for a link that names a client: the board brings its tile into view. */
 export const revealing = (slot: string) => ({ revealSlot: slot })
 
-/** The Gateway services exit's id: a slot's on the wire, and its tile's on the Dashboard. */
+/** The site as named at the gateway, with the address used to reach it even when names are shared. */
+export function siteName(view: Pick<View, "host"> | undefined): string {
+  const hostname = view?.host.hostname.trim()
+  const { host, hostname: address } = window.location
+  return hostname && hostname.toLowerCase() !== address.toLowerCase() ? `${hostname} (${host})` : host
+}
+
+/** The Gateway services exit's id: its slot's in the view, its writes' address, and its tile's on the Dashboard. */
 export const GATEWAY_ID = "gateway" as SlotId
 
-/** The Gateway services exit while it is on, or null. */
-export const gatewayOn = (gateway: GatewayView): GatewayOn | null => (gateway.enabled ? gateway : null)
+/** A slot whose traffic comes in through `kind`. */
+type Through<K extends Ingress["kind"]> = SlotView & { readonly ingress: Extract<Ingress, { kind: K }> }
+/** A slot that is a VPN Client in UniFi. */
+export const isVpnClient = (slot: SlotView): slot is Through<"vpnClient"> => slot.ingress.kind === "vpnClient"
+/** The Gateway services exit's slot. */
+export const isGateway = (slot: SlotView): slot is Through<"gateway"> => slot.ingress.kind === "gateway"
+/** A slot whose traffic comes in on a LAN listener: a proxy or a forward. */
+export type Listener = SlotView & { readonly ingress: ListenerIngress }
+export const isListener = (slot: SlotView): slot is Listener => slot.ingress.kind === "proxy" || slot.ingress.kind === "forward"
+/** Every slot but the Gateway services exit, which the board, its outages and its names hold apart: VPN Clients and listeners. */
+export const ordinarySlots = (slots: readonly SlotView[]): SlotView[] => slots.filter((slot) => !isGateway(slot))
 
-/** The Gateway services exit as a slot, so its tile, its dot and its line read as a VPN Client's do: named by its title, with no VPN
- * Client in UniFi and no tunnel to wait on, both of which it never has. */
-export function gatewaySlot(gateway: GatewayOn): SlotView {
-  const { createdAt, id, version, exit, revert, status, downReason, server, appliedServer, leavingBy, pending, runtime, backups, rules } = gateway
-  return {
-    createdAt, id, version, name: t("gateway.title"), exit, revert, status, downReason, server, appliedServer, leavingBy, pending,
-    runtime: { ...runtime, networkId: null, networkEstablished: true },
-    unifi: { name: "", interface: "", known: false, client: "present", trouble: null },
-    backups, rules,
-  }
+/** The Gateway services exit while it is on: its slot, named by its title, with the apps it takes, and the host's facts beside it. */
+export type GatewayOn = SlotView & { readonly scope: GatewayScope; readonly available: GatewayScope; readonly osStatus: GatewayOsStatus }
+
+/** The Gateway services exit from the view: its slot at the id `gateway` and the host it runs on, or null while it is off. */
+export function gatewayOf(view: { readonly slots: readonly SlotView[]; readonly host: Pick<HostView, "available" | "osStatus"> }): GatewayOn | null {
+  const slot = view.slots.find(isGateway)
+  if (!slot) return null
+  return { ...slot, name: t("gateway.title"), scope: slot.ingress.scope, available: view.host.available, osStatus: view.host.osStatus }
 }
+
+/** What a slot is called wherever it is named: the Gateway services exit by its title, in the page's language. */
+export const slotName = (slot: Pick<SlotView, "name" | "ingress">): string => (slot.ingress.kind === "gateway" ? t("gateway.title") : slot.name)
 
 /** The optional apps, in the order the exit's settings list them. Their names are UniFi's, the same in every language. */
 export const GATEWAY_APPS = ["protect", "drive", "access", "talk", "connect"] as const satisfies readonly (keyof GatewayScope)[]
@@ -62,17 +79,17 @@ export const appWords = (app: GatewayApp): string => APP_WORDS[app]
 export const NO_APPS: GatewayScope = { protect: false, drive: false, access: false, talk: false, connect: false }
 
 /** The apps the exit's settings list: each installed, and each still taken that no longer is, so it can be let go. */
-export const listedApps = (gateway: GatewayView): GatewayApp[] => GATEWAY_APPS.filter((app) => gateway.available[app] || gateway.scope[app])
+export const listedApps = (gateway: Pick<GatewayOn, "available" | "scope">): GatewayApp[] => GATEWAY_APPS.filter((app) => gateway.available[app] || gateway.scope[app])
 
 /** Turn off's conflict, read at the version past the one it was pressed over: off already is what it asked; still on, another writer
  * moved the exit, which is changed elsewhere, and what is held for it stays. */
-export const turnOffConflict = (data: ReadData): Conflicted<GatewayInput> | undefined => ((data as View).gateway.enabled ? undefined : { kind: "agreed" })
+export const turnOffConflict = (data: ReadData): Conflicted<GatewayInput> | undefined => ((data as View).slots.some(isGateway) ? undefined : { kind: "agreed" })
 
 /** Whether the exit's own route carries nothing now: its traffic then fails open, out the WAN, and is never dropped. */
-export const failsOpen = (gateway: GatewayOn): boolean => outageOf(gatewaySlot(gateway)) === "offline"
+export const failsOpen = (gateway: GatewayOn): boolean => outageOf(gateway) === "offline"
 
 /** Whether unifi-core waits on the owner: a restart into its group, or its drop-in put back. */
-export const osWaits = (gateway: GatewayOn): boolean => gateway.osStatus === "restartRequired" || gateway.osStatus === "missing"
+export const osWaits = (gateway: Pick<GatewayOn, "osStatus">): boolean => gateway.osStatus === "restartRequired" || gateway.osStatus === "missing"
 
 /** Whether the exit wants the owner's eye: its traffic goes direct, or unifi-core waits. Its tile is amber then. */
 export const gatewayWarns = (gateway: GatewayOn): boolean => failsOpen(gateway) || osWaits(gateway)
@@ -80,12 +97,122 @@ export const gatewayWarns = (gateway: GatewayOn): boolean => failsOpen(gateway) 
 /** The exit's dot: a slot's, but amber where a slot's would be red, since a route of it with no server up sends its traffic out the
  * WAN instead of dropping it, and amber while unifi-core waits. */
 export function gatewayDot(gateway: GatewayOn, servers: ReadonlyMap<LineageId, ServerView>): SlotDotLook {
-  const look = slotDot(gatewaySlot(gateway), servers)
+  const look = slotDot(gateway, servers)
   const amber = (words: string): SlotDotLook => ({ fill: { kind: "rated", rating: "unstable" }, words, pulse: look.pulse })
   if (failsOpen(gateway)) return amber(t("gateway.failOpen"))
   if (gateway.osStatus === "restartRequired") return amber(t("gateway.os.restartRequired"))
   if (gateway.osStatus === "missing") return amber(t("gateway.os.missing"))
   return look
+}
+
+/** Why a listener takes no connections, from its runtime's error, or null while it listens or fails for another reason. */
+export function listenerFault(slot: Pick<SlotView, "ingress" | "runtime">): ListenerFault | null {
+  if (slot.ingress.kind !== "proxy" && slot.ingress.kind !== "forward") return null
+  const fault = ListenerFault.safeParse(slot.runtime.errorCode)
+  return fault.success ? fault.data : null
+}
+
+const LISTENER_FAULT_WORDS: Record<ListenerFault, string> = {
+  get port_busy() { return t("listener.fault.portBusy") },
+  get interface_down() { return t("listener.fault.interfaceDown") },
+  get listener_failed() { return t("listener.fault.failed") },
+}
+export const listenerFaultWords = (fault: ListenerFault): string => LISTENER_FAULT_WORDS[fault]
+
+/** Where a listener takes connections, "192.168.1.1:1080". */
+export const listenerEndpoint = (ingress: Pick<ListenerIngress, "address" | "port">): string => `${ingress.address}:${ingress.port}`
+
+const NETWORK_WORDS: Record<Extract<ListenerIngress, { kind: "forward" }>["network"], string> = {
+  get tcp() { return t("listener.network.tcp") },
+  get udp() { return t("listener.network.udp") },
+  get "tcp,udp"() { return t("listener.network.both") },
+}
+export const networkWords = (network: keyof typeof NETWORK_WORDS): string => NETWORK_WORDS[network]
+
+/** What a listener speaks, in a few words: "HTTP + SOCKS5 · UDP", or a forward's "TCP → 10.0.0.5:53". */
+export function listenerWords(ingress: ListenerIngress): string {
+  if (ingress.kind === "proxy") return ingress.udp ? t("listener.proxyUdp") : t("listener.proxy")
+  return t("listener.forwardTo", { network: networkWords(ingress.network), target: `${ingress.target}:${ingress.targetPort}` })
+}
+
+/** What a listener's tile says of its protocol, only where it isn't its kind's default: a proxy speaks HTTP + SOCKS5 with UDP, so
+ * says "UDP off" alone; a forward sends TCP, so says "UDP" or "TCP + UDP". Null at the default. */
+export function listenerProtocolNote(ingress: ListenerIngress): string | null {
+  if (ingress.kind === "proxy") return ingress.udp ? null : t("listener.udpOff")
+  return ingress.network === "tcp" ? null : networkWords(ingress.network)
+}
+
+/** An IPv4 address's 32 bits, as Go's netip reads one: four decimal octets with no leading zero, or null. */
+function ipv4Bits(text: string): number | null {
+  const octets = text.split(".")
+  if (octets.length !== 4 || !octets.every((o) => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)) return null
+  return octets.reduce((n, o) => n * 256 + Number(o), 0)
+}
+const ipv4Text = (bits: number): string => [24, 16, 8, 0].map((sh) => (bits >>> sh) & 255).join(".")
+const maskOf = (length: number): number => (length === 0 ? 0 : (0xffffffff << (32 - length)) >>> 0)
+/** A prefix length as Go's netip.ParsePrefix reads one, 0 to 32 with no leading zero, or null. */
+const lengthOf = (text: string): number | null => (/^(0|[1-9]\d?)$/.test(text) && Number(text) <= 32 ? Number(text) : null)
+
+/** `text` as the IPv4 network it names, masked as the daemon stores one: "192.168.1.5/24" is "192.168.1.0/24" and a bare
+ * "192.168.1.7" is "192.168.1.7/32"; null for no IPv4 address or prefix. */
+export function ipv4Network(text: string): string | null {
+  const [address = "", length = "32", ...more] = text.split("/")
+  const bits = ipv4Bits(address)
+  const n = lengthOf(length)
+  if (more.length > 0 || bits === null || n === null) return null
+  return `${ipv4Text((bits & maskOf(n)) >>> 0)}/${n}`
+}
+
+/** The most networks a listener's allow list holds, as the daemon counts them, each once. */
+export const MAX_ALLOW = 64
+
+/** An allow list as typed, one entry a line or comma-separated: its entries, the first that is no masked IPv4 network as the daemon
+ * takes one, with what it would be as one where it reads as an address, and whether there are more than MAX_ALLOW networks. */
+export function readAllow(text: string): { entries: string[]; bad: string | null; fix: string | null; tooMany: boolean } {
+  const entries = text.split(/[\s,]+/).filter((e) => e !== "")
+  const bad = entries.find((e) => ipv4Network(e) !== e) ?? null
+  return { entries, bad, fix: bad === null ? null : ipv4Network(bad), tooMany: new Set(entries).size > MAX_ALLOW }
+}
+
+/** One of the gateway's LAN interfaces at one of its addresses, as a choice of the listener form: a bridge may have several. */
+export const interfaceKey = (at: { readonly name: string; readonly address: string }): string => `${at.name} ${at.address}`
+
+/** An interface's address with its prefix length, "192.168.1.1/24", from the host's masked network; null for one the host no
+ * longer reads. */
+export function interfaceCidr(at: Pick<HostInterface, "address" | "prefix">): string | null {
+  const length = at.prefix.split("/")[1]
+  return at.prefix === "" || length === undefined || lengthOf(length) === null ? null : `${at.address}/${length}`
+}
+
+/** The interfaces and addresses a listener can take, as the host reads them, with the one `chosen` kept at their end, its prefix
+ * "", while the host no longer has that address on that interface: another address on the same bridge stands apart from it. */
+export function interfaceChoices(host: readonly HostInterface[], chosen: { readonly name: string; readonly address: string }): HostInterface[] {
+  if (chosen.name === "" || host.some((i) => interfaceKey(i) === interfaceKey(chosen))) return [...host]
+  return [...host, { name: chosen.name, address: chosen.address, prefix: "" }]
+}
+
+/** The ports a listener takes connections on, which the daemon keeps clear of the system's, and those a forward sends to. */
+export const LISTEN_PORTS = { min: 1024, max: 65535 } as const
+export const TARGET_PORTS = { min: 1, max: 65535 } as const
+/** A port as typed, or null for none in `range`. */
+export const portOf = (text: string, range: { readonly min: number; readonly max: number }): number | null => {
+  const port = /^\d{1,5}$/.test(text.trim()) ? Number(text) : Number.NaN
+  return port >= range.min && port <= range.max ? port : null
+}
+
+/** The most bytes a proxy's username or password takes. */
+export const MAX_SIGN_IN_BYTES = 255
+export const byteLength = (text: string): number => new TextEncoder().encode(text).length
+/** What's wrong with a proxy's username as sent, trimmed: too long, or a colon or control character, which the sign-in can't carry. */
+export function usernameTrouble(username: string): "tooLong" | "bad" | null {
+  if (byteLength(username) > MAX_SIGN_IN_BYTES) return "tooLong"
+  return /[:\p{Cc}]/u.test(username) ? "bad" : null
+}
+
+/** The listeners on the board, oldest first, how many there are, and how many more the gateway takes. */
+export function listenerBoard(slots: readonly SlotView[]): { listeners: Listener[]; free: number } {
+  const listeners = onBoard(slots.filter(isListener)) as Listener[]
+  return { listeners, free: Math.max(0, MAX_LISTENERS - listeners.length) }
 }
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
@@ -98,15 +225,50 @@ export type Box =
 /** The board's positions, how many of them are free, how many VPN Clients there are, ours and the rest, and how many past UniFi's limit. */
 export type Board = { boxes: Box[]; free: number; used: number; overflow: number }
 
+type Category = Ingress["kind"]
+const categories: Category[] = ["gateway", "vpnClient", "proxy", "forward"]
+
+/** Keep each category intact. A long list takes a full row and wraps within it.
+ * With only four categories there are at most 15 ways to group them into rows.
+ * Fill earlier rows first. On a tie prefer Gateway with VPN Clients, then both
+ * listeners together: that keeps short and tall tiles on their own lines. */
+export function boardRows(columns: number, counts: Record<Category, number>): Category[][] {
+  const blocks = categories.filter((kind) => counts[kind] > 0)
+  const fits = (row: Category[]) => row.reduce((sum, kind) => sum + counts[kind], 0) <= columns
+  const paired = (rows: Category[][], a: Category, b: Category) => rows.some((row) => row.includes(a) && row.includes(b))
+  const better = (rows: Category[][], best: Category[][]) => {
+    if (rows.length !== best.length) return rows.length < best.length
+    const clients = paired(rows, "gateway", "vpnClient")
+    if (clients !== paired(best, "gateway", "vpnClient")) return clients
+    return paired(rows, "proxy", "forward") && !paired(best, "proxy", "forward")
+  }
+  let best = blocks.map((kind) => [kind])
+  function place(index: number, rows: Category[][]) {
+    if (rows.length > best.length) return
+    if (index === blocks.length) {
+      if (better(rows, best)) best = rows
+      return
+    }
+    const kind = blocks[index]
+    for (const row of rows) {
+      const joined = [...row, kind]
+      if (fits(joined)) place(index + 1, rows.map((r) => r === row ? joined : r))
+    }
+    place(index + 1, [...rows, [kind]])
+  }
+  place(0, [])
+  return best
+}
+
 const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 /** Our slots in the board's order, oldest first. */
 const onBoard = (slots: readonly SlotView[]) => slots.toSorted((a, b) => byId(a.createdAt, b.createdAt) || byId(a.id, b.id))
 
-/** Foreign clients by network ID, then our slots oldest first, then the rest, so a new slot lands where the free spot was and nothing moves. Past UniFi's limit every row still shows
+/** Foreign clients by network ID, then our VPN Clients oldest first, then the rest, so a new slot lands where the free spot was and nothing moves. Past UniFi's limit every row still shows
  * and nothing is free. Without a read of UniFi, no position can be called free. */
 export function boardBoxes(slots: readonly SlotView[], clients: VpnClients): Board {
-  const ours: Box[] = onBoard(slots).map((slot) => ({ kind: "slot", slot }))
+  const ours: Box[] = onBoard(slots.filter(isVpnClient)).map((slot) => ({ kind: "slot", slot }))
   const foreign: Box[] = clients.known
     ? clients.foreign.toSorted((a, b) => byId(a.id, b.id)).map((client) => ({ kind: "foreign", ...client }))
     : []
@@ -177,14 +339,14 @@ type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { 
 export type SlotDotLook = { readonly fill: SlotDotFill; readonly words: string; readonly pulse: boolean }
 
 /** A slot's dot's words while UniFi has no client of it present: the client's state, as its tile says it, never what it served. */
-const NO_CLIENT_WORDS: Record<Exclude<SlotView["unifi"]["client"], "present">, string> = {
+const NO_CLIENT_WORDS: Record<Exclude<SlotUnifi["client"], "present">, string> = {
   get disabled() { return t("slot.noClient.disabled") },
   get deleted() { return t("slot.noClient.deleted") },
   get none() { return t("slot.noClient.none") },
 }
 
 export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, connecting = false): SlotDotLook {
-  if (slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
+  if (slot.unifi && slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
   const routes = routesOf(slot)
   const rules = routes.slice(1)
   const having = (list: readonly Route[], ...statuses: Route["status"][]) => list.filter((r) => statuses.includes(r.status)).length
@@ -226,12 +388,13 @@ export function outageOf(slot: SlotView): "offline" | "degraded" | null {
   return slot.status === "failed" && !carries ? "offline" : "degraded"
 }
 
-/** The board's slots that are down, each in the board's order, and what the sidebar's Dashboard entry and the Menu button say of them:
+/** The board's slots that are down, the Gateway services exit's never, since it fails open, each in the board's order, and what the sidebar's Dashboard entry and the Menu button say of them:
  * how many are offline, red, or else how many are degraded, amber, or nothing. */
 export function boardOutages(slots: readonly SlotView[]): { offline: SlotView[]; degraded: SlotView[]; trouble: { tone: "bad" | "warn"; words: string } | null } {
-  const board = onBoard(slots)
-  const offline = board.filter((s) => outageOf(s) === "offline")
-  const degraded = board.filter((s) => outageOf(s) === "degraded")
+  const board = onBoard(ordinarySlots(slots))
+  /* A listener that takes no connections carries nothing, whatever its routes say. */
+  const offline = board.filter((s) => outageOf(s) === "offline" || listenerFault(s) !== null)
+  const degraded = board.filter((s) => outageOf(s) === "degraded" && listenerFault(s) === null)
   const trouble = offline.length > 0 ? { tone: "bad" as const, words: t("slot.countOffline", { n: offline.length }) }
     : degraded.length > 0 ? { tone: "warn" as const, words: t("slot.countDegraded", { n: degraded.length }) } : null
   return { offline, degraded, trouble }
@@ -280,8 +443,10 @@ export type RouteFacts = {
 }
 export type LineFacts = RouteFacts & { unifiTrouble: UnifiTrouble | null; connecting?: boolean }
 
-/** The VPN Client's line, or null while UniFi has it present and in no trouble. */
-export function clientLine({ unifi: { client, known, trouble } }: Pick<SlotView, "unifi">, unifiTrouble: UnifiTrouble | null): ClientLine | null {
+/** The VPN Client's line, or null while UniFi has it present and in no trouble, and for a slot that is no VPN Client. */
+export function clientLine({ unifi }: Pick<SlotView, "unifi">, unifiTrouble: UnifiTrouble | null): ClientLine | null {
+  if (!unifi) return null
+  const { client, known, trouble } = unifi
   if (client === "disabled") return { kind: "clientDisabled" }
   if (client === "deleted") return { kind: "clientDeleted" }
   if (trouble) return { kind: "clientTrouble", trouble }
@@ -291,7 +456,7 @@ export function clientLine({ unifi: { client, known, trouble } }: Pick<SlotView,
 
 /** Whether a slot that carries a route through a server has no handshake on its tunnel. A slot on Direct or Block alone says nothing of
  * its own. */
-export const unestablished = (slot: SlotView): boolean => slot.unifi.known && !slot.runtime.networkEstablished && routesOf(slot).some((r) => r.status === "serving")
+export const unestablished = (slot: SlotView): boolean => slot.unifi?.known === true && !slot.runtime.networkEstablished && routesOf(slot).some((r) => r.status === "serving")
 
 export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
   const line = routeLine(slot, f)
@@ -389,28 +554,31 @@ export function switchingTo(slot: Route, groups: Pick<GroupView, "id" | "name" |
   return { server, words: to === null ? t("slot.switching") : t("slot.switchingTo", { to }) }
 }
 
-/** The names of the board's VPN Clients, whatever the case of their letters. */
-const namesTaken = (slots: readonly Pick<SlotView, "name">[], clients: Pick<VpnClients, "foreign">) =>
-  new Set([...slots, ...clients.foreign].map((client) => client.name.trim().toLowerCase()))
+/** The names of the board's slots and UniFi's other VPN Clients, whatever the case of their letters. The Gateway services exit's is
+ * its title, never one of theirs. */
+const namesTaken = (slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">) =>
+  new Set([...slots.filter((slot) => slot.ingress.kind !== "gateway"), ...clients.foreign].map((client) => client.name.trim().toLowerCase()))
 
-/** A new slot's name: the lowest "Slot N" no VPN Client on the board has. It reaches UniFi, so it stays plain. */
-export function nextSlotName(slots: readonly Pick<SlotView, "name">[], clients: Pick<VpnClients, "foreign">): string {
+/** What a new slot is called before it is named: a VPN Client, a proxy or a forward. It can reach UniFi, so it stays plain. */
+export type NameBase = "Client" | "Proxy" | "Forward"
+
+/** A new slot's name: the lowest "Client N" (or "Proxy N", "Forward N") no slot or VPN Client on the board has. */
+export function nextSlotName(slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">, base: NameBase = "Client"): string {
   const taken = namesTaken(slots, clients)
-  for (let n = 1; ; n++) if (!taken.has(`client ${n}`)) return `Client ${n}`
+  for (let n = 1; ; n++) if (!taken.has(`${base.toLowerCase()} ${n}`)) return `${base} ${n}`
 }
 
-/** Whether a VPN Client on the board has `name`, other than the slot `except`, which keeps its own. */
-export const isNameTaken = (name: string, view: { slots: readonly Pick<SlotView, "id" | "name">[]; vpnClients: Pick<VpnClients, "foreign"> }, except?: SlotView["id"]): boolean =>
+/** Whether a slot or VPN Client on the board has `name`, other than the slot `except`, which keeps its own. */
+export const isNameTaken = (name: string, view: { slots: readonly Pick<SlotView, "id" | "name" | "ingress">[]; vpnClients: Pick<VpnClients, "foreign"> }, except?: SlotView["id"]): boolean =>
   namesTaken(view.slots.filter((slot) => slot.id !== except), view.vpnClients).has(name.trim().toLowerCase())
 
 /** The servers the owner names directly: a slot's Exit or the one its timed switch returns to, a route's Everything else or a rule's
  * Exit, and the ticks of every group whose box is set, since a group whose box is off holds none of its ticks. A missing server none
  * of them names is gone from the page. */
-export function referencedServers({ slots, routes, groups, gateway }: { slots: readonly SlotView[]; routes: readonly RouteView[]; groups: readonly GroupView[]; gateway: GatewayView }): Set<LineageId> {
+export function referencedServers({ slots, routes, groups }: { slots: readonly SlotView[]; routes: readonly RouteView[]; groups: readonly GroupView[] }): Set<LineageId> {
   const named = (exit: Exit | undefined) => (exit?.kind === "server" ? [exit.server] : [])
-  const on = gatewayOn(gateway)
   return new Set([
-    ...[...slots, ...(on ? [on] : [])].flatMap((s) => [...named(s.exit), ...named(s.revert?.exit)]),
+    ...slots.flatMap((s) => [...named(s.exit), ...named(s.revert?.exit)]),
     ...routes.flatMap((r) => [...named(r.default), ...r.rules.flatMap((rule) => named(rule.exit))]),
     ...groups.flatMap((g) => (g.members.box === null ? [] : g.ticked)),
   ])
@@ -439,6 +607,29 @@ export function ownerOf(exit: Exit, { groups, sources, builtIns }: { groups: rea
     case "all": { const view = builtIns.find((b) => b.id === "all"); return view ? { exit, view } : null }
     case "server": case "route": case "direct": case "block": return null
   }
+}
+
+/** Could removing these servers empty any pool on the gateway's current or return path? Include
+ * every branch of a route, even when the currently applied server is on a different branch. */
+export function losesGatewayServer(view: View | undefined, servers: ReadonlyMap<LineageId, ServerView>, removes: (s: ServerView) => boolean): boolean {
+  const gateway = view && gatewayOf(view)
+  if (!view || !gateway) return false
+  const loses = (exit: Exit): boolean => {
+    if (exit.kind === "route") {
+      const route = view.routes.find((r) => r.id === exit.route)
+      return !!route && (loses(route.default) || route.rules.some((r) => loses(r.exit)))
+    }
+    const ids = exit.kind === "server" ? [exit.server] : ownerOf(exit, view)?.view.resolved ?? []
+    let affected = false
+    for (const id of ids) {
+      const server = servers.get(id)
+      if (!server?.supported || server.presence !== "present") continue
+      if (!removes(server)) return false
+      affected = true
+    }
+    return affected
+  }
+  return loses(gateway.exit) || (gateway.revert !== null && loses(gateway.revert.exit))
 }
 
 /** A rule by its place, "rule 2", as its route numbers it from 1; null for one its route no longer holds. */
@@ -500,12 +691,12 @@ export function exitSegment(exit: Exit | null, { empty, line }: { empty: boolean
 
 /** What a routed tile says at its line's end, beside the way to its page: how many rules are offline; Switching or Checking
  * while any route moves or is checked; or, healthy, how many rules it has. The default's state is the line's start. */
-type RouteNote = { kind: "offline"; count: number } | { kind: "switching" } | { kind: "checking" } | { kind: "rules"; count: number }
+type RouteNote = { kind: "offline"; count: number; total: number } | { kind: "switching" } | { kind: "checking" } | { kind: "rules"; count: number }
 
 export function routeNote(routes: readonly Route[]): RouteNote {
   const rules = routes.slice(1)
   const offline = rules.filter((r) => r.status === "failed").length
-  if (offline > 0) return { kind: "offline", count: offline }
+  if (offline > 0) return { kind: "offline", count: offline, total: rules.length }
   if (routes.some((r) => r.pending)) return { kind: "switching" }
   if (routes.some((r) => r.status === "checking")) return { kind: "checking" }
   return { kind: "rules", count: rules.length }
@@ -513,7 +704,9 @@ export function routeNote(routes: readonly Route[]): RouteNote {
 
 export const routeNoteWords = (note: RouteNote): string => {
   switch (note.kind) {
-    case "offline": return t("slot.countOffline", { n: note.count })
+    case "offline": return note.count === note.total
+      ? t("slot.rulesOffline", { rules: tp("count.rule", note.count) })
+      : tp("count.someRulesOffline", note.total, { down: note.count })
     case "switching": return t("common.switchingEllipsis")
     case "checking": return t("common.checkingEllipsis")
     case "rules": return tp("count.rule", note.count)
@@ -614,7 +807,7 @@ export type RouteReading = Parameters<typeof ownerOf>[1] & { slots: readonly Slo
 /** Troubles of a route, in the sidebar, its heading and every mark of it: an offline exit on a slot using it, an exit whose pool has
  * no servers, or a rule whose ruleset slice is frozen or gone. */
 export function routeTroubles(sr: RouteView, view: RouteReading): Trouble[] {
-  const using = view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
+  const using = ordinarySlots(view.slots).filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
   if (using.some((s) => s.status === "failed" || s.rules.some((r) => r.status === "failed"))) {
     return [{ kind: "servers", tone: "bad", words: t("slot.exitOffline") }]
   }
@@ -638,7 +831,7 @@ export const routeTone = (route: RouteView, view: RouteReading): Tone | null => 
 /** One specific rule's trouble tone on `route`: red when a slot using that rule is failed or its exit pool is empty, or its own
  * ruleset slice's worst trouble tone; null when that rule itself is healthy (so healthy rules don't inherit another rule's outage). */
 export function routeRuleTone(sr: RouteView, ruleId: RuleId, view: RouteReading): Tone | null {
-  const using = view.slots.filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
+  const using = ordinarySlots(view.slots).filter((s) => s.exit.kind === "route" && s.exit.route === sr.id)
   if (using.some((s) => s.rules.some((r) => r.id === ruleId && r.status === "failed"))) return "bad"
   const rule = sr.rules.find((r) => r.id === ruleId)
   if (!rule) return null
@@ -668,10 +861,16 @@ export type Use =
   | { readonly kind: "route"; readonly id: RouteView["id"]; readonly name: string; readonly tone: Tone | null; readonly rule?: UsedRule | null; readonly to?: string; readonly wins?: boolean }
   | { readonly kind: "pool"; readonly exit: Exit; readonly name: string; readonly pool: PoolKind | null }
 
-export const clientUse = (slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "client" }> => ({ kind: "client", id: slot.id, name: slot.name, dot: slotDot(slot, servers), reverts })
+export const clientUse = (slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "client" }> => ({ kind: "client", id: slot.id, name: slotName(slot), dot: slotDot(slot, servers), reverts })
 
 export const gatewayUse = (gateway: GatewayOn, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "gateway" }> =>
   ({ kind: "gateway", name: t("gateway.title"), dot: gatewayDot(gateway, servers), reverts })
+
+/** Any slot of the view as a Used by names it: the Gateway services exit as itself, every other slot as a client. */
+export const slotUse = (slot: SlotView, view: { readonly slots: readonly SlotView[]; readonly host: Pick<HostView, "available" | "osStatus"> }, servers: ReadonlyMap<LineageId, ServerView>, reverts = false): Extract<Use, { kind: "client" | "gateway" }> => {
+  const gateway = isGateway(slot) ? gatewayOf(view) : null
+  return gateway ? gatewayUse(gateway, servers, reverts) : clientUse(slot, servers, reverts)
+}
 
 export const routeUse = (route: RouteView, view: RouteReading, at: { rule?: UsedRule | null; to?: string; wins?: boolean } = {}): Extract<Use, { kind: "route" }> =>
   ({ kind: "route", id: route.id, name: route.name, tone: at.rule ? (at.rule.n === null ? null : routeRuleTone(route, at.rule.id, view)) : routeTone(route, view), ...at })
@@ -695,11 +894,8 @@ export function usageWords(use: Use): string {
 export function removalReach(view: View | undefined, servers: ReadonlyMap<LineageId, ServerView>, id: LineageId): { pinned: Use[]; carried: Use[] } {
   if (!view) return { pinned: [], carried: [] }
   const names = (exit: Exit | undefined) => exit?.kind === "server" && exit.server === id
-  const gw = gatewayOn(view.gateway)
-  const clients = [
-    ...view.slots.map((slot) => ({ slot, use: (reverts?: boolean): Use => clientUse(slot, servers, reverts) })),
-    ...(gw ? [{ slot: gatewaySlot(gw), use: (reverts?: boolean): Use => gatewayUse(gw, servers, reverts) }] : []),
-  ]
+  /* The Gateway services exit last, as the daemon lists it. */
+  const clients = [...ordinarySlots(view.slots), ...view.slots.filter(isGateway)].map((slot) => ({ slot, use: (reverts?: boolean): Use => slotUse(slot, view, servers, reverts) }))
   const ruled = (s: SlotView) => s.rules.some((r) => names(r.exit))
   const pinning = clients.filter(({ slot: s }) => names(s.exit) || names(s.revert?.exit) || ruled(s))
   const pinned = [
@@ -712,8 +908,9 @@ export function removalReach(view: View | undefined, servers: ReadonlyMap<Lineag
 
 /** A pool's or a route's clients: each on it, then each whose timed switch returns to it, the Gateway services exit last of each, as
  * the daemon's `usedBy` lists it. */
-const clientUses = ({ slots, gateway }: Pick<View, "slots" | "gateway">, servers: ReadonlyMap<LineageId, ServerView>, on: (exit: Exit) => boolean): Use[] => {
-  const gw = gatewayOn(gateway)
+const clientUses = (view: Pick<View, "slots" | "host">, servers: ReadonlyMap<LineageId, ServerView>, on: (exit: Exit) => boolean): Use[] => {
+  const gw = gatewayOf(view)
+  const slots = ordinarySlots(view.slots)
   return [
     ...slots.filter((slot) => on(slot.exit)).map((slot) => clientUse(slot, servers)),
     ...(gw && on(gw.exit) ? [gatewayUse(gw, servers)] : []),
@@ -729,5 +926,5 @@ export const poolUses = (exit: Exit, view: View, servers: ReadonlyMap<LineageId,
 ]
 
 /** What takes a route: its clients. */
-export const routeUses = (route: Pick<RouteView, "id">, view: Pick<View, "slots" | "gateway">, servers: ReadonlyMap<LineageId, ServerView>): Use[] =>
+export const routeUses = (route: Pick<RouteView, "id">, view: Pick<View, "slots" | "host">, servers: ReadonlyMap<LineageId, ServerView>): Use[] =>
   clientUses(view, servers, (e) => e.kind === "route" && e.route === route.id)

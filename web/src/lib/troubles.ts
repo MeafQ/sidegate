@@ -1,4 +1,4 @@
-import { DAY, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
+import { DAY, decimal, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
 import { deeplinkWords } from "./rule-text.ts"
@@ -27,7 +27,7 @@ export const dropRate = (failovers: number, inUseMs: number): number | null => (
 
 /** Concise rate string for headings and cards: "<0.1/h", "0.9/h", "12/h". */
 export const formatDropRate = (rate: number): string =>
-  (rate < 0.1 ? t("trouble.dropRateLess") : t("trouble.dropRate", { value: rate < 10 ? rate.toFixed(1) : String(Math.round(rate)) }))
+  (rate < 0.1 ? t("trouble.dropRateLess") : t("trouble.dropRate", { value: rate < 10 ? decimal(rate) : String(Math.round(rate)) }))
 
 /** Whether a refresh failure code is transient (likely self-healing in a hostile network) vs permanent (auth/format/404). */
 export const isTransientRefresh = (code: Failure | null): boolean =>
@@ -205,6 +205,7 @@ export const REFUSAL_WORDS = {
   get badUserAgent() { return t("refusal.badUserAgent") },
   get badRefresh() { return t("refusal.badRefresh") },
   get notHttps() { return t("refusal.notHttps") },
+  get catalogueChanged() { return t("refusal.catalogueChanged") },
   get slotGone() { return t("refusal.slotGone") },
   get groupGone() { return t("refusal.groupGone") },
   get sourceGone() { return t("refusal.sourceGone") },
@@ -227,6 +228,9 @@ export const REFUSAL_WORDS = {
   get badSelection() { return t("refusal.badSelection") },
   get missingTag() { return t("refusal.missingTag") },
   get duplicateUrl() { return t("refusal.duplicateUrl") },
+  get replacementImpact() { return t("refusal.replacementImpact") },
+  get subscriptionLimit() { return t("refusal.subscriptionLimit") },
+  get reviewExpired() { return t("refusal.reviewExpired") },
   get formatChanged() { return t("refusal.formatChanged") },
   get bucketRemoved() { return t("refusal.bucketRemoved") },
   get badDestination() { return t("refusal.badDestination") },
@@ -269,6 +273,9 @@ export const REFUSAL_WORDS = {
   get osUnavailable() { return t("refusal.osUnavailable") },
   get osTierOff() { return t("refusal.osTierOff") },
   get dropInMissing() { return t("refusal.dropInMissing") },
+  get trialConflict() { return t("refusal.trialConflict") },
+  get portBusy() { return t("listener.fault.portBusy") },
+  get interfaceDown() { return t("listener.fault.interfaceDown") },
 }
 
 /** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a

@@ -273,7 +273,7 @@ func (w probeWindow) unfinished(v *windowView, probes schedule, ref domain.Serve
 		return false
 	}
 	due, checked := probes.Checks[ref]
-	return swept && r.Last.Before(since) || checked && v.ev.wan.up() && !due.After(v.now)
+	return swept && r.Last.Before(since) || checked && v.ev.wan.Up() && !due.After(v.now)
 }
 
 // waiting is every server with no place and a probe to have now, in the order they take one. A looking
@@ -326,7 +326,7 @@ func (w probeWindow) waitingFor(v *windowView, probes schedule, e *evaluation) [
 		r, c := v.record(l.Ref), candidate{waiter: waiter{ref: l.Ref}}
 		due, checked := probes.Checks[l.Ref]
 		due = latest(due, w.left[l.Ref])
-		overdue := checked && v.ev.wan.up() && !due.After(v.now)
+		overdue := checked && v.ev.wan.Up() && !due.After(v.now)
 		unheard := latest(r.Last, w.left[l.Ref])
 		switch {
 		case looking && slices.Contains(near, l.Ref):

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -254,7 +256,7 @@ func TestRequestsUnderOneKeyCommitOnce(t *testing.T) {
 	h, server := newPageDaemon(t)
 	var wg sync.WaitGroup
 	answers := make([]answer, 16)
-	body := `{"name":"Asia","exit":{"kind":"group","group":"all-aurora"}}`
+	body := `{"ingress":{"kind":"vpnClient"},"name":"Asia","exit":{"kind":"group","group":"all-aurora"}}`
 	for i := range answers {
 		wg.Add(1)
 		go func() {
@@ -299,6 +301,46 @@ func TestAProbeUnderOneKeyAnswersOnce(t *testing.T) {
 		if a != answers[0] || a.status != http.StatusOK {
 			t.Errorf("answers under one key differ: %+v, %+v", a, answers[0])
 		}
+	}
+}
+
+// A Test's answer comes once the published records hold it, so the servers read right after it show
+// an offline server online on the first press.
+func TestATestShowsInTheServersReadRightAfterIt(t *testing.T) {
+	h, server := newPageDaemon(t)
+	h.failingTests.Store(domain.LineageID("l-ams"), true)
+	health := func() HealthDTO {
+		t.Helper()
+		var page struct {
+			Items []struct {
+				ID     domain.LineageID `json:"id"`
+				Health HealthDTO        `json:"health"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(read(t, server.URL, "api/servers?q=l-ams").body), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range page.Items {
+			if item.ID == "l-ams" {
+				return item.Health
+			}
+		}
+		t.Fatal("l-ams is not listed")
+		return HealthDTO{}
+	}
+	// The records take a Test once the core that ran it has reported, which the first plan's report does.
+	for i := 0; mutate(t, server.URL, http.MethodPost, "api/servers/l-ams/probe", "fail-"+strconv.Itoa(i), nil, "").status != http.StatusOK || health().Verdict != "failed"; i++ {
+		if i == 100 {
+			t.Fatal("a failed Test never reached l-ams's record")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	h.failingTests.Store(domain.LineageID("l-ams"), false)
+	if a := mutate(t, server.URL, http.MethodPost, "api/servers/l-ams/probe", "pass", nil, ""); a.status != http.StatusOK || !strings.Contains(a.body, `"verdict":"succeeded"`) {
+		t.Fatalf("the Test answered %+v", a)
+	}
+	if got := health(); got.Verdict != "succeeded" || !got.Current || got.LastOnlineAt == nil {
+		t.Fatalf("right after a passed Test l-ams reads %+v", got)
 	}
 }
 
@@ -614,6 +656,8 @@ func TestAnUpgradedBoundSlotCountsAsRoutedUntilItsClientIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	delete(fields, "unrouted")
+	delete(fields, "kind")
+	mustExec(t, r.c.store.writer, "PRAGMA user_version=22")
 	older, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
@@ -894,7 +938,7 @@ func TestTheSocketIsRootsAlone(t *testing.T) {
 	app.bootstrap.ListenSocket = socket
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- app.serveHTTP(ctx) }()
+	go func() { done <- app.serveHTTP(ctx, app.Handler(app.page)) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if conn, err := net.Dial("unix", socket); err == nil {
@@ -957,7 +1001,7 @@ func serveOnSocket(t *testing.T, app *App) (*http.Client, string) {
 	app.bootstrap.ListenSocket = socket
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- app.serveHTTP(ctx) }()
+	go func() { done <- app.serveHTTP(ctx, app.Handler(app.page)) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -968,15 +1012,18 @@ func serveOnSocket(t *testing.T, app *App) (*http.Client, string) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}
 	t.Cleanup(transport.CloseIdleConnections)
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		conn, err := net.Dial("unix", socket)
+		// A dial can succeed before serveHTTP finishes the group lookup and chmod.
+		// Wait for the server to answer before the tests inspect the socket.
+		resp, err := client.Get("http://daemon" + DefaultBasePath + "api/session")
 		if err == nil {
-			conn.Close()
-			return &http.Client{Transport: transport, Timeout: 5 * time.Second}, socket
+			resp.Body.Close()
+			return client, socket
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("the socket never opened")
+			t.Fatalf("waiting for HTTP on the socket: %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -1187,5 +1234,117 @@ func TestIfMatchNamesARevisionOnlyInBothQuotes(t *testing.T) {
 		if got, refused := precondition(r); refused != nil || got != want {
 			t.Errorf("If-Match %s names %d (refused %v), want %d", header, got, refused, want)
 		}
+	}
+}
+
+// An idle event stream writes a keepalive comment so a proxy keeps it open; an event
+// restarts the wait, and a closed page ends the stream and leaves the feed.
+func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
+	saved := sseKeepalive
+	sseKeepalive = 150 * time.Millisecond
+	t.Cleanup(func() { sseKeepalive = saved })
+
+	app := &App{}
+	served := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		defer close(served)
+		(&web{app: app}).events(rw, r)
+	}))
+	t.Cleanup(server.Close)
+	before := runtime.NumGoroutine()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	type frame struct {
+		text string
+		at   time.Time
+	}
+	frames := make(chan frame, 16)
+	go func() {
+		defer close(frames)
+		reader := bufio.NewReader(resp.Body)
+		var text strings.Builder
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\n" {
+				frames <- frame{text.String(), time.Now()}
+				text.Reset()
+				continue
+			}
+			text.WriteString(line)
+		}
+	}()
+	next := func() frame {
+		t.Helper()
+		select {
+		case f, ok := <-frames:
+			if !ok {
+				t.Fatal("the stream ended")
+			}
+			return f
+		case <-time.After(5 * time.Second):
+			t.Fatal("no frame arrived")
+		}
+		return frame{}
+	}
+
+	if f := next(); f.text != ": connected\n" {
+		t.Fatalf("first frame %q", f.text)
+	}
+	if f := next(); f.text != ": keepalive\n" {
+		t.Fatalf("first idle frame %q, want a keepalive", f.text)
+	}
+	if f := next(); f.text != ": keepalive\n" {
+		t.Fatalf("second idle frame %q, want repeating keepalives", f.text)
+	}
+	for deadline := time.Now().Add(2 * time.Second); app.feed.size() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if app.feed.size() == 0 {
+		t.Fatal("the stream did not join the feed")
+	}
+	time.Sleep(sseKeepalive / 2)
+	app.feed.emit(ChangeEvent{Kind: "slot"})
+	event := next()
+	if !strings.HasPrefix(event.text, "id: 1\ndata: {") || !strings.Contains(event.text, `"kind":"slot"`) {
+		t.Fatalf("event frame %q", event.text)
+	}
+	after := next()
+	if after.text != ": keepalive\n" {
+		t.Fatalf("frame after the event %q, want a keepalive", after.text)
+	}
+	if gap := after.at.Sub(event.at); gap < sseKeepalive*3/4 {
+		t.Errorf("keepalive came %v after the event, want the wait restarted (%v)", gap, sseKeepalive)
+	}
+
+	cancel()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler did not return after the page closed")
+	}
+	for deadline := time.Now().Add(2 * time.Second); app.feed.size() != 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if app.feed.size() != 0 {
+		t.Error("the closed stream is still joined to the feed")
+	}
+	for range frames {
+	}
+	if n := settledGoroutines(before); n > before {
+		t.Errorf("goroutines grew from %d to %d", before, n)
 	}
 }

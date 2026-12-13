@@ -73,9 +73,9 @@ func firstEntries[T any](list []T) []T { return slices.Clone(list[:min(len(list)
 // endedSubscription reports a refresh to decline: the provider says the source has expired, and
 // rec, its document's reconciliation, keeps none of the source's present servers on a connection it
 // had. Each would go missing, or keep its identity at a new address, as when a panel answers an
-// ended subscription with a dummy server. The first document of an expired source still applies,
-// and so does one that keeps a server while the provider allows grace.
-func (c *controller) endedSubscription(id domain.SourceID, meta domain.ProviderMetadata, rec catalogue.Reconciliation, now time.Time) bool {
+// ended subscription with a dummy server. Allow a first scheduled read, and a provider's grace
+// period on a retained server. An explicit replacement must also pass when there is no prior server.
+func (c *controller) endedSubscription(id domain.SourceID, meta domain.ProviderMetadata, rec catalogue.Reconciliation, now time.Time, replacing bool) bool {
 	if exp := meta.Quota.Expires; exp == nil || exp.After(now) {
 		return false
 	}
@@ -98,13 +98,14 @@ func (c *controller) endedSubscription(id domain.SourceID, meta domain.ProviderM
 		}
 		present++
 	}
-	return present > 0
+	return replacing || present > 0
 }
 
 func (cmd PutSource) digest() string {
-	text := fmt.Sprintf("source %s %d %s", cmd.ID, cmd.Expected, cmd.Input.Name)
+	// The replacement review binds these fields separately, including spaces in names and agents.
+	text := fmt.Sprintf("source %q %d %q", cmd.ID, cmd.Expected, cmd.Input.Name)
 	if r := cmd.Input.Remote; r != nil {
-		text += fmt.Sprintf(" remote %s %s %d %v", r.URL.Reveal(), r.UserAgent, r.RefreshEvery, r.Paused)
+		text += fmt.Sprintf(" remote %q %q %d %v", r.URL.Reveal(), r.UserAgent, r.RefreshEvery, r.Paused)
 	}
 	if m := cmd.Input.Manual; m != nil {
 		text += " manual " + m.Text.Reveal()
@@ -232,20 +233,34 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 				remote.Host = u.Hostname()
 			}
 		}
-		fetchNow = !exists || agentMoved || moved
+		check := in.Remote.Checked
+		replacing := exists && moved
+		if replacing && (check == nil || check.Refresh.Basis != catalogue.Basis{Source: cmd.ID, Revision: current.Revision}) {
+			return stale(uint64(current.Revision)) // Its read is of another revision, or there is none.
+		}
+		fetchNow = !replacing && (!exists || agentMoved)
 		// Nothing another host said holds for this one: its Retry-After, its validators, its provider's
-		// word and the announcement marked read go. Another agent's request drops the validators alone.
+		// word and the announcement marked read go, and what the new URL's read said takes their place.
+		// Another agent's request drops the validators alone.
 		switch {
-		case exists && moved:
+		case replacing:
 			remote.SeenAnnouncement = ""
-			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: {}}
 		case exists && agentMoved:
 			s.tx.Fetches = map[domain.SourceID]catalogue.FetchState{cmd.ID: c.state.fetches[cmd.ID].WithoutValidators()}
 		}
 		if remote.HWID == "" {
-			replace(&remote.HWID, "hwid", newDeviceID())
+			device := newDeviceID()
+			if check != nil && !check.HWID.IsZero() {
+				device = check.HWID // The device ID the read named.
+			}
+			replace(&remote.HWID, "hwid", device)
 		}
 		source.Origin = domain.RemoteOrigin(remote)
+		if replacing {
+			if err := c.replaceDocument(s, &source, check); err != nil {
+				return err
+			}
+		}
 	case in.Manual.Document != nil:
 		doc := *in.Manual.Document
 		rec := c.reconcilePasted(source, doc, s.now)

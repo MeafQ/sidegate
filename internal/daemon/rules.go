@@ -12,19 +12,15 @@ const (
 	watchClosed = 4 // Top members of a closed or leaving slot that get close heartbeats.
 
 	failureRounds, failureRivals = 2, 3
-	widenRivals                  = 7 // Rivals of a failure round after one in which everything failed, one of each source and wire together first.
-	campaignRounds               = 5 // Rivals taking turns to pass never give one two wins.
-	udpBrokenAfter               = 3 // Failed UDP checks in a row that mark a server broken.
+	widenRivals                  = 7           // Rivals of a failure round after one in which everything failed, one of each source and wire together first.
+	campaignRounds               = 5           // Rivals taking turns to pass never give one two wins.
+	udpConfirmEvery              = time.Minute // Two confirmations span two minutes, so a short loss burst can't take all three.
+	udpBrokenAfter               = 3           // Failed UDP checks in a row that mark a server broken.
 
-	gainFraction, gainAbsolute       = 0.20, 20 * time.Millisecond // A rival's Ping times its factor beats the current server's by both in a comparison.
-	climbRatio, climbGap             = 2, 80.0                     // A server outpaces another when its price is at most half and this many ms lower, both.
-	severePing                       = 200 * time.Millisecond      // On the failure path, Ping loses by this or by the rival's whole Ping.
-	severeSpread                     = 150 * time.Millisecond      // Or its reused requests differ by this much more than the rival's. A lost packet costs one of them about 200 ms, and a server that is only far away shows no spread.
-	severeConnRatio, severeConnFloor = 3, time.Second              // Or new connection loses by both.
-	beatRatio, beatFloor             = 2, 200 * time.Millisecond   // A heartbeat this far above the server's own median starts slow rounds. They decide, so this only has to catch a retransmit.
-	beatMinSamples                   = 3                           // Earlier heartbeats on the same target a median needs, since one or two are noise.
-	slowQuietMax                     = 32 * time.Minute            // The longest quiet slow heartbeats' clean campaigns double up to.
-	slowQuietDoublings               = 4                           // PassiveQuiet's 2 min doubled this often reaches slowQuietMax.
+	beatRatio, beatFloor = 2, 200 * time.Millisecond // A heartbeat this far above the server's own median starts slow rounds. They decide, so this only has to catch a retransmit.
+	beatMinSamples       = 3                         // Earlier heartbeats on the same target a median needs, since one or two are noise.
+	slowQuietMax         = 32 * time.Minute          // The longest quiet slow heartbeats' clean campaigns double up to.
+	slowQuietDoublings   = 4                         // PassiveQuiet's 2 min doubled this often reaches slowQuietMax.
 )
 
 // timings holds selection's durations. defaultTimings is production.
@@ -39,7 +35,7 @@ type timings struct {
 	RecoverStable     time.Duration // The first wait for a slot's last server after it closed the slot.
 	RecoverBackoffMax time.Duration // The longest a slot's last server waits after closing it again.
 	StableServing     time.Duration // Serving this long forgives earlier closures.
-	UDPCheckEvery     time.Duration // No current server's UDP check comes sooner after its last.
+	UDPCheckEvery     time.Duration // Routine interval. An attributed failure can bring the next two checks forward.
 }
 
 func defaultTimings() timings {

@@ -262,7 +262,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
           )}
           {group(t("rule.group.rulesets"), plain)}
           {group(t("rule.group.bundleTags"), tags)}
-          {loadingTags && tags.length === 0 && <Quiet className="block px-2.5 py-1.5">{t("rule.readingTags")}</Quiet>}
+          {loadingTags && tags.length === 0 && <Quiet className="block px-2.5 py-1.5">{t("lists.loadingTags")}</Quiet>}
           {group(t("rule.group.profiles"), profiles)}
           {custom.length > 0 && (
             <CommandGroup heading={t("rule.group.custom")}>

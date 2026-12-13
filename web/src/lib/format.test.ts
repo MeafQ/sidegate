@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { ago, clock, count, cutToLines, day, listed, moment, monthDay, ms, msPair, placePair, refreshWords, size, span, spanUnder, wearsOff, weekday } from "./format.ts"
+import { ago, clock, count, cutToLines, day, listed, moment, monthDay, ms, msPair, placePair, refreshWords, size, span, spanUnder, trialLeft, wearsOff, weekday } from "./format.ts"
 
 const S = 1000
 const H = 3600 * S
@@ -181,5 +181,20 @@ describe("a ping", () => {
     const found = files.flatMap((f) => readFileSync(src + f, "utf8").split("\n").flatMap((line, i) =>
       /Math\.round\([^)]*(Ms|score)\b|\}\s?ms\b|String\(value\)\} ms/.test(line) ? [`${f}:${i + 1}`] : []))
     assert.deepEqual(found, [])
+  })
+})
+
+describe("trialLeft", () => {
+  const generatedAt = "2026-12-13T10:00:00Z"
+  const endsAt = "2026-12-13T10:05:00Z"
+  test("counts on the gateway's clock: a browser clock hours off reads the gateway's five minutes, less what it counted since the read", () => {
+    const readAt = Date.parse("2026-12-13T07:00:00Z")
+    assert.deepEqual(trialLeft(endsAt, generatedAt, readAt, readAt), { ms: 300_000, shown: "5:00", heard: "5 minutes" })
+    assert.deepEqual(trialLeft(endsAt, generatedAt, readAt, readAt + 48_500), { ms: 251_500, shown: "4:12", heard: "5 minutes" })
+    assert.equal(trialLeft(endsAt, generatedAt, readAt, readAt + 299_001).shown, "0:01")
+  })
+  test("never under 0:00, heard as returning at its end; a clock that went back counts nothing", () => {
+    assert.deepEqual(trialLeft(endsAt, generatedAt, 1_000, 1_000 + 400_000), { ms: 0, shown: "0:00", heard: "returning now" })
+    assert.equal(trialLeft(endsAt, generatedAt, 10_000, 5_000).shown, "5:00")
   })
 })

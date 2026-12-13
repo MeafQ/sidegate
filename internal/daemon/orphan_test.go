@@ -203,7 +203,6 @@ func TestAnEraseAReaderHeldUpIsPaidOnceItLetsGo(t *testing.T) {
 	dir := t.TempDir()
 	r := newRig(t, dir)
 	r.seed(lineage(t, "a", "good", "DE", "198.51.100.1"))
-	mustExec(t, r.c.store.writer, `PRAGMA busy_timeout=20`)
 	ctx := context.Background()
 	read, err := r.app.Queries.state.reader.BeginTx(ctx, nil)
 	if err != nil {
@@ -215,6 +214,9 @@ func TestAnEraseAReaderHeldUpIsPaidOnceItLetsGo(t *testing.T) {
 	}
 	if _, err := r.c.accept(ctx, r.c.now(), DeleteSource{ID: "good"}); err != nil {
 		t.Fatal(err)
+	}
+	if r.c.store.owes != checkpointOwed {
+		t.Errorf("with the read held, state.db owes %s, want the checkpoint", r.c.store.owes)
 	}
 	read.Rollback()
 
@@ -239,7 +241,6 @@ func TestAnEraseAReaderHoldsUpRetriesOnlyTheCheckpointAndBacksOff(t *testing.T) 
 	mustExec(t, r.c.store.writer, `CREATE TABLE filler(b BLOB)`)
 	mustExec(t, r.c.store.writer, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<256) INSERT INTO filler SELECT randomblob(4096) FROM n`)
 	mustExec(t, r.c.store.writer, `PRAGMA wal_checkpoint(TRUNCATE)`)
-	mustExec(t, r.c.store.writer, `PRAGMA busy_timeout=20`)
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
@@ -283,6 +284,93 @@ func TestAnEraseAReaderHoldsUpRetriesOnlyTheCheckpointAndBacksOff(t *testing.T) 
 	if len(tries) == 0 || len(tries) > 5 {
 		t.Errorf("tried again at minutes %v of 30", tries)
 	}
+}
+
+// A page read held from before a delete leaves the erase's checkpoint owed in a fraction of the
+// writer's busy timeout, so the controller's turn isn't spent waiting on it, and the writer keeps
+// that timeout for its later writes.
+func TestAReaderHoldingUpTheEraseDoesNotStallTheController(t *testing.T) {
+	dir := t.TempDir()
+	r := newRig(t, dir)
+	source := r.pasteServers("m", trojanLink("a.example.net", 443, "A")+"\n"+trojanLink("b.example.net", 443, "B"))
+	b := r.lineageLabelled("m", "B")
+	timeout := busyTimeout(t, r.c.store.writer)
+	if timeout < 5000 {
+		t.Fatalf("the writer's busy timeout is %dms, below production's, so this test proves nothing", timeout)
+	}
+	ctx := context.Background()
+	read, err := r.app.Queries.state.reader.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	var n int
+	if err := read.QueryRowContext(ctx, `SELECT count(*) FROM lineages`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	if _, err := r.take(DeleteManualServer{ID: "m", Expected: domain.IntentRevision(source.Revision), Server: b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("with a read held, the delete took %s of the controller's turn", took)
+	}
+	if r.c.store.owes != checkpointOwed {
+		t.Errorf("with the read held, state.db owes %s, want the checkpoint", r.c.store.owes)
+	}
+	if got := busyTimeout(t, r.c.store.writer); got != timeout {
+		t.Errorf("after the erase, the writer's busy timeout is %dms, want %dms", got, timeout)
+	}
+	if got := filesHolding(dir, "secret-B"); len(got) == 0 {
+		t.Fatal("the erase finished with the read held, so this test proves nothing")
+	}
+
+	read.Rollback()
+	r.clock = r.clock.Add(eraseRetry)
+	r.settle()
+	if r.c.store.owes != nothingOwed {
+		t.Errorf("once the read let go, state.db still owes %s", r.c.store.owes)
+	}
+	if got := filesHolding(dir, "secret-B"); len(got) > 0 {
+		t.Errorf("once the read let go, the removed server's credential is still in %v", got)
+	}
+}
+
+// A checkpoint whose call ends while a reader holds it up still gives the writer back its timeout.
+func TestACheckpointCutShortRestoresTheWritersTimeout(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "a", "good", "DE", "198.51.100.1"))
+	timeout := busyTimeout(t, r.c.store.writer)
+	ctx := context.Background()
+	read, err := r.app.Queries.state.reader.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Rollback()
+	var n int
+	if err := read.QueryRowContext(ctx, `SELECT count(*) FROM lineages`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, r.c.store.writer, `DELETE FROM lineages`)
+
+	short, cancel := context.WithTimeout(ctx, checkpointWait/5)
+	defer cancel()
+	if err := r.c.store.checkpoint(short); err == nil {
+		t.Fatal("the checkpoint finished with the read held, so this test proves nothing")
+	}
+	if got := busyTimeout(t, r.c.store.writer); got != timeout {
+		t.Errorf("after the cut-short checkpoint, the writer's busy timeout is %dms, want %dms", got, timeout)
+	}
+}
+
+func busyTimeout(t *testing.T, db *sql.DB) int64 {
+	t.Helper()
+	var ms int64
+	if err := db.QueryRow(`PRAGMA busy_timeout`).Scan(&ms); err != nil {
+		t.Fatal(err)
+	}
+	return ms
 }
 
 // A start that owes an erase and can't open metrics.db still pays the erase, since the state file's

@@ -261,11 +261,18 @@ describe("Rulesets", () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
+      const previous = daemon.list("geoip").fetch
       await row(page, "geoip").getByRole("button", { name: "Refresh geoip.dat, 2h ago" }).click()
       await until(() => requests("POST", "api/lists/geoip/refresh").length === 1, "a healthy feed refreshes immediately")
       const failing = row(page, "ads").getByRole("button", { name: "Refresh Ad feed, 3d ago, failing" })
       await failing.hover()
       await page.waitForTimeout(450)
+      await until(() => daemon.list("geoip").fetch.checkedAt !== previous.checkedAt, "the check completes")
+      const { outcome, checkedAt, workedAt, updatedAt } = daemon.list("geoip").fetch
+      assert.equal(workedAt, checkedAt, "a successful refresh resets its age")
+      assert.equal(updatedAt, previous.updatedAt, "the contents are unchanged")
+      assert.equal(outcome, "unchanged")
+      await row(page, "geoip").getByRole("button", { name: "Refresh geoip.dat, just now" }).waitFor()
       assert.equal(await page.locator("[data-radix-popper-content-wrapper]").count(), 0, "hovering failing Refresh opens no duplicate peek popover")
       assert.equal(requests("POST", "api/lists/ads/refresh").length, 0, "a hover refreshes nothing")
       await failing.click()
@@ -750,6 +757,10 @@ describe("edits in place", () => {
       await search(page).fill("")
 
       await nameOf(page, "work", "Work tools").click()
+      await ask.getByRole("button", { name: "Keep editing" }).click()
+      await until(() => field.evaluate((e) => e === document.activeElement), "Keep editing returns to the ruleset's entries")
+
+      await nameOf(page, "work", "Work tools").click()
       await ask.waitFor()
       await ask.getByRole("button", { name: "Discard", exact: true }).click()
       await table(page).locator("[data-slot=list-detail-row]").waitFor({ state: "detached" })
@@ -767,7 +778,7 @@ describe("edits in place", () => {
       await row(page, "work").getByRole("button", { name: "Delete Work tools" }).click()
       const dialog = page.getByRole("alertdialog")
       await dialog.getByText(/Home/).first().waitFor()
-      assert.match(await dialog.getByRole("region", { name: "Used by" }).innerText(), /Remove it from each to enable Delete; each change saves immediately/)
+      assert.match(await dialog.getByRole("region", { name: "Used by" }).innerText(), /Remove it from each rule before deleting\. Each change saves immediately/)
       assert.equal(requests("DELETE", "api/lists/work").length, 0, "nothing deleted while rules use it")
       await dialog.press("Escape")
       await dialog.waitFor({ state: "detached" })
