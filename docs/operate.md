@@ -10,7 +10,7 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 - [Update](#update)
 - [Build from source & manual install](#build-from-source--manual-install)
 - [DNS with split routes](#dns-with-split-routes)
-- [Interactive CLI & UniFi OS trial](#interactive-cli--unifi-os-trial)
+- [CLI & remote management](#cli--remote-management)
 - [Troubleshooting & recovery](#troubleshooting--recovery)
 - [Uninstall](#uninstall)
 
@@ -99,16 +99,16 @@ sidegate does not intercept DNS or use FakeDNS (routing profile DNS entries such
 
 Domain rules match the hostname a connection asks for, while the socket still dials the IP returned by DNS. If your ISP poisons DNS answers, those domains can fail even when routed through a proxy. Turn on UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
 
-## Interactive CLI & UniFi OS trial
+## CLI & remote management
 
-Open `https://<gateway-ip>/sidegate/` on the LAN or over a VPN into the site (signed in to UniFi as an Owner or Super Admin). When you only have UniFi Site Manager access, manage exits and servers from the Debug CLI below.
+- **Web UI:** open `https://<gateway-ip>/sidegate/` on your LAN or over a VPN into the site, signed in to UniFi as an Owner or Super Admin.
+- **Remote CLI (via UniFi Site Manager):** when you don't have a VPN into the site, you can still manage sidegate remotely through UniFi's built-in Debug terminal:
+  1. In [UniFi Site Manager](https://unifi.ui.com/), open **Network → UniFi Devices → \<gateway\> → Settings → Debug**.
+  2. Run `sidegate` (or `/data/sidegate/current/sidegate` if `/usr/local/bin` isn't in `PATH`). Run `sidegate status` for a quick health check.
+  3. Pick a connection by number to view or switch its exit, test servers, or refresh subscriptions (`r` reload, `n`/`p` page, `0` back, `q` quit).
+  4. CLI exit switches are temporary by default (5 minutes for active UniFi OS, 1 hour for other connections) and revert automatically unless you choose **Keep**; **Revert** returns immediately.
 
-### Recovery in Debug
-
-If the gateway is online in UniFi Site Manager, open **Network → UniFi Devices → gateway → Settings → Debug** and run `sidegate` (or `/data/sidegate/current/sidegate` if `/usr/local/bin` isn't in `PATH`).
-
-- Pick a connection by number to view or switch its exit, test servers, or refresh subscriptions.
-- Switches from the CLI are temporary by default (5 minutes for active UniFi OS, 1 hour for other connections) and revert automatically unless you choose **Keep**; **Revert** returns immediately.
+The same `sidegate` interactive menu works over SSH as `root`.
 
 ### Try an exit for 5 minutes
 

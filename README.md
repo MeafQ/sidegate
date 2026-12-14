@@ -50,9 +50,9 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 3. On the **Dashboard**, choose **Add connection** to create a **VPN Client**, **Proxy**, **Port forward**, or **UniFi OS** client and pick an exit or route.
 4. For a VPN Client, send devices or VLANs through it in UniFi's **Policy Table**.
 
-Over SSH or UniFi Site Manager's **Debug** console (as `root`), run `sidegate` for the [interactive menu](docs/operate.md#recovery-in-debug) or `sidegate status` for a quick check.
-
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
+
+**Remote access:** Open `/sidegate/` over your site's VPN, or manage exits and servers directly from UniFi Site Manager's **Debug** console with `sidegate` ([CLI & remote management](docs/operate.md#cli--remote-management)).
 
 ---
 
