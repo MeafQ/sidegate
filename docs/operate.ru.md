@@ -101,6 +101,8 @@ sidegate не перехватывает DNS и не использует FakeDN
 
 ## Интерактивное меню и проба выхода
 
+Открывайте `https://<ip-шлюза>/sidegate/` из локальной сети или по VPN на объект (под учётной записью Owner или Super Admin). Если открыт только UniFi Site Manager, менять выходы и проверять серверы можно через консоль Debug ниже.
+
 ### Восстановление через Debug
 
 Если шлюз в сети в UniFi Site Manager, откройте **Network → UniFi Devices → шлюз → Settings → Debug** и выполните `sidegate` (или `/data/sidegate/current/sidegate`, если `/usr/local/bin` нет в `PATH`).

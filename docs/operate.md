@@ -101,6 +101,8 @@ Domain rules match the hostname a connection asks for, while the socket still di
 
 ## Interactive CLI & UniFi OS trial
 
+Open `https://<gateway-ip>/sidegate/` on the LAN or over a VPN into the site (signed in to UniFi as an Owner or Super Admin). When you only have UniFi Site Manager access, manage exits and servers from the Debug CLI below.
+
 ### Recovery in Debug
 
 If the gateway is online in UniFi Site Manager, open **Network → UniFi Devices → gateway → Settings → Debug** and run `sidegate` (or `/data/sidegate/current/sidegate` if `/usr/local/bin` isn't in `PATH`).
