@@ -91,7 +91,7 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated && mv sidegated sidegate
 - Always run the **new** bundle's extracted `./sidegate`.
 - To upgrade an existing install (or move from a self-built bundle to an official release), use `upgrade` instead of `install`.
 - To pass the UniFi API key during CLI install instead of in the web UI, add `--api-key-stdin`.
-- `./sidegate check` probes the console read-only first: Linux arm64, systemd, policy routing, WireGuard, the iptables extensions (`TPROXY`, `CONNMARK`, `CT`, `mark`, `owner`), UniFi OS's nginx hook dir and login, and free space on `/data`. It prints `[ok]`, `[warn]` or `[FAIL]` for each with a hint, and exits 1 if any hard requirement fails. `install` runs the same checks and refuses before it changes anything. An unreachable local UniFi Network (a Protect-only NVR, say) is only a warning: sidegate installs, but manages no VPN Clients.
+- `./sidegate check` verifies console compatibility read-only (Linux ARM64, systemd, WireGuard, required netfilter extensions, nginx hook, and `/data` space) and exits 1 if any hard requirement fails; `install` runs the same checks before changing anything.
 
 ## DNS with split routes
 
@@ -101,14 +101,12 @@ Domain rules match the hostname a connection asks for, while the socket still di
 
 ## CLI & remote management
 
-- **Web UI:** open `https://<gateway-ip>/sidegate/` on your LAN or over a VPN into the site, signed in to UniFi as an Owner or Super Admin.
-- **Remote CLI (via UniFi Site Manager):** when you don't have a VPN into the site, you can still manage sidegate remotely through UniFi's built-in Debug terminal:
-  1. In [UniFi Site Manager](https://unifi.ui.com/), open **Network → UniFi Devices → \<gateway\> → Settings → Debug**.
-  2. Run `sidegate` (or `/data/sidegate/current/sidegate` if `/usr/local/bin` isn't in `PATH`). Run `sidegate status` for a quick health check.
-  3. Pick a connection by number to view or switch its exit, test servers, or refresh subscriptions (`r` reload, `n`/`p` page, `0` back, `q` quit).
-  4. CLI exit switches are temporary by default (5 minutes for active UniFi OS, 1 hour for other connections) and revert automatically unless you choose **Keep**; **Revert** returns immediately.
+Run `sidegate` over SSH (as `root`) or remotely from [UniFi Site Manager](https://unifi.ui.com/):
 
-The same `sidegate` interactive menu works over SSH as `root`.
+1. In Site Manager, open **Network → UniFi Devices → \<gateway\> → Settings → Debug**.
+2. Run `sidegate` (or `/data/sidegate/current/sidegate` if `/usr/local/bin` isn't in `PATH`). Run `sidegate status` for a quick health check.
+3. Pick a connection by number to view or switch its exit, test servers, or refresh subscriptions (`r` reload, `n`/`p` page, `0` back, `q` quit).
+4. CLI exit switches are temporary by default (5 minutes for active UniFi OS, 1 hour for other connections) and revert automatically unless you choose **Keep**; **Revert** returns immediately.
 
 ### Try an exit for 5 minutes
 

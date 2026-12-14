@@ -52,7 +52,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
 
-**Remote access:** Open `/sidegate/` over your site's VPN, or manage exits and servers directly from UniFi Site Manager's **Debug** console with `sidegate` ([CLI & remote management](docs/operate.md#cli--remote-management)).
+**CLI & remote access:** Run `sidegate` over SSH or in UniFi Site Manager's **Debug** console to switch exits, test servers, or refresh subscriptions ([CLI instructions](docs/operate.md#cli--remote-management)).
 
 ---
 
