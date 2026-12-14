@@ -115,6 +115,8 @@ Open **Traffic** from the sidebar and press **Record** (use **Close connections*
 
 VPN Clients and UniFi OS show established TCP connections. LAN proxies and forwards also show UDP. Speed and byte counts cover only open flows. Sidegate keeps no destination history.
 
+<img src="docs/img/traffic-en.png" alt="Traffic page recording active LAN clients, destinations, matched rules, and exits" width="100%" />
+
 ### Events
 
 A log of recent failovers showing when traffic switched servers and why.
