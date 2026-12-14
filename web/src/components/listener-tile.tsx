@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Tip } from "@/components/card"
 import { CopyAddress } from "@/components/copy-button"
-import { EntityMark } from "@/components/entity"
+import { Em, rich } from "@/components/manifest"
 import { NameEdit } from "@/components/name-edit"
 import type { Read } from "@/components/page"
 import { DotMark, FaultIcon, Quiet, Toned } from "@/components/status"
@@ -60,17 +60,17 @@ function ListenerAddress({ ingress }: { ingress: ListenerIngress }) {
   return (
     <>
       <div ref={row} className={cn("grid min-w-0 items-center justify-items-start gap-x-1.5",
-        forward && "@max-[17rem]/tile:justify-items-center",
+        forward && "@max-[16rem]/tile:justify-items-center",
         forward && (targetIP
-          ? "@min-[17rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]"
-          : "@min-[17rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)]"),
-        targetIP && "group/pair data-[fit]:-mx-1 data-[fit]:gap-x-0.5 @max-[18rem]/tile:data-[fit]:-mx-1.5")}>
+          ? "@min-[16rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]"
+          : "@min-[16rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)]"),
+        targetIP && "group/pair data-[fit]:-mx-1 data-[fit]:gap-x-0.5 @max-[17rem]/tile:data-[fit]:-mx-1.5")}>
         <CopyAddress key={endpoint} text={endpoint}>
           <span className={numbers}>{ingress.address}<wbr /><span className="text-foreground font-medium whitespace-nowrap">:{ingress.port}</span></span>
         </CopyAddress>
         {forward && <>
-          <ArrowRightIcon data-slot="listener-arrow" aria-hidden className="size-3.5 @max-[18rem]/tile:size-3 @max-[17rem]/tile:rotate-90" />
-          <span data-slot="listener-target" aria-hidden className={cn("flex w-full min-w-0 items-center justify-end text-right @max-[17rem]/tile:justify-center", numbers, targetIP && "flex-wrap")} title={listenerWords(ingress)}>
+          <ArrowRightIcon data-slot="listener-arrow" aria-hidden className="size-3.5 @max-[17rem]/tile:size-3 @max-[16rem]/tile:rotate-90" />
+          <span data-slot="listener-target" aria-hidden className={cn("flex w-full min-w-0 items-center justify-end text-right @max-[16rem]/tile:justify-center", numbers, targetIP && "flex-wrap")} title={listenerWords(ingress)}>
             <span className={targetIP ? "min-w-0 wrap-anywhere" : "min-w-0 truncate"}>{ingress.target}</span>
             <span className="text-foreground font-medium whitespace-nowrap">:{ingress.targetPort}</span>
           </span>
@@ -96,7 +96,6 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
       data-control={actions.slot(slot.id).control}>
       <TileHeader band={failed ? "failed" : "plain"} className="group/tile-header items-start @max-[13rem]/tile:flex-wrap">
         <DotPlace>{fault ? <DotMark look={{ fill: { kind: "status", status: "failed" }, words: listenerFaultWords(fault), pulse: false }} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
-        <DotPlace><EntityMark kind={ingress.kind} /></DotPlace>
         <NameEdit as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
@@ -104,7 +103,7 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
             <Button size="icon" variant="ghost" data-slot="listener-settings" aria-label={settings} aria-disabled={write.out !== null || undefined} className={TILE_ICON}
               onClick={() => { if (write.out === null) onSettings() }}><Settings2Icon /></Button>
           </Tip>
-          <DeleteSlot slot={slot} out={write.out} held={false} description={t("listener.deleteDesc", { endpoint })} />
+          <DeleteSlot slot={slot} out={write.out} held={false} description={rich("listener.deleteDesc", { endpoint: <Em ltr>{endpoint}</Em> })} />
         </span>
       </TileHeader>
       <div className={TILE_BODY}>

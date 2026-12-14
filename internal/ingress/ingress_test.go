@@ -755,7 +755,7 @@ func TestAddressInUse(t *testing.T) {
 func TestOpenValidates(t *testing.T) {
 	dial := newCore().dial
 	lan := domain.Ingress{Kind: domain.IngressProxy, Interface: "br987654321", Address: netip.MustParseAddr("192.168.77.1"), Port: 3128}
-	if _, err := Open(lan, domain.Secret{}, dial); !errors.Is(err, ErrInterfaceDown) {
+	if _, err := new(FlowEvents).Open("test", lan, domain.Secret{}, dial); !errors.Is(err, ErrInterfaceDown) {
 		t.Fatalf("missing bridge: %v", err)
 	}
 	for name, in := range map[string]domain.Ingress{
@@ -764,7 +764,7 @@ func TestOpenValidates(t *testing.T) {
 		"gateway":    {Kind: domain.IngressGateway},
 		"no port":    {Kind: domain.IngressProxy, Interface: "br0", Address: lan.Address},
 	} {
-		if _, err := Open(in, domain.Secret{}, dial); !errors.Is(err, ErrInvalid) {
+		if _, err := new(FlowEvents).Open("test", in, domain.Secret{}, dial); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}

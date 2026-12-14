@@ -329,7 +329,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		if obs, err = c.awaitAPI(ctx, want); err != nil {
 			return obs, steps, err
 		}
-		rewrite = false // The core just read its routing from the plan.
+		rewrite = want.recordsSlots() // The boot config never contains webhooks.
 	} else if obs.elsewhere {
 		// The core listens where this daemon never dials: an older unit started it, without the asset
 		// environment a rule's assets need, or a config an older daemon wrote. One restart puts it on
@@ -345,7 +345,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		if obs, err = c.awaitAPI(ctx, want); err != nil {
 			return obs, steps, err
 		}
-		rewrite = false
+		rewrite = want.recordsSlots()
 	}
 
 	did, applyErr := c.hotApply(ctx, want, obs, rewrite)

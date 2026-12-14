@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -82,18 +83,20 @@ const (
 // writes only through Execute.
 type App struct {
 	*Queries
-	bootstrap Bootstrap
-	lock      *os.File
-	commands  chan envelope
-	view      atomic.Pointer[View]
-	published atomic.Pointer[published]
-	control   *controller
-	loop      *signalLoop
-	writer    *metrics.Writer
-	worker    *gateway.Worker
-	fetcher   *catalogue.Fetcher
-	lists     *rulelist.Fetcher
-	exits     *fetchExits // Whom the fetchers and the release check fall back through.
+	bootstrap  Bootstrap
+	lock       *os.File
+	commands   chan envelope
+	view       atomic.Pointer[View]
+	published  atomic.Pointer[published]
+	control    *controller
+	loop       *signalLoop
+	writer     *metrics.Writer
+	worker     *gateway.Worker
+	diag       *netdiag.Diag
+	recordings trafficRecorder
+	fetcher    *catalogue.Fetcher
+	lists      *rulelist.Fetcher
+	exits      *fetchExits // Whom the fetchers and the release check fall back through.
 	// sourceRead and sourceInspect play the list fetcher, and checkFetch the read of a source's new URL, for a test.
 	sourceRead    func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
 	sourceInspect func(context.Context, domain.Secret) (rulelist.Inspection, fetch.FailureCode)
@@ -167,7 +170,8 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		q.close()
 		return fail(err)
 	}
-	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, CloseFlows: netdiag.CloseFlows})
+	diag := netdiag.New(log.Printf)
+	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, Diag: diag})
 	if err != nil {
 		writer.Close()
 		reader.Close()
@@ -191,14 +195,18 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	}
 	a := &App{
 		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
-		worker: worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
+		diag:       diag,
+		recordings: trafficRecorder{worker: worker},
+		worker:     worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
 		loop:   newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
+	a.loop.dump = diag.DumpTCP
 	a.SetBuild(Build{}, nil)
 	a.resources = newResources(b.DataDir, func() int { return int(a.corePID.Load()) })
 	a.control = newController(st, state, recovered, a, targetsOf(b.ProbeTargets))
 	a.control.key.syncer = syncer
+	a.recordings.clientNames = a.control.key.clientNames
 	if a.control.diffs, err = q.lastDiffs(ctx); err != nil {
 		a.Close()
 		return nil, fmt.Errorf("state.db: %w", err)
@@ -224,10 +232,29 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 
 func targetsOf(specs []TargetSpec) []probeTarget {
 	out := make([]probeTarget, 0, len(specs))
+	seen := make(map[string]int, len(specs))
 	for i, t := range specs {
-		out = append(out, probeTarget{ID: domain.TargetID(fmt.Sprintf("t%d", i+1)), URL: t.URL, ExpectedStatus: t.Status, ExpectedBody: t.Body})
+		base := targetHost(t.URL)
+		if base == "" {
+			base = fmt.Sprintf("t%d", i+1)
+		}
+		seen[base]++
+		id := base
+		if seen[base] > 1 {
+			id = fmt.Sprintf("%s#%d", base, seen[base])
+		}
+		out = append(out, probeTarget{ID: domain.TargetID(id), URL: t.URL, ExpectedStatus: t.Status, ExpectedBody: t.Body})
 	}
 	return out
+}
+
+func targetHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	return strings.TrimPrefix(host, "www.")
 }
 
 func metricsPath(dir string) string { return filepath.Join(dir, "metrics.db") }
@@ -236,6 +263,7 @@ func metricsPath(dir string) string { return filepath.Join(dir, "metrics.db") }
 // Exit leaves the core unit running and open gates open: a daemon restart or upgrade
 // drops no flow, and the next Run adopts them.
 func (a *App) Run(ctx context.Context) error {
+	defer a.recordings.close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c := a.control
@@ -318,6 +346,8 @@ func fetching[Job, Result any](ctx context.Context, jobs <-chan Job, results cha
 }
 
 func (a *App) Close() error {
+	a.recordings.close()
+	a.diag.Close()
 	err := firstError(a.control.store.close(), a.writer.Close(), a.Queries.Close())
 	a.lock.Close()
 	return err

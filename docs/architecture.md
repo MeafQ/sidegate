@@ -47,9 +47,9 @@ Claimed UniFi process (UID or unifi-core GID)
 
 The daemon owns each bridge-bound socket, checks the source network and handles proxy sign-in. It sends each stream or datagram flow to a private per-slot VLESS socket in Xray. The runtime checks the live routing and OUTPUT rules before admitting traffic. Direct uses mark `0x2000` and IPv4. The kernel guards also reject marked traffic to local addresses, LAN bridges and IPv6 destinations. Changing the bind or credentials closes existing sessions. A stopped core cannot carry new dials. The daemon closes its listeners at reconciliation.
 
-### Live traffic
+### Traffic
 
-A Dashboard request samples TCP sockets owned by the running Xray process. For an accepted transparent socket, its mark identifies the slot and its local endpoint gives the original destination. The worker discards a sample if the core or slot mapping changes during the read. Proxy and forward listeners count bytes on their existing upstream connections. The daemon groups the sample in memory and returns the busiest destinations. Neither the state database nor the metrics writer receives addresses. Route tests use the same saved rules as the route editor.
+The **Traffic** page records instead of polling a live list. A tab that presses **Record** owns the gateway's one recording through a random token it keeps in memory and sends in a header; the daemon keeps only its digest. Starting attaches live routing webhooks and LAN meter observers, then samples already-open flows, so short-lived connections and sniffed hostnames stay listed after they close. Each row groups one slot, network and destination with its hits, last decision (rule and exit after balancer selection), open flows from the owner's two-second reads and LAN bytes since the start. A recording ends at Stop, after 10 minutes, at 4,096 rows or on a core restart, and is erased 30 seconds after the owner's last read while running or 60 seconds after while stopped. Rows live only in RAM. Neither the state database, the metrics writer, logs nor the event stream receives addresses. A row's exit opens the route editor's tester with its destination.
 
 ## Fail-closed gates
 

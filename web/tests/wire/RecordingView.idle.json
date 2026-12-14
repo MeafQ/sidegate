@@ -1,0 +1,15 @@
+{
+  "state": "idle",
+  "generation": "",
+  "scope": "",
+  "startedAt": null,
+  "stoppedAt": null,
+  "expiresAt": null,
+  "tcpAvailable": false,
+  "tcpDestroyAvailable": false,
+  "interrupted": false,
+  "capped": false,
+  "dropped": 0,
+  "limit": 4096,
+  "items": []
+}

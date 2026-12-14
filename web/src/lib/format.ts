@@ -277,6 +277,32 @@ export function transferSize(bytes: number | null): string {
   return size(bytes)
 }
 
+/** One decimal under 10 and none from 10, judged after rounding: a rate's figure. */
+const rateFigure = (v: number) => (tenths(v) < 10 ? decimal(tenths(v)) : String(Math.round(v)))
+
+/** A live speed in units of 1024 a second: "0 B/s", "512 B/s", "84 KB/s", "5.2 MB/s", and "—" where it isn't known. */
+export function transferRate(bytesPerSec: number | null): string {
+  if (bytesPerSec === null || !Number.isFinite(bytesPerSec) || bytesPerSec < 0) return "—"
+  const per = t("format.perSecond")
+  if (Math.round(bytesPerSec) < 1024) return `${Math.round(bytesPerSec)} ${t("format.sizeUnit.B")}${per}`
+  if (Math.round(bytesPerSec / 1024) < 1024) return `${rateFigure(bytesPerSec / 1024)} ${t("format.sizeUnit.KB")}${per}`
+  if (Math.round(bytesPerSec / BYTES.MB) < 1024) return `${rateFigure(bytesPerSec / BYTES.MB)} ${t("format.sizeUnit.MB")}${per}`
+  return `${rateFigure(bytesPerSec / BYTES.GB)} ${t("format.sizeUnit.GB")}${per}`
+}
+
+/** A destination without its port: "example.com" of "example.com:443", "192.0.2.1" of "192.0.2.1:443", "2001:db8::1" of
+ * "[2001:db8::1]:443". A bare IPv6 address, or a host with no port, is kept whole. */
+export function destinationHost(destination: string): string {
+  const d = destination.trim()
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(d)
+  if (bracketed) return bracketed[1] as string
+  const port = /^([^:]+):\d+$/.exec(d)
+  return port ? (port[1] as string) : d
+}
+
+/** "14:05:09", in local time: a paused sample's moment. */
+export const timeSeconds = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+
 /** A part in its whole's unit: "100 of 250 GB", and "0 of 250 GB" for nothing, or "100 / 250 GB" with "/" between. */
 export const sizeOf = (part: number, whole: number, between: "of" | "/" = "of") =>
   `${part > 0 ? figure(part / BYTES[unitOf(whole)]) : "0"} ${between === "of" ? t("format.of") : "/"} ${size(whole)}`
@@ -296,6 +322,8 @@ const COUNT_KEYS = {
   exit: "count.exit",
   link: "count.link",
   entry: "count.entry",
+  destination: "count.destination",
+  hit: "count.hit",
   ruleset: "count.ruleset",
   tag: "count.tag",
 } as const

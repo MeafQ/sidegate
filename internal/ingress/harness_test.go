@@ -64,6 +64,10 @@ func forwardIngress(network string) domain.Ingress {
 	return domain.Ingress{Kind: domain.IngressForward, Interface: "test0", Address: localhost, Target: "svc.test", TargetPort: 7000, Network: network}
 }
 
+func open(in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listener, error) {
+	return new(FlowEvents).open("test", in, password, dial, h)
+}
+
 func openTest(t *testing.T, h host, in domain.Ingress, password string, dial Dial) *Listener {
 	t.Helper()
 	l, err := open(in, domain.NewSecret(password), dial, h)

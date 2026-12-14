@@ -20,8 +20,8 @@ import (
 // slots, and appears in View.slots while enabled. Wherever a slot is named, in an owner, a route or an event, its ID
 // is hostSlotID, which no VPN Client's slot may take.
 const (
-	hostSlotID   domain.SlotID = "gateway"
-	hostSlotName               = "UniFi OS"
+	hostSlotID   = domain.HostSlotID
+	hostSlotName = "UniFi OS"
 )
 
 // gateway is the host slot's row while the exit is on.

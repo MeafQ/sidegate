@@ -996,7 +996,10 @@ const fetchRefusal = (code, missing = []) => {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os"]
+const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"]
+/** A slot's Close active sessions, unkeyed as well: its id in the path. */
+const CLOSE_FLOWS = /^api\/slots\/([^/]+)\/close-flows$/
+const isUnkeyed = (rel) => UNKEYED.includes(rel) || CLOSE_FLOWS.test(rel)
 
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
 const TRIAL_CONFLICT = { status: 409, kind: "conflict", reason: "trialConflict", message: "A trial is running: keep it or revert it first." }
@@ -1096,7 +1099,16 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** How UniFi answers a try of a key: null takes it, `keyRefused` or `notAnswering` refuses it. */
       unifiKeyAnswer: null,
       core: { version: XRAY, running: XRAY },
+      /** The open flows a recording's sample counts, `{ slot, network, destination, flows }` each and a LAN flow's `clientIP`; they
+       * never add a row. */
       activity: { tcpAvailable: true, items: [] },
+      /** Whether the gateway's kernel can close single TCP sockets, as every RecordingView says it. */
+      tcpDestroyAvailable: true,
+      /** Each Close active sessions the daemon took, `{ slot, clientIP }` in order, `clientIP` "" for the whole connection. */
+      closedFlows: [],
+      /** The traffic recorder, as Go's: one session at most, owned by the SHA of a tab's token. `simulate`, a script of hits, plays
+       * the demo's traffic as the daemon's clock runs; `arms` false fails the next Start as an unconfirmed arm does. */
+      recorder: { session: null, simulate: null, arms: true, generations: 0 },
       /** GET /api/resources: what sidegated and Xray take of the gateway and what /data holds, as Go's ResourcesView. */
       resources: {
         daemon: { running: true, cpuPercent: 1.4, rssBytes: 37_548_032, uptimeSeconds: 18_240 },
@@ -1348,6 +1360,134 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
   /** The daemon's clock: the wall's, moved on by `elapse`. */
   const clockNow = () => wall() + s.clockSkew
+
+  /* The traffic recorder, as internal/daemon/recording.go: a tab's token, the session's freeze and expiry, and its rows. */
+  const RECORDING_LIMIT = 4096
+  const RECORDING_MS = 10 * 60_000
+  const HEARTBEAT_MS = 30_000
+  const RETENTION_MS = 60_000
+  const emptyRecording = (state) => ({ state, generation: "", scope: "", startedAt: null, stoppedAt: null, expiresAt: null, tcpAvailable: false, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted: false, capped: false, dropped: 0, limit: RECORDING_LIMIT, items: [] })
+  /** The token's owner, or null for one missing, repeated, or outside 16 to 128 printable ASCII characters. */
+  const recordOwner = (req) => {
+    const token = req.headers["x-sidegate-record"]
+    return typeof token === "string" && token.length >= 16 && token.length <= 128 && /^[\x21-\x7e]+$/.test(token) ? token : null
+  }
+  const isLan = (slotId) => {
+    const kind = s.slots.get(slotId)?.ingress?.kind
+    return kind === "proxy" || kind === "forward"
+  }
+  const recordingKey = (slot, clientIP, network, destination) => `${slot}\n${clientIP}\n${network}\n${destination}`
+  const recordingRow = (session, slot, clientIP, network, destination, at) => {
+    const key = recordingKey(slot, clientIP, network, destination)
+    let row = session.rows.get(key)
+    if (!row) {
+      if (session.capped) return null
+      row = { slot, clientIP, network, destination, originalDestination: "", protocol: "", lastRule: null, lastExit: null, firstSeenAt: at, lastSeenAt: at, hits: 0, openFlows: null, up: null, down: null, decided: 0 }
+      session.rows.set(key, row)
+      session.capped = session.rows.size >= RECORDING_LIMIT
+    }
+    if (Date.parse(at) > Date.parse(row.lastSeenAt)) row.lastSeenAt = at
+    return row
+  }
+  /** One route decision or LAN meter open, as the core's webhook or a listener reports it: from the LAN device at `clientIP`, which
+   * UniFi names `clientName` when given. UniFi OS's own traffic has no LAN client. */
+  const recordEvent = (session, { slot, clientIP = "", clientName, network = "tcp", destination, originalDestination = "", protocol = "", rule = null, exit = null, at = clockNow(), up = 0, down = 0 }) => {
+    if (session.state !== "recording" || session.capped || (session.scope !== "" && session.scope !== slot)) return
+    const client = slot === GATEWAY ? "" : clientIP
+    if (client !== "" && clientName !== undefined) session.names.set(client, clientName)
+    const when = new Date(at).toISOString()
+    const row = recordingRow(session, slot, client, network, destination, when)
+    if (!row) return
+    row.hits++
+    if (isLan(slot)) {
+      row.up = (row.up ?? 0) + up
+      row.down = (row.down ?? 0) + down
+    }
+    if (at >= row.decided) {
+      row.decided = at
+      row.protocol = protocol
+      row.originalDestination = originalDestination
+      row.lastRule = rule
+      row.lastExit = exit
+    }
+  }
+  /** Plays `s.recorder.simulate`, a script of `{ at, every, ...hit }` (ms from Start), into the recording up to `at`. */
+  const simulate = (session, at) => {
+    const script = s.recorder.simulate
+    const elapsed = at - session.started
+    if (!script || elapsed <= session.simulated) return
+    for (const { at: first, every, ...hit } of script) {
+      for (let k = session.simulated < first ? 0 : Math.floor((session.simulated - first) / every) + 1; first + k * every <= elapsed; k++) {
+        recordEvent(session, { ...hit, at: session.started + first + k * every })
+      }
+    }
+    session.simulated = elapsed
+  }
+  /** A sample of open flows: the open counts of rows a hit made. A flow open before Record adds no row and moves no time. A LAN
+   * flow counts on its client's row; a transparent one by its address alone, so one several clients' rows share counts on none. */
+  const sampleRecording = (session) => {
+    const byAddress = new Map()
+    const ambiguous = new Set()
+    for (const row of session.rows.values()) {
+      if (isLan(row.slot) || row.network !== "tcp") continue
+      const key = recordingKey(row.slot, "", row.network, row.destination)
+      const prev = byAddress.get(key)
+      if (prev) ambiguous.add(prev).add(row)
+      byAddress.set(key, row)
+    }
+    const open = new Map()
+    for (const f of s.activity.items) {
+      if (session.scope !== "" && f.slot !== session.scope) continue
+      const row = isLan(f.slot) ? session.rows.get(recordingKey(f.slot, f.clientIP ?? "", f.network, f.destination)) : byAddress.get(recordingKey(f.slot, "", f.network, f.destination))
+      if (row) open.set(row, (open.get(row) ?? 0) + f.flows)
+    }
+    session.tcpAvailable = s.activity.tcpAvailable
+    for (const row of session.rows.values()) {
+      const lan = isLan(row.slot)
+      row.openFlows = lan || (row.network === "tcp" && session.tcpAvailable && !ambiguous.has(row)) ? (open.get(row) ?? 0) : null
+    }
+  }
+  const freezeRecording = (session, at) => {
+    if (session.state === "stopped") return
+    if (!session.interrupted) {
+      simulate(session, at)
+      sampleRecording(session)
+    }
+    session.state = "stopped"
+    session.stoppedAt = new Date(at).toISOString()
+    session.keepUntil = at + RETENTION_MS
+  }
+  const advanceRecording = (at) => {
+    const session = s.recorder.session
+    if (!session) return
+    if (at >= session.keepUntil) { s.recorder.session = null; return }
+    if (session.state === "stopped") return
+    simulate(session, at)
+    if (session.capped || session.interrupted || at >= Date.parse(session.expiresAt)) freezeRecording(session, at)
+  }
+  const recordingSnapshot = (session) => {
+    const items = [...session.rows.values()]
+      .map(({ decided: _decided, slot, clientIP, ...rest }) => ({ slot, clientIP, clientName: clientIP === "" ? "" : session.names.get(clientIP) ?? "", ...rest }))
+      .toSorted((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || bytewise(a.slot, b.slot) || bytewise(a.network, b.network) || bytewise(a.destination, b.destination) || bytewise(a.clientIP, b.clientIP))
+    const { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, interrupted, capped, dropped } = session
+    return { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted, capped, dropped, limit: RECORDING_LIMIT, items }
+  }
+  const newGeneration = () => `GEN${String(++s.recorder.generations).padStart(13, "0")}`
+  /** A new session for `owner` over `scope`, empty until its first hit. */
+  const openRecording = (owner, scope, at) => {
+    const session = {
+      owner, state: "recording", generation: newGeneration(), scope, started: at, simulated: 0,
+      startedAt: new Date(at).toISOString(), stoppedAt: null, expiresAt: new Date(at + RECORDING_MS).toISOString(),
+      tcpAvailable: false, interrupted: false, capped: false, dropped: 0, rows: new Map(), names: new Map(), keepUntil: at + HEARTBEAT_MS,
+    }
+    sampleRecording(session)
+    s.recorder.session = session
+    return session
+  }
+  const RECORDING_BUSY = { status: 409, kind: "conflict", reason: "busy", message: "Another recording is in use." }
+  const RECORDING_STALE = { status: 409, kind: "conflict", reason: "stale", message: "The recording has changed." }
+  const MALFORMED = { status: 400, kind: "validation", reason: "malformed", message: "That request isn't in the expected form." }
+  const UNAVAILABLE = { status: 503, kind: "unavailable", reason: "unavailable", message: "The gateway couldn't answer that just now." }
   /** A live slot's next intent at its next version. A new Exit runs as any pick does, held behind `readback` while that is held;
    * a rename, a keep and a hold started again leave its routes as they are. */
   const editSlot = (id, existing, intent) => {
@@ -1584,7 +1724,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     let write = null
     const json = (code, data, headers = {}) => {
       /* As Go's: every answer to a keyed write names the view revision, and a replay keeps the first answer's. */
-      if (req.method !== "GET" && !UNKEYED.some((path) => url.pathname === base + path)) headers = { "Sidegate-Revision": String(s.revision), ...headers }
+      if (req.method !== "GET" && !isUnkeyed(url.pathname.slice(base.length))) headers = { "Sidegate-Revision": String(s.revision), ...headers }
       entry.status = code
       if (write) rememberAnswer(s.writes, write.key, write.request, code, { code, data, headers })
       res.writeHead(code, { "Content-Type": "application/json", ...headers })
@@ -1613,7 +1753,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
 
     if (rel.startsWith("api/") && req.method !== "GET") {
       if (entry.csrf !== s.token) return fail({ status: 403, kind: "csrf", reason: "tokenExpired", message: "CSRF token expired." })
-      const unkeyed = UNKEYED.includes(rel)
+      const unkeyed = isUnkeyed(rel)
       if (!unkeyed && !entry.idempotencyKey) return fail({ status: 400, kind: "validation", reason: "keyMissing", message: "Idempotency-Key required." })
       if (body && !/^application\/json(;|$)/.test(entry.contentType ?? "")) return fail({ status: 415, kind: "validation", reason: "notJSON", message: "Send JSON." })
       if (!unkeyed) {
@@ -1674,14 +1814,83 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (GET && rel === "api/switches") return json(200, s.switches)
     if (GET && rel === "api/replaced") return json(200, s.replaced)
     if (GET && rel === "api/settings") return json(200, s.settings)
-    if (GET && rel === "api/activity") {
-
-      const slot = url.searchParams.get("slot")
-      const slots = view().slots
-      if (slot && !slots.some((s) => s.id === slot)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Unknown connection." })
-      const rows = s.activity.items.filter((row) => (!slot || row.slot === slot) && slots.some((s) => s.id === row.slot))
-      rows.sort((a, b) => (b.up + b.down) - (a.up + a.down) || bytewise(a.slot, b.slot) || bytewise(a.destination, b.destination) || bytewise(a.network, b.network))
-      return json(200, { tcpAvailable: s.activity.tcpAvailable, total: rows.length, items: rows.slice(0, 256) })
+    if (GET && rel === "api/activity/recording") {
+      const at = clockNow()
+      advanceRecording(at)
+      const session = s.recorder.session
+      if (!session) return json(200, emptyRecording("idle"))
+      if (recordOwner(req) !== session.owner) return json(200, emptyRecording("busy"))
+      if (session.state === "stopped") {
+        session.keepUntil = at + RETENTION_MS
+        return json(200, recordingSnapshot(session))
+      }
+      session.keepUntil = at + HEARTBEAT_MS
+      sampleRecording(session)
+      return json(200, recordingSnapshot(session))
+    }
+    if (rel === "api/activity/recording/start" && req.method === "POST") {
+      const owner = recordOwner(req)
+      let dto
+      try { dto = JSON.parse(body) } catch { dto = undefined }
+      const keys = dto !== null && typeof dto === "object" && !Array.isArray(dto) ? Object.keys(dto) : null
+      if (!owner || keys === null || keys.length > 1 || (keys.length === 1 && typeof dto[keys[0]] !== "string") || (keys.length === 1 && keys[0] !== "slot")) return fail(MALFORMED)
+      const scope = dto.slot ?? ""
+      if (scope !== "" && !view().slots.some((slot) => slot.id === scope)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Unknown connection." })
+      const at = clockNow()
+      advanceRecording(at)
+      const session = s.recorder.session
+      if (session && (session.owner !== owner || session.state === "recording")) return fail(RECORDING_BUSY)
+      s.recorder.session = null
+      if (!s.recorder.arms) return fail(UNAVAILABLE)
+      return json(200, recordingSnapshot(openRecording(owner, scope, at)))
+    }
+    if ((rel === "api/activity/recording/stop" || rel === "api/activity/recording/clear") && req.method === "POST") {
+      const owner = recordOwner(req)
+      let dto
+      try { dto = JSON.parse(body) } catch { dto = undefined }
+      const fields = dto !== null && typeof dto === "object" && !Array.isArray(dto) ? Object.keys(dto) : null
+      if (!owner || fields === null || fields.some((k) => k !== "generation") || (dto.generation !== undefined && typeof dto.generation !== "string") || !dto.generation) return fail(MALFORMED)
+      const at = clockNow()
+      advanceRecording(at)
+      const session = s.recorder.session
+      if (session && session.owner !== owner) return fail(RECORDING_BUSY)
+      if (!session || session.generation !== dto.generation) return fail(RECORDING_STALE)
+      if (rel.endsWith("/stop")) {
+        freezeRecording(session, at)
+        session.keepUntil = at + RETENTION_MS
+      } else if (session.state === "stopped") {
+        s.recorder.session = null
+        return json(200, emptyRecording("idle"))
+      } else {
+        Object.assign(session, { generation: newGeneration(), rows: new Map(), dropped: 0 })
+      }
+      return json(200, recordingSnapshot(session))
+    }
+    /* As Go's closeFlows: the body's one optional clientIP, then UniFi OS's that takes none, then the slot. Closes the open flows
+     * the sample counts and leaves a recording running. */
+    const closing = req.method === "POST" && CLOSE_FLOWS.exec(rel)
+    if (closing) {
+      let dto
+      try { dto = JSON.parse(body) } catch { dto = undefined }
+      const keys = dto !== null && typeof dto === "object" && !Array.isArray(dto) ? Object.keys(dto) : null
+      const repeated = (body.match(/"clientIP"\s*:/g) ?? []).length > 1
+      if (keys === null || repeated || keys.length > 1 || (keys.length === 1 && (keys[0] !== "clientIP" || typeof dto.clientIP !== "string" || dto.clientIP === ""))) return fail(MALFORMED)
+      const clientIP = dto.clientIP ?? ""
+      const octets = clientIP.split(".")
+      const canonical = octets.length === 4 && octets.every((o) => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)
+      if (clientIP !== "" && (!canonical || clientIP === "0.0.0.0" || octets[0] === "127")) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Use the client's IPv4 address." })
+      const id = decodeURIComponent(closing[1])
+      if (id === GATEWAY && clientIP !== "") return fail({ status: 400, kind: "validation", reason: "badQuery", message: "UniFi OS traffic has no LAN client." })
+      if (!view().slots.some((slot) => slot.id === id)) return fail({ status: 404, kind: "notFound", reason: "slotGone", message: "That slot is gone." })
+      s.closedFlows.push({ slot: id, clientIP })
+      const lan = isLan(id)
+      const destroy = s.tcpDestroyAvailable
+      const closes = (f) => f.slot === id && (clientIP === "" || f.clientIP === clientIP) && (lan || (f.network === "tcp" && destroy) || (clientIP === "" && f.network === "udp"))
+      const closed = s.activity.items.filter(closes)
+      s.activity.items = s.activity.items.filter((f) => !closes(f))
+      const flows = (network) => closed.filter((f) => network === undefined || f.network === network).reduce((n, f) => n + f.flows, 0)
+      if (lan) return json(200, { tcpClosed: 0, tcpSkipped: 0, tcpSupported: true, udpReset: false, lanClosed: flows() }, { "Cache-Control": "no-store" })
+      return json(200, { tcpClosed: flows("tcp"), tcpSkipped: 0, tcpSupported: destroy, udpReset: clientIP === "", lanClosed: 0 }, { "Cache-Control": "no-store" })
     }
     if (GET && rel === "api/resources") return json(200, s.resources)
     if (rel === "api/settings" && req.method === "PUT") {
@@ -2689,6 +2898,28 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         const current = s.sources.get(id)
         s.sources.set(id, { ...current, name, revision: current.revision + 1 })
         emit("source", { source: id })
+      },
+      /** The recorder as the fake holds it, or null: its owner token, state and rows. */
+      recording: () => s.recorder.session,
+      /** Whether the gateway's kernel can close single TCP sockets, as every RecordingView says it. */
+      setTcpDestroyAvailable: (on) => { s.tcpDestroyAvailable = on },
+      /** Each Close active sessions taken, `{ slot, clientIP }` in order. */
+      closedFlows: () => s.closedFlows,
+      /** A route decision or a LAN meter's open reaches the running recording, as Go's webhook and listeners deliver them: `{ slot,
+       * destination, ... }` with an optional `clientIP` and the `clientName` UniFi lists for it. */
+      recordHit: (hit) => { if (s.recorder.session) recordEvent(s.recorder.session, hit) },
+      /** What stops a recording by itself: `capped` at the row limit, `interrupted` by a core restart, `dropped` events. */
+      recordTrouble: ({ capped, interrupted, dropped } = {}) => {
+        const session = s.recorder.session
+        if (!session) return
+        if (capped !== undefined) session.capped = capped
+        if (interrupted !== undefined) session.interrupted = interrupted
+        if (dropped !== undefined) session.dropped = dropped
+      },
+      /** Another tab starts its own recording, which this one only reads as busy, or with `null` it ends. */
+      recordElsewhere: (on = true) => {
+        s.recorder.session = null
+        if (on) openRecording("another-tab-secret-token", "", clockNow())
       },
       /** The daemon's clock moves on by `ms`, and every timed switch that falls due by then returns. */
       elapse(ms) {

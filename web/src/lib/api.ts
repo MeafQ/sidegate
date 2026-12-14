@@ -6,7 +6,7 @@ import { keys } from "@/lib/keys"
 import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
+  ChangeEvent, CloseFlowsView, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
   type UpdatePreferences, type GatewayEdit, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
@@ -34,6 +34,18 @@ export interface Api {
   update(confirmed: { version: string; restartsCore: boolean }): Promise<UpdateView>
   /** One press of Restart UniFi OS, sent once: what became of it is read from the view's `host.osStatus`. */
   restartGatewayOs(): Promise<unknown>
+  /** The gateway's one traffic recording as the tab holding `token` sees it: its own, or `busy` while another tab's runs. An owner's
+   * read while it records samples open flows and keeps it alive. `token` is the tab's secret and goes in a header alone. */
+  recording(token: string, signal?: AbortSignal): Promise<RecordingView>
+  /** Starts this tab's recording of `slot`, or of every connection for `""`, over a stopped one of its own. Sent once. */
+  startRecording(token: string, slot: SlotId | ""): Promise<RecordingView>
+  /** Freezes `generation`: its rows stay readable to this tab for a minute after its last read. Sent once. */
+  stopRecording(token: string, generation: string): Promise<RecordingView>
+  /** Empties a running `generation` into a new one, or erases a stopped one. Sent once. */
+  clearRecording(token: string, generation: string): Promise<RecordingView>
+  /** Closes the live sessions on `slotId`, all of them, or one LAN device's by `clientIP`. Sent once and never again by itself: a
+   * second press can close a client that reconnected since. Takes no recording token and leaves a recording running. */
+  closeSlotFlows(slotId: SlotId, clientIP?: string): Promise<CloseFlowsView>
   /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
    * 401 or 403 (stopping retries until `reconnect` or `wake`), and `resync` after a reconnect, when changes may have been missed.
    * Returns `close`, the unsubscribe; `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs;
@@ -74,6 +86,8 @@ export const BASE = import.meta.env.BASE_URL
 
 /** The daemon's own CSRF header, internal/daemon's CSRFHeader. */
 const CSRF_HEADER = "X-Sidegate-Csrf"
+/** The recording's owner, internal/daemon's recordHeader: a tab's own random token, never in an address. */
+const RECORD_HEADER = "X-Sidegate-Record"
 /** The view revision a write's answer was committed at, internal/daemon's RevisionHeader. */
 const REVISION_HEADER = "Sidegate-Revision"
 /** A check answers in 15 s at most, and 20 s leaves its way there and back. */
@@ -160,7 +174,7 @@ function liveApi(): Api & {
   const heard = (res: Response) => { unifi = unifiToken(res) ?? unifi }
   const forToken = (error: ApiError) => error.kind === "csrf" || (error.kind === "login" && error.status === 403)
 
-  type Request = { method?: string; path: string; body?: unknown; signal?: AbortSignal }
+  type Request = { method?: string; path: string; body?: unknown; headers?: Record<string, string>; signal?: AbortSignal }
 
   async function call(method: string, path: string, headers: Record<string, string>, body: unknown, signal?: AbortSignal): Promise<Response> {
     try {
@@ -184,8 +198,8 @@ function liveApi(): Api & {
   }
 
   /** One request, sent once. A POST here carries both CSRF tokens and no Idempotency-Key. */
-  async function request({ method = "GET", path, body, signal }: Request): Promise<Response> {
-    const headers: Record<string, string> = { Accept: "application/json" }
+  async function request({ method = "GET", path, body, headers: own, signal }: Request): Promise<Response> {
+    const headers: Record<string, string> = { ...own, Accept: "application/json" }
     if (body !== undefined) headers["Content-Type"] = "application/json"
     const auth = method === "GET" ? {} : await tokens()
     const res = await call(method, path, { ...headers, ...auth }, body, signal)
@@ -252,15 +266,18 @@ function liveApi(): Api & {
 
   /** A POST with no key. Refused for a token, by the daemon or by UniFi's login, it reached nothing: it reads api/session again,
    * which brings both anew, and goes once more. Anything else is its one answer. */
-  async function unkeyed<T>(schema: z.ZodType<T>, path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  async function unkeyed<T>(schema: z.ZodType<T>, path: string, body: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<T> {
     try {
-      return await get(schema, { method: "POST", path, body, signal })
+      return await get(schema, { method: "POST", path, body, headers, signal })
     } catch (error) {
       if (!(error instanceof ApiError) || !forToken(error)) throw error
       void session()
-      return get(schema, { method: "POST", path, body, signal })
+      return get(schema, { method: "POST", path, body, headers, signal })
     }
   }
+  const recorder = (token: string) => ({ [RECORD_HEADER]: token })
+  /** A recording's control: the daemon arms or detaches the core's hooks before it answers, so it waits as a write does. */
+  const recorderWrite = (token: string, path: string, body: object) => within(END_MS, (signal) => unkeyed(RecordingView, path, body, signal, recorder(token)))
   return {
     attempt,
     session,
@@ -271,6 +288,12 @@ function liveApi(): Api & {
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
     update: (confirmed) => within(END_MS, (signal) => unkeyed(UpdateView, "api/update", confirmed, signal)),
     restartGatewayOs: () => within(READ_TIMEOUT_MS, (signal) => unkeyed(z.strictObject({}), "api/host/restart-os", undefined, signal)),
+    recording: (token, signal) => within(READ_TIMEOUT_MS, (limited) => get(RecordingView, { path: "api/activity/recording", headers: recorder(token), signal: limited }), signal),
+    startRecording: (token, slot) => recorderWrite(token, "api/activity/recording/start", { slot }),
+    stopRecording: (token, generation) => recorderWrite(token, "api/activity/recording/stop", { generation }),
+    clearRecording: (token, generation) => recorderWrite(token, "api/activity/recording/clear", { generation }),
+    closeSlotFlows: (slotId, clientIP) => within(READ_TIMEOUT_MS, (signal) =>
+      unkeyed(CloseFlowsView, `api/slots/${encodeURIComponent(slotId)}/close-flows`, clientIP === undefined ? {} : { clientIP }, signal)),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
      * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure ends the
      * stream and a new one opens: at once after a connection that was up, as a phone's suspended page finds its socket gone, and

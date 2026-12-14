@@ -438,7 +438,7 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 				for _, ref := range plan.Servers() {
 					latency := 20 * time.Millisecond
 					signals = append(signals, domain.Signal{Stamp: domain.Stamp{Epoch: "lab", At: time.Now()}, Server: ref, Kind: domain.ActiveProbe,
-						Verdict: domain.Succeeded, Purpose: domain.Heartbeat, Target: "t1", NewConn: &latency})
+						Verdict: domain.Succeeded, Purpose: domain.Heartbeat, Target: c.targets[0].ID, NewConn: &latency})
 				}
 				for _, removed := range plan.Removals() {
 					report.Deleted = append(report.Deleted, removed.ID)
@@ -467,7 +467,7 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 					latency = 111 * time.Millisecond
 				}
 				sig := domain.Signal{Stamp: domain.Stamp{Epoch: "lab", At: time.Now()}, Server: m.Server, Kind: domain.ActiveProbe, Purpose: domain.ManualProbe,
-					Target: "t1", Verdict: domain.Succeeded, Ping: &latency, NewConn: &latency}
+					Target: c.targets[0].ID, Verdict: domain.Succeeded, Ping: &latency, NewConn: &latency}
 				if h.testFails(m.Server.Lineage) {
 					sig.Verdict, sig.Ping, sig.NewConn = domain.Failed, nil, nil
 				}

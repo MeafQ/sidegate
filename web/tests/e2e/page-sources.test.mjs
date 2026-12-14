@@ -1505,7 +1505,7 @@ describe("a source's page", () => {
       await dialog.getByRole("button", { name: "Close", exact: true }).waitFor()
       assert.equal(await dialog.getByRole("button", { name: "Cancel", exact: true }).count(), 0, "saved, the way out undoes nothing, so it is Close")
       const removes = dialog.getByRole("region", { name: "Removes" })
-      assert.equal((await removes.innerText()).replace(/\s+/g, " ").trim(), "Removes 3 All Aurora", "its servers as a count and the group by name")
+      assert.equal((await removes.innerText()).replace(/\s+/g, " ").trim(), "Servers 3 All Aurora Group", "its servers as a count and the group by name")
       await until(() => remove.isEnabled(), "Delete enables")
       await remove.click()
       await until(() => new URL(page.url()).pathname === BASE + "servers", "back to All servers")

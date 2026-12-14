@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 	"syscall"
@@ -46,6 +47,8 @@ func bindCode(err error) string {
 // accepts; Flows is each session it holds now.
 type socketListener interface {
 	Close() error
+	CloseClient(netip.Addr) int
+	CloseSessions() int
 	Alive() bool
 	Flows() []ingress.Flow
 }
@@ -60,9 +63,9 @@ type listening struct {
 
 // bindsListeners is the gates' listen: ingress's listener, whose every session dials slot's route in the core
 // over its socket in sockets.
-func bindsListeners(sockets string) func(domain.Ingress, domain.Secret, domain.SlotID) (socketListener, error) {
+func bindsListeners(sockets string, events *ingress.FlowEvents) func(domain.Ingress, domain.Secret, domain.SlotID) (socketListener, error) {
 	return func(in domain.Ingress, password domain.Secret, slot domain.SlotID) (socketListener, error) {
-		l, err := ingress.Open(in, password, listenerDial(sockets, slot))
+		l, err := events.Open(slot, in, password, listenerDial(sockets, slot))
 		if err != nil {
 			return nil, err
 		}
@@ -283,12 +286,9 @@ func (w *Worker) openListener(ctx context.Context, planned *Plan, t SlotTarget, 
 func (w *Worker) closeSessions(id domain.SlotID, gate string, shown bool, landed func(shown, ended bool) []domain.EventID,
 	steps []string, errs []error) ([]string, []error) {
 	held := w.gates.holds(gate)
-	ops := slices.DeleteFunc(landed(shown, !held), func(op domain.EventID) bool { return w.flowsClosed[id][op] >= closeTries })
+	ops := w.dueCloses(id, landed(shown, !held))
 	if len(ops) == 0 {
 		return steps, errs
-	}
-	if w.flowsClosed[id] == nil {
-		w.flowsClosed[id] = map[domain.EventID]int{}
 	}
 	var names []string
 	for _, op := range ops {
@@ -300,12 +300,7 @@ func (w *Worker) closeSessions(id domain.SlotID, gate string, shown bool, landed
 		_, err = w.gates.close(gate)
 		steps = append(steps, fmt.Sprintf("closed sessions slot=%s op=%s listener=%s", id, named, gate))
 	}
-	for _, op := range ops {
-		w.flowsClosed[id][op]++
-		if err == nil {
-			w.flowsClosed[id][op] = closeTries
-		}
-	}
+	w.triedClose(id, ops, err == nil, err == nil)
 	if err != nil {
 		errs = append(errs, fmt.Errorf("close sessions of %s for %s: %w", id, named, err))
 	}

@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useRef, type ReactNode } from "react"
 import { Link, useLocation, useNavigate } from "react-router"
-import { HistoryIcon, ChevronDownIcon, MegaphoneIcon, PlusIcon, SettingsIcon } from "lucide-react"
+import { ActivityIcon, HistoryIcon, ChevronDownIcon, MegaphoneIcon, PlusIcon, SettingsIcon } from "lucide-react"
+import { Tip } from "@/components/card"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Item, ItemContent, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -19,6 +20,7 @@ import { useNow } from "@/lib/clock"
 import type { Rating } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { useLocale } from "@/lib/use-locale"
+import { useIsRecording } from "@/lib/use-recording"
 import { announcementOf, groupState, listsTrouble, saysEmpty, sidebarTroubles, standingOf, UNRATED, weekOf, worstTrouble, type Dot, type Tone, type Trouble, type Week } from "@/lib/troubles"
 import { focusQuietly, scrollBehavior } from "@/lib/focus"
 import { serversRead, stateRead, useOffered, useServerIndex, useView } from "@/lib/queries"
@@ -150,18 +152,19 @@ const AnnouncementMark = () => (
 
 /** One entry in the list. Under its name, only in trouble, its troubles in words in their colours with no mark, in the heading's
  * order. Each wraps whole, and a muted " ·" ends the line it parts. A count whose read failed is a quiet dash. `notice` marks an unread provider message. */
-function ListItem({ to, label, count, media, troubles = [], at, rating, notice = false }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; notice?: boolean }) {
+function ListItem({ to, label, count, media, aside, troubles = [], at, rating, notice = false, className }: { to: string; label: ReactNode; count?: Count; media?: ReactNode; aside?: ReactNode; troubles?: readonly Trouble[]; at: boolean; rating?: Rating; notice?: boolean; className?: string }) {
   return (
-    <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT)}>
+    <Item asChild size="xs" data-rating={rating} className={cn("relative scroll-mt-6", HOVER, at && AT, className)}>
       <Link to={to} aria-current={at ? "page" : undefined}>
         {media && <ItemMedia className={MEDIA}>{media}</ItemMedia>}
         <ItemContent className="gap-1">
           <ItemTitle className="font-normal">
             <span className={cn("truncate", at && "font-medium")} title={typeof label === "string" ? label : undefined}>{label}</span>
             {notice && <AnnouncementMark />}
-            {count !== undefined && (
+            {(count !== undefined || aside) && (
               <span className="ml-auto flex shrink-0 items-center gap-1.5">
-                {count === "pending" ? <CountSpinner /> : <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>}
+                {aside}
+                {count !== undefined && (count === "pending" ? <CountSpinner /> : <Quiet className="shrink-0 tabular-nums">{count === "failed" ? "—" : count}</Quiet>)}
               </span>
             )}
           </ItemTitle>
@@ -207,15 +210,15 @@ function ListWaiting({ failed }: { failed: boolean }) {
 
 /** The whole app's list: the dashboard, then every source, group and route, then the pages about the daemon itself. */
 export function Nav({ onAdd }: { onAdd: () => void }) {
-  const { pathname, hash } = useLocation()
+  const { pathname } = useLocation()
   const navigate = useNavigate()
   const view = useView()
   const offered = useOffered()
-  const updatesAt = offered !== null && pathname === "/settings" && hash === "#updates"
   const viewFailed = useRead(stateRead).state === "failed"
   const { all, rows, standings, list: servers } = useStandings()
   const lists = useListsTrouble()
   const board = useBoardTrouble()
+  const recording = useIsRecording()
   /* Until the server list lands every count waits alike, and once its read failed none does. */
   const listed = (n: number): Count => (servers.state === "read" ? n : servers.state === "failed" ? "failed" : "pending")
   /* Opened only once the menu has closed, since an open menu holds focus and the new draft's name needs it. */
@@ -282,9 +285,33 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
       </DropdownMenu>
       <div className="flex flex-col gap-0.5">
         <ListItem to={LISTS} at={listsAt} label={t("nav.rulesets")} count={view.data?.lists.length || undefined} media={<EntityIcon kind="rulesets" tone={troubleTone(lists)} surface="sidebar" />} troubles={sidebarTroubles(lists)} rating={troubleRating(lists)} />
+        <ListItem to="/traffic" at={pathname === "/traffic"} label={t("nav.traffic")} media={<ActivityIcon />}
+          aside={recording && <span data-slot="recording-dot" role="img" aria-label={t("traffic.recordingActive")} className="bg-destructive size-2 shrink-0 rounded-full motion-safe:animate-pulse" />} />
         <ListItem to="/events" at={pathname === "/events"} label={t("nav.events")} media={<HistoryIcon />} />
-        {offered && <ListItem to="/settings#updates" at={updatesAt} label={t("nav.updateAvailable")} media={<UpdateMark version={offered.version} />} />}
-        <ListItem to="/settings" at={pathname === "/settings" && !updatesAt} label={t("nav.settings")} media={<SettingsIcon />} />
+        <div className="group/settings relative flex items-stretch">
+          <ListItem
+            to="/settings"
+            at={pathname === "/settings"}
+            label={t("nav.settings")}
+            media={<SettingsIcon />}
+            className={cn(
+              "min-w-0 flex-1",
+              pathname !== "/settings" && "group-hover/settings:bg-sidebar-accent/35 dark:group-hover/settings:bg-sidebar-accent/35",
+              offered && "pr-12 pointer-coarse:pr-13",
+            )}
+          />
+          {offered && (
+            <Tip lines={[{ words: `${t("nav.updateAvailable")} · ${offered.version}` }]}>
+              <Link
+                to="/settings#updates"
+                aria-label={`${t("nav.updateAvailable")} · ${offered.version}`}
+                className="hover:bg-sidebar-accent/70 dark:hover:bg-foreground/10 focus-visible:ring-muted-foreground/85 dark:focus-visible:ring-ring/80 absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-md px-3 transition-colors duration-100 outline-none pointer-coarse:min-w-12 focus-visible:ring-2 focus-visible:ring-inset"
+              >
+                <UpdateMark version={offered.version} />
+              </Link>
+            </Tip>
+          )}
+        </div>
       </div>
     </nav>
   )

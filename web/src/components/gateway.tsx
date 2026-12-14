@@ -1,13 +1,14 @@
 /* UniFi OS settings apply one app at a time. The creation dialog sends the selected apps together with the exit. */
 import { useId, useRef, useState } from "react"
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { PowerIcon, Settings2Icon } from "lucide-react"
+import { PowerIcon, RotateCcwIcon, Settings2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Rows, Tip } from "@/components/card"
+import { Tip } from "@/components/card"
+import { DialogMedia, Em, rich } from "@/components/manifest"
 import { useView } from "@/lib/queries"
 import { BoxMark, BusyButton, NoAnswerRetry, TickBox } from "@/components/commit"
 import { ConnectionActions, ConnectionExit, type ConnectionDialogProps } from "@/components/connection-form"
@@ -30,16 +31,12 @@ import { cn } from "@/lib/utils"
 /** The Exit the Gateway services exit never takes: bare Block, since its traffic fails open and never drops. */
 export const isBlock = (exit: Exit): boolean => exit.kind === "block"
 
-function SiteRow() {
-  const view = useView()
-  return <Rows lines={[{ name: t("trial.site"), words: siteName(view.data) }]} />
-}
-
 // ───── Turn off ─────
 
 /** Turn off, asked first: the tile's ghost power icon beside its settings, where a client's tile has Delete. Its write is the exit's PUT of off,
  * over the version shown; the dialog stays busy until the view drops the exit, and a refusal closes it with its toast. */
 export function TurnOffGateway({ gateway, className }: { gateway: GatewayOn; className?: string }) {
+  const site = siteName(useView().data)
   const write = useControl(actions.gateway, "off")
   const [asked, setAsked] = useState<{ landings: number } | "open" | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -63,10 +60,10 @@ export function TurnOffGateway({ gateway, className }: { gateway: GatewayOn; cla
       <AlertDialog open={asked !== null} onOpenChange={(open) => { if (!turning) setAsked(open ? "open" : null) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
+            <DialogMedia tone="bad"><PowerIcon aria-hidden /></DialogMedia>
             <AlertDialogTitle>{t("gateway.turnOffTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("gateway.turnOffDesc")}</AlertDialogDescription>
+            <AlertDialogDescription>{rich("gateway.turnOffDesc", { site: <Em>{site}</Em> })}</AlertDialogDescription>
           </AlertDialogHeader>
-          <SiteRow />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={turning}>{t("commit.cancel")}</AlertDialogCancel>
             <BusyButton variant="destructive" busy={turning} onClick={turnOff}>{t("gateway.turnOff")}</BusyButton>
@@ -129,6 +126,7 @@ function useRestartOs(): { readonly out: boolean; readonly press: () => void } {
 
 /** Restart, asked first, since the gateway's console and this page drop for a while. */
 function RestartOs({ className }: { className?: string }) {
+  const site = siteName(useView().data)
   const restart = useRestartOs()
   const [open, setOpen] = useState(false)
   return (
@@ -137,10 +135,10 @@ function RestartOs({ className }: { className?: string }) {
       <AlertDialog open={open} onOpenChange={setOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
+            <DialogMedia tone="bad"><RotateCcwIcon aria-hidden /></DialogMedia>
             <AlertDialogTitle>{t("gateway.restartTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("gateway.restartDesc")}</AlertDialogDescription>
+            <AlertDialogDescription>{rich("gateway.restartDesc", { site: <Em>{site}</Em> })}</AlertDialogDescription>
           </AlertDialogHeader>
-          <SiteRow />
           <AlertDialogFooter>
             <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>
             <Button variant="destructive" onClick={() => { setOpen(false); restart.press() }}>{t("gateway.restart")}</Button>
@@ -276,10 +274,9 @@ export function NewGatewayDialog({ view, servers, list, onClose }: ConnectionDia
     write.press({ enabled: true, exit, scope }, { what: t("gateway.title"), precondition: { kind: "create" } })
   }
   return (
-    <FormDialog givesBack={false} title={t("gateway.new")} description={t("gateway.core.desc")} className="scroll-pb-20"
+    <FormDialog givesBack={false} title={t("gateway.new")} description={`${siteName(view)} · ${t("gateway.core.desc")}`} described className="scroll-pb-20"
       held={creating} dirty={dirty} kept={creating || noAnswer(write.phase)} onClose={onClose}>
       <div data-control={actions.gateway.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
-        <SiteRow />
         <ConnectionExit view={view} servers={servers} list={list} busy={creating} exit={exit} onExit={setExit} exclude={isBlock} />
         {/* The first Exit has nothing a trial could return to: what keeps the owner in is a way to this page that UniFi's cloud doesn't carry. */}
         <ToneNote tone="warn" data-slot="trial-first-setup" className="items-start [&>svg]:mt-0.5">{t("trial.firstSetup")}</ToneNote>

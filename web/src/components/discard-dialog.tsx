@@ -7,8 +7,10 @@
  * Worst-case fit: a long name wraps anywhere in the title; on a phone the buttons stack, Keep editing first. */
 import { useCallback, useEffect, useRef, useState, type FocusEventHandler } from "react"
 import { useBlocker, type Blocker, type Location } from "react-router"
+import { Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import { DialogMedia } from "@/components/manifest"
 import { focusBack, focusQuietly, usable } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 
@@ -21,6 +23,7 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
+          <DialogMedia tone="warn"><Undo2Icon aria-hidden /></DialogMedia>
           <AlertDialogTitle className="[overflow-wrap:anywhere]">{name ? t("discard.titleNamed", { name }) : t("discard.title")}</AlertDialogTitle>
           <AlertDialogDescription>{t("discard.description")}</AlertDialogDescription>
         </AlertDialogHeader>

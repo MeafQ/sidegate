@@ -2,7 +2,6 @@ package ingress
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"math"
@@ -117,6 +116,7 @@ func pipe(client net.Conn, r io.Reader, up net.Conn, idle time.Duration) {
 
 // udpFlow is one upstream UDP conversation: a forward's peer or a SOCKS association's target.
 type udpFlow struct {
+	owner *session
 	peer  netip.AddrPort // Where replies go.
 	hdr   []byte         // The SOCKS header replies carry; empty for a forward.
 	queue chan []byte
@@ -127,33 +127,37 @@ type udpFlow struct {
 func (f *udpFlow) touch() { f.last.Store(time.Now().UnixNano()) }
 
 // udpTable keeps at most max flows by key. Each dials once through the core and
-// ends when idle, when its upstream fails, or when ctx ends.
+// ends when idle, when its upstream fails, or when its session ends.
 type udpTable struct {
 	l       *Listener
-	ctx     context.Context
+	owner   *session // Shared by SOCKS targets. A forward creates one session per peer.
 	max     int
 	deliver func(f *udpFlow, payload []byte)
 
-	mu    sync.Mutex
-	flows map[string]*udpFlow
+	flows map[string]*udpFlow // Guarded by l.mu, including removal on client close.
 }
 
 const udpQueue = 32
 
 // send queues a copy of payload to key's flow, starting it if there is room; it drops otherwise.
 func (t *udpTable) send(key, address string, peer netip.AddrPort, hdr, payload []byte) {
-	if t.ctx.Err() != nil {
+	n := int64(len(payload))
+	t.l.mu.Lock()
+	if t.l.closed || t.owner != nil && t.owner.ctx.Err() != nil {
+		t.l.mu.Unlock()
 		return
 	}
-	n := int64(len(payload))
-	t.mu.Lock()
 	f, found := t.flows[key]
 	if !found {
 		if len(t.flows) >= t.max || !t.l.takeFlow() {
-			t.mu.Unlock()
+			t.l.mu.Unlock()
 			return
 		}
-		f = &udpFlow{peer: peer, hdr: bytes.Clone(hdr), queue: make(chan []byte, udpQueue), dead: make(chan struct{})}
+		owner := t.owner
+		if owner == nil {
+			owner = t.l.newSession(peer.Addr(), nil)
+		}
+		f = &udpFlow{owner: owner, peer: peer, hdr: bytes.Clone(hdr), queue: make(chan []byte, udpQueue), dead: make(chan struct{})}
 		f.touch()
 		t.flows[key] = f
 	}
@@ -167,7 +171,7 @@ func (t *udpTable) send(key, address string, peer netip.AddrPort, hdr, payload [
 			t.l.udpQueued.Add(-n)
 		}
 	}
-	t.mu.Unlock()
+	t.l.mu.Unlock()
 	if !found && !t.l.spawn(func() { t.run(key, address, f) }) {
 		t.remove(key, f)
 	}
@@ -175,12 +179,19 @@ func (t *udpTable) send(key, address string, peer netip.AddrPort, hdr, payload [
 
 // remove drops f once, returning its place and the bytes still queued on it.
 func (t *udpTable) remove(key string, f *udpFlow) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.l.mu.Lock()
+	defer t.l.mu.Unlock()
+	t.removeLocked(key, f)
+}
+
+func (t *udpTable) removeLocked(key string, f *udpFlow) {
 	if t.flows[key] != f {
 		return
 	}
 	delete(t.flows, key)
+	if t.owner == nil {
+		f.owner.cancel()
+	}
 	t.l.udpFlows.Add(-1)
 	for {
 		select {
@@ -194,14 +205,18 @@ func (t *udpTable) remove(key string, f *udpFlow) {
 
 func (t *udpTable) run(key, address string, f *udpFlow) {
 	defer t.remove(key, f)
-	c, err := t.l.dialTracked(t.ctx, "udp", address)
+	c, err := t.l.dialTracked(f.owner, "udp", address)
 	if err != nil {
 		return
 	}
-	defer t.l.release(c)
-	if t.ctx.Err() != nil || !t.l.spawn(func() { t.read(f, c) }) {
+	if f.owner.ctx.Err() != nil || !t.l.spawn(func() { t.read(f, c) }) {
+		t.l.release(c)
 		return
 	}
+	defer func() {
+		c.Close() // Unblock the reader before a terminal event waits for it.
+		t.l.untrack(c, f.dead)
+	}()
 	idle := t.l.h.lim.udpIdle
 	timer := time.NewTimer(idle)
 	defer timer.Stop()
@@ -222,7 +237,7 @@ func (t *udpTable) run(key, address string, f *udpFlow) {
 			timer.Reset(left)
 		case <-f.dead:
 			return
-		case <-t.ctx.Done():
+		case <-f.owner.ctx.Done():
 			return
 		}
 	}
@@ -233,7 +248,7 @@ func (t *udpTable) read(f *udpFlow, c net.Conn) {
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := c.Read(buf)
-		if n > 0 {
+		if n > 0 && f.owner.ctx.Err() == nil {
 			f.touch()
 			t.deliver(f, buf[:n])
 		}

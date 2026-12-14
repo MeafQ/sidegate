@@ -838,13 +838,16 @@ describe("Events", () => {
       assert.equal(await row("Exit changed").locator("svg.lucide-chevron-down").count(), 0, "no chevron")
       assert.doesNotMatch(await page.locator("ol").innerText(), /No signals/)
       await row("Exit changed").click()
-      assert.equal(await page.getByRole("columnheader", { name: "Signal" }).count(), 0, "a click opens nothing")
+      assert.equal(await page.getByRole("columnheader", { name: "Server" }).count(), 0, "a click opens nothing")
       assert.equal(await row("Server failed").locator("svg.lucide-chevron-down").count(), 1)
       const slot = row("Exit changed").getByRole("link", { name: "EU", exact: true })
       assert.equal(new URL(await slot.evaluate((a) => a.href)).pathname.replace(/^\/proxy\/?/, "/"), "/", "the slot leads to the board")
-      assert.equal(await row("Server failed").getByRole("link").count(), 0, "a row that opens holds no link in its press")
+      const openableSlot = row("Server failed").getByRole("link", { name: "EU", exact: true })
+      assert.equal(await openableSlot.count(), 1, "an openable row links its moved connection directly in line 1")
+      assert.equal(new URL(await openableSlot.evaluate((a) => a.href)).pathname.replace(/^\/proxy\/?/, "/"), "/", "clicking it leads to the board")
       await row("Server failed").getByRole("button", { name: "Server failed" }).click()
-      await page.getByRole("columnheader", { name: "Signal" }).waitFor()
+      await page.getByRole("columnheader", { name: "Server" }).waitFor()
+      assert.equal(await row("Server failed").getByRole("link", { name: "EU", exact: true }).count(), 1, "expanding does not duplicate moved connection links")
     } finally {
       await close()
     }
@@ -943,30 +946,45 @@ describe("Events", () => {
     }
   })
 
-  test("17. a signal's columns show wherever they fit, measured, and the Result's card holds only those that don't", async () => {
-    const shown = { server: "l-ams", kind: "activeProbe", verdict: "succeeded", target: "gstatic-204", round: 2, at, pingMs: 38, newConnectionMs: 120 }
-    daemon.set({ switches: [event("s1", "failureMove", [shown])] })
-    const ALL = ["Signal", "Server", "Target", "Round", "Ping", "Connect", "Result", "At"]
+  test("17. evidence groups probes by server with a trigger strip, Picked badge, per-round card details, and responsive hidden columns", async () => {
+    const multi = [
+      { server: "l-ams", kind: "tcpInfo", verdict: "failed", target: "", round: 0, at, pingMs: null, newConnectionMs: null },
+      { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "cp.cloudflare.com", round: 1, at, pingMs: null, newConnectionMs: null },
+      { server: "l-fra", kind: "activeProbe", verdict: "succeeded", target: "cp.cloudflare.com", round: 1, at, pingMs: 38, newConnectionMs: 120 },
+      { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "apple.com", round: 2, at, pingMs: null, newConnectionMs: null },
+      { server: "l-fra", kind: "activeProbe", verdict: "succeeded", target: "apple.com", round: 2, at, pingMs: 44, newConnectionMs: 145 },
+    ]
+    daemon.set({ switches: [event("s1", "failureMove", multi)] })
     const { page, close } = await open("events", { width: 1280 })
     try {
-      for (const [width, headers, carded] of [[1280, ALL, []], [390, ["Server", "Result", "At"], ["Signal Check", "Target gstatic-204", "Round 2", "Ping 38 ms", "Connect 120 ms"]]]) {
-        await page.setViewportSize({ width, height: 900 })
-        await page.goto(daemon.url + "events")
-        await page.getByRole("button", { name: "Server failed" }).click()
-        const table = page.locator("li table")
-        await table.waitFor()
-        /* It is measured when the browser next lays the page out, before it paints. */
-        await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))
-        assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), headers, `at ${width} px`)
-        assert.ok(await table.evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth), `at ${width} px the table fits without scrolling`)
-        const result = table.getByRole("cell").filter({ hasText: "Passed" })
-        if (carded.length === 0) {
-          assert.equal(await result.getByRole("button").count(), 0, `at ${width} px the Result has no card, since nothing is hidden`)
-          continue
-        }
-        await result.getByRole("button").click()
-        await until(async () => (await card(page).innerText().catch(() => "")).split("\n").map((l) => l.trim()).filter(Boolean).join(" ") === carded.join(" "), `at ${width} px its card holds what the table hides`)
-      }
+      await page.getByRole("button", { name: "Server failed" }).click()
+      const trigger = page.locator("li [data-slot=trigger-strip]")
+      await trigger.waitFor()
+      assert.match(await trigger.innerText(), /Trigger:[\s\S]*TCP stats failed on[\s\S]*Amsterdam/)
+      const table = page.locator("li table")
+      await table.waitFor()
+      await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))
+      assert.deepEqual(await table.getByRole("columnheader").allInnerTexts(), ["Server", "Ping (2 rounds)", "Connect", "Checks"])
+      const rows = table.locator("tbody tr")
+      assert.equal(await rows.count(), 2, "grouped to 1 row per server")
+      assert.match(await rows.nth(0).innerText(), /Frankfurt[\s\S]*Picked[\s\S]*38 · 44 ms[\s\S]*120 · 145 ms[\s\S]*2\/2 passed/)
+      assert.match(await rows.nth(1).innerText(), /Amsterdam[\s\S]*0\/2 failed/)
+      await rows.nth(0).getByRole("button", { name: "2/2 passed" }).click()
+      await until(async () => {
+        const text = await card(page).innerText().catch(() => "")
+        return text.includes("Round 1") && text.includes("cp.cloudflare.com") && text.includes("Round 2") && text.includes("apple.com")
+      }, "per-round targets and latencies show in the Checks card")
+
+      /* On a 390 px phone the table drops optional latency columns rather than scrolling sideways. */
+      await page.setViewportSize({ width: 390, height: 900 })
+      await page.goto(daemon.url + "events")
+      await page.getByRole("button", { name: "Server failed" }).click()
+      await table.waitFor()
+      await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))
+      assert.ok(await table.evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth), "at 390 px the table fits without scrolling")
+      const narrowHeaders = await table.getByRole("columnheader").allInnerTexts()
+      assert.equal(narrowHeaders[0], "Server")
+      assert.equal(narrowHeaders.at(-1), "Checks")
     } finally {
       await close()
     }

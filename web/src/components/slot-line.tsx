@@ -5,7 +5,7 @@
  * Slots: `SlotExit` [ExitMenu][timer]; `SlotState` [state words · fix]; `RoutedState` [rules · else Exit][state] ▾ → [route ›][rule rows].
  * Variant predicate: a VPN Client's trouble takes the last line before its route; a routed slot's line opens its routes.
  * Worst-case fit: the routes' popover is 34rem wide at most and scrolls past 24rem tall; under 30rem a rule takes two lines. */
-import { useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
 import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, CornerDownRightIcon, GlobeIcon, TimerIcon, Undo2Icon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -157,9 +157,9 @@ function RouteExit({ route, view, servers, onFollow }: { route: Route; view: Vie
 }
 
 /** One route of a routed slot as its tile's routes name it: a rule by what it matches, or Everything else, with its Exit. */
-type RouteRow = { key: string; name: string; items: readonly string[]; route: Route }
+export type RouteRow = { key: string; name: string; items: readonly string[]; route: Route }
 
-function routeRows(slot: SlotView, view: View): RouteRow[] {
+export function routeRows(slot: SlotView, view: View): RouteRow[] {
   const [def, ...rules] = routesOf(slot, view.routes)
   const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
   return [
@@ -179,7 +179,7 @@ const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 @min-[30rem]/menu:
 
 /** A rule's match summary in `RouteRows`: opens a `Fact` card when multiple items hide behind `+N` or when a single item's label
  * actually truncates; an untruncated single item stays plain text so hovering never pops up identical words. */
-function RuleListName({ name, items, fallback }: { name: string; items: readonly string[]; fallback: boolean }) {
+function RuleListName({ name, items, fallback, matched = false }: { name: string; items: readonly string[]; fallback: boolean; matched?: boolean }) {
   const textRef = useRef<HTMLSpanElement>(null)
   const [cut, setCut] = useState(false)
   const single = items.length === 1
@@ -193,7 +193,7 @@ function RuleListName({ name, items, fallback }: { name: string; items: readonly
   if (items.length > 1) {
     return (
       <span className="flex min-w-0 flex-1">
-        <Fact lines={items.map((words) => ({ words }))} label={`${name}: ${items.join(", ")}`} side="bottom" align="start" className="min-h-6 max-w-full min-w-0 flex-row items-center">
+        <Fact lines={items.map((words) => ({ words }))} label={`${name}: ${items.join(", ")}`} side="bottom" align="start" className={cn("min-h-6 max-w-full min-w-0 flex-row items-center", matched && "font-medium")}>
           <span className="truncate">{name}</span>
         </Fact>
       </span>
@@ -202,33 +202,45 @@ function RuleListName({ name, items, fallback }: { name: string; items: readonly
   if (single && cut) {
     return (
       <span className="flex min-w-0 flex-1">
-        <Fact lines={[{ words: items[0] }]} label={items[0]} side="bottom" align="start" className="min-h-6 max-w-full min-w-0 flex-row items-center">
+        <Fact lines={[{ words: items[0] }]} label={items[0]} side="bottom" align="start" className={cn("min-h-6 max-w-full min-w-0 flex-row items-center", matched && "font-medium")}>
           <span ref={textRef} className="truncate">{name}</span>
         </Fact>
       </span>
     )
   }
-  return <span ref={single ? textRef : undefined} className={cn("min-w-0 flex-1 truncate", fallback && "text-muted-foreground")}>{name}</span>
+  return <span ref={single ? textRef : undefined} className={cn("min-w-0 flex-1 truncate", fallback && !matched && "text-muted-foreground", matched && "font-medium")}>{name}</span>
 }
 
-/** The tile's routes, in the popover its last line opens: the route's name linking to its page, then every rule and Everything else
- * with hover cards for multi-match/truncated rules and live servers plus clickable pool Exits. The list scrolls by the keys too. */
-function RouteRows({ slot, rows, name, view, servers, onClose }: {
+/** The tile's routes, in the popover its last line opens (and on Traffic, highlighting the rule that matched a row): the route's
+ * name linking to its page, then every rule and Everything else with hover cards for multi-match/truncated rules and live servers
+ * plus clickable pool Exits. The list scrolls by the keys too. */
+export function RouteRows({ slot, rows, name, view, servers, onClose, matched = null, testDestination }: {
   slot: SlotView; rows: readonly RouteRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; onClose: () => void
+  matched?: string | null; testDestination?: string
 }) {
   const routeId = slot.exit.kind === "route" ? slot.exit.route : null
   const stored = view.routes.find((r) => r.id === routeId)
+  const listRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (matched === null) return
+    listRef.current?.querySelector<HTMLElement>("[data-matched=true]")?.scrollIntoView({ block: "nearest" })
+  }, [matched])
+  const linkTitle = testDestination ? t("traffic.testIn", { destination: testDestination, name }) : t("slots.openRoute", { name })
   return (
     <>
       <div className="flex min-w-0 shrink-0 border-b p-1">
         {routeId ? (
           <Button asChild variant="ghost" size="sm" className="h-8 w-full min-w-0 justify-between gap-2 px-2 font-medium">
-            <Link to={routeAt(routeId)} state={{ inApp: true }} onClick={onClose} title={t("slots.openRoute", { name })}>
+            <Link to={routeAt(routeId)} state={testDestination ? { inApp: true, testDestination } : { inApp: true }} onClick={onClose}
+              title={linkTitle} aria-label={testDestination ? linkTitle : undefined}>
               <span className="flex min-w-0 items-center gap-2">
                 <EntityMark kind="route" tone={stored ? routeTone(stored, view) : null} surface="popover" />
                 <span className="truncate">{name}</span>
               </span>
-              <ChevronRightIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+              <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-xs font-normal">
+                {testDestination && <span>{t("traffic.testRoute")}</span>}
+                <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden />
+              </span>
             </Link>
           </Button>
         ) : (
@@ -238,16 +250,17 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
           </div>
         )}
       </div>
-      <div data-slot="route-rows" role="list" aria-label={t("slots.routesOf", { name: slot.name })} tabIndex={0}
+      <div ref={listRef} data-slot="route-rows" role="list" aria-label={t("slots.routesOf", { name: slot.name })} tabIndex={0}
         className="flex max-h-[min(24rem,60vh)] min-h-0 flex-col divide-y overflow-y-auto overscroll-contain focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset">
         {rows.map((row, i) => {
           const fallback = i === rows.length - 1
+          const hit = matched !== null && row.key === matched
           const flat = row.route.exit.kind === "block" || row.route.exit.kind === "direct"
           const status = routeNow(row.route, view, servers)
           const mark = fallback
-            ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className="text-muted-foreground size-3.5" aria-hidden /></span>
-            : <span className="text-muted-foreground w-4 shrink-0 text-2xs pointer-coarse:text-xs font-medium tabular-nums @min-[30rem]/menu:w-auto">{i + 1}</span>
-          const list = <RuleListName name={row.name} items={row.items} fallback={fallback} />
+            ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className={cn("size-3.5", hit ? "text-brand" : "text-muted-foreground")} aria-hidden /></span>
+            : <span className={cn("w-4 shrink-0 text-2xs pointer-coarse:text-xs tabular-nums @min-[30rem]/menu:w-auto", hit ? "text-brand font-semibold" : "text-muted-foreground font-medium")}>{i + 1}</span>
+          const list = <RuleListName name={row.name} items={row.items} fallback={fallback} matched={hit} />
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 @min-[30rem]/menu:ml-0 @min-[30rem]/menu:justify-end">{status}</span>
           const body = flat ? (
             <>
@@ -267,8 +280,8 @@ function RouteRows({ slot, rows, name, view, servers, onClose }: {
             </>
           )
           return (
-            <div key={row.key} role="listitem" data-slot="route-row" data-route={row.key}
-              className={cn("w-full min-w-0 text-left", ROUTE_COLUMNS, flat ? "flex min-h-10 items-center gap-2 px-3 py-2" : "flex flex-col gap-1 px-3 py-2", fallback && "bg-muted/20")}>
+            <div key={row.key} role="listitem" data-slot="route-row" data-route={row.key} data-matched={hit || undefined}
+              className={cn("w-full min-w-0 text-left", ROUTE_COLUMNS, flat ? "flex min-h-10 items-center gap-2 px-3 py-2" : "flex flex-col gap-1 px-3 py-2", hit ? "bg-brand-wash shadow-[inset_2px_0_0_var(--color-brand)]" : fallback && "bg-muted/20")}>
               {body}
             </div>
           )

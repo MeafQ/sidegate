@@ -12,6 +12,7 @@
     "/routes/:id": "/sidegate/routes/home",
     "/route/new": "/sidegate/route/new",
     "/rulesets": "/sidegate/rulesets",
+    "/traffic": "/sidegate/traffic",
     "/events": "/sidegate/events",
     "/settings": "/sidegate/settings"
   }

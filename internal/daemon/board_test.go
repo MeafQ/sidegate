@@ -132,7 +132,7 @@ func (f *fakeNetworkApp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.clients = append(f.clients, doc)
 		ok([]any{doc})
 	case strings.HasSuffix(r.URL.Path, "/rest/networkconf"):
-		ok(f.clients)
+		ok(append([]map[string]any{}, f.clients...))
 	case strings.Contains(r.URL.Path, "/rest/networkconf/"):
 		for k, v := range doc {
 			f.clients[0][k] = v

@@ -6,7 +6,7 @@
  * Variant predicate: Edit's text is Pending until read, and a read that failed is its Retry in its place; Remove refused while a
  * client or route is on the server says so in its ask, which stays.
  * Worst-case fit: the text scrolls inside the field, 20rem tall at most; on a phone the footer wraps, Remove first. */
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { PlusIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
@@ -14,8 +14,9 @@ import { Field, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { BusyButton, DraftActions, NoAnswerRetry } from "@/components/commit"
-import { UsedBy } from "@/components/entity"
+import { EntityMark, UsedBy } from "@/components/entity"
 import { FormDialog } from "@/components/form-dialog"
+import { DialogMedia, rich } from "@/components/manifest"
 import { failureOf, ReadFailed, useRead } from "@/components/page"
 import { TextMark } from "@/components/source-details"
 import { actions, type ServerWay } from "@/lib/api"
@@ -145,11 +146,21 @@ function useServerText(source: SourceView, server: ServerView) {
   return { read: kept, failed: failureOf(read) }
 }
 
+/** Inline source mention matching Sidegate's established EntityMark + name style. */
+function InlineSource({ source }: { source: SourceView }) {
+  return (
+    <span className="text-foreground inline-flex items-center gap-1 font-medium whitespace-nowrap">
+      <EntityMark kind={source.origin.kind} />
+      <span>{source.name}</span>
+    </span>
+  )
+}
+
 /** What Remove's ask says will happen, past the link and credentials going, before who it reaches. */
-function removalWords(source: SourceView, reach: ReturnType<typeof removalReach>): string {
-  const goes = t("source.removeServerGoes", { source: source.name })
-  if (reach.pinned.length > 0) return t("source.removeServerPinned", { goes })
-  if (reach.carried.length > 0) return t("source.removeServerCarried", { goes })
+function removalWords(source: SourceView, reach: ReturnType<typeof removalReach>): ReactNode {
+  const goes = rich("source.removeServerGoes", { source: <InlineSource source={source} /> })
+  if (reach.pinned.length > 0) return rich("source.removeServerPinned", { goes })
+  if (reach.carried.length > 0) return rich("source.removeServerCarried", { goes })
   return goes
 }
 
@@ -186,12 +197,13 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
+          <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
           <AlertDialogTitle className="[overflow-wrap:anywhere]">{t("source.removeServerTitle", { name: server.label })}</AlertDialogTitle>
-          <AlertDialogDescription>{losesServer ? t("source.removeServerGoes", { source: source.name }) : removalWords(source, reach)}</AlertDialogDescription>
-          {losesServer && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
-          {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
-          {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
+          <AlertDialogDescription>{losesServer ? rich("source.removeServerGoes", { source: <InlineSource source={source} /> }) : removalWords(source, reach)}</AlertDialogDescription>
         </AlertDialogHeader>
+        {losesServer && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
+        {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
+        {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
         {refused !== null && <FieldError>{refused.reason === "inUse" ? refused.message : refusalWords(refused)}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>

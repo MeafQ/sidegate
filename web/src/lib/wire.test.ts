@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  ActivityView, AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, CountrySource, GatewayEdit, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_LISTENERS, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupInput, GroupPreview, GroupView, ProbeResult, ReplacedEvent, ResourcesView, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, CloseFlowsView, CountrySource, GatewayEdit, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_LISTENERS, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupInput, GroupPreview, GroupView, ProbeResult, RecordingView, ReplacedEvent, ResourcesView, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
   SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdatePreferences, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
@@ -16,7 +16,7 @@ const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, di
 const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && !["enums.json", "limits.json"].includes(f)).map((f) => f.replace(/\.json$/, ""))
 
 const SCHEMAS: Record<string, z.ZodType> = {
-  ActivityView, AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, GatewayEdit, GatewayInput, GatewayView, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, ReplacedEvent, ResourcesView, RouteInput, RouteView, ServerPage, Session, SettingsView,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CloseFlowsView, GatewayEdit, GatewayInput, GatewayView, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, RecordingView, ReplacedEvent, ResourcesView, RouteInput, RouteView, ServerPage, Session, SettingsView,
   SlotEdit, SlotInput, SlotUnifi, SlotView, SourceReport, SourceText, SourceView, SwitchEvent, UpdatePreferences, UpdateView, View, VpnClients,
 }
 
@@ -32,7 +32,7 @@ test("every sample parses with its schema and comes back whole", () => {
 })
 
 test("every schema has a sample", () => {
-  for (const name of Object.keys(SCHEMAS)) assert.ok(samples.some((s) => s.startsWith(`${name}.`)), `no sample of ${name}`)
+  for (const name of Object.keys(SCHEMAS)) assert.ok(samples.some((s) => s === name || s.startsWith(`${name}.`)), `no sample of ${name}`)
 })
 
 test("a field the schema doesn't know fails it", () => {

@@ -26,7 +26,7 @@ import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
 import { Quiet, TONE_TEXT, ToneNote } from "@/components/status"
 import { actions, newId, testFailedWords, type ItemWay } from "@/lib/api"
-import { counted, listed } from "@/lib/format"
+import { counted, destinationHost, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
 import { t } from "@/lib/i18n"
@@ -113,6 +113,22 @@ const ruleCollision: CollisionDetection = (args) => {
   return [{ id: hit.id, data: { droppableContainer: hit.container, value: Math.abs(y - hit.mid) } }]
 }
 
+/** The destination Traffic handed this page to test, once: it is read as the page opens and then dropped from the history entry,
+ * so a reload or a step back to it never tests it again, and it never stands in the address. */
+function useHandedOver(): string {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const state = location.state as { testDestination?: unknown } | null
+  const [handed] = useState(() => (typeof state?.testDestination === "string" ? destinationHost(state.testDestination) : ""))
+  const carries = state !== null && typeof state === "object" && "testDestination" in state
+  useEffect(() => {
+    if (!carries) return
+    const { testDestination: _, ...rest } = state
+    void navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: Object.keys(rest).length > 0 ? rest : null })
+  }, [carries, state, location.pathname, location.search, location.hash, navigate])
+  return handed
+}
+
 function RouteEditor({ view, servers, list, stored, form, out, saving, rename, onCancel, onDelete }: {
   view: View; servers: Servers; list: Read<unknown>; stored: RouteView | null; form: FormOf; out: boolean; saving: boolean
   rename: Rename | null; onCancel: () => void; onDelete: (() => void) | null
@@ -136,11 +152,13 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const [typing, setTyping] = useState<string | null>(null)
   const typedName = isNew ? typing ?? name : name
 
-  /* The search: words found in the rules at once, and a domain or an address tested against the draft once typing settles or on Enter. */
-  const [search, setSearch] = useState("")
+  /* The search: words found in the rules at once, and a domain or an address tested against the draft once typing settles or on Enter.
+   * Traffic's observed exit hands a destination over in the history entry's state, tested as the page opens. */
+  const handedOver = useHandedOver()
+  const [search, setSearch] = useState(handedOver)
   const q = search.trim()
   const settled = useSettled(q, 350)
-  const [entered, setEntered] = useState<string | null>(null)
+  const [entered, setEntered] = useState<string | null>(handedOver || null)
   const destination = entered === q ? q : settled === q ? q : ""
   const testing = destination !== "" && looksLikeDestination(destination)
   const match = useMatch(testing ? { query: destination, draft: { rules: rules.map((r) => ({ ...(r.id && { id: r.id }), inline: [...r.inline], refs: [...r.refs] })) } } : null)

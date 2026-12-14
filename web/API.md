@@ -2,7 +2,7 @@
 
 This is what the web page needs from the daemon. `internal/daemon/web.go` serves it. The page parses every answer against `src/lib/schema.ts`, which holds the JSON shapes. `tests/e2e/fake-daemon.mjs` enforces the rules below in the end-to-end checks, `tests/e2e/contract.test.mjs` holds the Go handler and the fake to the same answers, and `src/lib/write.ts` is what the page does with each answer.
 
-All paths are under the page's base path, for example `/sidegate/`. A response means durable acceptance, not applied readiness: what follows arrives through `api/events`.
+All paths are under the page's base path, for example `/sidegate/`. For keyed writes a response means durable acceptance. Changes in applied readiness follow through `api/events`.
 
 ## Routes
 
@@ -18,7 +18,10 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `GET api/settings` | | `SettingsView` |
 | `PUT api/settings` | `Settings`, `{ analyticsRetentionDays }`, with `If-Match` of the settings `revision`. It keeps both update preferences | `SettingsView` |
 | `PUT api/settings/updates` | `UpdatePreferences`, `{ checkForUpdates, releaseCandidates }`, both required, with `If-Match` of the settings `revision`. It keeps retention. See "Settings" | `SettingsView` |
-| `GET api/activity` | Optional `slot` | `ActivityView`, see “Live traffic” |
+| `GET api/activity/recording` | Owner reads carry `X-Sidegate-Record` | `RecordingView`, see “Traffic recorder” |
+| `POST api/activity/recording/start` | `{}` or `{ "slot": SlotID }`, CSRF and recording token | `RecordingView` after arming and sampling |
+| `POST api/activity/recording/stop` | `{ "generation": string }`, CSRF and recording token | Frozen `RecordingView` |
+| `POST api/activity/recording/clear` | `{ "generation": string }`, CSRF and recording token | Fresh `RecordingView` while recording, otherwise idle |
 | `GET api/resources` | | `ResourcesView`, see "Resources" |
 | `GET api/update` | | `UpdateView`, see "Updates" |
 | `POST api/update/check` | `{ auto }`, CSRF only | `UpdateView`, once the check ended. `422 noReleases` to a check that isn't automatic on a development build |
@@ -26,6 +29,7 @@ All paths are under the page's base path, for example `/sidegate/`. A response m
 | `PUT api/unifi/key` | `{ key }`, no precondition | `{}`. `422 keyRefused` or `422 notAnswering`, see "UniFi's key" |
 | `PUT api/slots/{id}` | A create (`If-None-Match: *`) sends `SlotInput`, `{ name, exit, ingress }`. An Exit is required (any leaf Exit or a route). An edit (`If-Match`) sends one `SlotEdit`, see "Timed switches". See "Routes" | `SlotView` |
 | `DELETE api/slots/{id}` | no body | any 2xx. `409 referenced` while UniFi routes point at it, as of the daemon's last read of its VPN Client, which a restart keeps |
+| `POST api/slots/{id}/close-flows` | `{}` or `{ "clientIP": "192.168.1.23" }`, CSRF only, sent once | `CloseFlowsView`, see “Close live flows” |
 | `POST api/slots/{id}/client/enable` | no body | `202`. `422` unless `unifi.client` is `disabled` |
 | `POST api/slots/{id}/client/recreate` | no body | `202`. `422` unless `unifi.client` is `deleted` |
 | `PUT api/slots/gateway` | `GatewayInput`, `{ enabled, exit?, scope? }`: `If-None-Match: *` to turn it on, sending `exit`, and `scope` or none; `If-Match` with its `version` while it is on. See "Gateway services" | `GatewayView` |
@@ -100,7 +104,7 @@ Checks run in this order, and none of the refusals in this list is remembered un
 
 ### Routes that take the CSRF check only
 
-A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/host/restart-os`: a restart's outcome is read from `host.osStatus`. None of the six carries `Sidegate-Revision`.
+A preview stores nothing, so `POST api/groups/preview` takes `X-Sidegate-Csrf` and no `Idempotency-Key`. Its answer is never remembered. An inspection stores nothing either, so `POST api/lists/inspect` is the same, and so is a match test, `POST api/match`. So do `POST api/update/check` and `POST api/update`: an update's result is read from `GET api/update` and not answered, so a lost answer needs no replay. So does `POST api/host/restart-os`: a restart's outcome is read from `host.osStatus`. A manual close (`POST api/slots/{id}/close-flows`) takes no key and runs once per request. The three recorder actions also skip the key and require the recording token described below. None of these routes carries `Sidegate-Revision`.
 
 `PUT api/sources/{id}`, `POST api/sources/{id}/servers`, `PUT api/sources/{id}/servers/{id}`, `PUT api/lists`, `PUT api/lists/{id}`, `PUT api/routes/{id}` and `POST api/match` accept up to 1 MiB, because pasted text and a route's rules are big, and the nginx hook passes a body that size. Every other mutation accepts 64 KiB.
 
@@ -375,15 +379,98 @@ The whole answer is one moment's: a read while an update is launched or ends, ov
 
 `PUT api/unifi/key` replaces the Network API key with `{ "key": "..." }`, one line, spaces around it dropped. The daemon tries the key on UniFi with one read before storing it, so a key UniFi refuses is `422 keyRefused` and one whose try UniFi didn't answer is `422 notAnswering`, each at the current revision, and the stored key stays and keeps working. An accepted key is written root-only where `bootstrap.json` names it, or to `network-key` beside `state.db`, which `bootstrap.json` then names; it takes over at once, with no restart, and the answer's revision is a view with no `unifiTrouble`. No route returns the key or any part of it, and no log line, refusal or event carries it.
 
-### Live traffic
+### Traffic recorder
 
-The gateway page reads `GET api/activity` on opening Live traffic and every three seconds while visible. The response has `Cache-Control: no-store`. The daemon shares one sample across simultaneous reads, starts at most one sample per second and keeps no destination history. Closing the inspector discards its page queries.
+**New connections only.** Record and Clear both start with an empty table. The daemon attaches the new generation's routing webhooks and LAN meter observers, then samples open connections. It remembers existing socket and meter identities privately so they contribute no rows, open flows or bytes, even when a new connection uses the same destination. New events can arrive while the request is in progress.
 
-`ActivityView` contains `tcpAvailable`, `total` and `items`. Each item groups open flows by `slot`, `network` (`tcp` or `udp`) and `destination` (host and port). `flows` counts them. `up` and `down` count bytes sent and received on those flows since they opened. Either is `null` when any contributing counter is unknown. Totals can fall when a flow closes. The optional `?slot=<id>` filters before counting and limiting. An unknown slot gets `400 badQuery`. `total` counts groups before the limit of 256, ordered by known bytes descending with ties by slot, destination and network.
+The Traffic page owns a recording from Record to Stop. It reads once on opening, half a second after Start or Clear while recording and shown, then every two seconds while recording and shown, every ten seconds while recording and hidden, every five seconds while shown and `busy`, and not at all while idle or stopped. Leaving the page stops and clears what it owns.
 
-- VPN Clients and UniFi OS show TCP connections with an identifiable slot, including active downloads after a client half-close. The address is the original IP and port. Counters cover the client leg. An unavailable kernel or core sample sets `tcpAvailable` to false and omits these rows. A slot mark without confirmed ownership also sets it to false, but other identified rows remain visible.
-- LAN proxies and forwards show open upstream TCP connections and UDP flows even when the kernel sample fails. A destination can be a hostname. HTTP counts forwarded headers and bodies, UDP counts payload bytes. No client address, credentials or URL path is included.
-- Expanding a routed destination uses `POST api/match` for the host alone. This tests the current rules. The original decision may differ after a route change or when Xray recognized a hostname on a TCP stream.
+One gateway can hold one recording. The owning tab generates a secret random token and sends it in `X-Sidegate-Record` on every recorder request. Use 16 to 128 printable, non-space ASCII characters. Keep the token in the tab and out of URLs. The daemon retains only its SHA-256 digest. The three POSTs require the usual CSRF headers and `Content-Type: application/json`. They take no idempotency key or precondition. All four routes return `200` with a `RecordingView` on success and carry `Cache-Control: no-store`. Recording data lives only in RAM. No client IP, device name, destination, token or snapshot enters a receipt, log, database or event stream.
+
+The empty `RecordingView` has this shape. A GET without the matching token while a live or frozen session exists returns an empty view with `state` set to `"busy"`. Every response includes the current `tcpDestroyAvailable` value, even while idle, busy or stopped.
+
+```json
+{
+  "state": "idle",
+  "generation": "",
+  "scope": "",
+  "startedAt": null,
+  "stoppedAt": null,
+  "expiresAt": null,
+  "tcpAvailable": false,
+  "tcpDestroyAvailable": false,
+  "interrupted": false,
+  "capped": false,
+  "dropped": 0,
+  "limit": 4096,
+  "items": []
+}
+```
+
+`tcpDestroyAvailable` says whether the gateway can attempt to close transparent IPv4 TCP sockets. It is false without a worker, when the kernel lacks the IPv4 dump or destroy operation, or during a permission cooldown. The first probe names an impossible socket. A kernel with a destroy handler can still refuse a real close. `tcpAvailable` separately describes open-flow sampling. LAN closes work independently of both fields.
+
+- Start takes an optional `slot`. Omit it or send `""` for all slots. The owner receives `state: "recording"`, an opaque nonempty `generation`, the slot ID or `""` in `scope`, and UTC RFC 3339 times for `startedAt` and `expiresAt` ten minutes apart. `stoppedAt` stays null until the session freezes. The daemon keeps the slot's existing sniffing settings.
+- Owner GETs refresh the session and sample open flows while recording. After 30 seconds without an owner read, the daemon stops and erases the capture. Other tabs cannot extend it.
+- Stop returns `state: "stopped"` with the final rows and a UTC RFC 3339 `stoppedAt`. The daemon also freezes at `expiresAt`, at 4,096 groups (`capped: true`), or when the core restarts (`interrupted: true`). An unconfirmed detach also sets `interrupted`. Rows are never evicted to make room. `dropped` counts events lost when the 4,096-event queue fills. Frozen results expire after 60 seconds without an owner read. The owner can start a new recording over a frozen one.
+- Clear during recording starts a new generation, discards all rows and resets the loss and byte counters. The same scope and ten-minute deadline apply. Clear after Stop erases the snapshot and returns `idle`.
+- A missing or invalid token on a POST, an invalid body or an absent generation on Stop or Clear gets `400 malformed`. An unknown scope gets `400 badQuery`. A different owner's write or a Start while recording gets `409 conflict` with reason `busy`. A stale generation or a Stop or Clear with no session gets `409 conflict` with reason `stale`. A failed arm gets `503 unavailable`.
+
+`items` is always an array. Each `RecordingItem` groups events by `(slot, clientIP, network, destination)`. The network is `tcp` or `udp`. Rows with an unknown client share the empty `clientIP` for that slot, network and destination. The newest `lastSeenAt` comes first, with ties ordered by slot, network, destination and client IP. A routed TCP example follows.
+
+```json
+{
+  "slot": "vpn",
+  "clientIP": "192.168.1.23",
+  "clientName": "Living room TV",
+  "network": "tcp",
+  "destination": "video.example:443",
+  "originalDestination": "203.0.113.5:443",
+  "protocol": "tls",
+  "lastRule": "media",
+  "lastExit": { "kind": "server", "server": "9a0635806642df3537b0" },
+  "firstSeenAt": "2026-12-14T09:03:00Z",
+  "lastSeenAt": "2026-12-14T09:03:02Z",
+  "hits": 2,
+  "openFlows": 1,
+  "up": null,
+  "down": null
+}
+```
+
+`clientIP` is the LAN device's canonical IP address without a port. Proxies and port forwards use the socket peer. For VPN Clients, the daemon asks Linux connection tracking for the IPv4 source before masquerading. If it cannot identify a distinct source, `clientIP` is `""`. UniFi OS traffic originates on the gateway and always has `""` for both client fields.
+
+`clientName` is the device name UniFi Network lists for that IP, or its hostname if no name is configured. It is `""` while unknown, including when the API key is missing or UniFi is unavailable. The daemon reads active clients in the background at Start and refreshes on owner polls at most once every 30 seconds. Names can change on existing rows. The lookup table lives only in memory during recording. A frozen snapshot keeps the names shown at Stop until the snapshot is erased.
+
+`destination` is a host and port. When routing recognized a different hostname, `originalDestination` holds the original address and port. Otherwise it is `""`. `protocol` is Xray's protocol string or `""` when unknown. `lastRule` is a RuleID or null for a default or unknown route. `lastExit` is null when unknown, or one of `{ "kind": "direct" }`, `{ "kind": "block" }` and `{ "kind": "server", "server": LineageID }`. It describes the last observed decision after balancer selection.
+
+`firstSeenAt` and `lastSeenAt` are the UTC RFC 3339 times of the first and last recorded events in the group. `hits` counts new route decisions for transparent traffic and meter opens for LAN traffic. Every row has at least one hit. For LAN rows, meter opens and closes set the times. Routing decisions can update multiple matching LAN rows without adding hits or changing those times. Polling never changes these timestamps or adds hits.
+
+`openFlows` counts connections from this generation that were open at the latest sample. It is null for transparent UDP. For transparent TCP, it is null when the latest sample is unavailable (`tcpAvailable: false`) or several rows on the slot share an original address and port, including when different clients reach the same destination. If the initial TCP sample at Record or Clear fails or the baseline exceeds 65,536 identities, transparent TCP counts stay null for that generation, even if later samples succeed.
+
+LAN counts remain available independently. `up` and `down` are nonnegative byte totals for LAN meters opened during this generation, including meters that have since closed. Closing a meter that was open before Record or Clear adds no bytes. Both fields are null for transparent traffic.
+
+### Close live flows
+
+`POST api/slots/{id}/close-flows` takes the usual CSRF headers and `Content-Type: application/json`. Send `{}` for all live flows on that connection or `{ "clientIP": "192.168.1.23" }` for a single LAN device. It takes no recording token, idempotency key or precondition. The operation runs once and leaves any recording active. A new request can close newly reconnected clients, so do not retry a lost response automatically. The daemon keeps no receipt and writes no client address to logs, events or storage.
+
+A successful request returns `200` and `Cache-Control: no-store`. This example `CloseFlowsView` is for one device on a VPN Client.
+
+```json
+{
+  "tcpClosed": 3,
+  "tcpSkipped": 1,
+  "tcpSupported": true,
+  "udpReset": false,
+  "lanClosed": 0
+}
+```
+
+- For a VPN Client, `tcpClosed` counts closed TCP sockets. A device close also counts matching sockets that disappeared during the attempt. It requires the tunnel peer, an exact socket cookie and a current connection-tracking match. `tcpSkipped` counts sockets that could not be attributed safely. A known different device contributes to neither count. A device close leaves UDP alone.
+- A whole VPN Client or UniFi OS close also cycles that slot's UDP inbound. `udpReset` records success. A gateway without transparent TCP close support reports `tcpSupported: false` and can still reset UDP.
+- A LAN proxy or port forward keeps listening. `lanClosed` counts each accepted TCP connection, including a SOCKS5 UDP association, and each forwarded UDP peer once. Their upstream sockets close with them. `tcpSupported` is true and `udpReset` is false.
+- An inactive slot returns zero counts and `udpReset: false` with the applicable TCP capability.
+
+An invalid object, extra or repeated key, null value, wrong type or empty string gets `400 malformed`. A noncanonical IPv4 address, an unspecified or loopback address, or a device target on `gateway` gets `400 badQuery`. A missing slot gets `404 notFound` with reason `slotGone`. An unavailable worker or an operation that cannot finish gets `503 unavailable`. Some flows may already have closed.
 
 ### Resources
 

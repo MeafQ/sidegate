@@ -1002,7 +1002,7 @@ describe("the page on the fake daemon's seeds", () => {
       const nested = await page.locator("button a, button button, a button, a a, button input, a input").count()
       assert.equal(nested, 0)
       await page.getByRole("button", { name: /Server failed/ }).first().click()
-      await page.getByRole("columnheader", { name: "Signal" }).first().waitFor()
+      await page.getByRole("columnheader", { name: "Server" }).first().waitFor()
     } finally {
       await close()
     }
@@ -1022,7 +1022,7 @@ describe("the page on the fake daemon's seeds", () => {
       const card = page.locator("[data-radix-popper-content-wrapper]").last()
       await card.waitFor()
       assert.equal((await card.innerText()).trim(), label.slice(label.indexOf(", ") + 2), "its card is the full clock")
-      assert.equal(await page.getByRole("columnheader", { name: "Signal" }).count(), 0, "the row stays shut")
+      assert.equal(await page.getByRole("columnheader", { name: "Server" }).count(), 0, "the row stays shut")
     } finally {
       await close()
     }

@@ -33,7 +33,7 @@ interface FakeDaemonHandle {
 
 const BASE = import.meta.env.BASE_URL || "/sidegate/"
 const daemon: FakeDaemonHandle = createFakeDaemon({ base: BASE, recordLog: false })
-seedDemo(daemon, { version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.1" })
+seedDemo(daemon, { version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.1", liveTraffic: true })
 
 export const demoTransport: ApiTransport = handlerTransport(BASE, {
   fetch({ method, url, headers, body, signal }) {

@@ -1,0 +1,72 @@
+{
+  "state": "recording",
+  "generation": "QZKPRHBGVXW4BTJ6",
+  "scope": "",
+  "startedAt": "2026-11-04T12:00:00Z",
+  "stoppedAt": null,
+  "expiresAt": "2026-11-04T12:10:00Z",
+  "tcpAvailable": true,
+  "tcpDestroyAvailable": true,
+  "interrupted": false,
+  "capped": false,
+  "dropped": 0,
+  "limit": 4096,
+  "items": [
+    {
+      "slot": "serving",
+      "clientIP": "",
+      "clientName": "",
+      "network": "udp",
+      "destination": "198.51.100.53:53",
+      "originalDestination": "",
+      "protocol": "",
+      "lastRule": null,
+      "lastExit": {
+        "kind": "direct"
+      },
+      "firstSeenAt": "2026-11-04T12:00:03Z",
+      "lastSeenAt": "2026-11-04T12:00:03Z",
+      "hits": 1,
+      "openFlows": null,
+      "up": null,
+      "down": null
+    },
+    {
+      "slot": "serving",
+      "clientIP": "192.168.1.23",
+      "clientName": "Living room TV",
+      "network": "tcp",
+      "destination": "video.example:443",
+      "originalDestination": "203.0.113.5:443",
+      "protocol": "tls",
+      "lastRule": "media",
+      "lastExit": {
+        "kind": "server",
+        "server": "a"
+      },
+      "firstSeenAt": "2026-11-04T12:00:02Z",
+      "lastSeenAt": "2026-11-04T12:00:02Z",
+      "hits": 1,
+      "openFlows": 1,
+      "up": null,
+      "down": null
+    },
+    {
+      "slot": "proxy",
+      "clientIP": "192.168.1.42",
+      "clientName": "",
+      "network": "tcp",
+      "destination": "files.example:443",
+      "originalDestination": "",
+      "protocol": "",
+      "lastRule": null,
+      "lastExit": null,
+      "firstSeenAt": "2026-11-04T12:00:01Z",
+      "lastSeenAt": "2026-11-04T12:00:01Z",
+      "hits": 1,
+      "openFlows": 1,
+      "up": 1200,
+      "down": 48000
+    }
+  ]
+}

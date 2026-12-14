@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"sidegate/internal/domain"
@@ -65,16 +66,38 @@ func startSyncer(b *Bootstrap, accepted uint64) unifi.Syncer {
 
 // unifiKey is the key the controller reaches UniFi with and what UniFi last said of it: no key, a key
 // no pass has answered since the start, a key whose last pass or save worked, or a key UniFi refused or
-// didn't answer. Once Run starts, only the controller holds it.
+// didn't answer. Only the controller updates it. The recorder borrows the current client.
 type unifiKey struct {
+	mu       sync.Mutex   // Protects syncer across a key change and a recorder refresh.
 	syncer   unifi.Syncer // Nil: no key.
 	trouble  UniFiTrouble // Empty once a pass, or the try before a save, worked.
 	answered time.Time    // When UniFi last answered the key: zero since the start until it does.
 }
 
+func (k *unifiKey) current() unifi.Syncer {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.syncer
+}
+
+type clientNameReader interface {
+	ClientNames(context.Context) (map[netip.Addr]string, error)
+}
+
+func (k *unifiKey) clientNames(ctx context.Context) (map[netip.Addr]string, error) {
+	reader, ok := k.current().(clientNameReader)
+	if !ok {
+		return nil, nil
+	}
+	return reader.ClientNames(ctx)
+}
+
 // saved is a key the page's handler just found UniFi answer.
 func (k *unifiKey) saved(syncer unifi.Syncer, at time.Time) {
-	*k = unifiKey{syncer: syncer, answered: at}
+	k.mu.Lock()
+	k.syncer = syncer
+	k.mu.Unlock()
+	k.trouble, k.answered = "", at
 }
 
 // passed is one pass over UniFi with the key, which failed if err is set.
@@ -96,7 +119,7 @@ func refused(err error) bool {
 }
 
 // shown is the trouble the page names, nil while the key works or no pass has said otherwise.
-func (k unifiKey) shown() *UniFiTrouble {
+func (k *unifiKey) shown() *UniFiTrouble {
 	switch {
 	case k.syncer == nil:
 		return new(unifiNoKey)
@@ -115,7 +138,7 @@ type clientReport struct {
 	From   unifi.Syncer
 }
 
-// runClients is the one actor that calls UniFi, since its requests take seconds and the
+// runClients reconciles VPN Clients with UniFi. Its requests take seconds and the
 // controller must not wait on them. A new set of wants starts a pass at once, and so does a
 // new key's syncer. A pass also runs a minute after the last, to notice a route or a client the
 // owner changed. It reads from the start, and until the controller has wanted something it only

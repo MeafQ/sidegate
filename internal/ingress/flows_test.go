@@ -18,8 +18,8 @@ import (
 	"sidegate/internal/domain"
 )
 
-// waitFlows waits for the listener's flows to be want.
-func waitFlows(t *testing.T, l *Listener, want ...Flow) {
+// waitFlows waits for the listener's flows to be want. An omitted ID matches any nonzero ID.
+func waitFlows(t *testing.T, l *Listener, want ...Flow) []Flow {
 	t.Helper()
 	if want == nil {
 		want = []Flow{}
@@ -27,8 +27,13 @@ func waitFlows(t *testing.T, l *Listener, want ...Flow) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		got := l.Flows()
-		if slices.Equal(got, want) {
-			return
+		if slices.EqualFunc(got, want, func(actual, expected Flow) bool {
+			if expected.ID == 0 {
+				expected.ID = actual.ID
+			}
+			return actual.ID != 0 && actual == expected
+		}) {
+			return got
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("flows %+v, want %+v", got, want)
@@ -75,7 +80,7 @@ func TestFlowsTCP(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		got := l.Flows()
-		if len(got) == 1 && got[0].Network == "tcp" && got[0].Destination == "origin.test:80" && got[0].Up > 0 && got[0].Down > 0 {
+		if len(got) == 1 && got[0].ClientIP == localhost.String() && got[0].Network == "tcp" && got[0].Destination == "origin.test:80" && got[0].Up > 0 && got[0].Down > 0 {
 			noSecrets(t, got, "ann", "s3cret", "private", "t0ken")
 			break
 		}
@@ -88,33 +93,47 @@ func TestFlowsTCP(t *testing.T) {
 	answer()
 	waitFlows(t, l)
 
-	socks := dialTCP(t, tcpAddr(l))
-	socksGreet(t, socks, "ann", "s3cret")
-	socks.Write(socksDomain(cmdConnect, "svc.test", 443))
-	if rep, _ := socksReply(t, socks); rep != repOK {
-		t.Fatalf("connect rep %d", rep)
+	openSOCKS := func() net.Conn {
+		t.Helper()
+		c := dialTCP(t, tcpAddr(l))
+		socksGreet(t, c, "ann", "s3cret")
+		c.Write(socksDomain(cmdConnect, "svc.test", 443))
+		if rep, _ := socksReply(t, c); rep != repOK {
+			t.Fatalf("connect rep %d", rep)
+		}
+		return c
 	}
+	socks := openSOCKS()
 	io.WriteString(socks, "ping")
 	mustRead(t, socks, "ping")
 
 	connect := dialTCP(t, tcpAddr(l))
 	io.WriteString(connect, "CONNECT svc.test:8443 HTTP/1.1\r\nHost: svc.test:8443\r\nProxy-Authorization: "+basic("ann", "s3cret")+"\r\n\r\nhello!")
 	mustRead(t, connect, "HTTP/1.1 200 Connection established\r\n\r\nhello!")
-	waitFlows(t, l,
-		Flow{Network: "tcp", Destination: "svc.test:443", Up: 4, Down: 4},
-		Flow{Network: "tcp", Destination: "svc.test:8443", Up: 6, Down: 6},
+	first := waitFlows(t, l,
+		Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:443", Up: 4, Down: 4},
+		Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:8443", Up: 6, Down: 6},
 	)
+	if first[0].ID == first[1].ID {
+		t.Fatal("two live connections share a meter ID")
+	}
 	io.WriteString(socks, "more")
 	mustRead(t, socks, "more")
 	waitFlows(t, l,
-		Flow{Network: "tcp", Destination: "svc.test:443", Up: 8, Down: 8},
-		Flow{Network: "tcp", Destination: "svc.test:8443", Up: 6, Down: 6},
+		Flow{ID: first[0].ID, ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:443", Up: 8, Down: 8},
+		first[1],
 	)
 	noSecrets(t, l.Flows(), "ann", "s3cret")
 
 	// A flow leaves the list once its connection ends.
 	socks.Close()
-	waitFlows(t, l, Flow{Network: "tcp", Destination: "svc.test:8443", Up: 6, Down: 6})
+	waitFlows(t, l, first[1])
+	replacement := openSOCKS()
+	defer replacement.Close()
+	next := waitFlows(t, l, Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:443"}, first[1])
+	if next[0].ID == first[0].ID || next[0].ID == first[1].ID {
+		t.Fatalf("replacement reused a meter ID: %+v", next)
+	}
 	l.Close()
 	if got := l.Flows(); len(got) != 0 {
 		t.Fatalf("closed listener flows %+v", got)
@@ -154,7 +173,7 @@ func TestFlowsHalfClose(t *testing.T) {
 	l := openTest(t, newLoopback().host(), forwardIngress("tcp"), "", core.dial)
 	c := dialTCP(t, tcpAddr(l))
 	io.WriteString(c, "req")
-	waitFlows(t, l, Flow{Network: "tcp", Destination: "svc.test:7000", Up: 3})
+	waitFlows(t, l, Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:7000", Up: 3})
 	// The client's half-close reaches the target, which still answers.
 	c.(*net.TCPConn).CloseWrite()
 	if got, err := io.ReadAll(c); err != nil || string(got) != "after:req" {
@@ -173,7 +192,7 @@ func TestFlowsHalfClose(t *testing.T) {
 	l = openTest(t, newLoopback().host(), forwardIngress("tcp"), "", plain)
 	c = dialTCP(t, tcpAddr(l))
 	io.WriteString(c, "req")
-	waitFlows(t, l, Flow{Network: "tcp", Destination: "svc.test:7000", Up: 3})
+	waitFlows(t, l, Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:7000", Up: 3})
 	c.(*net.TCPConn).CloseWrite()
 	// Well before the idle timeout: a pretended half-close would leave it open until then.
 	c.SetReadDeadline(time.Now().Add(time.Second))
@@ -194,7 +213,7 @@ func TestFlowsUDP(t *testing.T) {
 	if got, ok := readDatagram(t, a, 3*time.Second); !ok || string(got) != "echo:from-a" {
 		t.Fatalf("forward reply %q", got)
 	}
-	waitFlows(t, fwd, Flow{Network: "udp", Destination: "svc.test:7000", Up: 6, Down: 11})
+	waitFlows(t, fwd, Flow{ClientIP: localhost.String(), Network: "udp", Destination: "svc.test:7000", Up: 6, Down: 11})
 	fwd.Close()
 	if got := fwd.Flows(); len(got) != 0 {
 		t.Fatalf("closed forward flows %+v", got)
@@ -213,7 +232,7 @@ func TestFlowsUDP(t *testing.T) {
 		}
 	}
 	// Payloads only: the SOCKS header is neither sent upstream nor counted.
-	waitFlows(t, l, Flow{Network: "udp", Destination: "dns.test:53", Up: 8, Down: 18})
+	waitFlows(t, l, Flow{ClientIP: localhost.String(), Network: "udp", Destination: "dns.test:53", Up: 8, Down: 18})
 	noSecrets(t, l.Flows(), "ann", "s3cret")
 	control.Close()
 	waitFlows(t, l)
@@ -299,5 +318,127 @@ func TestFlowsConcurrent(t *testing.T) {
 		if got := l.Flows(); len(got) != 0 {
 			t.Fatalf("flows after handlers returned %+v", got)
 		}
+	}
+}
+
+func TestFlowEvents(t *testing.T) {
+	for _, network := range []string{"tcp", "udp"} {
+		for _, forced := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/forced=%t", network, forced), func(t *testing.T) {
+				core := newCore()
+				core.route("tcp", "svc.test:7000", echoTCP(t))
+				core.route("udp", "svc.test:7000", echoUDP(t))
+				h := newLoopback().host()
+				if !forced {
+					h.lim.udpIdle = 150 * time.Millisecond
+				}
+				l := openTest(t, h, forwardIngress(network), "", core.dial)
+				events := make(chan FlowEvent, 4)
+				l.events.SetSink(func(e FlowEvent) {
+					// Reenter the listener. A callback under its lock would deadlock.
+					l.Flows()
+					events <- e
+				})
+				next := func() FlowEvent {
+					t.Helper()
+					select {
+					case e := <-events:
+						return e
+					case <-time.After(3 * time.Second):
+						t.Fatal("missing meter event")
+					}
+					return FlowEvent{}
+				}
+				down := uint64(4)
+				if network == "tcp" {
+					c := dialTCP(t, tcpAddr(l))
+					io.WriteString(c, "ping")
+					mustRead(t, c, "ping")
+					if !forced {
+						c.Close()
+					}
+				} else {
+					c := listenUDP(t)
+					c.WriteToUDP([]byte("ping"), l.udp.LocalAddr().(*net.UDPAddr))
+					if got, ok := readDatagram(t, c, 3*time.Second); !ok || string(got) != "echo:ping" {
+						t.Fatalf("reply %q", got)
+					}
+					down = 9
+				}
+				open := next()
+				if open.Closed || open.At.IsZero() || open.Slot != "test" || open.ClientIP != localhost.String() || open.ID == 0 || open.Network != network || open.Destination != "svc.test:7000" || open.Up != 0 || open.Down != 0 {
+					t.Fatalf("open %+v", open)
+				}
+				if forced {
+					l.Close()
+				}
+				closed := next()
+				if !closed.Closed || closed.At.Before(open.At) || closed.ID != open.ID || closed.ClientIP != open.ClientIP || closed.Destination != open.Destination || closed.Network != open.Network || closed.Up != 4 || closed.Down != down {
+					t.Fatalf("close %+v", closed)
+				}
+				l.Close()
+				l.wg.Wait()
+				if len(events) > 0 {
+					t.Fatalf("duplicate terminal event %+v", <-events)
+				}
+			})
+		}
+	}
+}
+
+// The last datagram can return with an error after the writer has failed.
+type lateDatagram struct {
+	net.Conn
+	reading, closed, finish chan struct{}
+	once                    sync.Once
+}
+
+func (c *lateDatagram) Read(b []byte) (int, error) {
+	close(c.reading)
+	<-c.closed
+	<-c.finish
+	return copy(b, "reply"), io.EOF
+}
+
+func (c *lateDatagram) Write(b []byte) (int, error) {
+	<-c.reading
+	return len(b), net.ErrClosed
+}
+
+func (c *lateDatagram) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+func TestFlowEventWaitsForLastUDPRead(t *testing.T) {
+	a, b := net.Pipe()
+	defer b.Close()
+	c := &lateDatagram{Conn: a, reading: make(chan struct{}), closed: make(chan struct{}), finish: make(chan struct{})}
+	l := openTest(t, newLoopback().host(), forwardIngress("udp"), "", func(context.Context, string, string) (net.Conn, error) { return c, nil })
+	events := make(chan FlowEvent, 3)
+	l.events.SetSink(func(e FlowEvent) { events <- e })
+	client := listenUDP(t)
+	client.WriteToUDP([]byte("ping"), l.udp.LocalAddr().(*net.UDPAddr))
+	select {
+	case <-c.closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("UDP writer never closed")
+	}
+	if len(events) != 1 {
+		t.Error("terminal event before reader returned")
+	}
+	close(c.finish)
+	open := <-events
+	select {
+	case terminal := <-events:
+		if !terminal.Closed || terminal.ID != open.ID || terminal.Up != 4 || terminal.Down != 5 {
+			t.Fatalf("terminal %+v", terminal)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing terminal event")
+	}
+	l.Close()
+	if len(events) > 0 {
+		t.Fatal("duplicate terminal event")
 	}
 }

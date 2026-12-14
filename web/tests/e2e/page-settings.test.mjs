@@ -1047,8 +1047,17 @@ describe("Updates", () => {
         }
         const shortcut = page.getByRole("link", { name: /Update available/ })
         await shortcut.getByRole("img", { name: "Update to v0.2.0" }).waitFor()
+        const settingsLink = page.getByRole("link", { name: "Settings", exact: true })
+        const [sb, ub] = [await settingsLink.boundingBox(), await shortcut.boundingBox()]
+        assert.ok(sb && ub && Math.abs(ub.height - sb.height) <= 1, `update shortcut matches Settings height: ${ub?.height} vs ${sb?.height}`)
+        assert.ok(ub && ub.width > ub.height, `update shortcut is wider than its height: ${ub?.width}x${ub?.height}`)
+        if (width < 768) assert.ok(ub && ub.width >= 44 && ub.height >= 44, `update shortcut meets 44px touch target: ${ub?.width}x${ub?.height}`)
         await shortcut.click()
         await page.waitForURL(/settings#updates$/)
+        if (width >= 768) {
+          await until(async () => (await settingsLink.getAttribute("aria-current")) === "page", "Settings stays highlighted when opened via the update shortcut")
+          assert.equal(await shortcut.getAttribute("aria-current"), null, "the update shortcut never highlights as its own active page")
+        }
         await until(() => updateButton(page).evaluate((b) => b.getBoundingClientRect().bottom <= innerHeight && b.getBoundingClientRect().top > 0), "update button in view")
         assert.equal(await confirm(page).count(), 0, "the shortcut never starts an update")
       } finally {
@@ -1066,7 +1075,12 @@ describe("Updates", () => {
         for (const leave of ["Cancel", "Escape"]) {
           await updateButton(page).click()
           await confirm(page).waitFor()
-          assert.equal(await shownWords(confirm(page)), restartsCore ? "Update to v0.2.0? All clients will disconnect briefly. Cancel Update" : "Update to v0.2.0? Cancel Update")
+          assert.equal(
+            (await confirm(page).innerText()).replace(/\s+/g, " ").trim(),
+            restartsCore
+              ? "Update to v0.2.0? Updates from v0.1.0 to v0.2.0. All clients will disconnect briefly. Cancel Update"
+              : "Update to v0.2.0? Updates from v0.1.0 to v0.2.0. Cancel Update",
+          )
           assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Cancel")
           await page.keyboard.press(leave === "Cancel" ? "Enter" : "Escape")
           await confirm(page).waitFor({ state: "detached" })

@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { ago, clock, count, cutToLines, day, listed, moment, monthDay, ms, msPair, placePair, refreshWords, size, span, spanUnder, trialLeft, wearsOff, weekday } from "./format.ts"
+import { ago, clock, count, cutToLines, day, listed, moment, monthDay, ms, msPair, placePair, refreshWords, size, span, destinationHost, timeSeconds, transferRate, spanUnder, trialLeft, wearsOff, weekday } from "./format.ts"
 
 const S = 1000
 const H = 3600 * S
@@ -93,6 +93,33 @@ describe("a size", () => {
     assert.equal(size(0), "0 MB")
     assert.equal(size(40 * 1024), "0 MB")
     assert.equal(size(0.4 * 1024 ** 2), "0.4 MB")
+  })
+})
+
+describe("a live speed", () => {
+  test("says bytes a second in units of 1024, one decimal under 10 and none from 10", () => {
+    assert.equal(transferRate(0), "0 B/s")
+    assert.equal(transferRate(512.4), "512 B/s")
+    assert.equal(transferRate(84 * 1024), "84 KB/s")
+    assert.equal(transferRate(5.2 * 1024), "5.2 KB/s")
+    assert.equal(transferRate(5.2 * 1024 ** 2), "5.2 MB/s")
+    assert.equal(transferRate(1.5 * 1024 ** 3), "1.5 GB/s")
+  })
+  test("moves up a unit once rounding reaches 1024", () => {
+    assert.equal(transferRate(1023.6), "1.0 KB/s")
+    assert.equal(transferRate(1023.6 * 1024), "1.0 MB/s")
+  })
+  test("is a dash where no rate is known", () => {
+    assert.equal(transferRate(null), "—")
+    assert.equal(transferRate(-1), "—")
+    assert.equal(transferRate(Number.NaN), "—")
+  })
+  test("a destination's host drops its port, an IPv6 address its brackets", () => {
+    assert.deepEqual(["example.com:443", "192.0.2.1:443", "[2001:db8::1]:443", "[2001:db8::1]", "2001:db8::1", "example.com"].map(destinationHost),
+      ["example.com", "192.0.2.1", "2001:db8::1", "2001:db8::1", "2001:db8::1", "example.com"])
+  })
+  test("a paused sample's moment keeps its seconds, in local time", () => {
+    assert.equal(timeSeconds("2026-11-13T03:00:05Z"), "12:00:05")
   })
 })
 

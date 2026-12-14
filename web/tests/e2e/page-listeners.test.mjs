@@ -143,7 +143,7 @@ describe("LAN listeners", () => {
     seedListeners()
     const { page, close } = await open("")
     try {
-      await page.getByRole("heading", { name: "Connections", exact: true }).waitFor()
+      await board(page).waitFor()
       await chooseConnection(page, "VPN Client")
       const draft = newSlot(page)
       await draft.getByRole("textbox", { name: "Name" }).fill("Laptop")
@@ -805,7 +805,7 @@ test("an update keeping Xray warns that the daemon's LAN connections close", asy
   try {
     await page.locator("[data-slot=update-line]").getByRole("button", { name: "Update", exact: true }).click()
     const ask = page.getByRole("alertdialog", { name: "Update to v0.2.0?" })
-    await ask.getByText(/LAN proxy and port forward connections will close/).waitFor()
+    await ask.getByText(/LAN proxies and port forwards will reconnect/).waitFor()
     await ask.getByRole("button", { name: "Cancel" }).click()
     assert.equal(requests("POST", "api/update").length, 0)
   } finally {

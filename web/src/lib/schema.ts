@@ -899,14 +899,32 @@ export type UpdatePreferences = z.infer<typeof UpdatePreferences>
 export const SettingsView = Settings.extend({ ...UpdatePreferences.shape, revision: Count })
 export type SettingsView = z.infer<typeof SettingsView>
 
-/** Open flows grouped by connection, transport and destination. No per-flow routing inference. */
-export const ActivityItem = z.strictObject({
-  slot: SlotId, network: z.enum(["tcp", "udp"]), destination: z.string(), flows: Count.positive(),
-  up: Count.nullable(), down: Count.nullable(),
+/** The exit a recorded destination last took, after its balancer chose: Direct, Block or one server. */
+export const RecordingExit = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("direct") }), z.strictObject({ kind: z.literal("block") }), z.strictObject({ kind: z.literal("server"), server: LineageId }),
+])
+export type RecordingExit = z.infer<typeof RecordingExit>
+/** One connection's destination on one network, from its first new connection since Record. `hits` counts new connections, never
+ * samples; `openFlows` is null where open flows can't be told (transparent UDP, or TCP without a kernel sample); `up` and `down` are
+ * LAN bytes since the start. */
+export const RecordingItem = z.strictObject({
+  slot: SlotId, clientIP: z.string(), clientName: z.string(), network: z.enum(["tcp", "udp"]), destination: z.string().min(1), originalDestination: z.string(), protocol: z.string(),
+  lastRule: RuleId.nullable(), lastExit: RecordingExit.nullable(), firstSeenAt: Time, lastSeenAt: Time, hits: Count.positive(),
+  openFlows: Count.nullable(), up: Count.nullable(), down: Count.nullable(),
 })
-export type ActivityItem = z.infer<typeof ActivityItem>
-export const ActivityView = z.strictObject({ tcpAvailable: z.boolean(), total: Count, items: z.array(ActivityItem) })
-export type ActivityView = z.infer<typeof ActivityView>
+export type RecordingItem = z.infer<typeof RecordingItem>
+/** The gateway's one recording as this tab sees it: `busy` while another tab owns one, which this tab never reads. */
+export const RecordingView = z.strictObject({
+  state: z.enum(["idle", "recording", "stopped", "busy"]), generation: z.string(), scope: z.union([z.literal(""), SlotId]),
+  startedAt: Time.nullable(), stoppedAt: Time.nullable(), expiresAt: Time.nullable(),
+  tcpAvailable: z.boolean(), tcpDestroyAvailable: z.boolean(), interrupted: z.boolean(), capped: z.boolean(), dropped: Count, limit: Count, items: z.array(RecordingItem),
+})
+export type RecordingView = z.infer<typeof RecordingView>
+
+/** What one Close active sessions closed on a connection: a VPN Client's or UniFi OS's TCP sockets closed and skipped, whether the
+ * gateway can close them at all, and whether its UDP inbound was cycled; a LAN listener's accepted connections and UDP peers. */
+export const CloseFlowsView = z.strictObject({ tcpClosed: Count, tcpSkipped: Count, tcpSupported: z.boolean(), udpReset: z.boolean(), lanClosed: Count })
+export type CloseFlowsView = z.infer<typeof CloseFlowsView>
 
 /** One process as api/resources samples it. `cpuPercent` is of the whole host since the read before, null on a process's first
  * read; each figure is null where the gateway doesn't say it. */

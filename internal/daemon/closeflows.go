@@ -1,9 +1,15 @@
 package daemon
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/netip"
 	"slices"
 
 	"sidegate/internal/domain"
+	gateway "sidegate/internal/runtime"
 )
 
 // closesFlows says what each reason does to a slot's open connections. A move forced on the slot or
@@ -95,4 +101,62 @@ func (s *durableState) pendingOf(route domain.RouteKey) *domain.Switch {
 		return &p
 	}
 	return nil
+}
+
+type CloseFlowsView struct {
+	TCPClosed    int  `json:"tcpClosed"`
+	TCPSkipped   int  `json:"tcpSkipped"`
+	TCPSupported bool `json:"tcpSupported"`
+	UDPReset     bool `json:"udpReset"`
+	LANClosed    int  `json:"lanClosed"`
+}
+
+// Only an empty object means the whole slot. Read the key explicitly so
+// duplicate, misspelled or null client fields cannot change the target.
+func closeTarget(body []byte) (netip.Addr, *Answer) {
+	var zero netip.Addr
+	d := json.NewDecoder(bytes.NewReader(body))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') || !json.Valid(body) {
+		return zero, malformed()
+	}
+	if !d.More() {
+		return zero, nil
+	}
+	key, err := d.Token()
+	var text string
+	if err != nil || key != "clientIP" || d.Decode(&text) != nil || text == "" || d.More() {
+		return zero, malformed()
+	}
+	ip, err := netip.ParseAddr(text)
+	if err != nil || !ip.Is4() || ip.IsUnspecified() || ip.IsLoopback() || ip.String() != text {
+		return zero, badQuery("Use the client's IPv4 address.")
+	}
+	return ip, nil
+}
+
+// Closing live sessions has no durable command, receipt or recorder state.
+func (w *web) closeFlows(req *http.Request, body []byte) (any, *Answer) {
+	ip, refused := closeTarget(body)
+	if refused != nil {
+		return nil, refused
+	}
+	slot := domain.SlotID(req.PathValue("id"))
+	if slot == hostSlotID && ip.IsValid() {
+		return nil, badQuery("UniFi OS traffic has no LAN client.")
+	}
+	if !slices.ContainsFunc(w.app.Snapshot().Slots, func(v SlotView) bool { return v.ID == slot }) {
+		return nil, webRefusal(http.StatusNotFound, string(KindNotFound), RefusedSlotGone, "That slot is gone.")
+	}
+	worker := w.app.recordings.worker
+	if worker == nil {
+		return nil, unavailable()
+	}
+	report, err := worker.CloseSlotFlows(req.Context(), slot, ip)
+	if errors.Is(err, gateway.ErrInvalidClientTarget) {
+		return nil, badQuery("UniFi OS traffic has no LAN client.")
+	}
+	if err != nil {
+		return nil, unavailable()
+	}
+	return CloseFlowsView(report), nil
 }

@@ -277,11 +277,9 @@ func wireSamples(t *testing.T) map[string]any {
 	storage := StorageResources{StateDBBytes: 5_749_728, MetricsDBBytes: 1_922_136, DataDirBytes: 81_920_000, DiskFreeBytes: &free}
 	samples["ResourcesView.running"] = ResourcesView{Daemon: ProcessResources{Running: true, CPUPercent: &cpu, RSSBytes: &rss, UptimeSeconds: &uptime},
 		Core: ProcessResources{Running: true, CPUPercent: &coreCPU, RSSBytes: &coreRSS, UptimeSeconds: &uptime}, Host: HostResources{CPUs: 4, MemTotalBytes: &mem}, Storage: storage}
-	upload, download := uint64(123), uint64(456)
-	samples["ActivityView.open"] = ActivityView{TCPAvailable: true, Total: 2, Items: []ActivityItem{
-		{Slot: "serving", Network: "tcp", Destination: "192.0.2.5:443", Flows: 2, Up: &upload, Down: &download},
-		{Slot: "proxy", Network: "udp", Destination: "example.org:443", Flows: 1},
-	}}
+	samples["RecordingView.idle"] = emptyRecording("idle")
+	samples["RecordingView.active"] = recordingSample(at)
+	samples["CloseFlowsView"] = CloseFlowsView{TCPClosed: 3, TCPSkipped: 1, TCPSupported: true}
 	samples["ResourcesView.first"] = ResourcesView{Daemon: ProcessResources{Running: true}, Host: HostResources{CPUs: 1}, Storage: StorageResources{DataDirBytes: 4096}}
 	release := "0123456789ab"
 	noStart, unreachable, message := ReasonNoStart, CheckUnreachable, "the update didn't start"
@@ -719,4 +717,28 @@ func TestStateCodecRoundTrips(t *testing.T) {
 	if err := decodeSwitch(encoded, &back); err != nil || !back.AllowUntil.Equal(t0) || back.From != sw.From || back.To != sw.To {
 		t.Errorf("switch came back %+v, %v", back, err)
 	}
+}
+
+// recordingSample uses the session's event and sample handling. The old TCP
+// socket shares the new connection's address but contributes no open flow.
+func recordingSample(at time.Time) RecordingView {
+	q := &gateway.RecordingQueue{Events: make(chan gateway.RecordingEvent, 8)}
+	s := &recordingSession{RecordingView: emptyRecording("recording"), queue: q, rows: map[recordingKey]*recordingRow{},
+		names:  map[string]string{"192.168.1.23": "Living room TV"},
+		meters: map[uint64]recordingMeter{}, lanNames: map[lanKey]map[string]*recordingRow{}, pendingLAN: map[lanKey]gateway.RecordingEvent{}}
+	s.TCPDestroyAvailable = true
+	s.Generation, s.Scope, s.StartedAt, s.ExpiresAt = "QZKPRHBGVXW4BTJ6", "", &at, ptrTo(at.Add(recordingDuration))
+	old := gateway.Flow{Identity: "tcp:old", Slot: "serving", Network: "tcp", Destination: "203.0.113.5:443"}
+	s.baseline(&activityRead{sampledAt: at, tcp: true, flows: []gateway.Flow{old}})
+	s.event(gateway.RecordingEvent{Slot: "proxy", LAN: true, MeterID: 7, ClientIP: "192.168.1.42", Network: "tcp", Destination: "files.example:443", At: at.Add(time.Second)})
+	s.event(gateway.RecordingEvent{Slot: "serving", ClientIP: "192.168.1.23", Network: "tcp", Destination: "video.example:443", OriginalDestination: "203.0.113.5:443",
+		Protocol: "tls", Rule: "media", OutboundTag: "o.a.5f2c", At: at.Add(2 * time.Second)})
+	s.event(gateway.RecordingEvent{Slot: "serving", Network: "udp", Destination: "198.51.100.53:53", OutboundTag: "direct.2000", At: at.Add(3 * time.Second)})
+	up, down := uint64(1200), uint64(48000)
+	s.reconcile(&activityRead{sampledAt: at.Add(4 * time.Second), tcp: true, flows: []gateway.Flow{
+		old,
+		{Identity: "tcp:new", Slot: "serving", Network: "tcp", Destination: "203.0.113.5:443"},
+		{Identity: "lan:proxy:7", MeterID: 7, Slot: "proxy", Network: "tcp", Destination: "files.example:443", Up: &up, Down: &down},
+	}})
+	return s.snapshot()
 }

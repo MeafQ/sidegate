@@ -3,7 +3,7 @@ import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react
 import { z } from "zod"
 import { ApiError, api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
 import { keys, refreshChanged } from "@/lib/keys"
-import { ActivityView, AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ResourcesView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
+import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ResourcesView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, disconnected since the feed first failed, or signed out once a
  * failed feed's session check answered 401 or 403. A disconnected or signed-out page is connected again once the feed is back
@@ -166,16 +166,6 @@ export const RESOURCES_POLL_MS = 5_000
 export const resourcesRead = queryOptions({
   ...READ, queryKey: keys.resources, queryFn: ({ signal }) => read(ResourcesView, "api/resources", signal),
   refetchInterval: () => (document.hidden ? false : RESOURCES_POLL_MS), refetchIntervalInBackground: false,
-})
-/** Only the open inspector owns these reads. Forget both the sample and the inspected address on unmount. */
-export const activityRead = (slot: string) => queryOptions({
-  ...READ, queryKey: keys.activity(slot), gcTime: 0, staleTime: 0,
-  queryFn: ({ signal }) => read(ActivityView, slot ? `api/activity?slot=${encodeURIComponent(slot)}` : "api/activity", signal),
-  refetchInterval: () => document.hidden ? false : 3_000, refetchIntervalInBackground: false,
-})
-export const activityMatch = (host: string, revision: number) => queryOptions({
-  ...READ, queryKey: keys.activityMatch(host, revision), gcTime: 0,
-  queryFn: ({ signal }) => api.match({ query: host }, signal),
 })
 export const switchesRead = queryOptions({ ...READ, queryKey: keys.switches, queryFn: ({ signal }) => read(z.array(SwitchEvent), "api/switches", signal) })
 export const analyticsRead = (q: AnalyticsQuery, enabled = true) =>

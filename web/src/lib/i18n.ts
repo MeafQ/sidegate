@@ -67,6 +67,11 @@ export function t(key: MessageKey, params?: Record<string, string | number>): st
   return interpolate(MESSAGES[current][key], params)
 }
 
+/** Raw message template for the active locale, used when placeholders render as React nodes (e.g. inline emphasized facts). */
+export function tRaw(key: MessageKey): string {
+  return MESSAGES[current][key]
+}
+
 export function tp(key: PluralKey, n: number, params?: Record<string, string | number>): string {
   const values = { n, ...params }
   if (current === "ru") {

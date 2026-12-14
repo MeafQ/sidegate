@@ -31,7 +31,9 @@
 </div>
 
 > [!NOTE]
-> **Beta (`0.x`):** Tested on UniFi Cloud Gateway Ultra (UniFi OS 6.0.4, Network 11.0.99). Other ARM64 UniFi OS gateways use the same stack but haven't been tested. Expect breaking changes before `1.0`.
+> **Beta (`0.x`)** · Sidegate targets ARM64 UniFi OS Cloud Gateways with the local Network app and the required WireGuard and Netfilter kernel extensions. We tested the UCG Ultra (UniFi OS 6.0.4, Network 11.0.99). The UCG Max and UCG Fiber share the same stack and remain untested.
+>
+> Older models running Linux 4.19, including the UDM Pro, lack required kernel extensions. Standalone UXG gateways lack the local UniFi OS services Sidegate needs. Run `sidegate check` or use the installer's preflight to verify your console and firmware. Expect breaking changes before `1.0`.
 
 ---
 
@@ -107,11 +109,11 @@ Import subscription URLs or paste server links directly. Subscriptions refresh o
 
 ---
 
-### Live traffic
+### Traffic
 
-On the gateway's Dashboard, open **Live traffic** beside **Add connection**. Filter by connection or search for a destination. Expand a row to see the current exit or test the destination against the current route. An IP test can differ from the original decision when Xray recognized a hostname.
+Open **Traffic** from the sidebar and press **Record** (use **Close connections** to force already-open apps to reconnect). For up to 10 minutes, the gateway records new connections by LAN client, destination, and exit, including short-lived ones that close before you look, with sniffed domain names, hits, and LAN proxy bytes. Inspect any server exit in place or open a split route's rule breakdown with the matched rule highlighted (with a link to the route tester when needed). Filter by client or connection, search, sort, copy a destination, then **Stop** to freeze the list or **Clear** to start over. Recordings stay in the gateway's memory, belong to the browser tab that started them, and nothing is collected while not recording.
 
-VPN Clients and UniFi OS show established TCP connections. LAN proxies and forwards also show UDP. The byte counts cover only open flows. Sidegate keeps no destination history.
+VPN Clients and UniFi OS show established TCP connections. LAN proxies and forwards also show UDP. Speed and byte counts cover only open flows. Sidegate keeps no destination history.
 
 ### Events
 

@@ -993,3 +993,29 @@ func TestViewAndEventShapes(t *testing.T) {
 		t.Fatalf("event: %+v", events[0])
 	}
 }
+
+func TestTargetsOfReadableIDs(t *testing.T) {
+	got := targetsOf(defaultProbeTargets)
+	want := []domain.TargetID{"gstatic.com", "cp.cloudflare.com", "apple.com", "google.com"}
+	if len(got) != len(want) {
+		t.Fatalf("len=%d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].ID != want[i] {
+			t.Fatalf("target[%d].ID = %q, want %q", i, got[i].ID, want[i])
+		}
+	}
+
+	custom := targetsOf([]TargetSpec{
+		{URL: "https://WWW.Example.com./check", Status: 204},
+		{URL: "https://example.com/other", Status: 204},
+		{URL: "not a url ://", Status: 200},
+		{URL: "/relative-only", Status: 200},
+	})
+	wantCustom := []domain.TargetID{"example.com", "example.com#2", "t3", "t4"}
+	for i := range wantCustom {
+		if custom[i].ID != wantCustom[i] {
+			t.Fatalf("custom[%d].ID = %q, want %q", i, custom[i].ID, wantCustom[i])
+		}
+	}
+}

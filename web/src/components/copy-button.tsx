@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
-import { CheckIcon } from "lucide-react"
+import { CheckIcon, CopyIcon } from "lucide-react"
 import { Tip } from "@/components/card"
 import { Button } from "@/components/ui/button"
 import { t } from "@/lib/i18n"
@@ -27,6 +27,29 @@ function useCopy(text: string, field: RefObject<HTMLElement | null>) {
   }
   const feedback = said === "copied" ? t("copy.copied") : said === "failed" ? t("copy.failed") : ""
   return { copy, copied: said === "copied", feedback }
+}
+
+/** Compact icon-only copy action immediately beside a selectable value: always visible in quiet muted ink (lifting on hover/focus),
+ * switching to a green check for 1.5 s on copy. */
+export function CopyIconButton({ text, label, field, className }: { text: string; label: string; field: RefObject<HTMLElement | null>; className?: string }) {
+  const { copy, copied, feedback } = useCopy(text, field)
+  return (
+    <>
+      <Tip lines={[{ words: feedback || t("copy.copy") }]}>
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          aria-label={label}
+          onClick={() => void copy()}
+          className={cn("text-muted-foreground hover:text-foreground -my-1 size-6 shrink-0", className)}
+        >
+          {copied ? <CheckIcon className="text-success size-3.5" /> : <CopyIcon className="size-3.5" />}
+        </Button>
+      </Tip>
+      <span role="status" className="sr-only">{feedback}</span>
+    </>
+  )
 }
 
 /** The listening address is its own copy action. Keep its dimensions during feedback. */

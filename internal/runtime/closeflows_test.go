@@ -32,7 +32,7 @@ func closeRig(t *testing.T) (*Worker, func() []string) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", tools+string(os.PathListSeparator)+os.Getenv("PATH"))
-	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir(), CloseFlows: func(pid int, mark uint32) (int, error) {
+	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir(), CloseFlows: func(_ context.Context, pid int, mark uint32) (int, error) {
 		note(fmt.Sprintf("destroy %d %d", pid, mark))
 		return 1, nil
 	}})
@@ -121,6 +121,34 @@ func TestAClosePointsOnlyAtTheOperationsSlotAfterItsOverrideReadsBack(t *testing
 	plan, cp = closePlan(t, w, target)
 	if steps, _ := w.closeFlows(ctx, viewOn(w, landed), plan, cp, have); len(steps) != 1 || len(log()) != 2*len(want) {
 		t.Fatalf("a new operation closed %v", log())
+	}
+}
+
+// A later operation on the same slot still needs its own UDP reset, even
+// when its first TCP attempt is shared with the earlier operation's retry.
+func TestOverlappingFlowClosesKeepSeparateProgress(t *testing.T) {
+	w, log := closeRig(t)
+	target := workerTarget(workerSlot("slot1", 1), domain.Direct(), Passage{})
+	target.CloseFlows = "first"
+	landed := onCore(map[domain.SlotID]domain.Selection{"slot1": domain.Direct()})
+	attempts := 0
+	w.destroyFlows = func(context.Context, int, uint32) (int, error) {
+		attempts++
+		return 0, context.DeadlineExceeded
+	}
+	for pass := 1; pass <= 4; pass++ {
+		if pass == 2 {
+			target.CloseOps = []domain.EventID{"first", "second"}
+		}
+		plan, cp := closePlan(t, w, target)
+		steps, errs := w.closeFlows(t.Context(), viewOn(w, landed), plan, cp, upLinks(1))
+		if attempts != pass || len(steps) != 1 || len(errs) != 1 || len(log()) != 2*min(pass, 2) {
+			t.Fatalf("pass %d: attempts %d, steps %v, errors %v, UDP %v", pass, attempts, steps, errs, log())
+		}
+		want := []domain.EventID{"first", "second"}[:max(0, pass-2)]
+		if got := w.spentCloses("slot1"); !slices.Equal(got, want) {
+			t.Fatalf("pass %d spent %v, want %v", pass, got, want)
+		}
 	}
 }
 

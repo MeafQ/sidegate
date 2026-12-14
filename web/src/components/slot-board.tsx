@@ -4,15 +4,14 @@ import { Link, useLocation } from "react-router"
 import { ChevronsUpDownIcon, FileQuestionIcon, PlusIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState, ReadFailed, firstControl, Toolbar, useRead, useRecovered } from "@/components/page"
 import { showTile } from "@/components/nav"
 import { LinkWords, TextLink } from "@/components/card"
+import { EntityIcon } from "@/components/entity"
 import { FaultIcon, Pending, RatingMark } from "@/components/status"
 import { NewGatewayDialog } from "@/components/gateway"
 import { ListenerDialog, type ListenerKind } from "@/components/listener-form"
-import { LiveTraffic } from "@/components/live-traffic"
 import { ListenerTile } from "@/components/listener-tile"
 import { AddConnection, AddConnectionLabel, NewClientDialog, type Adding } from "@/components/slot-add"
 import { GatewayTile, OccupiedTile, SlotTile } from "@/components/slot-tiles"
@@ -48,14 +47,9 @@ function OfflineSummary({ failed, onShow }: { failed: readonly SlotView[]; onSho
   )
 }
 
-/** The board's heading and Add connection, on one line over the grid. */
-function Heading({ children }: { children: ReactNode }) {
-  return (
-    <Toolbar className="justify-between">
-      <h2 className="min-w-0 font-medium">{t("connections.title")}</h2>
-      {children}
-    </Toolbar>
-  )
+/** Add connection over the grid. */
+function Actions({ children }: { children: ReactNode }) {
+  return <Toolbar className="justify-end">{children}</Toolbar>
 }
 
 type Opening = { kind: Exclude<Adding, ListenerKind>; slot: null } | { kind: ListenerKind; slot: Listener | null }
@@ -66,6 +60,19 @@ const headings = {
   proxy: "connections.proxies",
   forward: "connections.forwards",
 } as const
+
+/** Tinted header bar, icon badge, and heading ink per connection category: color stays in the panel header so tile cards rest on neutral ground. */
+const CATEGORY_STYLE = {
+  gateway: { bar: "bg-kind-gateway/[0.08] border-b-kind-gateway/20 dark:bg-kind-gateway/10 dark:border-b-kind-gateway/20", badge: "bg-kind-gateway/15 text-kind-gateway", title: "text-kind-gateway-ink" },
+  proxy: { bar: "bg-kind-proxy/[0.08] border-b-kind-proxy/20 dark:bg-kind-proxy/10 dark:border-b-kind-proxy/20", badge: "bg-kind-proxy/15 text-kind-proxy", title: "text-kind-proxy-ink" },
+  forward: { bar: "bg-kind-forward/[0.08] border-b-kind-forward/20 dark:bg-kind-forward/10 dark:border-b-kind-forward/20", badge: "bg-kind-forward/15 text-kind-forward", title: "text-kind-forward-ink" },
+  vpnClient: { bar: "bg-kind-vpn/[0.08] border-b-kind-vpn/20 dark:bg-kind-vpn/10 dark:border-b-kind-vpn/20", badge: "bg-kind-vpn/15 text-kind-vpn", title: "text-kind-vpn-ink" },
+} as const
+
+/** Horizontal chrome per framed category panel (2px borders + 16px p-2) and inner gap (8px gap-2), used as flex-basis so tiles
+ * inside a 1-column panel and a multi-column panel on the same row share the exact same width. */
+const PANEL_CHROME_PX = 18
+const TILE_GAP_PX = 8
 
 /** Read the grid's actual tracks so the tab order follows the layout, including at larger text sizes.
  * The spanning blocks live in a subgrid so they can't add implicit tracks when the board narrows. */
@@ -139,38 +146,59 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
       {offline.length > 0 && <OfflineSummary failed={offline} onShow={showTile} />}
       {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
       <div className="flex flex-col gap-2">
-        <Heading>
-          <div className="flex items-center gap-2">
-            {data.slots.length > 0 && <LiveTraffic view={data} />}
-            <AddConnection ref={add} view={data} onDialog={(kind) => setOpening({ kind, slot: null })} />
-          </div>
-        </Heading>
+        <Actions>
+          <AddConnection ref={add} view={data} onDialog={(kind) => setOpening({ kind, slot: null })} />
+        </Actions>
         {children || (
           <section ref={grid} data-slot="connections" className={BOARD_GRID} aria-label={t("connections.title")}>
-            <div className="col-span-full grid grid-cols-subgrid items-start gap-y-4">
-              {boardRows(columns, counts).flatMap((row) => row.map((kind, index) => {
-                const title = `connections-${kind}`
-                const span = `span ${Math.min(columns, counts[kind])}`
+            <div className="col-span-full flex flex-col gap-3">
+              {boardRows(columns, counts).map((row) => {
+                const used = row.reduce((sum, kind) => sum + Math.min(columns, counts[kind]), 0)
+                const missing = Math.max(0, columns - used)
                 return (
-                  <div key={kind} className="grid min-w-0 grid-cols-subgrid gap-y-2" style={{ gridColumn: index === 0 ? `1 / ${span}` : span }}>
-                    <div className="col-span-full flex items-center gap-3">
-                      <h3 id={title} className="font-medium">{t(headings[kind])}</h3>
-                      <Separator className="min-w-0 flex-1" />
-                    </div>
-                    <ul aria-labelledby={title} className="col-span-full grid grid-cols-subgrid items-start gap-y-2">
-                      {kind === "gateway" && gateway && <li className={BOARD_ITEM}><GatewayTile gateway={gateway} view={data} servers={servers} list={list} /></li>}
-                      {kind === "vpnClient" && board.boxes.map((box) => box.kind === "slot"
-                        ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>
-                        : box.kind === "foreign" ? <li key={box.id} className={BOARD_ITEM}><OccupiedTile name={box.name} trouble={box.trouble} /></li> : null)}
-                      {(kind === "proxy" || kind === "forward") && lan[kind].map((slot) => (
-                        <li key={slot.id} className={BOARD_ITEM}>
-                          <ListenerTile slot={slot} view={data} servers={servers} list={list} onSettings={() => setOpening({ kind, slot })} />
-                        </li>
-                      ))}
-                    </ul>
+                  <div key={row.join("-")} className="flex items-start gap-3">
+                    {row.map((kind) => {
+                      const title = `connections-${kind}`
+                      const span = Math.min(columns, counts[kind])
+                      const style = CATEGORY_STYLE[kind]
+                      return (
+                        <div
+                          key={kind}
+                          data-slot="category-panel"
+                          data-kind={kind}
+                          style={{ flex: `${span} 1 ${(span - 1) * TILE_GAP_PX + PANEL_CHROME_PX}px` }}
+                          className="bg-muted/20 dark:bg-card/35 min-w-0 overflow-hidden rounded-xl border"
+                        >
+                          <div className={cn("flex items-center gap-2 border-b px-3 py-2", style.bar)}>
+                            <span className={cn("inline-flex size-5.5 shrink-0 items-center justify-center rounded-md", style.badge)}>
+                              <EntityIcon kind={kind} className="size-3.5" />
+                            </span>
+                            <h3 id={title} className={cn("truncate text-xs font-semibold", style.title)}>{t(headings[kind])}</h3>
+                          </div>
+                          <ul
+                            aria-labelledby={title}
+                            style={{ gridTemplateColumns: `repeat(${span}, minmax(0, 1fr))` }}
+                            className={cn("grid gap-2 p-2", kind === "vpnClient" ? "items-stretch" : "items-start")}
+                          >
+                            {kind === "gateway" && gateway && <li className={BOARD_ITEM}><GatewayTile gateway={gateway} view={data} servers={servers} list={list} /></li>}
+                            {kind === "vpnClient" && board.boxes.map((box) => box.kind === "slot"
+                              ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>
+                              : box.kind === "foreign" ? <li key={box.id} className={BOARD_ITEM}><OccupiedTile name={box.name} trouble={box.trouble} /></li> : null)}
+                            {(kind === "proxy" || kind === "forward") && lan[kind].map((slot) => (
+                              <li key={slot.id} className={BOARD_ITEM}>
+                                <ListenerTile slot={slot} view={data} servers={servers} list={list} onSettings={() => setOpening({ kind, slot })} />
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )
+                    })}
+                    {Array.from({ length: missing }, (_, i) => (
+                      <div key={`pad-${i}`} aria-hidden style={{ flex: `1 1 ${PANEL_CHROME_PX}px` }} />
+                    ))}
                   </div>
                 )
-              }))}
+              })}
             </div>
           </section>
         )}
@@ -189,9 +217,9 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
 export function BoardWaiting() {
   return (
     <div className="flex flex-col gap-2">
-      <Heading>
+      <Actions>
         <Button disabled><PlusIcon /><AddConnectionLabel /></Button>
-      </Heading>
+      </Actions>
       <div data-slot="connections" className={BOARD_GRID} aria-label={t("connections.title")}>
         {["w-20", "w-14"].map((width) => (
           <Card key={width} size="sm" className={cn("min-w-0", TILE_CARD)}>

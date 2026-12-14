@@ -395,6 +395,34 @@ func TestRoutedSlotIsRetained(t *testing.T) {
 	}
 }
 
+func TestMalformedInventoryNeverAuthorizesDeletion(t *testing.T) {
+	for _, path := range []string{"/rest/networkconf", "/rest/routing", "/object-oriented-network-configs", "/trafficroutes"} {
+		for _, bad := range []string{"null", "[null]", "[] []", "[] garbage"} {
+			t.Run(path+"/"+bad, func(t *testing.T) {
+				c, app := setup(t)
+				want := bind(t, c, testWant("slot-a", "A", 1))[0]
+				writes := app.writes
+				app.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+					if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, path) {
+						return false
+					}
+					if strings.HasPrefix(path, "/rest/") {
+						data, rest, _ := strings.Cut(bad, " ")
+						fmt.Fprintf(w, `{"meta":{"rc":"ok"},"data":%s} %s`, data, rest)
+					} else {
+						fmt.Fprint(w, bad)
+					}
+					return true
+				}
+				report, err := c.Reconcile(t.Context(), nil)
+				if !isKind(err, Schema) || len(report.Removed) != 0 || app.network(want.Bound) == nil || app.writes != writes {
+					t.Fatalf("want Schema and no writes, got %+v, %v, writes=%d", report, err, app.writes-writes)
+				}
+			})
+		}
+	}
+}
+
 func TestUnreadableRoutesKeepTheClient(t *testing.T) {
 	c, app := setup(t)
 	wants := bind(t, c, testWant("slot-a", "A", 1))

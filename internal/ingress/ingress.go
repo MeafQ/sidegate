@@ -62,6 +62,8 @@ var defaultLimits = limits{
 
 // Listener serves one slot until Close.
 type Listener struct {
+	slot   domain.SlotID
+	events *FlowEvents
 	in     domain.Ingress
 	h      host
 	dial   Dial
@@ -83,7 +85,7 @@ type Listener struct {
 
 	mu     sync.Mutex
 	closed bool
-	open   map[io.Closer]struct{}
+	open   map[io.Closer]*session
 	wg     sync.WaitGroup
 	failed atomic.Bool
 	once   sync.Once
@@ -92,17 +94,17 @@ type Listener struct {
 // Open binds the slot's socket on its LAN bridge and starts serving. A missing
 // bridge or address fails with ErrInterfaceDown; a taken port wraps the bind
 // error, so errors.Is(err, syscall.EADDRINUSE) holds.
-func Open(in domain.Ingress, password domain.Secret, dial Dial) (*Listener, error) {
-	return open(in, password, dial, system)
+func (e *FlowEvents) Open(slot domain.SlotID, in domain.Ingress, password domain.Secret, dial Dial) (*Listener, error) {
+	return e.open(slot, in, password, dial, system)
 }
 
-func open(in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listener, error) {
+func (e *FlowEvents) open(slot domain.SlotID, in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listener, error) {
 	if h.strict {
 		if err := in.Validate(); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
 	}
-	l := &Listener{in: in, h: h, dial: dial, open: map[io.Closer]struct{}{}, sem: make(chan struct{}, h.lim.conns)}
+	l := &Listener{slot: slot, events: e, in: in, h: h, dial: dial, open: map[io.Closer]*session{}, sem: make(chan struct{}, h.lim.conns)}
 	if err := l.configure(password); err != nil {
 		return nil, err
 	}
@@ -133,7 +135,7 @@ func open(in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listen
 			}
 			return nil, err
 		}
-		l.flows = &udpTable{l: l, ctx: l.ctx, max: h.lim.udpPeers, flows: map[string]*udpFlow{}, deliver: func(f *udpFlow, b []byte) {
+		l.flows = &udpTable{l: l, max: h.lim.udpPeers, flows: map[string]*udpFlow{}, deliver: func(f *udpFlow, b []byte) {
 			l.udp.WriteToUDPAddrPort(b, f.peer)
 		}}
 	}
@@ -256,37 +258,127 @@ func (l *Listener) spawn(f func()) bool {
 	return true
 }
 
-// track registers c for Close. It is false, and c is closed, once the listener is.
-func (l *Listener) track(c io.Closer) bool {
+// One accepted connection owns all its dials, including every target of a
+// SOCKS UDP association. Each UDP forward peer has its own session instead.
+type session struct {
+	peer    netip.Addr
+	control net.Conn
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+func (l *Listener) newSession(peer netip.Addr, control net.Conn) *session {
+	ctx, cancel := context.WithCancel(l.ctx)
+	return &session{peer: peer.Unmap(), control: control, ctx: ctx, cancel: cancel}
+}
+
+// CloseClient ends just this peer's sessions, keeping both listeners bound.
+func (l *Listener) CloseClient(ip netip.Addr) int {
+	if !ip.IsValid() {
+		return 0
+	}
+	return l.closeSessions(ip.Unmap())
+}
+
+// CloseSessions ends every current session. Count each accepted TCP
+// connection (including a SOCKS association) and each forward UDP peer once.
+func (l *Listener) CloseSessions() int { return l.closeSessions(netip.Addr{}) }
+
+func (l *Listener) closeSessions(ip netip.Addr) int {
 	l.mu.Lock()
 	if l.closed {
+		l.mu.Unlock()
+		return 0
+	}
+	var closing []io.Closer
+	n := 0
+	for c, s := range l.open {
+		if ip.IsValid() && s.peer != ip {
+			continue
+		}
+		delete(l.open, c)
+		closing = append(closing, c)
+		if c == s.control {
+			s.cancel()
+			n++
+		}
+	}
+	if l.flows != nil {
+		for key, f := range l.flows.flows {
+			if !ip.IsValid() || f.owner.peer == ip {
+				l.flows.removeLocked(key, f)
+				n++
+			}
+		}
+	}
+	l.mu.Unlock()
+	for _, c := range closing {
+		c.Close()
+	}
+	return n
+}
+
+func (l *Listener) owner(c net.Conn) *session {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.open[c]
+}
+
+// A dial or UDP bind can finish after a close has detached the session.
+// Check under the same lock so a late result cannot reopen it.
+func (l *Listener) track(c io.Closer, s *session) bool {
+	l.mu.Lock()
+	if l.closed || s == nil || s.ctx.Err() != nil {
 		l.mu.Unlock()
 		c.Close()
 		return false
 	}
-	l.open[c] = struct{}{}
-	l.mu.Unlock()
+	l.open[c] = s
+	l.unlockFlow(c, false, nil)
 	return true
 }
 
 func (l *Listener) release(c io.Closer) {
-	l.mu.Lock()
-	delete(l.open, c)
-	l.mu.Unlock()
+	l.untrack(c, nil)
 	c.Close()
 }
 
-func (l *Listener) permit(a net.Addr) bool {
-	var ip netip.Addr
-	switch a := a.(type) {
-	case *net.TCPAddr:
-		ip = a.AddrPort().Addr()
-	case *net.UDPAddr:
-		ip = a.AddrPort().Addr()
-	default:
-		return false
+func (l *Listener) untrack(c io.Closer, readDone <-chan struct{}) {
+	l.mu.Lock()
+	if s := l.open[c]; s != nil && s.control == c {
+		s.cancel()
 	}
-	return l.permitIP(ip)
+	delete(l.open, c)
+	l.unlockFlow(c, true, readDone)
+}
+
+// Only the handler releases a meter. Close unblocks I/O but leaves final
+// accounting to that handler, even after it has taken the open map away.
+func (l *Listener) unlockFlow(c io.Closer, closed bool, readDone <-chan struct{}) {
+	sink := l.events.sink.Load()
+	if sink != nil {
+		if m, ok := c.(*meter); ok {
+			event := FlowEvent{Flow: m.snapshot(), Slot: l.slot, At: time.Now().UTC(), Closed: closed}
+			l.mu.Unlock()
+			if readDone != nil {
+				// The UDP writer has finished. Its reader can still return one
+				// last datagram, even with an error from the socket close.
+				<-readDone
+				event.Down = m.down.Load()
+				event.At = time.Now().UTC()
+			}
+			(*sink)(event)
+			return
+		}
+	}
+	l.mu.Unlock()
+}
+
+func tcpPeer(c net.Conn) netip.Addr {
+	if a, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+		return a.AddrPort().Addr().Unmap()
+	}
+	return netip.Addr{}
 }
 
 func (l *Listener) permitIP(ip netip.Addr) bool {
@@ -321,7 +413,8 @@ func (l *Listener) acceptLoop(serve func(net.Conn)) {
 			return
 		}
 		// The source is checked before a byte of any protocol is read.
-		if !l.permit(c.RemoteAddr()) {
+		peer := tcpPeer(c)
+		if !l.permitIP(peer) {
 			c.Close()
 			continue
 		}
@@ -331,7 +424,7 @@ func (l *Listener) acceptLoop(serve func(net.Conn)) {
 			c.Close()
 			continue
 		}
-		if !l.track(c) {
+		if !l.track(c, l.newSession(peer, c)) {
 			<-l.sem
 			continue
 		}
@@ -356,14 +449,17 @@ func transient(err error) bool {
 }
 
 // dialTCP dials through the core and tracks the result. Callers release it.
-func (l *Listener) dialTCP(address string) (net.Conn, error) {
-	return l.dialTracked(l.ctx, "tcp", address)
+func (l *Listener) dialTCP(address string, client net.Conn) (net.Conn, error) {
+	return l.dialTracked(l.owner(client), "tcp", address)
 }
 
-// dialTracked dials through the core within ctx and tracks the result, metered
+// dialTracked dials through the core within the session and tracks the result, metered
 // as a Flow. Callers release it.
-func (l *Listener) dialTracked(ctx context.Context, network, address string) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, l.h.lim.dial)
+func (l *Listener) dialTracked(s *session, network, address string) (net.Conn, error) {
+	if s == nil || s.ctx.Err() != nil {
+		return nil, net.ErrClosed
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, l.h.lim.dial)
 	defer cancel()
 	c, err := l.dial(ctx, network, address)
 	if err != nil {
@@ -372,8 +468,8 @@ func (l *Listener) dialTracked(ctx context.Context, network, address string) (ne
 	if c == nil {
 		return nil, errors.New("ingress: dial returned no connection")
 	}
-	m := &meter{Conn: c, network: network, destination: address}
-	if !l.track(m) {
+	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String()}
+	if !l.track(m, s) {
 		return nil, net.ErrClosed
 	}
 	return m, nil

@@ -228,7 +228,7 @@ func (l *Listener) socksConnect(c net.Conn, br *bufio.Reader, r *clientReader, h
 		return
 	}
 	r.stream(0)
-	up, err := l.dialTCP(net.JoinHostPort(host, strconv.Itoa(int(port))))
+	up, err := l.dialTCP(net.JoinHostPort(host, strconv.Itoa(int(port))), c)
 	if err != nil {
 		writeSOCKS(c, socksRep(err), netip.AddrPort{})
 		return
@@ -244,7 +244,11 @@ func (l *Listener) socksConnect(c net.Conn, br *bufio.Reader, r *clientReader, h
 // control connection ends. Only the control connection's host may use it, from
 // the port it named or, when it named none, from the port of its first datagram.
 func (l *Listener) associate(c net.Conn, br *bufio.Reader, r *clientReader, host string, port uint16) {
-	peerIP := c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
+	s := l.owner(c)
+	if s == nil {
+		return
+	}
+	peerIP := s.peer
 	if named, err := netip.ParseAddr(host); err != nil || !(named.IsUnspecified() || named.Unmap() == peerIP) {
 		writeSOCKS(c, repNotAllowed, netip.AddrPort{})
 		return
@@ -254,17 +258,16 @@ func (l *Listener) associate(c net.Conn, br *bufio.Reader, r *clientReader, host
 		writeSOCKS(c, repFailure, netip.AddrPort{})
 		return
 	}
-	if !l.track(pc) {
+	if !l.track(pc, s) {
 		return
 	}
 	defer l.release(pc)
-	ctx, cancel := context.WithCancel(l.ctx)
-	defer cancel()
+
 	var pinned netip.AddrPort
 	if port != 0 {
 		pinned = netip.AddrPortFrom(peerIP, port)
 	}
-	flows := &udpTable{l: l, ctx: ctx, max: l.h.lim.udpFlows, flows: map[string]*udpFlow{}, deliver: func(f *udpFlow, b []byte) {
+	flows := &udpTable{l: l, owner: s, max: l.h.lim.udpFlows, flows: map[string]*udpFlow{}, deliver: func(f *udpFlow, b []byte) {
 		pc.WriteToUDPAddrPort(append(f.hdr[:len(f.hdr):len(f.hdr)], b...), f.peer)
 	}}
 	bound := netip.AddrPortFrom(l.in.Address, uint16(pc.LocalAddr().(*net.UDPAddr).Port))

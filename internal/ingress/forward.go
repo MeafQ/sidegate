@@ -8,7 +8,7 @@ import (
 )
 
 func (l *Listener) serveForward(c net.Conn) {
-	up, err := l.dialTCP(l.target)
+	up, err := l.dialTCP(l.target, c)
 	if err != nil {
 		return
 	}

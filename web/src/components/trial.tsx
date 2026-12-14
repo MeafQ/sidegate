@@ -10,7 +10,7 @@ import { TimerIcon, Undo2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { ShellStrip } from "@/components/shell-strip"
-import { Rows } from "@/components/card"
+import { DialogMedia, Manifest, ManifestRow } from "@/components/manifest"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
 import { ToneNote } from "@/components/status"
 import { useTrialWrite } from "@/components/slot-write"
@@ -87,10 +87,14 @@ export function TrialChoice({ gateway, exit, words, onTry, onPermanent, onClose 
     <AlertDialog open={exit !== null} onOpenChange={(open) => { if (!open) onClose() }}>
       <AlertDialogContent data-slot="trial-choice">
         <AlertDialogHeader>
+          <DialogMedia tone="brand"><TimerIcon aria-hidden /></DialogMedia>
           <AlertDialogTitle>{shown && t("trial.title", { exit: words(shown) })}</AlertDialogTitle>
           <AlertDialogDescription>{t("trial.desc")}</AlertDialogDescription>
         </AlertDialogHeader>
-        <Rows lines={[{ name: t("trial.site"), words: site }, { name: t("trial.returnsTo"), words: back }]} />
+        <Manifest slot="trial-manifest">
+          <ManifestRow fact left={<span>{t("trial.site")}</span>} right={<span className="truncate">{site}</span>} />
+          <ManifestRow fact left={<span>{t("trial.returnsTo")}</span>} right={<span className="truncate">{back}</span>} />
+        </Manifest>
         {down && <ToneNote tone="warn" data-slot="trial-return-down">{t(down === "degraded" ? "trial.returnDegraded" : "trial.returnDown", { back })}</ToneNote>}
         <AlertDialogFooter>
           <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>

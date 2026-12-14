@@ -6,6 +6,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Skeleton } from "@/components/ui/skeleton"
 import { ExternalLink, Fact } from "@/components/card"
 import { BusyButton, RetryButton } from "@/components/commit"
+import { DialogMedia, Em, rich } from "@/components/manifest"
 import { Cross, Unread, firstControl, useRead, useRecovered } from "@/components/page"
 import { FaultIcon, Quiet, ageLine } from "@/components/status"
 import { updateControls } from "@/lib/api"
@@ -39,17 +40,27 @@ export function VersionLine({ running, next, heard }: { running: string; next: s
   )
 }
 
-/** The confirm of the offer it opened with, which is what its press sends. Its lines are there only when clients will drop. */
-function Confirm({ offer, onUpdate, onClose, onClosed }: { offer: Offer; onUpdate: () => void; onClose: () => void; onClosed: () => void }) {
+/** The confirm of the offer it opened with, which is what its press sends. Its impact lines appear only when clients or listeners reconnect. */
+function Confirm({ offer, running, onUpdate, onClose, onClosed }: {
+  offer: Offer; running: string; onUpdate: () => void; onClose: () => void; onClosed: () => void
+}) {
   const state = useRead(stateRead)
   const listeners = state.state === "read" && state.data.slots.some(isListener)
+  const versionNode = running ? rich("update.confirmVersion", { from: <Em ltr>{running}</Em>, to: <Em ltr>{offer.version}</Em> }) : null
+  const impact = offer.restartsCore ? t("update.confirmDisconnect")
+    : listeners ? t("update.confirmListeners")
+    : null
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <AlertDialogContent onCloseAutoFocus={(e) => { e.preventDefault(); onClosed() }}>
         <AlertDialogHeader>
+          <DialogMedia tone="brand"><CircleArrowUpIcon aria-hidden /></DialogMedia>
           <AlertDialogTitle>{t("update.confirmTitle", { version: offer.version })}</AlertDialogTitle>
-          {offer.restartsCore && <AlertDialogDescription>{t("update.confirmDisconnect")}</AlertDialogDescription>}
-          {!offer.restartsCore && listeners && <AlertDialogDescription>{t("update.confirmListeners")}</AlertDialogDescription>}
+          {(versionNode || impact) && (
+            <AlertDialogDescription>
+              {versionNode}{versionNode && impact ? " " : null}{impact}
+            </AlertDialogDescription>
+          )}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>
@@ -144,7 +155,7 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
         )}
       </div>
       {asking && (
-        <Confirm offer={asking} onUpdate={() => update.press(asking)} onClose={() => setAsking(null)}
+        <Confirm offer={asking} running={version} onUpdate={() => update.press(asking)} onClose={() => setAsking(null)}
           onClosed={() => { const buttons = actionsRef.current?.querySelectorAll("button"); const last = buttons?.item(buttons.length - 1); if (last) focusBack(last) }} />
       )}
     </>

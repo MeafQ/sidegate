@@ -7,7 +7,7 @@
  * Worst-case fit: the screen less 2rem tall, the blockers' list scrolling with faded edges; a long name wraps anywhere. */
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon, Trash2Icon } from "lucide-react"
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -20,7 +20,8 @@ import { useTrialLeft } from "@/components/trial"
 import { isBlock } from "@/components/gateway"
 import { useRouteRepoint } from "@/components/route-repoint"
 import { EntityMark } from "@/components/entity"
-import { DotMark, Quiet, RatingMark, Signed, SlotDot, ToneNote } from "@/components/status"
+import { DialogMedia, Manifest, ManifestRow } from "@/components/manifest"
+import { DotMark, Quiet, RatingMark, SlotDot, ToneNote } from "@/components/status"
 import { actions, type ItemWay } from "@/lib/api"
 import { stateRead } from "@/lib/queries"
 import type { Exit, GroupView, MatchSourceView, RouteRuleView, RouteView, ServerView, SlotView, SourceView, UsageRef, View } from "@/lib/schema"
@@ -491,7 +492,9 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
       <AlertDialogContent className={cn("flex flex-col", (blocked || moved.length > 0) && "data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-md")}
         onCloseAutoFocus={(e) => { e.preventDefault(); giveFocusBack(opener) }}>
         <AlertDialogHeader className="shrink-0">
+          <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
           <AlertDialogTitle>{t("delete.title", { name })}</AlertDialogTitle>
+          {!blocked && takes !== null && <AlertDialogDescription>{takes}</AlertDialogDescription>}
         </AlertDialogHeader>
         {blocked && (
           <section aria-label={t("delete.usedBySection")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 text-xs/relaxed">
@@ -522,15 +525,22 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
           </section>
         )}
         {!blocked && moved.length > 0 && <section aria-label={t("delete.movedSection")} className="text-xs/relaxed"><Moved moved={moved} /></section>}
-        {!blocked && takes !== null && <Quiet className="text-xs/relaxed">{takes}</Quiet>}
         {!blocked && source && (
-          <section aria-label={t("delete.removesSection")} className="flex flex-col gap-1 text-xs/relaxed">
+          <section aria-label={t("delete.removesSection")} className="flex flex-col gap-2 text-xs/relaxed">
+            <Manifest slot="delete-manifest">
+              <ManifestRow
+                left={<><ServerIcon aria-hidden className="text-muted-foreground size-3.5 shrink-0" /><span>{t("server.tableLabel")}</span></>}
+                right={<span className="text-muted-foreground" aria-label={tp("count.server", source.stored)}>{source.stored}</span>}
+              />
+              {groups.map((g) => (
+                <ManifestRow
+                  key={g.id}
+                  left={<><EntityMark kind="group" className="size-3.5" /><span className="truncate">{g.name}</span></>}
+                  right={<span className="text-muted-foreground">{t("shell.title.group")}</span>}
+                />
+              ))}
+            </Manifest>
             {losesGatewayServer(view, servers, (s) => s.source === source.id) && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
-            <Quiet>{t("delete.removesSection")}</Quiet>
-            <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <Signed icon={ServerIcon}><span aria-label={tp("count.server", source.stored)}>{source.stored}</span></Signed>
-              {groups.map((g) => <span key={g.id} className="flex items-center gap-1 whitespace-nowrap"><EntityMark kind="group" className="size-3" />{g.name}</span>)}
-            </span>
           </section>
         )}
         <AlertDialogFooter className="shrink-0">

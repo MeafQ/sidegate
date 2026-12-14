@@ -12,6 +12,7 @@ import { installTransport, type ApiTransport } from "@/lib/transport"
 import { startPage } from "@/lib/use-write"
 import type { Writes } from "@/lib/write"
 import { EventsPage } from "@/pages/events"
+import { TrafficPage } from "@/pages/traffic"
 import { NotFound } from "@/components/slot-board"
 import { ListsPage } from "@/pages/lists"
 import { ServersPage } from "@/pages/servers"
@@ -48,6 +49,7 @@ export function mount({ notice, transport }: { notice?: ReactNode; transport?: A
       { path: "/routes/:id", element: <Localized Page={RoutePage} /> },
       { path: NEW_ROUTE, element: <Localized Page={NewRoutePage} /> },
       { path: LISTS, element: <Localized Page={ListsPage} /> },
+      { path: "/traffic", element: <Localized Page={TrafficPage} /> },
       { path: "/events", element: <Localized Page={EventsPage} /> },
       { path: "/settings", element: <Localized Page={SettingsPage} /> },
       { path: "*", element: <Localized Page={NotFound} /> },

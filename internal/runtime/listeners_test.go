@@ -30,6 +30,22 @@ func (f *fakeListener) Flows() []ingress.Flow {
 	return slices.Clone(f.sessions)
 }
 
+func (f *fakeListener) CloseClient(ip netip.Addr) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := len(f.sessions)
+	f.sessions = slices.DeleteFunc(f.sessions, func(s ingress.Flow) bool { return s.ClientIP == ip.String() })
+	return n - len(f.sessions)
+}
+
+func (f *fakeListener) CloseSessions() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := len(f.sessions)
+	f.sessions = nil
+	return n
+}
+
 func (f *fakeListener) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/netdiag"
 )
 
 type KeyMaterial struct {
@@ -571,29 +572,61 @@ type Worker struct {
 	jobs    chan job      // Capacity 1, newest only: servers awaiting a verdict.
 	adopted bool          // The first read of the core has happened.
 
-	destroyFlows func(pid int, mark uint32) (int, error)
-	// flowsClosed is the tries of each operation per slot, of those the plan names. One is spent at
-	// closeTries, which a try that fails nothing reaches at once, so a repeated plan or pass can't close
-	// twice.
-	flowsClosed map[domain.SlotID]map[domain.EventID]int
+	diag          flowDiagnostics
+	closeRequests chan closeRequest
+	destroyFlows  func(ctx context.Context, pid int, mark uint32) (int, error)
+	flowsClosed   map[domain.SlotID]map[domain.EventID]closeProgress
 	// unbound is each LAN slot's code for why its last bind failed, until one lands or its gate is no
 	// longer to open.
 	unbound map[domain.SlotID]string
 	// activity reads the core's sockets for Activity.
-	activity activityReads
+	activity  activityReads
+	recording recordingControl
 }
 
-// closeTries bounds the tries of one close. A try resets every connection the slot holds, those that
-// already reconnected on the new path among them, so a close that keeps failing is given up.
+// A retry can reset clients already reconnected on the new path. Retry only the
+// protocol that failed, at most closeTries times including the first attempt.
 const closeTries = 3
+
+type closeProgress struct {
+	tries            int
+	tcpDone, udpDone bool
+}
+
+func (p closeProgress) spent() bool { return p.tcpDone && p.udpDone || p.tries >= closeTries }
+
+// Several routes can name the same operation. Charge it once per pass.
+func (w *Worker) dueCloses(id domain.SlotID, landed []domain.EventID) []domain.EventID {
+	due := landed[:0]
+	for _, op := range landed {
+		if !w.flowsClosed[id][op].spent() && !slices.Contains(due, op) {
+			due = append(due, op)
+		}
+	}
+	return due
+}
+
+func (w *Worker) triedClose(id domain.SlotID, ops []domain.EventID, tcpDone, udpDone bool) {
+	if w.flowsClosed[id] == nil {
+		w.flowsClosed[id] = map[domain.EventID]closeProgress{}
+	}
+	for _, op := range ops {
+		p := w.flowsClosed[id][op]
+		p.tries++
+		p.tcpDone = p.tcpDone || tcpDone
+		p.udpDone = p.udpDone || udpDone
+		w.flowsClosed[id][op] = p
+	}
+}
 
 type Options struct {
 	DataDir string        // /data/sidegate; holds the release with the pinned core.
 	RunDir  string        // /run/sidegate; the rendered core config and the actor lock.
 	Poll    time.Duration // Drift readback interval; zero means 10 s.
-	// CloseFlows destroys the established TCP sockets process pid holds with this mark, and says how
-	// many. A tool that carries no client's traffic leaves it nil.
-	CloseFlows func(pid int, mark uint32) (int, error)
+	// Diag shares the daemon's socket capabilities across activity, closes and recordings.
+	Diag *netdiag.Diag
+	// CloseFlows overrides TCP destruction for tests. Tools leave both fields nil.
+	CloseFlows func(ctx context.Context, pid int, mark uint32) (int, error)
 }
 
 // Open builds a Worker. The controller keeps VPN Clients in step through internal/unifi,
@@ -603,7 +636,7 @@ func Open(options Options) (*Worker, error) {
 	case options.DataDir == "" || options.RunDir == "":
 		return nil, errors.New("runtime needs a data dir and a run dir")
 	}
-	g := &gates{write: writeLink, rule: writeHostRule, listen: bindsListeners(coreSockets(options.RunDir))}
+	g := &gates{write: writeLink, rule: writeHostRule}
 	w := &Worker{
 		core:     newXray(options),
 		kernel:   &kernel{gateLock: gateLock(options.RunDir), gates: g},
@@ -616,11 +649,21 @@ func Open(options Options) (*Worker, error) {
 		wake:     make(chan struct{}, 1),
 		jobs:     make(chan job, 1),
 
-		destroyFlows: options.CloseFlows,
-		flowsClosed:  map[domain.SlotID]map[domain.EventID]int{},
-		unbound:      map[domain.SlotID]string{},
-		activity:     kernelActivity,
+		closeRequests: make(chan closeRequest),
+		destroyFlows:  options.CloseFlows,
+		flowsClosed:   map[domain.SlotID]map[domain.EventID]closeProgress{},
+		unbound:       map[domain.SlotID]string{},
+		activity:      kernelActivity,
 	}
+	if d := options.Diag; d != nil {
+		w.diag = d
+		w.activity.dump = d.DumpLiveTCP
+		w.recording.lookup = d.ConntrackOriginalSource
+		if w.destroyFlows == nil {
+			w.destroyFlows = d.CloseFlows
+		}
+	}
+	g.listen = bindsListeners(coreSockets(options.RunDir), &w.recording.lan)
 	w.core.learned = w.nudge
 	return w, nil
 }
@@ -635,6 +678,12 @@ func Open(options Options) (*Worker, error) {
 // neither waits for a pass, and a pass waits for neither. Cancellation leaves the core and open gates serving,
 // but for the LAN listeners, which are this process's and close with it; teardown is an empty Plan, not exit.
 func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Report, telemetry chan<- Telemetry) error {
+	// Cancellation can arrive while a pass or tool is still unwinding.
+	stopRecording := context.AfterFunc(ctx, w.recording.shutdown)
+	defer func() {
+		stopRecording()
+		w.recording.shutdown()
+	}()
 	lock, err := awaitLock(ctx, w.lockPath, commandTimeout, func() {
 		select {
 		case reports <- Report{At: time.Now(), Error: "waiting for " + w.lockPath + ": an earlier runtime or a tool it left running holds it"}:
@@ -668,6 +717,10 @@ func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Repo
 		select {
 		case <-ctx.Done():
 			return nil
+		case req := <-w.closeRequests:
+			report, err := w.closeSlotFlows(req.ctx, req.slot, req.clientIP)
+			req.reply <- closeResult{report, err}
+			continue
 		case <-w.wake:
 		case <-timer.C:
 		}
@@ -1023,14 +1076,16 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	w.sampled(plan, links)
 	w.verify(plan, c.view)
 	problems = append(problems, err)
-	return w.finish(report, plan, cp, refused, core, have, c.view, links, coreBlind), joinOnce(problems)
+	report = w.finish(report, plan, cp, refused, core, have, c.view, links, coreBlind)
+	w.recording.reconciled(cp, core, report.Steps)
+	return report, joinOnce(problems)
 }
 
 // spentCloses is the operations of slot whose close is spent, in order.
 func (w *Worker) spentCloses(slot domain.SlotID) []domain.EventID {
 	var spent []domain.EventID
-	for op, tries := range w.flowsClosed[slot] {
-		if tries >= closeTries {
+	for op, progress := range w.flowsClosed[slot] {
+		if progress.spent() {
 			spent = append(spent, op)
 		}
 	}
@@ -1052,7 +1107,7 @@ func (w *Worker) forgetClosed(plan Plan) {
 		named[r.ID] = []domain.EventID{removedFlows}
 	}
 	for id, closed := range w.flowsClosed {
-		maps.DeleteFunc(closed, func(op domain.EventID, _ int) bool { return !slices.Contains(named[id], op) })
+		maps.DeleteFunc(closed, func(op domain.EventID, _ closeProgress) bool { return !slices.Contains(named[id], op) })
 		if len(closed) == 0 {
 			delete(w.flowsClosed, id)
 		}
@@ -1081,8 +1136,8 @@ func (w *Worker) verify(plan Plan, v *view) {
 // judged again on what that read leaves, so a close is spent only on the start its claim stands on. Its
 // UDP sessions end with their inbound, and its TCP connections by their mark, on the process the view
 // read. A crash before this leaves flows draining or, while the move is still pending, closes them on
-// restart. A try that fails anything is made again by a later pass that finds the operation landed,
-// until closeTries spends it. A LAN slot's sessions are this process's, every one of them through its
+// restart. A later pass retries only the failed part when the operation is still landed. An unsupported
+// TCP reset is final. A LAN slot's sessions are this process's, every one of them through its
 // listener, so its close is the listener's, which ends them all, and the pass that made it opens the
 // listener again. One the listener doesn't hold has no session to end: its operation lands on the claim
 // alone, or on the slot's being closed, and is spent with nothing to do. Every other slot's close waits
@@ -1102,7 +1157,7 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 		due := func() []domain.EventID {
 			up, _ := have.gate(a)
 			ops := landed(up && v.claim(id) == claimShown, !up && v.since == nil && v.read != nil)
-			return slices.DeleteFunc(ops, func(op domain.EventID) bool { return w.flowsClosed[id][op] >= closeTries })
+			return w.dueCloses(id, ops)
 		}
 		ops := due()
 		if len(ops) == 0 {
@@ -1117,33 +1172,42 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 				return
 			}
 		}
-		if w.flowsClosed[id] == nil {
-			w.flowsClosed[id] = map[domain.EventID]int{}
-		}
 		var names []string
+		var needTCP, needUDP bool
 		for _, op := range ops {
 			names = append(names, string(op))
+			p := w.flowsClosed[id][op]
+			needTCP = needTCP || !p.tcpDone
+			needUDP = needUDP || !p.udpDone
 		}
 		named := strings.Join(names, ",")
-		failed := len(errs)
-		if i >= 0 {
+		resetUDP := needUDP && i >= 0
+		resetTCP := needTCP && v.read.Running && w.destroyFlows != nil
+		tcp, udp := "skipped", "skipped"
+		tcpDone, udpDone := true, true
+		if resetUDP {
+			udp = "true"
 			if err := c.relisten(ctx, cp.Slots[i], before); err != nil {
+				udp, udpDone = "failed", false
 				errs = append(errs, fmt.Errorf("relisten %s for %s: %w", id, named, err))
 			}
 		}
-		if v.read.Running && w.destroyFlows != nil {
-			n, err := w.destroyFlows(v.read.PID, flowMark(a))
-			if err != nil {
+		if resetTCP {
+			n, err := w.destroyFlows(ctx, v.read.PID, flowMark(a))
+			switch {
+			case errors.Is(err, netdiag.ErrUnsupported):
+				tcp = "unsupported"
+			case err != nil:
+				tcp, tcpDone = fmt.Sprintf("failed closed=%d", n), false
 				errs = append(errs, fmt.Errorf("close flows of %s for %s: %w", id, named, err))
-			}
-			steps = append(steps, fmt.Sprintf("closed flows slot=%s op=%s tcp=%d udp=%t", id, named, n, i >= 0))
-		}
-		for _, op := range ops {
-			w.flowsClosed[id][op]++
-			if len(errs) == failed {
-				w.flowsClosed[id][op] = closeTries
+			default:
+				tcp = strconv.Itoa(n)
 			}
 		}
+		if resetTCP || resetUDP {
+			steps = append(steps, fmt.Sprintf("closed flows slot=%s op=%s tcp=%s udp=%s", id, named, tcp, udp))
+		}
+		w.triedClose(id, ops, tcpDone, udpDone)
 	}
 	for _, t := range plan.slots {
 		closeOne(t.Slot.ID, t.Slot.Allocation, func(shown, ended bool) []domain.EventID {
@@ -1269,7 +1333,7 @@ func (w *Worker) repairCore(ctx context.Context, c *corePass, plan Plan, cp core
 		}
 	}
 	epoch := core.Epoch
-	after, steps, err := c.reconcile(ctx, cp, *core, asked)
+	after, steps, err := c.reconcile(ctx, cp, *core, asked || w.recording.rewrite(cp, epoch))
 	*core = after
 	report.Steps = append(report.Steps, steps...)
 	// A core that just started read its routing from the plan, which answers a rewrite.
@@ -1428,6 +1492,7 @@ func (p Plan) NeedsCore(now time.Time) bool {
 func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 	draining := w.drain.step(plan, now)
 	cp := plan.core(now, draining, book)
+	cp.Recording = w.recording.desired.Load()
 	held := map[domain.ServerRef]bool{}
 	for ref := range plan.servers {
 		held[ref] = plan.pasted[ref]

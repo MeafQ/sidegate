@@ -108,7 +108,7 @@ func newCoreRig(t *testing.T) *coreRig {
 		"grep -qx \"$tag\" "+failing+" 2>/dev/null && { echo \"failed to add inbound: listen udp: bind: address already in use\" >&2; exit 1; }\n"+
 		"exit 0\n")
 	r.runDir = t.TempDir()
-	w, err := Open(Options{DataDir: data, RunDir: r.runDir, CloseFlows: func(pid int, mark uint32) (int, error) {
+	w, err := Open(Options{DataDir: data, RunDir: r.runDir, CloseFlows: func(_ context.Context, pid int, mark uint32) (int, error) {
 		r.mu.Lock()
 		closing := r.closing
 		r.mu.Unlock()

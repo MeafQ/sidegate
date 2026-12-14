@@ -32,6 +32,7 @@ import { useLiveUpdates, useOffered, useView, type LiveUpdates } from "@/lib/que
 import type { UnifiTrouble } from "@/lib/schema"
 import { UNIFI_TROUBLES, type Tone } from "@/lib/troubles"
 import { useLocale } from "@/lib/use-locale"
+import { RecordingProvider } from "@/lib/use-recording"
 import { useUpdateWatch } from "@/lib/use-update"
 import { cn } from "@/lib/utils"
 
@@ -308,6 +309,7 @@ const TITLES: readonly [RegExp, () => string][] = [
   [/^\/routes\//, () => t("shell.title.route")],
   [/^\/route\/new$/, () => t("shell.title.newRoute")],
   [/^\/rulesets$/, () => t("shell.title.rulesets")],
+  [/^\/traffic$/, () => t("shell.title.traffic")],
   [/^\/events$/, () => t("shell.title.events")],
   [/^\/settings$/, () => t("shell.title.settings")],
 ]
@@ -367,6 +369,7 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
   const nav = <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} /></div>
 
   return (
+    <RecordingProvider>
     <div className="bg-background md:bg-sidebar text-sidebar-foreground flex h-svh overflow-hidden">
       {/* The keyboard's first stop, shown only while it has the keys: past the list, to the page. */}
       <a href={`#${CONTENT}`} className={cn(buttonVariants({ variant: "outline" }), "bg-background fixed top-2 left-2 z-50 transition-none not-focus:sr-only")}
@@ -439,5 +442,6 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
       </main>
       {adding.dialog}
     </div>
+    </RecordingProvider>
   )
 }

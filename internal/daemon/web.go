@@ -231,12 +231,16 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.read("api/lists/{id}/url", w.listURL)
 	api.read("api/lists/{id}/catalog", w.listCatalog)
 	api.read("api/settings", func(*http.Request) (any, *Answer) { return a.Settings(), nil })
-	api.read("api/activity", w.activity)
+	api.read("api/activity/recording", w.recording)
+	api.handle(http.MethodPost, "api/activity/recording/start", w.unkeyed(http.StatusOK, w.startRecording))
+	api.handle(http.MethodPost, "api/activity/recording/stop", w.unkeyed(http.StatusOK, w.stopRecording))
+	api.handle(http.MethodPost, "api/activity/recording/clear", w.unkeyed(http.StatusOK, w.clearRecording))
 	api.read("api/resources", func(*http.Request) (any, *Answer) { return a.resources.read(), nil })
 	api.handle(http.MethodGet, "api/events", http.HandlerFunc(w.events))
 	api.write(http.MethodPut, "api/settings", parsePutSettings)
 	api.write(http.MethodPut, "api/settings/updates", parsePutUpdatePreferences)
 	api.handle(http.MethodPut, "api/unifi/key", w.unifiKey())
+	api.handle(http.MethodPost, "api/slots/{id}/close-flows", w.unkeyed(http.StatusOK, w.closeFlows))
 	api.write(http.MethodPut, "api/slots/{id}", parsePutSlot)
 	api.write(http.MethodDelete, "api/slots/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return DeleteSlot{ID: domain.SlotID(r.PathValue("id"))}, nil

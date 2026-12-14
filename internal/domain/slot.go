@@ -31,8 +31,9 @@ type Allocation struct {
 // The host slot's fixed allocation. Its ordinal is past MaxSlots, so Allocate never hands it to a VPN
 // Client, and its TPROXY port follows the clients' 12340+ordinal.
 const (
-	HostOrdinal    = MaxSlots + 1
-	HostTPROXYPort = 12340 + HostOrdinal
+	HostSlotID     SlotID = "gateway"
+	HostOrdinal           = MaxSlots + 1
+	HostTPROXYPort        = 12340 + HostOrdinal
 )
 
 // HostAllocation is the one allocation of the host slot.

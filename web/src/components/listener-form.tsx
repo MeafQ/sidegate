@@ -204,7 +204,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   )
 
   return (
-    <FormDialog givesBack={slot !== null} className="scroll-pb-20" title={title} description={slot ? listenerEndpoint(slot.ingress) : about} described={slot !== null || kind === "forward"} held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={close}>
+    <FormDialog givesBack={slot !== null} className="scroll-pb-20" title={title} description={slot ? listenerEndpoint(slot.ingress) : about} described held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={close}>
       <div data-slot="listener-form" data-kind={kind} data-control={(slot ? actions.slot(slot.id) : actions.newSlot).control} className="flex min-w-0 flex-col gap-4">
         <FieldGroup className="gap-3">
           {slot === null && (

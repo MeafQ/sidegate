@@ -11,8 +11,6 @@ export const keys = {
   settings: ["settings"],
   session: ["session"],
   update: ["update"],
-  activity: (slot: string) => ["activity", slot],
-  activityMatch: (host: string, revision: number) => ["match", "activity", host, revision],
   resources: ["resources"],
   groupPreview: (members: Members, list: number) => ["groupPreview", members, list],
   analytics: (q: AnalyticsQuery) => ["analytics", q],

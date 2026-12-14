@@ -2,7 +2,9 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"strconv"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/ingress"
@@ -13,6 +15,8 @@ import (
 // was sent to as ip:port or, a LAN proxy's, as the host:port its client asked for. Up is what the client
 // sent and Down what it was sent; either is nil where the kernel doesn't say.
 type Flow struct {
+	MeterID     uint64 `json:"-"` // LAN upstream only, for session-relative recorder counters.
+	Identity    string `json:"-"` // Private input to the activity group's continuity token.
 	Slot        domain.SlotID
 	Network     string
 	Destination string
@@ -39,7 +43,7 @@ func (w *Worker) Activity(ctx context.Context) (flows []Flow, tcpAvailable bool)
 // acceptedFlows is the core's accepted TCP sockets of each slot the published topology maps a mark to.
 // A socket is a slot's only if the core's process holds it and it carries that slot's flowMark, which
 // the core's outbounds never do; a listener's own socket isn't established, so the dump leaves it out.
-// Its local address is where TPROXY says it was sent, so the client's address is never read out.
+// Its local address is where TPROXY says it was sent. Only that end is shown.
 func (w *Worker) acceptedFlows(ctx context.Context) ([]Flow, bool) {
 	before := w.topology.Load()
 	if before == nil || before.CorePID <= 0 || ctx.Err() != nil {
@@ -77,7 +81,14 @@ func (w *Worker) acceptedFlows(ctx context.Context) ([]Flow, bool) {
 		if !ok || !local.IsValid() || local.IsLoopback() || local.IsUnspecified() {
 			continue
 		}
-		flows = append(flows, Flow{Slot: slot, Network: "tcp", Destination: s.Local.String(), Up: s.BytesReceived, Down: s.BytesAcked})
+		identity := fmt.Sprintf("tcp:%s:%d:%x", before.Epoch, s.Inode, s.Cookie)
+		if s.Cookie == [8]byte{} {
+			identity += fmt.Sprintf(":%s:%s", s.Local, s.Remote)
+		}
+		flows = append(flows, Flow{
+			Identity: identity, Slot: slot, Network: "tcp", Destination: s.Local.String(),
+			Up: s.BytesReceived, Down: s.BytesAcked,
+		})
 	}
 	return flows, complete
 }
@@ -107,5 +118,9 @@ func (g *gates) flows() []Flow {
 
 func lanFlow(slot domain.SlotID, f ingress.Flow) Flow {
 	up, down := f.Up, f.Down
-	return Flow{Slot: slot, Network: f.Network, Destination: f.Destination, Up: &up, Down: &down}
+	return Flow{
+		MeterID:  f.ID,
+		Identity: "lan:" + string(slot) + ":" + strconv.FormatUint(f.ID, 10),
+		Slot:     slot, Network: f.Network, Destination: f.Destination, Up: &up, Down: &down,
+	}
 }

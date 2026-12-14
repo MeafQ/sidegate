@@ -1,7 +1,46 @@
 // Full realistic gateway seed shared by `npm run dev` (.preview.mjs) and the static GitHub Pages demo.
 import { BR0, gatewayRow, groupView, homeLibrary, pastedServers, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
 
-export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true } = {}) {
+/** Flows open on the gateway, which a recording counts as open on rows its hits made. Tests play each hit themselves. */
+const TEST_FLOWS = [
+  { slot: "appletv", network: "tcp", destination: "203.0.113.8:443", flows: 4 },
+  { slot: "socks", network: "udp", destination: "video.example.com:443", flows: 1 },
+  { slot: "laptop", network: "tcp", destination: "192.0.2.12:443", flows: 2 },
+  { slot: "nas", network: "tcp", destination: "192.168.1.20:22", flows: 1 },
+]
+/** The demo's LAN devices, as UniFi lists them; one it has no name for. */
+const MACBOOK = { clientIP: "192.168.1.14", clientName: "MacBook Pro" }
+const IPHONE = { clientIP: "192.168.1.31", clientName: "iPhone" }
+const APPLE_TV = { clientIP: "192.168.1.23", clientName: "Apple TV" }
+const UNNAMED = { clientIP: "192.168.1.88", clientName: "" }
+/** The demo's open flows: those its scripted devices keep open. */
+const LIVE_FLOWS = [
+  { slot: "appletv", network: "tcp", destination: "cdn.video.example:443", flows: 3 },
+  { slot: "socks", network: "tcp", destination: "files.example.net:443", clientIP: MACBOOK.clientIP, flows: 2 },
+  { slot: "socks", network: "tcp", destination: "api.weather.example:443", clientIP: UNNAMED.clientIP, flows: 1 },
+  { slot: "eu", network: "tcp", destination: "updates.example.net:443", flows: 1 },
+  { slot: "laptop", network: "tcp", destination: "github.com:443", flows: 2 },
+]
+/** What the demo's devices open once Record is pressed, ms after it (`at`) and again every `every`: DNS from a MacBook and an iPhone
+ * on the EU VPN Client, a sniffed TLS name on Apple TV's split route by rule and by default, a download through the LAN proxy and a
+ * device UniFi has no name for, the work route, UniFi OS's own firmware check, and a tracker. The first arrive within a second, so
+ * a fresh recording fills at its first read. */
+const DEMO_TRAFFIC = [
+  { at: 300, every: 3_000, slot: "eu", network: "udp", destination: "198.51.100.53:53", exit: { kind: "server", server: "de" }, ...MACBOOK },
+  { at: 350, every: 5_000, slot: "eu", network: "udp", destination: "198.51.100.53:53", exit: { kind: "server", server: "de" }, ...IPHONE },
+  { at: 400, every: 4_000, slot: "appletv", destination: "cdn.video.example:443", originalDestination: "203.0.113.8:443", protocol: "tls", rule: "h3", exit: { kind: "server", server: "us" }, ...APPLE_TV },
+  { at: 450, every: 6_000, slot: "socks", destination: "files.example.net:443", protocol: "tls", exit: { kind: "server", server: "de" }, up: 3_200, down: 840_000, ...MACBOOK },
+  { at: 1_400, every: 7_000, slot: "appletv", destination: "api.auth.example:443", originalDestination: "198.51.100.23:443", protocol: "tls", exit: { kind: "direct" }, ...APPLE_TV },
+  { at: 1_800, every: 8_000, slot: "eu", destination: "push.example.com:443", protocol: "tls", exit: { kind: "server", server: "de" }, ...IPHONE },
+  { at: 2_200, every: 10_000, slot: "socks", destination: "api.weather.example:443", protocol: "tls", exit: { kind: "server", server: "de" }, up: 900, down: 12_400, ...UNNAMED },
+  { at: 2_600, every: 11_000, slot: "laptop", destination: "github.com:443", protocol: "tls", rule: "w1", exit: { kind: "server", server: "de" } },
+  { at: 3_400, every: 15_000, slot: "gateway", destination: "fw-update.example.com:443", protocol: "tls", exit: { kind: "server", server: "de" } },
+  { at: 4_200, every: 9_000, slot: "eu", destination: "updates.example.net:443", protocol: "tls", exit: { kind: "server", server: "de" }, ...MACBOOK },
+  { at: 6_800, every: 13_000, slot: "appletv", destination: "ads.tracker.example:443", originalDestination: "192.0.2.77:443", protocol: "tls", rule: "h2", exit: { kind: "server", server: "nl" }, ...APPLE_TV },
+]
+
+/** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. */
+export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false } = {}) {
   const H = (hours) => new Date(nowMs - hours * 3600e3).toISOString()
   const health = (p50, p95 = Math.round(p50 * 1.5)) => ({
     verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true,
@@ -114,9 +153,17 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
 
   const SWITCHES = [
     { id: "fast-eu", owner: { kind: "group", group: "mine" }, slots: ["gateway", "socks"], intent: 2, from: { kind: "up", server: "l-fra" }, to: { kind: "up", server: "de" }, reason: "failureMove", requestedAt: H(1), appliedAt: H(1),
-      evidence: [{ server: "l-fra", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at: H(1), pingMs: null, newConnectionMs: null }] },
+      evidence: [
+        { server: "l-fra", kind: "tcpInfo", verdict: "failed", target: "", round: 0, at: H(1), pingMs: null, newConnectionMs: null },
+        { server: "l-fra", kind: "activeProbe", verdict: "failed", target: "cp.cloudflare.com", round: 1, at: H(1), pingMs: null, newConnectionMs: null },
+        { server: "de", kind: "activeProbe", verdict: "succeeded", target: "cp.cloudflare.com", round: 1, at: H(1), pingMs: 24, newConnectionMs: 118 },
+        { server: "nl", kind: "activeProbe", verdict: "succeeded", target: "cp.cloudflare.com", round: 1, at: H(1), pingMs: 31, newConnectionMs: 132 },
+        { server: "l-fra", kind: "activeProbe", verdict: "failed", target: "apple.com", round: 2, at: H(1), pingMs: null, newConnectionMs: null },
+        { server: "de", kind: "activeProbe", verdict: "succeeded", target: "apple.com", round: 2, at: H(1), pingMs: 28, newConnectionMs: 141 },
+        { server: "nl", kind: "activeProbe", verdict: "succeeded", target: "apple.com", round: 2, at: H(1), pingMs: 37, newConnectionMs: 158 },
+      ] },
     { id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "nl" }, to: { kind: "up", server: "de" }, reason: "failureMove", requestedAt: H(2), appliedAt: H(2),
-      evidence: [{ server: "nl", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at: H(2), pingMs: null, newConnectionMs: null }] },
+      evidence: [{ server: "nl", kind: "activeProbe", verdict: "failed", target: "gstatic.com", round: 1, at: H(2), pingMs: null, newConnectionMs: null }] },
     ...[[8, "de", "nl", "slownessMove"], [8.4, "nl", "de", "improvementMove"], [40, "de", "nl", "failureMove"], [90, "de", "bg", "failureMove"]].map(([hours, from, to, reason], i) => ({ id: `eu${i}`, owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: from }, to: { kind: "up", server: to }, reason, requestedAt: H(hours), appliedAt: H(hours), evidence: [] })),
     ...[[5, "de", "l-fra", "failureMove"], [50, "l-fra", "de", "improvementMove"]].map(([hours, from, to, reason], i) => ({ id: `st${i}`, owner: { kind: "slot", slot: "stream" }, slots: ["stream"], intent: 1, from: { kind: "up", server: from }, to: { kind: "up", server: to }, reason, requestedAt: H(hours), appliedAt: H(hours), evidence: [] })),
     { id: "s2", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "down", reason: "unselected" }, to: { kind: "up", server: "nl" }, reason: "initialSelection", requestedAt: H(30), appliedAt: H(30), evidence: [] },
@@ -166,12 +213,8 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     secrets: new Map([["acme", { url: "https://sub.acme.example/s/fake-token-3f9a1c7e" }], ["aurora", { url: "https://aurora.example/sub/fake-token-a81d" }]]),
     pastedItems: new Map([["manual", manualItems]]),
     slots: new Map([...SLOTS, ...ROUTE_SLOTS, ...LISTENER_SLOTS].map((s) => [s.id, s])),
-    activity: { tcpAvailable: true, items: [
-      { slot: "appletv", network: "tcp", destination: "203.0.113.8:443", flows: 4, up: 85192, down: 23890123 },
-      { slot: "socks", network: "udp", destination: "video.example.com:443", flows: 1, up: 16222, down: 7231890 },
-      { slot: "laptop", network: "tcp", destination: "192.0.2.12:443", flows: 2, up: 92300, down: 3181201 },
-      { slot: "nas", network: "tcp", destination: "192.168.1.20:22", flows: 1, up: 3988, down: 26540 },
-    ] },
+    activity: { tcpAvailable: true, items: liveTraffic ? LIVE_FLOWS : TEST_FLOWS },
+    recorder: { session: null, simulate: liveTraffic ? DEMO_TRAFFIC : null, arms: true, generations: 0 },
     passwords: new Map([["socks", "demo-password"]]),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
     ...LIBRARY,

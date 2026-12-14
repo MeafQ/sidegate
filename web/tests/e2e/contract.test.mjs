@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { ActivityView, AnalyticsReport, GatewayView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
@@ -58,7 +58,8 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
   return { status: res.status, etag: res.headers.get("etag"), type: res.headers.get("content-type"), revision: res.headers.get("sidegate-revision"), text, json: parsed }
 }
 
-const keyed = (request) => (request.method ?? "GET") !== "GET" && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os"].includes(request.path)
+const keyed = (request) => (request.method ?? "GET") !== "GET" && !/^api\/slots\/[^/]+\/close-flows$/.test(request.path)
+  && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -144,11 +145,110 @@ contract("reads answer in the page's schema", async (step) => {
   await step({ path: `api/analytics/sources?from=${from}&to=${to}&bucket=7s` }, { status: 400, kind: "validation" })
   await step({ path: "api/switches" }, { status: 200, schema: z.array(SwitchEvent) })
   await step({ path: "api/settings" }, { status: 200, schema: SettingsView })
-  await step({ path: "api/activity" }, { status: 200, schema: ActivityView })
-  await step({ path: "api/activity?slot=missing" }, { status: 400, reason: "badQuery" })
   await step({ path: "api/resources" }, { status: 200, schema: ResourcesView })
   await step({ path: "api/update" }, { status: 200, schema: UpdateView })
   await step({ path: "api/nothing" }, { status: 404, kind: "validation" })
+})
+
+contract("the traffic recorder: idle until a tab owns it, and each control checks its token, body and session in Go's order", async (step) => {
+  const owner = { "X-Sidegate-Record": "0123456789abcdef0123456789abcdef" }
+  await step({ path: "api/activity/recording" }, { status: 200, schema: RecordingView })
+  await step({ path: "api/activity/recording", headers: owner }, { status: 200, schema: RecordingView })
+  const start = { method: "POST", path: "api/activity/recording/start" }
+  await step({ ...start, body: {}, csrf: null, headers: owner }, { status: 403, kind: "csrf" })
+  await step({ ...start, body: {} }, { status: 400, reason: "malformed" })
+  await step({ ...start, body: {}, headers: { "X-Sidegate-Record": "short" } }, { status: 400, reason: "malformed" })
+  await step({ ...start, body: { slot: "eu", more: 1 }, headers: owner }, { status: 400, reason: "malformed" })
+  await step({ ...start, body: { slot: null }, headers: owner }, { status: 400, reason: "malformed" })
+  await step({ ...start, body: { slot: "missing" }, headers: owner }, { status: 400, reason: "badQuery" })
+  await step({ ...start, raw: "{}", json: false, headers: { ...owner, "Content-Type": "text/plain" } }, { status: 415, kind: "validation" })
+  for (const control of ["stop", "clear"]) {
+    const path = `api/activity/recording/${control}`
+    await step({ method: "POST", path, body: { generation: "G" } }, { status: 400, reason: "malformed" })
+    await step({ method: "POST", path, body: {}, headers: owner }, { status: 400, reason: "malformed" })
+    await step({ method: "POST", path, body: { generation: "G", more: 1 }, headers: owner }, { status: 400, reason: "malformed" })
+    await step({ method: "POST", path, body: { generation: "G" }, headers: owner }, { status: 409, reason: "stale" })
+  }
+  const after = await step({ path: "api/activity/recording", headers: owner }, { status: 200, schema: RecordingView })
+  for (const answer of Object.values(after)) assert.equal(answer.json.state, "idle")
+
+  const other = { "X-Sidegate-Record": "fedcba9876543210fedcba9876543210" }
+  const started = await step({ ...start, body: {}, headers: owner }, { status: 200, schema: RecordingView })
+  for (const answer of Object.values(started)) {
+    assert.equal(answer.json.state, "recording")
+    assert.ok(answer.json.generation.length > 0)
+    assert.deepEqual(answer.json.items, [], "a recording starts with new connections only")
+  }
+  const busy = await step({ path: "api/activity/recording", headers: other }, { status: 200, schema: RecordingView })
+  for (const answer of Object.values(busy)) {
+    assert.equal(answer.json.state, "busy")
+    assert.deepEqual(answer.json.items, [])
+  }
+  await step({ ...start, body: {}, headers: other }, { status: 409, reason: "busy" })
+  await step({ ...start, body: {}, headers: owner }, { status: 409, reason: "busy" })
+  await step({ method: "POST", path: "api/activity/recording/stop", body: { generation: "wrong" }, headers: owner }, { status: 409, reason: "stale" })
+
+  // Generations are opaque and differ per daemon, so drive each daemon with its own generation and compare state transitions.
+  const clearGen = {}
+  for (const [name, d] of Object.entries(daemons)) {
+    const res = await send(d, { method: "POST", path: "api/activity/recording/clear", body: { generation: started[name].json.generation }, headers: owner })
+    assert.equal(res.status, 200, `${name} clear while recording`)
+    const view = RecordingView.parse(res.json)
+    assert.equal(view.state, "recording")
+    assert.notEqual(view.generation, started[name].json.generation)
+    assert.deepEqual(view.items, [], `${name} clear starts over empty`)
+    clearGen[name] = view.generation
+  }
+  for (const [name, d] of Object.entries(daemons)) {
+    const stopped = await send(d, { method: "POST", path: "api/activity/recording/stop", body: { generation: clearGen[name] }, headers: owner })
+    assert.equal(stopped.status, 200, `${name} stop`)
+    const view = RecordingView.parse(stopped.json)
+    assert.equal(view.state, "stopped")
+    assert.ok(view.stoppedAt !== null)
+    const cleared = await send(d, { method: "POST", path: "api/activity/recording/clear", body: { generation: view.generation }, headers: owner })
+    assert.equal(cleared.status, 200, `${name} clear while stopped`)
+    assert.equal(RecordingView.parse(cleared.json).state, "idle")
+  }
+})
+
+contract("Close active sessions: a connection's or one LAN device's, checked in Go's order, leaving a recording running", async (step) => {
+  const close = (slot, body, extra = {}) => ({ method: "POST", path: `api/slots/${slot}/close-flows`, body, ...extra })
+  const PROXY = { kind: "proxy", interface: "br0", address: "192.168.1.1", port: 1080, allow: [], username: "", udp: false }
+  await step(write("api/slots/socks", "c-proxy", { body: { ...POOL, name: "Laptop proxy", ingress: PROXY }, headers: { "If-None-Match": "*" } }), { status: 200, schema: SlotView })
+  const owner = { "X-Sidegate-Record": "0123456789abcdef0123456789abcdef" }
+  const started = await step({ method: "POST", path: "api/activity/recording/start", body: {}, headers: owner }, { status: 200, schema: RecordingView })
+  for (const answer of Object.values(started)) assert.equal(typeof answer.json.tcpDestroyAvailable, "boolean")
+
+  await step(close("eu", {}, { csrf: null }), { status: 403, kind: "csrf" })
+  await step(close("eu", {}, { csrf: "stale" }), { status: 403, kind: "csrf" })
+  await step(close("eu", undefined, { raw: "{}", json: false, headers: { "Content-Type": "text/plain" } }), { status: 415, kind: "validation" })
+  for (const raw of ["", "[]", "null", "{", '"x"', '{"clientIP":"192.168.1.23","clientIP":"192.168.1.24"}']) {
+    await step(close("eu", undefined, { raw }), { status: 400, reason: "malformed" })
+  }
+  for (const body of [{ clientIP: "192.168.1.23", more: 1 }, { other: "192.168.1.23" }, { clientIP: "" }, { clientIP: null }, { clientIP: 7 }]) {
+    await step(close("eu", body), { status: 400, reason: "malformed" })
+  }
+  for (const clientIP of ["192.168.001.23", "192.168.1", "fe80::1", "::ffff:192.168.1.23", "127.0.0.1", "0.0.0.0", "192.168.1.23:80", "nas.lan"]) {
+    await step(close("eu", { clientIP }), { status: 400, reason: "badQuery" })
+  }
+  await step(close("gateway", { clientIP: "192.168.1.23" }), { status: 400, reason: "badQuery" })
+  await step(close("gateway", { clientIP: "nonsense" }), { status: 400, reason: "badQuery" })
+  await step(close("missing", { more: 1 }), { status: 400, reason: "malformed" })
+  await step(close("missing", {}), { status: 404, kind: "notFound", reason: "slotGone" })
+  await step(close("missing", { clientIP: "192.168.1.23" }), { status: 404, kind: "notFound", reason: "slotGone" })
+
+  for (const answer of Object.values(await step(close("eu", {}), { status: 200, schema: CloseFlowsView }))) assert.equal(answer.json.lanClosed, 0, "a VPN Client has no LAN listener")
+  await step(close("eu", { clientIP: "192.168.1.23" }), { status: 200, schema: CloseFlowsView })
+  for (const body of [{}, { clientIP: "192.168.1.23" }]) {
+    for (const answer of Object.values(await step(close("socks", body), { status: 200, schema: CloseFlowsView }))) {
+      assert.deepEqual([answer.json.tcpClosed, answer.json.tcpSkipped, answer.json.udpReset], [0, 0, false], "a listener closes its own sessions and resets no UDP inbound")
+    }
+  }
+  const still = await step({ path: "api/activity/recording", headers: owner }, { status: 200, schema: RecordingView })
+  for (const [who, answer] of Object.entries(still)) {
+    assert.equal(answer.json.state, "recording", `${who}: the recording runs on`)
+    assert.equal(answer.json.generation, started[who].json.generation, `${who}: in the same generation`)
+  }
 })
 
 contract("every mutation's checks run in order, and none is remembered", async (step) => {

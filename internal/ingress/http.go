@@ -79,7 +79,7 @@ func (l *Listener) connectHTTP(c net.Conn, br *bufio.Reader, r *clientReader, re
 		return
 	}
 	r.stream(0)
-	up, err := l.dialTCP(address)
+	up, err := l.dialTCP(address, c)
 	if err != nil {
 		writeStatus(c, dialStatus(err), "")
 		return
@@ -110,7 +110,7 @@ func (l *Listener) forwardHTTP(c net.Conn, r *clientReader, req *http.Request) b
 	}
 	req.Close = true
 	r.stream(l.h.lim.tcpIdle)
-	up, err := l.dialTCP(address)
+	up, err := l.dialTCP(address, c)
 	if err != nil {
 		writeStatus(c, dialStatus(err), "")
 		return false

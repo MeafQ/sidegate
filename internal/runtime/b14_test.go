@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -14,6 +13,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/netdiag"
 )
 
 // B14 repros: what a hop's QUIC and masks tell the core is bounded as it is rendered (C11), an exit
@@ -155,49 +155,58 @@ func TestB14AnExitNeverMovesOntoAListTheCoreMayNotHold(t *testing.T) {
 	}
 }
 
-// C41: a close whose destroy fails isn't spent: the next pass tries it again, and only a clean try, or
-// three of them, spends it and reports it.
+// C41: a protocol that succeeds (or can't be reset on this kernel) stays
+// spent while the other retries. A report acknowledges the whole operation.
 func TestB14AFailedCloseIsTriedAgainAndThenSpent(t *testing.T) {
 	for _, c := range []struct {
-		name          string
-		failures      int
-		tries, closed int // Destroys tried and done in all.
+		name                 string
+		tcpFailures          int
+		unsupported, failUDP bool
+		wantTCP, wantUDP     int
 	}{
-		{"once", 1, 2, 1},
-		{"every time", math.MaxInt, 3, 0},
+		{"one TCP timeout", 1, false, false, 2, 1},
+		{"TCP retry limit", math.MaxInt, false, false, 3, 1},
+		{"unsupported TCP", 0, true, false, 1, 1},
+		{"only UDP failed", 0, false, true, 1, 2},
+		{"UDP failed with unsupported TCP", 0, true, true, 1, 2},
+		{"both failed then UDP recovered", 2, false, true, 3, 2},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newCoreRig(t)
-			r.pass(r.plan(1, Passage{}, Passage{}))
-			tries, left := 0, c.failures
-			r.mu.Lock()
+			r.healthy(r.plan(1, Passage{}, Passage{}))
+			if c.failUDP {
+				r.failing("RemoveInbound", 1)
+			}
+			tcp, udp := 0, 0
 			r.closing = func(uint32) error {
-				tries++
-				if left > 0 {
-					left--
-					return errors.New("inet_diag: operation not supported")
+				tcp++
+				if c.unsupported {
+					return fmt.Errorf("inet_diag: %w", netdiag.ErrUnsupported)
+				}
+				if tcp <= c.tcpFailures {
+					return context.DeadlineExceeded
 				}
 				return nil
 			}
-			r.mu.Unlock()
-			for gen := uint64(2); gen < 7; gen++ {
-				report, err := r.pass(forcedClose(r.plan(gen, Passage{}, Passage{}), 0))
-				spent := slices.Equal(r.slot(report, "slot1").FlowsClosed, []domain.EventID{"opslot1"})
-				failed := err != nil && strings.Contains(err.Error(), "close flows of slot1")
-				r.mu.Lock()
-				n := tries
-				r.mu.Unlock()
-				switch {
-				case n < c.tries && (spent || !failed):
-					t.Fatalf("pass %d: %d tries and spent=%v, error %v: a failed close was spent", gen, n, spent, err)
-				case n == c.tries && !spent:
-					t.Fatalf("pass %d: %d tries and the close isn't spent, error %v", gen, n, err)
-				case n > c.tries:
-					t.Fatalf("pass %d: %d tries, want %d", gen, n, c.tries)
+			for pass := 1; pass <= closeTries+1; pass++ {
+				start := r.logged()
+				report, err := r.pass(forcedClose(r.plan(uint64(pass+1), Passage{}, Passage{}), 0))
+				for _, call := range r.since(start) {
+					if call == "RemoveInbound" {
+						udp++
+					}
 				}
-			}
-			if len(r.destroyed) != c.closed {
-				t.Errorf("destroyed %v", r.destroyed)
+				spent := slices.Equal(r.slot(report, "slot1").FlowsClosed, []domain.EventID{"opslot1"})
+				wantErr := pass <= min(c.tcpFailures, closeTries) || pass == 1 && c.failUDP
+				if tcp != min(pass, c.wantTCP) || udp != min(pass, c.wantUDP) || spent != (pass >= max(c.wantTCP, c.wantUDP)) || (err != nil) != wantErr {
+					t.Fatalf("pass %d: TCP %d UDP %d spent=%t, steps %v, error %v", pass, tcp, udp, spent, report.Steps, err)
+				}
+				steps := strings.Join(report.Steps, " ")
+				if pass == 1 && c.unsupported && !strings.Contains(steps, "tcp=unsupported") ||
+					pass <= min(c.tcpFailures, closeTries) && !strings.Contains(steps, "tcp=failed") ||
+					pass == 1 && c.failUDP && !strings.Contains(steps, "udp=failed") {
+					t.Fatalf("pass %d: misleading close result %s", pass, steps)
+				}
 			}
 		})
 	}

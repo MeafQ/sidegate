@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url"
 const REPO = fileURLToPath(new URL("../../../", import.meta.url))
 
 export async function startRealDaemon({ port, dist, base }) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "real-daemon-"))
+  const dir = mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "sg-rd-"))
   const binary = path.join(dir, "daemon.test")
   const built = spawnSync("go", ["test", "-c", "-o", binary, "./internal/daemon"], { cwd: REPO, stdio: "inherit" })
   if (built.status !== 0) throw new Error("the daemon's test binary didn't build")

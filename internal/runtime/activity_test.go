@@ -88,6 +88,59 @@ func TestActivityShowsOnlyTheCoresAcceptedSocketsOfEachSlot(t *testing.T) {
 	}
 }
 
+func TestActivityIdentifiesSocketLifetimes(t *testing.T) {
+	sockets := []netdiag.TCPSocket{accepted(1, vpnMark, "203.0.113.1:443", "10.0.0.1:54321")}
+	w := activityWorker(t, sockets, map[uint32]bool{1: true, 2: true})
+	identity := func() string {
+		t.Helper()
+		flows, ok := w.Activity(t.Context())
+		if !ok || len(flows) != 1 || flows[0].Identity == "" {
+			t.Fatalf("missing flow identity: %+v", flows)
+		}
+		return flows[0].Identity
+	}
+	withoutCookie := identity()
+	sockets[0].Remote = netip.MustParseAddrPort("10.0.0.1:54322")
+	if identity() == withoutCookie {
+		t.Fatal("without a cookie, different peers shared an identity")
+	}
+	sockets[0].Cookie[0] = 1
+	first := identity()
+	sockets[0].BytesReceived = u64(999)
+	if identity() != first {
+		t.Fatal("traffic changed the socket identity")
+	}
+	sockets[0].Cookie[7] = 2
+	if identity() == first {
+		t.Fatal("a replacement socket reused the inode and identity")
+	}
+	sockets[0].Cookie[7] = 0
+	sockets[0].Inode = 2
+	if identity() == first {
+		t.Fatal("a different inode shared the socket identity")
+	}
+	sockets[0].Inode = 1
+	next := w.currentTopology()
+	next.Epoch = "e2"
+	w.topology.Store(&next)
+	if identity() == first {
+		t.Fatal("socket identity survived a core restart")
+	}
+}
+
+func TestLANFlowIdentityTracksTheMeter(t *testing.T) {
+	f := ingress.Flow{ID: 1, Network: "udp", Destination: "dns.test:53"}
+	first := lanFlow("proxy", f).Identity
+	f.Down = 123
+	if first == "" || lanFlow("proxy", f).Identity != first || lanFlow("other", f).Identity == first {
+		t.Fatal("expected a stable identity within one slot")
+	}
+	f.ID++
+	if lanFlow("proxy", f).Identity == first {
+		t.Fatal("a new meter shared the old identity")
+	}
+}
+
 func TestActivityReportsUnattributedSlotsAndCountsEachSocketOnce(t *testing.T) {
 	first := accepted(1, vpnMark, "203.0.113.1:443", "10.0.0.1:54321")
 	other := accepted(2, vpnMark+1, "203.0.113.2:443", "10.0.0.2:12345")

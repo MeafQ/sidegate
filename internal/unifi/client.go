@@ -165,7 +165,8 @@ func (c *Client) do(ctx context.Context, op, method, path string, body any) ([]b
 		return nil, &Error{Kind: Unavailable, Op: op, Reason: c.transportReason(err)}
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	const maxAnswer = 16 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return nil, &Error{Kind: Unavailable, Op: op, Status: resp.StatusCode, Reason: c.transportReason(err)}
 	}
@@ -183,6 +184,9 @@ func (c *Client) do(ctx context.Context, op, method, path string, body any) ([]b
 			return nil, &Error{Kind: Schema, Op: op, Status: resp.StatusCode, Reason: "no message code"}
 		}
 		return nil, &Error{Kind: Rejected, Op: op, Status: resp.StatusCode, Code: code, Field: field}
+	case len(raw) > maxAnswer:
+		// A valid JSON prefix at the limit doesn't prove the inventory ended there.
+		return nil, &Error{Kind: Schema, Op: op, Reason: "answer exceeds 16 MiB"}
 	}
 	return raw, nil
 }
@@ -291,10 +295,11 @@ func (c *Client) networks(ctx context.Context) ([]network, error) {
 		return nil, err
 	}
 	var nets []network
-	if err := json.Unmarshal(data, &nets); err != nil {
+	if err := json.Unmarshal(data, &nets); err != nil || nets == nil {
 		return nil, &Error{Kind: Schema, Op: op, Reason: "networks are not in the recorded shape"}
 	}
 	for _, n := range nets {
+		// An array element of null also lands here as a zero network.
 		if n.ID == "" || n.Purpose == "" {
 			return nil, &Error{Kind: Schema, Op: op, Reason: "a network has no _id or purpose"}
 		}
@@ -379,10 +384,14 @@ func (c *Client) routes(ctx context.Context, targets map[string]bool) ([]Route, 
 		// UseNumber, because a route is sent back whole and a float64 would round a large integer.
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
-		if err := decoder.Decode(&entries); err != nil {
-			return nil, &Error{Kind: Schema, Op: "read " + string(store.kind) + "s", Reason: "not a list"}
+		op := "read " + string(store.kind) + "s"
+		if err := decoder.Decode(&entries); err != nil || entries == nil || decoder.Decode(new(json.RawMessage)) != io.EOF {
+			return nil, &Error{Kind: Schema, Op: op, Reason: "expected a single list"}
 		}
 		for _, entry := range entries {
+			if entry == nil {
+				return nil, &Error{Kind: Schema, Op: op, Reason: "null route"}
+			}
 			hits := map[string]bool{}
 			references(entry, targets, hits, true)
 			for target := range hits {

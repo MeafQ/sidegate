@@ -6,22 +6,53 @@ import (
 	"net"
 	"slices"
 	"sync/atomic"
+	"time"
+
+	"sidegate/internal/domain"
 )
 
 // Flow is one live upstream connection of a listener, as dialed through the core.
 type Flow struct {
+	ID          uint64 `json:"-"` // Unique for the lifetime of this upstream connection.
+	ClientIP    string // The LAN peer, empty when unknown.
 	Network     string // "tcp" or "udp".
 	Destination string // The host:port given to Dial.
 	Up          uint64 // Bytes written towards the upstream: a UDP flow's datagram payloads.
 	Down        uint64 // Bytes read back from the upstream.
 }
 
+// FlowEvent is an upstream meter entering or leaving the tracked set. The
+// terminal event follows both directions of I/O, even on a forced shutdown.
+type FlowEvent struct {
+	Flow
+	Slot   domain.SlotID
+	At     time.Time
+	Closed bool
+}
+
+// FlowEvents is shared by a worker's listeners, including ones bound while a
+// recording is in progress. A sink must return promptly and can run concurrently.
+type FlowEvents struct {
+	sink atomic.Pointer[func(FlowEvent)]
+}
+
+func (e *FlowEvents) SetSink(sink func(FlowEvent)) {
+	if sink == nil {
+		e.sink.Store(nil)
+	} else {
+		e.sink.Store(&sink)
+	}
+}
+
+var nextMeterID atomic.Uint64
+
 // meter counts an upstream connection's bytes. It is what the listener tracks,
 // so a flow is listed from track until release or Close.
 type meter struct {
 	net.Conn
-	network, destination string
-	up, down             atomic.Uint64
+	id                             uint64 // Assigned on first observation under the listener lock.
+	clientIP, network, destination string
+	up, down                       atomic.Uint64
 }
 
 func (m *meter) Read(p []byte) (int, error) {
@@ -44,6 +75,15 @@ func (m *meter) CloseWrite() error {
 	return errors.ErrUnsupported
 }
 
+// snapshot runs under the listener lock. Without a reader or a sink even
+// assigning the meter an identity costs nothing.
+func (m *meter) snapshot() Flow {
+	if m.id == 0 {
+		m.id = nextMeterID.Add(1)
+	}
+	return Flow{ID: m.id, ClientIP: m.clientIP, Network: m.network, Destination: m.destination, Up: m.up.Load(), Down: m.down.Load()}
+}
+
 // Flows lists the listener's live upstream connections, ordered by network and
 // destination. It keeps no history: a connection leaves the list once released,
 // and a closed listener has none.
@@ -52,7 +92,7 @@ func (l *Listener) Flows() []Flow {
 	out := make([]Flow, 0, len(l.open))
 	for c := range l.open {
 		if m, ok := c.(*meter); ok {
-			out = append(out, Flow{Network: m.network, Destination: m.destination, Up: m.up.Load(), Down: m.down.Load()})
+			out = append(out, m.snapshot())
 		}
 	}
 	l.mu.Unlock()

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/ingress"
 )
 
 // Only lab/verify-listeners.sh supplies the isolated gateway and its peer.
@@ -38,7 +39,7 @@ func TestLANListenersLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	startXray(t, config)
-	bind := bindsListeners(dir)
+	bind := bindsListeners(dir, new(ingress.FlowEvents))
 	address := netip.MustParseAddr("192.168.51.1")
 	proxy, err := bind(domain.Ingress{Kind: domain.IngressProxy, Interface: "br0", Address: address, Port: 1080, Username: "desk", Password: "ref", UDP: true}, domain.NewSecret("lab"), "desk")
 	if err != nil {

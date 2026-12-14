@@ -85,6 +85,8 @@ func TestParseDiagMessageReadsTheMarkAndTheSocketID(t *testing.T) {
 	binary.BigEndian.PutUint16(msg[6:], 40000)
 	copy(msg[8:], []byte{203, 0, 113, 81})
 	copy(msg[24:], []byte{10, 70, 1, 2})
+	cookie := [8]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef}
+	copy(msg[44:52], cookie[:])
 	attr := make([]byte, 8)
 	binary.LittleEndian.PutUint16(attr, 8)
 	binary.LittleEndian.PutUint16(attr[2:], attrMark)
@@ -101,6 +103,9 @@ func TestParseDiagMessageReadsTheMarkAndTheSocketID(t *testing.T) {
 	}
 	if [48]byte(msg[4:52]) != sock.id {
 		t.Fatalf("id %x", sock.id)
+	}
+	if sock.Cookie != cookie {
+		t.Fatalf("cookie %x, want %x", sock.Cookie, cookie)
 	}
 }
 

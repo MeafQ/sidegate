@@ -5,7 +5,8 @@
  * as `TILE_TOOLS` sets them so a finger's press of one never lands on the other.
  * Variant predicate: a failed slot's tile is red at its edge and ground; the gateway's is amber while it fails open or unifi-core waits.
  * Worst-case fit: every tile keeps one compact 3-row height; a name cuts inside its header, an editing name hides the icons. */
-import { useRef, useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
+import { Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -15,7 +16,7 @@ import { DeleteButton } from "@/components/delete-dialog"
 import type { Read } from "@/components/page"
 import { useConnectingGrace, useRouteFacts } from "@/components/route-line"
 import { ExternalLink, Tip } from "@/components/card"
-import { EntityMark } from "@/components/entity"
+import { DialogMedia } from "@/components/manifest"
 import { DotMark, Quiet, Toned } from "@/components/status"
 import { GatewaySettings, isBlock, OsFix, TurnOffGateway } from "@/components/gateway"
 import { RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
@@ -38,7 +39,7 @@ type DeleteQuestion = { readonly kind: "none" } | { readonly kind: "asked" } | {
  * own write, Pending on its button; on landing the dialog stays open and busy until the tile unmounts atomically with the view, and on
  * refusal (as while UniFi routes point at the slot) it closes with its toast. It takes no press while any write of the slot is out,
  * or one `held` beside it, as its VPN Client's. */
-export function DeleteSlot({ slot, out, held, description }: { slot: SlotView; out: SlotOut; held: boolean; description: string }) {
+export function DeleteSlot({ slot, out, held, description }: { slot: SlotView; out: SlotOut; held: boolean; description: ReactNode }) {
   const deletion = useControl(actions.deleteSlot(slot.id), "delete")
   const [question, setQuestion] = useState<DeleteQuestion>({ kind: "none" })
   const trigger = useRef<HTMLButtonElement>(null)
@@ -55,6 +56,7 @@ export function DeleteSlot({ slot, out, held, description }: { slot: SlotView; o
       <AlertDialog open={question.kind !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? { kind: "asked" } : { kind: "none" }) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
+            <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
             <AlertDialogTitle>{t("delete.title", { name: slot.name })}</AlertDialogTitle>
             <AlertDialogDescription>{description}</AlertDialogDescription>
           </AlertDialogHeader>
@@ -92,7 +94,6 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
       <TileHeader band={failed ? "failed" : "plain"} className="group/tile-header items-start">
         <DotPlace><TileDot slot={slot} servers={servers} connecting={connecting} /></DotPlace>
-        <DotPlace><EntityMark kind="vpnClient" /></DotPlace>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
@@ -135,7 +136,6 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
       className={cn(TILE_FRAME, TILE_CARD, warn && "ring-warning/45")}>
       <TileHeader band={warn ? "warn" : "hatched"}>
         <DotPlace><GatewayDot gateway={gateway} servers={servers} /></DotPlace>
-        <EntityMark kind="gateway" />
         <span className="min-w-0 truncate font-medium" title={slot.name}>{slot.name}</span>
         <span className={TILE_TOOLS}>
           <GatewaySettings gateway={gateway} className={TILE_ICON} />
@@ -163,7 +163,6 @@ export function OccupiedTile({ name, trouble }: { name: string; trouble: ClientT
     <Card size="sm" className={cn("border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 border ring-0", TILE_CARD)} role="group" aria-label={name}>
       <TileHeader band="quiet">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
-        <EntityMark kind="vpnClient" />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className={TILE_TOOLS}>
           <Tip lines={[{ words: t("slots.openUnifiSettings") }]}>
@@ -173,7 +172,7 @@ export function OccupiedTile({ name, trouble }: { name: string; trouble: ClientT
           </Tip>
         </span>
       </TileHeader>
-      <div className={TILE_BODY}>
+      <div className={cn(TILE_BODY, "min-h-[5.5rem]")}>
         {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>{t("slots.managedInUnifi")}</Quiet>}
       </div>
     </Card>

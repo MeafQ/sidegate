@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/netdiag"
 )
 
 // CheckStatus is how one preflight check came out. A hard requirement is ok or fail, and a soft one ok or warn.
@@ -78,16 +79,20 @@ func (p Preflight) Print(out io.Writer) {
 // the second release an update stages beside the first.
 const installRoom = 256 << 20
 
-// netfilterNeeds is each iptables extension the runtime's rules use: its name as /proc/net/ip_tables_targets or
-// ip_tables_matches lists it once loaded, which of the two, and the module that brings it.
+// netfilterNeeds lists the tables and extensions by their /proc/net names and loadable modules.
 var netfilterNeeds = []struct {
 	name, list, module string
 }{
+	{"raw", "ip_tables_names", "iptable_raw"},
 	{"TPROXY", "ip_tables_targets", "xt_TPROXY"},
 	{"CONNMARK", "ip_tables_targets", "xt_connmark"},
 	{"CT", "ip_tables_targets", "xt_CT"},
+	{"REJECT", "ip_tables_targets", "ipt_REJECT"},
 	{"mark", "ip_tables_matches", "xt_mark"},
 	{"owner", "ip_tables_matches", "xt_owner"},
+	{"conntrack", "ip_tables_matches", "xt_conntrack"},
+	{"addrtype", "ip_tables_matches", "xt_addrtype"},
+	{"multiport", "ip_tables_matches", "xt_multiport"},
 }
 
 // console is what a preflight reads the console through, each read-only. A test fakes every one.
@@ -105,6 +110,7 @@ type console struct {
 	authInclude  func(hookDir string) error
 	workerGroup  func(ctx context.Context) (string, error) // nil during install: planInstall runs nginx -T after healing any leftover hook
 	reach        func(ctx context.Context, url string) error
+	dumpTCP      func(context.Context, []uint8) ([]netdiag.TCPSocket, error)
 }
 
 func liveConsole(dataDir, hookDir, network string) console {
@@ -121,6 +127,7 @@ func liveConsole(dataDir, hookDir, network string) console {
 		},
 		workerGroup: nginxWorkerGroup,
 		reach:       reachNetwork,
+		dumpTCP:     netdiag.DumpLiveTCP,
 	}
 }
 
@@ -150,7 +157,10 @@ func installPreflight(dataDir, hookDir string) func(context.Context) Preflight {
 }
 
 func (c console) check(ctx context.Context) Preflight {
-	return Preflight{c.platform(ctx), c.systemd(), c.policyRouting(ctx), c.wireguard(ctx), c.netfilter(ctx), c.nginx(ctx), c.disk(), c.unifiNetwork(ctx)}
+	return Preflight{
+		c.platform(ctx), c.systemd(), c.policyRouting(ctx), c.wireguard(ctx), c.netfilter(ctx), c.nginx(ctx), c.disk(), c.timeout(),
+		c.unifiNetwork(ctx), c.tcpDiagnostics(ctx),
+	}
 }
 
 func passed(name, detail string) CheckResult {
@@ -194,20 +204,31 @@ func (c console) policyRouting(ctx context.Context) CheckResult {
 
 func (c console) wireguard(ctx context.Context) CheckResult {
 	const name = "WireGuard"
+	if c.lookPath("wg") != nil {
+		return lacks(name, "no wg command", "install wireguard-tools to configure the VPN Client links")
+	}
 	if c.exists(filepath.Join(c.sys, "module", "wireguard")) {
-		return passed(name, "kernel module loaded")
+		return passed(name, "wg, kernel module loaded")
 	}
 	if _, err := c.run(ctx, "modinfo", "wireguard"); err == nil {
-		return passed(name, "kernel module available")
+		return passed(name, "wg, kernel module available")
 	}
 	return lacks(name, "no wireguard kernel module", "each VPN Client is a kernel WireGuard link; this firmware has none")
+}
+
+func (c console) timeout() CheckResult {
+	const name = "timeout"
+	if c.lookPath(name) != nil {
+		return lacks(name, "no timeout command", "the runtime needs coreutils timeout to bound gateway commands")
+	}
+	return passed(name, "command available")
 }
 
 // netfilter needs both tools and every extension the rules use, loaded or loadable.
 func (c console) netfilter(ctx context.Context) CheckResult {
 	const name = "Netfilter"
 	var missingTools []string
-	for _, tool := range []string{"iptables", "ip6tables"} {
+	for _, tool := range []string{"iptables", "iptables-save", "iptables-restore", "ip6tables", "ip6tables-save", "ip6tables-restore"} {
 		if c.lookPath(tool) != nil {
 			missingTools = append(missingTools, tool)
 		}
@@ -216,12 +237,13 @@ func (c console) netfilter(ctx context.Context) CheckResult {
 		return lacks(name, "no "+strings.Join(missingTools, ", "), "the runtime writes its rules with iptables and ip6tables")
 	}
 	listed := map[string][]string{}
-	for _, list := range []string{"ip_tables_targets", "ip_tables_matches"} {
+	for _, list := range []string{"ip_tables_names", "ip_tables_targets", "ip_tables_matches"} {
 		raw, _ := c.read(filepath.Join(c.proc, "net", list))
 		listed[list] = strings.Fields(string(raw))
 	}
-	var missing []string
+	var missing, names []string
 	for _, need := range netfilterNeeds {
+		names = append(names, need.name)
 		if slices.Contains(listed[need.list], need.name) || c.exists(filepath.Join(c.sys, "module", need.module)) {
 			continue
 		}
@@ -233,7 +255,18 @@ func (c console) netfilter(ctx context.Context) CheckResult {
 	if len(missing) > 0 {
 		return lacks(name, "missing "+strings.Join(missing, ", "), "the kernel lacks iptables extensions the routing rules use")
 	}
-	return passed(name, "iptables, ip6tables, TPROXY, CONNMARK, CT, mark, owner")
+	return passed(name, "iptables and ip6tables with save/restore, "+strings.Join(names, ", "))
+}
+
+// Probe only the bounded, read-only dump used by activity. SOCK_DESTROY
+// support can be learned only when a real close is requested.
+func (c console) tcpDiagnostics(ctx context.Context) CheckResult {
+	const name = "INET_DIAG"
+	if _, err := c.dumpTCP(ctx, []uint8{netdiag.AFInet, netdiag.AFInet6}); err != nil {
+		return CheckResult{Name: name, Status: CheckWarn, Detail: "TCP diagnostics unavailable: " + err.Error(),
+			Hint: "routing still works without passive TCP stall signals and transparent TCP open-flow counts"}
+	}
+	return passed(name, "TCP socket dumps work for IPv4 and IPv6")
 }
 
 // nginx needs unifi-core's hook dir, its login include, and (in sidegated check) nginx -T naming who its workers run as.

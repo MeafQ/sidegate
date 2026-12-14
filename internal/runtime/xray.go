@@ -167,12 +167,13 @@ func leads(rules []routeRule, tags []string) bool {
 }
 
 type corePlan struct {
-	Servers  map[domain.ServerRef]domain.Server
-	Slots    []coreSlot                         // Serving slots only.
-	Probes   []domain.ServerRef                 // Installed and published in Topology.
-	Draining []domain.ServerRef                 // Installed but withdrawn from Topology until the drain ends.
-	Waiting  map[domain.ServerRef]domain.Server // No verdict yet: no route, but a live outbound stays.
-	Marks    map[domain.ServerRef]uint32        // Each server's mark (marks.go), its class and its ID.
+	Recording *RecordingSpec // Only hot routing carries the receiver. Never part of xray.json.
+	Servers   map[domain.ServerRef]domain.Server
+	Slots     []coreSlot                         // Serving slots only.
+	Probes    []domain.ServerRef                 // Installed and published in Topology.
+	Draining  []domain.ServerRef                 // Installed but withdrawn from Topology until the drain ends.
+	Waiting   map[domain.ServerRef]domain.Server // No verdict yet: no route, but a live outbound stays.
+	Marks     map[domain.ServerRef]uint32        // Each server's mark (marks.go), its class and its ID.
 	// Remark is the servers whose outbounds the core holds with a mark this plan can't keep, which are
 	// added again with theirs.
 	Remark []domain.ServerRef
@@ -701,6 +702,7 @@ type obj = map[string]any
 //	balancers:  random over exactly the selected root, direct or block, also pinned by override.
 //	            No fallbackTag: with random it needs an observatory.
 func render(want corePlan, sockets string) ([]byte, error) {
+	want.Recording = nil
 	if slices.ContainsFunc(want.Slots, func(s coreSlot) bool { return s.Listener }) {
 		if err := socketsFit(sockets); err != nil {
 			return nil, err
@@ -812,17 +814,25 @@ func renderRouting(want corePlan) obj {
 	rules, balancers := []obj{}, []obj{}
 	for _, s := range want.sorted() {
 		inbounds := matchedInbounds(s.ID)
+		add := func(id domain.RuleID, rule obj) {
+			if spec := want.Recording; spec != nil && spec.includes(s.ID) {
+				rule["webhook"] = obj{"url": spec.Socket + ":/event", "headers": obj{
+					"X-Gen": spec.Generation, "X-Slot": string(s.ID), "X-Rule": string(id),
+				}}
+			}
+			rules = append(rules, rule)
+		}
 		for _, r := range s.Rules {
 			tag := balancerTag(domain.RouteKey{Slot: s.ID, Rule: r.ID})
 			if len(r.Domains) > 0 {
-				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "d"), "inboundTag": inbounds, "domain": []string{siteRef(r.Digest)}, "balancerTag": tag})
+				add(r.ID, obj{"ruleTag": ruleTag(s.ID, r, "d"), "inboundTag": inbounds, "domain": []string{siteRef(r.Digest)}, "balancerTag": tag})
 			}
 			if len(r.IPs) > 0 {
-				rules = append(rules, obj{"ruleTag": ruleTag(s.ID, r, "i"), "inboundTag": inbounds, "ip": []string{ipRef(r.Digest)}, "balancerTag": tag})
+				add(r.ID, obj{"ruleTag": ruleTag(s.ID, r, "i"), "inboundTag": inbounds, "ip": []string{ipRef(r.Digest)}, "balancerTag": tag})
 			}
 		}
 		tag := balancerTag(domain.RouteKey{Slot: s.ID})
-		rules = append(rules, obj{"ruleTag": tag, "inboundTag": inbounds, "balancerTag": tag})
+		add("", obj{"ruleTag": tag, "inboundTag": inbounds, "balancerTag": tag})
 		for _, r := range s.routes() {
 			balancers = append(balancers, obj{"tag": balancerTag(r.key), "selector": []string{servedTag(r.selection)}, "strategy": obj{"type": "random"}})
 		}
@@ -839,12 +849,15 @@ func renderProbeRules(want corePlan) []obj {
 	return rules
 }
 
-// rulesKey names what a rewrite of want would write that ListRule shows: each slot's rules in order, by
+// rulesKey names the live webhook and each slot's rules in order, by
 // the lists they hold. What a route is on moves by override, and how a slot listens by its inbound.
 // Probe rules are left out: each is added and removed by itself, so a probe route coming or going owes no
 // slot a rewrite, and a rewrite, which resets every slot's overrides, never runs for one.
 func rulesKey(want corePlan) string {
 	h := sha256.New()
+	if r := want.Recording; r != nil {
+		fmt.Fprintf(h, "record %q %q %q\n", r.Socket, r.Generation, r.Scope)
+	}
 	for _, s := range want.sorted() {
 		fmt.Fprintf(h, "slot %s\n", s.ID)
 		for _, r := range s.Rules {
@@ -877,6 +890,7 @@ type rendered struct {
 // config is render(want). A ServerRef's server never changes, so its tag stands for it, with the mark
 // it dials with.
 func (x *xray) config(want corePlan) (rendered, error) {
+	want.Recording = nil
 	h := sha256.New()
 	fmt.Fprintln(h, fullKey(want))
 	for _, s := range want.sorted() {

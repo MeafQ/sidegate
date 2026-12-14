@@ -4,6 +4,7 @@
 package netdiag
 
 import (
+	"context"
 	"encoding/binary"
 	"net/netip"
 	"time"
@@ -21,6 +22,7 @@ type TCPSocket struct {
 	Local         netip.AddrPort
 	Remote        netip.AddrPort
 	Inode         uint32
+	Cookie        [8]byte `json:"-"` // Opaque idiag_cookie, two native-endian words.
 	UID           uint32
 	Mark          uint32
 	Marked        bool     // The kernel sent INET_DIAG_MARK, which it sends only to a reader with CAP_NET_ADMIN.
@@ -75,6 +77,7 @@ func parseDiagMessage(msg []byte) (TCPSocket, bool) {
 		Remote: netip.AddrPortFrom(remote, binary.BigEndian.Uint16(msg[6:8])),
 		UID:    binary.LittleEndian.Uint32(msg[64:68]),
 		Inode:  binary.LittleEndian.Uint32(msg[68:72]),
+		Cookie: [8]byte(msg[44:52]),
 		id:     [48]byte(msg[4:52]),
 	}
 	for rest := msg[diagMsgHeader:]; len(rest) >= 4; {
@@ -134,4 +137,24 @@ func parseTCPInfo(info []byte, sock *TCPSocket) {
 	}
 	sock.SegsOut = u32(136)
 	sock.DeliveryRate = u64(160)
+}
+
+// Standalone reads have no daemon lifetime to cache results across.
+func DumpTCP(families []uint8) ([]TCPSocket, error) {
+	return New(nil).DumpTCP(families)
+}
+
+func DumpLiveTCP(ctx context.Context, families []uint8) ([]TCPSocket, error) {
+	return New(nil).DumpLiveTCP(ctx, families)
+}
+
+// CoreSockets lists the socket inodes pid holds open.
+func CoreSockets(pid int) (map[uint32]bool, error) {
+	return coreSockets(context.Background(), pid)
+}
+
+func ConntrackOriginalSource(network string, natSrc, dst netip.AddrPort) (netip.Addr, bool) {
+	d := New(nil)
+	defer d.Close()
+	return d.ConntrackOriginalSource(network, natSrc, dst)
 }
