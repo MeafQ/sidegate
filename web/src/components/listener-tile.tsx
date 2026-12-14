@@ -60,17 +60,17 @@ function ListenerAddress({ ingress }: { ingress: ListenerIngress }) {
   return (
     <>
       <div ref={row} className={cn("grid min-w-0 items-center justify-items-start gap-x-1.5",
-        forward && "@max-[16rem]/tile:justify-items-center",
+        forward && "@max-[15rem]/tile:justify-items-center",
         forward && (targetIP
-          ? "@min-[16rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]"
-          : "@min-[16rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)]"),
+          ? "@min-[15rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)]"
+          : "@min-[15rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_minmax(0,1fr)]"),
         targetIP && "group/pair data-[fit]:-mx-1 data-[fit]:gap-x-0.5 @max-[17rem]/tile:data-[fit]:-mx-1.5")}>
         <CopyAddress key={endpoint} text={endpoint}>
           <span className={numbers}>{ingress.address}<wbr /><span className="text-foreground font-medium whitespace-nowrap">:{ingress.port}</span></span>
         </CopyAddress>
         {forward && <>
-          <ArrowRightIcon data-slot="listener-arrow" aria-hidden className="size-3.5 @max-[17rem]/tile:size-3 @max-[16rem]/tile:rotate-90" />
-          <span data-slot="listener-target" aria-hidden className={cn("flex w-full min-w-0 items-center justify-end text-right @max-[16rem]/tile:justify-center", numbers, targetIP && "flex-wrap")} title={listenerWords(ingress)}>
+          <ArrowRightIcon data-slot="listener-arrow" aria-hidden className="size-3.5 @max-[17rem]/tile:size-3 @max-[15rem]/tile:rotate-90" />
+          <span data-slot="listener-target" aria-hidden className={cn("flex w-full min-w-0 items-center justify-end text-right @max-[15rem]/tile:justify-center", numbers, targetIP && "flex-wrap")} title={listenerWords(ingress)}>
             <span className={targetIP ? "min-w-0 wrap-anywhere" : "min-w-0 truncate"}>{ingress.target}</span>
             <span className="text-foreground font-medium whitespace-nowrap">:{ingress.targetPort}</span>
           </span>
