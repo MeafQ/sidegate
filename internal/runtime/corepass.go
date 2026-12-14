@@ -137,7 +137,7 @@ func (c *corePass) observeCore(ctx context.Context, want corePlan, adopt bool) (
 	outbounds := setOf(obs.outbounds)
 	others := want.others(obs.rules)
 	for _, s := range want.Slots {
-		if err := c.slot(ctx, s, &obs, outbounds, others); err != nil {
+		if err := c.slot(ctx, want, s, &obs, outbounds, others); err != nil {
 			return obs, fmt.Errorf("core API: %w", err)
 		}
 	}
@@ -177,10 +177,11 @@ func (p corePlan) others(rules []routeRule) others {
 // differ owes a rewrite of its own, after which every slot is read again. A slot applied on lists older
 // than planned, or beside stale rules, serves on and owes a rewrite. What a slot's TCP listens as before
 // a cutover says where its connections go meanwhile, and applies nothing.
-func (c *corePass) slot(ctx context.Context, s coreSlot, obs *coreObservation, outbounds map[string]bool, others others) error {
+func (c *corePass) slot(ctx context.Context, want corePlan, s coreSlot, obs *coreObservation, outbounds map[string]bool, others others) error {
 	lists, held := s.held(ownRules(s.ID, obs.rules), c.verified[s.ID])
 	held = held && !others.foreign
-	as, listens := obs.listens(s.ID, s.mode())
+	m := want.mode(s)
+	as, listens := obs.listens(s.ID, m)
 	if !listens {
 		obs.checks[s.ID] = checkUnmade
 		return nil
@@ -190,7 +191,12 @@ func (c *corePass) slot(ctx context.Context, s coreSlot, obs *coreObservation, o
 		return err
 	}
 	obs.Serving[domain.RouteKey{Slot: s.ID}] = live
-	shown, whole := s.shown(lists), held && len(routes) == len(slotNetworks)*len(routeSamples)
+	shown := want.shown(s, lists)
+	if !s.sniffs() {
+		// Without domain rules, routeOnly TCP sniffing changes no routing decision; keep the gate up across recording cutovers.
+		shown.mode = as
+	}
+	whole := held && len(routes) == len(slotNetworks)*len(routeSamples)
 	answers := append([]answer{inboundList(obs.inbounds), outboundList(obs.outbounds), ruleList(obs.rules)}, routes...)
 	var overrides []string // The default's first.
 	for _, r := range s.routes() {
@@ -222,7 +228,7 @@ func (c *corePass) slot(ctx context.Context, s coreSlot, obs *coreObservation, o
 		if current {
 			obs.checks[s.ID] = checkPassed
 		}
-	case as != s.mode() && current:
+	case as != m && current:
 		obs.checks[s.ID] = checkUnmade // The cutover waits for no rewrite.
 	case current && slices.Equal(live, overrides[:1]) && s.moves(overrides):
 		obs.checks[s.ID] = checkOverrideOnly
@@ -445,8 +451,9 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	var inbounds []obj
 	listed, leaving := setOf(obs.inbounds), map[string]bool{}
 	for _, s := range want.Slots {
-		if other := tcpListener(s.ID, s.mode().resniffed()); listed[other] {
-			leaving[tcpListener(s.ID, s.mode())], leaving[other] = true, true // cutOver's.
+		m := want.mode(s)
+		if other := tcpListener(s.ID, m.resniffed()); listed[other] {
+			leaving[tcpListener(s.ID, m)], leaving[other] = true, true // cutOver's.
 		}
 	}
 	for _, in := range renderInbounds(want, c.x.sockets) {
@@ -543,7 +550,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	// goes whatever its tag.
 	keepIn := map[string]bool{apiTag: true, probeTag: true}
 	for _, s := range want.Slots {
-		for _, t := range listeners(s.ID, s.mode()) {
+		for _, t := range listeners(s.ID, want.mode(s)) {
 			keepIn[t] = true
 		}
 	}
@@ -614,7 +621,8 @@ func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservati
 	var steps []string
 	var errs []error
 	for _, s := range want.Slots {
-		old := tcpListener(s.ID, s.mode().resniffed())
+		m := want.mode(s)
+		old := tcpListener(s.ID, m.resniffed())
 		if !slices.Contains(obs.inbounds, old) {
 			continue
 		}
@@ -626,7 +634,7 @@ func (c *corePass) cutOver(ctx context.Context, want corePlan, obs coreObservati
 			continue
 		}
 		steps = append(steps, "core remove inbound "+old)
-		did, err := c.addInbounds(ctx, []obj{slotInbound(s, "tcp", c.x.sockets)})
+		did, err := c.addInbounds(ctx, []obj{slotInbound(s, m, "tcp", c.x.sockets)})
 		steps = append(steps, did...)
 		errs = append(errs, err)
 	}
@@ -699,7 +707,7 @@ func (c *corePass) relisten(ctx context.Context, s coreSlot, before *domain.Core
 	if err := c.send(ctx, noSlot, handlerService+"RemoveInbound", pbString(nil, 1, s.mode().tag(s.ID, "udp"))); err != nil {
 		return err
 	}
-	_, err := c.addInbound(ctx, slotInbound(s, "udp", c.x.sockets), noSlot, before, true)
+	_, err := c.addInbound(ctx, slotInbound(s, s.mode(), "udp", c.x.sockets), noSlot, before, true)
 	return err
 }
 

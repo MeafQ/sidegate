@@ -66,8 +66,26 @@ func TestRecordingRoutingIsLiveOnly(t *testing.T) {
 			}
 			delete(rule, "webhook")
 		}
-		if !reflect.DeepEqual(plain, routing) || !reflect.DeepEqual(renderInbounds(plan, x.sockets), inbounds) {
-			t.Fatal("recording changed rules or listening mode")
+		if !reflect.DeepEqual(plain, routing) {
+			t.Fatal("recording changed routing rules")
+		}
+		gotInbounds := renderInbounds(plan, x.sockets)
+		if !spec.includes("b") {
+			if !reflect.DeepEqual(gotInbounds, inbounds) {
+				t.Fatal("recording changed unrecorded slot listening mode")
+			}
+		} else {
+			wantSniff := obj{"enabled": true, "destOverride": []string{"http", "tls"}, "routeOnly": true}
+			byTag := map[string]obj{}
+			for _, in := range gotInbounds {
+				byTag[in["tag"].(string)] = in
+			}
+			if _, ok := byTag["s.b.l.tcp"]; ok {
+				t.Fatalf("recorded slot b kept plain TCP inbound: %+v", gotInbounds)
+			}
+			if !reflect.DeepEqual(byTag["s.b.l.tcp.s"]["sniffing"], wantSniff) {
+				t.Fatalf("recorded slot b missing TCP sniffing: %+v", byTag["s.b.l.tcp.s"])
+			}
 		}
 		config, err := x.config(plan)
 		if err != nil || config.key != boot.key || !bytes.Equal(config.config, boot.config) {
@@ -263,7 +281,9 @@ func TestRecordingWaitsForLiveRules(t *testing.T) {
 		done <- err
 	}()
 	awaitRequest()
-	verify := func(active bool) {
+	plain1, sniff1 := tcpListener("slot1", listenMode{}), tcpListener("slot1", listenMode{sniffs: true})
+	plain2, sniff2 := tcpListener("slot2", listenMode{}), tcpListener("slot2", listenMode{sniffs: true})
+	verify := func(active, expectCutover bool) {
 		t.Helper()
 		report, err := r.pass(plan)
 		if err != nil || !slices.Contains(report.Steps, routingStep) || len(r.flagWrites()) != 0 {
@@ -273,17 +293,37 @@ func TestRecordingWaitsForLiveRules(t *testing.T) {
 		if err != nil || !json.Valid(data) || bytes.Contains(data, []byte(`"webhook"`)) != active {
 			t.Fatalf("live rules %s %v", data, err)
 		}
+		var sawInbound bool
 		for _, step := range report.Steps {
-			if strings.Contains(step, "inbound") || strings.Contains(step, "restart") {
+			if strings.Contains(step, "restart") {
 				t.Fatal(step)
 			}
+			if strings.Contains(step, "inbound") {
+				sawInbound = true
+			}
+		}
+		if sawInbound != expectCutover {
+			t.Fatalf("inbound cutover=%t want %t, steps %v", sawInbound, expectCutover, report.Steps)
+		}
+		in := r.inbounds()
+		if active {
+			if !slices.Contains(in, sniff1) || slices.Contains(in, plain1) {
+				t.Fatalf("recorded slot1 not sniffing: %v", in)
+			}
+		} else {
+			if !slices.Contains(in, plain1) || slices.Contains(in, sniff1) {
+				t.Fatalf("stopped slot1 still sniffing: %v", in)
+			}
+		}
+		if !slices.Contains(in, plain2) || slices.Contains(in, sniff2) {
+			t.Fatalf("unrecorded slot2 changed listening mode: %v", in)
 		}
 		disk, err := os.ReadFile(w.core.configPath)
-		if err != nil || bytes.Contains(disk, []byte(`"webhook"`)) {
+		if err != nil || bytes.Contains(disk, []byte(`"webhook"`)) || bytes.Contains(disk, []byte(`"sniffing"`)) {
 			t.Fatal("bad disk config", err)
 		}
 	}
-	verify(true)
+	verify(true, true)
 	awaitAnswer()
 	plan = r.plan(2, MoveFrom(testRef("srv"), time.Now().Add(30*time.Second)), Passage{}, onNext)
 	if report, err := r.pass(plan); err != nil || slices.Contains(report.Steps, routingStep) || r.override("slot1") != outboundTag(testRef("next")) {
@@ -292,7 +332,7 @@ func TestRecordingWaitsForLiveRules(t *testing.T) {
 	ipOnly := ruleOn("r", "abcdef12", onSrv)
 	ipOnly.Domains = nil
 	plan = r.ruled(3, onNext, ipOnly)
-	verify(true)
+	verify(true, false)
 	go func() { done <- w.StopRecording(t.Context()) }()
 	awaitRequest()
 	r.write("land-and-fail", "")
@@ -309,7 +349,7 @@ func TestRecordingWaitsForLiveRules(t *testing.T) {
 		t.Fatal("closed receiver before confirmed rewrite")
 	}
 	os.Remove(r.path("land-and-fail"))
-	verify(false)
+	verify(false, true)
 	awaitAnswer()
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("receiver left behind: %v", err)
@@ -370,4 +410,77 @@ func TestRecordingWorkerShutdown(t *testing.T) {
 	if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) || w.recording.target.Load() != nil {
 		t.Fatalf("receiver remained on shutdown: %v", err)
 	}
+}
+
+func TestRecordingSniffingKeepsRuledSlotsAndHealsCrash(t *testing.T) {
+	t.Run("ruled slot keeps sniffing without cutover", func(t *testing.T) {
+		r := newCoreRig(t)
+		w := r.w
+		w.lockPath = filepath.Join(shortDir(t), "runtime.lock")
+		defer w.recording.shutdown()
+		plan := r.ruled(1, onSrv, ruleOn("r1", "aaaaaaaa", domain.Blocked()))
+		r.adopted(plan)
+		w.core.reads.Wait()
+		for len(w.wake) > 0 {
+			<-w.wake
+		}
+		q := &RecordingQueue{Events: make(chan RecordingEvent, 4)}
+		done := make(chan error, 1)
+		go func() {
+			_, err := w.SetRecording(t.Context(), "gen", "slot1", q)
+			done <- err
+		}()
+		<-w.wake
+		report, err := r.pass(plan)
+		if err != nil || !slices.Contains(report.Steps, routingStep) || len(r.flagWrites()) != 0 {
+			t.Fatalf("start: steps %v flags %v err %v", report.Steps, r.flagWrites(), err)
+		}
+		for _, step := range report.Steps {
+			if strings.Contains(step, "inbound") {
+				t.Fatalf("already-sniffing slot cut over on start: %v", report.Steps)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		go func() { done <- w.StopRecording(t.Context()) }()
+		<-w.wake
+		report, err = r.pass(plan)
+		if err != nil || !slices.Contains(report.Steps, routingStep) || len(r.flagWrites()) != 0 {
+			t.Fatalf("stop: steps %v flags %v err %v", report.Steps, r.flagWrites(), err)
+		}
+		for _, step := range report.Steps {
+			if strings.Contains(step, "inbound") {
+				t.Fatalf("already-sniffing slot cut over on stop: %v", report.Steps)
+			}
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(r.inbounds(), tcpListener("slot1", listenMode{sniffs: true})) {
+			t.Fatalf("ruled slot lost sniffing: %v", r.inbounds())
+		}
+	})
+
+	t.Run("adoption heals sniffing left by crashed recording", func(t *testing.T) {
+		r := newCoreRig(t)
+		plan := r.plan(1, Passage{}, Passage{})
+		r.healthy(plan)
+		// Simulate core left with slot1 sniffing from a previous daemon that crashed mid-recording.
+		plain1, sniff1 := tcpListener("slot1", listenMode{}), tcpListener("slot1", listenMode{sniffs: true})
+		in := slices.Clone(r.inbounds())
+		for i, tag := range in {
+			if tag == plain1 {
+				in[i] = sniff1
+			}
+		}
+		r.write("inbounds", strings.Join(in, "\n")+"\n")
+		report, err := r.pass(plan)
+		if err != nil || len(r.flagWrites()) != 0 || r.slot(report, "slot1").Phase != Ready {
+			t.Fatalf("heal: %+v, flags %v, err %v", report.Slots, r.flagWrites(), err)
+		}
+		if got := r.inbounds(); !slices.Contains(got, plain1) || slices.Contains(got, sniff1) {
+			t.Fatalf("adoption did not restore plain TCP inbound: %v", got)
+		}
+	})
 }

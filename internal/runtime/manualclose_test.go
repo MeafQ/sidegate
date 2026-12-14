@@ -110,7 +110,7 @@ awaitServing:
 		t.Fatal("missing recording event after close")
 	}
 	stop()
-	if len(w.flowsClosed) != 0 || len(r.destroyed) != 0 || r.calls["RemoveInbound"] != 1 || !slices.Contains(r.inbounds(), "s.slot1.udp") {
+	if len(w.flowsClosed) != 0 || len(r.destroyed) != 0 || r.calls["RemoveInbound"] != 2 || !slices.Contains(r.inbounds(), "s.slot1.tcp.s") || !slices.Contains(r.inbounds(), "s.slot1.udp") {
 		t.Fatalf("ops=%v route destroys=%v inbound removals=%d inbounds=%v", w.flowsClosed, r.destroyed, r.calls["RemoveInbound"], r.inbounds())
 	}
 }

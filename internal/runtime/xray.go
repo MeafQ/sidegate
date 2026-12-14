@@ -188,6 +188,23 @@ func (p corePlan) mark(ref domain.ServerRef) uint32 {
 	return serverMark(0, false)
 }
 
+// mode is how the core listens for s in this plan: its own mode, with TCP sniffing also active
+// while live traffic recording includes s. render and config clear Recording so boot configs stay plain.
+func (p corePlan) mode(s coreSlot) listenMode {
+	m := s.mode()
+	if p.Recording != nil && p.Recording.includes(s.ID) {
+		m.sniffs = true
+	}
+	return m
+}
+
+// shown is s as planned in p, with the lists its rules hold.
+func (p corePlan) shown(s coreSlot, lists []shownList) slotShown {
+	shown := s.shown(lists)
+	shown.mode = p.mode(s)
+	return shown
+}
+
 func (p corePlan) empty() bool {
 	return len(p.Slots) == 0 && len(p.Probes) == 0 && len(p.Draining) == 0 && len(p.Waiting) == 0
 }
@@ -742,9 +759,8 @@ func directOutbound() obj {
 	}
 }
 
-// slotInbound is s's inbound for one network, under sockets for a listener slot.
-func slotInbound(s coreSlot, network, sockets string) obj {
-	m := s.mode()
+// slotInbound is s's inbound for one network in mode m, under sockets for a listener slot.
+func slotInbound(s coreSlot, m listenMode, network, sockets string) obj {
 	var in obj
 	if s.Listener {
 		in = listenerInbound(s.ID, network, sockets)
@@ -781,8 +797,9 @@ func listenerInbound(slot domain.SlotID, network, sockets string) obj {
 func renderInbounds(want corePlan, sockets string) []obj {
 	var inbounds []obj
 	for _, s := range want.Slots {
+		m := want.mode(s)
 		for _, n := range slotNetworks {
-			inbounds = append(inbounds, slotInbound(s, n.name, sockets))
+			inbounds = append(inbounds, slotInbound(s, m, n.name, sockets))
 		}
 	}
 	clients := []obj{}
