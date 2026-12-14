@@ -111,11 +111,11 @@ Import subscription URLs or paste server links directly. Subscriptions refresh o
 
 ### Traffic
 
-Open **Traffic** from the sidebar and press **Record** (use **Close connections** to force already-open apps to reconnect). For up to 10 minutes, the gateway records new connections by LAN client, destination, and exit, including short-lived ones that close before you look, with sniffed domain names, hits, and LAN proxy bytes. Inspect any server exit in place or open a split route's rule breakdown with the matched rule highlighted (with a link to the route tester when needed). Filter by client or connection, search, sort, copy a destination, then **Stop** to freeze the list or **Clear** to start over. Recordings stay in the gateway's memory, belong to the browser tab that started them, and nothing is collected while not recording.
-
-VPN Clients and UniFi OS show established TCP connections. LAN proxies and forwards also show UDP. Speed and byte counts cover only open flows. Sidegate keeps no destination history.
+Record live connections on demand to see each LAN client, sniffed domain, matched rule, and exit in real time. Filter by client or connection, close active connections to force reconnects, and inspect split-route matches in place—nothing is collected while not recording.
 
 <img src="docs/img/traffic-en.png" alt="Traffic page recording active LAN clients, destinations, matched rules, and exits" width="100%" />
+
+---
 
 ### Events
 
