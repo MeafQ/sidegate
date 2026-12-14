@@ -649,7 +649,7 @@ func TestTheOneCommandRunsNothingItCouldNotCheck(t *testing.T) {
 	}{
 		{name: "install.sh empty", mode: []string{"install.sh", "empty"}},
 		{name: "install.sh missing", mode: []string{"install.sh", "404"}, curl: "returned error: 404"},
-		{name: "install.sh redirected to http", mode: []string{"install.sh", "http"}, curl: `Protocol "http" disabled`},
+		{name: "install.sh redirected to http", mode: []string{"install.sh", "http"}, curl: `curl: (1) Protocol "http"`},
 		{name: "a changed bundle", mode: []string{"*.tar.gz", "changed"}, says: "the bundle doesn't match its checksum"},
 		{name: "a bundle cut with its length declared", mode: []string{"*.tar.gz", "cut"}, says: "the download of sidegate-v0.0.1-arm64.tar.gz failed"},
 		{name: "a bundle cut close-delimited", mode: []string{"*.tar.gz", "short"}, says: "the bundle doesn't match its checksum"},
