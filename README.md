@@ -1,7 +1,7 @@
 <div align="center">
   <img src="web/public/favicon.svg" width="60" height="60" alt="sidegate logo" />
   <h1>sidegate</h1>
-  <p><strong>Xray for ARM64 UniFi OS gateways, integrated as native WireGuard VPN Clients.</strong></p>
+  <p><strong>Xray for ARM64 UniFi OS gateways — native WireGuard VPN Clients, LAN proxies, port forwards, and gateway routing.</strong></p>
 
   <p>
     <a href="README.md"><img src="https://img.shields.io/badge/English-7552db?style=for-the-badge" alt="English" /></a>
@@ -26,8 +26,8 @@
 
   <br />
 
-  <img src="docs/img/hero-en.png" alt="sidegate Dashboard on desktop (Dark and Light themes) and mobile showing VPN Clients and assigned exits" width="100%" />
-  <p><sub>Up to 8 WireGuard VPN Clients · Desktop &amp; Mobile web app (PWA) · Dark &amp; Light · EN / RU · Behind UniFi's login</sub></p>
+  <img src="docs/img/hero-en.png" alt="sidegate Dashboard on desktop (Dark and Light themes) and mobile showing Gateway, Proxies, Port forwards, and VPN Clients" width="100%" />
+  <p><sub>WireGuard VPN Clients · LAN proxies &amp; port forwards · UniFi OS routing · Desktop &amp; Mobile PWA · Dark &amp; Light · EN / RU</sub></p>
 </div>
 
 > [!NOTE]
@@ -47,8 +47,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 1. Open `https://<gateway-ip>/sidegate/` and add a UniFi Network API key in **Settings**.
 2. Go to **Add → Source** to import a subscription or paste server links.
-3. On the **Dashboard**, choose **Add connection → VPN Client** and pick an exit or route.
-4. Send devices or VLANs through that VPN Client in UniFi's **Policy Table**.
+3. On the **Dashboard**, choose **Add connection** to create a **VPN Client**, **Proxy**, **Port forward**, or **UniFi OS** client and pick an exit or route.
+4. For a VPN Client, send devices or VLANs through it in UniFi's **Policy Table**.
 
 In a root shell on the gateway, run `sidegate` to open the [interactive menu](docs/operate.md#recovery-in-debug) or `sidegate status` for a quick check.
 
@@ -60,9 +60,37 @@ Updates are handled in **Settings → Updates**. For manual installs, building f
 
 ## Features
 
+### Connections
+
+Every connection gets its own server, group, source, or split route:
+
+- **VPN Clients** — native UniFi WireGuard clients you route devices or VLANs through in UniFi's Policy Table (up to 8, shared with UniFi's built-in limit).
+- **LAN proxies** — HTTP and SOCKS5 (with UDP) listeners on any LAN IP, with optional credentials and CIDR allowlists.
+- **Port forwards** — TCP, UDP, or both forwarded from a LAN port to a fixed target. Up to 32 proxies and forwards, independent of the VPN Client limit ([setup and limits](docs/operate.md#lan-listeners)).
+- **UniFi OS** — route the gateway's own traffic (UniFi OS, Network, and optional apps like Protect or Drive) with WAN fallback and a [5-minute trial switch](docs/operate.md#try-an-exit-for-5-minutes).
+
+<table>
+  <tr>
+    <td width="56%" valign="top">
+      <h4>UniFi OS routing</h4>
+      <p>Keep local and LAN traffic direct while sending UniFi OS, Network, or selected apps through any exit or route.</p>
+      <ul>
+        <li>Falls back to WAN if the exit is offline</li>
+        <li><a href="docs/operate.md#try-an-exit-for-5-minutes">Try an exit for 5 minutes</a>, then keep it or let it revert</li>
+        <li>Does not count toward the 8 VPN Client limit</li>
+      </ul>
+    </td>
+    <td width="44%" align="center" valign="middle">
+      <img src="docs/img/unifi-os-en.png" alt="UniFi OS tile with app toggles open" width="100%" />
+    </td>
+  </tr>
+</table>
+
+---
+
 ### Split routing
 
-Send domains, IP ranges, geo tags, or external lists through different exits on the same VPN Client. Type any domain or IP in the search bar to check which rule matches.
+Send domains, IP ranges, geo tags, or external lists through different exits on the same connection. Type any domain or IP in the search bar to check which rule matches.
 
 <img src="docs/img/route-en.png" alt="Split route editor highlighting the matching rule for youtube.com" width="100%" />
 
@@ -125,30 +153,6 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ---
 
-### LAN proxies and port forwards
-
-Point a desktop at an HTTP or SOCKS5 proxy, including SOCKS5 UDP, or forward TCP and UDP to a fixed destination. Each listener uses a LAN address and its own exit or route. Up to 32 listeners share no VPN Client capacity. [Setup and limits](docs/operate.md#lan-listeners).
-
-### UniFi OS
-
-<table>
-  <tr>
-    <td width="56%" valign="top">
-      <p>Route traffic from the gateway itself — UniFi OS, Network, and optional apps like Protect or Drive — through any exit or route.</p>
-      <ul>
-        <li>Falls back to WAN if the exit is offline</li>
-        <li><a href="docs/operate.md#try-an-exit-for-5-minutes">Try an exit for 5 minutes</a>, then keep it or let it revert</li>
-        <li>Local and LAN traffic stays direct</li>
-      </ul>
-    </td>
-    <td width="44%" align="center" valign="middle">
-      <img src="docs/img/unifi-os-en.png" alt="UniFi OS tile with app toggles open" width="100%" />
-    </td>
-  </tr>
-</table>
-
----
-
 ## Supported protocols & formats
 
 | Category | Supported |
@@ -164,7 +168,7 @@ Point a desktop at an HTTP or SOCKS5 proxy, including SOCKS5 UDP, or forward TCP
 - **IPv4 only.** IPv6 traffic from routed devices still goes out over WAN. Rulesets skip IPv6 entries.
 - **No QUIC or ping through a VPN Client.** UDP/443 and ICMP are dropped on VPN Client slots; browsers fall back to TCP.
 - **Direct still passes through Xray.** A **Direct** exit leaves over WAN, but via the gateway's Xray, not around it.
-- **8 VPN Client limit.** Shared with UniFi's built-in cap (including disabled clients). The UniFi OS client doesn't count toward it.
+- **8 VPN Client limit.** Shared with UniFi's built-in cap (including disabled clients). LAN proxies, port forwards (up to 32), and the UniFi OS client don't count toward it.
 - **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
 
 ---
