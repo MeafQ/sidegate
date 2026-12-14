@@ -302,14 +302,20 @@ describe("an unreachable gateway", () => {
   })
 
   test("17. Reconnect tries the feed at once: pressed while the gateway is still down it spins and the banner stays since its first time, and pressed once it is back the banner goes long before the feed's own next try, the page current", async () => {
-    const { page, close } = await open("")
+    const { page, close } = await open("", { clock: true })
     try {
       await tile(page, "EU").waitFor()
+      const stopped = daemon.log().length
+      const tries = () => daemon.log().slice(stopped).filter((r) => r.path === BASE + "api/events").length
       daemon.stop()
       await unreachable(page).waitFor({ timeout: 10_000 })
       const said = await unreachableSince(page)
-      /* Four failed tries in, at once and then 1, 2 and 4 s apart, the feed's own next one is 8 s off. */
-      await page.waitForTimeout(7500)
+      /* Four failed tries in, at once and then 1, 2 and 4 s apart, the feed's own next one is 8 s off: the page's clock runs on
+       * a second at a time until the fourth. */
+      await until(async () => {
+        if (tries() >= 4) return true
+        await page.clock.runFor(1000)
+      }, "the feed's fourth try")
       const reconnect = reconnectOf(page)
       await reconnect.click()
       await until(async () => (await reconnect.getAttribute("aria-busy")) === "true", "Reconnect spins while its try is out", 2000).catch(() => {})

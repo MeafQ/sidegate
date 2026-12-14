@@ -9,14 +9,41 @@ on:
 permissions:
   contents: read
 jobs:
-  checks:
+  # Branch CI that passed on the tag's commit stands for checks, and one still running on it is waited out: a push's run of
+  # ci.yml on a branch the tag may be released from. A commit it never ran on, such as a docs-only one, runs checks below.
+  check-ci:
     if: github.event_name == 'push'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    # Waiting out a branch run takes about as long as checks would.
+    timeout-minutes: 45
+    outputs:
+      reuse: ${{ steps.ci.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Branch CI on the tag's commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          reuse=$(scripts/release-ci.sh "$TAG" "$GITHUB_SHA")
+          echo "reuse=$reuse" >>"$GITHUB_OUTPUT"
+  checks:
+    needs: check-ci
+    if: github.event_name == 'push' && needs.check-ci.outputs.reuse != 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
+  # Once check-ci passed, and checks either passed or were skipped for branch CI that did.
   release:
-    needs: checks
-    if: github.event_name == 'push'
+    needs: [check-ci, checks]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.check-ci.result == 'success' && (needs.checks.result == 'success' || (needs.check-ci.outputs.reuse == 'true' && needs.checks.result == 'skipped')) }}
     permissions:
       contents: write
     # arm64, so release-files.sh can run the bundle's own sidegated and read what it says.

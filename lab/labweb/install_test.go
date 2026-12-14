@@ -215,10 +215,6 @@ func TestReleaseFilesWritesTheBundleAndNotes(t *testing.T) {
 	if strings.Contains(notes, "candidate") {
 		t.Errorf("a stable release's NOTES.md calls it a candidate:\n%s", notes)
 	}
-	// v0.4 development builds reached the page through a relay that releases no longer carry.
-	if !strings.Contains(notes, "v0.4 development build's relay or paired browser, set up and test another private path") {
-		t.Errorf("NOTES.md doesn't send relay users to another private path:\n%s", notes)
-	}
 }
 
 // pinnedCommand is the one command for version: its own install.sh, never latest's, so a candidate

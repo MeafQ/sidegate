@@ -714,7 +714,7 @@ test("Column headers never truncate in English or Russian, by mouse or touch, fr
     const words = WORDS[locale]
     /* A closed tab leaves its recording to the daemon's expiry. */
     daemon.recordElsewhere(false)
-    const { page, close } = await open("traffic", { width: 1440, height: 800, touch, locale })
+    const { page, close } = await open("traffic", { width: 1440, height: 800, touch, locale, clock: true })
     try {
       await recorderButton(page).waitFor()
       await until(async () => !(await recorderButton(page).isDisabled()), "Record ready")
@@ -726,8 +726,9 @@ test("Column headers never truncate in English or Russian, by mouse or touch, fr
       assert.equal(stopping.clearX, idle.clearX, `${locale} touch=${touch}: Clear holds its place`)
       assert.ok(idle.width < stopping.width, `${locale} touch=${touch}: Record is compact, Stop grows`)
       daemon.recordHit({ slot: "appletv", destination: "203.0.113.8:443", clientIP: "192.168.1.23", clientName: "Apple TV" })
-      await row(page, "203.0.113.8:443").waitFor()
       daemon.recordHit({ slot: "appletv", destination, protocol: "tls", originalDestination: "198.51.100.9:443", rule: "h1", exit: { kind: "server", server: "de" }, clientIP: "192.168.1.14", clientName: "MacBook Pro of a very long device name" })
+      await poll(page)
+      await row(page, "203.0.113.8:443").waitFor()
       await row(page, destination).waitFor()
       const every = await headersFit(page, `${locale} touch=${touch} every connection`)
       assert.ok(every.has(words.source) && every.has(words.exit), `${locale}: both Source and Exit headers were checked`)

@@ -48,6 +48,17 @@ describe("About's line", () => {
     }
   })
 
+  test("names each failed end's reason in the words its card shows", () => {
+    for (const [outcome, reason, words] of [
+      ["refused", null, "Refused"], ["rolledBack", null, "Rolled back"], ["failed", "noStart", "Failed to start"], ["failed", "stopped", "Stopped"],
+      ["failed", "moved", "Changed elsewhere"], ["failed", "planChanged", "Release changed"], ["failed", "notNewer", "Nothing newer"],
+      ["failed", "noRoom", "Not enough space on /data"], ["failed", "downloadFailed", "Download failed"], ["failed", "checksum", "Checksum mismatch"],
+      ["failed", "wrongRelease", "Wrong release"], ["failed", null, "Stopped"],
+    ] as const) {
+      assert.deepEqual(standingOf(view({ offered, last: last(outcome, reason) })).ended, { kind: "failed", words }, `${outcome} ${reason}`)
+    }
+  })
+
   test("forgets an end a newer offer or a newer release answers", () => {
     assert.equal(standingOf(view({ offered: { ...offered, version: "v0.3.0" }, last: last("rolledBack") })).ended, null)
     assert.equal(standingOf(view({ version: "v0.2.0", last: last("rolledBack") })).ended, null, "installed over SSH since")

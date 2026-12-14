@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -17,16 +18,17 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Run the workflow's own shell steps with bash -e. A pushed tag runs release then channel,
+// Run the workflow's own shell steps with bash -e. A pushed tag runs check-ci, then release then channel,
 // and Run workflow runs channel alone. Only the tag ancestry check stubs git. The channel
 // pushes to a bare repository. The gh stub lists "TAG DRAFT PRERELEASE" rows, honours --limit
-// and answers -q with jq. The build stubs log and write sidegate.json and SHA256SUMS.
+// and answers -q with jq, and answers for ci.yml's runs. The build stubs log and write sidegate.json and SHA256SUMS.
 
 const (
 	tagStep     = "The tag is a new release version"
 	branchStep  = "The tag is on its branch"
 	publishStep = "Publish"
 	channelStep = "Point the rc channel at the highest release"
+	ciStep      = "Branch CI on the tag's commit"
 	sum         = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 )
 
@@ -34,7 +36,25 @@ const (
 // and their assets in $SIDEGATE_TEST_ASSETS/TAG. $SIDEGATE_TEST_LIST is how list answers: "fails",
 // "fails-after-create", "truncated" (a line short of its count), "empty", "reversed", or as stored.
 // At download, $SIDEGATE_TEST_FAIL can fail the read or let a competing publisher win the push.
-const ghStub = `log=$SIDEGATE_TEST_CI_LOG state=$SIDEGATE_TEST_RELEASES assets=$SIDEGATE_TEST_ASSETS
+// ci.yml's runs are "ID BRANCH STATUS CONCLUSION" lines in $SIDEGATE_TEST_RUNS, newest first, a conclusion not yet
+// in as "-": api lists them all, as if they were the ones its query names, and watch ends the one it waits on as
+// $SIDEGATE_TEST_WATCH says.
+const ghStub = `log=$SIDEGATE_TEST_CI_LOG state=$SIDEGATE_TEST_RELEASES assets=$SIDEGATE_TEST_ASSETS runs=$SIDEGATE_TEST_RUNS
+case "$1 ${2:-}" in
+"api "*)
+	echo "api $2" >>"$log"
+	[ "$3" = --jq ] || exit 2
+	jq -R -s 'split("\n") | map(select(length > 0) | split(" ") | {id: (.[0] | tonumber), head_branch: .[1], status: .[2], conclusion: (if .[3] == "-" then null else .[3] end)}) | {workflow_runs: .}' "$runs" | jq -r "$4"
+	exit ;;
+"run watch")
+	echo "watch $3" >>"$log"
+	awk -v id="$3" -v c="$SIDEGATE_TEST_WATCH" '$1 == id { $3 = "completed"; $4 = c } { print }' "$runs" >"$runs.new" && mv "$runs.new" "$runs"
+	[ "$SIDEGATE_TEST_WATCH" = success ]
+	exit ;;
+"run view")
+	awk -v id="$3" '$1 == id && $4 != "-" { print $4 }' "$runs"
+	exit ;;
+esac
 [ "$1" = release ] || exit 2
 cmd=$2
 shift 2
@@ -166,9 +186,20 @@ type step struct {
 	Env             map[string]string
 }
 
+// needs is a job's needs, one job or a list of them.
+type needs []string
+
+func (n *needs) UnmarshalYAML(v *yaml.Node) error {
+	if v.Kind == yaml.ScalarNode {
+		*n = needs{v.Value}
+		return nil
+	}
+	return v.Decode((*[]string)(n))
+}
+
 type job struct {
 	If          string
-	Needs       string
+	Needs       needs
 	Permissions map[string]string
 	Concurrency struct {
 		Group            string
@@ -201,11 +232,13 @@ func workflowJobs(t *testing.T) map[string]job {
 type rig struct {
 	dir, tag, list, fail, branches string
 	event, ref                     string // the run's event, push or workflow_dispatch, and its ref
+	runs, watch                    string // ci.yml's runs, as the gh stub reads them, and how a watched one ends
 }
 
 type workflowRun struct {
 	stopped, stderr string // the step that failed and what it said, or "" when every step passed
 	stdout          map[string]string
+	output          string // what the steps wrote to $GITHUB_OUTPUT
 	log             []string
 }
 
@@ -225,7 +258,7 @@ func newRig(t *testing.T, tag string, releases []string) *rig {
 	ci := ciStubs(t)
 	os.MkdirAll(filepath.Join(r.dir, "work/scripts"), 0o755)
 	links := map[string]string{"build-bundle.sh": filepath.Join(ci, "build-bundle.sh"), "release-files.sh": filepath.Join(ci, "release-files.sh")}
-	for _, f := range []string{"release-latest.sh", "release-version.sh", "release-list.sh", "release-branch.sh", "release-channel.sh"} {
+	for _, f := range []string{"release-latest.sh", "release-version.sh", "release-list.sh", "release-branch.sh", "release-channel.sh", "release-ci.sh"} {
 		links[f] = filepath.Join(abs, "scripts", f)
 	}
 	for f, from := range links {
@@ -256,6 +289,8 @@ func newRig(t *testing.T, tag string, releases []string) *rig {
 func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
 	t.Helper()
 	write(t, filepath.Join(r.dir, "log"), nil)
+	write(t, filepath.Join(r.dir, "runs"), []byte(r.runs))
+	write(t, filepath.Join(r.dir, "output"), nil)
 	github := map[string]string{"github.token": "a-token", "github.repository": "OWNER/sidegate", "github.ref_name": r.tag,
 		"github.server_url": "https://github.test", "github.event_name": r.event, "github.ref": r.ref}
 	env := []string{
@@ -265,6 +300,7 @@ func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
 		"SIDEGATE_TEST_CI_LOG=" + filepath.Join(r.dir, "log"), "SIDEGATE_TEST_RELEASES=" + filepath.Join(r.dir, "releases"),
 		"SIDEGATE_TEST_ASSETS=" + filepath.Join(r.dir, "assets"), "SIDEGATE_TEST_LIST=" + r.list,
 		"SIDEGATE_TEST_FAIL=" + r.fail, "SIDEGATE_TEST_BRANCHES=" + r.branches,
+		"SIDEGATE_TEST_RUNS=" + filepath.Join(r.dir, "runs"), "SIDEGATE_TEST_WATCH=" + r.watch, "GITHUB_OUTPUT=" + filepath.Join(r.dir, "output"),
 	}
 	all := workflowJobs(t)
 	run := workflowRun{stdout: map[string]string{}}
@@ -304,6 +340,7 @@ func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
 			break
 		}
 	}
+	run.output = string(file(t, r.dir, "", "output"))
 	b, err := os.ReadFile(filepath.Join(r.dir, "log"))
 	if err != nil {
 		t.Fatal(err)
@@ -579,7 +616,7 @@ func TestTheWorkflowRunsOneReleaseAndOneChannelAtATime(t *testing.T) {
 	if channel.Concurrency.Group != "release-channel" || channel.Concurrency.CancelInProgress || channel.Concurrency.Group == release.Concurrency.Group {
 		t.Errorf("the channel job's concurrency: %+v", channel.Concurrency)
 	}
-	if channel.Needs != "release" || channel.Permissions["contents"] != "write" {
+	if !slices.Equal(channel.Needs, needs{"release"}) || channel.Permissions["contents"] != "write" {
 		t.Errorf("the channel job needs %q with %v", channel.Needs, channel.Permissions)
 	}
 }
@@ -690,11 +727,14 @@ func TestEveryWorkflowStepParses(t *testing.T) {
 const (
 	dispatchStep = "Run workflow is from main"
 	pushOnly     = "github.event_name == 'push'"
+	checksIf     = "github.event_name == 'push' && needs.check-ci.outputs.reuse != 'true'"
+	releaseIf    = "${{ !cancelled() && github.event_name == 'push' && needs.check-ci.result == 'success' && (needs.checks.result == 'success' || (needs.check-ci.outputs.reuse == 'true' && needs.checks.result == 'skipped')) }}"
 	channelIf    = "${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}"
 )
 
 // Run workflow takes no input, so it names no version, and skips every job but the channel's: nothing is
 // built, tagged or published. The channel job runs on it alone, and on a tag's run only once its release is.
+// A tag's release runs once check-ci passed, and checks passed or were skipped for the branch CI that did.
 func TestRunWorkflowReachesTheChannelAlone(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repo, ".github/workflows/release.yml"))
 	if err != nil {
@@ -709,11 +749,13 @@ func TestRunWorkflowReachesTheChannelAlone(t *testing.T) {
 	if dispatch, ok := w.On["workflow_dispatch"]; !ok || dispatch != nil || len(w.On) != 2 || w.On["push"] == nil {
 		t.Errorf("the workflow runs on %v; want a pushed tag, and Run workflow with no inputs", w.On)
 	}
-	for name, j := range workflowJobs(t) {
-		want := pushOnly
-		if name == "channel" {
-			want = channelIf
-		}
+	ifs := map[string]string{"check-ci": pushOnly, "checks": checksIf, "release": releaseIf, "channel": channelIf}
+	jobs := workflowJobs(t)
+	if len(jobs) != len(ifs) {
+		t.Errorf("the workflow's jobs are %v", slices.Sorted(maps.Keys(jobs)))
+	}
+	for name, j := range jobs {
+		want := ifs[name]
 		if j.If != want {
 			t.Errorf("the %s job runs if %q, want %q", name, j.If, want)
 		}
@@ -768,6 +810,46 @@ func TestRunWorkflowRepointsTheChannel(t *testing.T) {
 				t.Fatalf("rc names %s, want %s", got, c.want)
 			}
 		}
+	}
+}
+
+// A tag's run takes a push's ci.yml run on its commit, on a branch it may be released from, for its checks: one that
+// passed, or one still running that then passes. One that failed fails the run, and with none to take checks run.
+func TestATagTakesBranchCIOnItsCommit(t *testing.T) {
+	for _, c := range []struct {
+		name, tag, runs, watch string
+		want                   string // the reuse output, or "" when the step fails
+	}{
+		{"passed on main", "v0.2.0", "7 main completed success\n", "", "true"},
+		{"none ran", "v0.2.0", "", "", "false"},
+		{"passed on a branch the tag isn't from", "v0.2.0", "7 v0.2 completed success\n8 feature completed success\n", "", "false"},
+		{"a candidate's passed on its line", "v0.2.0-rc.1", "7 v0.2 completed success\n", "", "true"},
+		{"a candidate's passed on another line", "v0.2.0-rc.1", "7 v0.3 completed success\n", "", "false"},
+		{"passed once re-run", "v0.2.0", "8 main completed success\n7 main completed failure\n", "", "true"},
+		{"cancelled", "v0.2.0", "7 main completed cancelled\n", "", "false"},
+		{"failed", "v0.2.0", "7 main completed failure\n", "", ""},
+		{"running, then passed", "v0.2.0", "7 main in_progress -\n", "success", "true"},
+		{"queued, then passed", "v0.2.0-rc.1", "7 v0.2 queued -\n", "success", "true"},
+		{"running, then failed", "v0.2.0", "7 main in_progress -\n", "failure", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tag, nil)
+			r.runs, r.watch = c.runs, c.watch
+			run := r.run(t, "check-ci")
+			if c.want == "" {
+				if run.stopped != ciStep || !strings.Contains(run.stderr, "re-run it, then the release") || run.output != "" {
+					t.Fatalf("stopped at %q saying %q, output %q", run.stopped, run.stderr, run.output)
+				}
+			} else if run.stopped != "" || run.output != "reuse="+c.want+"\n" {
+				t.Fatalf("stopped at %q saying %q, output %q, want reuse=%s", run.stopped, run.stderr, run.output, c.want)
+			}
+			if want := "api_repos/OWNER/sidegate/actions/workflows/ci.yml/runs?event=push&head_sha=0123abcd&per_page=100"; len(run.log) == 0 || run.log[0] != want {
+				t.Errorf("asked GitHub %v, want %s first", run.log, want)
+			}
+			if watched := slices.Contains(run.log, "watch_7"); watched != (c.watch != "") {
+				t.Errorf("watched run 7: %t, log %v", watched, run.log)
+			}
+		})
 	}
 }
 

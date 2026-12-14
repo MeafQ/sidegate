@@ -33,7 +33,7 @@ limactl shell unifi-lab sudo /opt/unifi-lab/checks.sh c
 
 ## Checks
 
-`scripts/quick.sh` (`go`, `page`, or both) runs `check-skeleton.sh`, `check-writes.sh`, `go test -short ./...`, lab runtime unit tests, `lab/labweb`, `typecheck`, `lint`, web unit tests, `fuzz.mjs --smoke`, contract tests, and Playwright E2E (`npm run test:e2e`). Set `E2E_PORT` to shift ports.
+`scripts/quick.sh` (`go`, `page`, or both) runs `check-skeleton.sh`, `check-writes.sh`, `go test -short ./...`, lab runtime unit tests, `lab/labweb`, `typecheck`, `lint`, web unit tests, `fuzz.mjs --smoke`, contract tests, and Playwright E2E (`npm run test:e2e`). Set `E2E_PORT` to shift ports. CI runs the same checks as parallel jobs, the E2E files in four parts: `node tests/e2e/run-e2e.mjs --list-shards=4` prints them, and `--shard=K/4` runs one.
 
 Slow checks (run from `web/` or repo root with the Lima VM running):
 

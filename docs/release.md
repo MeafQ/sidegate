@@ -14,13 +14,13 @@ A tag is `vX.Y.Z` for a stable release or `vX.Y.Z-rc.N` for a release candidate 
    ```
 
    A stable release must be an ancestor of `origin/main`. A candidate must be an ancestor of `origin/main` or of its release branch `origin/vX.Y`, so a fix can be tried on an older line without landing on `main` first.
-3. [release.yml](../.github/workflows/release.yml) runs CI, validates the tag, checks its branch, builds the `linux/arm64` bundle, checks every asset, creates a draft release, and publishes it. A stable release becomes Latest when it is higher than every published stable release. A candidate is published as a prerelease and never becomes Latest.
+3. [release.yml](../.github/workflows/release.yml) runs CI, unless the branch push's CI already passed on the tag's commit, on `main` or, for a candidate, on its `vX.Y` ([release-ci.sh](../scripts/release-ci.sh)): it waits out one still running, and refuses the tag if that run failed. Then it validates the tag, checks its branch, builds the `linux/arm64` bundle, checks every asset, creates a draft release, and publishes it. A stable release becomes Latest when it is higher than every published stable release. A candidate is published as a prerelease and never becomes Latest.
 4. The workflow then points the `rc` channel at the highest published release (see below).
 5. If the workflow fails before publishing, re-run it — the Publish step replaces any leftover draft. Never reuse a published tag; cut a new patch release or a new candidate instead.
 
 The workflow refuses, before building anything, a malformed tag, a tag already published, and a candidate whose stable release `vX.Y.Z` is already published. Runs go one at a time, so each decides Latest against what is already published. A candidate below a published stable release, such as `v0.5.1-rc.1` from the release branch `v0.5` after `v0.6.0`, is allowed; it is published but the channel stays on the higher release.
 
-Both kinds carry the same assets. Their notes install that release's own `install.sh` (`download/vX.Y.Z[-rc.N]/install.sh`), never Latest's, so a candidate's notes install the candidate and an old release's notes keep installing that release. The notes also say that Sidegate ships no relay: anyone who reached a v0.4 development build through its relay or a paired browser needs another private path to each gateway, tested before updating, since the update removes pairing.
+Both kinds carry the same assets. Their notes install that release's own `install.sh` (`download/vX.Y.Z[-rc.N]/install.sh`), never Latest's, so a candidate's notes install the candidate and an old release's notes keep installing that release.
 
 After publishing, verify that the release contains the tarball, `sidegate.json`, `SHA256SUMS`, `install.sh` and `XRAY-LICENSE`, and that a gateway upgrades cleanly from **Settings → Updates**.
 

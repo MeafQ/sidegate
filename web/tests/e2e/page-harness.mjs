@@ -20,7 +20,7 @@ export function servePage() {
   before(async () => {
     page = await builtPage()
     daemon = await startFakeDaemon({ dist: page.dist, base: BASE })
-    browser = await chromium.launch({ channel: "chromium", args: ["--enable-features=OverlayScrollbar"] })
+    browser = await chromium.launch({ channel: "chromium", args: ["--hide-scrollbars"] })
   })
   after(async () => {
     await browser?.close()

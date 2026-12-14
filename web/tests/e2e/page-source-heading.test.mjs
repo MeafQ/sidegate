@@ -38,14 +38,18 @@ const failureOf = async (why) => {
   return [reason, ...rows].join(" | ")
 }
 
+/** The states that crowd a heading most: the longest words, the most troubles, and between them every tone. */
+const CROWDED = ["steady", "soon", "limit"]
+
 describe("a source's heading", () => {
-  for (const [width, theme] of [[360, "dark"], [768, "light"], [1280, "dark"]]) {
-    test(`17. each state reads as written in the heading, each trouble in its colour, at ${width} px, ${theme}`, async () => {
+  /* Every state once at full width; the crowded ones again on a phone and a tablet, light, where the heading wraps and truncates. */
+  for (const [width, theme, ids] of [[1280, "dark", null], [360, "dark", CROWDED], [768, "light", CROWDED]]) {
+    test(`17. ${ids ? "the most crowded states read" : "each state reads"} as written in the heading, each trouble in its colour, at ${width} px, ${theme}`, async () => {
       const t = seedTroubled()
       const states = STATES
       const { page, close } = await open("sources/steady", { width, theme })
       try {
-        for (const id of t.ids) {
+        for (const id of ids ?? t.ids) {
           const want = states[id]
           const name = t.sources.find((x) => x.id === id).name
           await page.goto(daemon.url + `sources/${id}`)

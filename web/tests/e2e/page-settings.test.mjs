@@ -1251,11 +1251,9 @@ describe("Updates", () => {
     }
   })
 
-  const FAILED = [
-    ["refused", null, "Refused"], ["rolledBack", null, "Rolled back"], ["failed", "noStart", "Failed to start"], ["failed", "stopped", "Stopped"], ["failed", "moved", "Changed elsewhere"],
-    ["failed", "planChanged", "Release changed"], ["failed", "notNewer", "Nothing newer"], ["failed", "noRoom", "Not enough space on /data"], ["failed", "downloadFailed", "Download failed"],
-    ["failed", "checksum", "Checksum mismatch"], ["failed", "wrongRelease", "Wrong release"],
-  ]
+  /** An end of each kind: an outcome's own words, the longest reason's, and the roll-back whose Retry runs on. update.test.ts
+   * holds every reason to its words. */
+  const FAILED = [["refused", null, "Refused"], ["failed", "noRoom", "Not enough space on /data"], ["rolledBack", null, "Rolled back"]]
   test("17. an update that failed is the muted cross in Update's place, whose card is the reason and Retry, which asks as it stands now", async () => {
     for (const [outcome, reason, words] of FAILED) {
       daemon.reset()

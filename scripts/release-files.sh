@@ -70,8 +70,6 @@ Upgrade from an earlier release:
 
 After installation, run \`sidegate\` in a root shell to open the menu or \`sidegate status\` for a quick check.
 
-Sidegate has no relay or paired-browser access. Open it at the gateway's own \`/sidegate/\` address, signed in to UniFi OS, from the site's LAN or a private network path such as the gateway's VPN server. If you used a v0.4 development build's relay or paired browser, set up and test another private path to each gateway before you update: the update removes pairing.
-
 The bundle carries [Xray $XRAY_VERSION](https://github.com/XTLS/Xray-core/tree/$XRAY_VERSION), under the Mozilla Public License 2.0 in XRAY-LICENSE.
 EOF
 	;;
@@ -84,8 +82,6 @@ curl --proto '=https' --tlsv1.2 -fsSL $releases/download/$version/install.sh | s
 \`\`\`
 
 Update an installed Sidegate in **Settings → Updates**. After installation, run \`sidegate\` in a root shell to open the menu or \`sidegate status\` for a quick check.
-
-Sidegate has no relay or paired-browser access. Open it at the gateway's own \`/sidegate/\` address, signed in to UniFi OS, from the site's LAN or a private network path such as the gateway's VPN server. If you used a v0.4 development build's relay or paired browser, set up and test another private path to each gateway before you update: the update removes pairing.
 
 The bundle carries [Xray $XRAY_VERSION](https://github.com/XTLS/Xray-core/tree/$XRAY_VERSION), under the Mozilla Public License 2.0 in XRAY-LICENSE.
 EOF

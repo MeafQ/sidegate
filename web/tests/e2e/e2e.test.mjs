@@ -388,47 +388,64 @@ describe("live, against a fake daemon", () => {
   test("2. a feed that opens and drops at once tries again at once, then backs off to 30 s, and the wait starts over only after 30 s up", async () => {
     const context = await browser.newContext({ locale: "en-US" })
     await context.clock.install()
+    /* Counts each feed the page opens, and each open and drop it has heard out: these listeners go on after the page's own, so
+     * by the time a count moves the page has set its next try, or its 30 s of health. */
+    await context.addInitScript(() => {
+      const Native = window.EventSource
+      window.feed = { opens: 0, ups: 0, drops: 0 }
+      window.EventSource = class extends Native {
+        constructor(...args) {
+          super(...args)
+          window.feed.opens++
+          queueMicrotask(() => {
+            this.addEventListener("open", () => { window.feed.ups++ })
+            this.addEventListener("error", () => { window.feed.drops++ })
+          })
+        }
+      }
+    })
     const page = await context.newPage()
     try {
-      const feed = { live: true, attempts: 0 }
-      await page.route("**/api/events", (route) => {
-        feed.attempts++
-        return feed.live ? route.continue() : route.fulfill({ status: 200, contentType: "text/event-stream", body: ": connected\n\n" })
-      })
+      const feed = { live: true }
+      await page.route("**/api/events", (route) => feed.live ? route.continue() : route.fulfill({ status: 200, contentType: "text/event-stream", body: ": connected\n\n" }))
       await page.goto(daemon.url)
       await until(() => daemon.sseClients() === 1, { message: "the first SSE connection" })
       await page.clock.pauseAt(Date.now() + 1000)
       const states = () => daemon.log().filter((r) => r.path === BASE + "api/state").length
+      const seen = () => page.evaluate(() => window.feed)
+      /** The page has heard its latest feed drop, so its next try is set on the page's clock. */
+      const dropped = () => until(async () => { const f = await seen(); return f.drops === f.opens && f }, { message: "the drop heard" })
+      /** The page has heard its latest feed open, so its 30 s of health run on the page's clock. */
+      const up = () => until(async () => { const f = await seen(); return f.ups === f.opens && f }, { message: "the open heard" })
       /** Moves the page's clock to just before the wait ends, then to its end: the feed connects again then, not before. */
       const waits = async (ms) => {
-        const before = feed.attempts
-        await page.waitForTimeout(500)
+        const { opens } = await dropped()
         await page.clock.runFor(ms - 1)
-        await page.waitForTimeout(500)
-        assert.equal(feed.attempts, before, `no connection before ${ms} ms`)
+        assert.equal((await seen()).opens, opens, `no connection before ${ms} ms`)
         await page.clock.runFor(1)
-        await until(() => feed.attempts > before, { message: `a connection at ${ms} ms` })
+        assert.equal((await seen()).opens, opens + 1, `a connection at ${ms} ms`)
       }
       /** A drop of a connection that was up: the feed connects again at once, on no wait of the clock's. */
       const atOnce = async () => {
-        const before = feed.attempts
+        const { opens } = await up()
         daemon.dropEvents()
-        await until(() => feed.attempts > before, { message: "a connection at once" })
+        await until(async () => (await seen()).opens > opens, { message: "a connection at once" })
       }
       feed.live = false
       const resyncsBefore = states()
       await atOnce()
       for (const ms of [1000, 2000, 4000, 8000, 16000, 30_000, 30_000]) await waits(ms)
+      await dropped()
       assert.ok(states() - resyncsBefore <= 8, `${states() - resyncsBefore} state reads for 8 connections`)
       feed.live = true
       await waits(30_000)
       await until(() => daemon.sseClients() === 1, { message: "a live connection" })
-      await page.waitForTimeout(500)
+      await up()
       await page.clock.runFor(29_000)
       daemon.dropEvents()
       await waits(30_000)
       await until(() => daemon.sseClients() === 1, { message: "a live connection again" })
-      await page.waitForTimeout(500)
+      await up()
       await page.clock.runFor(30_000)
       await atOnce()
     } finally {
@@ -1032,10 +1049,22 @@ describe("the page on the fake daemon's seeds", () => {
     const PROPER = new Set(["UniFi", "VMess", "WebSocket", "gRPC", "GeoIP", "WireGuard", "MacBook"])
     const found = {}
     daemon.set({ switches: [FAILOVER] })
-    for (const path of ["", "servers", "sources/aurora", "groups/all-aurora", "events", "settings"]) {
+    /** Each page by its own content, which stands once its main read has landed. */
+    const PAGES = {
+      "": (page) => tile(page, "EU"),
+      servers: (page) => page.locator("tbody tr").first(),
+      "sources/aurora": (page) => page.getByRole("button", { name: "Rename Aurora" }),
+      "groups/all-aurora": (page) => page.getByRole("button", { name: "Rename All Aurora" }),
+      events: (page) => page.locator("li", { hasText: "Server failed" }).first(),
+      settings: (page) => page.getByLabel("API key", { exact: true }),
+    }
+    for (const [path, content] of Object.entries(PAGES)) {
+      const since = daemon.log().length
       const { page, close } = await open(daemon.url + path)
       try {
-        await page.waitForTimeout(1500)
+        /* Read once every read the page asked is answered and drawn: no skeleton stands for one still out. */
+        await content(page).waitFor()
+        await until(async () => answered(daemon.log().slice(since)) && (await page.locator("[data-slot=skeleton]").count()) === 0, { message: `/${path} loaded` })
         const text = await page.locator("body").innerText()
         const words = (text.match(/\b[A-Za-z]*[a-z][A-Z][A-Za-z]*\b|\b[a-z0-9]+_[a-z0-9_]+\b/g) ?? []).filter((w) => !PROPER.has(w))
         if (words.length) found[`/${path}`] = words
