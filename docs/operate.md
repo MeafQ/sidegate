@@ -46,13 +46,11 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/sidegate/api/state
 
 ## Update
 
-When **Update available** appears above **Settings**, select it to open **Updates**. You can also open **Settings → Updates** at any time. Select **Update** and confirm. The page reloads when the new version starts. Restarting sidegate closes LAN proxy and port forward connections. Existing VPN Client connections can stay up if Xray does not need a restart.
+Open **Settings → Updates** (or click the update icon on **Settings**), click **Update**, and confirm. Restarting sidegate closes LAN proxy and port forward connections; VPN Client flows stay up when Xray doesn't need a restart.
 
-Only stable releases are offered by default. Turn on **Release candidates** to check both channels from the page and over SSH. The higher version wins, with the final release above its own candidates. Anyone with repository access can see prereleases on GitHub. Turning the switch off leaves the installed build in place. After migration to schema 24, earlier builds using schemas 21–23 cannot open this database.
+Only stable releases are offered by default. Enable **Release candidates** in **Settings → Updates** to include `-rc.N` prereleases in both the UI and `sidegate update`. To move from `v0.3.0` to a release candidate, run the candidate's `install.sh` command — it verifies and keeps the bundle, then prints the exact `upgrade --bundle` command to run.
 
-To move from v0.3.0 to a candidate, use the install command from the chosen release's notes. If a different version is installed, the installer retains the checked bundle and prints an exact `upgrade --bundle` command. That command cleans up the temporary files after a successful upgrade.
-
-The UI checks GitHub releases at most once every 24 hours; turn off **Automatic checks** to disable background checks. If GitHub doesn't answer over the direct WAN, the check and the download retry through a working server.
+Background checks run at most once every 24 hours (disable with **Automatic checks**) and retry through a working server if GitHub is unreachable over direct WAN.
 
 From SSH:
 
@@ -103,84 +101,18 @@ Domain rules match the hostname a connection asks for, while the socket still di
 
 ## Remote access
 
-sidegate has no relay or remote service of its own. Reach `https://<gateway-address>/sidegate/` the same way you reach the gateway's UniFi OS page: on the LAN, or over a private route into the site such as a VPN. Then sign in to UniFi as usual. Only Owner and Super Admin accounts can open it. UniFi describes [local management](https://help.ui.com/hc/en-us/articles/28457353760919-UniFi-Local-Management) and [private network access](https://help.ui.com/hc/en-us/articles/30050679793431-UniFi-Remote-Access-VPN-and-Port-Forwarding). Opening the UniFi portal alone does not give you a route to `/sidegate/`.
-
-### When only Site Manager opens
-
-In **Network → Policy Table**, you can route selected devices or VLANs through a different, already configured VPN Client. This changes which connection those devices use. It leaves the exit selected inside each sidegate connection alone. See [UniFi policy-based routing](https://help.ui.com/hc/en-us/articles/12566175125783-UniFi-Gateway-Policy-Based-Routing).
-
-The [Cloud Connector](https://developer.ui.com/network/v10.6.106/connectorpost) forwards UniFi application API calls. A Site Manager API key does not supply the Owner or Super Admin browser session required by `/sidegate/`.
+sidegate has no relay of its own. Reach `https://<gateway-address>/sidegate/` on the LAN or over a private VPN into the site, signed in to UniFi as an Owner or Super Admin.
 
 ### Recovery in Debug
 
-If the gateway is online in Site Manager, open **Network → UniFi Devices → gateway → Settings → Debug**. The [Debug Console](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH) needs a working UniFi OS. In a gateway shell with root access, run
+If the gateway is online in UniFi Site Manager, open **Network → UniFi Devices → gateway → Settings → Debug** and run `sidegate` (or `/data/sidegate/current/sidegate` if `/usr/local/bin` isn't in `PATH`).
 
-```sh
-sidegate
-```
-
-If the shell omits `/usr/local/bin` from `PATH` or the name is taken, run `/data/sidegate/current/sidegate` with no arguments.
-
-Check the gateway name and WAN status first. Pick a connection by number to see its exit and any timed return. Use `r` to reload, `n` and `p` to page through longer lists, `0` to go back and `q` to quit. Browsing leaves the configuration alone.
-
-- On active UniFi OS, a new exit starts a [five-minute trial](#try-an-exit-for-5-minutes). Other connections switch for one hour. Both return to the previous exit unless you choose **Keep**. **Revert** returns immediately. Check that the new path works before keeping it.
-- **Test a server** updates its health. **Subscriptions** lets you refresh an existing feed. Both can change which server carries traffic.
-- Review the action in Debug and type `yes` to confirm or press Enter to cancel. If the answer is lost, use `retry` at that prompt to repeat the same request. If Debug disconnects, reopen the menu and check the current state.
-
-### Before upgrading a build with the relay
-
-Some v0.4 development builds offered a relay and paired browsers. The release removes both. After the upgrade, paired browsers and the relay address no longer open the gateway. If a paired browser is your only way into a site, set up another route and test a fresh sign-in through it before you upgrade. Once the upgrade is done, sidegate no longer uses your relay, so you can shut it down.
-
-### Several sites
-
-Bookmark each gateway's `/sidegate/` page at an address that only that site uses. Before you change anything, check the gateway name in the tab title and the address in the address bar. Repeated default hostnames and overlapping LAN subnets can point two bookmarks at the same gateway. A name in the tab helps you notice this, but it cannot fix a routing conflict.
-
-### Keep UniFi OS reachable
-
-If UniFi OS goes through a proxy exit, give it a dedicated group with servers from at least two independent providers that this site can actually reach. Two subscriptions on the same infrastructure can fail together. The group can use either member during normal operation, and no standby service or extra account is involved.
-
-- If the current server fails, the group can switch to another member. If no usable exit remains, gateway traffic falls back to WAN. A Block rule in its route still blocks.
-- A server can pass sidegate's checks and still fail to carry UniFi cloud traffic.
-- If the private route and every outgoing path fail together, nothing remote can reach the gateway until the connection returns.
-
-sidegate cannot guarantee access through the outage of a single server or a WAN failure.
-
-The first time you turn on the UniFi OS client there is no earlier exit to return to. Do it over a local or private connection you have already tested, then sign in again through it.
+- Pick a connection by number to view or switch its exit, test servers, or refresh subscriptions.
+- Switches from the CLI are temporary by default (5 minutes for active UniFi OS, 1 hour for other connections) and revert automatically unless you choose **Keep**; **Revert** returns immediately.
 
 ### Try an exit for 5 minutes
 
-On a running UniFi OS connection, choose **Try for 5 min** instead of **Switch permanently** to test an exit. **Switch permanently** stays available for repairs.
-
-- Before the trial starts, the page shows the exit it will return to. If that exit is already reported down, switch permanently instead, because returning to it could cut access.
-- A trial cannot overlap a 1, 4 or 24 hour timed switch. End that switch first with **Keep** or **Revert now**.
-- While a trial runs, every page shows the site, the exit it returns to, the time left, **Revert now** and **Keep**. Only **Keep** makes the trial permanent. Reopening the page or a passing check does not.
-- The gateway keeps the timer, so closing the tab does not stop it. When the time runs out, it returns to the recorded exit. If the daemon restarts during a trial, the trial ends immediately and the exit returns.
-- The trial returns to the exit itself, not a copy of it. If that exit is a group, it uses the group's members at that moment, with normal failover and the WAN fallback. If it is a server the provider has since removed, gateway traffic falls back to WAN.
-- The trial covers only the exit choice. Changes to groups, routes, rulesets, subscriptions, the on/off switch, apps and LAN listeners stay as they are.
-
-### Change a subscription URL
-
-When you change the URL of an existing source, sidegate downloads the new URL first and checks it the same way as a refresh. If the download or parsing fails, or the list has no usable servers, nothing changes. The old URL and servers stay, the error appears under the field, and your draft stays for correction.
-
-If the new list would remove a pinned server or empty a group in use, the page names those uses and asks before saving. The confirmation applies only to the change you reviewed. sidegate saves the list it checked, without a second download. A list that parses can still have unreachable servers. For a risky change of provider, add the new subscription as a separate source, test it, then change the group.
-
-Automatic refreshes do not run this check, since providers can replace a whole list.
-
-### Field check
-
-**Phone and gateway reach UniFi separately.** A phone may need its usual VPN to reach [Site Manager](https://unifi.ui.com/). The gateway may need its own UniFi OS exit to stay connected to UniFi. Opening the portal tests the phone’s path. Seeing fresh data from the site confirms access at that moment. [Site Manager can also use a direct connection](https://help.ui.com/hc/en-us/articles/20680072882967-UniFi-Remote-Management-via-Site-Manager), so this alone cannot tell you which path worked.
-
-#### Read-only checks
-
-1. **UniFi management.** In Site Manager, select the site and open Network. If available, select the gateway under **UniFi Devices → Settings → Debug**. Running `sidegate status` there checks that the console can reach sidegate on this gateway. The [Debug Console](https://help.ui.com/hc/en-us/articles/204909374-Connecting-to-UniFi-with-Debug-Tools-SSH) needs a running UniFi OS and can disappear with the management connection.
-2. **Direct access.** If the device already has a route to the gateway, open its `/sidegate/` bookmark in a private window. Sign in and check the gateway name and address. A VPN that only reaches Site Manager may give you no route to this address. On the LAN, an unauthenticated read of `/sidegate/api/state` should return `401`.
-3. **If the site goes offline**, check [UniFi service status](https://status.ui.com/) and the [remote management requirements](https://help.ui.com/hc/en-us/articles/115012240067-Enabling-UniFi-Remote-Management). A working web request tests only one destination. A request from a root shell can go directly over WAN even while UniFi OS uses a proxy. Avoid switching exits on this evidence alone.
-
-#### Recovery drills
-
-Use the [isolated lab](../lab/README.md#gateway-recovery) for lost exits and management traffic failures. Failover can take tens of seconds. A five-minute trial limits how long an unconfirmed selection lasts, with no guarantee of uninterrupted service.
-
-On spare hardware or during planned downtime with local access, check that a fresh LAN sign-in works without WAN. Restore WAN before trying another exit. Start **Try for 5 min**, close the tab and verify that UniFi OS returns to its original exit. In a separate trial, check **Revert now** from a fresh session. Verify the site is accessible through the intended path before choosing **Keep**.
+When changing the exit of a running **UniFi OS** connection, choose **Try for 5 min** to test it safely. The timer runs on the gateway (closing the browser tab won't stop it) and automatically reverts unless you click **Keep**—or immediately if `sidegated` restarts. If no usable exit remains, UniFi OS falls back to WAN.
 
 ## Troubleshooting & recovery
 

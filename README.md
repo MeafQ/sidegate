@@ -54,7 +54,7 @@ In a root shell on the gateway, run `sidegate` to open the [interactive menu](do
 
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
 
-**Remote access:** sidegate has no relay of its own. Open `/sidegate/` over the site's existing private route, such as a VPN, and sign in to UniFi as usual. [Several sites, safe changes and a field check](docs/operate.md#remote-access).
+**Remote access:** sidegate has no relay of its own. Open `/sidegate/` over the LAN or a private VPN into the site and sign in to UniFi as usual. [Remote access & Debug CLI](docs/operate.md#remote-access).
 
 ---
 
@@ -64,27 +64,10 @@ Updates are handled in **Settings → Updates**. For manual installs, building f
 
 Every connection gets its own server, group, source, or split route:
 
-- **VPN Clients** — native UniFi WireGuard clients you route devices or VLANs through in UniFi's Policy Table (up to 8, shared with UniFi's built-in limit).
-- **LAN proxies** — HTTP and SOCKS5 (with UDP) listeners on any LAN IP, with optional credentials and CIDR allowlists.
-- **Port forwards** — TCP, UDP, or both forwarded from a LAN port to a fixed target. Up to 32 proxies and forwards, independent of the VPN Client limit ([setup and limits](docs/operate.md#lan-listeners)).
-- **UniFi OS** — route the gateway's own traffic (UniFi OS, Network, and optional apps like Protect or Drive) with WAN fallback and a [5-minute trial switch](docs/operate.md#try-an-exit-for-5-minutes).
-
-<table>
-  <tr>
-    <td width="56%" valign="top">
-      <h4>UniFi OS routing</h4>
-      <p>Keep local and LAN traffic direct while sending UniFi OS, Network, or selected apps through any exit or route.</p>
-      <ul>
-        <li>Falls back to WAN if the exit is offline</li>
-        <li><a href="docs/operate.md#try-an-exit-for-5-minutes">Try an exit for 5 minutes</a>, then keep it or let it revert</li>
-        <li>Does not count toward the 8 VPN Client limit</li>
-      </ul>
-    </td>
-    <td width="44%" align="center" valign="middle">
-      <img src="docs/img/unifi-os-en.png" alt="UniFi OS tile with app toggles open" width="100%" />
-    </td>
-  </tr>
-</table>
+- **VPN Clients** — native UniFi WireGuard clients routed through UniFi's Policy Table (up to 8, shared with UniFi's limit).
+- **LAN proxies** — HTTP and SOCKS5 (with UDP) listeners on a LAN IP, with optional credentials and allowlists.
+- **Port forwards** — TCP, UDP, or both forwarded from a LAN port to a fixed target (up to 32 proxies and forwards, [setup and limits](docs/operate.md#lan-listeners)).
+- **UniFi OS** — route the gateway itself (UniFi OS, Network, Protect, Drive) with WAN fallback and a [5-minute trial](docs/operate.md#try-an-exit-for-5-minutes).
 
 ---
 
