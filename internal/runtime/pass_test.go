@@ -140,7 +140,7 @@ func newPassRig(t *testing.T, up bool) *passRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.core.api = api
+	w.core.api, w.core.proc = api, t.TempDir()
 	t.Cleanup(w.core.reads.Wait)
 	writeLastConfig(t, w.core.configPath, next, srv)
 	w.gates.write = func(link string, up bool) error {

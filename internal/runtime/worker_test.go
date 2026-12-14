@@ -469,6 +469,7 @@ func fakeTools(t *testing.T, systemctl string, poll time.Duration) (*Worker, fun
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.core.proc = t.TempDir()
 	fakeLinks(t, map[string]int{"pxa1": linkGroup, "pxa2": linkGroup})
 	var mu sync.Mutex
 	closed := map[string]int{}
