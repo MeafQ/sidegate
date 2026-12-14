@@ -10,7 +10,7 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 - [Update](#update)
 - [Build from source & manual install](#build-from-source--manual-install)
 - [DNS with split routes](#dns-with-split-routes)
-- [Remote access](#remote-access)
+- [Interactive CLI & UniFi OS trial](#interactive-cli--unifi-os-trial)
 - [Troubleshooting & recovery](#troubleshooting--recovery)
 - [Uninstall](#uninstall)
 
@@ -99,9 +99,7 @@ sidegate does not intercept DNS or use FakeDNS (routing profile DNS entries such
 
 Domain rules match the hostname a connection asks for, while the socket still dials the IP returned by DNS. If your ISP poisons DNS answers, those domains can fail even when routed through a proxy. Turn on UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
 
-## Remote access
-
-sidegate has no relay of its own. Reach `https://<gateway-address>/sidegate/` on the LAN or over a private VPN into the site, signed in to UniFi as an Owner or Super Admin.
+## Interactive CLI & UniFi OS trial
 
 ### Recovery in Debug
 

@@ -54,8 +54,6 @@ In a root shell on the gateway, run `sidegate` to open the [interactive menu](do
 
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
 
-**Remote access:** sidegate has no relay of its own. Open `/sidegate/` over the LAN or a private VPN into the site and sign in to UniFi as usual. [Remote access & Debug CLI](docs/operate.md#remote-access).
-
 ---
 
 ## Features

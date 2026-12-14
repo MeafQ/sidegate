@@ -86,19 +86,13 @@ sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are ad
 
 See [web/API.md](../web/API.md) for the HTTP API contract.
 
-## Remote access
-
-sidegate opens no remote path of its own. A remote browser reaches `/sidegate/` over the site's private network and goes through the same nginx hook and UniFi sign-in as a local one. The release removes the relay, pairing, tunnel authorization and their release files. A transactional migration deletes pairing state and remote-only keys, keeps other settings, receipts and credentials, and leaves the database unchanged if it fails.
-
 ### UniFi OS trial
 
-**Try for 5 min** is a timed switch of the host slot's exit, kept apart from the 1, 4 and 24 hour switches. It needs a running UniFi OS slot and no other timed switch. The trial and its return exit are saved together. Elapsed time runs on a monotonic clock, so a wrong wall clock does not stretch it. The gateway owns expiry. An unconfirmed trial ends on daemon startup before the first plan is published. Ordinary timed switches keep their usual behavior across restarts.
-
-**Keep** confirms only the current trial version. Stale confirmations and conflicting exit writes are refused, and a retry of the same write does not restart the clock. Opening the page or a passing probe never confirms a trial. The return exit is a reference and counts as in use. On return, the referenced group's current members, normal failover and the host WAN fallback apply. The trial restores only the exit, never unrelated settings or removed credentials.
+**Try for 5 min** is a monotonic-clock timed switch on the host slot, separate from the 1/4/24h switches. The gateway owns expiry and reverts automatically unless confirmed via **Keep**, or immediately if `sidegated` restarts. The return exit is tracked as an active reference and falls back to WAN if no usable server remains.
 
 ### Subscription URL replacement
 
-An explicit URL change on an existing source fetches the new URL through the normal path, with its user agent, device identity and allowed fallback exits. It runs the parser and placeholder checks of a refresh and needs at least one usable entry. A failure leaves the old URL and catalogue untouched. The checked document is reconciled against current references, and a pinned server that would disappear or an in-use group that would become empty must be confirmed. The commit rechecks revisions and stores the URL, the exact checked document and refresh state together. Automatic refresh does not depend on a sample of pings.
+Changing a source's URL fetches, parses, and validates the new feed first (requiring at least one usable server) before touching the stored catalogue. If the replacement would drop a pinned server or empty an in-use group, the UI names affected uses and requires confirmation before committing.
 
 ## Updates and rollback
 
