@@ -6,7 +6,8 @@
  * Variant predicate: a failed read's `place`, a page's own row, a table's `row` or a kept `frame`; a read that fails while older
  * data shows is `stale`, shown over what it dims.
  * Worst-case fit: a failure's reason wraps before its Retry; a toolbar wraps its controls, under a finger its own fields 32px tall. */
-import { useEffect, useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { flushSync } from "react-dom"
 import { hashKey, QueryCache, useQuery, useQueryClient, type QueryKey, type UseQueryOptions } from "@tanstack/react-query"
 import { RotateCcwIcon } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
@@ -139,12 +140,17 @@ export const pageQueryCache = () => new QueryCache({
 export function useRead<T, K extends QueryKey>(options: UseQueryOptions<T, Error, T, K>): Read<T> {
   const query = useQuery(options)
   const cached = useQueryClient().getQueryCache().get(hashKey(options.queryKey))
-  const retry = () => void query.refetch()
-  const failed = query.isError ? { error: query.error, retry, retrying: query.isFetching } : null
+  const [retrying, setRetrying] = useState(false)
+  const retry = () => {
+    flushSync(() => setRetrying(true))
+    void query.refetch().finally(() => setRetrying(false))
+  }
+  const busy = query.isFetching || retrying
+  const failed = query.isError ? { error: query.error, retry, retrying: busy } : null
   if (query.data !== undefined) return { state: "read", data: query.data, stale: failed }
   if (failed) return { state: "failed", ...failed }
   const last = cached && lastFailure.get(cached)
-  if (last !== undefined && query.isFetching) return { state: "failed", error: last, retry, retrying: true }
+  if (last !== undefined && busy) return { state: "failed", error: last, retry, retrying: true }
   return { state: "waiting" }
 }
 

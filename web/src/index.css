@@ -231,14 +231,6 @@
 [data-stale] :has([data-read-failed]) > :not([data-read-failed], :has([data-read-failed])) {
   opacity: 50%;
 }
-/* Room for a scrollbar is kept whether or not one shows (a mouse's scrollbars take room; a trackpad's float over the
-   content), so a list filling in never moves what's above or beside it. A menu
-   or a select's list (`…-content`) is as wide as its options, and a scrollbar shows only once it's taller than the
-   screen: room kept there is an empty strip at its right. */
-[class*="overflow-auto"]:not([data-slot$="-content"]),
-[class*="overflow-y-auto"]:not([data-slot$="-content"]) {
-  scrollbar-gutter: stable;
-}
 /* Waiting stops moving where motion is reduced: every skeleton and spinner, the stock ones too. A popover, card, menu or dialog
    opens and closes at once, at its final opacity, so a card read in the middle of its fade never shows the page through it. */
 @media (prefers-reduced-motion: reduce) {

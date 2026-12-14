@@ -163,9 +163,10 @@ export function Menu({ highlighted, onHighlight, onType, children, ...props }: O
   useLayoutEffect(() => {
     const el = list.current
     if (!el) return
-    const watch = new MutationObserver(() => {
+    const watch = new MutationObserver((records) => {
       const was = keyed.current
-      if (!was || (was.isConnected && !was.matches(":disabled, [aria-disabled=true]"))) return
+      const wentBusy = records.some((r) => r.type === "attributes" && r.target === was && (r.attributeName === "disabled" ? r.oldValue !== null : r.oldValue === "true"))
+      if (!was || (was.isConnected && !was.matches(":disabled, [aria-disabled=true]") && !wentBusy)) return
       keyed.current = null
       const active = document.activeElement
       const content = el.closest<HTMLElement>("[data-slot=popover-content]")
@@ -174,7 +175,7 @@ export function Menu({ highlighted, onHighlight, onType, children, ...props }: O
       held.current = ""
       takeKeys(content ?? el)
     })
-    watch.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["disabled", "aria-disabled"] })
+    watch.observe(el, { subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ["disabled", "aria-disabled"] })
     return () => watch.disconnect()
   }, [])
   return (
