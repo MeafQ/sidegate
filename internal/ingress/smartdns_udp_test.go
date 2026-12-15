@@ -671,17 +671,35 @@ func TestSmartDNSUDPGlobalCapRecyclesOwnAnsweredAndQueueFullPreservesFlow(t *tes
 	c1 := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), 4001)
 	c2 := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.3"), 4002)
 	dst := netip.MustParseAddrPort("11.0.0.10:5353")
+	waitDrained := func() {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for l.udpQueued.Load() != 0 {
+			if time.Now().After(deadline) {
+				t.Fatalf("udpQueued did not drain: %d", l.udpQueued.Load())
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	l.sendUDP(c1, dst, []byte("one"))
 	expectUDPReply(t, l, dst, c1, "one")
+	waitDrained()
 	l.sendUDP(c2, dst, []byte("two"))
 	expectUDPReply(t, l, dst, c2, "two")
+	waitDrained()
 	// Global budget (2) is full while c1 holds only 1 flow (< 64); a new port
 	// from c1 recycles c1's own answered flow without touching c2.
 	c1Next := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), 4003)
 	l.sendUDP(c1Next, dst, []byte("three"))
 	expectUDPReply(t, l, dst, c1Next, "three")
-	if len(l.Flows()) != 2 {
-		t.Fatalf("expected 2 live flows (c1Next + c2), got %d", len(l.Flows()))
+	waitDrained()
+	// Wait for the evicted flow's goroutine to untrack its closed upstream.
+	deadline := time.Now().Add(2 * time.Second)
+	for len(l.Flows()) != 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected 2 live flows (c1Next + c2), got %d", len(l.Flows()))
+		}
+		time.Sleep(time.Millisecond)
 	}
 	// If udpQueued is saturated before startUDP, existing flows must NOT be evicted.
 	l.udpQueued.Store(2048)
