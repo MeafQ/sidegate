@@ -21,6 +21,8 @@ func TestParseDestinationNormalisesAndRefuses(t *testing.T) {
 		{"[2001:db8::1]", "", "", IPv6},
 		{"192.168.1.10", "", "", Private},
 		{"10.0.0.1", "", "", Private},
+		{"198.18.0.1", "", "", Private},
+		{"198.19.255.254", "", "", Private},
 	} {
 		got, fault := ParseDestination(c.query)
 		if fault != c.fault || got.Kind != c.kind || got.Name != c.name {

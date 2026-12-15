@@ -11,7 +11,7 @@ import (
 )
 
 // IngressKind identifies the resources a slot owns. Only VPN clients occupy
-// UniFi capacity. The gateway owns ordinal 9, and LAN listeners own 10..41.
+// UniFi capacity. The gateway owns ordinal 9, and LAN slots share 10..41.
 type IngressKind uint8
 
 const (
@@ -19,6 +19,7 @@ const (
 	IngressGateway
 	IngressProxy
 	IngressForward
+	IngressSmartDNS
 	MaxListeners         = 32
 	FirstListenerOrdinal = HostOrdinal + 1
 	LastListenerOrdinal  = HostOrdinal + MaxListeners
@@ -34,6 +35,8 @@ func (k IngressKind) String() string {
 		return "proxy"
 	case IngressForward:
 		return "forward"
+	case IngressSmartDNS:
+		return "smartDns"
 	}
 	return ""
 }
@@ -56,6 +59,7 @@ type Ingress struct {
 
 func (a Allocation) IsHost() bool      { return a.Ingress.Kind == IngressGateway }
 func (a Allocation) IsVPNClient() bool { return a.Ingress.Kind == IngressVPNClient }
+func (a Allocation) IsSmartDNS() bool  { return a.Ingress.Kind == IngressSmartDNS }
 func (a Allocation) IsListener() bool {
 	return a.Ingress.Kind == IngressProxy || a.Ingress.Kind == IngressForward
 }
@@ -71,12 +75,12 @@ func (in Ingress) Validate() error {
 			return errors.New("only a LAN slot has listener settings")
 		}
 		return nil
-	case IngressProxy, IngressForward:
+	case IngressProxy, IngressForward, IngressSmartDNS:
 	default:
 		return errors.New("unknown ingress")
 	}
-	if !LANBridge(in.Interface) || !in.Address.Is4() || !in.Address.IsGlobalUnicast() || in.Port < 1024 {
-		return errors.New("choose a LAN bridge, its IPv4 address and a port from 1024 to 65535")
+	if !LANBridge(in.Interface) || !in.Address.Is4() || !in.Address.IsGlobalUnicast() {
+		return errors.New("choose a LAN bridge and its IPv4 address")
 	}
 	if in.Allow != "" {
 		if strings.Count(in.Allow, ",") >= 64 {
@@ -88,6 +92,15 @@ func (in Ingress) Validate() error {
 				return errors.New("allowed clients must be IPv4 network prefixes")
 			}
 		}
+	}
+	if in.Kind == IngressSmartDNS {
+		if in != (Ingress{Kind: IngressSmartDNS, Interface: in.Interface, Address: in.Address, Allow: in.Allow}) {
+			return errors.New("Smart DNS takes only a LAN bridge, its IPv4 address and allowed clients")
+		}
+		return nil
+	}
+	if in.Port < 1024 {
+		return errors.New("choose a port from 1024 to 65535")
 	}
 	if in.Kind == IngressProxy {
 		if in.Target != "" || in.TargetPort != 0 || in.Network != "" {
@@ -127,19 +140,67 @@ func validForwardTarget(name string) bool {
 	return true
 }
 
-var ErrListenerBusy = errors.New("that LAN socket is already assigned to a slot")
+var (
+	ErrListenerBusy = errors.New("that LAN socket is already assigned to a slot")
+	ErrBridgeBusy   = errors.New("that LAN bridge already has a Smart DNS slot")
+)
+
+// SmartDNSRejectUDPPort stays closed on every bridge for redirected FakeIP UDP.
+const SmartDNSRejectUDPPort uint16 = 53299
+
+func SmartDNSPort(ordinal uint8) uint16       { return 53100 + uint16(ordinal) }
+func SmartDNSTPROXYPort(ordinal uint8) uint16 { return 53200 + uint16(ordinal) }
+
+func (a Allocation) conflictsWithListener(in Ingress) bool {
+	return a.Ingress.Address == in.Address &&
+		(in.Port == SmartDNSPort(a.Ordinal) || in.Port == SmartDNSTPROXYPort(a.Ordinal))
+}
+
+// AllocateSmartDNS keeps the bridge and both derived sockets through deletion
+// acknowledgement. An edit keeps its ordinal and omits itself from taken.
+func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation, error) {
+	if in.Kind != IngressSmartDNS {
+		return Allocation{}, errors.New("expected Smart DNS")
+	}
+	if err := in.Validate(); err != nil {
+		return Allocation{}, err
+	}
+	for _, other := range taken {
+		if other.IsSmartDNS() && other.Ingress.Interface == in.Interface {
+			return Allocation{}, ErrBridgeBusy
+		}
+	}
+	a, err := allocateLAN(in, taken, ordinal)
+	if err != nil {
+		return Allocation{}, err
+	}
+	a.DNSPort = SmartDNSPort(a.Ordinal)
+	a.TPROXYPort = SmartDNSTPROXYPort(a.Ordinal)
+	for _, other := range taken {
+		if other.IsListener() && (other.Ingress.Port == SmartDNSRejectUDPPort || a.conflictsWithListener(other.Ingress)) {
+			return Allocation{}, ErrListenerBusy
+		}
+	}
+	return a, nil
+}
 
 // AllocateListener reserves the socket through the deletion acknowledgement.
 // An edit passes every allocation except its own and keeps its ordinal.
 func AllocateListener(in Ingress, taken []Allocation, ordinal uint8) (Allocation, error) {
-	a := Allocation{Ingress: in, Ordinal: ordinal}
+	a := Allocation{Ingress: in}
 	if !a.IsListener() {
 		return Allocation{}, errors.New("expected a LAN listener")
 	}
 	if err := in.Validate(); err != nil {
 		return Allocation{}, err
 	}
+	if in.Port == SmartDNSRejectUDPPort {
+		return Allocation{}, ErrListenerBusy
+	}
 	for _, other := range taken {
+		if other.IsSmartDNS() && other.conflictsWithListener(in) {
+			return Allocation{}, ErrListenerBusy
+		}
 		if !other.IsListener() {
 			continue
 		}
@@ -148,10 +209,13 @@ func AllocateListener(in Ingress, taken []Allocation, ordinal uint8) (Allocation
 			return Allocation{}, ErrListenerBusy
 		}
 	}
+	return allocateLAN(in, taken, ordinal)
+}
+
+func allocateLAN(in Ingress, taken []Allocation, ordinal uint8) (Allocation, error) {
 	for i := uint8(FirstListenerOrdinal); i <= LastListenerOrdinal; i++ {
 		if (ordinal == 0 || ordinal == i) && !slices.ContainsFunc(taken, func(b Allocation) bool { return b.Ordinal == i }) {
-			a.Ordinal = i
-			return a, nil
+			return Allocation{Ordinal: i, Ingress: in}, nil
 		}
 	}
 	return Allocation{}, ErrNoAllocation

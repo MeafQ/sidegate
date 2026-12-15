@@ -151,3 +151,37 @@ func TestWhatASliceNames(t *testing.T) {
 		t.Errorf("direct:ips is %s, %v", b, ok)
 	}
 }
+
+func TestSmartDNSCompatible(t *testing.T) {
+	const ip = "203.0.113.1/32"
+	for _, c := range []struct {
+		def     Exit
+		inline  []string
+		ok, ips bool
+	}{
+		{DirectExit(), nil, false, false},
+		{DirectExit(), []string{"domain:example.org"}, true, false},
+		{DirectExit(), []string{ip}, false, true},
+		{DirectExit(), []string{ip, "full:example.org"}, true, true},
+		{BlockExit(), []string{"domain:example.org", ip}, false, true},
+		{AllExit(), []string{"full:example.org"}, false, false},
+	} {
+		r := Route{Default: c.def}
+		if c.inline != nil {
+			r.Rules = []RouteRule{{Inline: c.inline}}
+		}
+		if ok, ips := r.SmartDNSCompatible(); ok != c.ok || ips != c.ips {
+			t.Errorf("default %s, %v: got %v, %v", c.def.Kind(), c.inline, ok, ips)
+		}
+	}
+	a, b := ref("a", ""), ref("b", "")
+	r := Route{Default: DirectExit(), Rules: []RouteRule{{Refs: []SliceRef{a}}, {Refs: []SliceRef{b}}}}
+	all := map[SliceRef]Slice{a: {Entries: EntrySet{IPs: []string{ip}}}, ref("unrelated", ""): {Entries: EntrySet{Domains: []string{"domain:example.org"}}}}
+	if ok, ips := r.SmartDNSCompatible(all); ok || !ips {
+		t.Fatalf("unresolved list counted as a domain or IP missed: %v, %v", ok, ips)
+	}
+	all[b] = Slice{Entries: EntrySet{Domains: []string{"full:example.net"}}}
+	if ok, ips := r.SmartDNSCompatible(all); !ok || !ips {
+		t.Fatalf("mixed lists: %v, %v", ok, ips)
+	}
+}

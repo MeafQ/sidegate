@@ -776,7 +776,8 @@ func prefix(entry string) (netip.Prefix, bool) {
 	return p, err == nil
 }
 
-// unroutable is every IPv4 range no public destination is in.
+// unroutable is every IPv4 range no public destination is in. Keep these
+// sorted and disjoint so publicCover can also trim compiled ranges.
 var unroutable = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("10.0.0.0/8"),
@@ -785,6 +786,7 @@ var unroutable = []netip.Prefix{
 	netip.MustParsePrefix("169.254.0.0/16"),
 	netip.MustParsePrefix("172.16.0.0/12"),
 	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"), // RFC 2544, reserved for Smart DNS.
 	netip.MustParsePrefix("224.0.0.0/4"),
 	netip.MustParsePrefix("240.0.0.0/4"),
 }

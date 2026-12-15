@@ -125,6 +125,10 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 		{"172.31.255.255", Private},
 		{"192.168.1.1", Private},
 		{"192.0.0.0/8", Private},
+		{"198.18.0.1", Private},
+		{"198.18.0.0/15", Private},
+		{"198.19.255.254", Private},
+		{"198.16.0.0/13", Private},
 		{"224.0.0.1", Private},
 		{"255.255.255.255", Private},
 

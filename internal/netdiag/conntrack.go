@@ -132,24 +132,31 @@ func conntrackSource(b []byte, seq uint32, natSrc netip.Addr) (netip.Addr, error
 }
 
 func conntrackAttr(b []byte, kind uint16) []byte {
+	value, _ := checkedConntrackAttr(b, kind)
+	return value
+}
+
+// An optional attribute can be absent. A duplicate or malformed attribute
+// must never silently select the default conntrack zone.
+func checkedConntrackAttr(b []byte, kind uint16) ([]byte, bool) {
 	var found []byte
 	for len(b) > 0 {
 		if len(b) < 4 {
-			return nil
+			return nil, false
 		}
 		n := int(binary.NativeEndian.Uint16(b))
 		padded := (n + 3) &^ 3
 		if n < 4 || padded > len(b) {
-			return nil
+			return nil, false
 		}
 		// The two high bits are flags, not part of the attribute number.
 		if binary.NativeEndian.Uint16(b[2:])&0x3fff == kind {
 			if found != nil {
-				return nil
+				return nil, false
 			}
 			found = b[4:n]
 		}
 		b = b[padded:]
 	}
-	return found
+	return found, true
 }

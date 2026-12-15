@@ -19,6 +19,7 @@ type Allocation struct {
 	Ordinal        uint8
 	Tunnel         netip.Prefix
 	PeerListenPort uint16
+	DNSPort        uint16 // Smart DNS only, derived from Ordinal.
 	TPROXYPort     uint16
 	Keys           SlotKeys
 	NetworkID      NetworkID // Empty until UniFi's _id is discovered and committed.
