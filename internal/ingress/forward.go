@@ -28,7 +28,7 @@ func (l *Listener) forwardUDP() {
 			if transient(err) || errors.Is(err, syscall.ECONNREFUSED) {
 				continue
 			}
-			l.failed.Store(true)
+			l.failed.CompareAndSwap(nil, &err)
 			return
 		}
 		from = netip.AddrPortFrom(from.Addr().Unmap(), from.Port())

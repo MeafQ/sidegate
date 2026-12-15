@@ -125,7 +125,7 @@ func (c *corePass) observeCore(ctx context.Context, want corePlan, adopt bool) (
 	if obs.rules, err = c.x.api.listRules(ctx); err != nil {
 		return obs, fmt.Errorf("core API: %w", err)
 	}
-	c.hear(ruleList(obs.rules))
+	c.hear(routingRead{obs.rules})
 	if slices.Contains(obs.inbounds, probeTag) {
 		if obs.users, err = c.x.api.inboundUsers(ctx, probeTag); err != nil {
 			return obs, fmt.Errorf("core API: %w", err)
@@ -172,6 +172,78 @@ func (p corePlan) others(rules []routeRule) others {
 	return o
 }
 
+// routingRead also checks the fixed outbound on a Smart DNS default.
+type routingRead struct{ ruleList }
+
+func (r routingRead) rulesOut(id domain.SlotID, s slotShown) bool {
+	if !s.mode.smartDNS {
+		return r.ruleList.rulesOut(id, s)
+	}
+	return !slices.Equal(ownRules(id, r.ruleList), s.routingRules(id))
+}
+
+// socketUsers checks the UUID as well as the routing identity. A rule
+// can pass TestRoute by email even when the dialer's UUID is missing.
+func (a coreAPI) socketUsers(ctx context.Context, tag string) ([]inboundUser, error) {
+	resp, err := a.call(ctx, handlerService+"GetInboundUsers", pbString(nil, 1, tag))
+	if err != nil {
+		return nil, err
+	}
+	var users []inboundUser
+	err = pbFields(resp, func(num int, msg []byte) error {
+		if num != 1 {
+			return nil
+		}
+		var decodeErr error
+		field := func(msg []byte, index int) []byte {
+			if decodeErr != nil {
+				return nil
+			}
+			var value []byte
+			decodeErr = pbFields(msg, func(n int, v []byte) error {
+				if n == index {
+					value = v
+				}
+				return nil
+			})
+			return value
+		}
+		user := inboundUser{email: string(field(msg, 2))}
+		account := field(msg, 3) // protocol.User.account is a TypedMessage.
+		if string(field(account, 1)) == "xray.proxy.vless.Account" {
+			user.id = string(field(field(account, 2), 1))
+		}
+		users = append(users, user)
+		return decodeErr
+	})
+	return users, err
+}
+
+type socketUsers struct {
+	tag   string
+	users []inboundUser
+}
+
+func (socketUsers) heard() {}
+
+func (u socketUsers) rulesOut(id domain.SlotID, s slotShown) bool {
+	if !s.mode.socket || !slices.Contains(listeners(id, s.mode), u.tag) {
+		return false
+	}
+	if !s.mode.smartDNS {
+		return !slices.Equal(u.users, []inboundUser{listenerAccount(id)})
+	}
+	if len(u.users) != len(s.routes)-1 {
+		return true
+	}
+	for rule := range s.routes {
+		if rule != "" && !slices.Contains(u.users, smartDNSAccount(id, rule)) {
+			return true
+		}
+	}
+	return false
+}
+
 // slot reads s's routes into obs and checks them. A slot is applied when every call about it answered
 // and none rules it out. Only its own rules count, with any of another writer's: a sibling whose rules
 // differ owes a rewrite of its own, after which every slot is read again. A slot applied on lists older
@@ -182,23 +254,42 @@ func (c *corePass) slot(ctx context.Context, want corePlan, s coreSlot, obs *cor
 	held = held && !others.foreign
 	m := want.mode(s)
 	as, listens := obs.listens(s.ID, m)
+	answers := []answer{inboundList(obs.inbounds), outboundList(obs.outbounds), routingRead{obs.rules}}
+	if m.socket {
+		if obs.listenerUsers == nil {
+			obs.listenerUsers = make(map[string][]inboundUser)
+		}
+		for _, tag := range listeners(s.ID, m) {
+			if !slices.Contains(obs.inbounds, tag) {
+				continue
+			}
+			users, err := c.x.api.socketUsers(ctx, tag)
+			if err != nil {
+				return err
+			}
+			obs.listenerUsers[tag] = users
+			list := socketUsers{tag, users}
+			c.hear(list)
+			answers = append(answers, list)
+		}
+	}
 	if !listens {
 		obs.checks[s.ID] = checkUnmade
 		return nil
 	}
-	routes, live, err := c.routed(ctx, s.ID, as, outbounds)
+	routes, live, err := c.routed(ctx, s, as, outbounds)
 	if err != nil {
 		return err
 	}
 	obs.Serving[domain.RouteKey{Slot: s.ID}] = live
 	shown := want.shown(s, lists)
-	if !s.sniffs() {
+	if !s.SmartDNS && !s.sniffs() {
 		// Without domain rules, routeOnly TCP sniffing changes no routing decision; keep the gate up across recording cutovers.
 		shown.mode = as
 	}
-	whole := held && len(routes) == len(slotNetworks)*len(routeSamples)
-	answers := append([]answer{inboundList(obs.inbounds), outboundList(obs.outbounds), ruleList(obs.rules)}, routes...)
-	var overrides []string // The default's first.
+	whole := held && len(live) != 0
+	answers = append(answers, routes...)
+	var overrides []string
 	for _, r := range s.routes() {
 		info, err := c.balancer(ctx, r.key)
 		if isNotFound(err) {
@@ -230,12 +321,19 @@ func (c *corePass) slot(ctx context.Context, want corePlan, s coreSlot, obs *cor
 		}
 	case as != m && current:
 		obs.checks[s.ID] = checkUnmade // The cutover waits for no rewrite.
-	case current && slices.Equal(live, overrides[:1]) && s.moves(overrides):
+	case current && s.moves(overrides) && s.defaultMatches(live, overrides):
 		obs.checks[s.ID] = checkOverrideOnly
 	default:
 		obs.checks[s.ID] = checkFailed
 	}
 	return nil
+}
+
+func (s coreSlot) defaultMatches(live, overrides []string) bool {
+	if s.SmartDNS {
+		return slices.Equal(live, []string{blockTag})
+	}
+	return slices.Equal(live, overrides[:1])
 }
 
 // moves says one of the overrides the slot's routes read back with isn't the route's own.
@@ -259,15 +357,16 @@ func (c *corePass) balancer(ctx context.Context, route domain.RouteKey) (balance
 // and one from the dynamic range.
 var routeSamples = []uint32{443, 49152}
 
-// routed asks the router where the default route's next TCP and UDP connections to each
-// sample port go, and returns every answer it got. They go in by the slot's inbounds as m has them, and
-// to no destination, so no rule's list matches. live is nothing unless every
-// answer is a live outbound: an override naming a missing tag, or no matching
+// routed asks the router about both inbounds, first without a user or a
+// destination to exercise the default and then with each Smart DNS user.
+// live lists the default decisions only when all sample ports reach live
+// outbounds. An override naming a missing tag, or no matching
 // rule, sends traffic to the default outbound, block. It is a check, not a proof.
 // ListRule shows no matchers, and a rule can match only the destinations nobody
 // asked about, so readback never proves the core routes as planned. That is why
 // reconcile rewrites routing from the plan before a gate opens.
-func (c *corePass) routed(ctx context.Context, slot domain.SlotID, m listenMode, outbounds map[string]bool) (routes []answer, live []string, err error) {
+func (c *corePass) routed(ctx context.Context, s coreSlot, m listenMode, outbounds map[string]bool) (routes []answer, live []string, err error) {
+	slot := s.ID
 	inbounds := listeners(slot, m)
 	for i, network := range slotNetworks {
 		for _, port := range routeSamples {
@@ -285,8 +384,53 @@ func (c *corePass) routed(ctx context.Context, slot domain.SlotID, m listenMode,
 				live = append(live, tag)
 			}
 		}
+		if s.SmartDNS {
+			for _, r := range s.routes() {
+				email := smartDNSEmail(slot, r.key.Rule)
+				tag, err := c.x.api.userRoute(ctx, inbounds[i], network.code, email)
+				if err != nil {
+					return routes, nil, err
+				}
+				route := routeAnswer{route: r.key, tag: tag, matched: tag != ""}
+				c.hear(route)
+				routes = append(routes, route)
+			}
+		}
 	}
 	return routes, live, nil
+}
+
+// userRoute exercises the actual user matcher and balancer. ListRule alone
+// cannot tell whether a user has been wired to a different rule's balancer.
+func (a coreAPI) userRoute(ctx context.Context, inbound string, network uint64, email string) (string, error) {
+	routing := pbVarint(pbVarint(pbString(nil, 1, inbound), 2<<3), network)
+	routing = pbVarint(pbVarint(routing, 6<<3), 443)
+	routing = pbString(routing, 9, email) // RoutingContext.User
+	resp, err := a.call(ctx, routingService+"TestRoute", pbString(pbBytes(nil, 1, routing), 2, "outbound"))
+	var status grpcError
+	if errors.As(err, &status) && status.code == grpcUnknown {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var tag string
+	err = pbFields(resp, func(num int, v []byte) error {
+		if num == 12 {
+			tag = string(v)
+		}
+		return nil
+	})
+	return tag, err
+}
+
+// Only list-based slots need Xray's geo assets. Smart DNS classifies in
+// the daemon and must not consume tmpfs for a second copy of its lists.
+func (p corePlan) geoPlan() corePlan {
+	if slices.ContainsFunc(p.Slots, func(s coreSlot) bool { return s.SmartDNS }) {
+		p.Slots = slices.DeleteFunc(slices.Clone(p.Slots), func(s coreSlot) bool { return s.SmartDNS })
+	}
+	return p
 }
 
 // reconcile makes the running core match want and reports what it verified. It
@@ -313,7 +457,8 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		c.x.pruneGeo(want)
 		return c.read(ctx, want), []string{"core stop"}, nil
 	}
-	if err := c.x.syncGeo(want); err != nil {
+	geo := want.geoPlan()
+	if err := c.x.syncGeo(geo); err != nil {
 		return obs, steps, err
 	}
 	config, err := c.x.config(want)
@@ -367,7 +512,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 			return obs, steps, err
 		}
 	}
-	c.x.pruneGeo(want)
+	c.x.pruneGeo(geo)
 	return obs, steps, nil
 }
 
@@ -422,7 +567,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 	// A core an older release started holds its direct with no mark, under another tag: this one comes
 	// first, so a route moved onto it below never meets a missing outbound, and the old one goes with what
 	// nothing references.
-	if !held[directTag] {
+	if want.needsDirect() && !held[directTag] {
 		if err := c.addConfig(ctx, noSlot, "ado", obj{"outbounds": []obj{directOutbound()}}); err != nil {
 			errs = append(errs, err)
 		} else {
@@ -485,6 +630,10 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		}
 	}
 
+	added, staleUsers, err := c.updateSocketUsers(ctx, want, obs, listed, leaving)
+	steps = append(steps, added...)
+	errs = append(errs, err)
+
 	every := func(domain.Selection) bool { return true }
 	rewriting := rewrite || len(want.Slots) == 0 && !slices.Equal(slotRules(obs.rules), slotRules(want.rules()))
 	rewritten := true
@@ -530,6 +679,13 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		return steps, errors.Join(errs...)
 	}
 
+	for _, u := range staleUsers {
+		if err := c.removeInboundUser(ctx, u.tag, u.email); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		steps = append(steps, "core remove "+u.tag+" user "+u.email)
+	}
 	keepUsers := map[string]bool{}
 	for _, ref := range want.probeUsers() {
 		keepUsers[probeEmail(ref)] = true
@@ -563,7 +719,7 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 			steps = append(steps, "core remove inbound "+t)
 		}
 	}
-	keepOut := map[string]bool{apiTag: true, blockTag: true, directTag: true}
+	keepOut := map[string]bool{apiTag: true, blockTag: true, directTag: want.needsDirect()}
 	outbounds, err := renderOutbounds(want, installed)
 	if err != nil {
 		return steps, errors.Join(append(errs, err)...)
@@ -587,6 +743,61 @@ func (c *corePass) hotApply(ctx context.Context, want corePlan, obs coreObservat
 		}
 	}
 	return steps, errors.Join(errs...)
+}
+
+type staleUser struct{ tag, email string }
+
+// Newly bound sockets already have their full client sets. On existing
+// sockets add users before routing changes and retire the old ones after.
+// A wrong UUID under the same email must be removed before it can be added.
+func (c *corePass) updateSocketUsers(ctx context.Context, want corePlan, obs coreObservation, listed, leaving map[string]bool) ([]string, []staleUser, error) {
+	var steps []string
+	var stale []staleUser
+	var errs []error
+	for _, s := range want.Slots {
+		m := want.mode(s)
+		if !m.socket {
+			continue
+		}
+		wanted := s.users()
+		for _, tag := range listeners(s.ID, m) {
+			if !listed[tag] || leaving[tag] {
+				continue
+			}
+			have, read := obs.listenerUsers[tag]
+			if !read {
+				var err error
+				have, err = c.x.api.socketUsers(ctx, tag)
+				if err != nil {
+					errs = append(errs, err)
+					continue
+				}
+			}
+			for _, user := range wanted {
+				if slices.Contains(have, user) {
+					continue
+				}
+				if slices.ContainsFunc(have, func(u inboundUser) bool { return u.email == user.email }) {
+					if err := c.removeInboundUser(ctx, tag, user.email); err != nil {
+						errs = append(errs, err)
+						continue
+					}
+					steps = append(steps, "core remove "+tag+" user "+user.email)
+				}
+				if err := c.addInboundUser(ctx, tag, user.email, user.id); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				steps = append(steps, "core add "+tag+" user "+user.email)
+			}
+			for _, user := range have {
+				if !slices.ContainsFunc(wanted, func(u inboundUser) bool { return u.email == user.email }) {
+					stale = append(stale, staleUser{tag, user.email})
+				}
+			}
+		}
+	}
+	return steps, stale, errors.Join(errs...)
 }
 
 // point overrides each of s's routes that only says to what it serves, where its balancer names
@@ -886,15 +1097,31 @@ func (c *corePass) removeOutbound(ctx context.Context, tag string) error {
 
 // addUser adds a probe user with no flow to the probe inbound through AlterInbound.
 func (c *corePass) addUser(ctx context.Context, email, id string) error {
+	return c.addInboundUser(ctx, probeTag, email, id)
+}
+
+func (c *corePass) addInboundUser(ctx context.Context, tag, email, id string) error {
 	account := typedMessage("xray.proxy.vless.Account", pbString(nil, 1, id))
 	user := pbBytes(pbString(nil, 2, email), 3, account)
 	operation := typedMessage("xray.app.proxyman.command.AddUserOperation", pbBytes(nil, 1, user))
-	return c.send(ctx, noSlot, handlerService+"AlterInbound", pbBytes(pbString(nil, 1, probeTag), 2, operation))
+	return c.alterInbound(ctx, tag, operation)
 }
 
 func (c *corePass) removeUser(ctx context.Context, email string) error {
+	return c.removeInboundUser(ctx, probeTag, email)
+}
+
+func (c *corePass) removeInboundUser(ctx context.Context, tag, email string) error {
 	operation := typedMessage("xray.app.proxyman.command.RemoveUserOperation", pbString(nil, 1, email))
-	return c.send(ctx, noSlot, handlerService+"AlterInbound", pbBytes(pbString(nil, 1, probeTag), 2, operation))
+	return c.alterInbound(ctx, tag, operation)
+}
+
+func (c *corePass) alterInbound(ctx context.Context, tag string, operation []byte) error {
+	scope := noSlot
+	if id, ok := inboundSlot(tag); ok {
+		scope = slotScope(id)
+	}
+	return c.send(ctx, scope, handlerService+"AlterInbound", pbBytes(pbString(nil, 1, tag), 2, operation))
 }
 
 // send makes one gRPC write, heard with its scope before it is sent.

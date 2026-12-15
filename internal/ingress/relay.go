@@ -63,11 +63,11 @@ func (c idleConn) Write(p []byte) (int, error) {
 
 type closeWriter interface{ CloseWrite() error }
 
+var relayBuffers = sync.Pool{New: func() any { return new([8 << 10]byte) }}
+
 // pipe relays client (read through r, which may hold buffered bytes) and up until
 // both directions end, either fails, or neither moves a byte for idle.
 func pipe(client net.Conn, r io.Reader, up net.Conn, idle time.Duration) {
-	var last atomic.Int64
-	last.Store(time.Now().UnixNano())
 	var stop sync.Once
 	closeBoth := func() {
 		stop.Do(func() {
@@ -75,43 +75,93 @@ func pipe(client net.Conn, r io.Reader, up net.Conn, idle time.Duration) {
 			up.Close()
 		})
 	}
-	half := func(dst, src net.Conn, r io.Reader) {
-		buf := make([]byte, 32<<10)
-		for {
-			src.SetReadDeadline(time.Now().Add(idle))
-			n, err := r.Read(buf)
-			if n > 0 {
-				last.Store(time.Now().UnixNano())
-				dst.SetWriteDeadline(time.Now().Add(idle))
-				if _, werr := dst.Write(buf[:n]); werr != nil {
-					closeBoth()
-					return
-				}
+	// One idle clock covers both directions, including time waiting for the
+	// response header while a request is still being uploaded.
+	timer := time.AfterFunc(idle, closeBoth)
+	defer timer.Stop()
+	progress := func() { timer.Reset(idle) }
+	finish := func(dst net.Conn, err error) {
+		if err == nil || errors.Is(err, io.EOF) {
+			if cw, ok := dst.(closeWriter); ok && cw.CloseWrite() == nil {
+				return
 			}
-			if err == nil {
-				continue
-			}
-			var ne net.Error
-			if errors.As(err, &ne) && ne.Timeout() && time.Since(time.Unix(0, last.Load())) < idle {
-				continue
-			}
-			if errors.Is(err, io.EOF) {
-				if cw, ok := dst.(closeWriter); ok && cw.CloseWrite() == nil {
-					return
-				}
-			}
-			closeBoth()
-			return
 		}
+		closeBoth()
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		half(client, up, up)
+		finish(client, download(client, up, idle, progress))
 	}()
-	half(up, client, r)
+	finish(up, copyStream(up, r, idle, progress))
 	<-done
 	closeBoth()
+}
+
+func copyStream(dst net.Conn, src io.Reader, idle time.Duration, progress func()) error {
+	buf := relayBuffers.Get().(*[8 << 10]byte)
+	defer relayBuffers.Put(buf)
+	for {
+		n, err := src.Read(buf[:])
+		if n > 0 {
+			progress()
+			dst.SetWriteDeadline(time.Now().Add(idle))
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return werr
+			}
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// Only the download goroutine may wait for the VLESS response. A request-first
+// server won't send it until the other goroutine has forwarded the request.
+func download(client, up net.Conn, idle time.Duration, progress func()) error {
+	raw := up
+	m, _ := up.(*meter)
+	if m != nil {
+		raw = m.Conn
+	}
+	if v, ok := raw.(interface{ ReadyRawConn() (net.Conn, error) }); ok {
+		var err error
+		if raw, err = v.ReadyRawConn(); err != nil {
+			return err
+		}
+	}
+	dst, tcp := client.(*net.TCPConn)
+	src, unix := raw.(*net.UnixConn)
+	if !tcp || !unix {
+		return copyStream(client, up, idle, progress)
+	}
+
+	// TCPConn.ReadFrom recognizes a LimitedReader over a UnixConn and uses
+	// splice on Linux. Bound each call by time too: a slow stream may never
+	// fill a slice before idle. Only a source timeout is safe to retry, since
+	// a failed write may leave consumed bytes in the kernel pipe.
+	const sliceSize = 256 << 10
+	chunk := &io.LimitedReader{R: src}
+	for {
+		now := time.Now()
+		writeBy := now.Add(idle)
+		src.SetReadDeadline(now.Add(min(time.Second, idle/4)))
+		dst.SetWriteDeadline(writeBy)
+		chunk.N = sliceSize
+		n, err := dst.ReadFrom(chunk)
+		if n > 0 {
+			if m != nil {
+				m.down.Add(uint64(n))
+			}
+			progress()
+		}
+		if isTimeout(err) && time.Now().Before(writeBy) {
+			continue
+		}
+		if err != nil || n < sliceSize {
+			return err
+		}
+	}
 }
 
 // udpFlow is one upstream UDP conversation: a forward's peer or a SOCKS association's target.

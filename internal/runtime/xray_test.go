@@ -170,7 +170,7 @@ func TestTheCheckFailsWhenTheSlotsRuleLacksEitherInbound(t *testing.T) {
 				}
 				return nil, "2"
 			})}
-			_, live, err := passOn(x).routed(context.Background(), "slot1", listenMode{}, setOf([]string{blockTag, directTag, served}))
+			_, live, err := passOn(x).routed(context.Background(), coreSlot{ID: "slot1"}, listenMode{}, setOf([]string{blockTag, directTag, served}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -538,4 +538,102 @@ func must(b []byte, err error) []byte {
 		panic(err)
 	}
 	return b
+}
+
+func smartPlan(t *testing.T) corePlan {
+	t.Helper()
+	plan := labCorePlan(t)
+	for ref := range plan.Servers {
+		hop := vlessHop(t, "root", "198.51.100.1", "")
+		hop.TLS.PinnedCertSHA256 = nil
+		plan.Servers[ref] = testServer(t, hop)
+	}
+	plan.Probes = nil
+	plan.Slots = []coreSlot{{ID: "bridge", Listener: true, SmartDNS: true, Selection: domain.Direct(), Rules: []coreRule{
+		{ID: "native", Digest: digestOf("01"), Domains: []string{"domain:local.example"}, Selection: domain.Direct()},
+		{ID: "video", Digest: digestOf("02"), Domains: []string{"domain:example.com"}, IPs: []string{"1.2.3.4/32"}, Selection: domain.Serving(testRef("srvA"))},
+		{ID: "deny", Digest: digestOf("03"), Domains: []string{"full:ads.example.com"}, Selection: domain.Blocked()},
+		{ID: "games", Digest: digestOf("04"), Domains: []string{"domain:games.example"}, Selection: domain.Serving(testRef("srvB"))},
+	}}}
+	return plan
+}
+
+func TestSmartDNSOnlyUserRoutes(t *testing.T) {
+	p := smartPlan(t)
+	slot := p.Slots[0]
+	config := decode(t, must(render(p, testSockets)))
+	for _, o := range config["outbounds"].([]any) {
+		if o.(obj)["tag"] == directTag || o.(obj)["protocol"] == "freedom" {
+			t.Fatal("Smart DNS installed a WAN outbound")
+		}
+	}
+	if len(p.geoPlan().Slots) != 0 {
+		t.Fatal("Smart DNS supplied lists to the core")
+	}
+	p.Recording = &RecordingSpec{Socket: "/tmp/record.sock", Scope: slot.ID, Generation: "5"}
+	if slot.sniffs() || p.mode(slot).sniffs {
+		t.Fatal("recording enabled Smart DNS sniffing")
+	}
+	users := []domain.RuleID{"video", "games"}
+	for _, in := range renderInbounds(p, testSockets)[:2] {
+		if in["sniffing"] != nil || in["protocol"] != "vless" || !slices.Contains(listeners(slot.ID, slot.mode()), in["tag"].(string)) {
+			t.Fatalf("unexpected inbound %+v", in)
+		}
+		clients := in["settings"].(obj)["clients"].([]obj)
+		if len(clients) != len(users) {
+			t.Fatalf("clients %v", clients)
+		}
+		for i, rule := range users {
+			id, email := smartDNSUser(slot.ID, rule), smartDNSEmail(slot.ID, rule)
+			if clients[i]["id"] != uuidString(id) || clients[i]["email"] != email ||
+				id == listenerUser(slot.ID) || email == listenerEmail(slot.ID) ||
+				id == smartDNSUser("other", rule) || id == smartDNSUser(slot.ID, "other") {
+				t.Errorf("unexpected VLESS identity for %s: %v", rule, clients[i])
+			}
+		}
+	}
+	routing := renderRouting(p)
+	rules, balancers := routing["rules"].([]obj), routing["balancers"].([]obj)
+	if len(rules) != 3 || len(balancers) != 2 {
+		t.Fatalf("unexpected routing %+v", routing)
+	}
+	for i, r := range rules {
+		if !slices.Equal(r["inboundTag"].([]string), matchedInbounds(slot.ID)) || r["ip"] != nil || r["domain"] != nil {
+			t.Errorf("unexpected matchers %v", r)
+		}
+		if i == len(users) {
+			if r["outboundTag"] != blockTag || r["balancerTag"] != nil || r["user"] != nil {
+				t.Errorf("default can escape block: %v", r)
+			}
+			continue
+		}
+		rule := users[i]
+		tag := balancerTag(domain.RouteKey{Slot: slot.ID, Rule: rule})
+		if !slices.Equal(r["user"].([]string), []string{smartDNSEmail(slot.ID, rule)}) || r["balancerTag"] != tag ||
+			r["webhook"].(obj)["headers"].(obj)["X-Rule"] != string(rule) || balancers[i]["tag"] != tag ||
+			!slices.Equal(balancers[i]["selector"].([]string), []string{outboundTag(testRef([]string{"srvA", "srvB"}[i]))}) {
+			t.Errorf("wrong route %v / %v", r, balancers[i])
+		}
+	}
+	if rulesKey(p) == rulesKey(corePlan{Slots: p.Slots}) {
+		t.Fatal("recording change missed")
+	}
+	p.Recording = nil
+	changed := smartPlan(t)
+	changed.Slots[0].Rules[1].Selection = domain.Direct()
+	if rulesKey(p) == rulesKey(changed) {
+		t.Fatal("Proxy to Direct did not change routing")
+	}
+	changed.Slots[0].Rules[1].Selection = domain.DownBlocked(domain.Unselected)
+	if rulesKey(p) != rulesKey(changed) || servedTag(changed.Slots[0].routes()[0].selection) != blockTag {
+		t.Fatal("a down Proxy lost its identity or did not block")
+	}
+	changed.Slots[0].SmartDNS = false
+	if rulesKey(p) == rulesKey(changed) || !changed.needsDirect() || !changed.mode(changed.Slots[0]).sniffs {
+		t.Fatal("ordinary listener reused Smart DNS mode")
+	}
+	p.Slots = append(p.Slots, coreSlot{ID: "other", Listener: true, Selection: domain.Direct()})
+	if !p.needsDirect() {
+		t.Fatal("Smart DNS removed a sibling's Direct")
+	}
 }

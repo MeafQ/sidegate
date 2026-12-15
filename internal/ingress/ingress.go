@@ -1,6 +1,6 @@
-// Package ingress serves a LAN slot's listener: a mixed HTTP and SOCKS5 proxy or a
-// fixed-target TCP/UDP forward, bound to one LAN bridge address. It never dials
-// out itself; every upstream connection goes through the Dial it is given.
+// Package ingress serves a mixed HTTP and SOCKS5 proxy, a fixed-target TCP/UDP
+// forward, or a transparent Smart DNS TCP relay on one LAN bridge address.
+// Every upstream connection goes through the dialer the listener is given.
 // Nothing here logs, and credentials are held only in memory.
 package ingress
 
@@ -87,7 +87,7 @@ type Listener struct {
 	closed bool
 	open   map[io.Closer]*session
 	wg     sync.WaitGroup
-	failed atomic.Bool
+	failed atomic.Pointer[error]
 	once   sync.Once
 }
 
@@ -157,14 +157,9 @@ func (l *Listener) configure(password domain.Secret) error {
 	if l.dial == nil || in.Interface == "" || !in.Address.Is4() || (in.Port == 0 && !l.h.anyPort) {
 		return fmt.Errorf("%w: needs a dial, an interface, an IPv4 address and a port", ErrInvalid)
 	}
-	if in.Allow != "" {
-		for cidr := range strings.SplitSeq(in.Allow, ",") {
-			p, err := netip.ParsePrefix(cidr)
-			if err != nil || !p.Addr().Is4() || p.Masked().String() != cidr {
-				return fmt.Errorf("%w: allowed network %q", ErrInvalid, cidr)
-			}
-			l.allow = append(l.allow, p)
-		}
+	var err error
+	if l.allow, err = allowedNetworks(in.Allow); err != nil {
+		return err
 	}
 	switch in.Kind {
 	case domain.IngressProxy:
@@ -221,13 +216,21 @@ func (l *Listener) Close() error {
 	return nil
 }
 
+// Err reports the first terminal socket error, or nil on a normal close.
+func (l *Listener) Err() error {
+	if err := l.failed.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
 // Alive reports whether the listener is serving and its bridge still holds the
 // address with the network it had at Open.
 func (l *Listener) Alive() bool {
 	l.mu.Lock()
 	closed := l.closed
 	l.mu.Unlock()
-	if closed || l.failed.Load() {
+	if closed || l.Err() != nil {
 		return false
 	}
 	ln, err := l.h.lookup(l.in.Interface, l.in.Address)
@@ -381,12 +384,28 @@ func tcpPeer(c net.Conn) netip.Addr {
 	return netip.Addr{}
 }
 
-func (l *Listener) permitIP(ip netip.Addr) bool {
+func allowedNetworks(allow string) ([]netip.Prefix, error) {
+	var networks []netip.Prefix
+	if allow != "" {
+		for cidr := range strings.SplitSeq(allow, ",") {
+			p, err := netip.ParsePrefix(cidr)
+			if err != nil || !p.Addr().Is4() || p.Masked().String() != cidr {
+				return nil, fmt.Errorf("%w: allowed network %q", ErrInvalid, cidr)
+			}
+			networks = append(networks, p)
+		}
+	}
+	return networks, nil
+}
+
+func (l *Listener) permitIP(ip netip.Addr) bool { return permits(l.allow, ip) }
+
+func permits(allow []netip.Prefix, ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if !ip.Is4() {
 		return false
 	}
-	for _, p := range l.allow {
+	for _, p := range allow {
 		if p.Contains(ip) {
 			return true
 		}
@@ -409,12 +428,16 @@ func (l *Listener) acceptLoop(serve func(net.Conn)) {
 				}
 				continue
 			}
-			l.failed.Store(true)
+			l.failed.CompareAndSwap(nil, &err)
 			return
 		}
 		// The source is checked before a byte of any protocol is read.
 		peer := tcpPeer(c)
-		if !l.permitIP(peer) {
+		if l.in.Kind == domain.IngressSmartDNS {
+			// Smart DNS checks the peer against the same snapshot as the
+			// hostname. Reset every refusal, including a full gateway budget.
+			c.(*net.TCPConn).SetLinger(0)
+		} else if !l.permitIP(peer) {
 			c.Close()
 			continue
 		}
@@ -456,12 +479,16 @@ func (l *Listener) dialTCP(address string, client net.Conn) (net.Conn, error) {
 // dialTracked dials through the core within the session and tracks the result, metered
 // as a Flow. Callers release it.
 func (l *Listener) dialTracked(s *session, network, address string) (net.Conn, error) {
+	return l.dialVia(s, network, address, l.dial)
+}
+
+func (l *Listener) dialVia(s *session, network, address string, dial Dial) (net.Conn, error) {
 	if s == nil || s.ctx.Err() != nil {
 		return nil, net.ErrClosed
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, l.h.lim.dial)
 	defer cancel()
-	c, err := l.dial(ctx, network, address)
+	c, err := dial(ctx, network, address)
 	if err != nil {
 		return nil, err
 	}

@@ -43,7 +43,6 @@ func TestVLESSResponseHeaderIsStrippedLazily(t *testing.T) {
 		server.Close()
 	}()
 	c := &vlessConn{Conn: client}
-	c.reader = bufio.NewReader(client)
 	got, err := io.ReadAll(c)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +54,7 @@ func TestVLESSResponseHeaderIsStrippedLazily(t *testing.T) {
 
 func TestVLESSDatagramsAreLengthFramed(t *testing.T) {
 	client, server := net.Pipe()
-	c := &vlessPacketConn{&vlessConn{Conn: client}}
+	c := &vlessPacketConn{vlessConn: &vlessConn{Conn: client}}
 	c.reader = bufio.NewReader(client)
 	go func() {
 		buf := make([]byte, 7)
@@ -120,5 +119,57 @@ func TestRouteAtIsTheRouteThePlanMounts(t *testing.T) {
 	r := RouteAt("/run/sidegate", ref)
 	if r.Server != ref || r.inbound != filepath.Join(coreSockets("/run/sidegate"), probeSocket) || r.user != probeUser(ref) {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestSmartDNSDialAndRawResponse(t *testing.T) {
+	dir := shortDir(t)
+	ln, err := net.Listen("unix", listenerSocket(dir, "lan", "tcp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, err := smartDNSDial(dir, "lan")(t.Context(), "media", "video.example:8443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	peer, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	want, _ := vlessRequest(smartDNSUser("lan", "media"), "tcp", "video.example:8443")
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(peer, got); err != nil || !bytes.Equal(want, got) {
+		t.Fatalf("request %x, want %x: %v", got, want, err)
+	}
+	peer.Write(append([]byte{0, 3, 1, 2, 3}, "payload"...))
+	peer.Close()
+	v := c.(*vlessConn)
+	raw, err := v.ReadyRawConn()
+	if _, ok := raw.(*net.UnixConn); err != nil || raw != v.Conn || !ok {
+		t.Fatalf("raw response %T, %v", raw, err)
+	}
+	if again, err := v.ReadyRawConn(); err != nil || raw != again {
+		t.Fatalf("second header read %T, %v", again, err)
+	}
+	if b, err := io.ReadAll(raw); err != nil || string(b) != "payload" {
+		t.Fatalf("raw payload %q: %v", b, err)
+	}
+}
+
+func TestVLESSRawResponseRejectsInvalidHeaders(t *testing.T) {
+	for _, header := range [][]byte{{1, 0}, {0}, {0, 2, 1}} {
+		client, server := net.Pipe()
+		go func() {
+			server.Write(header)
+			server.Close()
+		}()
+		v := &vlessConn{Conn: client}
+		if c, err := v.ReadyRawConn(); c != nil || err == nil {
+			t.Errorf("accepted %x", header)
+		}
+		client.Close()
 	}
 }

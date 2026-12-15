@@ -3,6 +3,7 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -47,6 +48,23 @@ func listenerDial(sockets string, slot domain.SlotID) ingress.Dial {
 	}
 }
 
+// Smart DNS resolves the winning rule before opening the stream. The user
+// carries that decision to Xray, independent of the payload's Host or SNI.
+func smartDNSUser(slot domain.SlotID, rule domain.RuleID) [16]byte {
+	return userID(sha256.Sum256([]byte("smartdns/" + string(slot) + "/" + string(rule))))
+}
+
+func smartDNSEmail(slot domain.SlotID, rule domain.RuleID) string {
+	return "sd." + string(slot) + "." + string(rule)
+}
+
+func smartDNSDial(sockets string, slot domain.SlotID) ingress.SmartDNSDial {
+	socket := listenerSocket(sockets, slot, "tcp")
+	return func(ctx context.Context, rule domain.RuleID, address string) (net.Conn, error) {
+		return vlessDial(ctx, socket, smartDNSUser(slot, rule), "tcp", address)
+	}
+}
+
 // vlessDial opens a VLESS stream as user to address through the inbound listening at socket.
 func vlessDial(ctx context.Context, socket string, user [16]byte, network, address string) (net.Conn, error) {
 	header, err := vlessRequest(user, network, address)
@@ -62,9 +80,9 @@ func vlessDial(ctx context.Context, socket string, user [16]byte, network, addre
 		conn.Close()
 		return nil, err
 	}
-	c := &vlessConn{Conn: conn, reader: bufio.NewReader(conn)}
+	c := &vlessConn{Conn: conn}
 	if network == "udp" {
-		return &vlessPacketConn{vlessConn: c}, nil
+		return &vlessPacketConn{vlessConn: c, reader: bufio.NewReader(conn)}, nil
 	}
 	return c, nil
 }
@@ -102,9 +120,8 @@ func vlessRequest(user [16]byte, network, address string) ([]byte, error) {
 // the first byte of payload.
 type vlessConn struct {
 	net.Conn
-	reader *bufio.Reader
-	once   sync.Once
-	err    error
+	once sync.Once
+	err  error
 }
 
 // CloseWrite passes a client's end of request through the Unix socket without
@@ -120,7 +137,7 @@ func (c *vlessConn) CloseWrite() error {
 func (c *vlessConn) readHeader() error {
 	c.once.Do(func() {
 		var h [2]byte
-		if _, err := io.ReadFull(c.reader, h[:]); err != nil {
+		if _, err := io.ReadFull(c.Conn, h[:]); err != nil {
 			c.err = err
 			return
 		}
@@ -128,19 +145,33 @@ func (c *vlessConn) readHeader() error {
 			c.err = errors.New("vless: unexpected response version")
 			return
 		}
-		_, c.err = c.reader.Discard(int(h[1]))
+		if h[1] != 0 {
+			_, c.err = io.CopyN(io.Discard, c.Conn, int64(h[1]))
+		}
 	})
 	return c.err
+}
+
+// ReadyRawConn is for the relay's download half. No payload has been
+// buffered when the caller takes over the socket.
+func (c *vlessConn) ReadyRawConn() (net.Conn, error) {
+	if err := c.readHeader(); err != nil {
+		return nil, err
+	}
+	return c.Conn, nil
 }
 
 func (c *vlessConn) Read(p []byte) (int, error) {
 	if err := c.readHeader(); err != nil {
 		return 0, err
 	}
-	return c.reader.Read(p)
+	return c.Conn.Read(p)
 }
 
-type vlessPacketConn struct{ *vlessConn }
+type vlessPacketConn struct {
+	*vlessConn
+	reader *bufio.Reader
+}
 
 func (c *vlessPacketConn) Write(p []byte) (int, error) {
 	if len(p) > 0xffff {
