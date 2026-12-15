@@ -20,6 +20,7 @@ var migrations = [...]func(context.Context, *sql.Tx) error{
 	migrateRemote,       // 21, v0.3.0's, to 22.
 	migrateIngresses,    // 22, the v0.4 dev builds', to 23.
 	migrateRetireRemote, // 23, the v0.4 dev builds', to 24.
+	migrateSmartDNS,     // 24, v0.4.0's, to 25.
 }
 
 // Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
@@ -208,3 +209,7 @@ func remoteAnswer(body []byte) bool {
 	}
 	return false
 }
+
+// Schema 25 admits kind "smartDns" in slots.allocation. Existing rows stay
+// unchanged. The version keeps v0.4.0 from opening a file it cannot decode.
+func migrateSmartDNS(context.Context, *sql.Tx) error { return nil }

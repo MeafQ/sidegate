@@ -18,7 +18,7 @@ import (
 	"sidegate/internal/domain"
 )
 
-// The state.db dumps in testdata, one per schema this build opens, each with the schema it is at.
+// The state.db dumps in testdata, each with the schema it is at.
 var fixtures = []struct {
 	file   string
 	schema int
@@ -415,7 +415,7 @@ func TestStoreMigratesSchema23(t *testing.T) {
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
 // the current schema.
 func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
-	if stateSchemaVersion != 24 {
+	if stateSchemaVersion != 25 {
 		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
 	}
 	for _, f := range fixtures {
@@ -435,7 +435,7 @@ func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
 }
 
 // A migration that fails leaves the file as it was: at its schema, every row and table unchanged, with no
-// step of the chain kept, even one that had succeeded. The last step fails on a settings row it can't
+// step of the chain kept, even one that had succeeded. The step to 24 fails on a settings row it can't
 // read, after every earlier one succeeded; a schema 21 or 22 file's retagging fails on an allocation it
 // can't read.
 func TestAFailedMigrationLeavesTheFileUnchanged(t *testing.T) {
@@ -504,7 +504,8 @@ func TestAnUnsupportedSchemaIsRefusedUnchanged(t *testing.T) {
 				st.close()
 				q.close()
 				t.Fatal("opened")
-			} else if !strings.Contains(err.Error(), fmt.Sprintf("schema version %d", version)) {
+			} else if !strings.Contains(err.Error(), fmt.Sprintf("schema version %d", version)) ||
+				version > stateSchemaVersion && !strings.Contains(err.Error(), "a newer release wrote the file") {
 				t.Errorf("refused with %v", err)
 			}
 			if after, err := os.ReadFile(StatePath(dir)); err != nil || !bytes.Equal(after, file) {
@@ -514,5 +515,46 @@ func TestAnUnsupportedSchemaIsRefusedUnchanged(t *testing.T) {
 				t.Errorf("the refused file has a WAL: %v", err)
 			}
 		})
+	}
+}
+
+func TestStoreMigratesSchema24(t *testing.T) {
+	r := newListenerRig(t)
+	slotAnswered(t, r.putSlotBody("desk", "create", creates, listenerBody("Desk", deskProxy)))
+	mustExec(t, r.c.store.writer, "PRAGMA user_version=24")
+	r.close()
+	tables := tablesOf(t, r.dir)
+	before, stored := rows(t, r.dir, tables...), allocations(t, r.dir)
+	st, q, err := openStore(t.Context(), r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.close()
+	defer q.close()
+	if v := schemaVersion(t, st.writer); v != 25 {
+		t.Fatalf("schema %d after opening 24", v)
+	}
+	if !reflect.DeepEqual(before, rows(t, r.dir, tables...)) || !reflect.DeepEqual(stored, allocations(t, r.dir)) {
+		t.Fatal("schema 25 rewrote existing data")
+	}
+}
+
+func TestSchema24ListenerOnSmartDNSRejectPort(t *testing.T) {
+	r := newListenerRig(t)
+	slotAnswered(t, r.putSlotBody("desk", "create", creates, listenerBody("Desk", deskProxy)))
+	slotAnswered(t, r.putSlotBody("game", "create-game", creates, listenerBody("Game", gameForward)))
+	mustExec(t, r.c.store.writer, `UPDATE slots SET allocation=CAST(replace(CAST(allocation AS TEXT), '"port":1080', '"port":53299') AS BLOB) WHERE id='desk'`)
+	mustExec(t, r.c.store.writer, "PRAGMA user_version=24")
+	r = r.reopened()
+	if slots := r.desired().Slots(); len(slots) != 1 || slots[0].Slot.ID != "game" {
+		t.Fatal("reserved listener affected the other slots")
+	}
+	v := r.app.Snapshot().Slots[0]
+	if v.Ingress.Port != domain.SmartDNSRejectUDPPort || v.Runtime.ErrorCode == nil || *v.Runtime.ErrorCode != "port_busy" {
+		t.Fatal(v)
+	}
+	slotAnswered(t, r.putSlotBody("desk", "move", at(1), changeListener(deskProxy)))
+	if len(r.desired().Slots()) != 2 {
+		t.Fatal("edited listener still excluded")
 	}
 }

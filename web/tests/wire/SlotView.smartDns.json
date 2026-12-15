@@ -1,0 +1,69 @@
+{
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "dns",
+  "version": 1,
+  "name": "Home",
+  "exit": {
+    "kind": "route",
+    "route": "policy"
+  },
+  "revert": null,
+  "status": "direct",
+  "downReason": null,
+  "server": null,
+  "appliedServer": null,
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "ready",
+    "applied": {
+      "kind": "direct"
+    },
+    "networkId": null,
+    "networkEstablished": true,
+    "errorCode": null
+  },
+  "ingress": {
+    "kind": "smartDns",
+    "interface": "br0",
+    "address": "192.168.1.1",
+    "allow": []
+  },
+  "smartDns": {
+    "bridge": "br0",
+    "dnsReady": true,
+    "proxyReady": true,
+    "ipv6Bridge": true,
+    "ipv6Nat": true,
+    "ipv6Redirect": true,
+    "contentFiltering": false,
+    "hasIpRules": true,
+    "ipv4Packets": 42,
+    "ipv6Packets": 0,
+    "ipv4Probe": {
+      "nonce": "936821e7a50bd3fc",
+      "clientIP": "192.168.1.23",
+      "at": "2026-11-04T12:00:00Z"
+    },
+    "ipv6Probe": null
+  },
+  "backups": [],
+  "rules": [
+    {
+      "id": "r-feed",
+      "exit": {
+        "kind": "block"
+      },
+      "status": "block",
+      "downReason": null,
+      "server": null,
+      "appliedServer": null,
+      "applied": {
+        "kind": "block"
+      },
+      "leavingBy": null,
+      "pending": false,
+      "entriesPending": false
+    }
+  ]
+}

@@ -15,7 +15,7 @@ const gameForward = `{"kind":"forward","interface":"br0","address":"192.168.1.1"
 
 func newListenerRig(t *testing.T) *rig {
 	r := newRig(t, t.TempDir())
-	r.c.lans = []LANView{{"br0", "192.168.1.1", "192.168.1.0/24"}}
+	r.c.lans = []LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24"}}
 	return r
 }
 func listenerBody(name, ingress string) string {

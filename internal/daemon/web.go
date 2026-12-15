@@ -240,6 +240,8 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.write(http.MethodPut, "api/settings", parsePutSettings)
 	api.write(http.MethodPut, "api/settings/updates", parsePutUpdatePreferences)
 	api.handle(http.MethodPut, "api/unifi/key", w.unifiKey())
+	api.handle(http.MethodPost, "api/slots/{id}/dns-probe", w.unkeyed(http.StatusOK, w.startDNSProbe))
+	api.read("api/slots/{id}/dns-probe/{nonce}", w.dnsProbeResult)
 	api.handle(http.MethodPost, "api/slots/{id}/close-flows", w.unkeyed(http.StatusOK, w.closeFlows))
 	api.write(http.MethodPut, "api/slots/{id}", parsePutSlot)
 	api.write(http.MethodDelete, "api/slots/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {

@@ -144,3 +144,53 @@ func TestTheMigrationRetagsEachOldAllocation(t *testing.T) {
 		}
 	}
 }
+
+func TestSmartDNSAllocationCodec(t *testing.T) {
+	in := domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br10", Address: netip.MustParseAddr("10.0.10.1")}
+	const whole = `{"kind":"smartDns","ordinal":10,"interface":"br10","address":"10.0.10.1","dnsPort":53110,"tproxyPort":53210}`
+	const restricted = `{"kind":"smartDns","ordinal":41,"interface":"br10","address":"10.0.10.1","dnsPort":53141,"tproxyPort":53241,"allow":"10.0.10.2/32"}`
+	for _, tc := range []struct {
+		ordinal     uint8
+		allow, want string
+	}{{10, "", whole}, {41, "10.0.10.2/32", restricted}} {
+		in.Allow = tc.allow
+		a, err := domain.AllocateSmartDNS(nil, in, tc.ordinal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := encodeAllocation(a, domain.HostScope{})
+		if err != nil || string(body) != tc.want {
+			t.Fatalf("encoded %s (%v)", body, err)
+		}
+		got, scope, err := decodeAllocation(body)
+		if err != nil || got != a || scope != (domain.HostScope{}) {
+			t.Fatalf("read back %+v %+v (%v)", got, scope, err)
+		}
+	}
+	for _, change := range [][2]string{
+		{`"ordinal":10`, `"ordinal":0`}, {`"ordinal":10`, `"ordinal":9`}, {"53110", "53111"}, {"53210", "53211"},
+		{"br10", "eth0"}, {"10.0.10.1", "::1"}, {"}", `,"allow":"10.0.10.2/24"}`}, {"}", `,"allow":""}`},
+		{"}", `,"port":0}`}, {"}", `,"peerPort":1}`}, {"}", `,"udp":true}`}, {"}", `,"target":"x"}`},
+	} {
+		body := strings.Replace(whole, change[0], change[1], 1)
+		if _, _, err := decodeAllocation([]byte(body)); err == nil {
+			t.Errorf("decoded %s", body)
+		}
+	}
+	for _, change := range []func(*domain.Allocation){
+		func(a *domain.Allocation) { a.Ordinal = 42 },
+		func(a *domain.Allocation) { a.DNSPort++ },
+		func(a *domain.Allocation) { a.TPROXYPort++ },
+		func(a *domain.Allocation) { a.Keys.ClientPublic = "C" },
+		func(a *domain.Allocation) { a.NetworkID = "net" },
+		func(a *domain.Allocation) { a.Unrouted = true },
+		func(a *domain.Allocation) { a.Ingress.Username = "user" },
+		func(a *domain.Allocation) { a.Ingress.TargetPort = 443 },
+	} {
+		a, _, _ := decodeAllocation([]byte(whole))
+		change(&a)
+		if _, err := encodeAllocation(a, domain.HostScope{}); err == nil {
+			t.Errorf("encoded %+v", a)
+		}
+	}
+}

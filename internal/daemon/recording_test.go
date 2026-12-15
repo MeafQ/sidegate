@@ -10,12 +10,14 @@ import (
 	"net/netip"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
+	"sidegate/internal/smartdns"
 )
 
 const (
@@ -788,4 +790,83 @@ func TestRecordingUsesCurrentUniFiClient(t *testing.T) {
 	check("First")
 	key.saved(&namedSyncer{name: "Replacement"}, time.Now())
 	check("Replacement")
+}
+
+func TestSmartDNSRecording(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		r := &f.app.recordings
+		client := netip.MustParseAddr("192.168.1.23")
+		r.clientNames = func(context.Context) (map[netip.Addr]string, error) {
+			return map[netip.Addr]string{client: "TV"}, nil
+		}
+		ev := smartdns.BlockEvent{Slot: "lan", Bridge: "br0", ClientIP: netip.MustParseAddr("::ffff:192.168.1.23"), Domain: "ads.example", RuleID: "ads", At: time.Now()}
+		r.smartDNSBlock(ev)
+		active := f.view("/start", `{"slot":"lan"}`)
+		synctest.Wait()
+		if len(active.Items) != 0 {
+			t.Fatal("hit before recording")
+		}
+		other := ev
+		other.Slot = "vpn"
+		r.smartDNSBlock(other)
+		f.emit(gateway.RecordingEvent{Slot: "lan", Network: "dns", Protocol: "dns", Destination: "direct.example", OutboundTag: "direct.2000"})
+		r.smartDNSBlock(ev)
+		ev.At, ev.RuleID = ev.At.Add(time.Second), "revised"
+		r.smartDNSBlock(ev)
+		f.emit(gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: "video.example:443", Rule: "stream", OutboundTag: "o.server.5f2c"})
+		f.emit(gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: "video.example:443", ClientIP: client.String(), MeterID: 7})
+		f.flows = []gateway.Flow{{Slot: "lan", Network: "tcp", Destination: "video.example:443", MeterID: 7, Up: ptrTo(uint64(200)), Down: ptrTo(uint64(500))}}
+		v := f.view("", "")
+		if len(v.Items) != 2 || v.Dropped != 0 {
+			t.Fatalf("unexpected rows %+v", v)
+		}
+		dns, tcp := v.Items[0], v.Items[1]
+		if dns.Slot != "lan" || dns.Network != "dns" || dns.Protocol != "dns" || dns.ClientIP != client.String() || dns.ClientName != "TV" ||
+			dns.Destination != ev.Domain || dns.Hits != 2 || dns.LastRule == nil || *dns.LastRule != ev.RuleID || dns.LastExit == nil || *dns.LastExit != (RecordingExit{Kind: "block"}) ||
+			dns.Up != nil || dns.Down != nil || dns.OpenFlows != nil || !dns.LastSeenAt.Equal(ev.At) || dns.LastSeenAt.Sub(dns.FirstSeenAt) != time.Second {
+			t.Fatalf("DNS %+v", dns)
+		}
+		if tcp.Network != "tcp" || tcp.ClientIP != client.String() || tcp.ClientName != "TV" || tcp.Destination != "video.example:443" ||
+			tcp.Hits != 1 || *tcp.LastRule != "stream" || tcp.LastExit.Server != "server" || *tcp.Up != 200 || *tcp.Down != 500 || *tcp.OpenFlows != 1 {
+			t.Fatalf("TCP %+v", tcp)
+		}
+		old := f.q
+		next := f.view("/clear", generationBody(v.Generation))
+		r.smartDNSBlock(ev)
+		if len(next.Items) != 0 || len(old.Events) != 0 || len(f.view("", "").Items) != 1 {
+			t.Fatal("clear did not rotate the DNS sink")
+		}
+		frozen := f.view("/stop", generationBody(next.Generation))
+		r.smartDNSBlock(ev)
+		if r.dns.Load() != nil || !reflect.DeepEqual(frozen, f.view("", "")) {
+			t.Fatal("frozen capture changed")
+		}
+	})
+}
+
+func TestSmartDNSRecordingNeverWaitsForRecorder(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		r := &f.app.recordings
+		f.view("/start", "{}")
+		r.mu.Lock()
+		var group sync.WaitGroup
+		for range 8 {
+			group.Go(func() {
+				ev := smartdns.BlockEvent{Slot: "lan", ClientIP: netip.MustParseAddr("fd00::1"), Domain: "ads.example", RuleID: "ads", At: time.Now()}
+				for range recordingLimit/8 + 1 {
+					r.smartDNSBlock(ev)
+				}
+			})
+		}
+		group.Wait()
+		r.mu.Unlock()
+		got := f.view("", "")
+		if got.Dropped != 8 || len(got.Items) != 1 || got.Items[0].Hits != recordingLimit || got.Items[0].ClientIP != "fd00::1" {
+			t.Fatalf("bounded queue %+v", got)
+		}
+		r.close()
+		if r.dns.Load() != nil {
+			t.Fatal("discarded session retained a sink")
+		}
+	})
 }
