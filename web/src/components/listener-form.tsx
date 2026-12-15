@@ -13,20 +13,18 @@ import { useEffect, useId, useState } from "react"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { FieldGroup } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry } from "@/components/commit"
-import { ConnectionActions, ConnectionFields, connectionNameError, described, Labelled, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, connectionNameError, described, InterfaceField, Labelled, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { NAME_REFUSALS } from "@/components/name-edit"
 import { startExit } from "@/components/slot-add"
 import { actions, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { ForwardNetwork, type Exit, type ListenerInput, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
-import { byteLength, interfaceChoices, interfaceCidr, interfaceKey, LISTEN_PORTS, listenerEndpoint, MAX_ALLOW, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, readAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
+import { byteLength, interfaceChoices, interfaceKey, LISTEN_PORTS, listenerEndpoint, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, readAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
@@ -164,7 +162,6 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   /* As the daemon allocates: two at one address and port clash unless both are forwards on networks apart. */
   const apart = (o: Listener["ingress"]) => kind === "forward" && o.kind === "forward" && d.network !== o.network && d.network !== "tcp,udp" && o.network !== "tcp,udp"
   const clash = port === null ? undefined : others.find((s) => s.ingress.address === d.address && s.ingress.port === port && !apart(s.ingress))
-  const allow = readAllow(d.allow)
   const storedUser = slot?.ingress.kind === "proxy" ? slot.ingress.username : ""
   const username = d.username.trim()
   /* A new sign-in, or one under another name, needs its password: the stored one is kept only under the name it was set for. */
@@ -177,8 +174,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
   const interfaceError = d.interface === "" ? requiredWords() : gone ? t("listener.addressGone") : refused("interface")
   const portError = d.port.trim() === "" ? required("port") : port === null ? t("listener.badPort", LISTEN_PORTS) : clash ? t("listener.portTaken", { name: clash.name }) : refused("port")
-  const allowError = allow.bad !== null ? (allow.fix !== null ? t("listener.allowFix", { entry: allow.bad, fix: allow.fix }) : t("listener.badAllow", { entry: allow.bad }))
-    : allow.tooMany ? t("listener.allowTooMany", { limit: MAX_ALLOW }) : refused("allow")
+  const allowError = allowTrouble(d.allow) ?? refused("allow")
   const targetError = kind !== "forward" ? null : d.target.trim() === "" ? required("target") : refused("target")
   const targetPortError = kind !== "forward" ? null : d.targetPort.trim() === "" ? required("targetPort") : portOf(d.targetPort, TARGET_PORTS) === null ? t("listener.badPort", TARGET_PORTS) : refused("targetPort")
   const userError = usernameIssue === "tooLong" ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES }) : usernameIssue === "bad" ? t("listener.badUsername") : refused("username")
@@ -212,23 +208,8 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               onName={(name) => form.edit({ name })} exit={d.exit} onExit={(exit) => form.edit({ exit })} />
           )}
           <div className="grid grid-cols-1 gap-3 @min-[29rem]/field-group:grid-cols-[minmax(0,1fr)_12rem]">
-            <Labelled id={`${f}-interface`} label={t("listener.interface")} error={interfaceError} about={interfaces.length === 0 ? t("listener.noInterfaces") : undefined}>
-              <Select value={d.interface === "" ? "" : interfaceKey({ name: d.interface, address: d.address })} disabled={out || interfaces.length === 0}
-                onValueChange={(key) => { const at = interfaces.find((i) => interfaceKey(i) === key); if (at) form.edit({ interface: at.name, address: at.address }) }}>
-                <SelectTrigger id={`${f}-interface`} className="min-h-fit w-full py-0.5" {...described(`${f}-interface`, interfaceError, interfaces.length === 0)}><SelectValue placeholder={t("listener.pickInterface")} /></SelectTrigger>
-                <SelectContent>
-                  {interfaces.map((i) => (
-                    <SelectItem key={interfaceKey(i)} value={interfaceKey(i)}>
-                      <span className="flex min-w-0 flex-wrap gap-x-1.5 text-left wrap-anywhere whitespace-normal @max-[11rem]/field-group:text-xs">
-                        <span className="font-mono">{i.name}</span>
-                        <span className="text-muted-foreground font-mono">{interfaceCidr(i) ?? i.address}</span>
-                        {i.prefix === "" && <span className="text-muted-foreground">{t("listener.interfaceGone")}</span>}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Labelled>
+            <InterfaceField id={`${f}-interface`} label={t("listener.interface")} interfaces={interfaces} at={{ name: d.interface, address: d.address }} error={interfaceError} busy={out}
+              onPick={(at) => form.edit({ interface: at.name, address: at.address })} />
             <Labelled id={`${f}-port`} label={t("listener.port")} error={portError}>
               {kind === "proxy" ? (
                 <>
@@ -282,12 +263,8 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               </Labelled>
             </div>
           )}
-          <Labelled id={`${f}-allow`} label={t("listener.allow")} error={allowError} about={subnet ? t("listener.allowSubnet", { subnet }) : t("listener.allowAbout")}>
-            <InputGroup>
-              <InputGroupTextarea id={`${f}-allow`} className="read-only:text-muted-foreground field-sizing-fixed h-16 min-h-0 font-mono" spellCheck={false} value={d.allow} readOnly={out}
-                placeholder={subnet ?? "192.168.1.0/24"} {...described(`${f}-allow`, allowError, true)} onChange={(e) => form.edit({ allow: e.target.value })} />
-            </InputGroup>
-          </Labelled>
+          <AllowField id={`${f}-allow`} label={t("listener.allow")} value={d.allow} error={allowError} about={subnet ? t("listener.allowSubnet", { subnet }) : t("listener.allowAbout")}
+            placeholder={subnet ?? "192.168.1.0/24"} busy={out} onChange={(allow) => form.edit({ allow })} />
         </FieldGroup>
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} />

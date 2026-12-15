@@ -44,10 +44,12 @@
     --color-kind-proxy: var(--kind-proxy);
     --color-kind-forward: var(--kind-forward);
     --color-kind-vpn: var(--kind-vpn);
+    --color-kind-smartdns: var(--kind-smartdns);
     --color-kind-gateway-ink: color-mix(in oklab, var(--kind-gateway) 45%, var(--foreground));
     --color-kind-proxy-ink: color-mix(in oklab, var(--kind-proxy) 45%, var(--foreground));
     --color-kind-forward-ink: color-mix(in oklab, var(--kind-forward) 45%, var(--foreground));
     --color-kind-vpn-ink: color-mix(in oklab, var(--kind-vpn) 45%, var(--foreground));
+    --color-kind-smartdns-ink: color-mix(in oklab, var(--kind-smartdns) 45%, var(--foreground));
     /* Tints the page mixes from its tones, named once: a lit card's wash (5% on a card), a lit chip's or a troubled chip's tint on
        the page (12%, a warning's 14%), and red text strong enough to read 6:1 on its own tint. */
     --color-brand-wash: color-mix(in oklab, var(--brand) 5%, var(--card));
@@ -105,6 +107,7 @@
     --kind-proxy: oklch(0.50 0.14 235);
     --kind-forward: oklch(0.47 0.11 192);
     --kind-vpn: oklch(0.48 0.06 258);
+    --kind-smartdns: oklch(0.48 0.13 155);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
@@ -142,6 +145,7 @@
     --kind-proxy: oklch(0.76 0.12 232);
     --kind-forward: oklch(0.77 0.11 190);
     --kind-vpn: oklch(0.72 0.06 255);
+    --kind-smartdns: oklch(0.78 0.15 158);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.68 0 0);

@@ -20,9 +20,10 @@ const LIVE_FLOWS = [
   { slot: "socks", network: "tcp", destination: "api.weather.example:443", clientIP: UNNAMED.clientIP, flows: 1 },
   { slot: "eu", network: "tcp", destination: "updates.example.net:443", flows: 1 },
   { slot: "laptop", network: "tcp", destination: "github.com:443", flows: 2 },
+  { slot: "dns", network: "tcp", destination: "www.youtube.com:443", clientIP: IPHONE.clientIP, flows: 1 },
 ]
 /** What the demo's devices open once Record is pressed, ms after it (`at`) and again every `every`: DNS from a MacBook and an iPhone
- * on the EU VPN Client, a sniffed TLS name on Apple TV's split route by rule and by default, a download through the LAN proxy and a
+ * on the EU VPN Client, an ad blocked and a video proxied by DNS routing, a sniffed TLS name on Apple TV's split route by rule and by default, a download through the LAN proxy and a
  * device UniFi has no name for, the work route, UniFi OS's own firmware check, and a tracker. The first arrive within a second, so
  * a fresh recording fills at its first read. */
 const DEMO_TRAFFIC = [
@@ -30,6 +31,8 @@ const DEMO_TRAFFIC = [
   { at: 350, every: 5_000, slot: "eu", network: "udp", destination: "198.51.100.53:53", exit: { kind: "server", server: "de" }, ...IPHONE },
   { at: 400, every: 4_000, slot: "appletv", destination: "cdn.video.example:443", originalDestination: "203.0.113.8:443", protocol: "tls", rule: "h3", exit: { kind: "server", server: "us" }, ...APPLE_TV },
   { at: 450, every: 6_000, slot: "socks", destination: "files.example.net:443", protocol: "tls", exit: { kind: "server", server: "de" }, up: 3_200, down: 840_000, ...MACBOOK },
+  { at: 700, every: 5_500, slot: "dns", destination: "www.youtube.com:443", protocol: "tls", rule: "d2", exit: { kind: "server", server: "de" }, up: 4_100, down: 1_260_000, ...IPHONE },
+  { at: 900, every: 6_500, slot: "dns", network: "dns", destination: "ads.doubleclick.net", protocol: "dns", rule: "d1", exit: { kind: "block" }, ...IPHONE },
   { at: 1_400, every: 7_000, slot: "appletv", destination: "api.auth.example:443", originalDestination: "198.51.100.23:443", protocol: "tls", exit: { kind: "direct" }, ...APPLE_TV },
   { at: 1_800, every: 8_000, slot: "eu", destination: "push.example.com:443", protocol: "tls", exit: { kind: "server", server: "de" }, ...IPHONE },
   { at: 2_200, every: 10_000, slot: "socks", destination: "api.weather.example:443", protocol: "tls", exit: { kind: "server", server: "de" }, up: 900, down: 12_400, ...UNNAMED },
@@ -136,9 +139,23 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     const slot = slotView(id, 3, { name, exit: { kind: "route", route }, default: stored.default, rules })
     return { ...slot, createdAt: H(1000 - ordinal), unifi: unifi(name, ordinal, []) }
   }
+  /* DNS routing's route: Direct but for ads, blocked, and video, with no IP range it would ignore. */
+  LIBRARY.routes.set("household", {
+    id: "household", revision: 2, name: "Household", default: { kind: "direct" }, rules: [
+      { id: "d1", inline: [], refs: [{ source: "geosite", slice: "category-ads-all" }], exit: { kind: "block" } },
+      { id: "d2", inline: [], refs: [{ source: "geosite", slice: "youtube" }, { source: "streaming", slice: "" }], exit: { kind: "group", group: "mine" } },
+    ],
+  })
   const ROUTE_SLOTS = [onRoute("appletv", 8, "Apple TV", "home", ["h5"]), onRoute("laptop", 9, "Work laptop", "work")]
-  /* Slots with no VPN Client in UniFi: a SOCKS proxy on the LAN with a user, and a port forward to a NAS's SSH. */
+  /* Slots with no VPN Client in UniFi: DNS routing, a SOCKS proxy on the LAN with a user, and a port forward to a NAS's SSH. */
   const LAN = { interface: BR0.name, address: BR0.address }
+  const NETWORKS = [
+    { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
+    { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: false, network: "IoT" },
+    { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: false, network: "Management" },
+  ]
+  const { unifi: _none, ...dns } = onRoute("dns", 12, "Home DNS", "household")
+  const DNS_SLOT = { ...dns, ingress: { kind: "smartDns", ...LAN, allow: [] } }
   const listening = (id, ordinal, input, rest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: "de", server: "de", ...rest })
   const LISTENER_SLOTS = [
     listening("socks", 10, { name: "Laptop proxy", exit: { kind: "group", group: "mine" }, ingress: { kind: "proxy", ...LAN, port: 1080, allow: [], username: "family", udp: true } }),
@@ -212,9 +229,11 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     sources: new Map([["acme", ACME], ["aurora", AURORA], ["manual", MANUAL]]),
     secrets: new Map([["acme", { url: "https://sub.acme.example/s/fake-token-3f9a1c7e" }], ["aurora", { url: "https://aurora.example/sub/fake-token-a81d" }]]),
     pastedItems: new Map([["manual", manualItems]]),
-    slots: new Map([...SLOTS, ...ROUTE_SLOTS, ...LISTENER_SLOTS].map((s) => [s.id, s])),
+    slots: new Map([...SLOTS, ...ROUTE_SLOTS, DNS_SLOT, ...LISTENER_SLOTS].map((s) => [s.id, s])),
     activity: { tcpAvailable: true, items: liveTraffic ? LIVE_FLOWS : TEST_FLOWS },
     recorder: { session: null, simulate: liveTraffic ? DEMO_TRAFFIC : null, arms: true, generations: 0 },
+    smartDns: new Map([["dns", { ipv4Packets: 18_240, ipv6Packets: 6_312, ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) } }]]),
+    dnsHits: { ipv4: MACBOOK.clientIP, ipv6: "fd00:20::14" },
     passwords: new Map([["socks", "demo-password"]]),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
     ...LIBRARY,
@@ -228,11 +247,12 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     candidate,
     candidateRestartsCore: true,
   })
-  if (gateway) {
-    daemon.setGateway({
+  daemon.setGateway({
+    interfaces: NETWORKS,
+    ...(gateway && {
       row: gatewayRow(1, { kind: "group", group: "mine" }, { protect: true, drive: false, access: false, talk: false, connect: false }, { name: "UniFi OS", appliedServer: "de", server: "de", backups: ["nl", "se"] }),
       placed: true, live: true,
-    })
-  }
+    }),
+  })
   if (empty) daemon.set({ routes: new Map(), lists: new Map(), slots: new Map(SLOTS.map((s) => [s.id, s])) })
 }

@@ -6,7 +6,7 @@ import { keys } from "@/lib/keys"
 import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, CloseFlowsView, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SourceView, UpdateView, UsageRef,
+  ChangeEvent, CloseFlowsView, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UpdateView, UsageRef,
   type UpdatePreferences, type GatewayEdit, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
@@ -46,6 +46,10 @@ export interface Api {
   /** Closes the live sessions on `slotId`, all of them, or one LAN device's by `clientIP`. Sent once and never again by itself: a
    * second press can close a client that reconnected since. Takes no recording token and leaves a recording running. */
   closeSlotFlows(slotId: SlotId, clientIP?: string): Promise<CloseFlowsView>
+  /** Starts a check of DNS routing: the name this device then resolves. */
+  startDnsProbe(slotId: SlotId, signal?: AbortSignal): Promise<SmartDNSProbeStart>
+  /** What a check has seen so far. */
+  readDnsProbe(slotId: SlotId, nonce: string, signal?: AbortSignal): Promise<SmartDNSProbeResult>
   /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
    * 401 or 403 (stopping retries until `reconnect` or `wake`), and `resync` after a reconnect, when changes may have been missed.
    * Returns `close`, the unsubscribe; `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs;
@@ -77,6 +81,9 @@ export class ApiError extends Error {
 
 /** What a failed read or preview says: a daemon refusal in its reason's words, anything else in its own. */
 export const errorWords = (error: ApiError) => (error.reason === null ? error.message : refusalWords({ reason: error.reason, detail: error.detail, message: error.message }))
+
+/** Whether a press that failed may still have done something: no answer, or a server error. */
+export const unanswered = (error: unknown) => !(error instanceof ApiError) || error.kind === "network" || error.status >= 500
 
 /** Why a destination test failed, beside its search on Rulesets and a route alike: the daemon's refusal, its status, or no answer. */
 export const testFailedWords = (error: unknown) => (error instanceof ApiError ? errorWords(error) : t("api.couldntTest"))
@@ -294,6 +301,8 @@ function liveApi(): Api & {
     clearRecording: (token, generation) => recorderWrite(token, "api/activity/recording/clear", { generation }),
     closeSlotFlows: (slotId, clientIP) => within(READ_TIMEOUT_MS, (signal) =>
       unkeyed(CloseFlowsView, `api/slots/${encodeURIComponent(slotId)}/close-flows`, clientIP === undefined ? {} : { clientIP }, signal)),
+    startDnsProbe: (slotId, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(SmartDNSProbeStart, `api/slots/${encodeURIComponent(slotId)}/dns-probe`, {}, limited), signal),
+    readDnsProbe: (slotId, nonce, signal) => read(SmartDNSProbeResult, `api/slots/${encodeURIComponent(slotId)}/dns-probe/` + encodeURIComponent(nonce), signal),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
      * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure ends the
      * stream and a new one opens: at once after a connection that was up, as a phone's suspended page finds its socket gone, and

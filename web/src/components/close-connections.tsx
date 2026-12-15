@@ -16,11 +16,11 @@ import { say } from "@/components/toast"
 import { clientLabel, type Census, type TrafficPick } from "@/components/traffic-picker"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
-import { ApiError, api, errorWords, type CloseFlowsView, type ServerView, type SlotView } from "@/lib/api"
+import { ApiError, api, errorWords, unanswered, type CloseFlowsView, type ServerView, type SlotView } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { listed } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { slotName } from "@/lib/slots"
+import { isListener, isSmartDns, slotName } from "@/lib/slots"
 import type { ControlKey } from "@/lib/write"
 
 const CONTROL = "close-connections" as ControlKey
@@ -35,7 +35,7 @@ type Target =
   | { readonly kind: "slot"; readonly slot: SlotView }
   | { readonly kind: "client"; readonly client: Client; readonly slots: readonly SlotView[]; readonly kept: readonly SlotView[] }
 
-const isLan = (slot: SlotView) => slot.ingress.kind === "proxy" || slot.ingress.kind === "forward"
+const isLan = (slot: SlotView) => isListener(slot) || isSmartDns(slot)
 const isVpn = (slot: SlotView) => slot.ingress.kind === "vpnClient"
 const isGateway = (slot: SlotView) => slot.ingress.kind === "gateway"
 
@@ -79,10 +79,12 @@ function summarizeSlots(slots: readonly SlotView[]): ReactNode {
   const vpn = slots.filter(isVpn).length
   const proxies = slots.filter((s) => s.ingress.kind === "proxy").length
   const forwards = slots.filter((s) => s.ingress.kind === "forward").length
+  const dns = slots.filter(isSmartDns).length
   return listedEm([
     vpn > 0 ? tp("traffic.close.vpnClients", vpn) : null,
     proxies > 0 ? tp("traffic.close.proxies", proxies) : null,
     forwards > 0 ? tp("traffic.close.forwards", forwards) : null,
+    dns > 0 ? tp("traffic.close.smartDns", dns) : null,
   ].filter((part): part is string => part !== null))
 }
 
@@ -174,9 +176,6 @@ function whatOf(target: Target): string {
   if (target.kind === "slot") return slotName(target.slot)
   return clientLabel(target.client)
 }
-
-/** Whether a failure may have closed some: no answer, or a server error. */
-const unanswered = (error: unknown) => !(error instanceof ApiError) || error.kind === "network" || error.status >= 500
 
 /** Close connections beside Clear, which asks before it closes what the pick shows, and while nothing it shows can close, says why. */
 export function CloseConnections({ pick, census, slots, servers, tcpDestroy }: {

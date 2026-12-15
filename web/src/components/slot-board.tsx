@@ -14,6 +14,8 @@ import { NewGatewayDialog } from "@/components/gateway"
 import { ListenerDialog, type ListenerKind } from "@/components/listener-form"
 import { ListenerTile } from "@/components/listener-tile"
 import { AddConnection, AddConnectionLabel, NewClientDialog, type Adding } from "@/components/slot-add"
+import { NewSmartDnsDialog, SmartDnsSettingsDialog } from "@/components/smartdns-form"
+import { SmartDnsTile } from "@/components/smartdns-tile"
 import { GatewayTile, OccupiedTile, SlotTile } from "@/components/slot-tiles"
 import { BOARD_GRID, BOARD_ITEM, TILE_BODY, TILE_CARD, TileHeader } from "@/components/tile"
 import { actions } from "@/lib/api"
@@ -23,7 +25,7 @@ import { counted } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { serversRead, useServerIndex } from "@/lib/queries"
 import type { SlotView, View } from "@/lib/schema"
-import { boardBoxes, boardOutages, boardRows, gatewayOf, listenerBoard, type Listener } from "@/lib/slots"
+import { boardBoxes, boardOutages, boardRows, gatewayOf, listenerBoard, type Listener, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Above the board while any slot is offline, only while the sidebar is folded into the Menu (`nav-beside:`, the shell's fact, not
@@ -52,13 +54,14 @@ function Actions({ children }: { children: ReactNode }) {
   return <Toolbar className="justify-end">{children}</Toolbar>
 }
 
-type Opening = { kind: Exclude<Adding, ListenerKind>; slot: null } | { kind: ListenerKind; slot: Listener | null }
+type Opening = { kind: Exclude<Adding, ListenerKind | "smartDns">; slot: null } | { kind: ListenerKind; slot: Listener | null } | { kind: "smartDns"; slot: SmartDns | null }
 
 const headings = {
   gateway: "connections.gateway",
   vpnClient: "connections.vpnClients",
   proxy: "connections.proxies",
   forward: "connections.forwards",
+  smartDns: "connections.smartDns",
 } as const
 
 /** Tinted header bar, icon badge, and heading ink per connection category: color stays in the panel header so tile cards rest on neutral ground. */
@@ -67,6 +70,7 @@ const CATEGORY_STYLE = {
   proxy: { bar: "bg-kind-proxy/[0.08] border-b-kind-proxy/20 dark:bg-kind-proxy/10 dark:border-b-kind-proxy/20", badge: "bg-kind-proxy/15 text-kind-proxy", title: "text-kind-proxy-ink" },
   forward: { bar: "bg-kind-forward/[0.08] border-b-kind-forward/20 dark:bg-kind-forward/10 dark:border-b-kind-forward/20", badge: "bg-kind-forward/15 text-kind-forward", title: "text-kind-forward-ink" },
   vpnClient: { bar: "bg-kind-vpn/[0.08] border-b-kind-vpn/20 dark:bg-kind-vpn/10 dark:border-b-kind-vpn/20", badge: "bg-kind-vpn/15 text-kind-vpn", title: "text-kind-vpn-ink" },
+  smartDns: { bar: "bg-kind-smartdns/[0.08] border-b-kind-smartdns/20 dark:bg-kind-smartdns/10 dark:border-b-kind-smartdns/20", badge: "bg-kind-smartdns/15 text-kind-smartdns", title: "text-kind-smartdns-ink" },
 } as const
 
 /** Horizontal chrome per framed category panel (2px borders + 16px p-2) and inner gap (8px gap-2), used as flex-basis so tiles
@@ -97,21 +101,23 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
   const servers = useServerIndex()
   const board = boardBoxes(data.slots, data.vpnClients)
   const gateway = gatewayOf(data)
-  const { listeners } = listenerBoard(data.slots)
+  const { listeners, smartDns } = listenerBoard(data.slots)
   const { offline } = boardOutages(data.slots)
   const { key, state } = useLocation() as { key: string; state: { revealSlot?: SlotView["id"] } | null }
   const { landings, made } = useControl(actions.newSlot)
   const [opening, setOpening] = useState<Opening | null>(null)
   if (opening?.kind === "gateway" && gateway !== null) setOpening(null)
-  const stored = opening?.slot ? listeners.find((l) => l.id === opening.slot?.id && l.ingress.kind === opening.kind) ?? null : null
-  if (opening?.slot && stored === null) setOpening(null)
+  /* A stored slot's settings show it as it is now, and go with it. */
+  const listener = opening?.slot ? listeners.find((l) => l.id === opening.slot?.id && l.ingress.kind === opening.kind) ?? null : null
+  const dns = opening?.slot ? smartDns.find((s) => s.id === opening.slot?.id) ?? null : null
+  if (opening?.slot && listener === null && dns === null) setOpening(null)
   const add = useRef<HTMLButtonElement>(null)
   const { grid, columns } = useBoardGrid(!children)
   const lan = {
     proxy: listeners.filter((slot) => slot.ingress.kind === "proxy"),
     forward: listeners.filter((slot) => slot.ingress.kind === "forward"),
   }
-  const counts = { gateway: gateway ? 1 : 0, vpnClient: board.used, proxy: lan.proxy.length, forward: lan.forward.length }
+  const counts = { gateway: gateway ? 1 : 0, vpnClient: board.used, proxy: lan.proxy.length, forward: lan.forward.length, smartDns: smartDns.length }
   // The board restores focus for creation. A later dialog autofocus would pull it off a newly revealed tile.
   const wasOpen = useRef(false)
   useLayoutEffect(() => {
@@ -184,6 +190,11 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
                             {kind === "vpnClient" && board.boxes.map((box) => box.kind === "slot"
                               ? <li key={box.slot.id} className={BOARD_ITEM}><SlotTile slot={box.slot} view={data} servers={servers} list={list} /></li>
                               : box.kind === "foreign" ? <li key={box.id} className={BOARD_ITEM}><OccupiedTile name={box.name} trouble={box.trouble} /></li> : null)}
+                            {kind === "smartDns" && smartDns.map((slot) => (
+                              <li key={slot.id} className={BOARD_ITEM}>
+                                <SmartDnsTile slot={slot} view={data} servers={servers} list={list} onSettings={() => setOpening({ kind, slot })} />
+                              </li>
+                            ))}
                             {(kind === "proxy" || kind === "forward") && lan[kind].map((slot) => (
                               <li key={slot.id} className={BOARD_ITEM}>
                                 <ListenerTile slot={slot} view={data} servers={servers} list={list} onSettings={() => setOpening({ kind, slot })} />
@@ -205,9 +216,11 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
       </div>
       {opening?.kind === "client" && <NewClientDialog {...dialog} />}
       {opening?.kind === "gateway" && gateway === null && <NewGatewayDialog {...dialog} />}
-      {opening && (opening.kind === "proxy" || opening.kind === "forward") && (opening.slot === null || stored !== null) && (
-        <ListenerDialog kind={opening.kind} slot={stored} {...dialog} />
+      {opening && (opening.kind === "proxy" || opening.kind === "forward") && (opening.slot === null || listener !== null) && (
+        <ListenerDialog kind={opening.kind} slot={listener} {...dialog} />
       )}
+      {opening?.kind === "smartDns" && opening.slot === null && <NewSmartDnsDialog {...dialog} />}
+      {dns !== null && <SmartDnsSettingsDialog slot={dns} {...dialog} />}
     </>
   )
 }

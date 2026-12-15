@@ -21,8 +21,8 @@ const seedListeners = () => {
 }
 
 /** A second address on br0, and a guest bridge. */
-const BR0_2 = { name: BR0.name, address: "192.168.2.1", prefix: "192.168.2.0/24" }
-const BR10 = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24" }
+const BR0_2 = { name: BR0.name, address: "192.168.2.1", prefix: "192.168.2.0/24", ipv6: false }
+const BR10 = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24", ipv6: false }
 const settingsOf = async (page, name) => {
   await tile(page, name).locator("[data-slot=listener-settings]").click()
   const dialog = page.getByRole("dialog", { name: `Settings of ${name}` })
@@ -424,7 +424,7 @@ describe("LAN listeners", () => {
       await dialog.getByText("Empty allows 192.168.1.0/24.").waitFor()
       await dialog.getByRole("combobox", { name: "Interface" }).click()
       const options = page.getByRole("option")
-      assert.deepEqual(await options.allInnerTexts().then((all) => all.map((o) => o.replace(/\s+/g, " ").trim())), ["br0 192.168.1.1/24", "br0 192.168.2.1/24", "br10 10.10.0.1/24"])
+      assert.deepEqual(await options.allInnerTexts().then((all) => all.map((o) => o.replace(/\s+/g, " ").trim())), ["br0 · 192.168.1.1/24", "br0 · 192.168.2.1/24", "br10 · 10.10.0.1/24"])
       await page.getByRole("option", { name: "br0 192.168.2.1/24" }).click()
       await dialog.getByText("Empty allows 192.168.2.0/24.").waitFor()
       await dialog.getByLabel("Port", { exact: true }).fill("2223")
@@ -446,7 +446,7 @@ describe("LAN listeners", () => {
     try {
       const dialog = await settingsOf(page, "NAS SSH")
       const choice = dialog.getByRole("combobox", { name: "Interface" })
-      assert.match(await choice.innerText(), /br0\s+192\.168\.1\.1\s+not found/, "its own address, not br0's other one")
+      assert.match(await choice.innerText(), /br0\s+·\s+192\.168\.1\.1\s+not found/, "its own address, not br0's other one")
       assert.equal(await dialog.getByText("The gateway no longer has this address").count(), 0, "kept where it is stored")
       await dialog.getByLabel("Port", { exact: true }).fill("2224")
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
@@ -658,7 +658,7 @@ describe("a listener's protocol at a glance", () => {
         await tile.locator("[data-slot=listener-settings]").tap()
         const dialog = page.getByRole("dialog")
         await dialog.waitFor()
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
         assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), "the dialog needs no horizontal scroll")
         assert.ok(await dialog.locator("[data-slot=select-value]").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), "the chosen interface and its address fit")
         const title = await dialog.getByRole("heading").evaluate((el) => {
@@ -752,7 +752,7 @@ describe("a listener's protocol at a glance", () => {
           await card(page, id).locator("[data-slot=listener-settings]").click()
           const dialog = page.getByRole("dialog")
           await dialog.waitFor()
-          await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
+          await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
           return dialog
         }
         const proxy = await opened("socks")

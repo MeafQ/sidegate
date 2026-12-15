@@ -32,7 +32,7 @@ import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { listed, timeLeft } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { exitWords, gatewayDot, gatewayOf, isGateway, losesGatewayServer, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
+import { exitWords, gatewayDot, gatewayOf, isGateway, losesGatewayServer, onlyRoutesOf, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
@@ -277,7 +277,7 @@ function SlotRow({ slot, write, exclude, dot, doomed, view, servers, list, onPre
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{via && <Quiet> · {t("delete.onVia", { via })}</Quiet>}{slot.revert !== null && <Quiet> · {t("delete.endsTimedSwitch")}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <ExitMenu value={needsPick ? null : current} placeholder={t("delete.selectNewExit")} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} exclude={exclude}
+        <ExitMenu value={needsPick ? null : current} placeholder={t("delete.selectNewExit")} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} exclude={exclude} onlyRoutes={onlyRoutesOf(slot)}
           onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           label={t("delete.exitOf", { name: slot.name })} className="w-full sm:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={t("delete.repointing", { name: slot.name })} className="text-muted-foreground size-3.5" />}</span>

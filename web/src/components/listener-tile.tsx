@@ -16,7 +16,7 @@ import { actions } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import type { ListenerIngress, ServerView, View } from "@/lib/schema"
 import { nameInUse } from "@/lib/troubles"
-import { ipv4Network, isNameTaken, listenerEndpoint, listenerFault, listenerFaultWords, listenerProtocolNote, listenerWords, outageOf, type Listener } from "@/lib/slots"
+import { interfaceNetworkLabel, interfaceOf, ipv4Network, isNameTaken, listenerEndpoint, listenerFault, listenerFaultWords, listenerProtocolNote, listenerWords, outageOf, type Listener } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Let the arrow move first, then use the spare padding and tighten the digits before dropping a type size.
@@ -90,6 +90,9 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
   const ingress = slot.ingress
   const note = listenerProtocolNote(ingress)
   const endpoint = listenerEndpoint(ingress)
+  /* The address stands above, so its bridge is named only where UniFi's name for the network adds to it. */
+  const at = interfaceOf(view.host.interfaces, ingress)
+  const network = at?.network ? interfaceNetworkLabel(at) : null
   return (
     <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} data-ingress={ingress.kind} data-fault={fault ?? undefined} tabIndex={down ? -1 : undefined}
       className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED)} role="group" aria-label={slot.name} aria-description={ingress.kind === "proxy" ? t("connections.proxy") : t("connections.forward")}
@@ -109,7 +112,13 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
       <div className={TILE_BODY}>
         <div data-slot="listener-endpoint" className="text-muted-foreground flex min-w-0 flex-col gap-0.5">
           <ListenerAddress ingress={ingress} />
-          {note !== null && <span data-slot="listener-protocol" aria-hidden>{note}</span>}
+          {(network !== null || note !== null) && (
+            <span className="flex min-w-0 items-center gap-1.5">
+              {network !== null && <span data-slot="listener-network" className="truncate" title={network}>{network}</span>}
+              {network !== null && note !== null && <span aria-hidden>·</span>}
+              {note !== null && <span data-slot="listener-protocol" aria-hidden className="shrink-0">{note}</span>}
+            </span>
+          )}
           {write.out === "settings" && <Quiet>{t("listener.saving")}</Quiet>}
           {fault && <Toned tone="bad" className="flex min-w-0 items-center gap-1"><FaultIcon tone="bad" /><span className="truncate">{listenerFaultWords(fault)}</span></Toned>}
         </div>

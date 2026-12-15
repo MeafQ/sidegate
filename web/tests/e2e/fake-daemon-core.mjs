@@ -242,7 +242,7 @@ function decodeIngress(value) {
 }
 const INGRESS_REFUSED = (message) => ({ status: 422, kind: "validation", reason: "malformed", message })
 /** As Go's ingressInput.change: the ingress as one kind's, a listener's normalized as Go stores it (its allow sorted, once each) with
- * the password sent apart, or the refusal. A VPN Client's carries nothing and is never edited; a proxy names its user, or "", and
+ * the password sent apart, or the refusal. DNS routing names its bridge, address and allow alone. A VPN Client's carries nothing and is never edited; a proxy names its user, or "", and
  * UDP; a forward neither; each listener its allow, [] for the interface's subnet; and none the Gateway services' scope. */
 function ingressChange(given, editing) {
   const has = (k) => k in given
@@ -251,7 +251,9 @@ function ingressChange(given, editing) {
   if (given.kind === "vpnClient") {
     return editing || ["allow", "username", "udp", "password"].some(has) || !zero("interface", "address", "port", "target", "targetPort", "network") ? { refusal: UNFORMED } : { ingress: VPN_CLIENT, password: null }
   }
-  if (given.kind === "proxy") {
+  if (given.kind === "smartDns") {
+    if (["username", "password", "udp"].some(has) || !zero("port", "target", "targetPort", "network")) return { refusal: UNFORMED }
+  } else if (given.kind === "proxy") {
     if (!has("username") || !has("udp") || !zero("target", "targetPort", "network")) return { refusal: UNFORMED }
     if (has("password") && (byteLength(given.password) === 0 || byteLength(given.password) > 255 || given.username === "")) return { refusal: INGRESS_REFUSED("Use a username and a password of 1 to 255 bytes.") }
   } else if (given.kind === "forward") {
@@ -259,7 +261,9 @@ function ingressChange(given, editing) {
   } else return { refusal: UNFORMED }
   if (!has("allow")) return { refusal: UNFORMED }
   if (given.allow.some((a) => a === "" || a.includes(","))) return { refusal: INGRESS_REFUSED("Each allowed network must be an IPv4 prefix.") }
-  const common = { kind: given.kind, interface: given.interface ?? "", address: given.address ?? "", port: given.port ?? 0, allow: [...new Set(given.allow)].toSorted() }
+  const allow = [...new Set(given.allow)].toSorted()
+  if (given.kind === "smartDns") return { ingress: { kind: "smartDns", interface: given.interface ?? "", address: given.address ?? "", allow }, password: null }
+  const common = { kind: given.kind, interface: given.interface ?? "", address: given.address ?? "", port: given.port ?? 0, allow }
   const ingress = given.kind === "proxy" ? { ...common, username: given.username, udp: given.udp }
     : { ...common, target: given.target ?? "", targetPort: given.targetPort ?? 0, network: given.network ?? "" }
   return { ingress, password: has("password") ? given.password : undefined }
@@ -286,11 +290,12 @@ const maskedPrefix = (entry) => {
 const HOST_LABEL = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/
 /** Go's validForwardTarget: a global unicast IPv4 address, or a hostname. */
 const forwardTarget = (name) => (octetsOf(name) !== null ? globalUnicast(name) : name.length <= 253 && name.replace(/[0-9.]/g, "") !== "" && name.split(".").every((l) => HOST_LABEL.test(l)))
-/** As Go's Ingress.Validate of a listener with `password` its stored one or null: why it can't listen, or null. */
+/** As Go's Ingress.Validate of a LAN ingress with `password` its stored one or null: why it can't listen, or null. */
 function listenerInvalid(l, password) {
   if (!/^br\d{1,13}$/.test(l.interface) || !globalUnicast(l.address) || l.port < 1024) return "choose a LAN bridge, its IPv4 address and a port from 1024 to 65535"
   if (l.allow.length > 64) return "at most 64 allowed networks"
   if (!l.allow.every(maskedPrefix)) return "allowed clients must be IPv4 network prefixes"
+  if (l.kind === "smartDns") return null
   if (l.kind === "proxy") {
     const control = [...l.username].some((c) => c.charCodeAt(0) < 0x20 || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) < 0xa0))
     const odd = byteLength(l.username) > 255 || l.username.includes(":") || control || l.username.trim() !== l.username
@@ -302,7 +307,8 @@ function listenerInvalid(l, password) {
 /** Go's AllocateListener: two listeners at one address and port clash unless both are forwards on apart networks. */
 const clashes = (a, b) => a.address === b.address && a.port === b.port && (a.kind === "proxy" || b.kind === "proxy" || a.network === b.network || a.network === "tcp,udp" || b.network === "tcp,udp")
 const isListener = (ingress) => ingress.kind === "proxy" || ingress.kind === "forward"
-/** Go's MaxListeners: the LAN listeners the gateway holds at most, apart from UniFi's VPN Clients. */
+const isSmartDns = (ingress) => ingress.kind === "smartDns"
+/** Go's MaxListeners: the LAN listeners and DNS routing the gateway holds at most together, apart from UniFi's VPN Clients. */
 const MAX_LISTENERS = 32
 /** The lengths a timed switch holds for, in seconds: Go's Holds. */
 export const HOLDS = LIMITS.holdSeconds
@@ -733,8 +739,8 @@ export const ruleView = (id, exit, rest = {}, catalogue = undefined) => {
 
 /** How traffic comes into a slot when nothing says otherwise: UniFi's VPN Client. */
 export const VPN_CLIENT = { kind: "vpnClient" }
-/** The gateway's interface the fake has, and Go's page daemon too: the LAN bridge. */
-export const BR0 = { name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24" }
+/** The gateway's interface the fake has, and Go's page daemon too: the LAN bridge, which UniFi gives no name here. */
+export const BR0 = { name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24", ipv6: false }
 
 /** A slot running on what was asked of it, taking traffic in by `input.ingress` (a VPN Client unless it says), as a view holds it: a
  * proxy's password never. Only a VPN Client has UniFi's side and a tunnel's network. On a route (`exit.kind === "route"`) its default
@@ -749,7 +755,7 @@ export const slotView = (id, version, input, routes = undefined, catalogue = und
   const client = ingress.kind === "vpnClient"
   return {
     createdAt: new Date(wall()).toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
-    runtime: { phase: "ready", applied, networkId: client ? "n1" : null, networkEstablished: client, errorCode: null }, ingress,
+    runtime: { phase: "ready", applied, networkId: client ? "n1" : null, networkEstablished: client || isSmartDns(ingress), errorCode: null }, ingress,
     ...(client ? { unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null } } : {}), backups: ["l-fra"], rules,
   }
 }
@@ -999,7 +1005,12 @@ const fetchRefusal = (code, missing = []) => {
 const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"]
 /** A slot's Close active sessions, unkeyed as well: its id in the path. */
 const CLOSE_FLOWS = /^api\/slots\/([^/]+)\/close-flows$/
-const isUnkeyed = (rel) => UNKEYED.includes(rel) || CLOSE_FLOWS.test(rel)
+/** A check of DNS routing's, unkeyed, and what it saw. */
+const DNS_PROBE = /^api\/slots\/([^/]+)\/dns-probe$/
+const DNS_PROBE_RESULT = /^api\/slots\/([^/]+)\/dns-probe\/([^/]+)$/
+const isUnkeyed = (rel) => UNKEYED.includes(rel) || CLOSE_FLOWS.test(rel) || DNS_PROBE.test(rel)
+/** Go's dnsProbeTTL. */
+const DNS_PROBE_MS = 2 * 60_000
 
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
 const TRIAL_CONFLICT = { status: 409, kind: "conflict", reason: "trialConflict", message: "A trial is running: keep it or revert it first." }
@@ -1052,6 +1063,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       get catalogue() { return this.lineages },
       set catalogue(list) { this.lineages = list; this.catalogueInstance = ++catalogues },
       slots: new Map([["eu", slotView("eu", 3, slotInput("EU"))]]),
+      /** What the runtime reports of each DNS routing over a healthy one, by slot: a patch of its SmartDNSStatus. */
+      smartDns: new Map(),
+      /** Each check by its nonce, and the address each family's query of one comes from: null for a family the browser's lookup
+       * never reaches the gateway over. */
+      dnsProbes: new Map(),
+      dnsHits: { ipv4: "192.168.1.23", ipv6: null },
       /** Each proxy slot's password, which no view holds. */
       passwords: new Map(),
       /** The Gateway services exit: its row while on, a slot's with its scope, and what the gateway's own read says of its tiers
@@ -1222,6 +1239,37 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     return { domains: domains.size + moreDomains, ips: ips.size + moreIps }
   }
+  /** As Go's smartDNSCompatible: an Exit DNS routing can be on, a route whose default is Direct with a rule that holds a domain. */
+  const smartDnsExit = (exit, loaded = undefined) => {
+    const route = exit?.kind === "route" ? s.routes.get(exit.route) : undefined
+    return route !== undefined && route.default.kind === "direct" && route.rules.some((r) => unionOf(r, loaded).domains > 0)
+  }
+  /** As Go's smartDNSRoutesOK: whether `next` under `id` of a store, the routes or the lists, would leave DNS routing on an Exit, or
+   * one its timed switch returns to, that fits now and then wouldn't. */
+  const breaksSmartDns = (store, id, next, loaded = undefined) => {
+    const held = [...s.slots.values()].filter((slot) => isSmartDns(slot.ingress)).flatMap((slot) => [slot.exit, slot.revert?.exit]).filter((exit) => smartDnsExit(exit))
+    const was = store.get(id)
+    store.set(id, next)
+    const broken = held.some((exit) => !smartDnsExit(exit, loaded))
+    if (was === undefined) store.delete(id)
+    else store.set(id, was)
+    return broken
+  }
+  /** A slot as Go sends it: DNS routing's with its status, which follows its bridge, its allow list, its route and what the runtime
+   * reports. Only a view holds its last checks: a write's receipt leaves them null. */
+  const slotOut = (slot, probes = false) => {
+    if (!isSmartDns(slot.ingress)) return slot
+    const { interface: bridge, allow } = slot.ingress
+    const route = slot.exit.kind === "route" ? s.routes.get(slot.exit.route) : undefined
+    const ipv6Bridge = s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6)
+    const { ipv4Probe = null, ipv6Probe = null, ...reported } = s.smartDns.get(slot.id) ?? {}
+    const facts = { dnsReady: true, proxyReady: true, ipv6Nat: true, contentFiltering: false, ipv4Packets: 0, ipv6Packets: 0, ...reported }
+    const smartDns = {
+      bridge, ipv6Bridge, ipv6Redirect: facts.dnsReady && ipv6Bridge && facts.ipv6Nat && allow.length === 0,
+      hasIpRules: (route?.rules ?? []).some((r) => unionOf(r).ips > 0), ...facts, ipv4Probe: probes ? ipv4Probe : null, ipv6Probe: probes ? ipv6Probe : null,
+    }
+    return { ...slot, runtime: { ...slot.runtime, networkEstablished: facts.dnsReady }, smartDns }
+  }
   /** As Go's admitRef: why a route can't newly refer to a slice, or null, adding what a read loads of a bundle's tag to `loaded`. A ref
    * the route had keeps what it stands for. */
   const admitRef = (ref, had, loaded) => {
@@ -1373,8 +1421,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     return typeof token === "string" && token.length >= 16 && token.length <= 128 && /^[\x21-\x7e]+$/.test(token) ? token : null
   }
   const isLan = (slotId) => {
-    const kind = s.slots.get(slotId)?.ingress?.kind
-    return kind === "proxy" || kind === "forward"
+    const ingress = s.slots.get(slotId)?.ingress
+    return ingress !== undefined && (isListener(ingress) || isSmartDns(ingress))
   }
   const recordingKey = (slot, clientIP, network, destination) => `${slot}\n${clientIP}\n${network}\n${destination}`
   const recordingRow = (session, slot, clientIP, network, destination, at) => {
@@ -1399,7 +1447,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const row = recordingRow(session, slot, client, network, destination, when)
     if (!row) return
     row.hits++
-    if (isLan(slot)) {
+    /* A name DNS routing blocked got no answer, so it has no connection to count. */
+    if (isLan(slot) && network !== "dns") {
       row.up = (row.up ?? 0) + up
       row.down = (row.down ?? 0) + down
     }
@@ -1444,7 +1493,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     session.tcpAvailable = s.activity.tcpAvailable
     for (const row of session.rows.values()) {
       const lan = isLan(row.slot)
-      row.openFlows = lan || (row.network === "tcp" && session.tcpAvailable && !ambiguous.has(row)) ? (open.get(row) ?? 0) : null
+      row.openFlows = row.network === "dns" ? null : lan || (row.network === "tcp" && session.tcpAvailable && !ambiguous.has(row)) ? (open.get(row) ?? 0) : null
     }
   }
   const freezeRecording = (session, at) => {
@@ -1546,16 +1595,19 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       default: return null
     }
   }
-  /** As Go's prepareListener for slot `id`, its ingress `was` before (undefined for a new one), and `change` as ingressChange read
+  const SMART_DNS_ROUTE = { status: 422, kind: "validation", reason: "smartDnsRoute", message: "Smart DNS requires a route with Direct as its default and at least one domain rule." }
+  /** As Go's prepareLAN for slot `id`, its ingress `was` before (undefined for a new one), and `change` as ingressChange read
    * it: the listener and its password, or the refusal. A password sent is a new one; none sent keeps the one it had for the same user.
    * Then it must validate, take an address and port no other listener clashes on, find one of the 32 listener places free, and, moved,
    * be on an interface the gateway has up at that address. */
-  const prepareListener = (id, was, { ingress, password: sent }) => {
+  const prepareLan = (id, was, { ingress, password: sent }) => {
     const password = sent !== undefined ? sent : ingress.kind === "proxy" && ingress.username !== "" && was?.username === ingress.username ? s.passwords.get(id) ?? null : null
-    const invalid = listenerInvalid(ingress, password)
+    /* DNS routing has no port of the reader's to check. */
+    const invalid = listenerInvalid(isSmartDns(ingress) ? { ...ingress, port: 1024 } : ingress, password)
     if (invalid) return { refusal: INGRESS_REFUSED(invalid) }
-    const others = [...s.slots.values()].filter((other) => other.id !== id && isListener(other.ingress))
-    if (others.some((other) => clashes(ingress, other.ingress))) return { refusal: { status: 409, kind: "conflict", reason: "portBusy", message: "Another slot already uses that LAN port." } }
+    const others = [...s.slots.values()].filter((other) => other.id !== id && (isListener(other.ingress) || isSmartDns(other.ingress)))
+    if (isSmartDns(ingress) && others.some((other) => isSmartDns(other.ingress) && other.ingress.interface === ingress.interface)) return { refusal: { status: 409, kind: "conflict", reason: "bridgeBusy", message: "That LAN bridge already has a Smart DNS slot." } }
+    if (isListener(ingress) && others.some((other) => isListener(other.ingress) && clashes(ingress, other.ingress))) return { refusal: { status: 409, kind: "conflict", reason: "portBusy", message: "Another slot already uses that LAN port." } }
     if (!was && others.length >= MAX_LISTENERS) return { refusal: { status: 409, kind: "capacity", reason: "slotsFull", message: "All LAN listener slots are taken." } }
     const moved = was?.interface !== ingress.interface || was?.address !== ingress.address
     if (moved && !s.gateway.interfaces.some((i) => i.name === ingress.interface && i.address === ingress.address)) {
@@ -1635,7 +1687,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
 
   const view = () => ({
-    revision: s.revision, generatedAt: now(), slots: [...s.slots.values(), ...(s.gateway.row ? [s.gateway.row] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
+    revision: s.revision, generatedAt: now(), slots: [...[...s.slots.values()].map((slot) => slotOut(slot, true)), ...(s.gateway.row ? [s.gateway.row] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
     routes: [...s.routes.values()].map(routeOut).toSorted((a, b) => bytewise(a.id, b.id)),
     lists: [...s.lists.values()].map((l) => listOut(l)).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
@@ -1892,6 +1944,37 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (lan) return json(200, { tcpClosed: 0, tcpSkipped: 0, tcpSupported: true, udpReset: false, lanClosed: flows() }, { "Cache-Control": "no-store" })
       return json(200, { tcpClosed: flows("tcp"), tcpSkipped: 0, tcpSupported: destroy, udpReset: clientIP === "", lanClosed: 0 }, { "Cache-Control": "no-store" })
     }
+    /* As Go's startDNSProbe and dnsProbeResult: a check is of one slot's, for two minutes. The fake can't hear the browser's lookup, so
+     * `dnsHits` says what reaches it, and nothing does while it doesn't intercept. */
+    const probeStart = req.method === "POST" ? DNS_PROBE.exec(rel) : null
+    const probeRead = GET ? DNS_PROBE_RESULT.exec(rel) : null
+    if (probeStart || probeRead) {
+      if (probeStart && body !== "" && body.trim().replace(/\s+/g, "") !== "{}") return fail(MALFORMED)
+      const id = decodeURIComponent((probeStart ?? probeRead)[1])
+      const slot = view().slots.find((x) => x.id === id)
+      if (!slot) return fail({ status: 404, kind: "notFound", reason: "slotGone", message: "That slot is gone." })
+      if (!isSmartDns(slot.ingress)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Choose a Smart DNS slot." })
+      const { bridge, dnsReady, contentFiltering, ipv6Redirect, ipv4Packets, ipv6Packets } = slot.smartDns
+      if (probeStart) {
+        const nonce = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("")
+        const probe = { slot: id, nonce, hostname: `${nonce}.check.sidegate.internal`, bridge, expiresAt: new Date(clockNow() + DNS_PROBE_MS).toISOString() }
+        s.dnsProbes.set(nonce, probe)
+        return json(200, { nonce, hostname: probe.hostname, bridge, expiresAt: probe.expiresAt }, { "Cache-Control": "no-store" })
+      }
+      const nonce = decodeURIComponent(probeRead[2])
+      const probe = s.dnsProbes.get(nonce)
+      if (!probe || probe.slot !== id || probe.bridge !== bridge || clockNow() >= Date.parse(probe.expiresAt)) return fail({ status: 404, kind: "notFound", reason: "noRoute", message: "That DNS probe is unknown or expired." })
+      const at = new Date(clockNow()).toISOString()
+      for (const [family, reaches] of [["ipv4", dnsReady], ["ipv6", dnsReady && ipv6Redirect]]) {
+        const clientIP = s.dnsHits[family]
+        if (probe[family] || !reaches || clientIP === null) continue
+        probe[family] = { observed: true, clientIP, at }
+        s.smartDns.set(id, { ...s.smartDns.get(id), [`${family}Probe`]: { nonce, clientIP, at } })
+        announce("slot", { slot: id })
+      }
+      const missed = { observed: false, clientIP: "", at: null }
+      return json(200, { nonce, hostname: probe.hostname, bridge, dnsReady, contentFiltering, ipv4: probe.ipv4 ?? missed, ipv6: probe.ipv6 ?? missed, ipv4Packets, ipv6Packets }, { "Cache-Control": "no-store" })
+    }
     if (GET && rel === "api/resources") return json(200, s.resources)
     if (rel === "api/settings" && req.method === "PUT") {
       const problem = precondition(req, s.settings, "malformed")
@@ -2071,7 +2154,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
-      const listener = isListener(change.ingress) ? prepareListener(id, undefined, change) : { ingress: change.ingress, password: null }
+      if (isSmartDns(change.ingress) && !smartDnsExit(input.exit)) return fail(SMART_DNS_ROUTE)
+      const listener = change.ingress.kind !== "vpnClient" ? prepareLan(id, undefined, change) : { ingress: change.ingress, password: null }
       if (listener.refusal) return fail(listener.refusal)
       const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
       keepPassword(id, listener.password)
@@ -2079,7 +2163,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       refreshUsedBy()
       emit("slot", { slot: id })
       /* As Go's: the write answers before policy elects, so a slot coming onto the VPN reads checking in its answer. */
-      return json(200, onVpn(input.exit) ? { ...next, status: "checking", server: null, appliedServer: null, runtime: { ...next.runtime, applied: { kind: "down", reason: "unselected" } } } : next)
+      return json(200, onVpn(input.exit) ? { ...next, status: "checking", server: null, appliedServer: null, runtime: { ...next.runtime, applied: { kind: "down", reason: "unselected" } } } : slotOut(next))
     }
     if (slotRoute && req.method === "PUT") {
       const id = decodeURIComponent(slotRoute[1])
@@ -2101,17 +2185,19 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /* As Go's EditSlot.perform: a setIngress changes how a listener listens, never its kind, and one that changes nothing keeps
        * the version. */
       if (change) {
-        if (!isListener(existing.ingress) || existing.ingress.kind !== change.ingress.kind) return fail(INGRESS_REFUSED("A slot keeps its ingress type."))
-        const listener = prepareListener(id, existing.ingress, change)
+        if (existing.ingress.kind !== change.ingress.kind) return fail(INGRESS_REFUSED("A slot keeps its ingress type."))
+        const listener = prepareLan(id, existing.ingress, change)
         if (listener.refusal) return fail(listener.refusal)
         if (!listener.changed) {
           emit("slot", { slot: id })
-          return json(200, existing)
+          return json(200, slotOut(existing))
         }
         keepPassword(id, listener.password)
+        /* What a check saw was of the bridge it was on. */
+        if (existing.ingress.interface !== listener.ingress.interface) s.smartDns.delete(id)
         const next = editSlot(id, existing, { name: existing.name, exit: existing.exit, revert: existing.revert, ingress: listener.ingress })
         emit("slot", { slot: id })
-        return json(200, next)
+        return json(200, slotOut(next))
       }
       if (edit.kind === "rename" && [...s.slots.values()].some((other) => other.id !== id && other.name.trim().toLowerCase() === edit.name.trim().toLowerCase())) {
         return fail({ status: 422, kind: "validation", reason: "nameTaken", message: "Another VPN Client already has that name." })
@@ -2131,16 +2217,17 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       }
       if (name === existing.name && sameExit(exit, existing.exit) && JSON.stringify(revert) === JSON.stringify(existing.revert)) {
         emit("slot", { slot: id })
-        return json(200, existing)
+        return json(200, slotOut(existing))
       }
       /* An Exit the slot is on, or one its timed switch returns to, needs no admission. */
       const refusedExit = !sameExit(exit, existing.exit) && !sameExit(exit, base) ? exitRefusal(exit, true) : null
       if (refusedExit) return fail(refusedExit)
+      if (isSmartDns(existing.ingress) && !sameExit(exit, existing.exit) && !sameExit(exit, base) && !smartDnsExit(exit)) return fail(SMART_DNS_ROUTE)
       const next = editSlot(id, existing, { name, exit, revert })
       emit("slot", { slot: id })
       return json(200, onVpn(exit) && !onVpn(existing.exit)
         ? { ...next, status: "checking", server: null, appliedServer: existing.appliedServer, runtime: { ...next.runtime, applied: existing.runtime.applied } }
-        : next)
+        : slotOut(next))
     }
     if (slotRoute && req.method === "DELETE") {
       const id = decodeURIComponent(slotRoute[1])
@@ -2150,6 +2237,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       s.deletedAt.set(id, existing.version)
       s.slots.delete(id)
       s.passwords.delete(id)
+      s.smartDns.delete(id)
       refreshUsedBy()
       emit("slot", { slot: id })
       return json(200, {})
@@ -2232,6 +2320,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (domains + ips === 0) return invalid("sliceEmpty", "That rule matches nothing yet.", { ruleIndex: i })
       }
       const route = { id, revision: (existing?.revision ?? s.deletedAt.get(`route/${id}`) ?? 0) + 1, name: input.name.trim(), default: input.default, rules }
+      if (breaksSmartDns(s.routes, id, route, loaded)) return fail(SMART_DNS_ROUTE)
       for (const [key, sl] of loaded) {
         const [source, name] = key.split("\0")
         const l = s.lists.get(source)
@@ -2620,6 +2709,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
           next = { ...next, url: input.url.trim(), holds: holdsOfRead(read), fetch: synced(), slices: taken.slices, catalog: taken.catalog ?? [], profile: taken.profile ?? null }
         }
       }
+      if (breaksSmartDns(s.lists, id, next)) return fail(SMART_DNS_ROUTE)
       s.lists.set(id, next)
       emit("list")
       return json(200, listOut(next, true))
@@ -2937,6 +3027,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (announce) emit("slot", { slot: id })
         else s.revision++
       },
+      /** The runtime reports DNS routing anew: `patch` over its SmartDNSStatus, as `{ contentFiltering: true }`. */
+      changeSmartDns(id, patch) {
+        s.smartDns.set(id, { ...s.smartDns.get(id), ...patch })
+        emit("slot", { slot: id })
+      },
+      /** The addresses a check's queries come from, over the ones set: null for a family that never reaches the gateway. */
+      setDnsHits: (hits) => { s.dnsHits = { ...s.dnsHits, ...hits } },
       /** Another writer changes a setting. */
       changeSettings: (patch) => storeSettings(patch),
       /** A refresh changes the source's servers without moving its revision. `announce` false is one the page hasn't heard of. */

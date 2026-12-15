@@ -9,7 +9,7 @@
  * table's cell (`dense`) a fine pointer's link is a line of text tall. */
 import { useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
-import { ArrowRightLeftIcon, ChevronDownIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, NetworkIcon, PackageIcon, RouterIcon, RssIcon, ServerIcon, ShieldIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
+import { ArrowRightLeftIcon, ChevronDownIcon, CompassIcon, LayersIcon, LayoutDashboardIcon, ListIcon, ListTreeIcon, NetworkIcon, PackageIcon, RouterIcon, RssIcon, ServerIcon, ShieldIcon, SplitIcon, TagIcon, type LucideIcon } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet } from "@/components/status"
@@ -20,7 +20,7 @@ import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 /** Each kind of thing's one mark: a pool's by where its servers come from, a route's split, a ruleset's by what it holds, a LAN
- * listener's by its kind, and the nav's top-level Dashboard and Rulesets icons. */
+ * listener's by its kind, DNS routing's, and the nav's top-level Dashboard and Rulesets icons. */
 const ICON = {
   dashboard: LayoutDashboardIcon,
   group: LayersIcon, remote: RssIcon, manual: ServerIcon, all: ServerIcon,
@@ -28,8 +28,8 @@ const ICON = {
   rulesets: ListTreeIcon,
   list: ListIcon, feed: RssIcon, tag: TagIcon, profile: PackageIcon,
   vpnClient: ShieldIcon, gateway: RouterIcon,
-  proxy: NetworkIcon, forward: ArrowRightLeftIcon,
-} as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile" | "vpnClient" | "gateway" | "proxy" | "forward", LucideIcon>
+  proxy: NetworkIcon, forward: ArrowRightLeftIcon, smartDns: CompassIcon,
+} as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile" | "vpnClient" | "gateway" | "proxy" | "forward" | "smartDns", LucideIcon>
 
 type EntityKind = keyof typeof ICON
 

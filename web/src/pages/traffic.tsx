@@ -271,7 +271,9 @@ function Lines({ first, second }: { first: ReactNode; second: ReactNode }) {
 function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers; layout: TrafficLayout }) {
   const field = useRef<HTMLElement>(null)
   const { who, showSource, showExit, showHits, showTransferred } = layout
-  const transport = [item.network.toUpperCase(), item.protocol && item.protocol.toUpperCase()].filter(Boolean).join(" · ")
+  /* A blocked name got no answer, so nothing connected: no port, no bytes and no flows. */
+  const dns = item.network === "dns"
+  const transport = dns ? t("traffic.blockedAtDns") : [item.network.toUpperCase(), item.protocol && item.protocol.toUpperCase()].filter(Boolean).join(" · ")
   const foldSource = !showSource && who !== null
   const foldExit = !showExit
   return (
@@ -285,6 +287,7 @@ function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex min-w-0 items-center gap-1">
             <bdi ref={field} dir="ltr" title={item.destination} className="min-w-0 truncate font-medium">{item.destination}</bdi>
+            {dns && <span data-slot="dns-badge" className="text-muted-foreground inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-2xs font-medium">{t("traffic.dns")}</span>}
             <CopyIconButton text={item.destination} label={t("copy.label", { what: item.destination })} field={field} />
           </div>
           <Quiet className="truncate">

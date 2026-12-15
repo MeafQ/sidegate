@@ -2153,7 +2153,7 @@ describe("the board at a glance", () => {
         await addConnection(page).click()
         const menu = page.getByRole("menu")
         await menu.waitFor()
-        assert.equal(await menu.getByRole("menuitem").count(), 4)
+        assert.equal(await menu.getByRole("menuitem").count(), 5)
         await page.keyboard.press("Escape")
         await menu.waitFor({ state: "detached" })
         assert.equal(creates().length, 0)

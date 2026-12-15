@@ -10,11 +10,12 @@ import { useState, type ReactNode } from "react"
 import { ActivityIcon, MonitorSmartphoneIcon } from "lucide-react"
 import { NoMatch } from "@/components/page"
 import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
+import { EntityMark } from "@/components/entity"
 import { Quiet, SlotDot } from "@/components/status"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { t } from "@/lib/i18n"
 import type { RecordingItem, ServerView, SlotView } from "@/lib/schema"
-import { slotName } from "@/lib/slots"
+import { isSmartDns, slotName, smartDnsState } from "@/lib/slots"
 
 type Servers = Map<ServerView["id"], ServerView>
 
@@ -109,9 +110,13 @@ const DEVICE = <MonitorSmartphoneIcon aria-hidden className="text-muted-foregrou
 const EVERY = <ActivityIcon aria-hidden className="text-muted-foreground size-3.5" />
 const same = (a: TrafficPick, b: TrafficPick) => pickKey(a) === pickKey(b)
 
+/** A connection's mark: its dot, or DNS routing's icon with its trouble, which its idle dot alone wouldn't tell from a listener's. */
+const SlotMark = ({ slot, servers, surface }: { slot: SlotView; servers: Servers; surface: "popover" | "page" }) =>
+  isSmartDns(slot) ? <EntityMark kind="smartDns" tone={smartDnsState(slot).tone} surface={surface} /> : <SlotDot slot={slot} servers={servers} decorative />
+
 /** The list's groups as the recording and the connections stand. */
 function groupsOf(pick: TrafficPick, census: Census, slots: readonly SlotView[], servers: Servers): Group[] {
-  const dot = (slot: SlotView) => <SlotDot slot={slot} servers={servers} decorative />
+  const dot = (slot: SlotView) => <SlotMark slot={slot} servers={servers} surface="popover" />
   const option = (value: string, of: TrafficPick, label: string, rest: Partial<Option> = {}): Option =>
     ({ value, keywords: [label], pick: of, current: same(of, pick), lead: null, label, address: "", count: 0, ...rest })
   const groups: Group[] = [
@@ -135,7 +140,7 @@ function Picked({ pick, census, slots, servers }: { pick: TrafficPick; census: C
   } else if (pick.kind === "slot") {
     const slot = slots.get(pick.slot)
     if (slot) {
-      mark = <SlotDot slot={slot} servers={servers} decorative />
+      mark = <SlotMark slot={slot} servers={servers} surface="page" />
       words = slotName(slot)
     }
   }

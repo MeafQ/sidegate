@@ -13,7 +13,7 @@ import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
 import { cardLines, offlineStatusLine, RatingDot, stabilityHeader, StabilityMark } from "@/components/server"
 import { ageLine, FaultIcon, PingFigures, Quiet, RatingMark, Toned, TONE_TEXT } from "@/components/status"
-import { Fact, OptionFact, type Line, type OptionHeld } from "@/components/card"
+import { Fact, LinkWords, OptionFact, TextLink, type Line, type OptionHeld } from "@/components/card"
 import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { lastOnlineWords, pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
@@ -21,7 +21,7 @@ import { t } from "@/lib/i18n"
 import { useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
-import { exitServers, exitWords, poolKind, routeTroubles, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
+import { exitServers, exitWords, NEW_ROUTE, poolKind, routeTroubles, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
 import { multiHomes } from "@/lib/sections"
 import { useTrialLeft } from "@/components/trial"
 import { cn } from "@/lib/utils"
@@ -289,10 +289,14 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
   )
 }
 
+/** The routes a menu offers: those `onlyRoutes` admits where it takes routes alone, less what it leaves out. */
+const offeredRoutes = (routes: readonly RouteView[], onlyRoutes: OnlyRoutes | undefined, exclude: ((exit: Exit) => boolean) | undefined) =>
+  routes.filter((route) => onlyRoutes?.(route) !== false && exclude?.({ kind: "route", route: route.id }) !== true)
+
 /** What the Exit menu lists, for as long as it is on screen: a closed menu works out none of it, and one fading out keeps it. Its
  * reads are the menu's, so opening it reads nothing again. */
-function ExitOptions({ value, exclude, pick, close, groups, servers, sources, builtIns, routes, lists, slots, allowRoute, serverOnly, list, search, cards, exits: { rows, standings }, now }: Pick<ExitMenuProps, "value" | "exclude" | "groups" | "servers" | "sources" | "builtIns" | "list"> & {
-  routes: readonly RouteView[]; lists: readonly MatchSourceView[]; slots: readonly SlotView[]; allowRoute: boolean; serverOnly: boolean
+function ExitOptions({ value, exclude, onlyRoutes, pick, close, groups, servers, sources, builtIns, routes, lists, slots, allowRoute, serverOnly, list, search, cards, exits: { rows, standings }, now }: Pick<ExitMenuProps, "value" | "exclude" | "groups" | "servers" | "sources" | "builtIns" | "list"> & {
+  routes: readonly RouteView[]; lists: readonly MatchSourceView[]; slots: readonly SlotView[]; allowRoute: boolean; serverOnly: boolean; onlyRoutes: OnlyRoutes | undefined
   pick: (exit: Exit) => void; close: () => void; search: string; cards: OptionCards; exits: Pick<ReturnType<typeof useStandings>, "rows" | "standings">; now: number
 }) {
   const { held, setHighlighted } = cards
@@ -300,7 +304,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   const listed = useMemo(() => exitServers(servers.values()), [servers])
   const multi = useMemo(() => multiHomes(listed), [listed])
   const kept = (exit: Exit) => !exclude?.(exit)
-  const splitRows = allowRoute ? routes.filter((sr) => kept({ kind: "route", route: sr.id })) : []
+  const splitRows = allowRoute ? offeredRoutes(routes, onlyRoutes, exclude) : []
   const sourceRows = rows.flatMap((r) => (r.kind === "source" && sources.some((x) => x.id === r.source.id) && kept({ kind: "source", source: r.source.id }) ? [r] : []))
   const groupRows = rows.flatMap((r) => (r.kind === "group" && groups.some((g) => g.id === r.group.id) && kept({ kind: "group", group: r.group.id }) ? [r] : []))
   const offered = listed.filter((s) => kept({ kind: "server", server: s.id }))
@@ -315,6 +319,16 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   const matching = !capped || search === "" ? offered
     : offered.map((s) => ({ s, score: defaultFilter(optionValue(s), search, optionKeywords(s, sourceName(s))) })).filter((x) => x.score > 0).toSorted((a, b) => b.score - a.score).map((x) => x.s)
   const drawn = capped ? matching.slice(0, MOST_SERVERS) : matching
+  const routeGroup = splitRows.length > 0 && (
+    <CommandGroup heading={t("nav.routes")}>
+      {splitRows.map((sr) => (
+        <RouteOption key={sr.id} route={sr} chosen={value?.kind === "route" && value.route === sr.id}
+          trouble={worstTrouble(routeTroubles(sr, { slots, builtIns, groups, sources, lists }))} groups={groups} sources={sources} servers={servers} lists={lists}
+          hover={held(`route:${sr.id}`)} onPick={() => pick({ kind: "route", route: sr.id })} />
+      ))}
+    </CommandGroup>
+  )
+  if (onlyRoutes) return routeGroup
   return (
     <>
       {!serverOnly && <CommandGroup>
@@ -325,15 +339,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
           <span className="flex-1">{t("common.block")}</span>
         </PickerItem>}
       </CommandGroup>}
-      {splitRows.length > 0 && (
-        <CommandGroup heading={t("nav.routes")}>
-          {splitRows.map((sr) => (
-            <RouteOption key={sr.id} route={sr} chosen={value?.kind === "route" && value.route === sr.id}
-              trouble={worstTrouble(routeTroubles(sr, { slots, builtIns, groups, sources, lists }))} groups={groups} sources={sources} servers={servers} lists={lists}
-              hover={held(`route:${sr.id}`)} onPick={() => pick({ kind: "route", route: sr.id })} />
-          ))}
-        </CommandGroup>
-      )}
+      {routeGroup}
       {groupRows.length > 0 && (
         <CommandGroup heading={<Head title={t("nav.groups")} />}>
           {groupRows.map((row) => (
@@ -384,6 +390,9 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   )
 }
 
+/** Which routes a menu of routes alone offers: DNS routing's. */
+type OnlyRoutes = (route: RouteView) => boolean
+
 type ExitMenuProps = {
   /** Null for a route with no Exit yet. */
   value: Exit | null
@@ -415,8 +424,9 @@ type ExitMenuProps = {
   quietTrouble?: boolean
   className?: string
 } & (
-  /** A slot's menu, which picks a route too, and on the slot's own tile, for a while too (`timed`). */
-  | { allowRoute: true; serverOnly?: false; onChange: (exit: Exit) => void; timed?: Timed }
+  /** A slot's menu, which picks a route too, and on the slot's own tile, for a while too (`timed`). With `onlyRoutes` it offers the
+   * routes that admits and nothing else. */
+  | { allowRoute: true; serverOnly?: false; onChange: (exit: Exit) => void; timed?: Timed; onlyRoutes?: OnlyRoutes }
   /** A route's rule or default, never another route. */
   | { allowRoute?: false; serverOnly?: false; onChange: (exit: LeafExit) => void }
   /** A proxy's Exit: through servers alone, never Direct, Block or a route. */
@@ -534,6 +544,16 @@ function exitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [
   }
 }
 
+/** No route fits DNS routing: what one needs, and the way to make it. */
+export function NoRoute({ onFollow }: { onFollow?: () => void }) {
+  return (
+    <span data-slot="no-route">
+      {t("smartDns.noRoute")}{" "}
+      <TextLink asChild><Link to={NEW_ROUTE} onClick={onFollow}><LinkWords>{t("shell.title.newRoute")}</LinkWords></Link></TextLink>
+    </span>
+  )
+}
+
 /** The Exit menu's popover: the band of a timed switch, the search, the server list's failed read, the options and Switch for.
  * A key or a press anywhere in it, an option card's face too, closes the open card; the card goes before a press on its face
  * ends, so that press picks nothing. */
@@ -547,6 +567,7 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
   const cards = optionCards(setHighlighted, opened, setOpened, close)
   const now = useNow()
   const timed = props.allowRoute ? props.timed : undefined
+  const onlyRoutes = props.allowRoute ? props.onlyRoutes : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
   const base = timed?.revert?.exit ?? value
   /* While a UniFi OS trial runs, the menu offers only its Keep and its way back: any other switch waits until it ends. */
@@ -568,15 +589,17 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
     else if (props.serverOnly) { if (isServerExit(exit)) props.onChange(exit) }
     else if (exit.kind !== "route") props.onChange(exit)
   }
+  const noRoute = onlyRoutes !== undefined && offeredRoutes(routes, onlyRoutes, exclude).length === 0
   return (
-    <PickerList label={t("exit.exits")} onKeyDown={() => setOpened(null)} onPointerDown={() => setOpened(null)}
+    <PickerList label={t(onlyRoutes ? "nav.routes" : "exit.exits")} onKeyDown={() => setOpened(null)} onPointerDown={() => setOpened(null)}
       header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
-      failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
+      failed={failed && !onlyRoutes && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
-      empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
+      empty={noRoute ? <CommandEmpty className="px-2.5 py-1.5 text-left"><Quiet><NoRoute onFollow={close} /></Quiet></CommandEmpty>
+        : (onlyRoutes || (list.state === "read" && !failed)) && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
       footer={trial ? <Quiet data-slot="trial-first" className="px-1.5 py-0.5 text-xs pointer-coarse:text-sm">{t("trial.endFirst")}</Quiet>
         : timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? t("exit.timedHint", { base: words(base) }) : null} />}>
-      <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
+      <ExitOptions value={value} exclude={exclude} onlyRoutes={onlyRoutes} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
     </PickerList>
   )
 }

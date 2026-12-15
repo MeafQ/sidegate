@@ -15,13 +15,13 @@ import { refusedExit } from "@/components/slot-write"
 import { heldEnter } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { rate, serverStanding } from "@/lib/health"
-import { t } from "@/lib/i18n"
+import { t, tp } from "@/lib/i18n"
 import { MAX_LISTENERS, type Exit, type ServerView, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, gatewayOf, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
+import { boardBoxes, freeBridges, gatewayOf, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
 
-export type Adding = "client" | "gateway" | ListenerKind
+export type Adding = "client" | "gateway" | "smartDns" | ListenerKind
 
 /** One kind in the menu: its mark and name, and at its end its room or why it has none, which a screen reader hears after the name.
  * A disabled kind dims its mark and name, never its reason. */
@@ -63,6 +63,8 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
   const { known, limit } = view.vpnClients
   const trouble = view.unifiTrouble
   const lan = listenerBoard(view.slots)
+  const bridges = new Set(view.host.interfaces.map((at) => at.name)).size
+  const freeDns = new Set(freeBridges(view.slots, view.host.interfaces).map((at) => at.name)).size
   const lanId = useId()
   const lanFull = lan.free === 0
   const count = (used: number, of: number) => t("connections.count", { used, limit: of })
@@ -90,12 +92,15 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
         <DropdownMenuGroup aria-labelledby={lanId}>
           <DropdownMenuLabel id={lanId} className="flex items-center justify-between gap-2">
             <span>{t("connections.lan")}</span>
-            {lanFull && <span className="tabular-nums">{t("slots.limitReached", { used: lan.listeners.length, limit: MAX_LISTENERS })}</span>}
+            {lanFull && <span className="tabular-nums">{t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })}</span>}
           </DropdownMenuLabel>
           {(["proxy", "forward"] as const).map((kind) => (
             <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={null}
               disabled={lanFull || creating} onSelect={() => openDialog(kind)} />
           ))}
+          <Kind add="smartDns" mark={<EntityIcon kind="smartDns" />} name={t("connections.smartDns")}
+            about={lanFull ? null : bridges === 0 ? t("smartDns.noBridges") : freeDns === 0 ? t("smartDns.bridgesFull") : tp("smartDns.bridgesFree", freeDns)}
+            disabled={lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
         </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>

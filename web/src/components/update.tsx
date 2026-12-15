@@ -13,7 +13,7 @@ import { updateControls } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { ago } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { isListener } from "@/lib/slots"
+import { isListener, isSmartDns } from "@/lib/slots"
 import { stateRead, updateRead } from "@/lib/queries"
 import { standingOf, type Ended, type Offer, type Standing } from "@/lib/update"
 import { focusBack, focusLost, useHoldsKeys } from "@/lib/focus"
@@ -45,7 +45,7 @@ function Confirm({ offer, running, onUpdate, onClose, onClosed }: {
   offer: Offer; running: string; onUpdate: () => void; onClose: () => void; onClosed: () => void
 }) {
   const state = useRead(stateRead)
-  const listeners = state.state === "read" && state.data.slots.some(isListener)
+  const listeners = state.state === "read" && state.data.slots.some((slot) => isListener(slot) || isSmartDns(slot))
   const versionNode = running ? rich("update.confirmVersion", { from: <Em ltr>{running}</Em>, to: <Em ltr>{offer.version}</Em> }) : null
   const impact = offer.restartsCore ? t("update.confirmDisconnect")
     : listeners ? t("update.confirmListeners")

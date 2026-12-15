@@ -1,13 +1,15 @@
-/* The fields and action row shared by Add connection's four dialogs. */
+/* The fields and action row shared by Add connection's dialogs, and the LAN fields a listener and DNS routing share. */
 import { useId, type ReactNode } from "react"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DraftActions } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import type { Read } from "@/components/page"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type ServerView, type View } from "@/lib/schema"
-import { isNameTaken } from "@/lib/slots"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type RouteView, type ServerView, type View } from "@/lib/schema"
+import { interfaceCidr, interfaceKey, isNameTaken, MAX_ALLOW, readAllow } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 
 /** One labelled field of the dialog, with its error under it. */
@@ -34,14 +36,19 @@ type ExitProps = Omit<ConnectionDialogProps, "onClose"> & {
   exit: Exit | null
   onExit: (exit: Exit) => void
   busy: boolean
+  /** The routes it offers, and nothing else: DNS routing's, whose field is its Route, with a refusal of it under it. */
+  onlyRoutes?: (route: RouteView) => boolean
+  exitError?: string | null
 }
 
-export function ConnectionExit({ view, servers, list, exit, onExit, busy, exclude }: ExitProps & { exclude?: (exit: Exit) => boolean }) {
+export function ConnectionExit({ view, servers, list, exit, onExit, busy, exclude, onlyRoutes, exitError = null }: ExitProps & { exclude?: (exit: Exit) => boolean }) {
+  const label = t(onlyRoutes ? "smartDns.route" : "listener.exit")
   return (
     <Field className="gap-1.5">
-      <FieldLabel asChild><span>{t("listener.exit")}</span></FieldLabel>
-      <ExitMenu value={exit} onChange={onExit} allowRoute exclude={exclude} routes={view.routes} lists={view.lists} slots={view.slots} busy={busy}
-        groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={t("listener.exit")} className="w-full" />
+      <FieldLabel asChild><span>{label}</span></FieldLabel>
+      <ExitMenu value={exit} onChange={onExit} allowRoute exclude={exclude} onlyRoutes={onlyRoutes} placeholder={onlyRoutes && t("smartDns.pickRoute")} routes={view.routes} lists={view.lists} slots={view.slots} busy={busy}
+        groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} className="w-full" />
+      {exitError !== null && <FieldError>{exitError}</FieldError>}
     </Field>
   )
 }
@@ -64,6 +71,60 @@ export function ConnectionFields({ name, error, onName, ...exit }: ExitProps & {
       </Labelled>
       <ConnectionExit {...exit} />
     </div>
+  )
+}
+
+/** A LAN interface at one of its addresses, by UniFi's name for its network where it gives one: "Default · br0 · 192.168.1.1/24".
+ * `taken` says what holds one that can't be chosen. */
+export function InterfaceField({ id, label, interfaces, at, error, busy, taken, onPick }: {
+  id: string; label: string; interfaces: readonly HostInterface[]; at: { name: string; address: string }; error: string | null; busy: boolean
+  taken?: (at: HostInterface) => string | null; onPick: (at: HostInterface) => void
+}) {
+  const none = interfaces.length === 0
+  return (
+    <Labelled id={id} label={label} error={error} about={none ? t("listener.noInterfaces") : undefined}>
+      <Select value={at.name === "" ? "" : interfaceKey(at)} disabled={busy || none}
+        onValueChange={(key) => { const picked = interfaces.find((i) => interfaceKey(i) === key); if (picked) onPick(picked) }}>
+        <SelectTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none)}><SelectValue placeholder={t("listener.pickInterface")} /></SelectTrigger>
+        <SelectContent>
+          {interfaces.map((i) => {
+            const holder = taken?.(i) ?? null
+            const own = <><span className="font-mono">{i.name}</span><span aria-hidden className="text-muted-foreground">·</span><span className="text-muted-foreground font-mono">{interfaceCidr(i) ?? i.address}</span></>
+            return (
+              <SelectItem key={interfaceKey(i)} value={interfaceKey(i)} disabled={holder !== null}>
+                <span className="flex min-w-0 flex-wrap gap-x-1.5 text-left wrap-anywhere whitespace-normal @max-[11rem]/field-group:text-xs">
+                  {i.network && <><span>{i.network}</span><span aria-hidden className="text-muted-foreground">·</span></>}
+                  {own}
+                  {i.prefix === "" && <span className="text-muted-foreground">{t("listener.interfaceGone")}</span>}
+                  {holder !== null && <span className="text-muted-foreground">{holder}</span>}
+                </span>
+              </SelectItem>
+            )
+          })}
+        </SelectContent>
+      </Select>
+    </Labelled>
+  )
+}
+
+/** Why an allow list as typed can't be sent, with the network an address would be. */
+export function allowTrouble(typed: string): string | null {
+  const allow = readAllow(typed)
+  if (allow.bad !== null) return allow.fix !== null ? t("listener.allowFix", { entry: allow.bad, fix: allow.fix }) : t("listener.badAllow", { entry: allow.bad })
+  return allow.tooMany ? t("listener.allowTooMany", { limit: MAX_ALLOW }) : null
+}
+
+/** The IPv4 networks a LAN slot takes, one per line. */
+export function AllowField({ id, label, value, error, about, placeholder, busy, onChange }: {
+  id: string; label: string; value: string; error: string | null; about: string; placeholder: string; busy: boolean; onChange: (value: string) => void
+}) {
+  return (
+    <Labelled id={id} label={label} error={error} about={about}>
+      <InputGroup>
+        <InputGroupTextarea id={id} className="read-only:text-muted-foreground field-sizing-fixed h-16 min-h-0 font-mono" spellCheck={false} value={value} readOnly={busy}
+          placeholder={placeholder} {...described(id, error, true)} onChange={(e) => onChange(e.target.value)} />
+      </InputGroup>
+    </Labelled>
   )
 }
 

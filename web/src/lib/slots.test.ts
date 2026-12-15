@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appWords, losesGatewayServer, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, interfaceChoices, interfaceCidr, interfaceKey, ipv4Network, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, type GatewayOn, type Listener } from "./slots.ts"
+import { appWords, losesGatewayServer, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, interfaceChoices, interfaceCidr, interfaceKey, ipv4Network, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, interfaceNetworkLabel, interfaceOf, isSmartDnsCompatibleRoute, onlyRoutesOf, routeHasIpRules, smartDnsFault, smartDnsState, smartDnsWarnings, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -16,8 +16,8 @@ const gatewaySlotOf = ({ enabled: _on, scope, available: _apps, osStatus: _os, r
 const GATEWAY_SLOT = gatewaySlotOf(GATEWAY_VIEW)
 
 test("whole categories share rows, preferring the gateway beside VPN clients when space allows", () => {
-  const rows = (columns: number, gateway: number, vpnClient: number, proxy: number, forward: number) =>
-    boardRows(columns, { gateway, vpnClient, proxy, forward })
+  const rows = (columns: number, gateway: number, vpnClient: number, proxy: number, forward: number, smartDns = 0) =>
+    boardRows(columns, { gateway, vpnClient, proxy, forward, smartDns })
   const pairs = [["gateway", "vpnClient"], ["proxy", "forward"]]
   assert.deepEqual(rows(3, 1, 1, 1, 1), pairs)
   assert.deepEqual(rows(3, 1, 2, 1, 1), pairs)
@@ -30,6 +30,9 @@ test("whole categories share rows, preferring the gateway beside VPN clients whe
   assert.deepEqual(rows(1, 1, 2, 2, 1), [["gateway"], ["vpnClient"], ["proxy"], ["forward"]])
   assert.deepEqual(rows(3, 0, 0, 2, 1), [["proxy", "forward"]])
   assert.deepEqual(rows(4, 0, 0, 0, 0), [])
+  assert.deepEqual(rows(3, 1, 1, 1, 1, 1), [["gateway", "vpnClient"], ["smartDns", "proxy", "forward"]])
+  assert.deepEqual(rows(2, 0, 2, 1, 0, 1), [["vpnClient"], ["smartDns", "proxy"]])
+  assert.deepEqual(rows(1, 0, 0, 0, 0, 2), [["smartDns"]])
 })
 
 test("removing a server or source can empty one rule of the gateway's return route", () => {
@@ -921,12 +924,12 @@ describe("LAN listeners", () => {
   })
 
   test("chooses a bridge at one of its addresses, a stored one kept while the host reads another on the same bridge", () => {
-    const lan = { name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24" }
-    const second = { name: "br0", address: "192.168.2.1", prefix: "192.168.2.0/24" }
-    const guest = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24" }
+    const lan = { name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24", ipv6: false }
+    const second = { name: "br0", address: "192.168.2.1", prefix: "192.168.2.0/24", ipv6: false }
+    const guest = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24", ipv6: true, network: "Guest" }
     assert.notEqual(interfaceKey(lan), interfaceKey(second), "two addresses of one bridge are two choices")
     assert.deepEqual(interfaceChoices([lan, second, guest], { name: "br0", address: "192.168.2.1" }), [lan, second, guest])
-    assert.deepEqual(interfaceChoices([second, guest], { name: "br0", address: "192.168.1.1" }), [second, guest, { name: "br0", address: "192.168.1.1", prefix: "" }],
+    assert.deepEqual(interfaceChoices([second, guest], { name: "br0", address: "192.168.1.1" }), [second, guest, { name: "br0", address: "192.168.1.1", prefix: "", ipv6: false }],
       "its address gone, another on br0 doesn't stand for it")
     assert.deepEqual(interfaceChoices([lan], { name: "", address: "" }), [lan], "nothing chosen")
   })
@@ -942,5 +945,67 @@ describe("LAN listeners", () => {
     assert.equal(usernameTrouble("я".repeat(128)), "tooLong", "255 bytes, not characters")
     assert.equal(usernameTrouble("a:b"), "bad")
     assert.equal(usernameTrouble("a\tb"), "bad")
+  })
+})
+
+describe("DNS routing", () => {
+  const DNS = { ...sample<SmartDns>("SlotView.smartDns"), exit: { kind: "route", route: "policy" as RouteId } } as SmartDns
+  const on = (status: Partial<SmartDns["smartDns"]>, allow: string[] = []): SmartDns => ({ ...DNS, ingress: { ...DNS.ingress, allow }, smartDns: { ...DNS.smartDns, hasIpRules: false, ...status } })
+  const failing = (errorCode: string): SmartDns => ({ ...DNS, runtime: { ...DNS.runtime, errorCode } })
+  const route = (kind: "direct" | "block", ...rules: { domains: number; ips: number }[]) => ({ default: { kind }, rules }) as unknown as RouteView
+
+  test("is down on a fault of its own, a listener's, or while it doesn't intercept", () => {
+    assert.equal(smartDnsFault(failing("smart_dns_overlap")), "smart_dns_overlap")
+    assert.equal(smartDnsFault(failing("interface_down")), "interface_down")
+    assert.equal(smartDnsFault(failing("something_else")), null)
+    assert.equal(smartDnsFault({ ...SLOT, runtime: { ...SLOT.runtime, errorCode: "smart_dns_pool" } }), null)
+    for (const slot of [failing("smart_dns_routing"), on({ dnsReady: false, proxyReady: false })]) {
+      assert.equal(smartDnsState(slot).tone, "bad")
+      assert.deepEqual(slotDot(slot, new Map()).fill, { kind: "status", status: "failed" })
+      assert.deepEqual(boardOutages([slot]).offline.map((s) => s.id), [DNS.id])
+    }
+    assert.deepEqual(boardOutages([on({})]), { offline: [], degraded: [], trouble: null })
+  })
+
+  test("warns of what gets past it, the gravest first, and stays at ease over ignored IP rules", () => {
+    const warned = (slot: SmartDns) => [smartDnsState(slot).tone, smartDnsWarnings(slot)]
+    assert.deepEqual(warned(on({})), [null, []])
+    assert.deepEqual(warned(on({ hasIpRules: true })), [null, ["ipRules"]])
+    assert.deepEqual(warned(on({ contentFiltering: true, proxyReady: false })), ["warn", ["proxyWaiting", "contentFiltering"]])
+    assert.deepEqual(warned(on({ ipv6Redirect: false }, ["10.0.0.0/8"])), ["warn", ["ipv6Bypass"]])
+    assert.deepEqual(warned(on({ ipv6Redirect: false, ipv6Nat: false })), ["warn", ["ipv6Nat"]])
+    assert.deepEqual(warned(on({ ipv6Bridge: false, ipv6Redirect: false, ipv6Nat: false }, ["10.0.0.0/8"])), [null, []], "no IPv6 to bypass it")
+    assert.deepEqual(slotDot(on({ contentFiltering: true }), new Map()).fill, { kind: "rated", rating: "unstable" })
+  })
+
+  test("takes a route whose Everything else is Direct and that matches a domain", () => {
+    assert.equal(isSmartDnsCompatibleRoute(route("direct", { domains: 2, ips: 1 })), true)
+    assert.equal(isSmartDnsCompatibleRoute(route("direct", { domains: 0, ips: 3 })), false, "IP entries alone")
+    assert.equal(isSmartDnsCompatibleRoute(route("direct")), false, "no rule")
+    assert.equal(isSmartDnsCompatibleRoute(route("block", { domains: 2, ips: 0 })), false)
+    assert.deepEqual([route("direct", { domains: 2, ips: 1 }), route("direct", { domains: 2, ips: 0 })].map(routeHasIpRules), [true, false])
+    assert.equal(onlyRoutesOf(DNS), isSmartDnsCompatibleRoute)
+    assert.equal(onlyRoutesOf(SLOT), undefined)
+  })
+
+  test("shares the LAN's places, one to a bridge", () => {
+    const proxies = Array.from({ length: 31 }, (_, i) => ({ ...PROXY, id: `p${i}` as SlotId }))
+    const { used, free, smartDns, listeners } = listenerBoard([...proxies, DNS, SLOT])
+    assert.deepEqual([used, free, smartDns.length, listeners.length], [32, 0, 1, 31])
+    const at = (name: string, address: string) => ({ name, address, prefix: `${address}/24`, ipv6: false })
+    const host = [at("br0", "192.168.1.1"), at("br0", "192.168.2.1"), at("br10", "10.0.10.1")]
+    assert.deepEqual(freeBridges([DNS, PROXY], host).map((i) => i.name), ["br10"], "either address of a held bridge is held")
+    assert.equal(bridgeHolder([DNS], "br0")?.id, DNS.id)
+    assert.equal(bridgeHolder([DNS], "br0", DNS.id), undefined, "its own")
+    assert.equal(bridgeHolder([PROXY], "br0"), undefined, "a listener holds an address, not the bridge")
+  })
+
+  test("names an interface by UniFi's network where it has one", () => {
+    const at = { name: "br10", address: "10.0.10.1", prefix: "10.0.10.0/24", ipv6: true }
+    assert.equal(interfaceNetworkLabel({ ...at, network: "Default" }), "Default · br10")
+    assert.equal(interfaceNetworkLabel(at), "br10")
+    assert.equal(interfaceOf([at], { interface: "br10", address: "10.0.10.1" }), at)
+    assert.equal(interfaceOf([at], { interface: "br10", address: "10.0.10.2" }), undefined)
+    assert.equal(ingressWords(DNS.ingress as Parameters<typeof ingressWords>[0]), "br0 · 192.168.1.1")
   })
 })

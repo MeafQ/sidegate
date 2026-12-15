@@ -1,6 +1,6 @@
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
-import { ListenerFault, MAX_LISTENERS, type BuiltInExitView, type ClientTrouble, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type LineageId, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SourceView, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
+import { ListenerFault, MAX_LISTENERS, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSStatus, type SourceView, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
 import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
 import type { Conflicted, ReadData } from "./write.ts"
@@ -53,7 +53,11 @@ export const isGateway = (slot: SlotView): slot is Through<"gateway"> => slot.in
 /** A slot whose traffic comes in on a LAN listener: a proxy or a forward. */
 export type Listener = SlotView & { readonly ingress: ListenerIngress }
 export const isListener = (slot: SlotView): slot is Listener => slot.ingress.kind === "proxy" || slot.ingress.kind === "forward"
-/** Every slot but the Gateway services exit, which the board, its outages and its names hold apart: VPN Clients and listeners. */
+/** DNS routing on one LAN bridge, with its own state. */
+export type SmartDns = Through<"smartDns"> & { readonly smartDns: SmartDNSStatus }
+export const isSmartDns = (slot: SlotView): slot is SmartDns => slot.ingress.kind === "smartDns"
+/** Every slot but the Gateway services exit, which the board, its outages and its names hold apart: VPN Clients, listeners and DNS
+ * routing. */
 export const ordinarySlots = (slots: readonly SlotView[]): SlotView[] => slots.filter((slot) => !isGateway(slot))
 
 /** The Gateway services exit while it is on: its slot, named by its title, with the apps it takes, and the host's facts beside it. */
@@ -119,6 +123,63 @@ const LISTENER_FAULT_WORDS: Record<ListenerFault, string> = {
 }
 export const listenerFaultWords = (fault: ListenerFault): string => LISTENER_FAULT_WORDS[fault]
 
+/** Why DNS routing doesn't intercept its bridge, from its runtime's error: its own faults, or one a listener has too. */
+export function smartDnsFault(slot: Pick<SlotView, "ingress" | "runtime">): SmartDNSFault | ListenerFault | null {
+  if (slot.ingress.kind !== "smartDns") return null
+  const { errorCode } = slot.runtime
+  return SmartDNSFault.safeParse(errorCode).data ?? ListenerFault.safeParse(errorCode).data ?? null
+}
+
+const SMART_DNS_FAULT_WORDS: Record<SmartDNSFault, string> = {
+  get smart_dns_overlap() { return t("smartDns.fault.overlap") },
+  get smart_dns_routing() { return t("smartDns.fault.routing") },
+  get smart_dns_pool() { return t("smartDns.fault.pool") },
+}
+
+/** What DNS routing warns of while it stands, the gravest first: its proxied names fail until the core is ready; UniFi's own DNS
+ * filter answers first; its devices' IPv6 DNS isn't intercepted, as its allow list is IPv4 or the kernel can't redirect IPv6; and its
+ * route's IP entries do nothing. */
+export type SmartDnsWarning = "proxyWaiting" | "contentFiltering" | "ipv6Bypass" | "ipv6Nat" | "ipRules"
+export function smartDnsWarnings({ ingress, smartDns: dns }: Pick<SmartDns, "ingress" | "smartDns">): SmartDnsWarning[] {
+  return [
+    ...(dns.dnsReady && !dns.proxyReady ? ["proxyWaiting" as const] : []),
+    ...(dns.contentFiltering ? ["contentFiltering" as const] : []),
+    ...(dns.ipv6Bridge && !dns.ipv6Redirect && ingress.allow.length > 0 ? ["ipv6Bypass" as const] : []),
+    ...(dns.ipv6Bridge && !dns.ipv6Nat ? ["ipv6Nat" as const] : []),
+    ...(dns.hasIpRules ? ["ipRules" as const] : []),
+  ]
+}
+
+/** The warnings that let traffic past DNS routing, or leave it failing, which turn its dot amber; ignored IP entries don't. */
+const exposes = (warning: SmartDnsWarning) => warning !== "ipRules"
+
+const SMART_DNS_WARNING_WORDS: Record<SmartDnsWarning, string> = {
+  get proxyWaiting() { return t("smartDns.state.proxyWaiting") },
+  get contentFiltering() { return t("smartDns.warn.contentFiltering") },
+  get ipv6Bypass() { return t("smartDns.warn.ipv6Bypass") },
+  get ipv6Nat() { return t("smartDns.warn.ipv6Bypass") },
+  get ipRules() { return t("smartDns.warn.ipRules") },
+}
+export const smartDnsWarningWords = (warning: SmartDnsWarning): string => SMART_DNS_WARNING_WORDS[warning]
+
+/** How DNS routing stands, worst first: down with its fault's words, amber with its gravest exposure's, or at ease, its route's dot
+ * then speaking for it. */
+export function smartDnsState(slot: SmartDns): { tone: Tone | null; words: string } {
+  const fault = smartDnsFault(slot)
+  if (fault !== null) return { tone: "bad", words: fault in SMART_DNS_FAULT_WORDS ? SMART_DNS_FAULT_WORDS[fault as SmartDNSFault] : listenerFaultWords(fault as ListenerFault) }
+  if (!slot.smartDns.dnsReady) return { tone: "bad", words: t("smartDns.state.dnsDown") }
+  const warning = smartDnsWarnings(slot).find(exposes)
+  return warning ? { tone: "warn", words: smartDnsWarningWords(warning) } : { tone: null, words: t("smartDns.state.ready") }
+}
+
+/** Whether DNS routing can be on a route: Everything else Direct, and a rule that matches a domain. */
+export const isSmartDnsCompatibleRoute = (route: Pick<RouteView, "default"> & { readonly rules: readonly Pick<RouteRuleView, "domains">[] }): boolean =>
+  route.default.kind === "direct" && route.rules.some((rule) => rule.domains > 0)
+/** Whether a route has IP entries, which DNS routing ignores. */
+export const routeHasIpRules = (route: { readonly rules: readonly Pick<RouteRuleView, "ips">[] }): boolean => route.rules.some((rule) => rule.ips > 0)
+/** The routes a slot's menu offers alone, where only some fit it: DNS routing's. */
+export const onlyRoutesOf = (slot: Pick<SlotView, "ingress">) => (slot.ingress.kind === "smartDns" ? isSmartDnsCompatibleRoute : undefined)
+
 /** Where a listener takes connections, "192.168.1.1:1080". */
 export const listenerEndpoint = (ingress: Pick<ListenerIngress, "address" | "port">): string => `${ingress.address}:${ingress.port}`
 
@@ -134,6 +195,9 @@ export function listenerWords(ingress: ListenerIngress): string {
   if (ingress.kind === "proxy") return ingress.udp ? t("listener.proxyUdp") : t("listener.proxy")
   return t("listener.forwardTo", { network: networkWords(ingress.network), target: `${ingress.target}:${ingress.targetPort}` })
 }
+
+/** What an ingress's edit asked for, as a conflict names it: what a listener speaks, or the bridge DNS routing is on. */
+export const ingressWords = (ingress: IngressInput): string => (ingress.kind === "smartDns" ? `${ingress.interface} · ${ingress.address}` : listenerWords(ingress))
 
 /** What a listener's tile says of its protocol, only where it isn't its kind's default: a proxy speaks HTTP + SOCKS5 with UDP, so
  * says "UDP off" alone; a forward sends TCP, so says "UDP" or "TCP + UDP". Null at the default. */
@@ -177,6 +241,13 @@ export function readAllow(text: string): { entries: string[]; bad: string | null
 /** One of the gateway's LAN interfaces at one of its addresses, as a choice of the listener form: a bridge may have several. */
 export const interfaceKey = (at: { readonly name: string; readonly address: string }): string => `${at.name} ${at.address}`
 
+/** An interface by UniFi's name for its network and its own, "Default · br0", or its own alone while UniFi gives none. */
+export const interfaceNetworkLabel = (at: Pick<HostInterface, "name" | "network">): string => (at.network ? `${at.network} · ${at.name}` : at.name)
+
+/** The host's interface an ingress is on, or undefined while the host doesn't read that address there. */
+export const interfaceOf = (host: readonly HostInterface[], at: { readonly interface: string; readonly address: string }): HostInterface | undefined =>
+  host.find((i) => i.name === at.interface && i.address === at.address)
+
 /** An interface's address with its prefix length, "192.168.1.1/24", from the host's masked network; null for one the host no
  * longer reads. */
 export function interfaceCidr(at: Pick<HostInterface, "address" | "prefix">): string | null {
@@ -188,7 +259,7 @@ export function interfaceCidr(at: Pick<HostInterface, "address" | "prefix">): st
  * "", while the host no longer has that address on that interface: another address on the same bridge stands apart from it. */
 export function interfaceChoices(host: readonly HostInterface[], chosen: { readonly name: string; readonly address: string }): HostInterface[] {
   if (chosen.name === "" || host.some((i) => interfaceKey(i) === interfaceKey(chosen))) return [...host]
-  return [...host, { name: chosen.name, address: chosen.address, prefix: "" }]
+  return [...host, { name: chosen.name, address: chosen.address, prefix: "", ipv6: false }]
 }
 
 /** The ports a listener takes connections on, which the daemon keeps clear of the system's, and those a forward sends to. */
@@ -209,11 +280,20 @@ export function usernameTrouble(username: string): "tooLong" | "bad" | null {
   return /[:\p{Cc}]/u.test(username) ? "bad" : null
 }
 
-/** The listeners on the board, oldest first, how many there are, and how many more the gateway takes. */
-export function listenerBoard(slots: readonly SlotView[]): { listeners: Listener[]; free: number } {
+/** The LAN's slots on the board, oldest first, how many of the places they share are used, and how many are free. */
+export function listenerBoard(slots: readonly SlotView[]): { listeners: Listener[]; smartDns: SmartDns[]; used: number; free: number } {
   const listeners = onBoard(slots.filter(isListener)) as Listener[]
-  return { listeners, free: Math.max(0, MAX_LISTENERS - listeners.length) }
+  const smartDns = onBoard(slots.filter(isSmartDns)) as SmartDns[]
+  const used = listeners.length + smartDns.length
+  return { listeners, smartDns, used, free: Math.max(0, MAX_LISTENERS - used) }
 }
+
+/** The DNS routing slot that holds a bridge, other than `except`: a bridge takes one, whichever of its addresses it was made at. */
+export const bridgeHolder = (slots: readonly SlotView[], bridge: string, except?: SlotId): SmartDns | undefined =>
+  slots.filter(isSmartDns).find((slot) => slot.id !== except && slot.ingress.interface === bridge)
+
+/** The LAN interfaces DNS routing can still take. */
+export const freeBridges = (slots: readonly SlotView[], host: readonly HostInterface[]): HostInterface[] => host.filter((at) => bridgeHolder(slots, at.name) === undefined)
 
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
 export type Box =
@@ -226,21 +306,27 @@ export type Box =
 export type Board = { boxes: Box[]; free: number; used: number; overflow: number }
 
 type Category = Ingress["kind"]
-const categories: Category[] = ["gateway", "vpnClient", "proxy", "forward"]
+const categories: Category[] = ["gateway", "vpnClient", "smartDns", "proxy", "forward"]
+
+/** The categories a tie would rather keep on one row, the most wanted first: any pair of a line will do. */
+const NEIGHBOURS: readonly (readonly [Category, Category])[][] = [[["gateway", "vpnClient"]], [["proxy", "forward"]], [["smartDns", "proxy"], ["smartDns", "forward"]]]
 
 /** Keep each category intact. A long list takes a full row and wraps within it.
- * With only four categories there are at most 15 ways to group them into rows.
+ * With only five categories there are at most 52 ways to group them into rows.
  * Fill earlier rows first. On a tie prefer Gateway with VPN Clients, then both
- * listeners together: that keeps short and tall tiles on their own lines. */
+ * listeners together, then DNS routing beside a listener: that keeps short and
+ * tall tiles on their own lines. */
 export function boardRows(columns: number, counts: Record<Category, number>): Category[][] {
   const blocks = categories.filter((kind) => counts[kind] > 0)
   const fits = (row: Category[]) => row.reduce((sum, kind) => sum + counts[kind], 0) <= columns
   const paired = (rows: Category[][], a: Category, b: Category) => rows.some((row) => row.includes(a) && row.includes(b))
   const better = (rows: Category[][], best: Category[][]) => {
     if (rows.length !== best.length) return rows.length < best.length
-    const clients = paired(rows, "gateway", "vpnClient")
-    if (clients !== paired(best, "gateway", "vpnClient")) return clients
-    return paired(rows, "proxy", "forward") && !paired(best, "proxy", "forward")
+    for (const kinds of NEIGHBOURS) {
+      const beside = kinds.some(([a, b]) => paired(rows, a, b))
+      if (beside !== kinds.some(([a, b]) => paired(best, a, b))) return beside
+    }
+    return false
   }
   let best = blocks.map((kind) => [kind])
   function place(index: number, rows: Category[][]) {
@@ -347,6 +433,10 @@ const NO_CLIENT_WORDS: Record<Exclude<SlotUnifi["client"], "present">, string> =
 
 export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, connecting = false): SlotDotLook {
   if (slot.unifi && slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
+  if (isSmartDns(slot)) {
+    const { tone, words } = smartDnsState(slot)
+    if (tone !== null) return { fill: tone === "bad" ? { kind: "status", status: "failed" } : { kind: "rated", rating: "unstable" }, words, pulse: false }
+  }
   const routes = routesOf(slot)
   const rules = routes.slice(1)
   const having = (list: readonly Route[], ...statuses: Route["status"][]) => list.filter((r) => statuses.includes(r.status)).length
@@ -392,9 +482,10 @@ export function outageOf(slot: SlotView): "offline" | "degraded" | null {
  * how many are offline, red, or else how many are degraded, amber, or nothing. */
 export function boardOutages(slots: readonly SlotView[]): { offline: SlotView[]; degraded: SlotView[]; trouble: { tone: "bad" | "warn"; words: string } | null } {
   const board = onBoard(ordinarySlots(slots))
-  /* A listener that takes no connections carries nothing, whatever its routes say. */
-  const offline = board.filter((s) => outageOf(s) === "offline" || listenerFault(s) !== null)
-  const degraded = board.filter((s) => outageOf(s) === "degraded" && listenerFault(s) === null)
+  /* A listener that takes no connections carries nothing, whatever its routes say, and neither does DNS routing that doesn't intercept. */
+  const shut = (s: SlotView) => listenerFault(s) !== null || (isSmartDns(s) && smartDnsState(s).tone === "bad")
+  const offline = board.filter((s) => outageOf(s) === "offline" || shut(s))
+  const degraded = board.filter((s) => outageOf(s) === "degraded" && !shut(s))
   const trouble = offline.length > 0 ? { tone: "bad" as const, words: t("slot.countOffline", { n: offline.length }) }
     : degraded.length > 0 ? { tone: "warn" as const, words: t("slot.countDegraded", { n: degraded.length }) } : null
   return { offline, degraded, trouble }
@@ -559,10 +650,10 @@ export function switchingTo(slot: Route, groups: Pick<GroupView, "id" | "name" |
 const namesTaken = (slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">) =>
   new Set([...slots.filter((slot) => slot.ingress.kind !== "gateway"), ...clients.foreign].map((client) => client.name.trim().toLowerCase()))
 
-/** What a new slot is called before it is named: a VPN Client, a proxy or a forward. It can reach UniFi, so it stays plain. */
-export type NameBase = "Client" | "Proxy" | "Forward"
+/** What a new slot is called before it is named: a VPN Client, a proxy, a forward or DNS routing. It can reach UniFi, so it stays plain. */
+export type NameBase = "Client" | "Proxy" | "Forward" | "DNS routing"
 
-/** A new slot's name: the lowest "Client N" (or "Proxy N", "Forward N") no slot or VPN Client on the board has. */
+/** A new slot's name: the lowest "Client N" (or "Proxy N", "Forward N", "DNS routing N") no slot or VPN Client on the board has. */
 export function nextSlotName(slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">, base: NameBase = "Client"): string {
   const taken = namesTaken(slots, clients)
   for (let n = 1; ; n++) if (!taken.has(`${base.toLowerCase()} ${n}`)) return `${base} ${n}`

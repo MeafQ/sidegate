@@ -1,6 +1,6 @@
 /* A stored slot's lines on its tile: its Exit with a timed switch's end, and its last line, what its default route or its VPN
  * Client says now, or a routed slot's summary that opens its routes. Every kind of slot draws them alike: a VPN Client, the Gateway
- * services exit and a LAN listener.
+ * services exit, a LAN listener and DNS routing.
  *
  * Slots: `SlotExit` [ExitMenu][timer]; `SlotState` [state words · fix]; `RoutedState` [rules · else Exit][state] ▾ → [route ›][rule rows].
  * Variant predicate: a VPN Client's trouble takes the last line before its route; a routed slot's line opens its routes.
@@ -29,7 +29,7 @@ import { useNow } from "@/lib/clock"
 import type { Exit, ServerView, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControls } from "@/lib/use-write"
 import { CLIENT_TROUBLES } from "@/lib/troubles"
-import { clientLine, drawnServer, exitWords, failedReason, lastKnown, ownerOf, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { clientLine, drawnServer, exitWords, failedReason, lastKnown, onlyRoutesOf, ownerOf, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The tile's last line, in the state `slotLine` names. What UniFi couldn't do stands in Trouble words, with its fix where the page
@@ -443,7 +443,7 @@ export function SlotExit({ slot, write, view, servers, list, exclude, quietTroub
       {gateway && write.tryExit && <TrialChoice gateway={gateway} exit={asked?.version === gateway.version && trialOffered(gateway) ? asked.exit : null} words={words} onTry={write.tryExit} onPermanent={write.pick} onClose={() => setAsked(null)} />}
       <ButtonGroup className="w-full min-w-0">
         <ExitMenu value={write.shown.exit} onChange={pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-          exclude={exclude} timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
+          exclude={exclude} onlyRoutes={onlyRoutesOf(slot)} timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
           label={t("delete.exitOf", { name: slot.name })} quietTrouble={quietTrouble} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>

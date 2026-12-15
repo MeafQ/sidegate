@@ -7,12 +7,12 @@ import { holdWords, time } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { useView } from "@/lib/queries"
 import type { Exit, GatewayEdit, HoldSeconds, ServerView, SlotEdit, SlotView, View } from "@/lib/schema"
-import { exitWords, gatewayOf, listenerWords, sameExit, type GatewayOn } from "@/lib/slots"
+import { exitWords, gatewayOf, ingressWords, sameExit, type GatewayOn } from "@/lib/slots"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer } from "@/lib/use-write"
 import type { PressHow, Refusal } from "@/lib/write"
 
 /** The reasons the daemon refuses a picked Exit for (`admitExit` in internal/daemon/commands.go): each is about the Exit, not the slot. */
-const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "routeGone", "builtInEmpty", "serverGone"])
+const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "routeGone", "builtInEmpty", "serverGone", "smartDnsRoute"])
 
 /** What a refusal of `exit` names when it is the Exit's own: the Exit and its page. Any other is about the slot. */
 export const refusedExit = (reason: string, exit: Exit, view: View | undefined, servers: Map<ServerView["id"], ServerView>) =>
@@ -46,7 +46,7 @@ function editWords(edit: GatewayEdit, slot: SlotView, words: (exit: Exit) => str
     case "setExit": return edit.duration === "always" ? words(edit.exit) : t("slots.forDuration", { exit: words(edit.exit), duration: holdWords(edit.duration.seconds) })
     case "keep": return t("delete.keepCurrent", { exit: words(slot.exit) })
     case "revertNow": return t("slots.backTo", { exit: words(slot.revert?.exit ?? slot.exit) })
-    case "setIngress": return listenerWords(edit.ingress)
+    case "setIngress": return ingressWords(edit.ingress)
     case "tryExit": return t("trial.forExit", { exit: words(edit.exit) })
   }
 }
