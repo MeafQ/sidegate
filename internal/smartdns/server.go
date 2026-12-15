@@ -31,7 +31,8 @@ type BlockEvent struct {
 	Slot     domain.SlotID
 	Bridge   string
 	ClientIP netip.Addr
-	Domain   string
+	Network  string // "dns", "tcp", or "udp"
+	Domain   string // DNS name for "dns", or host:port for "tcp"/"udp".
 	RuleID   domain.RuleID
 	At       time.Time
 }
@@ -157,7 +158,7 @@ func (s *Server) synthesize(bridge string, client netip.Addr, q query) []byte {
 	switch match.Action {
 	case ActionBlock:
 		if s.opts.OnBlock != nil {
-			s.opts.OnBlock(BlockEvent{policy.Slot, bridge, client, name, match.RuleID, time.Now()})
+			s.opts.OnBlock(BlockEvent{Slot: policy.Slot, Bridge: bridge, ClientIP: client, Network: "dns", Domain: name, RuleID: match.RuleID, At: time.Now()})
 		}
 		return q.negative(dnsmessage.RCodeNameError)
 	case ActionProxy:

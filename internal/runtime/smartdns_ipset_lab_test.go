@@ -153,7 +153,7 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 		l.peer.reset(t, blocked)
 		select {
 		case e := <-l.blocks:
-			if e.ClientIP.String() != client || e.Domain != blocked || e.RuleID != "block" || e.Bridge != "br20" || e.Slot != target.Slot.ID || e.At.IsZero() {
+			if e.ClientIP.String() != client || e.Network != "tcp" || e.Domain != blocked+":8443" || e.RuleID != "block" || e.Bridge != "br20" || e.Slot != target.Slot.ID || e.At.IsZero() {
 				t.Fatalf("block event %+v", e)
 			}
 		default:

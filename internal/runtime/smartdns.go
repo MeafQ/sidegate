@@ -611,8 +611,8 @@ func (w *Worker) bindSmartDNS(t SlotTarget, ipv6 bool) error {
 		opts.Pin = w.dns.pool.Pin
 	}
 	if hook := w.dns.options.OnSmartDNSBlock; hook != nil {
-		opts.OnBlock = func(client netip.Addr, dst netip.AddrPort, _ string, rule domain.RuleID) {
-			hook(smartdns.BlockEvent{Slot: id, Bridge: bridge, ClientIP: client, Domain: dst.Addr().String(), RuleID: rule, At: time.Now()})
+		opts.OnBlock = func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
+			hook(smartdns.BlockEvent{Slot: id, Bridge: bridge, ClientIP: client, Network: network, Domain: dst.String(), RuleID: rule, At: time.Now()})
 		}
 	}
 	relay, err := w.recording.lan.OpenSmartDNS(id, a, opts)
