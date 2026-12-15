@@ -33,7 +33,7 @@ const edits = (id) => requests("PUT", `api/slots/${id}`)
 const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(`${BASE}api/slots/`) && r.ifNoneMatch === "*")
 
 describe("LAN listeners", () => {
-  test("small categories share a row and shorter tiles keep their natural height", async () => {
+  test("small categories share a row and align panel and tile heights", async () => {
     seedListeners()
     const { page, close } = await open("")
     try {
@@ -53,7 +53,8 @@ describe("LAN listeners", () => {
         const exit = await box.getByRole("combobox").boundingBox()
         assert.ok(address.y + address.height <= exit.y, "the address comes before the exit")
       }
-      assert.ok(a.height < b.height, `client ${a.height}px, proxy ${b.height}px`)
+      assert.ok(Math.abs(a.height - b.height) <= 1, `client ${a.height}px, proxy ${b.height}px`)
+      assert.ok(Math.abs(b.height - forward.height) <= 1, `proxy ${b.height}px, forward ${forward.height}px`)
     } finally { await close() }
   })
 

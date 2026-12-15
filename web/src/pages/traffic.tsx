@@ -2,7 +2,7 @@
  * client across its connections, or a connection) and by a search; and Close connections, which closes live connections for what
  * the pick shows. The recording is this tab's alone and lives in the gateway's memory for ten minutes at most. Only a picked
  * connection is kept in the address; a client, what is searched, and every destination stay on the page. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefCallback } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ActivityIcon, BanIcon, ChevronDownIcon, GlobeIcon, InfoIcon, SquareIcon } from "lucide-react"
 import { Fact } from "@/components/card"
@@ -27,7 +27,7 @@ import { useKeptInAddress, useOpenedWith } from "@/lib/address"
 import { focusLost } from "@/lib/focus"
 import { count, counted, destinationHost, timeSeconds, transferSize } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { useWidthRem } from "@/lib/main-width"
+import { useMainWide } from "@/lib/main-width"
 import { stateRead, useServerIndex } from "@/lib/queries"
 import type { RecordingItem, RouteView, ServerView, SlotView, View } from "@/lib/schema"
 import { exitWords, ruleSummary, slotName } from "@/lib/slots"
@@ -45,9 +45,9 @@ const MAX_MS = 10 * 60_000
 const DEFAULT_SORT: SortState = { by: "lastSeen", dir: "desc" }
 const DEFAULT_DIR: Record<SortColumn, SortDir> = { source: "asc", destination: "asc", hits: "desc", lastSeen: "desc", transferred: "desc" }
 
-/** Widths of the table's own pane, in rem, from which each column stands on its own. */
-const WIDE = { hits: 23, transferred: 32, exit: 45, source: 59 } as const
-const PANE = "flex min-w-0 flex-col gap-2"
+/** Widths of `@container/main` (`[data-slot=main]`), in rem, from which each column stands on its own, immune to scrollbar-width flips. */
+const WIDE = { hits: 25, transferred: 34, exit: 48, source: 62 } as const
+const PANE = "flex min-w-0 flex-col gap-1.5"
 
 const keyOf = (item: Pick<RecordingItem, "slot" | "clientIP" | "network" | "destination">) => `${item.slot}/${item.clientIP}/${item.network}/${item.destination}`
 /** The LAN device a row came from as shown: the name UniFi lists, else its address, "" while unknown. */
@@ -283,13 +283,13 @@ function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView
       )}
       <TableCell className="align-middle whitespace-normal">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <div className="min-w-0 wrap-anywhere">
-            <bdi ref={field} dir="ltr" className="font-medium wrap-anywhere">{item.destination}</bdi>
-            <CopyIconButton text={item.destination} label={t("copy.label", { what: item.destination })} field={field} className="ml-1 align-middle" />
+          <div className="flex min-w-0 items-center gap-1">
+            <bdi ref={field} dir="ltr" title={item.destination} className="min-w-0 truncate font-medium">{item.destination}</bdi>
+            <CopyIconButton text={item.destination} label={t("copy.label", { what: item.destination })} field={field} />
           </div>
-          <Quiet className="wrap-anywhere">
+          <Quiet className="truncate">
             {transport}
-            {item.originalDestination && <> · <bdi dir="ltr" className="wrap-anywhere">{item.originalDestination}</bdi></>}
+            {item.originalDestination && <> · <bdi dir="ltr">{item.originalDestination}</bdi></>}
           </Quiet>
           {(foldSource || foldExit) && (
             <div className="flex min-w-0 flex-col items-start gap-1 pt-0.5">
@@ -368,10 +368,13 @@ function useTicking(on: boolean): number {
   return now
 }
 
-/** The columns the table's own pane has room for, and the ref that measures it. */
-function usePaneLayout(who: TrafficLayout["who"]): [RefCallback<HTMLDivElement>, TrafficLayout] {
-  const [pane, rem] = useWidthRem<HTMLDivElement>()
-  return [pane, { who, showSource: rem >= WIDE.source && who !== null, showExit: rem >= WIDE.exit, showHits: rem >= WIDE.hits, showTransferred: rem >= WIDE.transferred }]
+/** The columns `@container/main` has room for, measured outside `[data-scroller]` so scrollbars never flip columns. */
+function usePaneLayout(who: TrafficLayout["who"]): TrafficLayout {
+  const showHits = useMainWide(WIDE.hits)
+  const showTransferred = useMainWide(WIDE.transferred)
+  const showExit = useMainWide(WIDE.exit)
+  const showSource = useMainWide(WIDE.source) && who !== null
+  return { who, showSource, showExit, showHits, showTransferred }
 }
 
 function Traffic({ view }: { view: View }) {
@@ -405,7 +408,7 @@ function Traffic({ view }: { view: View }) {
   const who: TrafficLayout["who"] = pick.kind === "all" ? "source"
     : pick.kind === "client" ? "slot"
     : slots.get(pick.slot)?.ingress.kind === "gateway" ? null : "client"
-  const [pane, layout] = usePaneLayout(who)
+  const layout = usePaneLayout(who)
   const { showSource, showHits, showTransferred } = layout
 
   const sortVisible = (col: SortColumn) =>
@@ -482,7 +485,7 @@ function Traffic({ view }: { view: View }) {
   ].filter((note): note is string => typeof note === "string")
 
   return (
-    <>
+    <div className={PANE}>
       <Toolbar>
         <TrafficPicker pick={pick} census={census} slots={view.slots} servers={servers} recording={state === "recording"} onPick={setPick} className="max-w-full min-w-28 flex-[0_1_auto]" />
         <div className="flex min-w-0 flex-[2_1_15rem] flex-wrap items-center gap-2">
@@ -497,37 +500,33 @@ function Traffic({ view }: { view: View }) {
           </div>
         </div>
       </Toolbar>
-      <div ref={pane} className={PANE}>
-        {noAnswer && <NoAnswerRetry status={noAnswer.status} onRetry={() => recorder.press(noAnswer.press)} className="flex-wrap" />}
-        <div data-slot="traffic-meta" className="text-muted-foreground flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <span role="status" className="min-w-0 flex-1 tabular-nums">{meta}</span>
-          <Fact label={t("traffic.coverage")} lines={[{ words: t("traffic.factNew") }, { words: t("traffic.factMemory") }]} cue="box"
-            className="text-muted-foreground size-7 shrink-0 items-center justify-center">
-            <InfoIcon aria-hidden className="size-3.5" />
-          </Fact>
-        </div>
-        {notes?.map((note) => <ToneNote key={note} tone="warn">{note}</ToneNote>)}
-        {recording !== null && failure && <ReadFailed place="row" {...failure} />}
-        <TrafficTable layout={layout} sort={effectiveSort} onSort={toggleSort} line={tableLine}>
-          {tableBody}
-        </TrafficTable>
+      {noAnswer && <NoAnswerRetry status={noAnswer.status} onRetry={() => recorder.press(noAnswer.press)} className="flex-wrap" />}
+      <div data-slot="traffic-meta" className="text-muted-foreground flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span role="status" className="min-w-0 flex-1 tabular-nums">{meta}</span>
+        <Fact label={t("traffic.coverage")} lines={[{ words: t("traffic.factNew") }, { words: t("traffic.factMemory") }]} cue="box"
+          className="text-muted-foreground size-7 shrink-0 items-center justify-center">
+          <InfoIcon aria-hidden className="size-3.5" />
+        </Fact>
       </div>
-    </>
+      {notes?.map((note) => <ToneNote key={note} tone="warn">{note}</ToneNote>)}
+      {recording !== null && failure && <ReadFailed place="row" {...failure} />}
+      <TrafficTable layout={layout} sort={effectiveSort} onSort={toggleSort} line={tableLine}>
+        {tableBody}
+      </TrafficTable>
+    </div>
   )
 }
 
 const TrafficWaiting = () => {
-  const [pane, layout] = usePaneLayout("source")
+  const layout = usePaneLayout("source")
   return (
-    <>
+    <div className={PANE}>
       <Skeleton className="h-8 w-full max-w-xl rounded-md" />
-      <div ref={pane} className={PANE}>
-        <div className="min-h-7" />
-        <TrafficTable layout={layout} sort={DEFAULT_SORT} onSort={() => {}}>
-          <TrafficPendingRows layout={layout} />
-        </TrafficTable>
-      </div>
-    </>
+      <div className="min-h-7" />
+      <TrafficTable layout={layout} sort={DEFAULT_SORT} onSort={() => {}}>
+        <TrafficPendingRows layout={layout} />
+      </TrafficTable>
+    </div>
   )
 }
 

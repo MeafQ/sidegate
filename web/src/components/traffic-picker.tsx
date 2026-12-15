@@ -182,7 +182,10 @@ function PickList({ groups, recording, onPick }: { groups: readonly Group[]; rec
           if (searching) return null
           return (
             <CommandGroup key={group.key} heading={group.heading} data-group={group.key} forceMount>
-              <p data-slot="clients-hint" className="text-muted-foreground px-2 py-1 text-xs">{t(recording ? "traffic.pick.clientsWaiting" : "traffic.pick.clientsIdle")}</p>
+              <p data-slot="clients-hint" className="text-muted-foreground/75 flex items-center gap-2 px-2.5 py-1.5 text-xs pointer-coarse:text-sm">
+                <span aria-hidden className="flex h-[1.625em] w-4 shrink-0 items-center justify-center opacity-50">{DEVICE}</span>
+                <span>{t(recording ? "traffic.pick.clientsWaiting" : "traffic.pick.clientsIdle")}</span>
+              </p>
             </CommandGroup>
           )
         }

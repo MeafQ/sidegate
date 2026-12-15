@@ -156,7 +156,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
                 const used = row.reduce((sum, kind) => sum + Math.min(columns, counts[kind]), 0)
                 const missing = Math.max(0, columns - used)
                 return (
-                  <div key={row.join("-")} className="flex items-start gap-3">
+                  <div key={row.join("-")} className="flex items-stretch gap-3">
                     {row.map((kind) => {
                       const title = `connections-${kind}`
                       const span = Math.min(columns, counts[kind])
@@ -167,7 +167,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
                           data-slot="category-panel"
                           data-kind={kind}
                           style={{ flex: `${span} 1 ${(span - 1) * TILE_GAP_PX + PANEL_CHROME_PX}px` }}
-                          className="bg-muted/20 dark:bg-card/35 min-w-0 overflow-hidden rounded-xl border"
+                          className="bg-muted/20 dark:bg-card/35 flex min-w-0 flex-col overflow-hidden rounded-xl border"
                         >
                           <div className={cn("flex items-center gap-2 border-b px-3 py-2", style.bar)}>
                             <span className={cn("inline-flex size-5.5 shrink-0 items-center justify-center rounded-md", style.badge)}>
@@ -178,7 +178,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
                           <ul
                             aria-labelledby={title}
                             style={{ gridTemplateColumns: `repeat(${span}, minmax(0, 1fr))` }}
-                            className={cn("grid gap-2 p-2", kind === "vpnClient" ? "items-stretch" : "items-start")}
+                            className="grid flex-1 items-stretch gap-2 p-2"
                           >
                             {kind === "gateway" && gateway && <li className={BOARD_ITEM}><GatewayTile gateway={gateway} view={data} servers={servers} list={list} /></li>}
                             {kind === "vpnClient" && board.boxes.map((box) => box.kind === "slot"
