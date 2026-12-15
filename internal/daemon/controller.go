@@ -622,9 +622,10 @@ type controller struct {
 	clientTroubles map[domain.SlotID]ClientTrouble // From the last pass that read UniFi, by the slot each client serves or served.
 	key            unifiKey
 
-	hostname  string
-	lans      []LANView
-	lanReads  chan []LANView
+	hostname    string
+	lans        []LANView
+	lanNetworks map[string]string // Masked IPv4 subnet -> UniFi network name from the latest UniFi pass.
+	lanReads    chan []LANView
 	host      hostInspection      // The last read of the Gateway services exit's tiers and of unifi-core.
 	hostReads chan hostInspection // watchHost's reads.
 
@@ -1907,7 +1908,14 @@ func (c *controller) publish(now time.Time) {
 	}
 	view.Slots = c.slotViews(now, c.world)
 	c.app.dnsProbes.track(view.Slots)
-	view.Host = HostView{Hostname: c.hostname, Available: HostScopeDTO(c.host.available), OSStatus: c.host.osStatus(view.gatewayEnabled()), Interfaces: append([]LANView{}, c.lans...)}
+	ifaces := make([]LANView, len(c.lans))
+	copy(ifaces, c.lans)
+	for i := range ifaces {
+		if name := c.lanNetworks[ifaces[i].Prefix]; name != "" {
+			ifaces[i].Network = name
+		}
+	}
+	view.Host = HostView{Hostname: c.hostname, Available: HostScopeDTO(c.host.available), OSStatus: c.host.osStatus(view.gatewayEnabled()), Interfaces: ifaces}
 	names := sourceNames(c.state.sources, c.state.fetches)
 	for _, id := range slices.Sorted(mapKeys(c.state.sources)) {
 		source := c.state.sources[id]

@@ -163,7 +163,7 @@ func slotLabel(s daemon.SlotView) string {
 	case "gateway":
 		return "UniFi OS"
 	case "smartDns":
-		return plain(s.Name) + " · Smart DNS"
+		return plain(s.Name) + " · DNS routing"
 	case "forward":
 		return plain(s.Name) + " · Port forward"
 	case "proxy":

@@ -61,7 +61,7 @@ func wireRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.c.hostname = "gateway"
-	r.c.lans = []LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24", IPv6: true, LocalDomain: "house.test"}}
+	r.c.lans = []LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24", IPv6: true, Network: "Default", LocalDomain: "house.test"}}
 	r.c.host = hostInspection{hostUnits: hostUnits{available: domain.HostScope{Protect: true, Access: true}, core: true}, placed: true, loaded: true}
 	r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20), r.probe("d", domain.Failed, 0))
 	r.reportApplied("block")

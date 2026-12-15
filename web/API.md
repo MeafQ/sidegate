@@ -495,7 +495,7 @@ A server's `health` reads its record, which outlives restarts and refreshes: its
 
 ### LAN listeners
 
-`host.interfaces` lists each active bridge IPv4 address as `{ name, address, prefix, ipv6, localDomain? }`. `prefix` is its masked network. `ipv6` indicates a global or unique-local IPv6 address on the bridge. `localDomain` is UniFi's DNS suffix when available. A saved address stays selected if it disappears. The runtime reports `interface_down` until it returns. Only a VPN Client has a `unifi` field.
+`host.interfaces` lists each active bridge IPv4 address as `{ name, address, prefix, ipv6, network?, localDomain? }`. `prefix` is its masked network. `ipv6` indicates a global or unique-local IPv6 address on the bridge. `network` is UniFi's display name for that LAN (from UniFi's network inventory, falling back to `dnsmasq` DHCP fragments) when available. `localDomain` is UniFi's DNS suffix when available. A saved address stays selected if it disappears. The runtime reports `interface_down` until it returns. Only a VPN Client has a `unifi` field.
 
 | Create ingress | Required fields |
 |---|---|

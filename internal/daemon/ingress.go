@@ -32,15 +32,40 @@ type LANView struct {
 	Address     string `json:"address"`
 	Prefix      string `json:"prefix"`
 	IPv6        bool   `json:"ipv6"`
+	Network     string `json:"network,omitempty"`
 	LocalDomain string `json:"localDomain,omitempty"`
 }
 
-// UniFi's per-bridge suffixes are optional. A missing or unreadable
-// dnsmasq fragment must never hide an interface.
-func localDomains(dir string) map[string]string {
-	out := map[string]string{}
+// dnsmasqBridgeName extracts UniFi's fallback network label from a generated
+// fragment name such as "dhcp.dhcpServers-net_Default_br10_10-0-10-0-24.conf".
+func dnsmasqBridgeName(base string) (bridge, network string, ok bool) {
+	rest, ok := strings.CutPrefix(base, "dhcp.dhcpServers-net_")
+	if !ok {
+		return "", "", false
+	}
+	rest = strings.TrimSuffix(rest, ".conf")
+	parts := strings.Split(rest, "_")
+	for i := len(parts) - 1; i >= 1; i-- {
+		if domain.LANBridge(parts[i]) {
+			name := strings.TrimSpace(strings.Join(parts[:i], " "))
+			if name != "" {
+				return parts[i], name, true
+			}
+			break
+		}
+	}
+	return "", "", false
+}
+
+// UniFi's per-bridge metadata is optional. A missing or unreadable dnsmasq
+// fragment must never hide an interface.
+func dnsmasqMeta(dir string) (domains, networks map[string]string) {
+	domains, networks = map[string]string{}, map[string]string{}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.conf"))
 	for _, path := range files {
+		if bridge, network, ok := dnsmasqBridgeName(filepath.Base(path)); ok {
+			networks[bridge] = network
+		}
 		body, err := os.ReadFile(path)
 		if err != nil {
 			continue
@@ -52,11 +77,16 @@ func localDomains(dir string) map[string]string {
 			}
 			name, bridge, _ := strings.Cut(value, ",")
 			if name != "" && domain.LANBridge(bridge) {
-				out[bridge] = name
+				domains[bridge] = name
 			}
 		}
 	}
-	return out
+	return domains, networks
+}
+
+func localDomains(dir string) map[string]string {
+	domains, _ := dnsmasqMeta(dir)
+	return domains
 }
 
 func bridgeLAN(name, suffix string, addresses []net.Addr) []LANView {
@@ -107,7 +137,7 @@ func (c *controller) updateLAN(lans []LANView) {
 }
 
 func discoverLAN() []LANView {
-	domains := localDomains("/run/dnsmasq.dhcp.conf.d")
+	domains, networks := dnsmasqMeta("/run/dnsmasq.dhcp.conf.d")
 	out := []LANView{}
 	interfaces, _ := net.Interfaces()
 	for _, nic := range interfaces {
@@ -115,7 +145,11 @@ func discoverLAN() []LANView {
 			continue
 		}
 		addresses, _ := nic.Addrs()
-		out = append(out, bridgeLAN(nic.Name, domains[nic.Name], addresses)...)
+		rows := bridgeLAN(nic.Name, domains[nic.Name], addresses)
+		for i := range rows {
+			rows[i].Network = networks[nic.Name]
+		}
+		out = append(out, rows...)
 	}
 	slices.SortFunc(out, func(a, b LANView) int {
 		if a.Name != b.Name {

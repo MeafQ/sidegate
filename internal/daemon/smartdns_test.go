@@ -52,17 +52,20 @@ func TestSmartDNSDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, body := range map[string]string{
-		"a.conf": "#domain=wrong,br0\ndomain=localdomain,br0\ndomain=global\ndomain=other,eth0\n",
-		"b.conf": " domain=home.test,br10 \r\ndomain=bad,br0,br10",
-		"c.bak":  "domain=bad,br0",
+		"dhcp.dhcpServers-net_Management_br0_10-0-1-0-24.conf": "#domain=wrong,br0\ndomain=localdomain,br0\ndomain=global\ndomain=other,eth0\n",
+		"dhcp.dhcpServers-net_Home_LAN_br10_10-0-10-0-24.conf": " domain=home.test,br10 \r\ndomain=bad,br0,br10",
+		"c.bak":                                                "domain=bad,br0",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	suffix := localDomains(dir)
+	suffix, networks := dnsmasqMeta(dir)
 	if len(suffix) != 2 || suffix["br10"] != "home.test" || suffix["br0"] != "localdomain" {
 		t.Fatal(suffix)
+	}
+	if len(networks) != 2 || networks["br0"] != "Management" || networks["br10"] != "Home LAN" {
+		t.Fatal(networks)
 	}
 	for addr, want := range map[string]bool{"fd10::1": true, "2001:db8::1": true, "fe80::1": false, "::1": false, "ff02::1": false} {
 		lan := bridgeLAN("br10", suffix["br10"], []net.Addr{
@@ -72,6 +75,17 @@ func TestSmartDNSDiscovery(t *testing.T) {
 		if len(lan) != 1 || lan[0].IPv6 != want || lan[0].LocalDomain != "home.test" || lan[0].Prefix != "10.0.10.0/24" {
 			t.Fatalf("%s: %+v", addr, lan)
 		}
+	}
+	r := newSmartRig(t)
+	r.c.lans[0].Network = "Fallback"
+	r.c.publish(r.clock)
+	if got := r.app.Snapshot().Host.Interfaces[0].Network; got != "Fallback" {
+		t.Fatalf("fallback network = %q", got)
+	}
+	r.c.lanNetworks = map[string]string{r.c.lans[0].Prefix: "Office VLAN"}
+	r.c.publish(r.clock)
+	if got := r.app.Snapshot().Host.Interfaces[0].Network; got != "Office VLAN" {
+		t.Fatalf("unifi override network = %q", got)
 	}
 }
 

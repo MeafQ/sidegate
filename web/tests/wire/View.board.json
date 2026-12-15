@@ -439,6 +439,7 @@
         "address": "192.168.1.1",
         "prefix": "192.168.1.0/24",
         "ipv6": true,
+        "network": "Default",
         "localDomain": "house.test"
       }
     ]

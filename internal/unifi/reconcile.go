@@ -142,6 +142,26 @@ type Inventory struct {
 	// The names no slot can take, sorted: every network's that isn't ours, LANs, VLANs and the owner's VPN
 	// Clients alike.
 	TakenNames []string
+	// Non-VPN-Client UniFi networks by masked IPv4 subnet (e.g. "10.0.10.0/24" -> "Default").
+	LANNetworks map[string]string
+}
+
+func lanNetworks(nets []network) map[string]string {
+	var out map[string]string
+	for _, n := range nets {
+		if n.Purpose == purposeVPNClient || strings.TrimSpace(n.Name) == "" || n.Subnet == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(n.Subnet)
+		if err != nil || !p.Addr().Is4() {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[p.Masked().String()] = strings.TrimSpace(n.Name)
+	}
+	return out
 }
 
 // Routed says whether a route targets client id. A pass lists every VPN Client UniFi holds, ours and
@@ -367,6 +387,7 @@ func (c *Client) Inspect(ctx context.Context) (Inventory, error) {
 		inv.Owned = append(inv.Owned, Owned{NetworkID: domain.NetworkID(n.ID), Slot: s, Name: n.Name, Enabled: n.Enabled})
 	}
 	slices.Sort(inv.TakenNames)
+	inv.LANNetworks = lanNetworks(nets)
 	return inv, c.readRoutes(ctx, &inv)
 }
 
@@ -406,7 +427,7 @@ func (c *Client) Reconcile(ctx context.Context, wants []Want) (Report, error) {
 	}
 	p := decide(nets, wants)
 	var report Report
-	inv := Inventory{Clients: p.clients, TakenNames: p.taken}
+	inv := Inventory{Clients: p.clients, TakenNames: p.taken, LANNetworks: lanNetworks(nets)}
 	for _, n := range p.foreign {
 		inv.Foreign = append(inv.Foreign, n.foreign())
 	}

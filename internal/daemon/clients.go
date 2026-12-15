@@ -402,6 +402,7 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) error {
 		taken[nameKey(name)] = struct{}{}
 	}
 	c.takenNames = taken
+	c.lanNetworks = r.Report.Inventory.LANNetworks
 	c.owned, c.clientTroubles, c.foreign, c.clientsKnown = owned, troubles, r.Report.Inventory.Foreign, true
 	c.publish(c.now())
 	return nil

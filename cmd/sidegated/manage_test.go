@@ -170,7 +170,7 @@ func TestSmartDNSMenuAndStatus(t *testing.T) {
 		{ID: "blocked", Name: "Blocked", Default: daemon.ExitDTO{Kind: "block"}, Rules: mixed},
 		{ID: "ok", Revision: 7, Name: "Mixed", Default: direct, Rules: mixed},
 	}
-	if got := slotLabel(s); got != "Home · Smart DNS" {
+	if got := slotLabel(s); got != "Home · DNS routing" {
 		t.Fatal(got)
 	}
 	for _, servers := range []bool{false, true} {
