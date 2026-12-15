@@ -20,7 +20,7 @@ import { useNow } from "@/lib/clock"
 import { ago, count } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
 import { MAX_NAME_LENGTH, type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
-import { bridgeHolder, freeBridges, ingressWords, interfaceChoices, interfaceKey, isExposure, isInert, isNameTaken, isSmartDns, nextSlotName, readAllow, slotDefaultExit, smartDnsState, smartDnsWarnings, type SmartDns, type SmartDnsWarning } from "@/lib/slots"
+import { bridgeHolder, failedReason, freeBridges, ingressWords, interfaceChoices, interfaceKey, isExposure, isInert, isNameTaken, isSmartDns, nextSlotName, readAllow, slotDefaultExit, smartDnsState, smartDnsWarnings, type SmartDns, type SmartDnsWarning } from "@/lib/slots"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
@@ -231,9 +231,10 @@ function LiveStatus({ slot, edited }: { slot: SmartDns; edited: boolean }) {
   const title = useId()
   const dns = slot.smartDns
   const state = smartDnsState(slot)
-  const tone = state.tone === "bad" ? "bad" : dns.proxyReady ? null : "warn"
+  const failed = state.tone === "bad" || slot.status === "failed"
+  const tone = failed ? "bad" : dns.proxyReady ? null : "warn"
   const inert = isInert(slot)
-  const words = tone === "bad" || inert ? state.words : t(dns.proxyReady ? "smartDns.state.ready" : "smartDns.state.proxyWaiting")
+  const words = state.tone === "bad" ? state.words : slot.status === "failed" ? failedReason(slot) : inert ? state.words : t(dns.proxyReady ? "smartDns.state.ready" : "smartDns.state.proxyWaiting")
   const notes = smartDnsWarnings(slot).flatMap((warning) => { const note = NOTES[warning]; return note ? [{ warning, words: note() }] : [] })
   const lost = check.phase === "failed" && unanswered(check.error)
   return (

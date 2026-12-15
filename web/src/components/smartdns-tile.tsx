@@ -37,7 +37,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const limits = [
     ingress.allow.length > 0 ? tp("smartDns.allowed", ingress.allow.length) : null,
     /* With no IPv6 DNS redirected, all it takes is IPv4. */
-    dns.ipv6Blocked ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
+    dns.ipv6Bridge && dns.ipv6Blocked ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
   ].filter((words) => words !== null).join(" · ")
   const open = () => { if (write.out === null) onSettings() }
   return (

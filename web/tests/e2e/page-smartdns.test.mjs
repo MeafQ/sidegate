@@ -308,6 +308,8 @@ describe("Network routing", () => {
       daemon.changeSmartDns("dns", { ipv6Nat: false })
       await shows("IPv6 blocked", "ipv6Nat", "its DNS alone")
       await card.getByText("IPv6 DNS bypass", { exact: true }).waitFor()
+      daemon.changeSmartDns("dns", { ipv6Bridge: false })
+      await shows(null, null, "an IPv4-only VLAN shows no IPv6 badge")
     } finally { await close() }
   })
 
@@ -316,7 +318,7 @@ describe("Network routing", () => {
     ["Block", BLOCK, "Routing active · Proxy ready", "Public IPv4 traffic takes the exit, and DNS isn’t intercepted.", []],
     ["a route of IPs over a server", on("rest"), "Routing active · Proxy ready", "Public IPv4 traffic takes the exit, and DNS isn’t intercepted.", []],
     ["a route of IPs over Direct", on("ranges"), "Routing active · Proxy ready", "This route matches IPs only, so DNS isn’t intercepted.", ["IP rules match IPv4 only. IPv6 stays Direct."]],
-    ["Direct", DIRECT, "Direct — traffic stays on UniFi.", null, []],
+    ["Direct", DIRECT, "Direct — traffic stays on UniFi", null, []],
   ]) {
     test(`on ${name} its settings say what it takes, with no DNS to check`, async () => {
       seedOne({ exit })
@@ -334,6 +336,10 @@ describe("Network routing", () => {
         await allowOf(dialog).fill("192.168.1.0/25")
         const passes = exit.kind !== "direct" && exit.route !== "ranges"
         assert.equal(await dialog.locator("[data-slot=ipv6-allow-note]").count(), passes ? 1 : 0, "IPv6 gets past an allow list only where it would be taken")
+        if (exit === AMS) {
+          daemon.changeSlot("dns", { status: "failed", downReason: "confirmedDead" })
+          await until(async () => (await live.locator("[data-slot=smartdns-status]").getAttribute("data-tone")) === "bad", "an offline default turns Live status red")
+        }
       } finally { await close() }
     })
   }
@@ -508,7 +514,7 @@ describe("Network routing", () => {
       await page.locator("[data-slot=smartdns-settings]").click()
       assert.equal(await words(dialog.locator("[data-slot=smartdns-ip-only]")), "Публичный трафик IPv4 идёт через выход, DNS не перехватывается.")
       daemon.changeSlot("dns", { exit: DIRECT, status: "direct" })
-      await dialog.getByText("Напрямую — трафик остаётся на UniFi.", { exact: true }).waitFor()
+      await dialog.getByText("Напрямую — трафик остаётся на UniFi", { exact: true }).waitFor()
     } finally { await close() }
   })
 

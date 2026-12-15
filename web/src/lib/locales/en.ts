@@ -1167,7 +1167,7 @@ export const en = {
   "smartDns.limits": "TCP and UDP follow the exit; QUIC falls back to TCP. Local networks stay on UniFi. Proxied traffic ends at the gateway, past UniFi’s Device Pause and IDS. Cached Direct DNS answers can delay rule changes for up to 5 min.",
   "smartDns.deleteDesc": "Stops Network routing on {bridge}. Its traffic goes back to UniFi.",
   "smartDns.state.ready": "Routing active · Proxy ready",
-  "smartDns.state.inert": "Direct — traffic stays on UniFi.",
+  "smartDns.state.inert": "Direct — traffic stays on UniFi",
   "smartDns.state.proxyWaiting": "Routing active · Proxy waiting",
   "smartDns.state.down": "Routing not active",
   "smartDns.fault.overlap": "Reserved addresses in use",

@@ -1168,7 +1168,7 @@ export const ru = {
   "smartDns.limits": "TCP и UDP идут через выход, QUIC переходит на TCP. Локальные сети остаются на UniFi. Трафик через прокси завершается на шлюзе, минуя паузу устройств и IDS в UniFi. Из-за кэша прямых DNS-ответов правки правил могут вступать в силу до 5 мин.",
   "smartDns.deleteDesc": "Остановит сетевую маршрутизацию на {bridge}. Трафик снова пойдёт через UniFi.",
   "smartDns.state.ready": "Работает · Прокси готов",
-  "smartDns.state.inert": "Напрямую — трафик остаётся на UniFi.",
+  "smartDns.state.inert": "Напрямую — трафик остаётся на UniFi",
   "smartDns.state.proxyWaiting": "Работает · Прокси ожидает",
   "smartDns.state.down": "Не работает",
   "smartDns.fault.overlap": "Служебные адреса уже заняты",

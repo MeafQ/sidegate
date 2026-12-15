@@ -1006,7 +1006,7 @@ describe("Network routing", () => {
     const direct = of(sample<SmartDns>("SlotView.smartDnsDirect"))
     for (const slot of [direct({}), direct({ ipv6Nat: false, contentFiltering: true }, ["10.0.0.0/8"])]) {
       assert.equal(isInert(slot), true)
-      assert.deepEqual([smartDnsState(slot), smartDnsWarnings(slot)], [{ tone: null, words: "Direct — traffic stays on UniFi." }, []])
+      assert.deepEqual([smartDnsState(slot), smartDnsWarnings(slot)], [{ tone: null, words: "Direct — traffic stays on UniFi" }, []])
       assert.deepEqual(slotDot(slot, new Map()).fill, { kind: "status", status: "direct" })
     }
     assert.equal(smartDnsState(direct({ dnsReady: false, proxyReady: false })).tone, "bad", "what it had is still on")
