@@ -2,6 +2,7 @@ package ingress
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -54,11 +55,10 @@ var smartUDPBudget = make(chan struct{}, 512)
 // get an immediate reset for destinations that cannot be served.
 type SmartDNSListener struct {
 	*Listener
-	opts   SmartDNSOptions
-	policy atomic.Pointer[smartDNSAdmission]
-	// The listener lock guards both maps and each socket's reference count.
-	sessions map[smartUDPKey]*smartUDPFlow
-	replies  map[netip.AddrPort]*udpReply
+	opts     SmartDNSOptions
+	policy   atomic.Pointer[smartDNSAdmission]
+	sessions map[smartUDPKey]*smartUDPFlow // Guarded by the listener lock.
+	reply    replySender
 	blocks   udpBlocks // Only the UDP receive loop reports UDP blocks.
 }
 
@@ -98,6 +98,15 @@ func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, opts 
 		tcp.Close()
 		return nil, err
 	}
+	var reply replySender
+	if h.reply != nil { // TCP-only test hosts have no transparent UDP path.
+		reply, err = h.reply(in.Interface, link.index, opts.Mark)
+		if err != nil {
+			udp.Close()
+			tcp.Close()
+			return nil, fmt.Errorf("ingress: UDP replies on %s: %w", in.Interface, err)
+		}
+	}
 	if opts.IsFakeIP == nil {
 		opts.IsFakeIP = smartdns.ReservedPrefix.Contains
 	}
@@ -116,8 +125,10 @@ func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, opts 
 	l := &Listener{slot: slot, events: e, in: in, link: link, h: h, tcp: tcp, udp: udp,
 		open: map[io.Closer]*session{}, sem: opts.GlobalConnLimit}
 	l.ctx, l.cancel = context.WithCancel(context.Background())
-	s := &SmartDNSListener{Listener: l, opts: opts, sessions: make(map[smartUDPKey]*smartUDPFlow), replies: make(map[netip.AddrPort]*udpReply)}
-	l.spawn(s.receiveUDP)
+	s := &SmartDNSListener{Listener: l, opts: opts, sessions: make(map[smartUDPKey]*smartUDPFlow), reply: reply}
+	if reply != nil {
+		l.spawn(s.receiveUDP)
+	}
 	l.spawn(func() { l.acceptLoop(s.serve) })
 	return s, nil
 }
@@ -223,6 +234,39 @@ func (l *SmartDNSListener) dialTarget(s *session, network string, t smartTarget)
 // or split even though a VLESS length field can describe them.
 const MaxUDPPayload = 8192 - 666
 
+// udpPacket writes an RFC 768 datagram into scratch space for a bounded
+// Smart DNS reply. The IPv4 pseudo-header contributes only to the checksum.
+func udpPacket(buf []byte, src, dst netip.AddrPort, payload []byte) []byte {
+	packet := buf[:8+len(payload)]
+	binary.BigEndian.PutUint16(packet, src.Port())
+	binary.BigEndian.PutUint16(packet[2:], dst.Port())
+	binary.BigEndian.PutUint16(packet[4:], uint16(len(packet)))
+	binary.BigEndian.PutUint16(packet[6:], 0)
+	copy(packet[8:], payload)
+
+	sum := uint32(syscall.IPPROTO_UDP + len(packet))
+	for _, ip := range [2][4]byte{src.Addr().As4(), dst.Addr().As4()} {
+		sum += uint32(binary.BigEndian.Uint16(ip[:])) + uint32(binary.BigEndian.Uint16(ip[2:]))
+	}
+	b := packet
+	for len(b) >= 2 {
+		sum += uint32(binary.BigEndian.Uint16(b))
+		b = b[2:]
+	}
+	if len(b) != 0 {
+		sum += uint32(b[0]) << 8
+	}
+	for sum > 0xffff {
+		sum = sum>>16 + sum&0xffff
+	}
+	checksum := ^uint16(sum)
+	if checksum == 0 {
+		checksum = 0xffff // Zero on the wire means no checksum.
+	}
+	binary.BigEndian.PutUint16(packet[6:], checksum)
+	return packet
+}
+
 type smartUDPKey struct {
 	client, dst netip.AddrPort
 }
@@ -257,6 +301,8 @@ func (b *udpBlocks) admit(peer netip.Addr, dst netip.AddrPort, now time.Time) bo
 }
 
 func (l *SmartDNSListener) receiveUDP() {
+	// Listener.Close closes the receive socket and joins this loop.
+	defer l.reply.Close()
 	var buf [MaxUDPPayload + 1]byte
 	var oob [128]byte
 	for {
@@ -280,48 +326,64 @@ func (l *SmartDNSListener) receiveUDP() {
 	}
 }
 
-type udpReply struct {
-	*net.UDPConn
-	refs int
-}
-
 type smartUDPFlow struct {
 	l      *SmartDNSListener
 	key    smartUDPKey
 	owner  *session
 	target smartTarget
-	reply  *udpReply
 	queue  chan *[]byte
 	once   sync.Once
+
+	up       net.Conn // Published to eviction by answered.
+	answered atomic.Bool
+	last     atomic.Int64
+}
+
+type udpClient struct {
+	budget chan struct{}
+	peer   netip.Addr
 }
 
 var smartUDPClients = struct {
 	sync.Mutex
-	count map[netip.Addr]int
-}{count: make(map[netip.Addr]int)}
+	count map[udpClient]int
+}{count: make(map[udpClient]int)}
 
-func (l *SmartDNSListener) takeUDP(peer netip.Addr) bool {
+// With the listener locked, reserve a new slot or transfer one from this
+// client's least recently active answered flow on the same bridge.
+func (l *SmartDNSListener) takeUDP(peer netip.Addr) (*smartUDPFlow, bool) {
+	client := udpClient{l.opts.GlobalUDPLimit, peer.Unmap()}
 	smartUDPClients.Lock()
 	defer smartUDPClients.Unlock()
-	if smartUDPClients.count[peer] >= 64 {
-		return false
+	if smartUDPClients.count[client] >= 64 {
+		var oldest *smartUDPFlow
+		var last int64
+		for _, f := range l.sessions {
+			if f.owner.peer == client.peer && f.answered.Load() {
+				if at := f.last.Load(); oldest == nil || at < last {
+					oldest, last = f, at
+				}
+			}
+		}
+		return oldest, oldest != nil
 	}
 	select {
-	case l.opts.GlobalUDPLimit <- struct{}{}:
-		smartUDPClients.count[peer]++
-		return true
+	case client.budget <- struct{}{}:
+		smartUDPClients.count[client]++
+		return nil, true
 	default:
-		return false
+		return nil, false
 	}
 }
 
 func (l *SmartDNSListener) returnUDP(peer netip.Addr) {
+	client := udpClient{l.opts.GlobalUDPLimit, peer.Unmap()}
 	smartUDPClients.Lock()
 	defer smartUDPClients.Unlock()
-	<-l.opts.GlobalUDPLimit
-	smartUDPClients.count[peer]--
-	if smartUDPClients.count[peer] == 0 {
-		delete(smartUDPClients.count, peer)
+	<-client.budget
+	smartUDPClients.count[client]--
+	if smartUDPClients.count[client] == 0 {
+		delete(smartUDPClients.count, client)
 	}
 }
 
@@ -355,27 +417,27 @@ func (l *SmartDNSListener) sendUDP(client, dst netip.AddrPort, payload []byte) {
 func (l *SmartDNSListener) startUDP(key smartUDPKey, p *smartDNSAdmission, target smartTarget, payload []byte) bool {
 	l.mu.Lock()
 	peer := key.client.Addr()
-	if l.closed || l.policy.Load() != p || !l.takeUDP(peer) {
+	if l.closed || l.policy.Load() != p {
 		l.mu.Unlock()
 		return false
 	}
-	reply := l.replies[key.dst]
-	if reply == nil {
-		c, err := l.h.reply(l.in.Interface, l.opts.Mark, key.dst)
-		if err != nil {
-			l.returnUDP(peer)
-			l.mu.Unlock()
-			return false
-		}
-		reply = &udpReply{UDPConn: c}
-		l.replies[key.dst] = reply
+	evicted, ok := l.takeUDP(peer)
+	if !ok {
+		l.mu.Unlock()
+		return false
 	}
-	reply.refs++
-	f := &smartUDPFlow{l: l, key: key, target: target, reply: reply, queue: make(chan *[]byte, 16)}
+	if evicted != nil {
+		evicted.detachLocked()
+	}
+	f := &smartUDPFlow{l: l, key: key, target: target, queue: make(chan *[]byte, 16)}
 	f.owner = l.newSession(peer, f)
 	l.sessions[key], l.open[f] = f, f.owner
 	queued := f.enqueueLocked(payload)
 	l.mu.Unlock()
+	if evicted != nil {
+		evicted.up.Close() // Unblock a pending write as well as the reader.
+		evicted.Close()
+	}
 	if !queued || !l.spawn(f.run) {
 		f.Close()
 	}
@@ -424,21 +486,23 @@ func (f *smartUDPFlow) Close() error {
 func (f *smartUDPFlow) stop() {
 	l := f.l
 	l.mu.Lock()
-	delete(l.sessions, f.key)
-	delete(l.open, f)
+	// An eviction already detached the flow and transferred its budget.
+	if l.sessions[f.key] == f {
+		f.detachLocked()
+		l.returnUDP(f.owner.peer)
+	}
+	l.mu.Unlock()
+	f.target.release()
+}
+
+func (f *smartUDPFlow) detachLocked() {
+	delete(f.l.sessions, f.key)
+	delete(f.l.open, f)
 	f.owner.cancel()
 	close(f.queue)
 	for b := range f.queue {
 		f.recycle(b)
 	}
-	f.reply.refs--
-	if f.reply.refs == 0 {
-		delete(l.replies, f.key.dst)
-		f.reply.Close()
-	}
-	l.returnUDP(f.owner.peer)
-	l.mu.Unlock()
-	f.target.release()
 }
 
 func (f *smartUDPFlow) run() {
@@ -447,19 +511,25 @@ func (f *smartUDPFlow) run() {
 	if err != nil {
 		return
 	}
+	f.up = up
 	lim := f.l.h.lim
-	// One deadline covers a stalled write as well as a silent reader.
+	// The first deadline is absolute, even if the client keeps sending.
+	// After a reply, either direction refreshes the shared I/O deadline.
+	up.SetDeadline(time.Now().Add(lim.smartUnanswered))
 	var mu sync.Mutex
-	idle := lim.smartUnanswered
 	touch := func(reply bool) {
+		if !reply && !f.answered.Load() {
+			return
+		}
 		mu.Lock()
 		defer mu.Unlock()
+		now := time.Now()
+		f.last.Store(now.UnixNano())
 		if reply {
-			idle = lim.smartActive
+			f.answered.Store(true)
 		}
-		up.SetDeadline(time.Now().Add(idle))
+		up.SetDeadline(now.Add(lim.smartActive))
 	}
-	touch(false)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -472,7 +542,11 @@ func (f *smartUDPFlow) run() {
 			}
 			if n <= MaxUDPPayload {
 				touch(true)
-				if _, err := f.reply.WriteToUDPAddrPort(buf[:n], f.key.client); err != nil {
+				if err := f.l.reply.Send(f.key.dst, f.key.client, buf[:n]); err != nil {
+					if errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.EAGAIN) ||
+						errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EINTR) {
+						continue
+					}
 					return
 				}
 			}

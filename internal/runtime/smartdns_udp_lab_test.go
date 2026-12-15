@@ -146,24 +146,41 @@ func udpConntrack(t *testing.T, client *net.UDPConn, direct string, relayed ...s
 	}
 }
 
-func replySockets(t *testing.T, dst string, want int) {
+// /proc/net/raw shows the IPv4 protocol in the port field. The bridge
+// sender must stay unbound, with no queued copies of intercepted traffic.
+func rawReplySockets(t *testing.T, want int) {
 	t.Helper()
-	dump := labCommand(t, "ss", "-H4uan")
-	ip, port, err := net.SplitHostPort(dst)
+	dump, err := os.ReadFile("/proc/net/raw")
 	labCheck(t, err)
 	count := 0
-	for line := range strings.SplitSeq(dump, "\n") {
+	for line := range strings.SplitSeq(string(dump), "\n") {
 		fields := strings.Fields(line)
-		if len(fields) < 5 || strings.Replace(fields[3], "%br20", "", 1) != dst {
+		if len(fields) < 5 || !strings.HasSuffix(fields[1], ":0011") {
 			continue
 		}
-		if fields[0] != "UNCONN" || fields[3] != ip+"%br20:"+port || fields[4] != "0.0.0.0:*" {
-			t.Fatalf("wrong transparent socket: %s", line)
+		if fields[1] != "00000000:0011" || fields[2] != "00000000:0000" || !strings.HasSuffix(fields[4], ":00000000") {
+			t.Fatalf("unexpected raw UDP socket: %s", line)
 		}
 		count++
 	}
 	if count != want {
-		t.Fatalf("expected %d sockets for %s, got %d\n%s", want, dst, count, dump)
+		t.Fatalf("expected %d raw UDP sockets, got %d\n%s", want, count, dump)
+	}
+}
+
+func gatewayWildcard(t *testing.T, port string) {
+	t.Helper()
+	c := labUDP(t, "0.0.0.0:"+port)
+	raw, err := c.SyscallConn()
+	labCheck(t, err)
+	var reuse int
+	var optErr error
+	labCheck(t, raw.Control(func(fd uintptr) {
+		reuse, optErr = syscall.GetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR)
+	}))
+	labCheck(t, optErr)
+	if reuse != 0 {
+		t.Fatalf("wildcard %s has SO_REUSEADDR", c.LocalAddr())
 	}
 }
 
@@ -191,6 +208,8 @@ func TestSmartDNSUDPLive(t *testing.T) {
 			labUDP(t, ip+":443")
 		}
 		servers["voice"] = labUDP(t, wan4+":50005")
+		servers["51999"] = labUDP(t, first+":51999")
+		servers["51998"] = labUDP(t, first+":51998")
 		for i, source := range []string{wan4, exit2} {
 			startXray(t, obj{
 				"inbounds": []obj{{"listen": wan4, "port": exitPort + i, "protocol": "vless",
@@ -225,6 +244,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 	core := l.startCore(t, &plan)
 	relay := w.dns.bound[target.Slot.ID].relay
 	c := l.udpClient(t, peer1)
+	rawReplySockets(t, 1)
 	fake := l.peer.resolver(t, "udp", resolver4).fake(t, "voice.example")
 	voice := fake + ":50005"
 	for _, data := range [][]byte{[]byte("first"), bytes.Repeat([]byte{0x33}, ingress.MaxUDPPayload), []byte("last")} {
@@ -232,7 +252,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 	}
 	udpSend(t, c, voice, make([]byte, ingress.MaxUDPPayload+1))
 	udpSilent(t, servers["voice"])
-	replySockets(t, voice, 1)
+	rawReplySockets(t, 1)
 	if flows := relay.Flows(); len(flows) != 1 || flows[0].Network != "udp" || flows[0].Destination != "voice.example:50005" ||
 		flows[0].Up != ingress.MaxUDPPayload+9 || flows[0].Down != flows[0].Up {
 		t.Fatalf("voice flow %+v", flows)
@@ -258,7 +278,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 		t.Fatal("failed to close voice")
 	}
 	collide("probe139900.example", false)
-	replySockets(t, voice, 0)
+	rawReplySockets(t, 1)
 	t.Logf("voice.example at %s echoed through %d bytes, pinned until CloseSessions", voice, ingress.MaxUDPPayload)
 
 	for i := range 3 {
@@ -295,19 +315,63 @@ func TestSmartDNSUDPLive(t *testing.T) {
 			udpExpect(t, client, shared, []byte(msg))
 		}
 	}
-	replySockets(t, shared, 1)
+	rawReplySockets(t, 1)
 	udpConntrack(t, other, "", shared)
 	if relay.CloseClient(netip.MustParseAddr(peer1)) != 2 {
 		t.Fatal("first client's sessions not isolated")
 	}
-	replySockets(t, shared, 1)
-	replySockets(t, second+":5353", 0)
+	rawReplySockets(t, 1)
 	udpExchange(t, other, servers[first], shared, wan4, []byte("survivor"))
 	if relay.CloseSessions() != 1 {
 		t.Fatal("second client's session missing")
 	}
-	replySockets(t, shared, 0)
-	t.Log("two br20 clients shared one unconnected reply socket, no relay conntrack in either direction")
+	t.Log("two br20 clients shared one raw sender, no relay conntrack in either direction")
+
+	t.Run("gateway_binds_first", func(t *testing.T) {
+		defer relay.CloseSessions()
+		gatewayWildcard(t, "51999")
+		udpExchange(t, c, servers["51999"], first+":51999", wan4, []byte("port occupied"))
+	})
+	t.Run("relay_opens_first", func(t *testing.T) {
+		defer relay.CloseSessions()
+		dst := first + ":51998"
+		udpExchange(t, c, servers["51998"], dst, wan4, []byte("before bind"))
+		flows := relay.Flows()
+		if len(flows) != 1 || flows[0].Destination != dst {
+			t.Fatalf("expected live relay to %s, got %+v", dst, flows)
+		}
+		gatewayWildcard(t, "51998")
+		udpExchange(t, c, servers["51998"], dst, wan4, []byte("after bind"))
+		if after := relay.Flows(); len(after) != 1 || after[0].ID != flows[0].ID {
+			t.Fatalf("gateway bind interrupted relay: %+v", after)
+		}
+	})
+	t.Run("fragmented_reply", func(t *testing.T) {
+		defer relay.CloseSessions()
+		bridge, err := net.InterfaceByName("br20")
+		labCheck(t, err)
+		if bridge.MTU != 1500 {
+			t.Fatalf("expected br20 MTU 1500, got %d", bridge.MTU)
+		}
+		data := bytes.Repeat([]byte("0123456789"), 300)
+		udpExchange(t, c, servers[first], shared, wan4, data)
+	})
+	t.Run("100_client_ports", func(t *testing.T) {
+		// Keep sockets open so the kernel cannot reuse a source port.
+		var clients [100]*net.UDPConn
+		l.peer.enter(t, func() {
+			for i := range clients {
+				clients[i] = labUDP(t, peer1+":0")
+			}
+		})
+		for i, client := range clients {
+			udpExchange(t, client, servers[first], shared, wan4, []byte(fmt.Sprintf("query-%d", i)))
+		}
+		rawReplySockets(t, 1)
+		if n := relay.CloseSessions(); n != 64 {
+			t.Fatalf("after 100 answered queries, %d sessions remain", n)
+		}
+	})
 
 	report, err := w.pass(t.Context(), &plan)
 	labCheck(t, err)
@@ -337,6 +401,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 	labCheck(t, core.Kill())
 	t.Setenv("LAB_CORE_PID", "0")
 	labCheck(t, w.stopSmartDNS())
+	rawReplySockets(t, 0)
 	uninstall, err := Open(Options{DataDir: t.TempDir(), RunDir: smartRunDir(t), Teardown: true})
 	labCheck(t, err)
 	empty, err := NewPlan(2, nil, nil, []domain.Slot{target.Slot})

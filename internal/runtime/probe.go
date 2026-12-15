@@ -175,19 +175,26 @@ type vlessPacketConn struct {
 	reader *bufio.Reader
 }
 
-// One write per frame, even for concurrent callers. A pool keeps the scratch
-// space off idle connections and avoids allocating a prefix per datagram.
-var packetFrames = sync.Pool{New: func() any { return new([2 + ingress.MaxUDPPayload]byte) }}
-
+// Keep each datagram in one write, including larger SOCKS and forward
+// datagrams that can use the full VLESS length field.
 func (c *vlessPacketConn) Write(p []byte) (int, error) {
-	if len(p) > ingress.MaxUDPPayload {
+	if len(p) > 0xffff {
 		return 0, errors.New("vless: datagram too large")
 	}
-	frame := packetFrames.Get().(*[2 + ingress.MaxUDPPayload]byte)
-	defer packetFrames.Put(frame)
-	binary.BigEndian.PutUint16(frame[:2], uint16(len(p)))
-	copy(frame[2:], p)
-	n, err := c.Conn.Write(frame[:2+len(p)])
+	frame := func(buf []byte) []byte {
+		binary.BigEndian.PutUint16(buf, uint16(len(p)))
+		copy(buf[2:], p)
+		return buf[:2+len(p)]
+	}
+	var n int
+	var err error
+	// Calling the concrete core socket keeps the common frame on the stack.
+	if socket, ok := c.Conn.(*net.UnixConn); ok && len(p) <= ingress.MaxUDPPayload {
+		var buf [2 + ingress.MaxUDPPayload]byte
+		n, err = socket.Write(frame(buf[:]))
+	} else {
+		n, err = c.Conn.Write(frame(make([]byte, 2+len(p))))
+	}
 	if n != 2+len(p) && err == nil {
 		err = io.ErrShortWrite
 	}

@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"net"
 	"path/filepath"
 	"testing"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/ingress"
 )
 
 func TestVLESSRequestHeader(t *testing.T) {
@@ -221,12 +223,15 @@ func (r *frameRecorder) Write(b []byte) (int, error) {
 func TestVLESSUDPFrameBound(t *testing.T) {
 	r := &frameRecorder{}
 	c := &vlessPacketConn{vlessConn: &vlessConn{Conn: r}}
-	data := bytes.Repeat([]byte{0x42}, 7526)
-	if n, err := c.Write(data); n != len(data) || err != nil || r.writes != 1 ||
-		!bytes.Equal(r.data, append([]byte{0x1d, 0x66}, data...)) {
-		t.Fatalf("max frame: n=%d err=%v writes=%d frame=%d", n, err, r.writes, len(r.data))
+	for _, size := range []int{0, ingress.MaxUDPPayload, ingress.MaxUDPPayload + 1, 0xffff} {
+		r.writes = 0
+		data := bytes.Repeat([]byte{0x42}, size)
+		if n, err := c.Write(data); n != size || err != nil || r.writes != 1 || len(r.data) != size+2 ||
+			int(binary.BigEndian.Uint16(r.data)) != size || !bytes.Equal(r.data[2:], data) {
+			t.Fatalf("payload %d: n=%d err=%v writes=%d frame=%d", size, n, err, r.writes, len(r.data))
+		}
 	}
-	if n, err := c.Write(append(data, 0)); n != 0 || err == nil || r.writes != 1 {
+	if n, err := c.Write(make([]byte, 0x10000)); n != 0 || err == nil || r.writes != 1 {
 		t.Fatalf("oversized frame: n=%d err=%v writes=%d", n, err, r.writes)
 	}
 }
