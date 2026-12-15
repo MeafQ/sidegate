@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appWords, losesGatewayServer, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, interfaceChoices, interfaceCidr, interfaceKey, ipv4Network, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, interfaceNetworkLabel, interfaceOf, isSmartDnsCompatibleRoute, onlyRoutesOf, routeHasIpRules, smartDnsFault, smartDnsState, smartDnsWarnings, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
+import { appWords, losesGatewayServer, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, interfaceChoices, interfaceCidr, interfaceKey, ipv4Network, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, interfaceNetworkLabel, interfaceOf, isSmartDnsCompatibleRoute, onlyRoutesOf, routeHasMixedPrecedence, smartDnsExposure, smartDnsFault, smartDnsState, smartDnsWarnings, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -948,44 +948,81 @@ describe("LAN listeners", () => {
   })
 })
 
-describe("DNS routing", () => {
-  const DNS = { ...sample<SmartDns>("SlotView.smartDns"), exit: { kind: "route", route: "policy" as RouteId } } as SmartDns
-  const on = (status: Partial<SmartDns["smartDns"]>, allow: string[] = []): SmartDns => ({ ...DNS, ingress: { ...DNS.ingress, allow }, smartDns: { ...DNS.smartDns, hasIpRules: false, ...status } })
+describe("Network routing", () => {
+  const POLICY = { kind: "route", route: "policy" as RouteId }
+  const DNS = { ...sample<SmartDns>("SlotView.smartDns"), exit: POLICY } as SmartDns
+  const IP_ONLY = { ...sample<SmartDns>("SlotView.smartDnsIPOnly"), exit: POLICY } as SmartDns
+  const of = (slot: SmartDns) => (status: Partial<SmartDns["smartDns"]>, allow: string[] = []): SmartDns => ({ ...slot, ingress: { ...slot.ingress, allow }, smartDns: { ...slot.smartDns, ...status } })
+  /** A route of domains alone, of IPs alone, and of both. */
+  const domains = (status: Partial<SmartDns["smartDns"]> = {}, allow?: string[]) => of(DNS)({ ipEnabled: false, ...status }, allow)
+  const ips = of(IP_ONLY)
+  const both = of(DNS)
   const failing = (errorCode: string): SmartDns => ({ ...DNS, runtime: { ...DNS.runtime, errorCode } })
-  const route = (kind: "direct" | "block", ...rules: { domains: number; ips: number }[]) => ({ default: { kind }, rules }) as unknown as RouteView
+  type Kinds = { exit?: "direct" | "block" | "server"; domains?: number; ips?: number }
+  const route = (kind: "direct" | "block", ...rules: Kinds[]) =>
+    ({ default: { kind }, rules: rules.map(({ exit = "block", domains = 0, ips = 0 }) => ({ exit: { kind: exit }, domains, ips })) }) as unknown as RouteView
 
   test("is down on a fault of its own, a listener's, or while it doesn't intercept", () => {
     assert.equal(smartDnsFault(failing("smart_dns_overlap")), "smart_dns_overlap")
     assert.equal(smartDnsFault(failing("interface_down")), "interface_down")
     assert.equal(smartDnsFault(failing("something_else")), null)
     assert.equal(smartDnsFault({ ...SLOT, runtime: { ...SLOT.runtime, errorCode: "smart_dns_pool" } }), null)
-    for (const slot of [failing("smart_dns_routing"), on({ dnsReady: false, proxyReady: false })]) {
+    for (const slot of [failing("smart_dns_routing"), domains({ dnsReady: false, proxyReady: false }), ips({ dnsReady: false, proxyReady: false })]) {
       assert.equal(smartDnsState(slot).tone, "bad")
       assert.deepEqual(slotDot(slot, new Map()).fill, { kind: "status", status: "failed" })
       assert.deepEqual(boardOutages([slot]).offline.map((s) => s.id), [DNS.id])
     }
-    assert.deepEqual(boardOutages([on({})]), { offline: [], degraded: [], trouble: null })
+    assert.equal(smartDnsState(ips({ dnsReady: false })).words, "Routing not active")
+    for (const slot of [domains(), ips({}), both({})]) assert.deepEqual(boardOutages([slot]), { offline: [], degraded: [], trouble: null })
   })
 
-  test("warns of what gets past it, the gravest first, and stays at ease over ignored IP rules", () => {
+  test("warns of what gets past it, the gravest first, and stays at ease over what its IP rules do by design", () => {
     const warned = (slot: SmartDns) => [smartDnsState(slot).tone, smartDnsWarnings(slot)]
-    assert.deepEqual(warned(on({})), [null, []])
-    assert.deepEqual(warned(on({ hasIpRules: true })), [null, ["ipRules"]])
-    assert.deepEqual(warned(on({ contentFiltering: true, proxyReady: false })), ["warn", ["proxyWaiting", "contentFiltering"]])
-    assert.deepEqual(warned(on({ ipv6Redirect: false }, ["10.0.0.0/8"])), ["warn", ["ipv6Bypass"]])
-    assert.deepEqual(warned(on({ ipv6Redirect: false, ipv6Nat: false })), ["warn", ["ipv6Nat"]])
-    assert.deepEqual(warned(on({ ipv6Bridge: false, ipv6Redirect: false, ipv6Nat: false }, ["10.0.0.0/8"])), [null, []], "no IPv6 to bypass it")
-    assert.deepEqual(slotDot(on({ contentFiltering: true }), new Map()).fill, { kind: "rated", rating: "unstable" })
+    assert.deepEqual(warned(domains()), [null, []])
+    assert.deepEqual(warned(domains({ contentFiltering: true, proxyReady: false })), ["warn", ["proxyWaiting", "contentFiltering"]])
+    assert.deepEqual(warned(domains({ ipv6Redirect: false }, ["10.0.0.0/8"])), ["warn", ["ipv6Bypass"]])
+    assert.deepEqual(warned(domains({ ipv6Redirect: false, ipv6Nat: false })), ["warn", ["ipv6Nat"]])
+    assert.deepEqual(warned(domains({ ipv6Bridge: false, ipv6Redirect: false, ipv6Nat: false }, ["10.0.0.0/8"])), [null, []], "no IPv6 to bypass it")
+    assert.deepEqual(slotDot(domains({ contentFiltering: true }), new Map()).fill, { kind: "rated", rating: "unstable" })
+
+    assert.deepEqual(warned(both({})), [null, ["ipv6IpOnly"]])
+    assert.deepEqual(warned(both({ ipv6Bridge: false })), [null, []])
+    assert.deepEqual(warned(both({ mixedPrecedence: true })), [null, ["ipv6IpOnly", "mixedPrecedence"]])
+    assert.deepEqual(warned(both({ mixedPrecedence: true, contentFiltering: true })), ["warn", ["contentFiltering", "ipv6IpOnly", "mixedPrecedence"]])
+    assert.equal(smartDnsExposure(both({ mixedPrecedence: true })), undefined)
   })
 
-  test("takes a route whose Everything else is Direct and that matches a domain", () => {
+  test("warns of no DNS on a route of IPs alone, only of a proxy that waits", () => {
+    const dns = { contentFiltering: true, ipv6Nat: false, ipv6Redirect: false }
+    assert.deepEqual(smartDnsWarnings(ips(dns, ["10.0.0.0/8"])), ["ipv6IpOnly"])
+    assert.deepEqual(smartDnsWarnings(ips({ ...dns, ipv6Bridge: false }, ["10.0.0.0/8"])), [])
+    assert.equal(smartDnsState(ips(dns, ["10.0.0.0/8"])).tone, null)
+    assert.equal(smartDnsExposure(ips({ proxyReady: false })), "proxyWaiting")
+    assert.equal(smartDnsState(ips({ proxyReady: false })).tone, "warn")
+  })
+
+  test("takes a route whose Everything else is Direct and that matches anything", () => {
+    assert.equal(isSmartDnsCompatibleRoute(route("direct", { domains: 2 })), true, "domains alone")
+    assert.equal(isSmartDnsCompatibleRoute(route("direct", { ips: 3 })), true, "IPs alone")
     assert.equal(isSmartDnsCompatibleRoute(route("direct", { domains: 2, ips: 1 })), true)
-    assert.equal(isSmartDnsCompatibleRoute(route("direct", { domains: 0, ips: 3 })), false, "IP entries alone")
     assert.equal(isSmartDnsCompatibleRoute(route("direct")), false, "no rule")
-    assert.equal(isSmartDnsCompatibleRoute(route("block", { domains: 2, ips: 0 })), false)
-    assert.deepEqual([route("direct", { domains: 2, ips: 1 }), route("direct", { domains: 2, ips: 0 })].map(routeHasIpRules), [true, false])
+    assert.equal(isSmartDnsCompatibleRoute(route("direct", {})), false, "a rule that matches nothing")
+    for (const rule of [{ domains: 2 }, { ips: 3 }]) assert.equal(isSmartDnsCompatibleRoute(route("block", rule)), false)
     assert.equal(onlyRoutesOf(DNS), isSmartDnsCompatibleRoute)
     assert.equal(onlyRoutesOf(SLOT), undefined)
+  })
+
+  test("says a later IP rule can take a Direct domain's address", () => {
+    const mixed = (...rules: Kinds[]) => routeHasMixedPrecedence(route("direct", ...rules))
+    const direct = { exit: "direct", domains: 1 } as const
+    for (const exit of ["block", "server"] as const) assert.equal(mixed(direct, { domains: 1 }, { exit, ips: 1 }), true, exit)
+    assert.equal(mixed({ ips: 1 }, direct), false, "the IP rule stands first")
+    assert.equal(mixed({ ips: 1 }, direct, { ips: 1 }), true, "one of two stands after it")
+    assert.equal(mixed(direct, { exit: "direct", ips: 1 }), false, "Direct either way")
+    assert.equal(mixed({ exit: "direct", ips: 1 }, { ips: 1 }), false, "no Direct domain")
+    assert.equal(mixed({ domains: 1 }, { ips: 1 }), false, "a Block domain")
+    assert.equal(mixed({ ...direct, ips: 1 }), false, "a rule never passes itself")
+    assert.equal(mixed(), false)
   })
 
   test("shares the LAN's places, one to a bridge", () => {

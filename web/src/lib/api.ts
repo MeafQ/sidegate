@@ -46,7 +46,7 @@ export interface Api {
   /** Closes the live sessions on `slotId`, all of them, or one LAN device's by `clientIP`. Sent once and never again by itself: a
    * second press can close a client that reconnected since. Takes no recording token and leaves a recording running. */
   closeSlotFlows(slotId: SlotId, clientIP?: string): Promise<CloseFlowsView>
-  /** Starts a check of DNS routing: the name this device then resolves. */
+  /** Starts a check of Network routing: the name this device then resolves. */
   startDnsProbe(slotId: SlotId, signal?: AbortSignal): Promise<SmartDNSProbeStart>
   /** What a check has seen so far. */
   readDnsProbe(slotId: SlotId, nonce: string, signal?: AbortSignal): Promise<SmartDNSProbeResult>

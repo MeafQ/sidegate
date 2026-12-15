@@ -1,4 +1,4 @@
-/* The fields and action row shared by Add connection's dialogs, and the LAN fields a listener and DNS routing share. */
+/* The fields and action row shared by Add connection's dialogs, and the LAN fields a listener and Network routing share. */
 import { useId, type ReactNode } from "react"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -36,7 +36,7 @@ type ExitProps = Omit<ConnectionDialogProps, "onClose"> & {
   exit: Exit | null
   onExit: (exit: Exit) => void
   busy: boolean
-  /** The routes it offers, and nothing else: DNS routing's, whose field is its Route, with a refusal of it under it. */
+  /** The routes it offers, and nothing else: Network routing's, whose field is its Route, with a refusal of it under it. */
   onlyRoutes?: (route: RouteView) => boolean
   exitError?: string | null
 }

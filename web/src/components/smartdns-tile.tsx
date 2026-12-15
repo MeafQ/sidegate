@@ -1,8 +1,8 @@
-/* DNS routing on one LAN bridge, as its tile on the Dashboard.
+/* Network routing on one LAN bridge, as its tile on the Dashboard.
  *
  * Slots: [dot · name · Settings · Delete] over [network · bridge · address][allowed · IPv4 only 0..1][its trouble 0..1][Route][rules].
  * Variant predicate: red while it doesn't intercept, whatever its route says; amber while something gets past it; else its route's dot
- * speaks. Only its gravest trouble stands here, and a warning opens the settings, which say each in full.
+ * speaks. Only its gravest trouble stands here, and an exposure opens the settings, which say every warning in full.
  * Worst-case fit: every line cuts inside a 17rem tile, its whole words its title. */
 import { Settings2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -19,7 +19,7 @@ import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TIL
 import { actions } from "@/lib/api"
 import { t, tp } from "@/lib/i18n"
 import type { ServerView, View } from "@/lib/schema"
-import { interfaceNetworkLabel, interfaceOf, isNameTaken, outageOf, smartDnsState, smartDnsWarnings, smartDnsWarningWords, type SmartDns } from "@/lib/slots"
+import { interfaceNetworkLabel, interfaceOf, isNameTaken, outageOf, smartDnsExposure, smartDnsExposureWords, smartDnsState, type SmartDns } from "@/lib/slots"
 import { nameInUse } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -27,7 +27,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const write = useSlotWrite(slot, servers, "tile")
   const { ingress, smartDns: dns } = slot
   const state = smartDnsState(slot)
-  const warning = state.tone === "bad" ? undefined : smartDnsWarnings(slot)[0]
+  const exposure = state.tone === "bad" ? undefined : smartDnsExposure(slot)
   const failed = state.tone === "bad" || slot.status === "failed"
   const warn = !failed && state.tone === "warn"
   const down = state.tone === "bad" || outageOf(slot) !== null
@@ -36,6 +36,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const place = `${bridge} · ${ingress.address}`
   const limits = [
     ingress.allow.length > 0 ? tp("smartDns.allowed", ingress.allow.length) : null,
+    /* An IP-only route redirects no IPv6 DNS, and its IP rules match IPv4 alone. */
     dns.ipv6Bridge && !dns.ipv6Redirect ? t("smartDns.ipv4Only") : null,
   ].filter((words) => words !== null).join(" · ")
   const open = () => { if (write.out === null) onSettings() }
@@ -60,10 +61,10 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
           {limits !== "" && <span data-slot="smartdns-limits" className="truncate">{limits}</span>}
           {write.out === "settings" && <Quiet>{t("listener.saving")}</Quiet>}
           {state.tone === "bad" && <ToneNote tone="bad" data-slot="smartdns-fault" title={state.words}><span className="truncate">{state.words}</span></ToneNote>}
-          {warning && (
-            <TextLink data-slot="smartdns-warning" data-warning={warning} className="text-warning w-fit max-w-full gap-1.5" onClick={open}
-              aria-label={t("smartDns.warn.open", { warning: smartDnsWarningWords(warning), name: slot.name })}>
-              <FaultIcon tone="warn" /><LinkWords className="truncate">{smartDnsWarningWords(warning)}</LinkWords>
+          {exposure && (
+            <TextLink data-slot="smartdns-warning" data-warning={exposure} className="text-warning w-fit max-w-full gap-1.5" onClick={open}
+              aria-label={t("smartDns.warn.open", { warning: smartDnsExposureWords(exposure), name: slot.name })}>
+              <FaultIcon tone="warn" /><LinkWords className="truncate">{smartDnsExposureWords(exposure)}</LinkWords>
             </TextLink>
           )}
         </div>

@@ -20,7 +20,7 @@ import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 /** Each kind of thing's one mark: a pool's by where its servers come from, a route's split, a ruleset's by what it holds, a LAN
- * listener's by its kind, DNS routing's, and the nav's top-level Dashboard and Rulesets icons. */
+ * listener's by its kind, Network routing's, and the nav's top-level Dashboard and Rulesets icons. */
 const ICON = {
   dashboard: LayoutDashboardIcon,
   group: LayersIcon, remote: RssIcon, manual: ServerIcon, all: ServerIcon,

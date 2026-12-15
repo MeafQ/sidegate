@@ -110,7 +110,7 @@ const DEVICE = <MonitorSmartphoneIcon aria-hidden className="text-muted-foregrou
 const EVERY = <ActivityIcon aria-hidden className="text-muted-foreground size-3.5" />
 const same = (a: TrafficPick, b: TrafficPick) => pickKey(a) === pickKey(b)
 
-/** A connection's mark: its dot, or DNS routing's icon with its trouble, which its idle dot alone wouldn't tell from a listener's. */
+/** A connection's mark: its dot, or Network routing's icon with its trouble, which its idle dot alone wouldn't tell from a listener's. */
 const SlotMark = ({ slot, servers, surface }: { slot: SlotView; servers: Servers; surface: "popover" | "page" }) =>
   isSmartDns(slot) ? <EntityMark kind="smartDns" tone={smartDnsState(slot).tone} surface={surface} /> : <SlotDot slot={slot} servers={servers} decorative />
 
