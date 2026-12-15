@@ -34,9 +34,9 @@ func TestBridgeMarkedPublicDestinations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.selects("br20", ruleReach{ips: true}, tproxyMark) != sometimes ||
+	if r.selects("br20", ruleReach{ips: true}, smartTproxyMark) != sometimes ||
 		r.selects("br20", ruleReach{ips: true}, 0) != never ||
-		r.selects("br20", ruleReach{}, tproxyMark) != never {
+		r.selects("br20", ruleReach{}, smartTproxyMark) != never {
 		t.Fatal("only marked IP routing on the bridge should conflict")
 	}
 }

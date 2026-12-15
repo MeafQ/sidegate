@@ -62,9 +62,9 @@ type SmartDNSListener struct {
 	blocks   udpBlocks // Only the UDP receive loop reports UDP blocks.
 }
 
-// The TPROXY routing rule owns 0x169. Zero allows accepted sockets to
-// inherit that mark, which would route their replies back to the gateway.
-func validFlowMark(mark uint32) bool { return mark != 0 && mark != 0x169 }
+// The TPROXY routing rules own 0x169 and 0x1fc. Zero allows accepted sockets
+// to inherit that mark, which would route their replies back to the gateway.
+func validFlowMark(mark uint32) bool { return mark != 0 && mark != 0x169 && mark != 0x1fc }
 
 // OpenSmartDNS listens on the bridge's TPROXY port. Admissions fail closed
 // until SetPolicy publishes a ready policy.

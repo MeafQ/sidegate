@@ -15,7 +15,9 @@ set -euo pipefail
 # /sys/class/net and the kernel readback must describe the same gateway.
 mount -t sysfs -o ro sysfs /sys
 ip link set lo up
-sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1 net.ipv6.conf.default.accept_dad=0
+# Match real UniFi OS (Tailscale / WAN failover): src_valid_mark=1 with
+# accept_local=0 and loose RPF on LAN bridges.
+sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.src_valid_mark=1 net.ipv6.conf.all.forwarding=1 net.ipv6.conf.default.accept_dad=0
 
 peers=()
 cleanup() {
@@ -42,6 +44,7 @@ lan() {
   ip addr add "192.168.$vlan.1/24" dev "br$vlan"
   ip -6 addr add "fd$vlan::1/64" dev "br$vlan" nodad
   ip link set "br$vlan" up
+  sysctl -qw "net.ipv4.conf.br$vlan.rp_filter=2" "net.ipv4.conf.br$vlan.accept_local=0"
   ip link add "lan$vlan" type veth peer name client netns "$pid"
   ip link set "lan$vlan" master "br$vlan"
   ip link set "lan$vlan" up

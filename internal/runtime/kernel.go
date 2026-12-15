@@ -49,6 +49,12 @@ const (
 	// tproxyMark is set with a full mask, so it can't alias UniFi's 0x7e0000
 	// route marks or the 0x10000 kill-switch bit.
 	tproxyMark = 0x169
+	// smartTproxyMark routes Network routing bridge packets into table 100
+	// under an `iif brN` ip rule. With src_valid_mark=1 (UniFi/Tailscale) and
+	// accept_local=0 on LAN bridges, a device-agnostic fwmark rule causes
+	// fib_validate_source's reverse lookup (iif lo) to classify the client's
+	// LAN IP as RTN_LOCAL and drop the packet as a martian before INPUT.
+	smartTproxyMark = 0x1fc
 	// markMask is the low 16 bits a match on one of this product's packet marks compares. UniFi's mangle
 	// OUTPUT (UBIOS_WF_OUT_JUMP) sets WAN-failover bits under 0x3ffe0000 and route marks under 0xff0000 on
 	// a new outbound packet, so a socket's mark reaches filter OUTPUT with them above it. Every socket the
@@ -296,6 +302,10 @@ func markRule() string {
 	return fmt.Sprintf("%d: from all fwmark 0x%x lookup %d proto %d", markPref, tproxyMark, localTable, marker)
 }
 
+func smartDNSMarkRule(bridge string) string {
+	return fmt.Sprintf("%d: from all fwmark 0x%x iif %s lookup %d proto %d", markPref, smartTproxyMark, bridge, localTable, marker)
+}
+
 func smartDNSGuardRule() string {
 	return fmt.Sprintf("%d: from all to %s unreachable proto %d", ingressPref, smartdns.ReservedPrefix, marker)
 }
@@ -352,10 +362,13 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		spec.chains[filterOutput6] = markGuard("ip6tables", desired)
 	}
 	if len(desired) > 0 {
-		spec.rules = append([]string{markRule()}, spec.rules...)
+		if len(desired) > len(spec.bridges) {
+			spec.rules = append([]string{markRule()}, spec.rules...)
+		}
 		spec.routes = []string{localRoute}
 	}
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
+	smartMark := fmt.Sprintf("0x%x/0xffffffff", smartTproxyMark)
 	owners := want.owners.claims()
 	host := slices.ContainsFunc(desired, func(p plumbing) bool { return p.Allocation.IsHost() })
 	if !host && len(spec.bridges) == 0 {
@@ -368,7 +381,10 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		a := p.Allocation
 		if a.IsSmartDNS() || a.IsHost() {
 			if a.IsSmartDNS() {
-				spec.slotLines[p.Slot] = smartDNSLines(a, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, mark, ipSetName(p.ipMatcher))
+				spec.slotLines[p.Slot] = smartDNSLines(a, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, smartMark, ipSetName(p.ipMatcher))
+				if len(spec.slotLines[p.Slot]) > 0 {
+					spec.rules = append(spec.rules, smartDNSMarkRule(a.Ingress.Interface))
+				}
 			} else {
 				spec.host, spec.hostUp = p.Slot, p.Open
 				spec.slotLines[p.Slot] = hostLines(a, mark, owners)
@@ -649,9 +665,9 @@ func diff(want kernelSpec, have kernelObs) []change {
 		if c, ok := chainChange(want, have, ref); ok {
 			// A diff may add the routing rules in this batch. Only another
 			// inspection can authorize publishing DNS exceptions or redirects.
-			if len(want.bridges) > 0 && !have.smartRouting() && slices.ContainsFunc(want.chains[ref], func(line string) bool {
-				_, dns := readDNSTarget(ref, line)
-				return dns
+			if len(want.bridges) > 0 && slices.ContainsFunc(want.chains[ref], func(line string) bool {
+				t, dns := readDNSTarget(ref, line)
+				return dns && !have.bridgeRouting(t.bridge, true)
 			}) {
 				continue
 			}
@@ -786,7 +802,7 @@ func restorePayload(ref chainRef, lines []string, wanted, exists bool, jumps int
 func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
 	if p, smart := want.bridges[slot]; smart {
 		return !p.omitDNS && (!p.ips || p.ipMatcher != nil && have.hasIPSet(p.ipMatcher)) &&
-			have.bridgeRouting(p.domains) && holdsRuns(want, have, slot)
+			have.bridgeRouting(p.Allocation.Ingress.Interface, p.domains) && holdsRuns(want, have, slot)
 	}
 	if slot != "" && slot == want.host {
 		return slices.Contains(have.rules, markRule()) && slices.Contains(have.routes, localRoute) && holdsRuns(want, have, slot)
@@ -1188,7 +1204,9 @@ func sortRules(rules []ipRule, reach map[string]ruleReach, retired []string) (ou
 		_, reached := reach[r.iif]
 		switch {
 		case r.text == hostRule():
-		case r.text == markRule() || r.text == smartDNSGuardRule() || strings.HasPrefix(r.iif, linkPrefix) && (reached || slices.Contains(retired, r.iif)) && r.text == ingressRule(r.iif):
+		case r.text == markRule() || r.text == smartDNSGuardRule() ||
+			domain.LANBridge(r.iif) && r.text == smartDNSMarkRule(r.iif) ||
+			strings.HasPrefix(r.iif, linkPrefix) && (reached || slices.Contains(retired, r.iif)) && r.text == ingressRule(r.iif):
 			ours = append(ours, r.text)
 		case r.canMatch(reach):
 			foreign = append(foreign, r.text)

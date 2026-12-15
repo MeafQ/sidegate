@@ -118,8 +118,8 @@ func smartDNSLines(a domain.Allocation, domains, open, ipv6NAT bool, mark, setNa
 				pre+bridge+udp+set+tproxy, pre+bridge+quic+set+" -j RETURN", pre+bridge+set+" -j DROP")
 			out[natPrerouting] = append(out[natPrerouting], pre+tcp+" -j ACCEPT", pre+bridge+quic+set+redirect)
 			out[filterInput] = append(out[filterInput],
-				fmt.Sprintf("%s -p tcp%s -m mark --mark %#x -j ACCEPT", input, set, tproxyMark),
-				fmt.Sprintf("%s%s%s -m mark --mark %#x -j ACCEPT", input, udp, set, tproxyMark))
+				fmt.Sprintf("%s -p tcp%s -m mark --mark %#x -j ACCEPT", input, set, smartTproxyMark),
+				fmt.Sprintf("%s%s%s -m mark --mark %#x -j ACCEPT", input, udp, set, smartTproxyMark))
 		}
 		out[filterInput] = append(out[filterInput],
 			fmt.Sprintf("%s -p udp -m udp --dport %d -m conntrack --ctorigdstport 443 --ctdir ORIGINAL -j REJECT --reject-with icmp-port-unreachable", input, domain.SmartDNSRejectUDPPort))
@@ -146,8 +146,8 @@ func smartDNSLines(a domain.Allocation, domains, open, ipv6NAT bool, mark, setNa
 			}
 		}
 		out[filterInput] = append(out[filterInput],
-			fmt.Sprintf("%s -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, tproxyMark),
-			fmt.Sprintf("%s%s -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, udp, tproxyMark))
+			fmt.Sprintf("%s -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, smartTproxyMark),
+			fmt.Sprintf("%s%s -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, udp, smartTproxyMark))
 	}
 	return out
 }
@@ -281,13 +281,21 @@ func overlapsSmartDNS(addrs map[string][]netip.Prefix, routes []byte) bool {
 	return false
 }
 
-func (o kernelObs) smartRouting() bool {
-	return o.bridgeRouting(true)
+func (o kernelObs) bridgeRouting(bridge string, domains bool) bool {
+	return o.readErr == nil && (!domains || slices.Contains(o.rules, smartDNSGuardRule())) &&
+		slices.Contains(o.rules, smartDNSMarkRule(bridge)) && slices.Contains(o.routes, localRoute)
 }
 
-func (o kernelObs) bridgeRouting(domains bool) bool {
-	return o.readErr == nil && (!domains || slices.Contains(o.rules, smartDNSGuardRule())) &&
-		slices.Contains(o.rules, markRule()) && slices.Contains(o.routes, localRoute)
+func (o kernelObs) bridgesRouting(rules []string, guard bool) bool {
+	if o.readErr != nil || !slices.Contains(o.routes, localRoute) || guard && !slices.Contains(o.rules, smartDNSGuardRule()) {
+		return false
+	}
+	for _, r := range rules {
+		if !slices.Contains(o.rules, r) {
+			return false
+		}
+	}
+	return true
 }
 
 func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
@@ -765,7 +773,7 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 			continue
 		}
 		target, planned := latest.target(p.Slot)
-		if !planned || target.Slot.Allocation != b.a || !have.bridgeRouting(p.domains) || have.dnsError(target, b) != "" {
+		if !planned || target.Slot.Allocation != b.a || !have.bridgeRouting(p.Allocation.Ingress.Interface, p.domains) || have.dnsError(target, b) != "" {
 			continue
 		}
 		want.slots[i].omitDNS = false
@@ -777,7 +785,7 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 }
 
 func (b *smartBinding) plumbed(have kernelObs) bool {
-	lines := smartDNSLines(b.a, b.listener != nil, true, b.ipv6, fmt.Sprintf("%#x/0xffffffff", tproxyMark), ipSetName(b.ipMatcher))
+	lines := smartDNSLines(b.a, b.listener != nil, true, b.ipv6, fmt.Sprintf("%#x/0xffffffff", smartTproxyMark), ipSetName(b.ipMatcher))
 	return have.hasIPSet(b.ipMatcher) && runsInPlace(lines, have) && (len(lines) > 0 || !have.hasSmartDNS(b.a))
 }
 
@@ -807,7 +815,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	if !b.alive() || b.a != a || (b.listener != nil) != s.DNSEnabled {
 		return s, ErrorCodeListenerFailed
 	}
-	if !have.bridgeRouting(s.DNSEnabled) || !b.plumbed(have) || s.IPEnabled && b.ipMatcher == nil {
+	if !have.bridgeRouting(bridge, s.DNSEnabled) || !b.plumbed(have) || s.IPEnabled && b.ipMatcher == nil {
 		return s, ErrorCodeSmartDNSRouting
 	}
 	s.DNSReady, s.ProxyReady, s.IPv6Redirect = true, b.verified != nil, b.ipv6
@@ -864,7 +872,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 	// If UniFi OS reprovisioning or firewall drift removed a bridge's plumbing,
 	// re-arm conntrack flushing so WAN flows opened during the gap are evicted.
 	for _, b := range d.bound {
-		if !have.bridgeRouting(b.listener != nil) || !b.plumbed(have) {
+		if !have.bridgeRouting(b.a.Ingress.Interface, b.listener != nil) || !b.plumbed(have) {
 			b.flushed = ""
 		}
 	}
@@ -886,7 +894,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 			retain[in.Interface] = true
 		}
 	}
-	remove := func(bridge string) bool { return !retain[bridge] || !have.smartRouting() }
+	remove := func(bridge string) bool { return !retain[bridge] || !have.bridgeRouting(bridge, true) }
 	if have.needsFailOpen(remove) {
 		err := k.failOpenDNS(ctx, remove)
 		have = k.observe(ctx, spec)
@@ -969,7 +977,16 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 	// decision back before rendering any redirect or high-port exception.
 	var routing []change
 	guard := slices.Contains(spec.rules, smartDNSGuardRule()) && !have.dns.overlap && have.dns.err == nil
-	rules := []string{markRule()}
+	var rules []string
+	for _, t := range plan.slots {
+		a := t.Slot.Allocation
+		if !a.IsSmartDNS() || d.failed[t.Slot.ID] != "" {
+			continue
+		}
+		if b := d.bound[t.Slot.ID]; b != nil && (b.listener != nil || d.ips[t.Slot.ID] != nil) {
+			rules = append(rules, smartDNSMarkRule(a.Ingress.Interface))
+		}
+	}
 	if guard {
 		rules = append(rules, smartDNSGuardRule())
 	}
@@ -978,13 +995,13 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 			routing = append(routing, change{kind: ruleAdd, text: r})
 		}
 	}
-	if !slices.Contains(have.routes, localRoute) {
+	if len(rules) > 0 && !slices.Contains(have.routes, localRoute) {
 		routing = append(routing, change{kind: routeAdd, text: localRoute})
 	}
 	have, steps, err := k.applyAll(ctx, routing, spec, have, nil)
 	report.Steps = append(report.Steps, steps...)
 	errs = append(errs, err, have.readErr)
-	if !have.bridgeRouting(guard) || plan != w.gates.newest() {
+	if len(rules) == 0 || !have.bridgesRouting(rules, guard) || plan != w.gates.newest() {
 		return have, errors.Join(errs...)
 	}
 	want.local = have.local
@@ -1008,7 +1025,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 		have, steps, err = k.applyWithIPSets(ctx, changes, spec, have, nil)
 		report.Steps = append(report.Steps, steps...)
 		errs = append(errs, err, have.readErr)
-		if !have.bridgeRouting(guard) || guard && (have.dns.overlap || have.dns.err != nil) || plan != w.gates.newest() {
+		if !have.bridgesRouting(rules, guard) || guard && (have.dns.overlap || have.dns.err != nil) || plan != w.gates.newest() {
 			break
 		}
 		if slices.ContainsFunc(refs, func(ref chainRef) bool { _, changed := chainChange(spec, have, ref); return changed }) {

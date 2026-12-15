@@ -245,7 +245,7 @@ func TestSmartDNSGatewayBudget(t *testing.T) {
 
 func TestSmartDNSInvalidMark(t *testing.T) {
 	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br10", Address: localhost}}
-	for _, mark := range []uint32{0, 0x169} {
+	for _, mark := range []uint32{0, 0x169, 0x1fc} {
 		opts := SmartDNSOptions{Mark: mark,
 			Pin:  func(netip.Addr) (string, func(), bool) { return "", nil, false },
 			Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) { return nil, net.ErrClosed }}

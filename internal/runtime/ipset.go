@@ -220,7 +220,7 @@ func (d *smartRuntime) flushIPs(have kernelObs) error {
 	var pending []*smartBinding
 	for _, b := range d.bound {
 		name := ipSetName(b.ipMatcher)
-		if name == "" || !have.bridgeRouting(b.listener != nil) || !b.plumbed(have) {
+		if name == "" || !have.bridgeRouting(b.a.Ingress.Interface, b.listener != nil) || !b.plumbed(have) {
 			b.flushed = ""
 		} else if b.flushed != name {
 			pending = append(pending, b)

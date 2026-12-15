@@ -231,7 +231,7 @@ with socket.socket() as s:
 			t.Fatalf("after crash hook %v: %v", ref, got)
 		}
 	}
-	if !sample().smartRouting() {
+	if !sample().bridgeRouting("br20", true) {
 		t.Fatal("lost routing on fail-open")
 	}
 	prep()
@@ -243,7 +243,7 @@ with socket.socket() as s:
 
 	check(false)
 	queries(false)
-	if !sample().smartRouting() {
+	if !sample().bridgeRouting("br20", true) {
 		t.Fatal("lost guard on shutdown")
 	}
 	// With a restricted list, a native client on the same bridge must

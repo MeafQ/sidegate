@@ -384,7 +384,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 	}
 	labCheck(t, FailOpenDNS(t.Context()))
 	after := l.observe(t, &plan)
-	if !after.smartRouting() || len(redirects(after)) != 0 {
+	if !after.bridgeRouting("br20", true) || len(redirects(after)) != 0 {
 		t.Fatal("fail-open disrupted routing or retained DNS interception")
 	}
 	// FailOpenDNS deletes only the port-53 rules. Even an emptied chain

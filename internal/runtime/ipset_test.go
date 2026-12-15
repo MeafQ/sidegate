@@ -90,7 +90,7 @@ Number of entries: 1" ;;
 	"iptables-restore -w 5 --noflush") cat >>"$DNS_LOG" ;;
 	"iptables-save -c") echo '`+saveOf(want, "iptables")+`' ;;
 	"ip6tables-save -c") echo '`+saveOf(want, "ip6tables")+`' ;;
-	"ip -N rule show") echo '`+markRule()+`' ;;
+	"ip -N rule show") echo '`+smartDNSMarkRule("br20")+`' ;;
 	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
 	"ipset list -t") echo "Name: $OLD_SET
 References: 0

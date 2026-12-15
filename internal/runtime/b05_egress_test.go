@@ -169,7 +169,7 @@ func TestB05FeedAndPastedHopsDialWithTwoMarksClearOfEveryOther(t *testing.T) {
 				t.Fatalf("mark %#x reads back as %d pasted %t ok %t", mark, got, wasPasted, ok)
 			}
 			for o := uint8(1); o <= domain.MaxSlots; o++ {
-				if mark == flowMark(domain.Allocation{Ordinal: o})&markMask || mark == tproxyMark || mark == hostRouteMark {
+				if mark == flowMark(domain.Allocation{Ordinal: o})&markMask || mark == tproxyMark || mark == smartTproxyMark || mark == hostRouteMark {
 					t.Fatalf("mark %#x is one the gateway routes by", mark)
 				}
 			}

@@ -276,7 +276,7 @@ func TestTheHostSlotIsReadyOnItsRuns(t *testing.T) {
 // Every mark this product sets on a packet is its own under markMask, and the host's connmark bit is
 // clear of all of them.
 func TestTheMarksStayApart(t *testing.T) {
-	marks := []uint32{tproxyMark, serverMark(1, false), serverMark(maxMarkID, false), serverMark(1, true), serverMark(maxMarkID, true), hostRouteMark}
+	marks := []uint32{tproxyMark, smartTproxyMark, serverMark(1, false), serverMark(maxMarkID, false), serverMark(1, true), serverMark(maxMarkID, true), hostRouteMark}
 	for ordinal := uint8(1); ordinal <= domain.MaxSlots; ordinal++ {
 		marks = append(marks, flowMark(domain.Allocation{Ordinal: ordinal}))
 	}

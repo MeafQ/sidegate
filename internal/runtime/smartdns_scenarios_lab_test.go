@@ -937,7 +937,7 @@ func TestSmartDNSWANLeakAndTCPFailOpenLive(t *testing.T) {
 	labCheck(t, relay.Close())
 	probe := func(stage string) {
 		t.Helper()
-		if relay.Alive() || !l.observe(t, p).smartRouting() {
+		if relay.Alive() || !l.observe(t, p).bridgeRouting("br20", true) {
 			t.Fatalf("%s: need stopped listener and pref 100 unreachable", stage)
 		}
 		l.peer.enter(t, func() {

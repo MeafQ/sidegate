@@ -93,7 +93,7 @@ func TestSmartDNSPlumbing(t *testing.T) {
 				want := kernelWant{slots: []plumbing{{Slot: "dns", domains: true, Allocation: a, Open: open}}, core: true, ipv6NAT: ipv6}
 				spec := k.render(want)
 				if len(spec.links) != 0 || len(spec.chains[mangleOutput]) != 0 ||
-					!slices.Equal(spec.rules, []string{markRule(), smartDNSGuardRule()}) || !slices.Equal(spec.routes, []string{localRoute}) || strings.Contains(strings.Join(spec.chains[filterOutput], " "), "53210") {
+					!slices.Equal(spec.rules, []string{smartDNSGuardRule(), smartDNSMarkRule("br20")}) || !slices.Equal(spec.routes, []string{localRoute}) || strings.Contains(strings.Join(spec.chains[filterOutput], " "), "53210") {
 					t.Fatal("Smart DNS appeared as a VPN or core listener")
 				}
 				if !ready(spec, observed(spec), "dns") {
@@ -121,13 +121,13 @@ func TestSmartDNSPlumbing(t *testing.T) {
 						rawOutput:     {"-A sidegate-output -p udp " + markMatch(flowMark(a)) + " -j CT --notrack"},
 						filterOutput:  {"-A sidegate-output -o br20 -p udp " + markMatch(flowMark(a)) + " -j ACCEPT"},
 						manglePrerouting: {
-							pre + " -p tcp -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x169/0xffffffff",
-							pre + " -p udp -m udp ! --dport 443 -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x169/0xffffffff",
+							pre + " -p tcp -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x1fc/0xffffffff",
+							pre + " -p udp -m udp ! --dport 443 -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x1fc/0xffffffff",
 						},
 						natPrerouting: {pre + " -p tcp -j ACCEPT", pre + " -p udp -m udp --dport 443 -j REDIRECT --to-ports 53299"},
 						filterInput: {
-							in + " -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark 0x169 -j ACCEPT",
-							in + " -p udp -m udp ! --dport 443 -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark 0x169 -j ACCEPT",
+							in + " -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark 0x1fc -j ACCEPT",
+							in + " -p udp -m udp ! --dport 443 -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark 0x1fc -j ACCEPT",
 							in + " -p udp -m udp --dport 53299 -m conntrack --ctorigdstport 443 --ctdir ORIGINAL -j REJECT --reject-with icmp-port-unreachable",
 						},
 					} {
@@ -646,7 +646,7 @@ func TestSmartDNSGuardPrecedesDNSWrites(t *testing.T) {
 	k := &kernel{}
 	a := smartTarget(t, "").Slot.Allocation
 	spec := k.render(kernelWant{slots: []plumbing{{Slot: "dns", domains: true, Allocation: a, Open: true}}, ipv6NAT: true})
-	have := kernelObs{rules: []string{markRule()}, routes: []string{localRoute}}
+	have := kernelObs{rules: []string{smartDNSMarkRule("br20")}, routes: []string{localRoute}}
 	changes := diff(spec, have)
 	if !slices.Contains(kinds(changes), "ip rule add "+smartDNSGuardRule()) {
 		t.Fatal("guard not installed")
@@ -741,13 +741,13 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	if err != nil || shared != b.ipMatcher {
 		t.Fatalf("IP matcher was not shared: %v", err)
 	}
-	before := kernelObs{rules: []string{markRule()}, routes: []string{localRoute}, dns: dnsObservation{overlap: true, ipv6NAT: true}}
+	before := kernelObs{rules: []string{smartDNSMarkRule("br20")}, routes: []string{localRoute}, dns: dnsObservation{overlap: true, ipv6NAT: true}}
 	render := func() kernelSpec {
 		base := plan.kernel(func(SlotTarget) bool { return false }, true)
 		return w.kernel.render(w.dnsShape(base, before, true))
 	}
 	spec := render()
-	if spec.probeIPv6NAT || !slices.Equal(spec.rules, []string{markRule()}) || len(spec.ipsets) != 1 {
+	if spec.probeIPv6NAT || !slices.Equal(spec.rules, []string{smartDNSMarkRule("br20")}) || len(spec.ipsets) != 1 {
 		t.Fatalf("IP-only rules %+v", spec)
 	}
 	mangle := strings.Join(spec.chains[manglePrerouting], "\n")
@@ -958,7 +958,7 @@ func blockOnlyTools(t *testing.T, spec kernelSpec) func() string {
 	return smartDNSTools(t, `case "$*" in
 	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
 	"ip6tables-save -c") echo '`+saveOf(spec, "ip6tables")+`' ;;
-	"ip -N rule show") echo '`+markRule()+`' ;;
+	"ip -N rule show") echo '`+smartDNSMarkRule("br20")+`' ;;
 	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
 	"ipset list -t") echo "Name: `+name+`
 References: 9
@@ -1062,7 +1062,7 @@ func TestSmartDNSFlushRearmsOnDriftAndToggle(t *testing.T) {
 
 	// Trigger 1: nat drift observed in flushIPs clears b.flushed so repair flushes conntrack.
 	base := plan.kernel(func(SlotTarget) bool { return false }, false)
-	spec := w.kernel.render(w.dnsShape(base, kernelObs{rules: []string{markRule()}, routes: []string{localRoute}}, true))
+	spec := w.kernel.render(w.dnsShape(base, kernelObs{rules: []string{smartDNSMarkRule("br20")}, routes: []string{localRoute}}, true))
 	drifted := observed(spec)
 	drifted.ipsets = ipSetHeaders{setA: {6, len(b.ipMatcher.CandidateCIDRs())}}
 	delete(drifted.chains, natPrerouting)

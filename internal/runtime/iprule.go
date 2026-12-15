@@ -122,7 +122,7 @@ func (r ipRule) selects(link string, reach ruleReach, mark uint32) match {
 		m = sometimes
 	}
 	if r.to != "all" {
-		if domain.LANBridge(link) && !(reach.ips && mark == tproxyMark) {
+		if domain.LANBridge(link) && !(reach.ips && mark == smartTproxyMark) {
 			// The unreachable rule only protects unmarked FakeIP traffic.
 			m = min(m, prefixMatch(r.to, smartdns.ReservedPrefix))
 		} else {
@@ -161,7 +161,11 @@ func (r ipRule) canMatch(reach map[string]ruleReach) bool {
 		return false
 	}
 	for link, traffic := range reach {
-		for _, mark := range []uint32{0, tproxyMark} {
+		tproxy := uint32(tproxyMark)
+		if domain.LANBridge(link) {
+			tproxy = smartTproxyMark
+		}
+		for _, mark := range []uint32{0, tproxy} {
 			m := r.selects(link, traffic, mark)
 			if r.not && m != always || !r.not && m != never {
 				return true
