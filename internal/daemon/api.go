@@ -358,6 +358,7 @@ type SlotView struct {
 	Pending       bool                  `json:"pending"`
 	Runtime       SlotReportDTO         `json:"runtime"`
 	Ingress       IngressDTO            `json:"ingress"`
+	Endpoints     []ListenerBridgeDTO   `json:"endpoints,omitempty"`
 	SmartDNS      *SmartDNSDTO          `json:"smartDns,omitempty"`
 	Unifi         *SlotUnifi            `json:"unifi,omitempty"`
 	Backups       []domain.LineageID    `json:"backups"`

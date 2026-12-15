@@ -218,6 +218,10 @@ func migrated(t *testing.T, dir string, schema int, gone ...string) string {
 				t.Fatalf("slot %s's allocation %s: %v", id, old, err)
 			}
 		}
+		if schema == 23 {
+			want = bytes.Replace(want, []byte(`"interface":"br0","address":"192.168.1.1"`), []byte(`"interfaces":["br0"]`), 1)
+			want = bytes.Replace(want, []byte(`"interface":"br20","address":"192.168.20.1"`), []byte(`"interfaces":["br20"]`), 1)
+		}
 		if stored[id] != string(want) {
 			t.Errorf("slot %s's allocation %s became %s, want %s", id, old, stored[id], want)
 		}
@@ -360,7 +364,7 @@ func receiptRow(t *testing.T, db *sql.DB, request string, status int, body strin
 }
 
 // A gateway on the last v0.4 dev build updates in place: its state.db, at schema 23, loses remote access,
-// its devices, its secrets and every receipt of a remote write, and keeps the rest: the settings with the
+// its devices, its secrets, receipts of remote writes and obsolete LAN answers. It keeps the settings with the
 // update channel's revision, every kind of slot with its keys and its proxy's password, and every other
 // receipt, refusals among them. The erase it owes leaves nothing of remote access in the files, and a
 // restart opens it as it is.
@@ -386,12 +390,12 @@ func TestStoreMigratesSchema23(t *testing.T) {
 	mustExec(t, db, `INSERT INTO request_receipts VALUES('pending',X'00',11,?,0,'',NULL)`, t0.UnixMilli())
 	db.Close()
 
-	migrated(t, dir, 23, "remote-on", "rename-a", "unpair-c", "short-secret", "unnamed-a")
+	migrated(t, dir, 23, "remote-on", "rename-a", "unpair-c", "short-secret", "unnamed-a", "create-proxy", "create-forward")
 	r := newRigAt(t, dir, t0.Add(50*time.Minute))
 	if got := r.app.Settings(); got.Settings != (Settings{AnalyticsRetentionDays: 30, ReleaseCandidates: true}) || got.Revision != 1 || got.channelRevision != 7 {
 		t.Errorf("settings after the migration: %+v, channel at %d", got, got.channelRevision)
 	}
-	for _, request := range []domain.RequestID{"settings-1", "create-proxy", "create-forward", "unnamed-route", "deleted-list", "pending"} {
+	for _, request := range []domain.RequestID{"settings-1", "unnamed-route", "deleted-list", "pending"} {
 		if _, _, ok, err := r.c.store.receipt(context.Background(), request); err != nil || !ok {
 			t.Errorf("the receipt %s is gone (%v)", request, err)
 		}
@@ -415,7 +419,7 @@ func TestStoreMigratesSchema23(t *testing.T) {
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
 // the current schema.
 func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
-	if stateSchemaVersion != 25 {
+	if stateSchemaVersion != 26 {
 		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
 	}
 	for _, f := range fixtures {
@@ -518,43 +522,160 @@ func TestAnUnsupportedSchemaIsRefusedUnchanged(t *testing.T) {
 	}
 }
 
-func TestStoreMigratesSchema24(t *testing.T) {
-	r := newListenerRig(t)
-	slotAnswered(t, r.putSlotBody("desk", "create", creates, listenerBody("Desk", deskProxy)))
-	mustExec(t, r.c.store.writer, "PRAGMA user_version=24")
-	r.close()
-	tables := tablesOf(t, r.dir)
-	before, stored := rows(t, r.dir, tables...), allocations(t, r.dir)
-	st, q, err := openStore(t.Context(), r.dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.close()
-	defer q.close()
-	if v := schemaVersion(t, st.writer); v != 25 {
-		t.Fatalf("schema %d after opening 24", v)
-	}
-	if !reflect.DeepEqual(before, rows(t, r.dir, tables...)) || !reflect.DeepEqual(stored, allocations(t, r.dir)) {
-		t.Fatal("schema 25 rewrote existing data")
+// Schemas 24 and 25 have the same tables as 26. Put the old binding
+// fields back on every LAN row, including rows awaiting removal.
+func legacyLANBindings(t *testing.T, db *sql.DB, version int) {
+	t.Helper()
+	const current, old = `"interfaces":["br0"]`, `"interface":"br0","address":"192.168.1.1"`
+	mustExec(t, db, `UPDATE slots SET allocation=CAST(replace(CAST(allocation AS TEXT), ?, ?) AS BLOB)`, current, old)
+	mustExec(t, db, `UPDATE request_receipts SET body=CAST(replace(CAST(body AS TEXT), ?, ?) AS BLOB)`, current, old)
+	mustExec(t, db, fmt.Sprintf("PRAGMA user_version=%d", version))
+}
+
+func TestMigrateMultiNetwork(t *testing.T) {
+	for _, version := range []int{24, 25} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			r := newListenerRig(t)
+			r.putSlot("vpn", exitIntent(t, "VPN", domain.DirectExit()))
+			if err := r.putGateway(domain.DirectExit(), domain.HostScope{Protect: true}); err != nil {
+				t.Fatal(err)
+			}
+			slotAnswered(t, r.putSlotBody("desk", "create-desk", creates, listenerBody("Desk", deskProxy)))
+			slotAnswered(t, r.putSlotBody("game", "create-game", creates, listenerBody("Game", gameForward)))
+			if _, err := r.take(DeleteSlot{ID: "game", Expected: 1}); err != nil {
+				t.Fatal(err)
+			}
+			gone := []domain.RequestID{"create-desk", "create-game"}
+			// Smart DNS first shipped in schema 25.
+			if version == 25 {
+				restricted := strings.Replace(smartIngress, "[]", `["192.168.1.2/32"]`, 1)
+				slotAnswered(t, r.putSlotBody("dns", "create-dns", creates, listenerBody("DNS", restricted)))
+				receiptRow(t, r.c.store.writer, "old-probe", 200, `{"id":"dns","smartDns": {"bridge": "br0","ipv4Probe":null}}`)
+				gone = append(gone, "create-dns", "old-probe")
+			}
+			receiptRow(t, r.c.store.writer, "vpn-answer", 200, `{"ingress":{"kind":"vpnClient"},"unifi":{"interface":"pxa1"}}`)
+			receiptRow(t, r.c.store.writer, "unrelated", 200, `{"name":"interface","bridge":"br0"}`)
+			want := allocations(t, r.dir)
+			legacyLANBindings(t, r.c.store.writer, version)
+			old := allocations(t, r.dir)
+			for id, row := range r.c.state.slots {
+				a := row.Slot.Allocation
+				if (old[string(id)] != want[string(id)]) != (a.IsListener() || a.IsSmartDNS()) {
+					t.Fatalf("unexpected fixture allocation for %s", id)
+				}
+			}
+			before := rows(t, r.dir, "slots", "secrets")
+			r = r.reopened()
+			if v := schemaVersion(t, r.c.store.writer); v != 26 {
+				t.Fatalf("schema %d after opening %d", v, version)
+			}
+			if got := allocations(t, r.dir); !maps.Equal(got, want) {
+				t.Fatalf("allocations after upgrade: %v, want %v", got, want)
+			}
+			if !reflect.DeepEqual(before, rows(t, r.dir, "slots", "secrets")) || !r.c.state.slots["game"].Deleting {
+				t.Fatal("migration changed slot state or credentials")
+			}
+			for _, id := range append(gone, "vpn-answer", "unrelated") {
+				if _, _, ok, err := r.c.store.receipt(t.Context(), id); err != nil || ok == slices.Contains(gone, id) {
+					t.Errorf("receipt %s present %t: %v", id, ok, err)
+				}
+			}
+			plan := r.desired()
+			if removed := plan.Removals(); len(removed) != 1 || removed[0].ID != "game" || removed[0].Allocation.Ingress.Interfaces != "br0" {
+				t.Fatalf("pending removal %+v", removed)
+			}
+			r = r.reopened()
+			if !maps.Equal(allocations(t, r.dir), want) {
+				t.Fatal("reopen changed allocations")
+			}
+		})
 	}
 }
 
-func TestSchema24ListenerOnSmartDNSRejectPort(t *testing.T) {
+func TestMigrationRollsBackBadLANAllocation(t *testing.T) {
 	r := newListenerRig(t)
-	slotAnswered(t, r.putSlotBody("desk", "create", creates, listenerBody("Desk", deskProxy)))
-	slotAnswered(t, r.putSlotBody("game", "create-game", creates, listenerBody("Game", gameForward)))
-	mustExec(t, r.c.store.writer, `UPDATE slots SET allocation=CAST(replace(CAST(allocation AS TEXT), '"port":1080', '"port":53299') AS BLOB) WHERE id='desk'`)
-	mustExec(t, r.c.store.writer, "PRAGMA user_version=24")
+	slotAnswered(t, r.putSlotBody("desk", "desk", creates, listenerBody("Desk", deskProxy)))
+	slotAnswered(t, r.putSlotBody("game", "game", creates, listenerBody("Game", gameForward)))
+	legacyLANBindings(t, r.c.store.writer, 24)
+	mustExec(t, r.c.store.writer, `UPDATE slots SET allocation=CAST(replace(CAST(allocation AS TEXT), 'br0', 'br0,br1') AS BLOB) WHERE id='game'`)
+	r.close()
+	before, receipts := allocations(t, r.dir), rows(t, r.dir, "request_receipts")
+	if st, q, err := openStore(t.Context(), r.dir); err == nil {
+		q.close()
+		st.close()
+		t.Fatal("accepted a malformed legacy bridge")
+	} else if !strings.Contains(err.Error(), "slot game allocation") {
+		t.Fatal(err)
+	}
+	db, err := openState(StatePath(r.dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if schemaVersion(t, db) != 24 || !maps.Equal(before, allocations(t, r.dir)) || !reflect.DeepEqual(receipts, rows(t, r.dir, "request_receipts")) {
+		t.Fatal("failed upgrade changed the database")
+	}
+}
+
+func TestMigratedListenerReservedPorts(t *testing.T) {
+	for _, tc := range []struct {
+		ingress string
+		port    int
+		busy    bool
+	}{
+		{deskProxy, 12341, true}, {gameForward, 12349, true}, {deskProxy, 51831, true},
+		{gameForward, 51838, true}, {deskProxy, 53299, true}, {strings.Replace(gameForward, "tcp,udp", "tcp", 1), 51831, false},
+	} {
+		t.Run(fmt.Sprint(tc.port, "-", tc.busy), func(t *testing.T) {
+			r := newListenerRig(t)
+			v := slotAnswered(t, r.putSlotBody("desk", "create", creates, listenerBody("Desk", tc.ingress)))
+			slotAnswered(t, r.putSlotBody("game", "create-game", creates, listenerBody("Game", strings.Replace(gameForward, ":3000", ":3001", 1))))
+			legacyLANBindings(t, r.c.store.writer, 24)
+			mustExec(t, r.c.store.writer, `UPDATE slots SET allocation=CAST(replace(CAST(allocation AS TEXT), ?, ?) AS BLOB) WHERE id='desk'`,
+				fmt.Sprintf(`"port":%d`, v.Ingress.Port), fmt.Sprintf(`"port":%d`, tc.port))
+			r = r.reopened()
+			slots := r.desired().Slots()
+			v = r.app.Snapshot().Slots[0]
+			if !tc.busy {
+				if len(slots) != 2 || v.Runtime.ErrorCode != nil {
+					t.Fatal("TCP-only forward on a WireGuard port excluded")
+				}
+				return
+			}
+			if len(slots) != 1 || slots[0].Slot.ID != "game" {
+				t.Fatal("reserved listener affected the other slots")
+			}
+			if int(v.Ingress.Port) != tc.port || v.Runtime.ErrorCode == nil || *v.Runtime.ErrorCode != "port_busy" ||
+				len(v.Endpoints) != 1 || v.Endpoints[0].Ready || v.Endpoints[0].ErrorCode != "port_busy" {
+				t.Fatal(v)
+			}
+			slotAnswered(t, r.putSlotBody("desk", "move", at(1), changeListener(tc.ingress)))
+			if len(r.desired().Slots()) != 2 {
+				t.Fatal("edited listener still excluded")
+			}
+		})
+	}
+}
+
+func TestMigratedListenerAddressCollision(t *testing.T) {
+	r := newListenerRig(t)
+	r.putSlot("vpn", exitIntent(t, "VPN", domain.DirectExit()))
+	slotAnswered(t, r.putSlotBody("desk", "desk", creates, listenerBody("Desk", deskProxy)))
+	slotAnswered(t, r.putSlotBody("game", "game", creates, listenerBody("Game", gameForward)))
+	legacyLANBindings(t, r.c.store.writer, 25)
+	mustExec(t, r.c.store.writer, `UPDATE slots SET allocation=CAST(json_set(CAST(allocation AS TEXT),
+		'$.address','192.168.1.2','$.port',1080) AS BLOB) WHERE id='game'`)
 	r = r.reopened()
-	if slots := r.desired().Slots(); len(slots) != 1 || slots[0].Slot.ID != "game" {
-		t.Fatal("reserved listener affected the other slots")
+	if slots := r.desired().Slots(); len(slots) != 1 || slots[0].Slot.ID != "vpn" {
+		t.Fatalf("ambiguous binding in plan: %+v", slots)
 	}
-	v := r.app.Snapshot().Slots[0]
-	if v.Ingress.Port != domain.SmartDNSRejectUDPPort || v.Runtime.ErrorCode == nil || *v.Runtime.ErrorCode != "port_busy" {
-		t.Fatal(v)
+	for _, id := range []domain.SlotID{"desk", "game"} {
+		if v := r.slotViewOf(id); v.Runtime.ErrorCode == nil || *v.Runtime.ErrorCode != "port_busy" {
+			t.Fatal(v)
+		}
 	}
-	slotAnswered(t, r.putSlotBody("desk", "move", at(1), changeListener(deskProxy)))
-	if len(r.desired().Slots()) != 2 {
-		t.Fatal("edited listener still excluded")
+	slotAnswered(t, r.putSlotBody("game", "move", at(1), changeListener(gameForward)))
+	if len(r.desired().Slots()) != 3 {
+		t.Fatal("moving the forward did not restore both listeners")
 	}
 }

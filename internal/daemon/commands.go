@@ -343,7 +343,12 @@ func (c *controller) slotAnswer(s *stage, id domain.SlotID) (int, any) {
 	view := c.slotView(row, owners, c.reportOf(id), s.now, s.next)
 	if view.SmartDNS != nil {
 		// Probe nonces and client addresses belong only in live reads.
-		view.SmartDNS.IPv4Probe, view.SmartDNS.IPv6Probe = nil, nil
+		dns := *view.SmartDNS
+		dns.Bridges = slices.Clone(dns.Bridges)
+		for i := range dns.Bridges {
+			dns.Bridges[i].IPv4Probe, dns.Bridges[i].IPv6Probe = nil, nil
+		}
+		view.SmartDNS = &dns
 	}
 	return http.StatusOK, view
 }
@@ -429,10 +434,9 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 			return refuse(KindValidation, RefusedMalformed, "A new proxy with a username needs a password.")
 		}
 		previous := row.Slot.Allocation
-		if previous.IsSmartDNS() {
-			// A recreate keeps the ordinal, but must choose a live address.
-			previous.Ingress = domain.Ingress{}
-		}
+		// A recreate keeps the ordinal and retires any old credential,
+		// but every selected bridge must be live.
+		previous.Ingress.Interfaces = ""
 		a, err := c.prepareLAN(s, cmd.ID, previous, cmd.Ingress)
 		if err != nil {
 			return err

@@ -21,7 +21,7 @@ import (
 	"sidegate/internal/smartdns"
 )
 
-const smartIngress = `{"kind":"smartDns","interface":"br0","address":"192.168.1.1","allow":[]}`
+const smartIngress = `{"kind":"smartDns","interfaces":["br0"],"allow":[]}`
 
 func smartBody(name string, exit domain.Exit, ingress string) string {
 	body, _ := json.Marshal(exitDTO(exit))
@@ -112,7 +112,7 @@ func TestSmartDNSIngress(t *testing.T) {
 	}
 	v := r.addSmartDNS()
 	body, _ := json.Marshal(v.Ingress)
-	if string(body) != smartIngress || v.SmartDNS == nil || v.SmartDNS.Bridge != "br0" ||
+	if string(body) != smartIngress || v.SmartDNS == nil || len(v.SmartDNS.Bridges) != 1 || v.SmartDNS.Bridges[0].Bridge != "br0" ||
 		!v.SmartDNS.DNSEnabled || !v.SmartDNS.IPEnabled || v.SmartDNS.IPv6Blocked ||
 		!v.SmartDNS.IPv6Bridge || v.SmartDNS.DNSReady || v.Unifi != nil || len(*r.c.clients.Load()) != 0 {
 		t.Fatalf("ingress %s, status %+v", body, v.SmartDNS)
@@ -134,7 +134,7 @@ func TestSmartDNSIngress(t *testing.T) {
 	slotAnswered(t, r.putSlotBody("dns", "move-again", at(2), move))
 	r = r.reopened()
 	a := r.c.state.slots["dns"].Slot.Allocation
-	if !a.IsSmartDNS() || a.Ingress.Interface != "br1" || a.Ordinal != old.Ordinal || a.DNSPort != old.DNSPort || a.TPROXYPort != old.TPROXYPort {
+	if !a.IsSmartDNS() || a.Ingress.Interfaces != "br1" || a.Ordinal != old.Ordinal || a.DNSPort != old.DNSPort || a.TPROXYPort != old.TPROXYPort {
 		t.Fatal(a)
 	}
 	if _, err := r.take(DeleteSlot{ID: "dns", Expected: 3}); err != nil {
@@ -151,7 +151,7 @@ func TestSmartDNSIngress(t *testing.T) {
 }
 
 // A verified bridge stays open even when its only server is down.
-func (r *rig) readySmartDNS(status gateway.SmartDNSStatus) SlotView {
+func (r *rig) readySmartDNS(bridge gateway.SmartDNSBridgeStatus) SlotView {
 	r.t.Helper()
 	target := r.targetOf("dns")
 	report := appliedReport(target)
@@ -159,8 +159,12 @@ func (r *rig) readySmartDNS(status gateway.SmartDNSStatus) SlotView {
 		report.Applied = domain.DownBlocked(reason)
 	}
 	report.Phase, report.NetworkEstablished = gateway.Ready, true
-	status.Bridge, status.DNSReady, status.ProxyReady = target.Slot.Allocation.Ingress.Interface, true, true
-	report.SmartDNS = &status
+	b := target.Bridges[0]
+	bridge.Bridge, bridge.Addresses, bridge.IPv6Bridge = b.Bridge, b.Addresses, b.IPv6
+	bridge.DNSReady, bridge.ProxyReady = true, true
+	dns := r.app.Snapshot().Slots[0].SmartDNS
+	report.SmartDNS = &gateway.SmartDNSStatus{DNSEnabled: dns.DNSEnabled, IPEnabled: dns.IPEnabled, DNSReady: true,
+		ProxyReady: true, IPv6NAT: bridge.IPv6NAT, Bridges: []gateway.SmartDNSBridgeStatus{bridge}}
 	if err := r.c.applyReport(r.t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
 		r.t.Fatal(err)
 	}
@@ -183,7 +187,7 @@ func TestSmartDNSLeafExits(t *testing.T) {
 			wantAnswer(t, "result", r.write(http.MethodGet, path+"/test", "", nil, ""), 400, RefusedBadQuery)
 
 			r.frame(domain.WANUp, r.probe("de", domain.Succeeded, 10))
-			status := gateway.SmartDNSStatus{IPEnabled: !exit.Direct(), IPv6Blocked: !exit.Direct()}
+			status := gateway.SmartDNSBridgeStatus{IPv6Blocked: !exit.Direct()}
 			v = r.readySmartDNS(status)
 			if v.Pending || v.Runtime.Phase != "ready" || !v.Runtime.NetworkEstablished || !v.SmartDNS.DNSReady ||
 				!v.SmartDNS.ProxyReady || v.SmartDNS.IPv6Blocked != status.IPv6Blocked {
@@ -231,7 +235,7 @@ func TestSmartDNSRouteChangesAndReturn(t *testing.T) {
 	if !v.SmartDNS.DNSEnabled || !v.SmartDNS.IPEnabled || v.SmartDNS.IPv6Blocked {
 		t.Fatalf("before readback %+v", v.SmartDNS)
 	}
-	status := gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true, IPv6Blocked: true}
+	status := gateway.SmartDNSBridgeStatus{IPv6Blocked: true}
 	v = r.readySmartDNS(status)
 	if v.Pending || v.Runtime.Applied.Kind != "block" || !v.SmartDNS.IPv6Blocked || len(v.Rules) != 1 ||
 		v.Rules[0].ID != direct.ID || v.Rules[0].Pending || v.Rules[0].Applied.Kind != "direct" {
@@ -255,7 +259,7 @@ func TestSmartDNSRouteChangesAndReturn(t *testing.T) {
 	r.paste("manual", "203.0.113.2/32")
 	r.mustEdit("dns", RevertSlotNow())
 	r.settle()
-	v = r.readySmartDNS(gateway.SmartDNSStatus{})
+	v = r.readySmartDNS(gateway.SmartDNSBridgeStatus{})
 	if v.Exit.Route != "policy" || v.Revert != nil || v.Pending || v.Runtime.Applied.Kind != "direct" ||
 		v.SmartDNS.DNSEnabled || v.SmartDNS.IPEnabled || v.SmartDNS.IPv6Blocked || len(v.Rules) != 1 || v.Rules[0].Pending {
 		t.Fatalf("inert return %+v, status %+v", v, v.SmartDNS)
@@ -267,7 +271,7 @@ func TestSmartDNSRouteChangesAndReturn(t *testing.T) {
 		t.Fatalf("Direct domain before Block IP %+v", dns)
 	}
 	save(domain.DirectExit())
-	v = r.readySmartDNS(gateway.SmartDNSStatus{})
+	v = r.readySmartDNS(gateway.SmartDNSBridgeStatus{})
 	if v.Pending || len(v.Rules) != 0 || v.Runtime.Applied.Kind != "direct" || v.SmartDNS.DNSEnabled || v.SmartDNS.IPEnabled {
 		t.Fatalf("empty route %+v, status %+v", v, v.SmartDNS)
 	}
@@ -282,12 +286,13 @@ func TestSmartDNSRouteRefresh(t *testing.T) {
 	hit := smartdns.ProbeHit{Bridge: "br0", Nonce: probe.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
 	r.app.dnsProbes.observe(hit)
 	report := appliedReport(r.targetOf("dns"))
-	report.SmartDNS = &gateway.SmartDNSStatus{Bridge: "br0", DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true,
-		IPv6NAT: true, IPv6Redirect: true, ContentFiltering: true, IPv4Packets: 42, IPv6Probe: smartdns.ProbeHit{Family: 6, ClientIP: netip.MustParseAddr("fd10::23"), At: r.clock}}
+	report.SmartDNS = &gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true, IPv6NAT: true,
+		Bridges: []gateway.SmartDNSBridgeStatus{{Bridge: "br0", IPv6Bridge: true, IPv6NAT: true, IPv6Redirect: true,
+			ContentFiltering: true, IPv4Packets: 42, IPv6Probe: smartdns.ProbeHit{Family: 6, ClientIP: netip.MustParseAddr("fd10::23"), At: r.clock}}}}
 	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
 		t.Fatal(err)
 	}
-	if v := r.app.Snapshot().Slots[0].SmartDNS; v.IPv4Probe == nil || v.IPv6Probe == nil {
+	if v := r.app.Snapshot().Slots[0].SmartDNS; v.Bridges[0].IPv4Probe == nil || v.Bridges[0].IPv6Probe == nil {
 		t.Fatalf("missing probes before refresh %+v", v)
 	}
 	ipOnly := r.singleRead("203.0.113.0/24")
@@ -297,7 +302,7 @@ func TestSmartDNSRouteRefresh(t *testing.T) {
 		t.Fatalf("IP-only refresh %+v, rule %+v", f, target)
 	}
 	if v := r.app.Snapshot().Slots[0].SmartDNS; v.DNSEnabled || !v.IPEnabled || !v.DNSReady || !v.ProxyReady ||
-		!v.IPv6NAT || v.IPv6Redirect || v.ContentFiltering || v.IPv4Packets != 42 || v.IPv4Probe != nil || v.IPv6Probe != nil {
+		!v.IPv6NAT || v.IPv6Redirect || v.ContentFiltering || v.IPv4Packets != 42 || v.Bridges[0].IPv4Probe != nil || v.Bridges[0].IPv6Probe != nil {
 		t.Fatalf("IP-only status %+v", v)
 	}
 	for _, a := range []pageAnswer{r.write(http.MethodPost, path, "", nil, "{}"), result()} {
@@ -313,7 +318,7 @@ func TestSmartDNSRouteRefresh(t *testing.T) {
 		t.Fatalf("failed refresh %+v %+v", f, after)
 	}
 	r.applyRead("feed", r.singleRead("cdn.example"))
-	if v := r.app.Snapshot().Slots[0].SmartDNS; !v.DNSEnabled || v.IPEnabled || v.IPv4Probe != nil {
+	if v := r.app.Snapshot().Slots[0].SmartDNS; !v.DNSEnabled || v.IPEnabled || v.Bridges[0].IPv4Probe != nil {
 		t.Fatalf("domain-only refresh %+v", v)
 	}
 	wantAnswer(t, "old probe after DNS resumes", result(), 404, RefusedNoRoute)
@@ -329,7 +334,7 @@ func TestSmartDNSPlanAndTwoGates(t *testing.T) {
 	r.addSmartDNS()
 	r.frame(domain.WANUp, r.probe("de", domain.Succeeded, 10))
 	target := r.targetOf("dns")
-	if target.LocalDomain != "house.test" || !target.Selection.IsDirect() || target.Passage != (gateway.Passage{}) ||
+	if target.Bridges[0].LocalDomain != "house.test" || !target.Selection.IsDirect() || target.Passage != (gateway.Passage{}) ||
 		len(target.Rules) != 2 || target.Rules[1].Selection != domain.Serving(r.ref("de")) || !target.Rules[0].Selection.IsBlocked() || len(target.Rules[0].IPs) != 1 || len(target.Rules[0].Domains) != 1 {
 		t.Fatalf("target %+v", target)
 	}
@@ -339,7 +344,7 @@ func TestSmartDNSPlanAndTwoGates(t *testing.T) {
 	r.settle()
 	select {
 	case p := <-r.c.goals:
-		if p.Slots()[0].LocalDomain != "changed.lan" {
+		if p.Slots()[0].Bridges[0].LocalDomain != "changed.lan" {
 			t.Fatal("suffix change missed by plan")
 		}
 	default:
@@ -361,7 +366,8 @@ func TestSmartDNSPlanAndTwoGates(t *testing.T) {
 		}
 		return r.app.Snapshot().Slots[0]
 	}
-	status := gateway.SmartDNSStatus{Bridge: "br0", DNSReady: true, IPv6NAT: true, IPv6Redirect: true, ContentFiltering: true, IPv4Packets: 2}
+	status := gateway.SmartDNSStatus{DNSReady: true, IPv6NAT: true, Bridges: []gateway.SmartDNSBridgeStatus{
+		{Bridge: "br0", DNSReady: true, IPv6Bridge: true, IPv6NAT: true, IPv6Redirect: true, ContentFiltering: true, IPv4Packets: 2}}}
 	if v := apply(status); !v.Pending || v.Runtime.Applied.Kind != "down" || !v.SmartDNS.DNSReady || v.SmartDNS.ProxyReady {
 		t.Fatalf("premature landing %+v", v)
 	}
@@ -371,7 +377,8 @@ func TestSmartDNSPlanAndTwoGates(t *testing.T) {
 		t.Fatalf("landing %+v %+v", v, v.SmartDNS)
 	}
 	status.ProxyReady = false
-	status.IPv6Packets = 25
+	status.Bridges = slices.Clone(status.Bridges)
+	status.Bridges[0].IPv6Packets = 25
 	if v := apply(status); v.Runtime.Applied.Kind != "down" || !v.SmartDNS.DNSReady || v.SmartDNS.IPv6Packets != 25 {
 		t.Fatal("missed status-only update")
 	}
@@ -393,7 +400,7 @@ func TestSmartDNSBrowserProbe(t *testing.T) {
 	r.c.lans = append(r.c.lans, LANView{Name: "br10", Address: "192.168.1.1"})
 	slotAnswered(t, r.putSlotBody("other", "other", creates, smartBody("Other", domain.RouteExit("policy"), strings.Replace(smartIngress, "br0", "br10", 1))))
 	report := appliedReport(r.targetOf("dns"))
-	status := gateway.SmartDNSStatus{Bridge: "br0", DNSReady: true, ContentFiltering: true, IPv4Packets: 42}
+	status := gateway.SmartDNSStatus{DNSReady: true, Bridges: []gateway.SmartDNSBridgeStatus{{Bridge: "br0", DNSReady: true, ContentFiltering: true, IPv4Packets: 42}}}
 	report.SmartDNS = &status
 	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
 		t.Fatal(err)
@@ -421,7 +428,7 @@ func TestSmartDNSBrowserProbe(t *testing.T) {
 			t.Fatal(answer)
 		}
 		b, err := hex.DecodeString(s.Nonce)
-		if err != nil || len(b) != 8 || s.Nonce != strings.ToLower(s.Nonce) || s.Hostname != s.Nonce+".check.sidegate.internal" || s.Bridge != "br0" || !s.ExpiresAt.After(time.Now()) {
+		if err != nil || len(b) != 8 || s.Nonce != strings.ToLower(s.Nonce) || s.Hostname != s.Nonce+".check.sidegate.internal" || !slices.Equal(s.Bridges, []string{"br0"}) || !s.ExpiresAt.After(time.Now()) {
 			t.Fatal(s)
 		}
 		return s
@@ -449,26 +456,27 @@ func TestSmartDNSBrowserProbe(t *testing.T) {
 	hit.Bridge = "br0"
 	before := r.app.Snapshot()
 	r.app.dnsProbes.observe(hit)
-	if v := result(one.Nonce); !v.IPv4.Observed || v.IPv4.ClientIP != "192.168.1.23" || !v.IPv4.At.Equal(hit.At) || v.IPv6.Observed || result(two.Nonce).IPv4.Observed {
+	if v := result(one.Nonce); !v.IPv4.Observed || v.IPv4.Bridge != "br0" || v.IPv4.ClientIP != "192.168.1.23" || !v.IPv4.At.Equal(hit.At) || v.IPv6.Observed || result(two.Nonce).IPv4.Observed {
 		t.Fatal(v)
 	}
 	hit.Family, hit.ClientIP = 6, netip.MustParseAddr("fd10::23")
 	r.app.dnsProbes.observe(hit)
-	if v := result(one.Nonce); !v.IPv6.Observed || v.IPv6.ClientIP != "fd10::23" || !v.IPv4.Observed {
+	if v := result(one.Nonce); !v.IPv6.Observed || v.IPv6.Bridge != "br0" || v.IPv6.ClientIP != "fd10::23" || !v.IPv4.Observed {
 		t.Fatal(v)
 	}
-	if v := r.app.Snapshot().Slots[0].SmartDNS; v.IPv4Probe == nil || v.IPv6Probe == nil || v.IPv6Probe.Nonce != one.Nonce || before.Slots[0].SmartDNS.IPv4Probe != nil {
+	if v := r.app.Snapshot().Slots[0].SmartDNS; v.Bridges[0].IPv4Probe == nil || v.Bridges[0].IPv6Probe == nil || v.Bridges[0].IPv6Probe.Nonce != one.Nonce || before.Slots[0].SmartDNS.Bridges[0].IPv4Probe != nil {
 		t.Fatalf("live state %+v", v)
 	}
 	next := status
 	hit.At = hit.At.Add(time.Second)
 	hit.ClientIP = netip.MustParseAddr("fd10::33")
-	next.IPv6Probe = hit
+	next.Bridges = slices.Clone(status.Bridges)
+	next.Bridges[0].IPv6Probe = hit
 	report.SmartDNS = &next
 	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.app.Snapshot().Slots[0].SmartDNS.IPv6Probe.ClientIP; got != "fd10::33" || result(one.Nonce).IPv6.ClientIP != got {
+	if got := r.app.Snapshot().Slots[0].SmartDNS.Bridges[0].IPv6Probe.ClientIP; got != "fd10::33" || result(one.Nonce).IPv6.ClientIP != got {
 		t.Fatal("older hit displaced newer report")
 	}
 	edit := r.putSlotBody("dns", "rename", at(1), `{"kind":"rename","name":"Renamed"}`)
@@ -493,7 +501,7 @@ func TestSmartDNSProbeBoundsAndCSRF(t *testing.T) {
 		}
 	})
 	var d smartDNSProbes
-	slot := SlotView{ID: "dns", SmartDNS: &SmartDNSDTO{Bridge: "br0", DNSEnabled: true}}
+	slot := SlotView{ID: "dns", SmartDNS: &SmartDNSDTO{Bridges: []SmartDNSBridgeDTO{{Bridge: "br0"}}, DNSEnabled: true}}
 	first := d.start(slot, t0)
 	second := d.start(slot, t0.Add(time.Second))
 	for i := 2; i <= dnsProbeLimit; i++ {
@@ -508,8 +516,131 @@ func TestSmartDNSProbeBoundsAndCSRF(t *testing.T) {
 	if _, ok := d.lookup(slot, second.Nonce, second.ExpiresAt); ok {
 		t.Fatal("expired probe accepted")
 	}
-	slot.SmartDNS.Bridge = "br10"
+	slot.SmartDNS.Bridges[0].Bridge = "br10"
 	if _, ok := d.lookup(slot, second.Nonce, t0.Add(time.Minute)); ok {
 		t.Fatal("probe followed a bridge move")
+	}
+}
+
+func newMultiSmartRig(t *testing.T) *rig {
+	t.Helper()
+	r := newSmartRig(t)
+	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "10.0.20.1", Prefix: "10.0.20.0/24", LocalDomain: "office.test"})
+	multi := strings.Replace(smartIngress, `["br0"]`, `["br20","br0"]`, 1)
+	restricted := strings.Replace(multi, "[]", `["10.0.20.2/32"]`, 1)
+	wantAnswer(t, "restricted", r.putSlotBody("dns", "bad", creates, listenerBody("DNS", restricted)), 422, RefusedMalformed)
+	v := slotAnswered(t, r.putSlotBody("dns", "new", creates, smartBody("DNS", domain.RouteExit("policy"), multi)))
+	if !slices.Equal(v.Ingress.Interfaces, []string{"br0", "br20"}) || len(v.Endpoints) != 0 || len(v.SmartDNS.Bridges) != 2 ||
+		v.SmartDNS.Bridges[0].Bridge != "br0" || !v.SmartDNS.IPv6Bridge || !slices.Equal(v.SmartDNS.Bridges[1].Addresses, []string{"10.0.20.1"}) {
+		t.Fatalf("before readback %+v", v)
+	}
+	return r
+}
+
+func TestSmartDNSMultiBridgeReadback(t *testing.T) {
+	r := newMultiSmartRig(t)
+	target := r.targetOf("dns")
+	if len(target.Bridges) != 2 || target.Bridges[0].LocalDomain != "house.test" || target.Bridges[1].LocalDomain != "office.test" {
+		t.Fatal(target.Bridges)
+	}
+	report := appliedReport(target)
+	report.NetworkEstablished = true
+	apply := func(bridges ...gateway.SmartDNSBridgeStatus) SlotView {
+		t.Helper()
+		report.SmartDNS = &gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true,
+			IPv6NAT: true, Bridges: bridges}
+		if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
+			t.Fatal(err)
+		}
+		return r.app.Snapshot().Slots[0]
+	}
+	a := gateway.SmartDNSBridgeStatus{Bridge: "br0", Addresses: target.Bridges[0].Addresses, DNSReady: true, ProxyReady: true,
+		IPv6Bridge: true, IPv6NAT: true, IPv6Redirect: true, IPv4Packets: 10, IPv6Packets: 21}
+	b := gateway.SmartDNSBridgeStatus{Bridge: "br20", IPv6NAT: true, IPv6Blocked: true, ContentFiltering: true,
+		IPv4Packets: 4, IPv6Packets: 6, ErrorCode: gateway.ErrorCodeInterfaceDown}
+	for _, stale := range [][]gateway.SmartDNSBridgeStatus{{a}, {a, a}, {a, {Bridge: "br2"}}} {
+		if v := apply(stale...); !v.Pending || v.SmartDNS.DNSReady || v.SmartDNS.IPv4Packets != 0 {
+			t.Fatalf("stale selection landed %+v", v)
+		}
+	}
+	v := apply(a, b)
+	dns := v.SmartDNS
+	if v.Pending || v.Runtime.ErrorCode != nil || !dns.DNSReady || !dns.ProxyReady || !dns.IPv6Bridge || !dns.IPv6NAT ||
+		!dns.IPv6Redirect || !dns.IPv6Blocked || !dns.ContentFiltering || dns.IPv4Packets != 14 || dns.IPv6Packets != 27 ||
+		dns.Bridges[1].ErrorCode != "interface_down" || dns.Bridges[1].Addresses == nil || len(dns.Bridges[1].Addresses) != 0 {
+		t.Fatalf("partial readiness %+v", dns)
+	}
+	b.IPv6Bridge = true
+	if apply(a, b).SmartDNS.IPv6Redirect {
+		t.Fatal("missing IPv6 redirect masked by another bridge")
+	}
+	b.IPv6Redirect = true
+	if !apply(a, b).SmartDNS.IPv6Redirect {
+		t.Fatal("all IPv6 bridges redirected")
+	}
+	a.IPv6Bridge, b.IPv6Bridge = false, false
+	if v := apply(a, b).SmartDNS; v.IPv6Bridge || v.IPv6Redirect {
+		t.Fatal("IPv4-only selection reported a redirect")
+	}
+	b.IPv4Packets++
+	if v := apply(a, b).SmartDNS; v.IPv4Packets != 15 || v.Bridges[1].IPv4Packets != 5 {
+		t.Fatal("counter-only update lost")
+	}
+	r.setExit("dns", domain.DirectExit())
+	r.settle()
+	if v := r.app.Snapshot().Slots[0].SmartDNS; v.DNSEnabled || v.ContentFiltering || v.Bridges[1].ContentFiltering || v.Bridges[1].IPv6Redirect {
+		t.Fatal("DNS-only flags survived a switch to Direct", v)
+	}
+}
+
+func TestSmartDNSMultiBridgeProbe(t *testing.T) {
+	r := newMultiSmartRig(t)
+	const path = "api/slots/dns/dns-probe"
+	var start SmartDNSProbeStart
+	resp := r.write(http.MethodPost, path, "", nil, "{}")
+	if resp.status != 200 || json.Unmarshal([]byte(resp.body), &start) != nil || !slices.Equal(start.Bridges, []string{"br0", "br20"}) {
+		t.Fatal(resp)
+	}
+	get := func() pageAnswer { return r.write(http.MethodGet, path+"/"+start.Nonce, "", nil, "") }
+	before := r.app.Snapshot()
+	hit := smartdns.ProbeHit{Nonce: start.Nonce, Bridge: "br20", Family: 4, ClientIP: netip.MustParseAddr("10.0.20.32"), At: time.Now()}
+	r.app.dnsProbes.observe(hit)
+	hit.Bridge, hit.Family, hit.ClientIP = "br0", 6, netip.MustParseAddr("fd00::12")
+	r.app.dnsProbes.observe(hit)
+	resp = get()
+	var result SmartDNSProbeResult
+	if resp.status != 200 || json.Unmarshal([]byte(resp.body), &result) != nil || !slices.Equal(result.Bridges, start.Bridges) ||
+		!result.IPv4.Observed || result.IPv4.Bridge != "br20" || result.IPv4.ClientIP != "10.0.20.32" ||
+		!result.IPv6.Observed || result.IPv6.Bridge != "br0" || result.IPv6.ClientIP != "fd00::12" {
+		t.Fatal(resp)
+	}
+	if b := before.Slots[0].SmartDNS.Bridges; b[0].IPv6Probe != nil || b[1].IPv4Probe != nil {
+		t.Fatal("live hits changed published bridge rows")
+	}
+	answer := r.putSlotBody("dns", "rename", at(1), `{"kind":"rename","name":"Work"}`)
+	receipt, _, ok, err := r.c.store.receipt(t.Context(), "rename")
+	if !ok || err != nil || receipt.Answer == nil || string(receipt.Answer.Body) != answer.body || strings.Contains(answer.body, start.Nonce) ||
+		strings.Contains(answer.body, "10.0.20.32") || strings.Contains(answer.body, "fd00::12") {
+		t.Fatalf("stored probe details or missing receipt: %s (%v)", answer.body, err)
+	}
+	for _, b := range slotAnswered(t, answer).SmartDNS.Bridges {
+		if b.IPv4Probe != nil || b.IPv6Probe != nil {
+			t.Fatal("write retained probe", b)
+		}
+	}
+	if b := r.app.Snapshot().Slots[0].SmartDNS.Bridges; b[0].IPv6Probe == nil || b[0].IPv4Probe != nil || b[1].IPv4Probe == nil || b[1].IPv6Probe != nil {
+		t.Fatal("live probes lost or mixed", b)
+	}
+	slotAnswered(t, r.putSlotBody("dns", "remove", at(2), changeListener(smartIngress)))
+	wantAnswer(t, "lost issued bridge", get(), 404, RefusedNoRoute)
+	if len(r.app.dnsProbes.issued) != 0 || len(r.app.dnsProbes.live) != 1 {
+		t.Fatal("old probe or bridge retained")
+	}
+	slot := r.app.Snapshot().Slots[0]
+	r.app.dnsProbes.start(slot, r.clock)
+	slot.CreatedAt = slot.CreatedAt.Add(time.Second)
+	r.app.dnsProbes.track([]SlotView{slot})
+	if len(r.app.dnsProbes.issued) != 0 || !r.app.dnsProbes.live["br0"].v6.At.IsZero() {
+		t.Fatal("probe followed a recreated slot")
 	}
 }

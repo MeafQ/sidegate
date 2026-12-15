@@ -21,6 +21,7 @@ var migrations = [...]func(context.Context, *sql.Tx) error{
 	migrateIngresses,    // 22, the v0.4 dev builds', to 23.
 	migrateRetireRemote, // 23, the v0.4 dev builds', to 24.
 	migrateSmartDNS,     // 24, v0.4.0's, to 25.
+	migrateMultiNetwork, // 25, v0.5.0-rc.1's, to 26.
 }
 
 // Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
@@ -48,33 +49,34 @@ type legacyAllocation struct {
 
 // migrateIngresses brings a schema 22 file to 23, in tx: each slot's allocation, rewritten tagged.
 func migrateIngresses(ctx context.Context, tx *sql.Tx) error {
+	return rewriteAllocations(ctx, tx, retagAllocation)
+}
+
+// Read the complete set, including pending deletions, before updating the table.
+// A nil result leaves the row untouched.
+func rewriteAllocations(ctx context.Context, tx *sql.Tx, convert func([]byte) ([]byte, error)) error {
 	type slot struct {
 		id         string
 		allocation []byte
 	}
 	var slots []slot
-	rows, err := tx.QueryContext(ctx, `SELECT id, allocation FROM slots ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
+	if err := scanAll(ctx, tx, `SELECT id, allocation FROM slots ORDER BY id`, func(r *sql.Rows) error {
 		var s slot
-		if err := rows.Scan(&s.id, &s.allocation); err != nil {
-			rows.Close()
+		if err := r.Scan(&s.id, &s.allocation); err != nil {
 			return err
 		}
 		slots = append(slots, s)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
 	for _, s := range slots {
-		allocation, err := retagAllocation(s.allocation)
+		allocation, err := convert(s.allocation)
 		if err != nil {
 			return fmt.Errorf("slot %s allocation: %w", s.id, err)
+		}
+		if allocation == nil {
+			continue
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE slots SET allocation=? WHERE id=?`, allocation, s.id); err != nil {
 			return err
@@ -213,3 +215,53 @@ func remoteAnswer(body []byte) bool {
 // Schema 25 admits kind "smartDns" in slots.allocation. Existing rows stay
 // unchanged. The version keeps v0.4.0 from opening a file it cannot decode.
 func migrateSmartDNS(context.Context, *sql.Tx) error { return nil }
+
+// Schema 26 stores the bridge selection. Gateway addresses now come from discovery.
+func migrateMultiNetwork(ctx context.Context, tx *sql.Tx) error {
+	if err := rewriteAllocations(ctx, tx, multiNetworkAllocation); err != nil {
+		return err
+	}
+	// Only obsolete slot answers are unsafe to replay. A VPN Client's
+	// unifi.interface is still part of its view.
+	_, err := tx.ExecContext(ctx, `DELETE FROM request_receipts
+		WHERE CASE WHEN json_valid(CAST(body AS TEXT)) THEN
+			json_type(CAST(body AS TEXT), '$.ingress.interface') IS NOT NULL OR
+			json_type(CAST(body AS TEXT), '$.smartDns.bridge') IS NOT NULL
+		END`)
+	return err
+}
+
+func multiNetworkAllocation(data []byte) ([]byte, error) {
+	var old struct {
+		Kind       string           `json:"kind"`
+		Ordinal    uint8            `json:"ordinal"`
+		Interface  string           `json:"interface"`
+		Address    netip.Addr       `json:"address"`
+		DNSPort    uint16           `json:"dnsPort"`
+		TPROXYPort uint16           `json:"tproxyPort"`
+		Port       uint16           `json:"port"`
+		Allow      string           `json:"allow"`
+		Username   string           `json:"username"`
+		Password   domain.SecretRef `json:"password"`
+		UDP        bool             `json:"udp"`
+		Target     string           `json:"target"`
+		TargetPort uint16           `json:"targetPort"`
+		Network    string           `json:"network"`
+	}
+	if err := json.Unmarshal(data, &old); err != nil {
+		return nil, err
+	}
+	kind, ok := ingressKind(old.Kind)
+	if !ok {
+		return nil, fmt.Errorf("unknown allocation kind %q", old.Kind)
+	}
+	if kind == domain.IngressGateway || kind == domain.IngressVPNClient {
+		return nil, nil
+	}
+	if !domain.LANBridge(old.Interface) || !old.Address.Is4() || !old.Address.IsGlobalUnicast() {
+		return nil, errors.New("invalid LAN bridge or gateway address")
+	}
+	in := domain.Ingress{Kind: kind, Interfaces: old.Interface, Port: old.Port, Allow: old.Allow,
+		Username: old.Username, Password: old.Password, UDP: old.UDP, Target: old.Target, TargetPort: old.TargetPort, Network: old.Network}
+	return encodeAllocation(domain.Allocation{Ordinal: old.Ordinal, Ingress: in, DNSPort: old.DNSPort, TPROXYPort: old.TPROXYPort}, domain.HostScope{})
+}

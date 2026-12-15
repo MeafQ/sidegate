@@ -1,0 +1,15 @@
+{
+  "ingress": {
+    "kind": "smartDns",
+    "interfaces": [
+      "br0",
+      "br20"
+    ],
+    "allow": []
+  },
+  "name": "smartDnsMulti",
+  "exit": {
+    "kind": "route",
+    "route": "policy"
+  }
+}

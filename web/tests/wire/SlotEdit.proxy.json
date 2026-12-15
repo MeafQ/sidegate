@@ -1,8 +1,9 @@
 {
   "ingress": {
     "kind": "proxy",
-    "interface": "br0",
-    "address": "192.168.1.1",
+    "interfaces": [
+      "br0"
+    ],
     "port": 1080,
     "allow": [],
     "username": "desk",

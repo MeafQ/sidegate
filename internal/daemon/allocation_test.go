@@ -11,10 +11,8 @@ import (
 var (
 	clientAllocation = domain.Allocation{Ordinal: 2, Tunnel: netip.MustParsePrefix("10.70.2.0/30"), PeerListenPort: 51832, TPROXYPort: 12342,
 		Keys: domain.SlotKeys{HostPrivate: "wg/h", ClientPrivate: "wg/c", HostPublic: "H", ClientPublic: "C"}, NetworkID: "n1", Unrouted: true}
-	proxyAllocation = domain.Allocation{Ordinal: domain.FirstListenerOrdinal, Ingress: domain.Ingress{Kind: domain.IngressProxy, Interface: "br0",
-		Address: netip.MustParseAddr("192.168.1.1"), Port: 1080, Allow: "10.0.0.0/8,192.168.1.0/24", Username: "u", Password: "listener/p/password", UDP: true}}
-	forwardAllocation = domain.Allocation{Ordinal: domain.LastListenerOrdinal, Ingress: domain.Ingress{Kind: domain.IngressForward, Interface: "br20",
-		Address: netip.MustParseAddr("192.168.20.1"), Port: 8443, Target: "service.example", TargetPort: 443, Network: "tcp,udp"}}
+	proxyAllocation   = domain.Allocation{Ordinal: domain.FirstListenerOrdinal, Ingress: domain.Ingress{Kind: domain.IngressProxy, Interfaces: "br0", Port: 1080, Allow: "10.0.0.0/8,192.168.1.0/24", Username: "u", Password: "listener/p/password", UDP: true}}
+	forwardAllocation = domain.Allocation{Ordinal: domain.LastListenerOrdinal, Ingress: domain.Ingress{Kind: domain.IngressForward, Interfaces: "br20", Port: 8443, Target: "service.example", TargetPort: 443, Network: "tcp,udp"}}
 )
 
 // Each kind of allocation is stored tagged with its kind, in its one encoding, and reads back as it was.
@@ -34,11 +32,11 @@ func TestEachAllocationKindRoundTrips(t *testing.T) {
 		{domain.HostAllocation(), domain.HostScope{},
 			`{"kind":"gateway","scope":{"protect":false,"drive":false,"access":false,"talk":false,"connect":false}}`},
 		{proxyAllocation, domain.HostScope{},
-			`{"kind":"proxy","ordinal":10,"interface":"br0","address":"192.168.1.1","port":1080,"allow":"10.0.0.0/8,192.168.1.0/24","username":"u","password":"listener/p/password","udp":true}`},
-		{domain.Allocation{Ordinal: 11, Ingress: domain.Ingress{Kind: domain.IngressProxy, Interface: "br0", Address: netip.MustParseAddr("192.168.1.1"), Port: 1081}}, domain.HostScope{},
-			`{"kind":"proxy","ordinal":11,"interface":"br0","address":"192.168.1.1","port":1081}`},
+			`{"kind":"proxy","ordinal":10,"interfaces":["br0"],"port":1080,"allow":"10.0.0.0/8,192.168.1.0/24","username":"u","password":"listener/p/password","udp":true}`},
+		{domain.Allocation{Ordinal: 11, Ingress: domain.Ingress{Kind: domain.IngressProxy, Interfaces: "br0,br20", Port: 1081}}, domain.HostScope{},
+			`{"kind":"proxy","ordinal":11,"interfaces":["br0","br20"],"port":1081}`},
 		{forwardAllocation, domain.HostScope{},
-			`{"kind":"forward","ordinal":41,"interface":"br20","address":"192.168.20.1","port":8443,"target":"service.example","targetPort":443,"network":"tcp,udp"}`},
+			`{"kind":"forward","ordinal":41,"interfaces":["br20"],"port":8443,"target":"service.example","targetPort":443,"network":"tcp,udp"}`},
 	} {
 		body, err := encodeAllocation(c.a, c.scope)
 		if err != nil || string(body) != c.want {
@@ -75,11 +73,16 @@ func TestAnAllocationOutsideItsEncodingIsRefused(t *testing.T) {
 		"proxy off a bridge":   strings.Replace(string(proxy), `"br0"`, `"eth0"`, 1),
 		"proxy's raw password": strings.Replace(string(proxy), `"username":"u","password":"listener/p/password"`, `"username":"u","password":"listener/p/password","secret":"hunter2"`, 1),
 		"proxy with a tproxy":  strings.Replace(string(proxy), `"ordinal":10`, `"ordinal":10,"tproxyPort":12350`, 1),
-		"fields reordered":     strings.Replace(string(proxy), `"interface":"br0","address":"192.168.1.1"`, `"address":"192.168.1.1","interface":"br0"`, 1),
+		"legacy":               strings.Replace(string(proxy), `"interfaces":["br0"]`, `"interface":"br0","address":"192.168.1.1"`, 1),
+		"fields reordered":     strings.Replace(string(proxy), `"ordinal":10,"interfaces":["br0"]`, `"interfaces":["br0"],"ordinal":10`, 1),
+		"unsorted bridges":     strings.Replace(string(proxy), `["br0"]`, `["br2","br0"]`, 1),
+		"duplicate bridge":     strings.Replace(string(proxy), `["br0"]`, `["br0","br0"]`, 1),
+		"empty selection":      strings.Replace(string(proxy), `["br0"]`, `[]`, 1),
+		"joined bridges":       strings.Replace(string(proxy), `["br0"]`, `["br0,br2"]`, 1),
 		"spaced":               strings.Replace(string(proxy), `"port":1080`, `"port": 1080`, 1),
 		"explicit default":     strings.Replace(string(proxy), `"udp":true`, `"udp":true,"network":""`, 1),
-		"forward network":      `{"kind":"forward","ordinal":41,"interface":"br20","address":"192.168.20.1","port":8443,"target":"service.example","targetPort":443,"network":"sctp"}`,
-		"forward unmasked":     `{"kind":"forward","ordinal":41,"interface":"br20","address":"192.168.20.1","port":8443,"allow":"10.0.0.1/8","target":"service.example","targetPort":443,"network":"tcp"}`,
+		"forward network":      `{"kind":"forward","ordinal":41,"interfaces":["br20"],"port":8443,"target":"service.example","targetPort":443,"network":"sctp"}`,
+		"forward unmasked":     `{"kind":"forward","ordinal":41,"interfaces":["br20"],"port":8443,"allow":"10.0.0.1/8","target":"service.example","targetPort":443,"network":"tcp"}`,
 		"not json":             `kind=proxy`,
 	} {
 		if a, _, err := decodeAllocation([]byte(body)); err == nil {
@@ -99,7 +102,7 @@ func TestAnAllocationThatCantReadBackIsNotWritten(t *testing.T) {
 	badForward := forwardAllocation
 	badForward.Ingress.Username = "u"
 	clientWithIngress := clientAllocation
-	clientWithIngress.Ingress.Interface = "br0"
+	clientWithIngress.Ingress.Interfaces = "br0"
 	for name, c := range map[string]struct {
 		a     domain.Allocation
 		scope domain.HostScope
@@ -146,9 +149,9 @@ func TestTheMigrationRetagsEachOldAllocation(t *testing.T) {
 }
 
 func TestSmartDNSAllocationCodec(t *testing.T) {
-	in := domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br10", Address: netip.MustParseAddr("10.0.10.1")}
-	const whole = `{"kind":"smartDns","ordinal":10,"interface":"br10","address":"10.0.10.1","dnsPort":53110,"tproxyPort":53210}`
-	const restricted = `{"kind":"smartDns","ordinal":41,"interface":"br10","address":"10.0.10.1","dnsPort":53141,"tproxyPort":53241,"allow":"10.0.10.2/32"}`
+	in := domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br10"}
+	const whole = `{"kind":"smartDns","ordinal":10,"interfaces":["br10"],"dnsPort":53110,"tproxyPort":53210}`
+	const restricted = `{"kind":"smartDns","ordinal":41,"interfaces":["br10"],"dnsPort":53141,"tproxyPort":53241,"allow":"10.0.10.2/32"}`
 	for _, tc := range []struct {
 		ordinal     uint8
 		allow, want string
@@ -169,7 +172,7 @@ func TestSmartDNSAllocationCodec(t *testing.T) {
 	}
 	for _, change := range [][2]string{
 		{`"ordinal":10`, `"ordinal":0`}, {`"ordinal":10`, `"ordinal":9`}, {"53110", "53111"}, {"53210", "53211"},
-		{"br10", "eth0"}, {"10.0.10.1", "::1"}, {"}", `,"allow":"10.0.10.2/24"}`}, {"}", `,"allow":""}`},
+		{"br10", "eth0"}, {`["br10"]`, `["br10","br10"]`}, {`["br10"]`, `["br10","br0"]`}, {"}", `,"allow":"10.0.10.2/24"}`}, {"}", `,"allow":""}`},
 		{"}", `,"port":0}`}, {"}", `,"peerPort":1}`}, {"}", `,"udp":true}`}, {"}", `,"target":"x"}`},
 	} {
 		body := strings.Replace(whole, change[0], change[1], 1)

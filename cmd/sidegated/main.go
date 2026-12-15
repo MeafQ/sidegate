@@ -323,22 +323,42 @@ func printStatus(out io.Writer, view daemon.View) {
 			applied = kind
 		}
 		fmt.Fprintf(out, "slot %s %q %s %s applied=%s ", s.ID, s.Name, s.Status, s.Runtime.Phase, applied)
-		if dns := s.SmartDNS; dns != nil {
-			state := func(ready bool) string {
-				if ready {
-					return "ready"
+		if s.SmartDNS != nil || len(s.Endpoints) != 0 {
+			var names, faults []string
+			add := func(name, code string) {
+				names = append(names, name)
+				if code != "" {
+					faults = append(faults, name+":"+code)
 				}
-				return "down"
 			}
-			interception := func(enabled bool) string {
-				if !enabled {
-					return "off"
+			if dns := s.SmartDNS; dns != nil {
+				for _, b := range dns.Bridges {
+					add(b.Bridge, b.ErrorCode)
 				}
-				return state(dns.DNSReady)
+				state := func(ready bool) string {
+					if ready {
+						return "ready"
+					}
+					return "down"
+				}
+				interception := func(enabled bool) string {
+					if !enabled {
+						return "off"
+					}
+					return state(dns.DNSReady)
+				}
+				fmt.Fprintf(out, "smartDns %s dns=%s ip=%s proxy=%s", strings.Join(names, ","), interception(dns.DNSEnabled), interception(dns.IPEnabled), state(dns.ProxyReady))
+				if dns.IPv6Blocked {
+					fmt.Fprint(out, " ipv6=blocked")
+				}
+			} else {
+				for _, b := range s.Endpoints {
+					add(b.Bridge, b.ErrorCode)
+				}
+				fmt.Fprintf(out, "%s %s port=%d", s.Ingress.Kind, strings.Join(names, ","), s.Ingress.Port)
 			}
-			fmt.Fprintf(out, "smartDns %s dns=%s ip=%s proxy=%s", dns.Bridge, interception(dns.DNSEnabled), interception(dns.IPEnabled), state(dns.ProxyReady))
-			if dns.IPv6Blocked {
-				fmt.Fprint(out, " ipv6=blocked")
+			if len(faults) != 0 {
+				fmt.Fprint(out, " faults=", strings.Join(faults, ","))
 			}
 			fmt.Fprintln(out)
 			continue

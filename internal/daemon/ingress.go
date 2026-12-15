@@ -97,7 +97,7 @@ func bridgeLAN(name, suffix string, addresses []net.Addr) []LANView {
 		if err != nil || !p.Addr().IsGlobalUnicast() {
 			continue
 		}
-		if p.Addr().Is6() && !p.Addr().IsLinkLocalUnicast() {
+		if p.Addr().Is6() && !p.Addr().Is4In6() {
 			ipv6 = true
 		}
 		if p.Addr().Is4() {
@@ -110,24 +110,57 @@ func bridgeLAN(name, suffix string, addresses []net.Addr) []LANView {
 	return out
 }
 
-func bridgeLANView(lans []LANView, name string) LANView {
-	for _, lan := range lans {
-		if lan.Name == name {
-			return lan
+// Preserve the whole selection, including a binding with no addresses for
+// each missing bridge. Several IPv4 addresses can share a network prefix.
+func bridgeBindings(lans []LANView, bridges []string) []gateway.BridgeBinding {
+	names := slices.Clone(bridges)
+	slices.Sort(names)
+	names = slices.Compact(names)
+	out := make([]gateway.BridgeBinding, len(names))
+	for i, name := range names {
+		b := &out[i]
+		b.Bridge = name
+		for _, lan := range lans {
+			if lan.Name != name {
+				continue
+			}
+			ip, err := netip.ParseAddr(lan.Address)
+			if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
+				continue
+			}
+			b.Addresses = append(b.Addresses, ip)
+			if prefix, err := netip.ParsePrefix(lan.Prefix); err == nil && prefix.Addr().Is4() {
+				b.Prefixes = append(b.Prefixes, prefix.Masked())
+			}
+			b.IPv6 = b.IPv6 || lan.IPv6
+			if lan.LocalDomain != "" {
+				b.LocalDomain = lan.LocalDomain
+			}
 		}
+		slices.SortFunc(b.Addresses, netip.Addr.Compare)
+		b.Addresses = slices.Compact(b.Addresses)
+		slices.SortFunc(b.Prefixes, netip.Prefix.Compare)
+		b.Prefixes = slices.Compact(b.Prefixes)
 	}
-	return LANView{}
+	return out
+}
+
+func sameBinding(a, b gateway.BridgeBinding) bool {
+	return a.Bridge == b.Bridge && a.IPv6 == b.IPv6 && a.LocalDomain == b.LocalDomain &&
+		slices.Equal(a.Addresses, b.Addresses) && slices.Equal(a.Prefixes, b.Prefixes)
 }
 
 func (c *controller) updateLAN(lans []LANView) {
 	if slices.Equal(c.lans, lans) {
 		return
 	}
-	// Plan.Identity compares allocations and routes, but the local suffix
-	// comes from dnsmasq and can change independently of both.
 	for _, row := range c.state.slots {
 		a := row.Slot.Allocation
-		if a.IsSmartDNS() && bridgeLANView(c.lans, a.Ingress.Interface).LocalDomain != bridgeLANView(lans, a.Ingress.Interface).LocalDomain {
+		if !a.IsListener() && !a.IsSmartDNS() {
+			continue
+		}
+		names := a.Ingress.BridgeList()
+		if !slices.EqualFunc(bridgeBindings(c.lans, names), bridgeBindings(lans, names), sameBinding) {
 			c.asked = gateway.Identity{}
 			break
 		}
@@ -136,15 +169,21 @@ func (c *controller) updateLAN(lans []LANView) {
 	c.publish(c.now())
 }
 
-func discoverLAN() []LANView {
+func discoverLAN() ([]LANView, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
 	domains, networks := dnsmasqMeta("/run/dnsmasq.dhcp.conf.d")
 	out := []LANView{}
-	interfaces, _ := net.Interfaces()
 	for _, nic := range interfaces {
 		if !domain.LANBridge(nic.Name) || nic.Flags&net.FlagUp == 0 {
 			continue
 		}
-		addresses, _ := nic.Addrs()
+		addresses, err := nic.Addrs()
+		if err != nil {
+			return nil, err
+		}
 		rows := bridgeLAN(nic.Name, domains[nic.Name], addresses)
 		for i := range rows {
 			rows[i].Network = networks[nic.Name]
@@ -157,19 +196,23 @@ func discoverLAN() []LANView {
 		}
 		return strings.Compare(a.Address, b.Address)
 	})
-	return slices.Compact(out)
+	return slices.Compact(out), nil
 }
 
+const lanInspectEvery = 5 * time.Second
+
 // Interface discovery does not depend on systemd or the UniFi API.
-func watchLAN(ctx context.Context, reads chan []LANView) error {
-	tick := time.NewTicker(hostInspectEvery)
+func watchLAN(ctx context.Context, reads chan []LANView, discover func() ([]LANView, error)) error {
+	tick := time.NewTicker(lanInspectEvery)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
-			replace(reads, discoverLAN())
+			if lans, err := discover(); err == nil {
+				replace(reads, lans)
+			}
 		}
 	}
 }
@@ -183,8 +226,7 @@ func (v View) gatewayEnabled() bool {
 type IngressDTO struct {
 	Kind       string        `json:"kind"`
 	Scope      *HostScopeDTO `json:"scope,omitempty"`
-	Interface  string        `json:"interface,omitempty"`
-	Address    string        `json:"address,omitempty"`
+	Interfaces []string      `json:"interfaces,omitempty"`
 	Port       uint16        `json:"port,omitempty"`
 	Allow      *[]string     `json:"allow,omitempty"`
 	Username   *string       `json:"username,omitempty"`
@@ -208,7 +250,7 @@ func ingressView(row slotRow) IngressDTO {
 	if in.Allow != "" {
 		allow = strings.Split(in.Allow, ",")
 	}
-	view.Interface, view.Address, view.Allow = in.Interface, in.Address.String(), &allow
+	view.Interfaces, view.Allow = in.BridgeList(), &allow
 	if a.IsSmartDNS() {
 		return view
 	}
@@ -244,7 +286,8 @@ func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 	}
 	switch dto.Kind {
 	case "vpnClient":
-		if editing || dto != (ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}) {
+		if editing || dto.Interfaces != nil || dto.Port != 0 || dto.Allow != nil || dto.Username != nil ||
+			dto.Password != nil || dto.UDP != nil || dto.Target != "" || dto.TargetPort != 0 || dto.Network != "" {
 			return ch, malformed()
 		}
 		return ch, nil
@@ -272,8 +315,12 @@ func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 	default:
 		return ch, malformed()
 	}
-	if dto.Allow == nil {
+	if dto.Allow == nil || dto.Interfaces == nil {
 		return ch, malformed()
+	}
+	bridges, err := domain.NormalizeBridges(dto.Interfaces)
+	if err != nil {
+		return ch, invalid(RefusedMalformed, sentence(err))
 	}
 	allow := slices.Clone(*dto.Allow)
 	for _, item := range allow {
@@ -282,8 +329,7 @@ func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 		}
 	}
 	slices.Sort(allow)
-	in.Interface, in.Port, in.Allow = dto.Interface, dto.Port, strings.Join(slices.Compact(allow), ",")
-	in.Address, _ = netip.ParseAddr(dto.Address)
+	in.Interfaces, in.Port, in.Allow = bridges, dto.Port, strings.Join(slices.Compact(allow), ",")
 	return ch, nil
 }
 
@@ -347,8 +393,82 @@ func (c *controller) checkLAN(old, in domain.Ingress, err error) error {
 	case err != nil:
 		return refuse(KindValidation, RefusedMalformed, err.Error())
 	}
-	if (old.Interface != in.Interface || old.Address != in.Address) && !slices.ContainsFunc(c.lans, func(l LANView) bool { return l.Name == in.Interface && l.Address == in.Address.String() }) {
-		return refuse(KindConflict, RefusedInterfaceDown, "That LAN address is no longer available.")
+	for _, b := range bridgeBindings(c.lans, in.BridgeList()) {
+		if !old.HasBridge(b.Bridge) && len(b.Addresses) == 0 {
+			return refuse(KindConflict, RefusedInterfaceDown, "That LAN network is no longer available.")
+		}
 	}
 	return nil
+}
+
+type ListenerBridgeDTO struct {
+	Bridge    string   `json:"bridge"`
+	Addresses []string `json:"addresses"`
+	Ready     bool     `json:"ready"`
+	ErrorCode string   `json:"errorCode,omitempty"`
+}
+
+func bridgeAddresses(addresses []netip.Addr) []string {
+	out := make([]string, len(addresses))
+	for i, ip := range addresses {
+		out[i] = ip.String()
+	}
+	return out
+}
+
+func (c *controller) listenerView(names []string, report gateway.SlotReport) []ListenerBridgeDTO {
+	out := make([]ListenerBridgeDTO, len(names))
+	if len(report.ListenerBridges) == 0 {
+		for i, b := range bridgeBindings(c.lans, names) {
+			out[i] = ListenerBridgeDTO{Bridge: b.Bridge, Addresses: bridgeAddresses(b.Addresses), ErrorCode: report.ErrorCode}
+		}
+		return out
+	}
+	for i, b := range report.ListenerBridges {
+		out[i] = ListenerBridgeDTO{Bridge: b.Bridge, Addresses: bridgeAddresses(b.Addresses), Ready: b.Ready, ErrorCode: b.ErrorCode}
+	}
+	return out
+}
+
+func listenerChanged(old, next gateway.SlotReport) bool {
+	return !slices.EqualFunc(old.ListenerBridges, next.ListenerBridges, func(a, b gateway.ListenerBridgeStatus) bool {
+		return a.Bridge == b.Bridge && slices.Equal(a.Addresses, b.Addresses) && a.Ready == b.Ready && a.ErrorCode == b.ErrorCode
+	})
+}
+
+// The runtime reports bridge rows in selection order. A report for a
+// previous selection cannot land a move on the new one.
+func (row slotRow) acceptsReport(s gateway.SlotReport) bool {
+	a := row.Slot.Allocation
+	if s.SmartDNS != nil {
+		return a.IsSmartDNS() && slices.EqualFunc(a.Ingress.BridgeList(), s.SmartDNS.Bridges,
+			func(name string, b gateway.SmartDNSBridgeStatus) bool { return name == b.Bridge })
+	}
+	if len(s.ListenerBridges) != 0 {
+		return a.IsListener() && slices.EqualFunc(a.Ingress.BridgeList(), s.ListenerBridges,
+			func(name string, b gateway.ListenerBridgeStatus) bool { return name == b.Bridge })
+	}
+	return !a.IsSmartDNS()
+}
+
+// Bridge readback can change without a landing or any other durable write.
+func (c *controller) lanChanged(next gateway.Report) bool {
+	for _, s := range next.Slots {
+		a := c.state.slots[s.Slot].Slot.Allocation
+		if !a.IsListener() && !a.IsSmartDNS() {
+			continue
+		}
+		old := c.reportOf(s.Slot)
+		if old.Phase != s.Phase || old.ErrorCode != s.ErrorCode || old.NetworkEstablished != s.NetworkEstablished ||
+			listenerChanged(old, s) || smartDNSChanged(old, s) {
+			return true
+		}
+	}
+	for _, old := range c.last.Slots {
+		if (old.SmartDNS != nil || len(old.ListenerBridges) > 0) &&
+			!slices.ContainsFunc(next.Slots, func(s gateway.SlotReport) bool { return s.Slot == old.Slot }) {
+			return true
+		}
+	}
+	return false
 }

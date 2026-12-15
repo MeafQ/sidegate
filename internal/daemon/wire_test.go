@@ -366,6 +366,7 @@ func wireSamples(t *testing.T) map[string]any {
 		samples["RouteView.reverting"] = route
 	}
 	smartDNSSamples(t, samples)
+	multiBridgeSamples(t, samples)
 	return samples
 }
 
@@ -375,37 +376,91 @@ func smartDNSSamples(t *testing.T, samples map[string]any) {
 	smart.addSmartDNS()
 	const nonce = "936821e7a50bd3fc"
 	hit := smartdns.ProbeHit{Bridge: "br0", Nonce: nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: smart.clock}
-	slot := smart.readySmartDNS(gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true,
-		IPv6NAT: true, IPv6Redirect: true, IPv4Packets: 42, IPv4Probe: hit})
+	slot := smart.readySmartDNS(gateway.SmartDNSBridgeStatus{IPv6NAT: true, IPv6Redirect: true, IPv4Packets: 42, IPv4Probe: hit})
 	in := ingressInput{IngressDTO: slot.Ingress}
 	samples["SlotInput.smartDns"] = SlotInputDTO{Ingress: in, Name: slot.Name, Exit: slot.Exit}
 	samples["SlotEdit.smartDns"] = SlotEditDTO{Kind: "setIngress", Ingress: &in}
 	samples["SlotView.smartDns"] = slot
-	probe := dnsProbe{SmartDNSProbeStart: SmartDNSProbeStart{Nonce: nonce, Hostname: nonce + ".check.sidegate.internal", Bridge: hit.Bridge, ExpiresAt: smart.clock.Add(dnsProbeTTL)}}
+	probe := dnsProbe{SmartDNSProbeStart: SmartDNSProbeStart{Nonce: nonce, Hostname: nonce + ".check.sidegate.internal", Bridges: []string{hit.Bridge}, ExpiresAt: smart.clock.Add(dnsProbeTTL)}}
 	samples["SmartDNSProbeStart"] = probe.SmartDNSProbeStart
 	samples["SmartDNSProbeResult"] = probe.result(slot.SmartDNS)
 
 	smart.applyRead("feed", smart.singleRead("203.0.113.0/24"))
-	samples["SlotView.smartDnsIPOnly"] = smart.readySmartDNS(gateway.SmartDNSStatus{IPEnabled: true, IPv6NAT: true})
+	samples["SlotView.smartDnsIPOnly"] = smart.readySmartDNS(gateway.SmartDNSBridgeStatus{IPv6NAT: true})
 
 	mirror := domain.RouteRule{ID: "cdn", Inline: []string{"full:cdn.example"}, Exit: domain.DirectExit()}
 	if err := smart.saveRoute("policy", "Policy", domain.BlockExit(), nil, mirror); err != nil {
 		t.Fatal(err)
 	}
 	smart.settle()
-	samples["SlotView.smartDnsMirror"] = smart.readySmartDNS(gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true,
-		IPv6NAT: true, IPv6Redirect: true, IPv6Blocked: true})
+	samples["SlotView.smartDnsMirror"] = smart.readySmartDNS(gateway.SmartDNSBridgeStatus{IPv6NAT: true, IPv6Redirect: true, IPv6Blocked: true})
 
 	smart.setExit("dns", domain.DirectExit())
 	smart.settle()
-	samples["SlotView.smartDnsDirect"] = smart.readySmartDNS(gateway.SmartDNSStatus{})
+	samples["SlotView.smartDnsDirect"] = smart.readySmartDNS(gateway.SmartDNSBridgeStatus{})
 
 	smart.seed(lineage(t, "de", "servers", "DE", "198.51.100.10"))
 	smart.setExit("dns", domain.ServerExit("de"))
 	smart.frame(domain.WANUp, smart.probe("de", domain.Succeeded, 10))
-	server := smart.readySmartDNS(gateway.SmartDNSStatus{IPEnabled: true, IPv6Blocked: true})
+	server := smart.readySmartDNS(gateway.SmartDNSBridgeStatus{IPv6Blocked: true})
 	samples["SlotInput.smartDnsServer"] = SlotInputDTO{Ingress: in, Name: server.Name, Exit: server.Exit}
 	samples["SlotView.smartDnsServer"] = server
+}
+
+func multiBridgeSamples(t *testing.T, samples map[string]any) {
+	t.Helper()
+	r := newSmartRig(t)
+	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "192.168.20.1", Prefix: "192.168.20.0/24", IPv6: true})
+	const nonce = "639fe2ac84705db1"
+	for _, sample := range []struct {
+		id     domain.SlotID
+		config string
+		exit   domain.Exit
+	}{
+		{"proxyMulti", deskProxy, domain.DirectExit()},
+		{"smartDnsMulti", smartIngress, domain.RouteExit("policy")},
+	} {
+		config := strings.Replace(sample.config, `["br0"]`, `["br0","br20"]`, 1)
+		var in ingressInput
+		if err := json.Unmarshal([]byte(config), &in); err != nil {
+			t.Fatal(err)
+		}
+		name := string(sample.id)
+		slot := slotAnswered(t, r.putSlotBody(sample.id, "sample-"+name, creates, smartBody(name, sample.exit, config)))
+		samples["SlotInput."+name] = SlotInputDTO{Ingress: in, Name: name, Exit: slot.Exit}
+		samples["SlotEdit."+name] = SlotEditDTO{Kind: "setIngress", Ingress: &in}
+		target := r.targetOf(sample.id)
+		report := appliedReport(target)
+		report.NetworkEstablished = true
+		home, work := target.Bridges[0], target.Bridges[1]
+		if slot.SmartDNS == nil {
+			report.ListenerBridges = []gateway.ListenerBridgeStatus{
+				{Bridge: home.Bridge, Addresses: home.Addresses, Ready: true},
+				{Bridge: work.Bridge, Addresses: work.Addresses, ErrorCode: gateway.ErrorCodePortBusy},
+			}
+		} else {
+			report.SmartDNS = &gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true, IPv6NAT: true,
+				Bridges: []gateway.SmartDNSBridgeStatus{
+					{Bridge: home.Bridge, Addresses: home.Addresses, DNSReady: true, ProxyReady: true, IPv6Bridge: true, IPv6NAT: true,
+						IPv6Redirect: true, IPv4Packets: 42, IPv4Probe: smartdns.ProbeHit{Bridge: home.Bridge, Nonce: nonce,
+							Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: r.clock}},
+					{Bridge: work.Bridge, Addresses: work.Addresses, IPv6Bridge: true, IPv6NAT: true, ContentFiltering: true,
+						ErrorCode: gateway.ErrorCodeSmartDNSRouting, IPv6Packets: 6, IPv6Probe: smartdns.ProbeHit{Bridge: work.Bridge,
+							Nonce: nonce, Family: 6, ClientIP: netip.MustParseAddr("fd20::23"), At: r.clock}},
+				}}
+		}
+		if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
+			t.Fatal(err)
+		}
+		slot = r.slotViewOf(sample.id)
+		samples["SlotView."+name] = slot
+		if slot.SmartDNS != nil {
+			probe := dnsProbe{SmartDNSProbeStart: SmartDNSProbeStart{Nonce: nonce, Hostname: nonce + ".check.sidegate.internal",
+				Bridges: slot.Ingress.Interfaces, ExpiresAt: r.clock.Add(dnsProbeTTL)}}
+			samples["SmartDNSProbeStart.multi"] = probe.SmartDNSProbeStart
+			samples["SmartDNSProbeResult.multi"] = probe.result(slot.SmartDNS)
+		}
+	}
 }
 
 func names[K comparable](m map[K]string) []string {

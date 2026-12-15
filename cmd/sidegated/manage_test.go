@@ -218,13 +218,29 @@ func TestSmartDNSStatus(t *testing.T) {
 		{"down", nil, daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true, DNSReady: true}, "none smartDns br10 dns=ready ip=ready proxy=down"},
 		{"down", nil, daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true}, "none smartDns br10 dns=down ip=down proxy=down"},
 	} {
-		tc.status.Bridge = "br10"
+		tc.status.Bridges = []daemon.SmartDNSBridgeDTO{{Bridge: "br10"}}
 		slot := daemon.SlotView{ID: "dns", AppliedServer: tc.server, SmartDNS: &tc.status}
 		slot.Runtime.Applied.Kind = tc.applied
 		var out strings.Builder
 		printStatus(&out, daemon.View{Slots: []daemon.SlotView{slot}})
 		if !strings.Contains(out.String(), "applied="+tc.want+"\n") {
 			t.Errorf("got %q, want %q", out.String(), tc.want)
+		}
+	}
+}
+
+func TestMultiBridgeStatus(t *testing.T) {
+	var out strings.Builder
+	printStatus(&out, daemon.View{Slots: []daemon.SlotView{
+		{ID: "dns", SmartDNS: &daemon.SmartDNSDTO{DNSEnabled: true, DNSReady: true, ProxyReady: true, IPv6Blocked: true,
+			Bridges: []daemon.SmartDNSBridgeDTO{{Bridge: "br0"}, {Bridge: "br20", ErrorCode: "interface_down"}}}},
+		{ID: "desk", Ingress: daemon.IngressDTO{Kind: "proxy", Port: 1080},
+			Endpoints: []daemon.ListenerBridgeDTO{{Bridge: "br0", Ready: true}, {Bridge: "br20", ErrorCode: "port_busy"}}},
+	}})
+	for _, want := range []string{"smartDns br0,br20 dns=ready ip=off proxy=ready ipv6=blocked faults=br20:interface_down",
+		"proxy br0,br20 port=1080 faults=br20:port_busy"} {
+		if !strings.Contains(out.String(), want+"\n") {
+			t.Errorf("got %q, want %q", out.String(), want)
 		}
 	}
 }

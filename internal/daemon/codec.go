@@ -644,13 +644,12 @@ type scopeWire struct {
 }
 
 type smartDNSWire struct {
-	Kind       string `json:"kind"`
-	Ordinal    uint8  `json:"ordinal"`
-	Interface  string `json:"interface"`
-	Address    string `json:"address"`
-	DNSPort    uint16 `json:"dnsPort"`
-	TPROXYPort uint16 `json:"tproxyPort"`
-	Allow      string `json:"allow,omitempty"`
+	Kind       string   `json:"kind"`
+	Ordinal    uint8    `json:"ordinal"`
+	Interfaces []string `json:"interfaces"`
+	DNSPort    uint16   `json:"dnsPort"`
+	TPROXYPort uint16   `json:"tproxyPort"`
+	Allow      string   `json:"allow,omitempty"`
 }
 
 // listenerWire is a LAN listener's allocation: its ordinal and its socket. A proxy leaves the forward's
@@ -659,8 +658,7 @@ type smartDNSWire struct {
 type listenerWire struct {
 	Kind       string           `json:"kind"`
 	Ordinal    uint8            `json:"ordinal"`
-	Interface  string           `json:"interface"`
-	Address    string           `json:"address"`
+	Interfaces []string         `json:"interfaces"`
 	Port       uint16           `json:"port"`
 	Allow      string           `json:"allow,omitempty"`
 	Username   string           `json:"username,omitempty"`
@@ -696,7 +694,7 @@ func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, erro
 		if err != nil || a != expected {
 			return nil, fmt.Errorf("invalid Smart DNS allocation on ordinal %d", a.Ordinal)
 		}
-		return json.Marshal(smartDNSWire{in.Kind.String(), a.Ordinal, in.Interface, in.Address.String(), a.DNSPort, a.TPROXYPort, in.Allow})
+		return json.Marshal(smartDNSWire{in.Kind.String(), a.Ordinal, in.BridgeList(), a.DNSPort, a.TPROXYPort, in.Allow})
 	case a.IsHost():
 		if a != domain.HostAllocation() {
 			return nil, fmt.Errorf("the host slot's allocation is fixed, not %+v", a)
@@ -706,7 +704,7 @@ func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, erro
 	if a != (domain.Allocation{Ordinal: a.Ordinal, Ingress: in}) || a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal {
 		return nil, fmt.Errorf("a LAN listener's allocation is its ordinal, %d to %d, and its socket, not %+v", domain.FirstListenerOrdinal, domain.LastListenerOrdinal, a)
 	}
-	return json.Marshal(listenerWire{in.Kind.String(), a.Ordinal, in.Interface, in.Address.String(), in.Port, in.Allow,
+	return json.Marshal(listenerWire{in.Kind.String(), a.Ordinal, in.BridgeList(), in.Port, in.Allow,
 		in.Username, in.Password, in.UDP, in.Target, in.TargetPort, in.Network})
 }
 
@@ -758,22 +756,22 @@ func decodeAllocation(data []byte) (domain.Allocation, domain.HostScope, error) 
 		if err := json.Unmarshal(data, &w); err != nil {
 			return domain.Allocation{}, domain.HostScope{}, err
 		}
-		address, err := netip.ParseAddr(w.Address)
+		bridges, err := domain.NormalizeBridges(w.Interfaces)
 		if err != nil {
 			return domain.Allocation{}, domain.HostScope{}, err
 		}
 		a = domain.Allocation{Ordinal: w.Ordinal, DNSPort: w.DNSPort, TPROXYPort: w.TPROXYPort,
-			Ingress: domain.Ingress{Kind: kind, Interface: w.Interface, Address: address, Allow: w.Allow}}
+			Ingress: domain.Ingress{Kind: kind, Interfaces: bridges, Allow: w.Allow}}
 	default:
 		var w listenerWire
 		if err := json.Unmarshal(data, &w); err != nil {
 			return domain.Allocation{}, domain.HostScope{}, err
 		}
-		address, err := netip.ParseAddr(w.Address)
+		bridges, err := domain.NormalizeBridges(w.Interfaces)
 		if err != nil {
 			return domain.Allocation{}, domain.HostScope{}, err
 		}
-		a = domain.Allocation{Ordinal: w.Ordinal, Ingress: domain.Ingress{Kind: kind, Interface: w.Interface, Address: address,
+		a = domain.Allocation{Ordinal: w.Ordinal, Ingress: domain.Ingress{Kind: kind, Interfaces: bridges,
 			Port: w.Port, Allow: w.Allow, Username: w.Username, Password: w.Password, UDP: w.UDP, Target: w.Target,
 			TargetPort: w.TargetPort, Network: w.Network}}
 	}

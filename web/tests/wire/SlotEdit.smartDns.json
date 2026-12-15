@@ -1,8 +1,9 @@
 {
   "ingress": {
     "kind": "smartDns",
-    "interface": "br0",
-    "address": "192.168.1.1",
+    "interfaces": [
+      "br0"
+    ],
     "allow": []
   },
   "kind": "setIngress"

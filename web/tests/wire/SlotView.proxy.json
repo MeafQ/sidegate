@@ -25,13 +25,23 @@
   },
   "ingress": {
     "kind": "proxy",
-    "interface": "br0",
-    "address": "192.168.1.1",
+    "interfaces": [
+      "br0"
+    ],
     "port": 1080,
     "allow": [],
     "username": "desk",
     "udp": true
   },
+  "endpoints": [
+    {
+      "bridge": "br0",
+      "addresses": [
+        "192.168.1.1"
+      ],
+      "ready": false
+    }
+  ],
   "backups": [],
   "rules": []
 }

@@ -1,0 +1,55 @@
+{
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "proxyMulti",
+  "version": 1,
+  "name": "proxyMulti",
+  "exit": {
+    "kind": "direct"
+  },
+  "revert": null,
+  "status": "direct",
+  "downReason": null,
+  "server": null,
+  "appliedServer": null,
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "ready",
+    "applied": {
+      "kind": "direct"
+    },
+    "networkId": null,
+    "networkEstablished": true,
+    "errorCode": null
+  },
+  "ingress": {
+    "kind": "proxy",
+    "interfaces": [
+      "br0",
+      "br20"
+    ],
+    "port": 1080,
+    "allow": [],
+    "username": "desk",
+    "udp": true
+  },
+  "endpoints": [
+    {
+      "bridge": "br0",
+      "addresses": [
+        "192.168.1.1"
+      ],
+      "ready": true
+    },
+    {
+      "bridge": "br20",
+      "addresses": [
+        "192.168.20.1"
+      ],
+      "ready": false,
+      "errorCode": "port_busy"
+    }
+  ],
+  "backups": [],
+  "rules": []
+}

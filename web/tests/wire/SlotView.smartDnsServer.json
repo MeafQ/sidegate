@@ -26,12 +26,12 @@
   },
   "ingress": {
     "kind": "smartDns",
-    "interface": "br0",
-    "address": "192.168.1.1",
+    "interfaces": [
+      "br0"
+    ],
     "allow": []
   },
   "smartDns": {
-    "bridge": "br0",
     "dnsEnabled": false,
     "ipEnabled": true,
     "dnsReady": true,
@@ -43,8 +43,25 @@
     "contentFiltering": false,
     "ipv4Packets": 0,
     "ipv6Packets": 0,
-    "ipv4Probe": null,
-    "ipv6Probe": null
+    "bridges": [
+      {
+        "bridge": "br0",
+        "addresses": [
+          "192.168.1.1"
+        ],
+        "dnsReady": true,
+        "proxyReady": true,
+        "ipv6Bridge": true,
+        "ipv6Nat": false,
+        "ipv6Redirect": false,
+        "ipv6Blocked": true,
+        "contentFiltering": false,
+        "ipv4Packets": 0,
+        "ipv6Packets": 0,
+        "ipv4Probe": null,
+        "ipv6Probe": null
+      }
+    ]
   },
   "backups": [],
   "rules": []

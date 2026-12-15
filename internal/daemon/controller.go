@@ -226,7 +226,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		}
 	}
 	a.control.hostname, _ = os.Hostname() // The page can identify a site by its address alone if unavailable.
-	a.control.lans = discoverLAN()
+	a.control.lans, _ = discoverLAN()     // The LAN watcher retries a failed initial read.
 	a.control.publish(now)
 	return a, nil
 }
@@ -307,7 +307,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	lanReads := make(chan []LANView, 1)
 	c.lanReads = lanReads
-	start("lan", func() error { return watchLAN(ctx, lanReads) })
+	start("lan", func() error { return watchLAN(ctx, lanReads, discoverLAN) })
 	hostReads := make(chan hostInspection, 1)
 	c.hostReads = hostReads
 	start("host", func() error { return a.watchHost(ctx, hostReads) })
@@ -1259,7 +1259,7 @@ func (c *controller) desired() (gateway.Plan, error) {
 			removals = append(removals, row.Slot)
 			continue
 		}
-		if row.planError() != "" {
+		if c.planError(row) != "" {
 			continue
 		}
 		operation := c.state.operationOf(row, c.world.routes)
@@ -1269,6 +1269,9 @@ func (c *controller) desired() (gateway.Plan, error) {
 				Host:   c.state.secrets[row.Slot.Allocation.Keys.HostPrivate],
 				Client: c.state.secrets[row.Slot.Allocation.Keys.ClientPrivate],
 			},
+		}
+		if a := row.Slot.Allocation; a.IsListener() || a.IsSmartDNS() {
+			target.Bridges = bridgeBindings(c.lans, a.Ingress.BridgeList())
 		}
 		for _, use := range row.uses(c.world.routes) {
 			route, pending := row.route(use.Rule), c.state.pendingOf(use.route())
@@ -1287,9 +1290,6 @@ func (c *controller) desired() (gateway.Plan, error) {
 			closes := closeOwed(route, pending)
 			if use.Rule == "" {
 				target.Selection, target.Passage, target.CloseFlows = selection, passage, closes
-				if a := row.Slot.Allocation; a.IsSmartDNS() {
-					target.LocalDomain = bridgeLANView(c.lans, a.Ingress.Interface).LocalDomain
-				}
 			} else {
 				list := c.matches(c.world.rule(use.Route, use.Rule))
 				target.Rules = append(target.Rules, gateway.RuleTarget{ID: use.Rule, ListDigest: list.Digest, Domains: list.Domains, IPs: list.IPs,
@@ -1303,11 +1303,21 @@ func (c *controller) desired() (gateway.Plan, error) {
 	return plan.WithPasted(pasted).WithHost(host.Scope), err
 }
 
-// Keep an unusable saved binding editable without sending a plan that
-// NewPlan must reject for the entire gateway. Schema 24 allowed a listener
-// on the port now reserved for redirected UDP.
-func (row slotRow) planError() string {
-	if a := row.Slot.Allocation; a.IsListener() && a.Ingress.Port == domain.SmartDNSRejectUDPPort {
+// A saved listener can occupy a newly reserved port or collide with
+// another listener formerly bound to a different address of the same
+// bridge. Keep both editable without invalidating the whole plan.
+func (c *controller) planError(row slotRow) string {
+	a := row.Slot.Allocation
+	if !a.IsListener() {
+		return ""
+	}
+	var samePort []domain.Allocation
+	for id, other := range c.state.slots {
+		if id != row.Slot.ID && other.Slot.Allocation.Ingress.Port == a.Ingress.Port {
+			samePort = append(samePort, other.Slot.Allocation)
+		}
+	}
+	if _, err := domain.AllocateListener(a.Ingress, samePort, a.Ordinal); errors.Is(err, domain.ErrListenerBusy) {
 		return gateway.ErrorCodePortBusy
 	}
 	return ""
@@ -1486,7 +1496,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		c.evidence.coreRestarted(r.Topology.Epoch)
 	}
 	coreChanged := r.Core != c.last.Core
-	dnsChanged := c.smartDNSChanged(r)
+	lanChanged := c.lanChanged(r)
 	refused := c.refusedAsOf(r)
 	c.last = r
 	c.app.corePID.Store(int64(r.Topology.CorePID))
@@ -1577,7 +1587,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		}
 	}
 	if len(tx.Slots) == 0 && len(tx.DeletedSlots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
-		if refusedChanged || coreChanged || dnsChanged {
+		if refusedChanged || coreChanged || lanChanged {
 			c.publish(now)
 		}
 		return nil
@@ -1975,7 +1985,7 @@ func (c *controller) routeView(use exitUse, selection domain.Selection, memory p
 // commit.
 func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory, report gateway.SlotReport, now time.Time, w world) SlotView {
 	intent := row.Slot.Intent
-	if code := row.planError(); code != "" {
+	if code := c.planError(row); code != "" {
 		report = gateway.SlotReport{ErrorCode: code}
 	} else if !row.acceptsReport(report) {
 		report = gateway.SlotReport{}
@@ -1992,6 +2002,8 @@ func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory,
 	}
 	if row.Slot.Allocation.IsSmartDNS() {
 		view.SmartDNS = c.smartDNSView(row, w.routes, report.SmartDNS)
+	} else if row.Slot.Allocation.IsListener() {
+		view.Endpoints = c.listenerView(view.Ingress.Interfaces, report)
 	}
 	if r, armed := intent.Revert(); armed {
 		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At, Trial: r.Trial}

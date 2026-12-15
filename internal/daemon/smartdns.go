@@ -11,32 +11,9 @@ import (
 	"sidegate/internal/smartdns"
 )
 
-// A report for a previous bridge cannot land a move on the new one.
-func (row slotRow) acceptsReport(s gateway.SlotReport) bool {
-	a := row.Slot.Allocation
-	if s.SmartDNS == nil {
-		return !a.IsSmartDNS()
-	}
-	return a.IsSmartDNS() && s.SmartDNS.Bridge == a.Ingress.Interface
-}
-
-func (c *controller) smartDNSChanged(next gateway.Report) bool {
-	for _, s := range next.Slots {
-		if !c.state.slots[s.Slot].Slot.Allocation.IsSmartDNS() {
-			continue
-		}
-		old := c.reportOf(s.Slot)
-		if old.Phase != s.Phase || old.ErrorCode != s.ErrorCode || (old.SmartDNS == nil) != (s.SmartDNS == nil) ||
-			s.SmartDNS != nil && *old.SmartDNS != *s.SmartDNS {
-			return true
-		}
-	}
-	for _, old := range c.last.Slots {
-		if old.SmartDNS != nil && !slices.ContainsFunc(next.Slots, func(s gateway.SlotReport) bool { return s.Slot == old.Slot }) {
-			return true
-		}
-	}
-	return false
+func smartDNSChanged(old, s gateway.SlotReport) bool {
+	return (old.SmartDNS == nil) != (s.SmartDNS == nil) ||
+		s.SmartDNS != nil && !old.SmartDNS.Equal(*s.SmartDNS)
 }
 
 type SmartDNSProbeDTO struct {
@@ -46,9 +23,23 @@ type SmartDNSProbeDTO struct {
 }
 
 type SmartDNSDTO struct {
+	DNSEnabled       bool                `json:"dnsEnabled"`
+	IPEnabled        bool                `json:"ipEnabled"`
+	DNSReady         bool                `json:"dnsReady"`
+	ProxyReady       bool                `json:"proxyReady"`
+	IPv6Bridge       bool                `json:"ipv6Bridge"`
+	IPv6NAT          bool                `json:"ipv6Nat"`
+	IPv6Redirect     bool                `json:"ipv6Redirect"`
+	IPv6Blocked      bool                `json:"ipv6Blocked"`
+	ContentFiltering bool                `json:"contentFiltering"`
+	IPv4Packets      uint64              `json:"ipv4Packets"`
+	IPv6Packets      uint64              `json:"ipv6Packets"`
+	Bridges          []SmartDNSBridgeDTO `json:"bridges"`
+}
+
+type SmartDNSBridgeDTO struct {
 	Bridge           string            `json:"bridge"`
-	DNSEnabled       bool              `json:"dnsEnabled"`
-	IPEnabled        bool              `json:"ipEnabled"`
+	Addresses        []string          `json:"addresses"`
 	DNSReady         bool              `json:"dnsReady"`
 	ProxyReady       bool              `json:"proxyReady"`
 	IPv6Bridge       bool              `json:"ipv6Bridge"`
@@ -56,6 +47,7 @@ type SmartDNSDTO struct {
 	IPv6Redirect     bool              `json:"ipv6Redirect"`
 	IPv6Blocked      bool              `json:"ipv6Blocked"`
 	ContentFiltering bool              `json:"contentFiltering"`
+	ErrorCode        string            `json:"errorCode,omitempty"`
 	IPv4Packets      uint64            `json:"ipv4Packets"`
 	IPv6Packets      uint64            `json:"ipv6Packets"`
 	IPv4Probe        *SmartDNSProbeDTO `json:"ipv4Probe"`
@@ -63,8 +55,7 @@ type SmartDNSDTO struct {
 }
 
 func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.Route, status *gateway.SmartDNSStatus) *SmartDNSDTO {
-	bridge := row.Slot.Allocation.Ingress.Interface
-	v := &SmartDNSDTO{Bridge: bridge, IPv6Bridge: bridgeLANView(c.lans, bridge).IPv6}
+	v := &SmartDNSDTO{}
 	// Use the configured Exit even while the last report describes an older policy.
 	exit := row.Slot.Intent.Exit()
 	if id, ok := exit.Route(); ok {
@@ -72,15 +63,36 @@ func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.
 	} else {
 		v.IPEnabled = !exit.Direct()
 	}
-	if status != nil {
-		v.DNSReady, v.ProxyReady = status.DNSReady, status.ProxyReady
-		v.IPv6NAT, v.IPv6Blocked = status.IPv6NAT, status.IPv6Blocked
-		v.IPv4Packets, v.IPv6Packets = status.IPv4Packets, status.IPv6Packets
-		if v.DNSEnabled {
-			v.IPv6Redirect, v.ContentFiltering = status.IPv6Redirect, status.ContentFiltering
-			v.IPv4Probe, v.IPv6Probe = probeDTO(status.IPv4Probe), probeDTO(status.IPv6Probe)
+	if status == nil {
+		for _, b := range bridgeBindings(c.lans, row.Slot.Allocation.Ingress.BridgeList()) {
+			v.Bridges = append(v.Bridges, SmartDNSBridgeDTO{Bridge: b.Bridge, Addresses: bridgeAddresses(b.Addresses), IPv6Bridge: b.IPv6})
+		}
+	} else {
+		v.DNSReady, v.ProxyReady, v.IPv6NAT = status.DNSReady, status.ProxyReady, status.IPv6NAT
+		for _, b := range status.Bridges {
+			bridge := SmartDNSBridgeDTO{Bridge: b.Bridge, Addresses: bridgeAddresses(b.Addresses),
+				DNSReady: b.DNSReady, ProxyReady: b.ProxyReady, ErrorCode: b.ErrorCode,
+				IPv6Bridge: b.IPv6Bridge, IPv6NAT: b.IPv6NAT, IPv6Blocked: b.IPv6Blocked,
+				IPv4Packets: b.IPv4Packets, IPv6Packets: b.IPv6Packets}
+			if v.DNSEnabled {
+				bridge.IPv6Redirect, bridge.ContentFiltering = b.IPv6Redirect, b.ContentFiltering
+				bridge.IPv4Probe, bridge.IPv6Probe = probeDTO(b.IPv4Probe), probeDTO(b.IPv6Probe)
+			}
+			v.Bridges = append(v.Bridges, bridge)
 		}
 	}
+	allRedirect := true
+	for _, b := range v.Bridges {
+		if b.IPv6Bridge {
+			v.IPv6Bridge = true
+			allRedirect = allRedirect && b.IPv6Redirect
+		}
+		v.IPv6Blocked = v.IPv6Blocked || b.IPv6Blocked
+		v.ContentFiltering = v.ContentFiltering || b.ContentFiltering
+		v.IPv4Packets += b.IPv4Packets
+		v.IPv6Packets += b.IPv6Packets
+	}
+	v.IPv6Redirect = v.DNSEnabled && v.IPv6Bridge && allRedirect
 	c.app.dnsProbes.latest(v, row.Slot.ID, row.CreatedAt)
 	return v
 }
@@ -95,12 +107,13 @@ func probeDTO(hit smartdns.ProbeHit) *SmartDNSProbeDTO {
 type SmartDNSProbeStart struct {
 	Nonce     string    `json:"nonce"`
 	Hostname  string    `json:"hostname"`
-	Bridge    string    `json:"bridge"`
+	Bridges   []string  `json:"bridges"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 type SmartDNSObservation struct {
 	Observed bool       `json:"observed"`
+	Bridge   string     `json:"bridge,omitempty"`
 	ClientIP string     `json:"clientIP"`
 	At       *time.Time `json:"at"`
 }
@@ -108,7 +121,7 @@ type SmartDNSObservation struct {
 type SmartDNSProbeResult struct {
 	Nonce            string              `json:"nonce"`
 	Hostname         string              `json:"hostname"`
-	Bridge           string              `json:"bridge"`
+	Bridges          []string            `json:"bridges"`
 	DNSReady         bool                `json:"dnsReady"`
 	ContentFiltering bool                `json:"contentFiltering"`
 	IPv4             SmartDNSObservation `json:"ipv4"`
@@ -173,24 +186,32 @@ func (d *smartDNSProbes) track(slots []SlotView) {
 			if active == nil {
 				active = make(map[string]dnsBridge)
 			}
-			b := d.live[dns.Bridge]
-			if !b.matches(slot) {
-				b = dnsBridge{slot: slot.ID, created: slot.CreatedAt}
+			for _, bridge := range dns.Bridges {
+				b := d.live[bridge.Bridge]
+				if !b.matches(slot) {
+					b = dnsBridge{slot: slot.ID, created: slot.CreatedAt}
+				}
+				active[bridge.Bridge] = b
 			}
-			active[dns.Bridge] = b
 		}
 	}
 	d.live = active
 	for nonce, p := range d.issued {
-		if b := active[p.Bridge]; b.slot != p.slot || !b.created.Equal(p.created) {
-			delete(d.issued, nonce)
+		for _, name := range p.Bridges {
+			if b := active[name]; b.slot != p.slot || !b.created.Equal(p.created) {
+				delete(d.issued, nonce)
+				break
+			}
 		}
 	}
 }
 
 func (d *smartDNSProbes) start(slot SlotView, now time.Time) SmartDNSProbeStart {
 	nonce := newID()
-	start := SmartDNSProbeStart{Nonce: nonce, Hostname: nonce + ".check.sidegate.internal", Bridge: slot.SmartDNS.Bridge, ExpiresAt: now.Add(dnsProbeTTL)}
+	start := SmartDNSProbeStart{Nonce: nonce, Hostname: nonce + ".check.sidegate.internal", ExpiresAt: now.Add(dnsProbeTTL)}
+	for _, b := range slot.SmartDNS.Bridges {
+		start.Bridges = append(start.Bridges, b.Bridge)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.issued == nil {
@@ -223,27 +244,42 @@ func (d *smartDNSProbes) observe(hit smartdns.ProbeHit) {
 		d.live[hit.Bridge] = live
 	}
 	p := d.issued[hit.Nonce]
-	if p != nil && p.Bridge == hit.Bridge && p.active(hit.At) {
+	if p != nil && slices.Contains(p.Bridges, hit.Bridge) && p.active(hit.At) {
 		p.observe(hit)
 	}
 }
 
-func (d *smartDNSProbes) latest(dns *SmartDNSDTO, id domain.SlotID, created time.Time) {
+// The published view is immutable. Copy its bridge rows only on the
+// first hit newer than the runtime report.
+func (d *smartDNSProbes) latest(dns *SmartDNSDTO, id domain.SlotID, created time.Time) bool {
 	if !dns.DNSEnabled {
-		return
+		return false
 	}
 	d.mu.Lock()
-	h := d.live[dns.Bridge]
-	d.mu.Unlock()
-	if h.slot != id || !h.created.Equal(created) {
-		return
+	defer d.mu.Unlock()
+	changed := false
+	for i, b := range dns.Bridges {
+		h := d.live[b.Bridge]
+		if h.slot != id || !h.created.Equal(created) {
+			continue
+		}
+		v4 := !h.v4.At.IsZero() && (b.IPv4Probe == nil || h.v4.At.After(b.IPv4Probe.At))
+		v6 := !h.v6.At.IsZero() && (b.IPv6Probe == nil || h.v6.At.After(b.IPv6Probe.At))
+		if !v4 && !v6 {
+			continue
+		}
+		if !changed {
+			dns.Bridges = slices.Clone(dns.Bridges)
+			changed = true
+		}
+		if v4 {
+			dns.Bridges[i].IPv4Probe = probeDTO(h.v4)
+		}
+		if v6 {
+			dns.Bridges[i].IPv6Probe = probeDTO(h.v6)
+		}
 	}
-	if !h.v4.At.IsZero() && (dns.IPv4Probe == nil || h.v4.At.After(dns.IPv4Probe.At)) {
-		dns.IPv4Probe = probeDTO(h.v4)
-	}
-	if !h.v6.At.IsZero() && (dns.IPv6Probe == nil || h.v6.At.After(dns.IPv6Probe.At)) {
-		dns.IPv6Probe = probeDTO(h.v6)
-	}
+	return changed
 }
 
 // A state read can beat the next runtime report. Copy only changed slots.
@@ -254,8 +290,7 @@ func (d *smartDNSProbes) merge(v *View) {
 			continue
 		}
 		dns := *slot.SmartDNS
-		d.latest(&dns, slot.ID, slot.CreatedAt)
-		if dns != *slot.SmartDNS {
+		if d.latest(&dns, slot.ID, slot.CreatedAt) {
 			if !cloned {
 				v.Slots = slices.Clone(v.Slots)
 				cloned = true
@@ -269,8 +304,13 @@ func (d *smartDNSProbes) lookup(slot SlotView, nonce string, now time.Time) (dns
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p := d.issued[nonce]
-	if p == nil || p.Bridge != slot.SmartDNS.Bridge || !p.matches(slot) || !now.Before(p.ExpiresAt) {
+	if p == nil || !p.matches(slot) || !now.Before(p.ExpiresAt) || slot.SmartDNS == nil || !slot.SmartDNS.DNSEnabled {
 		return dnsProbe{}, false
+	}
+	for _, name := range p.Bridges {
+		if !slices.ContainsFunc(slot.SmartDNS.Bridges, func(b SmartDNSBridgeDTO) bool { return b.Bridge == name }) {
+			return dnsProbe{}, false
+		}
 	}
 	return *p, true
 }
@@ -316,17 +356,21 @@ func (w *web) dnsProbeResult(r *http.Request) (any, *Answer) {
 }
 
 func (p dnsProbe) result(dns *SmartDNSDTO) SmartDNSProbeResult {
-	observed := func(hit smartdns.ProbeHit, reported *SmartDNSProbeDTO) SmartDNSObservation {
-		latest := probeDTO(hit)
-		if reported != nil && reported.Nonce == p.Nonce && p.active(reported.At) && reported.At.After(hit.At) {
-			latest = reported
+	observe := func(o *SmartDNSObservation, bridge string, hit *SmartDNSProbeDTO) {
+		if hit == nil || hit.Nonce != p.Nonce || !p.active(hit.At) || o.At != nil && !hit.At.After(*o.At) {
+			return
 		}
-		if latest == nil {
-			return SmartDNSObservation{}
-		}
-		return SmartDNSObservation{Observed: true, ClientIP: latest.ClientIP, At: &latest.At}
+		*o = SmartDNSObservation{Observed: true, Bridge: bridge, ClientIP: hit.ClientIP, At: &hit.At}
 	}
-	return SmartDNSProbeResult{Nonce: p.Nonce, Hostname: p.Hostname, Bridge: p.Bridge,
-		DNSReady: dns.DNSReady, ContentFiltering: dns.ContentFiltering, IPv4: observed(p.v4, dns.IPv4Probe), IPv6: observed(p.v6, dns.IPv6Probe),
-		IPv4Packets: dns.IPv4Packets, IPv6Packets: dns.IPv6Packets}
+	result := SmartDNSProbeResult{Nonce: p.Nonce, Hostname: p.Hostname, Bridges: p.Bridges,
+		DNSReady: dns.DNSReady, ContentFiltering: dns.ContentFiltering, IPv4Packets: dns.IPv4Packets, IPv6Packets: dns.IPv6Packets}
+	observe(&result.IPv4, p.v4.Bridge, probeDTO(p.v4))
+	observe(&result.IPv6, p.v6.Bridge, probeDTO(p.v6))
+	for _, b := range dns.Bridges {
+		if slices.Contains(p.Bridges, b.Bridge) {
+			observe(&result.IPv4, b.Bridge, b.IPv4Probe)
+			observe(&result.IPv6, b.Bridge, b.IPv6Probe)
+		}
+	}
+	return result
 }

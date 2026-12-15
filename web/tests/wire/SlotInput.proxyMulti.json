@@ -1,0 +1,18 @@
+{
+  "ingress": {
+    "kind": "proxy",
+    "interfaces": [
+      "br0",
+      "br20"
+    ],
+    "port": 1080,
+    "allow": [],
+    "username": "desk",
+    "udp": true,
+    "password": "unique-desk-credential"
+  },
+  "name": "proxyMulti",
+  "exit": {
+    "kind": "direct"
+  }
+}

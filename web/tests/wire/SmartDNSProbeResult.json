@@ -1,11 +1,14 @@
 {
   "nonce": "936821e7a50bd3fc",
   "hostname": "936821e7a50bd3fc.check.sidegate.internal",
-  "bridge": "br0",
+  "bridges": [
+    "br0"
+  ],
   "dnsReady": true,
   "contentFiltering": false,
   "ipv4": {
     "observed": true,
+    "bridge": "br0",
     "clientIP": "192.168.1.23",
     "at": "2026-11-04T12:00:00Z"
   },

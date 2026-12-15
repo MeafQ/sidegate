@@ -1,8 +1,9 @@
 {
   "ingress": {
     "kind": "forward",
-    "interface": "br0",
-    "address": "192.168.1.1",
+    "interfaces": [
+      "br0"
+    ],
     "port": 3000,
     "allow": [
       "192.168.1.0/24"

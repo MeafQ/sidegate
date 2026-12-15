@@ -1,17 +1,24 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
 
-const deskProxy = `{"kind":"proxy","interface":"br0","address":"192.168.1.1","port":1080,"allow":[],"username":"desk","udp":true,"password":"unique-desk-credential"}`
-const gameForward = `{"kind":"forward","interface":"br0","address":"192.168.1.1","port":3000,"allow":["192.168.1.0/24"],"target":"play.example","targetPort":4567,"network":"tcp,udp"}`
+const deskProxy = `{"kind":"proxy","interfaces":["br0"],"port":1080,"allow":[],"username":"desk","udp":true,"password":"unique-desk-credential"}`
+const gameForward = `{"kind":"forward","interfaces":["br0"],"port":3000,"allow":["192.168.1.0/24"],"target":"play.example","targetPort":4567,"network":"tcp,udp"}`
 
 func newListenerRig(t *testing.T) *rig {
 	r := newRig(t, t.TempDir())
@@ -132,11 +139,157 @@ func TestListenerAdmission(t *testing.T) {
 		reason      Reason
 	}{
 		{"collision", gameForward, 409, RefusedPortBusy},
-		{"missing", strings.Replace(gameForward, "192.168.1.1", "192.168.1.2", 1), 409, RefusedInterfaceDown},
+		{"missing", strings.Replace(gameForward, "br0", "br2", 1), 409, RefusedInterfaceDown},
 		{"wan", strings.Replace(gameForward, "br0", "eth0", 1), 422, RefusedMalformed},
 		{"cidr", strings.Replace(gameForward, "192.168.1.0/24", "invalid", 1), 422, RefusedMalformed},
 		{"noauth", strings.Replace(deskProxy, `,"password":"unique-desk-credential"`, "", 1), 422, RefusedMalformed},
 	} {
 		wantAnswer(t, tc.label, r.putSlotBody("two", tc.label, creates, listenerBody("Two", tc.body)), tc.status, tc.reason)
+	}
+}
+
+func TestBridgeDiscoveryKeepsSnapshotOnFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reads := make(chan []LANView, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls := 0
+		go watchLAN(ctx, reads, func() ([]LANView, error) {
+			calls++
+			switch calls {
+			case 1:
+				return []LANView{{Name: "br0", Address: "10.0.0.1"}}, nil
+			case 2:
+				return nil, errors.New("interfaces unavailable")
+			default:
+				return []LANView{}, nil
+			}
+		})
+		synctest.Wait()
+		time.Sleep(2 * lanInspectEvery)
+		synctest.Wait()
+		if got := <-reads; len(got) != 1 || got[0].Name != "br0" {
+			t.Fatal("failed discovery replaced live bridges", got)
+		}
+		time.Sleep(lanInspectEvery)
+		synctest.Wait()
+		if got := <-reads; len(got) != 0 {
+			t.Fatal("successful empty discovery lost", got)
+		}
+	})
+}
+
+func TestBridgeBindings(t *testing.T) {
+	lans := []LANView{
+		{Name: "br20", Address: "10.0.0.12", Prefix: "10.0.0.12/24", LocalDomain: "office.test"},
+		{Name: "br20", Address: "10.0.0.2", Prefix: "10.0.0.0/24", IPv6: true},
+		{Name: "br20", Address: "10.0.0.2", Prefix: "10.0.0.0/24"},
+		{Name: "br20", Address: "10.0.1.1", Prefix: "10.0.1.0/24"},
+		{Name: "br20", Address: "10.0.1.1", Prefix: "fd00::/64"},
+		{Name: "br0", Address: "127.0.0.1", Prefix: "127.0.0.0/8"},
+		{Name: "br0", Address: "169.254.0.1", Prefix: "169.254.0.0/16"},
+		{Name: "br0", Address: "fd00::1", Prefix: "fd00::/64"},
+		{Name: "br1", Address: "192.168.1.1", Prefix: "192.168.1.0/24"},
+	}
+	got := bridgeBindings(lans, []string{"br20", "br2", "br0", "br20"})
+	want := []gateway.BridgeBinding{{Bridge: "br0"}, {Bridge: "br2"}, {Bridge: "br20", LocalDomain: "office.test", IPv6: true,
+		Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("10.0.0.12"), netip.MustParseAddr("10.0.1.1")},
+		Prefixes:  []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24"), netip.MustParsePrefix("10.0.1.0/24")}}}
+	if !slices.EqualFunc(got, want, sameBinding) {
+		t.Fatalf("bindings %+v, want %+v", got, want)
+	}
+}
+
+func TestListenerBridgeAdmissionAndDiscovery(t *testing.T) {
+	r := newListenerRig(t)
+	const single = `"interfaces":["br0"]`
+	tooMany := make([]string, 65)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("br%d", i)
+	}
+	names, _ := json.Marshal(tooMany)
+	for i, replacement := range []string{`"interface":"br0","address":"192.168.1.1"`, `"interfaces":null`, `"interfaces":[]`,
+		`"interfaces":["br0","br0"]`, `"interfaces":["br0,br1"]`, `"interfaces":` + string(names)} {
+		body := strings.Replace(deskProxy, single, replacement, 1)
+		a := r.putSlotBody("desk", fmt.Sprintf("bad%d", i), creates, listenerBody("Desk", body))
+		if a.status != 400 && a.status != 422 {
+			t.Fatalf("invalid bridge selection accepted: %s", a.body)
+		}
+		wantAnswer(t, replacement, a, a.status, RefusedMalformed)
+	}
+	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "10.0.20.1", Prefix: "10.0.20.0/24"})
+	multi := strings.Replace(gameForward, single, `"interfaces":["br20","br0"]`, 1)
+	v := slotAnswered(t, r.putSlotBody("game", "new", creates, listenerBody("Game", multi)))
+	if !slices.Equal(v.Ingress.Interfaces, []string{"br0", "br20"}) || len(v.Endpoints) != 2 || v.Endpoints[0].Bridge != "br0" ||
+		v.Endpoints[0].Ready || !slices.Equal(v.Endpoints[1].Addresses, []string{"10.0.20.1"}) || v.SmartDNS != nil {
+		t.Fatalf("before readback %+v", v)
+	}
+	if got := r.targetOf("game").Bridges; len(got) != 2 || got[1].Prefixes[0].String() != "10.0.20.0/24" {
+		t.Fatal(got)
+	}
+	// A display name alone doesn't trigger a plan. Every binding field does.
+	for i, change := range []func(*LANView){
+		func(l *LANView) { l.Network = "Work" },
+		func(l *LANView) { l.Address = "10.0.20.2" },
+		func(l *LANView) { l.Prefix = "10.0.20.0/25" },
+		func(l *LANView) { l.IPv6 = true },
+		func(l *LANView) { l.LocalDomain = "work.test" },
+	} {
+		old := r.desired()
+		r.c.asked = old.Identity()
+		lans := slices.Clone(r.c.lans)
+		change(&lans[1])
+		r.c.updateLAN(lans)
+		if r.c.asked.Covers(old) != (i == 0) || samePlan(old, r.desired()) != (i == 0) {
+			t.Fatalf("plan after change %d: %+v", i, lans[1])
+		}
+	}
+	r.c.updateLAN(r.c.lans[:1])
+	multi = strings.Replace(multi, ":3000", ":3001", 1)
+	v = slotAnswered(t, r.putSlotBody("game", "edit", at(1), changeListener(multi)))
+	if v.Endpoints[1].Addresses == nil || len(v.Endpoints[1].Addresses) != 0 || v.Endpoints[1].Ready {
+		t.Fatalf("missing bridge %+v", v.Endpoints)
+	}
+	add := strings.Replace(multi, `"br20"`, `"br20","br30"`, 1)
+	wantAnswer(t, "new missing bridge", r.putSlotBody("game", "add", at(2), changeListener(add)), 409, RefusedInterfaceDown)
+	r = r.reopened()
+	if a := r.targetOf("game"); a.Slot.Allocation.Ingress.Interfaces != "br0,br20" || len(a.Bridges) != 2 || len(a.Bridges[1].Addresses) != 0 {
+		t.Fatalf("restart lost selection %+v", a)
+	}
+}
+
+func TestListenerBridgeReadback(t *testing.T) {
+	r := newListenerRig(t)
+	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "10.0.20.1", Prefix: "10.0.20.0/24"})
+	multi := strings.Replace(deskProxy, `["br0"]`, `["br0","br20"]`, 1)
+	slotAnswered(t, r.putSlotBody("desk", "create", creates, listenerBody("Desk", multi)))
+	report := appliedReport(r.targetOf("desk"))
+	report.NetworkEstablished = true
+	apply := func(b gateway.ListenerBridgeStatus) SlotView {
+		t.Helper()
+		report.ListenerBridges = []gateway.ListenerBridgeStatus{{Bridge: "br0", Ready: true, Addresses: []netip.Addr{netip.MustParseAddr("192.168.1.1")}}, b}
+		if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
+			t.Fatal(err)
+		}
+		return r.app.Snapshot().Slots[0]
+	}
+	b := gateway.ListenerBridgeStatus{Bridge: "br20", ErrorCode: gateway.ErrorCodePortBusy}
+	if v := apply(b); !v.Endpoints[0].Ready || v.Endpoints[1].Ready || v.Endpoints[1].ErrorCode != "port_busy" || v.Runtime.ErrorCode != nil {
+		t.Fatal(v)
+	}
+	b.Ready, b.ErrorCode = true, ""
+	b.Addresses = []netip.Addr{netip.MustParseAddr("10.0.20.2")}
+	if v := apply(b); !v.Endpoints[1].Ready || v.Endpoints[1].ErrorCode != "" {
+		t.Fatal(v)
+	}
+	b.Addresses = []netip.Addr{netip.MustParseAddr("10.0.20.3")}
+	if v := apply(b); !slices.Equal(v.Endpoints[1].Addresses, []string{"10.0.20.3"}) {
+		t.Fatal("address-only report lost", v)
+	}
+	if err := r.c.applyReport(t.Context(), gateway.Report{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.app.Snapshot().Slots[0].Endpoints[1]; got.Ready || !slices.Equal(got.Addresses, []string{"10.0.20.1"}) {
+		t.Fatal("removed report retained", got)
 	}
 }

@@ -39,7 +39,7 @@ func (f *recordingRig) closeRequest(slot, body, csrf, media string, status int, 
 
 func TestCloseFlowsHTTP(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
-		f.app.view.Store(&View{Slots: []SlotView{{ID: "vpn"}, {ID: "lan"}, {ID: "dns", Ingress: IngressDTO{Kind: "smartDns"}, SmartDNS: &SmartDNSDTO{Bridge: "br10"}}, {ID: hostSlotID}}})
+		f.app.view.Store(&View{Slots: []SlotView{{ID: "vpn"}, {ID: "lan"}, {ID: "dns", Ingress: IngressDTO{Kind: "smartDns"}, SmartDNS: &SmartDNSDTO{Bridges: []SmartDNSBridgeDTO{{Bridge: "br10"}}}}, {ID: hostSlotID}}})
 		client := netip.MustParseAddr("192.168.1.20")
 		const target = `{"clientIP":"192.168.1.20"}`
 		active := f.view("/start", "{}")
@@ -90,7 +90,7 @@ func TestSmartDNSCloseFlows(t *testing.T) {
 			{domain.BlockExit(), 0},
 		} {
 			slot := SlotView{ID: "dns", Exit: exitDTO(tc.exit), Ingress: IngressDTO{Kind: "smartDns"},
-				SmartDNS: &SmartDNSDTO{Bridge: "br0", IPEnabled: !tc.exit.Direct(), DNSReady: true, ProxyReady: true}}
+				SmartDNS: &SmartDNSDTO{Bridges: []SmartDNSBridgeDTO{{Bridge: "br0"}}, IPEnabled: !tc.exit.Direct(), DNSReady: true, ProxyReady: true}}
 			f.app.view.Store(&View{Slots: []SlotView{slot}})
 			report := gateway.CloseFlowsReport{TCPSupported: !tc.exit.Direct(), LANClosed: tc.closed}
 			calls := 0
