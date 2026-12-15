@@ -4,11 +4,18 @@ package runtime
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/netip"
@@ -19,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -122,9 +130,11 @@ func newSmartLab(t *testing.T, runDir string) *smartLab {
 			}
 		}
 	}
-	old := interfaceAddrs
-	interfaceAddrs = readInterfaceAddrs
-	t.Cleanup(func() { interfaceAddrs = old })
+	oldAddrs, oldDump, oldReadRule, oldWriteRule := interfaceAddrs, linkDump, readHostRule, writeHostRule
+	interfaceAddrs, linkDump, readHostRule, writeHostRule = readInterfaceAddrs, dumpLinks, getHostRule, setHostRule
+	t.Cleanup(func() {
+		interfaceAddrs, linkDump, readHostRule, writeHostRule = oldAddrs, oldDump, oldReadRule, oldWriteRule
+	})
 
 	// Give the real Worker a read-only view of this test's core. No command
 	// may reach the guest service manager, including on an unexpected repair.
@@ -158,11 +168,60 @@ func newSmartLab(t *testing.T, runDir string) *smartLab {
 	return l
 }
 
+var (
+	labExitCertOnce sync.Once
+	labExitCertPEM  []string
+	labExitKeyPEM   []string
+	labExitCertHash string
+	labExitCertErr  error
+)
+
+func smartLabCert(t *testing.T) (certLines, keyLines []string, pin string) {
+	t.Helper()
+	labExitCertOnce.Do(func() {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			labExitCertErr = err
+			return
+		}
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject:      pkix.Name{CommonName: "exit.lab"},
+			DNSNames:     []string{"exit.lab"},
+			IPAddresses:  []net.IP{net.ParseIP(wan4)},
+			NotBefore:    time.Now().Add(-time.Hour),
+			NotAfter:     time.Now().Add(24 * time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+		if err != nil {
+			labExitCertErr = err
+			return
+		}
+		keyDER, err := x509.MarshalECPrivateKey(key)
+		if err != nil {
+			labExitCertErr = err
+			return
+		}
+		sum := sha256.Sum256(der)
+		labExitCertHash = hex.EncodeToString(sum[:])
+		certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+		keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+		labExitCertPEM = strings.Split(strings.TrimSpace(certPEM), "\n")
+		labExitKeyPEM = strings.Split(strings.TrimSpace(keyPEM), "\n")
+	})
+	labCheck(t, labExitCertErr)
+	return labExitCertPEM, labExitKeyPEM, labExitCertHash
+}
+
 func smartLabPlan(t *testing.T, generation uint64, targets ...SlotTarget) *Plan {
 	t.Helper()
+	_, _, pin := smartLabCert(t)
 	protocol, err := domain.NewProtocol(domain.VLESS, domain.NewSecret(liveUser), "", "", "")
 	labCheck(t, err)
 	hop := domain.Hop{ID: "root", Protocol: protocol, Transport: domain.Transport{Kind: domain.TCP},
+		TLS:      domain.TLS{Enabled: true, ServerName: "exit.lab", PinnedCertSHA256: []string{pin}},
 		Endpoint: domain.Endpoint{Host: wan4, Port: exitPort}}
 	p, err := NewPlan(generation, targets, map[domain.ServerRef]domain.Server{testRef("srv"): testServer(t, hop)}, nil)
 	labCheck(t, err)
@@ -467,11 +526,19 @@ func sendLab(t *testing.T, c net.Conn, data []byte) {
 func (l *smartLab) exit(t *testing.T) *net.TCPListener {
 	t.Helper()
 	var ln *net.TCPListener
+	certLines, keyLines, _ := smartLabCert(t)
 	l.wan.enter(t, func() {
 		ln = labListen(t, wan4+":8443")
 		startXray(t, obj{
 			"inbounds": []obj{{"listen": wan4, "port": exitPort, "protocol": "vless",
-				"settings": obj{"decryption": "none", "clients": []obj{{"id": liveUser}}}}},
+				"settings": obj{"decryption": "none", "clients": []obj{{"id": liveUser}}},
+				"streamSettings": obj{
+					"network":  "raw",
+					"security": "tls",
+					"tlsSettings": obj{
+						"certificates": []obj{{"certificate": certLines, "key": keyLines}},
+					},
+				}}},
 			"outbounds": []obj{{"tag": "reject", "protocol": "blackhole"},
 				{"tag": "payload", "protocol": "freedom", "settings": obj{"redirect": ln.Addr().String()}}},
 			"routing": obj{"rules": []obj{{"domain": []string{"full:proxy.example", "full:flip.example", "full:newly-proxied.example", "full:only20.example"},

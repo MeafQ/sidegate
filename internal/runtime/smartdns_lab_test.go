@@ -27,9 +27,11 @@ func TestSmartDNSKernelLive(t *testing.T) {
 	if sameNamespace("/proc/self/ns/net", "/proc/1/ns/net") || sameNamespace("/proc/self/ns/net", "/proc/"+peer+"/ns/net") {
 		t.Fatal("expected isolated gateway and peer")
 	}
-	old := interfaceAddrs
-	interfaceAddrs = readInterfaceAddrs
-	defer func() { interfaceAddrs = old }()
+	oldAddrs, oldDump, oldReadRule, oldWriteRule := interfaceAddrs, linkDump, readHostRule, writeHostRule
+	interfaceAddrs, linkDump, readHostRule, writeHostRule = readInterfaceAddrs, dumpLinks, getHostRule, setHostRule
+	defer func() {
+		interfaceAddrs, linkDump, readHostRule, writeHostRule = oldAddrs, oldDump, oldReadRule, oldWriteRule
+	}()
 	run := func(name string, args ...string) string {
 		t.Helper()
 		out, err := exec.CommandContext(t.Context(), name, args...).CombinedOutput()
