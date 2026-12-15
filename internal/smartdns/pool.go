@@ -155,8 +155,10 @@ func (p *Pool) Allocate(fqdn string) (netip.Addr, error) {
 		// Replay restarts idle grace, covering a full TTL unless grace is
 		// shorter. A failed renewal leaves the original mapping durable.
 		if deadline.After(s.expiresAt) && (p.grace < p.ttl || s.expiresAt.Sub(now) < p.ttl/2) {
-			if p.appendRecord(i, next) == nil {
+			if err := p.appendRecord(i, next); err == nil {
 				s.expiresAt = deadline
+			} else if p.grace < p.ttl {
+				return netip.Addr{}, err
 			}
 		}
 		s.startGrace(deadline)

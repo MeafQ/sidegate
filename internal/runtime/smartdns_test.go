@@ -3,6 +3,8 @@ package runtime
 import (
 	"errors"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -247,13 +249,8 @@ func (r *testSmartRelay) SetPolicy(p ingress.SmartDNSPolicy) error {
 	return nil
 }
 
-func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
-	tgt := smartTarget(t, "192.168.20.2/32")
-	id, a := tgt.Slot.ID, tgt.Slot.Allocation
-	plan := lanPlan(t, 1, []SlotTarget{tgt})
-	cp := plan.core(time.Now(), nil, nil)
-	slot := cp.Slots[0]
-	v := &view{}
+func smartTestWorker(t *testing.T, plan *Plan) (*Worker, *testSmartRelay) {
+	t.Helper()
 	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -262,10 +259,29 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	if err := w.dns.start(); err != nil {
 		t.Fatal(err)
 	}
-	defer w.dns.pool.Close()
-	defer w.dns.server.Close()
+	t.Cleanup(func() {
+		w.dns.server.Close()
+		w.dns.pool.Close()
+	})
+	tgt := plan.slots[0]
 	relay := &testSmartRelay{}
-	w.dns.bound[id] = &smartBinding{a: a, relay: relay}
+	b := &smartBinding{a: tgt.Slot.Allocation, relay: relay}
+	if err := w.publishSmartDNS(b, tgt, unclaimed); err != nil {
+		t.Fatal(err)
+	}
+	w.dns.bound[tgt.Slot.ID] = b
+	return w, relay
+}
+
+func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
+	tgt := smartTarget(t, "192.168.20.2/32")
+	tgt.LocalDomain = "Site.Lan."
+	id, a := tgt.Slot.ID, tgt.Slot.Allocation
+	plan := lanPlan(t, 1, []SlotTarget{tgt})
+	cp := plan.core(time.Now(), nil, nil)
+	slot := cp.Slots[0]
+	v := &view{}
+	w, relay := smartTestWorker(t, plan)
 	publish := func(err error) *smartdns.Matcher {
 		t.Helper()
 		if err := w.syncSmartDNS(plan, cp, v, err, true); err != nil {
@@ -276,15 +292,23 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	read := func(s coreSlot) {
 		v.hear(goodRead{obs: coreObservation{Running: true, Epoch: "core1", Applied: map[domain.SlotID]slotShown{id: s.shown(s.lists())}}})
 	}
-	if publish(nil) != nil || relay.policy.ProxyReady {
-		t.Fatal("unverified policy published")
+	initial := w.dns.server.Policy(a.Ingress.Interface)
+	if initial.Slot != id || initial.LocalDomain != "site.lan" || initial.Matcher == nil ||
+		publish(nil) != initial.Matcher || relay.policy.ProxyReady || relay.policy.Allow != a.Ingress.Allow {
+		t.Fatal("new binding must enforce DNS policy before proxy admission")
+	}
+	actions := map[string]smartdns.Action{"proxy.example": smartdns.ActionProxy, "native.example": smartdns.ActionDirect, "block.example": smartdns.ActionBlock}
+	for name, action := range actions {
+		if hit, ok := initial.Matcher.Match(name); !ok || hit.Action != action {
+			t.Errorf("match %s = %+v", name, hit)
+		}
 	}
 	read(slot)
 	old := publish(nil)
-	for name, action := range map[string]smartdns.Action{"proxy.example": smartdns.ActionProxy, "native.example": smartdns.ActionDirect, "block.example": smartdns.ActionBlock} {
-		if hit, ok := old.Match(name); !ok || hit.Action != action {
-			t.Errorf("match %s = %+v", name, hit)
-		}
+	if w.dns.server.Policy(a.Ingress.Interface) != initial || !relay.policy.ProxyReady {
+		t.Fatal("verification changed the DNS policy or left the relay closed")
+	}
+	for name, action := range actions {
 		rule, ok := relay.policy.Match(name)
 		if ok != (action == smartdns.ActionProxy) || ok && rule != "proxy" {
 			t.Fatalf("relay admitted %s by %s", name, rule)
@@ -308,16 +332,20 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	if publish(errors.New("unreadable")) != old || relay.policy.ProxyReady {
 		t.Fatal("read error affected DNS or admitted proxy")
 	}
+	if publish(nil) != old || !relay.policy.ProxyReady {
+		t.Fatal("verified policy did not resume after retry")
+	}
 	tgt.Rules[0].ListDigest = digestOf("f1")
 	tgt.Rules[0].Domains = []string{"full:new.example"}
+	tgt.LocalDomain = "next.lan"
 	plan = lanPlan(t, 2, []SlotTarget{tgt})
 	w.gates.take(plan)
 	cp = plan.core(time.Now(), nil, nil)
-	if publish(nil) != old || relay.policy.ProxyReady {
+	if publish(nil) != old || relay.policy.ProxyReady || w.dns.server.Policy(a.Ingress.Interface) != initial {
 		t.Fatal("new domains admitted against previous read")
 	}
 	read(cp.Slots[0])
-	if next := publish(nil); next == old || !relay.policy.ProxyReady {
+	if next := publish(nil); next == old || !relay.policy.ProxyReady || w.dns.server.Policy(a.Ingress.Interface).LocalDomain != "next.lan" {
 		t.Fatal("new revision failed to land")
 	}
 	if _, ok := relay.policy.Match("new.example"); !ok {
@@ -329,6 +357,225 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	v.hear(goodRead{obs: coreObservation{}})
 	if hit, ok := publish(nil).Match("new.example"); !ok || hit.Action != smartdns.ActionProxy || relay.policy.ProxyReady {
 		t.Fatal("outage lost last verified A policy")
+	}
+}
+
+func TestSmartDNSAdmissionAcrossPlanChanges(t *testing.T) {
+	tgt := smartTarget(t, "")
+	vpn := workerTarget(workerSlot("vpn", 1), domain.Direct(), Passage{})
+	plan := lanPlan(t, 1, []SlotTarget{tgt, vpn})
+	w, relay := smartTestWorker(t, plan)
+	cp := plan.core(time.Now(), nil, nil)
+	slot := cp.Slots[0]
+	v := &view{}
+	v.hear(goodRead{obs: coreObservation{Running: true, Epoch: "core1", Applied: map[domain.SlotID]slotShown{slot.ID: slot.shown(slot.lists())}}})
+	sync := func(publish bool) {
+		t.Helper()
+		if err := w.syncSmartDNS(plan, cp, v, nil, publish); err != nil {
+			t.Fatal(err)
+		}
+	}
+	admitted := func() bool {
+		if !relay.policy.ProxyReady {
+			return false
+		}
+		rule, ok := relay.policy.Match("proxy.example")
+		return ok && rule == "proxy"
+	}
+	sync(true)
+	vpn.Selection = domain.Serving(testRef("srv"))
+	w.gates.take(lanPlan(t, 2, []SlotTarget{vpn, tgt}))
+	if !admitted() {
+		t.Fatal("VPN Client move interrupted Smart DNS before reconcile")
+	}
+	for _, publish := range []bool{false, true} {
+		sync(publish)
+		if !admitted() {
+			t.Fatalf("an in-flight pass suspended an unchanged bridge (publish=%t)", publish)
+		}
+	}
+	for name, edit := range map[string]func(*SlotTarget){
+		"allow":     func(t *SlotTarget) { t.Slot.Allocation.Ingress.Allow = "192.168.20.2/32" },
+		"bridge":    func(t *SlotTarget) { t.Slot.Allocation.Ingress.Interface = "br21" },
+		"list":      func(t *SlotTarget) { t.Rules[0].ListDigest = digestOf("ff") },
+		"order":     func(t *SlotTarget) { t.Rules[0], t.Rules[1] = t.Rules[1], t.Rules[0] },
+		"selection": func(t *SlotTarget) { t.Rules[0].Selection = domain.Blocked() },
+		"passage":   func(t *SlotTarget) { t.Rules[0].Passage = BridgeUntil(time.Now().Add(time.Hour)) },
+	} {
+		changed := smartTarget(t, "")
+		edit(&changed)
+		w.gates.take(lanPlan(t, 3, []SlotTarget{changed}))
+		if admitted() {
+			t.Errorf("admitted stale policy after %s changed", name)
+		}
+	}
+	w.gates.take(&Plan{})
+	if admitted() {
+		t.Fatal("removed slot admitted")
+	}
+	sync(true)
+	if relay.policy.ProxyReady {
+		t.Fatal("stale pass republished a removed slot")
+	}
+}
+
+func TestSmartDNSIncompleteCoreRead(t *testing.T) {
+	plan := lanPlan(t, 1, []SlotTarget{smartTarget(t, "")})
+	w, relay := smartTestWorker(t, plan)
+	cp := plan.core(time.Now(), nil, nil)
+	slot := cp.Slots[0]
+	v := &view{}
+	v.hear(goodRead{obs: coreObservation{Running: true, Epoch: "core1", Applied: map[domain.SlotID]slotShown{slot.ID: slot.shown(slot.lists())}}})
+	for _, revoke := range []event{startRead{epoch: "core2"}, slotScope(slot.ID), addFailed{slot: slot.ID}, nil} {
+		w.coreRead.expired(nil, time.Now())
+		w.gates.publish(v.claims())
+		if err := w.syncSmartDNS(plan, cp, v, nil, true); err != nil {
+			t.Fatal(err)
+		}
+		unread := func() {
+			t.Helper()
+			if err := w.syncSmartDNS(plan, cp, &view{}, errors.New("timeout"), true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.gates.hear(slotScope("other"))
+		unread()
+		if !relay.policy.ProxyReady {
+			t.Fatal("one incomplete read suspended a still-vouched policy")
+		}
+		if revoke != nil {
+			w.gates.hear(revoke)
+		} else {
+			w.coreRead.at = time.Now().Add(-readBound)
+		}
+		unread()
+		if relay.policy.ProxyReady {
+			t.Fatalf("unread admission outlived its proof after %T", revoke)
+		}
+	}
+}
+
+// Intercept the worker's tool runner so no command can reach the host tables.
+func smartDNSTools(t *testing.T, script string) func() string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	t.Setenv("DNS_LOG", log)
+	body := "#!/bin/sh\nshift 3\necho \"$*\" >>\"$DNS_LOG\"\n" + script
+	if err := os.WriteFile(filepath.Join(dir, "timeout"), []byte(body), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() string {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+}
+
+func TestSmartDNSRouteReadFailure(t *testing.T) {
+	fakeLinks(t, nil)
+	tgt := smartTarget(t, "192.168.20.2/32")
+	active := lanPlan(t, 1, []SlotTarget{tgt})
+	w, relay := smartTestWorker(t, active)
+	b := w.dns.bound[tgt.Slot.ID]
+	var err error
+	b.listener, err = w.dns.server.Listen("lo", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := active.core(time.Now(), nil, nil).Slots[0]
+	if err := w.publishSmartDNS(b, tgt, slot.shown(slot.lists())); err != nil {
+		t.Fatal(err)
+	}
+	relay.sessions = []ingress.Flow{{ClientIP: "192.168.20.2"}}
+	live := w.kernel.render(active.kernel(func(SlotTarget) bool { return true }, true))
+	calls := smartDNSTools(t, `case "$*" in
+	"iptables-save -c") echo '`+saveOf(live, "iptables")+`' ;;
+	"ip6tables-save -c") echo '`+saveOf(live, "ip6tables")+`' ;;
+	"ip -N rule show") echo '`+strings.Join(live.rules, "\n")+`' ;;
+	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
+	"ip -4 route show table all") echo "dump interrupted" >&2; exit 1 ;;
+	*) exit 2 ;;
+	esac`)
+	// A second bridge in the same pass has never had the overlap check.
+	fresh := smartTarget(t, "")
+	fresh.Slot.ID = "new"
+	a := &fresh.Slot.Allocation
+	a.Ordinal++
+	a.TPROXYPort++
+	a.DNSPort++
+	a.Ingress.Interface = "br21"
+	a.Ingress.Address = netip.MustParseAddr("192.168.21.1")
+	plan := lanPlan(t, 2, []SlotTarget{tgt, fresh})
+	w.gates.take(plan)
+	want := plan.kernel(func(SlotTarget) bool { return false }, true)
+	have, err := w.prepareSmartDNS(t.Context(), plan, &Report{}, want, w.kernel.render(want))
+	if !errors.Is(err, have.dns.err) || err == nil || !strings.Contains(err.Error(), "dump interrupted") || have.readErr != nil {
+		t.Fatalf("wanted only a route dump error, got %v (read %v)", err, have.readErr)
+	}
+	if status, code := w.smartStatus(tgt, have); code != "" || !status.DNSReady || !status.ProxyReady ||
+		w.dns.bound[tgt.Slot.ID] != b || len(relay.Flows()) != 1 || strings.Contains(calls(), "-restore") {
+		t.Fatalf("existing DNS disrupted: %+v %q\n%s", status, code, calls())
+	}
+	if status, code := w.smartStatus(fresh, have); code != ErrorCodeSmartDNSRouting || status.DNSReady || w.dns.bound[fresh.Slot.ID] != nil {
+		t.Fatalf("unchecked bridge admitted: %+v %q", status, code)
+	}
+	for _, opening := range []bool{false, true} {
+		spec := w.kernel.render(w.dnsShape(want, have, opening))
+		if changes := diff(spec, have); len(changes) != 0 {
+			t.Fatalf("route error changed interception: %v", kinds(changes))
+		}
+	}
+	have.dns.overlap = true
+	spec := w.kernel.render(w.dnsShape(want, have, false))
+	if _, code := w.smartStatus(tgt, have); code != ErrorCodeSmartDNSOverlap || len(spec.slotLines[tgt.Slot.ID]) != 0 {
+		t.Fatal("route read error masked a confirmed overlap")
+	}
+}
+
+func TestSmartDNSIPv6Probe(t *testing.T) {
+	calls := smartDNSTools(t, "exit 1")
+	k := &kernel{}
+	inspect := func(allow string) {
+		a := smartTarget(t, allow).Slot.Allocation
+		spec := k.render(kernelWant{slots: []plumbing{{Slot: "dns", Allocation: a}}})
+		k.inspectDNS(t.Context(), spec, &dnsObservation{}, nil, nil)
+	}
+	inspect("192.168.20.2/32")
+	if strings.Contains(calls(), "ip6tables-save") {
+		t.Fatal("probed IPv6 for restricted clients")
+	}
+	inspect("")
+	inspect("")
+	if strings.Count(calls(), "ip6tables-save -t nat") != 1 {
+		t.Fatalf("missing NAT table should be probed once per pass: %s", calls())
+	}
+}
+
+func TestSmartDNSFailOpenAfterLockTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "xtables.lock")
+	lock, err := lockFile(path, syscall.LOCK_EX)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	target := dnsTarget{bridge: "br20", proto: "udp", dst: netip.MustParseAddr("192.168.20.1"), port: 53110}
+	nat, _ := target.rules()
+	calls := smartDNSTools(t, `case "$1" in
+	iptables-save) echo '*nat
+:sidegate-prerouting - [0:0]
+-A PREROUTING -j sidegate-prerouting
+`+nat+`
+COMMIT' ;;
+	iptables-restore) cat >>"$DNS_LOG" ;;
+	esac`)
+	err = failOpenAfterLock(t.Context(), path, time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "still held") ||
+		!strings.Contains(calls(), "iptables-restore -w 5 --noflush\n*nat\n-D"+nat[2:]+"\nCOMMIT") {
+		t.Fatalf("lock timeout should be reported alongside a deletion attempt: %v\n%s", err, calls())
 	}
 }
 

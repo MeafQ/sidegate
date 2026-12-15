@@ -198,6 +198,27 @@ func TestRenewalSurvivesShorterTTLAfterCrash(t *testing.T) {
 	checkPin(t, p, a, "renewed.test")
 }
 
+func TestFailedRenewalNeedsGraceCoveringTTL(t *testing.T) {
+	for _, grace := range []time.Duration{time.Second, DefaultTTL} {
+		now := time.Unix(800, 0)
+		p := testPool(t, 1, PoolOptions{Now: func() time.Time { return now }, Grace: grace})
+		addr := allocate(t, p, "cached.test")
+		now = now.Add(DefaultTTL)
+		if err := p.wal.Close(); err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.Allocate("cached.test")
+		p.wal = nil
+		if grace < DefaultTTL {
+			if !errors.Is(err, os.ErrClosed) || got.IsValid() {
+				t.Fatalf("advertised an unprotected renewal: %v, %v", got, err)
+			}
+		} else if err != nil || got != addr {
+			t.Fatalf("lost a lease covered by grace: %v, %v", got, err)
+		}
+	}
+}
+
 func TestSkippedRenewalStillProtectsLeaseThroughGrace(t *testing.T) {
 	now := time.Unix(500, 0)
 	p := testPool(t, 1, PoolOptions{Now: func() time.Time { return now }})
@@ -311,6 +332,23 @@ func TestOpenPoolRemovesAbandonedCompactions(t *testing.T) {
 			t.Errorf("unrelated file %q: %v", name, err)
 		}
 	}
+}
+
+func TestOpenPoolReplaysWhenTempCannotBeRemoved(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fakeip.wal")
+	p := loadPool(t, path, 1, PoolOptions{})
+	ip := allocate(t, p, "durable.test")
+	crash(t, p)
+	if err := os.WriteFile(filepath.Join(dir, ".fakeip.wal.123"), []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The journal remains writable, but the directory disallows unlink.
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
+	checkPin(t, loadPool(t, path, 1, PoolOptions{}), ip, "durable.test")
 }
 
 func TestAutoCompact(t *testing.T) {
