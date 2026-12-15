@@ -88,9 +88,9 @@ func TestSmartDNSAdmission(t *testing.T) {
 			pins.Add(1)
 			return name, func() { release(); pins.Add(-1) }, true
 		},
-		Dial: func(ctx context.Context, rule domain.RuleID, address string) (net.Conn, error) {
+		Dial: func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error) {
 			dials.Add(1)
-			if pins.Load() != 1 || rule != "video" {
+			if network != "tcp" || pins.Load() != 1 || rule != "video" {
 				t.Errorf("dial on %q with %d pins", rule, pins.Load())
 			}
 			if failDial.Load() {
@@ -196,7 +196,7 @@ func TestSmartDNSGatewayBudget(t *testing.T) {
 			Pin: func(netip.Addr) (string, func(), bool) {
 				return "media.example.net", func() { released <- struct{}{} }, true
 			},
-			Dial: func(ctx context.Context, _ domain.RuleID, _ string) (net.Conn, error) {
+			Dial: func(ctx context.Context, _ string, _ domain.RuleID, _ string) (net.Conn, error) {
 				started <- struct{}{}
 				<-ctx.Done()
 				return nil, ctx.Err()
@@ -248,7 +248,7 @@ func TestSmartDNSInvalidMark(t *testing.T) {
 	for _, mark := range []uint32{0, 0x169} {
 		opts := SmartDNSOptions{Mark: mark,
 			Pin:  func(netip.Addr) (string, func(), bool) { return "", nil, false },
-			Dial: func(context.Context, domain.RuleID, string) (net.Conn, error) { return nil, net.ErrClosed }}
+			Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) { return nil, net.ErrClosed }}
 		if _, err := new(FlowEvents).openSmartDNS("slot", a, opts, newLoopback().host()); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("mark %#x: %v", mark, err)
 		}
@@ -261,9 +261,9 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 	var dest netip.AddrPort
 	l := smartListener(t, new(FlowEvents), "br20", SmartDNSOptions{
 		Mark: 0x173,
-		Dial: func(ctx context.Context, rule domain.RuleID, address string) (net.Conn, error) {
+		Dial: func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error) {
 			dials.Add(1)
-			if rule != "proxy" || address != dest.String() {
+			if network != "tcp" || rule != "proxy" || address != dest.String() {
 				t.Errorf("dialed %s via %s", address, rule)
 			}
 			return (&net.Dialer{}).DialContext(ctx, "tcp4", echo)

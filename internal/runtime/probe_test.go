@@ -129,7 +129,7 @@ func TestSmartDNSDialAndRawResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	c, err := smartDNSDial(dir, "lan")(t.Context(), "media", "video.example:8443")
+	c, err := smartDNSDial(dir, "lan")(t.Context(), "tcp", "media", "video.example:8443")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,5 +171,62 @@ func TestVLESSRawResponseRejectsInvalidHeaders(t *testing.T) {
 			t.Errorf("accepted %x", header)
 		}
 		client.Close()
+	}
+}
+
+func TestSmartDNSDialUDP(t *testing.T) {
+	dir := shortDir(t)
+	ln, err := net.Listen("unix", listenerSocket(dir, "lan", "udp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	dial := smartDNSDial(dir, "lan")
+	if _, err := dial(t.Context(), "icmp", "voice", "voice.example:50005"); err == nil {
+		t.Fatal("accepted an invalid network")
+	}
+	c, err := dial(t.Context(), "udp", "voice", "voice.example:50005")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	peer, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if _, err := c.Write([]byte("hi")); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := vlessRequest(smartDNSUser("lan", "voice"), "udp", "voice.example:50005")
+	want = append(want, 0, 2, 'h', 'i')
+	got := make([]byte, len(want))
+	if _, err := io.ReadFull(peer, got); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("request %x, want %x: %v", got, want, err)
+	}
+}
+
+type frameRecorder struct {
+	net.Conn
+	writes int
+	data   []byte
+}
+
+func (r *frameRecorder) Write(b []byte) (int, error) {
+	r.writes++
+	r.data = bytes.Clone(b)
+	return len(b), nil
+}
+
+func TestVLESSUDPFrameBound(t *testing.T) {
+	r := &frameRecorder{}
+	c := &vlessPacketConn{vlessConn: &vlessConn{Conn: r}}
+	data := bytes.Repeat([]byte{0x42}, 7526)
+	if n, err := c.Write(data); n != len(data) || err != nil || r.writes != 1 ||
+		!bytes.Equal(r.data, append([]byte{0x1d, 0x66}, data...)) {
+		t.Fatalf("max frame: n=%d err=%v writes=%d frame=%d", n, err, r.writes, len(r.data))
+	}
+	if n, err := c.Write(append(data, 0)); n != 0 || err == nil || r.writes != 1 {
+		t.Fatalf("oversized frame: n=%d err=%v writes=%d", n, err, r.writes)
 	}
 }

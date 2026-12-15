@@ -79,7 +79,7 @@ func TestIPSetConvergeSwitch(t *testing.T) {
 	next := testIPMatcher(t, "11.0.0.20/32")
 	before, want := spec(old), spec(next)
 	have := observed(before)
-	have.ipsets = ipSetHeaders{ipSetName(old): {6, 1}}
+	have.ipsets = ipSetHeaders{ipSetName(old): {9, 1}}
 	t.Setenv("OLD_SET", ipSetName(old))
 	t.Setenv("NEW_SET", ipSetName(next))
 	calls := smartDNSTools(t, `case "$*" in
@@ -96,7 +96,7 @@ Number of entries: 1" ;;
 References: 0
 Number of entries: 1
 Name: $NEW_SET
-References: 6
+References: 9
 Number of entries: 1
 Name: sg4_eeeeeeeeeeee
 References: 1
@@ -108,7 +108,7 @@ Name: sg4_fffffffffffff
 References: 0
 Number of entries: 0" ;;
 	"ipset destroy $OLD_SET"|"ipset destroy sg4_ffffffffffff")
-		[ "$(grep -c '^COMMIT' "$DNS_LOG")" = 3 ] || { echo EBUSY >&2; exit 1; } ;;
+		[ "$(grep -c '^COMMIT' "$DNS_LOG")" = 4 ] || { echo EBUSY >&2; exit 1; } ;;
 	*) exit 2 ;;
 	esac`)
 	after, steps, err := k.converge(t.Context(), want, have, nil)
@@ -130,7 +130,7 @@ func TestIPSetIncompleteRestoreKeepsOldReferences(t *testing.T) {
 	k := &kernel{}
 	p := plumbing{Slot: "dns", Allocation: smartTarget(t, "").Slot.Allocation, ips: true, ipMatcher: testIPMatcher(t, "11.0.0.10/32")}
 	have := observed(k.render(kernelWant{slots: []plumbing{p}}))
-	have.ipsets = ipSetHeaders{ipSetName(p.ipMatcher): {6, 1}}
+	have.ipsets = ipSetHeaders{ipSetName(p.ipMatcher): {9, 1}}
 	p.ipMatcher = testIPMatcher(t, "11.0.0.20/32")
 	want := k.render(kernelWant{slots: []plumbing{p}})
 	calls := smartDNSTools(t, `case "$2" in

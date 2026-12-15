@@ -987,6 +987,9 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	report := Report{Generation: plan.generation, At: now}
 	// Only Smart DNS needs the kernel ahead of the first core inventory.
 	base := plan.kernel(func(SlotTarget) bool { return false }, true)
+	if slices.ContainsFunc(base.slots, func(p plumbing) bool { return p.Allocation.IsSmartDNS() }) {
+		base.core = w.epoch != "" || plan.NeedsCore(now)
+	}
 	spec := w.kernel.render(base)
 	dnsPass := len(spec.bridges) > 0 || len(w.dns.bound) > 0 || w.dns.options.Teardown ||
 		slices.ContainsFunc(plan.removals, func(s domain.Slot) bool { return s.Allocation.IsSmartDNS() })
@@ -1201,7 +1204,7 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
 		if a.IsSmartDNS() {
 			l := w.dns.bound[id]
-			ops := w.dueCloses(id, landed(l != nil && l.verified != nil && v.claim(id) == claimShown, l == nil))
+			ops := w.dueCloses(id, landed(l != nil && l.verified != nil && (!l.verified.hasProxy() || v.claim(id) == claimShown), l == nil))
 			if len(ops) > 0 {
 				if l != nil {
 					l.relay.CloseSessions()
@@ -1277,7 +1280,9 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 		closeOne(t.Slot.ID, t.Slot.Allocation, func(shown, ended bool) []domain.EventID {
 			var applied slotShown
 			if shown {
-				applied = v.read.Applied[t.Slot.ID]
+				if v.read != nil {
+					applied = v.read.Applied[t.Slot.ID]
+				}
 				if t.Slot.Allocation.IsSmartDNS() {
 					applied = t.smartApplied(applied)
 				}
@@ -1620,7 +1625,7 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		cp.Draining = slices.DeleteFunc(cp.Draining, gone)
 	}
 	for _, t := range p.slots {
-		if t.closed() {
+		if t.closed() || t.Slot.Allocation.IsSmartDNS() && !t.hasProxy() {
 			continue
 		}
 		resolved := map[domain.RuleID]domain.Selection{}
@@ -1642,7 +1647,7 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		}
 		for _, r := range t.Rules {
 			if s.SmartDNS {
-				if (len(r.Domains) != 0 || len(r.IPs) != 0) && !r.Selection.OffVPN() {
+				if r.smartProxy() {
 					s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Selection: resolved[r.ID]})
 				}
 				continue
@@ -1701,7 +1706,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 			if established {
 				phase = Ready
 			}
-			if shown && status.ProxyReady {
+			if (shown || !t.hasProxy()) && status.ProxyReady {
 				applied = t.smartApplied(applied)
 			} else {
 				applied = unclaimed

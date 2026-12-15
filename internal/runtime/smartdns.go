@@ -78,13 +78,31 @@ func (t SlotTarget) hasIPs() bool {
 	return slices.ContainsFunc(t.Rules, func(r RuleTarget) bool { return len(r.IPs) > 0 })
 }
 
+func (r RuleTarget) smartProxy() bool {
+	return (len(r.Domains) != 0 || len(r.IPs) != 0) && !r.Selection.OffVPN()
+}
+
+func (t SlotTarget) hasProxy() bool { return slices.ContainsFunc(t.Rules, RuleTarget.smartProxy) }
+
 func smartDNSLines(a domain.Allocation, domains, open, ipv6NAT bool, mark, setName string) map[chainRef][]string {
 	in := a.Ingress
 	bridge := " -i " + in.Interface
 	out := map[chainRef][]string{}
+	if !domains && setName == "" {
+		return out
+	}
+	// Both legs of relayed UDP bypass conntrack. QUIC stays tracked so
+	// reverse NAT returns the ICMP error from the original destination.
+	const udp = " -p udp -m udp ! --dport 443"
+	const quic = " -p udp -m udp --dport 443"
+	flow := markMatch(flowMark(a))
+	out[rawOutput] = []string{"-A sidegate-output -p udp " + flow + " -j CT --notrack"}
+	out[filterOutput] = []string{"-A sidegate-output -o " + in.Interface + " -p udp " + flow + " -j ACCEPT"}
 	if domains {
 		reserved := "-A sidegate-prerouting -d " + smartdns.ServicePrefix.String() + bridge + " -j RETURN"
-		out[manglePrerouting], out[natPrerouting] = []string{reserved}, []string{reserved}
+		for _, ref := range []chainRef{rawPrerouting, manglePrerouting, natPrerouting} {
+			out[ref] = []string{reserved}
+		}
 	}
 	tproxy := fmt.Sprintf(" -j TPROXY --on-port %d --on-ip %s --tproxy-mark %s", a.TPROXYPort, in.Address, mark)
 	redirect := fmt.Sprintf(" -j REDIRECT --to-ports %d", domain.SmartDNSRejectUDPPort)
@@ -95,24 +113,24 @@ func smartDNSLines(a domain.Allocation, domains, open, ipv6NAT bool, mark, setNa
 		if setName != "" {
 			set := " -m set --match-set " + setName + " dst"
 			tcp := bridge + " -p tcp" + set
-			// UDP/443 stays tracked for reverse NAT of the QUIC rejection. Other
-			// protocols (and non-443 UDP until the UDP relay lands) must not fall
-			// through to the WAN for a listed address.
+			out[rawPrerouting] = append(out[rawPrerouting], pre+bridge+udp+set+" -j CT --notrack")
 			out[manglePrerouting] = append(out[manglePrerouting], pre+tcp+tproxy,
-				pre+bridge+" -p udp -m udp --dport 443"+set+" -j RETURN", pre+bridge+set+" -j DROP")
-			out[natPrerouting] = append(out[natPrerouting], pre+tcp+" -j ACCEPT",
-				pre+bridge+" -p udp -m udp --dport 443"+set+redirect)
+				pre+bridge+udp+set+tproxy, pre+bridge+quic+set+" -j RETURN", pre+bridge+set+" -j DROP")
+			out[natPrerouting] = append(out[natPrerouting], pre+tcp+" -j ACCEPT", pre+bridge+quic+set+redirect)
 			out[filterInput] = append(out[filterInput],
 				fmt.Sprintf("%s -p tcp%s -m mark --mark %#x -j ACCEPT", input, set, tproxyMark),
-				fmt.Sprintf("%s -p udp -m udp --dport %d -m conntrack --ctorigdstport 443 --ctdir ORIGINAL -j REJECT --reject-with icmp-port-unreachable", input, domain.SmartDNSRejectUDPPort))
+				fmt.Sprintf("%s%s%s -m mark --mark %#x -j ACCEPT", input, udp, set, tproxyMark))
 		}
+		out[filterInput] = append(out[filterInput],
+			fmt.Sprintf("%s -p udp -m udp --dport %d -m conntrack --ctorigdstport 443 --ctdir ORIGINAL -j REJECT --reject-with icmp-port-unreachable", input, domain.SmartDNSRejectUDPPort))
 		if !domains {
 			continue
 		}
 		fake := pre + " -d " + smartdns.ReservedPrefix.String() + bridge
+		out[rawPrerouting] = append(out[rawPrerouting], fake+udp+" -j CT --notrack")
+		out[manglePrerouting] = append(out[manglePrerouting], fake+" -p tcp"+tproxy, fake+udp+tproxy)
 		// ACCEPT keeps later DNS NAT rules from stealing synthetic TCP/53.
-		out[manglePrerouting] = append(out[manglePrerouting], fake+" -p tcp"+tproxy)
-		out[natPrerouting] = append(out[natPrerouting], fake+" -p tcp -j ACCEPT", fake+" -p udp"+redirect)
+		out[natPrerouting] = append(out[natPrerouting], fake+" -p tcp -j ACCEPT", fake+quic+redirect)
 		if open {
 			for _, proto := range []string{"udp", "tcp"} {
 				t := dnsTarget{bridge: in.Interface, proto: proto, src: src, dst: in.Address, port: a.DNSPort}
@@ -129,7 +147,7 @@ func smartDNSLines(a domain.Allocation, domains, open, ipv6NAT bool, mark, setNa
 		}
 		out[filterInput] = append(out[filterInput],
 			fmt.Sprintf("%s -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, tproxyMark),
-			fmt.Sprintf("%s -p udp -m udp --dport %d -m conntrack --ctorigdst %s --ctdir ORIGINAL -j REJECT --reject-with icmp-port-unreachable", input, domain.SmartDNSRejectUDPPort, smartdns.ReservedPrefix))
+			fmt.Sprintf("%s%s -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark %#x -j ACCEPT", input, udp, tproxyMark))
 	}
 	return out
 }
@@ -273,9 +291,9 @@ func (o kernelObs) bridgeRouting(domains bool) bool {
 }
 
 func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
-	for _, ref := range []chainRef{natPrerouting, natPrerouting6, manglePrerouting, filterInput, filterInput6} {
+	for _, ref := range []chainRef{rawPrerouting, natPrerouting, natPrerouting6, manglePrerouting, filterInput, filterInput6, filterOutput} {
 		for _, line := range o.chains[ref] {
-			if field(strings.Fields(line), "-i") == a.Ingress.Interface {
+			if words := strings.Fields(line); field(words, "-i") == a.Ingress.Interface || field(words, "-o") == a.Ingress.Interface {
 				return true
 			}
 		}
@@ -933,11 +951,16 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 		return have, errors.Join(errs...)
 	}
 	want.local = have.local
-	// The first stage proves TPROXY and INPUT before making DNS reachable.
+	// On adoption a running core may still own the guards. Only the normal
+	// pass, after inventory, may remove them from the shared OUTPUT chain.
+	if !want.core && slices.Contains(have.chains[filterOutput], markGuard("iptables", nil)[0]) {
+		want.core = true
+	}
+	// Prove both relay directions before making DNS reachable.
 	// The normal pass may maintain only a gate proven by this stage.
 	spec = k.render(w.dnsShape(want, have, true))
 	errs = append(errs, k.transitions.observe(have))
-	for _, refs := range [][]chainRef{{manglePrerouting, filterInput, filterInput6}, {natPrerouting, natPrerouting6}} {
+	for _, refs := range [][]chainRef{{rawPrerouting, rawOutput, manglePrerouting, filterInput, filterInput6, filterOutput}, {natPrerouting, natPrerouting6}} {
 		var changes []change
 		for _, ref := range refs {
 			if c, ok := chainChange(spec, have, ref); ok {
@@ -1019,7 +1042,11 @@ func (d *smartRuntime) compileIPs(t SlotTarget, local []netip.Addr) (*smartdns.I
 // smartApplied joins the core's Proxy-only proof with the daemon's rules
 // for reporting and operation acknowledgments. Never alter the core's view.
 func (t SlotTarget) smartApplied(s slotShown) slotShown {
-	s.routes = maps.Clone(s.routes)
+	if s.routes == nil || !t.hasProxy() {
+		s.routes = map[domain.RuleID]domain.Selection{"": domain.Blocked()}
+	} else {
+		s.routes = maps.Clone(s.routes)
+	}
 	s.lists = nil
 	for _, r := range t.Rules {
 		if _, ok := s.routes[r.ID]; !ok {
@@ -1138,6 +1165,16 @@ func (w *Worker) syncSmartDNS(plan *Plan, cp corePlan, v *view, readErr error, p
 		if !ok || b.a != t.Slot.Allocation || w.dns.failed[id] != "" || t.hasDomains() && w.dns.server == nil ||
 			!t.currentSmartDNS(w.gates.newest()) {
 			b.suspend()
+			continue
+		}
+		if !t.hasProxy() {
+			// Local decisions need no Xray user or readback.
+			if b.verified == nil || !b.verified.currentSmartDNS(plan) {
+				if err := w.publishSmartDNS(b, t, t.smartApplied(unclaimed)); err != nil {
+					b.suspend()
+					errs = append(errs, err)
+				}
+			}
 			continue
 		}
 		if readErr != nil {

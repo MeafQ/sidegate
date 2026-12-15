@@ -59,9 +59,11 @@ func smartDNSEmail(slot domain.SlotID, rule domain.RuleID) string {
 }
 
 func smartDNSDial(sockets string, slot domain.SlotID) ingress.SmartDNSDial {
-	socket := listenerSocket(sockets, slot, "tcp")
-	return func(ctx context.Context, rule domain.RuleID, address string) (net.Conn, error) {
-		return vlessDial(ctx, socket, smartDNSUser(slot, rule), "tcp", address)
+	return func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error) {
+		if network != "tcp" && network != "udp" {
+			return nil, fmt.Errorf("Smart DNS network %q is not tcp or udp", network)
+		}
+		return vlessDial(ctx, listenerSocket(sockets, slot, network), smartDNSUser(slot, rule), network, address)
 	}
 }
 
@@ -173,14 +175,23 @@ type vlessPacketConn struct {
 	reader *bufio.Reader
 }
 
+// One write per frame, even for concurrent callers. A pool keeps the scratch
+// space off idle connections and avoids allocating a prefix per datagram.
+var packetFrames = sync.Pool{New: func() any { return new([2 + ingress.MaxUDPPayload]byte) }}
+
 func (c *vlessPacketConn) Write(p []byte) (int, error) {
-	if len(p) > 0xffff {
+	if len(p) > ingress.MaxUDPPayload {
 		return 0, errors.New("vless: datagram too large")
 	}
-	if _, err := c.Conn.Write(binary.BigEndian.AppendUint16(nil, uint16(len(p)))); err != nil {
-		return 0, err
+	frame := packetFrames.Get().(*[2 + ingress.MaxUDPPayload]byte)
+	defer packetFrames.Put(frame)
+	binary.BigEndian.PutUint16(frame[:2], uint16(len(p)))
+	copy(frame[2:], p)
+	n, err := c.Conn.Write(frame[:2+len(p)])
+	if n != 2+len(p) && err == nil {
+		err = io.ErrShortWrite
 	}
-	return c.Conn.Write(p)
+	return max(0, n-2), err
 }
 
 func (c *vlessPacketConn) Read(p []byte) (int, error) {

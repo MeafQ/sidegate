@@ -1,0 +1,469 @@
+package ingress
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"runtime"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"sidegate/internal/domain"
+	"sidegate/internal/smartdns"
+)
+
+var (
+	voice   = netip.MustParseAddrPort("198.18.1.10:50005")
+	realUDP = netip.MustParseAddrPort("11.0.0.10:5353")
+)
+
+// Inject the kernel's tuple at sendUDP. The reply socket and both sides of
+// the upstream still exercise actual UDP I/O on Darwin.
+func udpBridge(t *testing.T, events *FlowEvents, opts SmartDNSOptions, configure func(*host)) *SmartDNSListener {
+	t.Helper()
+	h := newLoopback().host()
+	h.reply = func(_ string, _ uint32, _ netip.AddrPort) (*net.UDPConn, error) {
+		return net.ListenUDP("udp4", net.UDPAddrFromAddrPort(netip.AddrPortFrom(localhost, 0)))
+	}
+	if configure != nil {
+		configure(&h)
+	}
+	opts.Mark = 0x173
+	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br20", Address: localhost}}
+	l, err := events.openSmartDNS("lan", a, opts, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	if l.tcp.Addr().String() != l.udp.LocalAddr().String() {
+		t.Fatal("TCP and UDP ports differ")
+	}
+	return l
+}
+
+func udpPolicy(t *testing.T, l *SmartDNSListener, p SmartDNSPolicy) {
+	t.Helper()
+	if err := l.SetPolicy(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func udpPin(pins *atomic.Int32) func(netip.Addr) (string, func(), bool) {
+	return func(ip netip.Addr) (string, func(), bool) {
+		if ip != voice.Addr() {
+			return "", nil, false
+		}
+		pins.Add(1)
+		return "media.example.net", func() { pins.Add(-1) }, true
+	}
+}
+
+func TestSmartDNSUDPForwardAndMeter(t *testing.T) {
+	events := new(FlowEvents)
+	seen := make(chan FlowEvent, 8)
+	events.SetSink(func(e FlowEvent) { seen <- e })
+	core := newCore()
+	const address = "media.example.net:50005"
+	core.route("udp", address, echoUDP(t))
+	var pins atomic.Int32
+	l := udpBridge(t, events, SmartDNSOptions{Pin: udpPin(&pins), Dial: func(ctx context.Context, network string, rule domain.RuleID, addr string) (net.Conn, error) {
+		if network != "udp" || rule != "video" || addr != address || pins.Load() != 1 {
+			t.Errorf("dial %s %s %s, pins %d", network, rule, addr, pins.Load())
+		}
+		return core.dial(ctx, network, addr)
+	}}, nil)
+	client := listenUDP(t)
+	peer := client.LocalAddr().(*net.UDPAddr).AddrPort()
+	udpPolicy(t, l, smartPolicy(t, smartdns.ActionProxy))
+	for _, msg := range []string{"one", "two"} {
+		l.sendUDP(peer, voice, []byte(msg))
+		b, ok := readDatagram(t, client, 2*time.Second)
+		if !ok || string(b) != "echo:"+msg || pins.Load() != 1 {
+			t.Fatalf("echo %q pins %d", b, pins.Load())
+		}
+		// Until an explicit close, a tuple keeps its original decision.
+		udpPolicy(t, l, SmartDNSPolicy{})
+	}
+	if len(core.Calls()) != 1 {
+		t.Fatalf("re-dialed: %v", core.Calls())
+	}
+	flow := waitFlows(t, l.Listener, Flow{Network: "udp", ClientIP: localhost.String(), Destination: address, Up: 6, Down: 16})[0]
+	if n := l.CloseClient(localhost.Next()); n != 0 {
+		t.Fatalf("wrong peer: %d", n)
+	}
+	if l.CloseClient(localhost) != 1 || l.CloseSessions() != 0 || !l.Alive() {
+		t.Fatal("CloseClient failed")
+	}
+	waitClosed(t, core.upstreams()[0])
+	waitFlows(t, l.Listener)
+	l.Close()
+	if len(seen) != 2 || pins.Load() != 0 || len(l.replies)+len(l.sessions) != 0 || l.udpQueued.Load() != 0 {
+		t.Fatalf("events=%d pins=%d sockets=%d sessions=%d queued=%d", len(seen), pins.Load(), len(l.replies), len(l.sessions), l.udpQueued.Load())
+	}
+	open, closed := <-seen, <-seen
+	if open.Closed || open.ID != flow.ID || open.Slot != "lan" || !closed.Closed || closed.Flow != flow || closed.Slot != open.Slot {
+		t.Fatalf("open %+v closed %+v", open, closed)
+	}
+}
+
+func TestSmartDNSUDPRefusals(t *testing.T) {
+	var pins, dials, lookups atomic.Int32
+	peer := netip.AddrPortFrom(localhost, 4567)
+	opts := SmartDNSOptions{Pin: func(ip netip.Addr) (string, func(), bool) {
+		lookups.Add(1)
+		return udpPin(&pins)(ip)
+	}, Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) {
+		dials.Add(1)
+		return nil, syscall.ECONNREFUSED
+	}}
+	l := udpBridge(t, new(FlowEvents), opts, nil)
+	send := func() { l.sendUDP(peer, voice, []byte("voice")) }
+	send()
+	ready := smartPolicy(t, smartdns.ActionProxy)
+	udpPolicy(t, l, ready)
+	for _, dst := range []netip.AddrPort{{}, netip.MustParseAddrPort("[::1]:53"), netip.AddrPortFrom(voice.Addr(), 0), netip.AddrPortFrom(voice.Addr(), 443)} {
+		l.sendUDP(peer, dst, []byte("invalid"))
+	}
+	l.sendUDP(peer, voice, make([]byte, MaxUDPPayload+1))
+	l.sendUDP(netip.MustParseAddrPort("192.168.1.1:4567"), voice, []byte("denied"))
+	if lookups.Load() != 0 {
+		t.Fatal("invalid packet reached Pin")
+	}
+	l.sendUDP(peer, netip.MustParseAddrPort("198.18.1.11:50005"), []byte("unknown"))
+	for _, policy := range []SmartDNSPolicy{{}, {ProxyReady: true}, {ProxyReady: true, Match: func(string) (domain.RuleID, bool) { return "", true }}, smartPolicy(t, smartdns.ActionDirect), smartPolicy(t, smartdns.ActionBlock)} {
+		udpPolicy(t, l, policy)
+		send()
+	}
+	udpPolicy(t, l, ready)
+	if lookups.Load() != 6 || pins.Load() != 0 || l.CloseSessions() != 0 {
+		t.Fatalf("lookups %d pins %d", lookups.Load(), pins.Load())
+	}
+	// Neither a stale decision nor a failed bind may leak the pin.
+	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, Match: func(string) (domain.RuleID, bool) {
+		udpPolicy(t, l, SmartDNSPolicy{})
+		return "stale", true
+	}})
+	send()
+	bad := udpBridge(t, new(FlowEvents), opts, func(h *host) {
+		h.reply = func(string, uint32, netip.AddrPort) (*net.UDPConn, error) { return nil, syscall.EADDRINUSE }
+	})
+	udpPolicy(t, bad, ready)
+	bad.sendUDP(peer, voice, []byte("bind"))
+	opts.Pin = nil
+	noPool := udpBridge(t, new(FlowEvents), opts, nil)
+	udpPolicy(t, noPool, ready)
+	noPool.sendUDP(peer, voice, []byte("no pool"))
+	if dials.Load() != 0 || pins.Load() != 0 || bad.CloseSessions() != 0 {
+		t.Fatal("refusal leaked a dial or pin")
+	}
+	udpPolicy(t, l, ready)
+	send()
+	for end := time.Now().Add(2 * time.Second); pins.Load() != 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	l.Close()
+	if dials.Load() != 1 || pins.Load() != 0 || len(l.replies) != 0 || l.udpQueued.Load() != 0 {
+		t.Fatal("dial failure leaked resources")
+	}
+}
+
+func TestSmartDNSUDPRealIPAndBlocks(t *testing.T) {
+	var blocks, matches int
+	core := newCore()
+	core.route("udp", realUDP.String(), echoUDP(t))
+	client := listenUDP(t)
+	peer := client.LocalAddr().(*net.UDPAddr).AddrPort()
+	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{
+		Dial: func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error) {
+			if rule != "proxy" {
+				t.Errorf("wrong rule %s", rule)
+			}
+			return core.dial(ctx, network, address)
+		},
+		OnBlock: func(ip netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
+			if ip != localhost || dst != realUDP || network != "udp" || rule != "block" {
+				t.Errorf("block %v %s %v %s", ip, network, dst, rule)
+			}
+			blocks++
+		},
+	}, nil)
+	set := func(rule domain.RuleID, ready bool) {
+		udpPolicy(t, l, SmartDNSPolicy{ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
+			matches++
+			return rule, rule == "block", rule == "proxy" || rule == ""
+		}})
+	}
+	set("block", false)
+	l.sendUDP(netip.MustParseAddrPort("10.0.0.1:5010"), realUDP, nil)
+	for i := range 20 {
+		l.sendUDP(netip.AddrPortFrom(localhost, uint16(5000+i)), realUDP, []byte("drop"))
+	}
+	for _, rule := range []domain.RuleID{"direct", "", "proxy"} {
+		set(rule, rule != "proxy")
+		l.sendUDP(peer, realUDP, []byte("drop"))
+	}
+	if matches != 23 || blocks != 1 || l.CloseSessions() != 0 {
+		t.Fatalf("matches %d blocks %d", matches, blocks)
+	}
+	set("proxy", true)
+	for range 2 {
+		l.sendUDP(peer, realUDP, []byte("ok"))
+		if b, ok := readDatagram(t, client, 2*time.Second); !ok || string(b) != "echo:ok" {
+			t.Fatalf("reply %q", b)
+		}
+	}
+	if matches != 24 || len(core.Calls()) != 1 || l.CloseSessions() != 1 {
+		t.Fatalf("matches %d dials %v", matches, core.Calls())
+	}
+	var rates udpBlocks
+	now := time.Now()
+	for i := range 1000 {
+		if rates.admit(localhost, netip.AddrPortFrom(realUDP.Addr(), uint16(1000+i)), now) != (i < 256) {
+			t.Fatalf("unexpected rate limit at %d", i)
+		}
+	}
+	if len(rates.seen) != 256 || !rates.admit(localhost, realUDP, now.Add(time.Second)) || len(rates.seen) != 1 {
+		t.Fatal("block budget failed to expire")
+	}
+}
+
+func TestSmartDNSUDPBudgetsAndSharedReplies(t *testing.T) {
+	var pins atomic.Int32
+	started := make(chan struct{}, 66)
+	opts := SmartDNSOptions{Pin: udpPin(&pins), Dial: func(ctx context.Context, _ string, _ domain.RuleID, _ string) (net.Conn, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	a, b := udpBridge(t, new(FlowEvents), opts, nil), udpBridge(t, new(FlowEvents), opts, nil)
+	budget := a.opts.GlobalUDPLimit
+	if budget != b.opts.GlobalUDPLimit || cap(budget) != 512 || len(budget) != 0 {
+		t.Fatal("wrong shared gateway limit")
+	}
+	udpPolicy(t, a, smartPolicy(t, smartdns.ActionProxy))
+	udpPolicy(t, b, smartPolicy(t, smartdns.ActionProxy))
+	for i := range 64 {
+		a.sendUDP(netip.AddrPortFrom(localhost, uint16(1000+i)), voice, []byte("queued"))
+	}
+	b.sendUDP(netip.AddrPortFrom(localhost, 2000), voice, []byte("65th"))
+	if pins.Load() != 64 || len(budget) != 64 || b.CloseSessions() != 0 {
+		t.Fatal("per-client budget or pin accounting")
+	}
+	for range cap(budget) - 65 {
+		budget <- struct{}{}
+	}
+	defer func() {
+		a.Close()
+		b.Close()
+		for len(budget) > 0 {
+			<-budget
+		}
+	}()
+	other := netip.AddrPortFrom(localhost.Next(), 2000)
+	a.sendUDP(other, voice, []byte("last"))
+	b.sendUDP(other, voice, []byte("full"))
+	if len(budget) != 512 || pins.Load() != 65 || b.CloseSessions() != 0 {
+		t.Fatal("gateway budget or pin accounting")
+	}
+	waitClosed(t, started)
+	a.mu.Lock()
+	reply := a.replies[voice]
+	shared := len(a.replies) == 1 && reply != nil && reply.refs == 65 && reply.RemoteAddr() == nil
+	a.mu.Unlock()
+	if !shared || a.CloseClient(localhost) != 64 || pins.Load() != 1 {
+		t.Fatal("shared socket or client isolation")
+	}
+	a.mu.Lock()
+	left := a.replies[voice] == reply && reply.refs == 1
+	a.mu.Unlock()
+	if !left || a.CloseSessions() != 1 || pins.Load() != 0 || a.udpQueued.Load() != 0 {
+		t.Fatal("last client cleanup")
+	}
+	if _, err := reply.WriteToUDPAddrPort(nil, other); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("socket still open: %v", err)
+	}
+	b.sendUDP(other, voice, []byte("again"))
+	b.Close()
+	if pins.Load() != 0 || len(budget) != cap(budget)-65 || b.udpQueued.Load() != 0 {
+		t.Fatal("Close leaked capacity")
+	}
+}
+
+func TestSmartDNSUDPQueueBounds(t *testing.T) {
+	for _, limit := range []int64{2 * MaxUDPPayload, 1 << 20} {
+		var pins atomic.Int32
+		l := udpBridge(t, new(FlowEvents), SmartDNSOptions{Pin: udpPin(&pins), GlobalUDPLimit: make(chan struct{}, 1),
+			Dial: func(ctx context.Context, _ string, _ domain.RuleID, _ string) (net.Conn, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		}, func(h *host) { h.lim.udpQueued = limit })
+		udpPolicy(t, l, smartPolicy(t, smartdns.ActionProxy))
+		peer := netip.AddrPortFrom(localhost, 40800)
+		data := bytes.Repeat([]byte("x"), MaxUDPPayload)
+		for range 50 {
+			l.sendUDP(peer, voice, data)
+		}
+		l.sendUDP(netip.AddrPortFrom(localhost, 40801), voice, data)
+		if pins.Load() != 1 || l.udpQueued.Load() != min(limit, 16*MaxUDPPayload) {
+			t.Fatalf("pins %d, queued %d", pins.Load(), l.udpQueued.Load())
+		}
+		l.Close()
+		if pins.Load() != 0 || l.udpQueued.Load() != 0 || len(l.opts.GlobalUDPLimit) != 0 {
+			t.Fatal("queue not drained")
+		}
+	}
+}
+
+func TestSmartDNSUDPIdle(t *testing.T) {
+	if defaultLimits.smartUnanswered != 15*time.Second || defaultLimits.smartActive != 90*time.Second {
+		t.Fatal("unexpected idle defaults")
+	}
+	client, silent := listenUDP(t), listenUDP(t)
+	peer := client.LocalAddr().(*net.UDPAddr).AddrPort()
+	core := newCore()
+	core.route("udp", "media.example.net:50005", echoUDP(t))
+	core.route("udp", "media.example.net:50006", silent.LocalAddr().String())
+	var pins atomic.Int32
+	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{Pin: udpPin(&pins), Dial: func(ctx context.Context, network string, _ domain.RuleID, addr string) (net.Conn, error) {
+		return core.dial(ctx, network, addr)
+	}}, func(h *host) {
+		h.lim.smartUnanswered = 150 * time.Millisecond
+		h.lim.smartActive = 750 * time.Millisecond
+	})
+	udpPolicy(t, l, smartPolicy(t, smartdns.ActionProxy))
+	l.sendUDP(peer, voice, []byte("answered"))
+	if _, ok := readDatagram(t, client, time.Second); !ok {
+		t.Fatal("missing reply")
+	}
+	l.sendUDP(peer, netip.AddrPortFrom(voice.Addr(), 50006), []byte("silent"))
+	if _, ok := readDatagram(t, silent, time.Second); !ok {
+		t.Fatal("missing request")
+	}
+	up := core.upstreams()
+	waitClosed(t, up[1])
+	waitFlows(t, l.Listener, Flow{Network: "udp", ClientIP: localhost.String(), Destination: "media.example.net:50005", Up: 8, Down: 13})
+	waitClosed(t, up[0])
+	waitFlows(t, l.Listener)
+	l.Close()
+	if pins.Load() != 0 {
+		t.Fatal("idle pin leak")
+	}
+}
+
+func TestSmartDNSUDPListenerFailure(t *testing.T) {
+	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) { return nil, net.ErrClosed }}, nil)
+	l.udp.Close()
+	for end := time.Now().Add(time.Second); l.Alive() && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	if l.Alive() || !errors.Is(l.Err(), net.ErrClosed) {
+		t.Fatalf("closed UDP listener still healthy: %v", l.Err())
+	}
+}
+
+func TestSmartDNSUDPOriginalDestination(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux IP_ORIGDSTADDR")
+	}
+	// Capture the native ABI rather than assuming a cmsghdr width.
+	dst, src := listenUDP(t), listenUDP(t)
+	raw, err := dst.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var setErr error
+	if err := raw.Control(func(fd uintptr) {
+		const recvOrigDstAddr = 20
+		setErr = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, recvOrigDstAddr, 1)
+	}); err != nil || setErr != nil {
+		t.Fatalf("enable original destination: %v, %v", err, setErr)
+	}
+	at := dst.LocalAddr().(*net.UDPAddr).AddrPort()
+	if _, err := src.WriteToUDPAddrPort([]byte("x"), at); err != nil {
+		t.Fatal(err)
+	}
+	dst.SetReadDeadline(time.Now().Add(2 * time.Second))
+	oob := make([]byte, 128)
+	_, size, flags, _, err := dst.ReadMsgUDPAddrPort(make([]byte, 2), oob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oob = oob[:size]
+	if got := originalDestination(oob, flags); got != at {
+		t.Fatalf("destination %v, want %v", got, at)
+	}
+	for n := range size {
+		if got := originalDestination(oob[:n], 0); got.IsValid() {
+			t.Fatalf("accepted %d-byte fragment as %v", n, got)
+		}
+	}
+	wrongFamily := bytes.Clone(oob)
+	clear(wrongFamily[len(wrongFamily)-16:][:2])
+	for _, bad := range [][]byte{wrongFamily, bytes.Repeat(oob, 2), append(bytes.Clone(oob), 0)} {
+		if got := originalDestination(bad, 0); got.IsValid() {
+			t.Fatalf("accepted malformed destination as %v", got)
+		}
+	}
+	for _, flag := range []int{syscall.MSG_TRUNC, syscall.MSG_CTRUNC} {
+		if got := originalDestination(oob, flag); got.IsValid() {
+			t.Fatalf("accepted truncated message as %v", got)
+		}
+	}
+}
+
+func TestSmartDNSUDPBindRollback(t *testing.T) {
+	held := listenUDP(t)
+	at := held.LocalAddr().(*net.UDPAddr).AddrPort()
+	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br20", Address: localhost}, TPROXYPort: at.Port()}
+	opts := SmartDNSOptions{Mark: 0x173, Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) { return nil, net.ErrClosed }}
+	if l, err := new(FlowEvents).openSmartDNS("lan", a, opts, newLoopback().host()); !errors.Is(err, syscall.EADDRINUSE) {
+		if l != nil {
+			l.Close()
+		}
+		t.Fatalf("expected UDP port conflict, got %v", err)
+	}
+	ln, err := net.Listen("tcp4", at.String())
+	if err != nil {
+		t.Fatalf("TCP listener leaked after failed UDP bind: %v", err)
+	}
+	ln.Close()
+}
+
+func TestSmartDNSUDPLateDial(t *testing.T) {
+	var pins atomic.Int32
+	started, resume := make(chan struct{}), make(chan struct{})
+	up, remote := net.Pipe()
+	defer remote.Close()
+	defer up.Close()
+	events := new(FlowEvents)
+	events.SetSink(func(e FlowEvent) { t.Errorf("late dial became visible: %+v", e) })
+	opts := SmartDNSOptions{Pin: udpPin(&pins), Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) {
+		close(started)
+		<-resume
+		return up, nil
+	}}
+	l := udpBridge(t, events, opts, nil)
+	peer := netip.AddrPortFrom(localhost, 5000)
+	udpPolicy(t, l, smartPolicy(t, smartdns.ActionProxy))
+	l.sendUDP(peer, voice, []byte("pending"))
+	waitClosed(t, started)
+	closed := l.CloseSessions()
+	close(resume)
+	if closed != 1 || pins.Load() != 0 || l.udpQueued.Load() != 0 {
+		t.Fatalf("pending sessions closed %d, pins %d queued %d", closed, pins.Load(), l.udpQueued.Load())
+	}
+	expectEOF(t, remote)
+	l.Close()
+	// A slab that cannot fit must leave no socket, budget or pin behind.
+	small := udpBridge(t, events, opts, func(h *host) { h.lim.udpQueued = 1 })
+	udpPolicy(t, small, smartPolicy(t, smartdns.ActionProxy))
+	small.sendUDP(peer, voice, []byte("full"))
+	if small.CloseSessions() != 0 || pins.Load() != 0 || len(small.opts.GlobalUDPLimit) != 0 || small.udpQueued.Load() != 0 {
+		t.Fatal("first packet rejected but session retained")
+	}
+}

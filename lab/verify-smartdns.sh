@@ -87,7 +87,9 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$work" runtime.test sidegated gatew
     cd "$work"
     tar xf -
     tests=$(./runtime.test -test.list "^TestSmartDNS.*Live$")
-    [ -n "$tests" ]
+    for required in TestSmartDNSIPSetLive TestSmartDNSUDPLive; do
+      grep -Fxq "$required" <<<"$tests" || { echo "Missing $required" >&2; exit 1; }
+    done
     rc=0
     for test in $tests; do
       unshare --net --mount bash gateway.sh "$test" || rc=1
@@ -96,7 +98,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$work" runtime.test sidegated gatew
   ' bash "$XRAY_SHA256" 2>&1 | tee "$work/log" || rc=$?
 
 mkdir -p "$LAB_DIR/results"
-out="$LAB_DIR/results/smartdns-$(date +%F).md"
+out="${SMART_DNS_RESULTS:-$LAB_DIR/results/smartdns-$(date +%F).md}"
 {
   echo "# Smart DNS in the lab, $(date '+%F %T %Z')"
   echo

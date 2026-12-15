@@ -100,7 +100,7 @@ var (
 	natPrerouting  = chainRef{"iptables", "nat", "PREROUTING", "sidegate-prerouting"}
 	natPrerouting6 = chainRef{"ip6tables", "nat", "PREROUTING", "sidegate-prerouting"}
 	rawPrerouting  = chainRef{"iptables", "raw", "PREROUTING", "sidegate-prerouting"}
-	// rawOutput leaves the core's host UDP untracked. Nothing else is in it.
+	// rawOutput leaves the host and Smart DNS relays' marked UDP replies untracked.
 	rawOutput        = chainRef{"iptables", "raw", "OUTPUT", "sidegate-output"}
 	manglePrerouting = chainRef{"iptables", "mangle", "PREROUTING", "sidegate-prerouting"}
 	// mangleOutput takes the host slot's users' connections. Nothing else is in it.
@@ -358,7 +358,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
 	owners := want.owners.claims()
 	host := slices.ContainsFunc(desired, func(p plumbing) bool { return p.Allocation.IsHost() })
-	if !host {
+	if !host && len(spec.bridges) == 0 {
 		delete(spec.chains, rawOutput)
 	}
 	if !host || owners.empty() {
