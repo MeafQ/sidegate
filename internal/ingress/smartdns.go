@@ -22,10 +22,10 @@ import (
 type SmartDNSDial func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error)
 
 // SmartDNSPolicy is one verified bridge revision. Match returns true only
-// for a Proxy rule with a usable exit. Empty Allow means the bridge subnet.
+// for a usable relay route, including the default (""). Empty Allow means the bridge subnet.
 type SmartDNSPolicy struct {
-	Match      func(hostname string) (domain.RuleID, bool)
-	MatchIP    func(netip.Addr) (rule domain.RuleID, blocked, allow bool)
+	Match      func(hostname string) (rule domain.RuleID, ok bool)
+	MatchIP    func(netip.Addr) (rule domain.RuleID, blocked, ok bool)
 	Allow      string
 	ProxyReady bool
 }
@@ -48,8 +48,13 @@ type SmartDNSOptions struct {
 	GlobalUDPLimit  chan struct{}
 }
 
+const (
+	maxTCPPerClient = 256
+	maxUDPPerClient = 64
+)
+
 var smartDNSBudget = make(chan struct{}, 2048)
-var smartUDPBudget = make(chan struct{}, 512)
+var smartUDPBudget = make(chan struct{}, 1024)
 
 // SmartDNSListener keeps accepting TCP while the core is down, so clients
 // get an immediate reset for destinations that cannot be served.
@@ -157,10 +162,15 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 	if p == nil || !permits(p.networks, session.peer) {
 		return
 	}
+	key := smartClient{l.opts.GlobalConnLimit, session.peer.Unmap()}
+	if !smartTCPClients.take(key, maxTCPPerClient) {
+		return
+	}
+	defer smartTCPClients.release(key)
 	dst := client.LocalAddr().(*net.TCPAddr).AddrPort()
 	target := l.targetFor(p, session.peer, dst, "tcp")
 	defer target.release()
-	if target.rule == "" {
+	if !target.ok {
 		return
 	}
 	up, err := l.dialTarget(session, "tcp", target)
@@ -173,7 +183,8 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 }
 
 type smartTarget struct {
-	rule    domain.RuleID // Empty refuses admission.
+	rule    domain.RuleID
+	ok      bool
 	address string
 	unpin   func()
 }
@@ -188,7 +199,6 @@ func (t smartTarget) release() {
 // successful relay. Real addresses are classified without touching the pool.
 func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst netip.AddrPort, network string) (t smartTarget) {
 	ip := dst.Addr().Unmap()
-	var allow bool
 	if l.opts.IsFakeIP(ip) {
 		if l.opts.Pin == nil {
 			return
@@ -201,7 +211,7 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 		if !p.ProxyReady || p.Match == nil {
 			return
 		}
-		t.rule, allow = p.Match(hostname)
+		t.rule, t.ok = p.Match(hostname)
 		t.address = net.JoinHostPort(hostname, strconv.Itoa(int(dst.Port())))
 	} else {
 		if !ip.Is4() || p.MatchIP == nil {
@@ -214,12 +224,10 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 			}
 			return
 		}
-		t.rule, allow = rule, permitted
+		t.rule, t.ok = rule, permitted
 		t.address = dst.String()
 	}
-	if !p.ProxyReady || !allow {
-		t.rule = ""
-	}
+	t.ok = p.ProxyReady && t.ok
 	return
 }
 
@@ -339,15 +347,39 @@ type smartUDPFlow struct {
 	last     atomic.Int64
 }
 
-type udpClient struct {
+type smartClient struct {
 	budget chan struct{}
 	peer   netip.Addr
 }
 
-var smartUDPClients = struct {
+type clientCounts struct {
 	sync.Mutex
-	count map[udpClient]int
-}{count: make(map[udpClient]int)}
+	count map[smartClient]int
+}
+
+var smartTCPClients, smartUDPClients clientCounts
+
+func (c *clientCounts) take(key smartClient, limit int) bool {
+	c.Lock()
+	defer c.Unlock()
+	if c.count[key] >= limit {
+		return false
+	}
+	if c.count == nil {
+		c.count = make(map[smartClient]int)
+	}
+	c.count[key]++
+	return true
+}
+
+func (c *clientCounts) release(key smartClient) {
+	c.Lock()
+	defer c.Unlock()
+	c.count[key]--
+	if c.count[key] == 0 {
+		delete(c.count, key)
+	}
+}
 
 func (l *SmartDNSListener) oldestAnsweredLocked(peer netip.Addr) *smartUDPFlow {
 	var oldest *smartUDPFlow
@@ -365,32 +397,23 @@ func (l *SmartDNSListener) oldestAnsweredLocked(peer netip.Addr) *smartUDPFlow {
 // With the listener locked, reserve a new slot or transfer one from this
 // client's least recently active answered flow on the same bridge.
 func (l *SmartDNSListener) takeUDP(peer netip.Addr) (*smartUDPFlow, bool) {
-	client := udpClient{l.opts.GlobalUDPLimit, peer.Unmap()}
-	smartUDPClients.Lock()
-	defer smartUDPClients.Unlock()
-	if smartUDPClients.count[client] >= 64 {
-		oldest := l.oldestAnsweredLocked(client.peer)
-		return oldest, oldest != nil
+	client := smartClient{l.opts.GlobalUDPLimit, peer.Unmap()}
+	if smartUDPClients.take(client, maxUDPPerClient) {
+		select {
+		case client.budget <- struct{}{}:
+			return nil, true
+		default:
+			smartUDPClients.release(client)
+		}
 	}
-	select {
-	case client.budget <- struct{}{}:
-		smartUDPClients.count[client]++
-		return nil, true
-	default:
-		oldest := l.oldestAnsweredLocked(client.peer)
-		return oldest, oldest != nil
-	}
+	oldest := l.oldestAnsweredLocked(client.peer)
+	return oldest, oldest != nil
 }
 
 func (l *SmartDNSListener) returnUDP(peer netip.Addr) {
-	client := udpClient{l.opts.GlobalUDPLimit, peer.Unmap()}
-	smartUDPClients.Lock()
-	defer smartUDPClients.Unlock()
+	client := smartClient{l.opts.GlobalUDPLimit, peer.Unmap()}
 	<-client.budget
-	smartUDPClients.count[client]--
-	if smartUDPClients.count[client] == 0 {
-		delete(smartUDPClients.count, client)
-	}
+	smartUDPClients.release(client)
 }
 
 func (l *SmartDNSListener) sendUDP(client, dst netip.AddrPort, payload []byte) {
@@ -413,7 +436,7 @@ func (l *SmartDNSListener) sendUDP(client, dst netip.AddrPort, payload []byte) {
 	// Matching can consult the worker's gates. Never hold the listener lock
 	// across it, and reject an admission overtaken by a policy change.
 	target := l.targetFor(p, client.Addr(), dst, "udp")
-	if target.rule == "" || !l.startUDP(key, p, target, payload) {
+	if !target.ok || !l.startUDP(key, p, target, payload) {
 		target.release()
 	}
 }

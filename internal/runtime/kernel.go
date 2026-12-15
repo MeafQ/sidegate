@@ -115,15 +115,17 @@ var (
 	filterOutput = chainRef{"iptables", "filter", "OUTPUT", "sidegate-output"}
 	// WireGuard listens on the IPv6 wildcard too, so the LAN could reach a pxa
 	// port over IPv6 without this.
-	filterInput6  = chainRef{"ip6tables", "filter", "INPUT", "sidegate-input"}
-	filterOutput6 = chainRef{"ip6tables", "filter", "OUTPUT", "sidegate-output"}
+	filterInput6   = chainRef{"ip6tables", "filter", "INPUT", "sidegate-input"}
+	filterForward6 = chainRef{"ip6tables", "filter", "FORWARD", "sidegate-forward"}
+	filterOutput6  = chainRef{"ip6tables", "filter", "OUTPUT", "sidegate-output"}
 )
 
-var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6, natPrerouting, natPrerouting6}
+var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6, filterForward6, natPrerouting, natPrerouting6}
 
 // kernelWant is what the kernel should hold.
 type kernelWant struct {
-	guardDNS bool // Keep the unreachable route while retired slots' answers can still be cached.
+	lan      []netip.Prefix // Connected IPv4 LANs exempt from a bridge fence.
+	guardDNS bool           // Keep the unreachable route while retired slots' answers can still be cached.
 	ipv6NAT  bool
 	slots    []plumbing
 	retired  []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
@@ -150,14 +152,15 @@ func (o hostOwners) claims() hostOwners {
 func (o hostOwners) empty() bool { return len(o.uids) == 0 && o.gid == 0 }
 
 type plumbing struct {
-	Slot         domain.SlotID
-	Allocation   domain.Allocation
-	HostKey      domain.Secret
-	Open         bool
-	domains, ips bool // Which rule families this bridge has.
-	omitDNS      bool // The synthetic range has not been cleared for this bridge.
-	ipMatcher    *smartdns.IPMatcher
-	Refused      bool // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
+	Slot             domain.SlotID
+	Allocation       domain.Allocation
+	HostKey          domain.Secret
+	Open             bool
+	nonDirect, fence bool // A non-Direct default rejects WAN traffic even on a failed bridge.
+	domains, ips     bool // Which rule families this bridge has.
+	omitDNS          bool // The synthetic range has not been cleared for this bridge.
+	ipMatcher        *smartdns.IPMatcher
+	Refused          bool // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
 }
 
 // fenced says p's /30 and listener port are ours to drop: UniFi holds its client, and no address of
@@ -219,6 +222,7 @@ type kernelObs struct {
 	readErr  error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
 	// chainsRead says chains and jumps were read whole, which a read does before anything that can stall
 	// on one link, so the core's guard can be judged and repaired while the rest can't.
+	addrs         map[string][]netip.Prefix
 	chainsRead    bool
 	local         []netip.Addr // The gateway's own addresses: every interface's but loopback, our links' and the VPN Clients'.
 	links         map[string]link
@@ -353,7 +357,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		return cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal)
 	})
 	for _, ref := range ownedChains {
-		if ref.table != "nat" {
+		if ref.table != "nat" && ref != filterForward6 && (len(spec.bridges) == 0 || len(desired) > len(spec.bridges)) {
 			spec.chains[ref] = []string{}
 		}
 	}
@@ -361,10 +365,8 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		spec.chains[filterOutput] = append(coreGuard(desired), markGuard("iptables", desired)...)
 		spec.chains[filterOutput6] = markGuard("ip6tables", desired)
 	}
-	if len(desired) > 0 {
-		if len(desired) > len(spec.bridges) {
-			spec.rules = append([]string{markRule()}, spec.rules...)
-		}
+	if len(desired) > len(spec.bridges) {
+		spec.rules = append([]string{markRule()}, spec.rules...)
 		spec.routes = []string{localRoute}
 	}
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
@@ -381,10 +383,17 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		a := p.Allocation
 		if a.IsSmartDNS() || a.IsHost() {
 			if a.IsSmartDNS() {
-				spec.slotLines[p.Slot] = smartDNSLines(a, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, smartMark, ipSetName(p.ipMatcher))
-				if len(spec.slotLines[p.Slot]) > 0 {
+				lines := smartDNSLines(a, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, smartMark, ipSetName(p.ipMatcher))
+				if p.fence {
+					lines = map[chainRef][]string{manglePrerouting: smartFence(a.Ingress, want.lan)}
+				} else if smartTPROXY(p.domains && !p.omitDNS, p.ipMatcher) {
 					spec.rules = append(spec.rules, smartDNSMarkRule(a.Ingress.Interface))
+					spec.routes = []string{localRoute}
 				}
+				if p.nonDirect && a.Ingress.Allow == "" {
+					lines[filterForward6] = rejectWAN6(a.Ingress.Interface)
+				}
+				spec.slotLines[p.Slot] = lines
 			} else {
 				spec.host, spec.hostUp = p.Slot, p.Open
 				spec.slotLines[p.Slot] = hostLines(a, mark, owners)
@@ -736,6 +745,49 @@ func chainChange(want kernelSpec, have kernelObs, ref chainRef) (change, bool) {
 	return change{}, false
 }
 
+// A conflict can prevent normal convergence. Replace just the failed
+// bridges' runs in our own chains, leaving unrelated forwarding intact.
+func fenceWrites(want kernelSpec, have kernelObs) []change {
+	if !have.chainsRead {
+		return nil
+	}
+	fenced := map[string]bool{}
+	for _, p := range want.bridges {
+		if p.fence {
+			fenced[p.Allocation.Ingress.Interface] = true
+		}
+	}
+	if len(fenced) == 0 {
+		return nil
+	}
+	var changes []change
+	for _, ref := range []chainRef{manglePrerouting, filterForward6} {
+		if _, changed := chainChange(want, have, ref); !changed {
+			continue
+		}
+		forFence := func(line string) bool { return fenced[field(strings.Fields(line), "-i")] }
+		var lines []string
+		for _, line := range want.chains[ref] {
+			if forFence(line) {
+				lines = append(lines, line)
+			}
+		}
+		for _, line := range have.chains[ref] {
+			if !forFence(line) {
+				lines = append(lines, line)
+			}
+		}
+		partial := kernelSpec{chains: map[chainRef][]string{}}
+		if len(lines) != 0 {
+			partial.chains[ref] = lines
+		}
+		if c, ok := chainChange(partial, have, ref); ok {
+			changes = append(changes, c)
+		}
+	}
+	return changes
+}
+
 // guardWrites are the writes that put the core's guards in place while it may run, which converge makes
 // whatever else it can't: through a conflict, and through a read that failed once the chains were read.
 // They touch the guard chains and their jumps alone.
@@ -801,8 +853,8 @@ func restorePayload(ref chainRef, lines []string, wanted, exists bool, jumps int
 // sit in our chains as one contiguous run. A gate opens only when ready.
 func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
 	if p, smart := want.bridges[slot]; smart {
-		return !p.omitDNS && (!p.ips || p.ipMatcher != nil && have.hasIPSet(p.ipMatcher)) &&
-			have.bridgeRouting(p.Allocation.Ingress.Interface, p.domains) && holdsRuns(want, have, slot)
+		return !p.fence && !p.omitDNS && (!p.ips || p.ipMatcher != nil && have.hasIPSet(p.ipMatcher)) &&
+			have.smartRouting(p.Allocation, p.domains, p.ipMatcher) && holdsRuns(want, have, slot)
 	}
 	if slot != "" && slot == want.host {
 		return slices.Contains(have.rules, markRule()) && slices.Contains(have.routes, localRoute) && holdsRuns(want, have, slot)
@@ -902,6 +954,7 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 	if err != nil {
 		return errors.Join(hostErr, err)
 	}
+	obs.addrs = addrs
 	obs.local = localAddrs(addrs)
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		save, err := k.run(ctx, nil, tool+"-save", "-c")
@@ -1237,6 +1290,7 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 		if (have.hostUp || !have.hostRead && want.blind) && !want.hostUp {
 			changes = append(changes, change{kind: linkDown, link: hostGate})
 		}
+		changes = append(changes, fenceWrites(want, have)...)
 		return k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
 	}
 	changes := diff(want, have)
@@ -1250,6 +1304,7 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 		if have.hostUp {
 			changes = append(changes, change{kind: linkDown, link: hostGate})
 		}
+		changes = append(changes, fenceWrites(want, have)...)
 		changes = append(changes, guardWrites(want, have)...)
 		after, done, err := k.applyAll(ctx, changes, want, have, nil)
 		return after, done, errors.Join(fmt.Errorf("kernel conflicts: %s", strings.Join(c, "; ")), err)

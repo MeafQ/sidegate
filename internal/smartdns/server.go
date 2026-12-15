@@ -18,6 +18,7 @@ type Policy struct {
 	Slot        domain.SlotID
 	Matcher     *Matcher
 	LocalDomain string
+	PassThrough func(netip.Addr) bool // A real answer the IP policy leaves native.
 }
 
 type ProbeHit struct {
@@ -113,7 +114,7 @@ func (s *Server) answer(ctx context.Context, bridge string, client netip.Addr, n
 		return nil
 	}
 	if q.question.Class == dnsmessage.ClassINET && q.header.OpCode == 0 {
-		if reply := s.synthesize(bridge, client.Unmap(), q); reply != nil {
+		if reply := s.synthesize(ctx, bridge, client.Unmap(), q, network, wire); reply != nil {
 			return reply
 		}
 	}
@@ -124,8 +125,7 @@ func (s *Server) answer(ctx context.Context, bridge string, client netip.Addr, n
 	return reply
 }
 
-// Classify the question only. No part of a forwarded answer changes routing.
-func (s *Server) synthesize(bridge string, client netip.Addr, q query) []byte {
+func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Addr, q query, network string, wire []byte) []byte {
 	name := canonical(q.question.Name.String())
 	switch name {
 	case "use-application-dns.net":
@@ -154,16 +154,25 @@ func (s *Server) synthesize(bridge string, client netip.Addr, q query) []byte {
 	if local(name, policy.LocalDomain) {
 		return nil
 	}
-	match, _ := policy.Matcher.Match(name)
+	match, ok := policy.Matcher.Match(name)
+	if !ok || match.Action == ActionDirect && !match.Mirror {
+		return nil
+	}
 	switch match.Action {
 	case ActionBlock:
 		if s.opts.OnBlock != nil {
 			s.opts.OnBlock(BlockEvent{Slot: policy.Slot, Bridge: bridge, ClientIP: client, Network: "dns", Domain: name, RuleID: match.RuleID, At: time.Now()})
 		}
 		return q.negative(dnsmessage.RCodeNameError)
-	case ActionProxy:
+	case ActionProxy, ActionDirect:
 		switch q.question.Type {
 		case dnsmessage.TypeA:
+			if match.Action == ActionDirect {
+				reply, err := s.exchange(ctx, network, wire)
+				if err == nil && capTTLs(reply, q.header.ID) && policy.nativeAnswer(reply, q.question) {
+					return reply
+				}
+			}
 			if s.pool == nil {
 				return q.failure()
 			}
@@ -177,4 +186,24 @@ func (s *Server) synthesize(bridge string, client netip.Addr, q query) []byte {
 		}
 	}
 	return nil
+}
+
+// A mixed answer could steer a client into a later IP rule. Only return the
+// original response when every address can safely bypass the relay.
+func (p Policy) nativeAnswer(wire []byte, question dnsmessage.Question) bool {
+	var m dnsmessage.Message
+	if p.PassThrough == nil || m.Unpack(wire) != nil || m.RCode != dnsmessage.RCodeSuccess || m.Truncated ||
+		len(m.Questions) != 1 || m.Questions[0] != question {
+		return false
+	}
+	found := false
+	for _, answer := range m.Answers {
+		if a, ok := answer.Body.(*dnsmessage.AResource); ok {
+			if !p.PassThrough(netip.AddrFrom4(a.A)) {
+				return false
+			}
+			found = true
+		}
+	}
+	return found
 }

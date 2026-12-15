@@ -132,9 +132,9 @@ func upstream(t *testing.T, network string, reply []byte) (string, <-chan []byte
 func TestDirectWireForwarding(t *testing.T) {
 	bridge := loopbackInterface(t)
 	policy := Policy{LocalDomain: "Site.Lan.", Matcher: mustCompile(t,
-		Rule{"direct", ActionDirect, []string{"full:direct.example"}},
-		Rule{"proxy", ActionProxy, []string{"domain:proxy.example"}},
-		Rule{"block", ActionBlock, []string{"domain:local", "domain:internal", "domain:arpa", "domain:localdomain", "domain:lan", "domain:printer", "domain:example"}},
+		Rule{"direct", ActionDirect, []string{"full:direct.example"}, false},
+		Rule{"proxy", ActionProxy, []string{"domain:proxy.example"}, false},
+		Rule{"block", ActionBlock, []string{"domain:local", "domain:internal", "domain:arpa", "domain:localdomain", "domain:lan", "domain:printer", "domain:example"}, false},
 	)}
 	for _, tt := range []struct {
 		name    string
@@ -199,9 +199,9 @@ func TestTCPPolicySwapAndShutdown(t *testing.T) {
 	tcp := connect(t, "tcp", addr)
 	udp := connect(t, "udp", addr)
 	wire := pack(t, request("change.example", dns.TypeA))
-	s.SetPolicy(bridge, Policy{Matcher: mustCompile(t, Rule{"block", ActionBlock, []string{"domain:example"}})})
+	s.SetPolicy(bridge, Policy{Matcher: mustCompile(t, Rule{"block", ActionBlock, []string{"domain:example"}, false})})
 	checkNegative(t, unpack(t, roundTrip(t, tcp, wire)), dns.RCodeNameError)
-	s.SetPolicy(bridge, Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:example"}})})
+	s.SetPolicy(bridge, Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:example"}, false})})
 	for _, c := range []net.Conn{tcp, udp} {
 		got := unpack(t, roundTrip(t, c, wire))
 		if len(got.Answers) != 1 || !InPool(netip.AddrFrom4(got.Answers[0].Body.(*dns.AResource).A)) {

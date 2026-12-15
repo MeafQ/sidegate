@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"math"
 	"math/bits"
 	"net/netip"
 	"slices"
@@ -91,19 +92,22 @@ func exclusions(exclude []netip.Prefix) ([]ipInterval, error) {
 
 // CompileIP applies the first matching rule, with gateway addresses and
 // private networks claimed as Direct before any route rule.
-func CompileIP(rules []IPRule, exclude []netip.Prefix) (*IPMatcher, error) {
+func CompileIP(rules []IPRule, def Action, exclude []netip.Prefix) (*IPMatcher, error) {
 	claimed, err := exclusions(exclude)
 	if err != nil {
 		return nil, err
 	}
-	return compileIP(rules, claimed)
+	return compileIP(rules, def, claimed)
 }
 
-func compileIP(rules []IPRule, claimed []ipInterval) (*IPMatcher, error) {
+func compileIP(rules []IPRule, def Action, claimed []ipInterval) (*IPMatcher, error) {
 	if len(rules) > MaxRules {
 		return nil, domain.ErrTooManyRules
 	}
-	m := &IPMatcher{rules: make([]IPMatch, len(rules))}
+	if def > ActionBlock {
+		return nil, fmt.Errorf("smartdns: invalid default action %d", def)
+	}
+	m := &IPMatcher{rules: make([]IPMatch, len(rules)+1)}
 	for i, r := range rules {
 		if r.Action > ActionBlock {
 			return nil, fmt.Errorf("smartdns: invalid action for rule %q", r.ID)
@@ -125,9 +129,14 @@ func compileIP(rules []IPRule, claimed []ipInterval) (*IPMatcher, error) {
 			m.addUnclaimed(uint8(i), ranges, claimed)
 		}
 		// Union with the whole rule is identical to union with its unclaimed part.
-		if i+1 < len(rules) {
+		if def != ActionDirect || i+1 < len(rules) {
 			claimed = mergeClaims(claimed, ranges)
 		}
+	}
+	if def != ActionDirect {
+		i := len(rules)
+		m.rules[i] = IPMatch{RuleIndex: i, Action: def}
+		m.addUnclaimed(uint8(i), []ipInterval{{0, math.MaxUint32}}, claimed)
 	}
 	if m.Empty() {
 		return &IPMatcher{}, nil
@@ -282,12 +291,14 @@ type IPMatcherCache struct {
 
 type ipMatcherKey struct {
 	revision, exclusions string
+	def                  Action
+	count                int
 }
 
 // Compile's key must identify the ordered route revision and ruleset digests.
 // Include the effective exclusions separately so gateway address changes take
 // effect even when the route is unchanged.
-func (c *IPMatcherCache) Compile(key string, rules []IPRule, exclude []netip.Prefix) (*IPMatcher, error) {
+func (c *IPMatcherCache) Compile(key string, rules []IPRule, def Action, exclude []netip.Prefix) (*IPMatcher, error) {
 	claimed, err := exclusions(exclude)
 	if err != nil {
 		return nil, err
@@ -297,14 +308,14 @@ func (c *IPMatcherCache) Compile(key string, rules []IPRule, exclude []netip.Pre
 		buf = binary.BigEndian.AppendUint32(buf, r.lo)
 		buf = binary.BigEndian.AppendUint32(buf, r.hi)
 	}
-	k := ipMatcherKey{key, string(buf)}
+	k := ipMatcherKey{key, string(buf), def, len(rules)}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if m := c.entries[k].Value(); m != nil {
 		return m, nil
 	}
-	m, err := compileIP(rules, claimed)
+	m, err := compileIP(rules, def, claimed)
 	if err != nil {
 		return nil, err
 	}

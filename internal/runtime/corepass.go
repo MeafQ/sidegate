@@ -233,11 +233,11 @@ func (u socketUsers) rulesOut(id domain.SlotID, s slotShown) bool {
 	if !s.mode.smartDNS {
 		return !slices.Equal(u.users, []inboundUser{listenerAccount(id)})
 	}
-	if len(u.users) != len(s.routes)-1 {
+	if len(u.users) != len(s.routes) {
 		return true
 	}
 	for rule := range s.routes {
-		if rule != "" && !slices.Contains(u.users, smartDNSAccount(id, rule)) {
+		if !slices.Contains(u.users, smartDNSAccount(id, rule)) {
 			return true
 		}
 	}
@@ -275,13 +275,20 @@ func (c *corePass) slot(ctx context.Context, want corePlan, s coreSlot, obs *cor
 	}
 	if !listens {
 		obs.checks[s.ID] = checkUnmade
+		// A newly relayed bridge needs its first balancers in the same
+		// pass that adds its sockets. No kernel gate requests that rewrite.
+		if s.SmartDNS && !held {
+			obs.checks[s.ID] = checkFailed
+		}
 		return nil
 	}
 	routes, live, err := c.routed(ctx, s, as, outbounds)
 	if err != nil {
 		return err
 	}
-	obs.Serving[domain.RouteKey{Slot: s.ID}] = live
+	if !s.SmartDNS {
+		obs.Serving[domain.RouteKey{Slot: s.ID}] = live
+	}
 	shown := want.shown(s, lists)
 	if !s.SmartDNS && !s.sniffs() {
 		// Without domain rules, routeOnly TCP sniffing changes no routing decision; keep the gate up across recording cutovers.
@@ -302,7 +309,7 @@ func (c *corePass) slot(ctx context.Context, want corePlan, s coreSlot, obs *cor
 		obs.Capabilities.OverrideReadback = true
 		answers = append(answers, balancerAnswer{route: r.key, override: info.Override, found: true})
 		overrides = append(overrides, info.Override)
-		if r.key.Rule != "" {
+		if s.SmartDNS || r.key.Rule != "" {
 			obs.Serving[r.key] = []string{}
 			if outbounds[info.Override] {
 				obs.Serving[r.key] = []string{info.Override}
@@ -374,7 +381,12 @@ func (c *corePass) routed(ctx context.Context, s coreSlot, m listenMode, outboun
 			if err != nil {
 				return routes, nil, err
 			}
-			route := routeAnswer{route: domain.RouteKey{Slot: slot}, tag: tag, matched: ok}
+			var route answer
+			if s.SmartDNS {
+				route = anonymousAnswer{slot, ok && tag == blockTag}
+			} else {
+				route = routeAnswer{route: domain.RouteKey{Slot: slot}, tag: tag, matched: ok}
+			}
 			c.hear(route)
 			routes = append(routes, route)
 			if !ok || !outbounds[tag] {

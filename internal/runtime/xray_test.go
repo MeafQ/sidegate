@@ -549,10 +549,8 @@ func smartPlan(t *testing.T) corePlan {
 		plan.Servers[ref] = testServer(t, hop)
 	}
 	plan.Probes = nil
-	plan.Slots = []coreSlot{{ID: "bridge", Listener: true, SmartDNS: true, Selection: domain.Direct(), Rules: []coreRule{
-		{ID: "native", Digest: digestOf("01"), Domains: []string{"domain:local.example"}, Selection: domain.Direct()},
+	plan.Slots = []coreSlot{{ID: "bridge", Listener: true, SmartDNS: true, Rules: []coreRule{
 		{ID: "video", Digest: digestOf("02"), Domains: []string{"domain:example.com"}, IPs: []string{"1.2.3.4/32"}, Selection: domain.Serving(testRef("srvA"))},
-		{ID: "deny", Digest: digestOf("03"), Domains: []string{"full:ads.example.com"}, Selection: domain.Blocked()},
 		{ID: "games", Digest: digestOf("04"), Domains: []string{"domain:games.example"}, Selection: domain.Serving(testRef("srvB"))},
 	}}}
 	return plan
@@ -620,11 +618,11 @@ func TestSmartDNSOnlyUserRoutes(t *testing.T) {
 	}
 	p.Recording = nil
 	changed := smartPlan(t)
-	changed.Slots[0].Rules[1].Selection = domain.Direct()
-	if rulesKey(p) == rulesKey(changed) {
-		t.Fatal("Proxy to Direct did not change routing")
+	changed.Slots[0].Rules[0].Selection = domain.Direct()
+	if rulesKey(p) != rulesKey(changed) || !changed.needsDirect() {
+		t.Fatal("mirrored Direct should keep its user and add the guarded outbound")
 	}
-	changed.Slots[0].Rules[1].Selection = domain.DownBlocked(domain.Unselected)
+	changed.Slots[0].Rules[0].Selection = domain.DownBlocked(domain.Unselected)
 	if rulesKey(p) != rulesKey(changed) || servedTag(changed.Slots[0].routes()[0].selection) != blockTag {
 		t.Fatal("a down Proxy lost its identity or did not block")
 	}

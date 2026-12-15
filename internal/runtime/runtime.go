@@ -143,8 +143,8 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 			if a != expected || ports[a.DNSPort] || ports[a.TPROXYPort] || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero() {
 				return Plan{}, fmt.Errorf("slot %s: invalid Smart DNS allocation or port in use", t.Slot.ID)
 			}
-			if !t.Selection.IsBlocked() || len(t.Rules) > smartdns.MaxRules || !slices.ContainsFunc(t.Rules, func(r RuleTarget) bool { return len(r.Domains) > 0 || len(r.IPs) > 0 }) {
-				return Plan{}, fmt.Errorf("slot %s: Smart DNS needs a blocked core default and domain or IPv4 rules", t.Slot.ID)
+			if len(t.Rules) > smartdns.MaxRules {
+				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, domain.ErrTooManyRules)
 			}
 			ports[a.DNSPort] = true
 		case a.IsListener() && (a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal ||
@@ -1030,8 +1030,12 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	if w.dns.guardUntil.IsZero() && slices.Contains(have.rules, smartDNSGuardRule()) {
 		w.dns.guardUntil = now.Add(smartdns.DefaultTTL + smartdns.DefaultGrace)
 	}
-	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr, dnsErr, w.kernel.transitions.observe(have),
-		w.syncSmartDNS(planned, cp, c.view, core.readErr, false)}
+	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr, dnsErr, w.kernel.transitions.observe(have)}
+	if len(w.dns.bound) != 0 {
+		base.local = have.local
+		guards := guarded(w.kernel.render(w.dnsShape(base, have, false)), have)
+		problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, false, guards))
+	}
 	if kernelBlind || coreBlind {
 		problems = append(problems, fmt.Errorf("core-dependent gates closed: state unread for over %s", readBound))
 	}
@@ -1098,7 +1102,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	have, steps, err = w.kernel.converge(ctx, spec, have, w.opening(c, planned, cp, core))
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
-	problems = append(problems, err, have.readErr, core.readErr, w.kernel.transitions.observe(have), w.dns.flushIPs(have), w.syncSmartDNS(planned, cp, c.view, core.readErr, true))
+	problems = append(problems, err, have.readErr, core.readErr, w.kernel.transitions.observe(have), w.dns.flushIPs(have), w.syncSmartDNS(planned, cp, c.view, core.readErr, true, guarded(spec, have)))
 	// Flows close only once the core and the kernel both read after repair. A LAN slot's sessions are
 	// this process's, so they wait for the core's read alone.
 	if core.readErr == nil {
@@ -1125,7 +1129,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	steps, listenErrs := w.openListeners(ctx, planned, func(t SlotTarget) bool { return gateOf(t).open() }, w.confirm(c, planned, cp, core))
 	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, listenErrs...)
-	problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, rechecked))
+	problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, rechecked, guarded(spec, have)))
 	links, err := w.kernel.sample()
 	w.sampled(plan, links)
 	w.verify(plan, c.view)
@@ -1203,7 +1207,12 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
 		if a.IsSmartDNS() {
 			l := w.dns.bound[id]
-			ops := w.dueCloses(id, landed(l != nil && l.verified != nil && (!l.verified.hasProxy() || v.claim(id) == claimShown), l == nil))
+			shown := l != nil && l.verified != nil && (!l.verified.needsCore() || v.claim(id) == claimShown)
+			if t, ok := plan.target(id); ok && t.inert() {
+				status, _ := w.smartStatus(t, have)
+				shown = status.DNSReady
+			}
+			ops := w.dueCloses(id, landed(shown, l == nil))
 			if len(ops) > 0 {
 				if l != nil {
 					l.relay.CloseSessions()
@@ -1547,7 +1556,8 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 		slot := plumbing{Slot: t.Slot.ID, Allocation: t.Slot.Allocation, HostKey: t.Keys.Host, Open: open(t),
 			Refused: down && reason == domain.PlumbingUnavailable}
 		if slot.Allocation.IsSmartDNS() {
-			slot.domains, slot.ips = t.hasDomains(), t.hasIPs()
+			slot.domains, slot.ips = t.hasDomains(), t.ipEnabled()
+			slot.nonDirect = !t.Selection.IsDirect()
 		}
 		want.slots = append(want.slots, slot)
 	}
@@ -1595,7 +1605,8 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 // server with no verdict or a refusal gets no route, and a route that selects one serves its live prior
 // if the plan still holds that server, so a move onto it stays pending with its gate up. Any other such
 // route is dropped in the core while its slot has one that isn't. A slot with none stays out, so it
-// stays closed. A nil book means nothing could be read, and then the plan stands as it is.
+// stays closed. Smart DNS keeps its authenticated routes even when all drop.
+// A nil book means nothing could be read, and then the plan stands as it is.
 func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *verdicts) corePlan {
 	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes()}
 	if cp.Servers == nil && len(draining) > 0 {
@@ -1624,7 +1635,26 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		cp.Draining = slices.DeleteFunc(cp.Draining, gone)
 	}
 	for _, t := range p.slots {
-		if t.closed() || t.Slot.Allocation.IsSmartDNS() && !t.hasProxy() {
+		a := t.Slot.Allocation
+		if a.IsSmartDNS() {
+			projection := t.projectSmartDNS()
+			if len(projection.core) == 0 {
+				continue
+			}
+			s := coreSlot{ID: t.Slot.ID, Listener: true, SmartDNS: true}
+			if def, ok := projection.core[""]; ok {
+				s.DefaultUser = true
+				s.Selection = def.resolve(now, kept, refused)
+			}
+			for _, r := range t.Rules {
+				if path, ok := projection.core[r.ID]; ok {
+					s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Selection: path.resolve(now, kept, refused)})
+				}
+			}
+			cp.Slots = append(cp.Slots, s)
+			continue
+		}
+		if t.closed() {
 			continue
 		}
 		resolved := map[domain.RuleID]domain.Selection{}
@@ -1636,21 +1666,11 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		if !carries {
 			continue
 		}
-		a := t.Slot.Allocation
 		s := coreSlot{ID: t.Slot.ID, Port: a.TPROXYPort, Listener: a.IsListener(), Selection: resolved[""]}
-		if a.IsSmartDNS() {
-			s.SmartDNS, s.Listener, s.Port, s.Selection = true, true, 0, domain.Blocked()
-		}
 		if !s.Listener {
 			s.Mark = flowMark(a)
 		}
 		for _, r := range t.Rules {
-			if s.SmartDNS {
-				if r.smartProxy() {
-					s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Selection: resolved[r.ID]})
-				}
-				continue
-			}
 			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: resolved[r.ID]})
 		}
 		cp.Slots = append(cp.Slots, s)
@@ -1705,7 +1725,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 			if established {
 				phase = Ready
 			}
-			if (shown || !t.hasProxy()) && status.ProxyReady {
+			if (shown || !t.needsCore()) && status.ProxyReady {
 				applied = t.smartApplied(applied)
 			} else {
 				applied = unclaimed

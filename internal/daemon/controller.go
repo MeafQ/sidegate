@@ -1288,9 +1288,7 @@ func (c *controller) desired() (gateway.Plan, error) {
 			if use.Rule == "" {
 				target.Selection, target.Passage, target.CloseFlows = selection, passage, closes
 				if a := row.Slot.Allocation; a.IsSmartDNS() {
-					// Native Direct never enters the core.
 					target.LocalDomain = bridgeLANView(c.lans, a.Ingress.Interface).LocalDomain
-					target.Selection, target.Passage = domain.Blocked(), gateway.Passage{}
 				}
 			} else {
 				list := c.matches(c.world.rule(use.Route, use.Rule))
@@ -1625,13 +1623,8 @@ func equalSets[K comparable](a, b map[K]bool) bool {
 
 // appliedOf is what a report shows one of a slot's routes on.
 func appliedOf(s gateway.SlotReport, rule domain.RuleID) domain.Selection {
-	if dns := s.SmartDNS; dns != nil {
-		if !dns.DNSReady || !dns.ProxyReady {
-			return domain.Selection{}
-		}
-		if rule == "" && s.Applied.IsBlocked() {
-			return domain.Direct()
-		}
+	if dns := s.SmartDNS; dns != nil && (!dns.DNSReady || !dns.ProxyReady) {
+		return domain.Selection{}
 	}
 	if rule == "" {
 		return s.Applied

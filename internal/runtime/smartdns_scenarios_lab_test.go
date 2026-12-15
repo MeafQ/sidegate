@@ -255,7 +255,7 @@ func (l *smartLab) apply(t *testing.T, p *Plan) {
 		t.Fatalf("generation %d: %+v, %v", p.generation, r, err)
 	}
 	for _, s := range r.Slots {
-		if d := s.SmartDNS; d == nil || !d.DNSReady || !d.ProxyReady || !d.IPv6Redirect || s.ErrorCode != "" {
+		if d := s.SmartDNS; d == nil || !d.DNSReady || !d.ProxyReady || d.IPv6Redirect != d.DNSEnabled || s.ErrorCode != "" {
 			t.Fatalf("slot %s: %+v, %s, steps %v", s.Slot, d, s.ErrorCode, r.Steps)
 		}
 	}
@@ -333,8 +333,11 @@ func nativeAnswer(wire []byte, ip string) []byte {
 	r := dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Name, Class: q.Class, TTL: 1800}}
 	switch q.Type {
 	case dnsmessage.TypeA:
-		if q.Name.String() == "printer.localdomain." {
+		switch q.Name.String() {
+		case "printer.localdomain.":
 			ip = "192.168.20.50"
+		case "nas.example.":
+			ip = "192.168.21.2"
 		}
 		r.Body = &dnsmessage.AResource{A: netip.MustParseAddr(ip).As4()}
 	case dnsmessage.TypeAAAA:
@@ -1113,7 +1116,7 @@ func TestSmartDNSLocalPolicyLive(t *testing.T) {
 		r, err := l.w.pass(t.Context(), &p)
 		labCheck(t, err)
 		s := r.Slots[0]
-		if len(r.Steps) != 0 || r.Topology.CorePID != 0 || !s.Applied.IsBlocked() ||
+		if len(r.Steps) != 0 || r.Topology.CorePID != 0 || !s.Applied.IsDirect() ||
 			!s.Rules["block"].IsBlocked() || s.Rules["local"] != target.Rules[1].Selection {
 			t.Fatalf("local-only pass %+v", r)
 		}

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/netdiag"
@@ -216,7 +217,7 @@ func ipSetClients(n dnsNetworks, in domain.Ingress, matcher *smartdns.IPMatcher)
 
 // Wait for all three tables to reference the new set. A failed netlink
 // sweep stays due even if the next reconciliation has no writes.
-func (d *smartRuntime) flushIPs(have kernelObs) error {
+func (d *smartRuntime) flushIPv4(have kernelObs) error {
 	var pending []*smartBinding
 	for _, b := range d.bound {
 		name := ipSetName(b.ipMatcher)
@@ -229,16 +230,12 @@ func (d *smartRuntime) flushIPs(have kernelObs) error {
 	if len(pending) == 0 {
 		return nil
 	}
-	addrs, err := interfaceAddrs()
-	if err != nil {
-		return err
-	}
-	n := dnsClients(addrs)
+	n := dnsClients(have.addrs)
 	var matches []netdiag.ConntrackMatcher
 	for _, b := range pending {
 		matches = append(matches, ipSetClients(n, b.a.Ingress, b.ipMatcher))
 	}
-	_, err = netdiag.DeleteConntrack(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
+	_, err := netdiag.DeleteConntrack(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
 		return slices.ContainsFunc(matches, func(match netdiag.ConntrackMatcher) bool { return match(e) })
 	})
 	if err != nil {
@@ -248,4 +245,148 @@ func (d *smartRuntime) flushIPs(have kernelObs) error {
 		b.flushed = ipSetName(b.ipMatcher)
 	}
 	return nil
+}
+
+// Record the previous NAT scope before a binding, its Allow, or its set
+// disappears. A rule read after a restart may no longer have a live matcher.
+type quicScope struct {
+	bridge string
+	src    netip.Prefix
+	fake   bool
+	ips    *smartdns.IPMatcher
+}
+
+func (d *smartRuntime) observeScopes(have kernelObs) {
+	maps.DeleteFunc(d.flushed6, func(bridge string, _ bool) bool { return !have.blocksWAN6(bridge) })
+	for _, line := range have.chains[natPrerouting] {
+		if !strings.Contains(line, "--dport 443 ") || !strings.HasSuffix(line, fmt.Sprintf(" -j REDIRECT --to-ports %d", domain.SmartDNSRejectUDPPort)) {
+			continue
+		}
+		words := strings.Fields(line)
+		q := quicScope{bridge: field(words, "-i"), fake: field(words, "-d") == smartdns.ReservedPrefix.String()}
+		set := field(words, "--match-set")
+		if !domain.LANBridge(q.bridge) || !q.fake && !ownedIPSet.MatchString(set) {
+			continue
+		}
+		if src := field(words, "-s"); src != "" {
+			var err error
+			if q.src, err = netip.ParsePrefix(src); err != nil {
+				continue
+			}
+		}
+		if !q.fake {
+			for _, m := range d.ips {
+				if ipSetName(m) == set {
+					q.ips = m
+					break
+				}
+			}
+		}
+		if d.quic == nil {
+			d.quic = make(map[string]quicScope)
+		}
+		if q.ips != nil || d.quic[line].ips == nil {
+			d.quic[line] = q
+		}
+	}
+}
+
+func (q quicScope) selects(n dnsNetworks, e netdiag.ConntrackEntry) bool {
+	o, r := e.Orig, e.Reply
+	if o.Proto != syscall.IPPROTO_UDP || o.DstPort != 443 || r.Proto != o.Proto || r.SrcPort != domain.SmartDNSRejectUDPPort ||
+		r.DstIP != o.SrcIP || r.DstPort != o.SrcPort || n.local[o.SrcIP] || !n.onBridge(q.bridge, r.SrcIP) {
+		return false
+	}
+	if q.src.IsValid() {
+		if !q.src.Contains(o.SrcIP) {
+			return false
+		}
+	} else if !slices.ContainsFunc(n.addrs[q.bridge], func(p netip.Prefix) bool { return p.Contains(o.SrcIP) }) {
+		return false
+	}
+	if q.fake {
+		return smartdns.ReservedPrefix.Contains(o.DstIP) && !smartdns.ServicePrefix.Contains(o.DstIP)
+	}
+	if q.ips == nil {
+		return !smartdns.ReservedPrefix.Contains(o.DstIP) && !n.local[o.DstIP]
+	}
+	_, hit := q.ips.Match(o.DstIP)
+	return hit
+}
+
+func (d *smartRuntime) flushQUIC(have kernelObs) error {
+	var retired, active []quicScope
+	for line, scope := range d.quic {
+		if slices.Contains(have.chains[natPrerouting], line) {
+			active = append(active, scope)
+		} else {
+			retired = append(retired, scope)
+		}
+	}
+	if len(retired) == 0 {
+		return nil
+	}
+	n := dnsClients(have.addrs)
+	_, err := netdiag.DeleteConntrack(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
+		covers := func(q quicScope) bool { return q.selects(n, e) }
+		return slices.ContainsFunc(retired, covers) && !slices.ContainsFunc(active, covers)
+	})
+	if err != nil {
+		return fmt.Errorf("Smart DNS QUIC conntrack: %w", err)
+	}
+	maps.DeleteFunc(d.quic, func(line string, _ quicScope) bool { return !slices.Contains(have.chains[natPrerouting], line) })
+	return nil
+}
+
+func (d *smartRuntime) flushIPv6(have kernelObs) error {
+	var prefixes []netip.Prefix
+	var bridges []string
+	for bridge, addrs := range have.addrs {
+		if !domain.LANBridge(bridge) || d.flushed6[bridge] || !have.blocksWAN6(bridge) {
+			continue
+		}
+		bridges = append(bridges, bridge)
+		for _, p := range addrs {
+			if p.Addr().Is6() && !p.Addr().IsLinkLocalUnicast() {
+				prefixes = append(prefixes, p.Masked())
+			}
+		}
+	}
+	if len(prefixes) > 0 {
+		n := dnsClients(have.addrs)
+		_, err := netdiag.DeleteConntrack(netdiag.AFInet6, func(e netdiag.ConntrackEntry) bool {
+			src := e.Orig.SrcIP
+			return !src.IsLinkLocalUnicast() && !n.local[src] && slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(src) })
+		})
+		if err != nil {
+			return fmt.Errorf("Smart DNS IPv6 conntrack: %w", err)
+		}
+	}
+	for _, bridge := range bridges {
+		if d.flushed6 == nil {
+			d.flushed6 = make(map[string]bool)
+		}
+		d.flushed6[bridge] = true
+	}
+	return nil
+}
+
+func (d *smartRuntime) cleanupPending(have kernelObs, bridge string) bool {
+	if have.blocksWAN6(bridge) && !d.flushed6[bridge] {
+		return true
+	}
+	for line, q := range d.quic {
+		if q.bridge == bridge && !slices.Contains(have.chains[natPrerouting], line) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *smartRuntime) flushIPs(have kernelObs) error {
+	if have.readErr != nil {
+		return have.readErr
+	}
+	d.observeScopes(have)
+	return errors.Join(d.flushIPv4(have), d.flushQUIC(have), d.flushIPv6(have))
 }

@@ -13,7 +13,7 @@ import (
 
 func mustCompileIP(t testing.TB, rules []IPRule, exclude ...netip.Prefix) *IPMatcher {
 	t.Helper()
-	m, err := CompileIP(rules, exclude)
+	m, err := CompileIP(rules, ActionDirect, exclude)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,19 +133,19 @@ func TestCompileIPValidation(t *testing.T) {
 	rules[MaxRules-1] = IPRule{"last", ActionProxy, []string{"1.2.3.4/32"}}
 	m := mustCompileIP(t, rules)
 	checkIP(t, m, netip.MustParseAddr("1.2.3.4"), IPMatch{MaxRules - 1, "last", ActionProxy})
-	if _, err := CompileIP(append(rules, IPRule{}), nil); !errors.Is(err, domain.ErrTooManyRules) {
+	if _, err := CompileIP(append(rules, IPRule{}), ActionDirect, nil); !errors.Is(err, domain.ErrTooManyRules) {
 		t.Fatalf("oversize route: %v", err)
 	}
-	if _, err := CompileIP([]IPRule{{Action: 99}}, nil); err == nil {
+	if _, err := CompileIP([]IPRule{{Action: 99}}, ActionDirect, nil); err == nil {
 		t.Fatal("accepted invalid action")
 	}
 	for _, cidr := range []string{"", "1.2.3.4", "1.2.3.4/33", "300.0.0.0/8", "domain:example.org", "::/0", "::ffff:1.2.3.4/128"} {
-		if _, err := CompileIP([]IPRule{{"bad", ActionDirect, []string{cidr}}}, nil); err == nil {
+		if _, err := CompileIP([]IPRule{{"bad", ActionDirect, []string{cidr}}}, ActionDirect, nil); err == nil {
 			t.Errorf("accepted %q", cidr)
 		}
 	}
 	for _, p := range []netip.Prefix{{}, netip.MustParsePrefix("::1/128")} {
-		if _, err := CompileIP(nil, []netip.Prefix{p}); err == nil {
+		if _, err := CompileIP(nil, ActionDirect, []netip.Prefix{p}); err == nil {
 			t.Errorf("accepted exclusion %v", p)
 		}
 	}
@@ -204,7 +204,7 @@ func TestIPSetLimitAfterSplitting(t *testing.T) {
 		t.Fatalf("got %d candidates, want %d", n, MaxCompiledIPSetEntries)
 	}
 	rules[1].CIDRs = append(rules[1].CIDRs, "12.0.0.0/32")
-	if m, err := CompileIP(rules, nil); m != nil || !errors.Is(err, ErrIPSetTooLarge) {
+	if m, err := CompileIP(rules, ActionDirect, nil); m != nil || !errors.Is(err, ErrIPSetTooLarge) {
 		t.Fatalf("over budget: matcher %p, err %v", m, err)
 	}
 }
@@ -221,7 +221,7 @@ func TestIPMatcherCache(t *testing.T) {
 			if i%2 == 0 {
 				exclude = append(exclude, netip.MustParsePrefix("10.1.0.0/16"), gateway)
 			}
-			m, err := cache.Compile("revision", rules, exclude)
+			m, err := cache.Compile("revision", rules, ActionDirect, exclude)
 			if err != nil {
 				t.Error(err)
 				return
@@ -238,12 +238,12 @@ func TestIPMatcherCache(t *testing.T) {
 			t.Fatal("did not share matcher and candidates")
 		}
 	}
-	m, err := cache.Compile("revision", rules, nil)
+	m, err := cache.Compile("revision", rules, ActionDirect, nil)
 	if err != nil || m == results[0] {
 		t.Fatalf("changed exclusions: %p, %v", m, err)
 	}
 	checkIP(t, m, gateway.Addr(), IPMatch{0, "id", ActionBlock})
-	other, err := cache.Compile("new revision", nil, nil)
+	other, err := cache.Compile("new revision", nil, ActionDirect, nil)
 	if err != nil || other == m || !other.Empty() {
 		t.Fatalf("new revision: %p, %v", other, err)
 	}
@@ -370,4 +370,34 @@ func BenchmarkIPMatcher250k(b *testing.B) {
 			i = (i + 1) % len(queries)
 		}
 	})
+}
+
+func TestIPDefaultAndFinalClaim(t *testing.T) {
+	var cache IPMatcherCache
+	rules := make([]IPRule, MaxRules)
+	rules[0] = IPRule{"first", ActionBlock, []string{"11.0.0.1/32"}}
+	rules[MaxRules-1] = IPRule{"last", ActionDirect, []string{"11.0.0.0/24"}}
+	var before *IPMatcher
+	for _, def := range []Action{ActionProxy, ActionBlock} {
+		m, err := cache.Compile("same rules", rules, def, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkIP(t, m, netip.MustParseAddr("11.0.0.1"), IPMatch{0, "first", ActionBlock})
+		checkIP(t, m, netip.MustParseAddr("11.0.0.2"), IPMatch{})
+		checkIP(t, m, netip.MustParseAddr("11.0.1.0"), IPMatch{MaxRules, "", def})
+		checkIP(t, m, netip.MustParseAddr("10.0.0.1"), IPMatch{})
+		if before != nil && (before == m || before.CandidateDigest() != m.CandidateDigest()) {
+			t.Fatal("action change must replace the matcher while sharing the candidate set")
+		}
+		before = m
+		plain, err := CompileIP(nil, def, nil)
+		if err != nil || len(plain.CandidateCIDRs()) != 59 || slices.ContainsFunc(plain.CandidateCIDRs(), func(p netip.Prefix) bool { return p.Bits() == 0 }) {
+			t.Fatalf("plain %v: %v %v", def, plain.CandidateCIDRs(), err)
+		}
+		checkIP(t, plain, netip.MustParseAddr("8.8.8.8"), IPMatch{0, "", def})
+	}
+	if _, err := CompileIP(nil, 99, nil); err == nil {
+		t.Fatal("accepted invalid default")
+	}
 }

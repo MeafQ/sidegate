@@ -13,7 +13,7 @@ import (
 
 func testIPMatcher(t *testing.T, cidrs ...string) *smartdns.IPMatcher {
 	t.Helper()
-	m, err := smartdns.CompileIP([]smartdns.IPRule{{ID: "proxy", Action: smartdns.ActionProxy, CIDRs: cidrs}}, nil)
+	m, err := smartdns.CompileIP([]smartdns.IPRule{{ID: "proxy", Action: smartdns.ActionProxy, CIDRs: cidrs}}, smartdns.ActionDirect, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

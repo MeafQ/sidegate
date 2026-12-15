@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -51,11 +52,17 @@ func listenerDial(sockets string, slot domain.SlotID) ingress.Dial {
 // Smart DNS resolves the winning rule before opening the stream. The user
 // carries that decision to Xray, independent of the payload's Host or SNI.
 func smartDNSUser(slot domain.SlotID, rule domain.RuleID) [16]byte {
-	return userID(sha256.Sum256([]byte("smartdns/" + string(slot) + "/" + string(rule))))
+	if rule == "" {
+		return userID(sha256.Sum256([]byte("smartdns-default:" + string(slot))))
+	}
+	return userID(sha256.Sum256([]byte("smartdns-rule:" + string(slot) + ":" + string(rule))))
 }
 
 func smartDNSEmail(slot domain.SlotID, rule domain.RuleID) string {
-	return "sd." + string(slot) + "." + string(rule)
+	if rule == "" {
+		return "sd." + string(slot)
+	}
+	return "sd." + string(slot) + ".r." + hex.EncodeToString([]byte(rule))
 }
 
 func smartDNSDial(sockets string, slot domain.SlotID) ingress.SmartDNSDial {

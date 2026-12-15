@@ -20,10 +20,10 @@ func mustCompile(t testing.TB, rules ...Rule) *Matcher {
 
 func TestMatchRouteOrder(t *testing.T) {
 	rules := []Rule{
-		{"first", ActionDirect, []string{"full:Direct.Test.", "domain:Parent.TEST."}},
-		{"ip-only", ActionProxy, nil},
-		{"middle", ActionBlock, []string{"full:exact.test", "full:child.parent.test", "domain:deeper.parent.test", "domain:com"}},
-		{"last", ActionProxy, []string{"domain:exact.test", "full:direct.test", "domain:parent.test", "domain:other.test", "domain:com"}},
+		{"first", ActionDirect, []string{"full:Direct.Test.", "domain:Parent.TEST."}, false},
+		{"ip-only", ActionProxy, nil, false},
+		{"middle", ActionBlock, []string{"full:exact.test", "full:child.parent.test", "domain:deeper.parent.test", "domain:com"}, false},
+		{"last", ActionProxy, []string{"domain:exact.test", "full:direct.test", "domain:parent.test", "domain:other.test", "domain:com"}, false},
 	}
 	m := mustCompile(t, rules...)
 	rules[0].ID = "changed"
@@ -32,14 +32,14 @@ func TestMatchRouteOrder(t *testing.T) {
 		name string
 		want Match
 	}{
-		{"ChIlD.PaReNt.TeSt.", Match{"first", 0, ActionDirect}},
-		{"x.deeper.parent.test", Match{"first", 0, ActionDirect}},
-		{"parent.test", Match{"first", 0, ActionDirect}},
-		{"DIRECT.TEST.", Match{"first", 0, ActionDirect}},
-		{"exact.test", Match{"middle", 2, ActionBlock}},
-		{"WWW.Example.COM.", Match{"middle", 2, ActionBlock}},
-		{"child.exact.test", Match{"last", 3, ActionProxy}},
-		{"other.test.", Match{"last", 3, ActionProxy}},
+		{"ChIlD.PaReNt.TeSt.", Match{"first", 0, ActionDirect, false}},
+		{"x.deeper.parent.test", Match{"first", 0, ActionDirect, false}},
+		{"parent.test", Match{"first", 0, ActionDirect, false}},
+		{"DIRECT.TEST.", Match{"first", 0, ActionDirect, false}},
+		{"exact.test", Match{"middle", 2, ActionBlock, false}},
+		{"WWW.Example.COM.", Match{"middle", 2, ActionBlock, false}},
+		{"child.exact.test", Match{"last", 3, ActionProxy, false}},
+		{"other.test.", Match{"last", 3, ActionProxy, false}},
 		{"nonparent.test", Match{}},
 		{"x.direct.test", Match{}},
 		{"parent.test.other", Match{}},
@@ -54,7 +54,7 @@ func TestMatchRouteOrder(t *testing.T) {
 
 func TestCompileLimits(t *testing.T) {
 	rules := make([]Rule, MaxRules)
-	rules[MaxRules-1] = Rule{"end", ActionBlock, []string{"full:end.test"}}
+	rules[MaxRules-1] = Rule{"end", ActionBlock, []string{"full:end.test"}, false}
 	m := mustCompile(t, rules...)
 	if got, ok := m.Match("end.test"); !ok || got.RuleIndex != 31 {
 		t.Fatalf("last rule: %+v, %v", got, ok)
@@ -71,7 +71,7 @@ func TestCompileLimits(t *testing.T) {
 
 func TestMatcherCacheSharesConcurrentRevisions(t *testing.T) {
 	var cache MatcherCache
-	rules := []Rule{{"id", ActionBlock, []string{"domain:example.test"}}}
+	rules := []Rule{{"id", ActionBlock, []string{"domain:example.test"}, false}}
 	var results [32]*Matcher
 	var wg sync.WaitGroup
 	for i := range results {
@@ -100,7 +100,7 @@ func BenchmarkMatcher250K(b *testing.B) {
 	for i := range domains {
 		domains[i] = fmt.Sprintf("domain:d%d.example", i)
 	}
-	m := mustCompile(b, Rule{"big", ActionProxy, domains})
+	m := mustCompile(b, Rule{"big", ActionProxy, domains, false})
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, ok := m.Match("www.d249999.example."); !ok {

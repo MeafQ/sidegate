@@ -41,13 +41,14 @@ type Capabilities struct {
 // default's. A listener slot's connections come from the daemon's ingress through its sockets
 // (listenerSocket), so it has no Port and no Mark.
 type coreSlot struct {
-	ID        domain.SlotID
-	Port      uint16
-	Mark      uint32
-	Listener  bool
-	SmartDNS  bool // A socket slot with one user per Proxy rule and a fixed block default.
-	Selection domain.Selection
-	Rules     []coreRule
+	ID          domain.SlotID
+	Port        uint16
+	Mark        uint32
+	Listener    bool
+	SmartDNS    bool // A socket slot with one user per relayed route.
+	DefaultUser bool // Smart DNS authenticates the default separately from the anonymous block.
+	Selection   domain.Selection
+	Rules       []coreRule
 }
 
 // coreRule is one of a slot's rules, as RuleTarget has it.
@@ -64,17 +65,13 @@ type coreRoute struct {
 	selection domain.Selection
 }
 
-// routes lists only routes that have a balancer. Smart DNS handles Direct
-// and Block at the bridge and its core default can never be overridden.
+// routes lists the balancers projected by Plan.core.
 func (s coreSlot) routes() []coreRoute {
 	var routes []coreRoute
-	if !s.SmartDNS {
+	if !s.SmartDNS || s.DefaultUser {
 		routes = append(routes, coreRoute{domain.RouteKey{Slot: s.ID}, s.Selection})
 	}
 	for _, r := range s.Rules {
-		if s.SmartDNS && r.Selection.OffVPN() {
-			continue
-		}
 		routes = append(routes, coreRoute{domain.RouteKey{Slot: s.ID, Rule: r.ID}, r.Selection})
 	}
 	return routes
@@ -95,9 +92,6 @@ func (s coreSlot) mode() listenMode {
 // shown is the slot as planned, with the lists its rules hold.
 func (s coreSlot) shown(lists []shownList) slotShown {
 	shown := slotShown{routes: map[domain.RuleID]domain.Selection{}, lists: lists, mode: s.mode()}
-	if s.SmartDNS {
-		shown.routes[""] = domain.Blocked()
-	}
 	for _, r := range s.routes() {
 		shown.routes[r.key.Rule] = r.selection
 	}
@@ -110,9 +104,7 @@ func (s coreSlot) lists() []shownList {
 	for _, r := range s.Rules {
 		var tags []string
 		if s.SmartDNS {
-			if !r.Selection.OffVPN() {
-				tags = append(tags, ruleTag(s.ID, r, "u"))
-			}
+			tags = append(tags, ruleTag(s.ID, r, "u"))
 		} else {
 			if len(r.Domains) > 0 {
 				tags = append(tags, ruleTag(s.ID, r, "d"))
@@ -170,6 +162,9 @@ func (s coreSlot) verifiedOn(i int, verified slotShown) (shownList, bool) {
 func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID]bool {
 	fed := map[domain.RuleID][]string{}
 	for _, r := range own {
+		if s.SmartDNS && r.RuleTag == smartDefaultTag(s.ID) {
+			continue // "default" is also a valid explicit rule ID.
+		}
 		if rest, ok := strings.CutPrefix(r.RuleTag, "r."+string(s.ID)+"."); ok && r.Outbound == "" {
 			rule, _, _ := strings.Cut(rest, ".")
 			fed[domain.RuleID(rule)] = append(fed[domain.RuleID(rule)], r.RuleTag)
@@ -728,10 +723,11 @@ func (p corePlan) probeUsers() []domain.ServerRef {
 	})
 }
 
-// A Smart DNS-only core needs no WAN outbound, even if its DNS policy
-// defaults to Direct. Other slots keep the shared guarded WAN outbound.
+// Only mirrored Direct domains need a WAN outbound on a Smart DNS slot.
 func (p corePlan) needsDirect() bool {
-	return len(p.Slots) == 0 || slices.ContainsFunc(p.Slots, func(s coreSlot) bool { return !s.SmartDNS })
+	return len(p.Slots) == 0 || slices.ContainsFunc(p.Slots, func(s coreSlot) bool {
+		return !s.SmartDNS || slices.ContainsFunc(s.Rules, func(r coreRule) bool { return r.Selection.IsDirect() })
+	})
 }
 
 type obj = map[string]any
@@ -746,7 +742,7 @@ type obj = map[string]any
 //	            with tproxy sockopt and the slot's mark, followRedirect, and sniffing only on the TCP of a
 //	            slot with rules, for routing alone, so a connection still goes where it was addressed;
 //	            per listener slot instead two VLESS inbounds, one per network, each on its own socket in
-//	            sockets with the slot's user, or one per Smart DNS Proxy rule without sniffing;
+//	            sockets with the slot's user, or one per relayed Smart DNS route without sniffing;
 //	            one VLESS probe inbound on the probe socket in sockets, one user per probe root
 //	outbounds:  "block" first, so it is the default for any routing miss and an
 //	            override naming a missing tag fails closed; directTag, the WAN; then
@@ -836,7 +832,7 @@ func smartDNSAccount(slot domain.SlotID, rule domain.RuleID) inboundUser {
 	return inboundUser{smartDNSEmail(slot, rule), uuidString(smartDNSUser(slot, rule))}
 }
 
-// Both sockets carry the same identities. Smart DNS dials only TCP.
+// Both sockets carry the same identities.
 func (s coreSlot) users() []inboundUser {
 	if !s.SmartDNS {
 		return []inboundUser{listenerAccount(s.ID)}
@@ -911,10 +907,8 @@ func renderRouting(want corePlan) obj {
 		for _, r := range s.Rules {
 			tag := balancerTag(domain.RouteKey{Slot: s.ID, Rule: r.ID})
 			if s.SmartDNS {
-				if !r.Selection.OffVPN() {
-					add(r.ID, obj{"ruleTag": ruleTag(s.ID, r, "u"), "inboundTag": inbounds,
-						"user": []string{smartDNSEmail(s.ID, r.ID)}, "balancerTag": tag})
-				}
+				add(r.ID, obj{"ruleTag": ruleTag(s.ID, r, "u"), "inboundTag": inbounds,
+					"user": []string{smartDNSEmail(s.ID, r.ID)}, "balancerTag": tag})
 				continue
 			}
 			if len(r.Domains) > 0 {
@@ -926,6 +920,10 @@ func renderRouting(want corePlan) obj {
 		}
 		tag := balancerTag(domain.RouteKey{Slot: s.ID})
 		if s.SmartDNS {
+			if s.DefaultUser {
+				add("", obj{"ruleTag": smartDefaultTag(s.ID), "inboundTag": inbounds,
+					"user": []string{smartDNSEmail(s.ID, "")}, "balancerTag": tag})
+			}
 			add("", obj{"ruleTag": tag, "inboundTag": inbounds, "outboundTag": blockTag})
 		} else {
 			add("", obj{"ruleTag": tag, "inboundTag": inbounds, "balancerTag": tag})
@@ -956,9 +954,9 @@ func rulesKey(want corePlan) string {
 		fmt.Fprintf(h, "record %q %q %q\n", r.Socket, r.Generation, r.Scope)
 	}
 	for _, s := range want.sorted() {
-		fmt.Fprintf(h, "slot %s smartDNS=%t\n", s.ID, s.SmartDNS)
+		fmt.Fprintf(h, "slot %s smartDNS=%t defaultUser=%t\n", s.ID, s.SmartDNS, s.DefaultUser)
 		for _, r := range s.Rules {
-			fmt.Fprintf(h, "rule %s %s user=%t\n", r.ID, r.Digest, s.SmartDNS && !r.Selection.OffVPN())
+			fmt.Fprintf(h, "rule %s %s\n", r.ID, r.Digest)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -1023,11 +1021,16 @@ func (r rendered) in(path string) bool {
 	return err == nil && [sha256.Size]byte(h.Sum(nil)) == r.sum
 }
 
+func smartDefaultTag(slot domain.SlotID) string { return "r." + string(slot) + ".default" }
+
 // routingRules includes the fixed outbound of a Smart DNS catch-all.
 // Ordinary slots feed a default balancer and ListRule returns no outbound.
 func (s slotShown) routingRules(slot domain.SlotID) []routeRule {
 	rules := s.rules(slot)
 	if s.mode.smartDNS {
+		if _, ok := s.routes[""]; ok {
+			rules = slices.Insert(rules, len(rules)-1, routeRule{RuleTag: smartDefaultTag(slot)})
+		}
 		rules[len(rules)-1].Outbound = blockTag
 	}
 	return rules
@@ -1895,6 +1898,7 @@ ExecStart=:%s run -c %s
 ExecStopPost=:%s close-gates --run-dir %s
 Restart=on-failure
 RestartSec=2s
+LimitNOFILE=65536
 MemoryHigh=20%%
 MemoryMax=25%%
 OOMScoreAdjust=500

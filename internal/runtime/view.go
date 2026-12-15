@@ -89,6 +89,18 @@ func (l ruleList) rulesOut(slot domain.SlotID, s slotShown) bool {
 	return !slices.Equal(ownRules(slot, l), s.rules(slot))
 }
 
+// Anonymous socket probes must hit the final blackhole on both networks.
+// An authenticated default is a separate route with its own balancer.
+type anonymousAnswer struct {
+	slot    domain.SlotID
+	blocked bool
+}
+
+func (anonymousAnswer) heard() {}
+func (a anonymousAnswer) rulesOut(slot domain.SlotID, s slotShown) bool {
+	return slot == a.slot && s.mode.smartDNS && !a.blocked
+}
+
 // No rule matched sends the connection to block, and any other tag isn't the route's.
 func (r routeAnswer) rulesOut(slot domain.SlotID, s slotShown) bool {
 	sel, held := s.on(r.route, slot)

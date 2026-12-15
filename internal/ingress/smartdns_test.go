@@ -263,7 +263,7 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 		Mark: 0x173,
 		Dial: func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error) {
 			dials.Add(1)
-			if network != "tcp" || rule != "proxy" || address != dest.String() {
+			if network != "tcp" || rule != "" || address != dest.String() {
 				t.Errorf("dialed %s via %s", address, rule)
 			}
 			return (&net.Dialer{}).DialContext(ctx, "tcp4", echo)
@@ -296,7 +296,7 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 		t.Fatal("unauthorized client reached policy")
 	}
 	for _, ready := range []bool{false, true} {
-		for _, action := range []domain.RuleID{"block", "direct", ""} {
+		for _, action := range []domain.RuleID{"block", "direct", "miss"} {
 			set(ready, action, "")
 			expectReset(t, l)
 		}
@@ -306,11 +306,62 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 	if blocks.Load() != 2 || matches.Load() != 7 || dials.Load() != 0 {
 		t.Fatalf("blocks %d, matches %d, dials %d", blocks.Load(), matches.Load(), dials.Load())
 	}
-	set(true, "proxy", "")
+	set(true, "", "")
 	c := dialTCP(t, tcpAddr(l.Listener))
 	io.WriteString(c, "hello")
 	mustRead(t, c, "hello")
 	if dials.Load() != 1 {
 		t.Fatal("proxy did not dial once")
+	}
+}
+
+func TestSmartDNSPerClientTCPBudget(t *testing.T) {
+	budget := make(chan struct{}, 2048)
+	key := smartClient{budget, localhost}
+	for range maxTCPPerClient - 1 {
+		if !smartTCPClients.take(key, maxTCPPerClient) {
+			t.Fatal("TCP limit reached early")
+		}
+		defer smartTCPClients.release(key)
+	}
+	started := make(chan struct{}, 2)
+	opts := SmartDNSOptions{Mark: 0x173, GlobalConnLimit: budget,
+		Dial: func(ctx context.Context, _ string, rule domain.RuleID, _ string) (net.Conn, error) {
+			if rule != "" {
+				t.Errorf("unexpected default user %q", rule)
+			}
+			started <- struct{}{}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+	policy := SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }}
+	a := smartListener(t, new(FlowEvents), "br20", opts)
+	b := smartListener(t, new(FlowEvents), "br21", opts)
+	for _, l := range []*SmartDNSListener{a, b} {
+		if err := l.SetPolicy(policy); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dialTCP(t, tcpAddr(a.Listener))
+	waitClosed(t, started)
+	expectReset(t, b)
+	for _, other := range []smartClient{{budget, localhost.Next()}, {make(chan struct{}, 1), localhost}} {
+		if !smartTCPClients.take(other, maxTCPPerClient) {
+			t.Fatal("one client exhausted another client's budget")
+		}
+		smartTCPClients.release(other)
+	}
+	a.Close()
+	dialTCP(t, tcpAddr(b.Listener))
+	waitClosed(t, started)
+	b.Close()
+	if len(budget) != 0 {
+		t.Fatal("global TCP budget leaked")
+	}
+	smartTCPClients.Lock()
+	count := smartTCPClients.count[key]
+	smartTCPClients.Unlock()
+	if count != 255 {
+		t.Fatalf("per-client reservation count %d", count)
 	}
 }

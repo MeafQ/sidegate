@@ -29,6 +29,7 @@ type SmartDNSStatus struct {
 	DNSEnabled, IPEnabled                   bool
 	DNSReady, ProxyReady                    bool
 	IPv6NAT, IPv6Redirect, ContentFiltering bool
+	IPv6Blocked                             bool
 	IPv4Packets, IPv6Packets                uint64
 	IPv4Probe, IPv6Probe                    smartdns.ProbeHit
 }
@@ -78,11 +79,71 @@ func (t SlotTarget) hasIPs() bool {
 	return slices.ContainsFunc(t.Rules, func(r RuleTarget) bool { return len(r.IPs) > 0 })
 }
 
-func (r RuleTarget) smartProxy() bool {
-	return (len(r.Domains) != 0 || len(r.IPs) != 0) && !r.Selection.OffVPN()
+// Project only routes that need an authenticated socket. A Direct domain
+// must be relayed if a later IP decision could otherwise take its traffic.
+type smartProjection struct {
+	def     smartdns.Action
+	core    map[domain.RuleID]route
+	mirrors bool
 }
 
-func (t SlotTarget) hasProxy() bool { return slices.ContainsFunc(t.Rules, RuleTarget.smartProxy) }
+func (t SlotTarget) projectSmartDNS() smartProjection {
+	p := smartProjection{def: smartAction(t.Selection), core: make(map[domain.RuleID]route)}
+	if p.def == smartdns.ActionProxy {
+		p.core[""] = route{selection: t.Selection, passage: t.Passage}
+	}
+	later := p.def != smartdns.ActionDirect
+	for i := len(t.Rules) - 1; i >= 0; i-- {
+		r := t.Rules[i]
+		mirror := later && r.Selection.IsDirect() && len(r.Domains) != 0
+		if mirror || !r.Selection.OffVPN() && (len(r.Domains) != 0 || len(r.IPs) != 0) {
+			p.core[r.ID] = route{rule: r.ID, selection: r.Selection, passage: r.Passage}
+		}
+		p.mirrors = p.mirrors || mirror
+		later = later || !r.Selection.IsDirect() && len(r.IPs) != 0
+	}
+	return p
+}
+
+func (t SlotTarget) needsCore() bool { return len(t.projectSmartDNS().core) != 0 }
+
+func (t SlotTarget) ipEnabled() bool { return !t.Selection.IsDirect() || t.hasIPs() }
+
+func (t SlotTarget) inert() bool {
+	return t.Selection.IsDirect() && !slices.ContainsFunc(t.Rules, func(r RuleTarget) bool {
+		return len(r.Domains) != 0 || !r.Selection.IsDirect()
+	})
+}
+
+func smartTPROXY(domains bool, ips *smartdns.IPMatcher) bool {
+	return domains || !ips.Empty()
+}
+
+func smartFence(in domain.Ingress, lan []netip.Prefix) []string {
+	const pre = "-A sidegate-prerouting"
+	bridge := " -i " + in.Interface
+	lines := []string{pre + bridge + " -m addrtype --dst-type LOCAL -j RETURN"}
+	for _, cidr := range privateIPv4 {
+		lines = append(lines, pre+" -d "+cidr+bridge+" -j RETURN")
+	}
+	for _, prefix := range lan {
+		lines = append(lines, pre+" -d "+prefix.String()+bridge+" -j RETURN")
+	}
+	for cidr := range strings.SplitSeq(in.Allow, ",") {
+		src, _ := netip.ParsePrefix(cidr)
+		lines = append(lines, pre+sourceMatch(src)+bridge+" -j DROP")
+	}
+	return lines
+}
+
+func rejectWAN6(bridge string) []string {
+	pre := "-A sidegate-forward -d 2000::/3 -i " + bridge + " ! -o br+"
+	return []string{pre + " -p tcp -j REJECT --reject-with tcp-reset", pre + " -j REJECT --reject-with icmp6-adm-prohibited"}
+}
+
+func (o kernelObs) blocksWAN6(bridge string) bool {
+	return slices.Equal(o.jumps[filterForward6], []int{0}) && containsRun(o.chains[filterForward6], rejectWAN6(bridge))
+}
 
 func smartDNSLines(a domain.Allocation, domains, open, ipv6NAT bool, mark, setName string) map[chainRef][]string {
 	in := a.Ingress
@@ -298,7 +359,27 @@ func (o kernelObs) bridgesRouting(rules []string, guard bool) bool {
 	return true
 }
 
+func (o kernelObs) smartRouting(a domain.Allocation, domains bool, ips *smartdns.IPMatcher) bool {
+	if smartTPROXY(domains, ips) {
+		return o.bridgeRouting(a.Ingress.Interface, domains)
+	}
+	return o.readErr == nil && !slices.Contains(o.rules, smartDNSMarkRule(a.Ingress.Interface)) && !o.hasInterception(a)
+}
+
+func (o kernelObs) hasForward6(bridge string) bool {
+	return slices.ContainsFunc(o.chains[filterForward6], func(line string) bool {
+		return field(strings.Fields(line), "-i") == bridge
+	})
+}
+
 func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
+	return o.hasInterception(a) || o.hasForward6(a.Ingress.Interface)
+}
+
+func (o kernelObs) hasInterception(a domain.Allocation) bool {
+	if slices.Contains(o.chains[rawOutput], "-A sidegate-output -p udp "+markMatch(flowMark(a))+" -j CT --notrack") {
+		return true
+	}
 	for _, ref := range []chainRef{rawPrerouting, natPrerouting, natPrerouting6, manglePrerouting, filterInput, filterInput6, filterOutput} {
 		for _, line := range o.chains[ref] {
 			if words := strings.Fields(line); field(words, "-i") == a.Ingress.Interface || field(words, "-o") == a.Ingress.Interface {
@@ -571,6 +652,8 @@ type smartRuntime struct {
 	ips        map[domain.SlotID]*smartdns.IPMatcher // Desired interception survives a failed socket bind.
 	bound      map[domain.SlotID]*smartBinding
 	failed     map[domain.SlotID]string
+	quic       map[string]quicScope // Observed REDIRECTs retained until obsolete mappings are gone.
+	flushed6   map[string]bool      // First verified IPv6 reject since the last drift.
 	guardUntil time.Time
 	probes     sync.Map // bridge -> *bridgeProbes
 }
@@ -586,14 +669,17 @@ type smartRelay interface {
 }
 
 type smartBinding struct {
-	a         domain.Allocation
-	ipv6      bool
-	listener  *smartdns.Listener
-	relay     smartRelay
-	ipMatcher *smartdns.IPMatcher
-	policy    ingress.SmartDNSPolicy
-	flushed   string      // Last candidate set whose scoped conntrack cleanup succeeded.
-	verified  *SlotTarget // Nil until the core proves the current Proxy rules.
+	a           domain.Allocation
+	ipv6        bool
+	listener    *smartdns.Listener
+	relay       smartRelay
+	ipMatcher   *smartdns.IPMatcher
+	matcher     *smartdns.Matcher
+	localDomain string
+	selection   domain.Selection
+	policy      ingress.SmartDNSPolicy
+	flushed     string      // Last candidate set whose scoped conntrack cleanup succeeded.
+	verified    *SlotTarget // Nil until the current relay routes are verified.
 }
 
 func newSmartRuntime(opts Options) smartRuntime {
@@ -757,6 +843,15 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 			continue
 		}
 		want.slots[i].Open = false
+		want.slots[i].fence = p.nonDirect && (w.dns.failed[p.Slot] != "" || w.dns.ips[p.Slot] == nil || have.ipsetErr != nil || have.readErr != nil ||
+			have.dns.conflict[p.Allocation.Ingress.Interface] || len(have.foreignRoutes) != 0 || p.domains && have.dns.overlap)
+		if want.slots[i].fence {
+			if want.lan == nil {
+				want.lan = lanPrefixes(have.addrs)
+			}
+			want.slots[i].ipMatcher, want.slots[i].omitDNS = nil, true
+			continue
+		}
 		want.slots[i].omitDNS = p.domains && (have.dns.overlap || have.dns.err != nil)
 		if p.ips {
 			want.slots[i].ipMatcher = w.dns.ips[p.Slot]
@@ -773,7 +868,7 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 			continue
 		}
 		target, planned := latest.target(p.Slot)
-		if !planned || target.Slot.Allocation != b.a || !have.bridgeRouting(p.Allocation.Ingress.Interface, p.domains) || have.dnsError(target, b) != "" {
+		if !planned || target.Slot.Allocation != b.a || !have.smartRouting(b.a, p.domains, b.ipMatcher) || have.dnsError(target, b) != "" {
 			continue
 		}
 		want.slots[i].omitDNS = false
@@ -786,7 +881,7 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 
 func (b *smartBinding) plumbed(have kernelObs) bool {
 	lines := smartDNSLines(b.a, b.listener != nil, true, b.ipv6, fmt.Sprintf("%#x/0xffffffff", smartTproxyMark), ipSetName(b.ipMatcher))
-	return have.hasIPSet(b.ipMatcher) && runsInPlace(lines, have) && (len(lines) > 0 || !have.hasSmartDNS(b.a))
+	return have.hasIPSet(b.ipMatcher) && runsInPlace(lines, have) && (len(lines) > 0 || !have.hasInterception(b.a))
 }
 
 func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, string) {
@@ -794,8 +889,8 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	bridge := a.Ingress.Interface
 	d := have.dns
 	p := d.packets[bridge]
-	s := &SmartDNSStatus{Bridge: bridge, DNSEnabled: t.hasDomains(), IPEnabled: t.hasIPs(), IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
-		IPv4Packets: p[0], IPv6Packets: p[1]}
+	s := &SmartDNSStatus{Bridge: bridge, DNSEnabled: t.hasDomains(), IPEnabled: t.ipEnabled(), IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
+		IPv4Packets: p[0], IPv6Packets: p[1], IPv6Blocked: have.blocksWAN6(bridge)}
 	if value, ok := w.dns.probes.Load(bridge); ok {
 		probes := value.(*bridgeProbes)
 		probes.mu.Lock()
@@ -803,6 +898,16 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 		probes.mu.Unlock()
 	}
 	b := w.dns.bound[id]
+	if s.IPv6Blocked != (!t.Selection.IsDirect() && a.Ingress.Allow == "") || w.dns.cleanupPending(have, bridge) {
+		return s, ErrorCodeSmartDNSRouting
+	}
+	if t.inert() && w.dns.failed[id] == "" {
+		if !have.chainsRead || !have.smartRouting(a, false, nil) || b != nil || have.ipsetErr != nil || have.hasForward6(bridge) {
+			return s, ErrorCodeSmartDNSRouting
+		}
+		s.DNSReady, s.ProxyReady = true, true
+		return s, ""
+	}
 	if code := have.dnsError(t, b); code != "" {
 		return s, code
 	}
@@ -815,7 +920,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	if !b.alive() || b.a != a || (b.listener != nil) != s.DNSEnabled {
 		return s, ErrorCodeListenerFailed
 	}
-	if !have.bridgeRouting(bridge, s.DNSEnabled) || !b.plumbed(have) || s.IPEnabled && b.ipMatcher == nil {
+	if !have.smartRouting(a, s.DNSEnabled, b.ipMatcher) || !b.plumbed(have) || s.IPEnabled && b.ipMatcher == nil {
 		return s, ErrorCodeSmartDNSRouting
 	}
 	s.DNSReady, s.ProxyReady, s.IPv6Redirect = true, b.verified != nil, b.ipv6
@@ -844,7 +949,7 @@ func smartDNSOutput(have, want []string) []string {
 func (s kernelSpec) deferSmartNotrack(have kernelObs) {
 	for id := range s.bridges {
 		lines := s.slotLines[id]
-		if !runsInPlace(map[chainRef][]string{manglePrerouting: lines[manglePrerouting]}, have) {
+		if len(lines[rawPrerouting]) > 0 && !runsInPlace(map[chainRef][]string{manglePrerouting: lines[manglePrerouting]}, have) {
 			s.chains[rawPrerouting] = slices.DeleteFunc(s.chains[rawPrerouting], func(line string) bool {
 				return slices.Contains(lines[rawPrerouting], line)
 			})
@@ -858,8 +963,8 @@ func (s kernelSpec) deferSmartNotrack(have kernelObs) {
 func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report, want kernelWant, spec kernelSpec) (kernelObs, error) {
 	d, k := &w.dns, w.kernel
 	k.missingIPv6NAT = false
-	// An interrupted read must not pair an old IP matcher's rule indices
-	// with a new plan when the later core read succeeds.
+	// An interrupted read must not pair an old matcher with a new plan
+	// when the later core read succeeds.
 	for id, b := range d.bound {
 		if b.ipMatcher != nil || spec.bridges[id].ips {
 			d.failed[id] = ErrorCodeSmartDNSRouting
@@ -869,10 +974,14 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 	if have.readErr != nil {
 		return have, have.readErr
 	}
+	d.observeScopes(have)
+	if len(redirects(have)) != 0 {
+		d.guardUntil = time.Now().Add(smartdns.DefaultTTL + smartdns.DefaultGrace)
+	}
 	// If UniFi OS reprovisioning or firewall drift removed a bridge's plumbing,
 	// re-arm conntrack flushing so WAN flows opened during the gap are evicted.
 	for _, b := range d.bound {
-		if !have.bridgeRouting(b.a.Ingress.Interface, b.listener != nil) || !b.plumbed(have) {
+		if !have.smartRouting(b.a, b.listener != nil, b.ipMatcher) || !b.plumbed(have) {
 			b.flushed = ""
 		}
 	}
@@ -920,18 +1029,24 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 			continue
 		}
 		b := d.bound[id]
+		if t.inert() {
+			if b != nil {
+				errs = append(errs, w.unbindSmartDNS(id))
+			}
+			continue
+		}
 		if code := have.dnsError(t, b); code != "" {
 			d.failed[id] = code
 			continue
 		}
-		if t.hasIPs() {
-			if have.ipsetErr != nil && b == nil && !have.hasSmartDNS(a) {
+		if t.ipEnabled() {
+			if have.ipsetErr != nil && (!t.Selection.IsDirect() || b == nil && !have.hasSmartDNS(a)) {
 				// Avoid references to an unavailable set in chains shared
 				// with other bridges and VPN clients.
 				d.failed[id] = ErrorCodeSmartDNSRouting
 				continue
 			}
-			ips, err := d.compileIPs(t, have.local)
+			ips, err := d.compileIPs(t, have.addrs)
 			if err != nil {
 				if b != nil {
 					b.suspend()
@@ -942,11 +1057,23 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 				continue
 			}
 			d.ips[id] = ips
+			// A failed restore must select the same set-free fence as a
+			// failed compile, before any shared chain can reference this set.
+			if !t.Selection.IsDirect() && !have.hasIPSet(ips) {
+				h, err := k.ensureIPSet(ctx, ips)
+				if err != nil {
+					d.failed[id] = ErrorCodeSmartDNSRouting
+					errs = append(errs, err)
+					continue
+				}
+				have.ipsets[ipSetName(ips)] = h
+				report.Steps = append(report.Steps, "ipset restore "+ipSetName(ips))
+			}
 		}
 		if b != nil {
 			// Enforce changed IP winners before the first table switches,
 			// independently of core availability.
-			if b.ipMatcher == d.ips[id] {
+			if b.ipMatcher == d.ips[id] && b.selection == t.Selection {
 				continue
 			}
 			if err := w.publishSmartDNS(b, t, unclaimed); err != nil {
@@ -970,7 +1097,22 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 			}
 		}
 	}
-	if len(conflicts(have)) > 0 {
+	conflict := len(conflicts(have)) > 0
+	if conflict {
+		for id, p := range spec.bridges {
+			if p.nonDirect {
+				d.failed[id] = ErrorCodeSmartDNSRouting
+			}
+		}
+	}
+	if len(d.failed) > 0 && plan == w.gates.newest() {
+		fenced := k.render(w.dnsShape(want, have, false))
+		after, steps, err := k.applyAll(ctx, fenceWrites(fenced, have), fenced, have, nil)
+		have = after
+		report.Steps = append(report.Steps, steps...)
+		errs = append(errs, err, have.readErr)
+	}
+	if conflict || have.readErr != nil {
 		return have, errors.Join(errs...)
 	}
 	// A successful ip command alone isn't proof. Read the complete routing
@@ -983,7 +1125,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 		if !a.IsSmartDNS() || d.failed[t.Slot.ID] != "" {
 			continue
 		}
-		if b := d.bound[t.Slot.ID]; b != nil && (b.listener != nil || d.ips[t.Slot.ID] != nil) {
+		if b := d.bound[t.Slot.ID]; b != nil && smartTPROXY(b.listener != nil, d.ips[t.Slot.ID]) {
 			rules = append(rules, smartDNSMarkRule(a.Ingress.Interface))
 		}
 	}
@@ -1012,7 +1154,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 	// applyAll continues after a failed write. Verify TPROXY before
 	// untracking requests, then both relay directions before redirecting DNS.
 	for _, refs := range [][]chainRef{
-		{manglePrerouting, filterInput, filterInput6, filterOutput},
+		{manglePrerouting, filterForward6, filterInput, filterInput6, filterOutput},
 		{rawPrerouting, rawOutput},
 		{natPrerouting, natPrerouting6},
 	} {
@@ -1050,11 +1192,11 @@ func (o kernelObs) needsFailOpen(remove func(string) bool) bool {
 	return false
 }
 
-func (r RuleTarget) smartAction() smartdns.Action {
+func smartAction(sel domain.Selection) smartdns.Action {
 	switch {
-	case r.Selection.IsDirect():
+	case sel.IsDirect():
 		return smartdns.ActionDirect
-	case r.Selection.IsBlocked():
+	case sel.IsBlocked():
 		return smartdns.ActionBlock
 	default:
 		return smartdns.ActionProxy
@@ -1063,53 +1205,71 @@ func (r RuleTarget) smartAction() smartdns.Action {
 
 func (d *smartRuntime) matcher(t SlotTarget) (*smartdns.Matcher, error) {
 	var key strings.Builder
+	p := t.projectSmartDNS()
 	rules := make([]smartdns.Rule, len(t.Rules))
 	for i, r := range t.Rules {
-		action := r.smartAction()
-		fmt.Fprintf(&key, "%s %s %d\n", r.ID, r.ListDigest, action)
-		rules[i] = smartdns.Rule{ID: r.ID, Action: action, Domains: r.Domains}
+		action := smartAction(r.Selection)
+		_, cored := p.core[r.ID]
+		mirror := cored && r.Selection.IsDirect()
+		fmt.Fprintf(&key, "%s %s %d %t\n", r.ID, r.ListDigest, action, mirror)
+		rules[i] = smartdns.Rule{ID: r.ID, Action: action, Domains: r.Domains, Mirror: mirror}
 	}
 	return d.cache.Compile(key.String(), rules)
 }
 
-// Preserve route indices, but a domain-only edit at the same position
-// cannot change an IP winner and need not close the bridge's sessions.
-func (d *smartRuntime) compileIPs(t SlotTarget, local []netip.Addr) (*smartdns.IPMatcher, error) {
+// Preserve rule positions, including the default's position after all
+// explicit rules. Domain-only edits can reuse the IPv4 matcher.
+func (d *smartRuntime) compileIPs(t SlotTarget, addrs map[string][]netip.Prefix) (*smartdns.IPMatcher, error) {
 	var key strings.Builder
+	def := smartAction(t.Selection)
+	fmt.Fprintf(&key, "%d %d\n", def, len(t.Rules))
 	rules := make([]smartdns.IPRule, len(t.Rules))
 	for i, r := range t.Rules {
 		if len(r.IPs) == 0 {
 			continue
 		}
-		action := r.smartAction()
+		action := smartAction(r.Selection)
 		fmt.Fprintf(&key, "%d %s %s %d\n", i, r.ID, r.ListDigest, action)
 		rules[i] = smartdns.IPRule{ID: r.ID, Action: action, CIDRs: r.IPs}
 	}
-	var exclude []netip.Prefix
-	for _, addr := range local {
-		if ip := addr.Unmap(); ip.Is4() {
-			exclude = append(exclude, netip.PrefixFrom(ip, 32))
+	exclude := lanPrefixes(addrs)
+	for _, prefixes := range addrs {
+		for _, p := range prefixes {
+			if ip := p.Addr().Unmap(); ip.Is4() {
+				exclude = append(exclude, netip.PrefixFrom(ip, 32))
+			}
 		}
 	}
-	return d.ipCache.Compile(key.String(), rules, exclude)
+	return d.ipCache.Compile(key.String(), rules, def, exclude)
 }
 
-// smartApplied joins the core's Proxy-only proof with the daemon's rules
-// for reporting and operation acknowledgments. Never alter the core's view.
-func (t SlotTarget) smartApplied(s slotShown) slotShown {
-	if s.routes == nil || !t.hasProxy() {
-		s.routes = map[domain.RuleID]domain.Selection{"": domain.Blocked()}
-	} else {
-		s.routes = maps.Clone(s.routes)
-	}
-	s.lists = nil
-	for _, r := range t.Rules {
-		if _, ok := s.routes[r.ID]; !ok {
-			s.routes[r.ID] = r.Selection
+// Keep a stable order for the set-free fence as well as the matcher.
+func lanPrefixes(addrs map[string][]netip.Prefix) []netip.Prefix {
+	var out []netip.Prefix
+	for name, prefixes := range addrs {
+		if domain.LANBridge(name) {
+			for _, p := range prefixes {
+				if p.Addr().Is4() {
+					out = append(out, p.Masked())
+				}
+			}
 		}
-		s.lists = append(s.lists, shownList{rule: r.ID, digest: r.ListDigest})
 	}
-	return s
+	slices.SortFunc(out, netip.Prefix.Compare)
+	return slices.Compact(out)
+}
+
+// Join verified relay decisions to local decisions without mutating the claim.
+func (t SlotTarget) smartApplied(s slotShown) slotShown {
+	applied := slotShown{routes: map[domain.RuleID]domain.Selection{"": t.Selection}, mode: s.mode}
+	for _, r := range t.Rules {
+		applied.routes[r.ID] = r.Selection
+		applied.lists = append(applied.lists, shownList{rule: r.ID, digest: r.ListDigest})
+	}
+	for id := range t.projectSmartDNS().core {
+		applied.routes[id] = s.routes[id]
+	}
+	return applied
 }
 
 func (b *smartBinding) suspend() {
@@ -1134,9 +1294,8 @@ func (t SlotTarget) currentSmartDNS(plan *Plan) bool {
 		})
 }
 
-// A claim must cover this exact ordered revision and the fixed blackhole
-// default. A pending server's temporary blackhole does not verify a new
-// Proxy rule. An intentionally down exit still synthesizes A records.
+// An intentionally down exit can land. A pending server's temporary
+// blackhole cannot verify either a rule or an authenticated default.
 func verifiedSmartDNS(t SlotTarget, cp corePlan, s slotShown) bool {
 	id := t.Slot.ID
 	for _, slot := range cp.Slots {
@@ -1146,8 +1305,16 @@ func verifiedSmartDNS(t SlotTarget, cp corePlan, s slotShown) bool {
 		if !slot.shown(slot.lists()).equal(s) {
 			return false
 		}
-		for _, r := range t.Rules {
-			if server, ok := r.Selection.Server(); ok && s.routes[r.ID].IsDownBlocked() {
+		projection := t.projectSmartDNS()
+		if len(projection.core) != len(s.routes) {
+			return false
+		}
+		for rule, r := range projection.core {
+			sel, held := s.routes[rule]
+			if !held {
+				return false
+			}
+			if server, ok := r.selection.Server(); ok && sel.IsDownBlocked() {
 				if _, pending := cp.Waiting[server]; pending {
 					return false
 				}
@@ -1172,41 +1339,51 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 			return err
 		}
 	}
-	canProxy := func(index int) bool {
-		if !ready || !t.currentSmartDNS(w.gates.newest()) {
+	projection := t.projectSmartDNS()
+	canDial := func(rule domain.RuleID) bool {
+		path, cored := projection.core[rule]
+		if !ready || !cored || !t.currentSmartDNS(w.gates.newest()) {
 			return false
 		}
-		r := t.Rules[index]
-		sel := shown.routes[r.ID]
+		sel := shown.routes[rule]
+		if path.selection.IsDirect() {
+			// syncSmartDNS requires both OUTPUT guards for this proof.
+			return sel.IsDirect()
+		}
 		_, serving := sel.Server()
-		path := route{selection: r.Selection, passage: r.Passage}
 		return serving && !path.forbids(time.Now(), sel)
 	}
 	policy := ingress.SmartDNSPolicy{Allow: b.a.Ingress.Allow, ProxyReady: ready}
 	if matcher != nil && ready {
 		policy.Match = func(name string) (domain.RuleID, bool) {
 			hit, ok := matcher.Match(name)
-			return hit.RuleID, ok && hit.Action == smartdns.ActionProxy && canProxy(int(hit.RuleIndex))
+			return hit.RuleID, ok && (hit.Action == smartdns.ActionProxy || hit.Mirror) && canDial(hit.RuleID)
 		}
 	}
 	if ips != nil {
 		policy.MatchIP = func(ip netip.Addr) (domain.RuleID, bool, bool) {
 			hit, ok := ips.Match(ip)
-			return hit.RuleID, ok && hit.Action == smartdns.ActionBlock, ok && hit.Action == smartdns.ActionProxy && canProxy(hit.RuleIndex)
+			return hit.RuleID, ok && hit.Action == smartdns.ActionBlock, ok && hit.Action == smartdns.ActionProxy && canDial(hit.RuleID)
 		}
 	}
 	if err := b.relay.SetPolicy(policy); err != nil {
 		return err
 	}
-	if !fresh && ips != b.ipMatcher {
+	domainsChanged := matcher != nil && (b.matcher != matcher || b.localDomain != t.LocalDomain)
+	if !fresh && (ips != b.ipMatcher || b.selection != t.Selection || domainsChanged) {
 		if ipSetName(ips) != ipSetName(b.ipMatcher) {
 			b.flushed = ""
 		}
 		b.relay.CloseSessions()
 	}
-	b.ipMatcher, b.policy, b.verified = ips, policy, nil
+	b.ipMatcher, b.policy, b.verified, b.selection = ips, policy, nil, t.Selection
 	if matcher != nil {
-		w.dns.server.SetPolicy(b.a.Ingress.Interface, smartdns.Policy{Slot: t.Slot.ID, Matcher: matcher, LocalDomain: t.LocalDomain})
+		b.matcher, b.localDomain = matcher, t.LocalDomain
+		w.dns.server.SetPolicy(b.a.Ingress.Interface, smartdns.Policy{Slot: t.Slot.ID, Matcher: matcher, LocalDomain: t.LocalDomain,
+			PassThrough: func(ip netip.Addr) bool {
+				_, intercepted := ips.Match(ip)
+				return !intercepted
+			}})
 	}
 	if ready {
 		b.verified = &t
@@ -1216,7 +1393,7 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 
 // Gate two never tears a listener down. Keep the current DNS matcher during
 // outages and live edits until the replacement revision reads back.
-func (w *Worker) syncSmartDNS(plan *Plan, cp corePlan, v *view, readErr error, publish bool) error {
+func (w *Worker) syncSmartDNS(plan *Plan, cp corePlan, v *view, readErr error, publish, outputGuardsVerified bool) error {
 	var errs []error
 	for id, b := range w.dns.bound {
 		t, ok := plan.target(id)
@@ -1225,7 +1402,12 @@ func (w *Worker) syncSmartDNS(plan *Plan, cp corePlan, v *view, readErr error, p
 			b.suspend()
 			continue
 		}
-		if !t.hasProxy() {
+		projection := t.projectSmartDNS()
+		if projection.mirrors && !outputGuardsVerified {
+			b.suspend()
+			continue
+		}
+		if len(projection.core) == 0 {
 			// Local decisions need no Xray user or readback.
 			if b.verified == nil || !b.verified.currentSmartDNS(plan) {
 				if err := w.publishSmartDNS(b, t, t.smartApplied(unclaimed)); err != nil {

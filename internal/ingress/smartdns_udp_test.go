@@ -195,7 +195,7 @@ func TestSmartDNSUDPRefusals(t *testing.T) {
 		t.Fatal("invalid packet reached Pin")
 	}
 	l.sendUDP(peer, netip.MustParseAddrPort("198.18.1.11:50005"), []byte("unknown"))
-	for _, policy := range []SmartDNSPolicy{{}, {ProxyReady: true}, {ProxyReady: true, Match: func(string) (domain.RuleID, bool) { return "", true }}, smartPolicy(t, smartdns.ActionDirect), smartPolicy(t, smartdns.ActionBlock)} {
+	for _, policy := range []SmartDNSPolicy{{}, {ProxyReady: true}, {ProxyReady: true, Match: func(string) (domain.RuleID, bool) { return "", false }}, smartPolicy(t, smartdns.ActionDirect), smartPolicy(t, smartdns.ActionBlock)} {
 		udpPolicy(t, l, policy)
 		send()
 	}
@@ -234,7 +234,7 @@ func TestSmartDNSUDPRealIPAndBlocks(t *testing.T) {
 	peer := netip.AddrPortFrom(localhost, 4567)
 	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{
 		Dial: func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error) {
-			if rule != "proxy" {
+			if rule != "" {
 				t.Errorf("wrong rule %s", rule)
 			}
 			return core.dial(ctx, network, address)
@@ -257,14 +257,14 @@ func TestSmartDNSUDPRealIPAndBlocks(t *testing.T) {
 	for i := range 20 {
 		l.sendUDP(netip.AddrPortFrom(localhost, uint16(5000+i)), realUDP, []byte("drop"))
 	}
-	for _, rule := range []domain.RuleID{"direct", "", "proxy"} {
+	for _, rule := range []domain.RuleID{"direct", "miss", "proxy"} {
 		set(rule, rule != "proxy")
 		l.sendUDP(peer, realUDP, []byte("drop"))
 	}
 	if matches != 23 || blocks != 1 || l.CloseSessions() != 0 {
 		t.Fatalf("matches %d blocks %d", matches, blocks)
 	}
-	set("proxy", true)
+	set("", true)
 	for range 2 {
 		l.sendUDP(peer, realUDP, []byte("ok"))
 		expectUDPReply(t, l, realUDP, peer, "echo:ok")
@@ -294,7 +294,7 @@ func TestSmartDNSUDPBudgetsAndSharedReplies(t *testing.T) {
 	}}
 	a, b := udpBridge(t, new(FlowEvents), opts, nil), udpBridge(t, new(FlowEvents), opts, nil)
 	budget := a.opts.GlobalUDPLimit
-	if budget != b.opts.GlobalUDPLimit || cap(budget) != 512 || len(budget) != 0 {
+	if budget != b.opts.GlobalUDPLimit || cap(budget) != 1024 || len(budget) != 0 {
 		t.Fatal("wrong shared gateway limit")
 	}
 	udpPolicy(t, a, smartPolicy(t, smartdns.ActionProxy))
@@ -330,7 +330,7 @@ func TestSmartDNSUDPBudgetsAndSharedReplies(t *testing.T) {
 	other := netip.AddrPortFrom(localhost.Next(), 2000)
 	a.sendUDP(other, voice, []byte("last"))
 	b.sendUDP(other, voice, []byte("full"))
-	if len(budget) != 512 || pins.Load() != 65 || b.CloseSessions() != 0 {
+	if len(budget) != 1024 || pins.Load() != 65 || b.CloseSessions() != 0 {
 		t.Fatal("gateway budget or pin accounting")
 	}
 	waitClosed(t, started)

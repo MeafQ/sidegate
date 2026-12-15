@@ -26,12 +26,14 @@ type Rule struct {
 	ID      domain.RuleID
 	Action  Action
 	Domains []string // full: and domain: entries from rulelist.
+	Mirror  bool     // Preserve a Direct domain ahead of later IP claims.
 }
 
 type Match struct {
 	RuleID    domain.RuleID
 	RuleIndex uint8
 	Action    Action
+	Mirror    bool
 }
 
 // Matcher is immutable. Only the winning index for each key survives compilation.
@@ -50,7 +52,7 @@ func Compile(rules []Rule) (*Matcher, error) {
 		if r.Action > ActionBlock {
 			return nil, fmt.Errorf("smartdns: invalid action for rule %q", r.ID)
 		}
-		m.rules = append(m.rules, Match{r.ID, uint8(i), r.Action})
+		m.rules = append(m.rules, Match{r.ID, uint8(i), r.Action, r.Mirror})
 		for _, entry := range r.Domains {
 			kind, name, _ := strings.Cut(entry, ":")
 			name = canonical(name)

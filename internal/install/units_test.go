@@ -103,7 +103,7 @@ func TestTheCoreUnitCarriesItsPaths(t *testing.T) {
 // The core is held under a memory ceiling, and the kernel kills it before the gateway's own services.
 func TestTheCoreUnitBoundsItsMemory(t *testing.T) {
 	unit := gateway.CoreUnit(gateway.Options{DataDir: "/data/sidegate", RunDir: "/run/sidegate"})
-	for key, want := range map[string]string{"MemoryHigh": "20%", "MemoryMax": "25%", "OOMScoreAdjust": "500"} {
+	for key, want := range map[string]string{"MemoryHigh": "20%", "MemoryMax": "25%", "OOMScoreAdjust": "500", "LimitNOFILE": "65536"} {
 		if got := unitValues(unit, key); !slices.Equal(got, []string{want}) {
 			t.Errorf("the core unit sets %s to %q, want %q", key, got, want)
 		}

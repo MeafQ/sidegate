@@ -261,7 +261,7 @@ func TestSmartDNSPlanAndTwoGates(t *testing.T) {
 	r.addSmartDNS()
 	r.frame(domain.WANUp, r.probe("de", domain.Succeeded, 10))
 	target := r.targetOf("dns")
-	if target.LocalDomain != "house.test" || !target.Selection.IsBlocked() || target.Passage != (gateway.Passage{}) ||
+	if target.LocalDomain != "house.test" || !target.Selection.IsDirect() || target.Passage != (gateway.Passage{}) ||
 		len(target.Rules) != 2 || target.Rules[1].Selection != domain.Serving(r.ref("de")) || !target.Rules[0].Selection.IsBlocked() || len(target.Rules[0].IPs) != 1 || len(target.Rules[0].Domains) != 1 {
 		t.Fatalf("target %+v", target)
 	}

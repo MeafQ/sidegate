@@ -15,9 +15,12 @@ import (
 // default decisions. Either socket must be sufficient to reject readback.
 func TestSmartDNSReadback(t *testing.T) {
 	p := smartPlan(t)
+	p.Slots[0].DefaultUser = true
+	p.Slots[0].Selection = domain.Serving(testRef("srvA"))
+	p.Slots[0].Rules = append(p.Slots[0].Rules, coreRule{ID: "mirror", Digest: digestOf("06"), Selection: domain.Direct()})
 	s := p.Slots[0]
 	p.Recording = &RecordingSpec{Scope: s.ID}
-	for _, fault := range []string{"none", "missing user", "wrong UUID", "extra user", "wrong route", "direct default", "sniffing", "stale digest"} {
+	for _, fault := range []string{"none", "missing user", "wrong UUID", "extra user", "wrong route", "anonymous TCP", "anonymous UDP", "default UDP", "mirror TCP", "direct default", "sniffing", "stale digest"} {
 		t.Run(fault, func(t *testing.T) {
 			m := p.mode(s)
 			m.sniffs = fault == "sniffing"
@@ -34,7 +37,7 @@ func TestSmartDNSReadback(t *testing.T) {
 			x := &xray{api: fakeCore(t, func(method string, req []byte) ([]byte, string) {
 				switch method {
 				case handlerService + "GetInboundUsers":
-					users := []inboundUser{smartDNSAccount(s.ID, "video"), smartDNSAccount(s.ID, "games")}
+					users := s.users()
 					if bytes.Contains(req, []byte(".udp")) {
 						switch fault {
 						case "missing user":
@@ -53,20 +56,33 @@ func TestSmartDNSReadback(t *testing.T) {
 					return resp, "0"
 				case routingService + "TestRoute":
 					tag := blockTag
-					if bytes.Contains(req, []byte("sd.bridge.video")) {
+					if bytes.Contains(req, []byte(smartDNSEmail(s.ID, "video"))) {
 						tag = first
 						if fault == "wrong route" && bytes.Contains(req, []byte(".tcp")) {
 							tag = second
 						}
-					} else if bytes.Contains(req, []byte("sd.bridge.games")) {
+					} else if bytes.Contains(req, []byte(smartDNSEmail(s.ID, "games"))) {
 						tag = second
+					} else if bytes.Contains(req, []byte(smartDNSEmail(s.ID, "mirror"))) {
+						if fault != "mirror TCP" || !bytes.Contains(req, []byte(".tcp")) {
+							tag = directTag
+						}
+					} else if bytes.Contains(req, []byte(smartDNSEmail(s.ID, ""))) {
+						if fault != "default UDP" || !bytes.Contains(req, []byte(".udp")) {
+							tag = first
+						}
+					} else if fault == "anonymous TCP" && bytes.Contains(req, []byte(".tcp")) ||
+						fault == "anonymous UDP" && bytes.Contains(req, []byte(".udp")) {
+						tag = first
 					}
 					return pbString(nil, 12, tag), "0"
 				case routingService + "GetBalancerInfo":
 					tag := first
 					if bytes.Contains(req, []byte("b.bridge.games")) {
 						tag = second
-					} else if !bytes.Contains(req, []byte("b.bridge.video")) {
+					} else if bytes.Contains(req, []byte("b.bridge.mirror")) {
+						tag = directTag
+					} else if !bytes.Contains(req, []byte("b.bridge.video")) && !bytes.HasSuffix(req, []byte("b.bridge")) {
 						t.Errorf("unexpected balancer %q", req)
 					}
 					return pbBytes(nil, 1, pbBytes(nil, 5, pbString(nil, 2, tag))), "0"
@@ -76,6 +92,9 @@ func TestSmartDNSReadback(t *testing.T) {
 			c := passOn(x)
 			if err := c.slot(t.Context(), p, s, &obs, setOf(obs.outbounds), others{}); err != nil {
 				t.Fatal(err)
+			}
+			if live := obs.Serving[domain.RouteKey{Slot: s.ID}]; fault == "none" && !slices.Equal(live, []string{first}) {
+				t.Fatalf("anonymous probe replaced default readback: %v", live)
 			}
 			if _, applied := obs.Applied[s.ID]; applied != (fault == "none") {
 				t.Fatalf("applied %v, check %v", applied, obs.checks[s.ID])
@@ -98,7 +117,7 @@ func TestSmartDNSHotUsersLive(t *testing.T) {
 	defer x.reads.Wait()
 	c := passOn(x)
 	ctx := t.Context()
-	for i, rules := range [][]coreRule{p.Slots[0].Rules, p.Slots[0].Rules[:3], p.Slots[0].Rules[:1], p.Slots[0].Rules} {
+	for i, rules := range [][]coreRule{p.Slots[0].Rules, p.Slots[0].Rules[:1], nil, p.Slots[0].Rules} {
 		p.Slots[0].Rules = rules
 		p.Recording = nil
 		if i == 1 {
@@ -129,8 +148,7 @@ func TestSmartDNSHotUsersLive(t *testing.T) {
 
 func TestSmartDNSHotUserChanges(t *testing.T) {
 	before, after := smartPlan(t), smartPlan(t)
-	after.Slots[0].Rules[1].Selection = domain.Direct()
-	after.Slots[0].Rules[0].Selection = domain.Serving(testRef("srvA"))
+	after.Slots[0].Rules[0].ID = "native"
 	s := before.Slots[0]
 	tags := listeners(s.ID, s.mode())
 	obs := coreObservation{
@@ -145,8 +163,8 @@ func TestSmartDNSHotUserChanges(t *testing.T) {
 	}
 	rewrite := slices.Index(steps, routingStep)
 	for _, tag := range tags {
-		add := slices.Index(steps, "core add "+tag+" user sd.bridge.native")
-		remove := slices.Index(steps, "core remove "+tag+" user sd.bridge.video")
+		add := slices.Index(steps, "core add "+tag+" user "+smartDNSEmail(s.ID, "native"))
+		remove := slices.Index(steps, "core remove "+tag+" user "+smartDNSEmail(s.ID, "video"))
 		if add < 0 || add >= rewrite || remove <= rewrite {
 			t.Fatalf("expected user add, routing replacement, then removal on %s: %v", tag, steps)
 		}
