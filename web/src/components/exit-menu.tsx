@@ -390,7 +390,7 @@ function ExitOptions({ value, exclude, onlyRoutes, pick, close, groups, servers,
   )
 }
 
-/** Which routes a menu of routes alone offers: DNS routing's. */
+/** Which routes a menu of routes alone offers: Network routing's. */
 type OnlyRoutes = (route: RouteView) => boolean
 
 type ExitMenuProps = {
@@ -544,7 +544,7 @@ function exitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [
   }
 }
 
-/** No route fits DNS routing: what one needs, and the way to make it. */
+/** No route fits Network routing: what one needs, and the way to make it. */
 export function NoRoute({ onFollow }: { onFollow?: () => void }) {
   return (
     <span data-slot="no-route">

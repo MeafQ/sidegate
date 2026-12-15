@@ -1,6 +1,6 @@
 /* A stored slot's lines on its tile: its Exit with a timed switch's end, and its last line, what its default route or its VPN
  * Client says now, or a routed slot's summary that opens its routes. Every kind of slot draws them alike: a VPN Client, the Gateway
- * services exit, a LAN listener and DNS routing.
+ * services exit, a LAN listener and Network routing.
  *
  * Slots: `SlotExit` [ExitMenu][timer]; `SlotState` [state words · fix]; `RoutedState` [rules · else Exit][state] ▾ → [route ›][rule rows].
  * Variant predicate: a VPN Client's trouble takes the last line before its route; a routed slot's line opens its routes.

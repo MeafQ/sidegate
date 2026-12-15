@@ -62,7 +62,7 @@ export const isServerExit = (exit: Exit): exit is ServerExit => exit.kind !== "d
 export const GatewayScope = z.strictObject({ protect: z.boolean(), drive: z.boolean(), access: z.boolean(), talk: z.boolean(), connect: z.boolean() })
 export type GatewayScope = z.infer<typeof GatewayScope>
 
-/** The most LAN places, proxies, forwards and DNS routing together, the gateway holds: apart from UniFi's VPN Clients, whose limit is its own. */
+/** The most LAN places, proxies, forwards and Network routing together, the gateway holds: apart from UniFi's VPN Clients, whose limit is its own. */
 export const MAX_LISTENERS = 32
 
 /** A TCP or UDP port a listener takes or a forward sends to. */
@@ -80,11 +80,11 @@ const ProxyIngress = z.strictObject({ kind: z.literal("proxy"), interface: z.str
 const ForwardIngress = z.strictObject({
   kind: z.literal("forward"), interface: z.string().min(1), address: z.string().min(1), port: Port, allow: Allow, target: z.string().min(1), targetPort: Port, network: ForwardNetwork,
 })
-/** DNS routing on one LAN bridge: its devices' DNS queries are answered by the slot's route. Sidegate assigns its ports. `allow` []
- * takes the whole bridge. */
+/** Network routing on one LAN bridge: its devices' traffic to the domains and IPv4 networks the slot's route matches takes
+ * its exits. Sidegate assigns its ports. `allow` [] takes the whole bridge. */
 const SmartDnsIngress = z.strictObject({ kind: z.literal("smartDns"), interface: z.string().min(1), address: z.string().min(1), allow: Allow })
 /** Where a slot's traffic comes in: a UniFi VPN Client, the gateway's own services (the slot at id `gateway`), a listener on a LAN
- * interface, or a LAN bridge's DNS. */
+ * interface, or Network routing on a LAN bridge. */
 export const Ingress = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("vpnClient") }),
   z.strictObject({ kind: z.literal("gateway"), scope: GatewayScope }),
@@ -101,7 +101,7 @@ export type ListenerIngress = Extract<Ingress, { kind: "proxy" | "forward" }>
 export const ListenerInput = z.discriminatedUnion("kind", [ProxyIngress.extend({ password: z.string().optional() }), ForwardIngress])
 export type ListenerInput = z.infer<typeof ListenerInput>
 
-/** An ingress an edit replaces: a listener's or DNS routing's. */
+/** An ingress an edit replaces: a listener's or Network routing's. */
 export const IngressInput = z.discriminatedUnion("kind", [...ListenerInput.options, SmartDnsIngress])
 export type IngressInput = z.infer<typeof IngressInput>
 
@@ -124,7 +124,7 @@ export const SlotEdit = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("setExit"), exit: Exit, duration: SlotHold }),
   z.strictObject({ kind: z.literal("keep") }),
   z.strictObject({ kind: z.literal("revertNow") }),
-  /** A listener's or DNS routing's settings, replaced whole, of the kind it is. */
+  /** A listener's or Network routing's settings, replaced whole, of the kind it is. */
   z.strictObject({ kind: z.literal("setIngress"), ingress: IngressInput }),
 ])
 export type SlotEdit = z.infer<typeof SlotEdit>
@@ -256,17 +256,18 @@ export type SlotRuleView = z.infer<typeof SlotRuleView>
 export const SlotRevert = z.strictObject({ exit: Exit, at: Time, trial: z.literal(true).optional() })
 export type SlotRevert = z.infer<typeof SlotRevert>
 
-/** The latest check query DNS routing saw over one transport family, from the device at `clientIP`. */
+/** The latest check query Network routing saw over one transport family, from the device at `clientIP`. */
 export const SmartDNSProbe = z.strictObject({ nonce: z.string(), clientIP: z.string(), at: Time })
 export type SmartDNSProbe = z.infer<typeof SmartDNSProbe>
 
-/** How DNS routing stands on its bridge. `dnsReady`: queries are intercepted. `proxyReady`: the core takes what the route proxies.
+/** How Network routing stands on its bridge. `dnsEnabled` and `ipEnabled`: its route matches domains, and IPv4 entries.
+ * `mixedPrecedence`: a Direct domain rule stands above another Exit's IP rule, which wins on an address they share. `dnsReady`: what
+ * its route matches is intercepted, DNS or not. `proxyReady`: the core takes what the route proxies.
  * `ipv6Bridge`: the bridge has IPv6; `ipv6Nat`: the kernel can redirect it; `ipv6Redirect`: it does. `contentFiltering`: UniFi's own
- * DNS filter may answer first. `hasIpRules`: the route has IP entries, which DNS routing ignores. Packets count intercepted DNS
- * connections. */
+ * DNS filter may answer first. Packets count intercepted DNS connections. */
 export const SmartDNSStatus = z.strictObject({
-  bridge: z.string(), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(),
-  contentFiltering: z.boolean(), hasIpRules: z.boolean(), ipv4Packets: Count, ipv6Packets: Count, ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
+  bridge: z.string(), dnsEnabled: z.boolean(), ipEnabled: z.boolean(), mixedPrecedence: z.boolean(), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(),
+  contentFiltering: z.boolean(), ipv4Packets: Count, ipv6Packets: Count, ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
 })
 export type SmartDNSStatus = z.infer<typeof SmartDNSStatus>
 
@@ -291,14 +292,14 @@ export const SlotView = z.strictObject({
   ingress: Ingress,
   /** UniFi's VPN Client of it: a VPN Client's alone. */
   unifi: SlotUnifi.optional(),
-  /** DNS routing's own state: a smartDns slot's alone. */
+  /** Network routing's own state: a smartDns slot's alone. */
   smartDns: SmartDNSStatus.optional(),
   /** What the slot would fall back to, best first. */
   backups: z.array(LineageId),
   /** In the order they match. */
   rules: z.array(SlotRuleView),
 }).refine((slot) => (slot.ingress.kind === "vpnClient") === (slot.unifi !== undefined), { message: "unifi is a VPN Client's alone", path: ["unifi"] })
-  .refine((slot) => (slot.ingress.kind === "smartDns") === (slot.smartDns !== undefined), { message: "smartDns is DNS routing's alone", path: ["smartDns"] })
+  .refine((slot) => (slot.ingress.kind === "smartDns") === (slot.smartDns !== undefined), { message: "smartDns is Network routing's alone", path: ["smartDns"] })
 export type SlotView = z.infer<typeof SlotView>
 
 /** Why a listener isn't taking connections, as its runtime's errorCode says it: its port held by another process, its interface down or
@@ -306,7 +307,7 @@ export type SlotView = z.infer<typeof SlotView>
 export const ListenerFault = z.enum(["port_busy", "interface_down", "listener_failed"])
 export type ListenerFault = z.infer<typeof ListenerFault>
 
-/** Why DNS routing isn't intercepting, as its runtime's errorCode says it beside a listener's faults: its reserved addresses taken,
+/** Why Network routing isn't intercepting, as its runtime's errorCode says it beside a listener's faults: its reserved addresses taken,
  * its redirect or routing not in place, or its address store unusable. */
 export const SmartDNSFault = z.enum(["smart_dns_overlap", "smart_dns_routing", "smart_dns_pool"])
 export type SmartDNSFault = z.infer<typeof SmartDNSFault>
@@ -950,7 +951,8 @@ export const RecordingExit = z.discriminatedUnion("kind", [
 export type RecordingExit = z.infer<typeof RecordingExit>
 /** One connection's destination on one network, from its first new connection since Record. `hits` counts new connections, never
  * samples; `openFlows` is null where open flows can't be told (transparent UDP, or TCP without a kernel sample); `up` and `down` are
- * LAN bytes since the start. A `dns` row is a name DNS routing blocked: its destination is the name alone, with no flow and no bytes. */
+ * LAN bytes since the start. Network routing's Block rows have no bytes: a `tcp` or `udp` one names the address blocked, a `dns` one
+ * the name alone, with no flow. */
 export const RecordingItem = z.strictObject({
   slot: SlotId, clientIP: z.string(), clientName: z.string(), network: z.enum(["tcp", "udp", "dns"]), destination: z.string().min(1), originalDestination: z.string(), protocol: z.string(),
   lastRule: RuleId.nullable(), lastExit: RecordingExit.nullable(), firstSeenAt: Time, lastSeenAt: Time, hits: Count.positive(),
