@@ -108,7 +108,7 @@ func (k *kernel) ensureIPSet(ctx context.Context, m *smartdns.IPMatcher) (ipSetH
 		payload.Write(append(p.AppendTo(payload.AvailableBuffer()), '\n'))
 	}
 	k.ipsetsClean = false
-	if _, err := k.run(ctx, payload.Bytes(), "ipset", "restore", "-!"); err != nil {
+	if _, err := k.runTimeout(ctx, ipsetRestoreTimeout, payload.Bytes(), "ipset", "restore", "-!"); err != nil {
 		return ipSetHeader{}, err
 	}
 	out, err := k.run(ctx, nil, "ipset", "list", "-t", name)
