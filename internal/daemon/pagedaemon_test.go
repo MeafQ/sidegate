@@ -174,6 +174,13 @@ func (h *pageDaemon) reset() {
 	app.control.key.syncer = h.syncer
 	app.control.hostname = "gateway"
 	app.control.lans = []LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24"}}
+	if raw := os.Getenv("PAGE_DAEMON_LANS"); raw != "" {
+		var lans []LANView
+		if err := json.Unmarshal([]byte(raw), &lans); err != nil {
+			h.t.Fatalf("PAGE_DAEMON_LANS: %v", err)
+		}
+		app.control.lans = lans
+	}
 	h.seedUpdates(app)
 	app.dropIn = pageDropIn(h.t)
 	h.seed(app)
