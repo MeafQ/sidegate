@@ -240,6 +240,22 @@ func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation
 	return allocateLAN(in, taken, ordinal)
 }
 
+// reservedListenerPort reports ports owned by Sidegate's loopback core inbounds,
+// WireGuard tunnels, or Smart DNS UDP reject target. Checking in AllocateListener
+// rather than Validate keeps any pre-existing migrated allocation decodable.
+func reservedListenerPort(in Ingress) bool {
+	if in.Port == SmartDNSRejectUDPPort {
+		return true
+	}
+	if in.Port >= 12341 && in.Port <= HostTPROXYPort {
+		return true
+	}
+	if (in.Kind == IngressProxy || in.Network != "tcp") && in.Port >= 51831 && in.Port <= 51830+MaxSlots {
+		return true
+	}
+	return false
+}
+
 // AllocateListener reserves the socket through the deletion acknowledgement.
 // An edit passes every allocation except its own and keeps its ordinal.
 func AllocateListener(in Ingress, taken []Allocation, ordinal uint8) (Allocation, error) {
@@ -250,7 +266,7 @@ func AllocateListener(in Ingress, taken []Allocation, ordinal uint8) (Allocation
 	if err := in.Validate(); err != nil {
 		return Allocation{}, err
 	}
-	if in.Port == SmartDNSRejectUDPPort {
+	if reservedListenerPort(in) {
 		return Allocation{}, ErrListenerBusy
 	}
 	for _, other := range taken {

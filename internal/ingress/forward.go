@@ -55,6 +55,9 @@ func (l *Listener) forwardUDP(b *bridgeBind) {
 				continue
 			}
 			dst = netip.AddrFrom4([4]byte(cm.Dst.To4()))
+			if !b.ownsAddr(dst) {
+				continue
+			}
 		}
 		key := udpKey{bridge: b, peer: from, localDst: dst, target: l.target}
 		l.flows.send(key, nil, buf[:n])

@@ -184,10 +184,26 @@ func (g *gates) retainListeners() []string {
 	return closed
 }
 
-// binds says the plan holds l's slot at gate, on the Ingress l was bound for.
+// sameListenerConfig says a and b can share one live Listener via Sync without
+// closing healthy bridges: only the selected bridge list differs.
+func sameListenerConfig(a, b domain.Ingress) bool {
+	a.Interfaces, b.Interfaces = "", ""
+	return a == b
+}
+
+// binds says the plan holds l's slot at gate, on the listener configuration l was bound for.
 func (p Plan) binds(gate string, l listening) bool {
 	t, ok := p.target(l.slot)
-	return ok && gateName(t.Slot.Allocation) == gate && t.Slot.Allocation.Ingress == l.ingress
+	return ok && gateName(t.Slot.Allocation) == gate && sameListenerConfig(t.Slot.Allocation.Ingress, l.ingress)
+}
+
+func (g *gates) updateIngress(gate string, in domain.Ingress) {
+	g.mu.Lock()
+	if l, held := g.listeners[gate]; held {
+		l.ingress = in
+		g.listeners[gate] = l
+	}
+	g.mu.Unlock()
 }
 
 // retain is a pass's retainListeners.
@@ -286,6 +302,7 @@ func (w *Worker) openListeners(ctx context.Context, planned *Plan, open func(Slo
 		if l := w.gates.lan(gate); l != nil {
 			if planned == w.gates.newest() {
 				l.Sync(bridgeConfigs(t.Bridges))
+				w.gates.updateIngress(gate, t.Slot.Allocation.Ingress)
 			}
 			delete(w.unbound, id)
 			continue

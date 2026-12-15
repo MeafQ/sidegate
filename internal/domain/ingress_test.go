@@ -218,4 +218,22 @@ func TestBridgeSelection(t *testing.T) {
 			t.Errorf("accepted %q", bad)
 		}
 	}
+	for _, port := range []uint16{12341, 12348, HostTPROXYPort, SmartDNSRejectUDPPort} {
+		p := Ingress{Kind: IngressProxy, Interfaces: "br0", Port: port}
+		if err := p.Validate(); err != nil {
+			t.Fatalf("port %d Validate: %v", port, err)
+		}
+		if _, err := AllocateListener(p, nil, 0); !errors.Is(err, ErrListenerBusy) {
+			t.Fatalf("proxy port %d = %v, want ErrListenerBusy", port, err)
+		}
+	}
+	wgTCP := Ingress{Kind: IngressForward, Interfaces: "br0", Port: 51831, Network: "tcp", Target: "svc.example", TargetPort: 80}
+	if _, err := AllocateListener(wgTCP, nil, 0); err != nil {
+		t.Fatalf("TCP forward on WireGuard port: %v", err)
+	}
+	wgUDP := wgTCP
+	wgUDP.Network = "udp"
+	if _, err := AllocateListener(wgUDP, nil, 0); !errors.Is(err, ErrListenerBusy) {
+		t.Fatalf("UDP forward on WireGuard port = %v, want ErrListenerBusy", err)
+	}
 }

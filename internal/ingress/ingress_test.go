@@ -848,3 +848,22 @@ func TestBridgeBindRollbackAndRetry(t *testing.T) {
 		t.Fatal(rows)
 	}
 }
+
+func TestSyncAddsBridgeAndChecksOwnedAddress(t *testing.T) {
+	h := newLoopback().host()
+	in := forwardIngress("tcp,udp")
+	a := testBridge("br20")
+	l, rows, err := new(FlowEvents).open("one", in, []BridgeConfig{a}, domain.Secret{}, newCore().dial, h)
+	if err != nil || len(rows) != 1 || !rows[0].Bound {
+		t.Fatalf("open: %v %v", rows, err)
+	}
+	defer l.Close()
+	added := testBridge("br21")
+	rows = l.Sync([]BridgeConfig{a, added})
+	if len(rows) != 2 || !rows[0].Bound || !rows[1].Bound {
+		t.Fatalf("added bridge via Sync: %v", rows)
+	}
+	if !l.bridges["br21"].ownsAddr(added.Addresses[0]) || l.bridges["br21"].ownsAddr(netip.MustParseAddr("192.168.21.255")) {
+		t.Fatal("ownsAddr failed to distinguish gateway address from broadcast")
+	}
+}

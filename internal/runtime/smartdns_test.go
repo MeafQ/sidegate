@@ -1322,4 +1322,15 @@ func TestSmartDNSDirectOnlyIPRulesAreInert(t *testing.T) {
 	if code != "" || status.IPEnabled || !status.DNSReady || !status.ProxyReady {
 		t.Fatalf("inert bridge status=%+v code=%q, want ready without IPEnabled", status, code)
 	}
+	rawOnly := kernelObs{
+		chains: map[chainRef][]string{
+			rawOutput: {"-A sidegate-output -p udp " + markMatch(flowMark(tgt.Slot.Allocation)) + " -j CT --notrack"},
+		},
+	}
+	if !rawOnly.hasSmartDNS(tgt.Slot.Allocation) {
+		t.Fatal("hasSmartDNS missed slot-level raw OUTPUT notrack rule")
+	}
+	if rawOnly.hasInterception("br20") {
+		t.Fatal("hasInterception must remain bridge-scoped")
+	}
 }

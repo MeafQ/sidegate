@@ -123,15 +123,21 @@ type BridgeStatus struct {
 }
 
 type bridgeBind struct {
-	name      string
-	addresses []netip.Addr
-	link      link
-	networks  atomic.Pointer[[]netip.Prefix]
-	ctx       context.Context
-	cancel    context.CancelFunc
-	tcp       net.Listener
-	udp       *net.UDPConn
-	failed    atomic.Pointer[error]
+	name       string
+	addresses  []netip.Addr
+	localAddrs atomic.Pointer[[]netip.Addr]
+	link       link
+	networks   atomic.Pointer[[]netip.Prefix]
+	ctx        context.Context
+	cancel     context.CancelFunc
+	tcp        net.Listener
+	udp        *net.UDPConn
+	failed     atomic.Pointer[error]
+}
+
+func (b *bridgeBind) ownsAddr(dst netip.Addr) bool {
+	addrs := b.localAddrs.Load()
+	return addrs != nil && slices.Contains(*addrs, dst)
 }
 
 func (b *bridgeBind) stop() {
@@ -216,9 +222,10 @@ func (l *Listener) Sync(bridges []BridgeConfig) []BridgeStatus {
 	}
 	desired := make(map[string]BridgeConfig, len(bridges))
 	for _, cfg := range bridges {
-		if l.in.HasBridge(cfg.Name) {
-			desired[cfg.Name] = cfg
+		if cfg.Name == "" || (l.h.strict && !domain.LANBridge(cfg.Name)) {
+			continue
 		}
+		desired[cfg.Name] = cfg
 	}
 	for name, b := range l.bridges {
 		cfg, ok := desired[name]
@@ -235,7 +242,9 @@ func (l *Listener) Sync(bridges []BridgeConfig) []BridgeStatus {
 			b.ctx, b.cancel = context.WithCancel(context.Background())
 			l.bridges[name] = b
 		}
-		b.addresses = slices.Clone(cfg.Addresses)
+		addrs := slices.Clone(cfg.Addresses)
+		b.addresses = addrs
+		b.localAddrs.Store(&addrs)
 		allow := l.allow
 		if allow == nil {
 			allow = slices.Clone(cfg.Prefixes)

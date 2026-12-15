@@ -235,12 +235,21 @@ func TestIntakeClosesAListenerItsPlanNoLongerBindsAsItWas(t *testing.T) {
 	srv := domain.Serving(testRef("srv"))
 	slot := lanSlot("lan", domain.FirstListenerOrdinal, 1080, "ref1")
 	moved, rekeyed := lanSlot("lan", domain.FirstListenerOrdinal, 1081, "ref1"), lanSlot("lan", domain.FirstListenerOrdinal, 1080, "ref2")
+	widened := slot
+	widened.Allocation.Ingress.Interfaces = "br0,br10"
+	widenedTarget := lanTarget(widened, srv)
+	widenedTarget.Bridges = append(widenedTarget.Bridges, BridgeBinding{
+		Bridge:    "br10",
+		Addresses: []netip.Addr{netip.MustParseAddr("10.0.10.1")},
+		Prefixes:  []netip.Prefix{netip.MustParsePrefix("10.0.10.0/24")},
+	})
 	cases := map[string]struct {
 		slots    []SlotTarget
 		removals []domain.Slot
 		kept     bool
 	}{
 		"the same listener":     {slots: []SlotTarget{lanTarget(slot, srv)}, kept: true},
+		"an added network":      {slots: []SlotTarget{widenedTarget}, kept: true},
 		"a moved port":          {slots: []SlotTarget{lanTarget(moved, srv)}},
 		"a new password":        {slots: []SlotTarget{lanTarget(rekeyed, srv)}},
 		"a removal":             {removals: []domain.Slot{slot}},

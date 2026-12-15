@@ -398,6 +398,10 @@ func (o kernelObs) hasForward6(bridge string) bool {
 }
 
 func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
+	flow := markMatch(flowMark(a))
+	if slices.ContainsFunc(o.chains[rawOutput], func(line string) bool { return strings.Contains(line, flow) }) {
+		return true
+	}
 	return slices.ContainsFunc(a.Ingress.BridgeList(), func(name string) bool {
 		return o.hasInterception(name) || o.hasForward6(name) || slices.Contains(o.rules, smartDNSMarkRule(name))
 	})
