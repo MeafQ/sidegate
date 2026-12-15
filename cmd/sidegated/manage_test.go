@@ -164,7 +164,7 @@ func TestManageMenuNumbersFollowThePage(t *testing.T) {
 func TestSmartDNSMenu(t *testing.T) {
 	s := daemon.SlotView{ID: "dns", Version: 2, Name: "Home", Ingress: daemon.IngressDTO{Kind: "smartDns"},
 		Exit: daemon.ExitDTO{Kind: "route", Route: "current"}}
-	if got := slotLabel(s); got != "Home · Network routing" {
+	if got := slotLabel(s); got != "Home · Network" {
 		t.Fatal(got)
 	}
 	v := managementView{}

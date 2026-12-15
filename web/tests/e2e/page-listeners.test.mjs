@@ -326,8 +326,11 @@ describe("LAN listeners", () => {
     const { page, close } = await openPage("", { width: 320, height: 640, touch: true })
     try {
       await addConnection(page).tap()
-      await page.getByRole("menu").getByText("Full · 32 of 32").waitFor()
-      for (const name of ["Proxy", "Port forward"]) assert.equal(await connectionKind(page, name).isDisabled(), true)
+      for (const name of ["Network", "Proxy", "Port forward"]) {
+        const item = connectionKind(page, name)
+        assert.equal(await item.isDisabled(), true)
+        await item.getByText("Full · 32 of 32").waitFor()
+      }
       await connectionKind(page, /VPN Client/).tap()
       await newSlot(page).waitFor()
       assert.equal(creates().length, 0)
@@ -806,7 +809,7 @@ test("an update keeping Xray warns that the daemon's LAN connections close", asy
   try {
     await page.locator("[data-slot=update-line]").getByRole("button", { name: "Update", exact: true }).click()
     const ask = page.getByRole("alertdialog", { name: "Update to v0.2.0?" })
-    await ask.getByText(/Proxies, port forwards, and Network routing will reconnect/).waitFor()
+    await ask.getByText(/Networks, proxies, and port forwards will reconnect/).waitFor()
     await ask.getByRole("button", { name: "Cancel" }).click()
     assert.equal(requests("POST", "api/update").length, 0)
   } finally {

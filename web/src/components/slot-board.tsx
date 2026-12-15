@@ -10,6 +10,7 @@ import { showTile } from "@/components/nav"
 import { LinkWords, TextLink } from "@/components/card"
 import { EntityIcon } from "@/components/entity"
 import { FaultIcon, Pending, RatingMark } from "@/components/status"
+import { CONNECTION_BADGE } from "@/components/connection-form"
 import { NewGatewayDialog } from "@/components/gateway"
 import { ListenerDialog, type ListenerKind } from "@/components/listener-form"
 import { ListenerTile } from "@/components/listener-tile"
@@ -58,19 +59,19 @@ type Opening = { kind: Exclude<Adding, ListenerKind | "smartDns">; slot: null } 
 
 const headings = {
   gateway: "connections.gateway",
+  smartDns: "connections.smartDnsMany",
   vpnClient: "connections.vpnClients",
   proxy: "connections.proxies",
   forward: "connections.forwards",
-  smartDns: "connections.smartDns",
 } as const
 
 /** Tinted header bar, icon badge, and heading ink per connection category: color stays in the panel header so tile cards rest on neutral ground. */
 const CATEGORY_STYLE = {
-  gateway: { bar: "bg-kind-gateway/[0.08] border-b-kind-gateway/20 dark:bg-kind-gateway/10 dark:border-b-kind-gateway/20", badge: "bg-kind-gateway/15 text-kind-gateway", title: "text-kind-gateway-ink" },
-  proxy: { bar: "bg-kind-proxy/[0.08] border-b-kind-proxy/20 dark:bg-kind-proxy/10 dark:border-b-kind-proxy/20", badge: "bg-kind-proxy/15 text-kind-proxy", title: "text-kind-proxy-ink" },
-  forward: { bar: "bg-kind-forward/[0.08] border-b-kind-forward/20 dark:bg-kind-forward/10 dark:border-b-kind-forward/20", badge: "bg-kind-forward/15 text-kind-forward", title: "text-kind-forward-ink" },
-  vpnClient: { bar: "bg-kind-vpn/[0.08] border-b-kind-vpn/20 dark:bg-kind-vpn/10 dark:border-b-kind-vpn/20", badge: "bg-kind-vpn/15 text-kind-vpn", title: "text-kind-vpn-ink" },
-  smartDns: { bar: "bg-kind-smartdns/[0.08] border-b-kind-smartdns/20 dark:bg-kind-smartdns/10 dark:border-b-kind-smartdns/20", badge: "bg-kind-smartdns/15 text-kind-smartdns", title: "text-kind-smartdns-ink" },
+  gateway: { bar: "bg-kind-gateway/[0.08] border-b-kind-gateway/20 dark:bg-kind-gateway/10 dark:border-b-kind-gateway/20", badge: CONNECTION_BADGE.gateway, title: "text-kind-gateway-ink" },
+  proxy: { bar: "bg-kind-proxy/[0.08] border-b-kind-proxy/20 dark:bg-kind-proxy/10 dark:border-b-kind-proxy/20", badge: CONNECTION_BADGE.proxy, title: "text-kind-proxy-ink" },
+  forward: { bar: "bg-kind-forward/[0.08] border-b-kind-forward/20 dark:bg-kind-forward/10 dark:border-b-kind-forward/20", badge: CONNECTION_BADGE.forward, title: "text-kind-forward-ink" },
+  vpnClient: { bar: "bg-kind-vpn/[0.08] border-b-kind-vpn/20 dark:bg-kind-vpn/10 dark:border-b-kind-vpn/20", badge: CONNECTION_BADGE.vpnClient, title: "text-kind-vpn-ink" },
+  smartDns: { bar: "bg-kind-smartdns/[0.08] border-b-kind-smartdns/20 dark:bg-kind-smartdns/10 dark:border-b-kind-smartdns/20", badge: CONNECTION_BADGE.smartDns, title: "text-kind-smartdns-ink" },
 } as const
 
 /** Horizontal chrome per framed category panel (2px borders + 16px p-2) and inner gap (8px gap-2), used as flex-basis so tiles

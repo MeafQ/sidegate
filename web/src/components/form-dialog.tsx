@@ -33,8 +33,8 @@ export function useDialogDraft(loses: boolean) {
  * before the draft goes, and Discard closes. A Cancel inside that is a `DialogClose` asks the same. Keep editing goes back to the
  * field last in focus, or the first, and the dialog's close to what it opened from, while that is still on the page, unless
  * `givesBack` is off, as for a close onto another page, whose heading takes them. Its description is for a screen reader. */
-export function FormDialog({ title, description, described = false, held, dirty = false, kept = false, givesBack = true, from, onClose, className, children }: {
-  title: string; description: string; held: boolean; dirty?: boolean; givesBack?: boolean; onClose: () => void; className?: string; children: ReactNode
+export function FormDialog({ title, description, described = false, media, held, dirty = false, kept = false, givesBack = true, from, onClose, className, children }: {
+  title: string; description: string; media?: ReactNode; held: boolean; dirty?: boolean; givesBack?: boolean; onClose: () => void; className?: string; children: ReactNode
   /** The control it opened from, where the focus may not be on it, as WebKit leaves a pressed button unfocused. */
   from?: HTMLElement | null
   /** The description stands under the title, as a stored source's name does under Settings, rather than for a screen reader alone. */
@@ -68,7 +68,8 @@ export function FormDialog({ title, description, described = false, held, dirty 
         onFocus={editor.onFocus}
         className={cn("max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl", className)}>
         {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">{t("commit.close")}</span></Button>}
-        <DialogHeader className="wrap-anywhere">
+        <DialogHeader className={cn("wrap-anywhere", media && (described ? "grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-0.5 text-left" : "grid grid-cols-[auto_1fr] items-center gap-x-3 text-left"))}>
+          {media && <div className={cn("flex shrink-0", described && "row-span-2 mt-0.5")}>{media}</div>}
           <DialogTitle className="pr-6">{title}</DialogTitle>
           <DialogDescription className={cn(!described && "sr-only")}>{description}</DialogDescription>
         </DialogHeader>

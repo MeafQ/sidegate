@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { FieldDescription, FieldGroup } from "@/components/ui/field"
 import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, connectionNameError, InterfaceField, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, InterfaceField, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { NAME_REFUSALS } from "@/components/name-edit"
 import { EXIT_REFUSALS } from "@/components/slot-write"
@@ -75,10 +75,10 @@ const settingsForm = (slot: SmartDns): Form<SmartDnsDraft, SlotEdit, SlotView, S
   body: (d) => ({ kind: "setIngress", ingress: ingressOf(d) }),
 })
 
-/** The name a new one is offered on a bridge: UniFi's for its network, or the next free "Network routing N". */
+/** The name a new one is offered on a bridge: UniFi's for its network, or the next free "Network N". */
 function offeredName(view: View, at: HostInterface | undefined): string {
   const network = at?.network?.trim()
-  return network && network.length <= MAX_NAME_LENGTH && !isNameTaken(network, view) ? network : nextSlotName(view.slots, view.vpnClients, "Network routing")
+  return network && network.length <= MAX_NAME_LENGTH && !isNameTaken(network, view) ? network : nextSlotName(view.slots, view.vpnClients, "Network")
 }
 
 /** A new one's dialog, on Direct until an Exit is picked, so a Create alone moves no traffic. It closes as its create lands. */
@@ -148,7 +148,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   const passesIpv6 = slotDefaultExit({ exit }, view.routes).kind !== "direct" || (route?.rules.some((r) => r.domains > 0) ?? false)
 
   return (
-    <FormDialog givesBack={slot !== null} className="scroll-pb-20" title={slot ? t("listener.settingsOf", { name: slot.name }) : t("smartDns.new")}
+    <FormDialog givesBack={slot !== null} className="scroll-pb-20" media={<ConnectionMedia kind="smartDns" />} title={slot ? t("listener.settingsOf", { name: slot.name }) : t("smartDns.new")}
       description={slot ? ingressWords(slot.ingress) : t("smartDns.about")} described held={out && form.sending} dirty={form.dirty} kept={out || form.unheard}
       onClose={() => { form.discard(); onClose() }}>
       <div data-slot="smartdns-form" data-control={(slot ? actions.slot(slot.id) : actions.newSlot).control} className="flex min-w-0 flex-col gap-4">

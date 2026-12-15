@@ -48,8 +48,8 @@ function seedOne(options) {
   seed({ slots: [dns("dns", "Home DNS", options)] })
 }
 
-const newDialog = (page) => page.getByRole("dialog", { name: "New Network routing", exact: true })
-const bridgeOf = (dialog) => dialog.getByRole("combobox", { name: "LAN bridge" })
+const newDialog = (page) => page.getByRole("dialog", { name: "New network", exact: true })
+const bridgeOf = (dialog) => dialog.getByRole("combobox", { name: "Network", exact: true })
 const allowOf = (dialog) => dialog.getByRole("textbox", { name: "Allowed clients" })
 const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim()
 const family = (dialog, name) => dialog.locator(`[data-family=${name}]`)
@@ -82,8 +82,11 @@ describe("Network routing", () => {
     const { page, close } = await open("")
     try {
       await addConnection(page).click()
-      assert.match(await words(connectionKind(page, "Network routing")), /3 bridges free/)
-      await connectionKind(page, "Network routing").click()
+      const menu = page.getByRole("menu")
+      assert.deepEqual(await menu.locator("[data-add]").evaluateAll((els) => els.map((el) => el.getAttribute("data-add"))), ["smartDns", "client", "proxy", "forward", "gateway"])
+      assert.equal(await menu.getByText("LAN", { exact: true }).count(), 0, "no LAN category heading")
+      assert.match(await words(connectionKind(page, "Network")), /3 free/)
+      await connectionKind(page, "Network").click()
       const dialog = newDialog(page)
       await dialog.waitFor()
       const name = dialog.getByRole("textbox", { name: "Name" })
@@ -102,7 +105,7 @@ describe("Network routing", () => {
       assert.equal(await name.inputValue(), "IoT", "the offered name follows the bridge")
       await bridgeOf(dialog).click()
       await page.getByRole("option", { name: /br20/ }).click()
-      assert.equal(await name.inputValue(), "Network routing 1", "a bridge UniFi doesn't name")
+      assert.equal(await name.inputValue(), "Network 1", "a bridge UniFi doesn't name")
       await name.fill("Guests")
       await bridgeOf(dialog).click()
       await page.getByRole("option", { name: /IoT/ }).click()
@@ -118,7 +121,7 @@ describe("Network routing", () => {
       assert.deepEqual(JSON.parse(creates()[0].body), { name: "Guests", exit: on("mixed"), ingress: { kind: "smartDns", interface: "br10", address: "10.0.10.1", allow: ["10.0.10.0/25"] } })
 
       const made = tile(page, "Guests")
-      await board(page).getByRole("heading", { name: "Network routing", exact: true }).waitFor()
+      await board(page).getByRole("heading", { name: "Networks", exact: true }).waitFor()
       assert.equal(await words(made.locator("[data-slot=smartdns-bridge]")), "IoT · br10 · 10.0.10.1")
       assert.equal(await words(made.locator("[data-slot=smartdns-limits]")), "1 allowed")
       assert.equal(await made.locator("[data-slot=smartdns-warning]").count(), 0)
@@ -129,7 +132,7 @@ describe("Network routing", () => {
     seedOne()
     const { page, close } = await open("")
     try {
-      await chooseConnection(page, "Network routing")
+      await chooseConnection(page, "Network")
       const dialog = newDialog(page)
       assert.equal(await words(bridgeOf(dialog)), "IoT · br10 · 10.0.10.1/24", "opens on a free one")
       await bridgeOf(dialog).click()
@@ -141,16 +144,16 @@ describe("Network routing", () => {
       /* Another writer takes the bridge before the page hears of it. */
       daemon.set({ slots: new Map([...daemon.slots().map((s) => [s.id, s]), ["other", dns("other", "Other", { at: IOT })]]) })
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
-      await dialog.getByText(/Bridge already has Network routing|Other already routes this bridge/).waitFor()
+      await dialog.getByText(/Network already routed|Other already routes this network/).waitFor()
       assert.equal(creates()[0].status, 409)
       await page.keyboard.press("Escape")
 
       daemon.set({ slots: new Map([...daemon.slots().map((s) => [s.id, s]), ["last", dns("last", "Last", { at: BARE })]]) })
       await page.reload()
       await addConnection(page).click()
-      const kind = connectionKind(page, "Network routing")
+      const kind = connectionKind(page, "Network")
       assert.equal(await kind.getAttribute("aria-disabled"), "true")
-      assert.match(await words(kind), /Every bridge in use/)
+      assert.match(await words(kind), /All in use/)
       assert.notEqual(await connectionKind(page, "Proxy").getAttribute("aria-disabled"), "true", "the LAN's other places are free")
     } finally { await close() }
   })
@@ -164,7 +167,7 @@ describe("Network routing", () => {
       seed()
       const { page, close } = await open("")
       try {
-        await chooseConnection(page, "Network routing")
+        await chooseConnection(page, "Network")
         const dialog = newDialog(page)
         if (value !== "direct") await pick(page, dialog.getByRole("combobox", { name: "Exit", exact: true }), value)
         assert.equal(await dialog.getByRole("alert").count(), 0)
@@ -184,7 +187,7 @@ describe("Network routing", () => {
     seed()
     const { page, close } = await open("")
     try {
-      await chooseConnection(page, "Network routing")
+      await chooseConnection(page, "Network")
       const dialog = newDialog(page)
       await pick(page, dialog.getByRole("combobox", { name: "Exit", exact: true }), "route:rest")
       await page.route("**/api/slots/*", (r) => r.fulfill({ status: 404, headers: { "Sidegate-Revision": "1" }, json: { kind: "validation", reason: "routeGone", message: "That route is gone." } }))
@@ -416,7 +419,7 @@ describe("Network routing", () => {
     const { page, close } = await open("")
     await page.route("https://*.check.sidegate.internal/**", (r) => r.abort())
     try {
-      await chooseConnection(page, "Network routing")
+      await chooseConnection(page, "Network")
       const dialog = newDialog(page)
       const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
       const allowNote = dialog.locator("[data-slot=ipv6-allow-note]")
@@ -491,7 +494,7 @@ describe("Network routing", () => {
     seedOne({ exit: on("ranges") })
     const { page, close } = await open("", { locale: "ru-RU" })
     try {
-      await page.getByRole("heading", { name: "Сетевая маршрутизация", exact: true }).waitFor()
+      await page.getByRole("heading", { name: "Сети", exact: true }).waitFor()
       await page.locator("[data-slot=smartdns-settings]").click()
       const dialog = page.getByRole("dialog")
       assert.equal(await words(dialog.locator("[data-slot=smartdns-status]")), "Работает · Прокси готов")
@@ -500,13 +503,13 @@ describe("Network routing", () => {
       await dialog.waitFor({ state: "hidden" })
       await page.locator("[data-slot=add-connection]").click()
       const kind = page.locator("[data-add=smartDns]")
-      assert.match(await words(kind), /^Сетевая маршрутизация/)
+      assert.match(await words(kind), /^Сеть\s+2 свободны/)
       await kind.click()
-      await page.getByRole("dialog", { name: "Новая сетевая маршрутизация", exact: true }).waitFor()
+      await page.getByRole("dialog", { name: "Новая сеть", exact: true }).waitFor()
 
       await page.goto(`${daemon.url}traffic`)
       await page.getByRole("button", { name: "Закрыть соединения" }).click()
-      assert.match(await words(page.getByRole("alertdialog")), /1 сетевую маршрутизацию/)
+      assert.match(await words(page.getByRole("alertdialog")), /1 сеть/)
 
       daemon.changeSlot("dns", { exit: AMS, status: "serving" })
       await page.goto(daemon.url)

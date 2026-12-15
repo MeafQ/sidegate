@@ -31,7 +31,8 @@ test("whole categories share rows, preferring the gateway beside VPN clients whe
   assert.deepEqual(rows(3, 0, 0, 2, 1), [["proxy", "forward"]])
   assert.deepEqual(rows(4, 0, 0, 0, 0), [])
   assert.deepEqual(rows(3, 1, 1, 1, 1, 1), [["gateway", "vpnClient"], ["smartDns", "proxy", "forward"]])
-  assert.deepEqual(rows(2, 0, 2, 1, 0, 1), [["vpnClient"], ["smartDns", "proxy"]])
+  assert.deepEqual(rows(3, 0, 2, 0, 0, 2), [["smartDns"], ["vpnClient"]])
+  assert.deepEqual(rows(2, 0, 2, 1, 0, 1), [["smartDns", "proxy"], ["vpnClient"]])
   assert.deepEqual(rows(1, 0, 0, 0, 0, 2), [["smartDns"]])
 })
 

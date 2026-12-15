@@ -5,12 +5,32 @@ import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DraftActions } from "@/components/commit"
+import { EntityIcon } from "@/components/entity"
 import { ExitMenu } from "@/components/exit-menu"
 import type { Read } from "@/components/page"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type ServerView, type View } from "@/lib/schema"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type View } from "@/lib/schema"
 import { interfaceCidr, interfaceKey, isNameTaken, MAX_ALLOW, readAllow } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
+import { cn } from "@/lib/utils"
+
+/** Tinted icon badge classes per connection kind, shared by Dashboard panels and connection dialog headers. */
+export const CONNECTION_BADGE: Record<Ingress["kind"], string> = {
+  gateway: "bg-kind-gateway/15 text-kind-gateway",
+  smartDns: "bg-kind-smartdns/15 text-kind-smartdns",
+  vpnClient: "bg-kind-vpn/15 text-kind-vpn",
+  proxy: "bg-kind-proxy/15 text-kind-proxy",
+  forward: "bg-kind-forward/15 text-kind-forward",
+}
+
+/** Tinted 32px icon tile for a connection dialog's header, matching AlertDialog's DialogMedia. */
+export function ConnectionMedia({ kind }: { kind: Ingress["kind"] }) {
+  return (
+    <span data-slot="dialog-media" data-kind={kind} className={cn("inline-flex size-8 shrink-0 items-center justify-center rounded-lg *:[svg:not([class*='size-'])]:size-4", CONNECTION_BADGE[kind])}>
+      <EntityIcon kind={kind} />
+    </span>
+  )
+}
 
 /** One labelled field of the dialog, with its error under it. */
 export function Labelled({ id, label, error, about, children }: { id: string; label: string; error: string | null; about?: string; children: ReactNode }) {

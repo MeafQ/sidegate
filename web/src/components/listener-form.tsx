@@ -17,7 +17,7 @@ import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, connectionNameError, described, InterfaceField, Labelled, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, described, InterfaceField, Labelled, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { NAME_REFUSALS } from "@/components/name-edit"
 import { startExit } from "@/components/slot-add"
@@ -200,7 +200,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   )
 
   return (
-    <FormDialog givesBack={slot !== null} className="scroll-pb-20" title={title} description={slot ? listenerEndpoint(slot.ingress) : about} described held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={close}>
+    <FormDialog givesBack={slot !== null} className="scroll-pb-20" media={<ConnectionMedia kind={kind} />} title={title} description={slot ? listenerEndpoint(slot.ingress) : about} described held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={close}>
       <div data-slot="listener-form" data-kind={kind} data-control={(slot ? actions.slot(slot.id) : actions.newSlot).control} className="flex min-w-0 flex-col gap-4">
         <FieldGroup className="gap-3">
           {slot === null && (

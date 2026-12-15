@@ -304,7 +304,7 @@ export type Box =
 export type Board = { boxes: Box[]; free: number; used: number; overflow: number }
 
 type Category = Ingress["kind"]
-const categories: Category[] = ["gateway", "vpnClient", "smartDns", "proxy", "forward"]
+const categories: Category[] = ["gateway", "smartDns", "vpnClient", "proxy", "forward"]
 
 /** The categories a tie would rather keep on one row, the most wanted first: any pair of a line will do. */
 const NEIGHBOURS: readonly (readonly [Category, Category])[][] = [[["gateway", "vpnClient"]], [["proxy", "forward"]], [["smartDns", "proxy"], ["smartDns", "forward"]]]
@@ -312,7 +312,7 @@ const NEIGHBOURS: readonly (readonly [Category, Category])[][] = [[["gateway", "
 /** Keep each category intact. A long list takes a full row and wraps within it.
  * With only five categories there are at most 52 ways to group them into rows.
  * Fill earlier rows first. On a tie prefer Gateway with VPN Clients, then both
- * listeners together, then Network routing beside a listener: that keeps short and
+ * listeners together, then Networks beside a listener: that keeps short and
  * tall tiles on their own lines. */
 export function boardRows(columns: number, counts: Record<Category, number>): Category[][] {
   const blocks = categories.filter((kind) => counts[kind] > 0)
@@ -648,10 +648,10 @@ export function switchingTo(slot: Route, groups: Pick<GroupView, "id" | "name" |
 const namesTaken = (slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">) =>
   new Set([...slots.filter((slot) => slot.ingress.kind !== "gateway"), ...clients.foreign].map((client) => client.name.trim().toLowerCase()))
 
-/** What a new slot is called before it is named: a VPN Client, a proxy, a forward or Network routing. It can reach UniFi, so it stays plain. */
-export type NameBase = "Client" | "Proxy" | "Forward" | "Network routing"
+/** What a new slot is called before it is named: a VPN Client, a proxy, a forward or a network. It can reach UniFi, so it stays plain. */
+export type NameBase = "Client" | "Proxy" | "Forward" | "Network"
 
-/** A new slot's name: the lowest "Client N" (or "Proxy N", "Forward N", "Network routing N") no slot or VPN Client on the board has. */
+/** A new slot's name: the lowest "Client N" (or "Proxy N", "Forward N", "Network N") no slot or VPN Client on the board has. */
 export function nextSlotName(slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">, base: NameBase = "Client"): string {
   const taken = namesTaken(slots, clients)
   for (let n = 1; ; n++) if (!taken.has(`${base.toLowerCase()} ${n}`)) return `${base} ${n}`

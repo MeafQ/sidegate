@@ -2,9 +2,9 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { Link } from "react-router"
 import { ChevronDownIcon, PlusIcon } from "lucide-react"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { FieldGroup } from "@/components/ui/field"
-import { ConnectionActions, ConnectionFields, connectionNameError, type ConnectionDialogProps } from "@/components/connection-form"
+import { ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, type ConnectionDialogProps } from "@/components/connection-form"
 import { NAME_REFUSALS } from "@/components/name-edit"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
@@ -65,8 +65,8 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
   const lan = listenerBoard(view.slots)
   const bridges = new Set(view.host.interfaces.map((at) => at.name)).size
   const freeDns = new Set(freeBridges(view.slots, view.host.interfaces).map((at) => at.name)).size
-  const lanId = useId()
   const lanFull = lan.free === 0
+  const fullLan = t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })
   const count = (used: number, of: number) => t("connections.count", { used, limit: of })
   const noKey = trouble === "noKey"
   const aboutClient = noKey ? t("slots.addApiKey")
@@ -84,24 +84,18 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
           if (dialog.current) e.preventDefault()
           dialog.current = false
         }}>
+        <Kind add="smartDns" mark={<EntityIcon kind="smartDns" />} name={t("connections.smartDns")}
+          about={lanFull ? fullLan : bridges === 0 ? t("smartDns.noBridges") : freeDns === 0 ? t("smartDns.bridgesFull") : tp("smartDns.bridgesFree", freeDns)}
+          disabled={lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
         <Kind add="client" mark={<EntityIcon kind="vpnClient" />} name={t("connections.vpnClient")} about={aboutClient}
           disabled={!noKey && (trouble !== null || (known && board.free === 0))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
           onSelect={() => openDialog("client")} />
-        <Kind add="gateway" mark={<EntityIcon kind="gateway" />} name={t("gateway.title")} about={on ? t("gateway.on") : null} disabled={on} onSelect={() => openDialog("gateway")} />
+        {(["proxy", "forward"] as const).map((kind) => (
+          <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={lanFull ? fullLan : null}
+            disabled={lanFull || creating} onSelect={() => openDialog(kind)} />
+        ))}
         <DropdownMenuSeparator />
-        <DropdownMenuGroup aria-labelledby={lanId}>
-          <DropdownMenuLabel id={lanId} className="flex items-center justify-between gap-2">
-            <span>{t("connections.lan")}</span>
-            {lanFull && <span className="tabular-nums">{t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })}</span>}
-          </DropdownMenuLabel>
-          {(["proxy", "forward"] as const).map((kind) => (
-            <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={null}
-              disabled={lanFull || creating} onSelect={() => openDialog(kind)} />
-          ))}
-          <Kind add="smartDns" mark={<EntityIcon kind="smartDns" />} name={t("connections.smartDns")}
-            about={lanFull ? null : bridges === 0 ? t("smartDns.noBridges") : freeDns === 0 ? t("smartDns.bridgesFull") : tp("smartDns.bridgesFree", freeDns)}
-            disabled={lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
-        </DropdownMenuGroup>
+        <Kind add="gateway" mark={<EntityIcon kind="gateway" />} name={t("gateway.title")} about={on ? t("gateway.on") : null} disabled={on} onSelect={() => openDialog("gateway")} />
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -165,7 +159,7 @@ export function NewClientDialog({ view, servers, list, onClose }: ConnectionDial
   if (landed) return null
   const error = invalid ?? (refused && refusalWords(refused))
   return (
-    <FormDialog givesBack={false} title={t("slots.newClient")} description={t("slots.ipv4Only")} described className="scroll-pb-20"
+    <FormDialog givesBack={false} media={<ConnectionMedia kind="vpnClient" />} title={t("slots.newClient")} description={t("slots.ipv4Only")} described className="scroll-pb-20"
       held={creating} dirty={!untouched} kept={kept} onClose={onClose}>
       <div data-control={actions.newSlot.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
         <FieldGroup>

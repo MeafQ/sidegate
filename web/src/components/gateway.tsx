@@ -11,7 +11,7 @@ import { Tip } from "@/components/card"
 import { DialogMedia, Em, rich } from "@/components/manifest"
 import { useView } from "@/lib/queries"
 import { BoxMark, BusyButton, NoAnswerRetry, TickBox } from "@/components/commit"
-import { ConnectionActions, ConnectionExit, type ConnectionDialogProps } from "@/components/connection-form"
+import { ConnectionActions, ConnectionExit, ConnectionMedia, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { Quiet, ToneNote, TONE_TEXT } from "@/components/status"
 import { dismiss, say } from "@/components/toast"
@@ -274,7 +274,7 @@ export function NewGatewayDialog({ view, servers, list, onClose }: ConnectionDia
     write.press({ enabled: true, exit, scope }, { what: t("gateway.title"), precondition: { kind: "create" } })
   }
   return (
-    <FormDialog givesBack={false} title={t("gateway.new")} description={`${siteName(view)} · ${t("gateway.core.desc")}`} described className="scroll-pb-20"
+    <FormDialog givesBack={false} media={<ConnectionMedia kind="gateway" />} title={t("gateway.new")} description={`${siteName(view)} · ${t("gateway.core.desc")}`} described className="scroll-pb-20"
       held={creating} dirty={dirty} kept={creating || noAnswer(write.phase)} onClose={onClose}>
       <div data-control={actions.gateway.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
         <ConnectionExit view={view} servers={servers} list={list} busy={creating} exit={exit} onExit={setExit} exclude={isBlock} />

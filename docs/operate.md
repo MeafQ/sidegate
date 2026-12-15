@@ -5,7 +5,7 @@
 Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-run by default — pass `--yes` to apply.
 
 - [What it changes on the gateway](#what-it-changes-on-the-gateway)
-- [Network routing](#network-routing)
+- [Networks](#networks)
 - [LAN listeners](#lan-listeners)
 - [Verify the installation](#verify-the-installation)
 - [Update](#update)
@@ -26,9 +26,9 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 
 Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. The optional UniFi OS client uses loopback port `12349`. All slots share `ip rule` preferences `98`–`100`, routing table `100`, iptables chains prefixed with `sidegate-`, and (when Network routing uses IP rules) `ipset` sets prefixed with `sg4_`. Network routing with domain rules also guards `198.18.0.0/15` via `ip rule 100` and restores native DNS via `sidegated dns-failopen` in `sidegated.service`'s `ExecStopPost`.
 
-## Network routing
+## Networks
 
-On the **Dashboard**, open **Add connection → Network routing**. Choose a LAN bridge (one per bridge, sharing the 32-slot LAN limit with proxies and port forwards) and any exit — a server, group, source, **All servers**, **Direct**, **Block**, or any split **route**. New slots start on **Direct** (no interception) until you pick an exit.
+On the **Dashboard**, open **Add connection → Network**. Choose a UniFi network (one per bridge, sharing the 32-slot limit with proxies and port forwards) and any exit — a server, group, source, **All servers**, **Direct**, **Block**, or any split **route**. New networks start on **Direct** (no interception) until you pick an exit.
 
 - **Native speed for Direct traffic.** With **Direct** (or unmatched destinations on a Direct-default route, plus explicit Direct IP rules on any route), traffic never enters sidegate or Xray and stays on UniFi with native IPv6, QUIC, and hardware offload.
 - **TCP and UDP.** Routed destinations carry TCP and non-443 UDP through their exit; UDP/443 returns port unreachable so browsers fall back to TCP. **Block** resets TCP, drops UDP silently, and returns `NXDOMAIN` for blocked domains.
@@ -57,7 +57,7 @@ curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1/sidegate/api/state
 
 ## Update
 
-Open **Settings → Updates** (or click the update icon on **Settings**), click **Update**, and confirm. Restarting sidegate closes LAN proxy, port forward, and Network routing relay connections (DNS fails open until the daemon restarts); VPN Client flows stay up when Xray doesn't need a restart.
+Open **Settings → Updates** (or click the update icon on **Settings**), click **Update**, and confirm. Restarting sidegate closes Network, proxy, and port forward relay connections (DNS fails open until the daemon restarts); VPN Client flows stay up when Xray doesn't need a restart.
 
 Only stable releases are offered by default. Enable **Release candidates** in **Settings → Updates** to include `-rc.N` prereleases in both the UI and `sidegate update`. To move from `v0.3.0` to a release candidate, run the candidate's `install.sh` command — it verifies and keeps the bundle, then prints the exact `upgrade --bundle` command to run.
 
@@ -110,7 +110,7 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated && mv sidegated sidegate
 
 VPN Clients, the UniFi OS client, and LAN listeners do not intercept DNS or use FakeDNS (routing profile DNS entries such as `DnsHosts` are ignored). Devices resolve domains through the DNS server configured in UniFi, and domain rules match the hostname a connection asks for while dialing the resolved IP. If your ISP poisons DNS answers, enable UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
 
-**Network routing** works differently: for routes with explicit domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain rules overridden by later IP rules or a non-Direct default), answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. Leaf exits and IP-only routes skip DNS interception.
+**Networks** work differently: for routes with explicit domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain rules overridden by later IP rules or a non-Direct default), answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. Leaf exits and IP-only routes skip DNS interception.
 
 ## CLI & remote management
 
