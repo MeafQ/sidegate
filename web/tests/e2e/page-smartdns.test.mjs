@@ -285,8 +285,8 @@ describe("Network routing", () => {
     try {
       const card = tile(page, "Home DNS")
       const shows = (limits, warning, why) => until(async () => {
-        const said = await limitsOf(card).count() ? await words(limitsOf(card)) : null
-        const warned = await card.locator("[data-slot=smartdns-warning]").count() ? await card.locator("[data-slot=smartdns-warning]").getAttribute("data-warning") : null
+        const said = (await limitsOf(card).allInnerTexts()).map((s) => s.replace(/\s+/g, " ").trim())[0] ?? null
+        const warned = await card.locator("[data-slot=smartdns-warning]").evaluateAll((els) => els[0]?.getAttribute("data-warning") ?? null)
         return said === limits && warned === warning
       }, `${limits} with ${warning}: ${why}`)
       await shows("IPv6 blocked", null, "the whole VLAN's")
