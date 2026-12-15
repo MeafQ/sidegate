@@ -4,7 +4,7 @@
 
 `sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It pairs Xray with native UniFi WireGuard VPN Clients so device and VLAN routing stays in UniFi's Policy Table while the daemon handles health checks, failover, analytics, and the embedded web UI.
 
-A **slot** connects one ingress to an exit. The ingress is a UniFi VPN Client, gateway services, a LAN proxy or a port forward. Its exit can be a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **route** (ordered domain/IPv4/ruleset rules with a default fallback exit).
+A **slot** connects one ingress to an exit. The ingress is a UniFi VPN Client, gateway services, a LAN proxy, a port forward, or a Network routing bridge. Its exit can be a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **route** (ordered domain/IPv4/ruleset rules with a default fallback exit).
 
 ## Data path
 
@@ -46,6 +46,16 @@ Claimed UniFi process (UID or unifi-core GID)
 ### LAN listeners (10–41)
 
 The daemon owns each bridge-bound socket, checks the source network and handles proxy sign-in. It sends each stream or datagram flow to a private per-slot VLESS socket in Xray. The runtime checks the live routing and OUTPUT rules before admitting traffic. Direct uses mark `0x2000` and IPv4. The kernel guards also reject marked traffic to local addresses, LAN bridges and IPv6 destinations. Changing the bind or credentials closes existing sessions. A stopped core cannot carry new dials. The daemon closes its listeners at reconciliation.
+
+### Network routing (10–41)
+
+Shares the 32-slot LAN range (`10`–`41`, at most one per LAN bridge) and accepts any route whose default is **Direct** with at least one domain or IPv4 rule. Unmatched traffic never enters `sidegated` or Xray and stays on UniFi's native forwarding path (including IPv6 and QUIC).
+
+- **Selective FakeIP for domains.** When the route has domain rules, `nat PREROUTING` redirects port-53 UDP/TCP on the bridge to `sidegated` (answering with `IP_PKTINFO` from the arriving address). **Direct** and unmatched names forward to `127.0.0.1:53` with TTL capped at 300 seconds; **Block** returns `NXDOMAIN` and emits a Traffic Recording row; **Proxy** allocates a deterministic address in `198.18.1.0`–`198.19.255.254` backed by a synchronous tmpfs WAL (`/run/sidegate/fakeip.wal`) and returns `NODATA` for `AAAA`/`HTTPS`/`SVCB`/`ANY`. IP-only routes skip DNS interception and the FakeIP range entirely.
+- **Compiled IPv4 sets.** Ordered IPv4 rules flatten via interval subtraction into one digest-named `ipset` (`sg4_<12hex>`) covering **Proxy** and **Block** ranges (excluding private and gateway addresses). Atomic switches happen in `iptables-restore`, which also flushes matching conntrack entries on drift or set change.
+- **Unified transparent TCP/UDP relay.** `mangle PREROUTING` sends matched FakeIP and `sg4_*` TCP and non-443 UDP packets to `sidegated` via `TPROXY` using mark `0x1fc` and a per-bridge `ip rule 99` (`fwmark 0x1fc iif brN lookup 100`), keeping UniFi's `src_valid_mark=1` and `rp_filter=2` bridge sysctls untouched. TCP downloads use `splice(2)`; **Block** resets TCP immediately and drops UDP silently while recording hits. UDP runs `CT --notrack` on both legs and replies through one unbound `SOCK_RAW` `IPPROTO_UDP` send socket per bridge (with a BPF drop-all filter and userspace RFC 768 checksum) so relay flows never contend with gateway UDP ports. Each proxy flow dials Xray's private per-slot Unix socket with a per-rule VLESS user, avoiding Xray UDP full-cone cross-rule mixing. UDP/443 to matched destinations redirects to closed port `53299` and returns `ICMP_PORT_UNREACH` so QUIC falls back to TCP.
+- **Zero-proxy routes.** Direct/Block-only routes omit Xray completely and run inside `sidegated`.
+- **Fail-open DNS, fail-closed data.** `sidegated.service` runs `sidegated dns-failopen` in `ExecStopPost`, removing port-53 redirects and exact client DNS conntrack entries so native DNS resumes immediately on crash or upgrade while `ip rule 100` (`to 198.18.0.0/15 unreachable`) and `sg4_*` stay fail-closed until teardown.
 
 ### Traffic
 
@@ -98,7 +108,7 @@ Changing a source's URL fetches, parses, and validates the new feed first (requi
 
 The default channel reads only stable Latest. Opting in adds the candidate manifest and chooses the higher release. Checks belong to the settings revision that selected the channel. Each launched job keeps its own channel and rechecks the selected version before staging.
 
-Releases live under `/data/sidegate/releases/<id>/` with Xray binaries deduplicated under `cores/<digest>/`, flipped atomically via the `current` symlink. Updates that keep the same Xray digest restart only `sidegated`, preserving Xray-owned flows. LAN listener sessions close on every daemon restart.
+Releases live under `/data/sidegate/releases/<id>/` with Xray binaries deduplicated under `cores/<digest>/`, flipped atomically via the `current` symlink. Updates that keep the same Xray digest restart only `sidegated`, preserving Xray-owned flows. LAN listener and Network routing relay sessions close on every daemon restart while DNS redirects fail open until the daemon comes back.
 
 Clicking **Update** launches a detached `sidegate-update` one-shot systemd job that downloads and checksum-verifies the bundle, writes a rollback snapshot (previous symlink, units, binary, and `state.db`) under `/data/sidegate/rollback/`, and runs the new binary's `upgrade`. If the new daemon or core fails to come up — or power drops mid-switch — `ExecStartPre` runs `rollback/sidegated recover` to restore the previous release.
 
@@ -106,7 +116,7 @@ Clicking **Update** launches a detached `sidegate-update` one-shot systemd job t
 
 | Package | Responsibility |
 | --- | --- |
-| `cmd/sidegated` | CLI entry points (interactive `sidegate` menu, `status`, `check`, `serve`, `close-gates`, `install`, `upgrade`, `update`, `recover`, `uninstall`) |
+| `cmd/sidegated` | CLI entry points (interactive `sidegate` menu, `status`, `check`, `serve`, `close-gates`, `dns-failopen`, `install`, `upgrade`, `update`, `recover`, `uninstall`) |
 | `internal/domain` | Core validated types for servers, sources, groups, slots, routes, and rulesets |
 | `internal/version` | Release tag parsing and ordering for the updater. The publish scripts and browser use the same test cases. |
 | `internal/policy` | WAN state transitions, probe round results and the margins for switching servers |
@@ -116,8 +126,9 @@ Clicking **Update** launches a detached `sidegate-update` one-shot systemd job t
 | `internal/fetch` | HTTPS client with SSRF/redirect guards, size limits, refresh cadence, backoff, and proxied fallback |
 | `internal/catalogue` | Subscription parsing (share links, Xray, sing-box, Clash, SIP008) and server lineage tracking |
 | `internal/rulelist` | Manual and remote ruleset parsing (text, Clash, Surge, sing-box, AdGuard, hosts, `.srs`, `.mrs`, routing profiles) and `.dat` compilation |
-| `internal/ingress` | Bridge-bound HTTP/SOCKS5 and TCP/UDP forwarding sessions |
-| `internal/runtime` | Runtime plan comparison and single-worker reconciliation of Xray config/API, WireGuard links, `iptables`, and `ip rule` |
+| `internal/smartdns` | Selective FakeIP DNS server, synchronous WAL pool, domain matcher, and ordered IPv4 interval compiler |
+| `internal/ingress` | Bridge-bound HTTP/SOCKS5, port-forwarding, and transparent Network routing TCP/UDP relays |
+| `internal/runtime` | Runtime plan comparison and single-worker reconciliation of Xray config/API, WireGuard links, `iptables`, `ipset`, and `ip rule` |
 | `internal/unifi` | UniFi Network API client for sidegate-owned VPN Clients and route deletion guards |
 | `internal/metrics` | Batched `metrics.db` telemetry, rollups, and retention |
 | `internal/daemon` | Single-writer controller (`state.db`), probing and failover policy, HTTP/SSE API, nginx hook, `unifi-core` drop-in, and updater |

@@ -11,6 +11,8 @@ lab/up.sh               # create or start unifi-lab and provision it
 lab/verify-datapath.sh  # rebuild topology, verify TPROXY + WireGuard isolation
 lab/verify-runtime.sh   # reboot VM, let runtime Worker build slots and run checks
 lab/verify-listeners.sh # check live TCP attribution, SOCKS5 TCP/UDP, HTTP and forwards in isolated namespaces
+lab/verify-smartdns.sh  # check Network routing (FakeIP DNS, ipset, TCP splice, raw UDP relay, fail-open, WAL)
+lab/verify-udp-cone.sh  # pin Xray UDP full-cone session-key regression baseline against deployed Xray
 lab/verify-recovery.sh  # test the UniFi OS exit, selective management loss and the five-minute return
 lab/verify-control.sh   # run controller against a real Xray core on stand-in servers
 lab/verify-page.sh      # run sidegated behind nginx + stand-in login and drive Playwright
@@ -44,6 +46,8 @@ Slow checks (run from `web/` or repo root with the Lima VM running):
 | Browser checks on Go daemon | `e2e`, `save`, and `retry` against `internal/daemon` | `npm run test:real` |
 | Fuzz | randomized concurrent-write sequences | `npm run test:fuzz` |
 | Runtime lab | Xray + kernel plumbing on kernel 5.4 | `lab/verify-runtime.sh` |
+| Network routing lab | FakeIP DNS, `ipset`, TCP splice, raw UDP relay, fail-open, WAL on kernel 5.4 | `lab/verify-smartdns.sh` |
+| Xray UDP cone baseline | pinned Xray UDP full-cone routing regression checks | `lab/verify-udp-cone.sh` |
 | Control lab | controller with real Xray core and stand-in servers | `lab/verify-control.sh` |
 | Gateway recovery | compare two paths to one service, trial expiry, daemon restart and group fallback | `lab/verify-recovery.sh` |
 | Page lab | built UI behind real nginx hook + stand-in login | `lab/verify-page.sh` |

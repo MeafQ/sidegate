@@ -57,7 +57,7 @@ Because the installed `sidegated` starts an update and the new bundle's `sidegat
 - **CLI contract:**
   - `version` prints the version and releases URL on two lines.
   - `upgrade --data-dir DIR --bundle FILE --yes --lock-fd 3 --expect RELEASE --restarts-core=yes|no --outcome FILE`, writing `{outcome, message}` (`landed`, `landedWithError`, `refused`, `rolledBack`, `putBackFailed`, `busy`, `moved`, or `planChanged`).
-  - `recover --data-dir DIR --yes`, `settle-update --data-dir DIR`, `serve --data-dir DIR`, `close-gates --run-dir DIR`, and `update --yes`.
+  - `recover --data-dir DIR --yes`, `settle-update --data-dir DIR`, `serve --data-dir DIR`, `close-gates --run-dir DIR`, `dns-failopen`, and `update --yes`.
 - **Systemd units & files.** `sidegated.service`, `sidegate-core.service`, `sidegate-update`; `ExecStartPre`/`ExecStart` recovery wiring; `rollback/` layout (`sidegated`, `record.json`, `state.db`, `answered`, `started`); `update/attempt.json` and `update/<attempt>/outcome.json`; `/data/sidegate` and `/run/sidegate-lifecycle.lock`.
 - **HTTP responses.** `release` in `api/session` and backwards-compatible schemas for `api/session` and `api/update` (older open tabs reject unknown fields or enum values).
-- **Database schemas.** `state.db` is at schema 24, migrated from 21 (v0.3.0) and from 22 and 23 (the v0.4 dev builds), which drops their pairing state; future bumps must include a migration from the previous shipped schema. `metrics.db` moves corrupt or mismatched schema files aside to `metrics.db.bad` and recreates them.
+- **Database schemas.** `state.db` is at schema 25, migrated from 24 (v0.4.0), 21 (v0.3.0), and 22–23 (v0.4 dev builds, dropping pairing state); future bumps must include a migration from the previous shipped schema. `metrics.db` moves corrupt or mismatched schema files aside to `metrics.db.bad` and recreates them.

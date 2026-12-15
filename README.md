@@ -1,7 +1,7 @@
 <div align="center">
   <img src="web/public/favicon.svg" width="60" height="60" alt="sidegate logo" />
   <h1>sidegate</h1>
-  <p><strong>Xray for ARM64 UniFi OS gateways — native WireGuard VPN Clients, LAN proxies, port forwards, and gateway routing.</strong></p>
+  <p><strong>Xray for ARM64 UniFi OS gateways — native WireGuard VPN Clients, direct LAN network routing, proxies, port forwards, and gateway routing.</strong></p>
 
   <p>
     <a href="README.md"><img src="https://img.shields.io/badge/English-7552db?style=for-the-badge" alt="English" /></a>
@@ -47,7 +47,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 
 1. Open `https://<gateway-ip>/sidegate/` and add a UniFi Network API key in **Settings**.
 2. Go to **Add → Source** to import a subscription or paste server links.
-3. On the **Dashboard**, choose **Add connection** to create a **VPN Client**, **Proxy**, **Port forward**, or **UniFi OS** client and pick an exit or route.
+3. On the **Dashboard**, choose **Add connection** to create a **VPN Client**, **Network routing**, **Proxy**, **Port forward**, or **UniFi OS** client and pick an exit or route.
 4. For a VPN Client, send devices or VLANs through it in UniFi's **Policy Table**.
 
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
@@ -63,8 +63,9 @@ Updates are handled in **Settings → Updates**. For manual installs, building f
 Every connection gets its own server, group, source, or split route:
 
 - **VPN Clients** — native UniFi WireGuard clients routed through UniFi's Policy Table (up to 8, shared with UniFi's limit).
+- **Network routing** — transparent domain and IPv4/CIDR split routing (TCP and UDP) directly on a LAN bridge with no Policy Table setup; unmatched traffic stays native on UniFi ([setup and limits](docs/operate.md#network-routing)).
 - **LAN proxies** — HTTP and SOCKS5 (with UDP) listeners on a LAN IP, with optional credentials and allowlists.
-- **Port forwards** — TCP, UDP, or both forwarded from a LAN port to a fixed target (up to 32 proxies and forwards, [setup and limits](docs/operate.md#lan-listeners)).
+- **Port forwards** — TCP, UDP, or both forwarded from a LAN port to a fixed target (up to 32 LAN slots shared across network routing, proxies, and forwards, [setup and limits](docs/operate.md#lan-listeners)).
 - **UniFi OS** — route the gateway itself (UniFi OS, Network, Protect, Drive) with WAN fallback and a [5-minute trial](docs/operate.md#try-an-exit-for-5-minutes).
 
 ---
@@ -146,10 +147,10 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Limitations
 
-- **IPv4 only.** IPv6 traffic from routed devices still goes out over WAN. Rulesets skip IPv6 entries.
-- **No QUIC or ping through a VPN Client.** UDP/443 and ICMP are dropped on VPN Client slots; browsers fall back to TCP.
-- **Direct still passes through Xray.** A **Direct** exit leaves over WAN, but via the gateway's Xray, not around it.
-- **8 VPN Client limit.** Shared with UniFi's built-in cap (including disabled clients). LAN proxies, port forwards (up to 32), and the UniFi OS client don't count toward it.
+- **IPv4 only for routed traffic.** IPv6 traffic from routed devices still goes out over WAN. Rulesets skip IPv6 entries.
+- **No QUIC or ping on routed traffic.** UDP/443 is dropped on VPN Clients and rejected on matched Network routing destinations so browsers fall back to TCP; ICMP is dropped on VPN Clients. Unmatched Direct traffic on Network routing keeps native IPv6, QUIC, and ping.
+- **Direct on VPN Clients still passes through Xray.** A **Direct** exit on a VPN Client leaves over WAN via the gateway's Xray, not around it. Use **Network routing** when unmatched traffic should stay native on UniFi.
+- **8 VPN Client limit.** Shared with UniFi's built-in cap (including disabled clients). Network routing, LAN proxies, port forwards (up to 32 combined), and the UniFi OS client don't count toward it.
 - **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
 
 ---
