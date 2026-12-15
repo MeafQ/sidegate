@@ -132,26 +132,31 @@ func (r Route) Refs() []SliceRef {
 	return out
 }
 
-// SmartDNSCompatible requires a Direct default and at least one domain. IP
-// entries warrant a warning even in a mixed rule. Pass the stored slices for
-// routes that use lists. An unresolved reference establishes neither kind.
-func (r Route) SmartDNSCompatible(lists ...map[SliceRef]Slice) (ok, hasIPRules bool) {
-	hasDomain := false
+// SmartDNSKinds reports the default and the kinds of entries present in the
+// route. An unresolved list reference establishes neither kind.
+func (r Route) SmartDNSKinds(lists ...map[SliceRef]Slice) (directDefault, hasDomains, hasIPs bool) {
 	for _, rule := range r.Rules {
 		for _, entry := range rule.Inline {
 			if strings.HasPrefix(entry, "domain:") || strings.HasPrefix(entry, "full:") {
-				hasDomain = true
+				hasDomains = true
 			} else {
-				hasIPRules = true
+				hasIPs = true
 			}
 		}
 		for _, ref := range rule.Refs {
 			for _, all := range lists {
 				set := all[ref].Entries
-				hasDomain = hasDomain || len(set.Domains) > 0
-				hasIPRules = hasIPRules || len(set.IPs) > 0
+				hasDomains = hasDomains || len(set.Domains) > 0
+				hasIPs = hasIPs || len(set.IPs) > 0
 			}
 		}
 	}
-	return r.Default.Direct() && hasDomain, hasIPRules
+	return r.Default.Direct(), hasDomains, hasIPs
+}
+
+// SmartDNSCompatible requires a Direct default and at least one domain. IP
+// entries warrant a warning even in a mixed rule.
+func (r Route) SmartDNSCompatible(lists ...map[SliceRef]Slice) (ok, hasIPRules bool) {
+	direct, domains, ips := r.SmartDNSKinds(lists...)
+	return direct && domains, ips
 }

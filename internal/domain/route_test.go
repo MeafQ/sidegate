@@ -152,6 +152,38 @@ func TestWhatASliceNames(t *testing.T) {
 	}
 }
 
+func TestSmartDNSKinds(t *testing.T) {
+	domains, ips, empty := ref("a", ""), ref("b", ""), ref("c", "")
+	names := map[SliceRef]Slice{
+		domains: {Entries: EntrySet{Domains: []string{"full:example.net"}}},
+		empty:   {},
+	}
+	networks := map[SliceRef]Slice{ips: {Entries: EntrySet{IPs: []string{"203.0.113.0/24"}}}}
+	for _, c := range []struct {
+		name                 string
+		def                  Exit
+		rules                []RouteRule
+		direct, domains, ips bool
+	}{
+		{"empty route", DirectExit(), nil, true, false, false},
+		{"empty and unresolved", DirectExit(), []RouteRule{{Refs: []SliceRef{empty, ref("missing", "")}}}, true, false, false},
+		{"suffix", DirectExit(), []RouteRule{{Inline: []string{"domain:example.org"}}}, true, true, false},
+		{"host", DirectExit(), []RouteRule{{Inline: []string{"203.0.113.1/32"}}}, true, false, true},
+		{"domain list", DirectExit(), []RouteRule{{Refs: []SliceRef{domains}}}, true, true, false},
+		{"IP list", DirectExit(), []RouteRule{{Refs: []SliceRef{ips}}}, true, false, true},
+		{"mixed rule", DirectExit(), []RouteRule{{Inline: []string{"full:example.org"}, Refs: []SliceRef{ips}}}, true, true, true},
+		{"mixed lists", BlockExit(), []RouteRule{{Refs: []SliceRef{domains}}, {Refs: []SliceRef{ips}}}, false, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := Route{Default: c.def, Rules: c.rules}
+			direct, domains, ips := r.SmartDNSKinds(names, networks)
+			if direct != c.direct || domains != c.domains || ips != c.ips {
+				t.Errorf("got %v, %v, %v, want %v, %v, %v", direct, domains, ips, c.direct, c.domains, c.ips)
+			}
+		})
+	}
+}
+
 func TestSmartDNSCompatible(t *testing.T) {
 	const ip = "203.0.113.1/32"
 	for _, c := range []struct {
