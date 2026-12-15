@@ -39,10 +39,11 @@ type SlotTarget struct {
 	Slot domain.Slot
 	Keys KeyMaterial
 	// Password is a LAN proxy's, which its Allocation's Ingress names by reference. Nothing else has one.
-	Password  domain.Secret
-	Selection domain.Selection
-	Passage   Passage
-	Operation domain.EventID
+	Password    domain.Secret
+	LocalDomain string // Smart DNS forwards the bridge's local suffix to the gateway.
+	Selection   domain.Selection
+	Passage     Passage
+	Operation   domain.EventID
 	// CloseFlows names the default route's operation whose open connections must end, once readback shows
 	// Selection. The controller names it until a report's FlowsClosed shows it spent, whichever move
 	// the slot is on by then, so a move that supersedes one owing a close inherits it.
@@ -1104,7 +1105,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	// One read once the closes have run, when anything since the newest good read keeps a claim from
 	// standing: a relisten, a failed add, another start named, or an answer against a shown slot.
-	if core.readErr == nil && have.readErr == nil && c.view.stale() {
+	rechecked := core.readErr == nil && have.readErr == nil && c.view.stale()
+	if rechecked {
 		core = c.read(ctx, cp)
 		problems = append(problems, core.readErr)
 	}
@@ -1120,7 +1122,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	steps, listenErrs := w.openListeners(ctx, planned, func(t SlotTarget) bool { return gateOf(t).open() }, w.confirm(c, planned, cp, core))
 	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, listenErrs...)
-	problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, false))
+	problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, rechecked))
 	links, err := w.kernel.sample()
 	w.sampled(plan, links)
 	w.verify(plan, c.view)
@@ -1198,7 +1200,7 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
 		if a.IsSmartDNS() {
 			l := w.dns.bound[id]
-			ops := w.dueCloses(id, landed(l != nil && l.verified && v.claim(id) == claimShown, l == nil))
+			ops := w.dueCloses(id, landed(l != nil && l.verified != nil && v.claim(id) == claimShown, l == nil))
 			if len(ops) > 0 {
 				if l != nil {
 					l.relay.CloseSessions()

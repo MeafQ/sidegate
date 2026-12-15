@@ -117,15 +117,14 @@ var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleO
 
 // kernelWant is what the kernel should hold.
 type kernelWant struct {
-	guardDNS   bool // Keep the unreachable route while retired slots' answers can still be cached.
-	ipv6NAT    bool
-	dnsOverlap bool
-	slots      []plumbing
-	retired    []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
-	core       bool         // The core may be running, so its loopback listeners need the owner guard.
-	local      []netip.Addr // The gateway's own addresses, as the last kernel read named them.
-	owners     hostOwners   // Whose connections the host slot takes, when it is planned.
-	blind      bool         // State has gone unread past readBound, so a gate the read missed closes too.
+	guardDNS bool // Keep the unreachable route while retired slots' answers can still be cached.
+	ipv6NAT  bool
+	slots    []plumbing
+	retired  []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
+	core     bool         // The core may be running, so its loopback listeners need the owner guard.
+	local    []netip.Addr // The gateway's own addresses, as the last kernel read named them.
+	owners   hostOwners   // Whose connections the host slot takes, when it is planned.
+	blind    bool         // State has gone unread past readBound, so a gate the read missed closes too.
 }
 
 // hostOwners is whose connections the host slot takes: users by uid, and a group by gid, zero for none.
@@ -149,6 +148,7 @@ type plumbing struct {
 	Allocation domain.Allocation
 	HostKey    domain.Secret
 	Open       bool
+	omitDNS    bool // No interception when the synthetic range has not been cleared for this bridge.
 	Refused    bool // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
 }
 
@@ -186,17 +186,18 @@ const peerKeepalive = "25"
 // kernelSpec is the owned kernel state, rendered from desired plumbing alone.
 // An empty spec owns nothing: no links, chains, jumps, rules, or routes.
 type kernelSpec struct {
-	bridges   map[domain.SlotID]string // Smart DNS slots have a bridge, never a pxa link.
-	core      bool                     // The guard chains hold the core's guards; see kernelWant.
-	host      domain.SlotID            // The host slot, if planned. Its gate is hostRule, not a link.
-	hostUp    bool                     // The host's gate is to be open.
-	links     map[string]link
-	chains    map[chainRef][]string                   // iptables-save lines; absent key = no chain.
-	slotLines map[domain.SlotID]map[chainRef][]string // Each slot's contiguous run in chains.
-	rules     []string                                // `ip rule show` lines at our prefs.
-	routes    []string                                // `ip route show table localTable` lines.
-	retired   []string                                // See kernelWant.
-	blind     bool                                    // See kernelWant.
+	bridges      map[domain.SlotID]string // Smart DNS slots have a bridge, never a pxa link.
+	probeIPv6NAT bool                     // Only whole-bridge DNS redirects are eligible.
+	core         bool                     // The guard chains hold the core's guards; see kernelWant.
+	host         domain.SlotID            // The host slot, if planned. Its gate is hostRule, not a link.
+	hostUp       bool                     // The host's gate is to be open.
+	links        map[string]link
+	chains       map[chainRef][]string                   // iptables-save lines; absent key = no chain.
+	slotLines    map[domain.SlotID]map[chainRef][]string // Each slot's contiguous run in chains.
+	rules        []string                                // `ip rule show` lines at our prefs.
+	routes       []string                                // `ip route show table localTable` lines.
+	retired      []string                                // See kernelWant.
+	blind        bool                                    // See kernelWant.
 }
 
 // kernelObs is what inspection read back. Only owned links are kept; a link is
@@ -249,7 +250,8 @@ func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
 
 type kernel struct {
 	tools
-	transitions dnsTransitions
+	transitions    dnsTransitions
+	missingIPv6NAT bool // A failed targeted probe is retried only on the next pass.
 	// gateLock orders opening a gate against close-gates, the core's stop hook.
 	// An opener confirms the core and sets the link up while holding it, so a
 	// core that dies after the confirmation has a stop hook that runs after the
@@ -313,9 +315,11 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	for _, p := range want.slots {
 		if p.Allocation.IsSmartDNS() {
 			spec.bridges[p.Slot] = p.Allocation.Ingress.Interface
+			spec.probeIPv6NAT = spec.probeIPv6NAT || p.Allocation.Ingress.Allow == ""
+			want.guardDNS = want.guardDNS || !p.omitDNS
 		}
 	}
-	if want.guardDNS || len(spec.bridges) > 0 && !want.dnsOverlap {
+	if want.guardDNS {
 		spec.rules = append(spec.rules, smartDNSGuardRule())
 	}
 	if len(want.slots) == 0 && !want.core {
@@ -350,7 +354,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		a := p.Allocation
 		if a.IsSmartDNS() || a.IsHost() {
 			if a.IsSmartDNS() {
-				if want.dnsOverlap {
+				if p.omitDNS {
 					continue
 				}
 				spec.slotLines[p.Slot] = smartDNSLines(a, p.Open, want.ipv6NAT, mark)

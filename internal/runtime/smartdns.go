@@ -184,10 +184,11 @@ func (d *dnsObservation) inspectFilter(line string) {
 }
 
 func (k *kernel) inspectDNS(ctx context.Context, want kernelSpec, d *dnsObservation, addrs map[string][]netip.Prefix, rules []ipRule) {
-	if !d.ipv6NAT {
+	if want.probeIPv6NAT && !d.ipv6NAT && !k.missingIPv6NAT {
 		// A full save omits an unloaded table. The targeted probe can load it.
 		out, err := k.run(ctx, nil, "ip6tables-save", "-t", "nat")
 		d.ipv6NAT = err == nil && slices.Contains(lines(out), "*nat")
+		k.missingIPv6NAT = !d.ipv6NAT
 	}
 	for _, bridge := range want.bridges {
 		_, foreign := sortRules(rules, map[string]netip.Prefix{bridge: {}}, nil)
@@ -415,12 +416,16 @@ func (d *dnsTransitions) obsolete(n dnsNetworks, e netdiag.ConntrackEntry) bool 
 // or journal. Wait out an orphaned restore before taking the first snapshot.
 // Each exact deletion also takes the xtables lock, without flushing a chain.
 func FailOpenDNS(ctx context.Context) error {
-	lock, err := lockWithin(ctx, "/run/xtables.lock", commandTimeout)
-	if err != nil {
-		return err
+	return failOpenAfterLock(ctx, "/run/xtables.lock", commandTimeout)
+}
+
+func failOpenAfterLock(ctx context.Context, path string, wait time.Duration) error {
+	lock, err := lockWithin(ctx, path, wait)
+	if lock != nil {
+		lock.Close()
 	}
-	lock.Close()
-	return (&kernel{}).failOpenDNS(ctx, nil)
+	// Even after a timeout, each restore gets its own wait for the lock.
+	return errors.Join(err, (&kernel{}).failOpenDNS(ctx, nil))
 }
 
 func (k *kernel) failOpenDNS(ctx context.Context, remove func(string) bool) error {
@@ -515,7 +520,7 @@ type smartBinding struct {
 	ipv6     bool
 	listener *smartdns.Listener
 	relay    smartRelay
-	verified bool
+	verified *SlotTarget // Admission policy, nil while only DNS is serving.
 }
 
 func newSmartRuntime(opts Options) smartRuntime {
@@ -561,12 +566,19 @@ func (w *Worker) bindSmartDNS(t SlotTarget, ipv6 bool) error {
 	if err != nil {
 		return err
 	}
-	listener, err := w.dns.server.Listen(bridge, a.DNSPort, ipv6)
+	// Listen starts answering immediately. Install Proxy and Block first,
+	// with FakeIP connections refused until the core proves this revision.
+	b := &smartBinding{a: a, ipv6: ipv6, relay: relay}
+	if err := w.publishSmartDNS(b, t, unclaimed); err != nil {
+		return errors.Join(err, relay.Close())
+	}
+	b.listener, err = w.dns.server.Listen(bridge, a.DNSPort, ipv6)
 	if err != nil {
+		w.dns.server.SetPolicy(bridge, smartdns.Policy{})
 		return errors.Join(err, relay.Close())
 	}
 	w.dns.probes.Store(bridge, &bridgeProbes{})
-	w.dns.bound[id] = &smartBinding{a: a, ipv6: ipv6, listener: listener, relay: relay}
+	w.dns.bound[id] = b
 	// Activity copies this registry under the gate lock. Only the daemon's
 	// DNS teardown may remove the relay, even while the core is stopped.
 	g := w.gates
@@ -627,11 +639,15 @@ func (b *smartBinding) alive() bool {
 	return b != nil && b.listener.Alive() && b.relay.Alive()
 }
 
-func (o kernelObs) dnsError(bridge string) string {
+func (o kernelObs) dnsError(bridge string, b *smartBinding) string {
 	switch {
 	case o.dns.overlap:
 		return ErrorCodeSmartDNSOverlap
-	case o.readErr != nil || o.dns.err != nil || o.dns.conflict[bridge] || len(o.foreignRoutes) > 0:
+	case o.readErr != nil || o.dns.conflict[bridge] || len(o.foreignRoutes) > 0:
+		return ErrorCodeSmartDNSRouting
+	case o.dns.err != nil && (b == nil || !b.plumbed(o)):
+		// A failed overlap check can maintain a previously checked redirect
+		// only while that binding's complete rules are still in place.
 		return ErrorCodeSmartDNSRouting
 	}
 	return ""
@@ -647,12 +663,12 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 		// Uninstall retires the guard only once interception is gone.
 		want.guardDNS = slices.Contains(have.rules, smartDNSGuardRule()) && (len(have.chains[natPrerouting]) > 0 || len(have.chains[natPrerouting6]) > 0)
 	}
-	want.dnsOverlap = have.dns.overlap || have.dns.err != nil
 	for i, p := range want.slots {
 		if !p.Allocation.IsSmartDNS() {
 			continue
 		}
 		want.slots[i].Open = false
+		want.slots[i].omitDNS = have.dns.overlap || have.dns.err != nil
 		b := w.dns.bound[p.Slot]
 		if b == nil || b.a != p.Allocation || b.ipv6 != (want.ipv6NAT && p.Allocation.Ingress.Allow == "") || !b.alive() {
 			continue
@@ -662,9 +678,10 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 			continue
 		}
 		target, planned := latest.target(p.Slot)
-		if !planned || target.Slot.Allocation != b.a || !have.smartRouting() || have.dnsError(b.a.Ingress.Interface) != "" {
+		if !planned || target.Slot.Allocation != b.a || !have.smartRouting() || have.dnsError(b.a.Ingress.Interface, b) != "" {
 			continue
 		}
+		want.slots[i].omitDNS = false
 		// Only prepareSmartDNS may activate a redirect. Other passes must
 		// first see that this binding's complete rules are already active.
 		want.slots[i].Open = opening || b.plumbed(have)
@@ -690,20 +707,20 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 		s.IPv4Probe, s.IPv6Probe = probes.v4, probes.v6
 		probes.mu.Unlock()
 	}
-	if code := have.dnsError(bridge); code != "" {
+	b := w.dns.bound[id]
+	if code := have.dnsError(bridge, b); code != "" {
 		return s, code
 	}
 	if code := w.dns.failed[id]; code != "" {
 		return s, code
 	}
-	b := w.dns.bound[id]
 	if !b.alive() || b.a != a {
 		return s, ErrorCodeListenerFailed
 	}
 	if !have.smartRouting() || !b.plumbed(have) {
 		return s, ErrorCodeSmartDNSRouting
 	}
-	s.DNSReady, s.ProxyReady, s.IPv6Redirect = true, b.verified, b.ipv6
+	s.DNSReady, s.ProxyReady, s.IPv6Redirect = true, b.verified != nil, b.ipv6
 	return s, ""
 }
 
@@ -712,6 +729,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 // host routing and the core's guards remain with the normal pass.
 func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report, want kernelWant, spec kernelSpec) (kernelObs, error) {
 	d, k := &w.dns, w.kernel
+	k.missingIPv6NAT = false
 	have := k.observe(ctx, spec)
 	if have.readErr != nil {
 		return have, have.readErr
@@ -730,7 +748,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 	for id, b := range d.bound {
 		t, ok := plan.target(id)
 		in := b.a.Ingress
-		if ok && b.a == t.Slot.Allocation && b.ipv6 == (in.Allow == "" && have.dns.ipv6NAT) && b.alive() && have.dnsError(in.Interface) == "" {
+		if ok && b.a == t.Slot.Allocation && b.ipv6 == (in.Allow == "" && have.dns.ipv6NAT) && b.alive() && have.dnsError(in.Interface, b) == "" {
 			retain[in.Interface] = true
 		}
 	}
@@ -757,7 +775,7 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 		if !a.IsSmartDNS() || d.bound[id] != nil {
 			continue
 		}
-		if code := have.dnsError(a.Ingress.Interface); code != "" {
+		if code := have.dnsError(a.Ingress.Interface, nil); code != "" {
 			d.failed[id] = code
 			continue
 		}
@@ -867,21 +885,31 @@ func (t SlotTarget) smartApplied(s slotShown) slotShown {
 }
 
 func (b *smartBinding) suspend() {
-	if b.verified {
-		b.verified = false
+	if b.verified != nil {
+		b.verified = nil
 		_ = b.relay.SetPolicy(ingress.SmartDNSPolicy{ProxyReady: false})
 	}
+}
+
+// Only this bridge's ordered rules and routing intent govern admission. A
+// generation, operation acknowledgment or change to a sibling does not.
+func (t SlotTarget) currentSmartDNS(plan *Plan) bool {
+	if plan == nil {
+		return false
+	}
+	next, ok := plan.target(t.Slot.ID)
+	return ok && next.Slot.Allocation == t.Slot.Allocation && next.LocalDomain == t.LocalDomain &&
+		next.Selection == t.Selection && next.Passage == t.Passage &&
+		slices.EqualFunc(t.Rules, next.Rules, func(a, b RuleTarget) bool {
+			return a.ID == b.ID && a.ListDigest == b.ListDigest && a.Selection == b.Selection && a.Passage == b.Passage
+		})
 }
 
 // A claim must cover this exact ordered revision and the fixed blackhole
 // default. A pending server's temporary blackhole does not verify a new
 // Proxy rule. An intentionally down exit still synthesizes A records.
-func verifiedSmartDNS(t SlotTarget, cp corePlan, v *view) bool {
+func verifiedSmartDNS(t SlotTarget, cp corePlan, s slotShown) bool {
 	id := t.Slot.ID
-	if v.claim(id) != claimShown || !v.read.Running {
-		return false
-	}
-	s := v.read.Applied[id]
 	for _, slot := range cp.Slots {
 		if slot.ID != id || !slot.SmartDNS {
 			continue
@@ -901,31 +929,18 @@ func verifiedSmartDNS(t SlotTarget, cp corePlan, v *view) bool {
 	return false
 }
 
-// Gate two never tears a listener down. Leave the last verified DNS matcher
-// published throughout outages. Publish admission first so a new A answer
-// can't get ahead of the corresponding VLESS user.
-func (w *Worker) syncSmartDNS(plan *Plan, cp corePlan, v *view, readErr error, publish bool) error {
-	var errs []error
-	for id, b := range w.dns.bound {
-		t, ok := plan.target(id)
-		if !ok || b.a != t.Slot.Allocation || readErr != nil || !verifiedSmartDNS(t, cp, v) || plan != w.gates.newest() {
-			b.suspend()
-			continue
-		}
-		if !publish {
-			continue
-		}
-		matcher, err := w.dns.matcher(t)
-		if err != nil {
-			b.suspend()
-			errs = append(errs, err)
-			continue
-		}
-		shown := v.read.Applied[id]
-		allow := b.a.Ingress.Allow
-		match := func(name string) (domain.RuleID, bool) {
+// Publish admission first so a new A answer cannot get ahead of its VLESS
+// user. Only a fresh binding starts with an unclaimed core.
+func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown) error {
+	matcher, err := w.dns.matcher(t)
+	if err != nil {
+		return err
+	}
+	policy := ingress.SmartDNSPolicy{Allow: b.a.Ingress.Allow, ProxyReady: shown.routes != nil}
+	if policy.ProxyReady {
+		policy.Match = func(name string) (domain.RuleID, bool) {
 			hit, ok := matcher.Match(name)
-			if !ok || hit.Action != smartdns.ActionProxy || w.gates.newest() != plan {
+			if !ok || hit.Action != smartdns.ActionProxy || !t.currentSmartDNS(w.gates.newest()) {
 				return "", false
 			}
 			sel := shown.routes[hit.RuleID]
@@ -934,13 +949,47 @@ func (w *Worker) syncSmartDNS(plan *Plan, cp corePlan, v *view, readErr error, p
 			path := route{selection: r.Selection, passage: r.Passage}
 			return hit.RuleID, serving && !path.forbids(time.Now(), sel)
 		}
-		if err := b.relay.SetPolicy(ingress.SmartDNSPolicy{ProxyReady: true, Allow: allow, Match: match}); err != nil {
+	}
+	if err := b.relay.SetPolicy(policy); err != nil {
+		return err
+	}
+	w.dns.server.SetPolicy(b.a.Ingress.Interface, smartdns.Policy{Slot: t.Slot.ID, Matcher: matcher, LocalDomain: t.LocalDomain})
+	if policy.ProxyReady {
+		b.verified = &t
+	}
+	return nil
+}
+
+// Gate two never tears a listener down. Keep the current DNS matcher during
+// outages and live edits until the replacement revision reads back.
+func (w *Worker) syncSmartDNS(plan *Plan, cp corePlan, v *view, readErr error, publish bool) error {
+	var errs []error
+	for id, b := range w.dns.bound {
+		t, ok := plan.target(id)
+		if !ok || b.a != t.Slot.Allocation || !t.currentSmartDNS(w.gates.newest()) {
 			b.suspend()
-			errs = append(errs, err)
 			continue
 		}
-		w.dns.server.SetPolicy(b.a.Ingress.Interface, smartdns.Policy{Slot: id, Matcher: matcher})
-		b.verified = true
+		if readErr != nil {
+			// An incomplete read cannot open a gate. A previous proof survives
+			// only within readBound and until a write, contrary answer or restart.
+			if b.verified != nil && (time.Since(w.coreRead.at) >= readBound || !b.verified.currentSmartDNS(plan) ||
+				!verifiedSmartDNS(t, cp, w.gates.vouches(id))) {
+				b.suspend()
+			}
+			continue
+		}
+		if v.claim(id) != claimShown || !v.read.Running || !verifiedSmartDNS(t, cp, v.read.Applied[id]) {
+			b.suspend()
+			continue
+		}
+		if !publish {
+			continue
+		}
+		if err := w.publishSmartDNS(b, t, v.read.Applied[id]); err != nil {
+			b.suspend()
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }

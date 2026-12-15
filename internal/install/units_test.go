@@ -158,7 +158,7 @@ func TestDaemonDNSFailOpen(t *testing.T) {
 			!strings.HasPrefix(unitValues(unit, "ExecStopPost")[0], "-:") {
 			t.Errorf("daemon stops with %q, want %q as a best effort literal command", got, want)
 		}
-		if got := unitValues(unit, "LimitNOFILE"); !slices.Equal(got, []string{"32768"}) {
+		if got := unitValues(unit, "LimitNOFILE"); !slices.Equal(got, []string{"65536:524288"}) {
 			t.Errorf("LimitNOFILE = %q", got)
 		}
 	}

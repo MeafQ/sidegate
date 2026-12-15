@@ -16,21 +16,16 @@ import (
 
 func (p *Pool) tempPrefix() string { return "." + filepath.Base(p.path) + "." }
 
-func (p *Pool) removeCompactionTemps() error {
+// Only the journal is authoritative. A leftover temp must not prevent replay.
+func (p *Pool) removeCompactionTemps() {
 	dir := filepath.Dir(p.path)
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
+	entries, _ := os.ReadDir(dir)
 	prefix := p.tempPrefix()
 	for _, entry := range entries {
 		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), prefix) {
-			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
 		}
 	}
-	return nil
 }
 
 // Each line is offset, deadline in Unix nanoseconds, name, and CRC32. An empty
@@ -86,9 +81,7 @@ func (p *Pool) restore(line []byte, now time.Time) bool {
 }
 
 func (p *Pool) replay() error {
-	if err := p.removeCompactionTemps(); err != nil {
-		return err
-	}
+	p.removeCompactionTemps()
 	r := bufio.NewReader(p.wal)
 	now := p.now()
 	dirty, oversized := false, false
