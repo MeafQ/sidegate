@@ -643,6 +643,16 @@ type scopeWire struct {
 	Connect bool `json:"connect"`
 }
 
+type smartDNSWire struct {
+	Kind       string `json:"kind"`
+	Ordinal    uint8  `json:"ordinal"`
+	Interface  string `json:"interface"`
+	Address    string `json:"address"`
+	DNSPort    uint16 `json:"dnsPort"`
+	TPROXYPort uint16 `json:"tproxyPort"`
+	Allow      string `json:"allow,omitempty"`
+}
+
 // listenerWire is a LAN listener's allocation: its ordinal and its socket. A proxy leaves the forward's
 // fields out and a forward the proxy's, as domain.Ingress.Validate requires. Password is the secret's
 // reference, never the password.
@@ -672,12 +682,21 @@ func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, erro
 	if !a.IsHost() && scope != (domain.HostScope{}) {
 		return nil, fmt.Errorf("a %s allocation takes no host scope", in.Kind)
 	}
+	if !a.IsSmartDNS() && a.DNSPort != 0 {
+		return nil, fmt.Errorf("a %s allocation takes no DNS port", in.Kind)
+	}
 	switch {
 	case a.IsVPNClient():
 		if a.Ordinal < 1 || a.Ordinal > domain.MaxSlots || !a.Tunnel.IsValid() || a.Tunnel.Masked() != a.Tunnel {
 			return nil, fmt.Errorf("a VPN Client's allocation has ordinal 1 to %d and a tunnel network: %d %s", domain.MaxSlots, a.Ordinal, a.Tunnel)
 		}
 		return json.Marshal(vpnClientWire{in.Kind.String(), a.Ordinal, a.Tunnel.String(), a.PeerListenPort, a.TPROXYPort, a.Keys, a.NetworkID, a.Unrouted})
+	case a.IsSmartDNS():
+		expected, err := domain.AllocateSmartDNS(nil, in, a.Ordinal)
+		if err != nil || a != expected {
+			return nil, fmt.Errorf("invalid Smart DNS allocation on ordinal %d", a.Ordinal)
+		}
+		return json.Marshal(smartDNSWire{in.Kind.String(), a.Ordinal, in.Interface, in.Address.String(), a.DNSPort, a.TPROXYPort, in.Allow})
 	case a.IsHost():
 		if a != domain.HostAllocation() {
 			return nil, fmt.Errorf("the host slot's allocation is fixed, not %+v", a)
@@ -693,7 +712,7 @@ func encodeAllocation(a domain.Allocation, scope domain.HostScope) ([]byte, erro
 
 // ingressKind is the kind whose wire name is name.
 func ingressKind(name string) (domain.IngressKind, bool) {
-	for _, k := range []domain.IngressKind{domain.IngressVPNClient, domain.IngressGateway, domain.IngressProxy, domain.IngressForward} {
+	for _, k := range []domain.IngressKind{domain.IngressVPNClient, domain.IngressGateway, domain.IngressProxy, domain.IngressForward, domain.IngressSmartDNS} {
 		if k.String() == name {
 			return k, true
 		}
@@ -734,6 +753,17 @@ func decodeAllocation(data []byte) (domain.Allocation, domain.HostScope, error) 
 			return domain.Allocation{}, domain.HostScope{}, err
 		}
 		a, scope = domain.HostAllocation(), domain.HostScope(w.Scope)
+	case domain.IngressSmartDNS:
+		var w smartDNSWire
+		if err := json.Unmarshal(data, &w); err != nil {
+			return domain.Allocation{}, domain.HostScope{}, err
+		}
+		address, err := netip.ParseAddr(w.Address)
+		if err != nil {
+			return domain.Allocation{}, domain.HostScope{}, err
+		}
+		a = domain.Allocation{Ordinal: w.Ordinal, DNSPort: w.DNSPort, TPROXYPort: w.TPROXYPort,
+			Ingress: domain.Ingress{Kind: kind, Interface: w.Interface, Address: address, Allow: w.Allow}}
 	default:
 		var w listenerWire
 		if err := json.Unmarshal(data, &w); err != nil {

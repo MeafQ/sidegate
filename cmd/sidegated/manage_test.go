@@ -156,3 +156,32 @@ func TestManageMenuNumbersFollowThePage(t *testing.T) {
 		}
 	}
 }
+
+func TestSmartDNSMenuAndStatus(t *testing.T) {
+	s := daemon.SlotView{ID: "dns", Version: 2, Name: "Home", Ingress: daemon.IngressDTO{Kind: "smartDns"},
+		Exit: daemon.ExitDTO{Kind: "route", Route: "current"}, SmartDNS: &daemon.SmartDNSDTO{Bridge: "br10", DNSReady: true}}
+	v := managementView{}
+	v.Slots = []daemon.SlotView{s}
+	mixed := []daemon.RouteRuleView{{IPs: 1}, {Domains: 2}}
+	direct := daemon.ExitDTO{Kind: "direct"}
+	v.Routes = []daemon.RouteView{
+		{ID: "current", Name: "Current", Default: direct, Rules: mixed},
+		{ID: "ips", Name: "IPs", Default: direct, Rules: mixed[:1]},
+		{ID: "blocked", Name: "Blocked", Default: daemon.ExitDTO{Kind: "block"}, Rules: mixed},
+		{ID: "ok", Revision: 7, Name: "Mixed", Default: direct, Rules: mixed},
+	}
+	if got := slotLabel(s); got != "Home · Smart DNS" {
+		t.Fatal(got)
+	}
+	for _, servers := range []bool{false, true} {
+		rows := v.connection(s, servers).rows
+		if len(rows) != 1 || rows[0].edit.Kind != "setExit" || rows[0].edit.Exit.Route != "ok" || rows[0].targetRevision != 7 {
+			t.Fatalf("choices %+v", rows)
+		}
+	}
+	var out strings.Builder
+	printStatus(&out, v.View)
+	if !strings.Contains(out.String(), "smartDns br10 dns=ready proxy=down") {
+		t.Fatal(out.String())
+	}
+}

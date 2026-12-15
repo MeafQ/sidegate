@@ -108,11 +108,6 @@ func (cmd PutRoute) perform(c *controller, s *stage) error {
 	if err != nil {
 		return routeRefused(err)
 	}
-	if !exists || current.Default != route.Default {
-		if err := admitLeafExit(route.Default, c.world, c.state.sources); err != nil {
-			return err
-		}
-	}
 	loaded, err := c.admitRules(current, exists, route.Rules, cmd.Reads, s.now)
 	if err != nil {
 		return err
@@ -122,6 +117,14 @@ func (cmd PutRoute) perform(c *controller, s *stage) error {
 	nextRoutes[cmd.ID] = route
 	all := maps.Clone(c.state.slices)
 	maps.Copy(all, loaded)
+	if !c.smartDNSRoutesOK(nextRoutes, all) {
+		return smartDNSRouteRefusal()
+	}
+	if !exists || current.Default != route.Default {
+		if err := admitLeafExit(route.Default, c.world, c.state.sources); err != nil {
+			return err
+		}
+	}
 	for i, rule := range route.Rules {
 		if c.matcher.matches(rule, all).Empty() {
 			return &CommandError{Kind: KindValidation, Reason: RefusedSliceEmpty, Message: "That rule matches nothing yet.", Rule: &RuleFault{Index: i}}

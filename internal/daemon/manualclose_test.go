@@ -39,7 +39,7 @@ func (f *recordingRig) closeRequest(slot, body, csrf, media string, status int, 
 
 func TestCloseFlowsHTTP(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
-		f.app.view.Store(&View{Slots: []SlotView{{ID: "vpn"}, {ID: "lan"}, {ID: hostSlotID}}})
+		f.app.view.Store(&View{Slots: []SlotView{{ID: "vpn"}, {ID: "lan"}, {ID: "dns", Ingress: IngressDTO{Kind: "smartDns"}, SmartDNS: &SmartDNSDTO{Bridge: "br10"}}, {ID: hostSlotID}}})
 		client := netip.MustParseAddr("192.168.1.20")
 		const target = `{"clientIP":"192.168.1.20"}`
 		active := f.view("/start", "{}")
@@ -54,6 +54,8 @@ func TestCloseFlowsHTTP(t *testing.T) {
 			{"vpn", "{}", netip.Addr{}, gateway.CloseFlowsReport{UDPReset: true}},
 			{"lan", target, client, gateway.CloseFlowsReport{TCPSupported: true, LANClosed: 1}},
 			{"lan", "{ }", netip.Addr{}, gateway.CloseFlowsReport{TCPSupported: true, LANClosed: 4}},
+			{"dns", target, client, gateway.CloseFlowsReport{TCPSupported: true, LANClosed: 1}},
+			{"dns", "{}", netip.Addr{}, gateway.CloseFlowsReport{TCPSupported: true, LANClosed: 3}},
 			{hostSlotID, "{}", netip.Addr{}, gateway.CloseFlowsReport{TCPClosed: 2, TCPSupported: true, UDPReset: true}},
 		} {
 			f.closeFlows = func(ctx context.Context, slot domain.SlotID, ip netip.Addr) (gateway.CloseFlowsReport, error) {

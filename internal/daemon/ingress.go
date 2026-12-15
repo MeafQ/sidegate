@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"sidegate/internal/domain"
+	gateway "sidegate/internal/runtime"
 )
 
 // HostView describes the gateway even when none of its own services use a slot.
@@ -25,12 +28,86 @@ type HostView struct {
 }
 
 type LANView struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
-	Prefix  string `json:"prefix"`
+	Name        string `json:"name"`
+	Address     string `json:"address"`
+	Prefix      string `json:"prefix"`
+	IPv6        bool   `json:"ipv6"`
+	LocalDomain string `json:"localDomain,omitempty"`
+}
+
+// UniFi's per-bridge suffixes are optional. A missing or unreadable
+// dnsmasq fragment must never hide an interface.
+func localDomains(dir string) map[string]string {
+	out := map[string]string{}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.conf"))
+	for _, path := range files {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(string(body)) {
+			value, ok := strings.CutPrefix(strings.TrimSpace(line), "domain=")
+			if !ok {
+				continue
+			}
+			name, bridge, _ := strings.Cut(value, ",")
+			if name != "" && domain.LANBridge(bridge) {
+				out[bridge] = name
+			}
+		}
+	}
+	return out
+}
+
+func bridgeLAN(name, suffix string, addresses []net.Addr) []LANView {
+	var out []LANView
+	var ipv6 bool
+	for _, address := range addresses {
+		p, err := netip.ParsePrefix(address.String())
+		if err != nil || !p.Addr().IsGlobalUnicast() {
+			continue
+		}
+		if p.Addr().Is6() && !p.Addr().IsLinkLocalUnicast() {
+			ipv6 = true
+		}
+		if p.Addr().Is4() {
+			out = append(out, LANView{Name: name, Address: p.Addr().String(), Prefix: p.Masked().String(), LocalDomain: suffix})
+		}
+	}
+	for i := range out {
+		out[i].IPv6 = ipv6
+	}
+	return out
+}
+
+func bridgeLANView(lans []LANView, name string) LANView {
+	for _, lan := range lans {
+		if lan.Name == name {
+			return lan
+		}
+	}
+	return LANView{}
+}
+
+func (c *controller) updateLAN(lans []LANView) {
+	if slices.Equal(c.lans, lans) {
+		return
+	}
+	// Plan.Identity compares allocations and routes, but the local suffix
+	// comes from dnsmasq and can change independently of both.
+	for _, row := range c.state.slots {
+		a := row.Slot.Allocation
+		if a.IsSmartDNS() && bridgeLANView(c.lans, a.Ingress.Interface).LocalDomain != bridgeLANView(lans, a.Ingress.Interface).LocalDomain {
+			c.asked = gateway.Identity{}
+			break
+		}
+	}
+	c.lans = lans
+	c.publish(c.now())
 }
 
 func discoverLAN() []LANView {
+	domains := localDomains("/run/dnsmasq.dhcp.conf.d")
 	out := []LANView{}
 	interfaces, _ := net.Interfaces()
 	for _, nic := range interfaces {
@@ -38,13 +115,7 @@ func discoverLAN() []LANView {
 			continue
 		}
 		addresses, _ := nic.Addrs()
-		for _, address := range addresses {
-			p, err := netip.ParsePrefix(address.String())
-			if err != nil || !p.Addr().Is4() || !p.Addr().IsGlobalUnicast() {
-				continue
-			}
-			out = append(out, LANView{nic.Name, p.Addr().String(), p.Masked().String()})
-		}
+		out = append(out, bridgeLAN(nic.Name, domains[nic.Name], addresses)...)
 	}
 	slices.SortFunc(out, func(a, b LANView) int {
 		if a.Name != b.Name {
@@ -96,14 +167,18 @@ func ingressView(row slotRow) IngressDTO {
 	if a.IsHost() {
 		view.Scope = ptrTo(HostScopeDTO(row.Scope))
 	}
-	if !a.IsListener() {
+	if !a.IsListener() && !a.IsSmartDNS() {
 		return view
 	}
 	allow := []string{}
 	if in.Allow != "" {
 		allow = strings.Split(in.Allow, ",")
 	}
-	view.Interface, view.Address, view.Port, view.Allow = in.Interface, in.Address.String(), in.Port, &allow
+	view.Interface, view.Address, view.Allow = in.Interface, in.Address.String(), &allow
+	if a.IsSmartDNS() {
+		return view
+	}
+	view.Port = in.Port
 	if in.Kind == domain.IngressProxy {
 		view.Username, view.UDP = &in.Username, &in.UDP
 	} else {
@@ -139,6 +214,11 @@ func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 			return ch, malformed()
 		}
 		return ch, nil
+	case "smartDns":
+		if dto.Port != 0 || dto.Username != nil || dto.Password != nil || dto.UDP != nil || dto.Target != "" || dto.TargetPort != 0 || dto.Network != "" {
+			return ch, malformed()
+		}
+		in.Kind = domain.IngressSmartDNS
 	case "proxy":
 		if dto.Username == nil || dto.UDP == nil || dto.Target != "" || dto.TargetPort != 0 || dto.Network != "" {
 			return ch, malformed()
@@ -173,9 +253,12 @@ func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 	return ch, nil
 }
 
-// prepareListener holds a port through removal and changes its password in
+// prepareLAN holds a socket through removal and changes its password in
 // the same transaction as the allocation that refers to it.
-func (c *controller) prepareListener(s *stage, id domain.SlotID, previous domain.Allocation, ch ingressChange) (domain.Allocation, error) {
+func (c *controller) prepareLAN(s *stage, id domain.SlotID, previous domain.Allocation, ch ingressChange) (domain.Allocation, error) {
+	if ch.config.Kind == domain.IngressSmartDNS {
+		return c.prepareSmartDNS(id, previous, ch)
+	}
 	in := ch.config
 	old := previous.Ingress
 	if !ch.password.IsZero() {
@@ -183,23 +266,9 @@ func (c *controller) prepareListener(s *stage, id domain.SlotID, previous domain
 	} else if in.Username != "" && in.Username == old.Username {
 		in.Password = old.Password
 	}
-	taken := make([]domain.Allocation, 0, len(c.state.slots))
-	for other, row := range c.state.slots {
-		if other != id {
-			taken = append(taken, row.Slot.Allocation)
-		}
-	}
-	a, err := domain.AllocateListener(in, taken, previous.Ordinal)
-	switch {
-	case errors.Is(err, domain.ErrListenerBusy):
-		return a, refuse(KindConflict, RefusedPortBusy, "Another slot already uses that LAN port.")
-	case errors.Is(err, domain.ErrNoAllocation):
-		return a, refuse(KindCapacity, RefusedSlotsFull, "All LAN listener slots are taken.")
-	case err != nil:
-		return a, refuse(KindValidation, RefusedMalformed, err.Error())
-	}
-	if (old.Interface != in.Interface || old.Address != in.Address) && !slices.ContainsFunc(c.lans, func(l LANView) bool { return l.Name == in.Interface && l.Address == in.Address.String() }) {
-		return a, refuse(KindConflict, RefusedInterfaceDown, "That LAN address is no longer available.")
+	a, err := domain.AllocateListener(in, c.takenLAN(id), previous.Ordinal)
+	if err := c.checkLAN(old, in, err); err != nil {
+		return a, err
 	}
 	if in.Password != old.Password {
 		if old.Password != "" {
@@ -216,4 +285,36 @@ func (c *controller) prepareListener(s *stage, id domain.SlotID, previous domain
 		})
 	}
 	return a, nil
+}
+
+func (c *controller) prepareSmartDNS(id domain.SlotID, previous domain.Allocation, ch ingressChange) (domain.Allocation, error) {
+	a, err := domain.AllocateSmartDNS(c.takenLAN(id), ch.config, previous.Ordinal)
+	return a, c.checkLAN(previous.Ingress, ch.config, err)
+}
+
+func (c *controller) takenLAN(id domain.SlotID) []domain.Allocation {
+	taken := make([]domain.Allocation, 0, len(c.state.slots))
+	for other, row := range c.state.slots {
+		if other != id {
+			taken = append(taken, row.Slot.Allocation)
+		}
+	}
+	return taken
+}
+
+func (c *controller) checkLAN(old, in domain.Ingress, err error) error {
+	switch {
+	case errors.Is(err, domain.ErrBridgeBusy):
+		return refuse(KindConflict, RefusedBridgeBusy, "That LAN bridge already has a Smart DNS slot.")
+	case errors.Is(err, domain.ErrListenerBusy):
+		return refuse(KindConflict, RefusedPortBusy, "That LAN port is already assigned or reserved.")
+	case errors.Is(err, domain.ErrNoAllocation):
+		return refuse(KindCapacity, RefusedSlotsFull, "All LAN listener slots are taken.")
+	case err != nil:
+		return refuse(KindValidation, RefusedMalformed, err.Error())
+	}
+	if (old.Interface != in.Interface || old.Address != in.Address) && !slices.ContainsFunc(c.lans, func(l LANView) bool { return l.Name == in.Interface && l.Address == in.Address.String() }) {
+		return refuse(KindConflict, RefusedInterfaceDown, "That LAN address is no longer available.")
+	}
+	return nil
 }

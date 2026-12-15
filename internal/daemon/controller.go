@@ -94,6 +94,7 @@ type App struct {
 	worker     *gateway.Worker
 	diag       *netdiag.Diag
 	recordings trafficRecorder
+	dnsProbes  smartDNSProbes
 	fetcher    *catalogue.Fetcher
 	lists      *rulelist.Fetcher
 	exits      *fetchExits // Whom the fetchers and the release check fall back through.
@@ -170,15 +171,6 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		q.close()
 		return fail(err)
 	}
-	diag := netdiag.New(log.Printf)
-	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, Diag: diag})
-	if err != nil {
-		writer.Close()
-		reader.Close()
-		st.close()
-		q.close()
-		return fail(err)
-	}
 	syncer := startSyncer(&b, state.acceptedKey)
 	var rules []catalogue.CountryRule
 	for _, r := range b.CountryRules {
@@ -193,14 +185,23 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 		q.close()
 		return fail(err)
 	}
+	diag := netdiag.New(log.Printf)
 	a := &App{
 		Queries: &Queries{state: q, metrics: reader}, bootstrap: b, lock: lock, commands: make(chan envelope), writer: writer,
-		diag:       diag,
-		recordings: trafficRecorder{worker: worker},
-		worker:     worker, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
+		diag: diag, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
 		loop:   newSignalLoop(writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}
+	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, Diag: diag,
+		OnSmartDNSProbe: a.dnsProbes.observe, OnSmartDNSBlock: a.recordings.smartDNSBlock})
+	if err != nil {
+		writer.Close()
+		reader.Close()
+		st.close()
+		q.close()
+		return fail(err)
+	}
+	a.worker, a.recordings.worker = worker, worker
 	a.loop.dump = diag.DumpTCP
 	a.SetBuild(Build{}, nil)
 	a.resources = newResources(b.DataDir, func() int { return int(a.corePID.Load()) })
@@ -387,7 +388,11 @@ func (a *App) SetBuild(build Build, installer Installer) {
 
 // Snapshot returns the latest published view, which the controller replaced after its
 // last commit, so a read after a 2xx shows that write or a later one.
-func (a *App) Snapshot() View { return *a.view.Load() }
+func (a *App) Snapshot() View {
+	v := *a.view.Load()
+	a.dnsProbes.merge(&v)
+	return v
+}
 
 // Settings returns the stored settings and their revision. It reads what the last
 // commit published.
@@ -740,10 +745,7 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 		case r := <-reports:
 			err = c.applyReport(ctx, r)
 		case lans := <-c.lanReads:
-			if !slices.Equal(c.lans, lans) {
-				c.lans = lans
-				c.publish(c.now())
-			}
+			c.updateLAN(lans)
 		case seen := <-c.hostReads:
 			c.sawHost(seen)
 		case r := <-c.clientReports:
@@ -1256,6 +1258,9 @@ func (c *controller) desired() (gateway.Plan, error) {
 			removals = append(removals, row.Slot)
 			continue
 		}
+		if c.planError(row, c.world) != "" {
+			continue
+		}
 		operation := c.state.operationOf(row, c.world.routes)
 		target := gateway.SlotTarget{
 			Slot: row.Slot, Password: c.state.secrets[row.Slot.Allocation.Ingress.Password], Operation: operation, CloseOps: row.routingOwed(),
@@ -1281,6 +1286,11 @@ func (c *controller) desired() (gateway.Plan, error) {
 			closes := closeOwed(route, pending)
 			if use.Rule == "" {
 				target.Selection, target.Passage, target.CloseFlows = selection, passage, closes
+				if a := row.Slot.Allocation; a.IsSmartDNS() {
+					// Native Direct never enters the core.
+					target.LocalDomain = bridgeLANView(c.lans, a.Ingress.Interface).LocalDomain
+					target.Selection, target.Passage = domain.Blocked(), gateway.Passage{}
+				}
 			} else {
 				list := c.matches(c.world.rule(use.Route, use.Rule))
 				target.Rules = append(target.Rules, gateway.RuleTarget{ID: use.Rule, ListDigest: list.Digest, Domains: list.Domains, IPs: list.IPs,
@@ -1294,6 +1304,20 @@ func (c *controller) desired() (gateway.Plan, error) {
 	return plan.WithPasted(pasted).WithHost(host.Scope), err
 }
 
+// Keep an unusable saved binding editable without sending a plan that
+// NewPlan must reject for the entire gateway. Schema 24 allowed a listener
+// on the port now reserved for redirected UDP.
+func (c *controller) planError(row slotRow, w world) string {
+	a := row.Slot.Allocation
+	switch {
+	case a.IsListener() && a.Ingress.Port == domain.SmartDNSRejectUDPPort:
+		return gateway.ErrorCodePortBusy
+	case a.IsSmartDNS() && !smartDNSCompatible(row.Slot.Intent.Exit(), w.routes, c.state.slices):
+		return gateway.ErrorCodeSmartDNSRouting
+	}
+	return ""
+}
+
 // unplumbed says a gate can't open for the slot yet: it opens only once its client's _id is durable.
 // The host slot has no client, so it never waits on one.
 func (c *controller) unplumbed(row slotRow) bool {
@@ -1301,9 +1325,9 @@ func (c *controller) unplumbed(row slotRow) bool {
 }
 
 // closes says the plan closes the slot whole: it is unplumbed, or every one of its routes is down. The
-// plan never closes the host slot, whose down routes go out the WAN.
+// host fails open and Smart DNS keeps answering independently of proxy health.
 func (c *controller) closes(row slotRow) bool {
-	if row.isHost() {
+	if row.isHost() || row.Slot.Allocation.IsSmartDNS() {
 		return false
 	}
 	return c.unplumbed(row) || !slices.ContainsFunc(row.keys(c.world.routes), func(key domain.RouteKey) bool {
@@ -1467,6 +1491,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		c.evidence.coreRestarted(r.Topology.Epoch)
 	}
 	coreChanged := r.Core != c.last.Core
+	dnsChanged := c.smartDNSChanged(r)
 	refused := c.refusedAsOf(r)
 	c.last = r
 	c.app.corePID.Store(int64(r.Topology.CorePID))
@@ -1478,7 +1503,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	var tx transaction
 	for _, s := range r.Slots {
 		row, ok := c.state.slots[s.Slot]
-		if !ok {
+		if !ok || !row.acceptsReport(s) {
 			continue
 		}
 		next := row.routingAcknowledged(s.FlowsClosed)
@@ -1557,7 +1582,7 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 		}
 	}
 	if len(tx.Slots) == 0 && len(tx.DeletedSlots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
-		if refusedChanged || coreChanged {
+		if refusedChanged || coreChanged || dnsChanged {
 			c.publish(now)
 		}
 		return nil
@@ -1599,6 +1624,14 @@ func equalSets[K comparable](a, b map[K]bool) bool {
 
 // appliedOf is what a report shows one of a slot's routes on.
 func appliedOf(s gateway.SlotReport, rule domain.RuleID) domain.Selection {
+	if dns := s.SmartDNS; dns != nil {
+		if !dns.DNSReady || !dns.ProxyReady {
+			return domain.Selection{}
+		}
+		if rule == "" && s.Applied.IsBlocked() {
+			return domain.Direct()
+		}
+	}
 	if rule == "" {
 		return s.Applied
 	}
@@ -1873,6 +1906,7 @@ func (c *controller) publish(now time.Time) {
 			Address: a.Tunnel.Addr().Next().Next().String(), Endpoint: fmt.Sprintf("127.0.0.1:%d", a.PeerListenPort)}
 	}
 	view.Slots = c.slotViews(now, c.world)
+	c.app.dnsProbes.track(view.Slots)
 	view.Host = HostView{Hostname: c.hostname, Available: HostScopeDTO(c.host.available), OSStatus: c.host.osStatus(view.gatewayEnabled()), Interfaces: append([]LANView{}, c.lans...)}
 	names := sourceNames(c.state.sources, c.state.fetches)
 	for _, id := range slices.Sorted(mapKeys(c.state.sources)) {
@@ -1944,14 +1978,24 @@ func (c *controller) routeView(use exitUse, selection domain.Selection, memory p
 // commit.
 func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory, report gateway.SlotReport, now time.Time, w world) SlotView {
 	intent := row.Slot.Intent
+	if code := c.planError(row, w); code != "" {
+		report = gateway.SlotReport{ErrorCode: code}
+	} else if !row.acceptsReport(report) {
+		report = gateway.SlotReport{}
+	}
+	applied := appliedOf(report, "")
 	view := SlotView{
 		CreatedAt: row.CreatedAt, ID: row.Slot.ID, Version: row.Slot.Version, Name: intent.Name(), Exit: exitDTO(intent.Exit()),
-		Server: lineageOf(row.Selection), AppliedServer: lineageOf(report.Applied), Backups: []domain.LineageID{}, Rules: []SlotRuleView{},
-		Runtime: SlotReportDTO{Phase: phaseNames[report.Phase], Applied: selectionDTO(report.Applied), NetworkEstablished: report.NetworkEstablished},
+		Server: lineageOf(row.Selection), AppliedServer: lineageOf(applied), Backups: []domain.LineageID{}, Rules: []SlotRuleView{},
+		Runtime: SlotReportDTO{Phase: phaseNames[report.Phase], Applied: selectionDTO(applied), NetworkEstablished: report.NetworkEstablished},
 		Ingress: ingressView(row),
 	}
 	if row.Slot.Allocation.IsVPNClient() {
 		view.Unifi = ptrTo(c.slotUnifi(row))
+	}
+	if row.Slot.Allocation.IsSmartDNS() {
+		route, _ := intent.Exit().Route()
+		view.SmartDNS = c.smartDNSView(row, w.routes[route], report.SmartDNS)
 	}
 	if r, armed := intent.Revert(); armed {
 		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At, Trial: r.Trial}

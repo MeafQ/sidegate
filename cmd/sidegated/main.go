@@ -319,8 +319,20 @@ func printStatus(out io.Writer, view daemon.View) {
 		applied := "none"
 		if s.AppliedServer != nil {
 			applied = string(*s.AppliedServer)
+		} else if s.SmartDNS != nil && s.Runtime.Applied.Kind == "direct" {
+			applied = "direct"
 		}
 		fmt.Fprintf(out, "slot %s %q %s %s applied=%s ", s.ID, s.Name, s.Status, s.Runtime.Phase, applied)
+		if dns := s.SmartDNS; dns != nil {
+			state := func(ready bool) string {
+				if ready {
+					return "ready"
+				}
+				return "down"
+			}
+			fmt.Fprintf(out, "smartDns %s dns=%s proxy=%s\n", dns.Bridge, state(dns.DNSReady), state(dns.ProxyReady))
+			continue
+		}
 		if s.Unifi == nil {
 			fmt.Fprintln(out, s.Ingress.Kind)
 			continue

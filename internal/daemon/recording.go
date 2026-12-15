@@ -12,10 +12,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
+	"sidegate/internal/smartdns"
 )
 
 const (
@@ -95,12 +97,38 @@ type recordingWorker interface {
 }
 
 // The App owns one session across handlers. Only control operations, reads
-// and background updates take mu. Neither source of traffic events ever takes it.
+// and background updates take mu. Traffic event callbacks never take it.
 type trafficRecorder struct {
 	mu          sync.Mutex
+	dns         atomic.Pointer[smartDNSRecordSink]
 	worker      recordingWorker
 	clientNames func(context.Context) (map[netip.Addr]string, error)
 	session     *recordingSession
+}
+
+type smartDNSRecordSink struct {
+	scope domain.SlotID
+	queue *gateway.RecordingQueue
+}
+
+// Called synchronously on a DNS query. Use the generation's bounded queue
+// and coalesced wakeup even while the recorder holds mu to read the kernel.
+func (r *trafficRecorder) smartDNSBlock(ev smartdns.BlockEvent) {
+	sink := r.dns.Load()
+	if sink == nil || sink.scope != "" && sink.scope != ev.Slot {
+		return
+	}
+	q := sink.queue
+	select {
+	case q.Events <- gateway.RecordingEvent{Slot: ev.Slot, ClientIP: ev.ClientIP.Unmap().String(), Network: "dns",
+		Destination: ev.Domain, Protocol: "dns", Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
+		select {
+		case q.Ready <- struct{}{}:
+		default:
+		}
+	default:
+		q.Dropped.Add(1)
+	}
 }
 
 type recordingSession struct {
@@ -202,7 +230,7 @@ func (w *web) startRecording(req *http.Request, body []byte) (any, *Answer) {
 	s := &recordingSession{RecordingView: emptyRecording("recording"), owner: owner, done: make(chan struct{})}
 	s.Scope, s.StartedAt, s.ExpiresAt = scope, &now, ptrTo(now.Add(recordingDuration))
 	r.refreshNames(s, now)
-	if err := s.arm(req.Context(), r.worker); err != nil {
+	if err := r.arm(req.Context(), s); err != nil {
 		s.forgetNames()
 		return nil, unavailable()
 	}
@@ -213,13 +241,15 @@ func (w *web) startRecording(req *http.Request, body []byte) (any, *Answer) {
 	return r.view(s.snapshot()), nil
 }
 
-func (s *recordingSession) arm(ctx context.Context, worker recordingWorker) error {
+func (r *trafficRecorder) arm(ctx context.Context, s *recordingSession) error {
 	q := &gateway.RecordingQueue{Events: make(chan gateway.RecordingEvent, recordingLimit), Ready: make(chan struct{}, 1)}
 	gen := rand.Text()
-	epoch, err := worker.SetRecording(ctx, gen, s.Scope, q)
+	epoch, err := r.worker.SetRecording(ctx, gen, s.Scope, q)
 	if err != nil {
+		r.dns.Store(nil)
 		return err
 	}
+	r.dns.Store(&smartDNSRecordSink{scope: s.Scope, queue: q})
 	s.Generation, s.queue = gen, q
 	if s.epoch == "" {
 		s.epoch = epoch
@@ -230,7 +260,7 @@ func (s *recordingSession) arm(ctx context.Context, worker recordingWorker) erro
 	s.meters = make(map[uint64]recordingMeter)
 	s.Dropped = 0
 	// Start and Clear both need a fresh sample after the new hooks land.
-	s.baseline(sampleActivity(worker))
+	s.baseline(sampleActivity(r.worker))
 	return nil
 }
 
@@ -312,7 +342,7 @@ func (w *web) changeRecording(req *http.Request, body []byte, clear bool) (any, 
 		// The replacement has its own queue. An old generation's in-flight
 		// callback can never repopulate the cleared rows.
 		close(s.done)
-		if err := s.arm(req.Context(), r.worker); err != nil {
+		if err := r.arm(req.Context(), s); err != nil {
 			s.forgetNames()
 			r.session = nil
 			_ = r.worker.StopRecording(context.Background())
@@ -372,6 +402,7 @@ func (r *trafficRecorder) advance(now time.Time) {
 }
 
 func (r *trafficRecorder) freeze() {
+	r.dns.Store(nil)
 	s := r.session
 	if s.State == "stopped" {
 		return
@@ -397,6 +428,7 @@ func (r *trafficRecorder) freeze() {
 }
 
 func (r *trafficRecorder) wipe() {
+	r.dns.Store(nil)
 	s := r.session
 	s.forgetNames()
 	close(s.done)
@@ -518,7 +550,7 @@ func (s *recordingSession) drain() {
 }
 
 func (s *recordingSession) event(e gateway.RecordingEvent) {
-	if !s.includes(e.Slot) || s.Capped {
+	if !s.includes(e.Slot) || s.Capped || e.Network == "dns" && e.OutboundTag != "block" {
 		return
 	}
 	k := recordingKey{e.Slot, e.ClientIP, e.Network, e.Destination}

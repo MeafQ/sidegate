@@ -13,6 +13,25 @@
   "limit": 4096,
   "items": [
     {
+      "slot": "dns",
+      "clientIP": "192.168.1.23",
+      "clientName": "Living room TV",
+      "network": "dns",
+      "destination": "ads.example",
+      "originalDestination": "",
+      "protocol": "dns",
+      "lastRule": "r-feed",
+      "lastExit": {
+        "kind": "block"
+      },
+      "firstSeenAt": "2026-11-04T12:00:04Z",
+      "lastSeenAt": "2026-11-04T12:00:04Z",
+      "hits": 1,
+      "openFlows": null,
+      "up": null,
+      "down": null
+    },
+    {
       "slot": "serving",
       "clientIP": "",
       "clientName": "",

@@ -14,7 +14,6 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
-	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
 
@@ -339,15 +338,14 @@ func (c *controller) slotAnswer(s *stage, id domain.SlotID) (int, any) {
 			row = staged
 		}
 	}
-	var report gateway.SlotReport
-	for _, r := range c.last.Slots {
-		if r.Slot == row.Slot.ID {
-			report = r
-		}
-	}
 	owners := maps.Clone(c.state.owners)
 	maps.Copy(owners, s.tx.Owners)
-	return http.StatusOK, c.slotView(row, owners, report, s.now, s.next)
+	view := c.slotView(row, owners, c.reportOf(id), s.now, s.next)
+	if view.SmartDNS != nil {
+		// Probe nonces and client addresses belong only in live reads.
+		view.SmartDNS.IPv4Probe, view.SmartDNS.IPv6Probe = nil, nil
+	}
+	return http.StatusOK, view
 }
 
 func (cmd PutSource) answer(c *controller, s *stage) (int, any) { return c.sourceAnswer(s) }
@@ -410,6 +408,9 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	if c.nameTaken(cmd.ID, nameKey(cmd.Intent.Name())) {
 		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
 	}
+	if cmd.Ingress.config.Kind == domain.IngressSmartDNS && !c.smartDNSExit(cmd.Intent.Exit()) {
+		return smartDNSRouteRefusal()
+	}
 	if err := admitExit(cmd.Intent.Exit(), c.world, c.state.sources); err != nil {
 		return err
 	}
@@ -430,7 +431,12 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 		if cmd.Ingress.config.Username != "" && cmd.Ingress.password.IsZero() {
 			return refuse(KindValidation, RefusedMalformed, "A new proxy with a username needs a password.")
 		}
-		a, err := c.prepareListener(s, cmd.ID, row.Slot.Allocation, cmd.Ingress)
+		previous := row.Slot.Allocation
+		if previous.IsSmartDNS() {
+			// A recreate keeps the ordinal, but must choose a live address.
+			previous.Ingress = domain.Ingress{}
+		}
+		a, err := c.prepareLAN(s, cmd.ID, previous, cmd.Ingress)
 		if err != nil {
 			return err
 		}
@@ -490,10 +496,10 @@ func (cmd EditSlot) perform(c *controller, s *stage) error {
 	}
 	if cmd.Edit.kind == editIngress {
 		old := row.Slot.Allocation
-		if !old.IsListener() || old.Ingress.Kind != cmd.Edit.ingress.config.Kind {
+		if (!old.IsListener() && !old.IsSmartDNS()) || old.Ingress.Kind != cmd.Edit.ingress.config.Kind {
 			return refuse(KindValidation, RefusedMalformed, "A slot keeps its ingress type.")
 		}
-		a, err := c.prepareListener(s, cmd.ID, old, cmd.Edit.ingress)
+		a, err := c.prepareLAN(s, cmd.ID, old, cmd.Edit.ingress)
 		if err != nil {
 			return err
 		}
@@ -531,6 +537,9 @@ func (c *controller) edit(s *stage, before slotRow, intent domain.SlotIntent) er
 	}
 	if name := nameKey(intent.Name()); nameKey(was.Name()) != name && c.nameTaken(before.Slot.ID, name) {
 		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
+	}
+	if before.Slot.Allocation.IsSmartDNS() && !c.smartDNSExit(intent.Exit()) {
+		return smartDNSRouteRefusal()
 	}
 	if exit := intent.Exit(); exit != was.Exit() && exit != was.Base() {
 		if err := admitExit(exit, c.world, c.state.sources); err != nil {
