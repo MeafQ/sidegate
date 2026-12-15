@@ -107,12 +107,14 @@ func (t SlotTarget) projectSmartDNS() smartProjection {
 
 func (t SlotTarget) needsCore() bool { return len(t.projectSmartDNS().core) != 0 }
 
-func (t SlotTarget) ipEnabled() bool { return !t.Selection.IsDirect() || t.hasIPs() }
+func (t SlotTarget) ipEnabled() bool {
+	return !t.Selection.IsDirect() || slices.ContainsFunc(t.Rules, func(r RuleTarget) bool {
+		return !r.Selection.IsDirect() && len(r.IPs) > 0
+	})
+}
 
 func (t SlotTarget) inert() bool {
-	return t.Selection.IsDirect() && !slices.ContainsFunc(t.Rules, func(r RuleTarget) bool {
-		return len(r.Domains) != 0 || !r.Selection.IsDirect()
-	})
+	return !t.hasDomains() && !t.ipEnabled()
 }
 
 func smartTPROXY(domains bool, ips *smartdns.IPMatcher) bool {
@@ -889,7 +891,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	bridge := a.Ingress.Interface
 	d := have.dns
 	p := d.packets[bridge]
-	s := &SmartDNSStatus{Bridge: bridge, DNSEnabled: t.hasDomains(), IPEnabled: !t.inert() && t.ipEnabled(), IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
+	s := &SmartDNSStatus{Bridge: bridge, DNSEnabled: t.hasDomains(), IPEnabled: t.ipEnabled(), IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
 		IPv4Packets: p[0], IPv6Packets: p[1], IPv6Blocked: have.blocksWAN6(bridge)}
 	if value, ok := w.dns.probes.Load(bridge); ok {
 		probes := value.(*bridgeProbes)

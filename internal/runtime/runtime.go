@@ -1556,7 +1556,7 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 		slot := plumbing{Slot: t.Slot.ID, Allocation: t.Slot.Allocation, HostKey: t.Keys.Host, Open: open(t),
 			Refused: down && reason == domain.PlumbingUnavailable}
 		if slot.Allocation.IsSmartDNS() {
-			slot.domains, slot.ips = t.hasDomains(), !t.inert() && t.ipEnabled()
+			slot.domains, slot.ips = t.hasDomains(), t.ipEnabled()
 			slot.nonDirect = !t.Selection.IsDirect()
 		}
 		want.slots = append(want.slots, slot)
