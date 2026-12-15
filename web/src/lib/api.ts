@@ -50,6 +50,8 @@ export interface Api {
   startDnsProbe(slotId: SlotId, signal?: AbortSignal): Promise<SmartDNSProbeStart>
   /** What a check has seen so far. */
   readDnsProbe(slotId: SlotId, nonce: string, signal?: AbortSignal): Promise<SmartDNSProbeResult>
+  /** Triggers one DNS lookup of `hostname` through the active transport so the gateway can observe it. */
+  probeHost(hostname: string, signal?: AbortSignal): void
   /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
    * 401 or 403 (stopping retries until `reconnect` or `wake`), and `resync` after a reconnect, when changes may have been missed.
    * Returns `close`, the unsubscribe; `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs;
@@ -303,6 +305,7 @@ function liveApi(): Api & {
       unkeyed(CloseFlowsView, `api/slots/${encodeURIComponent(slotId)}/close-flows`, clientIP === undefined ? {} : { clientIP }, signal)),
     startDnsProbe: (slotId, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(SmartDNSProbeStart, `api/slots/${encodeURIComponent(slotId)}/dns-probe`, {}, limited), signal),
     readDnsProbe: (slotId, nonce, signal) => read(SmartDNSProbeResult, `api/slots/${encodeURIComponent(slotId)}/dns-probe/` + encodeURIComponent(nonce), signal),
+    probeHost: (hostname, signal) => transport().probeHost?.(hostname, signal),
     /** The page owns the retry: EventSource's own ignores any backoff (every few seconds, or as often as the stream's
      * `retry:` says, while the gateway refuses) and gives up for good on a non-200 answer. So every failure ends the
      * stream and a new one opens: at once after a connection that was up, as a phone's suspended page finds its socket gone, and

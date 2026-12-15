@@ -691,7 +691,7 @@ update_plan() {
   tree=$(find "$DATA" | sort | sha256sum)
   update_ssh; expect "update exits" "$?" 0
   indent <"$UPDATE_OUT"
-  grep -q '^update v0.0.1 to v0.0.2' "$UPDATE_OUT" && grep -q 'no flow drops' "$UPDATE_OUT" && grep -q '^Nothing changed' "$UPDATE_OUT" && pass "it shows the plan" || fail "it doesn't"
+  grep -q '^update v0.0.1 to v0.0.2' "$UPDATE_OUT" && grep -q 'The core stays running:' "$UPDATE_OUT" && grep -q '^Nothing changed' "$UPDATE_OUT" && pass "it shows the plan" || fail "it doesn't"
   expect "the data dir" "$(find "$DATA" | sort | sha256sum)" "$tree"
   expect_untouched
   publish v0.0.1
@@ -1278,7 +1278,7 @@ step_upgrade() {
   local download=$!
   sleep 3
   out=$("$TWO" upgrade --bundle "$WORK/two.tar.gz" 2>&1)
-  grep -q 'no flow drops' <<<"$out" && pass "the plan says no flow drops" || fail "plan: $out"
+  grep -q 'The core stays running:' <<<"$out" && pass "the plan says the core stays running" || fail "plan: $out"
   out=$("$TWO" upgrade --bundle "$WORK/two.tar.gz" --yes 2>&1); expect "upgrade exits" "$?" 0
   echo "$out" | indent
   kill -0 "$download" 2>/dev/null && pass "the download was still running when the upgrade finished" || fail "the download ended before the upgrade did, so it proves nothing"

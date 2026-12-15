@@ -209,7 +209,7 @@ function useDnsCheck({ id, smartDns: { ipv6Redirect } }: SmartDns): { check: Che
     setCheck({ phase: "out" })
     try {
       const { nonce, hostname } = await api.startDnsProbe(id, signal)
-      fetch(`https://${hostname}/`, { mode: "no-cors", cache: "no-store", signal }).catch(() => {})
+      api.probeHost(hostname, signal)
       const until = Date.now() + CHECK_MS
       for (;;) {
         await later(POLL_MS)

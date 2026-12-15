@@ -389,7 +389,7 @@ func TestUpdateOverSSH(t *testing.T) {
 	r := newUpdateRig(t)
 	before := r.tree()
 	out, err := run(r, false)
-	if err != nil || !strings.Contains(out, "update v0.0.1 to v0.0.2, whose notes are "+r.server.address()+"/tag/v0.0.2") || !strings.Contains(out, "no flow drops") || !strings.Contains(out, "Nothing changed") {
+	if err != nil || !strings.Contains(out, "update v0.0.1 to v0.0.2, whose notes are "+r.server.address()+"/tag/v0.0.2") || !strings.Contains(out, "The core stays running: VPN Client and UniFi OS flows stay up; LAN listeners and Network routing reconnect.") || !strings.Contains(out, "Nothing changed") {
 		t.Errorf("the plan: %v\n%s", err, out)
 	}
 	if !sameTree(before, r.tree()) || len(r.systemd.launches()) != 0 {

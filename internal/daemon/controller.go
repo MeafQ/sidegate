@@ -626,8 +626,8 @@ type controller struct {
 	lans        []LANView
 	lanNetworks map[string]string // Masked IPv4 subnet -> UniFi network name from the latest UniFi pass.
 	lanReads    chan []LANView
-	host      hostInspection      // The last read of the Gateway services exit's tiers and of unifi-core.
-	hostReads chan hostInspection // watchHost's reads.
+	host        hostInspection      // The last read of the Gateway services exit's tiers and of unifi-core.
+	hostReads   chan hostInspection // watchHost's reads.
 
 	changes      []ChangeEvent // Waiting for the publish that makes them readable.
 	seenSlots    map[domain.SlotID]string

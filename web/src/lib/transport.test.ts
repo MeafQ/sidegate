@@ -58,6 +58,21 @@ test("the browser's feed is an EventSource whose error ends it", () => {
   assert.deepEqual(seen, ["open", "{}", "error"])
 })
 
+test("the browser's transport probes a host over no-cors fetch and ignores rejections", async () => {
+  const signal = new AbortController().signal
+  let rejected = false
+  globals.fetch = async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    rejected = true
+    throw new TypeError("blocked")
+  }
+  browserTransport.probeHost?.("deadbeef.check.sidegate.internal", signal)
+  await Promise.resolve()
+  assert.equal(rejected, true)
+  assert.deepEqual(calls, [{ url: "https://deadbeef.check.sidegate.internal/", init: { mode: "no-cors", cache: "no-store", signal } }])
+  globals.fetch = fakeFetch
+})
+
 test("an installed transport carries the page until its dispose puts the browser's back", () => {
   assert.equal(transport(), browserTransport)
   const other: ApiTransport = { fetch: async () => new Response(), events: () => ({ close() {} }) }
