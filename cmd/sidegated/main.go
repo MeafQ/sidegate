@@ -330,7 +330,13 @@ func printStatus(out io.Writer, view daemon.View) {
 				}
 				return "down"
 			}
-			fmt.Fprintf(out, "smartDns %s dns=%s proxy=%s\n", dns.Bridge, state(dns.DNSReady), state(dns.ProxyReady))
+			interception := func(enabled bool) string {
+				if !enabled {
+					return "off"
+				}
+				return state(dns.DNSReady)
+			}
+			fmt.Fprintf(out, "smartDns %s dns=%s ip=%s proxy=%s\n", dns.Bridge, interception(dns.DNSEnabled), interception(dns.IPEnabled), state(dns.ProxyReady))
 			continue
 		}
 		if s.Unifi == nil {

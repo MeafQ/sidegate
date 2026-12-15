@@ -54,7 +54,7 @@ func TestSmartDNSDiscovery(t *testing.T) {
 	for name, body := range map[string]string{
 		"dhcp.dhcpServers-net_Management_br0_10-0-1-0-24.conf": "#domain=wrong,br0\ndomain=localdomain,br0\ndomain=global\ndomain=other,eth0\n",
 		"dhcp.dhcpServers-net_Home_LAN_br10_10-0-10-0-24.conf": " domain=home.test,br10 \r\ndomain=bad,br0,br10",
-		"c.bak":                                                "domain=bad,br0",
+		"c.bak": "domain=bad,br0",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
@@ -111,7 +111,8 @@ func TestSmartDNSIngress(t *testing.T) {
 	}
 	v := r.addSmartDNS()
 	body, _ := json.Marshal(v.Ingress)
-	if string(body) != smartIngress || v.SmartDNS == nil || v.SmartDNS.Bridge != "br0" || !v.SmartDNS.HasIPRules ||
+	if string(body) != smartIngress || v.SmartDNS == nil || v.SmartDNS.Bridge != "br0" ||
+		!v.SmartDNS.DNSEnabled || !v.SmartDNS.IPEnabled || v.SmartDNS.MixedPrecedence ||
 		!v.SmartDNS.IPv6Bridge || v.SmartDNS.DNSReady || v.Unifi != nil || len(*r.c.clients.Load()) != 0 {
 		t.Fatalf("ingress %s, status %+v", body, v.SmartDNS)
 	}
@@ -148,7 +149,7 @@ func TestSmartDNSIngress(t *testing.T) {
 	slotAnswered(t, r.putSlotBody("other", "after", creates, other))
 }
 
-func TestSmartDNSRouteAdmissionAndRefresh(t *testing.T) {
+func TestSmartDNSRouteAdmission(t *testing.T) {
 	r := newSmartRig(t)
 	r.paste("manual", "example.org")
 	r.paste("ip", "203.0.113.10/32")
@@ -161,42 +162,90 @@ func TestSmartDNSRouteAdmissionAndRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for i, body := range []string{listenerBody("Home", smartIngress), smartBody("Home", "wrong", smartIngress), smartBody("Home", "addresses", smartIngress)} {
+	for i, body := range []string{listenerBody("Home", smartIngress), smartBody("Home", "wrong", smartIngress)} {
 		wantAnswer(t, body, r.putSlotBody("dns", fmt.Sprint("bad", i), creates, body), 422, RefusedSmartDNSRoute)
 	}
-	r.addSmartDNS()
-	for _, exit := range []domain.Exit{domain.BlockExit(), domain.DirectExit(), domain.RouteExit("addresses"), domain.RouteExit("wrong")} {
+	slot := slotAnswered(t, r.putSlotBody("dns", "addresses", creates, smartBody("Home", "addresses", smartIngress)))
+	if v := slot.SmartDNS; v == nil || v.DNSEnabled || !v.IPEnabled || v.MixedPrecedence || v.DNSReady {
+		t.Fatalf("IP-only slot %+v", v)
+	}
+	for _, exit := range []domain.Exit{domain.BlockExit(), domain.DirectExit(), domain.RouteExit("wrong")} {
 		wantRefusal(t, "exit", r.edit("dns", SetSlotExit(exit, 0)), KindValidation, RefusedSmartDNSRoute)
 	}
+	r.setExit("dns", domain.RouteExit("policy"))
 	change := func() error {
 		return r.saveRoute("policy", "Policy", domain.BlockExit(), nil, on("feed", domain.BlockExit()))
 	}
 	wantRefusal(t, "current", change(), KindValidation, RefusedSmartDNSRoute)
 	r.mustEdit("dns", SetSlotExit(domain.RouteExit("second"), time.Hour))
 	wantRefusal(t, "return", change(), KindValidation, RefusedSmartDNSRoute)
-	wantRefusal(t, "last domain", r.saveRoute("second", "second", domain.DirectExit(), nil, on("ip", domain.BlockExit())), KindValidation, RefusedSmartDNSRoute)
-	wantRefusal(t, "paste", r.tryList("manual", pastedList(t, "manual", "203.0.113.2/32")), KindValidation, RefusedSmartDNSRoute)
+	wantRefusal(t, "last rule", r.saveRoute("second", "second", domain.DirectExit(), nil), KindValidation, RefusedSmartDNSRoute)
+	r.paste("manual", "203.0.113.2/32")
+	r.settle()
+	if v := r.app.Snapshot().Slots[0]; v.Exit.Route != "second" || v.SmartDNS.DNSEnabled || !v.SmartDNS.IPEnabled {
+		t.Fatalf("IP-only paste %+v", v.SmartDNS)
+	}
+	r.mustEdit("dns", RevertSlotNow())
+	r.setExit("dns", domain.RouteExit("addresses"))
+	if err := r.saveRoute("addresses", "addresses", domain.DirectExit(), nil,
+		domain.RouteRule{ID: "cdn", Inline: []string{"full:cdn.example"}, Exit: domain.DirectExit()}, on("ip", domain.BlockExit())); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	if v := r.app.Snapshot().Slots[0].SmartDNS; !v.DNSEnabled || !v.IPEnabled || !v.MixedPrecedence {
+		t.Fatalf("Direct domain before Block IP %+v", v)
+	}
+}
+
+func TestSmartDNSRouteRefresh(t *testing.T) {
+	r := newSmartRig(t)
+	r.addSmartDNS()
+	const path = "api/slots/dns/dns-probe"
+	probe := r.app.dnsProbes.start(r.app.Snapshot().Slots[0], time.Now().UTC())
+	result := func() pageAnswer { return r.write(http.MethodGet, path+"/"+probe.Nonce, "", nil, "") }
+	hit := smartdns.ProbeHit{Bridge: "br0", Nonce: probe.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
+	r.app.dnsProbes.observe(hit)
+	report := appliedReport(r.targetOf("dns"))
+	report.SmartDNS = &gateway.SmartDNSStatus{Bridge: "br0", DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true,
+		IPv6NAT: true, IPv6Redirect: true, ContentFiltering: true, IPv4Packets: 42, IPv6Probe: smartdns.ProbeHit{Family: 6, ClientIP: netip.MustParseAddr("fd10::23"), At: r.clock}}
+	if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
+		t.Fatal(err)
+	}
+	if v := r.app.Snapshot().Slots[0].SmartDNS; v.IPv4Probe == nil || v.IPv6Probe == nil {
+		t.Fatalf("missing probes before refresh %+v", v)
+	}
 	ipOnly := r.singleRead("203.0.113.0/24")
-	before, _ := r.slice("feed", "")
 	r.applyRead("feed", ipOnly)
+	target := r.targetOf("dns").Rules[0]
+	if f := r.c.state.lists["feed"].Fetch; f.Failure != "" || f.ETag != ipOnly.Next.ETag || len(target.Domains) != 0 || !slices.Equal(target.IPs, ipOnly.Single.IPs) {
+		t.Fatalf("IP-only refresh %+v, rule %+v", f, target)
+	}
+	if v := r.app.Snapshot().Slots[0].SmartDNS; v.DNSEnabled || !v.IPEnabled || v.MixedPrecedence || !v.DNSReady || !v.ProxyReady ||
+		!v.IPv6NAT || v.IPv6Redirect || v.ContentFiltering || v.IPv4Packets != 42 || v.IPv4Probe != nil || v.IPv6Probe != nil {
+		t.Fatalf("IP-only status %+v", v)
+	}
+	for _, a := range []pageAnswer{r.write(http.MethodPost, path, "", nil, "{}"), result()} {
+		wantAnswer(t, "IP-only probe", a, 400, RefusedBadQuery)
+		if !strings.Contains(a.body, "DNS checks require a route with domain rules.") {
+			t.Fatal(a.body)
+		}
+	}
+	// Exercise the controller guard even if a worker hands it an empty update.
+	empty := r.readOK(`"empty"`)
+	empty.Holds = domain.HoldsSingle
+	before, _ := r.slice("feed", "")
+	r.applyRead("feed", empty)
 	after, _ := r.slice("feed", "")
 	if f := r.c.state.lists["feed"].Fetch; f.Failure != string(fetch.FailNoUsableEntries) || f.ETag != "" || before.Entries.Digest != after.Entries.Digest {
 		t.Fatalf("incompatible refresh %+v %+v", f, after)
 	}
-	r.mustEdit("dns", RevertSlotNow())
-	r.applyRead("feed", ipOnly)
-	if got := r.targetOf("dns").Rules[0].Domains; !slices.Equal(got, []string{"domain:ads.example"}) {
-		t.Fatalf("lost domains %v", got)
+	r.applyRead("feed", r.singleRead("cdn.example"))
+	if v := r.app.Snapshot().Slots[0].SmartDNS; !v.DNSEnabled || v.IPEnabled || v.MixedPrecedence || v.IPv4Probe != nil {
+		t.Fatalf("domain-only refresh %+v", v)
 	}
-	if err := r.saveRoute("policy", "Policy", domain.DirectExit(), nil, on("feed", domain.BlockExit()), on("manual", domain.DirectExit())); err != nil {
-		t.Fatal(err)
-	}
-	r.applyRead("feed", ipOnly)
-	if f := r.c.state.lists["feed"].Fetch; f.Failure != "" || len(r.targetOf("dns").Rules[0].Domains) != 0 {
-		t.Fatalf("compatible refresh refused %+v", f)
-	}
+	wantAnswer(t, "old probe after DNS resumes", result(), 404, RefusedNoRoute)
 	r.putSlot("other", exitIntent(t, "Other", domain.DirectExit()))
-	delete(r.c.state.slices, domain.SliceRef{Source: "manual"})
+	delete(r.c.state.slices, domain.SliceRef{Source: "feed"})
 	if slots := r.desired().Slots(); len(slots) != 1 || slots[0].Slot.ID != "other" {
 		t.Fatalf("broken DNS policy affected sibling %+v", slots)
 	}
@@ -375,7 +424,7 @@ func TestSmartDNSProbeBoundsAndCSRF(t *testing.T) {
 		}
 	})
 	var d smartDNSProbes
-	slot := SlotView{ID: "dns", SmartDNS: &SmartDNSDTO{Bridge: "br0"}}
+	slot := SlotView{ID: "dns", SmartDNS: &SmartDNSDTO{Bridge: "br0", DNSEnabled: true}}
 	first := d.start(slot, t0)
 	second := d.start(slot, t0.Add(time.Second))
 	for i := 2; i <= dnsProbeLimit; i++ {

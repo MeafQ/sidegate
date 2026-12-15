@@ -12,7 +12,7 @@ import (
 )
 
 func smartDNSRouteRefusal() error {
-	return refuse(KindValidation, RefusedSmartDNSRoute, "Smart DNS requires a route with Direct as its default and at least one domain rule.")
+	return refuse(KindValidation, RefusedSmartDNSRoute, "Network routing requires a route with Direct as its default and at least one domain or IP rule.")
 }
 
 func smartDNSCompatible(exit domain.Exit, routes map[domain.RouteID]domain.Route, all map[domain.SliceRef]domain.Slice) bool {
@@ -21,8 +21,7 @@ func smartDNSCompatible(exit domain.Exit, routes map[domain.RouteID]domain.Route
 		return false
 	}
 	route := routes[id]
-	ok, _ = route.SmartDNSCompatible(all)
-	return ok && len(route.Rules) <= smartdns.MaxRules
+	return route.SmartDNSCompatible(all) && len(route.Rules) <= smartdns.MaxRules
 }
 
 func (c *controller) smartDNSExit(exit domain.Exit) bool {
@@ -83,13 +82,15 @@ type SmartDNSProbeDTO struct {
 
 type SmartDNSDTO struct {
 	Bridge           string            `json:"bridge"`
+	DNSEnabled       bool              `json:"dnsEnabled"`
+	IPEnabled        bool              `json:"ipEnabled"`
+	MixedPrecedence  bool              `json:"mixedPrecedence"`
 	DNSReady         bool              `json:"dnsReady"`
 	ProxyReady       bool              `json:"proxyReady"`
 	IPv6Bridge       bool              `json:"ipv6Bridge"`
 	IPv6NAT          bool              `json:"ipv6Nat"`
 	IPv6Redirect     bool              `json:"ipv6Redirect"`
 	ContentFiltering bool              `json:"contentFiltering"`
-	HasIPRules       bool              `json:"hasIpRules"`
 	IPv4Packets      uint64            `json:"ipv4Packets"`
 	IPv6Packets      uint64            `json:"ipv6Packets"`
 	IPv4Probe        *SmartDNSProbeDTO `json:"ipv4Probe"`
@@ -98,13 +99,19 @@ type SmartDNSDTO struct {
 
 func (c *controller) smartDNSView(row slotRow, route domain.Route, status *gateway.SmartDNSStatus) *SmartDNSDTO {
 	bridge := row.Slot.Allocation.Ingress.Interface
-	_, ips := route.SmartDNSCompatible(c.state.slices)
-	v := &SmartDNSDTO{Bridge: bridge, IPv6Bridge: bridgeLANView(c.lans, bridge).IPv6, HasIPRules: ips}
+	_, dnsEnabled, ipEnabled := route.SmartDNSKinds(c.state.slices)
+	v := &SmartDNSDTO{
+		Bridge: bridge, IPv6Bridge: bridgeLANView(c.lans, bridge).IPv6,
+		DNSEnabled: dnsEnabled, IPEnabled: ipEnabled, MixedPrecedence: route.SmartDNSMixedPrecedence(c.state.slices),
+	}
 	if status != nil {
 		v.DNSReady, v.ProxyReady = status.DNSReady, status.ProxyReady
-		v.IPv6NAT, v.IPv6Redirect, v.ContentFiltering = status.IPv6NAT, status.IPv6Redirect, status.ContentFiltering
+		v.IPv6NAT = status.IPv6NAT
 		v.IPv4Packets, v.IPv6Packets = status.IPv4Packets, status.IPv6Packets
-		v.IPv4Probe, v.IPv6Probe = probeDTO(status.IPv4Probe), probeDTO(status.IPv6Probe)
+		if v.DNSEnabled {
+			v.IPv6Redirect, v.ContentFiltering = status.IPv6Redirect, status.ContentFiltering
+			v.IPv4Probe, v.IPv6Probe = probeDTO(status.IPv4Probe), probeDTO(status.IPv6Probe)
+		}
 	}
 	c.app.dnsProbes.latest(v, row.Slot.ID, row.CreatedAt)
 	return v
@@ -188,13 +195,13 @@ type smartDNSProbes struct {
 }
 
 // Only a publication can add a bridge. Arbitrary DNS queries never grow
-// either map. Discard the old bridge's nonces on a move or removal.
+// either map. Drop the bridge's nonces when it moves or stops serving DNS.
 func (d *smartDNSProbes) track(slots []SlotView) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var active map[string]dnsBridge
 	for _, slot := range slots {
-		if dns := slot.SmartDNS; dns != nil {
+		if dns := slot.SmartDNS; dns != nil && dns.DNSEnabled {
 			if active == nil {
 				active = make(map[string]dnsBridge)
 			}
@@ -254,6 +261,9 @@ func (d *smartDNSProbes) observe(hit smartdns.ProbeHit) {
 }
 
 func (d *smartDNSProbes) latest(dns *SmartDNSDTO, id domain.SlotID, created time.Time) {
+	if !dns.DNSEnabled {
+		return
+	}
 	d.mu.Lock()
 	h := d.live[dns.Bridge]
 	d.mu.Unlock()
@@ -302,7 +312,10 @@ func (w *web) dnsProbeSlot(r *http.Request) (SlotView, *Answer) {
 	for _, slot := range w.app.view.Load().Slots {
 		if slot.ID == id {
 			if slot.SmartDNS == nil {
-				return SlotView{}, badQuery("Choose a Smart DNS slot.")
+				return SlotView{}, badQuery("Choose a Network routing slot.")
+			}
+			if !slot.SmartDNS.DNSEnabled {
+				return SlotView{}, badQuery("DNS checks require a route with domain rules.")
 			}
 			return slot, nil
 		}

@@ -31,13 +31,15 @@
   },
   "smartDns": {
     "bridge": "br0",
+    "dnsEnabled": true,
+    "ipEnabled": true,
+    "mixedPrecedence": false,
     "dnsReady": true,
     "proxyReady": true,
     "ipv6Bridge": true,
     "ipv6Nat": true,
     "ipv6Redirect": true,
     "contentFiltering": false,
-    "hasIpRules": true,
     "ipv4Packets": 42,
     "ipv6Packets": 0,
     "ipv4Probe": {

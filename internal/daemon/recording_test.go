@@ -799,7 +799,7 @@ func TestSmartDNSRecording(t *testing.T) {
 		r.clientNames = func(context.Context) (map[netip.Addr]string, error) {
 			return map[netip.Addr]string{client: "TV"}, nil
 		}
-		ev := smartdns.BlockEvent{Slot: "lan", Bridge: "br0", ClientIP: netip.MustParseAddr("::ffff:192.168.1.23"), Domain: "ads.example", RuleID: "ads", At: time.Now()}
+		ev := smartdns.BlockEvent{Slot: "lan", Bridge: "br0", ClientIP: netip.MustParseAddr("::ffff:192.168.1.23"), Network: "dns", Domain: "ads.example", RuleID: "ads", At: time.Now()}
 		r.smartDNSBlock(ev)
 		active := f.view("/start", `{"slot":"lan"}`)
 		synctest.Wait()
@@ -810,6 +810,7 @@ func TestSmartDNSRecording(t *testing.T) {
 		other.Slot = "vpn"
 		r.smartDNSBlock(other)
 		f.emit(gateway.RecordingEvent{Slot: "lan", Network: "dns", Protocol: "dns", Destination: "direct.example", OutboundTag: "direct.2000"})
+		f.emit(gateway.RecordingEvent{Slot: "lan", Network: "dns", Protocol: "dns", Destination: "proxy.example", OutboundTag: "o.server.5f2c"})
 		r.smartDNSBlock(ev)
 		ev.At, ev.RuleID = ev.At.Add(time.Second), "revised"
 		r.smartDNSBlock(ev)
@@ -844,6 +845,38 @@ func TestSmartDNSRecording(t *testing.T) {
 	})
 }
 
+func TestSmartDNSRecordingIPBlocks(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		r := &f.app.recordings
+		r.clientNames = func(context.Context) (map[netip.Addr]string, error) {
+			return map[netip.Addr]string{netip.MustParseAddr("192.168.1.23"): "TV"}, nil
+		}
+		f.view("/start", `{"slot":"lan"}`)
+		synctest.Wait()
+		start := time.Now()
+		blocks := map[string]string{"tcp": "11.0.0.12:8443", "udp": "11.0.0.12:5353"}
+		for network, dst := range blocks {
+			ev := smartdns.BlockEvent{Slot: "lan", Bridge: "br0", ClientIP: netip.MustParseAddr("::ffff:192.168.1.23"),
+				Network: network, Domain: dst, RuleID: "old", At: start}
+			r.smartDNSBlock(ev)
+			ev.ClientIP, ev.RuleID, ev.At = netip.MustParseAddr("192.168.1.23"), "deny", start.Add(time.Second)
+			r.smartDNSBlock(ev)
+		}
+		v := f.view("", "")
+		if len(v.Items) != len(blocks) || v.Dropped != 0 {
+			t.Fatalf("unexpected rows %+v", v)
+		}
+		for _, row := range v.Items {
+			if row.Slot != "lan" || row.ClientIP != "192.168.1.23" || row.ClientName != "TV" ||
+				row.Destination != blocks[row.Network] || row.Protocol != "" || row.Hits != 2 ||
+				row.LastRule == nil || *row.LastRule != "deny" || row.LastExit == nil || *row.LastExit != (RecordingExit{Kind: "block"}) ||
+				row.Up != nil || row.Down != nil || !row.FirstSeenAt.Equal(start) || !row.LastSeenAt.Equal(start.Add(time.Second)) {
+				t.Fatalf("IP block %+v", row)
+			}
+		}
+	})
+}
+
 func TestSmartDNSRecordingNeverWaitsForRecorder(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
 		r := &f.app.recordings
@@ -852,7 +885,7 @@ func TestSmartDNSRecordingNeverWaitsForRecorder(t *testing.T) {
 		var group sync.WaitGroup
 		for range 8 {
 			group.Go(func() {
-				ev := smartdns.BlockEvent{Slot: "lan", ClientIP: netip.MustParseAddr("fd00::1"), Domain: "ads.example", RuleID: "ads", At: time.Now()}
+				ev := smartdns.BlockEvent{Slot: "lan", ClientIP: netip.MustParseAddr("fe80::1%br0"), Domain: "ads.example", RuleID: "ads", At: time.Now()}
 				for range recordingLimit/8 + 1 {
 					r.smartDNSBlock(ev)
 				}
@@ -861,7 +894,8 @@ func TestSmartDNSRecordingNeverWaitsForRecorder(t *testing.T) {
 		group.Wait()
 		r.mu.Unlock()
 		got := f.view("", "")
-		if got.Dropped != 8 || len(got.Items) != 1 || got.Items[0].Hits != recordingLimit || got.Items[0].ClientIP != "fd00::1" {
+		if got.Dropped != 8 || len(got.Items) != 1 || got.Items[0].Hits != recordingLimit || got.Items[0].ClientIP != "fe80::1" ||
+			got.Items[0].Network != "dns" || got.Items[0].Protocol != "dns" {
 			t.Fatalf("bounded queue %+v", got)
 		}
 		r.close()

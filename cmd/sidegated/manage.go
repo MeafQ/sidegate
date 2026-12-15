@@ -163,7 +163,7 @@ func slotLabel(s daemon.SlotView) string {
 	case "gateway":
 		return "UniFi OS"
 	case "smartDns":
-		return plain(s.Name) + " · DNS routing"
+		return plain(s.Name) + " · Network routing"
 	case "forward":
 		return plain(s.Name) + " · Port forward"
 	case "proxy":
@@ -271,7 +271,9 @@ func (v *managementView) connection(s daemon.SlotView, servers bool) screen {
 	}
 	if s.Ingress.Kind == "smartDns" {
 		for _, r := range v.Routes {
-			if r.Default.Kind == "direct" && slices.ContainsFunc(r.Rules, func(rule daemon.RouteRuleView) bool { return rule.Domains > 0 }) {
+			if slices.ContainsFunc(r.Rules, func(rule daemon.RouteRuleView) bool {
+				return domain.SmartDNSCompatible(r.Default.Kind == "direct", rule.Domains > 0, rule.IPs > 0)
+			}) {
 				add(daemon.ExitDTO{Kind: "route", Route: r.ID}, uint64(r.Revision))
 			}
 		}

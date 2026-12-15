@@ -111,17 +111,22 @@ type smartDNSRecordSink struct {
 	queue *gateway.RecordingQueue
 }
 
-// Called synchronously on a DNS query. Use the generation's bounded queue
-// and coalesced wakeup even while the recorder holds mu to read the kernel.
+// DNS and IP handlers report blocks synchronously. Use the generation's bounded
+// queue and coalesced wakeup even while the recorder holds mu to read the kernel.
 func (r *trafficRecorder) smartDNSBlock(ev smartdns.BlockEvent) {
 	sink := r.dns.Load()
 	if sink == nil || sink.scope != "" && sink.scope != ev.Slot {
 		return
 	}
+	network := cmp.Or(ev.Network, "dns")
+	protocol := ""
+	if network == "dns" {
+		protocol = "dns"
+	}
 	q := sink.queue
 	select {
-	case q.Events <- gateway.RecordingEvent{Slot: ev.Slot, ClientIP: ev.ClientIP.Unmap().WithZone("").String(), Network: "dns",
-		Destination: ev.Domain, Protocol: "dns", Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
+	case q.Events <- gateway.RecordingEvent{Slot: ev.Slot, ClientIP: ev.ClientIP.Unmap().WithZone("").String(), Network: network,
+		Destination: ev.Domain, Protocol: protocol, Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
 		select {
 		case q.Ready <- struct{}{}:
 		default:

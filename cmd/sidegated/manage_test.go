@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/domain"
 )
 
 const menuState = `{
@@ -157,31 +158,52 @@ func TestManageMenuNumbersFollowThePage(t *testing.T) {
 	}
 }
 
-func TestSmartDNSMenuAndStatus(t *testing.T) {
+func TestSmartDNSMenu(t *testing.T) {
 	s := daemon.SlotView{ID: "dns", Version: 2, Name: "Home", Ingress: daemon.IngressDTO{Kind: "smartDns"},
-		Exit: daemon.ExitDTO{Kind: "route", Route: "current"}, SmartDNS: &daemon.SmartDNSDTO{Bridge: "br10", DNSReady: true}}
+		Exit: daemon.ExitDTO{Kind: "route", Route: "current"}}
 	v := managementView{}
-	v.Slots = []daemon.SlotView{s}
 	mixed := []daemon.RouteRuleView{{IPs: 1}, {Domains: 2}}
 	direct := daemon.ExitDTO{Kind: "direct"}
 	v.Routes = []daemon.RouteView{
 		{ID: "current", Name: "Current", Default: direct, Rules: mixed},
-		{ID: "ips", Name: "IPs", Default: direct, Rules: mixed[:1]},
+		{ID: "ips", Revision: 5, Name: "IPs", Default: direct, Rules: mixed[:1]},
+		{ID: "domains", Revision: 6, Name: "Domains", Default: direct, Rules: mixed[1:]},
 		{ID: "blocked", Name: "Blocked", Default: daemon.ExitDTO{Kind: "block"}, Rules: mixed},
-		{ID: "ok", Revision: 7, Name: "Mixed", Default: direct, Rules: mixed},
+		{ID: "empty", Name: "Empty", Default: direct, Rules: []daemon.RouteRuleView{{}}},
+		{ID: "mixed", Revision: 7, Name: "Mixed", Default: direct, Rules: mixed},
 	}
-	if got := slotLabel(s); got != "Home · DNS routing" {
+	if got := slotLabel(s); got != "Home · Network routing" {
 		t.Fatal(got)
 	}
+	want := []domain.RouteID{"ips", "domains", "mixed"}
 	for _, servers := range []bool{false, true} {
 		rows := v.connection(s, servers).rows
-		if len(rows) != 1 || rows[0].edit.Kind != "setExit" || rows[0].edit.Exit.Route != "ok" || rows[0].targetRevision != 7 {
+		if len(rows) != len(want) {
 			t.Fatalf("choices %+v", rows)
 		}
+		for i, row := range rows {
+			if row.edit.Kind != "setExit" || row.edit.Exit.Route != want[i] || row.targetRevision != uint64(5+i) {
+				t.Fatalf("choice %d: %+v", i, row)
+			}
+		}
 	}
-	var out strings.Builder
-	printStatus(&out, v.View)
-	if !strings.Contains(out.String(), "smartDns br10 dns=ready proxy=down") {
-		t.Fatal(out.String())
+}
+
+func TestSmartDNSStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status daemon.SmartDNSDTO
+		want   string
+	}{
+		{daemon.SmartDNSDTO{DNSEnabled: true, DNSReady: true}, "dns=ready ip=off proxy=down"},
+		{daemon.SmartDNSDTO{IPEnabled: true, DNSReady: true, ProxyReady: true}, "dns=off ip=ready proxy=ready"},
+		{daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true, DNSReady: true}, "dns=ready ip=ready proxy=down"},
+		{daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true}, "dns=down ip=down proxy=down"},
+	} {
+		tc.status.Bridge = "br10"
+		var out strings.Builder
+		printStatus(&out, daemon.View{Slots: []daemon.SlotView{{ID: "dns", SmartDNS: &tc.status}}})
+		if !strings.Contains(out.String(), "smartDns br10 "+tc.want+"\n") {
+			t.Errorf("got %q, want %q", out.String(), tc.want)
+		}
 	}
 }

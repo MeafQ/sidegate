@@ -32,6 +32,44 @@
       "down": null
     },
     {
+      "slot": "dns",
+      "clientIP": "192.168.1.23",
+      "clientName": "Living room TV",
+      "network": "tcp",
+      "destination": "203.0.113.12:8443",
+      "originalDestination": "",
+      "protocol": "",
+      "lastRule": "r-feed",
+      "lastExit": {
+        "kind": "block"
+      },
+      "firstSeenAt": "2026-11-04T12:00:04Z",
+      "lastSeenAt": "2026-11-04T12:00:04Z",
+      "hits": 1,
+      "openFlows": 0,
+      "up": null,
+      "down": null
+    },
+    {
+      "slot": "dns",
+      "clientIP": "192.168.1.23",
+      "clientName": "Living room TV",
+      "network": "udp",
+      "destination": "203.0.113.12:5353",
+      "originalDestination": "",
+      "protocol": "",
+      "lastRule": "r-feed",
+      "lastExit": {
+        "kind": "block"
+      },
+      "firstSeenAt": "2026-11-04T12:00:04Z",
+      "lastSeenAt": "2026-11-04T12:00:04Z",
+      "hits": 1,
+      "openFlows": null,
+      "up": null,
+      "down": null
+    },
+    {
       "slot": "serving",
       "clientIP": "",
       "clientName": "",

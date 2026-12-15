@@ -373,15 +373,20 @@ func smartDNSSamples(t *testing.T, samples map[string]any) {
 	t.Helper()
 	smart := newSmartRig(t)
 	smart.addSmartDNS()
-	report := appliedReport(smart.targetOf("dns"))
+	ready := func(status gateway.SmartDNSStatus) SlotView {
+		t.Helper()
+		report := appliedReport(smart.targetOf("dns"))
+		report.NetworkEstablished = true
+		report.SmartDNS = &status
+		if err := smart.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
+			t.Fatal(err)
+		}
+		return smart.app.Snapshot().Slots[0]
+	}
 	const nonce = "936821e7a50bd3fc"
 	hit := smartdns.ProbeHit{Bridge: "br0", Nonce: nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: smart.clock}
-	report.NetworkEstablished = true
-	report.SmartDNS = &gateway.SmartDNSStatus{Bridge: hit.Bridge, DNSReady: true, ProxyReady: true, IPv6NAT: true, IPv6Redirect: true, IPv4Packets: 42, IPv4Probe: hit}
-	if err := smart.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
-		t.Fatal(err)
-	}
-	slot := smart.app.Snapshot().Slots[0]
+	slot := ready(gateway.SmartDNSStatus{Bridge: hit.Bridge, DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true,
+		IPv6NAT: true, IPv6Redirect: true, IPv4Packets: 42, IPv4Probe: hit})
 	in := ingressInput{IngressDTO: slot.Ingress}
 	samples["SlotInput.smartDns"] = SlotInputDTO{Ingress: in, Name: slot.Name, Exit: slot.Exit}
 	samples["SlotEdit.smartDns"] = SlotEditDTO{Kind: "setIngress", Ingress: &in}
@@ -389,6 +394,9 @@ func smartDNSSamples(t *testing.T, samples map[string]any) {
 	probe := dnsProbe{SmartDNSProbeStart: SmartDNSProbeStart{Nonce: nonce, Hostname: nonce + ".check.sidegate.internal", Bridge: hit.Bridge, ExpiresAt: smart.clock.Add(dnsProbeTTL)}}
 	samples["SmartDNSProbeStart"] = probe.SmartDNSProbeStart
 	samples["SmartDNSProbeResult"] = probe.result(slot.SmartDNS)
+
+	smart.applyRead("feed", smart.singleRead("203.0.113.0/24"))
+	samples["SlotView.smartDnsIPOnly"] = ready(gateway.SmartDNSStatus{Bridge: hit.Bridge, IPEnabled: true, DNSReady: true, ProxyReady: true, IPv6NAT: true})
 }
 
 func names[K comparable](m map[K]string) []string {
@@ -759,8 +767,13 @@ func recordingSample(at time.Time) RecordingView {
 	s.event(gateway.RecordingEvent{Slot: "serving", ClientIP: "192.168.1.23", Network: "tcp", Destination: "video.example:443", OriginalDestination: "203.0.113.5:443",
 		Protocol: "tls", Rule: "media", OutboundTag: "o.a.5f2c", At: at.Add(2 * time.Second)})
 	s.event(gateway.RecordingEvent{Slot: "serving", Network: "udp", Destination: "198.51.100.53:53", OutboundTag: "direct.2000", At: at.Add(3 * time.Second)})
-	s.event(gateway.RecordingEvent{Slot: "dns", ClientIP: "192.168.1.23", Network: "dns", Destination: "ads.example", Protocol: "dns",
-		Rule: "r-feed", OutboundTag: "block", At: at.Add(4 * time.Second)})
+	var recorder trafficRecorder
+	recorder.dns.Store(&smartDNSRecordSink{queue: q})
+	for network, dst := range map[string]string{"dns": "ads.example", "tcp": "203.0.113.12:8443", "udp": "203.0.113.12:5353"} {
+		recorder.smartDNSBlock(smartdns.BlockEvent{Slot: "dns", ClientIP: netip.MustParseAddr("192.168.1.23"), Network: network,
+			Domain: dst, RuleID: "r-feed", At: at.Add(4 * time.Second)})
+	}
+	s.drain()
 	up, down := uint64(1200), uint64(48000)
 	s.reconcile(&activityRead{sampledAt: at.Add(4 * time.Second), tcp: true, flows: []gateway.Flow{
 		old,

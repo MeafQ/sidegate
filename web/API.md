@@ -27,10 +27,10 @@ All paths are under the page's base path, for example `/sidegate/`. For keyed wr
 | `POST api/update/check` | `{ auto }`, CSRF only | `UpdateView`, once the check ended. `422 noReleases` to a check that isn't automatic on a development build |
 | `POST api/update` | `{ version, restartsCore }`, CSRF only, sent once | `202` `UpdateView` |
 | `PUT api/unifi/key` | `{ key }`, no precondition | `{}`. `422 keyRefused` or `422 notAnswering`, see "UniFi's key" |
-| `PUT api/slots/{id}` | A create (`If-None-Match: *`) sends `SlotInput`, `{ name, exit, ingress }`. Smart DNS requires a compatible route. Other slots accept a leaf Exit or a route. An edit (`If-Match`) sends one `SlotEdit`, see "Timed switches". See "Routes" | `SlotView` |
+| `PUT api/slots/{id}` | A create (`If-None-Match: *`) sends `SlotInput`, `{ name, exit, ingress }`. Network routing requires a compatible route. Other slots accept a leaf Exit or a route. An edit (`If-Match`) sends one `SlotEdit`, see "Timed switches". See "Routes" | `SlotView` |
 | `DELETE api/slots/{id}` | no body | any 2xx. `409 referenced` while UniFi routes point at it, as of the daemon's last read of its VPN Client, which a restart keeps |
 | `POST api/slots/{id}/dns-probe` | `{}` or no body, CSRF only | `SmartDNSProbeStart` |
-| `GET api/slots/{id}/dns-probe/{nonce}` | Nonce from the start response | `SmartDNSProbeResult`, see “Smart DNS” |
+| `GET api/slots/{id}/dns-probe/{nonce}` | Nonce from the start response | `SmartDNSProbeResult`, see “Network routing” |
 | `POST api/slots/{id}/close-flows` | `{}` or `{ "clientIP": "192.168.1.23" }`, CSRF only, sent once | `CloseFlowsView`, see “Close live flows” |
 | `POST api/slots/{id}/client/enable` | no body | `202`. `422` unless `unifi.client` is `disabled` |
 | `POST api/slots/{id}/client/recreate` | no body | `202`. `422` unless `unifi.client` is `deleted` |
@@ -222,8 +222,8 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `sourcesGone` | A rule whose every source is gone |
 | `clientsFull` | UniFi's limit of VPN Clients is reached |
 | `slotsFull` | Every slot is taken |
-| `bridgeBusy` | Another Smart DNS slot holds that bridge, including during removal (`409`) |
-| `smartDnsRoute` | A slot, route or list write would leave Smart DNS without a compatible route (`422`) |
+| `bridgeBusy` | Another Network routing slot holds that bridge, including during removal (`409`) |
+| `smartDnsRoute` | A slot, route or list write would leave Network routing without a compatible route (`422`) |
 | `reservedId` | A slot write or delete at `gateway`, the Gateway services exit's own id (`422`) |
 | `gatewayOff` | A `PATCH api/slots/gateway`, or a `PUT` with `If-Match` turning it on, while the exit is off (`404`). A `PUT` turning it off while it is off answers `200` |
 | `gatewayBlock` | Block as the Gateway services exit's own Exit, on a `PUT` or a `setExit` (`422`). A route's rule may still be Block |
@@ -385,7 +385,7 @@ The whole answer is one moment's: a read while an update is launched or ends, ov
 
 ### Traffic recorder
 
-**New connections and Smart DNS blocks only.** Record and Clear both start with an empty table. The daemon attaches the new generation's routing webhooks and LAN meter observers, then samples open connections. It remembers existing socket and meter identities privately so they contribute no rows, open flows or bytes, even when a new connection uses the same destination. New events can arrive while the request is in progress.
+**New connections and Network routing blocks only.** Record and Clear both start with an empty table. The daemon attaches the new generation's routing webhooks and LAN meter observers, then samples open connections. It remembers existing socket and meter identities privately so they contribute no rows, open flows or bytes, even when a new connection uses the same destination. New events can arrive while the request is in progress.
 
 The Traffic page owns a recording from Record to Stop. It reads once on opening, half a second after Start or Clear while recording and shown, then every two seconds while recording and shown, every ten seconds while recording and hidden, every five seconds while shown and `busy`, and not at all while idle or stopped. Leaving the page stops and clears what it owns.
 
@@ -441,7 +441,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 }
 ```
 
-`clientIP` is the LAN device's canonical IP address without a port. Proxies, port forwards and Smart DNS relays use the socket peer. For VPN Clients, the daemon asks Linux connection tracking for the IPv4 source before masquerading. If it cannot identify a distinct source, `clientIP` is `""`. UniFi OS traffic originates on the gateway and always has `""` for both client fields.
+`clientIP` is the LAN device's canonical IP address without a port. Proxies, port forwards and Network routing relays use the socket peer. For VPN Clients, the daemon asks Linux connection tracking for the IPv4 source before masquerading. If it cannot identify a distinct source, `clientIP` is `""`. UniFi OS traffic originates on the gateway and always has `""` for both client fields.
 
 `clientName` is the device name UniFi Network lists for that IP, or its hostname if no name is configured. It is `""` while unknown, including when the API key is missing or UniFi is unavailable. The daemon reads active clients in the background at Start and refreshes on owner polls at most once every 30 seconds. Names can change on existing rows. The lookup table lives only in memory during recording. A frozen snapshot keeps the names shown at Stop until the snapshot is erased.
 
@@ -453,7 +453,10 @@ For TCP and UDP, `destination` is a host and port. When routing recognized a dif
 
 LAN counts remain available independently. `up` and `down` are nonnegative byte totals for LAN meters opened during this generation, including meters that have since closed. Closing a meter that was open before Record or Clear adds no bytes. Both fields are null for transparent traffic.
 
-Smart DNS records proxied TCP connections as LAN flows with the hostname from DNS and the winning rule. A blocked DNS query contributes one hit with `network` and `protocol` set to `dns`, the queried name alone in `destination`, the querying device in `clientIP`, the winning `lastRule` and `lastExit: { "kind": "block" }`. Its `openFlows`, `up` and `down` are null. Direct DNS queries produce no rows.
+Network routing records proxied TCP connections as LAN flows. Each Block event adds one hit with the device's `clientIP`, the winning `lastRule` and `lastExit: { "kind": "block" }`. Block hits have no meter, so `up` and `down` are null.
+
+- A blocked DNS query sets `network` and `protocol` to `dns`. The `destination` is the queried name alone and `openFlows` is null. Other DNS queries produce no rows.
+- An IPv4 rule that blocks TCP or UDP sets `network` to `tcp` or `udp`, `destination` to the IP and port (such as `203.0.113.12:8443`) and `protocol` to `""`.
 
 ### Close live flows
 
@@ -473,7 +476,7 @@ A successful request returns `200` and `Cache-Control: no-store`. This example `
 
 - For a VPN Client, `tcpClosed` counts closed TCP sockets. A device close also counts matching sockets that disappeared during the attempt. It requires the tunnel peer, an exact socket cookie and a current connection-tracking match. `tcpSkipped` counts sockets that could not be attributed safely. A known different device contributes to neither count. A device close leaves UDP alone.
 - A whole VPN Client or UniFi OS close also cycles that slot's UDP inbound. `udpReset` records success. A gateway without transparent TCP close support reports `tcpSupported: false` and can still reset UDP.
-- A Smart DNS close ends proxied TCP sessions for the selected client or bridge. `lanClosed` counts those sessions, `tcpSupported` is true and `udpReset` is false. DNS and native Direct traffic continue.
+- For Network routing, the request ends proxied TCP sessions for the selected client or bridge. `lanClosed` counts those sessions, `tcpSupported` is true and `udpReset` is false. DNS and native Direct traffic continue.
 - A LAN proxy or port forward keeps listening. `lanClosed` counts each accepted TCP connection, including a SOCKS5 UDP association, and each forwarded UDP peer once. Their upstream sockets close with them. `tcpSupported` is true and `udpReset` is false.
 - An inactive slot returns zero counts and `udpReset: false` with the applicable TCP capability.
 
@@ -504,26 +507,29 @@ A server's `health` reads its record, which outlives restarts and refreshes: its
 | `proxy` | `kind, interface, address, port, allow, username, udp` and `password` if `username` is nonempty |
 | `forward` | `kind, interface, address, port, allow, target, targetPort, network` |
 
-The gateway has a dedicated write at `api/slots/gateway`. Proxies, forwards and Smart DNS share 32 places, separate from VPN Client capacity. A proxy or forward takes a listener port of 1024–65535. A forward accepts a hostname or an IPv4 address and a target port of 1–65535. Its network is `tcp`, `udp` or `tcp,udp`. Two forwards can share an address and port only on disjoint protocols. An assigned socket or reserved port 53299 yields `409 portBusy`. After an upgrade, a saved listener on 53299 stays closed with `port_busy` until moved. A missing address on create or move yields `409 interfaceDown`. Bind failures after saving appear on that slot as `port_busy`, `interface_down` or `listener_failed`.
+The gateway has a dedicated write at `api/slots/gateway`. Proxies, forwards and Network routing share 32 places, separate from VPN Client capacity. A proxy or forward takes a listener port of 1024–65535. A forward accepts a hostname or an IPv4 address and a target port of 1–65535. Its network is `tcp`, `udp` or `tcp,udp`. Two forwards can share an address and port only on disjoint protocols. An assigned socket or reserved port 53299 yields `409 portBusy`. After an upgrade, a saved listener on 53299 stays closed with `port_busy` until moved. A missing address on create or move yields `409 interfaceDown`. Bind failures after saving appear on that slot as `port_busy`, `interface_down` or `listener_failed`.
 
-`allow` is an array of up to 64 distinct, masked IPv4 networks on the selected bridge. An empty array selects the whole bridge for Smart DNS and the address's subnet for proxies and forwards. A proxy accepts HTTP and SOCKS5 on one TCP port. With `udp: true`, SOCKS5 UDP ASSOCIATE returns a separate UDP port for the lifetime of the control connection. A username and password each take up to 255 bytes. Omit the password on an edit to retain it for the same username. An empty username clears sign-in. Responses omit the password.
+`allow` is an array of up to 64 distinct, masked IPv4 networks on the selected bridge. An empty array selects the whole bridge for Network routing and the address's subnet for proxies and forwards. A proxy accepts HTTP and SOCKS5 on one TCP port. With `udp: true`, SOCKS5 UDP ASSOCIATE returns a separate UDP port for the lifetime of the control connection. A username and password each take up to 255 bytes. Omit the password on an edit to retain it for the same username. An empty username clears sign-in. Responses omit the password.
 
-### Smart DNS
+### Network routing
 
-Use `ingress.kind: "smartDns"` with the bridge name, its IPv4 address and a required `allow` array. Sidegate assigns the ports. The Exit must be a route with `default.kind: "direct"` and at least one rule with `domains > 0`, counting inline entries and loaded lists. The same constraint applies to a timed switch's return route. A feed refresh that would remove the last domain keeps the previous entries and reports `no_usable_entries`.
+Use `ingress.kind: "smartDns"` with the bridge name, its IPv4 address and a required `allow` array. Sidegate assigns the ports. Both the current Exit and a timed switch's return Exit must be routes with `default.kind: "direct"` and at least one domain, IPv4 address or IPv4 prefix, counting inline entries and loaded lists. A feed refresh can leave a route with only IP rules. If it would leave the route with no usable entries, Sidegate keeps the previous entries and reports `no_usable_entries`.
 
-Only Smart DNS slots have `SlotView.smartDns`. Its fields describe the selected `bridge`.
+Only Network routing slots have `SlotView.smartDns`. Its fields describe the selected `bridge`.
 
-- `dnsReady` means DNS interception is active. `proxyReady` means the core has verified the proxy policy. DNS can keep answering while proxy connections fail. `runtime.networkEstablished` follows DNS readiness. The default `runtime.applied` becomes `{ "kind": "direct" }` once both gates are ready. Direct traffic stays on UniFi.
-- `ipv6Bridge` mirrors the bridge's `ipv6` flag. `ipv6Nat` reports kernel support and `ipv6Redirect` reports active interception. With a nonempty IPv4 allow list or missing IPv6 NAT, clients can use another IPv6 resolver.
-- `contentFiltering` flags potentially competing UniFi DNS filtering. `hasIpRules` warns that Smart DNS ignores IP entries. Proxied TCP terminates on the gateway, so UniFi forwarding policies may not see it. Cached Direct answers can delay route changes for up to 300 seconds.
-- `ipv4Packets` and `ipv6Packets` count first packets of redirected DNS connections. `ipv4Probe` and `ipv6Probe` hold the latest observed `{ nonce, clientIP, at }` for each transport family or null. Slot write responses leave both probe fields null to keep client addresses and nonces out of receipts. Runtime errors include `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
+- `dnsEnabled` and `ipEnabled` indicate whether the route contains domain entries and IPv4 entries, respectively. Both can be true.
+- `mixedPrecedence` is true when a Direct rule containing domains precedes a Proxy or Block rule containing IPs. If a Direct name resolves to a matching address, the later IP rule can still proxy or block the connection. This can affect names sharing a CDN address.
+- `dnsReady` means the bridge is ready to intercept the enabled traffic (DNS, IPv4 or both), independently of Xray. It can be true on an IP-only bridge. `runtime.networkEstablished` follows `dnsReady`. `proxyReady` means Xray has verified the proxy policy. The default `runtime.applied` becomes `{ "kind": "direct" }` once both are ready.
+- `ipv6Bridge` mirrors the bridge's `ipv6` flag. `ipv6Nat` reports kernel support and `ipv6Redirect` reports active IPv6 DNS interception. With a nonempty IPv4 allow list or missing IPv6 NAT, clients can use another IPv6 resolver. `contentFiltering` flags potentially competing UniFi DNS filtering.
+- `ipv4Packets` and `ipv6Packets` count first packets of redirected DNS connections. `ipv4Probe` and `ipv6Probe` hold the latest observed `{ nonce, clientIP, at }` for each transport family or null. Slot write responses leave both probes null to keep client addresses and nonces out of receipts. When `dnsEnabled` is false, both probes are null and `ipv6Redirect` and `contentFiltering` are false.
+
+Direct traffic stays on UniFi. Proxied TCP terminates on the gateway, so UniFi forwarding policies may not see it. Cached Direct answers can delay route changes for up to 300 seconds. Runtime errors include `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
 
 Start a probe and have the browser resolve the returned `hostname`. The start response is `{ nonce, hostname, bridge, expiresAt }` with a random 16-character lowercase hex nonce, hostname `<nonce>.check.sidegate.internal` and an RFC 3339 deadline two minutes later. The daemon keeps up to 64 probes in memory.
 
 Poll the result for that slot and nonce. It returns `{ nonce, hostname, bridge, dnsReady, contentFiltering, ipv4, ipv6, ipv4Packets, ipv6Packets }`. Each family starts as `{ "observed": false, "clientIP": "", "at": null }`. A matching query sets `observed` to true and supplies the client address and RFC 3339 time. The family identifies the DNS transport, independent of the requested record type. An absent observation alone cannot identify which resolver handled the query.
 
-Both endpoints return `404 slotGone` for a missing slot and `400 badQuery` for another ingress kind. An unknown, expired, evicted or mismatched nonce returns `404 noRoute`.
+Both probe endpoints return `404 slotGone` for a missing slot and `400 badQuery` for another ingress kind or a slot with `dnsEnabled: false`. Disabling DNS invalidates outstanding probes. An unknown, expired, evicted or mismatched nonce returns `404 noRoute`.
 
 ### Timed switches
 
@@ -532,7 +538,7 @@ An edit of a slot sends exactly one of these, and anything else, a client's `at`
 | Body | What it does |
 |---|---|
 | `{ "kind": "tryExit", "exit": Exit }` | Gateway only. Starts a five-minute trial while UniFi OS is active |
-| `{ "kind": "setIngress", "ingress": … }` | Replaces a proxy, forward or Smart DNS configuration of the same kind, preserving the Exit and timed switch |
+| `{ "kind": "setIngress", "ingress": … }` | Replaces a proxy, forward or Network routing configuration of the same kind, preserving the Exit and timed switch |
 | `{ "kind": "rename", "name": "…" }` | Renames the slot. Its Exit and any timed switch stay as they are |
 | `{ "kind": "setExit", "exit": Exit, "duration": "always" }` | Puts the slot on `exit` for good, ending any timed switch |
 | `{ "kind": "setExit", "exit": Exit, "duration": { "seconds": 3600 \| 14400 \| 86400 } }` | Puts the slot on `exit` for 1, 4 or 24 hours, then back. Another number of seconds is `422 malformed` |
