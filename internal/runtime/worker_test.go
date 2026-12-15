@@ -633,7 +633,7 @@ func TestRoutesGoInThePassThatClosesTheGates(t *testing.T) {
 	goals <- plan
 	select {
 	case r := <-reports:
-		if !strings.Contains(r.Error, "every gate closed") {
+		if !strings.Contains(r.Error, "core-dependent gates closed") {
 			t.Fatalf("the read that failed past the bound closed nothing: %s", r.Error)
 		}
 		if slices.Contains(r.Topology.Probes, route) {

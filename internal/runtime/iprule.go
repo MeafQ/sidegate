@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"sidegate/internal/domain"
+	"sidegate/internal/smartdns"
 )
 
 // ipRule is one line of `ip -N rule show`, read whole: iproute2 prints selectors in
@@ -110,28 +113,40 @@ func (r ipRule) selects(link string, tunnel netip.Prefix, mark uint32) match {
 	if r.iif != "" && r.iif != link || r.oif != "" || r.marked && (mark^r.mark)&r.mask != 0 {
 		return never
 	}
-	if r.packetOnly || r.to != "all" {
+	if r.packetOnly {
 		m = sometimes
+	}
+	if r.to != "all" {
+		if domain.LANBridge(link) {
+			// Only FakeIP traffic needs our routing decision on a bridge.
+			m = min(m, prefixMatch(r.to, smartdns.ReservedPrefix))
+		} else {
+			m = sometimes
+		}
 	}
 	if r.from == "all" {
 		return m
 	}
-	from, err := netip.ParsePrefix(r.from)
-	if addr, addrErr := netip.ParseAddr(r.from); err != nil && addrErr == nil {
+	return min(m, prefixMatch(r.from, tunnel))
+}
+
+func prefixMatch(selector string, network netip.Prefix) match {
+	from, err := netip.ParsePrefix(selector)
+	if addr, addrErr := netip.ParseAddr(selector); err != nil && addrErr == nil {
 		from, err = addr.Prefix(addr.BitLen())
 	}
 	switch {
-	case err != nil || !tunnel.IsValid():
-		return min(m, sometimes)
-	case !from.Overlaps(tunnel):
+	case err != nil || !network.IsValid():
+		return sometimes
+	case !from.Overlaps(network):
 		return never
-	case from.Bits() <= tunnel.Bits():
-		return m
+	case from.Bits() <= network.Bits():
+		return always
 	}
 	return sometimes
 }
 
-// canMatch reports whether the rule can catch pxa traffic before our own rules do.
+// canMatch reports whether the rule can catch pxa or Smart DNS bridge traffic before our own rules do.
 // Packets from a pxa link carry no mark or, once TPROXY has marked them, exactly
 // tproxyMark: the mark is set with a full mask, first in mangle PREROUTING. reach
 // holds our links and the names we want. The local table only ever answers for the

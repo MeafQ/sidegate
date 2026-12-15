@@ -149,3 +149,17 @@ func TestAPathNoUnitCarriesIsRefused(t *testing.T) {
 		refused(r.request(Upgrade, r.release("two")), fmt.Sprintf("the run dir %q", fields["runDir"]))
 	}
 }
+
+func TestDaemonDNSFailOpen(t *testing.T) {
+	for _, name := range carriedNames {
+		data := "/data/" + name + "/sidegate"
+		unit := daemonUnit(data)
+		if got, want := unitCommand(t, unit, "ExecStopPost"), []string{data + "/current/sidegated", "dns-failopen"}; !slices.Equal(got, want) ||
+			!strings.HasPrefix(unitValues(unit, "ExecStopPost")[0], "-:") {
+			t.Errorf("daemon stops with %q, want %q as a best effort literal command", got, want)
+		}
+		if got := unitValues(unit, "LimitNOFILE"); !slices.Equal(got, []string{"32768"}) {
+			t.Errorf("LimitNOFILE = %q", got)
+		}
+	}
+}

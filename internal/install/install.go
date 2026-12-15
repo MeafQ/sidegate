@@ -714,6 +714,8 @@ StartLimitIntervalSec=0
 Type=simple
 ExecStartPre=-:%s recover --data-dir %s --yes
 ExecStart=:/bin/sh -c 'test ! -d "$1" || touch "$2"; exec "$3" serve --data-dir "$4"' sh %s %s %s %s
+ExecStopPost=-:%s dns-failopen
+LimitNOFILE=32768
 SyslogIdentifier=%s
 Restart=on-failure
 RestartSec=10s
@@ -723,7 +725,7 @@ TimeoutStopSec=30s
 [Install]
 WantedBy=multi-user.target
 `, gateway.UnitText(binary), gateway.UnitText(recovery), word(recovery), word(dataDir),
-		word(lifecycle.JournalDir(dataDir)), word(startedMark(dataDir)), word(binary), word(dataDir), bundleDaemon)
+		word(lifecycle.JournalDir(dataDir)), word(startedMark(dataDir)), word(binary), word(dataDir), word(binary), bundleDaemon)
 }
 
 // unitsCarry refuses a path writeUnits would put in a unit that can't hold it.
@@ -1451,7 +1453,7 @@ func tearDownRuntime(ctx context.Context, b daemon.Bootstrap) error {
 	if err != nil {
 		return err
 	}
-	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, Poll: time.Second})
+	worker, err := gateway.Open(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir, Poll: time.Second, Teardown: true})
 	if err != nil {
 		return err
 	}

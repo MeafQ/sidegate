@@ -81,6 +81,7 @@ func TestTheHostSlotsLinesAreCanonical(t *testing.T) {
 			"-A sidegate-output -d 169.254.0.0/16 -j RETURN",
 			"-A sidegate-output -d 172.16.0.0/12 -j RETURN",
 			"-A sidegate-output -d 192.168.0.0/16 -j RETURN",
+			"-A sidegate-output -d 198.18.0.0/15 -j RETURN",
 			"-A sidegate-output -d 224.0.0.0/4 -j RETURN",
 			"-A sidegate-output -d 240.0.0.0/4 -j RETURN",
 			"-A sidegate-output -m conntrack --ctstate NEW -m owner --uid-owner 999 -j CONNMARK --set-xmark 0x400/0x400",

@@ -126,6 +126,10 @@ func (g *gates) release() error {
 func (g *gates) retainListeners() []string {
 	var closed []string
 	for _, gate := range slices.Sorted(maps.Keys(g.listeners)) {
+		// A Smart DNS relay shares activity accounting. Its teardown waits for DNS fail-open.
+		if g.listeners[gate].ingress.Kind == domain.IngressSmartDNS {
+			continue
+		}
 		if g.plan == nil || !g.plan.binds(gate, g.listeners[gate]) {
 			g.closeListener(gate)
 			closed = append(closed, gate)

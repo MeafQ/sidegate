@@ -20,6 +20,7 @@ import (
 	"unsafe"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/smartdns"
 )
 
 // Kernel plumbing is driven through the gateway's own ip, wg, and iptables-save /
@@ -96,7 +97,9 @@ type chainRef struct{ tool, table, builtin, chain string }
 func (r chainRef) guards() bool { return r.table == "filter" && r.builtin == "OUTPUT" }
 
 var (
-	rawPrerouting = chainRef{"iptables", "raw", "PREROUTING", "sidegate-prerouting"}
+	natPrerouting  = chainRef{"iptables", "nat", "PREROUTING", "sidegate-prerouting"}
+	natPrerouting6 = chainRef{"ip6tables", "nat", "PREROUTING", "sidegate-prerouting"}
+	rawPrerouting  = chainRef{"iptables", "raw", "PREROUTING", "sidegate-prerouting"}
 	// rawOutput leaves the core's host UDP untracked. Nothing else is in it.
 	rawOutput        = chainRef{"iptables", "raw", "OUTPUT", "sidegate-output"}
 	manglePrerouting = chainRef{"iptables", "mangle", "PREROUTING", "sidegate-prerouting"}
@@ -110,16 +113,19 @@ var (
 	filterOutput6 = chainRef{"ip6tables", "filter", "OUTPUT", "sidegate-output"}
 )
 
-var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6}
+var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6, natPrerouting, natPrerouting6}
 
 // kernelWant is what the kernel should hold.
 type kernelWant struct {
-	slots   []plumbing
-	retired []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
-	core    bool         // The core may be running, so its loopback listeners need the owner guard.
-	local   []netip.Addr // The gateway's own addresses, as the last kernel read named them.
-	owners  hostOwners   // Whose connections the host slot takes, when it is planned.
-	blind   bool         // State has gone unread past readBound, so a gate the read missed closes too.
+	guardDNS   bool // Keep the unreachable route while retired slots' answers can still be cached.
+	ipv6NAT    bool
+	dnsOverlap bool
+	slots      []plumbing
+	retired    []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
+	core       bool         // The core may be running, so its loopback listeners need the owner guard.
+	local      []netip.Addr // The gateway's own addresses, as the last kernel read named them.
+	owners     hostOwners   // Whose connections the host slot takes, when it is planned.
+	blind      bool         // State has gone unread past readBound, so a gate the read missed closes too.
 }
 
 // hostOwners is whose connections the host slot takes: users by uid, and a group by gid, zero for none.
@@ -180,9 +186,10 @@ const peerKeepalive = "25"
 // kernelSpec is the owned kernel state, rendered from desired plumbing alone.
 // An empty spec owns nothing: no links, chains, jumps, rules, or routes.
 type kernelSpec struct {
-	core      bool          // The guard chains hold the core's guards; see kernelWant.
-	host      domain.SlotID // The host slot, if planned. Its gate is hostRule, not a link.
-	hostUp    bool          // The host's gate is to be open.
+	bridges   map[domain.SlotID]string // Smart DNS slots have a bridge, never a pxa link.
+	core      bool                     // The guard chains hold the core's guards; see kernelWant.
+	host      domain.SlotID            // The host slot, if planned. Its gate is hostRule, not a link.
+	hostUp    bool                     // The host's gate is to be open.
 	links     map[string]link
 	chains    map[chainRef][]string                   // iptables-save lines; absent key = no chain.
 	slotLines map[domain.SlotID]map[chainRef][]string // Each slot's contiguous run in chains.
@@ -195,6 +202,7 @@ type kernelSpec struct {
 // kernelObs is what inspection read back. Only owned links are kept; a link is
 // owned when its group is linkGroup.
 type kernelObs struct {
+	dns     dnsObservation
 	readErr error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
 	// chainsRead says chains and jumps were read whole, which a read does before anything that can stall
 	// on one link, so the core's guard can be judged and repaired while the rest can't.
@@ -216,6 +224,9 @@ type kernelObs struct {
 
 // holds says the read showed a's gate still there: its link, of any flags, or the host's rule.
 func (o kernelObs) holds(a domain.Allocation) bool {
+	if a.IsSmartDNS() {
+		return o.hasSmartDNS(a)
+	}
 	if a.IsHost() {
 		return o.hostUp
 	}
@@ -226,6 +237,9 @@ func (o kernelObs) holds(a domain.Allocation) bool {
 // gate is what the read showed of the gate of a slot of allocation a, its link or the host's rule: up,
 // and whether the read reached it. An unread link reads as down.
 func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
+	if a.IsSmartDNS() {
+		return false, false
+	} // Only the Worker knows both listeners.
 	if a.IsHost() {
 		return o.hostUp, o.hostRead
 	}
@@ -235,6 +249,7 @@ func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
 
 type kernel struct {
 	tools
+	transitions dnsTransitions
 	// gateLock orders opening a gate against close-gates, the core's stop hook.
 	// An opener confirms the core and sets the link up while holding it, so a
 	// core that dies after the confirmation has a stop hook that runs after the
@@ -249,8 +264,11 @@ type openFunc func(ctx context.Context, slot domain.SlotID) error
 
 func linkName(a domain.Allocation) string { return fmt.Sprintf("%s%d", linkPrefix, a.Ordinal) }
 
-// gateName names the gate of a slot of allocation a: its pxa link, or hostGate.
+// gateName names the slot's link, host rule, or daemon listener.
 func gateName(a domain.Allocation) string {
+	if a.IsSmartDNS() {
+		return fmt.Sprintf("dns%d", a.Ordinal)
+	}
 	if a.IsListener() {
 		return fmt.Sprintf("lan%d", a.Ordinal)
 	}
@@ -269,6 +287,10 @@ func markRule() string {
 	return fmt.Sprintf("%d: from all fwmark 0x%x lookup %d proto %d", markPref, tproxyMark, localTable, marker)
 }
 
+func smartDNSGuardRule() string {
+	return fmt.Sprintf("%d: from all to %s unreachable proto %d", ingressPref, smartdns.ReservedPrefix, marker)
+}
+
 func ingressRule(link string) string {
 	return fmt.Sprintf("%d: from all iif %s unreachable proto %d", ingressPref, link, marker)
 }
@@ -280,12 +302,21 @@ func hostRule() string {
 
 func (k *kernel) render(want kernelWant) kernelSpec {
 	spec := kernelSpec{
+		bridges:   map[domain.SlotID]string{},
 		links:     map[string]link{},
 		chains:    map[chainRef][]string{},
 		slotLines: map[domain.SlotID]map[chainRef][]string{},
 		retired:   want.retired,
 		core:      want.core,
 		blind:     want.blind,
+	}
+	for _, p := range want.slots {
+		if p.Allocation.IsSmartDNS() {
+			spec.bridges[p.Slot] = p.Allocation.Ingress.Interface
+		}
+	}
+	if want.guardDNS || len(spec.bridges) > 0 && !want.dnsOverlap {
+		spec.rules = append(spec.rules, smartDNSGuardRule())
 	}
 	if len(want.slots) == 0 && !want.core {
 		return spec
@@ -294,14 +325,16 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		return cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal)
 	})
 	for _, ref := range ownedChains {
-		spec.chains[ref] = []string{}
+		if ref.table != "nat" {
+			spec.chains[ref] = []string{}
+		}
 	}
 	if want.core {
 		spec.chains[filterOutput] = append(coreGuard(desired), markGuard("iptables", desired)...)
 		spec.chains[filterOutput6] = markGuard("ip6tables", desired)
 	}
 	if len(desired) > 0 {
-		spec.rules = []string{markRule()}
+		spec.rules = append([]string{markRule()}, spec.rules...)
 		spec.routes = []string{localRoute}
 	}
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
@@ -315,9 +348,16 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	for _, p := range desired {
 		a := p.Allocation
-		if a.IsHost() {
-			spec.host, spec.hostUp = p.Slot, p.Open
-			spec.slotLines[p.Slot] = hostLines(a, mark, owners)
+		if a.IsSmartDNS() || a.IsHost() {
+			if a.IsSmartDNS() {
+				if want.dnsOverlap {
+					continue
+				}
+				spec.slotLines[p.Slot] = smartDNSLines(a, p.Open, want.ipv6NAT, mark)
+			} else {
+				spec.host, spec.hostUp = p.Slot, p.Open
+				spec.slotLines[p.Slot] = hostLines(a, mark, owners)
+			}
 			for ref, l := range spec.slotLines[p.Slot] {
 				spec.chains[ref] = append(spec.chains[ref], l...)
 			}
@@ -434,7 +474,7 @@ func hostLines(a domain.Allocation, mark string, owners hostOwners) map[chainRef
 // privateIPv4 is every IPv4 range that isn't a public address: the gateway's, its networks', loopback,
 // link-local, multicast and reserved.
 var privateIPv4 = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-	"172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/4", "240.0.0.0/4"}
+	"172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"}
 
 // coreGuard keeps the slots' TPROXY listeners on loopback to root, which runs the
 // daemon and the core. Without it any local user could send traffic through our
@@ -457,12 +497,14 @@ func coreGuard(slots []plumbing) []string {
 	}
 }
 
-// controlPorts are the core's loopback listeners, each slot's TPROXY port for TCP and UDP alike, as a
-// multiport list; empty with no slot.
+// controlPorts lists the core's loopback listeners. A Smart DNS TPROXY
+// port belongs to the daemon and listens only on its LAN bridge.
 func controlPorts(slots []plumbing) string {
 	var ports []string
 	for _, p := range slots {
-		ports = append(ports, strconv.Itoa(int(p.Allocation.TPROXYPort)))
+		if !p.Allocation.IsSmartDNS() {
+			ports = append(ports, strconv.Itoa(int(p.Allocation.TPROXYPort)))
+		}
 	}
 	return strings.Join(ports, ",")
 }
@@ -590,6 +632,14 @@ func diff(want kernelSpec, have kernelObs) []change {
 	}
 	for _, ref := range ownedChains {
 		if c, ok := chainChange(want, have, ref); ok {
+			// A diff may add the routing rules in this batch. Only another
+			// inspection can authorize publishing DNS exceptions or redirects.
+			if len(want.bridges) > 0 && !have.smartRouting() && slices.ContainsFunc(want.chains[ref], func(line string) bool {
+				_, dns := readDNSTarget(ref, line)
+				return dns
+			}) {
+				continue
+			}
 			out = append(out, c)
 		}
 	}
@@ -719,6 +769,9 @@ func restorePayload(ref chainRef, lines []string, wanted, exists bool, jumps int
 // configured, every shared jump, rule, and route is in place, and its own rules
 // sit in our chains as one contiguous run. A gate opens only when ready.
 func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
+	if _, smart := want.bridges[slot]; smart {
+		return len(want.slotLines[slot]) != 0 && have.smartRouting() && holdsRuns(want, have, slot)
+	}
 	if slot != "" && slot == want.host {
 		return slices.Contains(have.rules, markRule()) && slices.Contains(have.routes, localRoute) && holdsRuns(want, have, slot)
 	}
@@ -747,7 +800,11 @@ func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
 
 // holdsRuns says slot's own lines sit in each of our chains as one contiguous run, each chain's jump first.
 func holdsRuns(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
-	for ref, lines := range want.slotLines[slot] {
+	return runsInPlace(want.slotLines[slot], have)
+}
+
+func runsInPlace(runs map[chainRef][]string, have kernelObs) bool {
+	for ref, lines := range runs {
 		if !slices.Equal(have.jumps[ref], []int{0}) || !containsRun(have.chains[ref], lines) {
 			return false
 		}
@@ -809,15 +866,17 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 	}
 	hostUp, hostErr := readHostRule()
 	obs.hostUp, obs.hostRead = hostUp && hostErr == nil, hostErr == nil
-	if obs.local, err = localAddrs(); err != nil {
+	addrs, err := interfaceAddrs()
+	if err != nil {
 		return errors.Join(hostErr, err)
 	}
+	obs.local = localAddrs(addrs)
 	for _, tool := range []string{"iptables", "ip6tables"} {
-		save, err := k.run(ctx, nil, tool+"-save")
+		save, err := k.run(ctx, nil, tool+"-save", "-c")
 		if err != nil {
 			return errors.Join(hostErr, err)
 		}
-		chains, jumps := parseSave(save, tool)
+		chains, jumps := readSave(save, tool, &obs.dns)
 		maps.Copy(obs.chains, chains)
 		maps.Copy(obs.jumps, jumps)
 	}
@@ -862,6 +921,9 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 		return err
 	}
 	obs.rules, obs.foreignRules = sortRules(atPrefs, reach, retired)
+	if len(want.bridges) > 0 {
+		k.inspectDNS(ctx, want, &obs.dns, addrs, atPrefs)
+	}
 	// The kernel creates a table with its first route, so on a fresh boot table 100
 	// does not exist yet and the dump fails. That is an empty table.
 	routes, err := k.run(ctx, nil, "ip", "-N", "route", "show", "table", strconv.Itoa(localTable))
@@ -875,12 +937,17 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 			obs.foreignRoutes = append(obs.foreignRoutes, r)
 		}
 	}
-	obs.allRPFilter = readSysctl("all", "rp_filter")
+	obs.allRPFilter = "0"
+	if len(reach) != 0 {
+		obs.allRPFilter = readSysctl("all", "rp_filter")
+	}
 	return nil
 }
 
 // interfaceAddrs is every interface's addresses, by name. Tests replace it.
-var interfaceAddrs = func() (map[string][]netip.Prefix, error) {
+var interfaceAddrs = readInterfaceAddrs
+
+func readInterfaceAddrs() (map[string][]netip.Prefix, error) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil, err
@@ -902,11 +969,7 @@ var interfaceAddrs = func() (map[string][]netip.Prefix, error) {
 
 // localAddrs are the gateway's own addresses, those a slot's DROPs must never cover: every interface's
 // but loopback, our links' and the VPN Clients', whose address is in its own slot's /30 by design.
-func localAddrs() ([]netip.Addr, error) {
-	byName, err := interfaceAddrs()
-	if err != nil {
-		return nil, err
-	}
+func localAddrs(byName map[string][]netip.Prefix) []netip.Addr {
 	var out []netip.Addr
 	for _, name := range slices.Sorted(maps.Keys(byName)) {
 		if strings.HasPrefix(name, linkPrefix) || strings.HasPrefix(name, "wgclt") {
@@ -918,7 +981,7 @@ func localAddrs() ([]netip.Addr, error) {
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // sysNet is where links are read, and procConf where their IPv4 settings are. Tests point them at
@@ -1009,13 +1072,30 @@ func readSysctl(dev, key string) string {
 // parseSave extracts our chains and the positions of our jumps from tool's
 // -save output. A table it does not print has neither.
 func parseSave(save []byte, tool string) (map[chainRef][]string, map[chainRef][]int) {
+	return readSave(save, tool, &dnsObservation{})
+}
+
+func readSave(save []byte, tool string, dns *dnsObservation) (map[chainRef][]string, map[chainRef][]int) {
 	chains, jumps := map[chainRef][]string{}, map[chainRef][]int{}
 	var table string
 	builtinIndex := map[string]int{}
 	for _, line := range lines(save) {
+		var packets uint64
+		if strings.HasPrefix(line, "[") {
+			counts, rule, ok := strings.Cut(line, "] ")
+			if !ok {
+				continue
+			}
+			n, _, _ := strings.Cut(counts[1:], ":")
+			packets, _ = strconv.ParseUint(n, 10, 64)
+			line = rule
+		}
 		switch {
 		case strings.HasPrefix(line, "*"):
 			table = line[1:]
+			if tool == "ip6tables" && table == "nat" {
+				dns.ipv6NAT = true
+			}
 			clear(builtinIndex)
 		case strings.HasPrefix(line, ":"):
 			name, _, _ := strings.Cut(line[1:], " ")
@@ -1026,12 +1106,18 @@ func parseSave(save []byte, tool string) (map[chainRef][]string, map[chainRef][]
 			}
 		case strings.HasPrefix(line, "-A "):
 			name, _, _ := strings.Cut(line[3:], " ")
+			if strings.Contains(line, "DNSFILTER") {
+				dns.inspectFilter(line)
+			}
 			for _, ref := range ownedChains {
 				if ref.tool != tool || ref.table != table {
 					continue
 				}
 				if name == ref.chain {
 					chains[ref] = append(chains[ref], line)
+					if ref.table == "nat" {
+						dns.count(ref, line, packets)
+					}
 				}
 				if name == ref.builtin && line == "-A "+ref.builtin+" -j "+ref.chain {
 					jumps[ref] = append(jumps[ref], builtinIndex[name])
@@ -1082,7 +1168,7 @@ func sortRules(rules []ipRule, reach map[string]netip.Prefix, retired []string) 
 		_, reached := reach[r.iif]
 		switch {
 		case r.text == hostRule():
-		case r.text == markRule() || (reached || slices.Contains(retired, r.iif)) && r.text == ingressRule(r.iif):
+		case r.text == markRule() || r.text == smartDNSGuardRule() || strings.HasPrefix(r.iif, linkPrefix) && (reached || slices.Contains(retired, r.iif)) && r.text == ingressRule(r.iif):
 			ours = append(ours, r.text)
 		case r.canMatch(reach):
 			foreign = append(foreign, r.text)

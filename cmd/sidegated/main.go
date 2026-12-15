@@ -2,6 +2,7 @@
 // proxy exit.
 //
 //	sidegated serve        what sidegated.service runs
+//	sidegated dns-failopen              the daemon unit's ExecStopPost restores native DNS
 //	sidegated close-gates --run-dir DIR  the core unit's ExecStopPost; downs our pxa links and the host's rule
 //	sidegate  status       what is installed, then GET /api/state over the daemon socket
 //	sidegate               interactive recovery over the local daemon socket
@@ -89,6 +90,8 @@ func main() {
 	switch command {
 	case "serve":
 		run = func() error { return serve(ctx, *dataDir) }
+	case "dns-failopen":
+		run = func() error { return gateway.FailOpenDNS(ctx) }
 	case "close-gates":
 		runDir := flags.String("run-dir", "", "the runtime's run dir, which holds the gate lock close-gates waits on")
 		run = func() error { return closeGates(ctx, *runDir) }

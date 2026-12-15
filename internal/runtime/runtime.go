@@ -26,6 +26,7 @@ import (
 
 	"sidegate/internal/domain"
 	"sidegate/internal/netdiag"
+	"sidegate/internal/smartdns"
 )
 
 type KeyMaterial struct {
@@ -115,6 +116,8 @@ type Plan struct {
 func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef]domain.Server,
 	removals []domain.Slot) (Plan, error) {
 	ids, ordinals, ports := map[domain.SlotID]bool{}, map[uint8]bool{}, map[uint16]bool{}
+	ports[domain.SmartDNSRejectUDPPort] = true
+	var lan []domain.Allocation
 	hosted := false
 	copied := make([]SlotTarget, 0, len(slots))
 	for _, t := range slots {
@@ -126,8 +129,23 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 			return Plan{}, fmt.Errorf("slot %s: ordinal %d is taken", t.Slot.ID, a.Ordinal)
 		case a.Ingress.Validate() != nil:
 			return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, a.Ingress.Validate())
+		case !a.IsSmartDNS() && a.DNSPort != 0:
+			return Plan{}, fmt.Errorf("slot %s: only Smart DNS has a DNS port", t.Slot.ID)
 		case !a.IsListener() && !t.Password.IsZero():
 			return Plan{}, fmt.Errorf("slot %s: only a LAN proxy has a password", t.Slot.ID)
+		case a.IsSmartDNS():
+			expected, err := domain.AllocateSmartDNS(lan, a.Ingress, a.Ordinal)
+			if err != nil {
+				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
+			}
+			expected.Unrouted = a.Unrouted
+			if a != expected || ports[a.DNSPort] || ports[a.TPROXYPort] || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero() {
+				return Plan{}, fmt.Errorf("slot %s: invalid Smart DNS allocation or port in use", t.Slot.ID)
+			}
+			if !t.Selection.IsBlocked() || len(t.Rules) > smartdns.MaxRules || !slices.ContainsFunc(t.Rules, func(r RuleTarget) bool { return len(r.Domains) > 0 }) {
+				return Plan{}, fmt.Errorf("slot %s: Smart DNS needs a blocked core default and domain rules", t.Slot.ID)
+			}
+			ports[a.DNSPort] = true
 		case a.IsListener() && (a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal ||
 			a.TPROXYPort != 0 || a.PeerListenPort != 0 || a.Tunnel.IsValid() || a.Keys != domain.SlotKeys{} ||
 			!t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
@@ -136,6 +154,9 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 		case a.IsListener() && (a.Ingress.Password == "") != t.Password.IsZero():
 			return Plan{}, fmt.Errorf("slot %s: a LAN proxy's password comes with its reference, and only then", t.Slot.ID)
 		case a.IsListener():
+			if _, err := domain.AllocateListener(a.Ingress, lan, a.Ordinal); err != nil {
+				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
+			}
 		case a.IsHost() && hosted:
 			return Plan{}, fmt.Errorf("slot %s: a plan holds one host slot at most", t.Slot.ID)
 		case a.IsHost() && (!hostAllocation(a) || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
@@ -153,6 +174,9 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 			return Plan{}, fmt.Errorf("slot %s: missing WireGuard keys", t.Slot.ID)
 		}
 		ids[t.Slot.ID], ordinals[a.Ordinal], hosted = true, true, hosted || a.IsHost()
+		if a.IsListener() || a.IsSmartDNS() {
+			lan = append(lan, a)
+		}
 		if !a.IsListener() {
 			ports[a.TPROXYPort] = true
 		}
@@ -330,12 +354,14 @@ func (p Plan) Pasted() []domain.ServerRef {
 func (p Plan) closing(now time.Time, landed map[domain.SlotID]slotShown) []string {
 	var gates []string
 	for _, t := range p.slots {
-		if !t.mayBeUp(now, landed[t.Slot.ID]) {
+		if !t.Slot.Allocation.IsSmartDNS() && !t.mayBeUp(now, landed[t.Slot.ID]) {
 			gates = append(gates, gateName(t.Slot.Allocation))
 		}
 	}
 	for _, r := range p.removals {
-		gates = append(gates, gateName(r.Allocation))
+		if !r.Allocation.IsSmartDNS() {
+			gates = append(gates, gateName(r.Allocation))
+		}
 	}
 	return gates
 }
@@ -379,6 +405,7 @@ const (
 )
 
 type SlotReport struct {
+	SmartDNS           *SmartDNSStatus // Present for a Smart DNS bridge, including when only DNS is serving.
 	Slot               domain.SlotID
 	Intent             domain.IntentRevision
 	Operation          domain.EventID
@@ -545,6 +572,7 @@ func (d *drains) step(plan Plan, now time.Time) map[domain.ServerRef]drained {
 }
 
 type Worker struct {
+	dns                  smartRuntime
 	core                 *xray
 	kernel               *kernel
 	lockPath             string
@@ -620,9 +648,12 @@ func (w *Worker) triedClose(id domain.SlotID, ops []domain.EventID, tcpDone, udp
 }
 
 type Options struct {
-	DataDir string        // /data/sidegate; holds the release with the pinned core.
-	RunDir  string        // /run/sidegate; the rendered core config and the actor lock.
-	Poll    time.Duration // Drift readback interval; zero means 10 s.
+	OnSmartDNSProbe func(smartdns.ProbeHit)
+	OnSmartDNSBlock func(smartdns.BlockEvent)
+	Teardown        bool          // Uninstall also retires the guard protecting cached answers.
+	DataDir         string        // /data/sidegate; holds the release with the pinned core.
+	RunDir          string        // /run/sidegate; the rendered core config and the actor lock.
+	Poll            time.Duration // Drift readback interval; zero means 10 s.
 	// Diag shares the daemon's socket capabilities across activity, closes and recordings.
 	Diag *netdiag.Diag
 	// CloseFlows overrides TCP destruction for tests. Tools leave both fields nil.
@@ -663,6 +694,7 @@ func Open(options Options) (*Worker, error) {
 			w.destroyFlows = d.CloseFlows
 		}
 	}
+	w.dns = newSmartRuntime(options)
 	g.listen = bindsListeners(coreSockets(options.RunDir), &w.recording.lan)
 	w.core.learned = w.nudge
 	return w, nil
@@ -677,7 +709,7 @@ func Open(options Options) (*Worker, error) {
 // prove from readback. Plans arrive through intake and verdicts through judging, so
 // neither waits for a pass, and a pass waits for neither. Cancellation leaves the core and open gates serving,
 // but for the LAN listeners, which are this process's and close with it; teardown is an empty Plan, not exit.
-func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Report, telemetry chan<- Telemetry) error {
+func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Report, telemetry chan<- Telemetry) (runErr error) {
 	// Cancellation can arrive while a pass or tool is still unwinding.
 	stopRecording := context.AfterFunc(ctx, w.recording.shutdown)
 	defer func() {
@@ -703,6 +735,7 @@ func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Repo
 	var actors sync.WaitGroup
 	defer w.core.reads.Wait()
 	defer actors.Wait()
+	defer func() { runErr = errors.Join(runErr, w.stopSmartDNS()) }()
 	defer cancel()
 	if telemetry != nil {
 		actors.Go(func() { w.core.telemetry(ctx, telemetryInterval, w.currentTopology, telemetry) })
@@ -718,7 +751,7 @@ func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Repo
 		case <-ctx.Done():
 			return nil
 		case req := <-w.closeRequests:
-			report, err := w.closeSlotFlows(req.ctx, req.slot, req.clientIP)
+			report, err := w.closeRequested(req)
 			req.reply <- closeResult{report, err}
 			continue
 		case <-w.wake:
@@ -950,6 +983,16 @@ func (g gate) open() bool {
 func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	plan := *planned
 	now := time.Now()
+	report := Report{Generation: plan.generation, At: now}
+	// Only Smart DNS needs the kernel ahead of the first core inventory.
+	base := plan.kernel(func(SlotTarget) bool { return false }, true)
+	spec := w.kernel.render(base)
+	dnsPass := len(spec.bridges) > 0 || len(w.dns.bound) > 0 || base.guardDNS || w.dns.options.Teardown
+	var have kernelObs
+	var dnsErr error
+	if dnsPass {
+		have, dnsErr = w.prepareSmartDNS(ctx, planned, &report, base, spec)
+	}
 	c := w.corePass()
 	book, adoptErr := w.adopt(ctx, c, plan, now)
 	cp := w.corePlan(plan, now, book)
@@ -957,7 +1000,6 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	routine := full != w.routing
 	w.routing = full
 	w.forgetClosed(plan)
-	report := Report{Generation: plan.generation, At: now}
 	var judgeErr error
 	refused := map[domain.ServerRef]bool{}
 	if book != nil {
@@ -974,17 +1016,22 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 
 	owners, ownersErr := plan.hostOwners()
-	spec := w.kernel.render(plan.kernel(func(SlotTarget) bool { return false }, !cp.empty()))
-	have := w.kernel.observe(ctx, spec)
+	if !dnsPass {
+		have = w.kernel.observe(ctx, spec)
+	}
 	core := coreObservation{readErr: adoptErr}
 	if adoptErr == nil {
 		core = c.read(ctx, cp)
 	}
 	read := time.Now()
 	kernelBlind, coreBlind := w.kernelRead.expired(have.readErr, read), w.coreRead.expired(core.readErr, read)
-	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr}
+	if w.dns.guardUntil.IsZero() && slices.Contains(have.rules, smartDNSGuardRule()) {
+		w.dns.guardUntil = now.Add(smartdns.DefaultTTL + smartdns.DefaultGrace)
+	}
+	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr, dnsErr, w.kernel.transitions.observe(have),
+		w.syncSmartDNS(planned, cp, c.view, core.readErr, false)}
 	if kernelBlind || coreBlind {
-		problems = append(problems, fmt.Errorf("every gate closed: state unread for over %s", readBound))
+		problems = append(problems, fmt.Errorf("core-dependent gates closed: state unread for over %s", readBound))
 	}
 	wanted := func(t SlotTarget) bool {
 		return slices.ContainsFunc(cp.Slots, func(s coreSlot) bool { return s.ID == t.Slot.ID })
@@ -1020,18 +1067,18 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// The core's listeners stay guarded while it may run, until teardown has stopped it. A slot's DROPs
 	// spare the gateway's own addresses as the newest kernel read names them.
 	wantOf := func(open func(SlotTarget) bool) kernelWant {
-		want := plan.kernel(open, !cp.empty() || core.Running || core.readErr != nil)
+		want := plan.kernel(func(t SlotTarget) bool { return !t.Slot.Allocation.IsSmartDNS() && open(t) }, !cp.empty() || core.Running || core.readErr != nil)
 		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind
-		return want
+		return w.dnsShape(want, have, false)
 	}
 	steps, keepErrs := w.keepListeners(plan, func(t SlotTarget) bool { return gateOf(t).keep() })
-	report.Steps = steps
+	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, keepErrs...)
 	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).keep() }))
 	have, steps, err := w.kernel.converge(ctx, spec, have, nil)
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
-	problems = append(problems, err)
+	problems = append(problems, err, w.kernel.transitions.observe(have))
 
 	// The core runs only while its guards read back first in OUTPUT.
 	if (!cp.empty() || core.Running) && !guarded(spec, have) {
@@ -1047,7 +1094,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	have, steps, err = w.kernel.converge(ctx, spec, have, w.opening(c, planned, cp, core))
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
-	problems = append(problems, err, have.readErr, core.readErr)
+	problems = append(problems, err, have.readErr, core.readErr, w.kernel.transitions.observe(have), w.syncSmartDNS(planned, cp, c.view, core.readErr, true))
 	// Flows close only once the core and the kernel both read after repair. A LAN slot's sessions are
 	// this process's, so they wait for the core's read alone.
 	if core.readErr == nil {
@@ -1058,11 +1105,12 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// One read once the closes have run, when anything since the newest good read keeps a claim from
 	// standing: a relisten, a failed add, another start named, or an answer against a shown slot.
 	if core.readErr == nil && have.readErr == nil && c.view.stale() {
-		problems = append(problems, c.read(ctx, cp).readErr)
+		core = c.read(ctx, cp)
+		problems = append(problems, core.readErr)
 	}
 	// A slot an add failed on closes in this pass, whatever its last read showed.
 	for _, t := range plan.slots {
-		if c.view.claim(t.Slot.ID) == claimRefuted {
+		if !t.Slot.Allocation.IsSmartDNS() && c.view.claim(t.Slot.ID) == claimRefuted {
 			_, err := w.gates.close(gateName(t.Slot.Allocation))
 			problems = append(problems, err)
 		}
@@ -1072,6 +1120,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	steps, listenErrs := w.openListeners(ctx, planned, func(t SlotTarget) bool { return gateOf(t).open() }, w.confirm(c, planned, cp, core))
 	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, listenErrs...)
+	problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, false))
 	links, err := w.kernel.sample()
 	w.sampled(plan, links)
 	w.verify(plan, c.view)
@@ -1147,6 +1196,18 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 	var steps []string
 	var errs []error
 	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
+		if a.IsSmartDNS() {
+			l := w.dns.bound[id]
+			ops := w.dueCloses(id, landed(l != nil && l.verified && v.claim(id) == claimShown, l == nil))
+			if len(ops) > 0 {
+				if l != nil {
+					l.relay.CloseSessions()
+					steps = append(steps, fmt.Sprintf("closed Smart DNS sessions slot=%s", id))
+				}
+				w.triedClose(id, ops, true, true)
+			}
+			return
+		}
 		if a.IsListener() {
 			steps, errs = w.closeSessions(id, gateName(a), v.claim(id) == claimShown, landed, steps, errs)
 			return
@@ -1214,6 +1275,9 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 			var applied slotShown
 			if shown {
 				applied = v.read.Applied[t.Slot.ID]
+				if t.Slot.Allocation.IsSmartDNS() {
+					applied = t.smartApplied(applied)
+				}
 			}
 			return t.landed(shown, applied, ended)
 		})
@@ -1440,7 +1504,9 @@ func (w *Worker) observeChecks(plan Plan, wanted func(SlotTarget) bool, routing 
 // gates always know.
 func (w *Worker) sampled(plan Plan, links map[string]linkSample) {
 	for _, t := range plan.slots {
-		if a := t.Slot.Allocation; a.IsListener() {
+		if a := t.Slot.Allocation; a.IsSmartDNS() {
+			continue // A daemon DNS gate's state says nothing about the core.
+		} else if a.IsListener() {
 			w.backoff.gated(t.Slot.ID, w.gates.listening(gateName(a)))
 		} else if l := links[gateName(a)]; l.ours {
 			w.backoff.gated(t.Slot.ID, l.up)
@@ -1452,7 +1518,9 @@ func (w *Worker) sampled(plan Plan, links map[string]linkSample) {
 // stopped short of is unknown, and records nothing. A LAN slot's listener is recorded as it stands.
 func (w *Worker) gated(plan Plan, have kernelObs) {
 	for _, t := range plan.slots {
-		if a := t.Slot.Allocation; a.IsListener() {
+		if a := t.Slot.Allocation; a.IsSmartDNS() {
+			continue // A daemon DNS gate's state says nothing about the core.
+		} else if a.IsListener() {
 			w.backoff.gated(t.Slot.ID, w.gates.listening(gateName(a)))
 		} else if up, read := have.gate(a); read {
 			w.backoff.gated(t.Slot.ID, up)
@@ -1473,7 +1541,9 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 			Refused: down && reason == domain.PlumbingUnavailable})
 	}
 	for _, r := range p.removals {
-		if !r.Allocation.IsListener() {
+		if r.Allocation.IsSmartDNS() {
+			want.guardDNS = true
+		} else if !r.Allocation.IsListener() {
 			want.retired = append(want.retired, linkName(r.Allocation))
 		}
 	}
@@ -1519,6 +1589,9 @@ func (w *Worker) corePlan(plan Plan, now time.Time, book *verdicts) corePlan {
 // stays closed. A nil book means nothing could be read, and then the plan stands as it is.
 func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *verdicts) corePlan {
 	cp := corePlan{Servers: maps.Clone(p.servers), Probes: p.probes()}
+	if cp.Servers == nil && len(draining) > 0 {
+		cp.Servers = make(map[domain.ServerRef]domain.Server, len(draining))
+	}
 	for ref, l := range draining {
 		cp.Draining = append(cp.Draining, ref)
 		cp.Servers[ref] = l.server
@@ -1556,10 +1629,19 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		}
 		a := t.Slot.Allocation
 		s := coreSlot{ID: t.Slot.ID, Port: a.TPROXYPort, Listener: a.IsListener(), Selection: resolved[""]}
+		if a.IsSmartDNS() {
+			s.SmartDNS, s.Listener, s.Port, s.Selection = true, true, 0, domain.Blocked()
+		}
 		if !s.Listener {
 			s.Mark = flowMark(a)
 		}
 		for _, r := range t.Rules {
+			if s.SmartDNS {
+				if len(r.Domains) != 0 && !r.Selection.OffVPN() {
+					s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Selection: resolved[r.ID]})
+				}
+				continue
+			}
 			s.Rules = append(s.Rules, coreRule{ID: r.ID, Digest: r.ListDigest, Domains: r.Domains, IPs: r.IPs, Selection: resolved[r.ID]})
 		}
 		cp.Slots = append(cp.Slots, s)
@@ -1582,7 +1664,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 	var slots map[uint32]domain.SlotID
 	for _, t := range plan.slots {
 		shown := v.claim(t.Slot.ID) == claimShown
-		if a := t.Slot.Allocation; shown && core.Running && !a.IsListener() {
+		if a := t.Slot.Allocation; shown && core.Running && !a.IsListener() && !a.IsSmartDNS() {
 			if slots == nil {
 				slots = map[uint32]domain.SlotID{}
 			}
@@ -1603,8 +1685,22 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		if server, serving := t.Selection.Server(); serving && refused[server] {
 			code = ErrorCodeServerRefused
 		}
-		established := tunnelAlive(have.links[linkName(a)], report.At)
+		var status *SmartDNSStatus
+		established := false
 		switch {
+		case a.IsVPNClient():
+			established = tunnelAlive(have.links[linkName(a)], report.At)
+		case a.IsSmartDNS():
+			status, code = w.smartStatus(t, have)
+			established, phase = status.DNSReady, Closed
+			if established {
+				phase = Ready
+			}
+			if shown && status.ProxyReady {
+				applied = t.smartApplied(applied)
+			} else {
+				applied = unclaimed
+			}
 		case a.IsHost():
 			established = have.hostUp
 		case a.IsListener():
@@ -1619,7 +1715,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 			code = cmp.Or(w.unbound[t.Slot.ID], code)
 		}
 		report.Slots = append(report.Slots, SlotReport{
-			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase,
+			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase, SmartDNS: status,
 			Applied: applied.routes[""], Rules: applied.rulesOn(), AppliedDigests: applied.digests(),
 			CoreEpoch: epoch, ErrorCode: code,
 			NetworkEstablished: established,
@@ -1628,7 +1724,9 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 	}
 	for _, r := range plan.removals {
 		gone := have.readErr == nil && !have.holds(r.Allocation)
-		if r.Allocation.IsListener() {
+		if r.Allocation.IsSmartDNS() {
+			gone = gone && w.dns.bound[r.ID] == nil
+		} else if r.Allocation.IsListener() {
 			gone = !w.gates.holds(gateName(r.Allocation))
 		}
 		if gone {

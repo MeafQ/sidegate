@@ -282,6 +282,7 @@ func TestMarkGuardMatchesTheClassBitsAndReadsBackFromSave(t *testing.T) {
 		"-A sidegate-output -d 169.254.0.0/16 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 172.16.0.0/12 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 192.168.0.0/16 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 198.18.0.0/15 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 224.0.0.0/4 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 240.0.0.0/4 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -o lo -m mark --mark 0x2000/0xffff -j REJECT --reject-with icmp-port-unreachable",
@@ -294,6 +295,7 @@ func TestMarkGuardMatchesTheClassBitsAndReadsBackFromSave(t *testing.T) {
 		"-A sidegate-output -d 169.254.0.0/16 -m mark --mark 0x2000/0xffff -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 172.16.0.0/12 -m mark --mark 0x2000/0xffff -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 192.168.0.0/16 -m mark --mark 0x2000/0xffff -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -d 198.18.0.0/15 -m mark --mark 0x2000/0xffff -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 224.0.0.0/4 -m mark --mark 0x2000/0xffff -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 240.0.0.0/4 -m mark --mark 0x2000/0xffff -j REJECT --reject-with icmp-port-unreachable",
 	}
