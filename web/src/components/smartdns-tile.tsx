@@ -11,7 +11,7 @@ import { LinkWords, TextLink, Tip } from "@/components/card"
 import { Em, rich } from "@/components/manifest"
 import { NameEdit } from "@/components/name-edit"
 import type { Read } from "@/components/page"
-import { FaultIcon, Quiet, ToneNote } from "@/components/status"
+import { FaultIcon, Quiet, TONE_TEXT, ToneNote } from "@/components/status"
 import { RoutedState, saysDown, SlotExit } from "@/components/slot-line"
 import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
@@ -58,11 +58,11 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
       <div className={TILE_BODY}>
         <div data-slot="smartdns-place" className="text-muted-foreground flex min-w-0 flex-col gap-0.5">
           <span data-slot="smartdns-bridge" className="truncate" title={place}>{bridge} · <bdi dir="ltr" className="tabular-nums">{ingress.address}</bdi></span>
-          {limits !== "" && <span data-slot="smartdns-limits" className="truncate">{limits}</span>}
+          {limits !== "" && <span data-slot="smartdns-limits" className="truncate" title={limits}>{limits}</span>}
           {write.out === "settings" && <Quiet>{t("listener.saving")}</Quiet>}
           {state.tone === "bad" && <ToneNote tone="bad" data-slot="smartdns-fault" title={state.words}><span className="truncate">{state.words}</span></ToneNote>}
           {exposure && (
-            <TextLink data-slot="smartdns-warning" data-warning={exposure} className="text-warning w-fit max-w-full gap-1.5" onClick={open}
+            <TextLink data-slot="smartdns-warning" data-warning={exposure} className={cn(TONE_TEXT.warn, "w-fit max-w-full gap-1.5")} onClick={open}
               aria-label={t("smartDns.warn.open", { warning: smartDnsExposureWords(exposure), name: slot.name })}>
               <FaultIcon tone="warn" /><LinkWords className="truncate">{smartDnsExposureWords(exposure)}</LinkWords>
             </TextLink>

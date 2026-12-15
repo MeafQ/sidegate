@@ -1618,7 +1618,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const invalid = listenerInvalid(isSmartDns(ingress) ? { ...ingress, port: 1024 } : ingress, password)
     if (invalid) return { refusal: INGRESS_REFUSED(invalid) }
     const others = [...s.slots.values()].filter((other) => other.id !== id && (isListener(other.ingress) || isSmartDns(other.ingress)))
-    if (isSmartDns(ingress) && others.some((other) => isSmartDns(other.ingress) && other.ingress.interface === ingress.interface)) return { refusal: { status: 409, kind: "conflict", reason: "bridgeBusy", message: "That LAN bridge already has a Smart DNS slot." } }
+    if (isSmartDns(ingress) && others.some((other) => isSmartDns(other.ingress) && other.ingress.interface === ingress.interface)) return { refusal: { status: 409, kind: "conflict", reason: "bridgeBusy", message: "That LAN bridge already has a Network routing slot." } }
     if (isListener(ingress) && others.some((other) => isListener(other.ingress) && clashes(ingress, other.ingress))) return { refusal: { status: 409, kind: "conflict", reason: "portBusy", message: "Another slot already uses that LAN port." } }
     if (!was && others.length >= MAX_LISTENERS) return { refusal: { status: 409, kind: "capacity", reason: "slotsFull", message: "All LAN listener slots are taken." } }
     const moved = was?.interface !== ingress.interface || was?.address !== ingress.address

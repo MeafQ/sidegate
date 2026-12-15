@@ -404,7 +404,6 @@ describe("Network routing", () => {
       assert.match(told, /ads\.example/)
       assert.doesNotMatch(told, /ads\.example:/, "a name has no port")
       assert.match(told, /Blocked at DNS/)
-      assert.equal(await words(blocked.locator("[data-slot=dns-badge]")), "DNS")
       assert.match(told, /Block/)
       assert.equal(await blocked.locator("[data-slot=transferred-total]").count(), 0)
       assert.match(await words(blocked.locator("td").last()), /^—$/)
@@ -420,7 +419,7 @@ describe("Network routing", () => {
         assert.ok(shown.includes(`${destination} ${network} `), `${shown}: its address and port over its network alone`)
         assert.match(shown, /Block/)
         assert.doesNotMatch(shown, /Blocked at DNS/)
-        assert.equal(await ranged.locator("[data-slot=dns-badge], [data-slot=transferred-total]").count(), 0)
+        assert.equal(await ranged.locator("[data-slot=transferred-total]").count(), 0)
         assert.equal(await words(ranged.locator("td").last()), "—")
         await ranged.locator("[data-slot=route-match]").click()
         assert.equal(await matched.getAttribute("data-route"), "range")
@@ -429,7 +428,6 @@ describe("Network routing", () => {
       }
       const proxied = row("video.example")
       assert.match(await words(proxied), /TCP · TLS/)
-      assert.equal(await proxied.locator("[data-slot=dns-badge]").count(), 0)
 
       await page.getByRole("combobox", { name: "Show traffic from" }).click()
       const pick = opened(page).locator('[data-pick="slot:dns"]')
@@ -437,6 +435,7 @@ describe("Network routing", () => {
       await pick.click()
       await page.getByRole("button", { name: "Close connections" }).click()
       const ask = page.getByRole("alertdialog")
+      assert.match(await words(ask), /Proxied connections on Home DNS will disconnect\. Direct traffic and DNS continue\./)
       await ask.getByRole("button", { name: "Close", exact: true }).click()
       await toast(page, "Closed 2 connections").waitFor()
       assert.deepEqual(daemon.closedFlows(), [{ slot: "dns", clientIP: "" }])

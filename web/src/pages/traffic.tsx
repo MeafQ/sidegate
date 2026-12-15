@@ -287,7 +287,6 @@ function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex min-w-0 items-center gap-1">
             <bdi ref={field} dir="ltr" title={item.destination} className="min-w-0 truncate font-medium">{item.destination}</bdi>
-            {dns && <span data-slot="dns-badge" className="text-muted-foreground inline-flex h-5 shrink-0 items-center rounded-sm border px-1.5 text-2xs font-medium">{t("traffic.dns")}</span>}
             <CopyIconButton text={item.destination} label={t("copy.label", { what: item.destination })} field={field} />
           </div>
           <Quiet className="truncate">

@@ -56,7 +56,7 @@ export const isListener = (slot: SlotView): slot is Listener => slot.ingress.kin
 /** Network routing on one LAN bridge, with its own state. */
 export type SmartDns = Through<"smartDns"> & { readonly smartDns: SmartDNSStatus }
 export const isSmartDns = (slot: SlotView): slot is SmartDns => slot.ingress.kind === "smartDns"
-/** Every slot but the Gateway services exit, which the board, its outages and its names hold apart: VPN Clients, listeners and DNS
+/** Every slot but the Gateway services exit, which the board, its outages and its names hold apart: VPN Clients, listeners and Network
  * routing. */
 export const ordinarySlots = (slots: readonly SlotView[]): SlotView[] => slots.filter((slot) => !isGateway(slot))
 

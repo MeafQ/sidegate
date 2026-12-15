@@ -144,9 +144,10 @@ function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
       }
     }
     const udpOnly = !isLan(target.slot) && !tcpDestroy
+    const descKey = isSmartDns(target.slot) ? "traffic.close.smartDnsDesc" : udpOnly ? "traffic.close.slotUdpOnly" : "traffic.close.slotDesc"
     return {
       title: t("traffic.close.slotTitle", { name }),
-      description: rich(udpOnly ? "traffic.close.slotUdpOnly" : "traffic.close.slotDesc", { name: <InlineSlot slot={target.slot} servers={servers} /> }),
+      description: rich(descKey, { name: <InlineSlot slot={target.slot} servers={servers} /> }),
       tone: "warn",
       confirm: t("traffic.close.confirm"),
       note: null,

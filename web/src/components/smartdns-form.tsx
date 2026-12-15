@@ -158,7 +158,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
               <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError} onName={(name) => form.edit({ name })}
                 exit={exit} onExit={(next) => form.edit({ exit: next })} onlyRoutes={isSmartDnsCompatibleRoute} exitError={exitError} />
               {!view.routes.some(isSmartDnsCompatibleRoute) ? <ToneNote tone="warn"><NoRoute /></ToneNote>
-                : route && routeHasMixedPrecedence(route) && <ToneNote tone="warn" data-slot="mixed-precedence-note"><span>{t("smartDns.note.mixedPrecedence")}</span></ToneNote>}
+                : route && routeHasMixedPrecedence(route) && <p data-slot="mixed-precedence-note" className="text-muted-foreground">{t("smartDns.note.mixedPrecedence")}</p>}
             </>
           )}
           <InterfaceField id={`${f}-interface`} label={t("smartDns.bridge")} interfaces={interfaces} at={at} error={interfaceError} busy={out} onPick={pickBridge}
@@ -261,7 +261,7 @@ function LiveStatus({ slot, edited }: { slot: SmartDns; edited: boolean }) {
         ? <NoAnswerRetry status={check.error instanceof ApiError && check.error.status >= 500 ? check.error.status : null} onRetry={verify} />
         : <ToneNote tone="bad" role="status"><span>{errorWords(check.error as ApiError)}</span></ToneNote>)}
       {dns.dnsEnabled ? (
-        <div role="status" className="grid grid-cols-1 gap-2 @min-[26rem]/live:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2 @min-[26rem]/live:grid-cols-2">
           <FamilyCheck family="ipv4" slot={slot} check={check} />
           <FamilyCheck family="ipv6" slot={slot} check={check} />
         </div>
@@ -299,7 +299,7 @@ function FamilyCheck({ family, slot: { smartDns: dns }, check }: { family: "ipv4
           <ItemTitle>{t(family === "ipv4" ? "smartDns.ipv4" : "smartDns.ipv6")}</ItemTitle>
           <Quiet className="shrink-0 tabular-nums">{tp("smartDns.queries", queries, { count: count(queries) })}</Quiet>
         </span>
-        {words}
+        <div role={check.phase === "out" || check.phase === "done" ? "status" : undefined}>{words}</div>
         {about && <Quiet className="wrap-anywhere tabular-nums">{about}</Quiet>}
       </ItemContent>
     </Item>
