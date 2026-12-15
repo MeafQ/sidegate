@@ -1,0 +1,251 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math/bits"
+	"net/netip"
+	"os"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"sidegate/internal/domain"
+	"sidegate/internal/netdiag"
+	"sidegate/internal/smartdns"
+)
+
+const smartIPSetPrefix = "sg4_"
+
+var ownedIPSet = regexp.MustCompile("^" + smartIPSetPrefix + "[0-9a-f]{12}$")
+
+func ipSetName(m *smartdns.IPMatcher) string {
+	if m.Empty() {
+		return ""
+	}
+	return smartIPSetPrefix + m.CandidateDigest()
+}
+
+type ipSetHeader struct {
+	references, entries int
+}
+
+type ipSetHeaders map[string]ipSetHeader
+
+// A missing field must never be interpreted as zero references. Other sets
+// can have entirely different headers and are outside our ownership.
+func parseIPSets(out []byte) (ipSetHeaders, error) {
+	sets := ipSetHeaders{}
+	var name string
+	for _, line := range lines(out) {
+		key, value, _ := strings.Cut(line, ": ")
+		if key == "Name" {
+			name = value
+			if ownedIPSet.MatchString(name) {
+				sets[name] = ipSetHeader{-1, -1}
+			}
+			continue
+		}
+		h, owned := sets[name]
+		if !owned || key != "References" && key != "Number of entries" {
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("ipset %s: invalid %s", name, line)
+		}
+		if key == "References" {
+			h.references = n
+		} else {
+			h.entries = n
+		}
+		sets[name] = h
+	}
+	for name, h := range sets {
+		if h.references < 0 || h.entries < 0 {
+			return nil, fmt.Errorf("ipset %s: incomplete header", name)
+		}
+	}
+	return sets, nil
+}
+
+func (k *kernel) observeIPSets(ctx context.Context, required bool) (ipSetHeaders, error) {
+	out, err := k.run(ctx, nil, "ipset", "list", "-t")
+	if err != nil {
+		// tools runs under coreutils timeout, which exits 127 for ENOENT.
+		if e, ok := errors.AsType[*exec.ExitError](err); !required && (errors.Is(err, os.ErrNotExist) || ok && e.ExitCode() == 127) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return parseIPSets(out)
+}
+
+func ipSetSize(n int) int {
+	return 1 << bits.Len(uint(max(n, 64)-1))
+}
+
+// A killed restore may have left a partially populated set. Replaying the
+// same immutable cover with -! finishes it without flushing a live set.
+func (k *kernel) ensureIPSet(ctx context.Context, m *smartdns.IPMatcher) (ipSetHeader, error) {
+	name, cidrs := ipSetName(m), m.CandidateCIDRs()
+	if !ownedIPSet.MatchString(name) || len(cidrs) > smartdns.MaxCompiledIPSetEntries {
+		return ipSetHeader{}, fmt.Errorf("invalid ipset %q (%d entries)", name, len(cidrs))
+	}
+	var payload bytes.Buffer
+	payload.Grow(100 + len(cidrs)*40)
+	fmt.Fprintf(&payload, "create %s hash:net family inet hashsize %d maxelem %d\n", name,
+		ipSetSize(len(cidrs)/2), min(ipSetSize(len(cidrs)), smartdns.MaxCompiledIPSetEntries))
+	for _, p := range cidrs {
+		payload.WriteString("add ")
+		payload.WriteString(name)
+		payload.WriteByte(' ')
+		payload.Write(append(p.AppendTo(payload.AvailableBuffer()), '\n'))
+	}
+	k.ipsetsClean = false
+	if _, err := k.run(ctx, payload.Bytes(), "ipset", "restore", "-!"); err != nil {
+		return ipSetHeader{}, err
+	}
+	out, err := k.run(ctx, nil, "ipset", "list", "-t", name)
+	if err != nil {
+		return ipSetHeader{}, err
+	}
+	sets, err := parseIPSets(out)
+	if err != nil {
+		return ipSetHeader{}, err
+	}
+	if h := sets[name]; h.entries != len(cidrs) {
+		return h, fmt.Errorf("ipset %s: got %d entries, want %d", name, h.entries, len(cidrs))
+	}
+	return sets[name], nil
+}
+
+// Both the early DNS gate and normal convergence write the same chains.
+// Prepare every digest before publishing any reference. On failure we can
+// still close gates and repair independent chains such as the core guards.
+func (k *kernel) applyWithIPSets(ctx context.Context, changes []change, want kernelSpec, have kernelObs, open openFunc) (kernelObs, []string, error) {
+	var steps []string
+	var setErr error
+	for _, name := range slices.Sorted(maps.Keys(want.ipsets)) {
+		m := want.ipsets[name]
+		if have.ipsetErr != nil {
+			setErr = have.ipsetErr
+			break
+		}
+		if have.ipsets[name].entries == len(m.CandidateCIDRs()) {
+			continue
+		}
+		h, err := k.ensureIPSet(ctx, m)
+		if err != nil {
+			setErr = err
+			break
+		}
+		if have.ipsets == nil {
+			have.ipsets = ipSetHeaders{}
+		}
+		have.ipsets[name] = h
+		steps = append(steps, "ipset restore "+name)
+	}
+	if setErr != nil {
+		changes = slices.DeleteFunc(changes, func(c change) bool {
+			return c.kind == linkUp || c.kind == chainWrite && strings.Contains(c.text, "--match-set "+smartIPSetPrefix)
+		})
+	}
+	after, done, err := k.applyAll(ctx, changes, want, have, open)
+	steps = append(steps, done...)
+	if setErr != nil {
+		return after, steps, errors.Join(err, setErr)
+	}
+	if after.readErr != nil || after.ipsetErr != nil {
+		return after, steps, errors.Join(err, after.ipsetErr)
+	}
+	// applyAll rereads references after the table commits, including on a
+	// partial failure. No write means the original snapshot is still current.
+	for _, name := range slices.Sorted(maps.Keys(after.ipsets)) {
+		if !ownedIPSet.MatchString(name) || want.ipsets[name] != nil || after.ipsets[name].references != 0 {
+			continue
+		}
+		if _, dropErr := k.run(ctx, nil, "ipset", "destroy", name); dropErr != nil &&
+			!errors.Is(dropErr, os.ErrNotExist) && !strings.Contains(dropErr.Error(), "set with the given name does not exist") {
+			err = errors.Join(err, dropErr)
+			continue
+		}
+		delete(after.ipsets, name)
+		steps = append(steps, "ipset destroy "+name)
+	}
+	k.ipsetsClean = len(after.ipsets) == 0
+	return after, steps, err
+}
+
+func (o kernelObs) hasIPSet(m *smartdns.IPMatcher) bool {
+	return m.Empty() || o.ipsetErr == nil && o.ipsets[ipSetName(m)].entries == len(m.CandidateCIDRs())
+}
+
+// Conntrack has no ingress interface. Use the same allowlist (or connected
+// subnet of the bound address) as the relay and spare all gateway endpoints.
+func ipSetClients(n dnsNetworks, in domain.Ingress, matcher *smartdns.IPMatcher) netdiag.ConntrackMatcher {
+	var sources []netip.Prefix
+	if in.Allow == "" {
+		for _, p := range n.addrs[in.Interface] {
+			if p.Addr() == in.Address {
+				sources = append(sources, p)
+			}
+		}
+	} else {
+		for cidr := range strings.SplitSeq(in.Allow, ",") {
+			p, _ := netip.ParsePrefix(cidr)
+			sources = append(sources, p)
+		}
+	}
+	return func(e netdiag.ConntrackEntry) bool {
+		o := e.Orig
+		if !o.SrcIP.Is4() || !o.SrcIP.IsGlobalUnicast() || n.local[o.SrcIP] || n.local[o.DstIP] {
+			return false
+		}
+		if _, ok := matcher.Match(o.DstIP); !ok {
+			return false
+		}
+		return slices.ContainsFunc(sources, func(p netip.Prefix) bool { return p.Contains(o.SrcIP) })
+	}
+}
+
+// Wait for all three tables to reference the new set. A failed netlink
+// sweep stays due even if the next reconciliation has no writes.
+func (d *smartRuntime) flushIPs(have kernelObs) error {
+	var pending []*smartBinding
+	for _, b := range d.bound {
+		name := ipSetName(b.ipMatcher)
+		if name == "" {
+			b.flushed = ""
+		} else if b.flushed != name && have.bridgeRouting(b.listener != nil) && b.plumbed(have) {
+			pending = append(pending, b)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	addrs, err := interfaceAddrs()
+	if err != nil {
+		return err
+	}
+	n := dnsClients(addrs)
+	var matches []netdiag.ConntrackMatcher
+	for _, b := range pending {
+		matches = append(matches, ipSetClients(n, b.a.Ingress, b.ipMatcher))
+	}
+	_, err = netdiag.DeleteConntrack(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
+		return slices.ContainsFunc(matches, func(match netdiag.ConntrackMatcher) bool { return match(e) })
+	})
+	if err != nil {
+		return fmt.Errorf("Smart DNS IPv4 conntrack: %w", err)
+	}
+	for _, b := range pending {
+		b.flushed = ipSetName(b.ipMatcher)
+	}
+	return nil
+}

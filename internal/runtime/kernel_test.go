@@ -373,7 +373,7 @@ func classify(t *testing.T, lines ...string) (ours, foreign []string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sortRules(rules, map[string]netip.Prefix{"pxa1": netip.MustParsePrefix("10.70.1.0/30")}, nil)
+	return sortRules(rules, map[string]ruleReach{"pxa1": {tunnel: netip.MustParsePrefix("10.70.1.0/30")}}, nil)
 }
 
 func TestOnlyOurExactRulesInReachAreOurs(t *testing.T) {
@@ -442,7 +442,7 @@ func TestTeardownRemovesOurRulesWithoutTheirLinksAndNothingUnmarked(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	have.rules, have.foreignRules = sortRules(parsed, map[string]netip.Prefix{}, []string{"pxa1"})
+	have.rules, have.foreignRules = sortRules(parsed, map[string]ruleReach{}, []string{"pxa1"})
 	got := kinds(diff(k.render(kernelWant{}), have))
 	for _, c := range got {
 		if strings.Contains(c, "rule") && !strings.HasSuffix(c, " proto 85") {

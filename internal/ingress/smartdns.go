@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/smartdns"
 )
 
 // SmartDNSDial opens the winning rule's TCP stream through the slot's core socket.
@@ -20,6 +21,7 @@ type SmartDNSDial func(ctx context.Context, rule domain.RuleID, address string) 
 // for a Proxy rule with a usable exit. Empty Allow means the bridge subnet.
 type SmartDNSPolicy struct {
 	Match      func(hostname string) (domain.RuleID, bool)
+	MatchIP    func(netip.Addr) (rule domain.RuleID, blocked, allow bool)
 	Allow      string
 	ProxyReady bool
 }
@@ -30,11 +32,13 @@ type smartDNSAdmission struct {
 }
 
 // SmartDNSOptions stays fixed across policy changes. Pin is the gateway's
-// shared smartdns.Pool.Pin. All bridges must share a connection budget.
+// shared smartdns.Pool.Pin when DNS is enabled. All bridges must share a connection budget.
 // Leaving GlobalConnLimit nil uses the process-wide default.
 type SmartDNSOptions struct {
 	Mark            uint32
 	Pin             func(netip.Addr) (hostname string, release func(), ok bool)
+	IsFakeIP        func(netip.Addr) bool
+	OnBlock         func(clientIP netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID)
 	Dial            SmartDNSDial
 	GlobalConnLimit chan struct{}
 }
@@ -42,7 +46,7 @@ type SmartDNSOptions struct {
 var smartDNSBudget = make(chan struct{}, 2048)
 
 // SmartDNSListener keeps accepting TCP while the core is down, so clients
-// get an immediate reset for synthetic addresses that cannot be served.
+// get an immediate reset for destinations that cannot be served.
 type SmartDNSListener struct {
 	*Listener
 	opts   SmartDNSOptions
@@ -67,8 +71,8 @@ func (e *FlowEvents) OpenSmartDNS(slot domain.SlotID, a domain.Allocation, opts 
 }
 
 func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, opts SmartDNSOptions, h host) (*SmartDNSListener, error) {
-	if !a.IsSmartDNS() || a.TPROXYPort == 0 && !h.anyPort || opts.Pin == nil || opts.Dial == nil || !validFlowMark(opts.Mark) {
-		return nil, fmt.Errorf("%w: Smart DNS needs a bridge, TPROXY port, pool, dial and distinct flow mark", ErrInvalid)
+	if !a.IsSmartDNS() || a.TPROXYPort == 0 && !h.anyPort || opts.Dial == nil || !validFlowMark(opts.Mark) {
+		return nil, fmt.Errorf("%w: Smart DNS needs a bridge, TPROXY port, dial and distinct flow mark", ErrInvalid)
 	}
 	in := a.Ingress
 	link, err := h.lookup(in.Interface, in.Address)
@@ -78,6 +82,9 @@ func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, opts 
 	tcp, err := h.listenTCP(in.Interface, netip.AddrPortFrom(in.Address, a.TPROXYPort))
 	if err != nil {
 		return nil, err
+	}
+	if opts.IsFakeIP == nil {
+		opts.IsFakeIP = smartdns.ReservedPrefix.Contains
 	}
 	if opts.GlobalConnLimit == nil {
 		opts.GlobalConnLimit = smartDNSBudget
@@ -110,21 +117,46 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 	if session == nil {
 		return
 	}
-	dst := client.LocalAddr().(*net.TCPAddr).AddrPort()
-	hostname, release, ok := l.opts.Pin(dst.Addr().Unmap())
-	if !ok {
-		return
-	}
-	defer release()
 	p := l.policy.Load()
-	if p == nil || !p.ProxyReady || p.Match == nil {
+	if p == nil || !permits(p.networks, session.peer) {
 		return
 	}
-	rule, allow := p.Match(hostname)
-	if !allow || rule == "" || !permits(p.networks, session.peer) {
+	dst := client.LocalAddr().(*net.TCPAddr).AddrPort()
+	ip := dst.Addr().Unmap()
+	var rule domain.RuleID
+	var allow bool
+	var address string
+	if l.opts.IsFakeIP(ip) {
+		if l.opts.Pin == nil {
+			return
+		}
+		hostname, release, ok := l.opts.Pin(ip)
+		if !ok {
+			return
+		}
+		defer release()
+		if !p.ProxyReady || p.Match == nil {
+			return
+		}
+		rule, allow = p.Match(hostname)
+		address = net.JoinHostPort(hostname, strconv.Itoa(int(dst.Port())))
+	} else {
+		if !ip.Is4() || p.MatchIP == nil {
+			return
+		}
+		var blocked bool
+		rule, blocked, allow = p.MatchIP(ip)
+		if blocked {
+			if l.opts.OnBlock != nil {
+				l.opts.OnBlock(session.peer, dst, "tcp", rule)
+			}
+			return
+		}
+		address = dst.String()
+	}
+	if !p.ProxyReady || !allow || rule == "" {
 		return
 	}
-	address := net.JoinHostPort(hostname, strconv.Itoa(int(dst.Port())))
 	up, err := l.dialVia(session, "tcp", address, func(ctx context.Context, _, address string) (net.Conn, error) {
 		return l.opts.Dial(ctx, rule, address)
 	})

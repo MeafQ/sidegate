@@ -71,6 +71,7 @@ func TestSmartDNSAdmission(t *testing.T) {
 	echo := echoTCP(t)
 	addresses := make(chan string, 2)
 	opts := SmartDNSOptions{Mark: 0x173,
+		IsFakeIP: func(netip.Addr) bool { return true },
 		Pin: func(addr netip.Addr) (string, func(), bool) {
 			// The loopback socket stands in for TPROXY's synthetic local address.
 			if addr != localhost {
@@ -191,6 +192,7 @@ func TestSmartDNSGatewayBudget(t *testing.T) {
 		started := make(chan struct{}, 1)
 		released := make(chan struct{}, 1)
 		opts := SmartDNSOptions{Mark: 0x173, GlobalConnLimit: budget,
+			IsFakeIP: func(netip.Addr) bool { return true },
 			Pin: func(netip.Addr) (string, func(), bool) {
 				return "media.example.net", func() { released <- struct{}{} }, true
 			},
@@ -250,5 +252,65 @@ func TestSmartDNSInvalidMark(t *testing.T) {
 		if _, err := new(FlowEvents).openSmartDNS("slot", a, opts, newLoopback().host()); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("mark %#x: %v", mark, err)
 		}
+	}
+}
+
+func TestSmartDNSRealIPAdmission(t *testing.T) {
+	echo := echoTCP(t)
+	var dials, matches, blocks atomic.Int32
+	var dest netip.AddrPort
+	l := smartListener(t, new(FlowEvents), "br20", SmartDNSOptions{
+		Mark: 0x173,
+		Dial: func(ctx context.Context, rule domain.RuleID, address string) (net.Conn, error) {
+			dials.Add(1)
+			if rule != "proxy" || address != dest.String() {
+				t.Errorf("dialed %s via %s", address, rule)
+			}
+			return (&net.Dialer{}).DialContext(ctx, "tcp4", echo)
+		},
+		OnBlock: func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
+			if client != localhost || dst != dest || network != "tcp" || rule != "block" {
+				t.Errorf("bad block event %v %v %s %s", client, dst, network, rule)
+			}
+			blocks.Add(1)
+		},
+	})
+	dest = l.tcp.Addr().(*net.TCPAddr).AddrPort()
+	set := func(ready bool, action domain.RuleID, allow string) {
+		t.Helper()
+		err := l.SetPolicy(SmartDNSPolicy{Allow: allow, ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
+			matches.Add(1)
+			if ip != localhost {
+				t.Errorf("matched %v", ip)
+			}
+			return action, action == "block", action == "proxy" || action == ""
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	expectReset(t, l)
+	set(true, "block", "10.0.0.0/8")
+	expectReset(t, l)
+	if matches.Load() != 0 || blocks.Load() != 0 {
+		t.Fatal("unauthorized client reached policy")
+	}
+	for _, ready := range []bool{false, true} {
+		for _, action := range []domain.RuleID{"block", "direct", ""} {
+			set(ready, action, "")
+			expectReset(t, l)
+		}
+	}
+	set(false, "proxy", "")
+	expectReset(t, l)
+	if blocks.Load() != 2 || matches.Load() != 7 || dials.Load() != 0 {
+		t.Fatalf("blocks %d, matches %d, dials %d", blocks.Load(), matches.Load(), dials.Load())
+	}
+	set(true, "proxy", "")
+	c := dialTCP(t, tcpAddr(l.Listener))
+	io.WriteString(c, "hello")
+	mustRead(t, c, "hello")
+	if dials.Load() != 1 {
+		t.Fatal("proxy did not dial once")
 	}
 }

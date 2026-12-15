@@ -3,7 +3,7 @@
 set -euo pipefail
 source "$(dirname "$0")/xray.pin"
 
-PACKAGES="wireguard-tools iptables iproute2 tcpdump iperf3 curl conntrack sysstat unzip openssl jq"
+PACKAGES="wireguard-tools iptables ipset iproute2 tcpdump iperf3 curl conntrack sysstat unzip openssl jq"
 
 missing=""
 for p in $PACKAGES; do

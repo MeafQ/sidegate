@@ -105,10 +105,15 @@ const (
 	always
 )
 
+type ruleReach struct {
+	tunnel netip.Prefix
+	ips    bool // Marked bridge traffic can also have real IPv4 destinations.
+}
+
 // selects answers for packets arriving on link, whose WireGuard allowed-ips keep
 // their source inside tunnel, carrying mark. A zero tunnel is one this pass does not
 // know. Routing on input has no output device, so an oif never matches.
-func (r ipRule) selects(link string, tunnel netip.Prefix, mark uint32) match {
+func (r ipRule) selects(link string, reach ruleReach, mark uint32) match {
 	m := always
 	if r.iif != "" && r.iif != link || r.oif != "" || r.marked && (mark^r.mark)&r.mask != 0 {
 		return never
@@ -117,8 +122,8 @@ func (r ipRule) selects(link string, tunnel netip.Prefix, mark uint32) match {
 		m = sometimes
 	}
 	if r.to != "all" {
-		if domain.LANBridge(link) {
-			// Only FakeIP traffic needs our routing decision on a bridge.
+		if domain.LANBridge(link) && !(reach.ips && mark == tproxyMark) {
+			// The unreachable rule only protects unmarked FakeIP traffic.
 			m = min(m, prefixMatch(r.to, smartdns.ReservedPrefix))
 		} else {
 			m = sometimes
@@ -127,7 +132,7 @@ func (r ipRule) selects(link string, tunnel netip.Prefix, mark uint32) match {
 	if r.from == "all" {
 		return m
 	}
-	return min(m, prefixMatch(r.from, tunnel))
+	return min(m, prefixMatch(r.from, reach.tunnel))
 }
 
 func prefixMatch(selector string, network netip.Prefix) match {
@@ -151,13 +156,13 @@ func prefixMatch(selector string, network netip.Prefix) match {
 // tproxyMark: the mark is set with a full mask, first in mangle PREROUTING. reach
 // holds our links and the names we want. The local table only ever answers for the
 // gateway's own addresses, so its rule catches nothing of ours.
-func (r ipRule) canMatch(reach map[string]netip.Prefix) bool {
+func (r ipRule) canMatch(reach map[string]ruleReach) bool {
 	if r.table == "255" {
 		return false
 	}
-	for link, tunnel := range reach {
+	for link, traffic := range reach {
 		for _, mark := range []uint32{0, tproxyMark} {
-			m := r.selects(link, tunnel, mark)
+			m := r.selects(link, traffic, mark)
 			if r.not && m != always || !r.not && m != never {
 				return true
 			}

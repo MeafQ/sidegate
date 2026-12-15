@@ -1325,7 +1325,7 @@ func planUninstall(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 		{fmt.Sprintf("remove %s, unifi-core's group for the Gateway services exit, and reload systemd. unifi-core isn't restarted", daemon.HostDropInPath(request.unitDir)), func(ctx context.Context) error {
 			return daemon.RemoveHostDropIn(ctx, request.unitDir, request.Out)
 		}},
-		{"remove every slot's links, rules and firewall chains, and stop the core", func(ctx context.Context) error {
+		{"remove every slot's links, rules, firewall chains and IP sets, and stop the core", func(ctx context.Context) error {
 			return request.teardown(ctx, b)
 		}},
 		{fmt.Sprintf("remove %s and %s", daemonUnitName, gateway.CoreUnitName), func(ctx context.Context) error {
@@ -1444,7 +1444,7 @@ func removeFiles(request LifecycleRequest, b daemon.Bootstrap) error {
 }
 
 // tearDownRuntime converges an empty plan with the real Worker: the core stops and every
-// link, rule and chain of ours goes. Naming the stored slots also removes a rule whose
+// link, rule, chain and IP set of ours goes. Naming the stored slots also removes a rule whose
 // link someone else deleted. It leaves the owner's rules and links alone, as any plan does.
 func tearDownRuntime(ctx context.Context, b daemon.Bootstrap) error {
 	ctx, cancel := context.WithTimeout(ctx, teardownLimit)

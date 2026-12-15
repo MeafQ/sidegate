@@ -65,7 +65,7 @@ type coreRoute struct {
 }
 
 // routes lists only routes that have a balancer. Smart DNS handles Direct
-// and Block at DNS admission and its core default can never be overridden.
+// and Block at the bridge and its core default can never be overridden.
 func (s coreSlot) routes() []coreRoute {
 	var routes []coreRoute
 	if !s.SmartDNS {

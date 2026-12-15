@@ -144,12 +144,14 @@ func (o hostOwners) claims() hostOwners {
 func (o hostOwners) empty() bool { return len(o.uids) == 0 && o.gid == 0 }
 
 type plumbing struct {
-	Slot       domain.SlotID
-	Allocation domain.Allocation
-	HostKey    domain.Secret
-	Open       bool
-	omitDNS    bool // No interception when the synthetic range has not been cleared for this bridge.
-	Refused    bool // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
+	Slot         domain.SlotID
+	Allocation   domain.Allocation
+	HostKey      domain.Secret
+	Open         bool
+	domains, ips bool // Which rule families this bridge has.
+	omitDNS      bool // The synthetic range has not been cleared for this bridge.
+	ipMatcher    *smartdns.IPMatcher
+	Refused      bool // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
 }
 
 // fenced says p's /30 and listener port are ours to drop: UniFi holds its client, and no address of
@@ -186,11 +188,13 @@ const peerKeepalive = "25"
 // kernelSpec is the owned kernel state, rendered from desired plumbing alone.
 // An empty spec owns nothing: no links, chains, jumps, rules, or routes.
 type kernelSpec struct {
-	bridges      map[domain.SlotID]string // Smart DNS slots have a bridge, never a pxa link.
-	probeIPv6NAT bool                     // Only whole-bridge DNS redirects are eligible.
-	core         bool                     // The guard chains hold the core's guards; see kernelWant.
-	host         domain.SlotID            // The host slot, if planned. Its gate is hostRule, not a link.
-	hostUp       bool                     // The host's gate is to be open.
+	bridges      map[domain.SlotID]plumbing // Smart DNS slots have a bridge, never a pxa link.
+	ipsets       map[string]*smartdns.IPMatcher
+	checkIPs     bool
+	probeIPv6NAT bool          // Only whole-bridge DNS redirects are eligible.
+	core         bool          // The guard chains hold the core's guards; see kernelWant.
+	host         domain.SlotID // The host slot, if planned. Its gate is hostRule, not a link.
+	hostUp       bool          // The host's gate is to be open.
 	links        map[string]link
 	chains       map[chainRef][]string                   // iptables-save lines; absent key = no chain.
 	slotLines    map[domain.SlotID]map[chainRef][]string // Each slot's contiguous run in chains.
@@ -203,8 +207,10 @@ type kernelSpec struct {
 // kernelObs is what inspection read back. Only owned links are kept; a link is
 // owned when its group is linkGroup.
 type kernelObs struct {
-	dns     dnsObservation
-	readErr error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
+	dns      dnsObservation
+	ipsets   ipSetHeaders
+	ipsetErr error
+	readErr  error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
 	// chainsRead says chains and jumps were read whole, which a read does before anything that can stall
 	// on one link, so the core's guard can be judged and repaired while the rest can't.
 	chainsRead    bool
@@ -251,6 +257,7 @@ func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
 type kernel struct {
 	tools
 	transitions    dnsTransitions
+	ipsetsClean    bool // Sweep crash orphans once at startup and while owned sets remain.
 	missingIPv6NAT bool // A failed targeted probe is retried only on the next pass.
 	// gateLock orders opening a gate against close-gates, the core's stop hook.
 	// An opener confirms the core and sets the link up while holding it, so a
@@ -304,7 +311,7 @@ func hostRule() string {
 
 func (k *kernel) render(want kernelWant) kernelSpec {
 	spec := kernelSpec{
-		bridges:   map[domain.SlotID]string{},
+		bridges:   map[domain.SlotID]plumbing{},
 		links:     map[string]link{},
 		chains:    map[chainRef][]string{},
 		slotLines: map[domain.SlotID]map[chainRef][]string{},
@@ -314,9 +321,16 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	for _, p := range want.slots {
 		if p.Allocation.IsSmartDNS() {
-			spec.bridges[p.Slot] = p.Allocation.Ingress.Interface
-			spec.probeIPv6NAT = spec.probeIPv6NAT || p.Allocation.Ingress.Allow == ""
-			want.guardDNS = want.guardDNS || !p.omitDNS
+			spec.bridges[p.Slot] = p
+			spec.checkIPs = spec.checkIPs || p.ips
+			spec.probeIPv6NAT = spec.probeIPv6NAT || p.domains && p.Allocation.Ingress.Allow == ""
+			want.guardDNS = want.guardDNS || p.domains && !p.omitDNS
+			if name := ipSetName(p.ipMatcher); name != "" {
+				if spec.ipsets == nil {
+					spec.ipsets = map[string]*smartdns.IPMatcher{}
+				}
+				spec.ipsets[name] = p.ipMatcher
+			}
 		}
 	}
 	if want.guardDNS {
@@ -354,10 +368,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		a := p.Allocation
 		if a.IsSmartDNS() || a.IsHost() {
 			if a.IsSmartDNS() {
-				if p.omitDNS {
-					continue
-				}
-				spec.slotLines[p.Slot] = smartDNSLines(a, p.Open, want.ipv6NAT, mark)
+				spec.slotLines[p.Slot] = smartDNSLines(a, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, mark, ipSetName(p.ipMatcher))
 			} else {
 				spec.host, spec.hostUp = p.Slot, p.Open
 				spec.slotLines[p.Slot] = hostLines(a, mark, owners)
@@ -773,8 +784,9 @@ func restorePayload(ref chainRef, lines []string, wanted, exists bool, jumps int
 // configured, every shared jump, rule, and route is in place, and its own rules
 // sit in our chains as one contiguous run. A gate opens only when ready.
 func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
-	if _, smart := want.bridges[slot]; smart {
-		return len(want.slotLines[slot]) != 0 && have.smartRouting() && holdsRuns(want, have, slot)
+	if p, smart := want.bridges[slot]; smart {
+		return !p.omitDNS && (!p.ips || p.ipMatcher != nil && have.hasIPSet(p.ipMatcher)) &&
+			have.bridgeRouting(p.domains) && holdsRuns(want, have, slot)
 	}
 	if slot != "" && slot == want.host {
 		return slices.Contains(have.rules, markRule()) && slices.Contains(have.routes, localRoute) && holdsRuns(want, have, slot)
@@ -885,17 +897,21 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 		maps.Copy(obs.jumps, jumps)
 	}
 	obs.chainsRead = true
+	if want.checkIPs || !k.ipsetsClean {
+		obs.ipsets, obs.ipsetErr = k.observeIPSets(ctx, want.checkIPs)
+		k.ipsetsClean = obs.ipsetErr == nil && len(obs.ipsets) == 0
+	}
 	if hostErr != nil {
 		return hostErr
 	}
-	reach := map[string]netip.Prefix{}
+	reach := map[string]ruleReach{}
 	for name, owned := range names {
 		if owned {
-			reach[name] = netip.Prefix{}
+			reach[name] = ruleReach{}
 		}
 	}
 	for name, l := range want.links {
-		reach[name] = l.tunnel
+		reach[name] = ruleReach{tunnel: l.tunnel}
 	}
 	retired := slices.DeleteFunc(slices.Clone(want.retired), func(name string) bool {
 		_, held := names[name]
@@ -1167,7 +1183,7 @@ func lines(b []byte) []string {
 // iif in one of those; only ours are ever deleted. Any other rule is foreign, marker
 // or no marker, and a conflict only if it can match. hostRule is ours too, but it is the host's gate,
 // which only that gate opens and closes, so it is in neither list.
-func sortRules(rules []ipRule, reach map[string]netip.Prefix, retired []string) (ours, foreign []string) {
+func sortRules(rules []ipRule, reach map[string]ruleReach, retired []string) (ours, foreign []string) {
 	for _, r := range rules {
 		_, reached := reach[r.iif]
 		switch {
@@ -1220,7 +1236,7 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 		after, done, err := k.applyAll(ctx, changes, want, have, nil)
 		return after, done, errors.Join(fmt.Errorf("kernel conflicts: %s", strings.Join(c, "; ")), err)
 	}
-	return k.applyAll(ctx, changes, want, have, open)
+	return k.applyWithIPSets(ctx, changes, want, have, open)
 }
 
 // applyAll applies changes in order. A change that fails stops only what depends on

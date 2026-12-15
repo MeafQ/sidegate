@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"net/netip"
 	"testing"
 )
 
@@ -24,8 +23,20 @@ func TestARuleMarkMatchesUnderItsMask(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := r.selects("wg0", netip.Prefix{}, c.mark); got != c.want {
+		if got := r.selects("wg0", ruleReach{}, c.mark); got != c.want {
 			t.Errorf("%q with mark %#x: got %d, want %d", c.rule, c.mark, got, c.want)
 		}
+	}
+}
+
+func TestBridgeMarkedPublicDestinations(t *testing.T) {
+	r, _, err := parseRule("90: from all to 11.0.0.0/8 iif br20 lookup 12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.selects("br20", ruleReach{ips: true}, tproxyMark) != sometimes ||
+		r.selects("br20", ruleReach{ips: true}, 0) != never ||
+		r.selects("br20", ruleReach{}, tproxyMark) != never {
+		t.Fatal("only marked IP routing on the bridge should conflict")
 	}
 }
