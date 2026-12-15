@@ -2,20 +2,23 @@ package ingress
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/smartdns"
 )
 
-// SmartDNSDial opens the winning rule's TCP stream through the slot's core socket.
-type SmartDNSDial func(ctx context.Context, rule domain.RuleID, address string) (net.Conn, error)
+// SmartDNSDial opens the winning rule's TCP or UDP stream through the slot's core socket.
+type SmartDNSDial func(ctx context.Context, network string, rule domain.RuleID, address string) (net.Conn, error)
 
 // SmartDNSPolicy is one verified bridge revision. Match returns true only
 // for a Proxy rule with a usable exit. Empty Allow means the bridge subnet.
@@ -33,7 +36,7 @@ type smartDNSAdmission struct {
 
 // SmartDNSOptions stays fixed across policy changes. Pin is the gateway's
 // shared smartdns.Pool.Pin when DNS is enabled. All bridges must share a connection budget.
-// Leaving GlobalConnLimit nil uses the process-wide default.
+// Nil limits use the process-wide TCP and UDP budgets.
 type SmartDNSOptions struct {
 	Mark            uint32
 	Pin             func(netip.Addr) (hostname string, release func(), ok bool)
@@ -41,9 +44,11 @@ type SmartDNSOptions struct {
 	OnBlock         func(clientIP netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID)
 	Dial            SmartDNSDial
 	GlobalConnLimit chan struct{}
+	GlobalUDPLimit  chan struct{}
 }
 
 var smartDNSBudget = make(chan struct{}, 2048)
+var smartUDPBudget = make(chan struct{}, 512)
 
 // SmartDNSListener keeps accepting TCP while the core is down, so clients
 // get an immediate reset for destinations that cannot be served.
@@ -51,6 +56,10 @@ type SmartDNSListener struct {
 	*Listener
 	opts   SmartDNSOptions
 	policy atomic.Pointer[smartDNSAdmission]
+	// The listener lock guards both maps and each socket's reference count.
+	sessions map[smartUDPKey]*smartUDPFlow
+	replies  map[netip.AddrPort]*udpReply
+	blocks   udpBlocks // Only the UDP receive loop reports UDP blocks.
 }
 
 // The TPROXY routing rule owns 0x169. Zero allows accepted sockets to
@@ -83,16 +92,32 @@ func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, opts 
 	if err != nil {
 		return nil, err
 	}
+	at := tcp.Addr().(*net.TCPAddr).AddrPort()
+	udp, err := h.listenUDP(in.Interface, at)
+	if err != nil {
+		tcp.Close()
+		return nil, err
+	}
 	if opts.IsFakeIP == nil {
 		opts.IsFakeIP = smartdns.ReservedPrefix.Contains
 	}
 	if opts.GlobalConnLimit == nil {
 		opts.GlobalConnLimit = smartDNSBudget
 	}
-	l := &Listener{slot: slot, events: e, in: in, link: link, h: h, tcp: tcp,
+	if opts.GlobalUDPLimit == nil {
+		opts.GlobalUDPLimit = smartUDPBudget
+	}
+	if h.lim.smartUnanswered == 0 {
+		h.lim.smartUnanswered = defaultLimits.smartUnanswered
+	}
+	if h.lim.smartActive == 0 {
+		h.lim.smartActive = defaultLimits.smartActive
+	}
+	l := &Listener{slot: slot, events: e, in: in, link: link, h: h, tcp: tcp, udp: udp,
 		open: map[io.Closer]*session{}, sem: opts.GlobalConnLimit}
 	l.ctx, l.cancel = context.WithCancel(context.Background())
-	s := &SmartDNSListener{Listener: l, opts: opts}
+	s := &SmartDNSListener{Listener: l, opts: opts, sessions: make(map[smartUDPKey]*smartUDPFlow), replies: make(map[netip.AddrPort]*udpReply)}
+	l.spawn(s.receiveUDP)
 	l.spawn(func() { l.acceptLoop(s.serve) })
 	return s, nil
 }
@@ -122,10 +147,37 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 		return
 	}
 	dst := client.LocalAddr().(*net.TCPAddr).AddrPort()
+	target := l.targetFor(p, session.peer, dst, "tcp")
+	defer target.release()
+	if target.rule == "" {
+		return
+	}
+	up, err := l.dialTarget(session, "tcp", target)
+	if err != nil {
+		return
+	}
+	defer l.release(up)
+	client.(*net.TCPConn).SetLinger(-1)
+	pipe(client, client, up, l.h.lim.tcpIdle)
+}
+
+type smartTarget struct {
+	rule    domain.RuleID // Empty refuses admission.
+	address string
+	unpin   func()
+}
+
+func (t smartTarget) release() {
+	if t.unpin != nil {
+		t.unpin()
+	}
+}
+
+// The caller owns the pin even on refusal, through the last byte of a
+// successful relay. Real addresses are classified without touching the pool.
+func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst netip.AddrPort, network string) (t smartTarget) {
 	ip := dst.Addr().Unmap()
-	var rule domain.RuleID
 	var allow bool
-	var address string
 	if l.opts.IsFakeIP(ip) {
 		if l.opts.Pin == nil {
 			return
@@ -134,36 +186,323 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 		if !ok {
 			return
 		}
-		defer release()
+		t.unpin = release
 		if !p.ProxyReady || p.Match == nil {
 			return
 		}
-		rule, allow = p.Match(hostname)
-		address = net.JoinHostPort(hostname, strconv.Itoa(int(dst.Port())))
+		t.rule, allow = p.Match(hostname)
+		t.address = net.JoinHostPort(hostname, strconv.Itoa(int(dst.Port())))
 	} else {
 		if !ip.Is4() || p.MatchIP == nil {
 			return
 		}
-		var blocked bool
-		rule, blocked, allow = p.MatchIP(ip)
+		rule, blocked, permitted := p.MatchIP(ip)
 		if blocked {
-			if l.opts.OnBlock != nil {
-				l.opts.OnBlock(session.peer, dst, "tcp", rule)
+			if l.opts.OnBlock != nil && (network != "udp" || l.blocks.admit(peer, dst, time.Now())) {
+				l.opts.OnBlock(peer, dst, network, rule)
 			}
 			return
 		}
-		address = dst.String()
+		t.rule, allow = rule, permitted
+		t.address = dst.String()
 	}
-	if !p.ProxyReady || !allow || rule == "" {
+	if !p.ProxyReady || !allow {
+		t.rule = ""
+	}
+	return
+}
+
+func (l *SmartDNSListener) dialTarget(s *session, network string, t smartTarget) (net.Conn, error) {
+	return l.dialVia(s, network, t.address, func(ctx context.Context, network, address string) (net.Conn, error) {
+		return l.opts.Dial(ctx, network, t.rule, address)
+	})
+}
+
+// MaxUDPPayload is Xray v26.10.31's XUDP payload bound. It reserves 666
+// bytes of its 8192-byte buffer for framing. Larger packets can be dropped
+// or split even though a VLESS length field can describe them.
+const MaxUDPPayload = 8192 - 666
+
+type smartUDPKey struct {
+	client, dst netip.AddrPort
+}
+
+// Keep one second of hits. At saturation suppress new keys too, so rotating
+// ports or destinations cannot flood the recorder. The source port is ignored.
+type udpBlocks struct {
+	seen  map[smartUDPKey]time.Time
+	order [256]smartUDPKey
+	next  int
+}
+
+func (b *udpBlocks) admit(peer netip.Addr, dst netip.AddrPort, now time.Time) bool {
+	key := smartUDPKey{netip.AddrPortFrom(peer, 0), dst}
+	if b.seen == nil {
+		b.seen = make(map[smartUDPKey]time.Time)
+	}
+	for len(b.seen) > 0 {
+		old := b.order[b.next]
+		if now.Sub(b.seen[old]) < time.Second {
+			break
+		}
+		delete(b.seen, old)
+		b.next = (b.next + 1) % len(b.order)
+	}
+	if _, ok := b.seen[key]; ok || len(b.seen) == len(b.order) {
+		return false
+	}
+	b.order[(b.next+len(b.seen))%len(b.order)] = key
+	b.seen[key] = now
+	return true
+}
+
+func (l *SmartDNSListener) receiveUDP() {
+	var buf [MaxUDPPayload + 1]byte
+	var oob [128]byte
+	for {
+		n, oobn, flags, client, err := l.udp.ReadMsgUDPAddrPort(buf[:], oob[:])
+		if err != nil {
+			if l.ctx.Err() != nil {
+				return
+			}
+			if transient(err) || errors.Is(err, syscall.ECONNREFUSED) {
+				select {
+				case <-l.ctx.Done():
+					return
+				case <-time.After(50 * time.Millisecond):
+					continue
+				}
+			}
+			l.failed.CompareAndSwap(nil, &err)
+			return
+		}
+		l.sendUDP(client, originalDestination(oob[:oobn], flags), buf[:n])
+	}
+}
+
+type udpReply struct {
+	*net.UDPConn
+	refs int
+}
+
+type smartUDPFlow struct {
+	l      *SmartDNSListener
+	key    smartUDPKey
+	owner  *session
+	target smartTarget
+	reply  *udpReply
+	queue  chan *[]byte
+	once   sync.Once
+}
+
+var smartUDPClients = struct {
+	sync.Mutex
+	count map[netip.Addr]int
+}{count: make(map[netip.Addr]int)}
+
+func (l *SmartDNSListener) takeUDP(peer netip.Addr) bool {
+	smartUDPClients.Lock()
+	defer smartUDPClients.Unlock()
+	if smartUDPClients.count[peer] >= 64 {
+		return false
+	}
+	select {
+	case l.opts.GlobalUDPLimit <- struct{}{}:
+		smartUDPClients.count[peer]++
+		return true
+	default:
+		return false
+	}
+}
+
+func (l *SmartDNSListener) returnUDP(peer netip.Addr) {
+	smartUDPClients.Lock()
+	defer smartUDPClients.Unlock()
+	<-l.opts.GlobalUDPLimit
+	smartUDPClients.count[peer]--
+	if smartUDPClients.count[peer] == 0 {
+		delete(smartUDPClients.count, peer)
+	}
+}
+
+func (l *SmartDNSListener) sendUDP(client, dst netip.AddrPort, payload []byte) {
+	if !dst.Addr().Is4() || dst.Port() == 0 || dst.Port() == 443 || len(payload) > MaxUDPPayload {
 		return
 	}
-	up, err := l.dialVia(session, "tcp", address, func(ctx context.Context, _, address string) (net.Conn, error) {
-		return l.opts.Dial(ctx, rule, address)
-	})
+	p := l.policy.Load()
+	if p == nil || !permits(p.networks, client.Addr()) {
+		return
+	}
+	key := smartUDPKey{client, dst}
+	l.mu.Lock()
+	if f := l.sessions[key]; f != nil {
+		f.enqueueLocked(payload)
+		l.mu.Unlock()
+		return
+	}
+	l.mu.Unlock()
+
+	// Matching can consult the worker's gates. Never hold the listener lock
+	// across it, and reject an admission overtaken by a policy change.
+	target := l.targetFor(p, client.Addr(), dst, "udp")
+	if target.rule == "" || !l.startUDP(key, p, target, payload) {
+		target.release()
+	}
+}
+
+// Only the receive loop creates flows. Publish the flow as its session's
+// control so CloseClient and CloseSessions also find dials still in progress.
+func (l *SmartDNSListener) startUDP(key smartUDPKey, p *smartDNSAdmission, target smartTarget, payload []byte) bool {
+	l.mu.Lock()
+	peer := key.client.Addr()
+	if l.closed || l.policy.Load() != p || !l.takeUDP(peer) {
+		l.mu.Unlock()
+		return false
+	}
+	reply := l.replies[key.dst]
+	if reply == nil {
+		c, err := l.h.reply(l.in.Interface, l.opts.Mark, key.dst)
+		if err != nil {
+			l.returnUDP(peer)
+			l.mu.Unlock()
+			return false
+		}
+		reply = &udpReply{UDPConn: c}
+		l.replies[key.dst] = reply
+	}
+	reply.refs++
+	f := &smartUDPFlow{l: l, key: key, target: target, reply: reply, queue: make(chan *[]byte, 16)}
+	f.owner = l.newSession(peer, f)
+	l.sessions[key], l.open[f] = f, f.owner
+	queued := f.enqueueLocked(payload)
+	l.mu.Unlock()
+	if !queued || !l.spawn(f.run) {
+		f.Close()
+	}
+	return true
+}
+
+var smallUDP = sync.Pool{New: func() any { b := make([]byte, 2048); return &b }}
+var largeUDP = sync.Pool{New: func() any { b := make([]byte, MaxUDPPayload); return &b }}
+
+func (f *smartUDPFlow) enqueueLocked(data []byte) bool {
+	if f.owner.ctx.Err() != nil || len(f.queue) == cap(f.queue) {
+		return false
+	}
+	pool, size := &smallUDP, 2048
+	if len(data) > size {
+		pool, size = &largeUDP, MaxUDPPayload
+	}
+	// Charge the slab, not the payload. A flood of tiny datagrams still
+	// holds real memory while the core is waiting for an exit.
+	if f.l.udpQueued.Add(int64(size)) > f.l.h.lim.udpQueued {
+		f.l.udpQueued.Add(-int64(size))
+		return false
+	}
+	b := pool.Get().(*[]byte)
+	*b = append((*b)[:0], data...)
+	f.queue <- b
+	return true
+}
+
+func (f *smartUDPFlow) recycle(b *[]byte) {
+	f.l.udpQueued.Add(-int64(cap(*b)))
+	if cap(*b) == MaxUDPPayload {
+		largeUDP.Put(b)
+	} else {
+		smallUDP.Put(b)
+	}
+}
+
+func (f *smartUDPFlow) Close() error {
+	f.once.Do(f.stop)
+	return nil
+}
+
+// A client close can race the relay's own exit. Both must observe the
+// release, including the pool callback that runs outside the listener lock.
+func (f *smartUDPFlow) stop() {
+	l := f.l
+	l.mu.Lock()
+	delete(l.sessions, f.key)
+	delete(l.open, f)
+	f.owner.cancel()
+	close(f.queue)
+	for b := range f.queue {
+		f.recycle(b)
+	}
+	f.reply.refs--
+	if f.reply.refs == 0 {
+		delete(l.replies, f.key.dst)
+		f.reply.Close()
+	}
+	l.returnUDP(f.owner.peer)
+	l.mu.Unlock()
+	f.target.release()
+}
+
+func (f *smartUDPFlow) run() {
+	defer f.Close()
+	up, err := f.l.dialTarget(f.owner, "udp", f.target)
 	if err != nil {
 		return
 	}
-	defer l.release(up)
-	client.(*net.TCPConn).SetLinger(-1)
-	pipe(client, client, up, l.h.lim.tcpIdle)
+	lim := f.l.h.lim
+	// One deadline covers a stalled write as well as a silent reader.
+	var mu sync.Mutex
+	idle := lim.smartUnanswered
+	touch := func(reply bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if reply {
+			idle = lim.smartActive
+		}
+		up.SetDeadline(time.Now().Add(idle))
+	}
+	touch(false)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := relayBuffers.Get().(*[8 << 10]byte)
+		defer relayBuffers.Put(buf)
+		for {
+			n, err := up.Read(buf[:])
+			if err != nil || f.owner.ctx.Err() != nil {
+				return
+			}
+			if n <= MaxUDPPayload {
+				touch(true)
+				if _, err := f.reply.WriteToUDPAddrPort(buf[:n], f.key.client); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	defer func() {
+		up.Close()
+		<-done
+		f.l.untrack(up, nil)
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		case <-f.owner.ctx.Done():
+			return
+		case b, ok := <-f.queue:
+			if !ok {
+				return
+			}
+			if f.owner.ctx.Err() != nil {
+				f.recycle(b)
+				return
+			}
+			_, err := up.Write(*b)
+			f.recycle(b)
+			if err != nil {
+				return
+			}
+			touch(false)
+		}
+	}
 }

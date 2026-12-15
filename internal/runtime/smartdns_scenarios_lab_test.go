@@ -215,15 +215,20 @@ func smartLabCert(t *testing.T) (certLines, keyLines []string, pin string) {
 	return labExitCertPEM, labExitKeyPEM, labExitCertHash
 }
 
-func smartLabPlan(t *testing.T, generation uint64, targets ...SlotTarget) *Plan {
+func smartLabServer(t *testing.T, port uint16) domain.Server {
 	t.Helper()
 	_, _, pin := smartLabCert(t)
 	protocol, err := domain.NewProtocol(domain.VLESS, domain.NewSecret(liveUser), "", "", "")
 	labCheck(t, err)
 	hop := domain.Hop{ID: "root", Protocol: protocol, Transport: domain.Transport{Kind: domain.TCP},
 		TLS:      domain.TLS{Enabled: true, ServerName: "exit.lab", PinnedCertSHA256: []string{pin}},
-		Endpoint: domain.Endpoint{Host: wan4, Port: exitPort}}
-	p, err := NewPlan(generation, targets, map[domain.ServerRef]domain.Server{testRef("srv"): testServer(t, hop)}, nil)
+		Endpoint: domain.Endpoint{Host: wan4, Port: port}}
+	return testServer(t, hop)
+}
+
+func smartLabPlan(t *testing.T, generation uint64, targets ...SlotTarget) *Plan {
+	t.Helper()
+	p, err := NewPlan(generation, targets, map[domain.ServerRef]domain.Server{testRef("srv"): smartLabServer(t, exitPort)}, nil)
 	labCheck(t, err)
 	return &p
 }
@@ -1082,4 +1087,43 @@ func TestSmartDNSCrashWALAndColdBootLive(t *testing.T) {
 	l.peer.reset(t, fake)
 	watch("cold boot")
 	proxyEcho(t, l.peer, exit, d.fake(t, "proxy.example"))
+}
+
+// Direct and Block decisions belong to the gateway. No unit start or
+// inbound readback should be needed to apply an edit or report it landed.
+func TestSmartDNSLocalPolicyLive(t *testing.T) {
+	l := newSmartLab(t, "")
+	nativeDNS(t)
+	t.Setenv("LAB_CORE_PID", "0")
+	var blocked *net.UDPConn
+	l.wan.enter(t, func() { blocked = labUDP(t, wan4+":5353") })
+	target := smartTarget(t, "")
+	target.Rules = []RuleTarget{
+		{ID: "block", ListDigest: digestOf("ab"), IPs: []string{wan4 + "/32"}, Selection: domain.Blocked()},
+		{ID: "local", ListDigest: digestOf("cd"), Domains: []string{"full:edit.example"}, Selection: domain.Direct()},
+	}
+	apply := func(generation uint64) {
+		t.Helper()
+		p, err := NewPlan(generation, []SlotTarget{target}, nil, nil)
+		labCheck(t, err)
+		if p.NeedsCore(time.Now()) {
+			t.Fatal("local-only policy requested Xray")
+		}
+		l.apply(t, &p)
+		r, err := l.w.pass(t.Context(), &p)
+		labCheck(t, err)
+		s := r.Slots[0]
+		if len(r.Steps) != 0 || r.Topology.CorePID != 0 || !s.Applied.IsBlocked() ||
+			!s.Rules["block"].IsBlocked() || s.Rules["local"] != target.Rules[1].Selection {
+			t.Fatalf("local-only pass %+v", r)
+		}
+	}
+	apply(1)
+	l.blockedUDP(t, l.udpClient(t, "192.168.20.2"), blocked, target.Slot.ID)
+	d := l.peer.resolver(t, "udp", resolver4)
+	d.address(t, "edit.example", dnsmessage.TypeA, wan4, 300)
+	target.Rules[1].Selection = domain.Blocked()
+	apply(2)
+	d.negative(t, "edit.example", dnsmessage.TypeA, dnsmessage.RCodeNameError)
+	t.Log("IP Block and Direct-to-Block DNS edit applied without Xray or steady-state rewrites")
 }

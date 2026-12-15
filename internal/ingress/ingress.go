@@ -1,5 +1,5 @@
 // Package ingress serves a mixed HTTP and SOCKS5 proxy, a fixed-target TCP/UDP
-// forward, or a transparent Smart DNS TCP relay on one LAN bridge address.
+// forward, or a transparent Smart DNS TCP/UDP relay on one LAN bridge address.
 // Every upstream connection goes through the dialer the listener is given.
 // Nothing here logs, and credentials are held only in memory.
 package ingress
@@ -45,6 +45,9 @@ type limits struct {
 	udpFlows  int           // Concurrent targets of one SOCKS UDP association.
 	udpTotal  int           // Concurrent UDP flows of the listener.
 	udpQueued int64         // Bytes of datagrams waiting for upstream, listener-wide.
+
+	smartUnanswered time.Duration // Transparent UDP before the first reply.
+	smartActive     time.Duration // Transparent UDP after the first reply.
 }
 
 var defaultLimits = limits{
@@ -58,6 +61,9 @@ var defaultLimits = limits{
 	udpFlows:  128,
 	udpTotal:  1024,
 	udpQueued: 8 << 20,
+
+	smartUnanswered: 15 * time.Second,
+	smartActive:     90 * time.Second,
 }
 
 // Listener serves one slot until Close.
@@ -262,15 +268,15 @@ func (l *Listener) spawn(f func()) bool {
 }
 
 // One accepted connection owns all its dials, including every target of a
-// SOCKS UDP association. Each UDP forward peer has its own session instead.
+// SOCKS UDP association. Each UDP forward peer or transparent UDP tuple owns a session.
 type session struct {
 	peer    netip.Addr
-	control net.Conn
+	control io.Closer
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
 
-func (l *Listener) newSession(peer netip.Addr, control net.Conn) *session {
+func (l *Listener) newSession(peer netip.Addr, control io.Closer) *session {
 	ctx, cancel := context.WithCancel(l.ctx)
 	return &session{peer: peer.Unmap(), control: control, ctx: ctx, cancel: cancel}
 }
@@ -284,7 +290,7 @@ func (l *Listener) CloseClient(ip netip.Addr) int {
 }
 
 // CloseSessions ends every current session. Count each accepted TCP
-// connection (including a SOCKS association) and each forward UDP peer once.
+// connection (including a SOCKS association) and each UDP peer or transparent tuple once.
 func (l *Listener) CloseSessions() int { return l.closeSessions(netip.Addr{}) }
 
 func (l *Listener) closeSessions(ip netip.Addr) int {

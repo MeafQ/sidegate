@@ -92,7 +92,7 @@ func TestSmartDNSPlumbing(t *testing.T) {
 			for _, open := range []bool{true, false} {
 				want := kernelWant{slots: []plumbing{{Slot: "dns", domains: true, Allocation: a, Open: open}}, core: true, ipv6NAT: ipv6}
 				spec := k.render(want)
-				if len(spec.links) != 0 || len(spec.chains[rawPrerouting]) != 0 || len(spec.chains[mangleOutput]) != 0 ||
+				if len(spec.links) != 0 || len(spec.chains[mangleOutput]) != 0 ||
 					!slices.Equal(spec.rules, []string{markRule(), smartDNSGuardRule()}) || !slices.Equal(spec.routes, []string{localRoute}) || strings.Contains(strings.Join(spec.chains[filterOutput], " "), "53210") {
 					t.Fatal("Smart DNS appeared as a VPN or core listener")
 				}
@@ -104,7 +104,7 @@ func TestSmartDNSPlumbing(t *testing.T) {
 						t.Errorf("IPv6 %v on allow=%q ipv6=%v open=%v: %v", ref, allow, ipv6, open, spec.chains[ref])
 					}
 				}
-				for _, ref := range []chainRef{natPrerouting, manglePrerouting} {
+				for _, ref := range []chainRef{rawPrerouting, natPrerouting, manglePrerouting} {
 					if got := spec.chains[ref][0]; got != "-A sidegate-prerouting -d 198.18.0.0/24 -i br20 -j RETURN" {
 						t.Fatal(got)
 					}
@@ -117,9 +117,19 @@ func TestSmartDNSPlumbing(t *testing.T) {
 					pre := "-A sidegate-prerouting" + src + " -d 198.18.0.0/15 -i br20"
 					in := "-A sidegate-input" + src + " -i br20"
 					for ref, expected := range map[chainRef][]string{
-						manglePrerouting: {pre + " -p tcp -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x169/0xffffffff"},
-						natPrerouting:    {pre + " -p tcp -j ACCEPT", pre + " -p udp -j REDIRECT --to-ports 53299"},
-						filterInput:      {in + " -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark 0x169 -j ACCEPT", in + " -p udp -m udp --dport 53299 -m conntrack --ctorigdst 198.18.0.0/15 --ctdir ORIGINAL -j REJECT --reject-with icmp-port-unreachable"},
+						rawPrerouting: {pre + " -p udp -m udp ! --dport 443 -j CT --notrack"},
+						rawOutput:     {"-A sidegate-output -p udp " + markMatch(flowMark(a)) + " -j CT --notrack"},
+						filterOutput:  {"-A sidegate-output -o br20 -p udp " + markMatch(flowMark(a)) + " -j ACCEPT"},
+						manglePrerouting: {
+							pre + " -p tcp -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x169/0xffffffff",
+							pre + " -p udp -m udp ! --dport 443 -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x169/0xffffffff",
+						},
+						natPrerouting: {pre + " -p tcp -j ACCEPT", pre + " -p udp -m udp --dport 443 -j REDIRECT --to-ports 53299"},
+						filterInput: {
+							in + " -p tcp -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark 0x169 -j ACCEPT",
+							in + " -p udp -m udp ! --dport 443 -m iprange --dst-range 198.18.1.0-198.19.255.254 -m mark --mark 0x169 -j ACCEPT",
+							in + " -p udp -m udp --dport 53299 -m conntrack --ctorigdstport 443 --ctdir ORIGINAL -j REJECT --reject-with icmp-port-unreachable",
+						},
 					} {
 						for _, line := range expected {
 							if !slices.Contains(spec.chains[ref], line) {
@@ -742,7 +752,8 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	}
 	mangle := strings.Join(spec.chains[manglePrerouting], "\n")
 	setMatch := " -m set --match-set " + ipSetName(shared) + " dst"
-	if !strings.Contains(mangle, " -p udp -m udp --dport 443"+setMatch+" -j RETURN") ||
+	if !strings.Contains(mangle, " -p udp -m udp ! --dport 443"+setMatch+" -j TPROXY") ||
+		!strings.Contains(mangle, " -p udp -m udp --dport 443"+setMatch+" -j RETURN") ||
 		strings.Contains(mangle, " -p udp"+setMatch+" -j RETURN") ||
 		!strings.Contains(mangle, setMatch+" -j DROP") {
 		t.Fatalf("IP-only mangle did not restrict UDP RETURN to port 443:\n%s", mangle)
@@ -750,14 +761,14 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	for ref, lines := range spec.slotLines[slot.ID] {
 		for _, line := range lines {
 			if ref.tool != "iptables" || strings.Contains(line, "198.18.") || strings.Contains(line, "--dport 53 ") ||
-				strings.Contains(line, "53110") || !strings.Contains(line, " -s 192.168.20.2/32 -i br20 ") {
+				strings.Contains(line, "53110") || ref.builtin != "OUTPUT" && !strings.Contains(line, " -s 192.168.20.2/32 -i br20 ") {
 				t.Fatalf("unexpected %v: %s", ref, line)
 			}
 		}
 	}
 	have := observed(spec)
 	have.dns = before.dns
-	have.ipsets = ipSetHeaders{ipSetName(shared): {6, len(shared.CandidateCIDRs())}}
+	have.ipsets = ipSetHeaders{ipSetName(shared): {9, len(shared.CandidateCIDRs())}}
 	report := w.finish(Report{}, *plan, cp, nil, coreObservation{}, have, &view{}, nil, false)
 	r := report.Slots[0]
 	if s := r.SmartDNS; !r.NetworkEstablished || r.Phase != Ready || r.ErrorCode != "" || !s.DNSReady || s.DNSEnabled || !s.IPEnabled || s.ProxyReady || s.IPv6Redirect {
@@ -829,10 +840,14 @@ func TestSmartDNSMixedBridge(t *testing.T) {
 	spec := w.kernel.render(w.dnsShape(want, have, true))
 	mangle := strings.Join(spec.chains[manglePrerouting], "\n")
 	setMatch := " -m set --match-set " + ipSetName(b.ipMatcher) + " dst"
-	if !strings.Contains(mangle, " -p udp -m udp --dport 443"+setMatch+" -j RETURN") ||
+	if !strings.Contains(mangle, " -p udp -m udp ! --dport 443"+setMatch+" -j TPROXY") ||
+		!strings.Contains(mangle, " -p udp -m udp --dport 443"+setMatch+" -j RETURN") ||
 		strings.Contains(mangle, " -p udp"+setMatch+" -j RETURN") ||
 		!strings.Contains(mangle, setMatch+" -j DROP") {
 		t.Fatalf("mixed mangle did not restrict UDP RETURN to port 443:\n%s", mangle)
+	}
+	if input := strings.Join(spec.chains[filterInput], "\n"); strings.Count(input, "--ctorigdstport 443") != 1 {
+		t.Fatalf("mixed bridge needs one QUIC rejection per source: %s", input)
 	}
 	nat := strings.Join(spec.chains[natPrerouting], "\n")
 	if !strings.Contains(nat, "--match-set "+ipSetName(b.ipMatcher)+" dst -j ACCEPT") ||
@@ -884,5 +899,92 @@ func TestPrivateIPv4MatchesSmartDNSAndRulelist(t *testing.T) {
 				t.Errorf("rulelist.Parse unexpectedly rejected %s: %v", next, err)
 			}
 		}
+	}
+}
+
+func TestSmartDNSBlockOnlySteadyState(t *testing.T) {
+	fakeLinks(t, nil)
+	tgt := smartTarget(t, "192.168.20.2/32")
+	tgt.Rules = []RuleTarget{{ID: "block", ListDigest: digestOf("ab"), IPs: []string{"11.0.0.12/32"}, Selection: domain.Blocked()}}
+	plan, err := NewPlan(1, []SlotTarget{tgt}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.NeedsCore(time.Now()) {
+		t.Fatal("Block-only slot requested core")
+	}
+	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.gates.take(&plan)
+	m, err := w.dns.compileIPs(tgt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := ipSetName(m)
+	w.dns.bound[tgt.Slot.ID] = &smartBinding{a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name}
+	want := plan.kernel(func(SlotTarget) bool { return false }, false)
+	want.slots[0].ipMatcher = m
+	spec := w.kernel.render(want)
+	calls := smartDNSTools(t, `case "$*" in
+	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
+	"ip6tables-save -c") echo '`+saveOf(spec, "ip6tables")+`' ;;
+	"ip -N rule show") echo '`+markRule()+`' ;;
+	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
+	"ipset list -t") echo "Name: `+name+`
+References: 9
+Number of entries: 1" ;;
+	"systemctl show "*) echo "ActiveState=inactive" ;;
+	*) exit 2 ;;
+	esac`)
+	for range 2 {
+		report, err := w.pass(t.Context(), &plan)
+		if err != nil || len(report.Steps) != 0 || strings.Contains(calls(), "-restore") ||
+			len(report.Slots) != 1 || !report.Slots[0].SmartDNS.DNSReady || !report.Slots[0].SmartDNS.ProxyReady ||
+			!report.Slots[0].Applied.IsBlocked() || !report.Slots[0].Rules["block"].IsBlocked() ||
+			report.Slots[0].AppliedDigests["block"] != tgt.Rules[0].ListDigest {
+			t.Fatalf("Block-only pass: %+v, %v\n%s", report, err, calls())
+		}
+	}
+}
+
+func TestSmartDNSLocalRevisionDuringCoreOutage(t *testing.T) {
+	tgt := smartTarget(t, "")
+	tgt.Rules = tgt.Rules[1:]
+	plan, err := NewPlan(1, []SlotTarget{tgt}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, relay := smartTestWorker(t, &plan)
+	sync := func(p *Plan) {
+		t.Helper()
+		w.gates.take(p)
+		if err := w.syncSmartDNS(p, corePlan{}, &view{}, errors.New("unreadable core"), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync(&plan)
+	if !relay.policy.ProxyReady || plan.NeedsCore(time.Now()) {
+		t.Fatal("local policy was not verified independently")
+	}
+	tgt.Rules[0].Selection = domain.Blocked()
+	next, err := NewPlan(2, []SlotTarget{tgt}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sync(&next)
+	m := w.dns.server.Policy("br20").Matcher
+	if hit, ok := m.Match("native.example"); !ok || hit.Action != smartdns.ActionBlock || !relay.policy.ProxyReady {
+		t.Fatal("local change waited on Xray")
+	}
+	tgt.Rules[0].Selection = domain.Closed(domain.NoUsableServer)
+	down, err := NewPlan(3, []SlotTarget{tgt}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sync(&down)
+	if !down.NeedsCore(time.Now()) || relay.policy.ProxyReady {
+		t.Fatal("unavailable Proxy rule bypassed verification")
 	}
 }
