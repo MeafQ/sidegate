@@ -150,19 +150,20 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     ],
   })
   const ROUTE_SLOTS = [onRoute("appletv", 8, "Apple TV", "home", ["h5"]), onRoute("laptop", 9, "Work laptop", "work")]
-  /* Slots with no VPN Client in UniFi: Network routing, a SOCKS proxy on the LAN with a user, and a port forward to a NAS's SSH. */
-  const LAN = { interface: BR0.name, address: BR0.address }
+  /* Slots with no VPN Client in UniFi: Network routing and a SOCKS proxy with a user, each on two networks, and a port forward to a
+   * NAS's SSH on one. */
+  const HOME = [BR0.name, "br20"]
   const NETWORKS = [
     { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
     { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: false, network: "IoT" },
     { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: false, network: "Management" },
   ]
   const { unifi: _none, ...dns } = onRoute("dns", 12, "Home LAN", "household")
-  const DNS_SLOT = { ...dns, ingress: { kind: "smartDns", ...LAN, allow: [] } }
+  const DNS_SLOT = { ...dns, ingress: { kind: "smartDns", interfaces: HOME, allow: [] } }
   const listening = (id, ordinal, input, rest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: "de", server: "de", ...rest })
   const LISTENER_SLOTS = [
-    listening("socks", 10, { name: "Laptop proxy", exit: { kind: "group", group: "mine" }, ingress: { kind: "proxy", ...LAN, port: 1080, allow: [], username: "family", udp: true } }),
-    listening("nas", 11, { name: "NAS SSH", exit: { kind: "server", server: "nl" }, ingress: { kind: "forward", ...LAN, port: 2222, allow: ["192.168.1.0/25"], target: "192.168.1.20", targetPort: 22, network: "tcp" } }, { appliedServer: "nl", server: "nl" }),
+    listening("socks", 10, { name: "Laptop proxy", exit: { kind: "group", group: "mine" }, ingress: { kind: "proxy", interfaces: HOME, port: 1080, allow: [], username: "family", udp: true } }),
+    listening("nas", 11, { name: "NAS SSH", exit: { kind: "server", server: "nl" }, ingress: { kind: "forward", interfaces: [BR0.name], port: 2222, allow: ["192.168.1.0/25"], target: "192.168.1.20", targetPort: 22, network: "tcp" } }, { appliedServer: "nl", server: "nl" }),
   ]
 
   const rule = (sources, countries = [], box = null) => ({ sources: { not: false, values: sources }, countries: { not: false, values: countries }, protocols: { not: false, values: [] }, include: "", exclude: "", box })
@@ -235,7 +236,10 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     slots: new Map([...SLOTS, ...ROUTE_SLOTS, DNS_SLOT, ...LISTENER_SLOTS].map((s) => [s.id, s])),
     activity: { tcpAvailable: true, items: liveTraffic ? LIVE_FLOWS : TEST_FLOWS },
     recorder: { session: null, simulate: liveTraffic ? DEMO_TRAFFIC : null, arms: true, generations: 0 },
-    smartDns: new Map([["dns", { ipv4Packets: 18_240, ipv6Packets: 6_312, ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) } }]]),
+    smartDns: new Map([["dns", { bridges: {
+      [BR0.name]: { ipv4Packets: 14_820, ipv6Packets: 6_312, ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) } },
+      br20: { ipv4Packets: 3_420 },
+    } }]]),
     dnsHits: { ipv4: MACBOOK.clientIP, ipv6: "fd00:20::14" },
     passwords: new Map([["socks", "demo-password"]]),
     groups: new Map(GROUPS.map((g) => [g.id, g])),

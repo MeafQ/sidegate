@@ -19,7 +19,7 @@ import { t, tp } from "@/lib/i18n"
 import { MAX_LISTENERS, type Exit, type ServerView, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, freeBridges, gatewayOf, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
+import { boardBoxes, freeBridges, gatewayOf, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
 
 export type Adding = "client" | "gateway" | "smartDns" | ListenerKind
 
@@ -63,8 +63,8 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
   const { known, limit } = view.vpnClients
   const trouble = view.unifiTrouble
   const lan = listenerBoard(view.slots)
-  const bridges = new Set(view.host.interfaces.map((at) => at.name)).size
-  const freeDns = new Set(freeBridges(view.slots, view.host.interfaces).map((at) => at.name)).size
+  const bridges = lanBridges(view.host.interfaces).length
+  const freeDns = freeBridges(view.slots, view.host.interfaces).length
   const lanFull = lan.free === 0
   const fullLan = t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })
   const count = (used: number, of: number) => t("connections.count", { used, limit: of })

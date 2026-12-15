@@ -8,7 +8,7 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
 import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
-import { profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
+import { BR0, gatewayHost, profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
 const BASE = "/sidegate/"
@@ -26,6 +26,8 @@ const PICKED = { ...RULE, sources: among(), box: "ticked" }
 const ORIGIN = { kind: "remote", url: "https://borealis.example/s3cr3t-token", userAgent: "Happ/3.0.0", refreshEverySeconds: 3600, paused: false }
 const INPUT = { name: "Borealis", origin: ORIGIN }
 const SETTINGS = { analyticsRetentionDays: 30 }
+/** Both daemons' LAN: a bridge UniFi doesn't name, and one it does. */
+const LANS = [BR0, { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: true, network: "IoT" }]
 
 let dist
 let daemons
@@ -36,7 +38,7 @@ before(async () => {
   writeFileSync(path.join(dist, "index.html"), "<!doctype html><title>page</title>")
   writeFileSync(path.join(dist, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>")
   writeFileSync(path.join(dist, "assets", "a.js"), "export {}")
-  const started = await Promise.all([startFakeDaemon({ port: FIRST_PORT, dist, base: BASE }), startRealDaemon({ port: FIRST_PORT + 1, dist, base: BASE })])
+  const started = await Promise.all([startFakeDaemon({ port: FIRST_PORT, dist, base: BASE }), startRealDaemon({ port: FIRST_PORT + 1, dist, base: BASE, lans: LANS })])
   daemons = { fake: started[0], real: started[1] }
 })
 
@@ -98,6 +100,7 @@ const shapeOf = (answer) => ({
 function contract(name, script) {
   test(name, async () => {
     for (const d of Object.values(daemons)) d.reset()
+    daemons.fake.set({ gateway: gatewayHost({ interfaces: LANS }) })
     const firsts = { fake: new Map(), real: new Map() }
     const sent = (who, request) => (keyed(request) ? sendKeyed(daemons[who], request, firsts[who], who) : send(daemons[who], request))
     /* A request, or one of each daemon's own, as of an id each made itself. */
@@ -213,7 +216,7 @@ contract("the traffic recorder: idle until a tab owns it, and each control check
 
 contract("Close active sessions: a connection's or one LAN device's, checked in Go's order, leaving a recording running", async (step) => {
   const close = (slot, body, extra = {}) => ({ method: "POST", path: `api/slots/${slot}/close-flows`, body, ...extra })
-  const PROXY = { kind: "proxy", interface: "br0", address: "192.168.1.1", port: 1080, allow: [], username: "", udp: false }
+  const PROXY = { kind: "proxy", interfaces: ["br0"], port: 1080, allow: [], username: "", udp: false }
   await step(write("api/slots/socks", "c-proxy", { body: { ...POOL, name: "Laptop proxy", ingress: PROXY }, headers: { "If-None-Match": "*" } }), { status: 200, schema: SlotView })
   const owner = { "X-Sidegate-Record": "0123456789abcdef0123456789abcdef" }
   const started = await step({ method: "POST", path: "api/activity/recording/start", body: {}, headers: owner }, { status: 200, schema: RecordingView })
@@ -1419,7 +1422,7 @@ contract("the Gateway services exit: on with an Exit and a scope, its Exit edite
   const off0 = await state()
   assert.equal(off0.host.hostname, "gateway")
   assert.equal(off0.slots.some((x) => x.id === "gateway"), false, "off, it is no slot")
-  assert.deepEqual([off0.host.osStatus, off0.host.interfaces], ["inactive", [{ name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24", ipv6: false }]], "the host's facts stand apart")
+  assert.deepEqual([off0.host.osStatus, off0.host.interfaces], ["inactive", LANS], "the host's facts stand apart")
   await refused({ method: "PATCH", path: PATH, key: "g-off-edit", body: setExit(direct), headers: at(1) }, 404, "gatewayOff")
   await refused(write(PATH, "g-off-scope", { body: { enabled: true, scope: APPS }, headers: at(1) }), 404, "gatewayOff")
   await refused(write(PATH, "g-block", { body: { enabled: true, exit: block, scope: APPS }, headers: { "If-None-Match": "*" } }), 422, "gatewayBlock")
@@ -1486,12 +1489,12 @@ contract("a slot's ingress: a VPN Client in UniFi, or a proxy or a forward liste
     return of(answers.real)
   }
   const MALFORMED = ["validation", "malformed"]
-  const LAN = { interface: "br0", address: "192.168.1.1" }
+  const LAN = { interfaces: ["br0"] }
   const PROXY = { kind: "proxy", ...LAN, port: 1080, allow: [], username: "", udp: false }
   const FORWARD = { kind: "forward", ...LAN, port: 2222, allow: ["192.168.1.0/24", "10.0.0.0/8", "192.168.1.0/24"], target: "nas.lan", targetPort: 22, network: "tcp" }
 
   const first = await state()
-  assert.deepEqual(first.host.interfaces, [{ name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24", ipv6: false }], "the gateway's LAN to listen on")
+  assert.deepEqual(first.host.interfaces, LANS, "the gateway's LAN to listen on")
   const eu = first.slots.find((x) => x.id === "eu")
   assert.deepEqual([eu.ingress, eu.unifi.name], [VPN_CLIENT, "EU"], "a VPN Client has UniFi's side")
 
@@ -1500,15 +1503,17 @@ contract("a slot's ingress: a VPN Client in UniFi, or a proxy or a forward liste
   const odd = [
     [{ ...PROXY, port: "1080" }, 400], [{ ...PROXY, port: 65_536 }, 400], [{ ...PROXY, udp: "no" }, 400], [{ ...PROXY, other: 1 }, 400], [[PROXY], 400], ["proxy", 400],
     [{ ...PROXY, target: "nas.lan" }, 400], [{ kind: "proxy", ...LAN, port: 1080 }, 400], [{ ...PROXY, allow: null }, 400], [{ ...FORWARD, udp: false }, 400],
-    [{ kind: "vpnClient", interface: "br0" }, 400], [{ kind: "wireguard" }, 400],
-    [{ ...PROXY, port: 0 }, 422], [{ ...PROXY, port: 80 }, 422], [{ ...PROXY, interface: "eth0" }, 422], [{ ...PROXY, address: "br0" }, 422], [{ ...PROXY, address: "127.0.0.1" }, 422],
+    [{ kind: "vpnClient", ...LAN }, 400], [{ kind: "wireguard" }, 400],
+    [{ ...PROXY, port: 0 }, 422], [{ ...PROXY, port: 80 }, 422], [{ ...PROXY, interfaces: ["eth0"] }, 422], [{ ...PROXY, interfaces: [] }, 422], [{ ...PROXY, interfaces: ["br0", "br0"] }, 422],
+    [{ ...PROXY, interfaces: ["br12345678901234"] }, 422], [{ ...PROXY, interfaces: Array.from({ length: 65 }, (_, i) => `br${i}`) }, 422],
+    [{ ...PROXY, interfaces: null }, 400], [{ ...PROXY, interfaces: "br0" }, 400], [{ ...PROXY, interface: "br0" }, 400], [{ ...PROXY, address: "192.168.1.1" }, 400],
     [{ ...PROXY, allow: ["192.168.1.0/33"] }, 422], [{ ...PROXY, allow: ["192.168.1.1/24"] }, 422], [{ ...PROXY, allow: ["10.0.0.7"] }, 422], [{ ...PROXY, allow: [""] }, 422],
     [{ ...PROXY, username: "me" }, 422], [{ ...PROXY, password: "s3cret" }, 422], [{ ...PROXY, username: "a:b", password: "s3cret" }, 422], [{ ...PROXY, username: "me", password: "" }, 422],
     [{ ...FORWARD, network: "sctp" }, 422], [{ ...FORWARD, targetPort: 0 }, 422], [{ ...FORWARD, target: "" }, 422], [{ ...FORWARD, target: "not a host" }, 422],
   ]
   for (const [i, [ingress, status]] of odd.entries()) await reason(await make("odd", `i-odd-${i}`, ingress, status), MALFORMED, JSON.stringify(ingress))
-  await reason(await make("odd", "i-down", { ...PROXY, interface: "br7" }, 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
-  await reason(await make("odd", "i-away", { ...PROXY, address: "192.168.9.1" }, 409), ["conflict", "interfaceDown"], "an address the bridge hasn't")
+  await reason(await make("odd", "i-down", { ...PROXY, interfaces: ["br7"] }, 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
+  await reason(await make("odd", "i-half", { ...PROXY, interfaces: ["br0", "br7"] }, 409), ["conflict", "interfaceDown"], "nor beside one it has")
   assert.deepEqual((await state()).slots.map((x) => x.id), ["eu"], "nothing refused was stored")
 
   const proxy = slot(await make("socks", "i-proxy", PROXY), "a proxy open to the subnet")
@@ -1533,7 +1538,7 @@ contract("a slot's ingress: a VPN Client in UniFi, or a proxy or a forward liste
   assert.equal(slot(await edit("socks", "i-same", moved.ingress, 2), "the same listener").version, 2, "nothing to change keeps the version")
   slot(await make("socks-again", "i-freed", PROXY), "the port it left is free")
   await reason(await edit("socks", "i-taken", { ...PROXY, port: 2222 }, 2, 409), ["conflict", "portBusy"], "a forward's port")
-  await reason(await edit("socks", "i-gone", { ...PROXY, interface: "br7", port: 1082 }, 2, 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
+  await reason(await edit("socks", "i-gone", { ...PROXY, interfaces: ["br7"], port: 1082 }, 2, 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
   await reason(await edit("socks", "i-kind", FORWARD, 2, 422), MALFORMED, "a proxy stays a proxy")
   await reason(await edit("eu", "i-eu", PROXY, 3, 422), MALFORMED, "a VPN Client stays one")
   await reason(await edit("socks", "i-bad", { ...PROXY, port: 0 }, 2, 422), MALFORMED, "a listener that can't listen")
@@ -1549,8 +1554,85 @@ contract("a slot's ingress: a VPN Client in UniFi, or a proxy or a forward liste
   await reason(await edit("socks-user", "i-old-user", { ...PROXY, port: 1081, username: "you", udp: true }, 4, 422), MALFORMED, "its password went with the user")
 })
 
+contract("a slot on several networks: a proxy or a forward on one port of them all, and Network routing that holds each, checked on any", async (step) => {
+  const create = { "If-None-Match": "*" }
+  const at = (version) => ({ "If-Match": `"${version}"` })
+  const make = (id, key, ingress, exit = POOL.exit, status = 200) => step(write(`api/slots/${id}`, key, { body: { name: id, exit, ingress }, headers: create }), status === 200 ? { status, schema: SlotView } : { status })
+  const edit = (id, key, ingress, version, status = 200) => step(write(`api/slots/${id}`, key, { body: { kind: "setIngress", ingress }, headers: at(version) }), status === 200 ? { status, schema: SlotView } : { status })
+  /** A refusal both give alike, its words too. */
+  const refused = ({ real, fake }, expected, label) => {
+    assert.deepEqual([real.json.kind, real.json.reason], expected, label)
+    assert.equal(fake.json.message, real.json.message, `${label}: the words differ`)
+  }
+  /** What both answered of a slot, less what each runtime says: each bridge and the addresses the host has on it. */
+  const slot = (answers, label) => {
+    const of = ({ json: { version, ingress, endpoints, smartDns } }) => ({ version, ingress, rows: (endpoints ?? smartDns.bridges).map((b) => [b.bridge, b.addresses]) })
+    assert.deepEqual(of(answers.real), of(answers.fake), `${label}: the daemons differ`)
+    return of(answers.real)
+  }
+  const [MALFORMED, BUSY, HELD, DOWN] = [["validation", "malformed"], ["conflict", "portBusy"], ["conflict", "bridgeBusy"], ["conflict", "interfaceDown"]]
+  const BOTH = [["br0", ["192.168.1.1"]], ["br20", ["192.168.20.1"]]]
+  const PROXY = { kind: "proxy", interfaces: ["br0", "br20"], port: 1080, allow: [], username: "", udp: true }
+  const FORWARD = { kind: "forward", interfaces: ["br0", "br20"], port: 2222, allow: ["10.0.0.0/8"], target: "nas.lan", targetPort: 22, network: "tcp" }
+
+  /* A listener on both, asked for in any order and stored in one, its allow list of any number of networks. */
+  assert.deepEqual(slot(await make("socks", "m-proxy", { ...PROXY, interfaces: ["br20", "br0"] }), "a proxy on two networks"), { version: 1, ingress: PROXY, rows: BOTH })
+  assert.deepEqual(slot(await make("ssh", "m-forward", FORWARD), "a forward on two networks"), { version: 1, ingress: FORWARD, rows: BOTH })
+  refused(await make("odd", "m-overlap", { ...PROXY, interfaces: ["br20"] }, POOL.exit, 409), BUSY, "its port, on one of its networks")
+  refused(await make("odd", "m-overlap-forward", { ...FORWARD, interfaces: ["br0"], network: "tcp,udp" }, POOL.exit, 409), BUSY, "a forward's port, on one of its networks")
+  slot(await make("udp", "m-apart", { ...FORWARD, interfaces: ["br20"], network: "udp" }), "the port's other protocol")
+  assert.deepEqual(slot(await edit("socks", "m-narrow", { ...PROXY, interfaces: ["br0"] }, 1), "off one network").rows, BOTH.slice(0, 1))
+  slot(await make("iot", "m-disjoint", { ...PROXY, interfaces: ["br20"] }), "the same port on the network it left")
+  refused(await edit("socks", "m-widen", PROXY, 2, 409), BUSY, "back onto a network where its port is another's")
+  refused(await edit("socks", "m-gone", { ...PROXY, interfaces: ["br0", "br7"] }, 2, 409), DOWN, "onto one the gateway hasn't")
+  refused(await edit("socks", "m-empty", { ...PROXY, interfaces: [] }, 2, 422), MALFORMED, "onto none")
+  refused(await edit("socks", "m-twice", { ...PROXY, interfaces: ["br0", "br0"] }, 2, 422), MALFORMED, "onto one twice")
+  for (const [i, [ingress, held]] of [
+    [{ ...PROXY, port: 53_299 }, true], [{ ...PROXY, port: 12_341 }, true], [{ ...FORWARD, port: 12_349 }, true], [{ ...PROXY, port: 51_831, udp: false }, true],
+    [{ ...FORWARD, port: 51_838, network: "udp" }, true], [{ ...FORWARD, port: 51_838 }, false], [{ ...PROXY, port: 12_350 }, false],
+  ].entries()) {
+    const label = `${ingress.kind} ${ingress.network ?? ""} on ${ingress.port}`
+    const answers = await make(`port${i}`, `m-port-${i}`, ingress, POOL.exit, held ? 409 : 200)
+    if (held) refused(answers, BUSY, label)
+    else slot(answers, label)
+  }
+
+  /* Network routing on both: an allow list is of one network, and each bridge is held whichever others go with it. */
+  const DNS = { kind: "smartDns", interfaces: ["br0", "br20"], allow: [] }
+  const direct = { kind: "direct" }
+  await step(putRoute("names", "m-names", { name: "names", default: direct, rules: [{ id: "", inline: ["example.com"], refs: [], exit: { kind: "block" } }] }, create), { status: 200 })
+  refused(await make("odd", "m-allow", { ...DNS, allow: ["192.168.1.0/24"] }, direct, 422), MALFORMED, "allowed clients of two networks")
+  const narrow = slot(await make("home", "m-home", { ...DNS, interfaces: ["br0"], allow: ["192.168.1.0/24"] }, { kind: "route", route: "names" }), "one network with allowed clients")
+  assert.deepEqual(narrow.rows, BOTH.slice(0, 1))
+  refused(await edit("home", "m-allow-wide", { ...DNS, allow: ["192.168.1.0/24"] }, 1, 422), MALFORMED, "a second network under an allow list")
+  assert.deepEqual(slot(await edit("home", "m-wide", { ...DNS, interfaces: ["br20", "br0"] }, 1), "a second network"), { version: 2, ingress: DNS, rows: BOTH })
+  for (const interfaces of [["br20"], ["br0"], ["br0", "br20"]]) refused(await make("odd", `m-held-${interfaces.length}-${interfaces[0]}`, { ...DNS, interfaces }, direct, 409), HELD, `${interfaces} held`)
+
+  /* Its check is of every network it is on as it starts: one it leaves ends it, and one it joins doesn't. */
+  const start = { method: "POST", path: "api/slots/home/dns-probe", body: {} }
+  const checks = async () => {
+    const started = await step(start, { status: 200, schema: SmartDNSProbeStart })
+    return { bridges: [started.real, started.fake].map(({ json }) => json.bridges), read: (who) => ({ path: `api/slots/home/dns-probe/${started[who].json.nonce}` }) }
+  }
+  const wide = await checks()
+  assert.deepEqual(wide.bridges, [["br0", "br20"], ["br0", "br20"]])
+  daemons.fake.set({ dnsHits: { ipv4: null, ipv6: null } })
+  const unheard = await step(wide.read, { status: 200, schema: SmartDNSProbeResult })
+  for (const { json } of Object.values(unheard)) {
+    assert.deepEqual([json.bridges, json.ipv4, json.ipv6], [["br0", "br20"], { observed: false, clientIP: "", at: null }, { observed: false, clientIP: "", at: null }])
+  }
+  slot(await edit("home", "m-leave", { ...DNS, interfaces: ["br0"] }, 2), "off br20")
+  assert.equal((await step(wide.read, { status: 404 })).real.json.reason, "noRoute", "the check went with the network")
+  const one = await checks()
+  slot(await edit("home", "m-join", DNS, 3), "back on br20")
+  for (const { json } of Object.values(await step(one.read, { status: 200, schema: SmartDNSProbeResult }))) assert.deepEqual(json.bridges, ["br0"], "a check keeps the networks it was made on")
+
+  const view = (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
+  for (const x of view.slots) assert.equal("endpoints" in x, x.ingress.kind === "proxy" || x.ingress.kind === "forward", `${x.id}: endpoints exactly for a listener`)
+})
+
 contract("the gateway holds 32 LAN listeners apart from UniFi's VPN Clients", async (step) => {
-  const listener = (i) => ({ kind: "forward", interface: "br0", address: "192.168.1.1", port: 20_000 + i, allow: [], target: "nas.lan", targetPort: 22, network: "tcp" })
+  const listener = (i) => ({ kind: "forward", interfaces: ["br0"], port: 20_000 + i, allow: [], target: "nas.lan", targetPort: 22, network: "tcp" })
   for (let i = 0; i < 32; i++) await step(write(`api/slots/l${i}`, `l-${i}`, { body: { ...POOL, name: `L${i}`, ingress: listener(i) }, headers: { "If-None-Match": "*" } }), { status: 200, schema: SlotView })
   const full = await step(write("api/slots/l32", "l-32", { body: { ...POOL, name: "L32", ingress: listener(32) }, headers: { "If-None-Match": "*" } }), { status: 409 })
   assert.deepEqual([full.real.json.kind, full.real.json.reason], ["capacity", "slotsFull"])
@@ -1577,7 +1659,7 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
   const at = (version) => ({ "If-Match": `"${version}"` })
   const state = async () => (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
   const reason = (answers, expected, label) => assert.deepEqual([answers.real.json.kind, answers.real.json.reason], expected, label)
-  const LAN = { interface: "br0", address: "192.168.1.1" }
+  const LAN = { interfaces: ["br0"] }
   const DNS = { kind: "smartDns", ...LAN, allow: [] }
   const [direct, block, server] = [{ kind: "direct" }, { kind: "block" }, { kind: "server", server: "l-ams" }]
   const rule = (...inline) => ({ id: "", inline, refs: [], exit: block })
@@ -1589,7 +1671,7 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
   const [DOMAINS, IPS, BOTH, INERT] = [[true, false], [false, true], [true, true], [false, false]].map(([dnsEnabled, ipEnabled]) => ({ dnsEnabled, ipEnabled }))
   /** What Network routing is, as both answered it, less what each gateway's runtime says. */
   const slot = (answers, label) => {
-    const of = ({ json: { version, status, ingress, exit, revert, smartDns } }) => ({ version, status, ingress, exit, back: revert?.exit ?? null, bridge: smartDns.bridge, kinds: kindsOf(smartDns), probes: [smartDns.ipv4Probe, smartDns.ipv6Probe] })
+    const of = ({ json: { version, status, ingress, exit, revert, smartDns } }) => ({ version, status, ingress, exit, back: revert?.exit ?? null, bridges: smartDns.bridges.map((b) => b.bridge), kinds: kindsOf(smartDns), probes: smartDns.bridges.flatMap((b) => [b.ipv4Probe, b.ipv6Probe]) })
     assert.deepEqual(of(answers.real), of(answers.fake), `${label}: the daemons differ`)
     return of(answers.real)
   }
@@ -1608,9 +1690,9 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
 
   for (const [i, [ingress, status]] of [
     [{ kind: "smartDns", ...LAN }, 400], [{ ...DNS, port: 53 }, 400], [{ ...DNS, udp: true }, 400], [{ ...DNS, target: "1.1.1.1" }, 400],
-    [{ ...DNS, interface: "eth0" }, 422], [{ ...DNS, address: "127.0.0.1" }, 422], [{ ...DNS, allow: ["192.168.1.1/24"] }, 422],
+    [{ ...DNS, interfaces: ["eth0"] }, 422], [{ ...DNS, interfaces: [] }, 422], [{ kind: "smartDns", allow: [] }, 400], [{ ...DNS, allow: ["192.168.1.1/24"] }, 422],
   ].entries()) reason(await make("odd", `d-odd-${i}`, ingress, onRoute("names"), status), ["validation", "malformed"], JSON.stringify(ingress))
-  reason(await make("odd", "d-down", { ...DNS, interface: "br7" }, onRoute("names"), 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
+  reason(await make("odd", "d-down", { ...DNS, interfaces: ["br7"] }, onRoute("names"), 409), ["conflict", "interfaceDown"], "a bridge the gateway hasn't up")
   reason(await make("odd", "d-none", DNS, onRoute("none"), 404), ["validation", "routeGone"], "a route that is gone")
 
   /* Made on each Exit in turn, what it takes is told at once, and its DNS is checked only where a route's domain needs it. */
@@ -1632,7 +1714,7 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
   }
 
   const made = slot(await make("home", "d-home", { ...DNS, allow: ["192.168.1.64/26", "192.168.1.0/26"] }, onRoute("names")), "made")
-  assert.deepEqual(made, { version: 1, status: "direct", ingress: { ...DNS, allow: ["192.168.1.0/26", "192.168.1.64/26"] }, exit: onRoute("names"), back: null, bridge: "br0", kinds: BOTH, probes: [null, null] })
+  assert.deepEqual(made, { version: 1, status: "direct", ingress: { ...DNS, allow: ["192.168.1.0/26", "192.168.1.64/26"] }, exit: onRoute("names"), back: null, bridges: ["br0"], kinds: BOTH, probes: [null, null] })
   reason(await make("second", "d-second", DNS, direct, 409), ["conflict", "bridgeBusy"], "a bridge takes one, whatever its Exit")
   const view = await state()
   for (const x of view.slots) assert.equal("smartDns" in x, x.ingress.kind === "smartDns", `${x.id}: a status exactly for Network routing`)
@@ -1642,7 +1724,7 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
   const { real, fake } = await step(start, { status: 200, schema: SmartDNSProbeStart })
   for (const { json } of [real, fake]) {
     assert.match(json.nonce, /^[0-9a-f]{16}$/)
-    assert.deepEqual([json.hostname, json.bridge], [`${json.nonce}.check.sidegate.internal`, "br0"])
+    assert.deepEqual([json.hostname, json.bridges], [`${json.nonce}.check.sidegate.internal`, ["br0"]])
   }
   const read = (nonce) => ({ path: `api/slots/home/dns-probe/${nonce}` })
   const issued = (who) => read({ real, fake }[who].json.nonce)

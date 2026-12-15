@@ -67,24 +67,26 @@ export const MAX_LISTENERS = 32
 
 /** A TCP or UDP port a listener takes or a forward sends to. */
 const Port = z.number().int().min(1).max(65535)
-/** Who may reach a listener: IPv4 CIDRs, or none for its interface's subnet. */
+/** Who may reach a listener: IPv4 CIDRs, or none for each of its networks' subnets. */
 const Allow = z.array(z.string().min(1))
+/** The LAN bridges a slot takes traffic on, in their names' order. The gateway follows their addresses. */
+const Bridges = z.array(z.string().min(1)).min(1)
 /** What a forward carries: TCP, UDP, or both. */
 export const ForwardNetwork = z.enum(["tcp", "udp", "tcp,udp"])
 export type ForwardNetwork = z.infer<typeof ForwardNetwork>
 
 /** A LAN proxy: one TCP port speaking HTTP and SOCKS5 both, with SOCKS5's UDP while `udp`. `username` "" takes no sign-in; its
  * password is written and never read back. */
-const ProxyIngress = z.strictObject({ kind: z.literal("proxy"), interface: z.string().min(1), address: z.string().min(1), port: Port, allow: Allow, username: z.string(), udp: z.boolean() })
+const ProxyIngress = z.strictObject({ kind: z.literal("proxy"), interfaces: Bridges, port: Port, allow: Allow, username: z.string(), udp: z.boolean() })
 /** A LAN port forward: what reaches `port` goes to `target`:`targetPort` through the slot's Exit. */
 const ForwardIngress = z.strictObject({
-  kind: z.literal("forward"), interface: z.string().min(1), address: z.string().min(1), port: Port, allow: Allow, target: z.string().min(1), targetPort: Port, network: ForwardNetwork,
+  kind: z.literal("forward"), interfaces: Bridges, port: Port, allow: Allow, target: z.string().min(1), targetPort: Port, network: ForwardNetwork,
 })
-/** Network routing on one LAN bridge: its devices' traffic to the domains and IPv4 networks the slot's route matches takes
- * its exits. Sidegate assigns its ports. `allow` [] takes the whole bridge. */
-const SmartDnsIngress = z.strictObject({ kind: z.literal("smartDns"), interface: z.string().min(1), address: z.string().min(1), allow: Allow })
-/** Where a slot's traffic comes in: a UniFi VPN Client, the gateway's own services (the slot at id `gateway`), a listener on a LAN
- * interface, or Network routing on a LAN bridge. */
+/** Network routing on LAN bridges: their devices' traffic to the domains and IPv4 networks the slot's route matches takes
+ * its exits. Sidegate assigns its ports. `allow` [] takes every client, and names some only on a single bridge. */
+const SmartDnsIngress = z.strictObject({ kind: z.literal("smartDns"), interfaces: Bridges, allow: Allow })
+/** Where a slot's traffic comes in: a UniFi VPN Client, the gateway's own services (the slot at id `gateway`), a listener on LAN
+ * bridges, or Network routing on them. */
 export const Ingress = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("vpnClient") }),
   z.strictObject({ kind: z.literal("gateway"), scope: GatewayScope }),
@@ -260,16 +262,28 @@ export type SlotRevert = z.infer<typeof SlotRevert>
 export const SmartDNSProbe = z.strictObject({ nonce: z.string(), clientIP: z.string(), at: Time })
 export type SmartDNSProbe = z.infer<typeof SmartDNSProbe>
 
-/** How Network routing stands on its bridge. `dnsEnabled`: its route matches domains. `ipEnabled`: it takes IPv4 off Direct, by
+/** How Network routing stands on one of its bridges, with the latest check each family saw there. */
+export const SmartDNSBridge = z.strictObject({
+  bridge: z.string(), addresses: z.array(z.string()), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
+  contentFiltering: z.boolean(), errorCode: z.string().optional(), ipv4Packets: Count, ipv6Packets: Count, ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
+})
+export type SmartDNSBridge = z.infer<typeof SmartDNSBridge>
+
+/** How Network routing stands over its `bridges`. `dnsEnabled`: its route matches domains. `ipEnabled`: it takes IPv4 off Direct, by
  * its default or by a rule's IPs. With neither it is inert. `dnsReady`: what it takes is intercepted, or an inert one's interception is
  * verified off. `proxyReady`: the core takes what it proxies, if anything. `ipv6Bridge`: the bridge has IPv6; `ipv6Nat`: the kernel can
  * redirect its DNS; `ipv6Redirect`: it does; `ipv6Blocked`: the bridge's IPv6 to the internet is refused. `contentFiltering`: UniFi's own
- * DNS filter may answer first. Packets count intercepted DNS connections. */
+ * DNS filter may answer first. Packets count intercepted DNS connections. The slot's own flags hold where any bridge's do, but
+ * `ipv6Redirect` only where every IPv6 bridge's does. */
 export const SmartDNSStatus = z.strictObject({
-  bridge: z.string(), dnsEnabled: z.boolean(), ipEnabled: z.boolean(), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
-  contentFiltering: z.boolean(), ipv4Packets: Count, ipv6Packets: Count, ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
+  dnsEnabled: z.boolean(), ipEnabled: z.boolean(), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
+  contentFiltering: z.boolean(), ipv4Packets: Count, ipv6Packets: Count, bridges: z.array(SmartDNSBridge),
 })
 export type SmartDNSStatus = z.infer<typeof SmartDNSStatus>
+
+/** A listener on one of its bridges: the gateway's addresses there, none while it is missing, and whether it takes connections. */
+export const ListenerBridge = z.strictObject({ bridge: z.string(), addresses: z.array(z.string()), ready: z.boolean(), errorCode: z.string().optional() })
+export type ListenerBridge = z.infer<typeof ListenerBridge>
 
 export const SlotView = z.strictObject({
   /** When it was added: what the page orders by, so nothing moves when another is added. */
@@ -292,6 +306,8 @@ export const SlotView = z.strictObject({
   ingress: Ingress,
   /** UniFi's VPN Client of it: a VPN Client's alone. */
   unifi: SlotUnifi.optional(),
+  /** Where a listener takes connections, a row to a bridge: a proxy's or a forward's alone. */
+  endpoints: z.array(ListenerBridge).optional(),
   /** Network routing's own state: a smartDns slot's alone. */
   smartDns: SmartDNSStatus.optional(),
   /** What the slot would fall back to, best first. */
@@ -300,6 +316,7 @@ export const SlotView = z.strictObject({
   rules: z.array(SlotRuleView),
 }).refine((slot) => (slot.ingress.kind === "vpnClient") === (slot.unifi !== undefined), { message: "unifi is a VPN Client's alone", path: ["unifi"] })
   .refine((slot) => (slot.ingress.kind === "smartDns") === (slot.smartDns !== undefined), { message: "smartDns is Network routing's alone", path: ["smartDns"] })
+  .refine((slot) => (slot.ingress.kind === "proxy" || slot.ingress.kind === "forward") === (slot.endpoints !== undefined), { message: "endpoints are a listener's alone", path: ["endpoints"] })
 export type SlotView = z.infer<typeof SlotView>
 
 /** Why a listener isn't taking connections, as its runtime's errorCode says it: its port held by another process, its interface down or
@@ -313,14 +330,14 @@ export const SmartDNSFault = z.enum(["smart_dns_overlap", "smart_dns_routing", "
 export type SmartDNSFault = z.infer<typeof SmartDNSFault>
 
 /** POST /api/slots/{id}/dns-probe: the name a device resolves to show its DNS reaches this slot, until `expiresAt`. */
-export const SmartDNSProbeStart = z.strictObject({ nonce: z.string().min(1), hostname: z.string().min(1), bridge: z.string(), expiresAt: Time })
+export const SmartDNSProbeStart = z.strictObject({ nonce: z.string().min(1), hostname: z.string().min(1), bridges: z.array(z.string()), expiresAt: Time })
 export type SmartDNSProbeStart = z.infer<typeof SmartDNSProbeStart>
-/** Whether a check's query came over one transport family, and from which device. */
-export const SmartDNSObservation = z.strictObject({ observed: z.boolean(), clientIP: z.string(), at: Time.nullable() })
+/** Whether a check's query came over one transport family, on which bridge, and from which device. */
+export const SmartDNSObservation = z.strictObject({ observed: z.boolean(), bridge: z.string().optional(), clientIP: z.string(), at: Time.nullable() })
 export type SmartDNSObservation = z.infer<typeof SmartDNSObservation>
 /** GET /api/slots/{id}/dns-probe/{nonce}: what a check has seen so far. */
 export const SmartDNSProbeResult = z.strictObject({
-  nonce: z.string(), hostname: z.string(), bridge: z.string(), dnsReady: z.boolean(), contentFiltering: z.boolean(),
+  nonce: z.string(), hostname: z.string(), bridges: z.array(z.string()), dnsReady: z.boolean(), contentFiltering: z.boolean(),
   ipv4: SmartDNSObservation, ipv6: SmartDNSObservation, ipv4Packets: Count, ipv6Packets: Count,
 })
 export type SmartDNSProbeResult = z.infer<typeof SmartDNSProbeResult>

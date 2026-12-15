@@ -2,17 +2,33 @@
 // run against the Go code too. It runs internal/daemon's TestPageDaemon, and calls its controls synchronously because the
 // checks read the fake's state synchronously.
 import { spawn, spawnSync } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const REPO = fileURLToPath(new URL("../../../", import.meta.url))
 
-export async function startRealDaemon({ port, dist, base }) {
+/** TestPageDaemon's one LAN bridge, and Go's build overlay that gives it `lans` instead: its controls have none for the host's
+ * interfaces, and a slot on several bridges needs as many. */
+const PAGE_DAEMON = path.join(REPO, "internal/daemon/pagedaemon_test.go")
+const ONE_LAN = '[]LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24"}}'
+function overlayOf(dir, lans) {
+  const source = readFileSync(PAGE_DAEMON, "utf8")
+  if (source.split(ONE_LAN).length !== 2) throw new Error("TestPageDaemon no longer starts on br0 alone: change ONE_LAN with it")
+  const rows = lans.map((l) => `{Name: ${JSON.stringify(l.name)}, Address: ${JSON.stringify(l.address)}, Prefix: ${JSON.stringify(l.prefix)}, IPv6: ${l.ipv6}, Network: ${JSON.stringify(l.network ?? "")}}`)
+  const copy = path.join(dir, "pagedaemon_test.go")
+  writeFileSync(copy, source.replace(ONE_LAN, `[]LANView{${rows.join(", ")}}`))
+  const overlay = path.join(dir, "overlay.json")
+  writeFileSync(overlay, JSON.stringify({ Replace: { [PAGE_DAEMON]: copy } }))
+  return ["-overlay", overlay]
+}
+
+/** `lans` are the host's interfaces, as View.host holds them: br0 alone unless it says. */
+export async function startRealDaemon({ port, dist, base, lans }) {
   const dir = mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "sg-rd-"))
   const binary = path.join(dir, "daemon.test")
-  const built = spawnSync("go", ["test", "-c", "-o", binary, "./internal/daemon"], { cwd: REPO, stdio: "inherit" })
+  const built = spawnSync("go", ["test", "-c", ...(lans ? overlayOf(dir, lans) : []), "-o", binary, "./internal/daemon"], { cwd: REPO, stdio: "inherit" })
   if (built.status !== 0) throw new Error("the daemon's test binary didn't build")
   const child = spawn(binary, ["-test.run", "^TestPageDaemon$", "-test.timeout", "0"], {
     env: { ...process.env, TMPDIR: dir, PAGE_DAEMON_PORT: String(port), PAGE_DAEMON_DIST: dist, PAGE_DAEMON_BASE: base },

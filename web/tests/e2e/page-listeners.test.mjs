@@ -3,14 +3,14 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
-import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, newSlot, open as openPage, requests, servePage, tile, until } from "./page-harness.mjs"
+import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, newSlot, open as openPage, opened, requests, servePage, tile, until } from "./page-harness.mjs"
 
 servePage()
 
 /** Every check reads the page's English words. */
 const open = (path) => openPage(path, { locale: "en-US" })
 
-const LAN = { interface: BR0.name, address: BR0.address }
+const LAN = { interfaces: [BR0.name] }
 const PROXY = { kind: "proxy", ...LAN, port: 1080, allow: [], username: "family", udp: true }
 const FORWARD = { kind: "forward", ...LAN, port: 2222, allow: ["192.168.1.0/25"], target: "192.168.1.20", targetPort: 22, network: "tcp" }
 /** A proxy with a user and a forward to a NAS's SSH, beside EU, the proxy's password stored as the fake keeps it. */
@@ -29,6 +29,13 @@ const settingsOf = async (page, name) => {
   await dialog.waitFor()
   return dialog
 }
+const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim()
+const networksOf = (dialog) => dialog.getByRole("combobox", { name: /^(Networks|Сети)$/ })
+/** What the open list of networks offers, row by row. */
+const options = async (page) => (await page.getByRole("option").allInnerTexts()).map((o) => o.replace(/\s+/g, " ").trim())
+const addressesOf = (page) => page.locator("[data-slot=popover-content][data-state=open]")
+/** The addresses an open list of them can copy. */
+const copies = (page) => page.locator("[data-slot=listener-address] bdi").allInnerTexts()
 const edits = (id) => requests("PUT", `api/slots/${id}`)
 const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(`${BASE}api/slots/`) && r.ifNoneMatch === "*")
 
@@ -161,7 +168,7 @@ describe("LAN listeners", () => {
       try {
         const nas = tile(page, "NAS SSH")
         const row = nas.locator("[data-slot=listener-endpoint]")
-        const full = LAN.address + ":2222"
+        const full = BR0.address + ":2222"
         const listen = row.getByRole("button", { name: "Copy " + full })
         await listen.waitFor()
         await page.evaluate(() => document.fonts.ready)
@@ -203,9 +210,10 @@ describe("LAN listeners", () => {
           ["10.0.0.1", 2222, "204.244.244.244", 44443],
           ["192.168.244.244", 44444, "10.0.0.1", 443],
         ]) {
-          daemon.changeSlot("nas", { ingress: { ...FORWARD, address, port, target: host, targetPort } })
+          daemon.changeHost({ interfaces: [{ ...BR0, address }] })
+          daemon.changeSlot("nas", { ingress: { ...FORWARD, port, target: host, targetPort } })
           await until(async () => await target.textContent() === host + ":" + targetPort, "the new mapping is shown")
-          assert.equal(await listen.innerText(), address + ":" + port)
+          await until(async () => await listen.innerText() === address + ":" + port, "and the bridge's new address")
           for (const width of [320, 390]) {
             await page.setViewportSize({ width, height: 850 })
             // Let the browser deliver the row's resize before reading its type and position.
@@ -274,15 +282,15 @@ describe("LAN listeners", () => {
         },
       } }))
       const proxy = tile(page, "Laptop proxy")
-      const address = LAN.address + ":1080"
+      const address = BR0.address + ":1080"
       const copy = proxy.getByRole("button", { name: "Copy " + address })
       await copy.hover()
       assert.equal(await copy.getByText(address, { exact: true }).evaluate((el) => getComputedStyle(el).cursor), "pointer")
       await copy.click()
       assert.equal(await page.evaluate(() => window.copied), address)
       const forward = tile(page, "NAS SSH")
-      await forward.getByRole("button", { name: "Copy " + LAN.address + ":2222" }).click()
-      assert.equal(await page.evaluate(() => getSelection().toString()), LAN.address + ":2222")
+      await forward.getByRole("button", { name: "Copy " + BR0.address + ":2222" }).click()
+      assert.equal(await page.evaluate(() => getSelection().toString()), BR0.address + ":2222")
     } finally { await close() }
   })
 
@@ -417,45 +425,60 @@ describe("LAN listeners", () => {
     }
   })
 
-  test("a bridge with two addresses is two choices, each with its prefix length, and the one chosen is sent with its subnet in the hint", async () => {
+  test("a bridge with two addresses is one choice with both its subnets, which the hint names", async () => {
     daemon.changeHost({ interfaces: [BR0, BR0_2, BR10] })
     const { page, close } = await open("")
     try {
       await chooseConnection(page, /Port forward/)
       const dialog = page.getByRole("dialog", { name: "New port forward" })
       await dialog.waitFor()
-      await dialog.getByText("Empty allows 192.168.1.0/24.").waitFor()
-      await dialog.getByRole("combobox", { name: "Interface" }).click()
-      const options = page.getByRole("option")
-      assert.deepEqual(await options.allInnerTexts().then((all) => all.map((o) => o.replace(/\s+/g, " ").trim())), ["br0 · 192.168.1.1/24", "br0 · 192.168.2.1/24", "br10 · 10.10.0.1/24"])
-      await page.getByRole("option", { name: "br0 192.168.2.1/24" }).click()
-      await dialog.getByText("Empty allows 192.168.2.0/24.").waitFor()
+      await dialog.getByText("Empty allows 192.168.1.0/24, 192.168.2.0/24.").waitFor()
+      const choice = networksOf(dialog)
+      assert.equal(await words(choice), "br0 · 192.168.1.0/24 · 192.168.2.0/24")
+      await choice.click()
+      assert.deepEqual(await options(page), ["br0 192.168.1.0/24 192.168.2.0/24", "br10 10.10.0.0/24"])
+      await page.keyboard.press("Escape")
       await dialog.getByLabel("Port", { exact: true }).fill("2223")
       await dialog.getByLabel("Target", { exact: true }).fill("192.168.2.20")
       await dialog.getByLabel("Target port", { exact: true }).fill("22")
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       const [create] = await until(() => creates().length === 1 && creates(), "the create")
-      assert.deepEqual(JSON.parse(create.body).ingress, { kind: "forward", interface: "br0", address: "192.168.2.1", port: 2223, allow: [], target: "192.168.2.20", targetPort: 22, network: "tcp" })
+      assert.deepEqual(JSON.parse(create.body).ingress, { kind: "forward", interfaces: ["br0"], port: 2223, allow: [], target: "192.168.2.20", targetPort: 22, network: "tcp" })
       await dialog.waitFor({ state: "detached" })
+      const made = tile(page, JSON.parse(create.body).name)
+      await made.locator("[data-slot=listener-addresses]").click()
+      assert.deepEqual(await copies(page), ["192.168.1.1:2223", "192.168.2.1:2223"], "neither address stands for the other")
     } finally {
       await close()
     }
   })
 
-  test("a stored listener keeps its address once the host reads another on its bridge, and saves at it", async () => {
+  test("a stored listener keeps a network the host no longer has, marked, until it is let go for good", async () => {
     seedListeners()
-    daemon.changeHost({ interfaces: [BR0_2] })
+    daemon.changeHost({ interfaces: [BR10] })
     const { page, close } = await open("")
     try {
+      await tile(page, "NAS SSH").getByText("Interface down", { exact: true }).waitFor()
       const dialog = await settingsOf(page, "NAS SSH")
-      const choice = dialog.getByRole("combobox", { name: "Interface" })
-      assert.match(await choice.innerText(), /br0\s+·\s+192\.168\.1\.1\s+not found/, "its own address, not br0's other one")
-      assert.equal(await dialog.getByText("The gateway no longer has this address").count(), 0, "kept where it is stored")
+      const choice = networksOf(dialog)
+      assert.equal(await words(choice), "br0")
+      assert.equal(await dialog.getByRole("alert").count(), 0, "kept where it is stored")
       await dialog.getByLabel("Port", { exact: true }).fill("2224")
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
       const [edit] = await until(() => edits("nas").length === 1 && edits("nas"), "the edit")
-      assert.deepEqual(JSON.parse(edit.body), { kind: "setIngress", ingress: { ...FORWARD, port: 2224 } }, "at 192.168.1.1 still")
+      assert.deepEqual(JSON.parse(edit.body), { kind: "setIngress", ingress: { ...FORWARD, port: 2224 } }, "on br0 still")
       await dialog.waitFor({ state: "detached" })
+
+      await settingsOf(page, "NAS SSH")
+      await choice.click()
+      assert.deepEqual(await options(page), ["br10 10.10.0.0/24", "br0 not found"])
+      await page.getByRole("option", { name: /br0/ }).click()
+      await page.getByRole("option", { name: /br10/ }).click()
+      assert.deepEqual(await options(page), ["br10 10.10.0.0/24", "br0 not found"], "still there to take back")
+      await page.keyboard.press("Escape")
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      await dialog.waitFor({ state: "detached" })
+      assert.deepEqual(daemon.slot("nas").ingress.interfaces, ["br10"])
     } finally {
       await close()
     }
@@ -540,6 +563,170 @@ describe("LAN listeners", () => {
   })
 })
 
+/** Three networks UniFi names, the first br0, and one more it doesn't. */
+const HOME = { ...BR0, network: "Default" }
+const IOT = { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: false, network: "IoT" }
+const GUEST = { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: false, network: "Guest" }
+const stored = (id, name, ingress) => slotView(id, 1, { name, exit: { kind: "direct" }, ingress })
+const seedSlots = (...slots) => {
+  daemon.changeHost({ interfaces: [HOME, IOT, GUEST] })
+  daemon.set({ slots: new Map(slots.map((slot, i) => [slot.id, { ...slot, createdAt: new Date(Date.now() + i * 1000).toISOString() }])) })
+}
+
+describe("a listener on several networks", () => {
+  test("Select all ticks every network there is now, Clear none, and the port and the hint follow", async () => {
+    seedSlots(stored("other", "Guest proxy", { ...PROXY, username: "", interfaces: ["br30"] }))
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Proxy/)
+      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      const choice = networksOf(dialog)
+      const create = dialog.getByRole("button", { name: "Create", exact: true })
+      const port = dialog.getByLabel("Port", { exact: true })
+      assert.equal(await words(choice), "Default · br0 · 192.168.1.0/24")
+      assert.equal(await port.inputValue(), "1080", "the guest network's 1080 is no matter here")
+      await choice.click()
+      assert.deepEqual(await options(page), ["Default · br0 192.168.1.0/24", "IoT · br20 192.168.20.0/24", "Guest · br30 192.168.30.0/24"])
+      const all = page.getByRole("button", { name: "Select all", exact: true })
+      const clear = opened(page).getByRole("button", { name: "Clear", exact: true })
+      await clear.click()
+      assert.equal(await words(choice), "Choose networks")
+      assert.equal(await clear.isDisabled(), true)
+      assert.equal(await create.isDisabled(), true, "none is no listener")
+      await all.click()
+      assert.equal(await words(choice), "3 networks")
+      assert.equal(await all.isDisabled(), true)
+      assert.equal(await page.getByRole("option", { name: /IoT/ }).getAttribute("aria-checked"), "true")
+      assert.equal(await port.inputValue(), "1081", "free on them all")
+      await page.getByRole("option", { name: /Guest/ }).click()
+      assert.equal(await words(choice), "Default, IoT")
+      assert.equal(await port.inputValue(), "1080")
+      /* A search finds one by its subnet too. */
+      await page.keyboard.type("30.0")
+      await until(async () => (await options(page)).length === 1, "one left")
+      assert.match((await options(page))[0], /Guest/)
+      await page.keyboard.press("Escape")
+      await dialog.getByText("Only clients arriving on these networks. One IPv4 network per line. Empty allows each network's subnet.").waitFor()
+      await dialog.getByLabel("Allowed from", { exact: true }).fill("10.0.0.0/8")
+      await create.click()
+      const [made] = await until(() => creates().length === 1 && creates(), "the create")
+      assert.deepEqual(JSON.parse(made.body).ingress, { kind: "proxy", interfaces: ["br0", "br20"], port: 1080, allow: ["10.0.0.0/8"], username: "", udp: true }, "each by name, none to come")
+      await dialog.waitFor({ state: "detached" })
+    } finally { await close() }
+  })
+
+  test("a port clashes on any network it shares, unless two forwards take apart protocols, and one the gateway holds is refused", async () => {
+    seedSlots(stored("iot", "IoT SSH", { ...FORWARD, allow: [], interfaces: ["br20"] }))
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Port forward/)
+      const dialog = page.getByRole("dialog", { name: "New port forward" })
+      const port = dialog.getByLabel("Port", { exact: true })
+      const taken = dialog.getByText("IoT SSH listens on this port")
+      await port.fill("2222")
+      assert.equal(await taken.count(), 0, "on another network")
+      await networksOf(dialog).click()
+      await page.getByRole("option", { name: /IoT/ }).click()
+      await page.keyboard.press("Escape")
+      await taken.waitFor()
+      const protocol = dialog.getByRole("toolbar", { name: "Protocol", exact: true })
+      await protocol.getByRole("button", { name: "UDP" }).click()
+      await protocol.getByRole("button", { name: "TCP" }).click()
+      await taken.waitFor({ state: "detached" })
+      await port.fill("51831")
+      await dialog.getByText("Reserved by the gateway").waitFor()
+      await protocol.getByRole("button", { name: "TCP" }).click()
+      await protocol.getByRole("button", { name: "UDP" }).click()
+      await dialog.getByText("Reserved by the gateway").waitFor({ state: "detached" })
+      await port.fill("12341")
+      await dialog.getByText("Reserved by the gateway").waitFor()
+    } finally { await close() }
+  })
+
+  test("its tile opens each network's address with its own Copy, amber while one fails and red once none listens", async () => {
+    seedSlots(stored("socks", "Laptop proxy", { ...PROXY, username: "", interfaces: ["br0", "br20"] }), stored("nas", "NAS SSH", { ...FORWARD, interfaces: ["br0", "br20", "br30"] }))
+    const { page, close } = await open("")
+    try {
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text } } }))
+      const proxy = tile(page, "Laptop proxy")
+      const network = proxy.locator("[data-slot=listener-network]")
+      assert.equal(await words(network), "Default, IoT")
+      assert.equal(await network.getAttribute("title"), "Default · br0, IoT · br20")
+      assert.equal(await proxy.getByRole("button", { name: /^Copy/ }).count(), 0, "no one address stands for them all")
+      assert.equal(await words(tile(page, "NAS SSH").locator("[data-slot=listener-network]")), "3 networks")
+      assert.equal(await tile(page, "NAS SSH").locator("[data-slot=listener-target]").textContent(), "192.168.1.20:22")
+
+      const addresses = proxy.locator("[data-slot=listener-addresses]")
+      assert.equal(await words(addresses), ":1080")
+      await addresses.click()
+      assert.deepEqual(await copies(page), ["192.168.1.1:1080", "192.168.20.1:1080"])
+      await addressesOf(page).getByRole("button", { name: "Copy 192.168.20.1:1080" }).click()
+      assert.equal(await page.evaluate(() => window.copied), "192.168.20.1:1080")
+
+      daemon.failListener("socks", { br20: "port_busy" })
+      const row = addressesOf(page).locator("[data-bridge=br20]")
+      await row.getByText("Port in use", { exact: true }).waitFor()
+      assert.equal(await addressesOf(page).locator("[data-bridge=br0]").getAttribute("data-ready"), "true")
+      await page.keyboard.press("Escape")
+      assert.deepEqual([await proxy.getAttribute("data-warns"), await proxy.getAttribute("data-failed")], ["true", null])
+      await proxy.getByRole("img", { name: "Port in use on IoT" }).waitFor()
+      assert.equal(await page.locator("[data-slot=offline-summary]").count(), 0, "a working network isn't offline")
+      await proxy.getByRole("button", { name: "Port in use on IoT. Open settings of Laptop proxy" }).click()
+      const dialog = page.getByRole("dialog", { name: "Settings of Laptop proxy" })
+      await dialog.locator("[data-bridge=br20]").getByText("Port in use", { exact: true }).waitFor()
+      await dialog.getByRole("button", { name: "Copy 192.168.1.1:1080" }).waitFor()
+      await page.keyboard.press("Escape")
+
+      daemon.failListener("nas", { br0: "port_busy", br20: "listener_failed" })
+      await tile(page, "NAS SSH").getByText("2 networks down", { exact: true }).waitFor()
+      daemon.failListener("socks", { br0: "port_busy", br20: "port_busy" })
+      await proxy.getByText("Port in use", { exact: true }).waitFor()
+      assert.deepEqual([await proxy.getAttribute("data-warns"), await proxy.getAttribute("data-failed")], [null, "true"])
+      assert.match(await page.locator("[data-slot=offline-summary]").innerText(), /1 connection offline/)
+      daemon.failListener("socks", {})
+      await until(async () => (await proxy.getAttribute("data-failed")) === null, "back on both")
+    } finally { await close() }
+  })
+
+  for (const [width, locale, theme] of [[360, "en-US", "light"], [360, "ru-RU", "dark"], [320, "ru-RU", "light"]]) {
+    test(`fits ${width}px in ${locale}: the tiles, the addresses, the settings and the list of networks`, async () => {
+      const long = { ...GUEST, network: "Guests and visitors of the house" }
+      seedSlots(stored("socks", "Laptop proxy", { ...PROXY, username: "", interfaces: ["br0", "br20", "br30"] }), stored("nas", "NAS SSH", { ...FORWARD, interfaces: ["br0", "br30"] }))
+      daemon.changeHost({ interfaces: [HOME, IOT, long] })
+      daemon.failListener("nas", { br30: "interface_down" })
+      const { page, close } = await openPage("", { width, height: 780, theme, locale, touch: true })
+      const fits = async (what) => {
+        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
+        assert.deepEqual(await page.evaluate(() => {
+          const doc = document.documentElement
+          const roots = [...document.querySelectorAll("[data-ingress], [role=dialog]")]
+          return [
+            ...(doc.scrollWidth > doc.clientWidth ? [`the page is ${doc.scrollWidth}px wide`] : []),
+            ...roots.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => `${el.getAttribute("data-slot")} overflows: ${el.scrollWidth} > ${el.clientWidth}`),
+            ...roots.flatMap((root) => [...root.querySelectorAll("button")]).filter((el) => { const { left, right } = el.getBoundingClientRect(); return left < -1 || right > doc.clientWidth + 1 }).map((el) => `off screen: ${el.outerHTML.slice(0, 90)}`),
+          ]
+        }), [], what)
+      }
+      try {
+        const nas = page.locator("[data-tile=nas]")
+        await nas.locator("[data-slot=listener-warning]").waitFor()
+        await fits("the tiles")
+        await nas.locator("[data-slot=listener-addresses]").tap()
+        await page.locator("[data-slot=listener-endpoints]").waitFor()
+        await fits("the addresses")
+        await page.keyboard.press("Escape")
+        await nas.locator("[data-slot=listener-settings]").tap()
+        const dialog = page.getByRole("dialog")
+        await dialog.locator("[data-slot=listener-endpoints]").waitFor()
+        await fits("the settings")
+        await networksOf(dialog).tap()
+        await page.getByRole("option").first().waitFor()
+        await fits("the list of networks")
+      } finally { await close() }
+    })
+  }
+})
+
 /** Where a finger's press lands on a control: its box, widened to the hit area its `tap` gives it under a finger. */
 const hitBox = (control) => control.evaluate((el) => {
   const box = el.getBoundingClientRect()
@@ -601,7 +788,7 @@ describe("a listener's protocol at a glance", () => {
         const exit = proxy.getByRole("combobox").first()
         const [type, exitType] = await Promise.all([address, exit].map((el) => el.evaluate((n) => [parseFloat(getComputedStyle(n).fontSize), getComputedStyle(n).fontWeight])))
         assert.ok(type[0] <= exitType[0] && type[1] === "400", `the address is no louder than its Exit: ${type} vs ${exitType}`)
-        assert.equal(await address.innerText(), LAN.address + ":1080")
+        assert.equal(await address.innerText(), BR0.address + ":1080")
 
         if (width < 768) {
           for (const id of ["socks", "nas", "backup"]) {
@@ -663,7 +850,7 @@ describe("a listener's protocol at a glance", () => {
         await dialog.waitFor()
         await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
         assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), "the dialog needs no horizontal scroll")
-        assert.ok(await dialog.locator("[data-slot=select-value]").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), "the chosen interface and its address fit")
+        assert.ok(await dialog.locator("[data-slot=networks-value]").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), "the chosen network and its subnet fit")
         const title = await dialog.getByRole("heading").evaluate((el) => {
           const range = document.createRange()
           range.selectNodeContents(el)

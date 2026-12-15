@@ -21,7 +21,7 @@ const nameField = (page) => newSlot(page).getByRole("textbox", { name: "Name" })
 
 /** A proxy beside EU, whose settings open in the listener's dialog. */
 const seedProxy = () => {
-  const ingress = { kind: "proxy", interface: BR0.name, address: BR0.address, port: 1080, allow: [], username: "", udp: true }
+  const ingress = { kind: "proxy", interfaces: [BR0.name], port: 1080, allow: [], username: "", udp: true }
   daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["socks", { ...slotView("socks", 1, { name: "Laptop proxy", exit: { kind: "direct" }, ingress }), createdAt: new Date(Date.now() + 1000).toISOString() }]]) })
 }
 

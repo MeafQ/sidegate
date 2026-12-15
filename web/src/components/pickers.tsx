@@ -280,14 +280,15 @@ export function Picker({ busy = false, onOpenChange, children }: { busy?: boolea
 
 /** A picker's button: what it holds, cut to its width, and its chevrons, or a spinner while the value is `pending`. Busy, it keeps
  * the keys and shows no hover, as a disabled button would, in either look and theme. */
-export function PickerTrigger({ variant = "outline", label, pending = false, className, children }: {
+export function PickerTrigger({ variant = "outline", label, pending = false, className, children, ...field }: {
   /** An outline button of its own, or `ghost`, flush in a row that draws its own edges. */
   variant?: "outline" | "ghost"; label?: string; pending?: boolean; className?: string; children: ReactNode
-}) {
+  /* A form field's wiring to its label and its error. */
+} & Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">) {
   const { open, busy } = usePicker()
   return (
     <PopoverTrigger asChild>
-      <Button type="button" variant={variant} role="combobox" aria-expanded={open} aria-label={label} aria-disabled={busy || undefined}
+      <Button {...field} type="button" variant={variant} role="combobox" aria-expanded={open} aria-label={label} aria-disabled={busy || undefined}
         className={cn("min-w-0 justify-between font-normal aria-disabled:cursor-default aria-disabled:hover:bg-transparent", variant === "outline" ? "dark:aria-disabled:hover:bg-input/30" : "dark:aria-disabled:hover:bg-transparent", className)}>
         {children}
         {pending ? <Spinner role={undefined} aria-label={undefined} aria-hidden className="text-muted-foreground" /> : <ChevronsUpDownIcon className="text-muted-foreground" aria-hidden />}

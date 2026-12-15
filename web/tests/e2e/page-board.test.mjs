@@ -1664,7 +1664,7 @@ describe("Dashboard", () => {
   test("17. UniFi's limit counts its VPN Clients alone: Gateway services, a proxy and a forward take none of it", async () => {
     const at = (i) => new Date(Date.now() + i * 1000).toISOString()
     const ours = (n) => Array.from({ length: n }, (_, i) => [`s${i}`, { ...slotView(`s${i}`, 1, { name: `S${i}`, exit: { kind: "block" } }), createdAt: at(i) }])
-    const LAN = { interface: BR0.name, address: BR0.address }
+    const LAN = { interfaces: [BR0.name] }
     const listeners = [
       ["socks", { ...slotView("socks", 1, { name: "Proxy", exit: { kind: "direct" }, ingress: { kind: "proxy", ...LAN, port: 1080, allow: [], username: "", udp: false } }), createdAt: at(10) }],
       ["nas", { ...slotView("nas", 1, { name: "Forward", exit: { kind: "direct" }, ingress: { kind: "forward", ...LAN, port: 2222, allow: [], target: "192.168.1.20", targetPort: 22, network: "tcp" } }), createdAt: at(11) }],

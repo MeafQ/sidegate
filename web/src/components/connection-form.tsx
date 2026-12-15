@@ -1,16 +1,18 @@
 /* The fields and action row shared by Add connection's dialogs, and the LAN fields a listener and Network routing share. */
 import { useId, type ReactNode } from "react"
+import { Button } from "@/components/ui/button"
+import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { DraftActions } from "@/components/commit"
 import { EntityIcon } from "@/components/entity"
 import { ExitMenu } from "@/components/exit-menu"
-import type { Read } from "@/components/page"
+import { NoMatch, type Read } from "@/components/page"
+import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger } from "@/components/pickers"
 import { t } from "@/lib/i18n"
 import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type View } from "@/lib/schema"
-import { interfaceCidr, interfaceKey, isNameTaken, MAX_ALLOW, readAllow } from "@/lib/slots"
+import { bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, readAllow } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -93,35 +95,60 @@ export function ConnectionFields({ name, error, onName, ...exit }: ExitProps & {
   )
 }
 
-/** A LAN interface at one of its addresses, by UniFi's name for its network where it gives one: "Default · br0 · 192.168.1.1/24".
- * `taken` says what holds one that can't be chosen. */
-export function InterfaceField({ id, label, interfaces, at, error, busy, taken, onPick }: {
-  id: string; label: string; interfaces: readonly HostInterface[]; at: { name: string; address: string }; error: string | null; busy: boolean
-  taken?: (at: HostInterface) => string | null; onPick: (at: HostInterface) => void
+/** Why a choice of networks can't be sent: none, too many, or one the host no longer has, which is kept only where it is stored. */
+export function networksTrouble(chosen: readonly string[], stored: readonly string[], host: readonly HostInterface[]): string | null {
+  if (chosen.length === 0) return requiredWords()
+  if (chosen.length > MAX_BRIDGES) return t("listener.allowTooMany", { limit: MAX_BRIDGES })
+  const gone = chosen.find((bridge) => !stored.includes(bridge) && !host.some((at) => at.name === bridge))
+  return gone === undefined ? null : t("networks.goneNew", { network: gone })
+}
+
+/** The LAN networks a slot is on, ticked one by one or all at once: "Default · br0" with its subnets, one row to a bridge however
+ * many addresses it has. A tick is of the bridges there are now, so one added in UniFi later joins only by its own. Those `stored`
+ * that the host no longer has stay listed, to be let go. `taken` says what holds one that can't be ticked; one held though ticked,
+ * as when another slot took it since, can still be let go. */
+export function NetworksField({ id, host, stored, value, error, busy, taken, onChange }: {
+  id: string; host: readonly HostInterface[]; stored: readonly string[]; value: readonly string[]; error: string | null; busy: boolean
+  taken?: (bridge: string) => string | null; onChange: (bridges: string[]) => void
 }) {
-  const none = interfaces.length === 0
+  const label = t("networks.label")
+  const rows = bridgeChoices(host, [...stored, ...value]).map((bridge) => ({ ...bridge, on: value.includes(bridge.name), gone: bridge.addresses.length === 0, holder: taken?.(bridge.name) ?? null }))
+  const none = rows.length === 0
+  const free = rows.filter((row) => !row.gone && row.holder === null)
+  const all = [...new Set([...value, ...free.map((row) => row.name)])].toSorted()
+  const one = value.length === 1 ? rows.find((row) => row.on) : undefined
+  const pick = (bridge: string, on: boolean) => onChange(on ? value.filter((name) => name !== bridge) : [...value, bridge].toSorted())
   return (
-    <Labelled id={id} label={label} error={error} about={none ? t("listener.noInterfaces") : undefined}>
-      <Select value={at.name === "" ? "" : interfaceKey(at)} disabled={busy || none}
-        onValueChange={(key) => { const picked = interfaces.find((i) => interfaceKey(i) === key); if (picked) onPick(picked) }}>
-        <SelectTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none)}><SelectValue placeholder={t("listener.pickInterface")} /></SelectTrigger>
-        <SelectContent>
-          {interfaces.map((i) => {
-            const holder = taken?.(i) ?? null
-            const own = <><span className="font-mono">{i.name}</span><span aria-hidden className="text-muted-foreground">·</span><span className="text-muted-foreground font-mono">{interfaceCidr(i) ?? i.address}</span></>
-            return (
-              <SelectItem key={interfaceKey(i)} value={interfaceKey(i)} disabled={holder !== null}>
-                <span className="flex min-w-0 flex-wrap gap-x-1.5 text-left wrap-anywhere whitespace-normal @max-[11rem]/field-group:text-xs">
-                  {i.network && <><span>{i.network}</span><span aria-hidden className="text-muted-foreground">·</span></>}
-                  {own}
-                  {i.prefix === "" && <span className="text-muted-foreground">{t("listener.interfaceGone")}</span>}
-                  {holder !== null && <span className="text-muted-foreground">{holder}</span>}
-                </span>
-              </SelectItem>
-            )
-          })}
-        </SelectContent>
-      </Select>
+    <Labelled id={id} label={label} error={error} about={none ? t("networks.none") : undefined}>
+      <Picker busy={busy || none}>
+        <PickerTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none)}>
+          <span data-slot="networks-value" className={cn("min-w-0 text-left wrap-anywhere whitespace-normal", value.length === 0 && "text-muted-foreground")}>
+            {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
+          </span>
+        </PickerTrigger>
+        <PickerContent floor="20rem">
+          <PickerList label={label} empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
+            header={
+              <div data-slot="networks-all" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b p-1">
+                <Button type="button" size="sm" variant="ghost" disabled={all.length === value.length} onClick={() => onChange(all)}>
+                  {t(rows.some((row) => row.holder !== null) ? "networks.selectAvailable" : "networks.selectAll")}
+                </Button>
+                <Button type="button" size="sm" variant="ghost" disabled={value.length === 0} onClick={() => onChange([])}>{t("commit.clear")}</Button>
+              </div>
+            }>
+            <CommandGroup>
+              {rows.map(({ name, network, prefixes, addresses, on, gone, holder }) => (
+                <PickerItem key={name} value={name} keywords={[network ?? "", ...addresses, ...prefixes]} checked={on} disabled={holder !== null && !on} onSelect={() => pick(name, on)}>
+                  <span className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-3 wrap-anywhere">
+                    <span>{bridgeLabel({ name, network })}</span>
+                    <span className={cn("text-muted-foreground", holder === null && !gone && "font-mono")}>{holder ?? (gone ? t("networks.gone") : prefixes.join(" "))}</span>
+                  </span>
+                </PickerItem>
+              ))}
+            </CommandGroup>
+          </PickerList>
+        </PickerContent>
+      </Picker>
     </Labelled>
   )
 }

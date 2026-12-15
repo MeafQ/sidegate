@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
-import type { BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appWords, losesGatewayServer, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, interfaceChoices, interfaceCidr, interfaceKey, ipv4Network, isInert, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, interfaceNetworkLabel, interfaceOf, smartDnsExposure, smartDnsFault, smartDnsState, smartDnsWarnings, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
+import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
+import { appWords, losesGatewayServer, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, ipv4Network, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -57,7 +57,10 @@ test("removing a server or source can empty one rule of the gateway's return rou
 })
 const GATEWAY = gatewayOf({ slots: [GATEWAY_SLOT], host: HOST }) as GatewayOn
 /** A LAN proxy on the serving slot's route. */
-const PROXY: Listener = (({ unifi: _unifi, ...rest }) => ({ ...rest, id: "p1" as SlotId, name: "Proxy 1", ingress: { kind: "proxy", interface: "br0", address: "192.168.1.1", port: 1080, allow: [], username: "", udp: true } }))(SLOT) as Listener
+const PROXY: Listener = (({ unifi: _unifi, ...rest }) => ({ ...rest, id: "p1" as SlotId, name: "Proxy 1", ingress: { kind: "proxy", interfaces: ["br0"], port: 1080, allow: [], username: "", udp: true }, endpoints: [{ bridge: "br0", addresses: ["192.168.1.1"], ready: true }] }))(SLOT) as Listener
+/** A host of three networks, the first on two subnets. */
+const at = (name: string, address: string, network?: string): HostInterface => ({ name, address, prefix: `${address.slice(0, address.lastIndexOf("."))}.0/24`, ipv6: false, ...(network && { network }) })
+const LAN = [at("br0", "192.168.1.1", "Default"), at("br0", "192.168.2.1", "Default"), at("br20", "192.168.20.1", "IoT"), at("br30", "192.168.30.1")]
 /** A view of `slots` on this host, the gateway's among them where it is on. */
 const onHost = (slots: SlotView[]) => ({ slots, host: HOST })
 const slot = (id: string, minute: number): SlotView => ({ ...SLOT, id: id as SlotView["id"], name: id, createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString() })
@@ -860,7 +863,7 @@ describe("the Gateway services exit", () => {
 })
 
 describe("LAN listeners", () => {
-  const forward: Listener = { ...PROXY, id: "f1" as SlotId, name: "DNS", ingress: { kind: "forward", interface: "br0", address: "192.168.1.1", port: 5353, allow: ["10.0.0.0/8"], target: "1.1.1.1", targetPort: 53, network: "udp" } }
+  const forward: Listener = { ...PROXY, id: "f1" as SlotId, name: "DNS", ingress: { kind: "forward", interfaces: ["br0"], port: 5353, allow: ["10.0.0.0/8"], target: "1.1.1.1", targetPort: 53, network: "udp" } }
 
   test("count apart from UniFi's VPN Clients, each limit its own", () => {
     const board = boardBoxes([PROXY, forward, SLOT], clients(true))
@@ -918,21 +921,52 @@ describe("LAN listeners", () => {
     assert.equal(readAllow(many.join("\n")).tooMany, true, "65 networks")
   })
 
-  test("reads an interface's address with its prefix length from the host's masked network", () => {
-    assert.equal(interfaceCidr({ address: "192.168.1.1", prefix: "192.168.1.0/24" }), "192.168.1.1/24")
-    assert.equal(interfaceCidr({ address: "10.20.30.40", prefix: "10.16.0.0/12" }), "10.20.30.40/12")
-    assert.equal(interfaceCidr({ address: "10.0.0.1", prefix: "" }), null, "one the host no longer reads")
+  const on = (...endpoints: ListenerBridge[]): Listener => ({ ...PROXY, ingress: { ...PROXY.ingress, interfaces: endpoints.map((row) => row.bridge) }, endpoints })
+  const row = (bridge: string, ready: boolean, errorCode?: string): ListenerBridge => ({ bridge, addresses: [`10.0.0.${bridge.slice(2)}`], ready, ...(errorCode && { errorCode }) })
+
+  test("is down where no network takes a connection, and amber where one still does", () => {
+    const part = on(row("br0", true), row("br20", false, "port_busy"))
+    assert.equal(listenerFault(part), null)
+    assert.deepEqual(listenerPartialFault(part).map((r) => r.bridge), ["br20"])
+    assert.equal(listenerPartialWords(listenerPartialFault(part), LAN), "Port in use on IoT")
+    const two = on(row("br0", true), row("br20", false, "port_busy"), row("br30", false))
+    assert.equal(listenerPartialWords(listenerPartialFault(two), LAN), "2 networks down")
+    assert.equal(listenerPartialWords([row("br30", false)], LAN), "Not listening on br30", "no code, no name")
+    const { offline, degraded, trouble } = boardOutages([part])
+    assert.deepEqual([offline.length, degraded.map((s) => s.id), trouble?.tone], [0, [PROXY.id], "warn"], "a working network isn't reported down")
+
+    const dead = on(row("br0", false, "interface_down"), row("br20", false, "port_busy"))
+    assert.equal(listenerFault(dead), "interface_down")
+    assert.deepEqual(listenerPartialFault(dead), [])
+    assert.deepEqual(boardOutages([dead]).offline.map((s) => s.id), [PROXY.id])
+    assert.equal(listenerFault(on(row("br0", true), row("br20", true))), null)
+    assert.deepEqual(listenerPartialFault(on(row("br0", true), row("br20", true))), [])
+    assert.deepEqual(listenerPartialFault(SLOT), [], "only a listener has them")
   })
 
-  test("chooses a bridge at one of its addresses, a stored one kept while the host reads another on the same bridge", () => {
-    const lan = { name: "br0", address: "192.168.1.1", prefix: "192.168.1.0/24", ipv6: false }
-    const second = { name: "br0", address: "192.168.2.1", prefix: "192.168.2.0/24", ipv6: false }
-    const guest = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24", ipv6: true, network: "Guest" }
-    assert.notEqual(interfaceKey(lan), interfaceKey(second), "two addresses of one bridge are two choices")
-    assert.deepEqual(interfaceChoices([lan, second, guest], { name: "br0", address: "192.168.2.1" }), [lan, second, guest])
-    assert.deepEqual(interfaceChoices([second, guest], { name: "br0", address: "192.168.1.1" }), [second, guest, { name: "br0", address: "192.168.1.1", prefix: "", ipv6: false }],
-      "its address gone, another on br0 doesn't stand for it")
-    assert.deepEqual(interfaceChoices([lan], { name: "", address: "" }), [lan], "nothing chosen")
+  test("says no fault of networks not heard from yet, and one once the runtime is ready without them", () => {
+    const quiet = (phase: SlotView["runtime"]["phase"]): Listener => ({ ...on(row("br0", false), row("br20", false)), runtime: { ...PROXY.runtime, phase, errorCode: null } })
+    assert.deepEqual((["closed", "unknown", "ready"] as const).map((phase) => listenerFault(quiet(phase))), [null, null, "listener_failed"])
+    const says = (slot: Listener) => (slot.endpoints ?? []).map((r) => endpointFault(slot, r))
+    assert.deepEqual(says(quiet("closed")), [null, null])
+    assert.deepEqual(says(quiet("ready")), ["Not listening", "Not listening"])
+    assert.deepEqual(says(on(row("br0", true), row("br20", false))), [null, "Not listening"])
+    assert.deepEqual(says(on(row("br0", true), row("br20", false, "port_busy"))), [null, "Port in use"])
+    assert.deepEqual(says({ ...quiet("closed"), runtime: { ...PROXY.runtime, errorCode: "port_busy" } }), ["Port in use", "Port in use"])
+  })
+
+  test("says where it listens: its one address, or its networks and the port", () => {
+    assert.equal(listenerPlace(PROXY, LAN), "192.168.1.1:1080")
+    assert.equal(listenerPlace({ ...PROXY, endpoints: [{ bridge: "br0", addresses: ["192.168.1.1", "192.168.2.1"], ready: true }] }, LAN), "Default · br0 · :1080")
+    assert.equal(listenerPlace({ ...PROXY, endpoints: [{ bridge: "br0", addresses: [], ready: false }] }, LAN), "Default · br0 · :1080")
+    assert.equal(listenerPlace(on(row("br0", true), row("br20", true)), LAN), "Default, IoT · :1080")
+  })
+
+  test("keeps off the gateway's own ports", () => {
+    for (const port of [53299, 12341, 12349]) assert.equal(isReservedPort(port, "tcp"), true, String(port))
+    for (const port of [12340, 12350, 53298, 1080]) assert.equal(isReservedPort(port, "tcp,udp"), false, String(port))
+    assert.deepEqual((["tcp", "udp", "tcp,udp"] as const).map((over) => isReservedPort(51831, over)), [false, true, true], "WireGuard's are UDP")
+    assert.deepEqual([51830, 51838, 51839].map((port) => isReservedPort(port, "udp")), [false, true, false])
   })
 
   test("listens on a port from 1024 and sends to any, and takes a username the sign-in can carry", () => {
@@ -953,7 +987,7 @@ describe("Network routing", () => {
   const POLICY = { kind: "route", route: "policy" as RouteId }
   const DNS = { ...sample<SmartDns>("SlotView.smartDns"), exit: POLICY } as SmartDns
   const IP_ONLY = { ...sample<SmartDns>("SlotView.smartDnsIPOnly"), exit: POLICY } as SmartDns
-  const of = (slot: SmartDns) => (status: Partial<SmartDns["smartDns"]>, allow: string[] = []): SmartDns => ({ ...slot, ingress: { ...slot.ingress, allow }, smartDns: { ...slot.smartDns, ...status } })
+  const of = (slot: SmartDns) => (status: Partial<SmartDns["smartDns"]>, allow: string[] = []): SmartDns => ({ ...slot, ingress: { ...slot.ingress, allow }, smartDns: { ...slot.smartDns, ...status, bridges: slot.smartDns.bridges.map((row) => ({ ...row, ...status, bridges: undefined }) as SmartDNSBridge) } })
   /** A route of domains alone, of IPs alone, and of both. */
   const domains = (status: Partial<SmartDns["smartDns"]> = {}, allow?: string[]) => of(DNS)({ ipEnabled: false, ...status }, allow)
   const ips = of(IP_ONLY)
@@ -1039,20 +1073,75 @@ describe("Network routing", () => {
     const proxies = Array.from({ length: 31 }, (_, i) => ({ ...PROXY, id: `p${i}` as SlotId }))
     const { used, free, smartDns, listeners } = listenerBoard([...proxies, DNS, SLOT])
     assert.deepEqual([used, free, smartDns.length, listeners.length], [32, 0, 1, 31])
-    const at = (name: string, address: string) => ({ name, address, prefix: `${address}/24`, ipv6: false })
-    const host = [at("br0", "192.168.1.1"), at("br0", "192.168.2.1"), at("br10", "10.0.10.1")]
-    assert.deepEqual(freeBridges([DNS, PROXY], host).map((i) => i.name), ["br10"], "either address of a held bridge is held")
+    assert.deepEqual(freeBridges([DNS, PROXY], LAN).map((bridge) => bridge.name), ["br20", "br30"], "a held bridge is held on both its subnets")
+    const both = { ...DNS, ingress: { ...DNS.ingress, interfaces: ["br0", "br20"] } }
+    assert.deepEqual(freeBridges([both], LAN).map((bridge) => bridge.name), ["br30"])
+    assert.equal(bridgeHolder([both], "br20")?.id, DNS.id)
     assert.equal(bridgeHolder([DNS], "br0")?.id, DNS.id)
     assert.equal(bridgeHolder([DNS], "br0", DNS.id), undefined, "its own")
-    assert.equal(bridgeHolder([PROXY], "br0"), undefined, "a listener holds an address, not the bridge")
+    assert.equal(bridgeHolder([PROXY], "br0"), undefined, "a listener holds a port, not the bridge")
   })
 
-  test("names an interface by UniFi's network where it has one", () => {
-    const at = { name: "br10", address: "10.0.10.1", prefix: "10.0.10.0/24", ipv6: true }
-    assert.equal(interfaceNetworkLabel({ ...at, network: "Default" }), "Default · br10")
-    assert.equal(interfaceNetworkLabel(at), "br10")
-    assert.equal(interfaceOf([at], { interface: "br10", address: "10.0.10.1" }), at)
-    assert.equal(interfaceOf([at], { interface: "br10", address: "10.0.10.2" }), undefined)
-    assert.equal(ingressWords(DNS.ingress as Parameters<typeof ingressWords>[0]), "br0 · 192.168.1.1")
+  const MULTI = { ...sample<SmartDns>("SlotView.smartDnsMulti"), exit: POLICY } as SmartDns
+  /** On br0, br20 and br30, each at ease but for what `facts` says of it. */
+  const across = (facts: Record<string, Partial<SmartDNSBridge>>, names = ["br0", "br20", "br30"]): SmartDns => {
+    const fine: SmartDNSBridge = { ...DNS.smartDns.bridges[0], dnsReady: true, proxyReady: true, contentFiltering: false, ipv6Bridge: false, ipv6Nat: true, ipv6Redirect: false, ipv6Blocked: false }
+    const bridges = names.map((bridge) => ({ ...fine, bridge, ...facts[bridge] }))
+    return { ...DNS, ingress: { ...DNS.ingress, allow: [], interfaces: names }, smartDns: { ...DNS.smartDns, dnsReady: bridges.some((b) => b.dnsReady), proxyReady: bridges.some((b) => b.proxyReady), bridges } }
+  }
+
+  test("is amber while a network of several fails, naming the one or counting them, and red once none is left", () => {
+    const one = across({ br20: { dnsReady: false, errorCode: "smart_dns_routing" } })
+    assert.deepEqual(smartDnsState(one, LAN), { tone: "warn", words: "IoT · Traffic redirect failed" })
+    assert.deepEqual(slotDot(one, new Map()).words, "br20 · Traffic redirect failed", "its bridge where the host isn't to hand")
+    assert.deepEqual(smartDnsFailedBridges(one).map((b) => b.bridge), ["br20"])
+    const { offline, degraded } = boardOutages([one])
+    assert.deepEqual([offline.length, degraded.length], [0, 1])
+    assert.equal(smartDnsState(across({ br20: { dnsReady: false } }), LAN).words, "IoT · Routing not active")
+    assert.equal(smartDnsState(across({ br20: { dnsReady: false }, br30: { errorCode: "smart_dns_pool" } }), LAN).words, "2 networks failed")
+    assert.equal(smartDnsState(across({ br0: { contentFiltering: true }, br20: { dnsReady: false } }), LAN).words, "IoT · Routing not active", "a fault before an exposure")
+    const none = across({ br0: { dnsReady: false }, br20: { dnsReady: false }, br30: { dnsReady: false } })
+    assert.deepEqual([smartDnsState(none, LAN).tone, smartDnsFailedBridges(none), boardOutages([none]).offline.length], ["bad", [], 1])
+    assert.equal(smartDnsBridgeFault(across({}).smartDns.bridges[0]), null)
+    assert.equal(slotDot({ ...one, status: "failed", downReason: "confirmedDead" } as SmartDns, new Map()).fill.kind, "status", "a failed Exit is red over it")
+  })
+
+  test("names the network a warning is of, unless it is of them all", () => {
+    const filtered = across({ br20: { contentFiltering: true } })
+    assert.deepEqual(smartDnsState(filtered, LAN), { tone: "warn", words: "IoT · UniFi DNS filter active" })
+    assert.equal(smartDnsState(across({ br0: { contentFiltering: true }, br20: { contentFiltering: true } }), LAN).words, "2 networks · UniFi DNS filter active")
+    const all = { contentFiltering: true }
+    assert.equal(smartDnsState(across({ br0: all, br20: all, br30: all }), LAN).words, "UniFi DNS filter active")
+    assert.deepEqual(smartDnsWarnings(across({ br0: { contentFiltering: true }, br20: { proxyReady: false } })), ["proxyWaiting", "contentFiltering"], "the gravest first, whichever network")
+    assert.equal(warnedNetworks(filtered, "contentFiltering", LAN), "IoT")
+  })
+
+  test("reads the daemon's several networks", () => {
+    assert.ok(MULTI.smartDns.bridges.length > 1)
+    assert.deepEqual(MULTI.smartDns.bridges.map((b) => b.bridge), MULTI.ingress.interfaces)
+  })
+})
+
+describe("LAN networks", () => {
+  test("are one to a bridge, with every address and subnet it has", () => {
+    assert.deepEqual(lanBridges(LAN), [
+      { name: "br0", addresses: ["192.168.1.1", "192.168.2.1"], prefixes: ["192.168.1.0/24", "192.168.2.0/24"], ipv6: false, network: "Default" },
+      { name: "br20", addresses: ["192.168.20.1"], prefixes: ["192.168.20.0/24"], ipv6: false, network: "IoT" },
+      { name: "br30", addresses: ["192.168.30.1"], prefixes: ["192.168.30.0/24"], ipv6: false },
+    ])
+    assert.equal(lanBridges([LAN[0], { ...LAN[1], ipv6: true }])[0].ipv6, true, "any of its rows")
+  })
+
+  test("keep a stored one the host no longer has, so it can be let go", () => {
+    assert.deepEqual(bridgeChoices(LAN, ["br0", "br99", "br99"]).map((bridge) => [bridge.name, bridge.addresses.length]), [["br0", 2], ["br20", 1], ["br30", 1], ["br99", 0]])
+  })
+
+  test("go by UniFi's name, two by both names, more by their count", () => {
+    assert.equal(bridgeLabel({ name: "br10", network: "Default" }), "Default · br10")
+    assert.equal(bridgeLabel({ name: "br10" }), "br10")
+    assert.deepEqual(["br20", "br30", "br99"].map((bridge) => bridgeName(LAN, bridge)), ["IoT", "br30", "br99"])
+    assert.deepEqual([["br0"], ["br0", "br20"], ["br0", "br20", "br30"]].map((bridges) => networksLabel(LAN, bridges)), ["Default · br0", "Default, IoT", "3 networks"])
+    assert.equal(networksTitle(LAN, ["br0", "br20", "br30"]), "Default · br0, IoT · br20, br30")
+    assert.equal(ingressWords({ kind: "smartDns", interfaces: ["br0", "br20"], allow: [] }), "br0, br20")
   })
 })
