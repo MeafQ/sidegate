@@ -19,8 +19,8 @@ import (
 
 func smartListener(t *testing.T, events *FlowEvents, slot domain.SlotID, opts SmartDNSOptions) *SmartDNSListener {
 	t.Helper()
-	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interface: string(slot), Address: localhost}}
-	l, err := events.openSmartDNS(slot, a, opts, newLoopback().host())
+	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: string(slot)}}
+	l, err := events.openSmartDNS(slot, a, testBridge(a.Ingress.Interfaces), opts, newLoopback().host())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func smartPolicy(t *testing.T, action smartdns.Action) SmartDNSPolicy {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return SmartDNSPolicy{ProxyReady: true, Match: func(host string) (domain.RuleID, bool) {
+	return SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, ProxyReady: true, Match: func(host string) (domain.RuleID, bool) {
 		match, found := m.Match(host)
 		return match.RuleID, found && match.Action == smartdns.ActionProxy
 	}}
@@ -138,7 +138,7 @@ func TestSmartDNSAdmission(t *testing.T) {
 	set(denied)
 	reset()
 	set(ready)
-	if err := l.SetPolicy(SmartDNSPolicy{Match: ready.Match, ProxyReady: true, Allow: "bad"}); err == nil {
+	if err := l.SetPolicy(SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, Match: ready.Match, ProxyReady: true, Allow: "bad"}); err == nil {
 		t.Fatal("invalid filter accepted")
 	}
 	reset()
@@ -244,12 +244,12 @@ func TestSmartDNSGatewayBudget(t *testing.T) {
 }
 
 func TestSmartDNSInvalidMark(t *testing.T) {
-	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br10", Address: localhost}}
+	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br10"}}
 	for _, mark := range []uint32{0, 0x169, 0x1fc} {
 		opts := SmartDNSOptions{Mark: mark,
 			Pin:  func(netip.Addr) (string, func(), bool) { return "", nil, false },
 			Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) { return nil, net.ErrClosed }}
-		if _, err := new(FlowEvents).openSmartDNS("slot", a, opts, newLoopback().host()); !errors.Is(err, ErrInvalid) {
+		if _, err := new(FlowEvents).openSmartDNS("slot", a, testBridge(a.Ingress.Interfaces), opts, newLoopback().host()); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("mark %#x: %v", mark, err)
 		}
 	}
@@ -278,7 +278,7 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 	dest = l.tcp.Addr().(*net.TCPAddr).AddrPort()
 	set := func(ready bool, action domain.RuleID, allow string) {
 		t.Helper()
-		err := l.SetPolicy(SmartDNSPolicy{Allow: allow, ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
+		err := l.SetPolicy(SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, Allow: allow, ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
 			matches.Add(1)
 			if ip != localhost {
 				t.Errorf("matched %v", ip)
@@ -334,7 +334,7 @@ func TestSmartDNSPerClientTCPBudget(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}}
-	policy := SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }}
+	policy := SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }}
 	a := smartListener(t, new(FlowEvents), "br20", opts)
 	b := smartListener(t, new(FlowEvents), "br21", opts)
 	for _, l := range []*SmartDNSListener{a, b} {

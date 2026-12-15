@@ -39,11 +39,11 @@ type SlotTarget struct {
 	Slot domain.Slot
 	Keys KeyMaterial
 	// Password is a LAN proxy's, which its Allocation's Ingress names by reference. Nothing else has one.
-	Password    domain.Secret
-	LocalDomain string // Smart DNS forwards the bridge's local suffix to the gateway.
-	Selection   domain.Selection
-	Passage     Passage
-	Operation   domain.EventID
+	Password  domain.Secret
+	Bridges   []BridgeBinding
+	Selection domain.Selection
+	Passage   Passage
+	Operation domain.EventID
 	// CloseFlows names the default route's operation whose open connections must end, once readback shows
 	// Selection. The controller names it until a report's FlowsClosed shows it spent, whichever move
 	// the slot is on by then, so a move that supersedes one owing a close inherits it.
@@ -199,6 +199,11 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
 			}
 		}
+		bridges, err := normalizeBindings(a.Ingress, t.Bridges)
+		if err != nil {
+			return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
+		}
+		t.Bridges = bridges
 		t.Rules, t.CloseOps = slices.Clone(t.Rules), slices.Clone(t.CloseOps)
 		copied = append(copied, t)
 	}
@@ -341,8 +346,17 @@ func tunnelAlive(l link, now time.Time) bool {
 }
 
 // Generation, Slots, Removals, Servers and Pasted read a plan back.
-func (p Plan) Generation() uint64          { return p.generation }
-func (p Plan) Slots() []SlotTarget         { return slices.Clone(p.slots) }
+func (p Plan) Generation() uint64 { return p.generation }
+func (p Plan) Slots() []SlotTarget {
+	slots := slices.Clone(p.slots)
+	for i, t := range slots {
+		slots[i].Bridges = slices.Clone(t.Bridges)
+		for j, b := range t.Bridges {
+			slots[i].Bridges[j] = b.clone()
+		}
+	}
+	return slots
+}
 func (p Plan) Removals() []domain.Slot     { return slices.Clone(p.removals) }
 func (p Plan) Servers() []domain.ServerRef { return p.probes() }
 func (p Plan) Pasted() []domain.ServerRef {
@@ -406,6 +420,7 @@ const (
 )
 
 type SlotReport struct {
+	ListenerBridges    []ListenerBridgeStatus
 	SmartDNS           *SmartDNSStatus // Present for a Smart DNS bridge, including when only DNS is serving.
 	Slot               domain.SlotID
 	Intent             domain.IntentRevision
@@ -952,8 +967,12 @@ type gate struct {
 // keep decides before this pass repairs anything. A failed check closes the gate,
 // unless the plan just moved or a move is landing: a switch or a credential rotation
 // never drops the tunnel, and open below judges it once the core has been given the plan.
-func (g gate) keep() bool {
-	return g.up && g.wanted && !g.blind && (g.ingress || !g.kernelRead) &&
+func (g gate) keep() bool { return g.up && g.mayKeep() }
+
+// A held LAN listener may retry its last failed socket while its core
+// proof stands, even when no bridge is currently bound.
+func (g gate) mayKeep() bool {
+	return g.wanted && !g.blind && (g.ingress || !g.kernelRead) &&
 		(g.passed || g.onInstalled && (g.routine || g.moving) || !g.coreRead && g.stays)
 }
 
@@ -1079,7 +1098,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		spec.deferSmartNotrack(have)
 		return spec
 	}
-	steps, keepErrs := w.keepListeners(plan, func(t SlotTarget) bool { return gateOf(t).keep() })
+	steps, keepErrs := w.keepListeners(plan, func(t SlotTarget) bool { return gateOf(t).mayKeep() })
 	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, keepErrs...)
 	spec = specOf(func(t SlotTarget) bool { return gateOf(t).keep() })
@@ -1206,16 +1225,21 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 	var errs []error
 	closeOne := func(id domain.SlotID, a domain.Allocation, landed func(up, ended bool) []domain.EventID) {
 		if a.IsSmartDNS() {
-			l := w.dns.bound[id]
-			shown := l != nil && l.verified != nil && (!l.verified.needsCore() || v.claim(id) == claimShown)
+			bindings := w.dns.forSlot(id)
+			shown := len(bindings) > 0
+			for _, b := range bindings {
+				shown = shown && b.verified != nil && (!b.verified.needsCore() || v.claim(id) == claimShown)
+			}
 			if t, ok := plan.target(id); ok && t.inert() {
 				status, _ := w.smartStatus(t, have)
 				shown = status.DNSReady
 			}
-			ops := w.dueCloses(id, landed(shown, l == nil))
+			ops := w.dueCloses(id, landed(shown, len(bindings) == 0))
 			if len(ops) > 0 {
-				if l != nil {
-					l.relay.CloseSessions()
+				if len(bindings) > 0 {
+					for _, b := range bindings {
+						b.relay.CloseSessions()
+					}
 					steps = append(steps, fmt.Sprintf("closed Smart DNS sessions slot=%s", id))
 				}
 				w.triedClose(id, ops, true, true)
@@ -1558,6 +1582,11 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 		if slot.Allocation.IsSmartDNS() {
 			slot.domains, slot.ips = t.hasDomains(), t.ipEnabled()
 			slot.nonDirect = !t.Selection.IsDirect()
+			for _, bridge := range t.Bridges {
+				slot.bridge = bridge
+				want.slots = append(want.slots, slot)
+			}
+			continue
 		}
 		want.slots = append(want.slots, slot)
 	}
@@ -1714,6 +1743,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		if server, serving := t.Selection.Server(); serving && refused[server] {
 			code = ErrorCodeServerRefused
 		}
+		var listenerBridges []ListenerBridgeStatus
 		var status *SmartDNSStatus
 		established := false
 		switch {
@@ -1734,17 +1764,19 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 			established = have.hostUp
 		case a.IsListener():
 			// A listener is always known: Ready on a claim, and else Unknown while it listens.
-			established, phase = w.gates.listening(gateName(a)), Closed
+			var bindError string
+			listenerBridges, established, bindError = w.listenerStatus(t)
+			phase = Closed
 			if established {
 				phase = Unknown
 				if shown {
 					phase = Ready
 				}
 			}
-			code = cmp.Or(w.unbound[t.Slot.ID], code)
+			code = cmp.Or(bindError, code)
 		}
 		report.Slots = append(report.Slots, SlotReport{
-			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase, SmartDNS: status,
+			Slot: t.Slot.ID, Intent: t.Slot.Version, Operation: t.Operation, Phase: phase, SmartDNS: status, ListenerBridges: listenerBridges,
 			Applied: applied.routes[""], Rules: applied.rulesOn(), AppliedDigests: applied.digests(),
 			CoreEpoch: epoch, ErrorCode: code,
 			NetworkEstablished: established,
@@ -1754,7 +1786,7 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 	for _, r := range plan.removals {
 		gone := have.readErr == nil && !have.holds(r.Allocation)
 		if r.Allocation.IsSmartDNS() {
-			gone = gone && w.dns.bound[r.ID] == nil
+			gone = gone && len(w.dns.forSlot(r.ID)) == 0
 		} else if r.Allocation.IsListener() {
 			gone = !w.gates.holds(gateName(r.Allocation))
 		}

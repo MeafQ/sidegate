@@ -333,7 +333,7 @@ func TestSOCKSUDPAssociate(t *testing.T) {
 	l := openTest(t, newLoopback().host(), in, "s3cret", core.dial)
 
 	control, bound := associate(t, l, netip.MustParseAddrPort("0.0.0.0:0"))
-	if bound.Addr() != localhost || bound.Port() == 0 || bound.Port() == uint16(l.tcp.Addr().(*net.TCPAddr).Port) {
+	if bound.Addr() != localhost || bound.Port() == 0 || bound.Port() == uint16(l.bridges["test0"].tcp.Addr().(*net.TCPAddr).Port) {
 		t.Fatalf("bound %v", bound)
 	}
 	to := net.UDPAddrFromAddrPort(bound)
@@ -483,7 +483,7 @@ func TestAllowlist(t *testing.T) {
 	deniedFwd := openTest(t, lo.host(), fwd, "", core.dial)
 	expectEOF(t, dialTCP(t, tcpAddr(deniedFwd)))
 	u := listenUDP(t)
-	u.WriteToUDP([]byte("x"), deniedFwd.udp.LocalAddr().(*net.UDPAddr))
+	u.WriteToUDP([]byte("x"), deniedFwd.bridges["test0"].udp.LocalAddr().(*net.UDPAddr))
 	if got, ok := readDatagram(t, u, 300*time.Millisecond); ok {
 		t.Fatalf("denied peer got %q", got)
 	}
@@ -503,9 +503,6 @@ func TestAllowlist(t *testing.T) {
 	// Empty means the interface's own network.
 	in.Allow = ""
 	subnet := openTest(t, lo.host(), in, "", core.dial)
-	if len(subnet.allow) != 1 || subnet.allow[0] != netip.MustParsePrefix("127.0.0.0/8") {
-		t.Fatalf("default allow %v", subnet.allow)
-	}
 	c = dialTCP(t, tcpAddr(subnet))
 	socksGreet(t, c, "", "")
 
@@ -522,7 +519,7 @@ func TestForward(t *testing.T) {
 	core.route("tcp", "svc.test:7000", echoTCP(t))
 	core.route("udp", "svc.test:7000", echoUDP(t))
 	l := openTest(t, newLoopback().host(), forwardIngress("tcp,udp"), "", core.dial)
-	if l.udp.LocalAddr().(*net.UDPAddr).Port != l.tcp.Addr().(*net.TCPAddr).Port {
+	if l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr).Port != l.bridges["test0"].tcp.Addr().(*net.TCPAddr).Port {
 		t.Fatal("tcp and udp listen on different ports")
 	}
 
@@ -535,7 +532,7 @@ func TestForward(t *testing.T) {
 		t.Fatalf("after half-close %q, %v", rest, err)
 	}
 
-	to := l.udp.LocalAddr().(*net.UDPAddr)
+	to := l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr)
 	a, b := listenUDP(t), listenUDP(t)
 	for range 2 {
 		a.WriteToUDP([]byte("from-a"), to)
@@ -552,11 +549,11 @@ func TestForward(t *testing.T) {
 	}
 
 	udpOnly := openTest(t, newLoopback().host(), forwardIngress("udp"), "", core.dial)
-	if udpOnly.tcp != nil {
+	if udpOnly.bridges["test0"].tcp != nil {
 		t.Fatal("udp forward listens on tcp")
 	}
 	tcpOnly := openTest(t, newLoopback().host(), forwardIngress("tcp"), "", core.dial)
-	if tcpOnly.udp != nil {
+	if tcpOnly.bridges["test0"].udp != nil {
 		t.Fatal("tcp forward listens on udp")
 	}
 }
@@ -567,7 +564,7 @@ func TestForwardUDPPeerBound(t *testing.T) {
 	h := newLoopback().host()
 	h.lim.udpPeers = 1
 	l := openTest(t, h, forwardIngress("udp"), "", core.dial)
-	to := l.udp.LocalAddr().(*net.UDPAddr)
+	to := l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr)
 	a, b := listenUDP(t), listenUDP(t)
 	a.WriteToUDP([]byte("a"), to)
 	if _, ok := readDatagram(t, a, 3*time.Second); !ok {
@@ -668,8 +665,8 @@ func TestCloseRace(t *testing.T) {
 				if in.Kind == domain.IngressProxy {
 					io.WriteString(c, "CONNECT svc.test:443 HTTP/1.1\r\nHost: svc.test:443\r\n\r\n")
 				}
-				if l.udp != nil && i%2 == 0 {
-					if u, err := net.Dial("udp4", l.udp.LocalAddr().String()); err == nil {
+				if l.bridges["test0"].udp != nil && i%2 == 0 {
+					if u, err := net.Dial("udp4", l.bridges["test0"].udp.LocalAddr().String()); err == nil {
 						u.Write([]byte("x"))
 						u.Close()
 					}
@@ -716,13 +713,12 @@ func TestAlive(t *testing.T) {
 		t.Fatal("alive with its interface down")
 	}
 	lo.down.Store(false)
-	lo.prefix.Store(netip.MustParsePrefix("127.0.0.1/16"))
-	if l.Alive() {
-		t.Fatal("alive after its network changed")
-	}
-	lo.prefix.Store(netip.MustParsePrefix("127.0.0.1/8"))
-	if !l.Alive() {
-		t.Fatal("not alive once its network is back")
+	cfg := testBridge("test0")
+	original := l.bridges["test0"]
+	cfg.Prefixes = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
+	l.Sync([]BridgeConfig{cfg})
+	if !l.Alive() || l.bridges["test0"] != original || original.permitIP(localhost) {
+		t.Fatal("prefix update failed or replaced the binding")
 	}
 	lo.index.Store(7)
 	if l.Alive() {
@@ -740,10 +736,10 @@ func TestAddressInUse(t *testing.T) {
 	for _, in := range []domain.Ingress{proxyIngress(), forwardIngress("udp"), forwardIngress("tcp,udp")} {
 		first := openTest(t, lo.host(), in, "", newCore().dial)
 		var port int
-		if first.tcp != nil {
-			port = first.tcp.Addr().(*net.TCPAddr).Port
+		if first.bridges["test0"].tcp != nil {
+			port = first.bridges["test0"].tcp.Addr().(*net.TCPAddr).Port
 		} else {
-			port = first.udp.LocalAddr().(*net.UDPAddr).Port
+			port = first.bridges["test0"].udp.LocalAddr().(*net.UDPAddr).Port
 		}
 		in.Port = uint16(port)
 		if _, err := open(in, domain.Secret{}, newCore().dial, lo.host()); !errors.Is(err, syscall.EADDRINUSE) {
@@ -754,17 +750,18 @@ func TestAddressInUse(t *testing.T) {
 
 func TestOpenValidates(t *testing.T) {
 	dial := newCore().dial
-	lan := domain.Ingress{Kind: domain.IngressProxy, Interface: "br987654321", Address: netip.MustParseAddr("192.168.77.1"), Port: 3128}
-	if _, err := new(FlowEvents).Open("test", lan, domain.Secret{}, dial); !errors.Is(err, ErrInterfaceDown) {
-		t.Fatalf("missing bridge: %v", err)
+	lan := domain.Ingress{Kind: domain.IngressProxy, Interfaces: "br987654321", Port: 3128}
+	l, status, err := new(FlowEvents).Open("test", lan, nil, domain.Secret{}, dial)
+	if err != nil || len(status) != 1 || status[0].Bound || !errors.Is(status[0].Err, ErrInterfaceDown) {
+		t.Fatalf("missing bridge: %v %v", status, err)
 	}
+	l.Close()
 	for name, in := range map[string]domain.Ingress{
-		"non-bridge": {Kind: domain.IngressProxy, Interface: "eth0", Address: lan.Address, Port: 3128},
-		"loopback":   {Kind: domain.IngressProxy, Interface: "br0", Address: localhost, Port: 3128},
+		"non-bridge": {Kind: domain.IngressProxy, Interfaces: "eth0", Port: 3128},
 		"gateway":    {Kind: domain.IngressGateway},
-		"no port":    {Kind: domain.IngressProxy, Interface: "br0", Address: lan.Address},
+		"no port":    {Kind: domain.IngressProxy, Interfaces: "br0"},
 	} {
-		if _, err := new(FlowEvents).Open("test", in, domain.Secret{}, dial); !errors.Is(err, ErrInvalid) {
+		if _, _, err := new(FlowEvents).Open("test", in, nil, domain.Secret{}, dial); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
@@ -779,5 +776,75 @@ func TestOpenValidates(t *testing.T) {
 	}
 	if _, err := open(forwardIngress("sctp"), domain.Secret{}, dial, h); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bad network: %v", err)
+	}
+}
+
+func TestBridgeSessionsAndBudgets(t *testing.T) {
+	core := newCore()
+	core.route("tcp", "svc.test:7000", echoTCP(t))
+	core.route("udp", "svc.test:7000", echoUDP(t))
+	h := newLoopback().host()
+	h.lim.conns, h.lim.udpTotal = 2, 2
+	in := forwardIngress("tcp,udp")
+	in.Interfaces = "br20,br21"
+	a, b := testBridge("br20"), testBridge("br21")
+	l, status, err := new(FlowEvents).open("one", in, []BridgeConfig{b, a}, domain.Secret{}, core.dial, h)
+	if err != nil || len(status) != 2 || status[0].Bridge != "br20" || status[1].Bridge != "br21" || !l.Alive() {
+		t.Fatalf("open: %v %v", status, err)
+	}
+	defer l.Close()
+	udp := listenUDP(t)
+	var controls []net.Conn
+	for _, cfg := range []BridgeConfig{a, b} {
+		child := l.bridges[cfg.Name]
+		c := dialTCP(t, child.tcp.Addr().String())
+		controls = append(controls, c)
+		io.WriteString(c, cfg.Name)
+		mustRead(t, c, cfg.Name)
+		udp.WriteToUDP([]byte(cfg.Name), child.udp.LocalAddr().(*net.UDPAddr))
+		if data, ok := readDatagram(t, udp, 3*time.Second); !ok || string(data) != "echo:"+cfg.Name {
+			t.Fatalf("%s datagram: %q", cfg.Name, data)
+		}
+	}
+	if len(l.sem) != 2 || l.udpFlows.Load() != 2 || l.takeFlow() || len(l.Flows()) != 4 {
+		t.Fatalf("budgets not shared: %v", l.Flows())
+	}
+	expectEOF(t, dialTCP(t, l.bridges["br21"].tcp.Addr().String()))
+	original := l.bridges["br20"]
+	if rows := l.Sync([]BridgeConfig{a}); len(rows) != 1 || !rows[0].Bound || l.bridges["br20"] != original {
+		t.Fatal(rows)
+	}
+	expectEOF(t, controls[1])
+	io.WriteString(controls[0], "live")
+	mustRead(t, controls[0], "live")
+	if len(l.Flows()) != 2 || l.udpFlows.Load() != 1 || l.CloseClient(localhost) != 2 || l.CloseSessions() != 0 {
+		t.Fatalf("wrong surviving flows: %v", l.Flows())
+	}
+	expectEOF(t, controls[0])
+}
+
+func TestBridgeBindRollbackAndRetry(t *testing.T) {
+	h := newLoopback().host()
+	held := listenUDP(t)
+	in := forwardIngress("tcp,udp")
+	in.Port = held.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+	cfg := []BridgeConfig{testBridge(in.Interfaces)}
+	l, rows, err := new(FlowEvents).open("one", in, cfg, domain.Secret{}, newCore().dial, h)
+	if err != nil || len(rows) != 1 || rows[0].Bound || !errors.Is(rows[0].Err, syscall.EADDRINUSE) || l.Alive() {
+		t.Fatalf("UDP bind: %v %v", rows, err)
+	}
+	defer l.Close()
+	free, err := net.Listen("tcp4", held.LocalAddr().String())
+	if err != nil {
+		t.Fatalf("TCP leaked after UDP failure: %v", err)
+	}
+	free.Close()
+	held.Close()
+	if rows = l.Sync(cfg); !rows[0].Bound || rows[0].Err != nil || !l.Alive() {
+		t.Fatal(rows)
+	}
+	cfg[0].Addresses = nil
+	if rows = l.Sync(cfg); rows[0].Bound || !errors.Is(rows[0].Err, ErrInterfaceDown) {
+		t.Fatal(rows)
 	}
 }

@@ -95,8 +95,8 @@ func udpBridge(t *testing.T, events *FlowEvents, opts SmartDNSOptions, configure
 		configure(&h)
 	}
 	opts.Mark = 0x173
-	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br20", Address: localhost}}
-	l, err := events.openSmartDNS("lan", a, opts, h)
+	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br20"}}
+	l, err := events.openSmartDNS("lan", a, testBridge(a.Ingress.Interfaces), opts, h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +109,7 @@ func udpBridge(t *testing.T, events *FlowEvents, opts SmartDNSOptions, configure
 
 func udpPolicy(t *testing.T, l *SmartDNSListener, p SmartDNSPolicy) {
 	t.Helper()
+	p.Prefixes = testBridge("br20").Prefixes
 	if err := l.SetPolicy(p); err != nil {
 		t.Fatal(err)
 	}
@@ -574,9 +575,9 @@ func TestSmartDNSUDPOriginalDestination(t *testing.T) {
 func TestSmartDNSUDPBindRollback(t *testing.T) {
 	held := listenUDP(t)
 	at := held.LocalAddr().(*net.UDPAddr).AddrPort()
-	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br20", Address: localhost}, TPROXYPort: at.Port()}
+	a := domain.Allocation{Ingress: domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br20"}, TPROXYPort: at.Port()}
 	opts := SmartDNSOptions{Mark: 0x173, Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) { return nil, net.ErrClosed }}
-	if l, err := new(FlowEvents).openSmartDNS("lan", a, opts, newLoopback().host()); !errors.Is(err, syscall.EADDRINUSE) {
+	if l, err := new(FlowEvents).openSmartDNS("lan", a, testBridge(a.Ingress.Interfaces), opts, newLoopback().host()); !errors.Is(err, syscall.EADDRINUSE) {
 		if l != nil {
 			l.Close()
 		}
@@ -591,7 +592,7 @@ func TestSmartDNSUDPBindRollback(t *testing.T) {
 	held.Close()
 	h := newLoopback().host()
 	h.reply = func(string, int, uint32) (replySender, error) { return nil, syscall.EPERM }
-	if l, err := new(FlowEvents).openSmartDNS("lan", a, opts, h); !errors.Is(err, syscall.EPERM) {
+	if l, err := new(FlowEvents).openSmartDNS("lan", a, testBridge(a.Ingress.Interfaces), opts, h); !errors.Is(err, syscall.EPERM) {
 		if l != nil {
 			l.Close()
 		}

@@ -73,7 +73,7 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 			t.Fatalf("pass %+v, %v", report, err)
 		}
 		s := report.Slots[0]
-		if d := s.SmartDNS; d == nil || d.DNSEnabled || !d.IPEnabled || !d.DNSReady || d.IPv6Redirect ||
+		if d := s.SmartDNS; d == nil || d.DNSEnabled || !d.IPEnabled || !d.DNSReady || d.Bridges[0].IPv6Redirect ||
 			d.ProxyReady != ready || s.Phase != Ready || !s.NetworkEstablished || s.ErrorCode != "" {
 			t.Fatalf("bridge %+v, status %+v, err %v, steps %v", s, d, err, report.Steps)
 		}
@@ -97,7 +97,7 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 		base := p.kernel(func(SlotTarget) bool { return false }, true)
 		base.local = obs.local
 		spec := w.kernel.render(w.dnsShape(base, obs, false))
-		b := w.dns.bound[target.Slot.ID]
+		b := w.dns.bound[smartBridgeKey{target.Slot.ID, "br20"}]
 		name := ipSetName(b.ipMatcher)
 		if b.listener != nil || w.dns.pool != nil || len(obs.ipsets) != 1 || obs.ipsets[name].references == 0 ||
 			!ready(spec, obs, target.Slot.ID) || len(diff(spec, obs)) != 0 || slices.Contains(obs.rules, smartDNSGuardRule()) {

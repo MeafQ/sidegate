@@ -4,7 +4,6 @@ package runtime
 
 import (
 	"encoding/json"
-	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -40,13 +39,13 @@ func TestLANListenersLive(t *testing.T) {
 	}
 	startXray(t, config)
 	bind := bindsListeners(dir, new(ingress.FlowEvents))
-	address := netip.MustParseAddr("192.168.51.1")
-	proxy, err := bind(domain.Ingress{Kind: domain.IngressProxy, Interface: "br0", Address: address, Port: 1080, Username: "desk", Password: "ref", UDP: true}, domain.NewSecret("lab"), "desk")
+	bridges := []ingress.BridgeConfig{testBinding("br0", "192.168.51.1/24").config()}
+	proxy, err := bind(domain.Ingress{Kind: domain.IngressProxy, Interfaces: "br0", Port: 1080, Username: "desk", Password: "ref", UDP: true}, bridges, domain.NewSecret("lab"), "desk")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer proxy.Close()
-	forward, err := bind(domain.Ingress{Kind: domain.IngressForward, Interface: "br0", Address: address, Port: 8080, Target: "9.9.9.9", TargetPort: 34567, Network: "tcp,udp"}, domain.Secret{}, "forward")
+	forward, err := bind(domain.Ingress{Kind: domain.IngressForward, Interfaces: "br0", Port: 8080, Target: "9.9.9.9", TargetPort: 34567, Network: "tcp,udp"}, bridges, domain.Secret{}, "forward")
 	if err != nil {
 		t.Fatal(err)
 	}

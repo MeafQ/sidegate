@@ -152,6 +152,8 @@ func (o hostOwners) claims() hostOwners {
 func (o hostOwners) empty() bool { return len(o.uids) == 0 && o.gid == 0 }
 
 type plumbing struct {
+	bridge           BridgeBinding
+	runs             map[chainRef][]string // This bridge's rules, including its slot's shared UDP rule.
 	Slot             domain.SlotID
 	Allocation       domain.Allocation
 	HostKey          domain.Secret
@@ -197,7 +199,7 @@ const peerKeepalive = "25"
 // kernelSpec is the owned kernel state, rendered from desired plumbing alone.
 // An empty spec owns nothing: no links, chains, jumps, rules, or routes.
 type kernelSpec struct {
-	bridges      map[domain.SlotID]plumbing // Smart DNS slots have a bridge, never a pxa link.
+	bridges      map[smartBridgeKey]plumbing // Smart DNS slots have one entry per selected bridge.
 	ipsets       map[string]*smartdns.IPMatcher
 	checkIPs     bool
 	probeIPv6NAT bool          // Only whole-bridge DNS redirects are eligible.
@@ -325,7 +327,7 @@ func hostRule() string {
 
 func (k *kernel) render(want kernelWant) kernelSpec {
 	spec := kernelSpec{
-		bridges:   map[domain.SlotID]plumbing{},
+		bridges:   map[smartBridgeKey]plumbing{},
 		links:     map[string]link{},
 		chains:    map[chainRef][]string{},
 		slotLines: map[domain.SlotID]map[chainRef][]string{},
@@ -335,7 +337,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	for _, p := range want.slots {
 		if p.Allocation.IsSmartDNS() {
-			spec.bridges[p.Slot] = p
+			spec.bridges[smartBridgeKey{p.Slot, p.bridge.Bridge}] = p
 			spec.checkIPs = spec.checkIPs || p.ips
 			spec.probeIPv6NAT = spec.probeIPv6NAT || p.domains && p.Allocation.Ingress.Allow == ""
 			want.guardDNS = want.guardDNS || p.domains && !p.omitDNS
@@ -354,7 +356,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		return spec
 	}
 	desired := slices.SortedFunc(slices.Values(want.slots), func(a, b plumbing) int {
-		return cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal)
+		return cmp.Or(cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal), strings.Compare(a.bridge.Bridge, b.bridge.Bridge))
 	})
 	for _, ref := range ownedChains {
 		if ref.table != "nat" && ref != filterForward6 && (len(spec.bridges) == 0 || len(desired) > len(spec.bridges)) {
@@ -381,23 +383,36 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	}
 	for _, p := range desired {
 		a := p.Allocation
-		if a.IsSmartDNS() || a.IsHost() {
-			if a.IsSmartDNS() {
-				lines := smartDNSLines(a, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, smartMark, ipSetName(p.ipMatcher))
-				if p.fence {
-					lines = map[chainRef][]string{manglePrerouting: smartFence(a.Ingress, want.lan)}
-				} else if smartTPROXY(p.domains && !p.omitDNS, p.ipMatcher) {
-					spec.rules = append(spec.rules, smartDNSMarkRule(a.Ingress.Interface))
-					spec.routes = []string{localRoute}
-				}
-				if p.nonDirect && a.Ingress.Allow == "" {
-					lines[filterForward6] = rejectWAN6(a.Ingress.Interface)
-				}
-				spec.slotLines[p.Slot] = lines
-			} else {
-				spec.host, spec.hostUp = p.Slot, p.Open
-				spec.slotLines[p.Slot] = hostLines(a, mark, owners)
+		if a.IsSmartDNS() {
+			name := p.bridge.Bridge
+			lines := smartDNSLines(a, p.bridge, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, smartMark, ipSetName(p.ipMatcher))
+			if p.fence {
+				lines = map[chainRef][]string{manglePrerouting: smartFence(name, a.Ingress, want.lan)}
+			} else if smartTPROXY(p.domains && !p.omitDNS, p.ipMatcher) {
+				spec.rules = append(spec.rules, smartDNSMarkRule(name))
+				spec.routes = []string{localRoute}
 			}
+			if p.nonDirect && a.Ingress.Allow == "" {
+				lines[filterForward6] = rejectWAN6(name)
+			}
+			p.runs = lines
+			spec.bridges[smartBridgeKey{p.Slot, name}] = p
+			if spec.slotLines[p.Slot] == nil {
+				spec.slotLines[p.Slot] = map[chainRef][]string{}
+			}
+			for ref, run := range lines {
+				// Every active bridge verifies this rule, but the mark is slot-wide.
+				if ref == rawOutput && len(spec.slotLines[p.Slot][ref]) > 0 {
+					continue
+				}
+				spec.slotLines[p.Slot][ref] = append(spec.slotLines[p.Slot][ref], run...)
+				spec.chains[ref] = append(spec.chains[ref], run...)
+			}
+			continue
+		}
+		if a.IsHost() {
+			spec.host, spec.hostUp = p.Slot, p.Open
+			spec.slotLines[p.Slot] = hostLines(a, mark, owners)
 			for ref, l := range spec.slotLines[p.Slot] {
 				spec.chains[ref] = append(spec.chains[ref], l...)
 			}
@@ -754,7 +769,7 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 	fenced := map[string]bool{}
 	for _, p := range want.bridges {
 		if p.fence {
-			fenced[p.Allocation.Ingress.Interface] = true
+			fenced[p.bridge.Bridge] = true
 		}
 	}
 	if len(fenced) == 0 {
@@ -852,9 +867,11 @@ func restorePayload(ref chainRef, lines []string, wanted, exists bool, jumps int
 // configured, every shared jump, rule, and route is in place, and its own rules
 // sit in our chains as one contiguous run. A gate opens only when ready.
 func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
-	if p, smart := want.bridges[slot]; smart {
-		return !p.fence && !p.omitDNS && (!p.ips || p.ipMatcher != nil && have.hasIPSet(p.ipMatcher)) &&
-			have.smartRouting(p.Allocation, p.domains, p.ipMatcher) && holdsRuns(want, have, slot)
+	for key, p := range want.bridges {
+		if key.slot == slot && !p.fence && !p.omitDNS && (!p.ips || p.ipMatcher != nil && have.hasIPSet(p.ipMatcher)) &&
+			have.smartRouting(key.bridge, p.domains, p.ipMatcher) && runsInPlace(p.runs, have) {
+			return true
+		}
 	}
 	if slot != "" && slot == want.host {
 		return slices.Contains(have.rules, markRule()) && slices.Contains(have.routes, localRoute) && holdsRuns(want, have, slot)

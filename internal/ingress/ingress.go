@@ -1,5 +1,5 @@
 // Package ingress serves a mixed HTTP and SOCKS5 proxy, a fixed-target TCP/UDP
-// forward, or a transparent Smart DNS TCP/UDP relay on one LAN bridge address.
+// forward, or a transparent Smart DNS TCP/UDP relay on selected LAN bridges.
 // Every upstream connection goes through the dialer the listener is given.
 // Nothing here logs, and credentials are held only in memory.
 package ingress
@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,16 +76,13 @@ type Listener struct {
 	dial   Dial
 	user   []byte
 	pass   []byte
-	link   link // The interface at Open; Alive fails once it changes.
 	allow  []netip.Prefix
 	target string // A forward's host:port.
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	tcp    net.Listener
-	udp    *net.UDPConn
-	sem    chan struct{}
-	flows  *udpTable // A UDP forward's per-peer flows.
+	bindMu  sync.Mutex // Serializes Sync, Status and shutdown, outside mu.
+	bridges map[string]*bridgeBind
+	sem     chan struct{}
+	flows   *udpTable // A UDP forward's per-peer flows.
 
 	udpFlows  atomic.Int64 // Live UDP flows, forward peers and SOCKS targets alike.
 	udpQueued atomic.Int64 // Bytes of datagrams queued for upstream.
@@ -93,75 +91,228 @@ type Listener struct {
 	closed bool
 	open   map[io.Closer]*session
 	wg     sync.WaitGroup
-	failed atomic.Pointer[error]
 	once   sync.Once
 }
 
-// Open binds the slot's socket on its LAN bridge and starts serving. A missing
-// bridge or address fails with ErrInterfaceDown; a taken port wraps the bind
-// error, so errors.Is(err, syscall.EADDRINUSE) holds.
-func (e *FlowEvents) Open(slot domain.SlotID, in domain.Ingress, password domain.Secret, dial Dial) (*Listener, error) {
-	return e.open(slot, in, password, dial, system)
+// BridgeConfig is a bridge's live IPv4 snapshot. No addresses means unavailable.
+type BridgeConfig struct {
+	Name      string
+	Addresses []netip.Addr
+	Prefixes  []netip.Prefix
 }
 
-func (e *FlowEvents) open(slot domain.SlotID, in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listener, error) {
+func (b BridgeConfig) valid() bool {
+	for _, ip := range b.Addresses {
+		if !ip.Is4() || !ip.IsGlobalUnicast() {
+			return false
+		}
+	}
+	for _, p := range b.Prefixes {
+		if !p.IsValid() || !p.Addr().Is4() || p.Masked() != p {
+			return false
+		}
+	}
+	return true
+}
+
+type BridgeStatus struct {
+	Bridge    string
+	Addresses []netip.Addr
+	Bound     bool
+	Err       error
+}
+
+type bridgeBind struct {
+	name      string
+	addresses []netip.Addr
+	link      link
+	networks  atomic.Pointer[[]netip.Prefix]
+	ctx       context.Context
+	cancel    context.CancelFunc
+	tcp       net.Listener
+	udp       *net.UDPConn
+	failed    atomic.Pointer[error]
+}
+
+func (b *bridgeBind) stop() {
+	b.cancel()
+	if b.tcp != nil {
+		b.tcp.Close()
+	}
+	if b.udp != nil {
+		b.udp.Close()
+	}
+}
+
+func (b *bridgeBind) err() error {
+	if err := b.failed.Load(); err != nil {
+		return *err
+	}
+	return nil
+}
+
+func (b *bridgeBind) health(h host) error {
+	if err := b.err(); err != nil {
+		return err
+	}
+	if b.ctx.Err() != nil {
+		return net.ErrClosed
+	}
+	ln, err := h.lookup(b.name)
+	if err != nil {
+		return err
+	}
+	if ln != b.link {
+		return ErrInterfaceDown
+	}
+	return nil
+}
+
+// Open starts one slot. Each bridge reports its own bind result, including
+// failures that a later Sync can recover without disturbing its siblings.
+func (e *FlowEvents) Open(slot domain.SlotID, in domain.Ingress, bridges []BridgeConfig, password domain.Secret, dial Dial) (*Listener, []BridgeStatus, error) {
+	return e.open(slot, in, bridges, password, dial, system)
+}
+
+func (e *FlowEvents) open(slot domain.SlotID, in domain.Ingress, bridges []BridgeConfig, password domain.Secret, dial Dial, h host) (*Listener, []BridgeStatus, error) {
 	if h.strict {
 		if err := in.Validate(); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+			return nil, nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 		}
-	}
-	l := &Listener{slot: slot, events: e, in: in, h: h, dial: dial, open: map[io.Closer]*session{}, sem: make(chan struct{}, h.lim.conns)}
-	if err := l.configure(password); err != nil {
-		return nil, err
-	}
-	ln, err := h.lookup(in.Interface, in.Address)
-	if err != nil {
-		return nil, err
-	}
-	l.link = ln
-	if l.allow == nil {
-		l.allow = []netip.Prefix{ln.prefix.Masked()}
-	}
-	l.ctx, l.cancel = context.WithCancel(context.Background())
-	tcp := in.Kind == domain.IngressProxy || in.Network != "udp"
-	udp := in.Kind == domain.IngressForward && in.Network != "tcp"
-	port := in.Port
-	if tcp {
-		if l.tcp, err = h.listenTCP(in.Interface, netip.AddrPortFrom(in.Address, port)); err != nil {
-			l.cancel()
-			return nil, err
+		if (in.Password == "") != password.IsZero() {
+			return nil, nil, fmt.Errorf("%w: proxy credentials", ErrInvalid)
 		}
-		port = uint16(l.tcp.Addr().(*net.TCPAddr).Port)
-	}
-	if udp {
-		if l.udp, err = h.listenUDP(in.Interface, netip.AddrPortFrom(in.Address, port)); err != nil {
-			l.cancel()
-			if l.tcp != nil {
-				l.tcp.Close()
+		names := in.BridgeList()
+		configs := make([]BridgeConfig, len(names))
+		for _, b := range bridges {
+			i, ok := slices.BinarySearch(names, b.Name)
+			if !ok || configs[i].Name != "" || !b.valid() {
+				return nil, nil, fmt.Errorf("%w: invalid bridge %q", ErrInvalid, b.Name)
 			}
-			return nil, err
+			configs[i] = b
 		}
-		l.flows = &udpTable{l: l, max: h.lim.udpPeers, flows: map[string]*udpFlow{}, deliver: func(f *udpFlow, b []byte) {
-			l.udp.WriteToUDPAddrPort(b, f.peer)
-		}}
+		for i, name := range names {
+			configs[i].Name = name
+		}
+		bridges = configs
 	}
-	if l.tcp != nil {
+	l := &Listener{slot: slot, events: e, in: in, h: h, dial: dial, open: map[io.Closer]*session{}, sem: make(chan struct{}, h.lim.conns), bridges: map[string]*bridgeBind{}}
+	if err := l.configure(password); err != nil {
+		return nil, nil, err
+	}
+	if in.Kind == domain.IngressForward && in.Network != "tcp" {
+		l.flows = &udpTable{l: l, max: h.lim.udpPeers, flows: map[udpKey]*udpFlow{}, deliver: deliverForward}
+	}
+	return l, l.Sync(bridges), nil
+}
+
+// Sync also retires every session owned by a removed or replaced socket.
+// A prefix change alone affects admission and keeps established sessions.
+func (l *Listener) Sync(bridges []BridgeConfig) []BridgeStatus {
+	l.bindMu.Lock()
+	defer l.bindMu.Unlock()
+	if l.closed || l.in.Kind == domain.IngressSmartDNS {
+		return l.status()
+	}
+	desired := make(map[string]BridgeConfig, len(bridges))
+	for _, cfg := range bridges {
+		if l.in.HasBridge(cfg.Name) {
+			desired[cfg.Name] = cfg
+		}
+	}
+	for name, b := range l.bridges {
+		cfg, ok := desired[name]
+		if !ok || len(cfg.Addresses) == 0 || l.h.strict && !cfg.valid() || b.health(l.h) != nil {
+			b.stop()
+			l.closeSessions(netip.Addr{}, b)
+			delete(l.bridges, name)
+		}
+	}
+	for name, cfg := range desired {
+		b, bound := l.bridges[name]
+		if !bound {
+			b = &bridgeBind{name: name}
+			b.ctx, b.cancel = context.WithCancel(context.Background())
+			l.bridges[name] = b
+		}
+		b.addresses = slices.Clone(cfg.Addresses)
+		allow := l.allow
+		if allow == nil {
+			allow = slices.Clone(cfg.Prefixes)
+		}
+		b.networks.Store(&allow)
+		if bound {
+			continue
+		}
+		if err := l.bind(b, cfg); err != nil {
+			b.failed.Store(&err)
+			b.stop()
+		}
+	}
+	return l.status()
+}
+
+func (l *Listener) bind(b *bridgeBind, cfg BridgeConfig) error {
+	if l.h.strict && !cfg.valid() {
+		return ErrInvalid
+	}
+	if len(b.addresses) == 0 {
+		return ErrInterfaceDown
+	}
+	var err error
+	if b.link, err = l.h.lookup(b.name); err != nil {
+		return err
+	}
+	at := netip.AddrPortFrom(l.h.address, l.in.Port)
+	if l.in.Network != "udp" {
+		if b.tcp, err = l.h.listenTCP(b.name, at); err != nil {
+			return err
+		}
+		at = b.tcp.Addr().(*net.TCPAddr).AddrPort()
+	}
+	if l.flows != nil {
+		if b.udp, err = l.h.listenUDP(b.name, at); err != nil {
+			return err
+		}
+	}
+	if b.tcp != nil {
 		serve := l.serveProxy
-		if in.Kind == domain.IngressForward {
+		if l.in.Kind == domain.IngressForward {
 			serve = l.serveForward
 		}
-		l.spawn(func() { l.acceptLoop(serve) })
+		l.spawn(func() { l.acceptLoop(b, serve) })
 	}
-	if l.udp != nil {
-		l.spawn(l.forwardUDP)
+	if b.udp != nil {
+		l.spawn(func() { l.forwardUDP(b) })
 	}
-	return l, nil
+	return nil
+}
+
+// Status returns the last Sync's bind results and any subsequent socket
+// failures. Alive additionally checks the live link and index.
+func (l *Listener) Status() []BridgeStatus {
+	l.bindMu.Lock()
+	defer l.bindMu.Unlock()
+	return l.status()
+}
+
+func (l *Listener) status() []BridgeStatus {
+	out := make([]BridgeStatus, 0, len(l.bridges))
+	for _, b := range l.bridges {
+		err := b.err()
+		if err == nil && l.closed {
+			err = net.ErrClosed
+		}
+		out = append(out, BridgeStatus{Bridge: b.name, Addresses: slices.Clone(b.addresses), Bound: err == nil, Err: err})
+	}
+	slices.SortFunc(out, func(a, b BridgeStatus) int { return strings.Compare(a.Bridge, b.Bridge) })
+	return out
 }
 
 func (l *Listener) configure(password domain.Secret) error {
 	in := l.in
-	if l.dial == nil || in.Interface == "" || !in.Address.Is4() || (in.Port == 0 && !l.h.anyPort) {
-		return fmt.Errorf("%w: needs a dial, an interface, an IPv4 address and a port", ErrInvalid)
+	if l.dial == nil || in.Interfaces == "" || (in.Port == 0 && !l.h.anyPort) {
+		return fmt.Errorf("%w: needs a dial, networks and a port", ErrInvalid)
 	}
 	var err error
 	if l.allow, err = allowedNetworks(in.Allow); err != nil {
@@ -195,18 +346,16 @@ func (l *Listener) configure(password domain.Secret) error {
 // and waits a bounded time for handlers to return. It is idempotent.
 func (l *Listener) Close() error {
 	l.once.Do(func() {
+		l.bindMu.Lock()
 		l.mu.Lock()
 		l.closed = true
 		open := l.open
 		l.open = nil
 		l.mu.Unlock()
-		l.cancel()
-		if l.tcp != nil {
-			l.tcp.Close()
+		for _, b := range l.bridges {
+			b.stop()
 		}
-		if l.udp != nil {
-			l.udp.Close()
-		}
+		l.bindMu.Unlock()
 		for c := range open {
 			c.Close()
 		}
@@ -222,25 +371,20 @@ func (l *Listener) Close() error {
 	return nil
 }
 
-// Err reports the first terminal socket error, or nil on a normal close.
-func (l *Listener) Err() error {
-	if err := l.failed.Load(); err != nil {
-		return *err
-	}
-	return nil
-}
-
-// Alive reports whether the listener is serving and its bridge still holds the
-// address with the network it had at Open.
+// Alive requires every configured bridge to be healthy. Status distinguishes
+// partial service from a slot with no working sockets.
 func (l *Listener) Alive() bool {
-	l.mu.Lock()
-	closed := l.closed
-	l.mu.Unlock()
-	if closed || l.Err() != nil {
+	l.bindMu.Lock()
+	defer l.bindMu.Unlock()
+	if l.closed || len(l.bridges) == 0 {
 		return false
 	}
-	ln, err := l.h.lookup(l.in.Interface, l.in.Address)
-	return err == nil && ln == l.link
+	for _, b := range l.bridges {
+		if b.health(l.h) != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // takeFlow reserves a place for one UDP flow under the listener-wide bound.
@@ -270,15 +414,16 @@ func (l *Listener) spawn(f func()) bool {
 // One accepted connection owns all its dials, including every target of a
 // SOCKS UDP association. Each UDP forward peer or transparent UDP tuple owns a session.
 type session struct {
+	bridge  *bridgeBind
 	peer    netip.Addr
 	control io.Closer
 	ctx     context.Context
 	cancel  context.CancelFunc
 }
 
-func (l *Listener) newSession(peer netip.Addr, control io.Closer) *session {
-	ctx, cancel := context.WithCancel(l.ctx)
-	return &session{peer: peer.Unmap(), control: control, ctx: ctx, cancel: cancel}
+func (b *bridgeBind) newSession(peer netip.Addr, control io.Closer) *session {
+	ctx, cancel := context.WithCancel(b.ctx)
+	return &session{bridge: b, peer: peer.Unmap(), control: control, ctx: ctx, cancel: cancel}
 }
 
 // CloseClient ends just this peer's sessions, keeping both listeners bound.
@@ -286,14 +431,14 @@ func (l *Listener) CloseClient(ip netip.Addr) int {
 	if !ip.IsValid() {
 		return 0
 	}
-	return l.closeSessions(ip.Unmap())
+	return l.closeSessions(ip.Unmap(), nil)
 }
 
 // CloseSessions ends every current session. Count each accepted TCP
 // connection (including a SOCKS association) and each UDP peer or transparent tuple once.
-func (l *Listener) CloseSessions() int { return l.closeSessions(netip.Addr{}) }
+func (l *Listener) CloseSessions() int { return l.closeSessions(netip.Addr{}, nil) }
 
-func (l *Listener) closeSessions(ip netip.Addr) int {
+func (l *Listener) closeSessions(ip netip.Addr, bridge *bridgeBind) int {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -302,7 +447,7 @@ func (l *Listener) closeSessions(ip netip.Addr) int {
 	var closing []io.Closer
 	n := 0
 	for c, s := range l.open {
-		if ip.IsValid() && s.peer != ip {
+		if ip.IsValid() && s.peer != ip || bridge != nil && s.bridge != bridge {
 			continue
 		}
 		delete(l.open, c)
@@ -314,7 +459,7 @@ func (l *Listener) closeSessions(ip netip.Addr) int {
 	}
 	if l.flows != nil {
 		for key, f := range l.flows.flows {
-			if !ip.IsValid() || f.owner.peer == ip {
+			if (!ip.IsValid() || f.owner.peer == ip) && (bridge == nil || f.owner.bridge == bridge) {
 				l.flows.removeLocked(key, f)
 				n++
 			}
@@ -404,7 +549,7 @@ func allowedNetworks(allow string) ([]netip.Prefix, error) {
 	return networks, nil
 }
 
-func (l *Listener) permitIP(ip netip.Addr) bool { return permits(l.allow, ip) }
+func (b *bridgeBind) permitIP(ip netip.Addr) bool { return permits(*b.networks.Load(), ip) }
 
 func permits(allow []netip.Prefix, ip netip.Addr) bool {
 	ip = ip.Unmap()
@@ -419,22 +564,22 @@ func permits(allow []netip.Prefix, ip netip.Addr) bool {
 	return false
 }
 
-func (l *Listener) acceptLoop(serve func(net.Conn)) {
+func (l *Listener) acceptLoop(b *bridgeBind, serve func(net.Conn)) {
 	for {
-		c, err := l.tcp.Accept()
+		c, err := b.tcp.Accept()
 		if err != nil {
-			if l.ctx.Err() != nil {
+			if b.ctx.Err() != nil {
 				return
 			}
 			if transient(err) {
 				select {
-				case <-l.ctx.Done():
+				case <-b.ctx.Done():
 					return
 				case <-time.After(50 * time.Millisecond):
 				}
 				continue
 			}
-			l.failed.CompareAndSwap(nil, &err)
+			b.failed.CompareAndSwap(nil, &err)
 			return
 		}
 		// The source is checked before a byte of any protocol is read.
@@ -443,7 +588,7 @@ func (l *Listener) acceptLoop(serve func(net.Conn)) {
 			// Smart DNS checks the peer against the same snapshot as the
 			// hostname. Reset every refusal, including a full gateway budget.
 			c.(*net.TCPConn).SetLinger(0)
-		} else if !l.permitIP(peer) {
+		} else if !b.permitIP(peer) {
 			c.Close()
 			continue
 		}
@@ -453,7 +598,7 @@ func (l *Listener) acceptLoop(serve func(net.Conn)) {
 			c.Close()
 			continue
 		}
-		if !l.track(c, l.newSession(peer, c)) {
+		if !l.track(c, b.newSession(peer, c)) {
 			<-l.sem
 			continue
 		}

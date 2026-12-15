@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ type SmartDNSPolicy struct {
 	Match      func(hostname string) (rule domain.RuleID, ok bool)
 	MatchIP    func(netip.Addr) (rule domain.RuleID, blocked, ok bool)
 	Allow      string
+	Prefixes   []netip.Prefix
 	ProxyReady bool
 }
 
@@ -60,6 +62,7 @@ var smartUDPBudget = make(chan struct{}, 1024)
 // get an immediate reset for destinations that cannot be served.
 type SmartDNSListener struct {
 	*Listener
+	*bridgeBind
 	opts     SmartDNSOptions
 	policy   atomic.Pointer[smartDNSAdmission]
 	sessions map[smartUDPKey]*smartUDPFlow // Guarded by the listener lock.
@@ -73,7 +76,7 @@ func validFlowMark(mark uint32) bool { return mark != 0 && mark != 0x169 && mark
 
 // OpenSmartDNS listens on the bridge's TPROXY port. Admissions fail closed
 // until SetPolicy publishes a ready policy.
-func (e *FlowEvents) OpenSmartDNS(slot domain.SlotID, a domain.Allocation, opts SmartDNSOptions) (*SmartDNSListener, error) {
+func (e *FlowEvents) OpenSmartDNS(slot domain.SlotID, a domain.Allocation, bridge BridgeConfig, opts SmartDNSOptions) (*SmartDNSListener, error) {
 	if err := a.Ingress.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -81,35 +84,38 @@ func (e *FlowEvents) OpenSmartDNS(slot domain.SlotID, a domain.Allocation, opts 
 	h.control = func(iface string) func(string, string, syscall.RawConn) error {
 		return bindTransparent(iface, opts.Mark)
 	}
-	return e.openSmartDNS(slot, a, opts, h)
+	return e.openSmartDNS(slot, a, bridge, opts, h)
 }
 
-func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, opts SmartDNSOptions, h host) (*SmartDNSListener, error) {
-	if !a.IsSmartDNS() || a.TPROXYPort == 0 && !h.anyPort || opts.Dial == nil || !validFlowMark(opts.Mark) {
+func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, bridge BridgeConfig, opts SmartDNSOptions, h host) (*SmartDNSListener, error) {
+	if !a.IsSmartDNS() || !a.Ingress.HasBridge(bridge.Name) || h.strict && !bridge.valid() || a.TPROXYPort == 0 && !h.anyPort || opts.Dial == nil || !validFlowMark(opts.Mark) {
 		return nil, fmt.Errorf("%w: Smart DNS needs a bridge, TPROXY port, dial and distinct flow mark", ErrInvalid)
 	}
 	in := a.Ingress
-	link, err := h.lookup(in.Interface, in.Address)
+	if len(bridge.Addresses) == 0 {
+		return nil, ErrInterfaceDown
+	}
+	link, err := h.lookup(bridge.Name)
 	if err != nil {
 		return nil, err
 	}
-	tcp, err := h.listenTCP(in.Interface, netip.AddrPortFrom(in.Address, a.TPROXYPort))
+	tcp, err := h.listenTCP(bridge.Name, netip.AddrPortFrom(h.address, a.TPROXYPort))
 	if err != nil {
 		return nil, err
 	}
 	at := tcp.Addr().(*net.TCPAddr).AddrPort()
-	udp, err := h.listenUDP(in.Interface, at)
+	udp, err := h.listenUDP(bridge.Name, at)
 	if err != nil {
 		tcp.Close()
 		return nil, err
 	}
 	var reply replySender
 	if h.reply != nil { // TCP-only test hosts have no transparent UDP path.
-		reply, err = h.reply(in.Interface, link.index, opts.Mark)
+		reply, err = h.reply(bridge.Name, link.index, opts.Mark)
 		if err != nil {
 			udp.Close()
 			tcp.Close()
-			return nil, fmt.Errorf("ingress: UDP replies on %s: %w", in.Interface, err)
+			return nil, fmt.Errorf("ingress: UDP replies on %s: %w", bridge.Name, err)
 		}
 	}
 	if opts.IsFakeIP == nil {
@@ -127,16 +133,19 @@ func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, opts 
 	if h.lim.smartActive == 0 {
 		h.lim.smartActive = defaultLimits.smartActive
 	}
-	l := &Listener{slot: slot, events: e, in: in, link: link, h: h, tcp: tcp, udp: udp,
+	b := &bridgeBind{name: bridge.Name, addresses: slices.Clone(bridge.Addresses), link: link, tcp: tcp, udp: udp}
+	b.ctx, b.cancel = context.WithCancel(context.Background())
+	l := &Listener{slot: slot, events: e, in: in, h: h, bridges: map[string]*bridgeBind{bridge.Name: b},
 		open: map[io.Closer]*session{}, sem: opts.GlobalConnLimit}
-	l.ctx, l.cancel = context.WithCancel(context.Background())
-	s := &SmartDNSListener{Listener: l, opts: opts, sessions: make(map[smartUDPKey]*smartUDPFlow), reply: reply}
+	s := &SmartDNSListener{Listener: l, bridgeBind: b, opts: opts, sessions: make(map[smartUDPKey]*smartUDPFlow), reply: reply}
 	if reply != nil {
 		l.spawn(s.receiveUDP)
 	}
-	l.spawn(func() { l.acceptLoop(s.serve) })
+	l.spawn(func() { l.acceptLoop(b, s.serve) })
 	return s, nil
 }
+
+func (l *SmartDNSListener) Err() error { return l.bridgeBind.err() }
 
 // SetPolicy replaces the matcher, client filter and readiness together.
 // A malformed filter stops new admissions without dropping existing flows.
@@ -147,7 +156,7 @@ func (l *SmartDNSListener) SetPolicy(p SmartDNSPolicy) error {
 		return err
 	}
 	if networks == nil {
-		networks = []netip.Prefix{l.link.prefix.Masked()}
+		networks = slices.Clone(p.Prefixes)
 	}
 	l.policy.Store(&smartDNSAdmission{p, networks})
 	return nil

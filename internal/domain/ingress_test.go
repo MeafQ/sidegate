@@ -2,13 +2,13 @@ package domain
 
 import (
 	"errors"
-	"net/netip"
+	"fmt"
 	"strings"
 	"testing"
 )
 
 func TestListenerAllocationIsIndependentOfClientsAndReservesEachProtocol(t *testing.T) {
-	in := Ingress{Kind: IngressForward, Interface: "br20", Address: netip.MustParseAddr("192.168.1.1"), Port: 3000, Target: "game.example", TargetPort: 53, Network: "tcp"}
+	in := Ingress{Kind: IngressForward, Interfaces: "br20", Port: 3000, Target: "game.example", TargetPort: 53, Network: "tcp"}
 	taken := []Allocation{HostAllocation()}
 	for i := uint8(1); i < HostOrdinal; i++ {
 		taken = append(taken, Allocation{Ordinal: i})
@@ -42,7 +42,7 @@ func TestListenerAllocationIsIndependentOfClientsAndReservesEachProtocol(t *test
 }
 
 func TestSmartDNSIngress(t *testing.T) {
-	base := Ingress{Kind: IngressSmartDNS, Interface: "br20", Address: netip.MustParseAddr("192.168.1.1")}
+	base := Ingress{Kind: IngressSmartDNS, Interfaces: "br20"}
 	if base.Kind.String() != "smartDns" {
 		t.Fatal(base.Kind.String())
 	}
@@ -54,10 +54,7 @@ func TestSmartDNSIngress(t *testing.T) {
 		}
 	}
 	for _, change := range []func(*Ingress){
-		func(in *Ingress) { in.Interface = "eth0" },
-		func(in *Ingress) { in.Address = netip.Addr{} },
-		func(in *Ingress) { in.Address = netip.MustParseAddr("2001:db8::1") },
-		func(in *Ingress) { in.Address = netip.MustParseAddr("127.0.0.1") },
+		func(in *Ingress) { in.Interfaces = "eth0" },
 		func(in *Ingress) { in.Allow = "192.168.1.23/24" },
 		func(in *Ingress) { in.Allow = "192.168.1.0/24,::/0" },
 		func(in *Ingress) { in.Allow = strings.Repeat("10.0.0.0/8,", 64) + "10.0.0.0/8" },
@@ -84,19 +81,19 @@ func TestSmartDNSIngress(t *testing.T) {
 }
 
 func TestSmartDNSReservesBridgeAndSharesLANOrdinals(t *testing.T) {
-	in := Ingress{Kind: IngressSmartDNS, Interface: "br10", Address: netip.MustParseAddr("192.168.1.1")}
+	in := Ingress{Kind: IngressSmartDNS, Interfaces: "br10"}
 	a, err := AllocateSmartDNS(nil, in, 0)
 	if err != nil || !a.IsSmartDNS() || a.IsListener() || a.IsHost() || a.IsVPNClient() ||
 		a.Ordinal != 10 || a.DNSPort != 53110 || a.TPROXYPort != 53210 || a.Ingress != in {
 		t.Fatalf("first allocation: %+v, %v", a, err)
 	}
 	taken := []Allocation{a}
-	in.Address = netip.MustParseAddr("192.168.2.1")
+	in.Interfaces = "br0,br10,br20"
 	if _, err := AllocateSmartDNS(taken, in, 0); !errors.Is(err, ErrBridgeBusy) {
-		t.Fatalf("same bridge with another address: %v", err)
+		t.Fatalf("overlapping bridges: %v", err)
 	}
-	in.Interface = "br11"
-	lan, err := AllocateListener(Ingress{Kind: IngressProxy, Interface: in.Interface, Address: in.Address, Port: 1080}, taken, 0)
+	in.Interfaces = "br11"
+	lan, err := AllocateListener(Ingress{Kind: IngressProxy, Interfaces: in.Interfaces, Port: 1080}, taken, 0)
 	if err != nil || lan.Ordinal != 11 || lan.IsSmartDNS() {
 		t.Fatalf("listener after Smart DNS: %+v, %v", lan, err)
 	}
@@ -115,14 +112,14 @@ func TestSmartDNSReservesBridgeAndSharesLANOrdinals(t *testing.T) {
 }
 
 func TestSmartDNSAndListenerPortConflictsAreSymmetric(t *testing.T) {
-	in := Ingress{Kind: IngressSmartDNS, Interface: "br1", Address: netip.MustParseAddr("192.168.1.1")}
+	in := Ingress{Kind: IngressSmartDNS, Interfaces: "br1"}
 	dns, err := AllocateSmartDNS(nil, in, 12)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, listener := range []Ingress{
-		{Kind: IngressProxy, Interface: in.Interface, Address: in.Address},
-		{Kind: IngressForward, Interface: in.Interface, Address: in.Address, Network: "udp", Target: "example.org", TargetPort: 53},
+		{Kind: IngressProxy, Interfaces: in.Interfaces},
+		{Kind: IngressForward, Interfaces: in.Interfaces, Network: "udp", Target: "example.org", TargetPort: 53},
 	} {
 		listener.Port = SmartDNSRejectUDPPort
 		if _, err := AllocateListener(listener, nil, 0); !errors.Is(err, ErrListenerBusy) {
@@ -137,24 +134,23 @@ func TestSmartDNSAndListenerPortConflictsAreSymmetric(t *testing.T) {
 			if _, err := AllocateSmartDNS([]Allocation{other}, in, dns.Ordinal); !errors.Is(err, ErrListenerBusy) {
 				t.Errorf("Smart DNS over %s on %d: %v", listener.Kind, port, err)
 			}
-			other.Ingress.Interface = "br2"
-			other.Ingress.Address = netip.MustParseAddr("192.168.2.1")
+			other.Ingress.Interfaces = "br2"
 			wantBusy := port == SmartDNSRejectUDPPort
 			if _, err := AllocateListener(other.Ingress, []Allocation{dns}, 0); (err != nil) != wantBusy {
-				t.Errorf("other listener address on %d: %v", port, err)
+				t.Errorf("other listener bridge on %d: %v", port, err)
 			}
 			if _, err := AllocateSmartDNS([]Allocation{other}, in, dns.Ordinal); (err != nil) != wantBusy {
-				t.Errorf("other Smart DNS address on %d: %v", port, err)
+				t.Errorf("other Smart DNS bridge on %d: %v", port, err)
 			}
 		}
 	}
 }
 
 func TestSmartDNSSkipsConflictingDerivedPorts(t *testing.T) {
-	in := Ingress{Kind: IngressSmartDNS, Interface: "br1", Address: netip.MustParseAddr("192.168.1.1")}
+	in := Ingress{Kind: IngressSmartDNS, Interfaces: "br1,br2"}
 	taken := []Allocation{
-		{Ordinal: 12, Ingress: Ingress{Kind: IngressProxy, Interface: "br1", Address: netip.MustParseAddr("192.168.2.1"), Port: SmartDNSPort(10)}},
-		{Ordinal: 13, Ingress: Ingress{Kind: IngressProxy, Interface: "br2", Address: in.Address, Port: SmartDNSTPROXYPort(11)}},
+		{Ordinal: 12, Ingress: Ingress{Kind: IngressProxy, Interfaces: "br1", Port: SmartDNSPort(10)}},
+		{Ordinal: 13, Ingress: Ingress{Kind: IngressProxy, Interfaces: "br2", Port: SmartDNSTPROXYPort(11)}},
 	}
 	for i, listener := range taken {
 		ordinal := uint8(10 + i)
@@ -172,5 +168,54 @@ func TestSmartDNSSkipsConflictingDerivedPorts(t *testing.T) {
 	got, err := AllocateSmartDNS(taken, in, 0)
 	if err != nil || got.Ordinal != 14 || got.DNSPort != SmartDNSPort(14) || got.TPROXYPort != SmartDNSTPROXYPort(14) {
 		t.Fatalf("automatic allocation: %+v, %v", got, err)
+	}
+}
+
+func TestBridgeSelection(t *testing.T) {
+	names := []string{"br2", "br0", "br10"}
+	got, err := NormalizeBridges(names)
+	if err != nil || got != "br0,br10,br2" || names[0] != "br2" {
+		t.Fatal(got, err, names)
+	}
+	in := Ingress{Kind: IngressSmartDNS, Interfaces: got}
+	if err := in.Validate(); err != nil || !in.HasBridge("br10") || in.HasBridge("br1") || len(in.BridgeList()) != 3 {
+		t.Fatal(in, err)
+	}
+	if _, ok := in.SingleBridge(); ok || (Ingress{}).HasBridge("") || len((Ingress{}).BridgeList()) != 0 {
+		t.Fatal("wrong single or empty bridge selection")
+	}
+	in.Allow = "10.0.0.0/8"
+	if err := in.Validate(); err == nil || !strings.Contains(err.Error(), "single network") {
+		t.Fatal(err)
+	}
+	in.Kind, in.Port = IngressProxy, SmartDNSRejectUDPPort
+	if err := in.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	in.Kind, in.Network, in.Target, in.TargetPort = IngressForward, "tcp", "svc.example", 80
+	if err := in.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	in.Port = 1080
+	other := Ingress{Kind: IngressProxy, Interfaces: "br1,br2", Port: 1080}
+	if _, err := AllocateListener(in, []Allocation{{Ingress: other}}, 0); !errors.Is(err, ErrListenerBusy) {
+		t.Fatal(err)
+	}
+	other.Interfaces = "br1"
+	if _, err := AllocateListener(in, []Allocation{{Ingress: other}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	var max []string
+	for i := range 65 {
+		max = append(max, fmt.Sprintf("br%02d", i))
+	}
+	if _, err := NormalizeBridges(max[:64]); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "br1,br0", "br2,br2", ",br0", "br1,", "br1, br2", "br1,wan0", strings.Join(max, ",")} {
+		in.Interfaces = bad
+		if in.Validate() == nil {
+			t.Errorf("accepted %q", bad)
+		}
 	}
 }

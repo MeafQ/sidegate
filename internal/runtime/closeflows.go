@@ -93,7 +93,7 @@ func (w *Worker) closeSlotFlows(ctx context.Context, slot domain.SlotID, clientI
 		w.gates.mu.Lock()
 		l := w.gates.listeners[gateName(a)]
 		w.gates.mu.Unlock()
-		if target.closed() || l.slot != slot || l.l == nil || !l.l.Alive() {
+		if target.closed() || l.slot != slot || l.l == nil {
 			return report, nil
 		}
 		if err := ctx.Err(); err != nil {

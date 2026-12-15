@@ -37,8 +37,8 @@ func (l *smartLab) applyExit(t *testing.T, p *Plan) kernelObs {
 	s := slot.SmartDNS
 	whole := target.Slot.Allocation.Ingress.Allow == ""
 	if slot.Phase != Ready || slot.ErrorCode != "" || !s.DNSReady || !s.ProxyReady || slot.Applied != target.Selection ||
-		s.DNSEnabled != target.hasDomains() || s.IPEnabled != target.ipEnabled() || s.IPv6Redirect != (whole && target.hasDomains()) ||
-		s.IPv6Blocked != (whole && !target.Selection.IsDirect()) {
+		s.DNSEnabled != target.hasDomains() || s.IPEnabled != target.ipEnabled() || s.Bridges[0].IPv6Redirect != (whole && target.hasDomains()) ||
+		s.Bridges[0].IPv6Blocked != (whole && !target.Selection.IsDirect()) {
 		t.Fatalf("generation %d: %+v, status %+v, steps %v", p.generation, slot, s, r.Steps)
 	}
 	for _, rule := range target.Rules {
@@ -208,7 +208,7 @@ func TestSmartDNSUniversalExitsLive(t *testing.T) {
 	inert := func(have kernelObs) {
 		t.Helper()
 		if have.hasSmartDNS(target.Slot.Allocation) || len(have.ipsets) != 0 || slices.Contains(have.rules, smartDNSMarkRule("br20")) ||
-			l.w.dns.bound[target.Slot.ID] != nil || len(have.routes) != 0 {
+			l.w.dns.bound[smartBridgeKey{target.Slot.ID, "br20"}] != nil || len(have.routes) != 0 {
 			t.Fatalf("Direct retained interception: %+v", have)
 		}
 		l.nativeTCP(t, tcp, exitClient)
@@ -334,7 +334,7 @@ func TestSmartDNSUniversalExitsLive(t *testing.T) {
 
 	// Age the probe drain without sleeping. The same live core must retain
 	// only its guarded Direct path and its blackhole.
-	blocked, err := NewPlan(gen+1, []SlotTarget{{Slot: target.Slot, Selection: domain.Blocked(), Rules: []RuleTarget{mirror}}}, nil, nil)
+	blocked, err := NewPlan(gen+1, []SlotTarget{{Slot: target.Slot, Bridges: target.Bridges, Selection: domain.Blocked(), Rules: []RuleTarget{mirror}}}, nil, nil)
 	labCheck(t, err)
 	l.w.drain.step(blocked, time.Now().Add(-2*drainInterval))
 	l.applyExit(t, &blocked)
@@ -346,7 +346,7 @@ func TestSmartDNSUniversalExitsLive(t *testing.T) {
 	l.peer.reset(t, wan4)
 	checkMirror()
 	q = l.redirectedQUIC(t, d.fake(t, "mirror.example"))
-	empty, err := NewPlan(gen+2, []SlotTarget{{Slot: target.Slot, Selection: domain.Direct()}}, nil, nil)
+	empty, err := NewPlan(gen+2, []SlotTarget{{Slot: target.Slot, Bridges: target.Bridges, Selection: domain.Direct()}}, nil, nil)
 	labCheck(t, err)
 	// The lab's read-only service adapter reports a stopped unit after exit.
 	labCheck(t, core.Kill())
@@ -393,8 +393,8 @@ func TestSmartDNSFenceLive(t *testing.T) {
 		slot := r.Slots[0]
 		have := l.observe(t, &p)
 		if slot.ErrorCode != ErrorCodeSmartDNSRouting || slot.SmartDNS.DNSReady || slot.SmartDNS.ProxyReady ||
-			slot.SmartDNS.IPv6Blocked != (allow == "") || len(have.ipsets) != 0 || slices.Contains(have.rules, smartDNSMarkRule("br20")) ||
-			!containsRun(have.chains[manglePrerouting], smartFence(target.Slot.Allocation.Ingress, lanPrefixes(have.addrs))) {
+			slot.SmartDNS.Bridges[0].IPv6Blocked != (allow == "") || len(have.ipsets) != 0 || slices.Contains(have.rules, smartDNSMarkRule("br20")) ||
+			!containsRun(have.chains[manglePrerouting], smartFence("br20", target.Slot.Allocation.Ingress, lanPrefixes(have.addrs))) {
 			t.Fatalf("conflict: %+v, status %+v, kernel %+v", slot, slot.SmartDNS, have)
 		}
 		l.nativeTCP(t, lan, exitClient)

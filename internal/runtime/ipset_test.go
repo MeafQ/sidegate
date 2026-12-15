@@ -73,7 +73,7 @@ func TestIPSetConvergeSwitch(t *testing.T) {
 	k := &kernel{}
 	a := smartTarget(t, "192.168.20.2/32").Slot.Allocation
 	spec := func(m *smartdns.IPMatcher) kernelSpec {
-		return k.render(kernelWant{slots: []plumbing{{Slot: "dns", Allocation: a, ips: true, ipMatcher: m}}})
+		return k.render(kernelWant{slots: []plumbing{{Slot: "dns", bridge: testBinding("br20", "192.168.20.1/24"), Allocation: a, ips: true, ipMatcher: m}}})
 	}
 	old := testIPMatcher(t, "11.0.0.10/32")
 	next := testIPMatcher(t, "11.0.0.20/32")
@@ -128,7 +128,7 @@ Number of entries: 0" ;;
 
 func TestIPSetIncompleteRestoreKeepsOldReferences(t *testing.T) {
 	k := &kernel{}
-	p := plumbing{Slot: "dns", Allocation: smartTarget(t, "").Slot.Allocation, ips: true, ipMatcher: testIPMatcher(t, "11.0.0.10/32")}
+	p := plumbing{Slot: "dns", bridge: testBinding("br20", "192.168.20.1/24"), Allocation: smartTarget(t, "").Slot.Allocation, ips: true, ipMatcher: testIPMatcher(t, "11.0.0.10/32")}
 	have := observed(k.render(kernelWant{slots: []plumbing{p}}))
 	have.ipsets = ipSetHeaders{ipSetName(p.ipMatcher): {9, 1}}
 	p.ipMatcher = testIPMatcher(t, "11.0.0.20/32")
@@ -169,7 +169,10 @@ func TestIPSetConntrackScope(t *testing.T) {
 	})
 	m := testIPMatcher(t, "11.0.0.0/24")
 	for _, allow := range []string{"", "192.168.20.2/32,192.168.20.4/32"} {
-		match := ipSetClients(n, smartTarget(t, allow).Slot.Allocation.Ingress, m)
+		tgt := smartTarget(t, allow)
+		b := tgt.Bridges[0]
+		b.Prefixes = append(b.Prefixes, netip.MustParsePrefix("192.168.22.0/24"))
+		match := ipSetClients(n, tgt.Slot.Allocation.Ingress, b, m)
 		for _, tc := range []struct {
 			src, dst string
 			want     bool
@@ -177,6 +180,7 @@ func TestIPSetConntrackScope(t *testing.T) {
 			{"192.168.20.2", "11.0.0.10", true},
 			{"192.168.20.4", "11.0.0.20", true},
 			{"192.168.20.3", "11.0.0.10", allow == ""},
+			{"192.168.22.2", "11.0.0.10", allow == ""},
 			{"192.168.20.2", "11.0.0.1", false},
 			{"192.168.20.2", "11.0.1.10", false},
 			{"192.168.20.1", "11.0.0.10", false},

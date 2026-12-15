@@ -59,6 +59,15 @@ func (f *fakeListener) Alive() bool {
 	return f.closes == 0 && !f.dead
 }
 
+func (f *fakeListener) Status() []ingress.BridgeStatus {
+	return []ingress.BridgeStatus{{Bridge: "br0", Bound: f.Alive()}}
+}
+func (f *fakeListener) Sync([]ingress.BridgeConfig) []ingress.BridgeStatus {
+	f.mu.Lock()
+	f.dead = false
+	f.mu.Unlock()
+	return f.Status()
+}
 func (f *fakeListener) closed() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -67,7 +76,7 @@ func (f *fakeListener) closed() int {
 
 // lanSlot is a LAN proxy on br0 at port, with a password by ref when ref is set.
 func lanSlot(id domain.SlotID, ordinal uint8, port uint16, ref domain.SecretRef) domain.Slot {
-	in := domain.Ingress{Kind: domain.IngressProxy, Interface: "br0", Address: netip.MustParseAddr("192.168.1.1"), Port: port}
+	in := domain.Ingress{Kind: domain.IngressProxy, Interfaces: "br0", Port: port}
 	if ref != "" {
 		in.Username, in.Password = "user", ref
 	}
@@ -75,7 +84,7 @@ func lanSlot(id domain.SlotID, ordinal uint8, port uint16, ref domain.SecretRef)
 }
 
 func lanTarget(slot domain.Slot, selection domain.Selection) SlotTarget {
-	t := SlotTarget{Slot: slot, Selection: selection}
+	t := SlotTarget{Slot: slot, Selection: selection, Bridges: []BridgeBinding{testBinding("br0", "192.168.1.1/24")}}
 	if ref := slot.Allocation.Ingress.Password; ref != "" {
 		t.Password = domain.NewSecret("secret of " + string(ref))
 	}
@@ -112,7 +121,7 @@ func newLANWorker(t *testing.T) *lanWorker {
 		t.Fatal(err)
 	}
 	lw := &lanWorker{Worker: w, bound: map[string][]*fakeListener{}, failing: map[uint16]error{}}
-	w.gates.listen = func(in domain.Ingress, password domain.Secret, slot domain.SlotID) (socketListener, error) {
+	w.gates.listen = func(in domain.Ingress, bridges []ingress.BridgeConfig, password domain.Secret, slot domain.SlotID) (lanListener, error) {
 		if in.Password != "" && password.Reveal() != "secret of "+string(in.Password) {
 			t.Errorf("slot %s bound with the wrong password", slot)
 		}
@@ -176,7 +185,7 @@ func TestALANSlotIsPlannedWithNothingOfAVPNClients(t *testing.T) {
 			*t = lanTarget(lanSlot("lan", domain.FirstListenerOrdinal, 1080, ""), t.Selection)
 			t.Password = domain.NewSecret("stray")
 		},
-		"an ingress that doesn't validate": func(t *SlotTarget) { t.Slot.Allocation.Ingress.Interface = "eth0" },
+		"an ingress that doesn't validate": func(t *SlotTarget) { t.Slot.Allocation.Ingress.Interfaces = "eth0" },
 	}
 	for name, mutate := range cases {
 		target := ok
@@ -328,8 +337,8 @@ func TestAListenerOpensOnlyWhereItsGateMayAndRebindsADeadOne(t *testing.T) {
 	first.dead = true
 	first.mu.Unlock()
 	lw.opened(t, plan)
-	if second := lw.last(t, "lan", 1080); second == first || first.closed() != 1 || !lw.gates.listening(gateName(slot.Allocation)) {
-		t.Error("a dead listener wasn't closed and bound again")
+	if second := lw.last(t, "lan", 1080); second != first || first.closed() != 0 || !lw.gates.listening(gateName(slot.Allocation)) {
+		t.Error("a dead bridge was not repaired in place")
 	}
 	lw.unbound["lan"] = ErrorCodePortBusy
 	steps, _ := lw.openListeners(context.Background(), plan, func(SlotTarget) bool { return false }, confirmedOn(srv))

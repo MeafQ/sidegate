@@ -20,7 +20,7 @@ import (
 
 func smartTarget(t *testing.T, allow string) SlotTarget {
 	t.Helper()
-	a, err := domain.AllocateSmartDNS(nil, domain.Ingress{Kind: domain.IngressSmartDNS, Interface: "br20", Address: netip.MustParseAddr("192.168.20.1"), Allow: allow}, domain.FirstListenerOrdinal)
+	a, err := domain.AllocateSmartDNS(nil, domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br20", Allow: allow}, domain.FirstListenerOrdinal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func smartTarget(t *testing.T, allow string) SlotTarget {
 	for i := range rules {
 		rules[i].IPs = nil
 	}
-	return SlotTarget{Slot: domain.Slot{ID: "dns", Allocation: a}, Selection: domain.Direct(), Rules: rules}
+	return SlotTarget{Slot: domain.Slot{ID: "dns", Allocation: a}, Bridges: []BridgeBinding{testBinding("br20", "192.168.20.1/24")}, Selection: domain.Direct(), Rules: rules}
 }
 
 func TestSmartDNSPlan(t *testing.T) {
@@ -66,7 +66,8 @@ func TestSmartDNSPlan(t *testing.T) {
 	}
 	for _, port := range []uint16{target.Slot.Allocation.DNSPort, target.Slot.Allocation.TPROXYPort, domain.SmartDNSRejectUDPPort} {
 		lan := lanTarget(lanSlot("proxy", 11, port, ""), domain.Direct())
-		lan.Slot.Allocation.Ingress.Interface = "br20"
+		lan.Slot.Allocation.Ingress.Interfaces = "br20"
+		lan.Bridges = nil
 		for _, slots := range [][]SlotTarget{{target, lan}, {lan, target}} {
 			if _, err := NewPlan(1, slots, servers, nil); err == nil {
 				t.Errorf("accepted port clash on %d", port)
@@ -89,7 +90,7 @@ func TestSmartDNSPlumbing(t *testing.T) {
 		a := smartTarget(t, allow).Slot.Allocation
 		for _, ipv6 := range []bool{true, false} {
 			for _, open := range []bool{true, false} {
-				want := kernelWant{slots: []plumbing{{Slot: "dns", domains: true, Allocation: a, Open: open}}, core: true, ipv6NAT: ipv6}
+				want := kernelWant{slots: []plumbing{{Slot: "dns", bridge: testBinding("br20", "192.168.20.1/24"), domains: true, Allocation: a, Open: open}}, core: true, ipv6NAT: ipv6}
 				spec := k.render(want)
 				if len(spec.links) != 0 || len(spec.chains[mangleOutput]) != 0 ||
 					!slices.Equal(spec.rules, []string{smartDNSGuardRule(), smartDNSMarkRule("br20")}) || !slices.Equal(spec.routes, []string{localRoute}) || strings.Contains(strings.Join(spec.chains[filterOutput], " "), "53210") {
@@ -120,8 +121,8 @@ func TestSmartDNSPlumbing(t *testing.T) {
 						rawOutput:     {"-A sidegate-output -p udp " + markMatch(flowMark(a)) + " -j CT --notrack"},
 						filterOutput:  {"-A sidegate-output -o br20 -p udp " + markMatch(flowMark(a)) + " -j ACCEPT"},
 						manglePrerouting: {
-							pre + " -p tcp -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x1fc/0xffffffff",
-							pre + " -p udp -m udp ! --dport 443 -j TPROXY --on-port 53210 --on-ip 192.168.20.1 --tproxy-mark 0x1fc/0xffffffff",
+							pre + " -p tcp -j TPROXY --on-port 53210 --on-ip 0.0.0.0 --tproxy-mark 0x1fc/0xffffffff",
+							pre + " -p udp -m udp ! --dport 443 -j TPROXY --on-port 53210 --on-ip 0.0.0.0 --tproxy-mark 0x1fc/0xffffffff",
 						},
 						natPrerouting: {pre + " -p tcp -j ACCEPT", pre + " -p udp -m udp --dport 443 -j REDIRECT --to-ports 53299"},
 						filterInput: {
@@ -178,7 +179,7 @@ func TestSmartDNSRuleOwnershipAndOverlap(t *testing.T) {
 	}
 	w := Worker{kernel: &kernel{}}
 	tgt := smartTarget(t, "")
-	want := kernelWant{slots: []plumbing{{Slot: "dns", domains: true, Allocation: tgt.Slot.Allocation, Open: true}, labPlumbing(1, true)}}
+	want := kernelWant{slots: []plumbing{{Slot: "dns", bridge: testBinding("br20", "192.168.20.1/24"), domains: true, Allocation: tgt.Slot.Allocation, Open: true}, labPlumbing(1, true)}}
 	have := observed(w.kernel.render(want))
 	have.dns.overlap = true
 	spec := w.kernel.render(w.dnsShape(want, have, false))
@@ -276,9 +277,9 @@ func smartTestWorker(t *testing.T, plan *Plan) (*Worker, *testSmartRelay) {
 		w.dns.server.Close()
 		w.dns.pool.Close()
 	})
-	tgt := plan.slots[0]
+	tgt := plan.slots[slices.IndexFunc(plan.slots, func(t SlotTarget) bool { return t.Slot.Allocation.IsSmartDNS() })]
 	relay := &testSmartRelay{}
-	b := &smartBinding{a: tgt.Slot.Allocation, relay: relay}
+	b := &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: relay}
 	if tgt.ipEnabled() {
 		w.dns.ips[tgt.Slot.ID], err = w.dns.compileIPs(tgt, nil)
 		if err != nil {
@@ -288,14 +289,14 @@ func smartTestWorker(t *testing.T, plan *Plan) (*Worker, *testSmartRelay) {
 	if err := w.publishSmartDNS(b, tgt, unclaimed); err != nil {
 		t.Fatal(err)
 	}
-	w.dns.bound[tgt.Slot.ID] = b
+	w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] = b
 	return w, relay
 }
 
 func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	tgt := smartTarget(t, "192.168.20.2/32")
-	tgt.LocalDomain = "Site.Lan."
-	id, a := tgt.Slot.ID, tgt.Slot.Allocation
+	tgt.Bridges[0].LocalDomain = "Site.Lan."
+	id := tgt.Slot.ID
 	plan := lanPlan(t, 1, []SlotTarget{tgt})
 	cp := plan.core(time.Now(), nil, nil)
 	slot := cp.Slots[0]
@@ -306,14 +307,14 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 		if err := w.syncSmartDNS(plan, cp, v, err, true, true); err != nil {
 			t.Fatal(err)
 		}
-		return w.dns.server.Policy(a.Ingress.Interface).Matcher
+		return w.dns.server.Policy("br20").Matcher
 	}
 	read := func(s coreSlot) {
 		v.hear(goodRead{obs: coreObservation{Running: true, Epoch: "core1", Applied: map[domain.SlotID]slotShown{id: s.shown(s.lists())}}})
 	}
-	initial := w.dns.server.Policy(a.Ingress.Interface)
+	initial := w.dns.server.Policy("br20")
 	if initial.Slot != id || initial.LocalDomain != "site.lan" || initial.Matcher == nil ||
-		publish(nil) != initial.Matcher || relay.policy.ProxyReady || relay.policy.Allow != a.Ingress.Allow {
+		publish(nil) != initial.Matcher || relay.policy.ProxyReady || relay.policy.Allow != tgt.Slot.Allocation.Ingress.Allow {
 		t.Fatal("new binding must enforce DNS policy before proxy admission")
 	}
 	actions := map[string]smartdns.Action{"proxy.example": smartdns.ActionProxy, "native.example": smartdns.ActionDirect, "block.example": smartdns.ActionBlock}
@@ -324,7 +325,7 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	}
 	read(slot)
 	old := publish(nil)
-	if w.dns.server.Policy(a.Ingress.Interface).Matcher != initial.Matcher || !relay.policy.ProxyReady {
+	if w.dns.server.Policy("br20").Matcher != initial.Matcher || !relay.policy.ProxyReady {
 		t.Fatal("verification changed the DNS policy or left the relay closed")
 	}
 	for name, action := range actions {
@@ -334,7 +335,7 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 		}
 	}
 	shared, err := w.dns.matcher(tgt)
-	if err != nil || shared != old || !relay.policy.ProxyReady || relay.policy.Allow != a.Ingress.Allow {
+	if err != nil || shared != old || !relay.policy.ProxyReady || relay.policy.Allow != tgt.Slot.Allocation.Ingress.Allow {
 		t.Fatal("policy not shared or admitted")
 	}
 	for _, e := range []event{startRead{}, everySlot, addFailed{slot: id}} {
@@ -356,15 +357,15 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	}
 	tgt.Rules[0].ListDigest = digestOf("f1")
 	tgt.Rules[0].Domains = []string{"full:new.example"}
-	tgt.LocalDomain = "next.lan"
+	tgt.Bridges[0].LocalDomain = "next.lan"
 	plan = lanPlan(t, 2, []SlotTarget{tgt})
 	w.gates.take(plan)
 	cp = plan.core(time.Now(), nil, nil)
-	if publish(nil) != old || relay.policy.ProxyReady || w.dns.server.Policy(a.Ingress.Interface).Matcher != initial.Matcher {
+	if publish(nil) != old || relay.policy.ProxyReady || w.dns.server.Policy("br20").Matcher != initial.Matcher {
 		t.Fatal("new domains admitted against previous read")
 	}
 	read(cp.Slots[0])
-	if next := publish(nil); next == old || !relay.policy.ProxyReady || w.dns.server.Policy(a.Ingress.Interface).LocalDomain != "next.lan" {
+	if next := publish(nil); next == old || !relay.policy.ProxyReady || w.dns.server.Policy("br20").LocalDomain != "next.lan" {
 		t.Fatal("new revision failed to land")
 	}
 	if _, ok := relay.policy.Match("new.example"); !ok {
@@ -415,7 +416,7 @@ func TestSmartDNSAdmissionAcrossPlanChanges(t *testing.T) {
 	}
 	for name, edit := range map[string]func(*SlotTarget){
 		"allow":     func(t *SlotTarget) { t.Slot.Allocation.Ingress.Allow = "192.168.20.2/32" },
-		"bridge":    func(t *SlotTarget) { t.Slot.Allocation.Ingress.Interface = "br21" },
+		"bridge":    func(t *SlotTarget) { t.Slot.Allocation.Ingress.Interfaces = "br21"; t.Bridges = nil },
 		"list":      func(t *SlotTarget) { t.Rules[0].ListDigest = digestOf("ff") },
 		"order":     func(t *SlotTarget) { t.Rules[0], t.Rules[1] = t.Rules[1], t.Rules[0] },
 		"selection": func(t *SlotTarget) { t.Rules[0].Selection = domain.Blocked() },
@@ -499,7 +500,7 @@ func TestSmartDNSRouteReadFailure(t *testing.T) {
 	tgt := smartTarget(t, "192.168.20.2/32")
 	active := lanPlan(t, 1, []SlotTarget{tgt})
 	w, relay := smartTestWorker(t, active)
-	b := w.dns.bound[tgt.Slot.ID]
+	b := w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}]
 	var err error
 	b.listener, err = w.dns.server.Listen("lo", 0, false)
 	if err != nil {
@@ -526,8 +527,8 @@ func TestSmartDNSRouteReadFailure(t *testing.T) {
 	a.Ordinal++
 	a.TPROXYPort++
 	a.DNSPort++
-	a.Ingress.Interface = "br21"
-	a.Ingress.Address = netip.MustParseAddr("192.168.21.1")
+	a.Ingress.Interfaces = "br21"
+	fresh.Bridges = []BridgeBinding{testBinding("br21", "192.168.21.1/24")}
 	plan := lanPlan(t, 2, []SlotTarget{tgt, fresh})
 	w.gates.take(plan)
 	want := plan.kernel(func(SlotTarget) bool { return false }, true)
@@ -536,10 +537,10 @@ func TestSmartDNSRouteReadFailure(t *testing.T) {
 		t.Fatalf("wanted only a route dump error, got %v (read %v)", err, have.readErr)
 	}
 	if status, code := w.smartStatus(tgt, have); code != "" || !status.DNSReady || !status.ProxyReady ||
-		w.dns.bound[tgt.Slot.ID] != b || len(relay.Flows()) != 1 || strings.Contains(calls(), "-restore") {
+		w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] != b || len(relay.Flows()) != 1 || strings.Contains(calls(), "-restore") {
 		t.Fatalf("existing DNS disrupted: %+v %q\n%s", status, code, calls())
 	}
-	if status, code := w.smartStatus(fresh, have); code != ErrorCodeSmartDNSRouting || status.DNSReady || w.dns.bound[fresh.Slot.ID] != nil {
+	if status, code := w.smartStatus(fresh, have); code != ErrorCodeSmartDNSRouting || status.DNSReady || w.dns.bound[smartBridgeKey{fresh.Slot.ID, "br21"}] != nil {
 		t.Fatalf("unchecked bridge admitted: %+v %q", status, code)
 	}
 	for _, opening := range []bool{false, true} {
@@ -560,7 +561,7 @@ func TestSmartDNSIPv6Probe(t *testing.T) {
 	k := &kernel{}
 	inspect := func(allow string) {
 		a := smartTarget(t, allow).Slot.Allocation
-		spec := k.render(kernelWant{slots: []plumbing{{Slot: "dns", domains: true, Allocation: a}}})
+		spec := k.render(kernelWant{slots: []plumbing{{Slot: "dns", bridge: testBinding("br20", "192.168.20.1/24"), domains: true, Allocation: a}}})
 		k.inspectDNS(t.Context(), spec, &dnsObservation{}, nil, nil)
 	}
 	inspect("192.168.20.2/32")
@@ -627,7 +628,7 @@ func TestSmartDNSCloseSessions(t *testing.T) {
 	relay := &testSmartRelay{}
 	relay.sessions = []ingress.Flow{{ClientIP: "192.168.20.2"}, {ClientIP: "192.168.20.3"}}
 	a, id := tgt.Slot.Allocation, tgt.Slot.ID
-	w.dns.bound[id] = &smartBinding{a: a, relay: relay}
+	w.dns.bound[smartBridgeKey{id, "br20"}] = &smartBinding{bridge: tgt.Bridges[0], a: a, relay: relay}
 	w.gates.listeners = map[string]listening{gateName(a): {slot: id, ingress: a.Ingress, l: relay}}
 	w.gates.take(&Plan{})
 	if len(w.gates.flows()) != 2 || !relay.Alive() {
@@ -644,7 +645,7 @@ func TestSmartDNSCloseSessions(t *testing.T) {
 func TestSmartDNSGuardPrecedesDNSWrites(t *testing.T) {
 	k := &kernel{}
 	a := smartTarget(t, "").Slot.Allocation
-	spec := k.render(kernelWant{slots: []plumbing{{Slot: "dns", domains: true, Allocation: a, Open: true}}, ipv6NAT: true})
+	spec := k.render(kernelWant{slots: []plumbing{{Slot: "dns", bridge: testBinding("br20", "192.168.20.1/24"), domains: true, Allocation: a, Open: true}}, ipv6NAT: true})
 	have := kernelObs{rules: []string{smartDNSMarkRule("br20")}, routes: []string{localRoute}}
 	changes := diff(spec, have)
 	if !slices.Contains(kinds(changes), "ip rule add "+smartDNSGuardRule()) {
@@ -712,13 +713,13 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	}
 	w.gates.take(plan)
 	relay := &testSmartRelay{}
-	b := &smartBinding{a: tgt.Slot.Allocation, relay: relay}
+	b := &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: relay}
 	local := map[string][]netip.Prefix{"wan0": {netip.MustParsePrefix("11.0.0.1/24"), netip.MustParsePrefix("::1/128")}}
 	w.dns.ips[slot.ID], err = w.dns.compileIPs(tgt, local)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.dns.bound[slot.ID] = b
+	w.dns.bound[smartBridgeKey{slot.ID, "br20"}] = b
 	if err := w.publishSmartDNS(b, tgt, unclaimed); err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +771,7 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	have.ipsets = ipSetHeaders{ipSetName(shared): {9, len(shared.CandidateCIDRs())}}
 	report := w.finish(Report{}, *plan, cp, nil, coreObservation{}, have, &view{}, nil, false)
 	r := report.Slots[0]
-	if s := r.SmartDNS; !r.NetworkEstablished || r.Phase != Ready || r.ErrorCode != "" || !s.DNSReady || s.DNSEnabled || !s.IPEnabled || s.ProxyReady || s.IPv6Redirect {
+	if s := r.SmartDNS; !r.NetworkEstablished || r.Phase != Ready || r.ErrorCode != "" || !s.DNSReady || s.DNSEnabled || !s.IPEnabled || s.ProxyReady || s.Bridges[0].IPv6Redirect {
 		t.Fatalf("IP-only bridge %+v, %+v", r, s)
 	}
 	have.ipsetErr = errors.New("missing ipset")
@@ -819,7 +820,7 @@ func TestSmartDNSMixedBridge(t *testing.T) {
 	tgt.Rules[0].IPs = []string{"11.0.0.0/24"}
 	plan := lanPlan(t, 1, []SlotTarget{tgt})
 	w, relay := smartTestWorker(t, plan)
-	b := w.dns.bound[tgt.Slot.ID]
+	b := w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}]
 	slot := plan.core(time.Now(), nil, nil).Slots[0]
 	if err := w.publishSmartDNS(b, tgt, slot.shown(slot.lists())); err != nil {
 		t.Fatal(err)
@@ -903,7 +904,7 @@ func TestPrivateIPv4MatchesSmartDNSAndRulelist(t *testing.T) {
 
 func TestSmartDNSOutputKeepsObservedGuards(t *testing.T) {
 	k := &kernel{}
-	dns := plumbing{Slot: "dns", domains: true, Allocation: smartTarget(t, "").Slot.Allocation}
+	dns := plumbing{Slot: "dns", bridge: testBinding("br20", "192.168.20.1/24"), domains: true, Allocation: smartTarget(t, "").Slot.Allocation}
 	// The core can still be using a previous slot's control ports.
 	previous := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}, core: true})
 	have := previous.chains[filterOutput]
@@ -945,7 +946,7 @@ func blockOnlyWorker(t *testing.T, servers map[domain.ServerRef]domain.Server) (
 		t.Fatal(err)
 	}
 	name := ipSetName(m)
-	w.dns.bound[tgt.Slot.ID] = &smartBinding{a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name}
+	w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] = &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name}
 	want := plan.kernel(func(SlotTarget) bool { return false }, false)
 	want.slots[0].ipMatcher = m
 	return w, &plan, w.kernel.render(want)
@@ -953,7 +954,7 @@ func blockOnlyWorker(t *testing.T, servers map[domain.ServerRef]domain.Server) (
 
 func blockOnlyTools(t *testing.T, spec kernelSpec) func() string {
 	t.Helper()
-	name := ipSetName(spec.bridges["dns"].ipMatcher)
+	name := ipSetName(spec.bridges[smartBridgeKey{"dns", "br20"}].ipMatcher)
 	return smartDNSTools(t, `case "$*" in
 	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
 	"ip6tables-save -c") echo '`+saveOf(spec, "ip6tables")+`' ;;
@@ -1047,12 +1048,12 @@ func TestSmartDNSFlushRearmsOnDriftAndToggle(t *testing.T) {
 	}
 	w.gates.take(&plan)
 	relay := &testSmartRelay{}
-	b := &smartBinding{a: tgt.Slot.Allocation, relay: relay}
+	b := &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: relay}
 	w.dns.ips[tgt.Slot.ID], err = w.dns.compileIPs(tgt, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.dns.bound[tgt.Slot.ID] = b
+	w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] = b
 	if err := w.publishSmartDNS(b, tgt, unclaimed); err != nil {
 		t.Fatal(err)
 	}

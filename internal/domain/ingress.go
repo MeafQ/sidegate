@@ -45,10 +45,9 @@ func (k IngressKind) String() string {
 // so a plan can detect the change without retaining the previous password.
 type Ingress struct {
 	Kind       IngressKind
-	Interface  string
-	Address    netip.Addr
+	Interfaces string // Sorted, unique comma-separated LAN bridges.
 	Port       uint16
-	Allow      string // Canonical comma-separated IPv4 networks. Empty means the interface subnet.
+	Allow      string // Canonical comma-separated IPv4 networks. Empty means each bridge's connected subnets.
 	Username   string
 	Password   SecretRef
 	UDP        bool
@@ -68,6 +67,61 @@ var bridgeName = regexp.MustCompile(`^br[0-9]{1,13}$`)
 
 func LANBridge(name string) bool { return bridgeName.MatchString(name) }
 
+// NormalizeBridges returns a canonical selection without modifying names.
+func NormalizeBridges(names []string) (string, error) {
+	if len(names) == 0 || len(names) > 64 {
+		return "", errors.New("choose 1 to 64 LAN bridges")
+	}
+	names = slices.Clone(names)
+	slices.Sort(names)
+	for i, name := range names {
+		if !LANBridge(name) || i > 0 && name == names[i-1] {
+			return "", errors.New("choose distinct LAN bridges")
+		}
+	}
+	return strings.Join(names, ","), nil
+}
+
+func (in Ingress) BridgeList() []string {
+	if in.Interfaces == "" {
+		return nil
+	}
+	return strings.Split(in.Interfaces, ",")
+}
+
+func (in Ingress) HasBridge(name string) bool {
+	for bridge := range strings.SplitSeq(in.Interfaces, ",") {
+		if bridge == name && name != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (in Ingress) OverlapsBridges(other Ingress) bool {
+	a, b := in.Interfaces, other.Interfaces
+	for a != "" && b != "" {
+		left, restA, _ := strings.Cut(a, ",")
+		right, restB, _ := strings.Cut(b, ",")
+		switch strings.Compare(left, right) {
+		case 0:
+			return true
+		case -1:
+			a = restA
+		default:
+			b = restB
+		}
+	}
+	return false
+}
+
+func (in Ingress) SingleBridge() (string, bool) {
+	if LANBridge(in.Interfaces) {
+		return in.Interfaces, true
+	}
+	return "", false
+}
+
 func (in Ingress) Validate() error {
 	switch in.Kind {
 	case IngressVPNClient, IngressGateway:
@@ -79,8 +133,15 @@ func (in Ingress) Validate() error {
 	default:
 		return errors.New("unknown ingress")
 	}
-	if !LANBridge(in.Interface) || !in.Address.Is4() || !in.Address.IsGlobalUnicast() {
-		return errors.New("choose a LAN bridge and its IPv4 address")
+	if strings.Count(in.Interfaces, ",") >= 64 {
+		return errors.New("at most 64 LAN bridges")
+	}
+	bridges, err := NormalizeBridges(in.BridgeList())
+	if err != nil {
+		return err
+	}
+	if bridges != in.Interfaces {
+		return errors.New("LAN bridges must be sorted")
 	}
 	if in.Allow != "" {
 		if strings.Count(in.Allow, ",") >= 64 {
@@ -94,8 +155,11 @@ func (in Ingress) Validate() error {
 		}
 	}
 	if in.Kind == IngressSmartDNS {
-		if in != (Ingress{Kind: IngressSmartDNS, Interface: in.Interface, Address: in.Address, Allow: in.Allow}) {
-			return errors.New("Network routing takes only a LAN bridge, its IPv4 address and allowed clients")
+		if _, single := in.SingleBridge(); !single && in.Allow != "" {
+			return errors.New("allowed clients require a single network")
+		}
+		if in != (Ingress{Kind: IngressSmartDNS, Interfaces: in.Interfaces, Allow: in.Allow}) {
+			return errors.New("Network routing takes only LAN bridges and allowed clients")
 		}
 		return nil
 	}
@@ -152,7 +216,7 @@ func SmartDNSPort(ordinal uint8) uint16       { return 53100 + uint16(ordinal) }
 func SmartDNSTPROXYPort(ordinal uint8) uint16 { return 53200 + uint16(ordinal) }
 
 func (a Allocation) conflictsWithListener(in Ingress) bool {
-	return (a.Ingress.Interface == in.Interface || a.Ingress.Address == in.Address) &&
+	return a.Ingress.OverlapsBridges(in) &&
 		(in.Port == SmartDNSPort(a.Ordinal) || in.Port == SmartDNSTPROXYPort(a.Ordinal))
 }
 
@@ -166,7 +230,7 @@ func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation
 		return Allocation{}, err
 	}
 	for _, other := range taken {
-		if other.IsSmartDNS() && other.Ingress.Interface == in.Interface {
+		if other.IsSmartDNS() && other.Ingress.OverlapsBridges(in) {
 			return Allocation{}, ErrBridgeBusy
 		}
 		if other.IsListener() && other.Ingress.Port == SmartDNSRejectUDPPort {
@@ -197,7 +261,7 @@ func AllocateListener(in Ingress, taken []Allocation, ordinal uint8) (Allocation
 			continue
 		}
 		b := other.Ingress
-		if b.Address == in.Address && b.Port == in.Port && (in.Kind == IngressProxy || b.Kind == IngressProxy || in.Network == b.Network || in.Network == "tcp,udp" || b.Network == "tcp,udp") {
+		if b.OverlapsBridges(in) && b.Port == in.Port && (in.Kind == IngressProxy || b.Kind == IngressProxy || in.Network == b.Network || in.Network == "tcp,udp" || b.Network == "tcp,udp") {
 			return Allocation{}, ErrListenerBusy
 		}
 	}

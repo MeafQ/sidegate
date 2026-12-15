@@ -61,16 +61,65 @@ type listening struct {
 	l       socketListener
 }
 
-// bindsListeners is the gates' listen: ingress's listener, whose every session dials slot's route in the core
-// over its socket in sockets.
-func bindsListeners(sockets string, events *ingress.FlowEvents) func(domain.Ingress, domain.Secret, domain.SlotID) (socketListener, error) {
-	return func(in domain.Ingress, password domain.Secret, slot domain.SlotID) (socketListener, error) {
-		l, err := events.Open(slot, in, password, listenerDial(sockets, slot))
+type ListenerBridgeStatus struct {
+	Bridge    string
+	Addresses []netip.Addr
+	Ready     bool
+	ErrorCode string
+}
+
+type lanListener interface {
+	socketListener
+	Sync([]ingress.BridgeConfig) []ingress.BridgeStatus
+	Status() []ingress.BridgeStatus
+}
+
+type listenFunc func(domain.Ingress, []ingress.BridgeConfig, domain.Secret, domain.SlotID) (lanListener, error)
+
+func bindsListeners(sockets string, events *ingress.FlowEvents) listenFunc {
+	return func(in domain.Ingress, bridges []ingress.BridgeConfig, password domain.Secret, slot domain.SlotID) (lanListener, error) {
+		l, _, err := events.Open(slot, in, bridges, password, listenerDial(sockets, slot))
 		if err != nil {
 			return nil, err
 		}
 		return l, nil
 	}
+}
+
+func (g *gates) lan(gate string) lanListener {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	l, _ := g.listeners[gate].l.(lanListener)
+	return l
+}
+
+// A partially bound gate serves traffic. Only a total outage belongs on the slot.
+func (w *Worker) listenerStatus(t SlotTarget) ([]ListenerBridgeStatus, bool, string) {
+	var out []ListenerBridgeStatus
+	code := w.unbound[t.Slot.ID]
+	if l := w.gates.lan(gateName(t.Slot.Allocation)); l != nil {
+		anyBound := false
+		for _, s := range l.Status() {
+			row := ListenerBridgeStatus{Bridge: s.Bridge, Addresses: s.Addresses, Ready: s.Bound}
+			if s.Bound {
+				anyBound = true
+			} else {
+				row.ErrorCode = bindCode(s.Err)
+				if code == "" {
+					code = row.ErrorCode
+				}
+			}
+			out = append(out, row)
+		}
+		if anyBound {
+			return out, true, ""
+		}
+	} else {
+		for _, b := range t.Bridges {
+			out = append(out, ListenerBridgeStatus{Bridge: b.Bridge, Addresses: slices.Clone(b.Addresses), ErrorCode: code})
+		}
+	}
+	return out, false, code
 }
 
 // holds says gate holds a listener, accepting or not.
@@ -81,13 +130,10 @@ func (g *gates) holds(gate string) bool {
 	return held
 }
 
-// listening says gate holds a listener that still accepts. Alive looks the bridge up, so it runs outside
-// mu.
+// listening reports a gate with at least one working child socket.
 func (g *gates) listening(gate string) bool {
-	g.mu.Lock()
-	l, held := g.listeners[gate]
-	g.mu.Unlock()
-	return held && l.l.Alive()
+	l := g.lan(gate)
+	return l != nil && slices.ContainsFunc(l.Status(), func(s ingress.BridgeStatus) bool { return s.Bound })
 }
 
 // closeListener takes gate's listener out of the gates, if it holds one, and counts the close either
@@ -237,12 +283,12 @@ func (w *Worker) openListeners(ctx context.Context, planned *Plan, open func(Slo
 			}
 			continue
 		}
-		if w.gates.listening(gate) {
+		if l := w.gates.lan(gate); l != nil {
+			if planned == w.gates.newest() {
+				l.Sync(bridgeConfigs(t.Bridges))
+			}
 			delete(w.unbound, id)
 			continue
-		}
-		if _, err := w.gates.close(gate); err != nil { // One that no longer accepts.
-			errs = append(errs, err)
 		}
 		code, err := w.openListener(ctx, planned, t, confirm)
 		switch {
@@ -255,7 +301,9 @@ func (w *Worker) openListeners(ctx context.Context, planned *Plan, open func(Slo
 			errs = append(errs, err)
 		default:
 			delete(w.unbound, id)
-			steps = append(steps, fmt.Sprintf("listener up %s slot=%s", gate, id))
+			if w.gates.listening(gate) {
+				steps = append(steps, fmt.Sprintf("listener up %s slot=%s", gate, id))
+			}
 		}
 	}
 	maps.DeleteFunc(w.unbound, func(id domain.SlotID, _ string) bool { return !lan[id] })
@@ -273,14 +321,14 @@ func (w *Worker) openListener(ctx context.Context, planned *Plan, t SlotTarget, 
 	if err != nil {
 		return "", err
 	}
-	l, err := w.gates.listen(in, t.Password, id)
+	l, err := w.gates.listen(in, bridgeConfigs(t.Bridges), t.Password, id)
 	if err != nil {
 		return bindCode(err), fmt.Errorf("listener %s of %s: %w", gate, id, err)
 	}
 	if err := w.gates.install(planned, shown, lapse, listening{slot: id, ingress: in, l: l}); err != nil {
 		return "", errors.Join(err, l.Close())
 	}
-	w.backoff.gated(id, true)
+	w.backoff.gated(id, w.gates.listening(gate))
 	return "", nil
 }
 

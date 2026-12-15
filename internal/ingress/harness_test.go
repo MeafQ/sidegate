@@ -18,29 +18,25 @@ import (
 	"sidegate/internal/domain"
 )
 
-// loopback is a test interface: 127.0.0.1/8 named test0, which tests can take down or renumber.
+// loopback is a test interface: 127.0.0.1/8 named test0, which tests can take down or recreate.
 type loopback struct {
-	down   atomic.Bool
-	prefix atomic.Value // netip.Prefix
-	index  atomic.Int32
+	down  atomic.Bool
+	index atomic.Int32
 }
 
 func newLoopback() *loopback {
-	lo := &loopback{}
-	lo.prefix.Store(netip.MustParsePrefix("127.0.0.1/8"))
-	return lo
+	return &loopback{}
 }
 
-func (lo *loopback) lookup(_ string, addr netip.Addr) (link, error) {
-	p := lo.prefix.Load().(netip.Prefix)
-	if lo.down.Load() || p.Addr() != addr {
+func (lo *loopback) lookup(_ string) (link, error) {
+	if lo.down.Load() {
 		return link{}, fmt.Errorf("%w: test0", ErrInterfaceDown)
 	}
-	return link{index: int(lo.index.Load()), prefix: p}, nil
+	return link{index: int(lo.index.Load())}, nil
 }
 
 func (lo *loopback) host() host {
-	return host{lookup: lo.lookup, anyPort: true, lim: limits{
+	return host{address: localhost, lookup: lo.lookup, anyPort: true, lim: limits{
 		handshake: 2 * time.Second,
 		dial:      2 * time.Second,
 		tcpIdle:   5 * time.Second,
@@ -57,15 +53,24 @@ func (lo *loopback) host() host {
 var localhost = netip.MustParseAddr("127.0.0.1")
 
 func proxyIngress() domain.Ingress {
-	return domain.Ingress{Kind: domain.IngressProxy, Interface: "test0", Address: localhost}
+	return domain.Ingress{Kind: domain.IngressProxy, Interfaces: "test0"}
 }
 
 func forwardIngress(network string) domain.Ingress {
-	return domain.Ingress{Kind: domain.IngressForward, Interface: "test0", Address: localhost, Target: "svc.test", TargetPort: 7000, Network: network}
+	return domain.Ingress{Kind: domain.IngressForward, Interfaces: "test0", Target: "svc.test", TargetPort: 7000, Network: network}
 }
 
 func open(in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listener, error) {
-	return new(FlowEvents).open("test", in, password, dial, h)
+	l, statuses, err := new(FlowEvents).open("test", in, []BridgeConfig{testBridge(in.Interfaces)}, password, dial, h)
+	if err == nil && !statuses[0].Bound {
+		l.Close()
+		return nil, statuses[0].Err
+	}
+	return l, err
+}
+
+func testBridge(name string) BridgeConfig {
+	return BridgeConfig{Name: name, Addresses: []netip.Addr{localhost}, Prefixes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 }
 
 func openTest(t *testing.T, h host, in domain.Ingress, password string, dial Dial) *Listener {
@@ -78,7 +83,7 @@ func openTest(t *testing.T, h host, in domain.Ingress, password string, dial Dia
 	return l
 }
 
-func tcpAddr(l *Listener) string { return l.tcp.Addr().String() }
+func tcpAddr(l *Listener) string { return l.bridges[l.in.Interfaces].tcp.Addr().String() }
 
 // fakeCore stands in for Xray: it maps "network address" to a local test server.
 type fakeCore struct {

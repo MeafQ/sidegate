@@ -242,7 +242,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 	w.dns.pool = pool
 	w.dns.server = smartdns.NewServer(pool, smartdns.ServerOptions{})
 	core := l.startCore(t, &plan)
-	relay := w.dns.bound[target.Slot.ID].relay
+	relay := w.dns.bound[smartBridgeKey{target.Slot.ID, "br20"}].relay
 	c := l.udpClient(t, peer1)
 	rawReplySockets(t, 1)
 	fake := l.peer.resolver(t, "udp", resolver4).fake(t, "voice.example")

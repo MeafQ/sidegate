@@ -23,7 +23,7 @@ type gates struct {
 	write  func(link string, up bool) error // SIOCSIFFLAGS. Tests and the lab wrap it.
 	rule   func(up bool) (bool, error)      // RTM_NEWRULE and RTM_DELRULE of hostRule, saying whether one landed. Tests wrap it.
 	// listen binds a LAN slot's listener, whose sessions dial the slot's core route. Tests wrap it.
-	listen    func(in domain.Ingress, password domain.Secret, slot domain.SlotID) (socketListener, error)
+	listen    listenFunc
 	listeners map[string]listening // Each LAN gate that holds a listener, by name.
 	// lapses counts each LAN gate's closes, whether or not one was held, so a listener bound outside mu
 	// installs only while no close came between its bind and its install.

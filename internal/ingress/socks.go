@@ -253,7 +253,8 @@ func (l *Listener) associate(c net.Conn, br *bufio.Reader, r *clientReader, host
 		writeSOCKS(c, repNotAllowed, netip.AddrPort{})
 		return
 	}
-	pc, err := l.h.listenUDP(l.in.Interface, netip.AddrPortFrom(l.in.Address, 0))
+	local := c.LocalAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
+	pc, err := l.h.listenUDP(s.bridge.name, netip.AddrPortFrom(local, 0))
 	if err != nil {
 		writeSOCKS(c, repFailure, netip.AddrPort{})
 		return
@@ -267,10 +268,10 @@ func (l *Listener) associate(c net.Conn, br *bufio.Reader, r *clientReader, host
 	if port != 0 {
 		pinned = netip.AddrPortFrom(peerIP, port)
 	}
-	flows := &udpTable{l: l, owner: s, max: l.h.lim.udpFlows, flows: map[string]*udpFlow{}, deliver: func(f *udpFlow, b []byte) {
+	flows := &udpTable{l: l, owner: s, max: l.h.lim.udpFlows, flows: map[udpKey]*udpFlow{}, deliver: func(f *udpFlow, b []byte) {
 		pc.WriteToUDPAddrPort(append(f.hdr[:len(f.hdr):len(f.hdr)], b...), f.peer)
 	}}
-	bound := netip.AddrPortFrom(l.in.Address, uint16(pc.LocalAddr().(*net.UDPAddr).Port))
+	bound := pc.LocalAddr().(*net.UDPAddr).AddrPort()
 	if writeSOCKS(c, repOK, bound) != nil {
 		return
 	}
@@ -306,6 +307,6 @@ func relayAssociation(pc *net.UDPConn, peerIP netip.Addr, pinned netip.AddrPort,
 		if !ok {
 			continue
 		}
-		flows.send(address, address, pinned, hdr, payload)
+		flows.send(udpKey{bridge: flows.owner.bridge, peer: pinned, target: address}, hdr, payload)
 	}
 }

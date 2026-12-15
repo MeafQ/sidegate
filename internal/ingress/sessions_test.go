@@ -116,7 +116,7 @@ func TestCloseClientSessions(t *testing.T) {
 						to = bound
 					}
 				case "forward UDP":
-					to = l.udp.LocalAddr().(*net.UDPAddr).AddrPort()
+					to = l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr).AddrPort()
 				}
 				ping := func() { io.WriteString(c, "ping"); mustRead(t, c, "ping") }
 				if to.IsValid() {
@@ -192,7 +192,7 @@ func TestCloseSessionsDuringDial(t *testing.T) {
 			if network == "tcp" {
 				dialTCP(t, tcpAddr(l))
 			} else {
-				listenUDP(t).WriteToUDP([]byte("ping"), l.udp.LocalAddr().(*net.UDPAddr))
+				listenUDP(t).WriteToUDP([]byte("ping"), l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr))
 			}
 			waitClosed(t, started)
 			var wg sync.WaitGroup

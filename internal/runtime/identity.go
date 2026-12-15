@@ -10,7 +10,7 @@ import (
 // whether a newer plan asks anything more. It keeps no key, no password and no list: each slot's
 // Allocation.Keys names its keys, a LAN slot's Ingress its password, which a change gives a fresh
 // reference, and each rule's ListDigest its list, so none outlives the plan that carried it. A LAN slot's
-// Ingress is in its allocation, so any change to the listener asks for a generation, which reopens it.
+// live bridge snapshot can change independently of its allocation and triggers a new pass.
 // The zero Identity is no plan sent, which covers none.
 type Identity struct {
 	sent     bool
@@ -30,6 +30,7 @@ type slotHead struct {
 
 type slotIdentity struct {
 	slotHead
+	bridges   []BridgeBinding
 	operation domain.EventID
 	routes    []routeIdentity // The default's, then each rule's in order.
 	closeOps  []domain.EventID
@@ -53,7 +54,7 @@ func (p Plan) Identity() Identity {
 		id.removals = append(id.removals, headOf(r))
 	}
 	for _, t := range p.slots {
-		s := slotIdentity{slotHead: headOf(t.Slot), operation: t.Operation, closeOps: slices.Clone(t.CloseOps)}
+		s := slotIdentity{slotHead: headOf(t.Slot), bridges: t.Bridges, operation: t.Operation, closeOps: slices.Clone(t.CloseOps)}
 		s.routes = append(s.routes, routeIdentity{selection: t.Selection, passage: t.Passage, closes: t.CloseFlows})
 		for _, r := range t.Rules {
 			s.routes = append(s.routes, routeIdentity{rule: r.ID, list: r.ListDigest, selection: r.Selection, passage: r.Passage, closes: r.CloseFlows})
@@ -83,7 +84,7 @@ func (sent Identity) Covers(next Plan) bool {
 }
 
 func (s slotIdentity) covers(t SlotTarget) bool {
-	if s.slotHead != headOf(t.Slot) || s.operation != t.Operation || len(s.routes) != len(t.Rules)+1 ||
+	if s.slotHead != headOf(t.Slot) || !slices.EqualFunc(s.bridges, t.Bridges, BridgeBinding.equal) || s.operation != t.Operation || len(s.routes) != len(t.Rules)+1 ||
 		!s.routes[0].covers(routeIdentity{selection: t.Selection, passage: t.Passage, closes: t.CloseFlows}) {
 		return false
 	}

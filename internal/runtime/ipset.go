@@ -188,16 +188,11 @@ func (o kernelObs) hasIPSet(m *smartdns.IPMatcher) bool {
 }
 
 // Conntrack has no ingress interface. Use the same allowlist (or connected
-// subnet of the bound address) as the relay and spare all gateway endpoints.
-func ipSetClients(n dnsNetworks, in domain.Ingress, matcher *smartdns.IPMatcher) netdiag.ConntrackMatcher {
-	var sources []netip.Prefix
-	if in.Allow == "" {
-		for _, p := range n.addrs[in.Interface] {
-			if p.Addr() == in.Address {
-				sources = append(sources, p)
-			}
-		}
-	} else {
+// subnets of the bridge) as the relay and spare all gateway endpoints.
+func ipSetClients(n dnsNetworks, in domain.Ingress, bridge BridgeBinding, matcher *smartdns.IPMatcher) netdiag.ConntrackMatcher {
+	sources := bridge.Prefixes
+	if in.Allow != "" {
+		sources = nil
 		for cidr := range strings.SplitSeq(in.Allow, ",") {
 			p, _ := netip.ParsePrefix(cidr)
 			sources = append(sources, p)
@@ -221,7 +216,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs) error {
 	var pending []*smartBinding
 	for _, b := range d.bound {
 		name := ipSetName(b.ipMatcher)
-		if name == "" || !have.bridgeRouting(b.a.Ingress.Interface, b.listener != nil) || !b.plumbed(have) {
+		if name == "" || !have.bridgeRouting(b.bridge.Bridge, b.listener != nil) || !b.plumbed(have) {
 			b.flushed = ""
 		} else if b.flushed != name {
 			pending = append(pending, b)
@@ -233,7 +228,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs) error {
 	n := dnsClients(have.addrs)
 	var matches []netdiag.ConntrackMatcher
 	for _, b := range pending {
-		matches = append(matches, ipSetClients(n, b.a.Ingress, b.ipMatcher))
+		matches = append(matches, ipSetClients(n, b.a.Ingress, b.bridge, b.ipMatcher))
 	}
 	_, err := netdiag.DeleteConntrack(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
 		return slices.ContainsFunc(matches, func(match netdiag.ConntrackMatcher) bool { return match(e) })
@@ -372,7 +367,9 @@ func (d *smartRuntime) flushIPv6(have kernelObs) error {
 }
 
 func (d *smartRuntime) cleanupPending(have kernelObs, bridge string) bool {
-	if have.blocksWAN6(bridge) && !d.flushed6[bridge] {
+	// An absent bridge has no connected sources to flush. Its first
+	// appearance will trigger flushIPv6, even if a fence is already up.
+	if len(have.addrs[bridge]) != 0 && have.blocksWAN6(bridge) && !d.flushed6[bridge] {
 		return true
 	}
 	for line, q := range d.quic {

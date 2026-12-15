@@ -164,14 +164,24 @@ func download(client, up net.Conn, idle time.Duration, progress func()) error {
 	}
 }
 
+// A forward distinguishes the same peer on different devices and local
+// addresses. Each SOCKS association has its own table and keys by target.
+type udpKey struct {
+	bridge   *bridgeBind
+	peer     netip.AddrPort
+	localDst netip.Addr
+	target   string
+}
+
 // udpFlow is one upstream UDP conversation: a forward's peer or a SOCKS association's target.
 type udpFlow struct {
-	owner *session
-	peer  netip.AddrPort // Where replies go.
-	hdr   []byte         // The SOCKS header replies carry; empty for a forward.
-	queue chan []byte
-	dead  chan struct{}
-	last  atomic.Int64
+	localDst netip.Addr // Forward replies use this source on owner.bridge.
+	owner    *session
+	peer     netip.AddrPort // Where replies go.
+	hdr      []byte         // The SOCKS header replies carry; empty for a forward.
+	queue    chan []byte
+	dead     chan struct{}
+	last     atomic.Int64
 }
 
 func (f *udpFlow) touch() { f.last.Store(time.Now().UnixNano()) }
@@ -184,16 +194,16 @@ type udpTable struct {
 	max     int
 	deliver func(f *udpFlow, payload []byte)
 
-	flows map[string]*udpFlow // Guarded by l.mu, including removal on client close.
+	flows map[udpKey]*udpFlow // Guarded by l.mu, including removal on client close.
 }
 
 const udpQueue = 32
 
 // send queues a copy of payload to key's flow, starting it if there is room; it drops otherwise.
-func (t *udpTable) send(key, address string, peer netip.AddrPort, hdr, payload []byte) {
+func (t *udpTable) send(key udpKey, hdr, payload []byte) {
 	n := int64(len(payload))
 	t.l.mu.Lock()
-	if t.l.closed || t.owner != nil && t.owner.ctx.Err() != nil {
+	if t.l.closed || key.bridge.ctx.Err() != nil || t.owner != nil && t.owner.ctx.Err() != nil {
 		t.l.mu.Unlock()
 		return
 	}
@@ -205,9 +215,9 @@ func (t *udpTable) send(key, address string, peer netip.AddrPort, hdr, payload [
 		}
 		owner := t.owner
 		if owner == nil {
-			owner = t.l.newSession(peer.Addr(), nil)
+			owner = key.bridge.newSession(key.peer.Addr(), nil)
 		}
-		f = &udpFlow{owner: owner, peer: peer, hdr: bytes.Clone(hdr), queue: make(chan []byte, udpQueue), dead: make(chan struct{})}
+		f = &udpFlow{owner: owner, localDst: key.localDst, peer: key.peer, hdr: bytes.Clone(hdr), queue: make(chan []byte, udpQueue), dead: make(chan struct{})}
 		f.touch()
 		t.flows[key] = f
 	}
@@ -222,19 +232,19 @@ func (t *udpTable) send(key, address string, peer netip.AddrPort, hdr, payload [
 		}
 	}
 	t.l.mu.Unlock()
-	if !found && !t.l.spawn(func() { t.run(key, address, f) }) {
+	if !found && !t.l.spawn(func() { t.run(key, f) }) {
 		t.remove(key, f)
 	}
 }
 
 // remove drops f once, returning its place and the bytes still queued on it.
-func (t *udpTable) remove(key string, f *udpFlow) {
+func (t *udpTable) remove(key udpKey, f *udpFlow) {
 	t.l.mu.Lock()
 	defer t.l.mu.Unlock()
 	t.removeLocked(key, f)
 }
 
-func (t *udpTable) removeLocked(key string, f *udpFlow) {
+func (t *udpTable) removeLocked(key udpKey, f *udpFlow) {
 	if t.flows[key] != f {
 		return
 	}
@@ -253,9 +263,9 @@ func (t *udpTable) removeLocked(key string, f *udpFlow) {
 	}
 }
 
-func (t *udpTable) run(key, address string, f *udpFlow) {
+func (t *udpTable) run(key udpKey, f *udpFlow) {
 	defer t.remove(key, f)
-	c, err := t.l.dialTracked(f.owner, "udp", address)
+	c, err := t.l.dialTracked(f.owner, "udp", key.target)
 	if err != nil {
 		return
 	}

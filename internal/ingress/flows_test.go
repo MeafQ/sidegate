@@ -209,7 +209,7 @@ func TestFlowsUDP(t *testing.T) {
 
 	fwd := openTest(t, newLoopback().host(), forwardIngress("udp"), "", core.dial)
 	a := listenUDP(t)
-	a.WriteToUDP([]byte("from-a"), fwd.udp.LocalAddr().(*net.UDPAddr))
+	a.WriteToUDP([]byte("from-a"), fwd.bridges["test0"].udp.LocalAddr().(*net.UDPAddr))
 	if got, ok := readDatagram(t, a, 3*time.Second); !ok || string(got) != "echo:from-a" {
 		t.Fatalf("forward reply %q", got)
 	}
@@ -281,8 +281,8 @@ func TestFlowsConcurrent(t *testing.T) {
 				if in.Kind == domain.IngressProxy {
 					io.WriteString(c, "CONNECT svc.test:443 HTTP/1.1\r\nHost: svc.test:443\r\n\r\n")
 				}
-				if l.udp != nil && i%2 == 0 {
-					if u, err := net.Dial("udp4", l.udp.LocalAddr().String()); err == nil {
+				if l.bridges["test0"].udp != nil && i%2 == 0 {
+					if u, err := net.Dial("udp4", l.bridges["test0"].udp.LocalAddr().String()); err == nil {
 						u.Write([]byte("x"))
 						u.Close()
 					}
@@ -359,7 +359,7 @@ func TestFlowEvents(t *testing.T) {
 					}
 				} else {
 					c := listenUDP(t)
-					c.WriteToUDP([]byte("ping"), l.udp.LocalAddr().(*net.UDPAddr))
+					c.WriteToUDP([]byte("ping"), l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr))
 					if got, ok := readDatagram(t, c, 3*time.Second); !ok || string(got) != "echo:ping" {
 						t.Fatalf("reply %q", got)
 					}
@@ -418,7 +418,7 @@ func TestFlowEventWaitsForLastUDPRead(t *testing.T) {
 	events := make(chan FlowEvent, 3)
 	l.events.SetSink(func(e FlowEvent) { events <- e })
 	client := listenUDP(t)
-	client.WriteToUDP([]byte("ping"), l.udp.LocalAddr().(*net.UDPAddr))
+	client.WriteToUDP([]byte("ping"), l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr))
 	select {
 	case <-c.closed:
 	case <-time.After(3 * time.Second):

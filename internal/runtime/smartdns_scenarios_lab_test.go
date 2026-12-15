@@ -235,6 +235,13 @@ func smartLabPlan(t *testing.T, generation uint64, targets ...SlotTarget) *Plan 
 
 func (l *smartLab) startCore(t *testing.T, p *Plan) *os.Process {
 	t.Helper()
+	x := l.launchCore(t, p)
+	l.apply(t, p)
+	return x
+}
+
+func (l *smartLab) launchCore(t *testing.T, p *Plan) *os.Process {
+	t.Helper()
 	w := l.w
 	labCheck(t, prepareSockets(w.core.sockets))
 	cp := w.corePlan(*p, time.Now(), nil)
@@ -243,7 +250,6 @@ func (l *smartLab) startCore(t *testing.T, p *Plan) *os.Process {
 	labCheck(t, writeAtomic(w.core.configPath, config))
 	x := startXrayEnv(t, decode(t, config), []string{assetEnv(w.core.geoDir)})
 	t.Setenv("LAB_CORE_PID", strconv.Itoa(x.Pid))
-	l.apply(t, p)
 	return x
 }
 
@@ -255,7 +261,7 @@ func (l *smartLab) apply(t *testing.T, p *Plan) {
 		t.Fatalf("generation %d: %+v, %v", p.generation, r, err)
 	}
 	for _, s := range r.Slots {
-		if d := s.SmartDNS; d == nil || !d.DNSReady || !d.ProxyReady || d.IPv6Redirect != d.DNSEnabled || s.ErrorCode != "" {
+		if d := s.SmartDNS; d == nil || !d.DNSReady || !d.ProxyReady || d.Bridges[0].IPv6Redirect != d.DNSEnabled || s.ErrorCode != "" {
 			t.Fatalf("slot %s: %+v, %s, steps %v", s.Slot, d, s.ErrorCode, r.Steps)
 		}
 	}
@@ -655,7 +661,7 @@ func TestSmartDNSEndToEndDataPathLive(t *testing.T) {
 	nativeDNS(t)
 	exit := l.exit(t)
 	target := smartTarget(t, "")
-	target.LocalDomain = "localdomain"
+	target.Bridges[0].LocalDomain = "localdomain"
 	target.Rules = append(target.Rules, ruleOn("blocked", "88", domain.Blocked()),
 		RuleTarget{ID: "wildcard", ListDigest: digestOf("99"), Domains: []string{"domain:localdomain"}, Selection: domain.Blocked()})
 	p := smartLabPlan(t, 1, target)
@@ -754,9 +760,10 @@ func TestSmartDNSRouteFlipsAndCrossVLANLive(t *testing.T) {
 	b.Slot.ID = "second"
 	var err error
 	b.Slot.Allocation, err = domain.AllocateSmartDNS([]domain.Allocation{a.Slot.Allocation}, domain.Ingress{
-		Kind: domain.IngressSmartDNS, Interface: "br21", Address: netip.MustParseAddr("192.168.21.1"),
+		Kind: domain.IngressSmartDNS, Interfaces: "br21",
 	}, domain.FirstListenerOrdinal+1)
 	labCheck(t, err)
+	b.Bridges = []BridgeBinding{testBinding("br21", "192.168.21.1/24")}
 	a.Rules = append(a.Rules, ruleOn("only20", "20", proxy), ruleOn("flip", "21", proxy))
 	b.Rules = append(b.Rules, ruleOn("only20", "20", domain.Blocked()))
 	original := smartLabPlan(t, 1, a, b)
@@ -918,7 +925,7 @@ func TestSmartDNSWANLeakAndTCPFailOpenLive(t *testing.T) {
 		return s
 	}
 	udp.address(t, "seen.check.sidegate.internal", dnsmessage.TypeA, "127.0.0.1", 0)
-	if s := status(); s.ContentFiltering || s.IPv4Probe.Nonce != "seen" {
+	if s := status(); s.Bridges[0].ContentFiltering || s.Bridges[0].IPv4Probe.Nonce != "seen" {
 		t.Fatalf("probe before Content Filtering: %+v", s)
 	}
 	serveLabUDP(t, "192.168.20.1:55999", filterIP)
@@ -930,13 +937,13 @@ func TestSmartDNSWANLeakAndTCPFailOpenLive(t *testing.T) {
 	// from the dummy resolver, not a lost packet mistaken for a hijack.
 	diverted := l.peer.resolver(t, "udp", resolver4)
 	diverted.address(t, "diverted.check.sidegate.internal", dnsmessage.TypeA, filterIP, 1800)
-	if s := status(); !s.ContentFiltering || s.IPv4Probe.Nonce != "seen" {
+	if s := status(); !s.Bridges[0].ContentFiltering || s.Bridges[0].IPv4Probe.Nonce != "seen" {
 		t.Fatalf("Content Filtering did not intercept the new nonce: %+v", s)
 	}
 	labCommand(t, "iptables", "-t", "nat", "-D", "PREROUTING", "-i", "br20", "-j", filter)
 
 	watch := watchFakeWAN(t)
-	relay := l.w.dns.bound[target.Slot.ID].relay
+	relay := l.w.dns.bound[smartBridgeKey{target.Slot.ID, "br20"}].relay
 	labCheck(t, relay.Close())
 	probe := func(stage string) {
 		t.Helper()

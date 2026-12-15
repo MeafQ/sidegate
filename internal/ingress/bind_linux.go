@@ -11,9 +11,14 @@ func setDevice(fd int, iface string) error {
 
 // bindDevice pins a socket to iface, so it neither accepts nor sends through another interface.
 func bindDevice(iface string) func(string, string, syscall.RawConn) error {
-	return func(_, _ string, c syscall.RawConn) error {
+	return func(network, _ string, c syscall.RawConn) error {
 		var serr error
-		if err := c.Control(func(fd uintptr) { serr = setDevice(int(fd), iface) }); err != nil {
+		if err := c.Control(func(fd uintptr) {
+			serr = setDevice(int(fd), iface)
+			if serr == nil && network == "udp4" {
+				serr = os.NewSyscallError("setsockopt IP_PKTINFO", syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_PKTINFO, 1))
+			}
+		}); err != nil {
 			return err
 		}
 		return serr
