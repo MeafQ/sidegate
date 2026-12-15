@@ -226,6 +226,7 @@ func TestMirroredDirectAnswers(t *testing.T) {
 		native    bool
 	}{
 		{"private", []string{"10.0.10.50", "192.168.0.1"}, true},
+		{"nxdomain", nil, true},
 		{"intercepted", []string{"11.0.0.10"}, false},
 		{"mixed", []string{"10.0.10.50", "11.0.0.10"}, false},
 		{"empty", nil, false},
@@ -244,6 +245,8 @@ func TestMirroredDirectAnswers(t *testing.T) {
 				})
 			}
 			switch tc.name {
+			case "nxdomain":
+				m.RCode = dns.RCodeNameError
 			case "error":
 				m.RCode = dns.RCodeServerFailure
 			case "wrong id":
@@ -270,6 +273,12 @@ func TestMirroredDirectAnswers(t *testing.T) {
 				}
 			default:
 				t.Fatal("mirror skipped upstream")
+			}
+			if tc.name == "nxdomain" {
+				if got.RCode != dns.RCodeNameError || len(got.Answers) != 0 || len(pool.byDomain) != 0 {
+					t.Fatalf("expected NXDOMAIN passthrough without FakeIP: %+v", got)
+				}
+				return
 			}
 			if got.RCode != dns.RCodeSuccess || len(got.Answers) == 0 {
 				t.Fatalf("unexpected answer %+v", got)

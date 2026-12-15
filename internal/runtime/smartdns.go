@@ -889,7 +889,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	bridge := a.Ingress.Interface
 	d := have.dns
 	p := d.packets[bridge]
-	s := &SmartDNSStatus{Bridge: bridge, DNSEnabled: t.hasDomains(), IPEnabled: t.ipEnabled(), IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
+	s := &SmartDNSStatus{Bridge: bridge, DNSEnabled: t.hasDomains(), IPEnabled: !t.inert() && t.ipEnabled(), IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
 		IPv4Packets: p[0], IPv6Packets: p[1], IPv6Blocked: have.blocksWAN6(bridge)}
 	if value, ok := w.dns.probes.Load(bridge); ok {
 		probes := value.(*bridgeProbes)
@@ -902,7 +902,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 		return s, ErrorCodeSmartDNSRouting
 	}
 	if t.inert() && w.dns.failed[id] == "" {
-		if !have.chainsRead || !have.smartRouting(a, false, nil) || b != nil || have.ipsetErr != nil || have.hasForward6(bridge) {
+		if !have.chainsRead || !have.smartRouting(a, false, nil) || b != nil || have.hasForward6(bridge) {
 			return s, ErrorCodeSmartDNSRouting
 		}
 		s.DNSReady, s.ProxyReady = true, true

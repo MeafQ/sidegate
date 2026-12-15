@@ -1235,3 +1235,90 @@ func TestSmartDNSDefaultExclusions(t *testing.T) {
 		t.Fatalf("default index, WAN subnet or digest changed incorrectly: %+v", hit)
 	}
 }
+
+func TestSmartDNSMirrorWithHostSlotStaysGuarded(t *testing.T) {
+	// Regression for Review U1 B1: when a Host slot has non-empty owners,
+	// base must receive owners before checking OUTPUT guards for mirrored Direct.
+	host := SlotTarget{
+		Slot:      domain.Slot{ID: "gateway", Allocation: domain.HostAllocation()},
+		Selection: domain.Direct(),
+	}
+	mirror := smartTarget(t, "")
+	mirror.Rules = []RuleTarget{
+		{ID: "direct", ListDigest: digestOf("11"), Selection: domain.Direct(), Domains: []string{"full:mirror.example"}},
+		{ID: "block", ListDigest: digestOf("22"), Selection: domain.Blocked(), IPs: []string{"11.0.0.0/24"}},
+	}
+	plan, err := NewPlan(1, []SlotTarget{host, mirror}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, relay := smartTestWorker(t, &plan)
+	cp := plan.core(time.Now(), nil, nil)
+	slot := cp.Slots[0]
+	for _, s := range cp.Slots {
+		if s.ID == mirror.Slot.ID {
+			slot = s
+		}
+	}
+	shown := slot.shown(slot.lists())
+	v := &view{}
+	v.hear(goodRead{obs: coreObservation{Running: true, Applied: map[domain.SlotID]slotShown{slot.ID: shown}}})
+
+	owners := hostOwners{uids: []uint32{999}}
+	base := plan.kernel(func(SlotTarget) bool { return false }, true)
+	// Converged kernel state includes host owner REJECT rules in filterOutput6.
+	convergedWant := base
+	convergedWant.owners = owners
+	converged := observed(w.kernel.render(convergedWant))
+	converged.chainsRead = true
+
+	// Publish once with converged guards.
+	if err := w.syncSmartDNS(&plan, cp, v, nil, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if !relay.policy.ProxyReady {
+		t.Fatal("expected initial ProxyReady=true")
+	}
+	// Simulate the pre-pass guard check in Worker.pass with owners populated on base.
+	base.local, base.owners = converged.local, owners
+	guards := guarded(w.kernel.render(w.dnsShape(base, converged, false)), converged)
+	if !guards {
+		t.Fatal("OUTPUT guards read false when Host slot has non-empty owners")
+	}
+	if err := w.syncSmartDNS(&plan, cp, v, nil, false, guards); err != nil {
+		t.Fatal(err)
+	}
+	if !relay.policy.ProxyReady {
+		t.Fatal("steady-state syncSmartDNS suspended mirrored Direct bridge alongside Host slot")
+	}
+}
+
+func TestSmartDNSDirectOnlyIPRulesAreInert(t *testing.T) {
+	tgt := smartTarget(t, "")
+	tgt.Selection = domain.Direct()
+	tgt.Rules = []RuleTarget{{ID: "direct", ListDigest: digestOf("33"), IPs: []string{"11.0.0.10/32"}, Selection: domain.Direct()}}
+	plan, err := NewPlan(1, []SlotTarget{tgt}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tgt.inert() {
+		t.Fatal("Direct-default route with Direct-only IP rules must be inert")
+	}
+	want := plan.kernel(func(SlotTarget) bool { return false }, false)
+	if len(want.slots) != 1 || want.slots[0].ips || want.slots[0].domains {
+		t.Fatalf("inert slot requested kernel plumbing: %+v", want.slots)
+	}
+	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := w.kernel.render(want)
+	if spec.checkIPs {
+		t.Fatal("inert Direct-only IP bridge enabled spec.checkIPs")
+	}
+	have := kernelObs{chainsRead: true, ipsetErr: errors.New("ipset unavailable")}
+	status, code := w.smartStatus(tgt, have)
+	if code != "" || status.IPEnabled || !status.DNSReady || !status.ProxyReady {
+		t.Fatalf("inert bridge status=%+v code=%q, want ready without IPEnabled", status, code)
+	}
+}

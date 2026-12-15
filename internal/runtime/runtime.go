@@ -1032,7 +1032,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr, dnsErr, w.kernel.transitions.observe(have)}
 	if len(w.dns.bound) != 0 {
-		base.local = have.local
+		base.local, base.owners = have.local, owners
 		guards := guarded(w.kernel.render(w.dnsShape(base, have, false)), have)
 		problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, false, guards))
 	}
@@ -1556,7 +1556,7 @@ func (p Plan) kernel(open func(SlotTarget) bool, core bool) kernelWant {
 		slot := plumbing{Slot: t.Slot.ID, Allocation: t.Slot.Allocation, HostKey: t.Keys.Host, Open: open(t),
 			Refused: down && reason == domain.PlumbingUnavailable}
 		if slot.Allocation.IsSmartDNS() {
-			slot.domains, slot.ips = t.hasDomains(), t.ipEnabled()
+			slot.domains, slot.ips = t.hasDomains(), !t.inert() && t.ipEnabled()
 			slot.nonDirect = !t.Selection.IsDirect()
 		}
 		want.slots = append(want.slots, slot)

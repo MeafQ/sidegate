@@ -189,11 +189,17 @@ func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Add
 }
 
 // A mixed answer could steer a client into a later IP rule. Only return the
-// original response when every address can safely bypass the relay.
+// original response when it carries no intercepted address (NXDOMAIN, or every
+// A record can safely bypass the relay).
 func (p Policy) nativeAnswer(wire []byte, question dnsmessage.Question) bool {
 	var m dnsmessage.Message
-	if p.PassThrough == nil || m.Unpack(wire) != nil || m.RCode != dnsmessage.RCodeSuccess || m.Truncated ||
-		len(m.Questions) != 1 || m.Questions[0] != question {
+	if m.Unpack(wire) != nil || m.Truncated || len(m.Questions) != 1 || m.Questions[0] != question {
+		return false
+	}
+	if m.RCode == dnsmessage.RCodeNameError {
+		return true
+	}
+	if p.PassThrough == nil || m.RCode != dnsmessage.RCodeSuccess {
 		return false
 	}
 	found := false
