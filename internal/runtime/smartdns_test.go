@@ -1034,3 +1034,73 @@ func TestSmartDNSLocalRevisionDuringCoreOutage(t *testing.T) {
 		t.Fatal("unavailable Proxy rule bypassed verification")
 	}
 }
+
+func TestSmartDNSFlushRearmsOnDriftAndToggle(t *testing.T) {
+	tgt := smartTarget(t, "")
+	tgt.Rules = []RuleTarget{{ID: "block", ListDigest: digestOf("aa"), IPs: []string{"11.0.0.10/32"}, Selection: domain.Blocked()}}
+	plan, err := NewPlan(1, []SlotTarget{tgt}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.gates.take(&plan)
+	relay := &testSmartRelay{}
+	b := &smartBinding{a: tgt.Slot.Allocation, relay: relay}
+	w.dns.ips[tgt.Slot.ID], err = w.dns.compileIPs(tgt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.dns.bound[tgt.Slot.ID] = b
+	if err := w.publishSmartDNS(b, tgt, unclaimed); err != nil {
+		t.Fatal(err)
+	}
+	setA := ipSetName(b.ipMatcher)
+	b.flushed = setA
+
+	// Trigger 1: nat drift observed in flushIPs clears b.flushed so repair flushes conntrack.
+	base := plan.kernel(func(SlotTarget) bool { return false }, false)
+	spec := w.kernel.render(w.dnsShape(base, kernelObs{rules: []string{markRule()}, routes: []string{localRoute}}, true))
+	drifted := observed(spec)
+	drifted.ipsets = ipSetHeaders{setA: {6, len(b.ipMatcher.CandidateCIDRs())}}
+	delete(drifted.chains, natPrerouting)
+	if err := w.dns.flushIPs(drifted); err != nil {
+		t.Fatal(err)
+	}
+	if b.flushed != "" {
+		t.Fatalf("nat drift did not clear flushed marker: %q", b.flushed)
+	}
+
+	// Trigger 2: A -> B -> A toggle clears b.flushed even before flushIPs runs for B.
+	b.flushed = setA
+	tgtB := tgt
+	tgtB.Rules = []RuleTarget{{ID: "block", ListDigest: digestOf("bb"), IPs: []string{"11.0.0.20/32"}, Selection: domain.Blocked()}}
+	planB, err := NewPlan(2, []SlotTarget{tgtB}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.gates.take(&planB)
+	w.dns.ips[tgt.Slot.ID], err = w.dns.compileIPs(tgtB, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.publishSmartDNS(b, tgtB, unclaimed); err != nil {
+		t.Fatal(err)
+	}
+	if b.flushed != "" {
+		t.Fatalf("set change A -> B did not clear flushed marker: %q", b.flushed)
+	}
+	w.gates.take(&plan)
+	w.dns.ips[tgt.Slot.ID], err = w.dns.compileIPs(tgt, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.publishSmartDNS(b, tgt, unclaimed); err != nil {
+		t.Fatal(err)
+	}
+	if b.flushed != "" {
+		t.Fatalf("toggle back to A kept stale flushed marker: %q", b.flushed)
+	}
+}

@@ -349,6 +349,19 @@ var smartUDPClients = struct {
 	count map[udpClient]int
 }{count: make(map[udpClient]int)}
 
+func (l *SmartDNSListener) oldestAnsweredLocked(peer netip.Addr) *smartUDPFlow {
+	var oldest *smartUDPFlow
+	var last int64
+	for _, f := range l.sessions {
+		if f.owner.peer == peer && f.answered.Load() {
+			if at := f.last.Load(); oldest == nil || at < last {
+				oldest, last = f, at
+			}
+		}
+	}
+	return oldest
+}
+
 // With the listener locked, reserve a new slot or transfer one from this
 // client's least recently active answered flow on the same bridge.
 func (l *SmartDNSListener) takeUDP(peer netip.Addr) (*smartUDPFlow, bool) {
@@ -356,15 +369,7 @@ func (l *SmartDNSListener) takeUDP(peer netip.Addr) (*smartUDPFlow, bool) {
 	smartUDPClients.Lock()
 	defer smartUDPClients.Unlock()
 	if smartUDPClients.count[client] >= 64 {
-		var oldest *smartUDPFlow
-		var last int64
-		for _, f := range l.sessions {
-			if f.owner.peer == client.peer && f.answered.Load() {
-				if at := f.last.Load(); oldest == nil || at < last {
-					oldest, last = f, at
-				}
-			}
-		}
+		oldest := l.oldestAnsweredLocked(client.peer)
 		return oldest, oldest != nil
 	}
 	select {
@@ -372,7 +377,8 @@ func (l *SmartDNSListener) takeUDP(peer netip.Addr) (*smartUDPFlow, bool) {
 		smartUDPClients.count[client]++
 		return nil, true
 	default:
-		return nil, false
+		oldest := l.oldestAnsweredLocked(client.peer)
+		return oldest, oldest != nil
 	}
 }
 
@@ -415,15 +421,21 @@ func (l *SmartDNSListener) sendUDP(client, dst netip.AddrPort, payload []byte) {
 // Only the receive loop creates flows. Publish the flow as its session's
 // control so CloseClient and CloseSessions also find dials still in progress.
 func (l *SmartDNSListener) startUDP(key smartUDPKey, p *smartDNSAdmission, target smartTarget, payload []byte) bool {
+	b := l.allocUDP(payload)
+	if b == nil {
+		return false
+	}
 	l.mu.Lock()
 	peer := key.client.Addr()
 	if l.closed || l.policy.Load() != p {
 		l.mu.Unlock()
+		l.recycleUDP(b)
 		return false
 	}
 	evicted, ok := l.takeUDP(peer)
 	if !ok {
 		l.mu.Unlock()
+		l.recycleUDP(b)
 		return false
 	}
 	if evicted != nil {
@@ -432,13 +444,13 @@ func (l *SmartDNSListener) startUDP(key smartUDPKey, p *smartDNSAdmission, targe
 	f := &smartUDPFlow{l: l, key: key, target: target, queue: make(chan *[]byte, 16)}
 	f.owner = l.newSession(peer, f)
 	l.sessions[key], l.open[f] = f, f.owner
-	queued := f.enqueueLocked(payload)
+	f.queue <- b
 	l.mu.Unlock()
 	if evicted != nil {
 		evicted.up.Close() // Unblock a pending write as well as the reader.
 		evicted.Close()
 	}
-	if !queued || !l.spawn(f.run) {
+	if !l.spawn(f.run) {
 		f.Close()
 	}
 	return true
@@ -447,34 +459,44 @@ func (l *SmartDNSListener) startUDP(key smartUDPKey, p *smartDNSAdmission, targe
 var smallUDP = sync.Pool{New: func() any { b := make([]byte, 2048); return &b }}
 var largeUDP = sync.Pool{New: func() any { b := make([]byte, MaxUDPPayload); return &b }}
 
-func (f *smartUDPFlow) enqueueLocked(data []byte) bool {
-	if f.owner.ctx.Err() != nil || len(f.queue) == cap(f.queue) {
-		return false
-	}
+func (l *SmartDNSListener) allocUDP(data []byte) *[]byte {
 	pool, size := &smallUDP, 2048
 	if len(data) > size {
 		pool, size = &largeUDP, MaxUDPPayload
 	}
 	// Charge the slab, not the payload. A flood of tiny datagrams still
 	// holds real memory while the core is waiting for an exit.
-	if f.l.udpQueued.Add(int64(size)) > f.l.h.lim.udpQueued {
-		f.l.udpQueued.Add(-int64(size))
-		return false
+	if l.udpQueued.Add(int64(size)) > l.h.lim.udpQueued {
+		l.udpQueued.Add(-int64(size))
+		return nil
 	}
 	b := pool.Get().(*[]byte)
 	*b = append((*b)[:0], data...)
-	f.queue <- b
-	return true
+	return b
 }
 
-func (f *smartUDPFlow) recycle(b *[]byte) {
-	f.l.udpQueued.Add(-int64(cap(*b)))
+func (l *SmartDNSListener) recycleUDP(b *[]byte) {
+	l.udpQueued.Add(-int64(cap(*b)))
 	if cap(*b) == MaxUDPPayload {
 		largeUDP.Put(b)
 	} else {
 		smallUDP.Put(b)
 	}
 }
+
+func (f *smartUDPFlow) enqueueLocked(data []byte) bool {
+	if f.owner.ctx.Err() != nil || len(f.queue) == cap(f.queue) {
+		return false
+	}
+	b := f.l.allocUDP(data)
+	if b == nil {
+		return false
+	}
+	f.queue <- b
+	return true
+}
+
+func (f *smartUDPFlow) recycle(b *[]byte) { f.l.recycleUDP(b) }
 
 func (f *smartUDPFlow) Close() error {
 	f.once.Do(f.stop)

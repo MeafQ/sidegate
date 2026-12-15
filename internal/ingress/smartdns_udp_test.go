@@ -642,3 +642,52 @@ func TestSmartDNSUDPLateDial(t *testing.T) {
 		t.Fatal("first packet rejected but session retained")
 	}
 }
+
+func TestSmartDNSUDPGlobalCapRecyclesOwnAnsweredAndQueueFullPreservesFlow(t *testing.T) {
+	budget := make(chan struct{}, 2)
+	dial := func(context.Context, string, domain.RuleID, string) (net.Conn, error) {
+		c, s := net.Pipe()
+		go func() {
+			defer s.Close()
+			var buf [64]byte
+			for {
+				n, err := s.Read(buf[:])
+				if err != nil {
+					return
+				}
+				_, _ = s.Write(buf[:n])
+			}
+		}()
+		return c, nil
+	}
+	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{Dial: dial, GlobalUDPLimit: budget}, func(h *host) {
+		h.lim.udpQueued = 2048 // Room for exactly one small slab.
+	})
+	udpPolicy(t, l, SmartDNSPolicy{
+		Allow:      "127.0.0.0/8",
+		ProxyReady: true,
+		MatchIP:    func(netip.Addr) (domain.RuleID, bool, bool) { return "r1", false, true },
+	})
+	c1 := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), 4001)
+	c2 := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.3"), 4002)
+	dst := netip.MustParseAddrPort("11.0.0.10:5353")
+	l.sendUDP(c1, dst, []byte("one"))
+	expectUDPReply(t, l, dst, c1, "one")
+	l.sendUDP(c2, dst, []byte("two"))
+	expectUDPReply(t, l, dst, c2, "two")
+	// Global budget (2) is full while c1 holds only 1 flow (< 64); a new port
+	// from c1 recycles c1's own answered flow without touching c2.
+	c1Next := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), 4003)
+	l.sendUDP(c1Next, dst, []byte("three"))
+	expectUDPReply(t, l, dst, c1Next, "three")
+	if len(l.Flows()) != 2 {
+		t.Fatalf("expected 2 live flows (c1Next + c2), got %d", len(l.Flows()))
+	}
+	// If udpQueued is saturated before startUDP, existing flows must NOT be evicted.
+	l.udpQueued.Store(2048)
+	l.sendUDP(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), 4004), dst, []byte("drop"))
+	l.udpQueued.Store(0)
+	if len(l.Flows()) != 2 {
+		t.Fatalf("queue saturation evicted a live flow: %d", len(l.Flows()))
+	}
+}

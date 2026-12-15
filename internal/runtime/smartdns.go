@@ -861,6 +861,13 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 	if have.readErr != nil {
 		return have, have.readErr
 	}
+	// If UniFi OS reprovisioning or firewall drift removed a bridge's plumbing,
+	// re-arm conntrack flushing so WAN flows opened during the gap are evicted.
+	for _, b := range d.bound {
+		if !have.bridgeRouting(b.listener != nil) || !b.plumbed(have) {
+			b.flushed = ""
+		}
+	}
 	var errs []error
 	if have.dns.err != nil {
 		errs = append(errs, have.dns.err)
@@ -1175,6 +1182,9 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 		return err
 	}
 	if !fresh && ips != b.ipMatcher {
+		if ipSetName(ips) != ipSetName(b.ipMatcher) {
+			b.flushed = ""
+		}
 		b.relay.CloseSessions()
 	}
 	b.ipMatcher, b.policy, b.verified = ips, policy, nil

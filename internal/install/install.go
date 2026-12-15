@@ -183,7 +183,7 @@ func (p LifecyclePlan) Print(out io.Writer) {
 		if p.RestartsCore {
 			fmt.Fprintln(out, "This bundle's core differs from the running one: restarting it drops every slot's flows.")
 		} else {
-			fmt.Fprintln(out, "The core stays running: no flow drops.")
+			fmt.Fprintln(out, "The core stays running: VPN Client and UniFi OS flows stay up; LAN listeners and Network routing reconnect.")
 		}
 	}
 	for _, line := range p.Routes {
