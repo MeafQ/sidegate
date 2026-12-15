@@ -902,22 +902,45 @@ func TestPrivateIPv4MatchesSmartDNSAndRulelist(t *testing.T) {
 	}
 }
 
+func TestSmartDNSOutputKeepsObservedGuards(t *testing.T) {
+	k := &kernel{}
+	dns := plumbing{Slot: "dns", domains: true, Allocation: smartTarget(t, "").Slot.Allocation}
+	// The core can still be using a previous slot's control ports.
+	previous := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}, core: true})
+	have := previous.chains[filterOutput]
+	next := k.render(kernelWant{slots: []plumbing{labPlumbing(2, true), dns}, core: true})
+	want := append(slices.Clone(have), next.slotLines["dns"][filterOutput]...)
+	got := smartDNSOutput(have, next.chains[filterOutput])
+	if !slices.Equal(got, want) || !slices.Equal(smartDNSOutput(got, nil), have) {
+		t.Fatalf("bridge change rewrote existing guards: %v", got)
+	}
+}
+
 func TestSmartDNSBlockOnlySteadyState(t *testing.T) {
+	t.Run("no servers", func(t *testing.T) { blockOnlySteadyState(t, nil) })
+	t.Run("refused library server", func(t *testing.T) { blockOnlySteadyState(t, lanServers(t)) })
+}
+
+func blockOnlyWorker(t *testing.T, servers map[domain.ServerRef]domain.Server) (*Worker, *Plan, kernelSpec) {
+	t.Helper()
 	fakeLinks(t, nil)
 	tgt := smartTarget(t, "192.168.20.2/32")
 	tgt.Rules = []RuleTarget{{ID: "block", ListDigest: digestOf("ab"), IPs: []string{"11.0.0.12/32"}, Selection: domain.Blocked()}}
-	plan, err := NewPlan(1, []SlotTarget{tgt}, nil, nil)
+	plan, err := NewPlan(1, []SlotTarget{tgt}, servers, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.NeedsCore(time.Now()) {
-		t.Fatal("Block-only slot requested core")
+	if plan.NeedsCore(time.Now()) != (len(servers) > 0) {
+		t.Fatal("unexpected core demand before reading verdicts")
 	}
 	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	w.gates.take(&plan)
+	if len(servers) > 0 {
+		w.core.judged.Store(book(map[domain.ServerRef]verdict{testRef("srv"): {state: verdictRefused, reason: "bad key"}}))
+	}
 	m, err := w.dns.compileIPs(tgt, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -926,8 +949,13 @@ func TestSmartDNSBlockOnlySteadyState(t *testing.T) {
 	w.dns.bound[tgt.Slot.ID] = &smartBinding{a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name}
 	want := plan.kernel(func(SlotTarget) bool { return false }, false)
 	want.slots[0].ipMatcher = m
-	spec := w.kernel.render(want)
-	calls := smartDNSTools(t, `case "$*" in
+	return w, &plan, w.kernel.render(want)
+}
+
+func blockOnlyTools(t *testing.T, spec kernelSpec) func() string {
+	t.Helper()
+	name := ipSetName(spec.bridges["dns"].ipMatcher)
+	return smartDNSTools(t, `case "$*" in
 	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
 	"ip6tables-save -c") echo '`+saveOf(spec, "ip6tables")+`' ;;
 	"ip -N rule show") echo '`+markRule()+`' ;;
@@ -936,16 +964,34 @@ func TestSmartDNSBlockOnlySteadyState(t *testing.T) {
 References: 9
 Number of entries: 1" ;;
 	"systemctl show "*) echo "ActiveState=inactive" ;;
+	"iptables-restore "*) cat >>"$DNS_LOG"; exit 1 ;;
 	*) exit 2 ;;
 	esac`)
+}
+
+func blockOnlySteadyState(t *testing.T, servers map[domain.ServerRef]domain.Server) {
+	w, plan, spec := blockOnlyWorker(t, servers)
+	calls := blockOnlyTools(t, spec)
 	for range 2 {
-		report, err := w.pass(t.Context(), &plan)
-		if err != nil || len(report.Steps) != 0 || strings.Contains(calls(), "-restore") ||
+		report, err := w.pass(t.Context(), plan)
+		if err != nil || len(report.Refused) != len(servers) || len(report.Steps) != 0 || strings.Contains(calls(), "-restore") ||
 			len(report.Slots) != 1 || !report.Slots[0].SmartDNS.DNSReady || !report.Slots[0].SmartDNS.ProxyReady ||
 			!report.Slots[0].Applied.IsBlocked() || !report.Slots[0].Rules["block"].IsBlocked() ||
-			report.Slots[0].AppliedDigests["block"] != tgt.Rules[0].ListDigest {
+			report.Slots[0].AppliedDigests["block"] != plan.slots[0].Rules[0].ListDigest {
 			t.Fatalf("Block-only pass: %+v, %v\n%s", report, err, calls())
 		}
+	}
+}
+
+func TestSmartDNSFailedMangleWithholdsNotrack(t *testing.T) {
+	w, plan, spec := blockOnlyWorker(t, nil)
+	spec.chains[manglePrerouting] = nil
+	spec.chains[rawPrerouting] = nil
+	calls := blockOnlyTools(t, spec)
+	_, err := w.pass(t.Context(), plan)
+	log := calls()
+	if err == nil || !strings.Contains(log, "-j TPROXY") || strings.Contains(log, "-j CT --notrack") {
+		t.Fatalf("expected a failed TPROXY write and no untracking: %v\n%s", err, log)
 	}
 }
 

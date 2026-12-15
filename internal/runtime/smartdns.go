@@ -814,6 +814,36 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	return s, ""
 }
 
+// The early pass owns only the bridge reply exceptions in filter OUTPUT.
+// Keep the exact observed guards (including their old control ports) until
+// the core inventory is known. Bridge ordinals sort after the other slots.
+func smartDNSOutput(have, want []string) []string {
+	reply := func(line string) bool {
+		return strings.HasSuffix(line, " -j ACCEPT") && strings.Contains(line, " -p udp -m mark --mark ") &&
+			domain.LANBridge(field(strings.Fields(line), "-o"))
+	}
+	lines := slices.DeleteFunc(slices.Clone(have), reply)
+	for _, line := range want {
+		if reply(line) {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// Normal convergence can retry a failed early mangle write. Its batch
+// writes raw first, so withhold untracking until TPROXY reads back.
+func (s kernelSpec) deferSmartNotrack(have kernelObs) {
+	for id := range s.bridges {
+		lines := s.slotLines[id]
+		if !runsInPlace(map[chainRef][]string{manglePrerouting: lines[manglePrerouting]}, have) {
+			s.chains[rawPrerouting] = slices.DeleteFunc(s.chains[rawPrerouting], func(line string) bool {
+				return slices.Contains(lines[rawPrerouting], line)
+			})
+		}
+	}
+}
+
 // prepareSmartDNS runs before even the core inventory read. Repair only the
 // shared routing prerequisites and the chains DNS uses here. Link flags,
 // host routing and the core's guards remain with the normal pass.
@@ -951,16 +981,17 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 		return have, errors.Join(errs...)
 	}
 	want.local = have.local
-	// On adoption a running core may still own the guards. Only the normal
-	// pass, after inventory, may remove them from the shared OUTPUT chain.
-	if !want.core && slices.Contains(have.chains[filterOutput], markGuard("iptables", nil)[0]) {
-		want.core = true
-	}
-	// Prove both relay directions before making DNS reachable.
-	// The normal pass may maintain only a gate proven by this stage.
+	want.core = false
 	spec = k.render(w.dnsShape(want, have, true))
+	spec.chains[filterOutput] = smartDNSOutput(have.chains[filterOutput], spec.chains[filterOutput])
 	errs = append(errs, k.transitions.observe(have))
-	for _, refs := range [][]chainRef{{rawPrerouting, rawOutput, manglePrerouting, filterInput, filterInput6, filterOutput}, {natPrerouting, natPrerouting6}} {
+	// applyAll continues after a failed write. Verify TPROXY before
+	// untracking requests, then both relay directions before redirecting DNS.
+	for _, refs := range [][]chainRef{
+		{manglePrerouting, filterInput, filterInput6, filterOutput},
+		{rawPrerouting, rawOutput},
+		{natPrerouting, natPrerouting6},
+	} {
 		var changes []change
 		for _, ref := range refs {
 			if c, ok := chainChange(spec, have, ref); ok {

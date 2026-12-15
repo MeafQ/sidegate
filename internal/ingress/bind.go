@@ -15,7 +15,7 @@ import (
 type host struct {
 	lookup  func(iface string, addr netip.Addr) (link, error)
 	control func(iface string) func(network, address string, c syscall.RawConn) error
-	reply   func(iface string, mark uint32, at netip.AddrPort) (*net.UDPConn, error)
+	reply   func(iface string, index int, mark uint32) (replySender, error)
 	strict  bool // Validate the ingress as the domain does.
 	anyPort bool // Port 0 picks a free port.
 	lim     limits
@@ -28,7 +28,12 @@ type link struct {
 	prefix netip.Prefix // addr with the interface's network length.
 }
 
-var system = host{lookup: lookupBridge, control: bindDevice, reply: listenTransparentReply, strict: true, lim: defaultLimits}
+type replySender interface {
+	Send(src, dst netip.AddrPort, payload []byte) error
+	Close() error
+}
+
+var system = host{lookup: lookupBridge, control: bindDevice, reply: openReplySender, strict: true, lim: defaultLimits}
 
 // lookupBridge finds the up LAN bridge iface holding addr.
 func lookupBridge(iface string, addr netip.Addr) (link, error) {

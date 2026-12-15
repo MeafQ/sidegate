@@ -987,9 +987,6 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	report := Report{Generation: plan.generation, At: now}
 	// Only Smart DNS needs the kernel ahead of the first core inventory.
 	base := plan.kernel(func(SlotTarget) bool { return false }, true)
-	if slices.ContainsFunc(base.slots, func(p plumbing) bool { return p.Allocation.IsSmartDNS() }) {
-		base.core = w.epoch != "" || plan.NeedsCore(now)
-	}
 	spec := w.kernel.render(base)
 	dnsPass := len(spec.bridges) > 0 || len(w.dns.bound) > 0 || w.dns.options.Teardown ||
 		slices.ContainsFunc(plan.removals, func(s domain.Slot) bool { return s.Allocation.IsSmartDNS() })
@@ -1071,15 +1068,17 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 
 	// The core's listeners stay guarded while it may run, until teardown has stopped it. A slot's DROPs
 	// spare the gateway's own addresses as the newest kernel read names them.
-	wantOf := func(open func(SlotTarget) bool) kernelWant {
+	specOf := func(open func(SlotTarget) bool) kernelSpec {
 		want := plan.kernel(func(t SlotTarget) bool { return !t.Slot.Allocation.IsSmartDNS() && open(t) }, !cp.empty() || core.Running || core.readErr != nil)
 		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind
-		return w.dnsShape(want, have, false)
+		spec := w.kernel.render(w.dnsShape(want, have, false))
+		spec.deferSmartNotrack(have)
+		return spec
 	}
 	steps, keepErrs := w.keepListeners(plan, func(t SlotTarget) bool { return gateOf(t).keep() })
 	report.Steps = append(report.Steps, steps...)
 	problems = append(problems, keepErrs...)
-	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).keep() }))
+	spec = specOf(func(t SlotTarget) bool { return gateOf(t).keep() })
 	have, steps, err := w.kernel.converge(ctx, spec, have, nil)
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
@@ -1095,7 +1094,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		w.gates.publish(c.view.claims())
 	}
 
-	spec = w.kernel.render(wantOf(func(t SlotTarget) bool { return gateOf(t).open() }))
+	spec = specOf(func(t SlotTarget) bool { return gateOf(t).open() })
 	have, steps, err = w.kernel.converge(ctx, spec, have, w.opening(c, planned, cp, core))
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)

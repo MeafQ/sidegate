@@ -4,11 +4,10 @@ package ingress
 
 import (
 	"errors"
-	"net"
 	"net/netip"
 )
 
-func listenTransparentReply(string, uint32, netip.AddrPort) (*net.UDPConn, error) {
+func openReplySender(string, int, uint32) (replySender, error) {
 	return nil, errors.ErrUnsupported
 }
 
