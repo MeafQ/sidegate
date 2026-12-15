@@ -1,0 +1,172 @@
+package smartdns
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"sidegate/internal/domain"
+)
+
+// Policy is published as one snapshot after the route revision is verified.
+// LocalDomain is the gateway's own DNS suffix, if configured.
+type Policy struct {
+	Slot        domain.SlotID
+	Matcher     *Matcher
+	LocalDomain string
+}
+
+type ProbeHit struct {
+	Bridge, Nonce string
+	Family        int // Client transport (4 or 6), independent of the question type.
+	ClientIP      netip.Addr
+	At            time.Time
+}
+
+type BlockEvent struct {
+	Slot     domain.SlotID
+	Bridge   string
+	ClientIP netip.Addr
+	Domain   string
+	RuleID   domain.RuleID
+	At       time.Time
+}
+
+// Callbacks run synchronously on concurrent query handlers. They must return
+// promptly and cannot close the listener or server from the handler.
+type ServerOptions struct {
+	Upstream      string // host:port, default 127.0.0.1:53
+	Timeout       time.Duration
+	MaxConcurrent int
+	OnProbe       func(ProbeHit)
+	OnBlock       func(BlockEvent)
+}
+
+type Server struct {
+	pool     *Pool
+	opts     ServerOptions
+	policies sync.Map // bridge -> Policy
+	workers  chan struct{}
+
+	mu        sync.Mutex
+	listeners map[*Listener]struct{}
+	closed    bool
+	closeOnce sync.Once
+}
+
+// NewServer shares a pool across listeners. Its caller owns the pool's lifetime.
+func NewServer(pool *Pool, opts ServerOptions) *Server {
+	if opts.Upstream == "" {
+		opts.Upstream = "127.0.0.1:53"
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = 5 * time.Second
+	}
+	if opts.MaxConcurrent <= 0 {
+		opts.MaxConcurrent = 256
+	}
+	return &Server{
+		pool: pool, opts: opts, workers: make(chan struct{}, opts.MaxConcurrent),
+		listeners: make(map[*Listener]struct{}),
+	}
+}
+
+// SetPolicy affects the next query, including on existing TCP connections.
+func (s *Server) SetPolicy(bridge string, policy Policy) {
+	policy.LocalDomain = canonical(policy.LocalDomain)
+	s.policies.Store(bridge, policy)
+}
+
+func (s *Server) Policy(bridge string) Policy {
+	value, _ := s.policies.Load(bridge)
+	policy, _ := value.(Policy)
+	return policy
+}
+
+func local(name, localDomain string) bool {
+	if !strings.Contains(name, ".") {
+		return true
+	}
+	for _, suffix := range []string{"local", "internal", "home.arpa", "localdomain", "in-addr.arpa", "ip6.arpa", localDomain} {
+		if suffix != "" && (name == suffix || strings.HasSuffix(name, "."+suffix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) answer(ctx context.Context, bridge string, client netip.Addr, network string, wire []byte) []byte {
+	q, ok := parseQuery(wire)
+	if !ok {
+		return nil
+	}
+	if q.question.Class == dnsmessage.ClassINET && q.header.OpCode == 0 {
+		if reply := s.synthesize(bridge, client.Unmap(), q); reply != nil {
+			return reply
+		}
+	}
+	reply, err := s.exchange(ctx, network, wire)
+	if err != nil || !capTTLs(reply, q.header.ID) {
+		return q.failure()
+	}
+	return reply
+}
+
+// Classify the question only. No part of a forwarded answer changes routing.
+func (s *Server) synthesize(bridge string, client netip.Addr, q query) []byte {
+	name := canonical(q.question.Name.String())
+	switch name {
+	case "use-application-dns.net":
+		return q.negative(dnsmessage.RCodeNameError)
+	case "_dns.resolver.arpa":
+		return q.negative(dnsmessage.RCodeSuccess)
+	}
+	if nonce, ok := strings.CutSuffix(name, ".check.sidegate.internal"); ok && !strings.Contains(nonce, ".") && validName(nonce) {
+		if s.opts.OnProbe != nil {
+			family := 4
+			if client.Is6() {
+				family = 6
+			}
+			s.opts.OnProbe(ProbeHit{bridge, nonce, family, client, time.Now()})
+		}
+		switch q.question.Type {
+		case dnsmessage.TypeA:
+			return q.address(netip.AddrFrom4([4]byte{127, 0, 0, 1}), 0)
+		case dnsmessage.TypeAAAA:
+			return q.address(netip.IPv6Loopback(), 0)
+		default:
+			return q.negative(dnsmessage.RCodeSuccess)
+		}
+	}
+	policy := s.Policy(bridge)
+	if local(name, policy.LocalDomain) {
+		return nil
+	}
+	match, _ := policy.Matcher.Match(name)
+	switch match.Action {
+	case ActionBlock:
+		if s.opts.OnBlock != nil {
+			s.opts.OnBlock(BlockEvent{policy.Slot, bridge, client, name, match.RuleID, time.Now()})
+		}
+		return q.negative(dnsmessage.RCodeNameError)
+	case ActionProxy:
+		switch q.question.Type {
+		case dnsmessage.TypeA:
+			if s.pool == nil {
+				return q.failure()
+			}
+			addr, err := s.pool.Allocate(name)
+			if err != nil {
+				return q.failure()
+			}
+			return q.address(addr, uint32(s.pool.ttl/time.Second))
+		case dnsmessage.TypeAAAA, dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB:
+			return q.negative(dnsmessage.RCodeSuccess)
+		}
+	}
+	return nil
+}

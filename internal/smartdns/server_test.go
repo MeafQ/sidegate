@@ -1,0 +1,176 @@
+package smartdns
+
+import (
+	"context"
+	"net/netip"
+	"os"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	dns "golang.org/x/net/dns/dnsmessage"
+
+	"sidegate/internal/domain"
+)
+
+var client4 = netip.MustParseAddr("10.0.10.9")
+
+func synthetic(t *testing.T, s *Server, bridge string, client netip.Addr, name string, typ dns.Type) dns.Message {
+	t.Helper()
+	m := request(name, typ)
+	reply := s.answer(t.Context(), bridge, client, "udp", pack(t, m))
+	got := unpack(t, reply)
+	if !got.Response || got.ID != m.ID || got.AuthenticData || !got.RecursionDesired || !got.RecursionAvailable || !got.CheckingDisabled ||
+		len(got.Questions) != 1 || got.Questions[0] != m.Questions[0] {
+		t.Fatalf("wrong response flags or question: %+v", got)
+	}
+	if len(got.Additionals) != 1 || got.Additionals[0].Header.Type != dns.TypeOPT || got.Additionals[0].Header.Class != 1232 ||
+		!got.Additionals[0].Header.DNSSECAllowed() || len(got.Additionals[0].Body.(*dns.OPTResource).Options) != 0 {
+		t.Fatalf("wrong EDNS response: %+v", got.Additionals)
+	}
+	return got
+}
+
+func checkNegative(t *testing.T, m dns.Message, code dns.RCode) {
+	t.Helper()
+	if m.RCode != code || len(m.Answers) != 0 || len(m.Authorities) != 1 ||
+		m.Authorities[0].Header.TTL != 60 || m.Authorities[0].Header.Type != dns.TypeSOA ||
+		m.Authorities[0].Body.(*dns.SOAResource).MinTTL != 60 || m.AuthenticData {
+		t.Fatalf("want negative answer %v with 60s SOA, got %+v", code, m)
+	}
+}
+
+func TestSyntheticPolicyAndEvents(t *testing.T) {
+	p := testPool(t, 1, PoolOptions{TTL: 30 * time.Second})
+	var blocks []BlockEvent
+	var probes []ProbeHit
+	s := NewServer(p, ServerOptions{
+		OnBlock: func(e BlockEvent) { blocks = append(blocks, e) },
+		OnProbe: func(e ProbeHit) { probes = append(probes, e) },
+	})
+	defer s.Close()
+	policy := Policy{Slot: "slot10", Matcher: mustCompile(t,
+		Rule{"block", ActionBlock, []string{"domain:blocked.test", "domain:arpa", "domain:internal", "domain:net"}},
+		Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}},
+	)}
+	s.SetPolicy("br10", policy)
+	for _, tt := range []struct {
+		name string
+		typ  dns.Type
+		code dns.RCode
+	}{
+		{"Use-Application-DNS.net", dns.TypeA, dns.RCodeNameError},
+		{"_dns.resolver.arpa", dns.TypeSVCB, dns.RCodeSuccess},
+		{"proxy.test", dns.TypeAAAA, dns.RCodeSuccess},
+		{"proxy.test", dns.TypeHTTPS, dns.RCodeSuccess},
+		{"proxy.test", dns.TypeSVCB, dns.RCodeSuccess},
+		{"Sub.Blocked.Test", dns.TypeMX, dns.RCodeNameError},
+	} {
+		checkNegative(t, synthetic(t, s, "br10", client4, tt.name, tt.typ), tt.code)
+	}
+	if len(blocks) != 1 || blocks[0].Slot != "slot10" || blocks[0].Bridge != "br10" || blocks[0].RuleID != "block" ||
+		blocks[0].ClientIP != client4 || blocks[0].Domain != "sub.blocked.test" || blocks[0].At.IsZero() {
+		t.Fatalf("block events: %+v", blocks)
+	}
+	client6 := netip.MustParseAddr("2001:db8::1")
+	a := synthetic(t, s, "br10", client6, "AbC.check.sidegate.internal", dns.TypeA)
+	aaaa := synthetic(t, s, "br10", client4, "def.check.sidegate.internal", dns.TypeAAAA)
+	if len(a.Answers) != 1 || a.Answers[0].Body.(*dns.AResource).A != [4]byte{127, 0, 0, 1} ||
+		len(aaaa.Answers) != 1 || aaaa.Answers[0].Body.(*dns.AAAAResource).AAAA != netip.IPv6Loopback().As16() {
+		t.Fatal("wrong probe addresses")
+	}
+	if len(probes) != 2 || probes[0].Bridge != "br10" || probes[0].Nonce != "abc" || probes[0].Family != 6 || probes[0].ClientIP != client6 ||
+		probes[0].At.IsZero() || probes[1].Nonce != "def" || probes[1].Family != 4 || probes[1].ClientIP != client4 {
+		t.Fatalf("probe events: %+v", probes)
+	}
+	if len(p.byDomain) != 0 {
+		t.Fatal("allocated for a non-proxied A")
+	}
+	m := synthetic(t, s, "br10", client4, "www.Proxy.test", dns.TypeA)
+	if m.RCode != dns.RCodeSuccess || len(m.Answers) != 1 || m.Answers[0].Header.TTL != 30 {
+		t.Fatalf("proxy answer: %+v", m)
+	}
+	addr := netip.AddrFrom4(m.Answers[0].Body.(*dns.AResource).A)
+	if !InPool(addr) {
+		t.Fatal(addr)
+	}
+	// Inspect the WAL at the instant the answer is ready, before a close or compact.
+	data, err := os.ReadFile(p.path)
+	if err != nil || len(data) == 0 {
+		t.Fatalf("no journal before reply: %v", err)
+	}
+	checkPin(t, p, addr, "www.proxy.test")
+	s.SetPolicy("br50", policy)
+	next := synthetic(t, s, "br50", client6, "WWW.proxy.test", dns.TypeA)
+	if next.Answers[0].Body.(*dns.AResource).A != addr.As4() {
+		t.Fatal("did not share allocation")
+	}
+	full := synthetic(t, s, "br10", client4, "other.proxy.test", dns.TypeA)
+	if full.RCode != dns.RCodeServerFailure || len(full.Answers) != 0 {
+		t.Fatal("expected SERVFAIL on exhaustion")
+	}
+}
+
+func TestPlainQueryAndJournalError(t *testing.T) {
+	p := testPool(t, 2, PoolOptions{})
+	s := NewServer(p, ServerOptions{})
+	defer s.Close()
+	if s.opts.Upstream != "127.0.0.1:53" {
+		t.Fatal(s.opts.Upstream)
+	}
+	s.SetPolicy("br0", Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}})})
+	q := request("proxy.test", dns.TypeA)
+	q.Additionals = nil
+	m := unpack(t, s.answer(t.Context(), "br0", client4, "tcp", pack(t, q)))
+	if len(m.Additionals) != 0 || len(m.Answers) != 1 || m.Answers[0].Header.TTL != 60 {
+		t.Fatalf("plain answer: %+v", m)
+	}
+	if err := p.wal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got := synthetic(t, s, "br0", client4, "failed.proxy.test", dns.TypeA)
+	p.wal = nil
+	if got.RCode != dns.RCodeServerFailure || len(got.Answers) != 0 {
+		t.Fatal("journal failure yielded a usable answer")
+	}
+}
+
+func TestAtomicBridgePolicies(t *testing.T) {
+	var hits atomic.Int32
+	s := NewServer(nil, ServerOptions{OnBlock: func(e BlockEvent) {
+		if string(e.RuleID) != string(e.Slot) {
+			t.Errorf("torn policy: %+v", e)
+		}
+		hits.Add(1)
+	}})
+	defer s.Close()
+	policy := func(id string) Policy {
+		return Policy{Slot: domain.SlotID(id), Matcher: mustCompile(t, Rule{domain.RuleID(id), ActionBlock, []string{"domain:blocked.test"}})}
+	}
+	a, b := policy("a"), policy("b")
+	s.SetPolicy("br0", a)
+	s.SetPolicy("br50", b)
+	wire := pack(t, request("blocked.test", dns.TypeAAAA))
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for range 500 {
+			s.SetPolicy("br0", b)
+			s.SetPolicy("br0", a)
+		}
+	})
+	for range 8 {
+		wg.Go(func() {
+			for range 100 {
+				s.answer(context.Background(), "br0", client4, "udp", wire)
+				if got := s.Policy("br50"); got != b {
+					t.Error("other bridge changed")
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if hits.Load() != 800 {
+		t.Fatalf("%d block events", hits.Load())
+	}
+}
