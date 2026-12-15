@@ -152,7 +152,7 @@ func SmartDNSPort(ordinal uint8) uint16       { return 53100 + uint16(ordinal) }
 func SmartDNSTPROXYPort(ordinal uint8) uint16 { return 53200 + uint16(ordinal) }
 
 func (a Allocation) conflictsWithListener(in Ingress) bool {
-	return a.Ingress.Address == in.Address &&
+	return (a.Ingress.Interface == in.Interface || a.Ingress.Address == in.Address) &&
 		(in.Port == SmartDNSPort(a.Ordinal) || in.Port == SmartDNSTPROXYPort(a.Ordinal))
 }
 
@@ -169,19 +169,11 @@ func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation
 		if other.IsSmartDNS() && other.Ingress.Interface == in.Interface {
 			return Allocation{}, ErrBridgeBusy
 		}
-	}
-	a, err := allocateLAN(in, taken, ordinal)
-	if err != nil {
-		return Allocation{}, err
-	}
-	a.DNSPort = SmartDNSPort(a.Ordinal)
-	a.TPROXYPort = SmartDNSTPROXYPort(a.Ordinal)
-	for _, other := range taken {
-		if other.IsListener() && (other.Ingress.Port == SmartDNSRejectUDPPort || a.conflictsWithListener(other.Ingress)) {
+		if other.IsListener() && other.Ingress.Port == SmartDNSRejectUDPPort {
 			return Allocation{}, ErrListenerBusy
 		}
 	}
-	return a, nil
+	return allocateLAN(in, taken, ordinal)
 }
 
 // AllocateListener reserves the socket through the deletion acknowledgement.
@@ -214,9 +206,24 @@ func AllocateListener(in Ingress, taken []Allocation, ordinal uint8) (Allocation
 
 func allocateLAN(in Ingress, taken []Allocation, ordinal uint8) (Allocation, error) {
 	for i := uint8(FirstListenerOrdinal); i <= LastListenerOrdinal; i++ {
-		if (ordinal == 0 || ordinal == i) && !slices.ContainsFunc(taken, func(b Allocation) bool { return b.Ordinal == i }) {
-			return Allocation{Ordinal: i, Ingress: in}, nil
+		if (ordinal != 0 && ordinal != i) || slices.ContainsFunc(taken, func(b Allocation) bool { return b.Ordinal == i }) {
+			continue
 		}
+		a := Allocation{Ordinal: i, Ingress: in}
+		if !a.IsSmartDNS() {
+			return a, nil
+		}
+		if slices.ContainsFunc(taken, func(b Allocation) bool {
+			return b.IsListener() && a.conflictsWithListener(b.Ingress)
+		}) {
+			if ordinal != 0 {
+				return Allocation{}, ErrListenerBusy
+			}
+			continue
+		}
+		a.DNSPort = SmartDNSPort(i)
+		a.TPROXYPort = SmartDNSTPROXYPort(i)
+		return a, nil
 	}
 	return Allocation{}, ErrNoAllocation
 }

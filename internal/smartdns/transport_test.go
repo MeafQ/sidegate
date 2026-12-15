@@ -2,6 +2,7 @@ package smartdns
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	dns "golang.org/x/net/dns/dnsmessage"
@@ -248,6 +251,120 @@ func TestIPv6Probe(t *testing.T) {
 	}
 }
 
+type acceptErrorOnce struct {
+	net.Listener
+	err error
+}
+
+func (c *acceptErrorOnce) Accept() (net.Conn, error) {
+	if err := c.err; err != nil {
+		c.err = nil
+		return nil, err
+	}
+	return c.Listener.Accept()
+}
+
+type readErrorOnce struct {
+	*net.UDPConn
+	err error
+}
+
+func (c *readErrorOnce) ReadMsgUDPAddrPort(buf, oob []byte) (int, int, int, netip.AddrPort, error) {
+	if err := c.err; err != nil {
+		c.err = nil
+		return 0, 0, 0, netip.AddrPort{}, err
+	}
+	return c.UDPConn.ReadMsgUDPAddrPort(buf, oob)
+}
+
+func TestListenerRetriesTransientErrors(t *testing.T) {
+	s := NewServer(nil, ServerOptions{})
+	defer s.Close()
+	l := &Listener{server: s, bridge: loopbackInterface(t)}
+	l.ctx, l.cancel = context.WithCancelCause(t.Context())
+	defer l.Close()
+	if err := l.bind(listenConfig(l.bridge), "4"); err != nil {
+		t.Fatal(err)
+	}
+	pair := l.sockets[0]
+	l.wg.Go(func() { l.accept(&acceptErrorOnce{pair.tcp, os.NewSyscallError("accept", syscall.EMFILE)}) })
+	l.wg.Go(func() { l.receive(&readErrorOnce{pair.udp, os.NewSyscallError("recvmsg", syscall.ENOBUFS)}) })
+	wire := pack(t, request("use-application-dns.net", dns.TypeA))
+	for _, network := range []string{"tcp", "udp"} {
+		c := connect(t, network, fmt.Sprintf("127.0.0.1:%d", l.Port()))
+		checkNegative(t, unpack(t, roundTrip(t, c, wire)), dns.RCodeNameError)
+	}
+	if !l.Alive() || l.Err() != nil {
+		t.Fatalf("listener failed after retry: %v", l.Err())
+	}
+	l.Close()
+	if l.Alive() || l.Err() != nil {
+		t.Fatalf("unclean shutdown: %v", l.Err())
+	}
+}
+
+func TestListenerReportsTerminalErrorAndReleasesPort(t *testing.T) {
+	bridge := loopbackInterface(t)
+	s := NewServer(nil, ServerOptions{})
+	defer s.Close()
+	l, err := s.Listen(bridge, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.receive(&readErrorOnce{l.sockets[0].udp, os.NewSyscallError("recvmsg", syscall.EINVAL)})
+	if l.Alive() || !errors.Is(l.Err(), syscall.EINVAL) {
+		t.Fatalf("terminal error lost: %v", l.Err())
+	}
+	if _, err := s.Listen(bridge, l.Port(), false); err != nil {
+		t.Fatalf("replace failed listener: %v", err)
+	}
+}
+
+func TestListenerBackoffIsBoundedAndCancellable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &Listener{}
+		l.ctx, l.cancel = context.WithCancelCause(t.Context())
+		defer l.stop(nil)
+		var delay time.Duration
+		for i, err := range []error{
+			syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM,
+			syscall.EAGAIN, syscall.EINTR, syscall.ECONNABORTED, os.ErrDeadlineExceeded,
+		} {
+			start := time.Now()
+			want := min(5*time.Millisecond<<i, 250*time.Millisecond)
+			if !l.retry(err, &delay) || time.Since(start) != want {
+				t.Fatalf("backoff after %v: waited %v, want %v", err, time.Since(start), want)
+			}
+		}
+		start := time.Now()
+		time.AfterFunc(time.Millisecond, func() { l.stop(nil) })
+		if l.retry(syscall.EMFILE, &delay) || time.Since(start) != time.Millisecond {
+			t.Fatal("listener did not interrupt its backoff on close")
+		}
+	})
+}
+
+func TestIdleTCPDoesNotStarveUDP(t *testing.T) {
+	s := NewServer(nil, ServerOptions{MaxConcurrent: 1, MaxTCPConns: 1, Timeout: time.Minute})
+	defer s.Close()
+	l, err := s.Listen(loopbackInterface(t), 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := fmt.Sprintf("127.0.0.1:%d", l.Port())
+	wire := pack(t, request("use-application-dns.net", dns.TypeA))
+	// Wait for the first connection to be accepted, then leave it idle.
+	tcp := connect(t, "tcp", addr)
+	checkNegative(t, unpack(t, roundTrip(t, tcp, wire)), dns.RCodeNameError)
+	extra := connect(t, "tcp", addr)
+	var b [1]byte
+	if _, err := extra.Read(b[:]); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("TCP connection cap not enforced: %v", err)
+	}
+	udp := connect(t, "udp", addr)
+	checkNegative(t, unpack(t, roundTrip(t, udp, wire)), dns.RCodeNameError)
+}
+
 func TestUpstreamTimeoutAndShutdown(t *testing.T) {
 	bridge := loopbackInterface(t)
 	wire := pack(t, request("silent.example", dns.TypeA))
@@ -276,11 +393,10 @@ func TestUpstreamTimeoutAndShutdown(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("upstream never received datagram")
 	}
-	c := connect(t, "tcp", addr)
-	var b [1]byte
-	if _, err := c.Read(b[:]); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("connection cap not enforced: %v", err)
-	}
+	// A blocked UDP query consumes the only UDP worker. TCP remains usable.
+	tcp := connect(t, "tcp", addr)
+	blocked := pack(t, request("use-application-dns.net", dns.TypeA))
+	checkNegative(t, unpack(t, roundTrip(t, tcp, blocked)), dns.RCodeNameError)
 	done := make(chan struct{})
 	go func() { s.Close(); close(done) }()
 	select {

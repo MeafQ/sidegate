@@ -25,7 +25,7 @@ const (
 type Rule struct {
 	ID      domain.RuleID
 	Action  Action
-	Domains []string // Canonical full: and domain: entries from rulelist.
+	Domains []string // full: and domain: entries from rulelist.
 }
 
 type Match struct {
@@ -53,6 +53,7 @@ func Compile(rules []Rule) (*Matcher, error) {
 		m.rules = append(m.rules, Match{r.ID, uint8(i), r.Action})
 		for _, entry := range r.Domains {
 			kind, name, _ := strings.Cut(entry, ":")
+			name = canonical(name)
 			if name == "" || (kind != "full" && kind != "domain") {
 				return nil, fmt.Errorf("smartdns: invalid domain entry %q", entry)
 			}

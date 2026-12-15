@@ -41,16 +41,18 @@ type BlockEvent struct {
 type ServerOptions struct {
 	Upstream      string // host:port, default 127.0.0.1:53
 	Timeout       time.Duration
-	MaxConcurrent int
+	MaxConcurrent int // Outstanding UDP queries across all bridges.
+	MaxTCPConns   int // Open TCP connections across all bridges.
 	OnProbe       func(ProbeHit)
 	OnBlock       func(BlockEvent)
 }
 
 type Server struct {
-	pool     *Pool
-	opts     ServerOptions
-	policies sync.Map // bridge -> Policy
-	workers  chan struct{}
+	pool       *Pool
+	opts       ServerOptions
+	policies   sync.Map // bridge -> Policy
+	udpWorkers chan struct{}
+	tcpConns   chan struct{}
 
 	mu        sync.Mutex
 	listeners map[*Listener]struct{}
@@ -69,9 +71,14 @@ func NewServer(pool *Pool, opts ServerOptions) *Server {
 	if opts.MaxConcurrent <= 0 {
 		opts.MaxConcurrent = 256
 	}
+	if opts.MaxTCPConns <= 0 {
+		opts.MaxTCPConns = 128
+	}
 	return &Server{
-		pool: pool, opts: opts, workers: make(chan struct{}, opts.MaxConcurrent),
-		listeners: make(map[*Listener]struct{}),
+		pool: pool, opts: opts,
+		udpWorkers: make(chan struct{}, opts.MaxConcurrent),
+		tcpConns:   make(chan struct{}, opts.MaxTCPConns),
+		listeners:  make(map[*Listener]struct{}),
 	}
 }
 
@@ -164,7 +171,7 @@ func (s *Server) synthesize(bridge string, client netip.Addr, q query) []byte {
 				return q.failure()
 			}
 			return q.address(addr, uint32(s.pool.ttl/time.Second))
-		case dnsmessage.TypeAAAA, dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB:
+		case dnsmessage.TypeAAAA, dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB, dnsmessage.TypeALL:
 			return q.negative(dnsmessage.RCodeSuccess)
 		}
 	}

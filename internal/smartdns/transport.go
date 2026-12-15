@@ -7,8 +7,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -19,6 +21,11 @@ type sockets struct {
 	udp *net.UDPConn
 }
 
+type udpSocket interface {
+	ReadMsgUDPAddrPort([]byte, []byte) (int, int, int, netip.AddrPort, error)
+	WriteMsgUDPAddrPort([]byte, []byte, netip.AddrPort) (int, int, error)
+}
+
 // Listener owns a single bridge's TCP and UDP sockets.
 type Listener struct {
 	server  *Server
@@ -26,7 +33,7 @@ type Listener struct {
 	port    uint16
 	sockets []sockets
 	ctx     context.Context
-	cancel  context.CancelFunc
+	cancel  context.CancelCauseFunc
 	wg      sync.WaitGroup
 	once    sync.Once
 }
@@ -43,15 +50,15 @@ func (s *Server) Listen(bridge string, port uint16, ipv6 bool) (*Listener, error
 		return nil, net.ErrClosed
 	}
 	l := &Listener{server: s, bridge: bridge, port: port}
-	l.ctx, l.cancel = context.WithCancel(context.Background())
+	l.ctx, l.cancel = context.WithCancelCause(context.Background())
 	config := listenConfig(bridge)
 	if err := l.bind(config, "4"); err != nil {
-		l.stop()
+		l.stop(err)
 		return nil, err
 	}
 	if ipv6 {
 		if err := l.bind(config, "6"); err != nil {
-			l.stop()
+			l.stop(err)
 			return nil, err
 		}
 	}
@@ -80,22 +87,35 @@ func (l *Listener) bind(config net.ListenConfig, family string) error {
 
 func (l *Listener) Port() uint16 { return l.port }
 
-func (l *Listener) stop() {
-	l.cancel()
-	for _, pair := range l.sockets {
-		pair.tcp.Close()
-		pair.udp.Close()
+// Alive reports whether all bound transports are still serving.
+func (l *Listener) Alive() bool { return l.ctx.Err() == nil }
+
+// Err returns the first terminal socket error, or nil after a normal close.
+func (l *Listener) Err() error {
+	err := context.Cause(l.ctx)
+	if err == context.Canceled {
+		return nil
 	}
-	l.wg.Wait()
+	return err
+}
+
+// A serving loop can stop its siblings but cannot wait for itself.
+func (l *Listener) stop(cause error) {
+	l.once.Do(func() {
+		l.cancel(cause)
+		for _, pair := range l.sockets {
+			pair.tcp.Close()
+			pair.udp.Close()
+		}
+	})
 }
 
 func (l *Listener) Close() error {
-	l.once.Do(func() {
-		l.stop()
-		l.server.mu.Lock()
-		delete(l.server.listeners, l)
-		l.server.mu.Unlock()
-	})
+	l.stop(nil)
+	l.wg.Wait()
+	l.server.mu.Lock()
+	delete(l.server.listeners, l)
+	l.server.mu.Unlock()
 	return nil
 }
 
@@ -117,52 +137,89 @@ func (s *Server) Close() error {
 	return nil
 }
 
-// Bound outstanding datagrams and TCP connections globally. Do not accumulate
-// queued goroutines or buffers when the upstream is slow.
-func (l *Listener) acquire() bool {
+func transient(err error) bool {
+	for _, e := range []error{syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM, syscall.EAGAIN, syscall.EINTR, syscall.ECONNABORTED} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	e, ok := errors.AsType[net.Error](err)
+	return ok && (e.Timeout() || e.Temporary())
+}
+
+func (l *Listener) retry(err error, delay *time.Duration) bool {
+	if l.ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, net.ErrClosed) {
+		l.stop(nil)
+		return false
+	}
+	if !transient(err) {
+		l.stop(err)
+		return false
+	}
+	*delay = min(250*time.Millisecond, max(5*time.Millisecond, 2*(*delay)))
 	select {
-	case l.server.workers <- struct{}{}:
+	case <-time.After(*delay):
 		return true
-	default:
+	case <-l.ctx.Done():
 		return false
 	}
 }
 
-func (l *Listener) release() { <-l.server.workers }
-
-func (l *Listener) receive(c *net.UDPConn) {
+func (l *Listener) receive(c udpSocket) {
 	buf := make([]byte, maxWire)
+	oob := packetInfoBuffer()
+	var delay time.Duration
 	for {
-		n, addr, err := c.ReadFromUDPAddrPort(buf)
+		n, oobn, flags, addr, err := c.ReadMsgUDPAddrPort(buf, oob)
 		if err != nil {
+			if l.retry(err, &delay) {
+				continue
+			}
 			return
 		}
-		if !l.acquire() {
+		delay = 0
+		info, ok := replyPacketInfo(oob[:oobn], flags, addr.Addr().Is4())
+		if !ok {
+			continue
+		}
+		select {
+		case l.server.udpWorkers <- struct{}{}:
+		default:
 			continue
 		}
 		wire := bytes.Clone(buf[:n])
 		l.wg.Go(func() {
-			defer l.release()
+			defer func() { <-l.server.udpWorkers }()
 			reply := l.server.answer(l.ctx, l.bridge, addr.Addr(), "udp", wire)
 			if reply != nil {
-				c.WriteToUDPAddrPort(reply, addr)
+				c.WriteMsgUDPAddrPort(reply, info, addr)
 			}
 		})
 	}
 }
 
 func (l *Listener) accept(tcp net.Listener) {
+	var delay time.Duration
 	for {
 		c, err := tcp.Accept()
 		if err != nil {
+			if l.retry(err, &delay) {
+				continue
+			}
 			return
 		}
-		if !l.acquire() {
+		delay = 0
+		select {
+		case l.server.tcpConns <- struct{}{}:
+		default:
 			c.Close()
 			continue
 		}
 		l.wg.Go(func() {
-			defer l.release()
+			defer func() { <-l.server.tcpConns }()
 			defer c.Close()
 			stop := context.AfterFunc(l.ctx, func() { c.Close() })
 			defer stop()
@@ -182,6 +239,8 @@ func (l *Listener) accept(tcp net.Listener) {
 		})
 	}
 }
+
+var upstreamBuffers = sync.Pool{New: func() any { return new([maxWire]byte) }}
 
 func (s *Server) exchange(ctx context.Context, network string, wire []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.opts.Timeout)
@@ -203,9 +262,10 @@ func (s *Server) exchange(ctx context.Context, network string, wire []byte) ([]b
 	if _, err := c.Write(wire); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, maxWire)
-	n, err := c.Read(buf)
-	return buf[:n], err
+	buf := upstreamBuffers.Get().(*[maxWire]byte)
+	defer upstreamBuffers.Put(buf)
+	n, err := c.Read(buf[:])
+	return bytes.Clone(buf[:n]), err
 }
 
 func readFrame(r io.Reader) ([]byte, error) {

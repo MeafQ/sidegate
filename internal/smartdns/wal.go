@@ -10,8 +10,28 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
+
+func (p *Pool) tempPrefix() string { return "." + filepath.Base(p.path) + "." }
+
+func (p *Pool) removeCompactionTemps() error {
+	dir := filepath.Dir(p.path)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	prefix := p.tempPrefix()
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), prefix) {
+			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
 
 // Each line is offset, deadline in Unix nanoseconds, name, and CRC32. An empty
 // name retires the previous assignment until the quarantine deadline. Framing
@@ -54,7 +74,8 @@ func (p *Pool) restore(line []byte, now time.Time) bool {
 		}
 		// A flow could have ended just before SIGKILL. Start its idle grace
 		// again without ever journaling a flow count or a release.
-		s = slot{fqdn: name, expiresAt: deadline, lastUsed: now}
+		s = slot{fqdn: name, expiresAt: deadline, graceFrom: deadline}
+		s.startGrace(now)
 	}
 	delete(p.byDomain, p.slots[i].fqdn)
 	p.slots[i] = s
@@ -65,6 +86,9 @@ func (p *Pool) restore(line []byte, now time.Time) bool {
 }
 
 func (p *Pool) replay() error {
+	if err := p.removeCompactionTemps(); err != nil {
+		return err
+	}
 	r := bufio.NewReader(p.wal)
 	now := p.now()
 	dirty, oversized := false, false
@@ -130,7 +154,7 @@ func (p *Pool) Compact() error {
 }
 
 func (p *Pool) compact() error {
-	f, err := os.CreateTemp(filepath.Dir(p.path), "."+filepath.Base(p.path)+".*")
+	f, err := os.CreateTemp(filepath.Dir(p.path), p.tempPrefix()+"*")
 	if err != nil {
 		return err
 	}

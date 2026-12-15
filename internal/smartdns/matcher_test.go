@@ -20,7 +20,7 @@ func mustCompile(t testing.TB, rules ...Rule) *Matcher {
 
 func TestMatchRouteOrder(t *testing.T) {
 	rules := []Rule{
-		{"first", ActionDirect, []string{"full:direct.test", "domain:parent.test"}},
+		{"first", ActionDirect, []string{"full:Direct.Test.", "domain:Parent.TEST."}},
 		{"ip-only", ActionProxy, nil},
 		{"middle", ActionBlock, []string{"full:exact.test", "full:child.parent.test", "domain:deeper.parent.test", "domain:com"}},
 		{"last", ActionProxy, []string{"domain:exact.test", "full:direct.test", "domain:parent.test", "domain:other.test", "domain:com"}},

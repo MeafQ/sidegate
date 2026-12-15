@@ -45,10 +45,11 @@ type PoolOptions struct {
 }
 
 type slot struct {
-	fqdn                string
-	activeFlows         int
-	expiresAt, lastUsed time.Time
-	quarantineUntil     time.Time
+	fqdn            string
+	activeFlows     int
+	expiresAt       time.Time // Lease deadline recorded in the WAL.
+	graceFrom       time.Time // Latest advertised lease deadline or end of a flow.
+	quarantineUntil time.Time
 }
 
 // Pool owns one tmpfs journal. All bridges and relays in the process share it.
@@ -133,7 +134,7 @@ func validName(name string) bool {
 	return true
 }
 
-// Allocate publishes a mapping only after its journal write succeeds. On a
+// Allocate publishes a new mapping only after its journal write succeeds. On a
 // collision we can retire idle entries as we walk, but they cannot be reused
 // until a subsequent allocation after quarantine.
 func (p *Pool) Allocate(fqdn string) (netip.Addr, error) {
@@ -147,18 +148,18 @@ func (p *Pool) Allocate(fqdn string) (netip.Addr, error) {
 		return netip.Addr{}, os.ErrClosed
 	}
 	now := p.now()
-	next := slot{fqdn: name, expiresAt: now.Add(p.ttl), lastUsed: now}
+	deadline := now.Add(p.ttl)
+	next := slot{fqdn: name, expiresAt: deadline, graceFrom: deadline}
 	if i, ok := p.byDomain[name]; ok {
 		s := &p.slots[i]
-		// A restart can load a shorter configured TTL. Persist the actual
-		// deadline given to this client, without shortening an earlier lease.
-		if next.expiresAt.After(s.expiresAt) {
-			if err := p.appendRecord(i, next); err != nil {
-				return netip.Addr{}, err
+		// Replay restarts idle grace, covering a full TTL unless grace is
+		// shorter. A failed renewal leaves the original mapping durable.
+		if deadline.After(s.expiresAt) && (p.grace < p.ttl || s.expiresAt.Sub(now) < p.ttl/2) {
+			if p.appendRecord(i, next) == nil {
+				s.expiresAt = deadline
 			}
-			s.expiresAt = next.expiresAt
 		}
-		s.lastUsed = now
+		s.startGrace(deadline)
 		return poolAddr(i), nil
 	}
 	size := uint32(len(p.slots))
@@ -186,9 +187,14 @@ func (p *Pool) Allocate(fqdn string) (netip.Addr, error) {
 	return netip.Addr{}, ErrPoolExhausted
 }
 
+func (s *slot) startGrace(at time.Time) {
+	if at.After(s.graceFrom) {
+		s.graceFrom = at
+	}
+}
+
 func (s *slot) canRetire(now time.Time, grace time.Duration) bool {
-	return s.fqdn != "" && s.activeFlows == 0 &&
-		!now.Before(s.expiresAt.Add(grace)) && !now.Before(s.lastUsed.Add(grace))
+	return s.fqdn != "" && s.activeFlows == 0 && !now.Before(s.graceFrom.Add(grace))
 }
 
 // Pin holds an assignment across both dial and relay. A release is idempotent.
@@ -208,6 +214,6 @@ func (p *Pool) Pin(addr netip.Addr) (fqdn string, release func(), ok bool) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		s.activeFlows--
-		s.lastUsed = p.now()
+		s.startGrace(p.now())
 	}), true
 }

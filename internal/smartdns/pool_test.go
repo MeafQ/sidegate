@@ -186,7 +186,7 @@ func TestRenewalSurvivesShorterTTLAfterCrash(t *testing.T) {
 	opts := PoolOptions{Now: func() time.Time { return now }, Grace: time.Second}
 	p := testPool(t, 1, opts)
 	a := allocate(t, p, "renewed.test")
-	now = now.Add(55 * time.Second)
+	now = now.Add(20 * time.Second)
 	allocate(t, p, "renewed.test")
 	crash(t, p)
 
@@ -196,6 +196,20 @@ func TestRenewalSurvivesShorterTTLAfterCrash(t *testing.T) {
 	now = now.Add(50 * time.Second)
 	exhausted(t, p, "new.test")
 	checkPin(t, p, a, "renewed.test")
+}
+
+func TestSkippedRenewalStillProtectsLeaseThroughGrace(t *testing.T) {
+	now := time.Unix(500, 0)
+	p := testPool(t, 1, PoolOptions{Now: func() time.Time { return now }})
+	a := allocate(t, p, "cached.test")
+	now = now.Add(DefaultTTL / 3)
+	allocate(t, p, "cached.test")
+	checkPin(t, p, a, "cached.test")
+	now = now.Add(DefaultTTL + DefaultGrace - time.Nanosecond)
+	exhausted(t, p, "next.test")
+	if p.slots[0].fqdn != "cached.test" {
+		t.Fatal("retired before the last advertised lease plus grace")
+	}
 }
 
 func TestPinAndIdleGrace(t *testing.T) {
@@ -271,6 +285,31 @@ func TestRecoverDamagedJournal(t *testing.T) {
 	checkPin(t, p, a, "post-recovery.test")
 	if got, err := os.Stat(path); err != nil || got.Mode().Perm() != 0600 {
 		t.Fatalf("permissions: %v %v", got, err)
+	}
+}
+
+func TestOpenPoolRemovesAbandonedCompactions(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fakeip.wal")
+	p := loadPool(t, path, 1, PoolOptions{})
+	ip := allocate(t, p, "durable.test")
+	crash(t, p)
+	for _, name := range []string{".fakeip.wal.123", ".fakeip.wal.456", ".other.wal.123", ".fakeip.wal2.123"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("partial"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p = loadPool(t, path, 1, PoolOptions{})
+	checkPin(t, p, ip, "durable.test")
+	for _, name := range []string{".fakeip.wal.123", ".fakeip.wal.456"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("stale file %q: %v", name, err)
+		}
+	}
+	for _, name := range []string{".other.wal.123", ".fakeip.wal2.123"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("unrelated file %q: %v", name, err)
+		}
 	}
 }
 

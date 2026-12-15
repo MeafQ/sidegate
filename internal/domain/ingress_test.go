@@ -149,3 +149,28 @@ func TestSmartDNSAndListenerPortConflictsAreSymmetric(t *testing.T) {
 		}
 	}
 }
+
+func TestSmartDNSSkipsConflictingDerivedPorts(t *testing.T) {
+	in := Ingress{Kind: IngressSmartDNS, Interface: "br1", Address: netip.MustParseAddr("192.168.1.1")}
+	taken := []Allocation{
+		{Ordinal: 12, Ingress: Ingress{Kind: IngressProxy, Interface: "br1", Address: netip.MustParseAddr("192.168.2.1"), Port: SmartDNSPort(10)}},
+		{Ordinal: 13, Ingress: Ingress{Kind: IngressProxy, Interface: "br2", Address: in.Address, Port: SmartDNSTPROXYPort(11)}},
+	}
+	for i, listener := range taken {
+		ordinal := uint8(10 + i)
+		if _, err := AllocateSmartDNS(taken, in, ordinal); !errors.Is(err, ErrListenerBusy) {
+			t.Errorf("fixed ordinal %d: %v", ordinal, err)
+		}
+		dns, err := AllocateSmartDNS(nil, in, ordinal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AllocateListener(listener.Ingress, []Allocation{dns}, 0); !errors.Is(err, ErrListenerBusy) {
+			t.Errorf("listener on port %d: %v", listener.Ingress.Port, err)
+		}
+	}
+	got, err := AllocateSmartDNS(taken, in, 0)
+	if err != nil || got.Ordinal != 14 || got.DNSPort != SmartDNSPort(14) || got.TPROXYPort != SmartDNSTPROXYPort(14) {
+		t.Fatalf("automatic allocation: %+v, %v", got, err)
+	}
+}

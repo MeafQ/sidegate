@@ -1,6 +1,7 @@
 package smartdns
 
 import (
+	"bytes"
 	"context"
 	"net/netip"
 	"os"
@@ -65,6 +66,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		{"proxy.test", dns.TypeAAAA, dns.RCodeSuccess},
 		{"proxy.test", dns.TypeHTTPS, dns.RCodeSuccess},
 		{"proxy.test", dns.TypeSVCB, dns.RCodeSuccess},
+		{"proxy.test", dns.TypeALL, dns.RCodeSuccess},
 		{"Sub.Blocked.Test", dns.TypeMX, dns.RCodeNameError},
 	} {
 		checkNegative(t, synthetic(t, s, "br10", client4, tt.name, tt.typ), tt.code)
@@ -134,6 +136,45 @@ func TestPlainQueryAndJournalError(t *testing.T) {
 	if got.RCode != dns.RCodeServerFailure || len(got.Answers) != 0 {
 		t.Fatal("journal failure yielded a usable answer")
 	}
+}
+
+func TestProxyQueriesThrottleJournalRenewals(t *testing.T) {
+	now := time.Unix(100, 0)
+	p := testPool(t, 1, PoolOptions{Now: func() time.Time { return now }})
+	s := NewServer(p, ServerOptions{})
+	defer s.Close()
+	s.SetPolicy("br0", Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}})})
+	query := func() {
+		t.Helper()
+		m := synthetic(t, s, "br0", client4, "proxy.test", dns.TypeA)
+		if len(m.Answers) != 1 || m.Answers[0].Body.(*dns.AResource).A != poolAddr(0).As4() {
+			t.Fatalf("lost durable mapping: %+v", m)
+		}
+	}
+	checkRecords := func(want int) {
+		t.Helper()
+		data, err := os.ReadFile(p.path)
+		if err != nil || bytes.Count(data, []byte{'\n'}) != want {
+			t.Fatalf("want %d WAL records, got %q, %v", want, data, err)
+		}
+	}
+	query()
+	for range 100 {
+		now = now.Add(DefaultTTL / 200)
+		query()
+	}
+	checkRecords(1)
+	now = now.Add(time.Nanosecond)
+	query()
+	checkRecords(2)
+
+	now = now.Add(DefaultTTL)
+	if err := p.wal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	query()
+	p.wal = nil
+	checkRecords(2)
 }
 
 func TestAtomicBridgePolicies(t *testing.T) {
