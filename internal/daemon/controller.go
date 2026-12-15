@@ -1311,13 +1311,7 @@ func (c *controller) planError(row slotRow) string {
 	if !a.IsListener() {
 		return ""
 	}
-	var samePort []domain.Allocation
-	for id, other := range c.state.slots {
-		if id != row.Slot.ID && other.Slot.Allocation.Ingress.Port == a.Ingress.Port {
-			samePort = append(samePort, other.Slot.Allocation)
-		}
-	}
-	if _, err := domain.AllocateListener(a.Ingress, samePort, a.Ordinal); errors.Is(err, domain.ErrListenerBusy) {
+	if _, err := domain.AllocateListener(a.Ingress, c.takenLAN(row.Slot.ID), a.Ordinal); errors.Is(err, domain.ErrListenerBusy) {
 		return gateway.ErrorCodePortBusy
 	}
 	return ""

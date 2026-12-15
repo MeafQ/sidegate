@@ -271,7 +271,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
             about={d.interfaces.length > 1 ? t("listener.allowSubnets") : subnets.length > 0 ? t("listener.allowSubnet", { subnet: subnets.join(", ") }) : t("listener.allowAbout")}
             placeholder={subnets[0] ?? "192.168.1.0/24"} busy={out} onChange={(allow) => form.edit({ allow })} />
         </FieldGroup>
-        {slot !== null && (slot.endpoints ?? []).flatMap((row) => row.addresses).length > 1 && (
+        {slot !== null && (slot.ingress.interfaces.length > 1 || (slot.endpoints ?? []).flatMap((row) => row.addresses).length > 1) && (
           <section aria-labelledby={`${f}-addresses`} className="flex min-w-0 flex-col gap-2 border-t pt-4">
             <h3 id={`${f}-addresses`} className="font-medium">{t("listener.addresses")}</h3>
             <ListenerEndpoints slot={slot} host={host} />

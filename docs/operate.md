@@ -28,21 +28,21 @@ Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10
 
 ## Networks
 
-On the **Dashboard**, open **Add connection → Network**. Choose a UniFi network (one per bridge, sharing the 32-slot limit with proxies and port forwards) and any exit — a server, group, source, **All servers**, **Direct**, **Block**, or any split **route**. New networks start on **Direct** (no interception) until you pick an exit.
+On the **Dashboard**, open **Add connection → Network**. Choose one or more UniFi networks (each bridge can belong to one Network slot, sharing the 32-slot limit with proxies and port forwards) and any exit — a server, group, source, **All servers**, **Direct**, **Block**, or any split **route**. New networks start on **Direct** (no interception) until you pick an exit. Bridge IPv4 addresses are tracked automatically.
 
 - **Native speed for Direct traffic.** With **Direct** (or unmatched destinations on a Direct-default route, plus explicit Direct IP rules on any route), traffic never enters sidegate or Xray and stays on UniFi with native IPv6, QUIC, and hardware offload.
 - **TCP and UDP.** Routed destinations carry TCP and non-443 UDP through their exit; UDP/443 returns port unreachable so browsers fall back to TCP. **Block** resets TCP, drops UDP silently, and returns `NXDOMAIN` for blocked domains.
 - **Domain routes vs. leaf / IP-only exits.** Routes with domain rules intercept LAN port-53 DNS (IPv4 and IPv6) on the bridge and assign temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain exceptions that sit above an IP rule or non-Direct default, while passing LAN/private answers through natively); use **Verify from this device** in settings to confirm DNS reaches sidegate. Leaf exits (server, group, source, **Block**) and IP-only routes skip DNS interception completely.
-- **IPv6 handling.** On whole-bridge slots with a non-Direct default (empty **Allowed clients**), sidegate rejects forwarded global IPv6 (`2000::/3`, sparing inter-VLAN and local addresses) so dual-stack devices fall back to IPv4. Setting **Allowed clients** restricts routing to specific IPv4 networks (for example `192.168.1.7/32`) and leaves IPv6 on UniFi.
+- **IPv6 handling.** On whole-bridge slots with a non-Direct default (empty **Allowed clients**), sidegate rejects forwarded global IPv6 (`2000::/3`, sparing inter-VLAN and local addresses) so dual-stack devices fall back to IPv4. Setting **Allowed clients** (single-network slots only) restricts routing to specific IPv4 networks (for example `192.168.1.7/32`) and leaves IPv6 on UniFi.
 - **Limits to keep in mind.** Cached Direct DNS answers can delay rule changes by up to 5 minutes. Devices using DoH or custom DNS bypass domain rules (IP rules and catch-all defaults still apply). Turn off UniFi's Content Filtering on routed VLANs so it doesn't answer DNS first. Proxied traffic (and mirrored Direct domain exceptions) terminates at the gateway's `INPUT` path, bypassing UniFi's forward-side Device Pause and IDS. Local networks and connected LAN subnets always stay on UniFi.
 
 ## LAN listeners
 
-On the **Dashboard**, open **Add connection** and choose **Proxy** or **Port forward**. Pick the bridge and its exact IPv4 address, a port from 1024 to 65535, and an exit or route. Up to 32 listeners can run alongside the eight UniFi VPN Clients.
+On the **Dashboard**, open **Add connection** and choose **Proxy** or **Port forward**. Pick one or more UniFi networks, a port from 1024 to 65535, and an exit or route. Up to 32 combined Networks, proxies, and forwards can run alongside the eight UniFi VPN Clients; gateway IPv4 addresses follow each selected bridge automatically.
 
 - **Proxy** accepts HTTP and SOCKS5 on one TCP port, with optional username and password. UDP is on by default. The client must support SOCKS5 UDP ASSOCIATE, keep its TCP control connection open, and be able to reach the temporary UDP port returned by the proxy. A passing UDP DNS check does not guarantee that QUIC will work.
 - **Port forward** sends TCP, UDP or both to one fixed host and port. Forwards have no sign-in, so restrict the client networks.
-- **Allowed from** defaults to the selected address's subnet. Enter IPv4 networks one per line, such as `192.168.1.7/32` for one computer. Packets must arrive on the selected bridge. Listing another VLAN's subnet does not open a socket on its bridge.
+- **Allowed from** defaults to each selected network's connected subnets. Enter IPv4 networks one per line, such as `192.168.1.7/32` for one computer. Packets must arrive on one of the selected bridges. Listing another VLAN's subnet does not open a socket on its bridge.
 
 Use domain rules for destinations supplied by name. The gateway does not resolve those names to match IP lists. Without a matching domain rule, the route's default exit applies. Direct uses IPv4 over the WAN and blocks local destinations.
 
