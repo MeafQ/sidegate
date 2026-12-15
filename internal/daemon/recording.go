@@ -120,7 +120,7 @@ func (r *trafficRecorder) smartDNSBlock(ev smartdns.BlockEvent) {
 	}
 	q := sink.queue
 	select {
-	case q.Events <- gateway.RecordingEvent{Slot: ev.Slot, ClientIP: ev.ClientIP.Unmap().String(), Network: "dns",
+	case q.Events <- gateway.RecordingEvent{Slot: ev.Slot, ClientIP: ev.ClientIP.Unmap().WithZone("").String(), Network: "dns",
 		Destination: ev.Domain, Protocol: "dns", Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
 		select {
 		case q.Ready <- struct{}{}:

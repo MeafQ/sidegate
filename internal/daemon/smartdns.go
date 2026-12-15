@@ -30,16 +30,17 @@ func (c *controller) smartDNSExit(exit domain.Exit) bool {
 }
 
 // A timed switch must be able to return even after a route edit or list refresh.
+// Only slots currently compatible are guarded, so one already-broken slot cannot wedge unrelated writes.
 func (c *controller) smartDNSRoutesOK(routes map[domain.RouteID]domain.Route, all map[domain.SliceRef]domain.Slice) bool {
 	for _, row := range c.state.slots {
 		if row.Deleting || !row.Slot.Allocation.IsSmartDNS() {
 			continue
 		}
 		intent := row.Slot.Intent
-		if !smartDNSCompatible(intent.Exit(), routes, all) {
+		if c.smartDNSExit(intent.Exit()) && !smartDNSCompatible(intent.Exit(), routes, all) {
 			return false
 		}
-		if r, armed := intent.Revert(); armed && !smartDNSCompatible(r.Exit, routes, all) {
+		if r, armed := intent.Revert(); armed && c.smartDNSExit(r.Exit) && !smartDNSCompatible(r.Exit, routes, all) {
 			return false
 		}
 	}
@@ -113,7 +114,7 @@ func probeDTO(hit smartdns.ProbeHit) *SmartDNSProbeDTO {
 	if hit.At.IsZero() {
 		return nil
 	}
-	return &SmartDNSProbeDTO{Nonce: hit.Nonce, ClientIP: hit.ClientIP.Unmap().String(), At: hit.At.UTC()}
+	return &SmartDNSProbeDTO{Nonce: hit.Nonce, ClientIP: hit.ClientIP.Unmap().WithZone("").String(), At: hit.At.UTC()}
 }
 
 type SmartDNSProbeStart struct {

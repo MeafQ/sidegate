@@ -408,11 +408,11 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	if c.nameTaken(cmd.ID, nameKey(cmd.Intent.Name())) {
 		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
 	}
-	if cmd.Ingress.config.Kind == domain.IngressSmartDNS && !c.smartDNSExit(cmd.Intent.Exit()) {
-		return smartDNSRouteRefusal()
-	}
 	if err := admitExit(cmd.Intent.Exit(), c.world, c.state.sources); err != nil {
 		return err
+	}
+	if cmd.Ingress.config.Kind == domain.IngressSmartDNS && !c.smartDNSExit(cmd.Intent.Exit()) {
+		return smartDNSRouteRefusal()
 	}
 	if exists && row.Slot.Allocation.Ingress.Kind != cmd.Ingress.config.Kind {
 		return refuse(KindConflict, RefusedPortBusy, "Wait for removal before changing the slot type.")
@@ -538,12 +538,12 @@ func (c *controller) edit(s *stage, before slotRow, intent domain.SlotIntent) er
 	if name := nameKey(intent.Name()); nameKey(was.Name()) != name && c.nameTaken(before.Slot.ID, name) {
 		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
 	}
-	if before.Slot.Allocation.IsSmartDNS() && !c.smartDNSExit(intent.Exit()) {
-		return smartDNSRouteRefusal()
-	}
 	if exit := intent.Exit(); exit != was.Exit() && exit != was.Base() {
 		if err := admitExit(exit, c.world, c.state.sources); err != nil {
 			return err
+		}
+		if before.Slot.Allocation.IsSmartDNS() && !c.smartDNSExit(exit) {
+			return smartDNSRouteRefusal()
 		}
 	}
 	row := before
