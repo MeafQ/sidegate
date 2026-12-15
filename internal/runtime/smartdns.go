@@ -95,10 +95,11 @@ func smartDNSLines(a domain.Allocation, domains, open, ipv6NAT bool, mark, setNa
 		if setName != "" {
 			set := " -m set --match-set " + setName + " dst"
 			tcp := bridge + " -p tcp" + set
-			// UDP stays tracked for reverse NAT of the QUIC rejection. Other
-			// protocols must not fall through to the WAN for a listed address.
+			// UDP/443 stays tracked for reverse NAT of the QUIC rejection. Other
+			// protocols (and non-443 UDP until the UDP relay lands) must not fall
+			// through to the WAN for a listed address.
 			out[manglePrerouting] = append(out[manglePrerouting], pre+tcp+tproxy,
-				pre+bridge+" -p udp"+set+" -j RETURN", pre+bridge+set+" -j DROP")
+				pre+bridge+" -p udp -m udp --dport 443"+set+" -j RETURN", pre+bridge+set+" -j DROP")
 			out[natPrerouting] = append(out[natPrerouting], pre+tcp+" -j ACCEPT",
 				pre+bridge+" -p udp -m udp --dport 443"+set+redirect)
 			out[filterInput] = append(out[filterInput],

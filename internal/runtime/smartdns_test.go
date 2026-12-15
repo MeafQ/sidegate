@@ -14,6 +14,7 @@ import (
 	"sidegate/internal/domain"
 	"sidegate/internal/ingress"
 	"sidegate/internal/netdiag"
+	"sidegate/internal/rulelist"
 	"sidegate/internal/smartdns"
 )
 
@@ -739,6 +740,13 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	if spec.probeIPv6NAT || !slices.Equal(spec.rules, []string{markRule()}) || len(spec.ipsets) != 1 {
 		t.Fatalf("IP-only rules %+v", spec)
 	}
+	mangle := strings.Join(spec.chains[manglePrerouting], "\n")
+	setMatch := " -m set --match-set " + ipSetName(shared) + " dst"
+	if !strings.Contains(mangle, " -p udp -m udp --dport 443"+setMatch+" -j RETURN") ||
+		strings.Contains(mangle, " -p udp"+setMatch+" -j RETURN") ||
+		!strings.Contains(mangle, setMatch+" -j DROP") {
+		t.Fatalf("IP-only mangle did not restrict UDP RETURN to port 443:\n%s", mangle)
+	}
 	for ref, lines := range spec.slotLines[slot.ID] {
 		for _, line := range lines {
 			if ref.tool != "iptables" || strings.Contains(line, "198.18.") || strings.Contains(line, "--dport 53 ") ||
@@ -819,9 +827,62 @@ func TestSmartDNSMixedBridge(t *testing.T) {
 	want := plan.kernel(func(SlotTarget) bool { return false }, true)
 	have := observed(w.kernel.render(want))
 	spec := w.kernel.render(w.dnsShape(want, have, true))
+	mangle := strings.Join(spec.chains[manglePrerouting], "\n")
+	setMatch := " -m set --match-set " + ipSetName(b.ipMatcher) + " dst"
+	if !strings.Contains(mangle, " -p udp -m udp --dport 443"+setMatch+" -j RETURN") ||
+		strings.Contains(mangle, " -p udp"+setMatch+" -j RETURN") ||
+		!strings.Contains(mangle, setMatch+" -j DROP") {
+		t.Fatalf("mixed mangle did not restrict UDP RETURN to port 443:\n%s", mangle)
+	}
 	nat := strings.Join(spec.chains[natPrerouting], "\n")
 	if !strings.Contains(nat, "--match-set "+ipSetName(b.ipMatcher)+" dst -j ACCEPT") ||
 		!strings.Contains(nat, "--dport 53 -j REDIRECT") || !strings.Contains(nat, "-d 198.18.0.0/15") {
 		t.Fatal(nat)
+	}
+}
+
+func TestPrivateIPv4MatchesSmartDNSAndRulelist(t *testing.T) {
+	all, err := smartdns.CompileIP([]smartdns.IPRule{{ID: "all", Action: smartdns.ActionProxy, CIDRs: []string{"0.0.0.0/0"}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantExcluded := make([]netip.Prefix, 0, len(privateIPv4))
+	for _, s := range privateIPv4 {
+		p := netip.MustParsePrefix(s)
+		wantExcluded = append(wantExcluded, p)
+		if _, ok := all.Match(p.Addr()); ok {
+			t.Errorf("smartdns.CompileIP did not exclude privateIPv4 %s", p)
+		}
+		var le rulelist.LineError
+		if _, err := rulelist.Parse(p.Addr().String()+"\n", true); !errors.As(err, &le) || le.Fault != rulelist.Private {
+			t.Errorf("rulelist.Parse(%s) = %v, want Private", p.Addr(), err)
+		}
+	}
+	// Verify smartdns and rulelist excluded nothing outside privateIPv4 by
+	// checking both boundary neighbours of each private range are public.
+	for _, p := range wantExcluded {
+		prev := p.Masked().Addr().Prev()
+		if prev.IsValid() && !slices.ContainsFunc(wantExcluded, func(x netip.Prefix) bool { return x.Contains(prev) }) {
+			if _, ok := all.Match(prev); !ok {
+				t.Errorf("smartdns.CompileIP unexpectedly excluded %s", prev)
+			}
+			if _, err := rulelist.Parse(prev.String()+"\n", true); err != nil {
+				t.Errorf("rulelist.Parse unexpectedly rejected %s: %v", prev, err)
+			}
+		}
+		last := p.Masked().Addr()
+		b := last.As4()
+		hostMask := ^uint32(0) >> p.Bits()
+		v := uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+		v |= hostMask
+		next := netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}).Next()
+		if next.IsValid() && !slices.ContainsFunc(wantExcluded, func(x netip.Prefix) bool { return x.Contains(next) }) {
+			if _, ok := all.Match(next); !ok {
+				t.Errorf("smartdns.CompileIP unexpectedly excluded %s", next)
+			}
+			if _, err := rulelist.Parse(next.String()+"\n", true); err != nil {
+				t.Errorf("rulelist.Parse unexpectedly rejected %s: %v", next, err)
+			}
+		}
 	}
 }

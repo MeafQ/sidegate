@@ -41,11 +41,25 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 		}
 		payload = labListen(t, wan4+":8443")
 		changing = labListen(t, flip+":8443")
-		// A native datagram would succeed, so ECONNREFUSED proves rejection.
+		// A native datagram would succeed, so ECONNREFUSED proves rejection on 443
+		// and a dropped datagram on 5353 proves non-443 UDP cannot leak to WAN.
 		for _, ip := range []string{wan4, blocked} {
 			c, err := net.ListenPacket("udp4", ip+":443")
 			labCheck(t, err)
 			t.Cleanup(func() { c.Close() })
+			other, err := net.ListenPacket("udp4", ip+":5353")
+			labCheck(t, err)
+			t.Cleanup(func() { other.Close() })
+			go func() {
+				var buf [64]byte
+				for {
+					n, addr, err := other.ReadFrom(buf[:])
+					if err != nil {
+						return
+					}
+					_, _ = other.WriteTo(buf[:n], addr)
+				}
+			}()
 		}
 		startXray(t, obj{
 			"inbounds": []obj{{"listen": wan4, "port": exitPort, "protocol": "vless",
@@ -153,6 +167,13 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 		sendLab(t, c, []byte("QUIC"))
 		if _, err := c.Read(make([]byte, 1)); !errors.Is(err, syscall.ECONNREFUSED) {
 			t.Fatalf("UDP/443 to %s: %v", ip, err)
+		}
+		// Non-443 UDP must be dropped in mangle PREROUTING rather than leaking to WAN.
+		non443 := l.peer.dial(t, "udp", ip+":5353")
+		labCheck(t, non443.SetDeadline(time.Now().Add(200*time.Millisecond)))
+		sendLab(t, non443, []byte("NOLEAK"))
+		if n, err := non443.Read(make([]byte, 16)); !errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("non-443 UDP to %s leaked (n=%d, err=%v)", ip, n, err)
 		}
 	}
 	labCheck(t, core.Kill())
