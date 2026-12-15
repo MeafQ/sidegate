@@ -260,13 +260,13 @@ export type SlotRevert = z.infer<typeof SlotRevert>
 export const SmartDNSProbe = z.strictObject({ nonce: z.string(), clientIP: z.string(), at: Time })
 export type SmartDNSProbe = z.infer<typeof SmartDNSProbe>
 
-/** How Network routing stands on its bridge. `dnsEnabled` and `ipEnabled`: its route matches domains, and IPv4 entries.
- * `mixedPrecedence`: a Direct domain rule stands above another Exit's IP rule, which wins on an address they share. `dnsReady`: what
- * its route matches is intercepted, DNS or not. `proxyReady`: the core takes what the route proxies.
- * `ipv6Bridge`: the bridge has IPv6; `ipv6Nat`: the kernel can redirect it; `ipv6Redirect`: it does. `contentFiltering`: UniFi's own
+/** How Network routing stands on its bridge. `dnsEnabled`: its route matches domains. `ipEnabled`: it takes IPv4 off Direct, by
+ * its default or by a rule's IPs. With neither it is inert. `dnsReady`: what it takes is intercepted, or an inert one's interception is
+ * verified off. `proxyReady`: the core takes what it proxies, if anything. `ipv6Bridge`: the bridge has IPv6; `ipv6Nat`: the kernel can
+ * redirect its DNS; `ipv6Redirect`: it does; `ipv6Blocked`: the bridge's IPv6 to the internet is refused. `contentFiltering`: UniFi's own
  * DNS filter may answer first. Packets count intercepted DNS connections. */
 export const SmartDNSStatus = z.strictObject({
-  bridge: z.string(), dnsEnabled: z.boolean(), ipEnabled: z.boolean(), mixedPrecedence: z.boolean(), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(),
+  bridge: z.string(), dnsEnabled: z.boolean(), ipEnabled: z.boolean(), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
   contentFiltering: z.boolean(), ipv4Packets: Count, ipv6Packets: Count, ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
 })
 export type SmartDNSStatus = z.infer<typeof SmartDNSStatus>

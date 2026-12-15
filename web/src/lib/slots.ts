@@ -137,20 +137,20 @@ const SMART_DNS_FAULT_WORDS: Record<SmartDNSFault, string> = {
 }
 
 /** What lets traffic past Network routing, or leaves it failing, which turns its dot amber: its proxied traffic fails until the core is
- * ready; UniFi's own DNS filter answers first; and its devices' IPv6 DNS isn't intercepted, as its allow list is IPv4 or the kernel
- * can't redirect IPv6. */
+ * ready; UniFi's own DNS filter answers first; and its devices' IPv6 gets past its domains or its default, as its allow list is IPv4,
+ * or past its domains alone, as the kernel can't redirect IPv6 DNS. */
 export type SmartDnsExposure = "proxyWaiting" | "contentFiltering" | "ipv6Bypass" | "ipv6Nat"
 /** What Network routing warns of while it stands, the gravest first: its exposures, then what its IP rules do by design, which
- * leaves its dot alone. */
-export type SmartDnsWarning = SmartDnsExposure | "ipv6IpOnly" | "mixedPrecedence"
-export function smartDnsWarnings({ ingress, smartDns: dns }: Pick<SmartDns, "ingress" | "smartDns">): SmartDnsWarning[] {
+ * leaves its dot alone. An allow list can't name an IPv6 client, so under one IPv6 is neither intercepted nor blocked. */
+export type SmartDnsWarning = SmartDnsExposure | "ipv6IpOnly"
+export function smartDnsWarnings({ ingress, status, smartDns: dns }: Pick<SmartDns, "ingress" | "status" | "smartDns">): SmartDnsWarning[] {
+  const ipv6Bypass = dns.ipv6Bridge && ingress.allow.length > 0 && ((dns.dnsEnabled && !dns.ipv6Redirect) || (status !== "direct" && !dns.ipv6Blocked))
   return [
     ...(dns.dnsReady && !dns.proxyReady ? ["proxyWaiting" as const] : []),
     ...(dns.dnsEnabled && dns.contentFiltering ? ["contentFiltering" as const] : []),
-    ...(dns.dnsEnabled && dns.ipv6Bridge && !dns.ipv6Redirect && ingress.allow.length > 0 ? ["ipv6Bypass" as const] : []),
+    ...(ipv6Bypass ? ["ipv6Bypass" as const] : []),
     ...(dns.dnsEnabled && dns.ipv6Bridge && !dns.ipv6Nat ? ["ipv6Nat" as const] : []),
-    ...(dns.ipEnabled && dns.ipv6Bridge ? ["ipv6IpOnly" as const] : []),
-    ...(dns.mixedPrecedence ? ["mixedPrecedence" as const] : []),
+    ...(dns.ipEnabled && dns.ipv6Bridge && !dns.ipv6Blocked && !ipv6Bypass ? ["ipv6IpOnly" as const] : []),
   ]
 }
 
@@ -158,34 +158,25 @@ const SMART_DNS_EXPOSURE_WORDS: Record<SmartDnsExposure, string> = {
   get proxyWaiting() { return t("smartDns.state.proxyWaiting") },
   get contentFiltering() { return t("smartDns.warn.contentFiltering") },
   get ipv6Bypass() { return t("smartDns.warn.ipv6Bypass") },
-  get ipv6Nat() { return t("smartDns.warn.ipv6Bypass") },
+  get ipv6Nat() { return t("smartDns.warn.ipv6Nat") },
 }
 export const smartDnsExposureWords = (exposure: SmartDnsExposure): string => SMART_DNS_EXPOSURE_WORDS[exposure]
 export const isExposure = (warning: SmartDnsWarning): warning is SmartDnsExposure => warning in SMART_DNS_EXPOSURE_WORDS
 /** Its gravest exposure, the one its tile says. */
-export const smartDnsExposure = (slot: Pick<SmartDns, "ingress" | "smartDns">): SmartDnsExposure | undefined => smartDnsWarnings(slot).find(isExposure)
+export const smartDnsExposure = (slot: Pick<SmartDns, "ingress" | "status" | "smartDns">): SmartDnsExposure | undefined => smartDnsWarnings(slot).find(isExposure)
 
-/** How Network routing stands, worst first: down with its fault's words, amber with its gravest exposure's, or at ease, its route's dot
+/** Whether Network routing takes nothing off its bridge: on Direct, or on a route that comes to the same. */
+export const isInert = ({ smartDns: dns }: Pick<SmartDns, "smartDns">): boolean => !dns.dnsEnabled && !dns.ipEnabled
+
+/** How Network routing stands, worst first: down with its fault's words, amber with its gravest exposure's, or at ease, its Exit's dot
  * then speaking for it. */
 export function smartDnsState(slot: SmartDns): { tone: Tone | null; words: string } {
   const fault = smartDnsFault(slot)
   if (fault !== null) return { tone: "bad", words: fault in SMART_DNS_FAULT_WORDS ? SMART_DNS_FAULT_WORDS[fault as SmartDNSFault] : listenerFaultWords(fault as ListenerFault) }
   if (!slot.smartDns.dnsReady) return { tone: "bad", words: t("smartDns.state.down") }
   const exposure = smartDnsExposure(slot)
-  return exposure ? { tone: "warn", words: smartDnsExposureWords(exposure) } : { tone: null, words: t("smartDns.state.ready") }
+  return exposure ? { tone: "warn", words: smartDnsExposureWords(exposure) } : { tone: null, words: t(isInert(slot) ? "smartDns.state.inert" : "smartDns.state.ready") }
 }
-
-/** Whether Network routing can be on a route: Everything else Direct, and a rule that matches a domain or an IP. */
-export const isSmartDnsCompatibleRoute = (route: Pick<RouteView, "default"> & { readonly rules: readonly Pick<RouteRuleView, "domains" | "ips">[] }): boolean =>
-  route.default.kind === "direct" && route.rules.some((rule) => rule.domains > 0 || rule.ips > 0)
-/** Whether a route's IP rule can take an address from a Direct domain rule above it, as Go's SmartDNSMixedPrecedence: IPs match apart
- * from the names that resolve to them. */
-export function routeHasMixedPrecedence({ rules }: { readonly rules: readonly Pick<RouteRuleView, "exit" | "domains" | "ips">[] }): boolean {
-  const direct = rules.findIndex((rule) => rule.exit.kind === "direct" && rule.domains > 0)
-  return direct !== -1 && rules.slice(direct + 1).some((rule) => rule.exit.kind !== "direct" && rule.ips > 0)
-}
-/** The routes a slot's menu offers alone, where only some fit it: Network routing's. */
-export const onlyRoutesOf = (slot: Pick<SlotView, "ingress">) => (slot.ingress.kind === "smartDns" ? isSmartDnsCompatibleRoute : undefined)
 
 /** Where a listener takes connections, "192.168.1.1:1080". */
 export const listenerEndpoint = (ingress: Pick<ListenerIngress, "address" | "port">): string => `${ingress.address}:${ingress.port}`

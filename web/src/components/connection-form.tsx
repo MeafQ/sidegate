@@ -8,7 +8,7 @@ import { DraftActions } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import type { Read } from "@/components/page"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type RouteView, type ServerView, type View } from "@/lib/schema"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type ServerView, type View } from "@/lib/schema"
 import { interfaceCidr, interfaceKey, isNameTaken, MAX_ALLOW, readAllow } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 
@@ -36,17 +36,16 @@ type ExitProps = Omit<ConnectionDialogProps, "onClose"> & {
   exit: Exit | null
   onExit: (exit: Exit) => void
   busy: boolean
-  /** The routes it offers, and nothing else: Network routing's, whose field is its Route, with a refusal of it under it. */
-  onlyRoutes?: (route: RouteView) => boolean
+  /** A refusal of the Exit, under it. */
   exitError?: string | null
 }
 
-export function ConnectionExit({ view, servers, list, exit, onExit, busy, exclude, onlyRoutes, exitError = null }: ExitProps & { exclude?: (exit: Exit) => boolean }) {
-  const label = t(onlyRoutes ? "smartDns.route" : "listener.exit")
+export function ConnectionExit({ view, servers, list, exit, onExit, busy, exclude, exitError = null }: ExitProps & { exclude?: (exit: Exit) => boolean }) {
+  const label = t("listener.exit")
   return (
     <Field className="gap-1.5">
       <FieldLabel asChild><span>{label}</span></FieldLabel>
-      <ExitMenu value={exit} onChange={onExit} allowRoute exclude={exclude} onlyRoutes={onlyRoutes} placeholder={onlyRoutes && t("smartDns.pickRoute")} routes={view.routes} lists={view.lists} slots={view.slots} busy={busy}
+      <ExitMenu value={exit} onChange={onExit} allowRoute exclude={exclude} routes={view.routes} lists={view.lists} slots={view.slots} busy={busy}
         groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} className="w-full" />
       {exitError !== null && <FieldError>{exitError}</FieldError>}
     </Field>

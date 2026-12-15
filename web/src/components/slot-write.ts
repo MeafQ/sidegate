@@ -12,7 +12,7 @@ import { isPending, noAnswer, useControl, useControlOwningNoAnswer } from "@/lib
 import type { PressHow, Refusal } from "@/lib/write"
 
 /** The reasons the daemon refuses a picked Exit for (`admitExit` in internal/daemon/commands.go): each is about the Exit, not the slot. */
-const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "routeGone", "builtInEmpty", "serverGone", "smartDnsRoute"])
+export const EXIT_REFUSALS: ReadonlySet<string> = new Set(["groupGone", "groupEmpty", "sourceGone", "sourceEmpty", "routeGone", "builtInEmpty", "serverGone"])
 
 /** What a refusal of `exit` names when it is the Exit's own: the Exit and its page. Any other is about the slot. */
 export const refusedExit = (reason: string, exit: Exit, view: View | undefined, servers: Map<ServerView["id"], ServerView>) =>

@@ -33,7 +33,7 @@ import { t } from "@/lib/i18n"
 import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefault, profileRules, refKey } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
-import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, isGateway, isSmartDns, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
+import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, isGateway, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
 import type { Form, Refusal } from "@/lib/write"
@@ -168,8 +168,6 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const pending = looksLikeDestination(q) && matchError === null && (!testing || match.data === undefined)
 
   const users = stored ? routeUses(stored, view, servers) : []
-  const on = (exit: Exit | undefined) => exit?.kind === "route" && exit.route === stored?.id
-  const answersDns = view.slots.some((slot) => isSmartDns(slot) && (on(slot.exit) || on(slot.revert?.exit)))
   /* A ruleset's trouble is told on its own chip, tinted with a warning sign; the heading keeps only what the Exit does wrong. The list
    * beside the page still tells them all, so a route with one shows before it is opened. */
   const troubles = stored ? routeTroubles(stored, view).filter((t) => t.kind !== "lists") : []
@@ -406,7 +404,6 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
             </span>
           </div>
           <UsedBy labelled uses={users} />
-          {answersDns && <p data-slot="smartdns-note" className="text-muted-foreground">{t("smartDns.note.route")}</p>}
         </div>
 
         <div className="flex min-w-0 flex-col gap-2">

@@ -1,7 +1,7 @@
 /* Network routing on one LAN bridge, as its tile on the Dashboard.
  *
- * Slots: [dot · name · Settings · Delete] over [network · bridge · address][allowed · IPv4 only 0..1][its trouble 0..1][Route][rules].
- * Variant predicate: red while it doesn't intercept, whatever its route says; amber while something gets past it; else its route's dot
+ * Slots: [dot · name · Settings · Delete] over [network · bridge · address][allowed · IPv6 blocked or IPv4 only 0..1][its trouble 0..1][Exit][rules].
+ * Variant predicate: red while it doesn't intercept, whatever its Exit says; amber while something gets past it; else its Exit's dot
  * speaks. Only its gravest trouble stands here, and an exposure opens the settings, which say every warning in full.
  * Worst-case fit: every line cuts inside a 17rem tile, its whole words its title. */
 import { Settings2Icon } from "lucide-react"
@@ -19,7 +19,7 @@ import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TIL
 import { actions } from "@/lib/api"
 import { t, tp } from "@/lib/i18n"
 import type { ServerView, View } from "@/lib/schema"
-import { interfaceNetworkLabel, interfaceOf, isNameTaken, outageOf, smartDnsExposure, smartDnsExposureWords, smartDnsState, type SmartDns } from "@/lib/slots"
+import { interfaceNetworkLabel, interfaceOf, isInert, isNameTaken, outageOf, smartDnsExposure, smartDnsExposureWords, smartDnsState, type SmartDns } from "@/lib/slots"
 import { nameInUse } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -36,8 +36,8 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const place = `${bridge} · ${ingress.address}`
   const limits = [
     ingress.allow.length > 0 ? tp("smartDns.allowed", ingress.allow.length) : null,
-    /* An IP-only route redirects no IPv6 DNS, and its IP rules match IPv4 alone. */
-    dns.ipv6Bridge && !dns.ipv6Redirect ? t("smartDns.ipv4Only") : null,
+    /* With no IPv6 DNS redirected, all it takes is IPv4. */
+    dns.ipv6Blocked ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
   ].filter((words) => words !== null).join(" · ")
   const open = () => { if (write.out === null) onSettings() }
   return (

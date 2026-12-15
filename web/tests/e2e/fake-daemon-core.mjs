@@ -1239,44 +1239,22 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     return { domains: domains.size + moreDomains, ips: ips.size + moreIps }
   }
-  /** As Go's smartDNSCompatible: an Exit Network routing can be on, a route whose default is Direct with a rule that matches anything. */
-  const smartDnsExit = (exit, loaded = undefined) => {
-    const route = exit?.kind === "route" ? s.routes.get(exit.route) : undefined
-    return route !== undefined && route.default.kind === "direct" && route.rules.some((r) => { const { domains, ips } = unionOf(r, loaded); return domains + ips > 0 })
+  /** As Go's smartDNSView: what an Exit of Network routing takes, names through DNS and IPv4 off Direct, by its default or a rule's IPs. */
+  const smartDnsKinds = (exit) => {
+    const rules = (exit.kind === "route" ? s.routes.get(exit.route)?.rules ?? [] : []).map((r) => ({ direct: r.exit.kind === "direct", ...unionOf(r) }))
+    return { dnsEnabled: rules.some((r) => r.domains > 0), ipEnabled: leafExitOf(exit).kind !== "direct" || rules.some((r) => !r.direct && r.ips > 0) }
   }
-  /** As Go's smartDNSRoutesOK: whether `next` under `id` of a store, the routes or the lists, would leave Network routing on an Exit, or
-   * one its timed switch returns to, that fits now and then wouldn't. */
-  const breaksSmartDns = (store, id, next, loaded = undefined) => {
-    const held = [...s.slots.values()].filter((slot) => isSmartDns(slot.ingress)).flatMap((slot) => [slot.exit, slot.revert?.exit]).filter((exit) => smartDnsExit(exit))
-    const was = store.get(id)
-    store.set(id, next)
-    const broken = held.some((exit) => !smartDnsExit(exit, loaded))
-    if (was === undefined) store.delete(id)
-    else store.set(id, was)
-    return broken
-  }
-  /** As Go's SmartDNSKinds and SmartDNSMixedPrecedence: what a route matches, and whether a Proxy or Block rule's IPs come after a
-   * Direct rule's domains. */
-  const smartDnsKinds = (route) => {
-    const rules = (route?.rules ?? []).map((r) => ({ direct: r.exit.kind === "direct", ...unionOf(r) }))
-    const directDomain = rules.findIndex((r) => r.direct && r.domains > 0)
-    return {
-      dnsEnabled: rules.some((r) => r.domains > 0), ipEnabled: rules.some((r) => r.ips > 0),
-      mixedPrecedence: directDomain !== -1 && rules.some((r, i) => i > directDomain && !r.direct && r.ips > 0),
-    }
-  }
-  /** A slot as Go sends it: Network routing's with its status, which follows its bridge, its allow list, its route and what the runtime
-   * reports, its DNS facts only while the route holds a domain. Only a view holds its last checks: a write's receipt leaves them null. */
+  /** A slot as Go sends it: Network routing's with its status, which follows its bridge, its allow list, its Exit and what the runtime
+   * reports, its DNS facts only while its route holds a domain. A default off Direct blocks the whole bridge's IPv6. Only a view holds its last checks: a write's receipt leaves them null. */
   const slotOut = (slot, probes = false) => {
     if (!isSmartDns(slot.ingress)) return slot
     const { interface: bridge, allow } = slot.ingress
-    const route = slot.exit.kind === "route" ? s.routes.get(slot.exit.route) : undefined
     const ipv6Bridge = s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6)
     const { ipv4Probe = null, ipv6Probe = null, ...reported } = s.smartDns.get(slot.id) ?? {}
     const facts = { dnsReady: true, proxyReady: true, ipv6Nat: true, contentFiltering: false, ipv4Packets: 0, ipv6Packets: 0, ...reported }
-    const kinds = smartDnsKinds(route)
+    const kinds = smartDnsKinds(slot.exit)
     const smartDns = {
-      bridge, ipv6Bridge, ...facts, ...kinds, contentFiltering: kinds.dnsEnabled && facts.contentFiltering,
+      bridge, ipv6Bridge, ipv6Blocked: facts.dnsReady && leafExitOf(slot.exit).kind !== "direct" && allow.length === 0, ...facts, ...kinds, contentFiltering: kinds.dnsEnabled && facts.contentFiltering,
       ipv6Redirect: kinds.dnsEnabled && facts.dnsReady && ipv6Bridge && facts.ipv6Nat && allow.length === 0,
       ipv4Probe: probes && kinds.dnsEnabled ? ipv4Probe : null, ipv6Probe: probes && kinds.dnsEnabled ? ipv6Probe : null,
     }
@@ -1607,7 +1585,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       default: return null
     }
   }
-  const SMART_DNS_ROUTE = { status: 422, kind: "validation", reason: "smartDnsRoute", message: "Network routing requires a route with Direct as its default and at least one domain or IP rule." }
   /** As Go's prepareLAN for slot `id`, its ingress `was` before (undefined for a new one), and `change` as ingressChange read
    * it: the listener and its password, or the refusal. A password sent is a new one; none sent keeps the one it had for the same user.
    * Then it must validate, take an address and port no other listener clashes on, find one of the 32 listener places free, and, moved,
@@ -2167,7 +2144,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
-      if (isSmartDns(change.ingress) && !smartDnsExit(input.exit)) return fail(SMART_DNS_ROUTE)
       const listener = change.ingress.kind !== "vpnClient" ? prepareLan(id, undefined, change) : { ingress: change.ingress, password: null }
       if (listener.refusal) return fail(listener.refusal)
       const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
@@ -2176,7 +2152,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       refreshUsedBy()
       emit("slot", { slot: id })
       /* As Go's: the write answers before policy elects, so a slot coming onto the VPN reads checking in its answer. */
-      return json(200, onVpn(input.exit) ? { ...next, status: "checking", server: null, appliedServer: null, runtime: { ...next.runtime, applied: { kind: "down", reason: "unselected" } } } : slotOut(next))
+      return json(200, slotOut(onVpn(input.exit) ? { ...next, status: "checking", server: null, appliedServer: null, runtime: { ...next.runtime, applied: { kind: "down", reason: "unselected" } } } : next))
     }
     if (slotRoute && req.method === "PUT") {
       const id = decodeURIComponent(slotRoute[1])
@@ -2235,12 +2211,11 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /* An Exit the slot is on, or one its timed switch returns to, needs no admission. */
       const refusedExit = !sameExit(exit, existing.exit) && !sameExit(exit, base) ? exitRefusal(exit, true) : null
       if (refusedExit) return fail(refusedExit)
-      if (isSmartDns(existing.ingress) && !sameExit(exit, existing.exit) && !sameExit(exit, base) && !smartDnsExit(exit)) return fail(SMART_DNS_ROUTE)
       const next = editSlot(id, existing, { name, exit, revert })
       emit("slot", { slot: id })
-      return json(200, onVpn(exit) && !onVpn(existing.exit)
+      return json(200, slotOut(onVpn(exit) && !onVpn(existing.exit)
         ? { ...next, status: "checking", server: null, appliedServer: existing.appliedServer, runtime: { ...next.runtime, applied: existing.runtime.applied } }
-        : slotOut(next))
+        : next))
     }
     if (slotRoute && req.method === "DELETE") {
       const id = decodeURIComponent(slotRoute[1])
@@ -2333,7 +2308,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (domains + ips === 0) return invalid("sliceEmpty", "That rule matches nothing yet.", { ruleIndex: i })
       }
       const route = { id, revision: (existing?.revision ?? s.deletedAt.get(`route/${id}`) ?? 0) + 1, name: input.name.trim(), default: input.default, rules }
-      if (breaksSmartDns(s.routes, id, route, loaded)) return fail(SMART_DNS_ROUTE)
       for (const [key, sl] of loaded) {
         const [source, name] = key.split("\0")
         const l = s.lists.get(source)
@@ -2722,7 +2696,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
           next = { ...next, url: input.url.trim(), holds: holdsOfRead(read), fetch: synced(), slices: taken.slices, catalog: taken.catalog ?? [], profile: taken.profile ?? null }
         }
       }
-      if (breaksSmartDns(s.lists, id, next)) return fail(SMART_DNS_ROUTE)
       s.lists.set(id, next)
       emit("list")
       return json(200, listOut(next, true))
