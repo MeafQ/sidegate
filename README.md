@@ -63,7 +63,7 @@ Updates are handled in **Settings → Updates**. For manual installs, building f
 Every connection gets its own server, group, source, or split route:
 
 - **VPN Clients** — native UniFi WireGuard clients routed through UniFi's Policy Table (up to 8, shared with UniFi's limit).
-- **Network routing** — transparent domain and IPv4/CIDR split routing (TCP and UDP) directly on a LAN bridge with no Policy Table setup; unmatched traffic stays native on UniFi ([setup and limits](docs/operate.md#network-routing)).
+- **Network routing** — transparent TCP and UDP routing directly on a LAN bridge with no Policy Table setup, using any server, group, source, Direct, Block, or split route; Direct traffic stays native on UniFi ([setup and limits](docs/operate.md#network-routing)).
 - **LAN proxies** — HTTP and SOCKS5 (with UDP) listeners on a LAN IP, with optional credentials and allowlists.
 - **Port forwards** — TCP, UDP, or both forwarded from a LAN port to a fixed target (up to 32 LAN slots shared across network routing, proxies, and forwards, [setup and limits](docs/operate.md#lan-listeners)).
 - **UniFi OS** — route the gateway itself (UniFi OS, Network, Protect, Drive) with WAN fallback and a [5-minute trial](docs/operate.md#try-an-exit-for-5-minutes).
@@ -147,7 +147,7 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Limitations
 
-- **IPv4 only for routed traffic.** IPv6 traffic from routed devices still goes out over WAN. Rulesets skip IPv6 entries.
+- **IPv4 only for routed traffic.** IPv6 traffic from VPN Client devices still goes out over WAN. Whole-bridge Network routing with a non-Direct default rejects forwarded global IPv6 so dual-stack clients fall back to IPv4 (when **Allowed clients** is set, IPv6 stays on UniFi). Rulesets skip IPv6 entries.
 - **No QUIC or ping on routed traffic.** UDP/443 is dropped on VPN Clients and rejected on matched Network routing destinations so browsers fall back to TCP; ICMP is dropped on VPN Clients. Unmatched Direct traffic on Network routing keeps native IPv6, QUIC, and ping.
 - **Direct on VPN Clients still passes through Xray.** A **Direct** exit on a VPN Client leaves over WAN via the gateway's Xray, not around it. Use **Network routing** when unmatched traffic should stay native on UniFi.
 - **8 VPN Client limit.** Shared with UniFi's built-in cap (including disabled clients). Network routing, LAN proxies, port forwards (up to 32 combined), and the UniFi OS client don't count toward it.

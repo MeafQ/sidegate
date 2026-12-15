@@ -28,13 +28,13 @@ Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10
 
 ## Network routing
 
-On the **Dashboard**, open **Add connection → Network routing**. Choose a LAN bridge (one per bridge, sharing the 32-slot LAN limit with proxies and port forwards) and a split route whose default exit is **Direct** with at least one domain or IPv4 rule.
+On the **Dashboard**, open **Add connection → Network routing**. Choose a LAN bridge (one per bridge, sharing the 32-slot LAN limit with proxies and port forwards) and any exit — a server, group, source, **All servers**, **Direct**, **Block**, or any split **route**. New slots start on **Direct** (no interception) until you pick an exit.
 
-- **Native speed for everything else.** Traffic that doesn't match the route never enters sidegate or Xray — it stays on UniFi with native IPv6, QUIC, and hardware offload.
-- **TCP and UDP.** Matched domains and IPv4 ranges route TCP and non-443 UDP through their rule exits; UDP/443 returns port unreachable so browsers fall back to TCP. Matched **Block** rules reset TCP, drop UDP silently, and return `NXDOMAIN` for blocked domains.
-- **Domain vs. IP-only routes.** Routes with domain rules intercept LAN port-53 DNS (IPv4 and IPv6) on the bridge and answer matched proxied domains with addresses from `198.18.1.0`–`198.19.255.254`; use **Verify from this device** in the slot's settings to confirm DNS reaches sidegate. Routes with IP rules only skip DNS interception completely.
-- **Allowed clients** defaults to the whole VLAN. Enter IPv4 networks (for example `192.168.1.7/32`) to restrict routing to specific devices; setting an IPv4 allowlist disables IPv6 DNS interception on that bridge.
-- **Limits to keep in mind.** Cached Direct DNS answers can delay rule changes by up to 5 minutes. Devices using DoH or custom DNS bypass domain rules (IP rules still apply). Turn off UniFi's Content Filtering on routed VLANs so it doesn't answer DNS first. Proxied traffic terminates at the gateway's `INPUT` path, bypassing UniFi's forward-side Device Pause and IDS.
+- **Native speed for Direct traffic.** With **Direct** (or unmatched destinations on a Direct-default route, plus explicit Direct IP rules on any route), traffic never enters sidegate or Xray and stays on UniFi with native IPv6, QUIC, and hardware offload.
+- **TCP and UDP.** Routed destinations carry TCP and non-443 UDP through their exit; UDP/443 returns port unreachable so browsers fall back to TCP. **Block** resets TCP, drops UDP silently, and returns `NXDOMAIN` for blocked domains.
+- **Domain routes vs. leaf / IP-only exits.** Routes with domain rules intercept LAN port-53 DNS (IPv4 and IPv6) on the bridge and assign temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain exceptions that sit above an IP rule or non-Direct default, while passing LAN/private answers through natively); use **Verify from this device** in settings to confirm DNS reaches sidegate. Leaf exits (server, group, source, **Block**) and IP-only routes skip DNS interception completely.
+- **IPv6 handling.** On whole-bridge slots with a non-Direct default (empty **Allowed clients**), sidegate rejects forwarded global IPv6 (`2000::/3`, sparing inter-VLAN and local addresses) so dual-stack devices fall back to IPv4. Setting **Allowed clients** restricts routing to specific IPv4 networks (for example `192.168.1.7/32`) and leaves IPv6 on UniFi.
+- **Limits to keep in mind.** Cached Direct DNS answers can delay rule changes by up to 5 minutes. Devices using DoH or custom DNS bypass domain rules (IP rules and catch-all defaults still apply). Turn off UniFi's Content Filtering on routed VLANs so it doesn't answer DNS first. Proxied traffic (and mirrored Direct domain exceptions) terminates at the gateway's `INPUT` path, bypassing UniFi's forward-side Device Pause and IDS. Local networks and connected LAN subnets always stay on UniFi.
 
 ## LAN listeners
 
@@ -110,7 +110,7 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated && mv sidegated sidegate
 
 VPN Clients, the UniFi OS client, and LAN listeners do not intercept DNS or use FakeDNS (routing profile DNS entries such as `DnsHosts` are ignored). Devices resolve domains through the DNS server configured in UniFi, and domain rules match the hostname a connection asks for while dialing the resolved IP. If your ISP poisons DNS answers, enable UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
 
-**Network routing** works differently: for routes with domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains, answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. Routes with only IP rules skip DNS interception.
+**Network routing** works differently: for routes with explicit domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain rules overridden by later IP rules or a non-Direct default), answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. Leaf exits and IP-only routes skip DNS interception.
 
 ## CLI & remote management
 
