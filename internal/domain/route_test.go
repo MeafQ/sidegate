@@ -153,106 +153,35 @@ func TestWhatASliceNames(t *testing.T) {
 }
 
 func TestSmartDNSKinds(t *testing.T) {
-	domains, ips, empty := ref("a", ""), ref("b", ""), ref("c", "")
-	names := map[SliceRef]Slice{
-		domains: {Entries: EntrySet{Domains: []string{"full:example.net"}}},
-		empty:   {},
+	name, subnet := ref("names", ""), ref("networks", "")
+	lists := map[SliceRef]Slice{
+		name:   {Entries: EntrySet{Domains: []string{"full:example.net"}}},
+		subnet: {Entries: EntrySet{IPs: []string{"203.0.113.0/24"}}},
 	}
-	networks := map[SliceRef]Slice{ips: {Entries: EntrySet{IPs: []string{"203.0.113.0/24"}}}}
+	direct, block, server := DirectExit(), BlockExit(), ServerExit("de")
+	directIP := RouteRule{Exit: direct, Refs: []SliceRef{subnet}}
+	directName := RouteRule{Exit: direct, Refs: []SliceRef{name}}
 	for _, c := range []struct {
-		name                 string
-		def                  Exit
-		rules                []RouteRule
-		direct, domains, ips bool
+		name    string
+		def     Exit
+		rules   []RouteRule
+		dns, ip bool
 	}{
-		{"empty route", DirectExit(), nil, true, false, false},
-		{"empty and unresolved", DirectExit(), []RouteRule{{Refs: []SliceRef{empty, ref("missing", "")}}}, true, false, false},
-		{"suffix", DirectExit(), []RouteRule{{Inline: []string{"domain:example.org"}}}, true, true, false},
-		{"host", DirectExit(), []RouteRule{{Inline: []string{"203.0.113.1/32"}}}, true, false, true},
-		{"domain list", DirectExit(), []RouteRule{{Refs: []SliceRef{domains}}}, true, true, false},
-		{"IP list", DirectExit(), []RouteRule{{Refs: []SliceRef{ips}}}, true, false, true},
-		{"mixed rule", DirectExit(), []RouteRule{{Inline: []string{"full:example.org"}, Refs: []SliceRef{ips}}}, true, true, true},
-		{"mixed lists", BlockExit(), []RouteRule{{Refs: []SliceRef{domains}}, {Refs: []SliceRef{ips}}}, false, true, true},
+		{"empty", direct, nil, false, false},
+		{"unresolved", direct, []RouteRule{{Exit: block, Refs: []SliceRef{ref("missing", "")}}}, false, false},
+		{"Direct IP only", direct, []RouteRule{directIP}, false, false},
+		{"Direct domain and IP", direct, []RouteRule{directName, directIP}, true, false},
+		{"suffix", direct, []RouteRule{{Exit: server, Inline: []string{"domain:example.org"}}}, true, false},
+		{"host", direct, []RouteRule{{Exit: block, Inline: []string{"203.0.113.1/32"}}}, false, true},
+		{"mixed rule", direct, []RouteRule{{Exit: server, Inline: []string{"full:example.org"}, Refs: []SliceRef{subnet}}}, true, true},
+		{"Direct before Block IP", direct, []RouteRule{directName, {Exit: block, Refs: []SliceRef{subnet}}}, true, true},
+		{"Block default", block, nil, false, true},
+		{"server default", server, []RouteRule{directName}, true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := Route{Default: c.def, Rules: c.rules}
-			direct, domains, ips := r.SmartDNSKinds(names, networks)
-			if direct != c.direct || domains != c.domains || ips != c.ips {
-				t.Errorf("got %v, %v, %v, want %v, %v, %v", direct, domains, ips, c.direct, c.domains, c.ips)
-			}
-		})
-	}
-}
-
-func TestSmartDNSCompatible(t *testing.T) {
-	const ip = "203.0.113.1/32"
-	for _, c := range []struct {
-		def    Exit
-		inline []string
-		ok     bool
-	}{
-		{DirectExit(), nil, false},
-		{DirectExit(), []string{"domain:example.org"}, true},
-		{DirectExit(), []string{ip}, true},
-		{DirectExit(), []string{ip, "full:example.org"}, true},
-		{BlockExit(), []string{"domain:example.org", ip}, false},
-		{AllExit(), []string{"full:example.org"}, false},
-		{ServerExit("de"), []string{ip}, false},
-	} {
-		r := Route{Default: c.def}
-		if c.inline != nil {
-			r.Rules = []RouteRule{{Inline: c.inline}}
-		}
-		if ok := r.SmartDNSCompatible(); ok != c.ok {
-			t.Errorf("default %s, %v: got %v, want %v", c.def.Kind(), c.inline, ok, c.ok)
-		}
-	}
-	a, b := ref("a", ""), ref("b", "")
-	r := Route{Default: DirectExit(), Rules: []RouteRule{{Refs: []SliceRef{a}}, {Refs: []SliceRef{b}}}}
-	all := map[SliceRef]Slice{a: {}, ref("unrelated", ""): {Entries: EntrySet{Domains: []string{"domain:example.org"}}}}
-	if r.SmartDNSCompatible(all) {
-		t.Fatal("empty and unresolved lists qualified")
-	}
-	all[a] = Slice{Entries: EntrySet{IPs: []string{ip}}}
-	if !r.SmartDNSCompatible(all) {
-		t.Fatal("IP list missed")
-	}
-	all[b] = Slice{Entries: EntrySet{Domains: []string{"full:example.net"}}}
-	if !r.SmartDNSCompatible(all) {
-		t.Fatal("mixed lists missed")
-	}
-}
-
-func TestSmartDNSMixedPrecedence(t *testing.T) {
-	name, subnet := ref("feed", "direct:domains"), ref("feed", "block:ips")
-	names := map[SliceRef]Slice{name: {Entries: EntrySet{Domains: []string{"full:cdn.example"}}}}
-	networks := map[SliceRef]Slice{subnet: {Entries: EntrySet{IPs: []string{"203.0.113.0/24"}}}}
-	domain := func(exit Exit) RouteRule { return RouteRule{Exit: exit, Inline: []string{"domain:example.org"}} }
-	ip := func(exit Exit) RouteRule { return RouteRule{Exit: exit, Inline: []string{"203.0.113.1/32"}} }
-	directName := RouteRule{Exit: DirectExit(), Refs: []SliceRef{name}}
-	blockSubnet := RouteRule{Exit: BlockExit(), Refs: []SliceRef{subnet}}
-	for _, c := range []struct {
-		name  string
-		rules []RouteRule
-		want  bool
-	}{
-		{"Direct domain before Proxy IP", []RouteRule{domain(DirectExit()), ip(AllExit())}, true},
-		{"Direct domain before Block IP", []RouteRule{domain(DirectExit()), ip(BlockExit())}, true},
-		{"resolved lists", []RouteRule{directName, blockSubnet}, true},
-		{"intervening rules", []RouteRule{directName, ip(DirectExit()), domain(BlockExit()), ip(ServerExit("de"))}, true},
-		{"Proxy domain before Direct IP", []RouteRule{domain(AllExit()), ip(DirectExit())}, false},
-		{"Block domain before Proxy IP", []RouteRule{domain(BlockExit()), ip(AllExit())}, false},
-		{"Direct IP before Proxy domain", []RouteRule{ip(DirectExit()), domain(AllExit())}, false},
-		{"Proxy IP before Direct domain", []RouteRule{ip(AllExit()), domain(DirectExit())}, false},
-		{"Direct domain before Direct IP", []RouteRule{directName, ip(DirectExit())}, false},
-		{"one mixed rule", []RouteRule{{Exit: DirectExit(), Refs: []SliceRef{name, subnet}}}, false},
-		{"unresolved domain", []RouteRule{{Exit: DirectExit(), Refs: []SliceRef{ref("missing", "")}}, blockSubnet}, false},
-		{"unresolved IP", []RouteRule{directName, {Exit: BlockExit(), Refs: []SliceRef{ref("missing", "")}}}, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			r := Route{Default: DirectExit(), Rules: c.rules}
-			if got := r.SmartDNSMixedPrecedence(names, networks); got != c.want {
-				t.Errorf("got %v, want %v", got, c.want)
+			if dns, ip := r.SmartDNSKinds(lists); dns != c.dns || ip != c.ip {
+				t.Errorf("got DNS=%v IP=%v, want DNS=%v IP=%v", dns, ip, c.dns, c.ip)
 			}
 		})
 	}

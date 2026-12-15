@@ -95,7 +95,7 @@ func (in Ingress) Validate() error {
 	}
 	if in.Kind == IngressSmartDNS {
 		if in != (Ingress{Kind: IngressSmartDNS, Interface: in.Interface, Address: in.Address, Allow: in.Allow}) {
-			return errors.New("Smart DNS takes only a LAN bridge, its IPv4 address and allowed clients")
+			return errors.New("Network routing takes only a LAN bridge, its IPv4 address and allowed clients")
 		}
 		return nil
 	}
@@ -142,7 +142,7 @@ func validForwardTarget(name string) bool {
 
 var (
 	ErrListenerBusy = errors.New("that LAN socket is already assigned to a slot")
-	ErrBridgeBusy   = errors.New("that LAN bridge already has a Smart DNS slot")
+	ErrBridgeBusy   = errors.New("that LAN bridge already has a Network routing slot")
 )
 
 // SmartDNSRejectUDPPort stays closed on every bridge for redirected FakeIP UDP.

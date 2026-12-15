@@ -269,16 +269,6 @@ func (v *managementView) connection(s daemon.SlotView, servers bool) screen {
 		}
 		m.rows = append(m.rows, row)
 	}
-	if s.Ingress.Kind == "smartDns" {
-		for _, r := range v.Routes {
-			if slices.ContainsFunc(r.Rules, func(rule daemon.RouteRuleView) bool {
-				return domain.SmartDNSCompatible(r.Default.Kind == "direct", rule.Domains > 0, rule.IPs > 0)
-			}) {
-				add(daemon.ExitDTO{Kind: "route", Route: r.ID}, uint64(r.Revision))
-			}
-		}
-		return m
-	}
 	if servers {
 		for _, srv := range v.servers {
 			if srv.Presence == "present" && srv.Supported {
@@ -304,6 +294,9 @@ func (v *managementView) connection(s daemon.SlotView, servers bool) screen {
 		add(daemon.ExitDTO{Kind: "all"}, 0)
 	}
 	add(daemon.ExitDTO{Kind: "direct"}, 0)
+	if !gateway {
+		add(daemon.ExitDTO{Kind: "block"}, 0)
+	}
 	m.rows = append(m.rows, choice{label: "Single server", slot: s.ID, open: "servers"})
 	return m
 }

@@ -86,7 +86,6 @@ const (
 	RefusedClientsFull   Reason = "clientsFull"
 	RefusedPortBusy      Reason = "portBusy"
 	RefusedBridgeBusy    Reason = "bridgeBusy"
-	RefusedSmartDNSRoute Reason = "smartDnsRoute"
 	RefusedInterfaceDown Reason = "interfaceDown"
 	RefusedSlotsFull     Reason = "slotsFull"
 

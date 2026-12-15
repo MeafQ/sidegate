@@ -11,41 +11,6 @@ import (
 	"sidegate/internal/smartdns"
 )
 
-func smartDNSRouteRefusal() error {
-	return refuse(KindValidation, RefusedSmartDNSRoute, "Network routing requires a route with Direct as its default and at least one domain or IP rule.")
-}
-
-func smartDNSCompatible(exit domain.Exit, routes map[domain.RouteID]domain.Route, all map[domain.SliceRef]domain.Slice) bool {
-	id, ok := exit.Route()
-	if !ok {
-		return false
-	}
-	route := routes[id]
-	return route.SmartDNSCompatible(all) && len(route.Rules) <= smartdns.MaxRules
-}
-
-func (c *controller) smartDNSExit(exit domain.Exit) bool {
-	return smartDNSCompatible(exit, c.world.routes, c.state.slices)
-}
-
-// A timed switch must be able to return even after a route edit or list refresh.
-// Only slots currently compatible are guarded, so one already-broken slot cannot wedge unrelated writes.
-func (c *controller) smartDNSRoutesOK(routes map[domain.RouteID]domain.Route, all map[domain.SliceRef]domain.Slice) bool {
-	for _, row := range c.state.slots {
-		if row.Deleting || !row.Slot.Allocation.IsSmartDNS() {
-			continue
-		}
-		intent := row.Slot.Intent
-		if c.smartDNSExit(intent.Exit()) && !smartDNSCompatible(intent.Exit(), routes, all) {
-			return false
-		}
-		if r, armed := intent.Revert(); armed && c.smartDNSExit(r.Exit) && !smartDNSCompatible(r.Exit, routes, all) {
-			return false
-		}
-	}
-	return true
-}
-
 // A report for a previous bridge cannot land a move on the new one.
 func (row slotRow) acceptsReport(s gateway.SlotReport) bool {
 	a := row.Slot.Allocation
@@ -84,12 +49,12 @@ type SmartDNSDTO struct {
 	Bridge           string            `json:"bridge"`
 	DNSEnabled       bool              `json:"dnsEnabled"`
 	IPEnabled        bool              `json:"ipEnabled"`
-	MixedPrecedence  bool              `json:"mixedPrecedence"`
 	DNSReady         bool              `json:"dnsReady"`
 	ProxyReady       bool              `json:"proxyReady"`
 	IPv6Bridge       bool              `json:"ipv6Bridge"`
 	IPv6NAT          bool              `json:"ipv6Nat"`
 	IPv6Redirect     bool              `json:"ipv6Redirect"`
+	IPv6Blocked      bool              `json:"ipv6Blocked"`
 	ContentFiltering bool              `json:"contentFiltering"`
 	IPv4Packets      uint64            `json:"ipv4Packets"`
 	IPv6Packets      uint64            `json:"ipv6Packets"`
@@ -97,16 +62,19 @@ type SmartDNSDTO struct {
 	IPv6Probe        *SmartDNSProbeDTO `json:"ipv6Probe"`
 }
 
-func (c *controller) smartDNSView(row slotRow, route domain.Route, status *gateway.SmartDNSStatus) *SmartDNSDTO {
+func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.Route, status *gateway.SmartDNSStatus) *SmartDNSDTO {
 	bridge := row.Slot.Allocation.Ingress.Interface
-	_, dnsEnabled, ipEnabled := route.SmartDNSKinds(c.state.slices)
-	v := &SmartDNSDTO{
-		Bridge: bridge, IPv6Bridge: bridgeLANView(c.lans, bridge).IPv6,
-		DNSEnabled: dnsEnabled, IPEnabled: ipEnabled, MixedPrecedence: route.SmartDNSMixedPrecedence(c.state.slices),
+	v := &SmartDNSDTO{Bridge: bridge, IPv6Bridge: bridgeLANView(c.lans, bridge).IPv6}
+	// Use the configured Exit even while the last report describes an older policy.
+	exit := row.Slot.Intent.Exit()
+	if id, ok := exit.Route(); ok {
+		v.DNSEnabled, v.IPEnabled = routes[id].SmartDNSKinds(c.state.slices)
+	} else {
+		v.IPEnabled = !exit.Direct()
 	}
 	if status != nil {
 		v.DNSReady, v.ProxyReady = status.DNSReady, status.ProxyReady
-		v.IPv6NAT = status.IPv6NAT
+		v.IPv6NAT, v.IPv6Blocked = status.IPv6NAT, status.IPv6Blocked
 		v.IPv4Packets, v.IPv6Packets = status.IPv4Packets, status.IPv6Packets
 		if v.DNSEnabled {
 			v.IPv6Redirect, v.ContentFiltering = status.IPv6Redirect, status.ContentFiltering

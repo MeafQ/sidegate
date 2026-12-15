@@ -1,0 +1,49 @@
+{
+  "createdAt": "2026-11-04T12:00:00Z",
+  "id": "dns",
+  "version": 2,
+  "name": "Home",
+  "exit": {
+    "kind": "direct"
+  },
+  "revert": null,
+  "status": "direct",
+  "downReason": null,
+  "server": null,
+  "appliedServer": null,
+  "leavingBy": null,
+  "pending": false,
+  "runtime": {
+    "phase": "ready",
+    "applied": {
+      "kind": "direct"
+    },
+    "networkId": null,
+    "networkEstablished": true,
+    "errorCode": null
+  },
+  "ingress": {
+    "kind": "smartDns",
+    "interface": "br0",
+    "address": "192.168.1.1",
+    "allow": []
+  },
+  "smartDns": {
+    "bridge": "br0",
+    "dnsEnabled": false,
+    "ipEnabled": false,
+    "dnsReady": true,
+    "proxyReady": true,
+    "ipv6Bridge": true,
+    "ipv6Nat": false,
+    "ipv6Redirect": false,
+    "ipv6Blocked": false,
+    "contentFiltering": false,
+    "ipv4Packets": 0,
+    "ipv6Packets": 0,
+    "ipv4Probe": null,
+    "ipv6Probe": null
+  },
+  "backups": [],
+  "rules": []
+}

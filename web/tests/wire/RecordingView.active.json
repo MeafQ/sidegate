@@ -58,7 +58,7 @@
       "destination": "203.0.113.12:5353",
       "originalDestination": "",
       "protocol": "",
-      "lastRule": "r-feed",
+      "lastRule": null,
       "lastExit": {
         "kind": "block"
       },

@@ -117,9 +117,6 @@ func (cmd PutRoute) perform(c *controller, s *stage) error {
 	nextRoutes[cmd.ID] = route
 	all := maps.Clone(c.state.slices)
 	maps.Copy(all, loaded)
-	if !c.smartDNSRoutesOK(nextRoutes, all) {
-		return smartDNSRouteRefusal()
-	}
 	if !exists || current.Default != route.Default {
 		if err := admitLeafExit(route.Default, c.world, c.state.sources); err != nil {
 			return err

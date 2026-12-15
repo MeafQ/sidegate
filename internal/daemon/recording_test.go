@@ -845,6 +845,33 @@ func TestSmartDNSRecording(t *testing.T) {
 	})
 }
 
+func TestSmartDNSRecordingRelayDecisions(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		f.view("/start", `{"slot":"lan"}`)
+		const client = "192.168.1.23"
+		const ip, name = "11.0.0.12:443", "cdn.example:443"
+		// A default proxy decision can arrive before its meter. The mirrored
+		// Direct decision here follows its meter instead.
+		f.emit(gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: ip, OutboundTag: "o.de.5f2c"})
+		f.emit(gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: ip, ClientIP: client, MeterID: 1})
+		f.emit(gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: name, ClientIP: client, MeterID: 2})
+		f.emit(gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: name, Rule: "cdn", OutboundTag: "direct.2000"})
+		v := f.view("", "")
+		if len(v.Items) != 2 || v.Dropped != 0 {
+			t.Fatalf("relay rows %+v", v)
+		}
+		proxy, direct := v.Items[0], v.Items[1]
+		if proxy.Destination != ip || proxy.Hits != 1 || proxy.ClientIP != client || proxy.LastRule != nil ||
+			proxy.LastExit == nil || *proxy.LastExit != (RecordingExit{Kind: "server", Server: "de"}) {
+			t.Fatalf("default proxy %+v", proxy)
+		}
+		if direct.Destination != name || direct.Hits != 1 || direct.ClientIP != client || direct.LastRule == nil || *direct.LastRule != "cdn" ||
+			direct.LastExit == nil || *direct.LastExit != (RecordingExit{Kind: "direct"}) {
+			t.Fatalf("mirrored Direct %+v", direct)
+		}
+	})
+}
+
 func TestSmartDNSRecordingIPBlocks(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
 		r := &f.app.recordings
@@ -873,6 +900,15 @@ func TestSmartDNSRecordingIPBlocks(t *testing.T) {
 				row.Up != nil || row.Down != nil || !row.FirstSeenAt.Equal(start) || !row.LastSeenAt.Equal(start.Add(time.Second)) {
 				t.Fatalf("IP block %+v", row)
 			}
+		}
+		// A later catch-all Block on the same destination clears the old rule.
+		for network, dst := range blocks {
+			r.smartDNSBlock(smartdns.BlockEvent{Slot: "lan", Bridge: "br0", ClientIP: netip.MustParseAddr("192.168.1.23"),
+				Network: network, Domain: dst, At: start.Add(2 * time.Second)})
+		}
+		body := f.request("", ownerToken, "", "csrf", 200)
+		if strings.Count(body, `"lastRule":null`) != len(blocks) || strings.Count(body, `"lastExit":{"kind":"block"}`) != len(blocks) {
+			t.Fatalf("catch-all Block %s", body)
 		}
 	})
 }

@@ -339,7 +339,7 @@ func (c *controller) takenLAN(id domain.SlotID) []domain.Allocation {
 func (c *controller) checkLAN(old, in domain.Ingress, err error) error {
 	switch {
 	case errors.Is(err, domain.ErrBridgeBusy):
-		return refuse(KindConflict, RefusedBridgeBusy, "That LAN bridge already has a Network routing slot.")
+		return refuse(KindConflict, RefusedBridgeBusy, sentence(domain.ErrBridgeBusy))
 	case errors.Is(err, domain.ErrListenerBusy):
 		return refuse(KindConflict, RefusedPortBusy, "That LAN port is already assigned or reserved.")
 	case errors.Is(err, domain.ErrNoAllocation):

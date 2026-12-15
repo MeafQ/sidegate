@@ -408,30 +408,8 @@ func (c *controller) reroute(s *stage, slots []domain.SlotID) {
 	}
 }
 
-// A feed can still contain usable IPs after losing the last domain a
-// Smart DNS route needs. Keep the previous slices and retry the full body.
-func (c *controller) listChangeFailure(ch listChange) fetch.FailureCode {
-	if !ch.moved {
-		return ""
-	}
-	all := ch.after(c.state.slices)
-	if !c.smartDNSRoutesOK(c.world.routes, all) {
-		return fetch.FailNoUsableEntries
-	}
-	if !c.withinBudget(c.world.routes, all) {
-		return rulelist.FailBudgetExceeded
-	}
-	return ""
-}
-
-func (c *controller) admitListChange(ch listChange) error {
-	switch c.listChangeFailure(ch) {
-	case fetch.FailNoUsableEntries:
-		return smartDNSRouteRefusal()
-	case rulelist.FailBudgetExceeded:
-		return overBudget()
-	}
-	return nil
+func (c *controller) listOverBudget(ch listChange) bool {
+	return ch.moved && !c.withinBudget(c.world.routes, ch.after(c.state.slices))
 }
 
 // listJob is one read the list worker makes, and whether the owner pressed for it, which a paused feed
@@ -506,9 +484,9 @@ func (c *controller) applyListRead(ctx context.Context, res listResult) error {
 		return nil
 	}
 	ch := c.readInto(l, res.read, referenced(c.world.routes), readUse{now: now})
-	if code := c.listChangeFailure(ch); code != "" {
+	if c.listOverBudget(ch) {
 		ch = unchangedList(l)
-		ch.list.Fetch = failedFetch(l.Fetch, code, now)
+		ch.list.Fetch = failedFetch(l.Fetch, rulelist.FailBudgetExceeded, now)
 	}
 	s := &stage{now: now, next: c.world}
 	c.stageChange(s, ch, false)
@@ -633,8 +611,8 @@ func (c *controller) putManual(s *stage, cmd PutList, current listState, exists 
 	case !exists:
 		return refuse(KindValidation, RefusedNoText, "A new list needs text.")
 	}
-	if err := c.admitListChange(ch); err != nil {
-		return err
+	if c.listOverBudget(ch) {
+		return overBudget()
 	}
 	c.stageChange(s, ch, true)
 	return nil
@@ -710,8 +688,8 @@ func (c *controller) putFeed(s *stage, cmd PutList, current listState, exists bo
 				return fetchRefusal(fetch.FailureCode(after.Failure), []string{ref.Slice})
 			}
 		}
-		if err := c.admitListChange(ch); err != nil {
-			return err
+		if c.listOverBudget(ch) {
+			return overBudget()
 		}
 	}
 	c.stageChange(s, ch, true)

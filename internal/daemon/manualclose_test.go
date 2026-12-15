@@ -78,6 +78,38 @@ func TestCloseFlowsHTTP(t *testing.T) {
 	})
 }
 
+func TestSmartDNSCloseFlows(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		for _, tc := range []struct {
+			exit   domain.Exit
+			closed int
+		}{
+			{domain.DirectExit(), 0},
+			{domain.ServerExit("de"), 2},
+			{domain.GroupExit("eu"), 3},
+			{domain.BlockExit(), 0},
+		} {
+			slot := SlotView{ID: "dns", Exit: exitDTO(tc.exit), Ingress: IngressDTO{Kind: "smartDns"},
+				SmartDNS: &SmartDNSDTO{Bridge: "br0", IPEnabled: !tc.exit.Direct(), DNSReady: true, ProxyReady: true}}
+			f.app.view.Store(&View{Slots: []SlotView{slot}})
+			report := gateway.CloseFlowsReport{TCPSupported: !tc.exit.Direct(), LANClosed: tc.closed}
+			calls := 0
+			f.closeFlows = func(_ context.Context, id domain.SlotID, ip netip.Addr) (gateway.CloseFlowsReport, error) {
+				if id != slot.ID || ip.IsValid() {
+					t.Fatalf("close target %v %v", id, ip)
+				}
+				calls++
+				return report, nil
+			}
+			body := f.closeRequest("dns", "{}", "csrf", "application/json", 200, "")
+			var got CloseFlowsView
+			if err := json.Unmarshal([]byte(body), &got); err != nil || calls != 1 || got != CloseFlowsView(report) {
+				t.Fatalf("%s: calls %d, answer %s", tc.exit.Kind(), calls, body)
+			}
+		}
+	})
+}
+
 func TestCloseFlowsRefusals(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
 		f.app.view.Store(&View{Slots: []SlotView{{ID: "vpn"}, {ID: hostSlotID}}})

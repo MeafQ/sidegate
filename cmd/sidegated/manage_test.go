@@ -87,11 +87,14 @@ func runMenu(t *testing.T, input io.Reader, state func(int) string, responses ..
 }
 
 func TestManageConfirmedActions(t *testing.T) {
+	network := strings.Replace(menuState, `"kind":"proxy"`, `"kind":"smartDns"`, 1)
 	held := strings.Replace(menuState, `"version":7`, `"version":7,"revert":{"trial":true,"exit":{"kind":"group","group":"eu"}}`, 1)
 	for _, tc := range []struct{ name, state, keys, method, path, version, body, feedback string }{
 		{"trial", menuState, "1\n1", "PATCH", "slots/gateway", `"7"`, `{"kind":"tryExit","exit":{"kind":"group","group":"eu"}}`, "Try for 5 min"},
 		{"server", menuState, "1\n2\n1", "PATCH", "slots/gateway", `"7"`, `{"kind":"tryExit","exit":{"kind":"server","server":"de"}}`, "Berlin 1 · Aurora"},
 		{"timed", menuState, "2\n1", "PUT", "slots/lan", `"3"`, `{"kind":"setExit","exit":{"kind":"direct"},"duration":{"seconds":3600}}`, "Switch for 1 h"},
+		{"network block", network, "2\n2", "PUT", "slots/lan", `"3"`, `{"kind":"setExit","exit":{"kind":"block"},"duration":{"seconds":3600}}`, "Switch for 1 h"},
+		{"network server", network, "2\n3\n1", "PUT", "slots/lan", `"3"`, `{"kind":"setExit","exit":{"kind":"server","server":"de"},"duration":{"seconds":3600}}`, "Berlin 1 · Aurora"},
 		{"keep", held, "1\n1", "PATCH", "slots/gateway", `"7"`, `{"kind":"keep"}`, "permanent"},
 		{"return", held, "1\n2", "PATCH", "slots/gateway", `"7"`, `{"kind":"revertNow"}`, "Revert to Group Europe"},
 		{"test", menuState, "3\n1", "POST", "servers/de/probe", "", "", "Test: succeeded · 45 ms"},
@@ -161,48 +164,66 @@ func TestManageMenuNumbersFollowThePage(t *testing.T) {
 func TestSmartDNSMenu(t *testing.T) {
 	s := daemon.SlotView{ID: "dns", Version: 2, Name: "Home", Ingress: daemon.IngressDTO{Kind: "smartDns"},
 		Exit: daemon.ExitDTO{Kind: "route", Route: "current"}}
-	v := managementView{}
-	mixed := []daemon.RouteRuleView{{IPs: 1}, {Domains: 2}}
-	direct := daemon.ExitDTO{Kind: "direct"}
-	v.Routes = []daemon.RouteView{
-		{ID: "current", Name: "Current", Default: direct, Rules: mixed},
-		{ID: "ips", Revision: 5, Name: "IPs", Default: direct, Rules: mixed[:1]},
-		{ID: "domains", Revision: 6, Name: "Domains", Default: direct, Rules: mixed[1:]},
-		{ID: "blocked", Name: "Blocked", Default: daemon.ExitDTO{Kind: "block"}, Rules: mixed},
-		{ID: "empty", Name: "Empty", Default: direct, Rules: []daemon.RouteRuleView{{}}},
-		{ID: "mixed", Revision: 7, Name: "Mixed", Default: direct, Rules: mixed},
-	}
 	if got := slotLabel(s); got != "Home · Network routing" {
 		t.Fatal(got)
 	}
-	want := []domain.RouteID{"ips", "domains", "mixed"}
-	for _, servers := range []bool{false, true} {
-		rows := v.connection(s, servers).rows
-		if len(rows) != len(want) {
-			t.Fatalf("choices %+v", rows)
-		}
-		for i, row := range rows {
-			if row.edit.Kind != "setExit" || row.edit.Exit.Route != want[i] || row.targetRevision != uint64(5+i) {
-				t.Fatalf("choice %d: %+v", i, row)
-			}
+	v := managementView{}
+	servers := []domain.LineageID{"de"}
+	v.Groups = []daemon.GroupView{{ID: "eu", Name: "Europe", Revision: 3, Resolved: servers}}
+	v.Sources = []daemon.SourceView{{ID: "sub", Name: "Subscription", Revision: 4, Resolved: servers}}
+	v.BuiltIns = []daemon.BuiltInExitView{{ID: domain.BuiltInAll, Resolved: servers}}
+	v.Routes = []daemon.RouteView{
+		{ID: "current", Name: "Current", Default: daemon.ExitDTO{Kind: "direct"}},
+		{ID: "proxy", Revision: 5, Name: "Proxy", Default: daemon.ExitDTO{Kind: "group", Group: "eu"}},
+		{ID: "blocked", Revision: 6, Name: "Blocked", Default: daemon.ExitDTO{Kind: "block"}},
+		{ID: "empty", Revision: 7, Name: "Empty", Default: daemon.ExitDTO{Kind: "direct"}},
+	}
+	want := []struct {
+		exit     daemon.ExitDTO
+		revision uint64
+	}{
+		{daemon.ExitDTO{Kind: "group", Group: "eu"}, 3},
+		{daemon.ExitDTO{Kind: "source", Source: "sub"}, 4},
+		{daemon.ExitDTO{Kind: "route", Route: "proxy"}, 5},
+		{daemon.ExitDTO{Kind: "route", Route: "blocked"}, 6},
+		{daemon.ExitDTO{Kind: "route", Route: "empty"}, 7},
+		{daemon.ExitDTO{Kind: "all"}, 0},
+		{daemon.ExitDTO{Kind: "direct"}, 0},
+		{daemon.ExitDTO{Kind: "block"}, 0},
+	}
+	rows := v.connection(s, false).rows
+	if len(rows) != len(want)+1 || rows[len(want)].open != "servers" {
+		t.Fatalf("choices %+v", rows)
+	}
+	for i, w := range want {
+		row := rows[i]
+		if row.edit.Kind != "setExit" || row.edit.Exit == nil || *row.edit.Exit != w.exit || row.targetRevision != w.revision {
+			t.Fatalf("choice %d: %+v", i, row)
 		}
 	}
 }
 
 func TestSmartDNSStatus(t *testing.T) {
+	server := domain.LineageID("de")
 	for _, tc := range []struct {
-		status daemon.SmartDNSDTO
-		want   string
+		applied string
+		server  *domain.LineageID
+		status  daemon.SmartDNSDTO
+		want    string
 	}{
-		{daemon.SmartDNSDTO{DNSEnabled: true, DNSReady: true}, "dns=ready ip=off proxy=down"},
-		{daemon.SmartDNSDTO{IPEnabled: true, DNSReady: true, ProxyReady: true}, "dns=off ip=ready proxy=ready"},
-		{daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true, DNSReady: true}, "dns=ready ip=ready proxy=down"},
-		{daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true}, "dns=down ip=down proxy=down"},
+		{"direct", nil, daemon.SmartDNSDTO{DNSReady: true, ProxyReady: true}, "direct smartDns br10 dns=off ip=off proxy=ready"},
+		{"block", nil, daemon.SmartDNSDTO{IPEnabled: true, DNSReady: true, ProxyReady: true, IPv6Blocked: true}, "block smartDns br10 dns=off ip=ready proxy=ready ipv6=blocked"},
+		{"up", &server, daemon.SmartDNSDTO{IPEnabled: true, DNSReady: true, ProxyReady: true}, "de smartDns br10 dns=off ip=ready proxy=ready"},
+		{"down", nil, daemon.SmartDNSDTO{DNSEnabled: true, DNSReady: true}, "none smartDns br10 dns=ready ip=off proxy=down"},
+		{"down", nil, daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true, DNSReady: true}, "none smartDns br10 dns=ready ip=ready proxy=down"},
+		{"down", nil, daemon.SmartDNSDTO{DNSEnabled: true, IPEnabled: true}, "none smartDns br10 dns=down ip=down proxy=down"},
 	} {
 		tc.status.Bridge = "br10"
+		slot := daemon.SlotView{ID: "dns", AppliedServer: tc.server, SmartDNS: &tc.status}
+		slot.Runtime.Applied.Kind = tc.applied
 		var out strings.Builder
-		printStatus(&out, daemon.View{Slots: []daemon.SlotView{{ID: "dns", SmartDNS: &tc.status}}})
-		if !strings.Contains(out.String(), "smartDns br10 "+tc.want+"\n") {
+		printStatus(&out, daemon.View{Slots: []daemon.SlotView{slot}})
+		if !strings.Contains(out.String(), "applied="+tc.want+"\n") {
 			t.Errorf("got %q, want %q", out.String(), tc.want)
 		}
 	}

@@ -150,41 +150,17 @@ func (rule RouteRule) smartDNSKinds(lists []map[SliceRef]Slice) (domains, ips bo
 	return domains, ips
 }
 
-// SmartDNSKinds reports the default and the kinds of entries present in the
-// route. An unresolved list reference establishes neither kind.
-func (r Route) SmartDNSKinds(lists ...map[SliceRef]Slice) (directDefault, hasDomains, hasIPs bool) {
+// SmartDNSKinds reports whether Network routing needs DNS and IPv4 interception.
+// Direct IP exceptions alone leave a Direct default unchanged.
+func (r Route) SmartDNSKinds(lists ...map[SliceRef]Slice) (dnsEnabled, ipEnabled bool) {
+	ipEnabled = !r.Default.Direct()
 	for _, rule := range r.Rules {
 		domains, ips := rule.smartDNSKinds(lists)
-		hasDomains = hasDomains || domains
-		hasIPs = hasIPs || ips
-		if hasDomains && hasIPs {
+		dnsEnabled = dnsEnabled || domains
+		ipEnabled = ipEnabled || ips && !rule.Exit.Direct()
+		if dnsEnabled && ipEnabled {
 			break
 		}
 	}
-	return r.Default.Direct(), hasDomains, hasIPs
-}
-
-// SmartDNSCompatible checks eligibility from resolved entries or their counts.
-func SmartDNSCompatible(direct, domains, ips bool) bool {
-	return direct && (domains || ips)
-}
-
-// SmartDNSCompatible reports whether Network routing can use this route.
-func (r Route) SmartDNSCompatible(lists ...map[SliceRef]Slice) bool {
-	return SmartDNSCompatible(r.SmartDNSKinds(lists...))
-}
-
-// SmartDNSMixedPrecedence reports whether a later IP rule can proxy or block
-// traffic to the real address returned for an earlier Direct domain.
-func (r Route) SmartDNSMixedPrecedence(lists ...map[SliceRef]Slice) bool {
-	directDomain := false
-	for _, rule := range r.Rules {
-		domains, ips := rule.smartDNSKinds(lists)
-		if rule.Exit.Direct() {
-			directDomain = directDomain || domains
-		} else if directDomain && ips {
-			return true
-		}
-	}
-	return false
+	return dnsEnabled, ipEnabled
 }

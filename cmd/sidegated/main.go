@@ -319,8 +319,8 @@ func printStatus(out io.Writer, view daemon.View) {
 		applied := "none"
 		if s.AppliedServer != nil {
 			applied = string(*s.AppliedServer)
-		} else if s.SmartDNS != nil && s.Runtime.Applied.Kind == "direct" {
-			applied = "direct"
+		} else if kind := s.Runtime.Applied.Kind; s.SmartDNS != nil && (kind == "direct" || kind == "block") {
+			applied = kind
 		}
 		fmt.Fprintf(out, "slot %s %q %s %s applied=%s ", s.ID, s.Name, s.Status, s.Runtime.Phase, applied)
 		if dns := s.SmartDNS; dns != nil {
@@ -336,7 +336,11 @@ func printStatus(out io.Writer, view daemon.View) {
 				}
 				return state(dns.DNSReady)
 			}
-			fmt.Fprintf(out, "smartDns %s dns=%s ip=%s proxy=%s\n", dns.Bridge, interception(dns.DNSEnabled), interception(dns.IPEnabled), state(dns.ProxyReady))
+			fmt.Fprintf(out, "smartDns %s dns=%s ip=%s proxy=%s", dns.Bridge, interception(dns.DNSEnabled), interception(dns.IPEnabled), state(dns.ProxyReady))
+			if dns.IPv6Blocked {
+				fmt.Fprint(out, " ipv6=blocked")
+			}
+			fmt.Fprintln(out)
 			continue
 		}
 		if s.Unifi == nil {

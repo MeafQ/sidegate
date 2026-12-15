@@ -1259,7 +1259,7 @@ func (c *controller) desired() (gateway.Plan, error) {
 			removals = append(removals, row.Slot)
 			continue
 		}
-		if c.planError(row, c.world) != "" {
+		if row.planError() != "" {
 			continue
 		}
 		operation := c.state.operationOf(row, c.world.routes)
@@ -1306,13 +1306,9 @@ func (c *controller) desired() (gateway.Plan, error) {
 // Keep an unusable saved binding editable without sending a plan that
 // NewPlan must reject for the entire gateway. Schema 24 allowed a listener
 // on the port now reserved for redirected UDP.
-func (c *controller) planError(row slotRow, w world) string {
-	a := row.Slot.Allocation
-	switch {
-	case a.IsListener() && a.Ingress.Port == domain.SmartDNSRejectUDPPort:
+func (row slotRow) planError() string {
+	if a := row.Slot.Allocation; a.IsListener() && a.Ingress.Port == domain.SmartDNSRejectUDPPort {
 		return gateway.ErrorCodePortBusy
-	case a.IsSmartDNS() && !smartDNSCompatible(row.Slot.Intent.Exit(), w.routes, c.state.slices):
-		return gateway.ErrorCodeSmartDNSRouting
 	}
 	return ""
 }
@@ -1979,7 +1975,7 @@ func (c *controller) routeView(use exitUse, selection domain.Selection, memory p
 // commit.
 func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory, report gateway.SlotReport, now time.Time, w world) SlotView {
 	intent := row.Slot.Intent
-	if code := c.planError(row, w); code != "" {
+	if code := row.planError(); code != "" {
 		report = gateway.SlotReport{ErrorCode: code}
 	} else if !row.acceptsReport(report) {
 		report = gateway.SlotReport{}
@@ -1995,8 +1991,7 @@ func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory,
 		view.Unifi = ptrTo(c.slotUnifi(row))
 	}
 	if row.Slot.Allocation.IsSmartDNS() {
-		route, _ := intent.Exit().Route()
-		view.SmartDNS = c.smartDNSView(row, w.routes[route], report.SmartDNS)
+		view.SmartDNS = c.smartDNSView(row, w.routes, report.SmartDNS)
 	}
 	if r, armed := intent.Revert(); armed {
 		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At, Trial: r.Trial}
