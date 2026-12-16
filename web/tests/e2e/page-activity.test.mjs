@@ -796,6 +796,23 @@ async function blocked(page, why) {
 }
 const enabled = async (page) => assert.equal(await closeButton(page).getAttribute("aria-disabled"), null)
 
+test("Traffic lists IPv6 clients and explains why their connections cannot be closed", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { clock: true })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    const ip = "fd00::23"
+    daemon.recordHit({ slot: "dns", clientIP: ip, network: "dns", protocol: "dns", destination: "ads.example", exit: { kind: "block" } })
+    await poll(page)
+    await row(page, "ads.example").waitFor()
+    await choose(page, `client:${ip}`)
+    assert.equal(await pickerText(page), ip)
+    await blocked(page, "Only IPv4 client connections can be closed")
+    assert.equal(closes().length, 0)
+  } finally { await close() }
+})
+
 test("Close connections closes what the pick shows, its ask weighed by what it reaches: every connection but UniFi OS, one connection, UniFi OS, or one client's", async () => {
   seedDemo(daemon)
   daemon.set({ activity: { tcpAvailable: true, items: [

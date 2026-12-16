@@ -240,18 +240,19 @@ func TestSmartDNSUDPRealIPAndBlocks(t *testing.T) {
 			}
 			return core.dial(ctx, network, address)
 		},
-		OnBlock: func(ip netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
-			if ip != localhost || dst != realUDP || network != "udp" || rule != "block" {
-				t.Errorf("block %v %s %v %s", ip, network, dst, rule)
-			}
-			blocks++
-		},
 	}, nil)
 	set := func(rule domain.RuleID, ready bool) {
-		udpPolicy(t, l, SmartDNSPolicy{ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
-			matches++
-			return rule, rule == "block", rule == "proxy" || rule == ""
-		}})
+		udpPolicy(t, l, SmartDNSPolicy{
+			OnBlock: func(ip netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
+				if ip != localhost || dst != realUDP || network != "udp" || rule != "block" {
+					t.Errorf("block %v %s %v %s", ip, network, dst, rule)
+				}
+				blocks++
+			},
+			ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
+				matches++
+				return rule, rule == "block", rule == "proxy" || rule == ""
+			}})
 	}
 	set("block", false)
 	l.sendUDP(netip.MustParseAddrPort("10.0.0.1:5010"), realUDP, nil)

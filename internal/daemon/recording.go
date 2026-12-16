@@ -50,21 +50,22 @@ type RecordingView struct {
 }
 
 type RecordingItem struct {
-	Slot                domain.SlotID  `json:"slot"`
-	ClientIP            string         `json:"clientIP"`
-	ClientName          string         `json:"clientName"`
-	Network             string         `json:"network"`
-	Destination         string         `json:"destination"`
-	OriginalDestination string         `json:"originalDestination"`
-	Protocol            string         `json:"protocol"`
-	LastRule            *domain.RuleID `json:"lastRule"`
-	LastExit            *RecordingExit `json:"lastExit"`
-	FirstSeenAt         time.Time      `json:"firstSeenAt"`
-	LastSeenAt          time.Time      `json:"lastSeenAt"`
-	Hits                uint64         `json:"hits"`
-	OpenFlows           *int           `json:"openFlows"`
-	Up                  *uint64        `json:"up"`
-	Down                *uint64        `json:"down"`
+	Slot                domain.SlotID   `json:"slot"`
+	ClientIP            string          `json:"clientIP"`
+	ClientName          string          `json:"clientName"`
+	Network             string          `json:"network"`
+	Destination         string          `json:"destination"`
+	OriginalDestination string          `json:"originalDestination"`
+	Protocol            string          `json:"protocol"`
+	LastRoute           *domain.RouteID `json:"lastRoute"`
+	LastRule            *domain.RuleID  `json:"lastRule"`
+	LastExit            *RecordingExit  `json:"lastExit"`
+	FirstSeenAt         time.Time       `json:"firstSeenAt"`
+	LastSeenAt          time.Time       `json:"lastSeenAt"`
+	Hits                uint64          `json:"hits"`
+	OpenFlows           *int            `json:"openFlows"`
+	Up                  *uint64         `json:"up"`
+	Down                *uint64         `json:"down"`
 }
 
 type RecordingExit struct {
@@ -126,7 +127,7 @@ func (r *trafficRecorder) smartDNSBlock(ev smartdns.BlockEvent) {
 	q := sink.queue
 	select {
 	case q.Events <- gateway.RecordingEvent{Slot: ev.Slot, ClientIP: ev.ClientIP.Unmap().WithZone("").String(), Network: network,
-		Destination: ev.Domain, Protocol: protocol, Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
+		Destination: ev.Domain, Protocol: protocol, Route: ev.RouteID, Rule: ev.RuleID, OutboundTag: "block", At: ev.At}:
 		select {
 		case q.Ready <- struct{}{}:
 		default:
@@ -170,6 +171,7 @@ type lanKey struct {
 type recordingRow struct {
 	RecordingItem
 	decision time.Time
+	active   int // Live LAN meters. OpenFlows is only the last sample.
 }
 
 type recordingMeter struct {
@@ -567,6 +569,7 @@ func (s *recordingSession) event(e gateway.RecordingEvent) {
 				if e.At.After(meter.row.LastSeenAt) {
 					meter.row.LastSeenAt = e.At
 				}
+				meter.row.active--
 				delete(s.meters, e.MeterID)
 			}
 			return
@@ -576,6 +579,7 @@ func (s *recordingSession) event(e gateway.RecordingEvent) {
 		}
 		row := s.lanRow(k, e.At)
 		row.Hits++
+		row.active++
 		s.meters[e.MeterID] = recordingMeter{row: row}
 		return
 	}
@@ -595,6 +599,10 @@ func (s *recordingSession) decision(row *recordingRow, e gateway.RecordingEvent)
 	row.decision = e.At
 	row.Protocol = e.Protocol
 	row.OriginalDestination = e.OriginalDestination
+	row.LastRoute = nil
+	if e.Route != "" {
+		row.LastRoute = ptrTo(e.Route)
+	}
 	row.LastRule = nil
 	if e.Rule != "" {
 		row.LastRule = ptrTo(e.Rule)
@@ -602,8 +610,14 @@ func (s *recordingSession) decision(row *recordingRow, e gateway.RecordingEvent)
 	row.LastExit = recordingExit(e.OutboundTag)
 }
 
+// A webhook can arrive just after a short flow closes. Once the last meter
+// closes with a decision, a later peer's webhook cannot change that history.
+func (row *recordingRow) acceptsLAN(at time.Time) bool {
+	return row.active > 0 || row.decision.IsZero() && at.Sub(row.LastSeenAt).Abs() <= lanDecisionWindow
+}
+
 // A LAN webhook has no peer or meter ID. Only meters create rows, count hits
-// and set their activity times. The decision applies to every matching peer.
+// and set their activity times.
 func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 	raw := lanKey{e.Slot, e.Network, cmp.Or(e.OriginalDestination, e.Destination)}
 	named := lanKey{e.Slot, e.Network, e.Destination}
@@ -612,6 +626,9 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 	}
 	if raw != named {
 		for ip, row := range s.lanNames[raw] {
+			if !row.acceptsLAN(e.At) {
+				continue
+			}
 			if !row.decision.IsZero() {
 				s.decision(row, e)
 				continue
@@ -620,6 +637,7 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 			delete(s.rows, recordingKey{raw.slot, ip, raw.network, raw.destination})
 			if target := s.lanNames[named][ip]; target != nil {
 				s.mergeLAN(target, row)
+				s.decision(target, e)
 			} else {
 				row.Destination = named.destination
 				s.rows[recordingKey{named.slot, ip, named.network, named.destination}] = row
@@ -631,7 +649,9 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 		}
 	}
 	for _, row := range s.lanNames[named] {
-		s.decision(row, e)
+		if row.acceptsLAN(e.At) {
+			s.decision(row, e)
+		}
 	}
 }
 
@@ -643,6 +663,7 @@ func (s *recordingSession) indexLAN(k lanKey, row *recordingRow) {
 }
 
 func (s *recordingSession) mergeLAN(target, raw *recordingRow) {
+	target.active += raw.active
 	target.Hits += raw.Hits
 	target.Up = ptrTo(*target.Up + *raw.Up)
 	target.Down = ptrTo(*target.Down + *raw.Down)
@@ -781,6 +802,7 @@ func (s *recordingSession) reconcile(sample *activityRead) {
 	if seen != nil {
 		for id, m := range s.meters {
 			if !seen[id] && m.absent {
+				m.row.active--
 				delete(s.meters, id)
 				continue
 			}

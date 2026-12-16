@@ -54,6 +54,11 @@ type SlotTarget struct {
 	CloseOps []domain.EventID
 }
 
+func (t SlotTarget) routeID() domain.RouteID {
+	id, _ := t.Slot.Intent.Exit().Route()
+	return id
+}
+
 // Passage is how a route reaches its Selection. The zero Passage moves at once. A move lets the core
 // stay on from until the deadline while the Selection loads. A move of a down route, one of a slot
 // whose other routes carry on, lets its slot stay up until the deadline while the core comes to drop
@@ -1670,7 +1675,7 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 			if len(projection.core) == 0 {
 				continue
 			}
-			s := coreSlot{ID: t.Slot.ID, Listener: true, SmartDNS: true}
+			s := coreSlot{ID: t.Slot.ID, Route: t.routeID(), Listener: true, SmartDNS: true}
 			if def, ok := projection.core[""]; ok {
 				s.DefaultUser = true
 				s.Selection = def.resolve(now, kept, refused)
@@ -1695,7 +1700,7 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 		if !carries {
 			continue
 		}
-		s := coreSlot{ID: t.Slot.ID, Port: a.TPROXYPort, Listener: a.IsListener(), Selection: resolved[""]}
+		s := coreSlot{ID: t.Slot.ID, Route: t.routeID(), Port: a.TPROXYPort, Listener: a.IsListener(), Selection: resolved[""]}
 		if !s.Listener {
 			s.Mark = flowMark(a)
 		}

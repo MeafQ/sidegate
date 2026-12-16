@@ -999,7 +999,7 @@ export type RecordingExit = z.infer<typeof RecordingExit>
  * the name alone, with no flow. */
 export const RecordingItem = z.strictObject({
   slot: SlotId, clientIP: z.string(), clientName: z.string(), network: z.enum(["tcp", "udp", "dns"]), destination: z.string().min(1), originalDestination: z.string(), protocol: z.string(),
-  lastRule: RuleId.nullable(), lastExit: RecordingExit.nullable(), firstSeenAt: Time, lastSeenAt: Time, hits: Count.positive(),
+  lastRoute: RouteId.nullable(), lastRule: RuleId.nullable(), lastExit: RecordingExit.nullable(), firstSeenAt: Time, lastSeenAt: Time, hits: Count.positive(),
   openFlows: Count.nullable(), up: Count.nullable(), down: Count.nullable(),
 })
 export type RecordingItem = z.infer<typeof RecordingItem>

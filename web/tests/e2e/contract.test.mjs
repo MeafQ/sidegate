@@ -1649,7 +1649,11 @@ test("the daemon's samples of Network routing and of a recording of it fit the p
     ["smartDns", "direct", true, true, false], ["smartDnsIPOnly", "direct", false, true, false], ["smartDnsServer", "serving", false, true, true],
     ["smartDnsDirect", "direct", false, false, false], ["smartDnsMirror", "block", true, true, true],
   ]) assert.deepEqual(kinds(sample(SlotView, `SlotView.${name}`)), { status, dnsEnabled, ipEnabled, ipv6Blocked }, name)
-  const blocked = sample(RecordingView, "RecordingView.active").items.filter((row) => row.slot === "dns" && row.lastExit?.kind === "block")
+  const { items } = sample(RecordingView, "RecordingView.active")
+  assert.equal(items.find((row) => row.lastRule === "media").lastRoute, "sr-split")
+  assert.equal(items.find((row) => row.slot === "proxy").lastRoute, null)
+  const blocked = items.filter((row) => row.slot === "dns" && row.lastExit?.kind === "block")
+  assert.ok(blocked.every((row) => row.lastRoute === "policy"))
   assert.deepEqual(blocked.map(({ network, up, down, openFlows }) => ({ network, up, down, openFlows })), [
     { network: "dns", up: null, down: null, openFlows: null }, { network: "tcp", up: null, down: null, openFlows: 0 }, { network: "udp", up: null, down: null, openFlows: null },
   ])

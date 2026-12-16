@@ -20,7 +20,7 @@ import { ApiError, api, errorWords, unanswered, type CloseFlowsView, type Server
 import { focusBack } from "@/lib/focus"
 import { listed } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { isListener, isSmartDns, slotName } from "@/lib/slots"
+import { canCloseClient, isListener, isSmartDns, slotName } from "@/lib/slots"
 import type { ControlKey } from "@/lib/write"
 
 const CONTROL = "close-connections" as ControlKey
@@ -49,6 +49,7 @@ function targetOf(pick: TrafficPick, census: Census, slots: readonly SlotView[],
     const slot = slots.find((s) => s.id === pick.slot)
     return slot ? { kind: "slot", slot } : { why: null }
   }
+  if (!canCloseClient(pick.ip)) return { why: t("traffic.close.ipv4Only") }
   const client = census.clients.find((c) => c.ip === pick.ip)
   const order: readonly string[] = slots.map((s) => s.id)
   const used = [...(client?.slots ?? new Map<string, number>())]

@@ -17,7 +17,7 @@ import { actions } from "@/lib/api"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { MAX_LISTENERS, type Exit, type ServerView, type View } from "@/lib/schema"
-import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
+import { isPending, noAnswer, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
 import { boardBoxes, freeBridges, gatewayOf, isFeatureUnsupported, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
 
@@ -51,8 +51,9 @@ export function AddConnectionLabel() {
   )
 }
 
-export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<HTMLButtonElement>; onDialog: (kind: Adding) => void }) {
-  const creating = isPending(useControl(actions.newSlot).phase)
+const addControls = [...Object.values(actions.newSlot), actions.gateway].map((action) => action.control).join(" ")
+
+export function AddConnection({ view, creating, ref, onDialog }: { view: View; creating: boolean; ref?: Ref<HTMLButtonElement>; onDialog: (kind: Adding) => void }) {
   const [open, setOpen] = useState(false)
   const dialog = useRef(false)
   const openDialog = (kind: Adding) => {
@@ -91,7 +92,7 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
   return (
     <DropdownMenu open={open} onOpenChange={(next) => setOpen(next && !creating)}>
       <DropdownMenuTrigger asChild>
-        <BusyButton ref={ref} icon={<PlusIcon />} busy={creating} onKeyDown={heldEnter} data-slot="add-connection" data-control={`${actions.newSlot.control} ${actions.gateway.control}`}><AddConnectionLabel /></BusyButton>
+        <BusyButton ref={ref} icon={<PlusIcon />} busy={creating} onKeyDown={heldEnter} data-slot="add-connection" data-control={addControls}><AddConnectionLabel /></BusyButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" onKeyDownCapture={heldEnter}
         onCloseAutoFocus={(e) => {
@@ -118,7 +119,7 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
 }
 
 /** A slot being made, which the dialog alone holds until Create: its name and Exit, the name it opened with, and, once Create was
- * pressed, how many creates of the board had landed by then. An edit takes the press back: the create that lands then is another's. */
+ * pressed, how many client creates had landed by then. An edit takes the press back: the create that lands then is another's. */
 type AddingSlot = { readonly offered: string; readonly name: string; readonly start: Exit; readonly exit: Exit; readonly pressedAt: number | null }
 
 /** The Exit a new slot starts on: the first source with a server that works now, so a first client or listener carries traffic as
@@ -131,16 +132,14 @@ export function startExit(view: View, servers: Map<ServerView["id"], ServerView>
 
 export function NewClientDialog({ view, servers, list, onClose }: ConnectionDialogProps) {
   /* Each Create makes a slot at an id of its own, the store's, so one after a create that landed is a second slot, never a 412. */
-  const add = useControlOwningNoAnswer(actions.newSlot)
+  const add = useControlOwningNoAnswer(actions.newSlot.client)
   const creating = isPending(add.phase)
   const [adding, setAdding] = useState<AddingSlot>(() => {
     const offered = nextSlotName(view.slots, view.vpnClients)
     const start = startExit(view, servers)
     return { offered, name: offered, start, exit: start, pressedAt: null }
   })
-  /* A listener uses this same create control. Its landing must keep a refused client draft intact. */
-  const landed = adding.pressedAt !== null && add.landings > adding.pressedAt &&
-    view.slots.some((slot) => slot.id === add.made && slot.ingress.kind === "vpnClient")
+  const landed = adding.pressedAt !== null && add.landings > adding.pressedAt
   useLayoutEffect(() => { if (landed) onClose() }, [landed, onClose])
   /* A refused name is the dialog's to draw while it holds what Create sent; gone, its toast says it. */
   const held = useRef(false)
@@ -177,7 +176,7 @@ export function NewClientDialog({ view, servers, list, onClose }: ConnectionDial
   return (
     <FormDialog givesBack={false} media={<ConnectionMedia kind="vpnClient" />} title={t("slots.newClient")} description={t("slots.clientAbout")} described className="scroll-pb-20"
       held={creating} dirty={!untouched} kept={kept} onClose={onClose}>
-      <div data-control={actions.newSlot.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
+      <div data-control={actions.newSlot.client.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
         <FieldGroup>
           <ConnectionFields view={view} servers={servers} list={list} busy={creating} name={adding.name} error={error}
             onName={(name) => setAdding({ ...adding, name, pressedAt: null })} exit={adding.exit} onExit={(exit) => setAdding({ ...adding, exit, pressedAt: null })} />

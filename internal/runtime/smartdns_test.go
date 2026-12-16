@@ -996,6 +996,31 @@ func TestSmartDNSFailedMangleWithholdsNotrack(t *testing.T) {
 	}
 }
 
+func TestSmartDNSRecordingFollowsRouteWithIdenticalRules(t *testing.T) {
+	tgt := smartTarget(t, "")
+	tgt.Rules = tgt.Rules[2:]
+	tgt.Rules[0].IPs = []string{"11.0.0.12/32"}
+	w, relay := smartTestWorker(t, lanPlan(t, 1, []SlotTarget{tgt}))
+	var got domain.RouteID
+	w.dns.options.OnSmartDNSBlock = func(ev smartdns.BlockEvent) { got = ev.RouteID }
+	for i, id := range []domain.RouteID{"home", "work"} {
+		intent, err := domain.NewIntent("LAN", domain.RouteExit(id), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tgt.Slot.Intent = intent
+		plan := lanPlan(t, uint64(i+2), []SlotTarget{tgt})
+		w.gates.take(plan)
+		if err := w.syncSmartDNS(plan, corePlan{}, &view{}, nil, false, true); err != nil {
+			t.Fatal(err)
+		}
+		relay.policy.OnBlock(netip.MustParseAddr("192.168.20.2"), netip.MustParseAddrPort("11.0.0.12:443"), "tcp", "block")
+		if dns := w.dns.server.Policy("br20").RouteID; got != id || dns != id {
+			t.Fatalf("IP route %q and DNS route %q, want %q", got, dns, id)
+		}
+	}
+}
+
 func TestSmartDNSLocalRevisionDuringCoreOutage(t *testing.T) {
 	tgt := smartTarget(t, "")
 	tgt.Rules = tgt.Rules[1:]

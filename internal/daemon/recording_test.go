@@ -550,13 +550,72 @@ func TestRecordingSharedLANDecision(t *testing.T) {
 				f.emit(decision)
 				v = f.view("", "")
 				b, a = v.Items[0], v.Items[1]
-				if len(v.Items) != 2 || *b.LastRule != "updated" || *a.LastRule != "updated" || *b.OpenFlows != 0 || *b.Up != 15 || *b.Down != 16 ||
+				if len(v.Items) != 2 || *b.LastRule != "fresh" || *a.LastRule != "updated" || *b.OpenFlows != 0 || *b.Up != 15 || *b.Down != 16 ||
 					*a.OpenFlows != 1 || *a.Up != 7 || *a.Down != 8 || !a.LastSeenAt.Equal(first.At) {
 					t.Fatal(v.Items)
 				}
 			})
 		})
 	}
+}
+
+func TestRecordingLANDecisionKeepsFinishedClient(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		f.view("/start", "{}")
+		first := lanEvent(1, false, 0, 0)
+		first.ClientIP = "192.168.1.10"
+		f.emit(first)
+		decision := gateway.RecordingEvent{Slot: first.Slot, LAN: true, Network: first.Network, Destination: first.Destination,
+			OriginalDestination: "192.0.2.1:53", Protocol: "dns", Route: "home", Rule: "a", OutboundTag: "o.alpha.123"}
+		f.emit(decision)
+		f.flows = []gateway.Flow{lanSample(1, 1, 2)}
+		if v := f.view("", ""); len(v.Items) != 1 || *v.Items[0].OpenFlows != 1 {
+			t.Fatal(v.Items)
+		}
+		first.Closed = true
+		f.emit(first)
+		time.Sleep(lanDecisionWindow + time.Second)
+		second := lanEvent(2, false, 0, 0)
+		second.ClientIP = "192.168.1.20"
+		f.emit(second)
+		decision.OriginalDestination, decision.Protocol = "", "quic"
+		decision.Route, decision.Rule, decision.OutboundTag = "work", "b", "o.beta.456"
+		f.emit(decision)
+		f.flows = []gateway.Flow{lanSample(2, 3, 4)}
+		v := f.view("", "")
+		if len(v.Items) != 2 {
+			t.Fatal(v.Items)
+		}
+		b, a := v.Items[0], v.Items[1]
+		if a.ClientIP != first.ClientIP || a.LastExit.Server != "alpha" || *a.LastRule != "a" || *a.LastRoute != "home" ||
+			a.OriginalDestination != "192.0.2.1:53" || a.Protocol != "dns" || *a.OpenFlows != 0 ||
+			b.ClientIP != second.ClientIP || b.LastExit.Server != "beta" || *b.LastRule != "b" || *b.LastRoute != "work" {
+			t.Fatalf("decisions crossed clients: %+v", v.Items)
+		}
+	})
+}
+
+func TestRecordingLANDecisionAfterClose(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		f.view("/start", "{}")
+		meter := lanEvent(1, false, 0, 0)
+		meter.ClientIP, meter.Destination = "192.168.1.10", "192.0.2.1:53"
+		f.emit(meter)
+		meter.Closed = true
+		f.emit(meter)
+		time.Sleep(lanDecisionWindow + time.Second)
+		meter.ClientIP, meter.MeterID, meter.Closed = "192.168.1.20", 2, false
+		f.emit(meter)
+		meter.Closed = true
+		f.emit(meter)
+		f.emit(gateway.RecordingEvent{Slot: meter.Slot, LAN: true, Network: meter.Network, Destination: "dns.test:53",
+			OriginalDestination: meter.Destination, OutboundTag: "block"})
+		v := f.view("", "")
+		if len(v.Items) != 2 || v.Items[0].Destination != "dns.test:53" || v.Items[0].LastExit == nil ||
+			v.Items[1].Destination != meter.Destination || v.Items[1].LastExit != nil {
+			t.Fatalf("only the recent close can take a late decision: %+v", v.Items)
+		}
+	})
 }
 
 func TestRecordingMergesLANMetersForOnePeer(t *testing.T) {
@@ -884,7 +943,7 @@ func TestSmartDNSRecordingIPBlocks(t *testing.T) {
 		blocks := map[string]string{"tcp": "11.0.0.12:8443", "udp": "11.0.0.12:5353"}
 		for network, dst := range blocks {
 			ev := smartdns.BlockEvent{Slot: "lan", Bridge: "br0", ClientIP: netip.MustParseAddr("::ffff:192.168.1.23"),
-				Network: network, Domain: dst, RuleID: "old", At: start}
+				Network: network, Domain: dst, RouteID: "policy", RuleID: "old", At: start}
 			r.smartDNSBlock(ev)
 			ev.ClientIP, ev.RuleID, ev.At = netip.MustParseAddr("192.168.1.23"), "deny", start.Add(time.Second)
 			r.smartDNSBlock(ev)
@@ -896,7 +955,7 @@ func TestSmartDNSRecordingIPBlocks(t *testing.T) {
 		for _, row := range v.Items {
 			if row.Slot != "lan" || row.ClientIP != "192.168.1.23" || row.ClientName != "TV" ||
 				row.Destination != blocks[row.Network] || row.Protocol != "" || row.Hits != 2 ||
-				row.LastRule == nil || *row.LastRule != "deny" || row.LastExit == nil || *row.LastExit != (RecordingExit{Kind: "block"}) ||
+				row.LastRoute == nil || *row.LastRoute != "policy" || row.LastRule == nil || *row.LastRule != "deny" || row.LastExit == nil || *row.LastExit != (RecordingExit{Kind: "block"}) ||
 				row.Up != nil || row.Down != nil || !row.FirstSeenAt.Equal(start) || !row.LastSeenAt.Equal(start.Add(time.Second)) {
 				t.Fatalf("IP block %+v", row)
 			}
@@ -907,7 +966,7 @@ func TestSmartDNSRecordingIPBlocks(t *testing.T) {
 				Network: network, Domain: dst, At: start.Add(2 * time.Second)})
 		}
 		body := f.request("", ownerToken, "", "csrf", 200)
-		if strings.Count(body, `"lastRule":null`) != len(blocks) || strings.Count(body, `"lastExit":{"kind":"block"}`) != len(blocks) {
+		if strings.Count(body, `"lastRoute":null`) != len(blocks) || strings.Count(body, `"lastRule":null`) != len(blocks) || strings.Count(body, `"lastExit":{"kind":"block"}`) != len(blocks) {
 			t.Fatalf("catch-all Block %s", body)
 		}
 	})

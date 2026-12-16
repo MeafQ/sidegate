@@ -20,7 +20,7 @@ import { SmartDnsTile } from "@/components/smartdns-tile"
 import { GatewayTile, OccupiedTile, SlotTile } from "@/components/slot-tiles"
 import { BOARD_GRID, BOARD_ITEM, TILE_BODY, TILE_CARD, TileHeader } from "@/components/tile"
 import { actions } from "@/lib/api"
-import { useControl } from "@/lib/use-write"
+import { isPending, useControl } from "@/lib/use-write"
 import { focusLost } from "@/lib/focus"
 import { counted } from "@/lib/format"
 import { t } from "@/lib/i18n"
@@ -111,7 +111,10 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
   const { listeners, smartDns } = listenerBoard(data.slots)
   const { offline, unsupported } = boardOutages(data.slots)
   const { key, state } = useLocation() as { key: string; state: { revealSlot?: SlotView["id"] } | null }
-  const { landings, made } = useControl(actions.newSlot)
+  const creates = [
+    useControl(actions.newSlot.client), useControl(actions.newSlot.smartDns),
+    useControl(actions.newSlot.proxy), useControl(actions.newSlot.forward),
+  ]
   const [opening, setOpening] = useState<Opening | null>(null)
   if (opening?.kind === "gateway" && gateway !== null) setOpening(null)
   /* A stored slot's settings show it as it is now, and go with it. */
@@ -133,11 +136,12 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
   }, [opening])
   /* A phone may have a long list between the form and the new tile. Reveal it once the form has given back focus.
    * Leave the keys on Add when the tile already fits, and never interrupt another edit. */
-  const seen = useRef(landings)
+  const seen = useRef(creates)
   useEffect(() => {
-    if (seen.current === landings) return
-    seen.current = landings
-    const created = data.slots.find((slot) => slot.id === made)
+    const landed = creates.find((create, i) => create.landings !== seen.current[i]?.landings)
+    seen.current = creates
+    if (!landed) return
+    const created = data.slots.find((slot) => slot.id === landed.made)
     if (!created) return
     requestAnimationFrame(() => {
       if (!add.current || (document.activeElement !== add.current && !focusLost())) return
@@ -145,7 +149,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
       const bounds = tile?.getBoundingClientRect()
       if (bounds && bounds.bottom > window.innerHeight) showTile(created.id)
     })
-  }, [data.slots, grid, landings, made])
+  })
   const dialog = { view: data, servers, list, onClose: () => setOpening(null) }
   /* A link that names a client, as a pool's Used by does, brings its tile into view once the page has opened at its top. */
   const reveal = state?.revealSlot
@@ -160,7 +164,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
       {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
       <div className="flex flex-col gap-2">
         <Actions>
-          <AddConnection ref={add} view={data} onDialog={(kind) => setOpening({ kind, slot: null })} />
+          <AddConnection ref={add} view={data} creating={creates.some((create) => isPending(create.phase))} onDialog={(kind) => setOpening({ kind, slot: null })} />
         </Actions>
         {children || (
           <section ref={grid} data-slot="connections" className={BOARD_GRID} aria-label={t("connections.title")}>

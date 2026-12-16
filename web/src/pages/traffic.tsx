@@ -194,7 +194,7 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
  * there underneath, opening the route's breakdown popover in place. */
 function ExitCell({ view, slot, item, servers }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers }) {
   const { exit } = slot
-  const route = exit.kind === "route" ? view.routes.find((r) => r.id === exit.route) : undefined
+  const route = exit.kind === "route" && exit.route === item.lastRoute ? view.routes.find((r) => r.id === exit.route) : undefined
   const value = <ExitValue view={view} slot={slot} item={item} servers={servers} />
   if (!route) return value
   return (

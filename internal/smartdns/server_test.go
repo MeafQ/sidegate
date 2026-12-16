@@ -51,7 +51,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		OnProbe: func(e ProbeHit) { probes = append(probes, e) },
 	})
 	defer s.Close()
-	policy := Policy{Slot: "slot10", Matcher: mustCompile(t,
+	policy := Policy{Slot: "slot10", RouteID: "home", Matcher: mustCompile(t,
 		Rule{"block", ActionBlock, []string{"domain:blocked.test", "domain:arpa", "domain:internal", "domain:net"}, false},
 		Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}, false},
 	)}
@@ -71,7 +71,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 	} {
 		checkNegative(t, synthetic(t, s, "br10", client4, tt.name, tt.typ), tt.code)
 	}
-	if len(blocks) != 1 || blocks[0].Slot != "slot10" || blocks[0].Bridge != "br10" || blocks[0].RuleID != "block" ||
+	if len(blocks) != 1 || blocks[0].Slot != "slot10" || blocks[0].RouteID != "home" || blocks[0].Bridge != "br10" || blocks[0].RuleID != "block" ||
 		blocks[0].ClientIP != client4 || blocks[0].Domain != "sub.blocked.test" || blocks[0].At.IsZero() {
 		t.Fatalf("block events: %+v", blocks)
 	}

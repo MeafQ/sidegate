@@ -433,6 +433,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
   "destination": "video.example:443",
   "originalDestination": "203.0.113.5:443",
   "protocol": "tls",
+  "lastRoute": "sr-split",
   "lastRule": "media",
   "lastExit": { "kind": "server", "server": "9a0635806642df3537b0" },
   "firstSeenAt": "2026-12-14T09:03:00Z",
@@ -448,9 +449,9 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 
 `clientName` is the device name UniFi Network lists for that IP, or its hostname if no name is configured. It is `""` while unknown, including when the API key is missing or UniFi is unavailable. The daemon reads active clients in the background at Start and refreshes on owner polls at most once every 30 seconds. Names can change on existing rows. The lookup table lives only in memory during recording. A frozen snapshot keeps the names shown at Stop until the snapshot is erased.
 
-For TCP and UDP, `destination` is a host and port. When routing recognized a different hostname, `originalDestination` holds the original address and port. Otherwise it is `""`. `protocol` is Xray's protocol string or `""` when unknown. `lastRule` is a RuleID or null for a default or unknown route. `lastExit` is null when unknown, or one of `{ "kind": "direct" }`, `{ "kind": "block" }` and `{ "kind": "server", "server": LineageID }`. It describes the last observed decision after balancer selection.
+For TCP and UDP, `destination` is a host and port. When routing recognized a different hostname, `originalDestination` holds the original address and port. Otherwise it is `""`. `protocol` is Xray's protocol string or `""` when unknown. `lastRoute` is the split route’s ID at the last decision, or null for a standalone exit or unknown decision. `lastRule` is the matched RuleID or null for a default or unknown rule. `lastExit` is null when unknown, or one of `{ "kind": "direct" }`, `{ "kind": "block" }` and `{ "kind": "server", "server": LineageID }`. It describes the last observed decision after balancer selection.
 
-`firstSeenAt` and `lastSeenAt` are the UTC RFC 3339 times of the first and last recorded events in the group. `hits` counts new route decisions for transparent traffic and meter opens for LAN traffic. Every row has at least one hit. For LAN rows, meter opens and closes set the times. Routing decisions can update multiple matching LAN rows without adding hits or changing those times. Polling never changes these timestamps or adds hits.
+`firstSeenAt` and `lastSeenAt` are the UTC RFC 3339 times of the first and last recorded events in the group. `hits` counts new route decisions for transparent traffic and meter opens for LAN traffic. Every row has at least one hit. For LAN rows, meter opens and closes set the times. A routing decision can update multiple active LAN rows at the same destination. A closed row without a decision can receive one within two seconds of closing. Polling never changes these timestamps or adds hits.
 
 `openFlows` counts connections from this generation that were open at the latest sample. It is null for transparent UDP. For transparent TCP, it is null when the latest sample is unavailable (`tcpAvailable: false`) or several rows on the slot share an original address and port, including when different clients reach the same destination. If the initial TCP sample at Record or Clear fails or the baseline exceeds 65,536 identities, transparent TCP counts stay null for that generation, even if later samples succeed.
 

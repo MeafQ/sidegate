@@ -288,6 +288,12 @@ function ipv4Bits(text: string): number | null {
   if (octets.length !== 4 || !octets.every((o) => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)) return null
   return octets.reduce((n, o) => n * 256 + Number(o), 0)
 }
+/** The client addresses accepted by the daemon's closeTarget. */
+export function canCloseClient(ip: string): boolean {
+  const bits = ipv4Bits(ip)
+  return bits !== null && bits !== 0 && (bits >>> 24) !== 127
+}
+
 const ipv4Text = (bits: number): string => [24, 16, 8, 0].map((sh) => (bits >>> sh) & 255).join(".")
 const maskOf = (length: number): number => (length === 0 ? 0 : (0xffffffff << (32 - length)) >>> 0)
 /** A prefix length as Go's netip.ParsePrefix reads one, 0 to 32 with no leading zero, or null. */

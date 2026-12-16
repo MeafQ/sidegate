@@ -55,14 +55,16 @@ func TestSmartDNSDiscovery(t *testing.T) {
 	for name, body := range map[string]string{
 		"dhcp.dhcpServers-net_Management_br0_10-0-1-0-24.conf": "#domain=wrong,br0\ndomain=localdomain,br0\ndomain=global\ndomain=other,eth0\n",
 		"dhcp.dhcpServers-net_Home_LAN_br10_10-0-10-0-24.conf": " domain=home.test,br10 \r\ndomain=bad,br0,br10",
-		"c.bak": "domain=bad,br0",
+		"c.bak":       "domain=bad,br0",
+		"extras.conf": "domain=guest.lan, br20\ndomain= home.lan , br30 # comment\ndomain=work.lan,br40#office\ndomain= , br50\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	suffix, networks := dnsmasqMeta(dir)
-	if len(suffix) != 2 || suffix["br10"] != "home.test" || suffix["br0"] != "localdomain" {
+	if len(suffix) != 5 || suffix["br10"] != "home.test" || suffix["br0"] != "localdomain" ||
+		suffix["br20"] != "guest.lan" || suffix["br30"] != "home.lan" || suffix["br40"] != "work.lan" {
 		t.Fatal(suffix)
 	}
 	if len(networks) != 2 || networks["br0"] != "Management" || networks["br10"] != "Home LAN" {

@@ -40,6 +40,7 @@ func (p corePlan) recordsSlots() bool {
 // RecordingEvent is a route decision, or a LAN meter boundary when MeterID
 // is nonzero. LAN decisions supply routing details for the same meter hits.
 type RecordingEvent struct {
+	Route                                                         domain.RouteID
 	Slot                                                          domain.SlotID
 	ClientIP, Network, Destination, OriginalDestination, Protocol string
 	Rule                                                          domain.RuleID
@@ -305,7 +306,7 @@ func (r *recordingControl) receive(w http.ResponseWriter, req *http.Request) {
 	}
 	inbound := strings.TrimSuffix(ev.InboundTag, sniffed)
 	event := RecordingEvent{Slot: slot, Network: ev.Network, Destination: dst, Protocol: ev.Protocol,
-		Rule: domain.RuleID(req.Header.Get("X-Rule")), OutboundTag: ev.OutboundTag, At: routeTime(ev.TS),
+		Route: domain.RouteID(req.Header.Get("X-Route")), Rule: domain.RuleID(req.Header.Get("X-Rule")), OutboundTag: ev.OutboundTag, At: routeTime(ev.TS),
 		LAN: inbound == socketTag(slot, ev.Network)}
 	route := targetAddress(ev.RouteTarget)
 	originalHost, _, _ := net.SplitHostPort(dst)

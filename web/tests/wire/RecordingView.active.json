@@ -20,6 +20,7 @@
       "destination": "ads.example",
       "originalDestination": "",
       "protocol": "dns",
+      "lastRoute": "policy",
       "lastRule": "r-feed",
       "lastExit": {
         "kind": "block"
@@ -39,6 +40,7 @@
       "destination": "203.0.113.12:8443",
       "originalDestination": "",
       "protocol": "",
+      "lastRoute": "policy",
       "lastRule": "r-feed",
       "lastExit": {
         "kind": "block"
@@ -58,6 +60,7 @@
       "destination": "203.0.113.12:5353",
       "originalDestination": "",
       "protocol": "",
+      "lastRoute": "policy",
       "lastRule": null,
       "lastExit": {
         "kind": "block"
@@ -77,6 +80,7 @@
       "destination": "198.51.100.53:53",
       "originalDestination": "",
       "protocol": "",
+      "lastRoute": null,
       "lastRule": null,
       "lastExit": {
         "kind": "direct"
@@ -96,6 +100,7 @@
       "destination": "video.example:443",
       "originalDestination": "203.0.113.5:443",
       "protocol": "tls",
+      "lastRoute": "sr-split",
       "lastRule": "media",
       "lastExit": {
         "kind": "server",
@@ -116,6 +121,7 @@
       "destination": "files.example:443",
       "originalDestination": "",
       "protocol": "",
+      "lastRoute": null,
       "lastRule": null,
       "lastExit": null,
       "firstSeenAt": "2026-11-04T12:00:01Z",

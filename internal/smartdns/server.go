@@ -15,6 +15,7 @@ import (
 // Policy is published as one snapshot after the route revision is verified.
 // LocalDomain is the gateway's own DNS suffix, if configured.
 type Policy struct {
+	RouteID     domain.RouteID
 	Slot        domain.SlotID
 	Matcher     *Matcher
 	LocalDomain string
@@ -29,6 +30,7 @@ type ProbeHit struct {
 }
 
 type BlockEvent struct {
+	RouteID  domain.RouteID
 	Slot     domain.SlotID
 	Bridge   string
 	ClientIP netip.Addr
@@ -161,7 +163,7 @@ func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Add
 	switch match.Action {
 	case ActionBlock:
 		if s.opts.OnBlock != nil {
-			s.opts.OnBlock(BlockEvent{Slot: policy.Slot, Bridge: bridge, ClientIP: client, Network: "dns", Domain: name, RuleID: match.RuleID, At: time.Now()})
+			s.opts.OnBlock(BlockEvent{Slot: policy.Slot, RouteID: policy.RouteID, Bridge: bridge, ClientIP: client, Network: "dns", Domain: name, RuleID: match.RuleID, At: time.Now()})
 		}
 		return q.negative(dnsmessage.RCodeNameError)
 	case ActionProxy, ActionDirect:

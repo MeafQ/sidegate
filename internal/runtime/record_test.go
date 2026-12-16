@@ -26,7 +26,7 @@ func TestRecordingRoutingIsLiveOnly(t *testing.T) {
 		Servers: map[domain.ServerRef]domain.Server{ref: testServer(t, vlessHop(t, "root", "198.51.100.1", ""))},
 		Probes:  []domain.ServerRef{ref},
 		Slots: []coreSlot{
-			{ID: "a", Port: 1234, Selection: domain.Direct(), Rules: []coreRule{{ID: "r", Digest: "abcdef12", Domains: []string{"test.example"}, IPs: []string{"192.0.2.1"}, Selection: domain.Blocked()}}},
+			{ID: "a", Route: "home", Port: 1234, Selection: domain.Direct(), Rules: []coreRule{{ID: "r", Digest: "abcdef12", Domains: []string{"test.example"}, IPs: []string{"192.0.2.1"}, Selection: domain.Blocked()}}},
 			{ID: "b", Listener: true, Selection: domain.Serving(ref)},
 		},
 	}
@@ -48,20 +48,26 @@ func TestRecordingRoutingIsLiveOnly(t *testing.T) {
 		} else {
 			keys[key] = true
 		}
+		recorded := rulesKey(plan)
+		plan.Slots[0].Route = "other"
+		if rulesKey(plan) == recorded {
+			t.Fatal("route switch left the old recording webhook installed")
+		}
+		plan.Slots[0].Route = "home"
 		routing := renderRouting(plan)["rules"].([]obj)
 		for i, rule := range routing {
 			hook, ok := rule["webhook"].(obj)
-			slot, id := "a", "r"
+			slot, route, id := "a", "home", "r"
 			if i >= 2 {
 				id = ""
 			}
 			if i == 3 {
-				slot = "b"
+				slot, route = "b", ""
 			}
 			if ok != (i < 4 && spec.includes(domain.SlotID(slot))) {
 				t.Fatalf("webhook on wrong rule %d: %+v", i, rule)
 			}
-			if ok && !reflect.DeepEqual(hook, obj{"url": spec.Socket + ":/event", "headers": obj{"X-Gen": spec.Generation, "X-Slot": slot, "X-Rule": id}}) {
+			if ok && !reflect.DeepEqual(hook, obj{"url": spec.Socket + ":/event", "headers": obj{"X-Gen": spec.Generation, "X-Slot": slot, "X-Route": route, "X-Rule": id}}) {
 				t.Fatalf("webhook %+v", hook)
 			}
 			delete(rule, "webhook")
@@ -113,6 +119,7 @@ func recordingClient(t *testing.T, path string) func(string, string, string) {
 		}
 		req.Header.Set("X-Gen", gen)
 		req.Header.Set("X-Slot", slot)
+		req.Header.Set("X-Route", "home")
 		req.Header.Set("X-Rule", "rule")
 		resp, err := client.Do(req)
 		if err != nil {
@@ -160,7 +167,7 @@ func TestRecordingReceiver(t *testing.T) {
 		t.Fatal("full queue did not drop exactly one route")
 	}
 	got := <-q.Events
-	if got != (RecordingEvent{Slot: "a", Network: "tcp", Protocol: "tls", Rule: "rule", Destination: "video.example:443", OriginalDestination: "203.0.113.1:443", OutboundTag: "direct.2000", At: time.Date(2026, 11, 30, 10, 5, 0, 0, time.UTC)}) {
+	if got != (RecordingEvent{Slot: "a", Network: "tcp", Protocol: "tls", Route: "home", Rule: "rule", Destination: "video.example:443", OriginalDestination: "203.0.113.1:443", OutboundTag: "direct.2000", At: time.Date(2026, 11, 30, 10, 5, 0, 0, time.UTC)}) {
 		t.Fatalf("TLS event %+v", got)
 	}
 	next := &RecordingQueue{Events: make(chan RecordingEvent, 1)}

@@ -1510,7 +1510,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     let row = session.rows.get(key)
     if (!row) {
       if (session.capped) return null
-      row = { slot, clientIP, network, destination, originalDestination: "", protocol: "", lastRule: null, lastExit: null, firstSeenAt: at, lastSeenAt: at, hits: 0, openFlows: null, up: null, down: null, decided: 0 }
+      row = { slot, clientIP, network, destination, originalDestination: "", protocol: "", lastRoute: null, lastRule: null, lastExit: null, firstSeenAt: at, lastSeenAt: at, hits: 0, openFlows: null, up: null, down: null, decided: 0 }
       session.rows.set(key, row)
       session.capped = session.rows.size >= RECORDING_LIMIT
     }
@@ -1536,6 +1536,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       row.decided = at
       row.protocol = protocol
       row.originalDestination = originalDestination
+      const chosen = slot === GATEWAY ? s.gateway.row?.exit : s.slots.get(slot)?.exit
+      row.lastRoute = chosen?.kind === "route" ? chosen.route : null
       row.lastRule = rule
       row.lastExit = exit
     }

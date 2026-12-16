@@ -41,6 +41,7 @@ type Capabilities struct {
 // default's. A listener slot's connections come from the daemon's ingress through its sockets
 // (listenerSocket), so it has no Port and no Mark.
 type coreSlot struct {
+	Route       domain.RouteID
 	ID          domain.SlotID
 	Port        uint16
 	Mark        uint32
@@ -899,7 +900,7 @@ func renderRouting(want corePlan) obj {
 		add := func(id domain.RuleID, rule obj) {
 			if spec := want.Recording; spec != nil && spec.includes(s.ID) {
 				rule["webhook"] = obj{"url": spec.Socket + ":/event", "headers": obj{
-					"X-Gen": spec.Generation, "X-Slot": string(s.ID), "X-Rule": string(id),
+					"X-Gen": spec.Generation, "X-Slot": string(s.ID), "X-Route": string(s.Route), "X-Rule": string(id),
 				}}
 			}
 			rules = append(rules, rule)
@@ -955,6 +956,9 @@ func rulesKey(want corePlan) string {
 	}
 	for _, s := range want.sorted() {
 		fmt.Fprintf(h, "slot %s smartDNS=%t defaultUser=%t\n", s.ID, s.SmartDNS, s.DefaultUser)
+		if r := want.Recording; r != nil && r.includes(s.ID) {
+			fmt.Fprintf(h, "route %q\n", s.Route)
+		}
 		for _, r := range s.Rules {
 			fmt.Fprintf(h, "rule %s %s\n", r.ID, r.Digest)
 		}

@@ -767,11 +767,6 @@ func (w *Worker) bindSmartDNS(t SlotTarget, binding BridgeBinding, ipv6 bool) er
 	if t.hasDomains() {
 		opts.Pin = w.dns.pool.Pin
 	}
-	if hook := w.dns.options.OnSmartDNSBlock; hook != nil {
-		opts.OnBlock = func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
-			hook(smartdns.BlockEvent{Slot: id, Bridge: bridge, ClientIP: client, Network: network, Domain: dst.String(), RuleID: rule, At: time.Now()})
-		}
-	}
 	relay, err := w.recording.lan.OpenSmartDNS(id, a, binding.config(), opts)
 	if err != nil {
 		return err
@@ -1386,7 +1381,7 @@ func (t SlotTarget) currentSmartDNS(plan *Plan, bridge string) bool {
 	}
 	next, ok := plan.target(t.Slot.ID)
 	a, b := t.Slot.Allocation, next.Slot.Allocation
-	return ok && b.IsSmartDNS() && b.Ordinal == a.Ordinal && b.Ingress.Allow == a.Ingress.Allow &&
+	return ok && next.routeID() == t.routeID() && b.IsSmartDNS() && b.Ordinal == a.Ordinal && b.Ingress.Allow == a.Ingress.Allow &&
 		b.Ingress.HasBridge(bridge) && next.binding(bridge).equal(t.binding(bridge)) &&
 		next.Selection == t.Selection && next.Passage == t.Passage &&
 		slices.EqualFunc(t.Rules, next.Rules, func(a, b RuleTarget) bool {
@@ -1456,6 +1451,11 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 		return serving && !path.forbids(time.Now(), sel)
 	}
 	policy := ingress.SmartDNSPolicy{Allow: b.a.Ingress.Allow, Prefixes: binding.Prefixes, ProxyReady: ready}
+	if hook := w.dns.options.OnSmartDNSBlock; hook != nil {
+		policy.OnBlock = func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
+			hook(smartdns.BlockEvent{Slot: t.Slot.ID, RouteID: t.routeID(), Bridge: bridge, ClientIP: client, Network: network, Domain: dst.String(), RuleID: rule, At: time.Now()})
+		}
+	}
 	if matcher != nil && ready {
 		policy.Match = func(name string) (domain.RuleID, bool) {
 			hit, ok := matcher.Match(name)
@@ -1481,7 +1481,7 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 	b.ipMatcher, b.policy, b.verified, b.selection = ips, policy, nil, t.Selection
 	if matcher != nil {
 		b.matcher, b.localDomain = matcher, binding.LocalDomain
-		w.dns.server.SetPolicy(bridge, smartdns.Policy{Slot: t.Slot.ID, Matcher: matcher, LocalDomain: binding.LocalDomain,
+		w.dns.server.SetPolicy(bridge, smartdns.Policy{Slot: t.Slot.ID, RouteID: t.routeID(), Matcher: matcher, LocalDomain: binding.LocalDomain,
 			PassThrough: func(ip netip.Addr) bool {
 				_, intercepted := ips.Match(ip)
 				return !intercepted

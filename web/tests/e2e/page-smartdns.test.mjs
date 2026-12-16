@@ -377,8 +377,8 @@ describe("Network routing", () => {
       assert.equal(await dialog.locator("[data-slot=smartdns-status]").count(), 0, "healthy DNS check omits redundant ready line")
       await dialog.getByRole("heading", { name: "DNS check", exact: true }).waitFor()
       assert.equal(await family(dialog, "ipv4").getAttribute("data-state"), "idle")
-      assert.match(await words(family(dialog, "ipv4")), /1,204 queries/)
-      assert.match(await words(family(dialog, "ipv6")), /1 query/)
+      assert.match(await words(family(dialog, "ipv4")), /1,204 connections/)
+      assert.match(await words(family(dialog, "ipv6")), /1 connection/)
       await dialog.getByRole("button", { name: "Verify from this device" }).click()
       for (const [name, ip] of [["ipv4", "192.168.1.23"], ["ipv6", "fd00::23"]]) {
         await dialog.locator(`[data-family=${name}][data-state=verified]`).waitFor()
@@ -396,6 +396,45 @@ describe("Network routing", () => {
       await page.keyboard.press("Escape")
       await settingsOf(page)
       await until(async () => (await family(dialog, "ipv4").getAttribute("data-state")) === "last", "the last check")
+    } finally { await close() }
+  })
+
+  test("a saved network or allow-list change clears this device’s verification", async () => {
+    seedOne()
+    daemon.setDnsHits({ ipv4: "192.168.1.23", ipv6: "fd00::23" })
+    const { page, close } = await open("")
+    await page.route("https://*.check.sidegate.internal/**", (r) => r.abort())
+    try {
+      const dialog = await settingsOf(page)
+      for (const change of [{ interfaces: ["br10"] }, { allow: ["10.0.10.15/32"] }]) {
+        await dialog.getByRole("button", { name: "Verify from this device" }).click()
+        const verified = dialog.locator("[data-family=ipv4][data-state=verified]")
+        await verified.waitFor()
+        daemon.changeSlot("dns", { ingress: { ...daemon.slot("dns").ingress, ...change } })
+        await verified.waitFor({ state: "detached" })
+        assert.equal(await dialog.locator("[data-state=verified]").count(), 0)
+        daemon.setDnsHits({ ipv4: "10.0.10.15", ipv6: null })
+      }
+    } finally { await close() }
+  })
+
+  test("Verify waits for IPv6 on another network after hearing IPv4 on an IPv4-only bridge", async () => {
+    seedOne({ at: [DEFAULT, IOT] })
+    daemon.setDnsHits({ ipv4: { bridge: "br10", clientIP: "10.0.10.15" }, ipv6: null })
+    const { page, close } = await open("")
+    await page.route("https://*.check.sidegate.internal/**", (r) => r.abort())
+    let polls = 0
+    await page.route("**/api/slots/dns/dns-probe/*", (r) => {
+      if (++polls === 2) daemon.setDnsHits({ ipv6: { bridge: "br0", clientIP: "fd00::15" } })
+      return r.continue()
+    })
+    try {
+      const dialog = await settingsOf(page)
+      await dialog.getByRole("button", { name: "Verify from this device" }).click()
+      await dialog.locator("[data-family=ipv4][data-state=verified]").waitFor()
+      assert.equal(polls, 2)
+      assert.match(await words(family(dialog, "ipv4")), /Verified IoT · 10\.0\.10\.15/)
+      assert.match(await words(family(dialog, "ipv6")), /Verified Default · fd00::15/)
     } finally { await close() }
   })
 
@@ -613,6 +652,26 @@ describe("Network routing", () => {
     } finally { await close() }
   })
 
+  test("Traffic keeps a historical Block hit off the new split route’s default", async () => {
+    seedOne()
+    daemon.changeRoute("home", { default: BLOCK })
+    daemon.changeRoute("mixed", { name: "New split" })
+    const { page, close } = await open("traffic")
+    try {
+      await page.getByRole("button", { name: "Record", exact: true }).click()
+      await until(() => daemon.recording()?.state === "recording", "recording")
+      const client = { slot: "dns", clientIP: "192.168.1.31" }
+      daemon.recordHit({ ...client, destination: "203.0.113.12:8443", exit: BLOCK })
+      const old = page.locator("[data-slot=traffic-row]").filter({ hasText: "203.0.113.12:8443" })
+      await old.getByRole("button", { name: "Everything else · Home" }).waitFor()
+      daemon.changeSlot("dns", { exit: on("mixed"), status: "direct" })
+      daemon.recordHit({ ...client, destination: "work.example:443", rule: "m1", exit: AMS })
+      await page.getByRole("button", { name: /Rule 1 .* · New split/ }).waitFor()
+      assert.match(await words(old), /Block/)
+      assert.equal(await old.locator("[data-slot=route-match]").count(), 0)
+    } finally { await close() }
+  })
+
   test("a route it uses is edited as any other and links back to its tile", async () => {
     seedOne()
     const { page, close } = await open("routes/home")
@@ -739,8 +798,8 @@ describe("Network routing", () => {
       const dialog = await settingsOf(page)
       const row = (bridge) => dialog.locator(`[data-bridge=${bridge}]`)
       assert.equal(await dialog.locator("[data-family]").count(), 0, "each network says its own")
-      assert.match(await words(row("br0")), /^Default · br0 IPv4 DNS 1,204 queries IPv6 DNS 7 queries$/)
-      assert.match(await words(row("br10")), /^IoT · br10 IPv4 DNS 3 queries$/, "no IPv6 there")
+      assert.match(await words(row("br0")), /^Default · br0 IPv4 DNS 1,204 connections IPv6 DNS 7 connections$/)
+      assert.match(await words(row("br10")), /^IoT · br10 IPv4 DNS 3 connections$/, "no IPv6 there")
       await dialog.getByRole("button", { name: "Verify from this device" }).click()
       await dialog.locator("[data-family=ipv4][data-state=verified]").waitFor()
       assert.match(await words(family(dialog, "ipv4")), /Verified IoT · 10\.0\.10\.15 · just now/)
@@ -776,6 +835,7 @@ describe("Network routing", () => {
         const dialog = page.getByRole("dialog")
         await dialog.locator("[data-slot=smartdns-verify]").tap()
         await dialog.locator("[data-family=ipv6][data-state=verified]").waitFor()
+        assert.match(await words(dialog.locator("[data-bridge=br0]")), locale === "ru-RU" ? /1 204 332 соединения/ : /1,204,332 connections/)
         await fits("the live status")
         await networksOf(dialog).tap()
         await page.getByRole("option").first().waitFor()

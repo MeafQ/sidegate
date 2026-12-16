@@ -25,6 +25,7 @@ type SmartDNSDial func(ctx context.Context, network string, rule domain.RuleID, 
 // SmartDNSPolicy is one verified bridge revision. Match returns true only
 // for a usable relay route, including the default (""). Empty Allow means the bridge subnet.
 type SmartDNSPolicy struct {
+	OnBlock    func(clientIP netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID)
 	Match      func(hostname string) (rule domain.RuleID, ok bool)
 	MatchIP    func(netip.Addr) (rule domain.RuleID, blocked, ok bool)
 	Allow      string
@@ -44,7 +45,6 @@ type SmartDNSOptions struct {
 	Mark            uint32
 	Pin             func(netip.Addr) (hostname string, release func(), ok bool)
 	IsFakeIP        func(netip.Addr) bool
-	OnBlock         func(clientIP netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID)
 	Dial            SmartDNSDial
 	GlobalConnLimit chan struct{}
 	GlobalUDPLimit  chan struct{}
@@ -229,8 +229,8 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 		}
 		rule, blocked, permitted := p.MatchIP(ip)
 		if blocked {
-			if l.opts.OnBlock != nil && (network != "udp" || l.blocks.admit(peer, dst, time.Now())) {
-				l.opts.OnBlock(peer, dst, network, rule)
+			if p.OnBlock != nil && (network != "udp" || l.blocks.admit(peer, dst, time.Now())) {
+				p.OnBlock(peer, dst, network, rule)
 			}
 			return
 		}

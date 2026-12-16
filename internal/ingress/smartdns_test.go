@@ -268,23 +268,24 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 			}
 			return (&net.Dialer{}).DialContext(ctx, "tcp4", echo)
 		},
-		OnBlock: func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
-			if client != localhost || dst != dest || network != "tcp" || rule != "block" {
-				t.Errorf("bad block event %v %v %s %s", client, dst, network, rule)
-			}
-			blocks.Add(1)
-		},
 	})
 	dest = l.tcp.Addr().(*net.TCPAddr).AddrPort()
 	set := func(ready bool, action domain.RuleID, allow string) {
 		t.Helper()
-		err := l.SetPolicy(SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, Allow: allow, ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
-			matches.Add(1)
-			if ip != localhost {
-				t.Errorf("matched %v", ip)
-			}
-			return action, action == "block", action == "proxy" || action == ""
-		}})
+		err := l.SetPolicy(SmartDNSPolicy{
+			OnBlock: func(client netip.Addr, dst netip.AddrPort, network string, rule domain.RuleID) {
+				if client != localhost || dst != dest || network != "tcp" || rule != "block" {
+					t.Errorf("bad block event %v %v %s %s", client, dst, network, rule)
+				}
+				blocks.Add(1)
+			},
+			Prefixes: testBridge("br20").Prefixes, Allow: allow, ProxyReady: ready, MatchIP: func(ip netip.Addr) (domain.RuleID, bool, bool) {
+				matches.Add(1)
+				if ip != localhost {
+					t.Errorf("matched %v", ip)
+				}
+				return action, action == "block", action == "proxy" || action == ""
+			}})
 		if err != nil {
 			t.Fatal(err)
 		}

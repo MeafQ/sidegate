@@ -1,5 +1,5 @@
 /* The fields and action row shared by Add connection's dialogs, and the LAN fields a listener and Network routing share. */
-import { useId, type ReactNode } from "react"
+import { useEffect, useId, useRef, type ReactNode } from "react"
 import { InfoIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
@@ -17,6 +17,18 @@ import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type Serv
 import { bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, readAllow } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
+
+/** Retry can land an earlier draft. Consume that landing once, leaving later edits in the dialog. */
+export function useCloseOnSave(landings: number, form: { dirty: boolean; discard: () => void }, onClose: () => void) {
+  const seen = useRef(landings)
+  useEffect(() => {
+    if (seen.current === landings) return
+    seen.current = landings
+    if (form.dirty) return
+    form.discard()
+    onClose()
+  }, [landings, form, onClose])
+}
 
 /** Tinted icon badge classes per connection kind, shared by Dashboard panels and connection dialog headers. */
 export const CONNECTION_BADGE: Record<Ingress["kind"], string> = {

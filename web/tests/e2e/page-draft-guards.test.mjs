@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, slotView } from "./fake-daemon.mjs"
-import { BASE, chooseConnection, creates, daemon, nav, newSlot, open as openPage, servePage, tile, toast, until } from "./page-harness.mjs"
+import { BASE, chooseConnection, creates, daemon, nav, newSlot, open as openPage, requests, servePage, tile, toast, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -151,6 +151,112 @@ describe("leaving a draft", () => {
     }
   })
 })
+for (const [kind, settings, field] of [
+  ["smartDns", "smartdns-settings", "Allowed clients"],
+  ["proxy", "listener-settings", "Allowed from"],
+]) {
+  const seed = () => {
+    const ingress = { kind, interfaces: ["br0"], allow: [], ...(kind === "proxy" ? { port: 1080, username: "", udp: true } : {}) }
+    const slot = slotView("office", 1, { name: "Office", exit: { kind: "direct" }, ingress })
+    daemon.set({ slots: new Map([[slot.id, slot]]) })
+    return ingress
+  }
+  const edit = async (page) => {
+    await tile(page, "Office").locator(`[data-slot=${settings}]`).click()
+    const dialog = page.getByRole("dialog")
+    const allow = dialog.getByRole("textbox", { name: field })
+    await allow.fill("192.168.1.5")
+    return { dialog, allow, save: dialog.getByRole("button", { name: "Save", exact: true }) }
+  }
+
+  test(`${kind} settings keep the first edit's revision across another editor's save`, async () => {
+    const ingress = seed()
+    const { page, close } = await open("")
+    try {
+      const { dialog, allow, save } = await edit(page)
+      const theirs = ["192.168.1.7/32"]
+      daemon.changeSlot("office", { name: "Work", ingress: { ...ingress, allow: theirs } })
+      await dialog.getByRole("heading", { name: "Settings of Work" }).waitFor()
+      await save.click()
+      await toast(page, "changed elsewhere").getByText(/192\.168\.1\.7 · Save again to apply/).waitFor()
+      const [write] = requests("PUT", "api/slots/office")
+      assert.deepEqual([write.ifMatch, write.status], ['"1"', 412])
+      assert.deepEqual(daemon.slot("office").ingress.allow, theirs)
+      assert.equal(await allow.inputValue(), "192.168.1.5")
+      await save.click()
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(requests("PUT", "api/slots/office")[1].ifMatch, '"2"')
+      assert.deepEqual(daemon.slot("office").ingress.allow, ["192.168.1.5/32"])
+    } finally { await close() }
+  })
+
+  test(`${kind} settings keep newer edits when an earlier save lands on Retry`, async () => {
+    seed()
+    const { page, close } = await open("", { clock: true })
+    try {
+      const { dialog, allow, save } = await edit(page)
+      const lost = []
+      const abort = (route) => { lost.push(route.request().headers()["idempotency-key"]); return route.abort() }
+      await page.route("**/api/slots/office", abort)
+      await save.click()
+      await until(() => lost.length, "the first save")
+      await page.clock.fastForward(31_000)
+      await dialog.getByText("Request timed out").waitFor()
+      await page.unroute("**/api/slots/office", abort)
+      await allow.fill("192.168.1.8")
+      await dialog.getByRole("button", { name: "Retry" }).click()
+      await until(() => daemon.slot("office").version === 2, "the first save landed")
+      await until(() => save.isEnabled(), "the newer draft is ready to save")
+      assert.equal(requests("PUT", "api/slots/office")[0].idempotencyKey, lost[0])
+      assert.deepEqual(daemon.slot("office").ingress.allow, ["192.168.1.5/32"])
+      assert.equal(await allow.inputValue(), "192.168.1.8")
+      await save.click()
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(requests("PUT", "api/slots/office")[1].ifMatch, '"2"')
+      assert.deepEqual(daemon.slot("office").ingress.allow, ["192.168.1.8/32"])
+    } finally { await close() }
+  })
+}
+
+for (const [first, next, kind] of [["Proxy", "Network", "smartDns"], ["Network", "Proxy", "proxy"]]) {
+  test(`a timed-out ${first} creation leaves New ${next} with its own draft and request`, async () => {
+    const { page, close } = await open("events", { clock: true })
+    try {
+      await dashboard(page)
+      const dialog = page.getByRole("dialog")
+      const create = dialog.getByRole("button", { name: "Create", exact: true })
+      const add = page.locator("[data-slot=add-connection]")
+      const lost = []
+      const abort = (route) => { lost.push(route.request().headers()["idempotency-key"]); return route.abort() }
+      await page.route("**/api/slots/*", abort)
+      await chooseConnection(page, first)
+      await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("Earlier draft")
+      await create.click()
+      await until(() => lost.length, "the first create")
+      assert.equal(await add.getAttribute("aria-busy"), "true")
+      assert.equal(await add.getAttribute("aria-disabled"), "true")
+      await page.clock.fastForward(31_000)
+      await dialog.getByText("Request timed out").waitFor()
+      await page.goBack()
+      await page.waitForURL(/\/events$/)
+      await toast(page, "timed out").getByRole("button", { name: "Retry" }).waitFor()
+      await page.unroute("**/api/slots/*", abort)
+      await dashboard(page)
+      await chooseConnection(page, next)
+      assert.notEqual(await dialog.getByRole("textbox", { name: "Name", exact: true }).inputValue(), "Earlier draft")
+      assert.equal(await dialog.getByRole("button", { name: "Retry" }).count(), 0)
+      await create.click()
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(creates().length, 1)
+      assert.equal(JSON.parse(creates()[0].body).ingress.kind, kind)
+      assert.notEqual(creates()[0].idempotencyKey, lost[0])
+      await chooseConnection(page, first)
+      await dialog.getByRole("button", { name: "Retry" }).waitFor()
+      assert.equal(await dialog.getByRole("textbox", { name: "Name", exact: true }).inputValue(), "Earlier draft")
+    } finally { await close() }
+  })
+}
+
 describe("a new VPN Client's no answer", () => {
   test("says it in the dialog, with no toast, and its Retry makes the one slot under the same key and closes the dialog", async () => {
     const { page, close } = await open("", { clock: true })

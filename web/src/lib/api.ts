@@ -464,6 +464,11 @@ export type ServerWay = (typeof SERVER_WAYS)[number]
 const REFRESH_WAYS = ["heading", "card", "block"] as const
 export type RefreshWay = (typeof REFRESH_WAYS)[number]
 
+/** Each kind keeps its own draft, idempotency key and Retry across visits to the board. */
+const newSlot = (kind: SlotInput["ingress"]["kind"]): Action<SlotInput, SlotView> => ({
+  control: control(`slot:new:${kind}`), method: "PUT", path: "api/slots", creates: SLOTS, body: whole, settles: "state", answer: SlotView,
+})
+
 /** Every write the page makes, by control. Two actions on one control share its key, so a source's save and its delete
  * can't both be out. Components press these through use-write.ts and never send them themselves. */
 export const actions = {
@@ -471,9 +476,7 @@ export const actions = {
    * listener's settings. A create is `newSlot`'s, the slot's name, Exit and ingress. */
   slot: (id: SlotId): Action<SlotEdit, SlotView, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "PUT", path: `api/slots/${id}`, body: whole, settles: "state", answer: SlotView }),
   deleteSlot: (id: SlotId): Action<void, unknown, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
-  /** The board's Add, of a VPN Client, a proxy or a forward: a new slot at an id of its own, on one control so a second Add waits for
-   * the first. */
-  newSlot: { control: control("slot:new"), method: "PUT", path: "api/slots", creates: SLOTS, body: whole<SlotInput>, settles: "state", answer: SlotView } satisfies Action<SlotInput, SlotView>,
+  newSlot: { client: newSlot("vpnClient"), smartDns: newSlot("smartDns"), proxy: newSlot("proxy"), forward: newSlot("forward") },
   /** The Gateway services exit on, its apps, or off: an Exit sent is its own for good, so an app's box leaves it out and keeps a
    * timed switch. Its PATCH is one SlotEdit but a rename, or a UniFi OS trial, on the same control. */
   gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: GATEWAY_PATH, creation: gatewayMade, body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,

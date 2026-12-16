@@ -10,7 +10,7 @@
  * a network it has, even once the host no longer reads it.
  * Worst-case fit: the dialog's fields pair up two to a row when 29rem fits, one under another on a phone. On a narrow form the port
  * group gives back its horizontal padding so a five-digit port and both protocol toggles fit together. */
-import { useEffect, useId, useState } from "react"
+import { useId, useState } from "react"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { FieldGroup } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -18,7 +18,7 @@ import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, described, Labelled, NetworksField, networksTrouble, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, described, Labelled, NetworksField, networksTrouble, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { ListenerEndpoints } from "@/components/listener-endpoints"
 import { NAME_REFUSALS } from "@/components/name-edit"
@@ -88,10 +88,10 @@ const formCommon = (blank: ListenerDraft) => ({
   ownsNoAnswer: true,
 })
 
-/** A new listener's form, on the board's one Add control: its name, Exit and ingress in one create. */
+/** A new listener's form, on its kind's Add control: its name, Exit and ingress in one create. */
 const newForm = (kind: ListenerKind, blank: ListenerDraft): Form<ListenerDraft, SlotInput, SlotView> => ({
   ...formCommon(blank),
-  action: actions.newSlot,
+  action: actions.newSlot[kind],
   what: blank.name,
   stored: () => null,
   body: (d) => ({ name: d.name.trim(), exit: d.exit, ingress: ingressOf(kind, d) }),
@@ -102,6 +102,7 @@ const settingsForm = (slot: Listener): Form<ListenerDraft, SlotEdit, SlotView, S
   ...formCommon(storedDraft(slot)),
   action: actions.slot(slot.id),
   way: "settings",
+  pinRevision: slot.version,
   what: slot.name,
   stored: (data) => {
     const now = (data as View | undefined)?.slots.find((s) => s.id === slot.id)
@@ -126,14 +127,14 @@ function NewDialog({ kind, ...dialog }: ConnectionDialogProps & { kind: Listener
     }
   })
   const form = useForm(newForm(kind, blank))
-  const control = useControl(actions.newSlot)
+  const control = useControl(actions.newSlot[kind])
   return <ListenerFields kind={kind} slot={null} form={form} landings={control.landings} {...dialog} />
 }
 
 function SettingsDialog({ slot, ...dialog }: ConnectionDialogProps & { slot: Listener }) {
   const form = useForm(settingsForm(slot))
   const control = useControl(actions.slot(slot.id), "settings")
-  return <ListenerFields kind={slot.ingress.kind} slot={slot} form={form} landings={control.landings} {...dialog} />
+  return <ListenerFields kind={slot.ingress.kind} slot={slot} form={form} landings={control.saved} {...dialog} />
 }
 
 /** The dialog's fields over either form. */
@@ -146,13 +147,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const host = view.host.interfaces
   const f = `listener-${useId()}`
 
-  /* Once this opening's write lands, the dialog closes onto the tile it made or changed. */
-  const [landedBefore] = useState(landings)
-  useEffect(() => {
-    if (landings === landedBefore) return
-    form.discard()
-    onClose()
-  })
+  useCloseOnSave(landings, form, onClose)
 
   const refused = (field: keyof ListenerDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
   const subnets = lanBridges(host).filter((bridge) => d.interfaces.includes(bridge.name)).flatMap((bridge) => bridge.prefixes)
@@ -201,7 +196,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
 
   return (
     <FormDialog givesBack={slot !== null} className="scroll-pb-20" media={<ConnectionMedia kind={kind} />} title={title} description={slot ? listenerPlace(slot, host) : about} described={slot === null} held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={close}>
-      <div data-slot="listener-form" data-kind={kind} data-control={(slot ? actions.slot(slot.id) : actions.newSlot).control} className="flex min-w-0 flex-col gap-4">
+      <div data-slot="listener-form" data-kind={kind} data-control={(slot ? actions.slot(slot.id) : actions.newSlot[kind]).control} className="flex min-w-0 flex-col gap-4">
         <FieldGroup className="gap-3">
           {slot === null && (
             <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError}

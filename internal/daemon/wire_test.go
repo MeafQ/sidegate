@@ -836,7 +836,7 @@ func recordingSample(at time.Time) RecordingView {
 	s.baseline(&activityRead{sampledAt: at, tcp: true, flows: []gateway.Flow{old}})
 	s.event(gateway.RecordingEvent{Slot: "proxy", LAN: true, MeterID: 7, ClientIP: "192.168.1.42", Network: "tcp", Destination: "files.example:443", At: at.Add(time.Second)})
 	s.event(gateway.RecordingEvent{Slot: "serving", ClientIP: "192.168.1.23", Network: "tcp", Destination: "video.example:443", OriginalDestination: "203.0.113.5:443",
-		Protocol: "tls", Rule: "media", OutboundTag: "o.a.5f2c", At: at.Add(2 * time.Second)})
+		Protocol: "tls", Route: "sr-split", Rule: "media", OutboundTag: "o.a.5f2c", At: at.Add(2 * time.Second)})
 	s.event(gateway.RecordingEvent{Slot: "serving", Network: "udp", Destination: "198.51.100.53:53", OutboundTag: "direct.2000", At: at.Add(3 * time.Second)})
 	var recorder trafficRecorder
 	recorder.dns.Store(&smartDNSRecordSink{queue: q})
@@ -845,7 +845,7 @@ func recordingSample(at time.Time) RecordingView {
 		{Network: "tcp", Domain: "203.0.113.12:8443", RuleID: "r-feed"},
 		{Network: "udp", Domain: "203.0.113.12:5353"},
 	} {
-		block.Slot, block.ClientIP, block.At = "dns", netip.MustParseAddr("192.168.1.23"), at.Add(4*time.Second)
+		block.Slot, block.RouteID, block.ClientIP, block.At = "dns", "policy", netip.MustParseAddr("192.168.1.23"), at.Add(4*time.Second)
 		recorder.smartDNSBlock(block)
 	}
 	s.drain()

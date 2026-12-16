@@ -106,11 +106,13 @@ func dnsmasqMeta(dir string) (domains, networks map[string]string) {
 			continue
 		}
 		for line := range strings.Lines(string(body)) {
+			line, _, _ = strings.Cut(line, "#")
 			value, ok := strings.CutPrefix(strings.TrimSpace(line), "domain=")
 			if !ok {
 				continue
 			}
 			name, bridge, _ := strings.Cut(value, ",")
+			name, bridge = strings.TrimSpace(name), strings.TrimSpace(bridge)
 			if name != "" && domain.LANBridge(bridge) {
 				domains[bridge] = name
 			}
