@@ -275,7 +275,7 @@ function LiveStatus({ slot, host, edited }: { slot: SmartDns; host: readonly Hos
         ? <ToneNote key={warning} tone="warn" data-slot="smartdns-note"><span>{words}</span></ToneNote>
         : <p key={warning} data-slot="smartdns-note" className="text-muted-foreground">{words}</p>)}
       {check.phase === "failed" && (lost
-        ? <NoAnswerRetry status={check.error instanceof ApiError && check.error.status >= 500 ? check.error.status : null} onRetry={verify} />
+        ? !edited && <NoAnswerRetry status={check.error instanceof ApiError && check.error.status >= 500 ? check.error.status : null} onRetry={verify} />
         : <ToneNote tone="bad" role="status"><span>{errorWords(check.error as ApiError)}</span></ToneNote>)}
       {dns.dnsEnabled && (!several || checked) && (
         <div className="grid grid-cols-1 gap-2 @min-[26rem]/live:grid-cols-2">

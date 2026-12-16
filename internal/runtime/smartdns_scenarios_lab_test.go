@@ -878,7 +878,7 @@ func TestSmartDNSWANLeakAndTCPFailOpenLive(t *testing.T) {
 	tcp := l.peer.resolver(t, "tcp", resolver4)
 	fake := tcp.fake(t, "proxy.example")
 	udp.address(t, "proxy.example", dnsmessage.TypeA, fake, 60)
-	labCommand(t, "./sidegated", "dns-failopen")
+	labCommand(t, "./sidegated", "dns-failopen", "--run-dir", l.w.dns.options.RunDir)
 	// Removing the NAT tuple doesn't send a packet. Make another request
 	// on the old stream to elicit the native TCP stack's reset.
 	q := tcp.request("proxy.example", dnsmessage.TypeA)
@@ -1085,7 +1085,7 @@ func TestSmartDNSCrashWALAndColdBootLive(t *testing.T) {
 	dir := smartRunDir(t)
 	d := l.peer.resolver(t, "udp", resolver4)
 	fake := crashAfterReply(t, d, dir)
-	labCommand(t, "./sidegated", "dns-failopen")
+	labCommand(t, "./sidegated", "dns-failopen", "--run-dir", dir)
 	d.address(t, "proxy.example", dnsmessage.TypeA, wan4, 1800)
 	verifyLabWAL(t, filepath.Join(dir, "fakeip.wal"), netip.MustParseAddr(fake))
 	t.Logf("recovered %s from tmpfs after SIGKILL and corrupt tail", fake)

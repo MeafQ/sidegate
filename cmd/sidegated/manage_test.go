@@ -203,6 +203,27 @@ func TestSmartDNSMenu(t *testing.T) {
 	}
 }
 
+func TestUnsupportedSlotIsReadOnly(t *testing.T) {
+	code := "unsupported"
+	for _, revert := range []*daemon.RevertDTO{nil, {Exit: daemon.ExitDTO{Kind: "block"}}} {
+		s := daemon.SlotView{ID: "dns", Name: "Home", Ingress: daemon.IngressDTO{Kind: "smartDns"},
+			Status: "failed", Exit: daemon.ExitDTO{Kind: "direct"}, Revert: revert,
+			Runtime: daemon.SlotReportDTO{Phase: "closed", ErrorCode: &code}}
+		v := managementView{View: daemon.View{Slots: []daemon.SlotView{s}}}
+		var out strings.Builder
+		printStatus(&out, v.View)
+		if !strings.Contains(out.String(), "unsupported") || !strings.Contains(v.home().rows[0].detail, "Unsupported") {
+			t.Fatalf("status %q, menu %+v", out.String(), v.home())
+		}
+		for _, menu := range []string{"connection", "servers"} {
+			m, ok := v.menu(choice{open: menu, slot: s.ID})
+			if !ok || !strings.Contains(m.title, "Unsupported") || len(m.rows) != 0 {
+				t.Fatalf("%s: %+v", menu, m)
+			}
+		}
+	}
+}
+
 func TestSmartDNSStatus(t *testing.T) {
 	server := domain.LineageID("de")
 	for _, tc := range []struct {

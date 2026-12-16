@@ -171,7 +171,7 @@ func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Add
 		case dnsmessage.TypeA:
 			if match.Action == ActionDirect {
 				reply, err := s.exchange(ctx, network, wire)
-				if err == nil && capTTLs(reply, q.header.ID) && policy.nativeAnswer(reply, q.question) {
+				if err == nil && capTTLs(reply, q.header.ID) && policy.nativeAnswer(reply, q.question, network) {
 					return reply
 				}
 			}
@@ -190,13 +190,15 @@ func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Add
 	return nil
 }
 
-// A mixed answer could steer a client into a later IP rule. Only return the
-// original response when it carries no intercepted address (NXDOMAIN, or every
-// A record can safely bypass the relay).
-func (p Policy) nativeAnswer(wire []byte, question dnsmessage.Question) bool {
+// A complete answer must not steer the client into an IP rule. A truncated
+// UDP response asks the client to repeat the lookup over TCP.
+func (p Policy) nativeAnswer(wire []byte, question dnsmessage.Question, network string) bool {
 	var m dnsmessage.Message
-	if m.Unpack(wire) != nil || m.Truncated || len(m.Questions) != 1 || m.Questions[0] != question {
+	if m.Unpack(wire) != nil || len(m.Questions) != 1 || m.Questions[0] != question {
 		return false
+	}
+	if m.Truncated {
+		return network == "udp"
 	}
 	if m.RCode == dnsmessage.RCodeNameError {
 		return true

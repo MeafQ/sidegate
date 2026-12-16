@@ -170,8 +170,9 @@ type lanKey struct {
 
 type recordingRow struct {
 	RecordingItem
-	decision time.Time
-	active   int // Live LAN meters. OpenFlows is only the last sample.
+	decision  time.Time
+	undecided time.Time // Newest LAN meter open still waiting for a webhook.
+	active    int       // Live LAN meters. OpenFlows is only the last sample.
 }
 
 type recordingMeter struct {
@@ -597,6 +598,7 @@ func (s *recordingSession) decision(row *recordingRow, e gateway.RecordingEvent)
 		return
 	}
 	row.decision = e.At
+	row.undecided = time.Time{}
 	row.Protocol = e.Protocol
 	row.OriginalDestination = e.OriginalDestination
 	row.LastRoute = nil
@@ -613,7 +615,7 @@ func (s *recordingSession) decision(row *recordingRow, e gateway.RecordingEvent)
 // A webhook can arrive just after a short flow closes. Once the last meter
 // closes with a decision, a later peer's webhook cannot change that history.
 func (row *recordingRow) acceptsLAN(at time.Time) bool {
-	return row.active > 0 || row.decision.IsZero() && at.Sub(row.LastSeenAt).Abs() <= lanDecisionWindow
+	return row.active > 0 || !row.undecided.IsZero() && at.Sub(row.undecided).Abs() <= lanDecisionWindow
 }
 
 // A LAN webhook has no peer or meter ID. Only meters create rows, count hits
@@ -637,7 +639,6 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 			delete(s.rows, recordingKey{raw.slot, ip, raw.network, raw.destination})
 			if target := s.lanNames[named][ip]; target != nil {
 				s.mergeLAN(target, row)
-				s.decision(target, e)
 			} else {
 				row.Destination = named.destination
 				s.rows[recordingKey{named.slot, ip, named.network, named.destination}] = row
@@ -663,6 +664,9 @@ func (s *recordingSession) indexLAN(k lanKey, row *recordingRow) {
 }
 
 func (s *recordingSession) mergeLAN(target, raw *recordingRow) {
+	if raw.undecided.After(target.undecided) {
+		target.undecided = raw.undecided
+	}
 	target.active += raw.active
 	target.Hits += raw.Hits
 	target.Up = ptrTo(*target.Up + *raw.Up)
@@ -702,8 +706,12 @@ func (s *recordingSession) lanRow(k recordingKey, at time.Time) *recordingRow {
 		row.Up, row.Down = new(uint64), new(uint64)
 		s.indexLAN(lanKey{k.slot, k.network, k.destination}, row)
 	}
-	if recent {
+	// A leading webhook can decide this open. Reusing the last hit's
+	// hostname must still leave room for a new decision after close.
+	if recent && pending.At.After(row.decision) {
 		s.decision(row, pending)
+	} else if at.After(row.undecided) {
+		row.undecided = at
 	}
 	return row
 }

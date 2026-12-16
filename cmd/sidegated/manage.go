@@ -19,6 +19,7 @@ import (
 
 	"sidegate/internal/daemon"
 	"sidegate/internal/domain"
+	gateway "sidegate/internal/runtime"
 )
 
 // A line at a time works in UniFi's Debug console and over SSH, including
@@ -138,7 +139,14 @@ func (v *managementView) exit(e daemon.ExitDTO) string {
 	return "Unavailable"
 }
 
+func unsupported(s daemon.SlotView) bool {
+	return s.Runtime.ErrorCode != nil && *s.Runtime.ErrorCode == gateway.ErrorCodeUnsupported
+}
+
 func slotState(s daemon.SlotView) string {
+	if unsupported(s) {
+		return "Unsupported"
+	}
 	if s.Unifi != nil && s.Unifi.Known && s.Unifi.Client != "present" {
 		return "VPN Client " + plain(s.Unifi.Client)
 	}
@@ -228,6 +236,9 @@ func (v *managementView) subscriptions() screen {
 func (v *managementView) connection(s daemon.SlotView, servers bool) screen {
 	gateway := s.Ingress.Kind == "gateway"
 	m := screen{title: slotLabel(s) + " · " + slotState(s) + "\nExit: " + v.exit(s.Exit)}
+	if unsupported(s) {
+		return m
+	}
 	if s.AppliedServer != nil && *s.AppliedServer != s.Exit.Server {
 		prefix := "Applied: "
 		if s.Exit.Kind == "route" {

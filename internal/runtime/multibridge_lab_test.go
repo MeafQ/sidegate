@@ -169,7 +169,7 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
-	labCheck(t, FailOpenDNS(t.Context()))
+	labCheck(t, FailOpenDNS(t.Context(), l.w.dns.options.RunDir))
 	if after := l.observe(t, plan); after.needsFailOpen(func(string) bool { return true }) || len(redirects(after)) != 0 {
 		t.Fatalf("DNS exceptions survived fail-open: %v", after.chains)
 	}

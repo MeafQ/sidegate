@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/durable"
 	"sidegate/internal/ingress"
 	"sidegate/internal/netdiag"
 	"sidegate/internal/smartdns"
@@ -158,8 +160,10 @@ func smartFence(name string, in domain.Ingress, lan []netip.Prefix) []string {
 	return lines
 }
 
+var wan6Prefix = netip.MustParsePrefix("2000::/3")
+
 func rejectWAN6(bridge string) []string {
-	pre := "-A sidegate-forward -d 2000::/3 -i " + bridge + " ! -o br+"
+	pre := "-A sidegate-forward -d " + wan6Prefix.String() + " -i " + bridge + " ! -o br+"
 	return []string{pre + " -p tcp -j REJECT --reject-with tcp-reset", pre + " -j REJECT --reject-with icmp6-adm-prohibited"}
 }
 
@@ -442,6 +446,15 @@ func (n dnsNetworks) onBridge(bridge string, ip netip.Addr) bool {
 	return slices.ContainsFunc(n.addrs[bridge], func(p netip.Prefix) bool { return p.Addr() == ip })
 }
 
+func (n dnsNetworks) connectedLAN(ip netip.Addr, except string) bool {
+	for name, prefixes := range n.addrs {
+		if name != except && domain.LANBridge(name) && slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(ip) }) {
+			return true
+		}
+	}
+	return false
+}
+
 func (n dnsNetworks) selects(t dnsTarget, o netdiag.ConntrackTuple) bool {
 	if t.proto == "udp" && o.Proto != syscall.IPPROTO_UDP || t.proto == "tcp" && o.Proto != syscall.IPPROTO_TCP {
 		return false
@@ -464,12 +477,7 @@ func (n dnsNetworks) selects(t dnsTarget, o netdiag.ConntrackTuple) bool {
 	// Several VLANs can have the same link-local source prefix. A native
 	// reply has no translated port identifying the bridge. In that case
 	// require its resolver address to name this bridge too.
-	for name, prefixes := range n.addrs {
-		if name != t.bridge && domain.LANBridge(name) && slices.ContainsFunc(prefixes, connected) {
-			return onBridge && n.onBridge(t.bridge, o.DstIP)
-		}
-	}
-	return true
+	return !n.connectedLAN(o.SrcIP, t.bridge) || onBridge && n.onBridge(t.bridge, o.DstIP)
 }
 
 type dnsTargets map[dnsTarget]bool
@@ -497,21 +505,81 @@ func redirects(o kernelObs) dnsTargets {
 type dnsTransitions struct {
 	initialized   bool
 	live, pending dnsTargets
+	path          string
+	loaded, saved bool
+	remove        removeConntrack
+}
+
+func newDNSTransitions(runDir string) dnsTransitions {
+	return dnsTransitions{path: filepath.Join(runDir, "dns-cleanup"), pending: dnsTargets{}, remove: netdiag.DeleteConntrack}
+}
+
+// Store the canonical NAT rules so recovery validates the same narrow set
+// of targets as fail-open. Never pass the file's contents to a tool.
+func (d *dnsTransitions) load() error {
+	if d.loaded {
+		return nil
+	}
+	data, err := os.ReadFile(d.path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	pending := dnsTargets{}
+	for line := range strings.Lines(string(data)) {
+		line = strings.TrimSuffix(line, "\n")
+		t, ok := readDNSTarget(natPrerouting, line)
+		if !ok {
+			t, ok = readDNSTarget(natPrerouting6, line)
+		}
+		if !ok {
+			return fmt.Errorf("invalid DNS cleanup target in %s", d.path)
+		}
+		pending[t] = false
+	}
+	// A failed read must not prevent fail-open from retiring new targets.
+	// Keep those in memory and retry the read before replacing the file.
+	maps.Copy(pending, d.pending)
+	d.pending, d.saved, d.loaded = pending, err == nil, true
+	return nil
+}
+
+func (d *dnsTransitions) save() error {
+	if !d.loaded {
+		return nil
+	}
+	var rules []string
+	for t, opening := range d.pending {
+		if !opening {
+			nat, _ := t.rules()
+			rules = append(rules, nat)
+		}
+	}
+	if len(rules) == 0 {
+		if d.saved {
+			if err := durable.RemoveIfPresent(d.path); err != nil {
+				return err
+			}
+			d.saved = false
+		}
+		return nil
+	}
+	slices.Sort(rules)
+	if err := os.MkdirAll(filepath.Dir(d.path), 0700); err != nil {
+		return err
+	}
+	d.saved = true
+	return durable.WriteFileAtomic(d.path, []byte(strings.Join(rules, "\n")+"\n"), 0600)
 }
 
 func (d *dnsTransitions) observe(o kernelObs) error {
 	if !o.chainsRead {
 		return nil
 	}
-	next := redirects(o)
-	if !d.initialized {
-		d.live, d.initialized = next, true
-		return nil
+	if err := d.load(); err != nil {
+		return err
 	}
-	if !maps.Equal(next, d.live) {
-		if d.pending == nil {
-			d.pending = dnsTargets{}
-		}
+	next := redirects(o)
+	if d.initialized && !maps.Equal(next, d.live) {
 		for t := range d.live {
 			if !next[t] {
 				d.pending[t] = false
@@ -522,12 +590,16 @@ func (d *dnsTransitions) observe(o kernelObs) error {
 				d.pending[t] = true
 			}
 		}
-		d.live = next
 	}
-	return d.cleanup()
+	d.live, d.initialized = next, true
+	err := d.cleanup(netdiag.AFInet, netdiag.AFInet6)
+	if d.saved || err != nil {
+		return errors.Join(err, d.save())
+	}
+	return nil
 }
 
-func (d *dnsTransitions) cleanup() error {
+func (d *dnsTransitions) cleanup(families ...uint8) error {
 	if len(d.pending) == 0 {
 		return nil
 	}
@@ -537,7 +609,7 @@ func (d *dnsTransitions) cleanup() error {
 	}
 	n := dnsClients(addrs)
 	var errs []error
-	for _, family := range []uint8{netdiag.AFInet, netdiag.AFInet6} {
+	for _, family := range families {
 		needed := false
 		for t := range d.pending {
 			if t.dst.Is4() == (family == netdiag.AFInet) {
@@ -548,7 +620,7 @@ func (d *dnsTransitions) cleanup() error {
 		if !needed {
 			continue
 		}
-		_, err := netdiag.DeleteConntrack(family, func(e netdiag.ConntrackEntry) bool { return d.obsolete(n, e) })
+		_, err := d.remove(family, func(e netdiag.ConntrackEntry) bool { return d.obsolete(n, e) })
 		if err != nil {
 			errs = append(errs, fmt.Errorf("Smart DNS conntrack family %d: %w", family, err))
 			continue
@@ -593,30 +665,38 @@ func (d *dnsTransitions) obsolete(n dnsNetworks, e netdiag.ConntrackEntry) bool 
 // FailOpenDNS is the daemon's crash hook. It needs no bootstrap, plan, core
 // or journal. Wait out an orphaned restore before taking the first snapshot.
 // Each exact deletion also takes the xtables lock, without flushing a chain.
-func FailOpenDNS(ctx context.Context) error {
-	return failOpenAfterLock(ctx, "/run/xtables.lock", commandTimeout)
+func FailOpenDNS(ctx context.Context, runDir string) error {
+	if runDir == "" {
+		return errors.New("dns-failopen requires --run-dir")
+	}
+	k := kernel{transitions: newDNSTransitions(runDir)}
+	return k.failOpenAfterLock(ctx, "/run/xtables.lock", commandTimeout)
 }
 
-func failOpenAfterLock(ctx context.Context, path string, wait time.Duration) error {
+func (k *kernel) failOpenAfterLock(ctx context.Context, path string, wait time.Duration) error {
 	lock, err := lockWithin(ctx, path, wait)
 	if lock != nil {
 		lock.Close()
 	}
 	// Even after a timeout, each restore gets its own wait for the lock.
-	return errors.Join(err, (&kernel{}).failOpenDNS(ctx, nil))
+	return errors.Join(err, k.failOpenDNS(ctx, nil))
 }
 
 func (k *kernel) failOpenDNS(ctx context.Context, remove func(string) bool) error {
-	var errs []error
+	d := &k.transitions
+	errs := []error{d.load()}
 	// Commit and verify both families before walking either conntrack table.
-	removed, remaining := dnsTargets{}, dnsTargets{}
+	var verified []uint8
+	if d.live == nil {
+		d.live = dnsTargets{}
+	}
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		save, err := k.run(ctx, nil, tool+"-save")
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		chains, _ := parseSave(save, tool)
+		chains, jumps := parseSave(save, tool)
 		var payload strings.Builder
 		selected := dnsTargets{}
 		for _, ref := range []chainRef{natPrerouting, natPrerouting6, filterInput, filterInput6} {
@@ -640,17 +720,21 @@ func (k *kernel) failOpenDNS(ctx context.Context, remove func(string) bool) erro
 				payload.WriteString("COMMIT\n")
 			}
 		}
-		if len(selected) == 0 {
-			continue
-		}
-		_, err = k.run(ctx, []byte(payload.String()), tool+"-restore", "-w", "5", "--noflush")
-		errs = append(errs, err)
-		save, err = k.run(ctx, nil, tool+"-save")
-		if err != nil {
+		if len(selected) > 0 {
+			// A crash or failed readback after restore can leave no rules to rediscover.
+			for t := range selected {
+				d.pending[t] = false
+			}
+			errs = append(errs, d.save())
+			_, err = k.run(ctx, []byte(payload.String()), tool+"-restore", "-w", "5", "--noflush")
 			errs = append(errs, err)
-			continue
+			save, err = k.run(ctx, nil, tool+"-save")
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			chains, jumps = parseSave(save, tool)
 		}
-		chains, jumps := parseSave(save, tool)
 		after := kernelObs{chainsRead: true, chains: chains, jumps: jumps}
 		for ref, lines := range chains {
 			for _, line := range lines {
@@ -659,15 +743,37 @@ func (k *kernel) failOpenDNS(ctx context.Context, remove func(string) bool) erro
 				}
 			}
 		}
-		maps.Copy(remaining, redirects(after))
-		for t := range selected {
-			if !remaining[t] {
-				removed[t] = false
+		family := uint8(netdiag.AFInet)
+		if tool == "ip6tables" {
+			family = netdiag.AFInet6
+		}
+		verified = append(verified, family)
+		maps.DeleteFunc(d.live, func(t dnsTarget, _ bool) bool { return t.dst.Is4() == (family == netdiag.AFInet) })
+		for t := range redirects(after) {
+			d.live[t] = true
+			if !d.pending[t] {
+				delete(d.pending, t)
 			}
 		}
 	}
-	transition := dnsTransitions{live: remaining, pending: removed}
-	return errors.Join(append(errs, transition.cleanup())...)
+	err := d.retryCleanup(ctx, verified)
+	return errors.Join(append(errs, err, d.save())...)
+}
+
+func (d *dnsTransitions) retryCleanup(ctx context.Context, verified []uint8) error {
+	err := d.cleanup(verified...)
+	for _, delay := range []time.Duration{50 * time.Millisecond, 150 * time.Millisecond} {
+		if err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(err, ctx.Err())
+		case <-time.After(delay):
+			err = d.cleanup(verified...)
+		}
+	}
+	return err
 }
 
 type smartBridgeKey struct {
@@ -814,13 +920,13 @@ func (w *Worker) unbindSmartDNS(id smartBridgeKey) error {
 }
 
 func (w *Worker) stopSmartDNS() error {
-	if w.dns.pool == nil && len(w.dns.bound) == 0 {
+	if w.dns.pool == nil && len(w.dns.bound) == 0 && !w.kernel.transitions.saved {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*commandTimeout)
 	defer cancel()
 	var errs []error
-	if w.dns.pool != nil {
+	if w.dns.pool != nil || w.kernel.transitions.saved {
 		errs = append(errs, w.kernel.failOpenDNS(ctx, nil))
 	}
 	for id := range w.dns.bound {
@@ -1085,7 +1191,6 @@ func (w *Worker) prepareSmartDNS(ctx context.Context, plan *Plan, report *Report
 			return have, errors.Join(err, have.readErr)
 		}
 		report.Steps = append(report.Steps, "Smart DNS fail-open")
-		k.transitions.live = redirects(have)
 	}
 	for id := range d.bound {
 		if !retain[id.bridge] {

@@ -24,7 +24,7 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 - **UniFi VPN Clients:** sidegate only touches the clients it creates. It reads Policy Table routes to block deleting active clients and never modifies your routes.
 - **Optional UniFi OS client:** when turned on from the Dashboard, adds `/etc/systemd/system/unifi-core.service.d/90-sidegate.conf` (`Group=unifi-core`, `SupplementaryGroups=root`). Removed automatically when turned off or uninstalled.
 
-Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. The optional UniFi OS client uses loopback port `12349`. All slots share `ip rule` preferences `98`–`100`, routing table `100`, iptables chains prefixed with `sidegate-`, and (when Network routing uses IP rules) `ipset` sets prefixed with `sg4_`. Network routing with domain rules also guards `198.18.0.0/15` via `ip rule 100` and restores native DNS via `sidegated dns-failopen` in `sidegated.service`'s `ExecStopPost`.
+Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. The optional UniFi OS client uses loopback port `12349`. All slots share `ip rule` preferences `98`–`100`, routing table `100`, iptables chains prefixed with `sidegate-`, and (when Network routing uses IP rules) `ipset` sets prefixed with `sg4_`. Network routing with domain rules also guards `198.18.0.0/15` via `ip rule 100` and restores native DNS via `sidegated dns-failopen --run-dir DIR` in `sidegated.service`'s `ExecStopPost`.
 
 ## Networks
 

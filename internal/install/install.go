@@ -700,7 +700,7 @@ func nginxWorkerGroup(ctx context.Context) (string, error) {
 // and fail it when the daemon exits at once. The shell gets each path as an argument and none in its text.
 // The unit starts when either binary is there, so a release current names but the disk lost still reaches
 // the recovery.
-func daemonUnit(dataDir string) []byte {
+func daemonUnit(dataDir, runDir string) []byte {
 	binary := filepath.Join(dataDir, "current", bundleDaemon)
 	word, recovery := gateway.UnitWord, lifecycle.JournalBinary(dataDir)
 	return fmt.Appendf(nil, `[Unit]
@@ -714,7 +714,7 @@ StartLimitIntervalSec=0
 Type=simple
 ExecStartPre=-:%s recover --data-dir %s --yes
 ExecStart=:/bin/sh -c 'test ! -d "$1" || touch "$2"; exec "$3" serve --data-dir "$4"' sh %s %s %s %s
-ExecStopPost=-:%s dns-failopen
+ExecStopPost=-:%s dns-failopen --run-dir %s
 LimitNOFILE=65536:524288
 SyslogIdentifier=%s
 Restart=on-failure
@@ -725,7 +725,7 @@ TimeoutStopSec=30s
 [Install]
 WantedBy=multi-user.target
 `, gateway.UnitText(binary), gateway.UnitText(recovery), word(recovery), word(dataDir),
-		word(lifecycle.JournalDir(dataDir)), word(startedMark(dataDir)), word(binary), word(dataDir), word(binary), bundleDaemon)
+		word(lifecycle.JournalDir(dataDir)), word(startedMark(dataDir)), word(binary), word(dataDir), word(binary), word(runDir), bundleDaemon)
 }
 
 // unitsCarry refuses a path writeUnits would put in a unit that can't hold it.
@@ -751,7 +751,7 @@ func writeUnits(ctx context.Context, request LifecycleRequest) error {
 		return err
 	}
 	coreText := gateway.CoreUnit(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir})
-	for name, text := range map[string][]byte{daemonUnitName: daemonUnit(request.DataDir), gateway.CoreUnitName: coreText} {
+	for name, text := range map[string][]byte{daemonUnitName: daemonUnit(request.DataDir, b.RunDir), gateway.CoreUnitName: coreText} {
 		if err := durable.WriteFileAtomic(filepath.Join(request.unitDir, name), text, 0o644); err != nil {
 			return err
 		}

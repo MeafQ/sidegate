@@ -227,6 +227,8 @@ func TestMirroredDirectAnswers(t *testing.T) {
 	}{
 		{"private", []string{"10.0.10.50", "192.168.0.1"}, true},
 		{"nxdomain", nil, true},
+		{"truncated", nil, true},
+		{"truncated wrong question", nil, false},
 		{"intercepted", []string{"11.0.0.10"}, false},
 		{"mixed", []string{"10.0.10.50", "11.0.0.10"}, false},
 		{"empty", nil, false},
@@ -245,6 +247,11 @@ func TestMirroredDirectAnswers(t *testing.T) {
 				})
 			}
 			switch tc.name {
+			case "truncated", "truncated wrong question":
+				m.Truncated = true
+				if tc.name == "truncated wrong question" {
+					m.Questions = request("other.example", dns.TypeA).Questions
+				}
 			case "nxdomain":
 				m.RCode = dns.RCodeNameError
 			case "error":
@@ -274,9 +281,9 @@ func TestMirroredDirectAnswers(t *testing.T) {
 			default:
 				t.Fatal("mirror skipped upstream")
 			}
-			if tc.name == "nxdomain" {
-				if got.RCode != dns.RCodeNameError || len(got.Answers) != 0 || len(pool.byDomain) != 0 {
-					t.Fatalf("expected NXDOMAIN passthrough without FakeIP: %+v", got)
+			if tc.name == "nxdomain" || tc.name == "truncated" {
+				if got.Truncated != m.Truncated || got.RCode != m.RCode || got.ID != m.ID || got.Questions[0] != question.Questions[0] || len(got.Answers) != 0 || len(pool.byDomain) != 0 {
+					t.Fatalf("expected upstream response without FakeIP: %+v", got)
 				}
 				return
 			}

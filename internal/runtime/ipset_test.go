@@ -148,16 +148,26 @@ Number of entries: 0" ;;
 }
 
 func TestIPSetOptionalReadFailure(t *testing.T) {
-	k := &kernel{}
-	calls := smartDNSTools(t, "echo unexpected >&2; exit 1")
-	if _, err := k.observeIPSets(t.Context(), false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := k.observeIPSets(t.Context(), true); err == nil {
-		t.Fatal("missing ipset not reported for IP routing")
-	}
-	if calls() != "ipset list -t\nipset list -t\n" {
-		t.Fatal(calls())
+	for _, tc := range []struct {
+		name, command string
+		absent        bool
+	}{
+		{"missing", "exit 127", true},
+		{"unsupported", "echo 'ipset v7.17: Kernel error received: Protocol not supported' >&2; exit 1", true},
+		{"permission", "echo 'ipset v7.17: Kernel error received: Operation not permitted' >&2; exit 1", false},
+		{"unrelated", "echo 'list failed: Protocol not supported' >&2; exit 1", false},
+		{"interrupted", "exit 124", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := &kernel{}
+			smartDNSTools(t, tc.command)
+			if _, err := k.observeIPSets(t.Context(), false); (err == nil) != tc.absent {
+				t.Fatalf("optional inventory: %v", err)
+			}
+			if _, err := k.observeIPSets(t.Context(), true); err == nil {
+				t.Fatal("missing ipset not reported for IP routing")
+			}
+		})
 	}
 }
 
@@ -168,7 +178,8 @@ func TestIPSetConntrackScope(t *testing.T) {
 		"wan0": {netip.MustParsePrefix("11.0.0.1/24")},
 	})
 	m := testIPMatcher(t, "11.0.0.0/24")
-	for _, allow := range []string{"", "192.168.20.2/32,192.168.20.4/32"} {
+	const broad = "192.168.0.0/16"
+	for _, allow := range []string{"", broad, "192.168.20.2/32,192.168.20.4/32"} {
 		tgt := smartTarget(t, allow)
 		b := tgt.Bridges[0]
 		b.Prefixes = append(b.Prefixes, netip.MustParsePrefix("192.168.22.0/24"))
@@ -179,8 +190,9 @@ func TestIPSetConntrackScope(t *testing.T) {
 		}{
 			{"192.168.20.2", "11.0.0.10", true},
 			{"192.168.20.4", "11.0.0.20", true},
-			{"192.168.20.3", "11.0.0.10", allow == ""},
-			{"192.168.22.2", "11.0.0.10", allow == ""},
+			{"192.168.20.3", "11.0.0.10", allow == "" || allow == broad},
+			{"192.168.22.2", "11.0.0.10", allow == "" || allow == broad},
+			{"192.168.99.5", "11.0.0.10", allow == broad},
 			{"192.168.20.2", "11.0.0.1", false},
 			{"192.168.20.2", "11.0.1.10", false},
 			{"192.168.20.1", "11.0.0.10", false},
@@ -191,5 +203,52 @@ func TestIPSetConntrackScope(t *testing.T) {
 				t.Errorf("allow %q: %+v", allow, tc)
 			}
 		}
+	}
+}
+
+func TestFlushIPv6WANOnly(t *testing.T) {
+	have := kernelObs{
+		addrs: map[string][]netip.Prefix{
+			"br20": {netip.MustParsePrefix("fd20::1/64"), netip.MustParsePrefix("2001:db8:20::1/64"), netip.MustParsePrefix("fe80::1/64")},
+			"br21": {netip.MustParsePrefix("fd21::1/64"), netip.MustParsePrefix("2001:db8:21::1/64")},
+			"wan0": {netip.MustParsePrefix("2001:db8:1::1/64")},
+		},
+		jumps:  map[chainRef][]int{filterForward6: {0}},
+		chains: map[chainRef][]string{filterForward6: rejectWAN6("br20")},
+	}
+	d := smartRuntime{}
+	var swept bool
+	err := d.flushIPv6(have, func(family uint8, match netdiag.ConntrackMatcher) (int, error) {
+		if family != netdiag.AFInet6 {
+			t.Fatalf("family %d", family)
+		}
+		swept = true
+		for _, tc := range []struct {
+			src, dst string
+			want     bool
+		}{
+			{"2001:db8:20::2", "2606:4700:4700::1111", true},
+			{"fd20::2", "3fff::1", true},
+			{"fd20::2", "4000::1", false},
+			{"fd20::2", "2001:db8:1::1", false},
+			{"fd20::2", "fd20::1", false},
+			{"fd20::2", "fd20::3", false},
+			{"fd20::2", "fd21::3", false},
+			{"fd20::2", "2001:db8:20::3", false},
+			{"fd20::2", "2001:db8:21::3", false},
+			{"fd20::2", "fe80::2", false},
+			{"fe80::2", "2606:4700:4700::1111", false},
+			{"fd21::2", "2606:4700:4700::1111", false},
+			{"fd20::1", "2606:4700:4700::1111", false},
+		} {
+			entry := netdiag.ConntrackEntry{Orig: netdiag.ConntrackTuple{SrcIP: netip.MustParseAddr(tc.src), DstIP: netip.MustParseAddr(tc.dst), DstPort: 53}}
+			if match(entry) != tc.want {
+				t.Errorf("%s -> %s: want selected=%t", tc.src, tc.dst, tc.want)
+			}
+		}
+		return 0, nil
+	})
+	if err != nil || !swept || !d.flushed6["br20"] || d.flushed6["br21"] {
+		t.Fatalf("sweep=%t flushed=%v err=%v", swept, d.flushed6, err)
 	}
 }

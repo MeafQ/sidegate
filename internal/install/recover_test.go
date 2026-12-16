@@ -64,7 +64,7 @@ func (r *installRig) journalGone() bool {
 
 // started runs the daemon unit's main process, whose daemon is none here and fails at once.
 func (r *installRig) started() {
-	argv := unitCommand(r.t, daemonUnit(r.data), "ExecStart")
+	argv := unitCommand(r.t, daemonUnit(r.data, filepath.Join(r.root, "run", "sidegate")), "ExecStart")
 	exec.Command(argv[0], argv[1:]...).Run()
 }
 
@@ -86,7 +86,7 @@ func TestTheDaemonUnitRunsTheJournalsRecoveryBeforeEachStart(t *testing.T) {
 	for _, name := range append([]string{"data"}, carriedNames...) {
 		t.Run(name, func(t *testing.T) {
 			dataDir := filepath.Join(t.TempDir(), name, "sidegate")
-			unit := daemonUnit(dataDir)
+			unit := daemonUnit(dataDir, "/run/sidegate")
 			wantPaths := []string{filepath.Join(dataDir, "current", bundleDaemon), lifecycle.JournalBinary(dataDir)}
 			var paths []string
 			for _, value := range unitValues(unit, "ConditionPathExists") {

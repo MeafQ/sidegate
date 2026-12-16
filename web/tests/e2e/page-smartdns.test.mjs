@@ -418,6 +418,25 @@ describe("Network routing", () => {
     } finally { await close() }
   })
 
+  test("a timed-out DNS check can only be retried with the saved settings", async () => {
+    seedOne()
+    const { page, close } = await open("")
+    await page.route("**/api/slots/dns/dns-probe", (route) => route.abort("timedout"))
+    try {
+      const dialog = await settingsOf(page)
+      const verify = dialog.getByRole("button", { name: "Verify from this device" })
+      const retry = dialog.getByRole("button", { name: "Retry", exact: true })
+      await verify.click()
+      await retry.waitFor()
+      await allowOf(dialog).fill("192.168.1.23")
+      await dialog.getByText("Save your changes first").waitFor()
+      assert.equal(await verify.isDisabled(), true)
+      assert.equal(await retry.isVisible(), false)
+      await allowOf(dialog).clear()
+      await retry.waitFor()
+    } finally { await close() }
+  })
+
   test("Verify waits for IPv6 on another network after hearing IPv4 on an IPv4-only bridge", async () => {
     seedOne({ at: [DEFAULT, IOT] })
     daemon.setDnsHits({ ipv4: { bridge: "br10", clientIP: "10.0.10.15" }, ipv6: null })

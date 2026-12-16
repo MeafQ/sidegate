@@ -1625,7 +1625,14 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
   assert.equal((await step(wide.read, { status: 404 })).real.json.reason, "noRoute", "the check went with the network")
   const one = await checks()
   slot(await edit("home", "m-join", DNS, 4), "back on br20")
+  await step(wide.read, { status: 404 })
   for (const { json } of Object.values(await step(one.read, { status: 200, schema: SmartDNSProbeResult }))) assert.deepEqual(json.bridges, ["br0"], "a check keeps the networks it was made on")
+
+  for (let i = 0; i < 63; i++) await checks()
+  await step(one.read, { status: 200, schema: SmartDNSProbeResult })
+  const latest = await checks()
+  await step(one.read, { status: 404 })
+  await step(latest.read, { status: 200, schema: SmartDNSProbeResult })
 
   const view = (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
   for (const x of view.slots) assert.equal("endpoints" in x, x.ingress.kind === "proxy" || x.ingress.kind === "forward", `${x.id}: endpoints exactly for a listener`)
@@ -1745,6 +1752,7 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
   reason(await step(issued, { status: 400 }), NO_DNS, "nor a check begun before it")
   const ended = slot(await edit("d-back", { kind: "revertNow" }, 3), "back to its route")
   assert.deepEqual([ended.exit, ended.back, ended.kinds], [onRoute("names"), null, BOTH])
+  await step(issued, { status: 404 })
   const held = slot(await edit("d-block", setExit(block, 3600), 4), "Block for a while")
   assert.deepEqual([held.status, held.back, held.kinds], ["block", onRoute("names"), IPS])
   const inert = slot(await edit("d-direct", setExit(direct), 5), "Direct for good")

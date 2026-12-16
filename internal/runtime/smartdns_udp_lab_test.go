@@ -382,7 +382,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 	if len(report.Steps) != 0 || !ready(spec, obs, target.Slot.ID) || len(diff(spec, obs)) != 0 {
 		t.Fatalf("steady state: steps %v diff %v", report.Steps, diff(spec, obs))
 	}
-	labCheck(t, FailOpenDNS(t.Context()))
+	labCheck(t, FailOpenDNS(t.Context(), w.dns.options.RunDir))
 	after := l.observe(t, &plan)
 	if !after.bridgeRouting("br20", true) || len(redirects(after)) != 0 {
 		t.Fatal("fail-open disrupted routing or retained DNS interception")

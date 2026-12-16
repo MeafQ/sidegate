@@ -595,6 +595,67 @@ func TestRecordingLANDecisionKeepsFinishedClient(t *testing.T) {
 	})
 }
 
+func TestRecordingRepeatShortLANFlow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		gap  time.Duration
+		raw  bool
+	}{
+		{"same destination", time.Millisecond, false},
+		{"reused decision", time.Millisecond, true},
+		{"merge into finished row", lanDecisionWindow + time.Second, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recordingTest(t, func(t *testing.T, f *recordingRig) {
+				f.view("/start", "{}")
+				m := lanEvent(1, false, 0, 0)
+				m.ClientIP = "192.168.1.10"
+				e := gateway.RecordingEvent{Slot: m.Slot, LAN: true, Network: m.Network, Destination: m.Destination,
+					Protocol: "dns", Route: "home", Rule: "a", OutboundTag: "o.alpha.123"}
+				if tc.raw {
+					m.Destination = "192.0.2.1:53"
+					e.OriginalDestination = m.Destination
+				}
+				f.emit(m)
+				f.emit(e)
+				m.Closed = true
+				f.emit(m)
+				time.Sleep(tc.gap)
+				m.MeterID, m.Closed = 2, false
+				f.emit(m)
+				m.Closed = true
+				f.emit(m)
+				time.Sleep(time.Millisecond)
+				e.Route, e.Rule, e.OutboundTag, e.Protocol = "work", "b", "o.beta.456", "quic"
+				if !tc.raw {
+					e.OriginalDestination = "192.0.2.2:53"
+				}
+				f.emit(e)
+				v := f.view("", "")
+				if len(v.Items) != 1 {
+					t.Fatal(v.Items)
+				}
+				a := v.Items[0]
+				if a.Hits != 2 || *a.OpenFlows != 0 || a.LastExit.Server != "beta" || *a.LastRule != "b" || *a.LastRoute != "work" ||
+					a.Protocol != "quic" || a.OriginalDestination != e.OriginalDestination || a.Destination != e.Destination {
+					t.Fatalf("repeat lost its decision: %+v", a)
+				}
+
+				time.Sleep(time.Millisecond)
+				m.ClientIP, m.MeterID, m.Closed = "192.168.1.20", 3, false
+				f.emit(m)
+				e.Route, e.Rule, e.OutboundTag = "guest", "c", "o.gamma.789"
+				f.emit(e)
+				v = f.view("", "")
+				if len(v.Items) != 2 || v.Items[0].ClientIP != m.ClientIP || v.Items[0].LastExit.Server != "gamma" ||
+					v.Items[1].ClientIP != a.ClientIP || v.Items[1].LastExit.Server != "beta" || *v.Items[1].LastRule != "b" || *v.Items[1].LastRoute != "work" {
+					t.Fatalf("later client changed a finished decision: %+v", v.Items)
+				}
+			})
+		})
+	}
+}
+
 func TestRecordingLANDecisionAfterClose(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
 		f.view("/start", "{}")

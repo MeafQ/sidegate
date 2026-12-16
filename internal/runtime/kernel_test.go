@@ -751,6 +751,50 @@ func TestStaleLinkWithoutWireGuardDoesNotFenceNetwork(t *testing.T) {
 	}
 }
 
+func TestListenerWithoutIPSet(t *testing.T) {
+	fakeLinks(t, nil)
+	k := &kernel{}
+	proxy := lanSlot("proxy", domain.FirstListenerOrdinal, 1080, "")
+	plan := lanPlan(t, 1, []SlotTarget{lanTarget(proxy, domain.Direct())})
+	spec := k.render(plan.kernel(func(SlotTarget) bool { return true }, true))
+	calls := smartDNSTools(t, `case "$*" in
+	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
+	"ip6tables-save -c") echo '`+saveOf(spec, "ip6tables")+`' ;;
+	"ipset list -t") exit 127 ;;
+	esac`)
+	have := k.observe(t.Context(), spec)
+	if _, steps, err := k.converge(t.Context(), spec, have, nil); err != nil || len(steps) != 0 || have.readErr != nil || have.ipsetErr != nil ||
+		!k.ipsetsClean || !strings.Contains(calls(), "ipset list -t") {
+		t.Fatalf("listener: steps=%v err=%v read=%v ipset=%v\n%s", steps, err, have.readErr, have.ipsetErr, calls())
+	}
+}
+
+func TestIPSetInventoryRetriesAfterTransientFailure(t *testing.T) {
+	fakeLinks(t, nil)
+	k := &kernel{}
+	calls := smartDNSTools(t, `case "$*" in
+	"ipset list -t")
+		if [ ! -f "$DNS_LOG.attempt" ]; then
+			touch "$DNS_LOG.attempt"; echo "dump interrupted" >&2; exit 1
+		fi
+		echo "Name: sg4_abcdef012345
+References: 0
+Number of entries: 1" ;;
+	esac`)
+	want := kernelSpec{}
+	have := k.observe(t.Context(), want)
+	if have.readErr != nil || have.ipsetErr == nil || k.ipsetsClean {
+		t.Fatalf("read=%v ipset=%v clean=%t", have.readErr, have.ipsetErr, k.ipsetsClean)
+	}
+	if _, _, err := k.converge(t.Context(), want, have, nil); err == nil || !strings.Contains(err.Error(), "dump interrupted") || k.ipsetsClean {
+		t.Fatalf("empty teardown lost inventory error: %v, clean=%t", err, k.ipsetsClean)
+	}
+	have = k.observe(t.Context(), want)
+	if _, _, err := k.converge(t.Context(), want, have, nil); err != nil || !k.ipsetsClean || !strings.Contains(calls(), "ipset destroy sg4_abcdef012345") {
+		t.Fatalf("retry: %v\n%s", err, calls())
+	}
+}
+
 func TestListenerPlanOnlyRequiresBaseGuards(t *testing.T) {
 	proxy := lanSlot("proxy", domain.FirstListenerOrdinal, 1080, "")
 	forward := lanSlot("forward", domain.FirstListenerOrdinal+1, 8080, "")

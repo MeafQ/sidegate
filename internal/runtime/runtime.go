@@ -691,7 +691,7 @@ func Open(options Options) (*Worker, error) {
 	g := &gates{write: writeLink, rule: writeHostRule}
 	w := &Worker{
 		core:     newXray(options),
-		kernel:   &kernel{gateLock: gateLock(options.RunDir), gates: g},
+		kernel:   &kernel{gateLock: gateLock(options.RunDir), gates: g, transitions: newDNSTransitions(options.RunDir)},
 		lockPath: filepath.Join(options.RunDir, "runtime.lock"),
 		poll:     cmp.Or(options.Poll, defaultPoll),
 		backoff:  backoffs{},

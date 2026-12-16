@@ -222,7 +222,7 @@ with socket.socket() as s:
 		}
 		t.Logf("pinned core readback and outage retained %s", ip)
 	}
-	run("./sidegated", "dns-failopen")
+	run("./sidegated", "dns-failopen", "--run-dir", w.dns.options.RunDir)
 	check(false)
 	queries(false)
 	for _, ref := range []chainRef{natPrerouting, natPrerouting6, filterInput, filterInput6, manglePrerouting} {

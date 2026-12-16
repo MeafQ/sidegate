@@ -9,6 +9,7 @@ import (
 	"math/bits"
 	"net/netip"
 	"os"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -74,10 +75,39 @@ func parseIPSets(out []byte) (ipSetHeaders, error) {
 	return sets, nil
 }
 
+// timeout returns 127 for a missing binary. Some kernels without ip_set
+// reject the protocol query with EINVAL, which alone is ambiguous.
+var ipSetKernelError = regexp.MustCompile(`^ipset v[0-9]+(?:\.[0-9]+)+: Kernel error received: (Protocol not supported|Operation not supported|Invalid argument)$`)
+
+func ipSetUnavailable(err error) bool {
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok {
+		return false
+	}
+	if exit.ExitCode() == 127 {
+		return true
+	}
+	match := ipSetKernelError.FindSubmatch(bytes.TrimSpace(exit.Stderr))
+	if exit.ExitCode() != 1 || match == nil {
+		return false
+	}
+	if string(match[1]) == "Invalid argument" {
+		if _, err := os.Stat("/sys/module"); err != nil {
+			return false
+		}
+		_, err := os.Stat("/sys/module/ip_set")
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return true
+}
+
 func (k *kernel) observeIPSets(ctx context.Context, required bool) (ipSetHeaders, error) {
 	out, err := k.run(ctx, nil, "ipset", "list", "-t")
 	if err != nil {
-		if !required {
+		if !required && ipSetUnavailable(err) {
 			return nil, nil
 		}
 		return nil, err
@@ -204,13 +234,16 @@ func ipSetClients(n dnsNetworks, in domain.Ingress, bridge BridgeBinding, matche
 		if _, ok := matcher.Match(o.DstIP); !ok {
 			return false
 		}
-		return slices.ContainsFunc(sources, func(p netip.Prefix) bool { return p.Contains(o.SrcIP) })
+		return slices.ContainsFunc(sources, func(p netip.Prefix) bool { return p.Contains(o.SrcIP) }) &&
+			(in.Allow == "" || !n.connectedLAN(o.SrcIP, bridge.Bridge))
 	}
 }
 
+type removeConntrack func(uint8, netdiag.ConntrackMatcher) (int, error)
+
 // Wait for all three tables to reference the new set. A failed netlink
 // sweep stays due even if the next reconciliation has no writes.
-func (d *smartRuntime) flushIPv4(have kernelObs, remove func(uint8, netdiag.ConntrackMatcher) (int, error)) error {
+func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 	var pending []*smartBinding
 	for _, b := range d.bound {
 		name := ipSetName(b.ipMatcher)
@@ -331,7 +364,7 @@ func (d *smartRuntime) flushQUIC(have kernelObs) error {
 	return nil
 }
 
-func (d *smartRuntime) flushIPv6(have kernelObs) error {
+func (d *smartRuntime) flushIPv6(have kernelObs, remove removeConntrack) error {
 	var prefixes []netip.Prefix
 	var bridges []string
 	for bridge, addrs := range have.addrs {
@@ -347,9 +380,10 @@ func (d *smartRuntime) flushIPv6(have kernelObs) error {
 	}
 	if len(prefixes) > 0 {
 		n := dnsClients(have.addrs)
-		_, err := netdiag.DeleteConntrack(netdiag.AFInet6, func(e netdiag.ConntrackEntry) bool {
-			src := e.Orig.SrcIP
-			return !src.IsLinkLocalUnicast() && !n.local[src] && slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(src) })
+		_, err := remove(netdiag.AFInet6, func(e netdiag.ConntrackEntry) bool {
+			src, dst := e.Orig.SrcIP, e.Orig.DstIP
+			return wan6Prefix.Contains(dst) && !n.local[dst] && !n.connectedLAN(dst, "") &&
+				!src.IsLinkLocalUnicast() && !n.local[src] && slices.ContainsFunc(prefixes, func(p netip.Prefix) bool { return p.Contains(src) })
 		})
 		if err != nil {
 			return fmt.Errorf("Smart DNS IPv6 conntrack: %w", err)
@@ -390,5 +424,5 @@ func (d *smartRuntime) flushIPs(have kernelObs) error {
 		return have.readErr
 	}
 	d.observeScopes(have)
-	return errors.Join(d.flushIPv4(have, netdiag.DeleteConntrack), d.flushQUIC(have), d.flushIPv6(have))
+	return errors.Join(d.flushIPv4(have, netdiag.DeleteConntrack), d.flushQUIC(have), d.flushIPv6(have, netdiag.DeleteConntrack))
 }

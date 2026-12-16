@@ -2,7 +2,7 @@
 // proxy exit.
 //
 //	sidegated serve        what sidegated.service runs
-//	sidegated dns-failopen              the daemon unit's ExecStopPost restores native DNS
+//	sidegated dns-failopen --run-dir DIR the daemon unit's ExecStopPost restores native DNS
 //	sidegated close-gates --run-dir DIR  the core unit's ExecStopPost; downs our pxa links and the host's rule
 //	sidegate  status       what is installed, then GET /api/state over the daemon socket
 //	sidegate               interactive recovery over the local daemon socket
@@ -92,7 +92,8 @@ func main() {
 	case "serve":
 		run = func() error { return serve(ctx, *dataDir) }
 	case "dns-failopen":
-		run = func() error { return gateway.FailOpenDNS(ctx) }
+		runDir := flags.String("run-dir", "", "runtime directory for pending DNS cleanup")
+		run = func() error { return gateway.FailOpenDNS(ctx, *runDir) }
 	case "close-gates":
 		runDir := flags.String("run-dir", "", "the runtime's run dir, which holds the gate lock close-gates waits on")
 		run = func() error { return closeGates(ctx, *runDir) }
@@ -327,6 +328,9 @@ func printStatus(out io.Writer, view daemon.View) {
 			applied = kind
 		}
 		fmt.Fprintf(out, "slot %s %q %s %s applied=%s ", s.ID, s.Name, s.Status, s.Runtime.Phase, applied)
+		if unsupported(s) {
+			fmt.Fprint(out, "unsupported ")
+		}
 		if s.SmartDNS != nil || len(s.Endpoints) != 0 {
 			var names, faults []string
 			add := func(name, code string) {

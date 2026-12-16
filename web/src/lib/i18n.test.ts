@@ -34,6 +34,13 @@ describe("i18n catalogs", () => {
     }
   })
 
+  test("shared route hints apply across connection types and transports", () => {
+    for (const catalog of [en, ru]) {
+      assert.doesNotMatch(catalog["route.earlierDomain"], /\bTCP\b/i)
+      assert.doesNotMatch(catalog["route.everythingElseAbout"], /\bTCP\b/i)
+    }
+  })
+
   test("defaults to English in Node and notifies listeners on locale changes", () => {
     assert.equal(getLocale(), "en")
     let calls = 0

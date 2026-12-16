@@ -592,7 +592,8 @@ func TestSmartDNSFailOpenAfterLockTimeout(t *testing.T) {
 COMMIT' ;;
 	iptables-restore) cat >>"$DNS_LOG" ;;
 	esac`)
-	err = failOpenAfterLock(t.Context(), path, time.Millisecond)
+	k := kernel{transitions: newDNSTransitions(t.TempDir())}
+	err = k.failOpenAfterLock(t.Context(), path, time.Millisecond)
 	if err == nil || !strings.Contains(err.Error(), "still held") ||
 		!strings.Contains(calls(), "iptables-restore -w 5 --noflush\n*nat\n-D"+nat[2:]+"\nCOMMIT") {
 		t.Fatalf("lock timeout should be reported alongside a deletion attempt: %v\n%s", err, calls())
@@ -1384,5 +1385,91 @@ func TestSmartDNSFailedIPv4FlushGatesBridgeUntilRetry(t *testing.T) {
 	}
 	if s, code := w.smartStatus(plan.slots[0], have); code != "" || !s.DNSReady {
 		t.Fatalf("after retry: %s %+v", code, s)
+	}
+}
+
+func TestSmartDNSFailOpenResumesCleanup(t *testing.T) {
+	v4 := dnsTarget{bridge: "br20", proto: "udp", dst: netip.MustParseAddr("192.168.20.1"), src: netip.MustParsePrefix("192.168.20.2/32"), port: 53110}
+	v6 := dnsTarget{bridge: "br20", proto: "tcp", port: 53110}
+	nat4, _ := v4.rules()
+	nat6, _ := v6.rules()
+	orig := netdiag.ConntrackTuple{SrcIP: v4.src.Addr(), SrcPort: 40000, DstIP: v4.dst, DstPort: 53, Proto: syscall.IPPROTO_UDP}
+	reply := netdiag.ConntrackTuple{SrcIP: v4.dst, SrcPort: v4.port, DstIP: orig.SrcIP, DstPort: orig.SrcPort, Proto: orig.Proto}
+	old := interfaceAddrs
+	interfaceAddrs = func() (map[string][]netip.Prefix, error) {
+		return map[string][]netip.Prefix{"br20": {netip.MustParsePrefix("192.168.20.1/24"), netip.MustParsePrefix("fd20::1/64")}}, nil
+	}
+	t.Cleanup(func() { interfaceAddrs = old })
+
+	for _, retry := range []string{"backoff", "hook", "worker", "teardown"} {
+		t.Run(retry, func(t *testing.T) {
+			dir := t.TempDir()
+			lock := filepath.Join(dir, "xtables.lock")
+			fakeLinks(t, nil)
+			calls := smartDNSTools(t, `case "$1" in
+			iptables-save|ip6tables-save)
+				[ ! -f "$DNS_LOG.$1" ] || exit 0
+				echo '*nat
+:sidegate-prerouting - [0:0]
+-A PREROUTING -j sidegate-prerouting'
+				if [ "$1" = iptables-save ]; then echo '`+nat4+`'; else echo '`+nat6+`'; fi
+				echo COMMIT ;;
+			iptables-restore|ip6tables-restore) cat >>"$DNS_LOG"; touch "$DNS_LOG.${1%-restore}-save" ;;
+			systemctl) echo ActiveState=inactive ;;
+			esac`)
+			failed := errors.New("interrupted dump")
+			attempts, done6 := 0, 0
+			remove := func(family uint8, match netdiag.ConntrackMatcher) (int, error) {
+				if family == netdiag.AFInet6 {
+					done6++
+					return 0, nil
+				}
+				if !match(netdiag.ConntrackEntry{Orig: orig, Reply: reply}) {
+					t.Fatal("lost stale DNS mapping")
+				}
+				attempts++
+				if attempts == 1 || retry != "backoff" && attempts <= 3 {
+					return 0, failed
+				}
+				return 1, nil
+			}
+			hook := func() error {
+				k := kernel{transitions: newDNSTransitions(dir)}
+				k.transitions.remove = remove
+				return k.failOpenAfterLock(t.Context(), lock, time.Second)
+			}
+			path := newDNSTransitions(dir).path
+			err := hook()
+			if retry == "backoff" {
+				if err != nil || attempts != 2 {
+					t.Fatalf("backoff: attempts=%d err=%v", attempts, err)
+				}
+			} else {
+				if !errors.Is(err, failed) || attempts != 3 {
+					t.Fatalf("first hook: attempts=%d err=%v\n%s", attempts, err, calls())
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != nat4+"\n" {
+					t.Fatalf("pending targets: %q, %v", data, err)
+				}
+				if retry == "hook" {
+					err = hook()
+				} else {
+					w, openErr := Open(Options{RunDir: dir, DataDir: t.TempDir(), Teardown: retry == "teardown"})
+					if openErr != nil {
+						t.Fatal(openErr)
+					}
+					w.kernel.transitions.remove = remove
+					plan := &Plan{}
+					w.gates.take(plan)
+					_, err = w.pass(t.Context(), plan)
+				}
+				if err != nil || attempts != 4 {
+					t.Fatalf("retry: attempts=%d err=%v\n%s", attempts, err, calls())
+				}
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || done6 != 1 || strings.Count(calls(), "-restore ") != 2 {
+				t.Fatalf("cleanup file=%v IPv6 sweeps=%d\n%s", err, done6, calls())
+			}
+		})
 	}
 }

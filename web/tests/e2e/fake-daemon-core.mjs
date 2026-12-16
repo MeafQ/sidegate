@@ -1023,6 +1023,7 @@ const DNS_PROBE_RESULT = /^api\/slots\/([^/]+)\/dns-probe\/([^/]+)$/
 const isUnkeyed = (rel) => UNKEYED.includes(rel) || CLOSE_FLOWS.test(rel) || DNS_PROBE.test(rel)
 /** Go's dnsProbeTTL. */
 const DNS_PROBE_MS = 2 * 60_000
+const DNS_PROBE_LIMIT = 64
 
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
 const TRIAL_CONFLICT = { status: 409, kind: "conflict", reason: "trialConflict", message: "A trial is running: keep it or revert it first." }
@@ -1792,6 +1793,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
   /** An event with no command behind it, which leaves the view's revision. */
   const announce = (kind, ids = {}) => {
+    // Like smartDNSProbes.track, retire checks at publication, even if a bridge rejoins before the next poll.
+    const active = new Map()
+    for (const [nonce, probe] of s.dnsProbes) {
+      const slot = s.slots.get(probe.slot)
+      if (!active.has(probe.slot)) active.set(probe.slot, slot && isSmartDns(slot.ingress) && smartDnsKinds(slot.exit).dnsEnabled)
+      if (!active.get(probe.slot) || slot.createdAt !== probe.createdAt || probe.bridges.some((bridge) => !slot.ingress.interfaces.includes(bridge))) s.dnsProbes.delete(nonce)
+    }
     const event = { id: String(++s.cursor), at: now(), revision: s.revision, kind, slot: ids.slot ?? null, source: ids.source ?? null, resync: false }
     for (const res of sse) res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)
   }
@@ -2068,13 +2076,18 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const { dnsReady, contentFiltering, ipv4Packets, ipv6Packets } = slot.smartDns
       if (probeStart) {
         const nonce = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("")
-        const probe = { slot: id, nonce, hostname: `${nonce}.check.sidegate.internal`, bridges: slot.ingress.interfaces, expiresAt: new Date(clockNow() + DNS_PROBE_MS).toISOString() }
+        const now = clockNow()
+        for (const [key, probe] of s.dnsProbes) {
+          if (Date.parse(probe.expiresAt) <= now) s.dnsProbes.delete(key)
+        }
+        if (s.dnsProbes.size >= DNS_PROBE_LIMIT) s.dnsProbes.delete(s.dnsProbes.keys().next().value)
+        const probe = { slot: id, createdAt: slot.createdAt, nonce, hostname: `${nonce}.check.sidegate.internal`, bridges: slot.ingress.interfaces, expiresAt: new Date(now + DNS_PROBE_MS).toISOString() }
         s.dnsProbes.set(nonce, probe)
         return json(200, { nonce, hostname: probe.hostname, bridges: probe.bridges, expiresAt: probe.expiresAt }, { "Cache-Control": "no-store" })
       }
       const nonce = decodeURIComponent(probeRead[2])
       const probe = s.dnsProbes.get(nonce)
-      if (!probe || probe.slot !== id || probe.bridges.some((bridge) => !slot.ingress.interfaces.includes(bridge)) || clockNow() >= Date.parse(probe.expiresAt)) return fail({ status: 404, kind: "notFound", reason: "noRoute", message: "That DNS probe is unknown or expired." })
+      if (!probe || probe.slot !== id || clockNow() >= Date.parse(probe.expiresAt)) return fail({ status: 404, kind: "notFound", reason: "noRoute", message: "That DNS probe is unknown or expired." })
       const at = new Date(clockNow()).toISOString()
       for (const [family, hears] of [["ipv4", "dnsReady"], ["ipv6", "ipv6Redirect"]]) {
         const hit = s.dnsHits[family]
