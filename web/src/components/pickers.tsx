@@ -21,6 +21,7 @@ import { Command, CommandItem, CommandList } from "@/components/ui/command"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Spinner } from "@/components/ui/spinner"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { ReadFailed, type FailedRead } from "@/components/page"
 import { SearchField } from "@/components/search-field"
 import { fingerPointer } from "@/lib/focus"
 import { t } from "@/lib/i18n"
@@ -335,6 +336,21 @@ export function PickerContent({ floor, align = "start", children }: { floor: key
     </PopoverContent>
   )
 }
+
+/** The read of a menu's list that failed, under its search and outside the list, so cmdk's highlight, filter and groups never
+ * meet it: the reason and Retry on one line, whatever the search holds. Retry has the menu's keys (`Menu`), which it gives back
+ * once its read is out or the read lands and it goes. Named for what it lists, as a dialog's failed row stands in its named
+ * section. */
+export function FailedList({ what, read: failed }: ListFailure) {
+  return (
+    <div role="group" aria-label={what} className="flex min-h-9 items-center px-3.5 pt-1">
+      <ReadFailed {...failed} place="row" />
+    </div>
+  )
+}
+
+/** The failed read of what a menu lists, and the name of what that is. */
+type ListFailure = { what: string; read: FailedRead }
 
 /** A picker's list: a band over the search, the search, the failed read of what it lists, the list, and a line under it. The list
  * alone gives way to a short screen, so the rest stays whole however the footer wraps. `label` is what it lists, which names the

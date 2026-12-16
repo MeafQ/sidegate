@@ -5,6 +5,7 @@
 // see `unifiLogin`.
 import { hostname, inlineBytes, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { above, parseRelease } from "../../shared/version.ts"
+import CLIENTS from "../wire/UniFiClientsView.json" with { type: "json" }
 import LIMITS from "../wire/limits.json" with { type: "json" }
 import ACME_FEED from "../../../internal/catalogue/testdata/acme-shape.json" with { type: "json" }
 import { checkKey, KEY_REUSED, rememberAnswer } from "./idempotency.mjs"
@@ -1062,6 +1063,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       vpnClients: noVpnClients,
       hostname: "gateway",
       unifiTrouble: null,
+      unifiClients: CLIENTS.clients,
       /** When UniFi last answered the key, or null since a start until it does. */
       unifiAcceptedAt: new Date(wall() - 60e3).toISOString(),
       /** How UniFi answers a try of a key: null takes it, `keyRefused` or `notAnswering` refuses it. */
@@ -1887,6 +1889,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     if (GET && rel === "api/switches") return json(200, s.switches)
     if (GET && rel === "api/replaced") return json(200, s.replaced)
+    if (GET && rel === "api/unifi/clients") {
+      if (s.unifiTrouble === "noKey") return fail({ ...NO_KEY, message: "Add a UniFi Network API key in Settings." })
+      if (s.unifiTrouble === "keyRefused") return fail({ status: 422, kind: "validation", reason: "keyRefused", message: "UniFi refused that key." })
+      if (s.unifiTrouble === "notAnswering") return fail({ status: 503, kind: "unavailable", reason: "notAnswering", message: "UniFi didn't answer. Try again." })
+      return json(200, { clients: s.unifiClients })
+    }
     if (GET && rel === "api/settings") return json(200, s.settings)
     if (GET && rel === "api/activity/recording") {
       const at = clockNow()

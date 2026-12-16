@@ -740,6 +740,40 @@ describe("Network routing", () => {
     } finally { await close() }
   })
 
+  test("the client picker adds a fixed IP and a sibling subnet without changing IPv6 warnings", async () => {
+    seedOne({ at: [DEFAULT, IOT], allow: ["192.168.1.14/32"] })
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page)
+      const allow = allowOf(dialog)
+      const trigger = dialog.getByRole("combobox", { name: "Pick client" })
+      await until(() => requests("GET", "api/unifi/clients").length === 1, "the dialog reads UniFi before the first pick")
+      assert.equal(await allow.inputValue(), "192.168.1.14")
+      await trigger.click()
+      const menu = opened(page)
+      const laptop = menu.getByRole("option", { name: /MacBook Pro/ })
+      assert.equal(await laptop.getAttribute("aria-checked"), "true")
+      assert.equal(await menu.getByRole("option", { name: /iPhone/ }).getAttribute("aria-disabled"), "true")
+      await menu.getByText("Set a Fixed IP in UniFi").waitFor()
+      await laptop.click()
+      assert.equal(await allow.inputValue(), "")
+      await menu.getByRole("option", { name: /NAS.*Offline/ }).click()
+      const network = menu.getByRole("option", { name: /IoT.*10\.0\.10\.0\/24/ })
+      await network.click()
+      assert.equal(await allow.inputValue(), "192.168.1.20/32\n10.0.10.0/24")
+      await network.click()
+      assert.equal(await allow.inputValue(), "192.168.1.20/32")
+      await network.click()
+      await page.keyboard.press("Escape")
+      await menu.waitFor({ state: "detached" })
+      await dialog.locator("[data-slot=ipv6-allow-note]").waitFor()
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      await dialog.waitFor({ state: "hidden" })
+      assert.deepEqual(daemon.slot("dns").ingress.allow, ["10.0.10.0/24", "192.168.1.20/32"])
+      assert.equal(requests("GET", "api/unifi/clients").length, 1)
+    } finally { await close() }
+  })
+
   test("one takes several networks at once, including allowed clients with bare IPv4 addresses", async () => {
     seed()
     const { page, close } = await open("")

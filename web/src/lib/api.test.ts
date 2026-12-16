@@ -5,6 +5,7 @@ import type { ApiTransport, FeedEvents } from "./transport.ts"
 import type { Answer, Write } from "./write.ts"
 
 type Transport = {
+  api: { unifiClients: (signal: AbortSignal) => Promise<unknown> }
   attempt: (write: Write<unknown>, answer: z.ZodType<unknown>, heal: boolean, signal: AbortSignal) => Promise<Answer>
   session: () => Promise<void>
   read: <T>(schema: z.ZodType<T>, path: string) => Promise<T>
@@ -49,6 +50,20 @@ const html = (status: number) => () => Promise.resolve(new Response("<h1>no</h1>
 const tick: Write<unknown> = { key: "k1", method: "PUT", path: "model/boxes/l-ams", bytes: '{"ticked":true}', precondition: null, made: null, pressed: { ticked: true }, edits: new Map() }
 const Ticked = z.strictObject({ ticked: z.boolean() })
 const once = (write: Write<unknown> = tick, heal = false) => transport.attempt(write, Ticked, heal, new AbortController().signal)
+
+test("the client picker sends one cancellable GET and leaves the session alone", async () => {
+  const controller = new AbortController()
+  answer = (_request, signal) => new Promise((_resolve, reject) => {
+    assert.ok(signal)
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+  })
+  const pending = transport.api.unifiClients(controller.signal)
+  controller.abort()
+  await assert.rejects(pending)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].method, "GET")
+  assert.ok(sent[0].url.endsWith("api/unifi/clients"))
+})
 
 describe("one attempt of a write, parsed into an Answer", () => {
   const cases: [string, () => Promise<Response>, Answer][] = [

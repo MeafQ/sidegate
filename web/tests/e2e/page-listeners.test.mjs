@@ -588,6 +588,73 @@ const seedSlots = (...slots) => {
 }
 
 describe("a listener on several networks", () => {
+  test("the client picker filters the same inventory again as networks change and keeps manual entries", async () => {
+    seedSlots(stored("desk", "Desk", { ...PROXY, username: "" }))
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "Desk")
+      const trigger = dialog.getByRole("combobox", { name: "Pick client" })
+      const manual = "192.168.1.99, 192.168.1.98\n192.168.1.0/25"
+      const allow = dialog.getByLabel("Allowed from", { exact: true })
+      await allow.fill(manual)
+      const menu = opened(page)
+      await trigger.click()
+      await menu.getByRole("option", { name: /MacBook/ }).waitFor()
+      assert.equal(await menu.getByRole("option", { name: /Hall camera/ }).count(), 0)
+      await page.keyboard.press("Escape")
+      await networksOf(dialog).click()
+      await page.getByRole("option", { name: /IoT/ }).click()
+      await page.keyboard.press("Escape")
+      await trigger.click()
+      await menu.locator("[cmdk-input]").fill("camera")
+      await menu.getByRole("option", { name: /Hall camera/ }).click()
+      assert.equal(await allow.inputValue(), manual + "\n192.168.20.8/32")
+      await page.keyboard.press("Escape")
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      await dialog.waitFor({ state: "hidden" })
+      assert.equal(requests("GET", "api/unifi/clients").length, 1)
+      assert.deepEqual(JSON.parse(edits("desk")[0].body).ingress.allow, ["192.168.1.99/32", "192.168.1.98/32", "192.168.1.0/25", "192.168.20.8/32"])
+    } finally { await close() }
+  })
+
+  test("the client picker retries inside a forward while manual changes save even if UniFi fails", async () => {
+    seedListeners()
+    daemon.set({ readFails: { "api/unifi/clients": 2 } })
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "NAS SSH")
+      await dialog.getByRole("combobox", { name: "Pick client" }).click()
+      const retry = opened(page).getByRole("button", { name: "Retry" })
+      await retry.click()
+      await until(() => requests("GET", "api/unifi/clients").length === 2, "retry asks again")
+      await retry.waitFor()
+      await page.keyboard.press("Escape")
+      await dialog.getByLabel("Allowed from").fill("192.168.1.42")
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      await dialog.waitFor({ state: "hidden" })
+      assert.deepEqual(daemon.slot("nas").ingress.allow, ["192.168.1.42/32"])
+      const reopened = await settingsOf(page, "NAS SSH")
+      await reopened.getByRole("combobox", { name: "Pick client" }).click()
+      await opened(page).getByRole("option", { name: /MacBook/ }).waitFor()
+      assert.equal(requests("GET", "api/unifi/clients").length, 3)
+    } finally { await close() }
+  })
+
+  test("without a key the client picker makes no request and the textarea still saves", async () => {
+    seedListeners()
+    daemon.set({ unifiTrouble: "noKey" })
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "Laptop proxy")
+      assert.equal(await dialog.getByRole("combobox", { name: "Pick client" }).count(), 0)
+      await dialog.getByLabel("Allowed from").fill("192.168.1.44")
+      await dialog.getByRole("button", { name: "Save", exact: true }).click()
+      await dialog.waitFor({ state: "hidden" })
+      assert.deepEqual(daemon.slot("socks").ingress.allow, ["192.168.1.44/32"])
+      assert.equal(requests("GET", "api/unifi/clients").length, 0)
+    } finally { await close() }
+  })
+
   test("Select all ticks every network there is now, Clear none, and the port and the hint follow", async () => {
     seedSlots(stored("other", "Guest proxy", { ...PROXY, username: "", interfaces: ["br30"] }))
     const { page, close } = await open("")

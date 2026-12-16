@@ -219,6 +219,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.read("api/session", w.session)
 	api.read("api/state", func(*http.Request) (any, *Answer) { return a.pageSnapshot(), nil })
 	api.read("api/servers", w.servers)
+	api.read("api/unifi/clients", w.unifiClients)
 	api.read("api/analytics", w.analytics)
 	api.read("api/analytics/sources", w.sourceAnalytics)
 	api.read("api/switches", w.switches)
@@ -873,6 +874,22 @@ func (w *web) probe() http.Handler {
 		}
 		return &Answer{Status: http.StatusOK, Body: encoded}
 	})
+}
+
+// The picker reads UniFi directly. Saving or enforcing an allow list needs no lookup.
+func (w *web) unifiClients(r *http.Request) (any, *Answer) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	clients, err := w.app.control.key.clients(ctx)
+	switch {
+	case errors.Is(err, errNoUniFiKey):
+		return nil, webRefusal(http.StatusConflict, "conflict", RefusedNoKey, "Add a UniFi Network API key in Settings.")
+	case refused(err):
+		return nil, webRefusal(http.StatusUnprocessableEntity, "validation", RefusedKeyRefused, "UniFi refused that key.")
+	case err != nil:
+		return nil, webRefusal(http.StatusServiceUnavailable, "unavailable", RefusedNotAnswering, "UniFi didn't answer. Try again.")
+	}
+	return unifiClientsView(clients), nil
 }
 
 // maxKeyBody holds { "key": ... } around the longest key install takes.

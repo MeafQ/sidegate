@@ -101,6 +101,7 @@ func wireSamples(t *testing.T) map[string]any {
 	r := wireRig(t)
 	view := r.app.Snapshot()
 	samples := map[string]any{"View.board": view}
+	samples["UniFiClientsView"] = unifiClientsView(sampleClients())
 	limited := newRig(t, t.TempDir())
 	limited.putSlot("vpn", exitIntent(t, "Office", domain.DirectExit()))
 	caps := restrictedCapabilities()

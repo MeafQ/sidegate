@@ -4,8 +4,8 @@
  * Slots: [Name][Exit] on a new one; [Networks]; [Allowed clients]; a stored one's Live status [status · Verify][warnings 0..n]
  * [IPv4 DNS][IPv6 DNS], or what it takes where it leaves DNS alone, then [a row to each network] where it is on several; a new one's
  * limits; the Save's no answer; [Cancel][Create | Save].
- * Variant predicate: a bridge takes one Network routing, so a bridge another holds can't be chosen. Allowed clients are of one network:
- * on several the field gives way to a line that says so, unless it holds words, which it keeps and refuses. A check is of what is
+ * Variant predicate: a bridge takes one Network routing, so a bridge another holds can't be chosen. One allow list covers
+ * all selected bridges. A check is of what is
  * stored, so it waits while the draft holds an edit. On several networks their rows say the connection count and the last check of each, so the
  * two families stand only for a check made here.
  * Worst-case fit: the fields and the two checks pair up where the dialog has room, one under another on a phone. */
@@ -137,7 +137,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
           )}
           <NetworksField id={`${f}-networks`} host={view.host.interfaces} stored={stored} value={d.interfaces} error={networksError} busy={out} onChange={pickNetworks}
             taken={(bridge) => { const holder = bridgeHolder(view.slots, bridge, slot?.id); return holder ? t("smartDns.bridgeTaken", { name: holder.name }) : null }} />
-          <AllowField id={`${f}-allow`} label={t("smartDns.allow")} value={d.allow} error={allowError} about={allowAbout}
+          <AllowField bridges={chosen} hasKey={view.unifiTrouble !== "noKey"} id={`${f}-allow`} label={t("smartDns.allow")} value={d.allow} error={allowError} about={allowAbout}
             placeholder={chosen[0]?.prefixes[0] ?? "192.168.1.0/24"} busy={out} onChange={(allow) => form.edit({ allow })} />
           {passesIpv6 && ipv6 && typed && <ToneNote tone="warn" data-slot="ipv6-allow-note"><span>{t("smartDns.note.ipv6Allow")}</span></ToneNote>}
         </FieldGroup>

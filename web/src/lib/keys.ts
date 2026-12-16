@@ -9,6 +9,7 @@ export const keys = {
   refreshes: (id: SourceId) => ["refreshes", id],
   anyRefreshes: ["refreshes"],
   settings: ["settings"],
+  unifiClients: ["unifiClients"],
   session: ["session"],
   update: ["update"],
   resources: ["resources"],

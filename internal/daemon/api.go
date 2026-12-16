@@ -761,6 +761,25 @@ type UniFiView struct {
 	AcceptedAt *time.Time `json:"acceptedAt"`
 }
 
+type UniFiClientDTO struct {
+	IP      string `json:"ip"`
+	Name    string `json:"name"`
+	FixedIP bool   `json:"fixedIP"`
+	Online  bool   `json:"online"`
+}
+
+type UniFiClientsView struct {
+	Clients []UniFiClientDTO `json:"clients"`
+}
+
+func unifiClientsView(clients []unifi.ClientInfo) UniFiClientsView {
+	view := UniFiClientsView{Clients: make([]UniFiClientDTO, len(clients))}
+	for i, c := range clients {
+		view.Clients[i] = UniFiClientDTO{IP: c.IP.String(), Name: c.Name, FixedIP: c.FixedIP, Online: c.Online}
+	}
+	return view
+}
+
 // UniFiTrouble is what keeps UniFi from making or changing any VPN Client: the daemon has no API key, UniFi refused it, or
 // UniFi's Network Application didn't answer the last pass. Slots keep serving through each. Null in the view when none.
 type UniFiTrouble string

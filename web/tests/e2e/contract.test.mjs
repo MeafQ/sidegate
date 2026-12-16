@@ -7,7 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
-import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, SwitchEvent, UniFiClientsView, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
@@ -1862,6 +1862,21 @@ contract("a saved slot the host can't run stays, closed, and takes a rename, a d
     }
     await step(write("api/slots/gateway", "un-gw-off", { body: { enabled: false }, headers: at(1) }), { status: 200, schema: GatewayView })
   })
+})
+
+contract("LAN client inventory uses the current API key and leaves saved settings alone", async (step) => {
+  const request = { path: "api/unifi/clients" }
+  const { fake, real } = await step(request, { status: 200, schema: UniFiClientsView })
+  assert.deepEqual(real.json, fake.json)
+  assert.ok(real.json.clients.some((c) => c.fixedIP && !c.online))
+  assert.ok(real.json.clients.some((c) => !c.fixedIP && c.online))
+  for (const d of Object.values(daemons)) d.set({ unifiTrouble: "noKey" })
+  const missing = await step(request, { status: 409, kind: "conflict" })
+  assert.equal(missing.real.json.reason, "noKey")
+  await step(write("api/unifi/key", "new-network-key", { body: { key: "test-key" } }), { status: 200 })
+  daemons.fake.set({ unifiClients: [] }) // The Network Application accepting the new key has no devices.
+  const empty = await step(request, { status: 200, schema: UniFiClientsView })
+  for (const response of Object.values(empty)) assert.deepEqual(response.json, { clients: [] })
 })
 
 contract("both daemons refuse a new VPN Client while UniFi has no key, and still allow Network", async (step) => {

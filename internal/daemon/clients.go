@@ -65,9 +65,9 @@ func startSyncer(b *Bootstrap, accepted uint64) unifi.Syncer {
 
 // unifiKey is the key the controller reaches UniFi with and what UniFi last said of it: no key, a key
 // no pass has answered since the start, a key whose last pass or save worked, or a key UniFi refused or
-// didn't answer. Only the controller updates it. The recorder borrows the current client.
+// didn't answer. Only the controller updates it. The recorder and client picker borrow the current client.
 type unifiKey struct {
-	mu       sync.Mutex   // Protects syncer across a key change and a recorder refresh.
+	mu       sync.Mutex   // Protects syncer across key changes and concurrent reads.
 	syncer   unifi.Syncer // Nil: no key.
 	trouble  UniFiTrouble // Empty once a pass, or the try before a save, worked.
 	answered time.Time    // When UniFi last answered the key: zero since the start until it does.
@@ -89,6 +89,24 @@ func (k *unifiKey) clientNames(ctx context.Context) (map[netip.Addr]string, erro
 		return nil, nil
 	}
 	return reader.ClientNames(ctx)
+}
+
+var errNoUniFiKey = errors.New("no UniFi Network API key")
+
+type clientReader interface {
+	Clients(context.Context) ([]unifi.ClientInfo, error)
+}
+
+func (k *unifiKey) clients(ctx context.Context) ([]unifi.ClientInfo, error) {
+	syncer := k.current()
+	if syncer == nil {
+		return nil, errNoUniFiKey
+	}
+	reader, ok := syncer.(clientReader)
+	if !ok {
+		return nil, errors.ErrUnsupported
+	}
+	return reader.Clients(ctx)
 }
 
 // saved is a key the page's handler just found UniFi answer.

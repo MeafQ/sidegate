@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import { describe, test } from "node:test"
 import { groupView, homeLibrary, library, server, slotView, source } from "./fake-daemon.mjs"
-import { daemon, open, rowOf, servePage, until } from "./page-harness.mjs"
+import { daemon, open, opened, rowOf, servePage, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -21,6 +21,20 @@ function seedFull() {
 }
 
 describe("EN/RU localization and header polish", () => {
+  test("the client picker explains dynamic IPs in Russian", async () => {
+    const { page, close } = await open("", { locale: "ru-RU" })
+    try {
+      await page.getByRole("button", { name: "Добавить подключение" }).click()
+      await page.getByRole("menuitem", { name: /Прокси/ }).click()
+      await page.getByRole("combobox", { name: "Выбрать клиент" }).click()
+      for (const text of ["Вся сеть", "Клиенты со статическим IP", "Не в сети", "Клиенты с динамическим IP", "Назначьте статический IP в UniFi"]) {
+        await opened(page).getByText(text).first().waitFor()
+      }
+      await opened(page).getByRole("option", { name: /NAS/ }).click()
+      assert.equal(await page.getByLabel("Разрешено с", { exact: true }).inputValue(), "192.168.1.20/32")
+    } finally { await close() }
+  })
+
   test("the language dropdown switches EN -> RU -> EN live, updates html lang, and persists across reload", async () => {
     seedFull()
     const { page, close } = await open("servers")

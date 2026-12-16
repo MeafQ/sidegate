@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
-import { daemon, open, servePage, until } from "./page-harness.mjs"
+import { daemon, open, opened, servePage, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -75,6 +75,25 @@ const footLayout = (page) => page.locator("[data-slot=table-foot]").evaluate((fo
 const LARGE = [["ru-RU", 320, "dark"], ["ru-RU", 360, "light"], ["en-US", 320, "light"], ["en-US", 360, "dark"]]
 
 describe("enlarged text on a phone", () => {
+  for (const [locale, label] of [["ru-RU", "Выбрать клиент"], ["en-US", "Pick client"]]) {
+    test(`the client picker wraps names and subnets at 320px and 150%, ${locale}`, async () => {
+      const { page, close } = await openAt("", { width: 320, scale: 150, locale })
+      try {
+        daemon.set({ unifiClients: [
+          { ip: "192.168.1.254", name: "Desk".repeat(40), online: false, fixedIP: true },
+          { ip: "192.168.20.254", name: "Телефон", online: true, fixedIP: false },
+        ] })
+        await page.locator("[data-slot=smartdns-settings]").click()
+        const trigger = page.getByRole("combobox", { name: label, exact: true })
+        await trigger.tap()
+        await opened(page).getByRole("option", { name: /Телефон/ }).waitFor()
+        assert.ok(await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+        const clipped = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[cmdk-item], [cmdk-group-heading], [cmdk-list]")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
+        assert.deepEqual(clipped, [])
+      } finally { await close() }
+    })
+  }
+
   for (const [locale, width, scale] of [["ru-RU", 320, 150], ["en-US", 320, 125], ["ru-RU", 390, 150]]) {
     test(`route exits and their readings remain separate at ${width}px, ${scale}%, ${locale}`, async () => {
       const { page, close } = await openAt("routes/home", { width, scale, locale })

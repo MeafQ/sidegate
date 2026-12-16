@@ -83,7 +83,7 @@ const ForwardIngress = z.strictObject({
   kind: z.literal("forward"), interfaces: Bridges, port: Port, allow: Allow, target: z.string().min(1), targetPort: Port, network: ForwardNetwork,
 })
 /** Network routing on LAN bridges: their devices' traffic to the domains and IPv4 networks the slot's route matches takes
- * its exits. Sidegate assigns its ports. `allow` [] takes every client, and names some only on a single bridge. */
+ * its exits. Sidegate assigns its ports. `allow` [] takes every client, and a nonempty list applies across the selected bridges. */
 const SmartDnsIngress = z.strictObject({ kind: z.literal("smartDns"), interfaces: Bridges, allow: Allow })
 /** Where a slot's traffic comes in: a UniFi VPN Client, the gateway's own services (the slot at id `gateway`), a listener on LAN
  * bridges, or Network routing on them. */
@@ -222,6 +222,11 @@ export const SlotUnifi = z.strictObject({
   trouble: ClientTrouble.nullable(),
 })
 export type SlotUnifi = z.infer<typeof SlotUnifi>
+
+export const UniFiClient = z.strictObject({ ip: z.ipv4(), name: z.string(), fixedIP: z.boolean(), online: z.boolean() })
+export type UniFiClient = z.infer<typeof UniFiClient>
+export const UniFiClientsView = z.strictObject({ clients: z.array(UniFiClient) })
+export type UniFiClientsView = z.infer<typeof UniFiClientsView>
 
 /** UniFi's capacity. known is false until a pass has read the clients, and then free boxes read as unknown, never free. */
 export const VpnClients = z.strictObject({

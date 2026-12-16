@@ -151,6 +151,8 @@ function analyticsPath(q: AnalyticsQuery): string {
 
 /** The two reads a write settles on. use-write.ts keeps both observed while the page is open, so a write's read is always asked. */
 export const stateRead = queryOptions({ ...READ, queryKey: keys.state, queryFn: ({ signal }) => read(View, "api/state", signal) })
+/** A fresh inventory per open connection dialog. Never keep it between drafts. */
+export const unifiClientsRead = queryOptions({ ...READ, queryKey: keys.unifiClients, queryFn: ({ signal }) => api.unifiClients(signal), gcTime: 0, staleTime: "static" })
 export const settingsRead = queryOptions({ ...READ, queryKey: keys.settings, queryFn: ({ signal }) => read(SettingsView, "api/settings", signal) })
 
 

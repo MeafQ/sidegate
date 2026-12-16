@@ -4,7 +4,7 @@ import { test } from "node:test"
 import type { z } from "zod"
 import {
   AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, CloseFlowsView, CountrySource, GatewayEdit, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_LISTENERS, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupInput, GroupPreview, GroupView, ProbeResult, RecordingView, ReplacedEvent, ResourcesView, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
-  SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdatePreferences, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, VpnClients,
+  SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdatePreferences, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, UniFiClientsView, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
@@ -17,7 +17,7 @@ const samples = readdirSync(dir).filter((f) => f.endsWith(".json") && !["enums.j
 
 const SCHEMAS: Record<string, z.ZodType> = {
   AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CloseFlowsView, GatewayEdit, GatewayInput, GatewayView, GroupInput, GroupPreview, GroupView, ListInspection, ListText, ListURL: ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, ProbeResult, RecordingView, ReplacedEvent, ResourcesView, RouteInput, RouteView, ServerPage, Session, SettingsView,
-  SlotEdit, SlotInput, SlotUnifi, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceReport, SourceText, SourceView, SwitchEvent, UpdatePreferences, UpdateView, View, VpnClients,
+  SlotEdit, SlotInput, SlotUnifi, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceReport, SourceText, SourceView, SwitchEvent, UpdatePreferences, UpdateView, View, UniFiClientsView, VpnClients,
 }
 
 test("every sample parses with its schema and comes back whole", () => {

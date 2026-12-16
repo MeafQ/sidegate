@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appWords, losesGatewayServer, failsOpen, formatAllow, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
+import { allowChoices, allowSelection, appWords, losesGatewayServer, failsOpen, formatAllow, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -1177,6 +1177,39 @@ describe("Network routing", () => {
 })
 
 describe("LAN networks", () => {
+  test("the client picker includes secondary subnets and excludes unselected networks", () => {
+    const clients = [
+      { name: "Desk", ip: "192.168.2.15", fixedIP: true, online: false },
+      { name: "Phone", ip: "192.168.1.99", fixedIP: false, online: true },
+      { name: "Camera", ip: "192.168.20.15", fixedIP: true, online: true },
+    ]
+    const chosen = allowChoices(lanBridges(LAN).slice(0, 1), clients)
+    assert.deepEqual(chosen.networks.map((n) => n.network), ["192.168.1.0/24", "192.168.2.0/24"])
+    assert.deepEqual(chosen.fixed, [clients[0]])
+    assert.deepEqual(chosen.dynamic, [clients[1]])
+    assert.deepEqual(allowChoices([], clients), { networks: [], fixed: [], dynamic: [] })
+  })
+
+  test("the client picker toggles whole entries, preserving other text and removing duplicate hosts", () => {
+    const ip = "192.168.1.9"
+    const cidr = ip + "/32"
+    const prefix = "192.168.1.0/24"
+    const typed = "# keep 192.168.1.9\n192.168.1.90,  192.168.1.8\n\nunfinished"
+    const selected = allowSelection(typed)
+    assert.equal(selected.checked(cidr), false)
+    assert.equal(selected.toggle(cidr), typed + "\n" + cidr)
+    assert.equal(allowSelection(typed + "\n" + cidr).toggle(cidr), typed)
+    assert.equal(allowSelection(ip + "\n" + typed + "\n" + cidr).toggle(cidr), typed)
+    for (const input of [ip + ", " + prefix, prefix + " " + cidr, ip + "\n" + prefix]) {
+      const draft = allowSelection(input)
+      assert.ok(draft.checked(cidr))
+      assert.equal(draft.toggle(cidr), prefix)
+    }
+    assert.equal(allowSelection(prefix).toggle(prefix), "")
+    assert.equal(allowSelection("").toggle(prefix), prefix)
+    assert.equal(allowSelection(prefix).checked(cidr), false)
+  })
+
   test("are one to a bridge, with every address and subnet it has", () => {
     assert.deepEqual(lanBridges(LAN), [
       { name: "br0", addresses: ["192.168.1.1", "192.168.2.1"], prefixes: ["192.168.1.0/24", "192.168.2.0/24"], ipv6: false, network: "Default" },

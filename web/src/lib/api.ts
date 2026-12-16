@@ -6,7 +6,7 @@ import { keys } from "@/lib/keys"
 import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, CloseFlowsView, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UpdateView, UsageRef,
+  ChangeEvent, CloseFlowsView, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UniFiClientsView, UpdateView, UsageRef,
   type UpdatePreferences, type GatewayEdit, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
@@ -22,6 +22,7 @@ export function newId(): string {
 /** What the page asks of the daemon beyond its reads and its writes: a group's preview, a check for a newer release, an update,
  * and the change feed. A write's response means durable acceptance, not applied readiness: what follows arrives through `events`. */
 export interface Api {
+  unifiClients(signal?: AbortSignal): Promise<UniFiClientsView>
   previewGroup(members: Members, signal?: AbortSignal): Promise<GroupPreview>
   /** What a URL holds, one the owner typed or a stored feed's, which the daemon reads and never sends back. Stores nothing. */
   inspectList(target: { url: string } | { sourceId: ListId }, signal?: AbortSignal): Promise<ListInspection>
@@ -291,6 +292,7 @@ function liveApi(): Api & {
     attempt,
     session,
     read,
+    unifiClients: (signal) => read(UniFiClientsView, "api/unifi/clients", signal),
     previewGroup: (members, signal) => unkeyed(GroupPreview, "api/groups/preview", { members }, signal),
     inspectList: (target, signal) => within(LIST_FETCH_MS, (limited) => unkeyed(ListInspection, "api/lists/inspect", target, limited), signal),
     match: (input, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(MatchResponse, "api/match", input, limited), signal),

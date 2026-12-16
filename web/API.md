@@ -16,6 +16,7 @@ All paths are under the page's base path, for example `/sidegate/`. For keyed wr
 | `GET api/switches` | | `SwitchEvent[]` |
 | `GET api/replaced` | | `ReplacedEvent[]`, newest first: servers a refresh kept across a changed connection on a credential or name match. Moves no slot |
 | `GET api/settings` | | `SettingsView` |
+| `GET api/unifi/clients` | | `UniFiClientsView` |
 | `PUT api/settings` | `Settings`, `{ analyticsRetentionDays }`, with `If-Match` of the settings `revision`. It keeps both update preferences | `SettingsView` |
 | `PUT api/settings/updates` | `UpdatePreferences`, `{ checkForUpdates, releaseCandidates }`, both required, with `If-Match` of the settings `revision`. It keeps retention. See "Settings" | `SettingsView` |
 | `GET api/activity/recording` | Owner reads carry `X-Sidegate-Record` | `RecordingView`, see “Traffic recorder” |
@@ -226,7 +227,7 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `slotsFull` | Every slot is taken |
 | `bridgeBusy` | Another Network routing slot holds that bridge, including during removal (`409`) |
 | `unsupported` | A connection requires a confirmed missing prerequisite (`422`, kind `unsupported`). `detail` lists the gaps. See “Host capabilities” |
-| `noKey` | Creating a VPN Client without a UniFi Network API key (`409`, kind `conflict`). Add the key in Settings |
+| `noKey` | Reading LAN clients or creating a VPN Client without a UniFi Network API key (`409`, kind `conflict`). Add the key in Settings |
 | `reservedId` | A slot write or delete at `gateway`, the Gateway services exit's own id (`422`) |
 | `gatewayOff` | A `PATCH api/slots/gateway`, or a `PUT` with `If-Match` turning it on, while the exit is off (`404`). A `PUT` turning it off while it is off answers `200` |
 | `gatewayBlock` | Block as the Gateway services exit's own Exit, on a `PUT` or a `setExit` (`422`). A route's rule may still be Block |
@@ -248,7 +249,7 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `mixedFormats` | A pasted source's text whose servers no one text can show, read with `GET api/sources/{id}/text` (`422`) |
 | `originFixed` | A source changed between a URL and pasted text, or a list between pasted text and a feed |
 | `retentionRange` | Retention outside 1 to 365 days |
-| `keyRefused`, `notAnswering` | UniFi refused the API key sent, or didn't answer its try (`422`) |
+| `keyRefused`, `notAnswering` | UniFi refused the API key or didn't answer (`422` for a key check, `422` or `503` for a client read) |
 | `noUsableServers`, `unreadableText` | Pasted text with no server the gateway can use, or none it can read |
 | `trialConflict` | A trial needs UniFi OS active, a different Exit and no timed switch. A running trial rejects another Exit change until Keep or Revert now (409) |
 | `replacementImpact` | Changing the subscription would leave an in-use Exit without a server. Review `usedBy` before confirming (409) |
@@ -381,6 +382,14 @@ A check reads `GET <releases>/latest/download/sidegate.json`. With candidates en
 `message` is a sentence for the log, as an error's is.
 
 The whole answer is one moment's: a read while an update is launched or ends, over SSH too, never joins one's `last` to another's state, and an update that was launched is in `running` until it ends. `interrupted` isn't an update's last word: the same attempt reads how it ended once the recovery, or the old release's daemon, has said.
+
+### LAN clients
+
+`GET api/unifi/clients` reads active devices and known reservations from UniFi Network with a five-second timeout. It returns `{ "clients": [{ "ip": "192.168.1.14", "name": "MacBook Pro", "fixedIP": true, "online": true }] }`. An empty list is `[]`. A device name falls back to its hostname, then `""`.
+
+Each IPv4 address appears once. An enabled reservation supplies its address even offline. A conflicting live assignment clears `fixedIP`. Other active devices use their current address. Fixed addresses come first, then names in case-insensitive order with empty names last, then IPv4 address. The picker saves only IPv4 addresses and prefixes. Enforcement needs no UniFi read.
+
+A missing key returns `409 conflict` with `noKey`, a refused key returns `422 validation` with `keyRefused`, and a failed or unreadable response returns `503 unavailable` with `notAnswering`.
 
 ### UniFi's key
 
@@ -522,6 +531,8 @@ An assigned socket or reserved port yields `409 portBusy`. Ports 12341–12349 a
 `allow` takes up to 64 distinct IPv4 addresses (normalized to `/32`) or masked IPv4 prefixes. For proxies and forwards an empty array admits each bridge's connected subnets. For Network routing it selects every client on each bridge; when nonempty, `interfaces.length * allow.length` is capped at 256.
 
 A proxy accepts HTTP and SOCKS5 on one TCP port. With `udp: true`, SOCKS5 UDP ASSOCIATE returns a separate UDP port for the lifetime of the control connection. A username and password each take up to 255 bytes. Omit the password on an edit to retain it for the same username. An empty username clears sign-in. Responses omit the password.
+
+Proxies and forwards accept connections to any gateway IPv4 address on a ready bridge in the same slot. Peer admission still uses the arriving bridge.
 
 Only proxies and forwards have `SlotView.endpoints`. Each `ListenerBridgeDTO` is `{ bridge, addresses, ready, errorCode? }`, one per selected bridge in `interfaces` order. `addresses` lists the bridge's IPv4 gateway addresses, or `[]` when missing. Before runtime readback the daemon uses discovery and reports `ready: false`. A working bridge can keep serving while another reports `port_busy`, `interface_down` or `listener_failed`. Check each row even when `runtime.errorCode` is null.
 

@@ -133,7 +133,8 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   useCloseOnSave(landings, form, onClose)
 
   const refused = (field: keyof ListenerDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
-  const subnets = lanBridges(host).filter((bridge) => d.interfaces.includes(bridge.name)).flatMap((bridge) => bridge.prefixes)
+  const chosen = lanBridges(host).filter((bridge) => d.interfaces.includes(bridge.name))
+  const subnets = chosen.flatMap((bridge) => bridge.prefixes)
   const others = view.slots.filter(isListener).filter((s) => s.id !== slot?.id)
   const port = portOf(d.port, LISTEN_PORTS)
   /* As the daemon allocates: two on one network and port clash unless both are forwards on protocols apart. */
@@ -246,7 +247,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               </Labelled>
             </div>
           )}
-          <AllowField id={`${f}-allow`} label={t("listener.allow")} value={d.allow} error={allowError}
+          <AllowField bridges={chosen} hasKey={view.unifiTrouble !== "noKey"} id={`${f}-allow`} label={t("listener.allow")} value={d.allow} error={allowError}
             about={d.interfaces.length > 1 ? t("listener.allowSubnets") : subnets.length > 0 ? t("listener.allowSubnet", { subnet: subnets.join(", ") }) : t("listener.allowAbout")}
             placeholder={subnets[0] ?? "192.168.1.0/24"} busy={out} onChange={(allow) => form.edit({ allow })} />
         </FieldGroup>

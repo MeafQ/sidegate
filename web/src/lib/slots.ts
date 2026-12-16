@@ -1,7 +1,7 @@
-import { ipv4Bits, ipv4Network } from "../../shared/ipv4.ts"
+import { ipv4Bits, ipv4Network, ipv4Prefix } from "../../shared/ipv4.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
-import { ListenerFault, MAX_LISTENERS, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
+import { ListenerFault, MAX_LISTENERS, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UniFiClient, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
 import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
 import type { Conflicted, ReadData } from "./write.ts"
@@ -315,6 +315,42 @@ export function readAllow(text: string): { entries: string[]; bad: string | null
     }
   }
   return { entries, bad, fix: bad === null ? null : ipv4Network(bad), tooMany: new Set(entries).size > MAX_ALLOW }
+}
+
+/** The picker's checks reflect explicit entries, even while another line is incomplete. */
+export function allowSelection(text: string) {
+  const lines = text.split("\n")
+  const host = (entry: string) => entry.endsWith("/32") ? entry.slice(0, -3) : entry
+  const entries = new Set(lines.flatMap((line) => line.split("#", 1)[0].split(/[\s,]+/).map(host)))
+  const checked = (cidr: string) => entries.has(host(cidr))
+  const toggle = (cidr: string) => {
+    if (!checked(cidr)) return text + (text && !text.endsWith("\n") ? "\n" : "") + cidr
+    return lines.flatMap((line) => {
+      const [content] = line.split("#", 1)
+      const parts = content.split(/([\s,]+)/)
+      for (let i = parts.length - 1; i >= 0; i -= 2) {
+        if (host(parts[i]) !== host(cidr)) continue
+        if (i === parts.length - 1 && i > 0) parts.splice(i - 1, 2)
+        else parts.splice(i, 2)
+      }
+      const kept = parts.join("") + line.slice(content.length)
+      return kept !== line && !kept.trim() ? [] : [kept]
+    }).join("\n")
+  }
+  return { checked, toggle }
+}
+
+/** Every selected prefix, including secondary subnets, and the clients inside them. */
+export function allowChoices(bridges: readonly LanBridge[], clients: readonly UniFiClient[]) {
+  const networks = bridges.flatMap(({ name, network, prefixes }) => prefixes.flatMap((prefix) => {
+    const parsed = ipv4Prefix(prefix)
+    return parsed ? [{ bridge: name, label: network || name, ...parsed }] : []
+  }))
+  const visible = clients.filter(({ ip }) => {
+    const bits = ipv4Bits(ip)
+    return bits !== null && networks.some(({ base, length }) => bits >= base && bits < base + 2 ** (32 - length))
+  })
+  return { networks, fixed: visible.filter((c) => c.fixedIP), dynamic: visible.filter((c) => !c.fixedIP) }
 }
 
 /** A LAN bridge, whole: every address and subnet the host reads on it, one bridge to a network in UniFi. With no address, the host

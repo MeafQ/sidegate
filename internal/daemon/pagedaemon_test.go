@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,6 +122,20 @@ func (f *fakeSyncer) Reconcile(_ context.Context, wants []unifi.Want) (unifi.Rep
 		report.Inventory.Owned = append(report.Inventory.Owned, unifi.Owned{NetworkID: id, Slot: w.Slot, Routes: f.routes[w.Slot]})
 	}
 	return report, nil
+}
+
+func sampleClients() []unifi.ClientInfo {
+	return []unifi.ClientInfo{
+		{IP: netip.MustParseAddr("192.168.20.8"), Name: "Hall camera", FixedIP: true, Online: true},
+		{IP: netip.MustParseAddr("192.168.1.14"), Name: "MacBook Pro", FixedIP: true, Online: true},
+		{IP: netip.MustParseAddr("192.168.1.20"), Name: "NAS", FixedIP: true},
+		{IP: netip.MustParseAddr("192.168.1.31"), Name: "iPhone", Online: true},
+		{IP: netip.MustParseAddr("192.168.20.9"), Online: true},
+	}
+}
+
+func (f *fakeSyncer) Clients(context.Context) ([]unifi.ClientInfo, error) {
+	return sampleClients(), nil
 }
 
 func (f *fakeSyncer) Inspect(context.Context) (unifi.Inventory, error) {

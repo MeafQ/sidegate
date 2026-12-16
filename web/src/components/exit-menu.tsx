@@ -7,8 +7,8 @@ import { CommandEmpty, CommandGroup, CommandItem } from "@/components/ui/command
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Flag } from "@/components/flag"
-import { NoMatch, ReadFailed, Unread, failureOf, type FailedRead, type Read } from "@/components/page"
-import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
+import { NoMatch, Unread, failureOf, type Read } from "@/components/page"
+import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { useStandings, type Exitable, type Standing } from "@/components/nav"
 import { EntityMark } from "@/components/entity"
 import { cardLines, offlineStatusLine, RatingDot, stabilityHeader, StabilityMark } from "@/components/server"
@@ -236,21 +236,6 @@ function ServerOption({ server, source, chosen = false, soleInHome = false, chil
     </PickerItem>
   )
 }
-
-/** The read of a menu's list that failed, under its search and outside the list, so cmdk's highlight, filter and groups never
- * meet it: the reason and Retry on one line, whatever the search holds. Retry has the menu's keys (`Menu`), which it gives back
- * once its read is out or the read lands and it goes. Named for what it lists, as a dialog's failed row stands in its named
- * section. */
-function FailedList({ what, read: failed }: ListFailure) {
-  return (
-    <div role="group" aria-label={what} className="flex min-h-9 items-center px-3.5 pt-1">
-      <ReadFailed {...failed} place="row" />
-    </div>
-  )
-}
-
-/** The failed read of what a menu lists, and the name of what that is. */
-type ListFailure = { what: string; read: FailedRead }
 
 /** The most servers the Exit menu draws before Show all: the first listed, or the best matches of a search. A list no longer than
  * this is drawn whole and filtered by cmdk. */

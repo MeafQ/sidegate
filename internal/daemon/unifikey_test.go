@@ -456,7 +456,7 @@ func TestTheKeyAppearsInNoLogRefusalEventOrRead(t *testing.T) {
 		defer streamMu.Unlock()
 		return strings.Contains(stream.String(), "data: ")
 	})
-	for _, route := range []string{"", "api/state", "api/settings", "api/session", "api/servers", "api/switches"} {
+	for _, route := range []string{"", "api/state", "api/settings", "api/session", "api/servers", "api/switches", "api/unifi/clients"} {
 		resp, err := http.Get(server.URL + DefaultBasePath + route)
 		if err != nil {
 			t.Fatal(err)
@@ -500,3 +500,40 @@ func TestTheKeyAppearsInNoLogRefusalEventOrRead(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestUniFiClientsRead(t *testing.T) {
+	const key = "private-network-key"
+	for _, tc := range []struct {
+		name, stored, kind, reason string
+		status                     int
+	}{
+		{"missing", "", "conflict", "noKey", 409},
+		{"refused", "other-key", "validation", "keyRefused", 422},
+		{"unreachable", key, "unavailable", "notAnswering", 503},
+		{"empty", key, "", "", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			network := newFakeUniFi(t, key)
+			if tc.name == "unreachable" {
+				network.Close()
+			}
+			h, server := keyedDaemon(t, network, tc.stored)
+			app, _ := h.current()
+			before := app.Snapshot().Revision
+			got := read(t, server.URL, "api/unifi/clients")
+			if got.status != tc.status || strings.Contains(got.body, key) || strings.Contains(got.body, "other-key") || app.Snapshot().Revision != before {
+				t.Fatalf("GET clients: %+v", got)
+			}
+			if tc.status == 200 {
+				if got.body != `{"clients":[]}` {
+					t.Fatal(got.body)
+				}
+				return
+			}
+			var body errorBody
+			if json.Unmarshal([]byte(got.body), &body) != nil || body.Kind != tc.kind || string(body.Reason) != tc.reason || body.Message == "" {
+				t.Fatal(got.body)
+			}
+		})
+	}
+}

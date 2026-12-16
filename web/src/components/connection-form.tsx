@@ -12,12 +12,14 @@ import { EntityIcon } from "@/components/entity"
 import { ExitMenu } from "@/components/exit-menu"
 import { NAME_REFUSALS } from "@/components/name-edit"
 import { EXIT_REFUSALS } from "@/components/slot-write"
-import { NoMatch, type Read } from "@/components/page"
-import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger } from "@/components/pickers"
+import { NoMatch, failureOf, useRead, type Read } from "@/components/page"
+import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
+import { Pending, Quiet } from "@/components/status"
+import { unifiClientsRead } from "@/lib/queries"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type SlotView, type View } from "@/lib/schema"
-import { bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, readAllow } from "@/lib/slots"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type SlotView, type UniFiClientsView, type View } from "@/lib/schema"
+import { allowChoices, allowSelection, bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, readAllow, type LanBridge } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import type { ReadData } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -90,10 +92,11 @@ export function ConnectionMedia({ kind }: { kind: Ingress["kind"] }) {
 }
 
 /** One labelled field of the dialog, with its error under it. */
-export function Labelled({ id, label, error, about, children }: { id: string; label: string; error: string | null; about?: string; children: ReactNode }) {
+export function Labelled({ id, label, action, error, about, children }: { id: string; label: string; action?: ReactNode; error: string | null; about?: string; children: ReactNode }) {
+  const title = <FieldLabel htmlFor={id}>{label}</FieldLabel>
   return (
     <Field className="gap-1.5">
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+      {action ? <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">{title}{action}</div> : title}
       {children}
       {about !== undefined && error === null && <FieldDescription id={`${id}-about`}>{about}</FieldDescription>}
       {error !== null && <FieldError id={`${id}-error`}>{error}</FieldError>}
@@ -215,12 +218,76 @@ export function allowTrouble(typed: string): string | null {
   return allow.tooMany ? t("listener.allowTooMany", { limit: MAX_ALLOW }) : null
 }
 
-/** The IPv4 networks a LAN slot takes, one per line. */
-export function AllowField({ id, label, value, error, about, placeholder, busy, onChange }: {
-  id: string; label: string; value: string; error: string | null; about: string; placeholder: string; busy: boolean; onChange: (value: string) => void
-}) {
+type AllowDraft = { bridges: readonly LanBridge[]; value: string; onChange: (value: string) => void }
+
+function AllowPicker({ busy, ...draft }: AllowDraft & { busy: boolean }) {
+  const read = useRead(unifiClientsRead)
   return (
-    <Labelled id={id} label={label} error={error} about={about}>
+    <Picker busy={busy}>
+      <PickerTrigger variant="ghost" label={t("allow.pick")}>{t("allow.pick")}</PickerTrigger>
+      <PickerContent floor="20rem" align="end">
+        <AllowList {...draft} read={read} />
+      </PickerContent>
+    </Picker>
+  )
+}
+
+function AllowList({ bridges, value, onChange, read }: AllowDraft & { read: Read<UniFiClientsView> }) {
+  const { search } = usePicker()
+  const failed = failureOf(read)
+  const { networks, fixed, dynamic } = allowChoices(bridges, read.state === "read" && !failed ? read.data.clients : [])
+  const { checked, toggle } = allowSelection(value)
+  const label = t("traffic.pick.clients")
+  const hint = networks.length === 0 ? t("networks.pick") : read.state === "read" && fixed.length + dynamic.length === 0 ? t("allow.empty") : null
+  const row = (name: string, address: string, offline = false) => (
+    <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 wrap-anywhere">
+      {name && <bdi>{name}</bdi>}
+      <span className="font-mono">{address}</span>
+      {offline && <Quiet>{t("rating.bad")}</Quiet>}
+    </span>
+  )
+  return (
+    <PickerList label={label}
+      failed={failed && <FailedList what={label} read={failed} />}
+      empty={search && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}>
+      {networks.length > 0 && (
+        <CommandGroup heading={t("allow.network")}>
+          {networks.map(({ bridge, label, network }) => (
+            <PickerItem key={bridge + network} value={bridge + ":" + network} keywords={[label, network]} checked={checked(network)} onSelect={() => onChange(toggle(network))}>
+              {row(label, network)}
+            </PickerItem>
+          ))}
+        </CommandGroup>
+      )}
+      {fixed.length > 0 && (
+        <CommandGroup heading={t("allow.fixed")}>
+          {fixed.map(({ ip, name, online }) => (
+            <PickerItem key={ip} value={ip} keywords={[name]} checked={checked(ip + "/32")} onSelect={() => onChange(toggle(ip + "/32"))}>
+              {row(name, ip, !online)}
+            </PickerItem>
+          ))}
+        </CommandGroup>
+      )}
+      {dynamic.length > 0 && (
+        <CommandGroup heading={<>{t("allow.dynamic")}<span className="block font-normal">{t("allow.setFixed")}</span></>}>
+          {dynamic.map(({ ip, name }) => (
+            <PickerItem key={ip} value={ip} keywords={[name]} disabled>{row(name, ip)}</PickerItem>
+          ))}
+        </CommandGroup>
+      )}
+      {read.state === "waiting" && <Pending className="px-2.5" words={t("common.loading")} />}
+      {!failed && !search && hint && <Quiet className="block px-2.5 py-1.5">{hint}</Quiet>}
+    </PickerList>
+  )
+}
+
+/** The IPv4 networks a LAN slot takes, one per line. */
+export function AllowField({ id, label, value, error, about, placeholder, busy, onChange, bridges, hasKey }: AllowDraft & {
+  id: string; label: string; error: string | null; about: string; placeholder: string; busy: boolean; hasKey: boolean
+}) {
+  const picker = hasKey && <AllowPicker bridges={bridges} value={value} busy={busy} onChange={onChange} />
+  return (
+    <Labelled id={id} label={label} error={error} about={about} action={picker}>
       <InputGroup>
         <InputGroupTextarea id={id} className="read-only:text-muted-foreground field-sizing-fixed h-16 min-h-0 font-mono" spellCheck={false} value={value} readOnly={busy}
           placeholder={placeholder} {...described(id, error, true)} onChange={(e) => onChange(e.target.value)} />
