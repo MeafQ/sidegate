@@ -120,6 +120,25 @@ func (in Ingress) OverlapsBridges(other Ingress) bool {
 // combines multiple bridges with an explicit IPv4 allow list.
 const MaxSmartDNSAllowPairs = 256
 
+// AllowPrefixes checks canonical IPv4 networks. An empty list leaves client scope to the caller.
+func (in Ingress) AllowPrefixes() ([]netip.Prefix, error) {
+	if in.Allow == "" {
+		return nil, nil
+	}
+	if strings.Count(in.Allow, ",") >= 64 {
+		return nil, errors.New("at most 64 allowed networks")
+	}
+	var prefixes []netip.Prefix
+	for cidr := range strings.SplitSeq(in.Allow, ",") {
+		p, err := netip.ParsePrefix(cidr)
+		if err != nil || !p.Addr().Is4() || p.Masked().String() != cidr {
+			return nil, errors.New("allowed clients must be IPv4 network prefixes")
+		}
+		prefixes = append(prefixes, p)
+	}
+	return prefixes, nil
+}
+
 func (in Ingress) Validate() error {
 	switch in.Kind {
 	case IngressVPNClient, IngressGateway:
@@ -141,19 +160,12 @@ func (in Ingress) Validate() error {
 	if bridges != in.Interfaces {
 		return errors.New("LAN bridges must be sorted")
 	}
-	if in.Allow != "" {
-		if strings.Count(in.Allow, ",") >= 64 {
-			return errors.New("at most 64 allowed networks")
-		}
-		for cidr := range strings.SplitSeq(in.Allow, ",") {
-			p, err := netip.ParsePrefix(cidr)
-			if err != nil || !p.Addr().Is4() || p.Masked().String() != cidr {
-				return errors.New("allowed clients must be IPv4 network prefixes")
-			}
-		}
+	allow, err := in.AllowPrefixes()
+	if err != nil {
+		return err
 	}
 	if in.Kind == IngressSmartDNS {
-		if in.Allow != "" && (strings.Count(in.Interfaces, ",")+1)*(strings.Count(in.Allow, ",")+1) > MaxSmartDNSAllowPairs {
+		if (strings.Count(bridges, ",")+1)*len(allow) > MaxSmartDNSAllowPairs {
 			return fmt.Errorf("at most %d network and allowed-client combinations", MaxSmartDNSAllowPairs)
 		}
 		if in != (Ingress{Kind: IngressSmartDNS, Interfaces: in.Interfaces, Allow: in.Allow}) {

@@ -4,7 +4,7 @@ import { Link } from "react-router"
 import { ChevronDownIcon, PlusIcon } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { FieldGroup } from "@/components/ui/field"
-import { ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, type ConnectionDialogProps } from "@/components/connection-form"
+import { ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, startExit, type ConnectionDialogProps } from "@/components/connection-form"
 import { NAME_REFUSALS } from "@/components/name-edit"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
@@ -14,9 +14,8 @@ import type { ListenerKind } from "@/components/listener-form"
 import { refusedExit } from "@/components/slot-write"
 import { heldEnter } from "@/components/tile"
 import { actions } from "@/lib/api"
-import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { MAX_LISTENERS, type Exit, type ServerView, type View } from "@/lib/schema"
+import { MAX_LISTENERS, type Exit, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
 import { boardBoxes, freeBridges, gatewayOf, isFeatureUnsupported, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
@@ -121,14 +120,6 @@ export function AddConnection({ view, creating, ref, onDialog }: { view: View; c
 /** A slot being made, which the dialog alone holds until Create: its name and Exit, the name it opened with, and, once Create was
  * pressed, how many client creates had landed by then. An edit takes the press back: the create that lands then is another's. */
 type AddingSlot = { readonly offered: string; readonly name: string; readonly start: Exit; readonly exit: Exit; readonly pressedAt: number | null }
-
-/** The Exit a new slot starts on: the first source with a server that works now, so a first client or listener carries traffic as
- * made, or Block while none has one. */
-export function startExit(view: View, servers: Map<ServerView["id"], ServerView>): Exit {
-  const all = [...servers.values()]
-  const working = view.sources.find((source) => all.some((s) => s.source === source.id && serverStanding(s) === "usable" && rate(s).rating !== "bad"))
-  return working ? { kind: "source", source: working.id } : { kind: "block" }
-}
 
 export function NewClientDialog({ view, servers, list, onClose }: ConnectionDialogProps) {
   /* Each Create makes a slot at an id of its own, the store's, so one after a create that landed is a second slot, never a 412. */

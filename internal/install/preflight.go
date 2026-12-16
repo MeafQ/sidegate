@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/durable"
 	"sidegate/internal/hostcap"
 	"sidegate/internal/netdiag"
 )
@@ -104,7 +105,7 @@ func liveConsole(dataDir, hookDir, network string) console {
 		lookPath: func(name string) error { _, err := exec.LookPath(name); return err },
 		run:      daemon.RunTool,
 		probe:    hostcap.Probe,
-		free:     freeSpace,
+		free:     durable.FreeSpace,
 		authInclude: func(hookDir string) error {
 			_, err := daemon.ReadAuthInclude(hookDir)
 			return err

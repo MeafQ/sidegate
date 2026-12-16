@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"sidegate/internal/durable"
 )
 
 // DefaultListenSocket sits apart from RunDir, which only root may enter, so that nginx's
@@ -86,6 +88,35 @@ var (
 const DefaultNetworkEndpoint = "https://127.0.0.1/proxy/network"
 
 func BootstrapPath(dataDir string) string { return filepath.Join(dataDir, "bootstrap.json") }
+
+// UpdateBootstrap writes the caller's fields and preserves the rest, including unknown JSON values.
+func UpdateBootstrap(dataDir string, changes map[string]string) error {
+	path := BootstrapPath(dataDir)
+	fields := map[string]json.RawMessage{}
+	raw, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return fmt.Errorf("bootstrap.json: %w", err)
+		}
+		if fields == nil {
+			return errors.New("bootstrap.json: expected an object")
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	for key, value := range changes {
+		fields[key], err = json.Marshal(value)
+		if err != nil {
+			return err
+		}
+	}
+	data, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return err
+	}
+	return durable.WriteFileAtomic(path, append(data, '\n'), 0o600)
+}
 
 // LoadBootstrap reads bootstrap.json under dataDir. A missing file means the defaults.
 func LoadBootstrap(dataDir string) (Bootstrap, error) {

@@ -84,7 +84,7 @@ func (sent Identity) Covers(next Plan) bool {
 }
 
 func (s slotIdentity) covers(t SlotTarget) bool {
-	if s.slotHead != headOf(t.Slot) || !slices.EqualFunc(s.bridges, t.Bridges, BridgeBinding.equal) || s.operation != t.Operation || len(s.routes) != len(t.Rules)+1 ||
+	if s.slotHead != headOf(t.Slot) || !slices.EqualFunc(s.bridges, t.Bridges, BridgeBinding.Equal) || s.operation != t.Operation || len(s.routes) != len(t.Rules)+1 ||
 		!s.routes[0].covers(routeIdentity{selection: t.Selection, passage: t.Passage, closes: t.CloseFlows}) {
 		return false
 	}

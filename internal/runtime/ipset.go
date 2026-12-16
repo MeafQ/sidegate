@@ -218,13 +218,12 @@ func (o kernelObs) hasIPSet(m *smartdns.IPMatcher) bool {
 // Conntrack has no ingress interface. Use the same allowlist (or connected
 // subnets of the bridge) as the relay and spare all gateway endpoints.
 func ipSetClients(n dnsNetworks, in domain.Ingress, bridge BridgeBinding, matcher *smartdns.IPMatcher) netdiag.ConntrackMatcher {
-	sources := bridge.Prefixes
-	if in.Allow != "" {
-		sources = nil
-		for cidr := range strings.SplitSeq(in.Allow, ",") {
-			p, _ := netip.ParsePrefix(cidr)
-			sources = append(sources, p)
-		}
+	sources, err := in.AllowPrefixes()
+	if err != nil {
+		return func(netdiag.ConntrackEntry) bool { return false }
+	}
+	if len(sources) == 0 {
+		sources = bridge.Prefixes
 	}
 	return func(e netdiag.ConntrackEntry) bool {
 		o := e.Orig

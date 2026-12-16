@@ -18,10 +18,9 @@ import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { ListenerEndpoints } from "@/components/listener-endpoints"
-import { startExit } from "@/components/slot-add"
 import { actions, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { ForwardNetwork, type Exit, type ListenerInput, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
@@ -91,10 +90,7 @@ const settingsForm = (slot: Listener): Form<ListenerDraft, SlotEdit, SlotView, S
   way: "settings",
   pinRevision: slot.version,
   what: slot.name,
-  stored: (data) => {
-    const now = (data as View | undefined)?.slots.find((s) => s.id === slot.id)
-    return now && now.ingress.kind === slot.ingress.kind ? { value: storedDraft(now as Listener), revision: now.version } : null
-  },
+  stored: storedConnection(slot, isListener, storedDraft),
   body: (d) => ({ kind: "setIngress", ingress: ingressOf(slot.ingress.kind, d) }),
 })
 

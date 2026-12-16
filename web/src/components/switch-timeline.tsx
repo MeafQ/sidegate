@@ -9,7 +9,7 @@ import { ServerName, ServerNameWaiting } from "@/components/server"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { EntityMark, UseLink, UseRun } from "@/components/entity"
-import { MarkIcon, Quiet, RatingMark, type Mark } from "@/components/status"
+import { MarkIcon, Quiet, RatingMark, TONE_TEXT, type Mark } from "@/components/status"
 import { REASON_WORDS, replacedWords, SIGNAL_WORDS, ago, clock, ms, msFigure, msUnit, placePair } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
 import type { LineageId, ReplacedEvent, ServerView, Selection, SourceView, SwitchEvent, SwitchReason, Verdict, View } from "@/lib/schema"
@@ -139,7 +139,7 @@ function TriggerStrip({ triggers, names }: { triggers: readonly Signal[]; names:
           : tone === "warn"
             ? "border-warning/30 bg-warning-tint dark:bg-warning/15"
             : "border-border bg-muted/40"
-        const labelTone = tone === "bad" ? "text-destructive" : tone === "warn" ? "text-warning" : "text-muted-foreground"
+        const labelTone = tone === null ? "text-muted-foreground" : TONE_TEXT[tone]
         return (
           <div key={i} className={cn("flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border px-3 py-1.5 text-xs", boxTone)}>
             <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">

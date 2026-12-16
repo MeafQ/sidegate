@@ -195,7 +195,7 @@ func TestBridgeBindings(t *testing.T) {
 	want := []gateway.BridgeBinding{{Bridge: "br0"}, {Bridge: "br2"}, {Bridge: "br20", LocalDomain: "office.test", IPv6: true,
 		Addresses: []netip.Addr{netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("10.0.0.12"), netip.MustParseAddr("10.0.1.1")},
 		Prefixes:  []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24"), netip.MustParsePrefix("10.0.1.0/24")}}}
-	if !slices.EqualFunc(got, want, sameBinding) {
+	if !slices.EqualFunc(got, want, gateway.BridgeBinding.Equal) {
 		t.Fatalf("bindings %+v, want %+v", got, want)
 	}
 }

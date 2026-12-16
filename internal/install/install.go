@@ -633,27 +633,12 @@ func storeAPIKey(dataDir string, source io.Reader) error {
 
 // writeBootstrap sets only what install owns, and keeps whatever else the owner put there.
 func writeBootstrap(dataDir, hookDir, group string) error {
-	path := daemon.BootstrapPath(dataDir)
-	fields := map[string]any{}
-	raw, err := os.ReadFile(path)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(raw, &fields); err != nil {
-			return fmt.Errorf("bootstrap.json: %w", err)
-		}
-	case !errors.Is(err, os.ErrNotExist):
-		return err
-	}
-	fields["listenGroup"], fields["nginxHookDir"] = group, hookDir
+	fields := map[string]string{"listenGroup": group, "nginxHookDir": hookDir}
 	key := filepath.Join(dataDir, daemon.NetworkKeyName)
 	if _, err := os.Stat(key); err == nil {
 		fields["networkCredentialFile"] = key
 	}
-	data, err := json.MarshalIndent(fields, "", "  ")
-	if err != nil {
-		return err
-	}
-	return durable.WriteFileAtomic(path, append(data, '\n'), 0o600)
+	return daemon.UpdateBootstrap(dataDir, fields)
 }
 
 var nginxUserLine = regexp.MustCompile(`(?m)^\s*user\s+([^\s;]+)(?:\s+([^\s;]+))?\s*;`)
@@ -1558,7 +1543,7 @@ func roomFor(dataDir, self string, b bundle) uint64 {
 }
 
 func hasRoom(dataDir string, need uint64) error {
-	free, err := freeSpace(dataDir)
+	free, err := durable.FreeSpace(dataDir)
 	if err != nil {
 		return err
 	}
@@ -1566,15 +1551,6 @@ func hasRoom(dataDir string, need uint64) error {
 		return fmt.Errorf("%s has %s free, and this upgrade needs %s", dataDir, mib(free), mib(need))
 	}
 	return nil
-}
-
-// freeSpace is the room on the filesystem that holds path, beyond the blocks it keeps for root alone.
-func freeSpace(path string) (uint64, error) {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(path, &fs); err != nil {
-		return 0, err
-	}
-	return uint64(fs.Bavail) * uint64(fs.Bsize), nil
 }
 
 func mib(bytes uint64) string { return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20)) }

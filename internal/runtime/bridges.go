@@ -19,9 +19,21 @@ type BridgeBinding struct {
 	LocalDomain string
 }
 
-func (b BridgeBinding) equal(c BridgeBinding) bool {
+// Equal compares canonical discovery snapshots.
+func (b BridgeBinding) Equal(c BridgeBinding) bool {
 	return b.Bridge == c.Bridge && b.IPv6 == c.IPv6 && b.LocalDomain == c.LocalDomain &&
 		slices.Equal(b.Addresses, c.Addresses) && slices.Equal(b.Prefixes, c.Prefixes)
+}
+
+// Normalize masks subnets and sorts and deduplicates both lists in place.
+func (b *BridgeBinding) Normalize() {
+	for i, p := range b.Prefixes {
+		b.Prefixes[i] = p.Masked()
+	}
+	slices.SortFunc(b.Addresses, netip.Addr.Compare)
+	slices.SortFunc(b.Prefixes, netip.Prefix.Compare)
+	b.Addresses = slices.Compact(b.Addresses)
+	b.Prefixes = slices.Compact(b.Prefixes)
 }
 
 func (b BridgeBinding) clone() BridgeBinding {
@@ -49,16 +61,12 @@ func normalizeBindings(in domain.Ingress, bindings []BridgeBinding) ([]BridgeBin
 				return nil, fmt.Errorf("invalid IPv4 gateway on %s", b.Bridge)
 			}
 		}
-		for j, p := range b.Prefixes {
+		for _, p := range b.Prefixes {
 			if !p.IsValid() || !p.Addr().Is4() {
 				return nil, fmt.Errorf("invalid IPv4 subnet on %s", b.Bridge)
 			}
-			b.Prefixes[j] = p.Masked()
 		}
-		slices.SortFunc(b.Addresses, netip.Addr.Compare)
-		slices.SortFunc(b.Prefixes, netip.Prefix.Compare)
-		b.Addresses = slices.Compact(b.Addresses)
-		b.Prefixes = slices.Compact(b.Prefixes)
+		b.Normalize()
 		out[i] = b
 	}
 	for i, name := range names {

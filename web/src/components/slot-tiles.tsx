@@ -22,7 +22,7 @@ import { DotMark, Quiet, Toned } from "@/components/status"
 import { GatewaySettings, isBlock, OsFix, TurnOffGateway } from "@/components/gateway"
 import { RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
 import { useGatewayWrite, useSlotWrite, type SlotOut } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_TOOLS, TileDot, TileHeader } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
 import { actions, UNIFI_SETTINGS } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
@@ -136,7 +136,7 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
   const words = write.picking ? null : open ? t("gateway.failOpen") : waits ? t(gateway.osStatus === "missing" ? "gateway.os.missing" : "gateway.os.restartRequired") : null
   return (
     <Card size="sm" data-tile={GATEWAY_ID} data-ingress="gateway" data-failed={unsupported || undefined} data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
-      className={cn(TILE_FRAME, TILE_CARD, unsupported && TILE_FAILED, warn && "ring-warning/45")}>
+      className={cn(TILE_FRAME, TILE_CARD, unsupported && TILE_FAILED, warn && TILE_WARN)}>
       <TileHeader band={unsupported ? "failed" : warn ? "warn" : "hatched"}>
         <DotPlace><GatewayDot gateway={gateway} servers={servers} /></DotPlace>
         <span className="min-w-0 truncate font-medium" title={slot.name}>{slot.name}</span>

@@ -453,15 +453,20 @@ func restoreState(ctx context.Context, dataDir string) error {
 
 // daemonRunning says systemd holds a main process for sidegated. Its own pre-start runs before it has one.
 func daemonRunning(ctx context.Context) (bool, error) {
-	out, err := daemon.RunTool(ctx, "systemctl", "show", daemonUnitName, "-p", "MainPID")
+	pid, err := mainPID(ctx, daemonUnitName)
+	return pid != 0, err
+}
+
+func mainPID(ctx context.Context, unit string) (int, error) {
+	out, err := daemon.RunTool(ctx, "systemctl", "show", unit, "-p", "MainPID")
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	pid, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(out), "MainPID="))
 	if err != nil {
-		return false, fmt.Errorf("systemd's MainPID %q: %w", strings.TrimSpace(out), err)
+		return 0, fmt.Errorf("systemd's MainPID %q: %w", strings.TrimSpace(out), err)
 	}
-	return pid != 0, nil
+	return pid, nil
 }
 
 func reloadUnits(ctx context.Context) error {
@@ -482,13 +487,9 @@ func bootID(proc string) string {
 
 // coreProcess is the core's MainPID, 0 when nothing runs, and the digest of the core it runs.
 func coreProcess(ctx context.Context, proc string) (int, liveCore, error) {
-	out, err := daemon.RunTool(ctx, "systemctl", "show", gateway.CoreUnitName, "-p", "MainPID")
+	pid, err := mainPID(ctx, gateway.CoreUnitName)
 	if err != nil {
 		return 0, coreUnknown, err
-	}
-	pid, err := strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(out), "MainPID="))
-	if err != nil {
-		return 0, coreUnknown, fmt.Errorf("systemd's MainPID %q: %w", strings.TrimSpace(out), err)
 	}
 	if pid == 0 {
 		return 0, coreStopped, nil

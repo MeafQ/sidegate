@@ -14,11 +14,33 @@ import { NAME_REFUSALS } from "@/components/name-edit"
 import { EXIT_REFUSALS } from "@/components/slot-write"
 import { NoMatch, type Read } from "@/components/page"
 import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger } from "@/components/pickers"
+import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type View } from "@/lib/schema"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type SlotView, type View } from "@/lib/schema"
 import { bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, readAllow } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
+import type { ReadData } from "@/lib/write"
 import { cn } from "@/lib/utils"
+
+/** The first source with a usable server, in the order shown in the picker. */
+export function workingSource(view: View, servers: Map<ServerView["id"], ServerView>) {
+  const usable = new Set([...servers.values()].filter((s) => serverStanding(s) === "usable" && rate(s).rating !== "bad").map((s) => s.source))
+  return view.sources.find((source) => usable.has(source.id))
+}
+
+/** New clients and listeners start on Block until a source works. */
+export function startExit(view: View, servers: Map<ServerView["id"], ServerView>): Exit {
+  const source = workingSource(view, servers)
+  return source ? { kind: "source", source: source.id } : { kind: "block" }
+}
+
+/** Settings belong to a specific ingress kind, even if the slot id is reused. */
+export function storedConnection<S extends SlotView, D>(slot: S, accepts: (now: SlotView) => now is S, draft: (now: S) => D) {
+  return (data: ReadData | undefined) => {
+    const now = data && "slots" in data ? data.slots.find((s) => s.id === slot.id) : null
+    return now && now.ingress.kind === slot.ingress.kind && accepts(now) ? { value: draft(now), revision: now.version } : null
+  }
+}
 
 /** Route a refusal only to a field this dialog renders. Settings leave Name and Exit to the tile. */
 export function connectionForm<D extends object>(blank: D, fields: readonly (keyof D)[]) {

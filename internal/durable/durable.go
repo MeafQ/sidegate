@@ -8,7 +8,17 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+// FreeSpace is what a process may still write to path's filesystem.
+func FreeSpace(path string) (uint64, error) {
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(path, &fs); err != nil {
+		return 0, err
+	}
+	return uint64(fs.Bavail) * uint64(fs.Bsize), nil
+}
 
 // CopyAtomic publishes content with one rename. The staging file stays hidden
 // from nginx's shared-runnable-*.conf include. The caller serializes writes

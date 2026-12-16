@@ -13,7 +13,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { FieldGroup } from "@/components/ui/field"
 import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, NetworksField, networksTrouble, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, NetworksField, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { DotMark, Pending, Quiet, ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
@@ -50,10 +50,7 @@ const settingsForm = (slot: SmartDns): Form<SmartDnsDraft, SlotEdit, SlotView, S
   way: "settings",
   pinRevision: slot.version,
   what: slot.name,
-  stored: (data) => {
-    const now = (data as View | undefined)?.slots.find((s) => s.id === slot.id)
-    return now && isSmartDns(now) ? { value: storedDraft(now), revision: now.version } : null
-  },
+  stored: storedConnection(slot, isSmartDns, storedDraft),
   body: (d) => ({ kind: "setIngress", ingress: ingressOf(d) }),
 })
 

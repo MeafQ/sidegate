@@ -1,8 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { GaugeIcon } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { BusyButton } from "@/components/commit"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Spinner } from "@/components/ui/spinner"
 import { Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
@@ -75,16 +74,12 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
   const [before] = useState(test.answer)
   const result = test.answer !== before ? test.answer : null
   const testing = isPending(test.phase)
-  const run = () => { if (!testing) test.press(undefined, { what: server.label }) }
-  /* At full strength while it spins, unlike a `BusyButton`: the gauge's answer is what it waits for, not a write to hold off. */
-  const waits = { "aria-disabled": testing || undefined, "aria-busy": testing || undefined, className: cn(testing && "cursor-default") }
-  /* From the press the gauge's place in the button spins, whether the daemon answers, waits or is out of reach. */
-  const mark = testing ? <Spinner role={undefined} aria-label={undefined} aria-hidden className={worded ? "size-3" : "size-3.5"} /> : <GaugeIcon />
+  const probe = { busy: testing, fullStrength: true, icon: <GaugeIcon />, onClick: () => test.press(undefined, { what: server.label }) }
   return (
     <span data-slot="server-test" className={cn("flex items-center justify-end gap-1.5", worded ? "min-h-7" : "h-6")} data-control={actions.probe(server.id).control}>
       {testing ? <span className="sr-only" role="status" aria-label={t("server.testing")}>{t("server.testing")}</span> : result && <TestAnswer result={result} />}
-      {worded ? <Button size="sm" variant="outline" {...waits} onClick={run}>{mark}{t("server.col.test")}</Button>
-        : <Tip lines={[{ words: t("server.col.test") }]}><Button size="icon" variant="ghost" aria-label={t("server.col.test")} {...waits} className={cn(HOVER_GROUND, "-my-0.5", waits.className)} onClick={run}>{mark}</Button></Tip>}
+      {worded ? <BusyButton size="sm" variant="outline" {...probe}>{t("server.col.test")}</BusyButton>
+        : <Tip lines={[{ words: t("server.col.test") }]}><BusyButton size="icon" variant="ghost" aria-label={t("server.col.test")} className={cn(HOVER_GROUND, "-my-0.5")} {...probe} /></Tip>}
     </span>
   )
 }

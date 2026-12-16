@@ -52,6 +52,7 @@ type SlotTarget struct {
 	// CloseOps names the operations that changed the slot's rules, whose open connections must end once
 	// readback shows the whole slot: every rule's list, the listener and every route.
 	CloseOps []domain.EventID
+	smart    smartProjection // Immutable, computed once when NewPlan takes ownership.
 }
 
 func (t SlotTarget) routeID() domain.RouteID {
@@ -152,6 +153,7 @@ func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef
 				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, domain.ErrTooManyRules)
 			}
 			ports[a.DNSPort] = true
+			t.smart = t.projectSmartDNS()
 		case a.IsListener() && (a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal ||
 			a.TPROXYPort != 0 || a.PeerListenPort != 0 || a.Tunnel.IsValid() || a.Keys != domain.SlotKeys{} ||
 			!t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
@@ -1671,7 +1673,7 @@ func (p Plan) core(now time.Time, draining map[domain.ServerRef]drained, book *v
 	for _, t := range p.slots {
 		a := t.Slot.Allocation
 		if a.IsSmartDNS() {
-			projection := t.projectSmartDNS()
+			projection := t.smart
 			if len(projection.core) == 0 {
 				continue
 			}

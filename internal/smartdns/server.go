@@ -23,10 +23,29 @@ type Policy struct {
 }
 
 type ProbeHit struct {
+	Slot          domain.SlotID
 	Bridge, Nonce string
 	Family        int // Client transport (4 or 6), independent of the question type.
 	ClientIP      netip.Addr
 	At            time.Time
+}
+
+// ProbeHits retains the newest observation per transport family. Callers own synchronization.
+type ProbeHits struct {
+	IPv4, IPv6 ProbeHit
+}
+
+func (h *ProbeHits) Observe(hit ProbeHit) {
+	switch hit.Family {
+	case 4:
+		if hit.At.After(h.IPv4.At) {
+			h.IPv4 = hit
+		}
+	case 6:
+		if hit.At.After(h.IPv6.At) {
+			h.IPv6 = hit
+		}
+	}
 }
 
 type BlockEvent struct {
@@ -141,7 +160,7 @@ func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Add
 			if client.Is6() {
 				family = 6
 			}
-			s.opts.OnProbe(ProbeHit{bridge, nonce, family, client, time.Now()})
+			s.opts.OnProbe(ProbeHit{Slot: s.Policy(bridge).Slot, Bridge: bridge, Nonce: nonce, Family: family, ClientIP: client, At: time.Now()})
 		}
 		switch q.question.Type {
 		case dnsmessage.TypeA:

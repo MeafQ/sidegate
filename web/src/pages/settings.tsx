@@ -179,7 +179,7 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>{t("settings.apiKeyHelp")}</FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
-      {silent && <FieldError id={line} className="text-warning">{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
+      {silent && <FieldError id={line} className={TONE_TEXT.warn}>{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
       {/* Save keeps the keys while the write is out, falling back to the field when Save is hidden (field cleared). */}
       {line === `${KEY_FIELD}-no-answer` && <NoAnswerRetry id={line} status={write.failedWith} onRetry={() => { (save.current ?? field.current)?.focus({ preventScroll: true }); pressed(); write.retry() }} />}
     </Field>
@@ -279,7 +279,7 @@ function AnalyticsForm({ onDraft }: { onDraft: OnDraft }) {
     <AnalyticsCard under={<>
       {lost && <NoAnswerRetry id={RETENTION_NO_ANSWER} status={form.failedWith} onRetry={() => { if (save.current) save.current.focus(); else focusSave.current = true; pressed(); form.retry() }} />}
       {/* A shorter retention prunes what is kept as it lands: said before Save, not after. */}
-      {prunes && <p id={RETENTION_PRUNE} role="status" className="text-warning">{t("settings.pruneWarning", { span: retentionWord(form.shown.days) })}</p>}
+      {prunes && <p id={RETENTION_PRUNE} role="status" className={TONE_TEXT.warn}>{t("settings.pruneWarning", { span: retentionWord(form.shown.days) })}</p>}
     </>} choices={
       <div ref={choices} className="contents">
         <NumberChoices label={t("settings.retention")} offered={RETENTION_CHOICES} kept={[form.shown.days, saved]} value={String(form.shown.days)} disabled={out}

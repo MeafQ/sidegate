@@ -167,24 +167,16 @@ func bridgeBindings(lans []LANView, bridges []string) []gateway.BridgeBinding {
 			}
 			b.Addresses = append(b.Addresses, ip)
 			if prefix, err := netip.ParsePrefix(lan.Prefix); err == nil && prefix.Addr().Is4() {
-				b.Prefixes = append(b.Prefixes, prefix.Masked())
+				b.Prefixes = append(b.Prefixes, prefix)
 			}
 			b.IPv6 = b.IPv6 || lan.IPv6
 			if lan.LocalDomain != "" {
 				b.LocalDomain = lan.LocalDomain
 			}
 		}
-		slices.SortFunc(b.Addresses, netip.Addr.Compare)
-		b.Addresses = slices.Compact(b.Addresses)
-		slices.SortFunc(b.Prefixes, netip.Prefix.Compare)
-		b.Prefixes = slices.Compact(b.Prefixes)
+		b.Normalize()
 	}
 	return out
-}
-
-func sameBinding(a, b gateway.BridgeBinding) bool {
-	return a.Bridge == b.Bridge && a.IPv6 == b.IPv6 && a.LocalDomain == b.LocalDomain &&
-		slices.Equal(a.Addresses, b.Addresses) && slices.Equal(a.Prefixes, b.Prefixes)
 }
 
 func (c *controller) updateLAN(lans []LANView) {
@@ -197,7 +189,7 @@ func (c *controller) updateLAN(lans []LANView) {
 			continue
 		}
 		names := a.Ingress.BridgeList()
-		if !slices.EqualFunc(bridgeBindings(c.lans, names), bridgeBindings(lans, names), sameBinding) {
+		if !slices.EqualFunc(bridgeBindings(c.lans, names), bridgeBindings(lans, names), gateway.BridgeBinding.Equal) {
 			c.asked = gateway.Identity{}
 			break
 		}

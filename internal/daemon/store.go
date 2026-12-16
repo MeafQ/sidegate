@@ -546,37 +546,12 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 	}); err != nil {
 		return state, none, noGroups, noRoutes, err
 	}
-	var lineages []domain.Lineage
-	if err := scanAll(ctx, s.writer, `SELECT id, source, body FROM lineages`, func(r *sql.Rows) error {
-		var id, source string
-		var body []byte
-		if err := r.Scan(&id, &source, &body); err != nil {
-			return err
-		}
-		l, err := decodeLineage(domain.LineageID(id), domain.SourceID(source), body)
-		if err != nil {
-			return err
-		}
-		lineages = append(lineages, l)
-		return nil
-	}); err != nil {
+	lineages, err := readLineages(ctx, s.writer, `SELECT id, source, body FROM lineages`)
+	if err != nil {
 		return state, none, noGroups, noRoutes, err
 	}
-	// A deleted source's servers are orphaned here as well as by the delete, so one deleted by a build
-	// that kept their credentials loses them at the next start.
-	var orphans []domain.Lineage
-	for i, l := range lineages {
-		if _, live := state.sources[l.Source]; !live {
-			if orphan := l.Orphaned(now); !reflect.DeepEqual(orphan, l) {
-				lineages[i] = orphan
-				orphans = append(orphans, orphan)
-			}
-		}
-	}
-	if len(orphans) > 0 {
-		if err := s.commit(ctx, transaction{Lineages: orphans, OwesErase: true}); err != nil {
-			return state, none, noGroups, noRoutes, err
-		}
+	if err := s.repairOrphans(ctx, now, state.sources, lineages); err != nil {
+		return state, none, noGroups, noRoutes, err
 	}
 	catalogue := domain.NewCatalogue(domain.CatalogueRevision(state.catalogueRevision), lineages)
 	groups := map[domain.GroupID]domain.Group{}
@@ -723,6 +698,24 @@ func (s *store) load(ctx context.Context, now time.Time, t timings) (durableStat
 		return nil
 	})
 	return state, catalogue, groups, routesByID, err
+}
+
+func (s *store) repairOrphans(ctx context.Context, now time.Time, sources map[domain.SourceID]domain.Source, lineages []domain.Lineage) error {
+	// A deleted source's servers are orphaned here as well as by the delete, so one deleted by a build
+	// that kept their credentials loses them at the next start.
+	var orphans []domain.Lineage
+	for i, l := range lineages {
+		if _, live := sources[l.Source]; !live {
+			if orphan := l.Orphaned(now); !reflect.DeepEqual(orphan, l) {
+				lineages[i] = orphan
+				orphans = append(orphans, orphan)
+			}
+		}
+	}
+	if len(orphans) == 0 {
+		return nil
+	}
+	return s.commit(ctx, transaction{Lineages: orphans, OwesErase: true})
 }
 
 func (s *store) loadRoutes(ctx context.Context) (map[domain.SlotID]map[domain.RuleID]routeState, error) {
@@ -1394,8 +1387,12 @@ func (q *queries) replaced(ctx context.Context, limit int) ([]ReplacedEvent, err
 
 // storedLineages reads every lineage state.db holds, in ID order, for a process that isn't the daemon.
 func (q *queries) storedLineages(ctx context.Context) ([]domain.Lineage, error) {
+	return readLineages(ctx, q.reader, `SELECT id, source, body FROM lineages ORDER BY id`)
+}
+
+func readLineages(ctx context.Context, db querier, query string) ([]domain.Lineage, error) {
 	var out []domain.Lineage
-	err := scanAll(ctx, q.reader, `SELECT id, source, body FROM lineages ORDER BY id`, func(r *sql.Rows) error {
+	err := scanAll(ctx, db, query, func(r *sql.Rows) error {
 		var id, source string
 		var body []byte
 		if err := r.Scan(&id, &source, &body); err != nil {

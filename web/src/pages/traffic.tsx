@@ -14,12 +14,11 @@ import { EmptyState, Loaded, NoMatch, ReadFailed, Toolbar } from "@/components/p
 import { FACT_CELL } from "@/components/route-line"
 import { SearchField } from "@/components/search-field"
 import { ServerFact } from "@/components/server"
-import { RouteRows, routeRows } from "@/components/slot-line"
+import { RoutePopover } from "@/components/slot-line"
 import { Quiet, SlotDot, ToneNote } from "@/components/status"
 import { censusOf, EVERY_ROW, inPick, pickedSlot, pickKey, standingPick, TrafficPicker, type TrafficPick } from "@/components/traffic-picker"
 import { TrafficCalm, TrafficPendingRows, TrafficTable, type SortColumn, type SortDir, type SortState, type TrafficLayout } from "@/components/traffic-table"
 import { Button } from "@/components/ui/button"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { TableBody, TableCell, TableRow } from "@/components/ui/table"
@@ -145,8 +144,6 @@ function ExitValue({ view, slot, item, servers }: { view: View; slot: SlotView; 
 /** The split-route rule that matched a row: opens Dashboard's `RouteRows` popover in place with the winning rule highlighted,
  * keeping any recording alive unless the user follows the route link inside it. */
 function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: SlotView; route: RouteView; item: RecordingItem; servers: Servers }) {
-  const [open, setOpen] = useState(false)
-  const openedByPointer = useRef(false)
   const index = item.lastRule === null ? -1 : route.rules.findIndex((r) => r.id === item.lastRule)
   const rule = index >= 0 ? route.rules[index] : null
   const matched = rule ? rule.id : item.lastRule === null && item.lastExit !== null ? "default" : null
@@ -154,39 +151,17 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
     : matched === "default" ? t("delete.everythingElse")
     : route.name
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          data-slot="route-match"
-          aria-label={t("traffic.rulePopover", { rule: label, route: route.name })}
-          onPointerDown={() => { openedByPointer.current = true }}
-          onKeyDown={() => { openedByPointer.current = false }}
-          className={cn("-mx-1.5 inline-flex min-h-5 max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 text-left text-xs text-muted-foreground hover:text-foreground", FACT_CELL)}
-        >
-          <span className="truncate">{label}</span>
-          <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
-        onOpenAutoFocus={(e) => {
-          if (openedByPointer.current) {
-            e.preventDefault()
-            openedByPointer.current = false
-          }
-        }}>
-        <RouteRows
-          slot={slot}
-          rows={routeRows(slot, view)}
-          name={route.name}
-          view={view}
-          servers={servers}
-          matched={matched}
-          testDestination={destinationHost(item.destination)}
-          onClose={() => setOpen(false)}
-        />
-      </PopoverContent>
-    </Popover>
+    <RoutePopover slot={slot} name={route.name} view={view} servers={servers} matched={matched} testDestination={destinationHost(item.destination)}>
+      <button
+        type="button"
+        data-slot="route-match"
+        aria-label={t("traffic.rulePopover", { rule: label, route: route.name })}
+        className={cn("-mx-1.5 inline-flex min-h-5 max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 text-left text-xs text-muted-foreground hover:text-foreground", FACT_CELL)}
+      >
+        <span className="truncate">{label}</span>
+        <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
+      </button>
+    </RoutePopover>
   )
 }
 

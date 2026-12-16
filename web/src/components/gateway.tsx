@@ -11,14 +11,13 @@ import { Tip } from "@/components/card"
 import { DialogMedia, Em, rich } from "@/components/manifest"
 import { useView } from "@/lib/queries"
 import { BoxMark, BusyButton, NoAnswerRetry, TickBox } from "@/components/commit"
-import { ConnectionActions, ConnectionExit, ConnectionMedia, type ConnectionDialogProps } from "@/components/connection-form"
+import { ConnectionActions, ConnectionExit, ConnectionMedia, workingSource, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { Quiet, ToneNote, TONE_TEXT } from "@/components/status"
 import { dismiss, say } from "@/components/toast"
 import { heldEnter } from "@/components/tile"
 import { actions, api, GATEWAY_RESTART, signIn } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
-import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
 import type { Exit, GatewayInput, GatewayScope, ServerView, View } from "@/lib/schema"
@@ -251,9 +250,7 @@ function GatewaySettingsBody({ gateway }: { gateway: GatewayOn }) {
 /** The Exit the card offers first: the first source with a server that works now, else the first source or group there is. Never
  * Block; with nothing to offer, none, and Create waits for a pick. */
 function startExit(view: View, servers: Map<ServerView["id"], ServerView>): Exit | null {
-  const all = [...servers.values()]
-  const working = view.sources.find((source) => all.some((s) => s.source === source.id && serverStanding(s) === "usable" && rate(s).rating !== "bad"))
-  const source = working ?? view.sources[0]
+  const source = workingSource(view, servers) ?? view.sources[0]
   if (source) return { kind: "source", source: source.id }
   return view.groups[0] ? { kind: "group", group: view.groups[0].id } : null
 }

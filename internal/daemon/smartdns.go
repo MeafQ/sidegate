@@ -143,24 +143,7 @@ type dnsProbe struct {
 type dnsBridge struct {
 	slot    domain.SlotID
 	created time.Time // An id can be reused after deletion.
-	dnsHits
-}
-
-type dnsHits struct {
-	v4, v6 smartdns.ProbeHit
-}
-
-func (h *dnsHits) observe(hit smartdns.ProbeHit) {
-	switch hit.Family {
-	case 4:
-		if hit.At.After(h.v4.At) {
-			h.v4 = hit
-		}
-	case 6:
-		if hit.At.After(h.v6.At) {
-			h.v6 = hit
-		}
-	}
+	smartdns.ProbeHits
 }
 
 func (b dnsBridge) matches(slot SlotView) bool {
@@ -239,13 +222,13 @@ func (p dnsProbe) active(at time.Time) bool {
 func (d *smartDNSProbes) observe(hit smartdns.ProbeHit) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if live, ok := d.live[hit.Bridge]; ok {
-		live.observe(hit)
+	if live, ok := d.live[hit.Bridge]; ok && live.slot == hit.Slot {
+		live.Observe(hit)
 		d.live[hit.Bridge] = live
 	}
 	p := d.issued[hit.Nonce]
-	if p != nil && slices.Contains(p.Bridges, hit.Bridge) && p.active(hit.At) {
-		p.observe(hit)
+	if p != nil && p.slot == hit.Slot && slices.Contains(p.Bridges, hit.Bridge) && p.active(hit.At) {
+		p.Observe(hit)
 	}
 }
 
@@ -263,8 +246,8 @@ func (d *smartDNSProbes) latest(dns *SmartDNSDTO, id domain.SlotID, created time
 		if h.slot != id || !h.created.Equal(created) {
 			continue
 		}
-		v4 := !h.v4.At.IsZero() && (b.IPv4Probe == nil || h.v4.At.After(b.IPv4Probe.At))
-		v6 := !h.v6.At.IsZero() && (b.IPv6Probe == nil || h.v6.At.After(b.IPv6Probe.At))
+		v4 := !h.IPv4.At.IsZero() && (b.IPv4Probe == nil || h.IPv4.At.After(b.IPv4Probe.At))
+		v6 := !h.IPv6.At.IsZero() && (b.IPv6Probe == nil || h.IPv6.At.After(b.IPv6Probe.At))
 		if !v4 && !v6 {
 			continue
 		}
@@ -273,10 +256,10 @@ func (d *smartDNSProbes) latest(dns *SmartDNSDTO, id domain.SlotID, created time
 			changed = true
 		}
 		if v4 {
-			dns.Bridges[i].IPv4Probe = probeDTO(h.v4)
+			dns.Bridges[i].IPv4Probe = probeDTO(h.IPv4)
 		}
 		if v6 {
-			dns.Bridges[i].IPv6Probe = probeDTO(h.v6)
+			dns.Bridges[i].IPv6Probe = probeDTO(h.IPv6)
 		}
 	}
 	return changed
@@ -364,8 +347,8 @@ func (p dnsProbe) result(dns *SmartDNSDTO) SmartDNSProbeResult {
 	}
 	result := SmartDNSProbeResult{Nonce: p.Nonce, Hostname: p.Hostname, Bridges: p.Bridges,
 		DNSReady: dns.DNSReady, ContentFiltering: dns.ContentFiltering, IPv4Packets: dns.IPv4Packets, IPv6Packets: dns.IPv6Packets}
-	observe(&result.IPv4, p.v4.Bridge, probeDTO(p.v4))
-	observe(&result.IPv6, p.v6.Bridge, probeDTO(p.v6))
+	observe(&result.IPv4, p.IPv4.Bridge, probeDTO(p.IPv4))
+	observe(&result.IPv6, p.IPv6.Bridge, probeDTO(p.IPv6))
 	for _, b := range dns.Bridges {
 		if slices.Contains(p.Bridges, b.Bridge) {
 			observe(&result.IPv4, b.Bridge, b.IPv4Probe)

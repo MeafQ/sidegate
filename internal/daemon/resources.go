@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sidegate/internal/durable"
 )
 
 // ResourcesView is api/resources: what sidegated and its core take of the gateway, and what the data dir holds. It is read
@@ -82,7 +84,7 @@ type resources struct {
 }
 
 func newResources(dataDir string, core func() int) *resources {
-	return &resources{proc: "/proc", dataDir: dataDir, now: time.Now, cpus: runtime.NumCPU(), self: os.Getpid(), core: core, free: freeSpace}
+	return &resources{proc: "/proc", dataDir: dataDir, now: time.Now, cpus: runtime.NumCPU(), self: os.Getpid(), core: core, free: durable.FreeSpace}
 }
 
 // read is one sample of everything api/resources answers.

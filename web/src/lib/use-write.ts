@@ -458,6 +458,13 @@ export function startWrites(io: WritesIo): Writes {
     return form.stored(data ?? (form.action.settles === "none" ? undefined : reads[form.action.settles].data), lastOf(form.action.control, form.way ?? null)?.write.made ?? null)
   }
 
+  function dirty() {
+    return held > 0 || records.size > 0 || [...drafts].some(([control, draft]) => {
+      const form = forms.get(control)
+      return form !== undefined && formDirty(form.blank, storedOf(form), draft)
+    })
+  }
+
   return {
     subscribe: (listener) => {
       listeners.add(listener)
@@ -535,18 +542,8 @@ export function startWrites(io: WritesIo): Writes {
       keepOn(control, way, (last) => ({ ...last, refusal: null }))
       changed(control)
     },
-    unsaved: () =>
-      held > 0 || records.size > 0 || [...ways.values()].some((all) => [...all.last.values()].some((last) => last.kept !== null))
-      || [...drafts].some(([control, draft]) => {
-        const form = forms.get(control)
-        return form !== undefined && formDirty(form.blank, storedOf(form), draft)
-      }),
-    dirty: () =>
-      held > 0 || records.size > 0
-      || [...drafts].some(([control, draft]) => {
-        const form = forms.get(control)
-        return form !== undefined && formDirty(form.blank, storedOf(form), draft)
-      }),
+    unsaved: () => dirty() || [...ways.values()].some((all) => [...all.last.values()].some((last) => last.kept !== null)),
+    dirty,
     hold: () => {
       held++
       tell()

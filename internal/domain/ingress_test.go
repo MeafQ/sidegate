@@ -248,3 +248,18 @@ func TestBridgeSelection(t *testing.T) {
 		t.Fatalf("UDP forward on WireGuard port = %v, want ErrListenerBusy", err)
 	}
 }
+
+func TestAllowPrefixes(t *testing.T) {
+	if got, err := (Ingress{}).AllowPrefixes(); err != nil || got != nil {
+		t.Fatalf("empty Allow supplied a client scope: %v, %v", got, err)
+	}
+	const allow = "192.168.1.0/24,10.0.0.7/32"
+	if got, err := (Ingress{Allow: allow}).AllowPrefixes(); err != nil || len(got) != 2 || got[0].String()+","+got[1].String() != allow {
+		t.Fatalf("allowed networks = %v, %v", got, err)
+	}
+	for _, bad := range []string{"10.0.0.7", "10.0.0.7/24", "::/0", allow + ",", allow + ",bad", strings.Repeat("10.0.0.0/8,", 64) + "10.0.0.1/32"} {
+		if got, err := (Ingress{Allow: bad}).AllowPrefixes(); err == nil || got != nil {
+			t.Errorf("invalid Allow %q yielded %v, %v", bad, got, err)
+		}
+	}
+}

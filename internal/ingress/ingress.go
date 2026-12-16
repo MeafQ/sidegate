@@ -324,8 +324,8 @@ func (l *Listener) configure(password domain.Secret) error {
 		return fmt.Errorf("%w: needs a dial, networks and a port", ErrInvalid)
 	}
 	var err error
-	if l.allow, err = allowedNetworks(in.Allow); err != nil {
-		return err
+	if l.allow, err = in.AllowPrefixes(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	switch in.Kind {
 	case domain.IngressProxy:
@@ -542,20 +542,6 @@ func tcpPeer(c net.Conn) netip.Addr {
 		return a.AddrPort().Addr().Unmap()
 	}
 	return netip.Addr{}
-}
-
-func allowedNetworks(allow string) ([]netip.Prefix, error) {
-	var networks []netip.Prefix
-	if allow != "" {
-		for cidr := range strings.SplitSeq(allow, ",") {
-			p, err := netip.ParsePrefix(cidr)
-			if err != nil || !p.Addr().Is4() || p.Masked().String() != cidr {
-				return nil, fmt.Errorf("%w: allowed network %q", ErrInvalid, cidr)
-			}
-			networks = append(networks, p)
-		}
-	}
-	return networks, nil
 }
 
 func (b *bridgeBind) permitIP(ip netip.Addr) bool { return permits(*b.networks.Load(), ip) }

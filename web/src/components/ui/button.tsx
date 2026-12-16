@@ -43,10 +43,12 @@ function Button({
   variant = "default",
   size = "default",
   asChild = false,
+  multiline = false,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean
+    multiline?: boolean
   }) {
   const Comp = asChild ? Slot.Root : "button"
 
@@ -55,7 +57,7 @@ function Button({
       data-slot="button"
       data-variant={variant}
       data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={cn(buttonVariants({ variant, size }), multiline && "h-auto min-h-7 whitespace-normal pointer-coarse:h-auto pointer-coarse:min-h-8", className)}
       {...props}
     />
   )

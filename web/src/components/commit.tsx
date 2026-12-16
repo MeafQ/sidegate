@@ -6,7 +6,7 @@
  * whose [icon] or word gives its place to the spinner while its press is out; `RetryButton` is [↺ Retry]; `NoAnswerRetry` is
  * [mark + "Request timed out" | "Server error (HTTP N)"] [Retry]; `TickBox` is a 16px box saved at once.
  * Variant predicate: `busy`, a write the button sends is out, keeps its keys and takes no press (`aria-disabled`, never `disabled`),
- * at half strength; `spinning`, its own press is out, puts the spinner in its icon's place, or over its word; `disabled`, nothing to
+ * dimmed unless `fullStrength`; `spinning`, its own press is out, puts the spinner in its icon's place, or over its word; `disabled`, nothing to
  * send, is native and only while idle; `slow`, a write out a second or more, shows Still saving… and dims a TickBox. Labels, size
  * and the Button's own variant are the only other variants.
  * Worst-case fit: a busy button is as wide as it is idle, its spinner the icon's size or laid over its kept word; a word that
@@ -43,10 +43,10 @@ const ButtonSpinner = ({ size, className }: { size?: ButtonSize | null; classNam
  * no press, a submit or a popover's trigger included, so the focus never drops to the body as it waits; `spinning`, its own press
  * is out, the spinner stands in its `icon`'s place, or, with no icon, over its word, kept for its name and its width, so nothing
  * beside it moves. `disabled` is a button with nothing to send. */
-export function BusyButton({ busy, spinning = busy, disabled = false, icon, size, onClick, className, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean; icon?: ReactNode }) {
+export function BusyButton({ busy, spinning = busy, fullStrength = false, disabled = false, icon, size, onClick, className, children, ...props }: ComponentProps<typeof Button> & { busy: boolean; spinning?: boolean; fullStrength?: boolean; icon?: ReactNode }) {
   return (
     <Button {...props} size={size} disabled={disabled && !busy} aria-disabled={busy || undefined} aria-busy={spinning || undefined}
-      className={cn("aria-disabled:cursor-default aria-disabled:opacity-50", className)}
+      className={cn("aria-disabled:cursor-default", !fullStrength && "aria-disabled:opacity-50", className)}
       onClick={(e) => { if (busy || disabled) e.preventDefault(); else onClick?.(e) }}>
       {icon !== undefined ? <>{spinning ? <ButtonSpinner size={size} /> : icon}{children}</> : (
         <span className="grid min-w-0 place-items-center">

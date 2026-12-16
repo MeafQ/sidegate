@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"sidegate/internal/durable"
@@ -325,22 +324,13 @@ func channelName(candidates bool) string {
 // newUpdater checks and downloads over the direct WAN, and through exits when it gets no answer.
 func newUpdater(dataDir string, build Build, release *string, installer Installer, exits fetch.Exits) *updater {
 	return &updater{dataDir: dataDir, build: build, release: release, installer: installer, source: newReleaseSource(build.Releases, nil, exits),
-		lockPath: lifecycle.LockPath, proc: "/proc", run: RunTool, free: freeSpace, now: time.Now, lockWait: 5 * time.Second}
+		lockPath: lifecycle.LockPath, proc: "/proc", run: RunTool, free: durable.FreeSpace, now: time.Now, lockWait: 5 * time.Second}
 }
 
 // updates says this build takes updates: it is a release, runs from releases/, and has its installer.
 func (u *updater) updates() bool {
 	_, ok := u.build.release()
 	return ok && u.release != nil && u.installer != nil
-}
-
-// freeSpace is what a process may still write to path's filesystem.
-func freeSpace(path string) (uint64, error) {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(path, &fs); err != nil {
-		return 0, err
-	}
-	return uint64(fs.Bavail) * uint64(fs.Bsize), nil
 }
 
 // steady reads the updater's files and, with between, whatever else is to be of the same moment. The daemon,

@@ -33,7 +33,8 @@ export const TILE_CARD = "gap-0 p-0"
 export const TILE_BODY = "flex flex-1 flex-col gap-2 px-3 py-2.5"
 /** A stored slot's card: a container its lines lay out on, brought into view and focused by `showTile`. */
 export const TILE_FRAME = "@container/tile min-w-0 scroll-mt-4 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring"
-/** A failed slot's card: red at its edge and faintly in its ground. */
+/** Warning and failure treatments for the slot card. */
+export const TILE_WARN = "ring-warning/45"
 export const TILE_FAILED = "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]"
 
 /** A tile's header band: its dot, its name and its icons on a tinted strip over the body, 36px tall as a field's line is. */

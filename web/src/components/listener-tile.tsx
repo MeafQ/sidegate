@@ -20,7 +20,7 @@ import { DotMark, FaultIcon, Quiet, TONE_TEXT, Toned } from "@/components/status
 import { RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
 import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_TOOLS, TileDot, TileHeader } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import type { HostInterface, ServerView, View } from "@/lib/schema"
@@ -133,7 +133,7 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
   const open = () => { if (write.out === null) onSettings() }
   return (
     <Card size="sm" data-failed={failed || undefined} data-warns={warn || undefined} data-tile={slot.id} data-ingress={ingress.kind} data-fault={fault ?? undefined} tabIndex={down ? -1 : undefined}
-      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && "ring-warning/45")} role="group" aria-label={slot.name} aria-description={ingress.kind === "proxy" ? t("connections.proxy") : t("connections.forward")}
+      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && TILE_WARN)} role="group" aria-label={slot.name} aria-description={ingress.kind === "proxy" ? t("connections.proxy") : t("connections.forward")}
       data-control={actions.slot(slot.id).control}>
       <TileHeader band={failed ? "failed" : warn ? "warn" : "plain"} className="group/tile-header items-start @max-[13rem]/tile:flex-wrap">
         <DotPlace>{fault ? <DotMark look={toneDot("bad", listenerFaultWords(fault))} /> : warn && trouble ? <DotMark look={toneDot("warn", trouble)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>

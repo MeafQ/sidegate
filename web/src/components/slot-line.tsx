@@ -5,7 +5,7 @@
  * Slots: `SlotExit` [ExitMenu][timer]; `SlotState` [state words · fix]; `RoutedState` [rules · else Exit][state] ▾ → [route ›][rule rows].
  * Variant predicate: a slot the host can't run says so, its Exit held; a VPN Client's trouble takes the last line before its route; a routed slot's line opens its routes.
  * Worst-case fit: the routes' popover is 34rem wide at most and scrolls past 24rem tall; under 30rem a rule takes two lines. */
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react"
 import { Link } from "react-router"
 import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, CornerDownRightIcon, GlobeIcon, TimerIcon, Undo2Icon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -158,9 +158,9 @@ function RouteExit({ route, view, servers, onFollow }: { route: Route; view: Vie
 }
 
 /** One route of a routed slot as its tile's routes name it: a rule by what it matches, or Everything else, with its Exit. */
-export type RouteRow = { key: string; name: string; items: readonly string[]; route: Route }
+type RouteRow = { key: string; name: string; items: readonly string[]; route: Route }
 
-export function routeRows(slot: SlotView, view: View): RouteRow[] {
+function routeRows(slot: SlotView, view: View): RouteRow[] {
   const [def, ...rules] = routesOf(slot, view.routes)
   const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
   return [
@@ -212,13 +212,36 @@ function RuleListName({ name, items, fallback, matched = false }: { name: string
   return <span ref={single ? textRef : undefined} className={cn("min-w-0 flex-1 truncate", fallback && !matched && "text-muted-foreground", matched && "font-medium")}>{name}</span>
 }
 
+type RouteDetails = {
+  slot: SlotView; name: string; view: View; servers: Map<ServerView["id"], ServerView>
+  matched?: string | null; testDestination?: string
+}
+
+export function RoutePopover({ children, ...details }: RouteDetails & { children: ReactElement }) {
+  const [open, setOpen] = useState(false)
+  const openedByPointer = useRef(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild onPointerDown={() => { openedByPointer.current = true }} onKeyDown={() => { openedByPointer.current = false }}>
+        {children}
+      </PopoverTrigger>
+      <PopoverContent align="start" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+        onOpenAutoFocus={(e) => {
+          // Keyboard opens focus the scrollable list. Pointer opens leave focus on the trigger.
+          if (openedByPointer.current) e.preventDefault()
+          openedByPointer.current = false
+        }}>
+        <RouteRows {...details} onClose={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
 /** The tile's routes, in the popover its last line opens (and on Traffic, highlighting the rule that matched a row): the route's
  * name linking to its page, then every rule and Everything else with hover cards for multi-match/truncated rules and live servers
  * plus clickable pool Exits. The list scrolls by the keys too. */
-export function RouteRows({ slot, rows, name, view, servers, onClose, matched = null, testDestination }: {
-  slot: SlotView; rows: readonly RouteRow[]; name: string; view: View; servers: Map<ServerView["id"], ServerView>; onClose: () => void
-  matched?: string | null; testDestination?: string
-}) {
+function RouteRows({ slot, name, view, servers, onClose, matched = null, testDestination }: RouteDetails & { onClose: () => void }) {
+  const rows = routeRows(slot, view)
   const routeId = slot.exit.kind === "route" ? slot.exit.route : null
   const stored = view.routes.find((r) => r.id === routeId)
   const listRef = useRef<HTMLDivElement>(null)
@@ -300,8 +323,6 @@ export function RoutedState({ slot, view, servers, list, out, connecting, rename
 }) {
   const splitId = slot.exit.kind === "route" ? slot.exit.route : null
   const client = clientLine(slot, view.unifiTrouble)
-  const [open, setOpen] = useState(false)
-  const openedByPointer = useRef(false)
   if (out === "exit") return <Pending words={t("common.switchingEllipsis")} />
   if (client !== null || splitId === null || slotUnsupported(slot)) {
     const resolved = { ...slot, exit: slotDefaultExit(slot, view.routes) }
@@ -330,47 +351,33 @@ export function RoutedState({ slot, view, servers, list, out, connecting, rename
   const rightTone = tunnel === "notConnected" && note.kind === "rules" ? "warn" : null
   const spoken = [leftText, rightText].filter(Boolean).join(", ")
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" data-slot="route-state"
-          aria-label={t("slots.routingStatusFor", { spoken, name: slot.name })}
-          onPointerDown={() => { openedByPointer.current = true }}
-          onKeyDown={() => { openedByPointer.current = false }}
-          className="-mx-1.5 flex h-auto pointer-coarse:h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
-          {/* Visible text leads the accessible name (WCAG 2.5.3). */}
-          <span aria-hidden className="contents">
-            <span className="flex min-w-0 flex-1 items-center">
-              {fault ? (
-                <Toned tone="bad" className="min-w-0 wrap-anywhere whitespace-normal">{fault}</Toned>
-              ) : totalRules > 0 ? (
-                <span className="min-w-0 truncate tabular-nums">
-                  {rulesText}
-                  {healthy && <Quiet>{t("slots.elseInline", { def: defExitWords })}</Quiet>}
-                </span>
-              ) : (
-                <Quiet className="truncate">{t("slots.elseDef", { def: defExitWords })}</Quiet>
-              )}
-            </span>
-            {rightText !== null && (
-              rightTone !== null
-                ? <Toned tone={rightTone} className="shrink-0">{rightText}</Toned>
-                : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{rightText}</Quiet>
+    <RoutePopover slot={slot} name={name} view={view} servers={servers}>
+      <Button type="button" variant="ghost" data-slot="route-state"
+        aria-label={t("slots.routingStatusFor", { spoken, name: slot.name })}
+        className="-mx-1.5 flex h-auto pointer-coarse:h-auto min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center justify-start gap-1.5 rounded-md px-1.5 text-left font-normal focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80">
+        {/* Visible text leads the accessible name (WCAG 2.5.3). */}
+        <span aria-hidden className="contents">
+          <span className="flex min-w-0 flex-1 items-center">
+            {fault ? (
+              <Toned tone="bad" className="min-w-0 wrap-anywhere whitespace-normal">{fault}</Toned>
+            ) : totalRules > 0 ? (
+              <span className="min-w-0 truncate tabular-nums">
+                {rulesText}
+                {healthy && <Quiet>{t("slots.elseInline", { def: defExitWords })}</Quiet>}
+              </span>
+            ) : (
+              <Quiet className="truncate">{t("slots.elseDef", { def: defExitWords })}</Quiet>
             )}
           </span>
-          <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
-        onOpenAutoFocus={(e) => {
-          /* Skip Radix's programmatic focus on mouse/touch opens so the scrollable list never flashes an unwanted focus ring. */
-          if (openedByPointer.current) {
-            e.preventDefault()
-            openedByPointer.current = false
-          }
-        }}>
-        <RouteRows slot={slot} rows={routeRows(slot, view)} name={name} view={view} servers={servers} onClose={() => setOpen(false)} />
-      </PopoverContent>
-    </Popover>
+          {rightText !== null && (
+            rightTone !== null
+              ? <Toned tone={rightTone} className="shrink-0">{rightText}</Toned>
+              : <Quiet className="shrink-0 whitespace-nowrap tabular-nums">{rightText}</Quiet>
+          )}
+        </span>
+        <ChevronDownIcon className="text-muted-foreground size-3.5 shrink-0" aria-hidden />
+      </Button>
+    </RoutePopover>
   )
 }
 

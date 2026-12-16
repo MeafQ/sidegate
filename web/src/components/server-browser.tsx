@@ -298,7 +298,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         line={list.state === "failed" ? <ReadFailed place="empty" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch title={t("server.noServersMatch")} onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
-          <Button type="button" variant="ghost" aria-expanded={expanded} className="text-muted-foreground hover:text-foreground h-auto min-h-7 w-full justify-start py-0.5 text-left font-normal whitespace-normal pointer-coarse:h-auto pointer-coarse:min-h-8" onClick={() => { setShowOthers(!expanded); setHeldOpenFor(null) }}>
+          <Button type="button" variant="ghost" aria-expanded={expanded} multiline className="text-muted-foreground hover:text-foreground w-full justify-start py-0.5 text-left font-normal" onClick={() => { setShowOthers(!expanded); setHeldOpenFor(null) }}>
             {expanded ? tp("count.otherServerHide", others) : tp("count.otherServerShow", others)}
           </Button>
         )}>

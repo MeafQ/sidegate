@@ -151,10 +151,10 @@ func (l *SmartDNSListener) Err() error { return l.bridgeBind.err() }
 // SetPolicy replaces the matcher, client filter and readiness together.
 // A malformed filter stops new admissions without dropping existing flows.
 func (l *SmartDNSListener) SetPolicy(p SmartDNSPolicy) error {
-	networks, err := allowedNetworks(p.Allow)
+	networks, err := (domain.Ingress{Allow: p.Allow}).AllowPrefixes()
 	if err != nil {
 		l.policy.Store(nil)
-		return err
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if networks == nil {
 		networks = slices.Clone(p.Prefixes)

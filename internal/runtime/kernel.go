@@ -339,7 +339,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		if p.Allocation.IsSmartDNS() {
 			spec.bridges[smartBridgeKey{p.Slot, p.bridge.Bridge}] = p
 			spec.checkIPs = spec.checkIPs || p.ips
-			spec.probeIPv6NAT = spec.probeIPv6NAT || p.domains && p.Allocation.Ingress.Allow == ""
+			spec.probeIPv6NAT = spec.probeIPv6NAT || redirectIPv6(p.Allocation.Ingress, p.domains, true)
 			want.guardDNS = want.guardDNS || p.domains && !p.omitDNS
 			if name := ipSetName(p.ipMatcher); name != "" {
 				if spec.ipsets == nil {

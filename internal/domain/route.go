@@ -132,7 +132,7 @@ func (r Route) Refs() []SliceRef {
 	return out
 }
 
-func (rule RouteRule) smartDNSKinds(lists []map[SliceRef]Slice) (domains, ips bool) {
+func (rule RouteRule) smartDNSKinds(lists map[SliceRef]Slice) (domains, ips bool) {
 	for _, entry := range rule.Inline {
 		if strings.HasPrefix(entry, "domain:") || strings.HasPrefix(entry, "full:") {
 			domains = true
@@ -141,18 +141,16 @@ func (rule RouteRule) smartDNSKinds(lists []map[SliceRef]Slice) (domains, ips bo
 		}
 	}
 	for _, ref := range rule.Refs {
-		for _, all := range lists {
-			set := all[ref].Entries
-			domains = domains || len(set.Domains) > 0
-			ips = ips || len(set.IPs) > 0
-		}
+		set := lists[ref].Entries
+		domains = domains || len(set.Domains) > 0
+		ips = ips || len(set.IPs) > 0
 	}
 	return domains, ips
 }
 
 // SmartDNSKinds reports whether Network routing needs DNS and IPv4 interception.
 // Direct IP exceptions alone leave a Direct default unchanged.
-func (r Route) SmartDNSKinds(lists ...map[SliceRef]Slice) (dnsEnabled, ipEnabled bool) {
+func (r Route) SmartDNSKinds(lists map[SliceRef]Slice) (dnsEnabled, ipEnabled bool) {
 	ipEnabled = !r.Default.Direct()
 	for _, rule := range r.Rules {
 		domains, ips := rule.smartDNSKinds(lists)

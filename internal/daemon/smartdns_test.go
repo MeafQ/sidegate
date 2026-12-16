@@ -291,7 +291,7 @@ func TestSmartDNSRouteRefresh(t *testing.T) {
 	const path = "api/slots/dns/dns-probe"
 	probe := r.app.dnsProbes.start(r.app.Snapshot().Slots[0], time.Now().UTC())
 	result := func() pageAnswer { return r.write(http.MethodGet, path+"/"+probe.Nonce, "", nil, "") }
-	hit := smartdns.ProbeHit{Bridge: "br0", Nonce: probe.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
+	hit := smartdns.ProbeHit{Slot: "dns", Bridge: "br0", Nonce: probe.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
 	r.app.dnsProbes.observe(hit)
 	report := appliedReport(r.targetOf("dns"))
 	report.SmartDNS = &gateway.SmartDNSStatus{DNSEnabled: true, IPEnabled: true, DNSReady: true, ProxyReady: true, IPv6NAT: true,
@@ -456,7 +456,7 @@ func TestSmartDNSBrowserProbe(t *testing.T) {
 		}
 		return v
 	}
-	hit := smartdns.ProbeHit{Bridge: "br10", Nonce: one.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
+	hit := smartdns.ProbeHit{Slot: "dns", Bridge: "br10", Nonce: one.Nonce, Family: 4, ClientIP: netip.MustParseAddr("192.168.1.23"), At: time.Now()}
 	r.app.dnsProbes.observe(hit)
 	if v := result(one.Nonce); v.IPv4.Observed || v.IPv4.ClientIP != "" || v.IPv4.At != nil {
 		t.Fatal(v)
@@ -609,7 +609,7 @@ func TestSmartDNSMultiBridgeProbe(t *testing.T) {
 	}
 	get := func() pageAnswer { return r.write(http.MethodGet, path+"/"+start.Nonce, "", nil, "") }
 	before := r.app.Snapshot()
-	hit := smartdns.ProbeHit{Nonce: start.Nonce, Bridge: "br20", Family: 4, ClientIP: netip.MustParseAddr("10.0.20.32"), At: time.Now()}
+	hit := smartdns.ProbeHit{Slot: "dns", Nonce: start.Nonce, Bridge: "br20", Family: 4, ClientIP: netip.MustParseAddr("10.0.20.32"), At: time.Now()}
 	r.app.dnsProbes.observe(hit)
 	hit.Bridge, hit.Family, hit.ClientIP = "br0", 6, netip.MustParseAddr("fd00::12")
 	r.app.dnsProbes.observe(hit)
@@ -646,7 +646,28 @@ func TestSmartDNSMultiBridgeProbe(t *testing.T) {
 	r.app.dnsProbes.start(slot, r.clock)
 	slot.CreatedAt = slot.CreatedAt.Add(time.Second)
 	r.app.dnsProbes.track([]SlotView{slot})
-	if len(r.app.dnsProbes.issued) != 0 || !r.app.dnsProbes.live["br0"].v6.At.IsZero() {
+	if len(r.app.dnsProbes.issued) != 0 || !r.app.dnsProbes.live["br0"].IPv6.At.IsZero() {
 		t.Fatal("probe followed a recreated slot")
+	}
+}
+
+func TestSmartDNSProbeAfterBridgeReassignment(t *testing.T) {
+	var probes smartDNSProbes
+	slot := SlotView{ID: "old", SmartDNS: &SmartDNSDTO{DNSEnabled: true, Bridges: []SmartDNSBridgeDTO{{Bridge: "br0"}}}}
+	probes.track([]SlotView{slot})
+	old := smartdns.ProbeHit{Slot: slot.ID, Bridge: "br0", Family: 4, At: time.Now()}
+	probes.observe(old)
+	slot.ID = "new"
+	probes.track([]SlotView{slot})
+	start := probes.start(slot, old.At)
+	old.Nonce = start.Nonce
+	probes.observe(old)
+	if !probes.live["br0"].IPv4.At.IsZero() || !probes.issued[start.Nonce].IPv4.At.IsZero() {
+		t.Fatal("a delayed hit followed the bridge to its new slot")
+	}
+	old.Slot = slot.ID
+	probes.observe(old)
+	if probes.live["br0"].IPv4 != old || probes.issued[start.Nonce].IPv4 != old {
+		t.Fatal("the current binding lost its hit")
 	}
 }

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -260,22 +259,7 @@ func settleKey(b *Bootstrap, accepted uint64) error {
 	if b.NetworkCredentialFile != "" || accepted == 0 {
 		return nil
 	}
-	fields := map[string]any{}
-	raw, err := os.ReadFile(BootstrapPath(b.DataDir))
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(raw, &fields); err != nil {
-			return fmt.Errorf("bootstrap.json: %w", err)
-		}
-	case !errors.Is(err, os.ErrNotExist):
-		return err
-	}
-	fields["networkCredentialFile"] = path
-	data, err := json.MarshalIndent(fields, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := durable.WriteFileAtomic(BootstrapPath(b.DataDir), append(data, '\n'), 0o600); err != nil {
+	if err := UpdateBootstrap(b.DataDir, map[string]string{"networkCredentialFile": path}); err != nil {
 		return err
 	}
 	b.NetworkCredentialFile = path

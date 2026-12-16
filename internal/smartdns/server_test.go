@@ -82,7 +82,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		len(aaaa.Answers) != 1 || aaaa.Answers[0].Body.(*dns.AAAAResource).AAAA != netip.IPv6Loopback().As16() {
 		t.Fatal("wrong probe addresses")
 	}
-	if len(probes) != 2 || probes[0].Bridge != "br10" || probes[0].Nonce != "abc" || probes[0].Family != 6 || probes[0].ClientIP != client6 ||
+	if len(probes) != 2 || probes[0].Slot != policy.Slot || probes[0].Bridge != "br10" || probes[0].Nonce != "abc" || probes[0].Family != 6 || probes[0].ClientIP != client6 ||
 		probes[0].At.IsZero() || probes[1].Nonce != "def" || probes[1].Family != 4 || probes[1].ClientIP != client4 {
 		t.Fatalf("probe events: %+v", probes)
 	}
