@@ -2439,4 +2439,32 @@ describe("a routed tile's routes on the board", () => {
       await close()
     }
   })
+
+  test("unsupported console capabilities disable Network, VPN Client (before Add API key), and UniFi OS while keeping Proxy and Port forward open", async () => {
+    daemon.set({ unifiTrouble: "noKey" })
+    daemon.setGateway({
+      capabilities: {
+        kernel: "4.19.152",
+        iptablesBackend: "legacy",
+        network: { supported: false, missing: ["xt_TPROXY"] },
+        vpnClient: { supported: false, missing: ["wireguard", "xt_TPROXY", "xt_owner"] },
+        gateway: { supported: false, missing: ["xt_TPROXY", "xt_owner"] },
+        ipv6Nat: false,
+      },
+    })
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await addConnection(page).click()
+      for (const kind of [/^Network$/, /^VPN Client$/, /^UniFi OS$/]) {
+        const item = connectionKind(page, kind)
+        assert.equal(await item.isDisabled(), true, `${kind}: disabled when unsupported`)
+        await item.getByText("Not supported", { exact: true }).waitFor()
+      }
+      assert.equal(await connectionKind(page, /^VPN Client$/).getByText("Add API key").count(), 0, "unsupported wins over missing API key")
+      assert.equal(await connectionKind(page, /^Proxy$/).isEnabled(), true)
+      assert.equal(await connectionKind(page, /^Port forward$/).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
 })

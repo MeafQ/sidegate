@@ -59,6 +59,8 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
     dialog.current = true
     onDialog(kind)
   }
+  const caps = view.host.capabilities
+  const unsupported = t("connections.notSupported")
   const board = boardBoxes(view.slots, view.vpnClients)
   const { known, limit } = view.vpnClients
   const trouble = view.unifiTrouble
@@ -69,16 +71,21 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
   const lanFull = lan.free === 0
   const fullLan = t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })
   const count = (used: number, of: number) => t("connections.count", { used, limit: of })
-  const aboutSmartDns = lanFull ? fullLan
+  const networkUnsupported = !caps.network.supported
+  const aboutSmartDns = networkUnsupported ? unsupported
+    : lanFull ? fullLan
     : bridges === 0 ? t("smartDns.noBridges")
     : freeDns === 0 ? t("slots.limitReached", { used: usedDns, limit: bridges })
     : usedDns > 0 ? count(usedDns, bridges) : null
-  const noKey = trouble === "noKey"
-  const aboutClient = noKey ? t("slots.addApiKey")
+  const clientUnsupported = !caps.vpnClient.supported
+  const noKey = !clientUnsupported && trouble === "noKey"
+  const aboutClient = clientUnsupported ? unsupported
+    : noKey ? t("slots.addApiKey")
     : trouble !== null ? t("shell.unifiLabel", { words: UNIFI_TROUBLES[trouble].words })
     : known && board.free === 0 ? t("slots.limitReached", { used: board.used, limit })
     : known ? count(board.used, limit) : null
   const on = gatewayOf(view) !== null
+  const gatewayUnsupported = !on && !caps.gateway.supported
   return (
     <DropdownMenu open={open} onOpenChange={(next) => setOpen(next && !creating)}>
       <DropdownMenuTrigger asChild>
@@ -91,16 +98,18 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
         }}>
         <Kind add="smartDns" mark={<EntityIcon kind="smartDns" />} name={t("connections.smartDns")}
           about={aboutSmartDns}
-          disabled={lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
+          disabled={networkUnsupported || lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
         <Kind add="client" mark={<EntityIcon kind="vpnClient" />} name={t("connections.vpnClient")} about={aboutClient}
-          disabled={!noKey && (trouble !== null || (known && board.free === 0))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
+          disabled={clientUnsupported || (!noKey && (trouble !== null || (known && board.free === 0)))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
           onSelect={() => openDialog("client")} />
         {(["proxy", "forward"] as const).map((kind) => (
           <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={lanFull ? fullLan : null}
             disabled={lanFull || creating} onSelect={() => openDialog(kind)} />
         ))}
         <DropdownMenuSeparator />
-        <Kind add="gateway" mark={<EntityIcon kind="gateway" />} name={t("gateway.title")} about={on ? t("gateway.on") : null} disabled={on} onSelect={() => openDialog("gateway")} />
+        <Kind add="gateway" mark={<EntityIcon kind="gateway" />} name={t("gateway.title")}
+          about={on ? t("gateway.on") : gatewayUnsupported ? unsupported : null}
+          disabled={on || gatewayUnsupported} onSelect={() => openDialog("gateway")} />
       </DropdownMenuContent>
     </DropdownMenu>
   )

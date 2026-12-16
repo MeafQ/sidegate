@@ -17,35 +17,51 @@ import (
 
 // fakeConsole is a UniFi OS console that has everything sidegate needs; each test takes one thing away.
 type fakeConsole struct {
-	paths   map[string]bool
-	tools   map[string]bool
-	modinfo map[string]bool
-	files   map[string]string
-	machine string
-	ipRule  error
-	free    uint64
-	auth    error
-	group   error
-	network error
-	ran     []string
+	paths      map[string]bool
+	tools      map[string]bool
+	modinfo    map[string]bool
+	files      map[string]string
+	machine    string
+	kernel     string
+	iptVersion string
+	ipRule     error
+	free       uint64
+	auth       error
+	group      error
+	network    error
+	conntrack  error
+	ran        []string
 }
 
 func newFakeConsole() *fakeConsole {
 	return &fakeConsole{
-		paths: map[string]bool{"/run/systemd/system": true, "/sys/module/wireguard": true, "/data/unifi-core/config/http": true, "/data": true},
+		paths: map[string]bool{
+			"/run/systemd/system":              true,
+			"/sys/module/wireguard":            true,
+			"/sys/module/ip_set_hash_net":      true,
+			"/sys/module/nf_conntrack_netlink": true,
+			"/data/unifi-core/config/http":     true,
+			"/data":                            true,
+		},
 		tools: map[string]bool{
-			"ip": true, "wg": true, "timeout": true,
+			"ip": true, "wg": true, "ipset": true, "timeout": true,
 			"iptables": true, "iptables-save": true, "iptables-restore": true,
 			"ip6tables": true, "ip6tables-save": true, "ip6tables-restore": true,
 		},
 		modinfo: map[string]bool{},
 		files: map[string]string{
-			"/proc/net/ip_tables_names":   "raw\nmangle\nfilter\n",
-			"/proc/net/ip_tables_targets": "REJECT\nCT\nTPROXY\nCONNMARK\nMARK\nERROR\n",
-			"/proc/net/ip_tables_matches": "owner\nmark\nconnmark\nmultiport\nconntrack\naddrtype\n",
+			"/proc/net/ip_tables_names":    "raw\nmangle\nfilter\nnat\n",
+			"/proc/net/ip_tables_targets":  "REJECT\nCT\nTPROXY\nCONNMARK\nREDIRECT\nMARK\nERROR\n",
+			"/proc/net/ip_tables_matches":  "owner\nmark\nconnmark\nmultiport\nconntrack\naddrtype\niprange\nset\n",
+			"/proc/net/ip6_tables_names":   "mangle\nfilter\nnat\n",
+			"/proc/net/ip6_tables_targets": "REJECT\nERROR\n",
+			"/proc/net/ip6_tables_matches": "mark\n",
 		},
-		machine: "aarch64\n",
-		free:    4 << 30,
+		machine:    "aarch64\n",
+		kernel:     "5.4.0-216-generic\n",
+		iptVersion: "iptables v1.8.4 (legacy)\n",
+		free:       4 << 30,
+		conntrack:  errors.New("not supported"),
 	}
 }
 
@@ -64,11 +80,18 @@ func (f *fakeConsole) console() console {
 			f.ran = append(f.ran, strings.Join(append([]string{name}, args...), " "))
 			switch name {
 			case "uname":
+				if len(args) == 1 && args[0] == "-r" {
+					return f.kernel, nil
+				}
 				return f.machine, nil
 			case "ip":
 				return "0: from all lookup local\n", f.ipRule
+			case "iptables":
+				if len(args) == 1 && args[0] == "--version" {
+					return f.iptVersion, nil
+				}
 			case "modinfo":
-				if f.modinfo[args[0]] {
+				if len(args) == 1 && f.modinfo[args[0]] {
 					return "filename: x.ko\n", nil
 				}
 				return "", errors.New("modinfo: not found")
@@ -81,11 +104,12 @@ func (f *fakeConsole) console() console {
 			}
 			return nil, os.ErrNotExist
 		},
-		free:        func(string) (uint64, error) { return f.free, nil },
-		authInclude: func(string) error { return f.auth },
-		workerGroup: func(context.Context) (string, error) { return "www-data", f.group },
-		reach:       func(context.Context, string) error { return f.network },
-		dumpTCP:     func(context.Context, []uint8) ([]netdiag.TCPSocket, error) { return nil, nil },
+		free:          func(string) (uint64, error) { return f.free, nil },
+		authInclude:   func(string) error { return f.auth },
+		workerGroup:   func(context.Context) (string, error) { return "www-data", f.group },
+		reach:         func(context.Context, string) error { return f.network },
+		dumpTCP:       func(context.Context, []uint8) ([]netdiag.TCPSocket, error) { return nil, nil },
+		dumpConntrack: func() error { return f.conntrack },
 	}
 }
 
@@ -95,6 +119,15 @@ func statuses(p Preflight) map[string]CheckStatus {
 		out[c.Name] = c.Status
 	}
 	return out
+}
+
+func detailOf(p Preflight, name string) string {
+	for _, c := range p {
+		if c.Name == name {
+			return c.Detail
+		}
+	}
+	return ""
 }
 
 func only(t *testing.T, p Preflight, want map[string]CheckStatus) {
@@ -114,12 +147,12 @@ func TestPreflightPassesAConsoleWithEverything(t *testing.T) {
 	f := newFakeConsole()
 	report := f.console().check(t.Context())
 	only(t, report, nil)
-	if len(report) != 10 || statuses(report)["INET_DIAG"] != CheckOK || report.Failed() != nil {
+	if len(report) != 12 || statuses(report)["INET_DIAG"] != CheckOK || report.Failed() != nil {
 		t.Errorf("report %+v fails %v", report, report.Failed())
 	}
 	// Every extension was listed as loaded, so no modinfo ran, and nothing the preflight ran writes.
 	for _, ran := range f.ran {
-		if ran != "uname -m" && ran != "ip rule list" {
+		if ran != "uname -r" && ran != "uname -m" && ran != "ip rule list" && ran != "iptables --version" {
 			t.Errorf("the preflight ran %q", ran)
 		}
 	}
@@ -128,7 +161,7 @@ func TestPreflightPassesAConsoleWithEverything(t *testing.T) {
 // An extension neither listed nor loaded is still there when modinfo finds its module.
 func TestPreflightNetfilterTakesALoadableModule(t *testing.T) {
 	f := newFakeConsole()
-	f.files["/proc/net/ip_tables_targets"] = "CT\nCONNMARK\nREJECT\n"
+	f.files["/proc/net/ip_tables_targets"] = "CT\nCONNMARK\nREJECT\nREDIRECT\n"
 	f.modinfo["xt_TPROXY"] = true
 	only(t, f.console().check(t.Context()), nil)
 	f.modinfo["xt_TPROXY"] = false
@@ -136,26 +169,28 @@ func TestPreflightNetfilterTakesALoadableModule(t *testing.T) {
 	only(t, f.console().check(t.Context()), nil)
 }
 
-func TestPreflightFailsWithoutTPROXY(t *testing.T) {
+// Missing TPROXY disables Network, VPN Client, and UniFi OS as soft warnings, but still lets
+// Proxy and Port forward install cleanly.
+func TestPreflightWarnsWithoutTPROXYAndStillInstalls(t *testing.T) {
 	f := newFakeConsole()
-	f.files["/proc/net/ip_tables_targets"] = "CT\nCONNMARK\nREJECT\n"
+	f.files["/proc/net/ip_tables_targets"] = "CT\nCONNMARK\nREJECT\nREDIRECT\n"
 	report := f.console().check(t.Context())
-	only(t, report, map[string]CheckStatus{"Netfilter": CheckFail})
-	if !slices.Equal(report.Failed(), []string{"Netfilter"}) {
-		t.Errorf("failed %v", report.Failed())
+	only(t, report, map[string]CheckStatus{
+		"Network":    CheckWarn,
+		"VPN Client": CheckWarn,
+		"UniFi OS":   CheckWarn,
+	})
+	if report.Failed() != nil {
+		t.Fatalf("missing TPROXY should not block install, got failed %v", report.Failed())
 	}
-	if got := report[4].Detail; got != "missing xt_TPROXY" {
-		t.Errorf("the detail says %q", got)
-	}
-	f.tools["ip6tables"] = false
-	if got := f.console().check(t.Context())[4].Detail; got != "no ip6tables" {
-		t.Errorf("without ip6tables the detail says %q", got)
+	if got := detailOf(report, "Network"); got != "missing xt_TPROXY" {
+		t.Errorf("Network detail = %q", got)
 	}
 }
 
-func TestPreflightRequiresRuntimeTools(t *testing.T) {
+func TestPreflightRequiresBaseRuntimeTools(t *testing.T) {
 	for tool, name := range map[string]string{
-		"wg": "WireGuard", "timeout": "timeout",
+		"timeout":  "timeout",
 		"iptables": "Netfilter", "iptables-save": "Netfilter", "iptables-restore": "Netfilter",
 		"ip6tables": "Netfilter", "ip6tables-save": "Netfilter", "ip6tables-restore": "Netfilter",
 	} {
@@ -163,30 +198,29 @@ func TestPreflightRequiresRuntimeTools(t *testing.T) {
 			f := newFakeConsole()
 			delete(f.tools, tool)
 			report := f.console().check(t.Context())
-			if !slices.Equal(report.Failed(), []string{name}) || !slices.ContainsFunc(report, func(r CheckResult) bool {
-				return r.Name == name && strings.Contains(r.Detail, tool)
-			}) {
+			if !slices.Equal(report.Failed(), []string{name}) || !strings.Contains(detailOf(report, name), tool) {
 				t.Fatalf("missing %s: %+v", tool, report)
 			}
 		})
 	}
 }
 
-func TestPreflightRequiresKernelTableMatchesAndTargets(t *testing.T) {
-	for _, tc := range []struct{ list, name, module string }{
-		{"names", "raw", "iptable_raw"},
-		{"matches", "conntrack", "xt_conntrack"},
-		{"matches", "addrtype", "xt_addrtype"},
-		{"matches", "multiport", "xt_multiport"},
-		{"targets", "REJECT", "ipt_REJECT"},
+func TestPreflightRequiresBaseNetfilterExtensions(t *testing.T) {
+	for _, tc := range []struct{ path, name, module string }{
+		{"/proc/net/ip_tables_names", "filter", "iptable_filter"},
+		{"/proc/net/ip6_tables_names", "filter", "ip6table_filter"},
+		{"/proc/net/ip_tables_targets", "REJECT", "ipt_REJECT"},
+		{"/proc/net/ip6_tables_targets", "REJECT", "ip6t_REJECT"},
+		{"/proc/net/ip_tables_matches", "mark", "xt_mark"},
+		{"/proc/net/ip_tables_matches", "addrtype", "xt_addrtype"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.module, func(t *testing.T) {
 			f := newFakeConsole()
-			path := "/proc/net/ip_tables_" + tc.list
-			f.files[path] = strings.ReplaceAll(f.files[path], tc.name+"\n", "")
+			lines := slices.DeleteFunc(strings.Fields(f.files[tc.path]), func(s string) bool { return s == tc.name })
+			f.files[tc.path] = strings.Join(lines, "\n") + "\n"
 			report := f.console().check(t.Context())
-			if !slices.Equal(report.Failed(), []string{"Netfilter"}) || report[4].Detail != "missing "+tc.module {
-				t.Fatalf("missing %s: %+v", tc.name, report)
+			if !slices.Equal(report.Failed(), []string{"Netfilter"}) || detailOf(report, "Netfilter") != "missing "+tc.module {
+				t.Fatalf("missing %s: %+v", tc.module, report)
 			}
 			f.modinfo[tc.module] = true
 			only(t, f.console().check(t.Context()), nil)
@@ -216,12 +250,26 @@ func TestPreflightTCPDiagnosticsAreOptional(t *testing.T) {
 	}
 }
 
-func TestPreflightFailsWithoutWireGuard(t *testing.T) {
+func TestPreflightWarnsWithoutWireGuardOnlyForVPNClient(t *testing.T) {
 	f := newFakeConsole()
 	delete(f.paths, "/sys/module/wireguard")
-	only(t, f.console().check(t.Context()), map[string]CheckStatus{"WireGuard": CheckFail})
+	report := f.console().check(t.Context())
+	only(t, report, map[string]CheckStatus{"VPN Client": CheckWarn})
+	if report.Failed() != nil {
+		t.Fatalf("missing wireguard should warn, not fail: %v", report.Failed())
+	}
 	f.modinfo["wireguard"] = true
 	only(t, f.console().check(t.Context()), nil)
+}
+
+func TestPreflightWarnsWithoutIPv6NAT(t *testing.T) {
+	f := newFakeConsole()
+	f.files["/proc/net/ip6_tables_names"] = "filter\n"
+	report := f.console().check(t.Context())
+	only(t, report, map[string]CheckStatus{"Network": CheckWarn})
+	if report.Failed() != nil || !strings.Contains(detailOf(report, "Network"), "ip6table_nat") {
+		t.Fatalf("without ip6table_nat: %+v", report)
+	}
 }
 
 func TestPreflightFailsWithoutUniFiLogin(t *testing.T) {
@@ -229,8 +277,8 @@ func TestPreflightFailsWithoutUniFiLogin(t *testing.T) {
 	f.auth = errors.New("the network file in /data/unifi-core/config/http has 0 auth includes, want 1")
 	report := f.console().check(t.Context())
 	only(t, report, map[string]CheckStatus{"UniFi OS nginx": CheckFail})
-	if report[5].Hint != f.auth.Error() {
-		t.Errorf("the hint says %q", report[5].Hint)
+	if report[4].Hint != f.auth.Error() {
+		t.Errorf("the hint says %q", report[4].Hint)
 	}
 	f.auth = nil
 	delete(f.paths, "/data/unifi-core/config/http")
@@ -247,7 +295,10 @@ func TestPreflightFailsEachHardRequirement(t *testing.T) {
 		f := newFakeConsole()
 		c := f.console()
 		take(f, &c)
-		only(t, c.check(t.Context()), map[string]CheckStatus{name: CheckFail})
+		report := c.check(t.Context())
+		if !slices.Equal(report.Failed(), []string{name}) {
+			t.Errorf("%s: failed = %v", name, report.Failed())
+		}
 	}
 	f := newFakeConsole()
 	f.machine = "armv7l\n"
@@ -301,24 +352,27 @@ func TestReachNetworkRecognizesUniFiNetwork(t *testing.T) {
 
 func TestPreflightPrintsAChecklist(t *testing.T) {
 	f := newFakeConsole()
-	f.files["/proc/net/ip_tables_matches"] = "mark\nconntrack\naddrtype\nmultiport\n"
+	f.files["/proc/net/ip_tables_matches"] = "mark\nconnmark\nconntrack\naddrtype\nmultiport\niprange\nset\n"
 	f.network = errors.New("answered HTTP 404")
 	var out bytes.Buffer
 	f.console().check(t.Context()).Print(&out)
 	want := `Preflight:
-  [ok]   Linux arm64     linux/arm64 (aarch64)
+  [ok]   Linux arm64     linux/arm64 (aarch64, 5.4.0-216-generic)
   [ok]   systemd         running
   [ok]   Policy routing  ip rule list answers
-  [ok]   WireGuard       wg, kernel module loaded
-  [FAIL] Netfilter       missing xt_owner
-                         hint: the kernel lacks iptables extensions the routing rules use
+  [ok]   Netfilter       iptables (legacy) and ip6tables with save/restore, filter, mark, addrtype, REJECT
   [ok]   UniFi OS nginx  hook dir, auth.conf, workers in group www-data
   [ok]   Disk space      4096.0 MiB free on /data
   [ok]   timeout         command available
+  [ok]   Network         ipset, TPROXY, conntrack, IPv6 NAT
+  [warn] VPN Client      missing xt_owner
+                         hint: Proxy and Port forward still work; VPN Client connections will be disabled
+  [warn] UniFi OS        missing xt_owner
+                         hint: Proxy and Port forward still work; UniFi OS exit will be disabled
   [warn] UniFi Network   https://127.0.0.1/proxy/network: answered HTTP 404
                          hint: without UniFi Network on this console, as on a Protect-only NVR, sidegate manages no VPN Clients
   [ok]   INET_DIAG       TCP socket dumps work for IPv4 and IPv6
-This console lacks what sidegate needs: Netfilter.
+This console has what sidegate needs.
 `
 	if out.String() != want {
 		t.Errorf("printed:\n%s\nwant:\n%s", out.String(), want)
@@ -364,12 +418,13 @@ func TestInstallRefusesAConsoleThatFailsThePreflight(t *testing.T) {
 	}
 	warned := newFakeConsole()
 	warned.network = errors.New("answered HTTP 404")
+	delete(warned.paths, "/sys/module/wireguard")
 	request.preflight = func(ctx context.Context) Preflight { return warned.console().check(ctx) }
 	out.Reset()
 	if _, err := PlanLifecycle(t.Context(), request); err != nil {
 		t.Fatalf("install over a warning: %v", err)
 	}
-	if !strings.Contains(out.String(), "[warn] UniFi Network") {
+	if !strings.Contains(out.String(), "[warn] UniFi Network") || !strings.Contains(out.String(), "[warn] VPN Client") {
 		t.Errorf("install printed:\n%s", out.String())
 	}
 }

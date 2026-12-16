@@ -15,8 +15,9 @@ if [ -n "$missing" ]; then
   apt-get install -y -q --no-install-recommends $PACKAGES
 fi
 
-update-alternatives --set iptables /usr/sbin/iptables-legacy >/dev/null
-update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy >/dev/null
+LAB_IPTABLES=${LAB_IPTABLES:-legacy}
+update-alternatives --set iptables "/usr/sbin/iptables-$LAB_IPTABLES" >/dev/null
+update-alternatives --set ip6tables "/usr/sbin/ip6tables-$LAB_IPTABLES" >/dev/null
 
 if [ "$(/usr/local/bin/xray version 2>/dev/null | awk 'NR==1{print "v"$2}')" != "$XRAY_VERSION" ]; then
   tmp=$(mktemp -d)

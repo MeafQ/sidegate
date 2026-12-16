@@ -1030,10 +1030,47 @@ const GATEWAY = "gateway"
 const GATEWAY_NAME = "Gateway services"
 const NO_SCOPE = { protect: false, drive: false, access: false, talk: false, connect: false }
 const GATEWAY_INPUT = { enabled: "*bool", exit: { pointer: EXIT }, scope: { pointer: { protect: "bool", drive: "bool", access: "bool", talk: "bool", connect: "bool" } } }
+export const ALL_CAPABILITIES = {
+  network: { supported: true },
+  vpnClient: { supported: true },
+  gateway: { supported: true },
+  ipv6Nat: true,
+}
+
+const normalizeFeature = (f, fallback = true) => {
+  const supported = f?.supported ?? fallback
+  const missing = Array.isArray(f?.missing) && f.missing.length > 0 ? [...f.missing] : undefined
+  return missing ? { supported, missing } : { supported }
+}
+
+const normalizeCapabilities = (raw) => {
+  if (!raw) return { network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true }, ipv6Nat: true }
+  return {
+    ...(raw.kernel ? { kernel: raw.kernel } : {}),
+    ...(raw.iptablesBackend ? { iptablesBackend: raw.iptablesBackend } : {}),
+    network: normalizeFeature(raw.network, true),
+    vpnClient: normalizeFeature(raw.vpnClient, true),
+    gateway: normalizeFeature(raw.gateway, true),
+    ipv6Nat: raw.ipv6Nat ?? true,
+  }
+}
+
+const unsupportedRefusal = (feature, missing = []) => ({
+  status: 422,
+  kind: "unsupported",
+  reason: "unsupported",
+  message: missing.length > 0
+    ? `This console doesn't support ${feature} connections (missing ${missing.join(", ")}).`
+    : `This console doesn't support ${feature} connections.`,
+  ...(missing.length > 0 ? { detail: missing.join(", ") } : {}),
+})
+
 /** The gateway as the fake has it, its Gateway services slot off: Protect and Access installed, unifi-core.service loaded (`core`) with
  * its group (`group`), its drop-in not in place, and the LAN bridge alone to listen on. */
 export const gatewayHost = (rest = {}) => ({
-  row: null, available: { ...NO_SCOPE, protect: true, access: true }, core: true, group: true, placed: false, live: false, retired: 0, restarts: 0, interfaces: [BR0], ...rest,
+  row: null, available: { ...NO_SCOPE, protect: true, access: true }, core: true, group: true, placed: false, live: false, retired: 0, restarts: 0, interfaces: [BR0],
+  ...rest,
+  capabilities: normalizeCapabilities(rest.capabilities),
 })
 /** The Gateway services slot's row, at `version`, on `exit` and taking `scope`'s apps. */
 export const gatewayRow = (version, exit, scope = NO_SCOPE, rest = {}) => ({ ...slotView(GATEWAY, version, { name: GATEWAY_NAME, exit, ingress: { kind: "gateway", scope } }), ...rest })
@@ -1729,7 +1766,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     return { enabled: true, ...facts, ...slot, runtime }
   }
   /** View.host: the apps this gateway has installed, how unifi-core stands, and the interfaces a slot can listen on. */
-  const hostOut = () => ({ hostname: s.hostname, available: s.gateway.available, osStatus: osStatus(), interfaces: s.gateway.interfaces })
+  const hostOut = () => ({ hostname: s.hostname, available: s.gateway.available, osStatus: osStatus(), interfaces: s.gateway.interfaces, capabilities: s.gateway.capabilities })
   const builtInOut = () => {
     const resolved = allServers()
     const order = ranked(resolved, s.catalogue)
@@ -2127,6 +2164,9 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (input.exit && badExit(input.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (input.exit?.kind === "block") return fail({ status: 422, kind: "validation", reason: "gatewayBlock", message: "The Gateway services exit can't be Block: choose Direct, or turn it off." })
       const g = s.gateway
+      if (input.enabled && !g.row && !g.capabilities.gateway.supported) {
+        return fail(unsupportedRefusal("UniFi OS", g.capabilities.gateway.missing))
+      }
       const installs = input.enabled && g.core
       if (installs && !g.group) return fail({ status: 409, kind: "conflict", reason: "osUnavailable", message: "This gateway has no unifi-core group, so the Gateway services exit can't take UniFi OS." })
       const placed = g.placed
@@ -2219,6 +2259,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
+      if (change.ingress.kind === "smartDns" && !s.gateway.capabilities.network.supported) {
+        return fail(unsupportedRefusal("Network", s.gateway.capabilities.network.missing))
+      }
+      if (change.ingress.kind === "vpnClient" && !s.gateway.capabilities.vpnClient.supported) {
+        return fail(unsupportedRefusal("VPN Client", s.gateway.capabilities.vpnClient.missing))
+      }
       const listener = change.ingress.kind !== "vpnClient" ? prepareLan(id, undefined, change) : { ingress: change.ingress, password: null }
       if (listener.refusal) return fail(listener.refusal)
       const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
@@ -2937,6 +2983,11 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       setGateway(host) {
         s.gateway = gatewayHost(host)
         refreshUsedBy()
+      },
+      /** Replaces the gateway's probed kernel/tool capabilities and announces a host change. */
+      setCapabilities(caps) {
+        s.gateway.capabilities = normalizeCapabilities(caps)
+        announce("host")
       },
       /** The gateway's own read changes: its tiers, its interfaces, the drop-in placed or gone, unifi-core restarted into its group. */
       changeHost(patch) {

@@ -16,15 +16,47 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/hostcap"
 	gateway "sidegate/internal/runtime"
 )
 
 // HostView describes the gateway even when none of its own services use a slot.
 type HostView struct {
-	Hostname   string       `json:"hostname"`
-	Available  HostScopeDTO `json:"available"`
-	OSStatus   string       `json:"osStatus"`
-	Interfaces []LANView    `json:"interfaces"`
+	Hostname     string          `json:"hostname"`
+	Available    HostScopeDTO    `json:"available"`
+	OSStatus     string          `json:"osStatus"`
+	Interfaces   []LANView       `json:"interfaces"`
+	Capabilities CapabilitiesDTO `json:"capabilities"`
+}
+
+// FeatureCapabilityDTO reports whether one connection kind's host prerequisites are available.
+type FeatureCapabilityDTO struct {
+	Supported bool     `json:"supported"`
+	Missing   []string `json:"missing,omitempty"`
+}
+
+// CapabilitiesDTO reports the console's probed kernel and netfilter support per connection kind.
+type CapabilitiesDTO struct {
+	Kernel          string               `json:"kernel,omitempty"`
+	IPTablesBackend string               `json:"iptablesBackend,omitempty"`
+	Network         FeatureCapabilityDTO `json:"network"`
+	VPNClient       FeatureCapabilityDTO `json:"vpnClient"`
+	Gateway         FeatureCapabilityDTO `json:"gateway"`
+	IPv6NAT         bool                 `json:"ipv6Nat"`
+}
+
+func capabilitiesDTO(r hostcap.Report) CapabilitiesDTO {
+	feature := func(f hostcap.Feature) FeatureCapabilityDTO {
+		return FeatureCapabilityDTO{Supported: f.Supported, Missing: slices.Clone(f.Missing)}
+	}
+	return CapabilitiesDTO{
+		Kernel:          r.Kernel,
+		IPTablesBackend: r.IPTablesBackend,
+		Network:         feature(r.Network),
+		VPNClient:       feature(r.VPNClient),
+		Gateway:         feature(r.Gateway),
+		IPv6NAT:         r.IPv6NAT,
+	}
 }
 
 type LANView struct {

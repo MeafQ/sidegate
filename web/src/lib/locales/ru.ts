@@ -260,6 +260,7 @@ export const ru = {
   "refusal.dropInMissing": "Сначала примените настройки UniFi OS",
   "refusal.trialConflict": "Проверьте текущий выход UniFi OS перед переключением",
   "refusal.bridgeBusy": "Эта сеть уже добавлена",
+  "refusal.unsupported": "Не поддерживается на этой консоли",
   "refusal.alreadyAddedAs": "Уже добавлен как {name}",
   "refusal.notInBundle": "Нет в наборе: {detail}",
 
@@ -783,6 +784,7 @@ export const ru = {
   "connections.smartDns": "Сеть",
   "connections.smartDnsMany": "Сети",
   "connections.count": "{used} из {limit}",
+  "connections.notSupported": "Не поддерживается",
   "connections.details": "Подробнее",
   "connections.note.local": "Локальный трафик",
   "connections.note.unifiRules": "Правила UniFi",
@@ -1061,6 +1063,10 @@ export const ru = {
   "settings.runningVersionUnknown": "Запущенная версия неизвестна",
   "settings.releaseShips": ", в релизе ",
   "settings.about": "О программе",
+  "settings.kernel": "Ядро",
+  "settings.unsupported": "Недоступно на этой консоли",
+  "settings.missingModules": "нет {modules}",
+  "settings.ipv6DnsRedirect": "Перехват IPv6 DNS",
 
   // Resources
   "resources.title": "Ресурсы",

@@ -442,7 +442,19 @@
         "network": "Default",
         "localDomain": "house.test"
       }
-    ]
+    ],
+    "capabilities": {
+      "network": {
+        "supported": true
+      },
+      "vpnClient": {
+        "supported": true
+      },
+      "gateway": {
+        "supported": true
+      },
+      "ipv6Nat": true
+    }
   },
   "sources": [
     {

@@ -44,8 +44,72 @@ const DEMO_TRAFFIC = [
   { at: 6_800, every: 13_000, slot: "appletv", destination: "ads.tracker.example:443", originalDestination: "192.0.2.77:443", protocol: "tls", rule: "h2", exit: { kind: "server", server: "nl" }, ...APPLE_TV },
 ]
 
+/** Simulated UniFi console / kernel presets for the interactive demo switcher. */
+export const DEMO_CONSOLES = [
+  {
+    id: "ucg-54",
+    label: { en: "UCG Ultra · Linux 5.4", ru: "UCG Ultra · Linux 5.4" },
+    capabilities: {
+      kernel: "5.4.0-216-generic",
+      iptablesBackend: "legacy",
+      network: { supported: true },
+      vpnClient: { supported: true },
+      gateway: { supported: true },
+      ipv6Nat: true,
+    },
+  },
+  {
+    id: "linux-68",
+    label: { en: "UniFi OS · Linux 6.8 (nft)", ru: "UniFi OS · Linux 6.8 (nft)" },
+    capabilities: {
+      kernel: "6.8.0-142-generic",
+      iptablesBackend: "nf_tables",
+      network: { supported: true },
+      vpnClient: { supported: true },
+      gateway: { supported: true },
+      ipv6Nat: true,
+    },
+  },
+  {
+    id: "udm-419",
+    label: { en: "UDM Pro · Linux 4.19", ru: "UDM Pro · Linux 4.19" },
+    capabilities: {
+      kernel: "4.19.152-al-linux-v10.2.0",
+      iptablesBackend: "legacy",
+      network: { supported: false, missing: ["xt_TPROXY"] },
+      vpnClient: { supported: false, missing: ["xt_TPROXY", "xt_owner"] },
+      gateway: { supported: false, missing: ["xt_TPROXY", "xt_owner"] },
+      ipv6Nat: false,
+    },
+  },
+  {
+    id: "nvr",
+    label: { en: "Protect NVR · No Network", ru: "Protect NVR · без Network" },
+    capabilities: {
+      kernel: "5.4.0-216-generic",
+      iptablesBackend: "legacy",
+      network: { supported: true },
+      vpnClient: { supported: false, missing: ["wireguard"] },
+      gateway: { supported: true },
+      ipv6Nat: true,
+    },
+  },
+  {
+    id: "no-ipv6-nat",
+    label: { en: "Linux 5.4 · No IPv6 NAT", ru: "Linux 5.4 · без IPv6 NAT" },
+    capabilities: {
+      kernel: "5.4.0-216-generic",
+      iptablesBackend: "legacy",
+      network: { supported: true },
+      vpnClient: { supported: true },
+      gateway: { supported: true },
+      ipv6Nat: false,
+    },
+  },
+]
+
 /** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. */
-export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false } = {}) {
+export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null } = {}) {
   const H = (hours) => new Date(nowMs - hours * 3600e3).toISOString()
   const health = (p50, p95 = Math.round(p50 * 1.5)) => ({
     verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true,
@@ -226,6 +290,29 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     ["aurora", [refresh(0.2, "failed", { failureCode: "http_503" }), refresh(6.2, "failed", { failureCode: "http_503" }), refresh(12.2, "failed", { failureCode: "http_503" }), refresh(40, "updated", { changed: 2 })]],
   ])
 
+  const preset = consoleId ? DEMO_CONSOLES.find((c) => c.id === consoleId) ?? DEMO_CONSOLES[0] : null
+  const udm419 = preset?.id === "udm-419"
+  const nvr = preset?.id === "nvr"
+  const noIpv6Nat = preset?.id === "no-ipv6-nat"
+  const seededSlots = udm419
+    ? [...LISTENER_SLOTS]
+    : nvr
+      ? [DNS_SLOT, ...LISTENER_SLOTS]
+      : [...SLOTS, ...ROUTE_SLOTS, DNS_SLOT, ...LISTENER_SLOTS]
+  const activeIds = new Set(seededSlots.map((s) => s.id))
+  if (gateway && !udm419) activeIds.add("gateway")
+  const flows = (liveTraffic ? LIVE_FLOWS : TEST_FLOWS).filter((f) => activeIds.has(f.slot))
+  const traffic = liveTraffic ? DEMO_TRAFFIC.filter((f) => activeIds.has(f.slot)) : null
+  const smartDnsBridges = {
+    [BR0.name]: {
+      ipv4Packets: 14_820,
+      ipv6Packets: noIpv6Nat ? 0 : 6_312,
+      ...(noIpv6Nat ? { ipv6Nat: false, ipv6Redirect: false } : {}),
+      ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) },
+    },
+    br20: { ipv4Packets: 3_420, ...(noIpv6Nat ? { ipv6Nat: false, ipv6Redirect: false } : {}) },
+  }
+
   daemon.reset()
   daemon.set({
     version,
@@ -233,19 +320,19 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     sources: new Map([["acme", ACME], ["aurora", AURORA], ["manual", MANUAL]]),
     secrets: new Map([["acme", { url: "https://sub.acme.example/s/fake-token-3f9a1c7e" }], ["aurora", { url: "https://aurora.example/sub/fake-token-a81d" }]]),
     pastedItems: new Map([["manual", manualItems]]),
-    slots: new Map([...SLOTS, ...ROUTE_SLOTS, DNS_SLOT, ...LISTENER_SLOTS].map((s) => [s.id, s])),
-    activity: { tcpAvailable: true, items: liveTraffic ? LIVE_FLOWS : TEST_FLOWS },
-    recorder: { session: null, simulate: liveTraffic ? DEMO_TRAFFIC : null, arms: true, generations: 0 },
-    smartDns: new Map([["dns", { bridges: {
-      [BR0.name]: { ipv4Packets: 14_820, ipv6Packets: 6_312, ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) } },
-      br20: { ipv4Packets: 3_420 },
-    } }]]),
+    slots: new Map(seededSlots.map((s) => [s.id, s])),
+    activity: { tcpAvailable: true, items: flows },
+    recorder: { session: null, simulate: traffic, arms: true, generations: 0 },
+    smartDns: new Map([["dns", { bridges: smartDnsBridges }]]),
     dnsHits: { ipv4: MACBOOK.clientIP, ipv6: "fd00:20::14" },
     passwords: new Map([["socks", "demo-password"]]),
     groups: new Map(GROUPS.map((g) => [g.id, g])),
     ...LIBRARY,
     listProfiles: new Map([["https://routing.example/roscom.json", PROFILE], ["https://routing.example/happ.json", { ...PROFILE, name: "Happ Default" }]]),
-    vpnClients: { known: true, limit: 12, foreign: [{ id: "n-office", name: "Office WireGuard", enabled: true }] },
+    vpnClients: nvr
+      ? { known: false, limit: 0, foreign: [] }
+      : { known: true, limit: 12, foreign: [{ id: "n-office", name: "Office WireGuard", enabled: true }] },
+    ...(nvr ? { unifiTrouble: "notAnswering" } : {}),
     switches: SWITCHES,
     refreshes: REFRESHES,
     analytics: fakeAnalytics,
@@ -256,7 +343,9 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   })
   daemon.setGateway({
     interfaces: NETWORKS,
-    ...(gateway && {
+    ...(preset ? { capabilities: preset.capabilities } : {}),
+    ...(nvr ? { available: { protect: true, drive: false, access: false, talk: false, connect: false } } : {}),
+    ...(gateway && !udm419 && {
       row: gatewayRow(1, { kind: "group", group: "mine" }, { protect: true, drive: false, access: false, talk: false, connect: false }, { name: "UniFi OS", appliedServer: "de", server: "de", backups: ["nl", "se"] }),
       placed: true, live: true,
     }),

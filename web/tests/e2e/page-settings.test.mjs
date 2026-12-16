@@ -1897,4 +1897,49 @@ describe("Settings' layout", () => {
       await close()
     }
   })
+
+  test("About shows kernel info and unavailable console capabilities without redundant IPv6 NAT noise", async () => {
+    daemon.setCapabilities({
+      kernel: "4.19.152",
+      iptablesBackend: "legacy",
+      network: { supported: false, missing: ["xt_TPROXY"] },
+      vpnClient: { supported: false, missing: ["wireguard", "xt_owner"] },
+      gateway: { supported: false, missing: ["xt_owner"] },
+      ipv6Nat: false,
+    })
+    const { page, close } = await open("settings")
+    try {
+      const about = page.locator("#about")
+      await about.locator("[data-slot=host-kernel]").getByText("4.19.152 · legacy", { exact: true }).waitFor()
+      const caps = about.locator("[data-slot=host-capabilities]")
+      await caps.getByText("Unavailable on this console", { exact: true }).waitFor()
+      await caps.getByText("missing xt_TPROXY", { exact: true }).waitFor()
+      await caps.getByText("missing wireguard, xt_owner", { exact: true }).waitFor()
+      assert.equal(await caps.getByText("IPv6 DNS redirect").count(), 0, "omits IPv6 DNS redirect when Network itself is unsupported")
+
+      daemon.setCapabilities({
+        kernel: "5.4.0-216-generic",
+        iptablesBackend: "legacy",
+        network: { supported: true },
+        vpnClient: { supported: true },
+        gateway: { supported: true },
+        ipv6Nat: false,
+      })
+      await caps.getByText("IPv6 DNS redirect", { exact: true }).waitFor()
+      await caps.getByText("missing ip6table_nat", { exact: true }).waitFor()
+
+      daemon.setCapabilities({
+        kernel: "6.8.0-142-generic",
+        iptablesBackend: "nf_tables",
+        network: { supported: true },
+        vpnClient: { supported: true },
+        gateway: { supported: true },
+        ipv6Nat: true,
+      })
+      await about.locator("[data-slot=host-kernel]").getByText("6.8.0-142-generic · nf_tables", { exact: true }).waitFor()
+      await caps.waitFor({ state: "detached" })
+    } finally {
+      await close()
+    }
+  })
 })

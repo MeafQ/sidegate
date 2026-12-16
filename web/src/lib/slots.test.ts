@@ -10,7 +10,8 @@ const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../te
 const SLOT: SlotView = { ...sample<SlotView>("SlotView.serving"), ingress: { kind: "vpnClient" } }
 /* The view holds the Gateway services exit as its slot at the id `gateway` and the host's facts: made here from the exit's answer. */
 const GATEWAY_VIEW = sample<Extract<GatewayView, { enabled: true }>>("GatewayView.on")
-const HOST: HostView = { hostname: "gateway", available: GATEWAY_VIEW.available, osStatus: GATEWAY_VIEW.osStatus, interfaces: [] }
+const CAPABILITIES = { network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true }, ipv6Nat: true }
+const HOST: HostView = { hostname: "gateway", available: GATEWAY_VIEW.available, osStatus: GATEWAY_VIEW.osStatus, interfaces: [], capabilities: CAPABILITIES }
 const gatewaySlotOf = ({ enabled: _on, scope, available: _apps, osStatus: _os, runtime, ...rest }: typeof GATEWAY_VIEW): SlotView =>
   ({ ...rest, name: "Gateway services", runtime: { ...runtime, networkId: null, networkEstablished: true }, ingress: { kind: "gateway", scope } })
 const GATEWAY_SLOT = gatewaySlotOf(GATEWAY_VIEW)

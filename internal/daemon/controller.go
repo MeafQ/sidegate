@@ -29,6 +29,7 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
+	"sidegate/internal/hostcap"
 	"sidegate/internal/lifecycle"
 	"sidegate/internal/metrics"
 	"sidegate/internal/netdiag"
@@ -386,6 +387,18 @@ func (a *App) SetBuild(build Build, installer Installer) {
 	a.updates.selected = a.updateChannel
 }
 
+// SetCapabilities records the console's probed kernel and netfilter capabilities. Call before Run,
+// or from a paused test harness before publishing.
+func (a *App) SetCapabilities(caps hostcap.Report) {
+	copy := caps.Clone()
+	a.control.capabilities.Store(&copy)
+	if prev := a.view.Load(); prev != nil {
+		next := *prev
+		next.Host.Capabilities = capabilitiesDTO(copy)
+		a.view.Store(&next)
+	}
+}
+
 // Snapshot returns the latest published view, which the controller replaced after its
 // last commit, so a read after a 2xx shows that write or a later one.
 func (a *App) Snapshot() View {
@@ -644,6 +657,14 @@ type controller struct {
 
 	settingsView atomic.Pointer[SettingsView]
 	clients      atomic.Pointer[map[domain.SlotID]ClientConfig]
+	capabilities atomic.Pointer[hostcap.Report]
+}
+
+func (c *controller) hostCapabilities() hostcap.Report {
+	if p := c.capabilities.Load(); p != nil {
+		return *p
+	}
+	return hostcap.AllSupported()
 }
 
 func newController(st *store, state durableState, recovered world, app *App, targets []probeTarget) *controller {
@@ -657,6 +678,8 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
 		wants: make(chan []unifi.Want, 1), syncers: make(chan unifi.Syncer, 1),
 	}
+	defaultCaps := hostcap.AllSupported()
+	c.capabilities.Store(&defaultCaps)
 	rand.Read(c.life[:]) // Never fails since Go 1.24.
 	for _, o := range slices.SortedFunc(maps.Keys(state.owners), func(a, b domain.Owner) int { return strings.Compare(a.String(), b.String()) }) {
 		c.lives++
@@ -1908,7 +1931,7 @@ func (c *controller) publish(now time.Time) {
 			ifaces[i].Network = name
 		}
 	}
-	view.Host = HostView{Hostname: c.hostname, Available: HostScopeDTO(c.host.available), OSStatus: c.host.osStatus(view.gatewayEnabled()), Interfaces: ifaces}
+	view.Host = HostView{Hostname: c.hostname, Available: HostScopeDTO(c.host.available), OSStatus: c.host.osStatus(view.gatewayEnabled()), Interfaces: ifaces, Capabilities: capabilitiesDTO(c.hostCapabilities())}
 	names := sourceNames(c.state.sources, c.state.fetches)
 	for _, id := range slices.Sorted(mapKeys(c.state.sources)) {
 		source := c.state.sources[id]

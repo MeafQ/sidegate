@@ -79,12 +79,26 @@ func (k *kernel) observeIPSets(ctx context.Context, required bool) (ipSetHeaders
 	out, err := k.run(ctx, nil, "ipset", "list", "-t")
 	if err != nil {
 		// tools runs under coreutils timeout, which exits 127 for ENOENT.
-		if e, ok := errors.AsType[*exec.ExitError](err); !required && (errors.Is(err, os.ErrNotExist) || ok && e.ExitCode() == 127) {
+		// When no slot needs IP sets, a missing binary or absent ip_set kernel module means no sets exist.
+		if !required && ipsetUnavailable(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
 	return parseIPSets(out)
+}
+
+func ipsetUnavailable(err error) bool {
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if e, ok := errors.AsType[*exec.ExitError](err); ok && e.ExitCode() == 127 {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "Kernel support protocol") ||
+		strings.Contains(msg, "ip_set") ||
+		strings.Contains(msg, "Protocol not supported")
 }
 
 func ipSetSize(n int) int {

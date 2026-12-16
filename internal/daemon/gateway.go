@@ -193,6 +193,9 @@ func (cmd EditGateway) perform(c *controller, s *stage) error {
 // enableGateway makes the host slot's row on exit, taking scope. Its version goes on from the last row
 // it had, so a page holding that one's is stale.
 func (c *controller) enableGateway(s *stage, exit domain.Exit, scope domain.HostScope) error {
+	if caps := c.hostCapabilities(); !caps.Gateway.Supported {
+		return refuseUnsupported("UniFi OS", caps.Gateway.Missing)
+	}
 	if err := admitHostExit(exit); err != nil {
 		return err
 	}
@@ -410,6 +413,11 @@ func (w *web) putGateway() http.Handler {
 			return refused
 		}
 		a := w.app
+		if cmd.Enabled && !a.Snapshot().gatewayEnabled() {
+			if caps := a.control.hostCapabilities(); !caps.Gateway.Supported {
+				return refuseUnsupported("UniFi OS", caps.Gateway.Missing).answer()
+			}
+		}
 		a.hostWrite.Lock()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), hostWriteLimit)
 		defer cancel()

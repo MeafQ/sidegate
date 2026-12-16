@@ -418,13 +418,43 @@ function XrayFact({ state }: { state: Read<View> }) {
   return <VersionLine running={versionWord(core.running)} next={versionWord(core.version)} heard={t("settings.releaseShips")} />
 }
 
+function capabilityLimits(caps: View["host"]["capabilities"]) {
+  const missing = (items?: readonly string[]) => (items && items.length > 0 ? t("settings.missingModules", { modules: items.join(", ") }) : t("connections.notSupported"))
+  const rows: { key: string; name: string; detail: string }[] = []
+  if (!caps.network.supported) rows.push({ key: "network", name: t("connections.smartDns"), detail: missing(caps.network.missing) })
+  if (!caps.vpnClient.supported) rows.push({ key: "vpnClient", name: t("connections.vpnClient"), detail: missing(caps.vpnClient.missing) })
+  if (!caps.gateway.supported) rows.push({ key: "gateway", name: t("gateway.title"), detail: missing(caps.gateway.missing) })
+  if (caps.network.supported && !caps.ipv6Nat) rows.push({ key: "ipv6Nat", name: t("settings.ipv6DnsRedirect"), detail: missing(["ip6table_nat"]) })
+  return rows
+}
+
 function About({ state }: { state: Read<View> }) {
+  const caps = state.state === "read" ? state.data.host.capabilities : null
+  const kernel = caps?.kernel ? (caps.iptablesBackend ? `${caps.kernel} · ${caps.iptablesBackend}` : caps.kernel) : null
+  const limits = caps ? capabilityLimits(caps) : []
   return (
     <Card>
       <CardHeader><CardTitle>{t("settings.about")}</CardTitle></CardHeader>
       <CardContent className="flex flex-col gap-2">
         <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>sidegate</Quiet><SidegateVersion /></div>
         <div className="flex min-h-6 items-center justify-between gap-4"><Quiet>Xray</Quiet><XrayFact state={state} /></div>
+        {kernel && (
+          <div className="flex min-h-6 items-center justify-between gap-4" data-slot="host-kernel">
+            <Quiet>{t("settings.kernel")}</Quiet>
+            <span className="tabular-nums text-right">{kernel}</span>
+          </div>
+        )}
+        {limits.length > 0 && (
+          <div className="border-border/60 mt-1 flex flex-col gap-1.5 border-t pt-2" data-slot="host-capabilities">
+            <Quiet>{t("settings.unsupported")}</Quiet>
+            {limits.map((item) => (
+              <div key={item.key} className="flex items-baseline justify-between gap-4 text-sm">
+                <span className="shrink-0">{item.name}</span>
+                <span className="text-muted-foreground text-right font-mono text-xs wrap-anywhere">{item.detail}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </CardContent>
     </Card>
   )

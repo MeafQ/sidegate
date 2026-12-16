@@ -259,6 +259,7 @@ export const en = {
   "refusal.dropInMissing": "Re-apply UniFi OS first",
   "refusal.trialConflict": "Check the UniFi OS exit",
   "refusal.bridgeBusy": "Network already routed",
+  "refusal.unsupported": "Not supported on this console",
   "refusal.alreadyAddedAs": "Already added as {name}",
   "refusal.notInBundle": "Not in the bundle: {detail}",
 
@@ -782,6 +783,7 @@ export const en = {
   "connections.smartDns": "Network",
   "connections.smartDnsMany": "Networks",
   "connections.count": "{used} of {limit}",
+  "connections.notSupported": "Not supported",
   "connections.details": "Details",
   "connections.note.local": "Local traffic",
   "connections.note.unifiRules": "UniFi rules",
@@ -1060,6 +1062,10 @@ export const en = {
   "settings.runningVersionUnknown": "Running version not known",
   "settings.releaseShips": ", the release ships ",
   "settings.about": "About",
+  "settings.kernel": "Kernel",
+  "settings.unsupported": "Unavailable on this console",
+  "settings.missingModules": "missing {modules}",
+  "settings.ipv6DnsRedirect": "IPv6 DNS redirect",
 
   // Resources
   "resources.title": "Resources",

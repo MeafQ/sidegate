@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp/syntax"
 	"strings"
@@ -88,6 +89,7 @@ const (
 	RefusedBridgeBusy    Reason = "bridgeBusy"
 	RefusedInterfaceDown Reason = "interfaceDown"
 	RefusedSlotsFull     Reason = "slotsFull"
+	RefusedUnsupported   Reason = "unsupported"
 
 	// The Gateway services exit.
 	RefusedGatewayOff    Reason = "gatewayOff"    // An edit of the exit while it is off.
@@ -189,6 +191,14 @@ type ExistingSource struct {
 
 func refuse(kind CommandKind, reason Reason, message string) error {
 	return &CommandError{Kind: kind, Reason: reason, Message: message}
+}
+
+func refuseUnsupported(feature string, missing []string) *CommandError {
+	msg := fmt.Sprintf("This console doesn't support %s connections.", feature)
+	if len(missing) > 0 {
+		msg = fmt.Sprintf("This console doesn't support %s connections (missing %s).", feature, strings.Join(missing, ", "))
+	}
+	return &CommandError{Kind: KindUnsupported, Reason: RefusedUnsupported, Message: msg, Detail: strings.Join(missing, ", ")}
 }
 
 // errorBody is every error's JSON, with revision only on a stale write, detail only on a pattern

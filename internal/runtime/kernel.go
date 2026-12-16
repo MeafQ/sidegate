@@ -358,18 +358,18 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	desired := slices.SortedFunc(slices.Values(want.slots), func(a, b plumbing) int {
 		return cmp.Or(cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal), strings.Compare(a.bridge.Bridge, b.bridge.Bridge))
 	})
-	for _, ref := range ownedChains {
-		if ref.table != "nat" && ref != filterForward6 && (len(spec.bridges) == 0 || len(desired) > len(spec.bridges)) {
-			spec.chains[ref] = []string{}
+	if len(desired) > len(spec.bridges) {
+		for _, ref := range ownedChains {
+			if ref.table != "nat" && ref != filterForward6 {
+				spec.chains[ref] = []string{}
+			}
 		}
+		spec.rules = append([]string{markRule()}, spec.rules...)
+		spec.routes = []string{localRoute}
 	}
 	if want.core {
 		spec.chains[filterOutput] = append(coreGuard(desired), markGuard("iptables", desired)...)
 		spec.chains[filterOutput6] = markGuard("ip6tables", desired)
-	}
-	if len(desired) > len(spec.bridges) {
-		spec.rules = append([]string{markRule()}, spec.rules...)
-		spec.routes = []string{localRoute}
 	}
 	mark := fmt.Sprintf("0x%x/0xffffffff", tproxyMark)
 	smartMark := fmt.Sprintf("0x%x/0xffffffff", smartTproxyMark)

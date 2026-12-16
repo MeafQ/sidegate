@@ -758,8 +758,8 @@ SHIM
   [ -n "$ms" ] && pass "pxa2 closed $(( 14000 + ms )) ms after reads stopped" || fail "pxa2 still up 74 s after reads stopped"
   expect "pxa1 past the bound" "$(link_up pxa1)" down
   local t1; t1=$(date +%s)
-  until journalctl -u $DAEMON --since "$since" -o cat | grep -q 'every gate closed: state unread' || [ $(( $(date +%s) - t1 )) -gt 30 ]; do sleep 0.5; done
-  journalctl -u $DAEMON --since "$since" -o cat | grep -q 'every gate closed: state unread' &&
+  until journalctl -u $DAEMON --since "$since" -o cat | grep -q 'core-dependent gates closed: state unread' || [ $(( $(date +%s) - t1 )) -gt 30 ]; do sleep 0.5; done
+  journalctl -u $DAEMON --since "$since" -o cat | grep -q 'core-dependent gates closed: state unread' &&
     pass "the closure says why, by the end of its pass" || fail "the closure went unexplained"
   rm "$S/slow"
   ms=$(await_link pxa1 up 30); await_link pxa2 up 10 >/dev/null

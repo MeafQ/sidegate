@@ -43,6 +43,7 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/hostcap"
 	"sidegate/internal/install"
 	gateway "sidegate/internal/runtime"
 )
@@ -213,6 +214,9 @@ func open(ctx context.Context, dataDir string) (*daemon.App, error) {
 	}
 	app.SetPage(page)
 	app.SetBuild(build, install.Installer{})
+	if runtime.GOOS == "linux" {
+		app.SetCapabilities(hostcap.Probe(ctx))
+	}
 	return app, nil
 }
 

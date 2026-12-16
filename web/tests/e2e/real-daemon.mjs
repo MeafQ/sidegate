@@ -68,6 +68,7 @@ export async function startRealDaemon({ port, dist, base, lans }) {
     prependServer: () => control("prependServer"),
     missServer: (id) => control("missServer", { query: { id } }),
     dropEvents: () => control("dropEvents"),
+    setCapabilities: (caps) => control("setCapabilities", { body: caps }),
     reference: (id) => control("reference", { query: { id } }),
     close: () => new Promise((done) => {
       child.removeAllListeners("exit")

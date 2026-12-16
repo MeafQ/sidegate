@@ -419,6 +419,17 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	if exists && row.Slot.Allocation.Ingress.Kind != cmd.Ingress.config.Kind {
 		return refuse(KindConflict, RefusedPortBusy, "Wait for removal before changing the slot type.")
 	}
+	caps := c.hostCapabilities()
+	switch cmd.Ingress.config.Kind {
+	case domain.IngressSmartDNS:
+		if !caps.Network.Supported {
+			return refuseUnsupported("Network", caps.Network.Missing)
+		}
+	case domain.IngressVPNClient:
+		if !caps.VPNClient.Supported {
+			return refuseUnsupported("VPN Client", caps.VPNClient.Missing)
+		}
+	}
 	before := row
 	next := domain.IntentRevision(c.state.retired[retiredSlot(cmd.ID)]) + 1
 	if exists {

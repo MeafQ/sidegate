@@ -721,7 +721,29 @@ export type HostInterface = z.infer<typeof HostInterface>
 
 /** The gateway itself: the apps it has installed that the Gateway services exit can take, how unifi-core stands with it, on or off, and
  * the LAN interfaces a listener can take. */
-export const HostView = z.strictObject({ hostname: z.string(), available: GatewayScope, osStatus: GatewayOsStatus, interfaces: z.array(HostInterface) })
+export const FeatureCapability = z.strictObject({ supported: z.boolean(), missing: z.array(z.string()).optional() })
+export type FeatureCapability = z.infer<typeof FeatureCapability>
+
+export const IPTablesBackend = z.enum(["legacy", "nf_tables"])
+export type IPTablesBackend = z.infer<typeof IPTablesBackend>
+
+export const HostCapabilities = z.strictObject({
+  kernel: z.string().optional(),
+  iptablesBackend: IPTablesBackend.optional(),
+  network: FeatureCapability,
+  vpnClient: FeatureCapability,
+  gateway: FeatureCapability,
+  ipv6Nat: z.boolean(),
+})
+export type HostCapabilities = z.infer<typeof HostCapabilities>
+
+export const HostView = z.strictObject({
+  hostname: z.string(),
+  available: GatewayScope,
+  osStatus: GatewayOsStatus,
+  interfaces: z.array(HostInterface),
+  capabilities: HostCapabilities,
+})
 export type HostView = z.infer<typeof HostView>
 
 export const View = z.strictObject({

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"sidegate/internal/daemon"
+	"sidegate/internal/hostcap"
 	"sidegate/internal/netdiag"
 )
 
@@ -79,38 +80,23 @@ func (p Preflight) Print(out io.Writer) {
 // the second release an update stages beside the first.
 const installRoom = 256 << 20
 
-// netfilterNeeds lists the tables and extensions by their /proc/net names and loadable modules.
-var netfilterNeeds = []struct {
-	name, list, module string
-}{
-	{"raw", "ip_tables_names", "iptable_raw"},
-	{"TPROXY", "ip_tables_targets", "xt_TPROXY"},
-	{"CONNMARK", "ip_tables_targets", "xt_connmark"},
-	{"CT", "ip_tables_targets", "xt_CT"},
-	{"REJECT", "ip_tables_targets", "ipt_REJECT"},
-	{"mark", "ip_tables_matches", "xt_mark"},
-	{"owner", "ip_tables_matches", "xt_owner"},
-	{"conntrack", "ip_tables_matches", "xt_conntrack"},
-	{"addrtype", "ip_tables_matches", "xt_addrtype"},
-	{"multiport", "ip_tables_matches", "xt_multiport"},
-}
-
 // console is what a preflight reads the console through, each read-only. A test fakes every one.
 type console struct {
-	goos, goarch string
-	dataDir      string
-	hookDir      string
-	network      string // UniFi Network's local endpoint, as bootstrap.json names it.
-	proc, sys    string
-	exists       func(path string) bool
-	lookPath     func(name string) error
-	run          func(ctx context.Context, name string, args ...string) (string, error)
-	read         func(path string) ([]byte, error)
-	free         func(path string) (uint64, error)
-	authInclude  func(hookDir string) error
-	workerGroup  func(ctx context.Context) (string, error) // nil during install: planInstall runs nginx -T after healing any leftover hook
-	reach        func(ctx context.Context, url string) error
-	dumpTCP      func(context.Context, []uint8) ([]netdiag.TCPSocket, error)
+	goos, goarch  string
+	dataDir       string
+	hookDir       string
+	network       string // UniFi Network's local endpoint, as bootstrap.json names it.
+	proc, sys     string
+	exists        func(path string) bool
+	lookPath      func(name string) error
+	run           func(ctx context.Context, name string, args ...string) (string, error)
+	read          func(path string) ([]byte, error)
+	free          func(path string) (uint64, error)
+	authInclude   func(hookDir string) error
+	workerGroup   func(ctx context.Context) (string, error) // nil during install: planInstall runs nginx -T after healing any leftover hook
+	reach         func(ctx context.Context, url string) error
+	dumpTCP       func(context.Context, []uint8) ([]netdiag.TCPSocket, error)
+	dumpConntrack func() error
 }
 
 func liveConsole(dataDir, hookDir, network string) console {
@@ -128,6 +114,10 @@ func liveConsole(dataDir, hookDir, network string) console {
 		workerGroup: nginxWorkerGroup,
 		reach:       reachNetwork,
 		dumpTCP:     netdiag.DumpLiveTCP,
+		dumpConntrack: func() error {
+			_, err := netdiag.DumpConntrack(netdiag.AFInet)
+			return err
+		},
 	}
 }
 
@@ -156,10 +146,33 @@ func installPreflight(dataDir, hookDir string) func(context.Context) Preflight {
 	}
 }
 
+func (c console) capEnv() hostcap.Env {
+	return hostcap.Env{
+		Proc:          c.proc,
+		Sys:           c.sys,
+		Exists:        c.exists,
+		LookPath:      c.lookPath,
+		Run:           c.run,
+		Read:          c.read,
+		DumpConntrack: c.dumpConntrack,
+	}
+}
+
 func (c console) check(ctx context.Context) Preflight {
+	caps := hostcap.ProbeWith(ctx, c.capEnv())
 	return Preflight{
-		c.platform(ctx), c.systemd(), c.policyRouting(ctx), c.wireguard(ctx), c.netfilter(ctx), c.nginx(ctx), c.disk(), c.timeout(),
-		c.unifiNetwork(ctx), c.tcpDiagnostics(ctx),
+		c.platform(ctx, caps.Kernel),
+		c.systemd(),
+		c.policyRouting(caps),
+		c.netfilterBase(caps),
+		c.nginx(ctx),
+		c.disk(),
+		c.timeout(),
+		c.networkFeature(caps),
+		c.vpnClientFeature(caps),
+		c.gatewayFeature(caps),
+		c.unifiNetwork(ctx),
+		c.tcpDiagnostics(ctx),
 	}
 }
 
@@ -170,7 +183,7 @@ func lacks(name, detail, hint string) CheckResult {
 	return CheckResult{Name: name, Status: CheckFail, Detail: detail, Hint: hint}
 }
 
-func (c console) platform(ctx context.Context) CheckResult {
+func (c console) platform(ctx context.Context, kernel string) CheckResult {
 	const name = "Linux arm64"
 	if c.goos != "linux" || c.goarch != "arm64" {
 		return lacks(name, fmt.Sprintf("%s/%s", c.goos, c.goarch), "sidegate runs on a UniFi OS console's arm64 Linux")
@@ -179,6 +192,9 @@ func (c console) platform(ctx context.Context) CheckResult {
 	machine := strings.TrimSpace(out)
 	if err != nil || machine != "aarch64" {
 		return lacks(name, fmt.Sprintf("uname -m says %q", machine), "the kernel must be aarch64")
+	}
+	if kernel != "" {
+		return passed(name, fmt.Sprintf("linux/arm64 (aarch64, %s)", kernel))
 	}
 	return passed(name, "linux/arm64 (aarch64)")
 }
@@ -191,29 +207,15 @@ func (c console) systemd() CheckResult {
 	return passed(name, "running")
 }
 
-func (c console) policyRouting(ctx context.Context) CheckResult {
+func (c console) policyRouting(caps hostcap.Report) CheckResult {
 	const name = "Policy routing"
-	if err := c.lookPath("ip"); err != nil {
+	if caps.PolicyRouting.Supported {
+		return passed(name, "ip rule list answers")
+	}
+	if slices.Contains(caps.PolicyRouting.Missing, "ip") {
 		return lacks(name, "no ip command", "install iproute2's ip")
 	}
-	if _, err := c.run(ctx, "ip", "rule", "list"); err != nil {
-		return lacks(name, "ip rule list failed", "the kernel needs policy routing (CONFIG_IP_MULTIPLE_TABLES)")
-	}
-	return passed(name, "ip rule list answers")
-}
-
-func (c console) wireguard(ctx context.Context) CheckResult {
-	const name = "WireGuard"
-	if c.lookPath("wg") != nil {
-		return lacks(name, "no wg command", "install wireguard-tools to configure the VPN Client links")
-	}
-	if c.exists(filepath.Join(c.sys, "module", "wireguard")) {
-		return passed(name, "wg, kernel module loaded")
-	}
-	if _, err := c.run(ctx, "modinfo", "wireguard"); err == nil {
-		return passed(name, "wg, kernel module available")
-	}
-	return lacks(name, "no wireguard kernel module", "each VPN Client is a kernel WireGuard link; this firmware has none")
+	return lacks(name, "ip rule list failed", "the kernel needs policy routing (CONFIG_IP_MULTIPLE_TABLES)")
 }
 
 func (c console) timeout() CheckResult {
@@ -224,38 +226,64 @@ func (c console) timeout() CheckResult {
 	return passed(name, "command available")
 }
 
-// netfilter needs both tools and every extension the rules use, loaded or loadable.
-func (c console) netfilter(ctx context.Context) CheckResult {
+// netfilterBase checks only the base rules every connection (including Proxy and Port forward) needs.
+func (c console) netfilterBase(caps hostcap.Report) CheckResult {
 	const name = "Netfilter"
-	var missingTools []string
-	for _, tool := range []string{"iptables", "iptables-save", "iptables-restore", "ip6tables", "ip6tables-save", "ip6tables-restore"} {
-		if c.lookPath(tool) != nil {
-			missingTools = append(missingTools, tool)
+	if !caps.Base.Supported {
+		return lacks(name, "missing "+strings.Join(caps.Base.Missing, ", "), "every connection uses iptables and ip6tables for Xray's loopback guard")
+	}
+	backend := "iptables"
+	if caps.IPTablesBackend != "" {
+		backend = fmt.Sprintf("iptables (%s)", caps.IPTablesBackend)
+	}
+	return passed(name, backend+" and ip6tables with save/restore, filter, mark, addrtype, REJECT")
+}
+
+func (c console) networkFeature(caps hostcap.Report) CheckResult {
+	const name = "Network"
+	if !caps.Network.Supported {
+		return CheckResult{
+			Name:   name,
+			Status: CheckWarn,
+			Detail: "missing " + strings.Join(caps.Network.Missing, ", "),
+			Hint:   "Proxy and Port forward still work; Network connections will be disabled",
 		}
 	}
-	if len(missingTools) > 0 {
-		return lacks(name, "no "+strings.Join(missingTools, ", "), "the runtime writes its rules with iptables and ip6tables")
-	}
-	listed := map[string][]string{}
-	for _, list := range []string{"ip_tables_names", "ip_tables_targets", "ip_tables_matches"} {
-		raw, _ := c.read(filepath.Join(c.proc, "net", list))
-		listed[list] = strings.Fields(string(raw))
-	}
-	var missing, names []string
-	for _, need := range netfilterNeeds {
-		names = append(names, need.name)
-		if slices.Contains(listed[need.list], need.name) || c.exists(filepath.Join(c.sys, "module", need.module)) {
-			continue
+	if !caps.IPv6NAT {
+		return CheckResult{
+			Name:   name,
+			Status: CheckWarn,
+			Detail: "IPv4 supported; IPv6 DNS redirect unavailable (missing ip6table_nat)",
+			Hint:   "IPv4 Network routing works; IPv6 DNS on dual-stack networks won't redirect",
 		}
-		if _, err := c.run(ctx, "modinfo", need.module); err == nil {
-			continue
+	}
+	return passed(name, "ipset, TPROXY, conntrack, IPv6 NAT")
+}
+
+func (c console) vpnClientFeature(caps hostcap.Report) CheckResult {
+	const name = "VPN Client"
+	if !caps.VPNClient.Supported {
+		return CheckResult{
+			Name:   name,
+			Status: CheckWarn,
+			Detail: "missing " + strings.Join(caps.VPNClient.Missing, ", "),
+			Hint:   "Proxy and Port forward still work; VPN Client connections will be disabled",
 		}
-		missing = append(missing, need.module)
 	}
-	if len(missing) > 0 {
-		return lacks(name, "missing "+strings.Join(missing, ", "), "the kernel lacks iptables extensions the routing rules use")
+	return passed(name, "wg, wireguard, TPROXY, owner")
+}
+
+func (c console) gatewayFeature(caps hostcap.Report) CheckResult {
+	const name = "UniFi OS"
+	if !caps.Gateway.Supported {
+		return CheckResult{
+			Name:   name,
+			Status: CheckWarn,
+			Detail: "missing " + strings.Join(caps.Gateway.Missing, ", "),
+			Hint:   "Proxy and Port forward still work; UniFi OS exit will be disabled",
+		}
 	}
-	return passed(name, "iptables and ip6tables with save/restore, "+strings.Join(names, ", "))
+	return passed(name, "TPROXY, owner, connmark")
 }
 
 // Probe only the bounded, read-only dump used by activity. SOCK_DESTROY

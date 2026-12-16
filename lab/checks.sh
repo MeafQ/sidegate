@@ -258,12 +258,12 @@ check_h() {
   local d1; d1=$(rule_pkts filter sidegate-input "$GUARD_MATCH")
   [ $((d1 - d0)) -gt 0 ] && pass "WG port 51831 from lan dropped by the loopback-only guard (+$((d1 - d0)))" || fail "guard counter did not move"
   local dir; dir=$(mktemp -d)
-  local i0; i0=$(iptables -t mangle -nvxL sidegate-prerouting | awk '$3 == "DROP" && $4 == "all" && $6 == "pxa1" {print $1}')
+  local i0; i0=$(iptables -t mangle -nvxL sidegate-prerouting | awk '$3 == "DROP" && ($4 == "all" || $4 == "0") && $6 == "pxa1" {print $1}')
   tcpdump -i eth4 -nn -U -w "$dir/eth4.pcap" "icmp and dst host $SLOT1" 2>/dev/null & local p=$!
   sleep 1
   $LAN ping -c 2 -W 1 $SLOT1 >/dev/null 2>&1 && fail "ping through slot1 answered"
   sleep 0.5; kill $p; wait $p 2>/dev/null
-  local i1; i1=$(iptables -t mangle -nvxL sidegate-prerouting | awk '$3 == "DROP" && $4 == "all" && $6 == "pxa1" {print $1}')
+  local i1; i1=$(iptables -t mangle -nvxL sidegate-prerouting | awk '$3 == "DROP" && ($4 == "all" || $4 == "0") && $6 == "pxa1" {print $1}')
   [ $((i1 - i0)) -ge 2 ] && pass "ICMP through slot1 dropped on pxa1 (+$((i1 - i0)))" || fail "pxa1 catch-all drop counter +$((i1 - i0))"
   expect "ICMP to $SLOT1 leaking out eth4" "$(pkts "$dir/eth4.pcap" "")" 0
   rm -rf "$dir"

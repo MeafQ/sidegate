@@ -1447,7 +1447,7 @@ step_wedge() {
   before=$(syns "$srv")
   sleep 15
   expect "new connections to $srv in the 15 s after the gates closed, the routes having gone" "$(( $(syns "$srv") - before ))" 0
-  [ "$(journalctl -u $DAEMON --since "$since" -o cat | grep -c 'every gate closed: state unread')" -gt 0 ] && pass "the journal says why" || fail "the closure went unexplained"
+  [ "$(journalctl -u $DAEMON --since "$since" -o cat | grep -c 'core-dependent gates closed: state unread')" -gt 0 ] && pass "the journal says why" || fail "the closure went unexplained"
   rm -f "$SHIM_FLAGS/wedge"
   back=$(wait_link pxa1 up 60) && pass "gates reopened $back s after reads came back" || fail "gates stayed closed after reads came back"
   rm -f "$STATE/world"

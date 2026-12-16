@@ -143,6 +143,7 @@
     "trialConflict",
     "unavailable",
     "unreadableText",
+    "unsupported",
     "unsupportedFormat",
     "urlMissing"
   ],

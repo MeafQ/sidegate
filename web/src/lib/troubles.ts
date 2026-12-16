@@ -277,6 +277,7 @@ export const REFUSAL_WORDS = {
   get portBusy() { return t("listener.fault.portBusy") },
   get interfaceDown() { return t("listener.fault.interfaceDown") },
   get bridgeBusy() { return t("refusal.bridgeBusy") },
+  get unsupported() { return t("refusal.unsupported") },
 }
 
 /** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a

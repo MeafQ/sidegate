@@ -2,7 +2,12 @@
 set -euo pipefail
 LAB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$LAB_DIR/names.sh"
-VM=unifi-lab
+LAB_PROFILE=${LAB_PROFILE:-5.4}
+case "$LAB_PROFILE" in
+  5.4|legacy) VM=${LAB_VM:-unifi-lab}; LIMA_YAML="$LAB_DIR/lima.yaml"; LAB_IPTABLES=legacy ;;
+  6|6.8|nft)  VM=${LAB_VM:-unifi-lab-6}; LIMA_YAML="$LAB_DIR/lima-6.yaml"; LAB_IPTABLES=nft ;;
+  *) echo "unknown LAB_PROFILE: $LAB_PROFILE (use 5.4 or 6)" >&2; exit 2 ;;
+esac
 STATE="$LAB_DIR/.state"
 GUEST_DIR=/opt/unifi-lab
 

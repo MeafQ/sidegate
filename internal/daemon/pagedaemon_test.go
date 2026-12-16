@@ -22,6 +22,7 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
+	"sidegate/internal/hostcap"
 	"sidegate/internal/lifecycle"
 	"sidegate/internal/policy"
 	"sidegate/internal/rulelist"
@@ -973,6 +974,22 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 			c.setWorld(c.world.with(worldChange{lineages: []domain.Lineage{l}}))
 			c.change("catalogue", "", "")
 			c.publish(time.Now())
+		})
+		reply(true)
+	case "setCapabilities":
+		var dto CapabilitiesDTO
+		encoded, _ := json.Marshal(in)
+		json.Unmarshal(encoded, &dto)
+		h.paused(func(app *App) {
+			caps := hostcap.AllSupported()
+			caps.Kernel = dto.Kernel
+			caps.IPTablesBackend = dto.IPTablesBackend
+			caps.Network = hostcap.Feature{Supported: dto.Network.Supported, Missing: slices.Clone(dto.Network.Missing)}
+			caps.VPNClient = hostcap.Feature{Supported: dto.VPNClient.Supported, Missing: slices.Clone(dto.VPNClient.Missing)}
+			caps.Gateway = hostcap.Feature{Supported: dto.Gateway.Supported, Missing: slices.Clone(dto.Gateway.Missing)}
+			caps.IPv6NAT = dto.IPv6NAT
+			app.SetCapabilities(caps)
+			app.control.publish(time.Now())
 		})
 		reply(true)
 	case "reference":

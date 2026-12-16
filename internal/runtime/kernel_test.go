@@ -577,6 +577,9 @@ func TestWhileTheCoreRunsOnlyRootReachesItsListeners(t *testing.T) {
 	if len(probesOnly.links) != 0 || len(probesOnly.rules) != 0 || len(probesOnly.routes) != 0 {
 		t.Error("a core with no slots got slot plumbing")
 	}
+	if len(probesOnly.chains) != 2 || probesOnly.chains[filterOutput] == nil || probesOnly.chains[filterOutput6] == nil {
+		t.Errorf("a core with no slots touched chains outside filter OUTPUT: %v", slices.Collect(maps.Keys(probesOnly.chains)))
+	}
 	slots := k.render(kernelWant{slots: []plumbing{labPlumbing(2, true), labPlumbing(1, true)}, core: true})
 	guard := slots.chains[output][:2]
 	if !strings.Contains(guard[0], "-p tcp -m multiport --dports 12341,12342 ") ||

@@ -1762,3 +1762,44 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
   await edit("d-repoint", setExit(POOL.exit), 7)
   await step({ method: "DELETE", path: "api/routes/mirror", key: "d-mirror-gone" }, { status: 200 })
 })
+
+contract("host capabilities: both daemons expose capabilities and refuse unsupported connection kinds while allowing Proxy and Port forward", async (step) => {
+  const restricted = {
+    kernel: "4.19.152",
+    iptablesBackend: "legacy",
+    network: { supported: false, missing: ["xt_TPROXY"] },
+    vpnClient: { supported: false, missing: ["wireguard", "xt_TPROXY", "xt_owner"] },
+    gateway: { supported: false, missing: ["xt_TPROXY", "xt_owner"] },
+    ipv6Nat: false,
+  }
+  for (const d of Object.values(daemons)) d.setCapabilities(restricted)
+  try {
+    const view = await step({ path: "api/state" }, { status: 200, schema: View })
+    for (const [who, { json }] of Object.entries(view)) {
+      assert.deepEqual(json.host.capabilities, restricted, `${who}: exposed capabilities`)
+    }
+    const direct = { kind: "direct" }
+    const refused = (answers, wantDetail, label) => {
+      for (const [who, { json }] of Object.entries(answers)) {
+        assert.deepEqual([json.kind, json.reason, json.detail], ["unsupported", "unsupported", wantDetail], `${label} (${who})`)
+      }
+    }
+    refused(await step(write("api/slots/cap-net", "cap-net", { body: { name: "Cap Net", exit: direct, ingress: { kind: "smartDns", interfaces: ["br0"], allow: [] } }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "unsupported" }), "xt_TPROXY", "Network")
+    refused(await step(write("api/slots/cap-vpn", "cap-vpn", { body: { name: "Cap VPN", exit: direct, ingress: VPN_CLIENT }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "unsupported" }), "wireguard, xt_TPROXY, xt_owner", "VPN Client")
+    refused(await step(write("api/slots/gateway", "cap-gw", { body: { enabled: true, exit: direct }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "unsupported" }), "xt_TPROXY, xt_owner", "UniFi OS")
+
+    await step(write("api/slots/cap-proxy", "cap-proxy", {
+      body: { name: "Cap Proxy", exit: direct, ingress: { kind: "proxy", interfaces: ["br0"], port: 1088, allow: [], username: "", udp: false } },
+      headers: { "If-None-Match": "*" },
+    }), { status: 200, schema: SlotView })
+    await step(write("api/slots/cap-fwd", "cap-fwd", {
+      body: { name: "Cap Forward", exit: direct, ingress: { kind: "forward", interfaces: ["br0"], port: 8448, allow: [], network: "tcp", target: "example.com", targetPort: 443 } },
+      headers: { "If-None-Match": "*" },
+    }), { status: 200, schema: SlotView })
+    await step({ method: "DELETE", path: "api/slots/cap-proxy", key: "cap-proxy-del" }, { status: 200 })
+    await step({ method: "DELETE", path: "api/slots/cap-fwd", key: "cap-fwd-del" }, { status: 200 })
+  } finally {
+    const full = { network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true }, ipv6Nat: true }
+    for (const d of Object.values(daemons)) d.setCapabilities(full)
+  }
+})

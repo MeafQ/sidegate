@@ -2,7 +2,7 @@
 
 A Lima VM that exercises sidegate's gateway data path on Linux kernel 5.4 before changes hit a real device. The VM's root namespace plays the gateway; network namespaces play the LAN client, the internet, stand-in proxy servers, and a plain WireGuard baseline.
 
-Requires Lima 2.x and Go on macOS (Ubuntu 20.04 arm64 guest, kernel 5.4, `iptables-legacy`, Xray `v26.10.31`).
+Requires Lima 2.x and Go on macOS. Defaults to `LAB_PROFILE=5.4` (`unifi-lab`, Ubuntu 20.04 arm64, kernel 5.4, `iptables-legacy`, Xray `v26.10.31`); set `LAB_PROFILE=6` for Ubuntu 24.04 arm64 (`unifi-lab-6`, kernel 6.8, `iptables-nft`).
 
 ## Usage
 
