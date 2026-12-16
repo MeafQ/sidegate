@@ -198,7 +198,6 @@ step_prepare() {
   find "$WORK/snap" -mindepth 2 -maxdepth 2 -type f -delete 2>/dev/null
   : >"$OWNS_DATA"
   mkdir -p "$HOOKS"
-  nginx -V 2>&1 | grep -q http_sub_module || DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nginx-core >/dev/null 2>&1
   [ -f "$WORK/nginx.conf.orig" ] || cp /etc/nginx/nginx.conf "$WORK/nginx.conf.orig"
   cat >/etc/nginx/nginx.conf <<CONF
 user www-data;
@@ -255,6 +254,16 @@ Before=$DAEMON.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/opt/unifi-lab/lifecycle.sh net
+[Install]
+WantedBy=multi-user.target
+UNIT
+  unit unifi <<UNIT
+[Unit]
+Description=Lab stand-in for UniFi Network unit presence
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
 [Install]
 WantedBy=multi-user.target
 UNIT
@@ -1676,8 +1685,8 @@ step_paths() {
 }
 
 step_teardown() {
-  systemctl disable --now nginx sglc-login sglc-net sglc-watch >/dev/null 2>&1
-  rm -f /etc/systemd/system/sglc-login.service /etc/systemd/system/sglc-net.service /etc/systemd/system/sglc-watch.service
+  systemctl disable --now nginx sglc-login sglc-net sglc-watch unifi >/dev/null 2>&1
+  rm -f /etc/systemd/system/sglc-login.service /etc/systemd/system/sglc-net.service /etc/systemd/system/sglc-watch.service /etc/systemd/system/unifi.service
   [ -f "$WORK/nginx.conf.orig" ] && cp "$WORK/nginx.conf.orig" /etc/nginx/nginx.conf
   systemctl daemon-reload
   remove_stand_ins

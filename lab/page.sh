@@ -39,10 +39,6 @@ tokens() {
 }
 
 step_nginx() {
-  nginx -V 2>&1 | grep -q http_sub_module || {
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends nginx-core >/dev/null 2>&1
-    systemctl disable --now nginx 2>/dev/null
-  }
   mkdir -p "$HTTP"
   rm -f "$HTTP"/shared-runnable-*.conf
   rm -rf "$AUTH_CACHE"
@@ -53,9 +49,9 @@ step_nginx() {
   # The same hook, aimed at a server that echoes what it was sent: once as it is, and once
   # with the login include gone, as a changed UniFi could leave it. Rename the named login
   # location per stand-in so all four hooks validate in one server block.
-  render "include $HTTP/auth.conf;" /echo | sed "s|$SOCKET|$ECHO|g; s|@sidegate_login|@sidegate_login_echo|g; /^sub_filter /d" >"$HTTP/shared-runnable-echo.conf"
-  render "" /noauth | sed "s|$SOCKET|$ECHO|g; s|@sidegate_login|@sidegate_login_noauth|g; /^sub_filter /d" >"$HTTP/shared-runnable-noauth.conf"
-  render "" /noauth-daemon | sed "s|http://unix:$SOCKET|http://unix:$SOCKET:$BASE_PATH|g; s|@sidegate_login|@sidegate_login_noauth_daemon|g; /^sub_filter /d" >"$HTTP/shared-runnable-noauth-daemon.conf"
+  render "include $HTTP/auth.conf;" /echo | sed "s|$SOCKET|$ECHO|g; s|@sidegate_login|@sidegate_login_echo|g" >"$HTTP/shared-runnable-echo.conf"
+  render "" /noauth | sed "s|$SOCKET|$ECHO|g; s|@sidegate_login|@sidegate_login_noauth|g" >"$HTTP/shared-runnable-noauth.conf"
+  render "" /noauth-daemon | sed "s|http://unix:$SOCKET|http://unix:$SOCKET:$BASE_PATH|g; s|@sidegate_login|@sidegate_login_noauth_daemon|g" >"$HTTP/shared-runnable-noauth-daemon.conf"
   cat >"$HTTP/nginx.conf" <<CONF
 user www-data;
 pid /run/lab-nginx.pid;

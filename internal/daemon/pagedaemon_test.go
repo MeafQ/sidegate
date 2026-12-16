@@ -857,6 +857,20 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 			json.Unmarshal(raw, &version)
 			h.paused(func(app *App) { app.updates.build.Version = version })
 		}
+		if raw, ok := in["unifiTrouble"]; ok {
+			var trouble *string
+			json.Unmarshal(raw, &trouble)
+			h.paused(func(app *App) {
+				if trouble != nil && *trouble == string(unifiNoKey) {
+					app.control.key.syncer = nil
+					app.control.key.trouble = ""
+					app.control.key.answered = time.Time{}
+				} else {
+					app.control.key.syncer = h.syncer
+				}
+				app.control.publish(time.Now())
+			})
+		}
 		if raw, ok := in["switches"]; ok {
 			var events []SwitchEvent
 			json.Unmarshal(raw, &events)

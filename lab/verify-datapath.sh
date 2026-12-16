@@ -9,11 +9,11 @@ vm_root "$GUEST_DIR/topology.sh"
 log=$(mktemp)
 rc=0
 for c in a b c d e f g h i; do
-  vm_root "$GUEST_DIR/checks.sh" "$c" 2>&1 | tee -a "$log" || rc=1
+  vm_root env LAB_IPTABLES="$LAB_IPTABLES" "$GUEST_DIR/checks.sh" "$c" 2>&1 | tee -a "$log" || rc=1
 done
 
 mkdir -p "$LAB_DIR/results"
-out="$LAB_DIR/results/datapath-$(date +%F).md"
+out="${DATAPATH_RESULTS:-$LAB_DIR/results/datapath-${LAB_PROFILE}-$(date +%F).md}"
 {
   echo "# Design B data path, $(date '+%F %T %Z')"
   echo

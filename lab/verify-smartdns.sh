@@ -101,7 +101,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$work" runtime.test sidegated gatew
   ' bash "$XRAY_SHA256" 2>&1 | tee "$work/log" || rc=$?
 
 mkdir -p "$LAB_DIR/results"
-out="${SMART_DNS_RESULTS:-$LAB_DIR/results/smartdns-$(date +%F).md}"
+out="${SMART_DNS_RESULTS:-$LAB_DIR/results/smartdns-${LAB_PROFILE}-$(date +%F).md}"
 {
   echo "# Smart DNS in the lab, $(date '+%F %T %Z')"
   echo

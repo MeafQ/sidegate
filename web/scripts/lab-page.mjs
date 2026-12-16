@@ -40,10 +40,10 @@ const tile = (name) => board().getByRole("group", { name, exact: true })
 const addConnection = () => page.getByRole("button", { name: "Add connection", exact: true })
 
 const failure = await page.goto(URL_)
-const landed = new URL(page.url())
-const bounced = await page.content()
-check(failure.status() === 200 && landed.pathname === "/login" && landed.searchParams.get("redirect") === new URL(URL_).pathname && bounced.includes("sidegate:bounce"),
-  `with no login a browser redirects to ${landed.pathname}${landed.search} (${failure.status()}) with bounce script`)
+const body = await page.content()
+const cacheControl = failure.headers()["cache-control"] ?? ""
+check(failure.status() === 401 && cacheControl.includes("no-store") && body.includes('href="/login"') && body.includes('target="_blank"') && body.includes("api/session") && !body.includes("sidegate:bounce"),
+  `with no login a browser receives the 401 sign-in page (${failure.status()}, Cache-Control: ${cacheControl})`)
 await context.addCookies([{ name: "UNIFI_TOKEN", value: "lab-login", url: URL_ }])
 
 const cdp = await context.newCDPSession(page)

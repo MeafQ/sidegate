@@ -1849,14 +1849,15 @@ contract("a saved slot the host can't run stays, closed, and takes a rename, a d
   })
 })
 
-/* Go's page harness always holds a UniFi key, so its side of this refusal is pinned by TestVPNClientCreationRequiresAPIKey. */
-test("the fake refuses a new VPN Client while UniFi has no key, as Go does, and still makes a listener", async () => {
-  const { fake } = daemons
-  fake.reset()
-  fake.set({ unifiTrouble: "noKey" })
-  const made = (id, ingress) => send(fake, write(`api/slots/${id}`, `key-${id}`, { body: { name: id, exit: DIRECT, ingress }, headers: NEW }))
-  const refused = await made("keyless", VPN_CLIENT)
-  assert.deepEqual([refused.status, refused.json], [409, { kind: "conflict", reason: "noKey", message: "Add a UniFi Network API key in Settings before creating a VPN Client." }])
-  assert.equal((await made("keyless-dns", SMART_DNS)).status, 200)
-  fake.reset()
+contract("both daemons refuse a new VPN Client while UniFi has no key, and still allow Network", async (step) => {
+  for (const d of Object.values(daemons)) d.set({ unifiTrouble: "noKey" })
+  try {
+    const refused = await step(write("api/slots/keyless", "key-keyless", { body: { name: "Keyless", exit: DIRECT, ingress: VPN_CLIENT }, headers: NEW }), { status: 409, kind: "conflict" })
+    for (const [who, { json }] of Object.entries(refused)) {
+      assert.deepEqual(json, { kind: "conflict", reason: "noKey", message: "Add a UniFi Network API key in Settings before creating a VPN Client." }, `${who}: noKey refusal`)
+    }
+    await step(write("api/slots/keyless-dns", "key-keyless-dns", { body: { name: "Keyless DNS", exit: DIRECT, ingress: SMART_DNS }, headers: NEW }), { status: 200, schema: SlotView })
+  } finally {
+    for (const d of Object.values(daemons)) d.set({ unifiTrouble: null })
+  }
 })

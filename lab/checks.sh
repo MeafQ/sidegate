@@ -41,11 +41,19 @@ payload_sum() { tcpdump -r "$1" -nn "$2" 2>/dev/null | awk '{for (i = 1; i < NF;
 pkts() { tcpdump -r "$1" -nn "$2" 2>/dev/null | wc -l; }
 
 check_a() {
-  local k; k=$(uname -r)
-  case "$k" in 5.4.*) pass "kernel $k" ;; *) fail "kernel $k is not 5.4" ;; esac
-  local v; v=$(iptables --version)
-  case "$v" in *legacy*) pass "$v" ;; *) fail "$v is not legacy" ;; esac
-  expect "iptables alternative" "$(readlink -f /etc/alternatives/iptables)" /usr/sbin/xtables-legacy-multi
+  local k v alt want_k want_v want_alt
+  k=$(uname -r)
+  v=$(iptables --version)
+  alt=$(readlink -f /etc/alternatives/iptables)
+  case "${LAB_IPTABLES:-legacy}" in
+    nft) want_k="6.*" ; want_v="*nf_tables*" ; want_alt=/usr/sbin/xtables-nft-multi ;;
+    *)   want_k="5.4.*" ; want_v="*legacy*" ; want_alt=/usr/sbin/xtables-legacy-multi ;;
+  esac
+  # shellcheck disable=SC2254
+  case "$k" in $want_k) pass "kernel $k" ;; *) fail "kernel $k does not match $want_k" ;; esac
+  # shellcheck disable=SC2254
+  case "$v" in $want_v) pass "$v" ;; *) fail "$v does not match $want_v" ;; esac
+  expect "iptables alternative" "$alt" "$want_alt"
 }
 
 check_b() {
