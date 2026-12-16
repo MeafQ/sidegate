@@ -2,7 +2,9 @@
 
 | Job | Owner |
 | --- | --- |
-| Discard and Save row, Still saving…, a button whose press is out; a write's no answer and its Retry; a box saved at once | `web/src/components/commit.tsx`: `DraftActions`, `BusyButton`, `StillSaving`, `NoAnswer`, `NoAnswerRetry`, `RetryButton`, `TickBox` |
+| Draft actions, pending buttons including server tests, unanswered writes and retries, instant-save checkboxes | `web/src/components/commit.tsx`: `DraftActions`, `BusyButton`, `StillSaving`, `NoAnswer`, `NoAnswerRetry`, `RetryButton`, `TickBox` |
+| Connection fields, initial Exit, stored settings and inline refusals | `web/src/components/connection-form.tsx`: `ConnectionFields`, `workingSource`, `startExit`, `storedConnection`, `connectionForm` |
+| Dashboard tile borders and route details shared with Traffic | `web/src/components/tile.tsx`: `TILE_WARN`, `TILE_FAILED` and `web/src/components/slot-line.tsx`: `RoutePopover` |
 | A name renamed in place: a heading's, a pane's, a tile's, a row's | `web/src/components/name-edit.tsx`: `NameEdit` |
 | A form in a dialog, and a page's leave hearing its draft; the ask before a draft or a leave drops it, and the page's blocker that asks it | `web/src/components/form-dialog.tsx`: `FormDialog`, `DialogDrafts`; `web/src/components/discard-dialog.tsx`: `DiscardDialog`, `LeaveDialog`, `useLeaveBlocker` |
 | Delete button (outlined in headings and bars, ghost on tiles), inline row remove button (`RemoveButton`); Delete with what it takes repointed inline | `web/src/components/delete-dialog.tsx`: `DeleteButton`, `RemoveButton`, `DeleteDialog` |
