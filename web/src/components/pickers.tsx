@@ -279,12 +279,12 @@ export function Picker({ busy = false, onOpenChange, children }: { busy?: boolea
 }
 
 /** A picker's button: what it holds, cut to its width, and its chevrons, or a spinner while the value is `pending`. Busy, it keeps
- * the keys and shows no hover, as a disabled button would, in either look and theme. */
+ * the keys and shows no hover, as a disabled button would, in either look and theme. `disabled` is for a value that can't change at all. */
 export function PickerTrigger({ variant = "outline", label, pending = false, className, children, ...field }: {
   /** An outline button of its own, or `ghost`, flush in a row that draws its own edges. */
   variant?: "outline" | "ghost"; label?: string; pending?: boolean; className?: string; children: ReactNode
   /* A form field's wiring to its label and its error. */
-} & Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">) {
+} & Pick<ComponentProps<"button">, "id" | "disabled" | "aria-invalid" | "aria-describedby">) {
   const { open, busy } = usePicker()
   return (
     <PopoverTrigger asChild>

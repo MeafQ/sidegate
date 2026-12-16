@@ -3,7 +3,7 @@
  * services exit, a LAN listener and Network routing.
  *
  * Slots: `SlotExit` [ExitMenu][timer]; `SlotState` [state words · fix]; `RoutedState` [rules · else Exit][state] ▾ → [route ›][rule rows].
- * Variant predicate: a VPN Client's trouble takes the last line before its route; a routed slot's line opens its routes.
+ * Variant predicate: a slot the host can't run says so, its Exit held; a VPN Client's trouble takes the last line before its route; a routed slot's line opens its routes.
  * Worst-case fit: the routes' popover is 34rem wide at most and scrolls past 24rem tall; under 30rem a rule takes two lines. */
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Link } from "react-router"
@@ -29,7 +29,7 @@ import { useNow } from "@/lib/clock"
 import type { Exit, ServerView, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControls } from "@/lib/use-write"
 import { CLIENT_TROUBLES } from "@/lib/troubles"
-import { clientLine, drawnServer, exitWords, failedReason, lastKnown, ownerOf, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, type LineFacts, type Route } from "@/lib/slots"
+import { clientLine, drawnServer, exitWords, failedReason, lastKnown, ownerOf, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, slotUnsupported, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, unsupportedWords, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The tile's last line, in the state `slotLine` names. What UniFi couldn't do stands in Trouble words, with its fix where the page
@@ -69,6 +69,7 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
     return <span className="flex min-w-0 flex-1"><OfflineBadge words={state.reason} /></span>
   }
   switch (state.kind) {
+    case "unsupported": return <Toned tone="bad" className="min-w-0 wrap-anywhere whitespace-normal">{unsupportedWords(slot, view.host.capabilities)}</Toned>
     case "clientDisabled":
       return <><Toned tone="warn" className="min-w-0 flex-1 truncate">{t("slot.noClient.disabled")}</Toned><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>{t("slots.enable")}</ActionButton></>
     case "clientDeleted": {
@@ -291,7 +292,7 @@ export function RouteRows({ slot, rows, name, view, servers, onClose, matched = 
   )
 }
 
-/** Row 3 on a routed tile: VPN Client troubles first; otherwise a clear route summary (rule count + inline status like offline,
+/** Row 3 on a routed tile: a slot the host can't run and VPN Client troubles first; otherwise a clear route summary (rule count + inline status like offline,
  * switching, checking, connecting, or not connected — or fallback exit when healthy) that opens the full per-rule breakdown
  * popover without regressing into a skeleton bar while waiting for the WireGuard handshake. */
 export function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
@@ -302,7 +303,7 @@ export function RoutedState({ slot, view, servers, list, out, connecting, rename
   const [open, setOpen] = useState(false)
   const openedByPointer = useRef(false)
   if (out === "exit") return <Pending words={t("common.switchingEllipsis")} />
-  if (client !== null || splitId === null) {
+  if (client !== null || splitId === null || slotUnsupported(slot)) {
     const resolved = { ...slot, exit: slotDefaultExit(slot, view.routes) }
     return <SlotState slot={resolved} view={view} servers={servers} list={list} out={out} connecting={connecting} rename={rename} />
   }
@@ -424,12 +425,13 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
 }
 
 /** Whether a tile's last line already says its Exit is down, Offline or No servers with its mark, so the Exit above doesn't say it
- * again: the slot's own route or one of its rules failed, while no VPN Client trouble takes the line. */
-export const saysDown = (slot: SlotView, view: View) => clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
+ * again: the slot's own route or one of its rules failed, while no VPN Client trouble takes the line and the host can run it. */
+export const saysDown = (slot: SlotView, view: View) => !slotUnsupported(slot) && clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
 
 /** A slot's Exit as its tile holds it: its menu, any but what `exclude` leaves out, and a timed switch's end beside it, in one group
  * whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. The Gateway services
- * exit's write (`tryExit`) asks a pick for good whether to try it first while a UniFi OS trial is offered. */
+ * exit's write (`tryExit`) asks a pick for good whether to try it first while a UniFi OS trial is offered. A slot the host can't run
+ * keeps its Exit, which the daemon refuses to change. */
 export function SlotExit({ slot, write, view, servers, list, exclude, quietTrouble }: {
   slot: SlotView; write: Pick<ReturnType<typeof useSlotWrite>, "shown" | "pending" | "pick" | "pickTimed" | "keep" | "revertNow"> & Partial<Pick<ReturnType<typeof useGatewayWrite>, "slot" | "tryExit">>
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; exclude?: (exit: Exit) => boolean; quietTrouble: boolean
@@ -438,14 +440,15 @@ export function SlotExit({ slot, write, view, servers, list, exclude, quietTroub
   const gateway = write.tryExit && write.slot ? write.slot : null
   const pick = gateway ? (exit: Exit) => (trialOffered(gateway) ? setAsked({ exit, version: gateway.version }) : write.pick(exit)) : write.pick
   const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
+  const held = slotUnsupported(slot)
   return (
     <>
       {gateway && write.tryExit && <TrialChoice gateway={gateway} exit={asked?.version === gateway.version && trialOffered(gateway) ? asked.exit : null} words={words} onTry={write.tryExit} onPermanent={write.pick} onClose={() => setAsked(null)} />}
       <ButtonGroup className="w-full min-w-0">
-        <ExitMenu value={write.shown.exit} onChange={pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+        <ExitMenu value={write.shown.exit} onChange={pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} disabled={held} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           exclude={exclude} timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
           label={t("delete.exitOf", { name: slot.name })} quietTrouble={quietTrouble} className="min-w-0 flex-1" />
-        {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending} onKeep={write.keep} onRevertNow={write.revertNow} />}
+        {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending || held} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
     </>
   )

@@ -26,26 +26,32 @@ import { counted } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { serversRead, useServerIndex } from "@/lib/queries"
 import type { SlotView, View } from "@/lib/schema"
-import { boardBoxes, boardOutages, boardRows, gatewayOf, listenerBoard, type Listener, type SmartDns } from "@/lib/slots"
+import { boardBoxes, boardOutages, boardRows, gatewayOf, listenerBoard, slotName, type Listener, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** Above the board while any slot is offline, only while the sidebar is folded into the Menu (`nav-beside:`, the shell's fact, not
+/** Above the board while any slot is offline or one the host can't run, only while the sidebar is folded into the Menu (`nav-beside:`, the shell's fact, not
  * the page's width), so it is seen before any tile there: how many, and each by its name, whose press shows its tile. While the
  * sidebar stands, its Dashboard entry says the same, so the fault is told once and the board never moves when a client goes down. The tiles keep their
  * order. Its red, the destructive token drawn a quarter of the way to the ink, reads 6:1 on its tint in both themes. */
-function OfflineSummary({ failed, onShow }: { failed: readonly SlotView[]; onShow: (id: SlotView["id"]) => void }) {
+function OfflineSummary({ offline, unsupported, onShow }: { offline: readonly SlotView[]; unsupported: readonly SlotView[]; onShow: (id: SlotView["id"]) => void }) {
+  const named = (title: "slots.connectionsOffline" | "slots.connectionsUnsupported", slots: readonly SlotView[]) => slots.length > 0 && (
+    <>
+      <span className="font-medium">{t(title, { connections: counted(slots.length, "connection") })}</span>
+      {slots.map((slot, i) => (
+        <span key={slot.id} className="inline-flex min-w-0 items-center">
+          <TextLink aria-label={t("slots.showConnection", { name: slotName(slot) })} className="text-current font-medium" onClick={() => onShow(slot.id)}>
+            <LinkWords className="truncate">{slotName(slot)}</LinkWords>
+          </TextLink>
+          {i < slots.length - 1 && <span aria-hidden>,</span>}
+        </span>
+      ))}
+    </>
+  )
   return (
     <div data-slot="offline-summary" className="border-destructive/35 bg-destructive/[0.06] dark:bg-destructive/[0.12] text-destructive-strong flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border px-3 py-1.5 text-xs/relaxed pointer-coarse:text-sm/relaxed nav-beside:hidden">
       <FaultIcon tone="bad" />
-      <span className="font-medium">{t("slots.connectionsOffline", { connections: counted(failed.length, "connection") })}</span>
-      {failed.map((slot, i) => (
-        <span key={slot.id} className="inline-flex min-w-0 items-center">
-          <TextLink aria-label={t("slots.showConnection", { name: slot.name })} className="text-current font-medium" onClick={() => onShow(slot.id)}>
-            <LinkWords className="truncate">{slot.name}</LinkWords>
-          </TextLink>
-          {i < failed.length - 1 && <span aria-hidden>,</span>}
-        </span>
-      ))}
+      {named("slots.connectionsOffline", offline)}
+      {named("slots.connectionsUnsupported", unsupported)}
     </div>
   )
 }
@@ -103,7 +109,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
   const board = boardBoxes(data.slots, data.vpnClients)
   const gateway = gatewayOf(data)
   const { listeners, smartDns } = listenerBoard(data.slots)
-  const { offline } = boardOutages(data.slots)
+  const { offline, unsupported } = boardOutages(data.slots)
   const { key, state } = useLocation() as { key: string; state: { revealSlot?: SlotView["id"] } | null }
   const { landings, made } = useControl(actions.newSlot)
   const [opening, setOpening] = useState<Opening | null>(null)
@@ -150,7 +156,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
   }, [key, reveal])
   return (
     <>
-      {offline.length > 0 && <OfflineSummary failed={offline} onShow={showTile} />}
+      {offline.length + unsupported.length > 0 && <OfflineSummary offline={offline} unsupported={unsupported} onShow={showTile} />}
       {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
       <div className="flex flex-col gap-2">
         <Actions>

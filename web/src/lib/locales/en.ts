@@ -333,6 +333,7 @@ export const en = {
   "slot.checkingDefault": "Checking default",
   "slot.servingRules": "Serving ({rules})",
   "slot.countOffline": "{n} offline",
+  "slot.countUnsupported": "{n} not supported",
   "slot.countDegraded": "{n} degraded",
   "slot.removedGroup": "Removed group",
   "slot.removedSource": "Removed source",
@@ -797,6 +798,7 @@ export const en = {
   "slots.addApiKey": "Add API key",
   "slots.newClient": "New VPN Client",
   "slots.connectionsOffline": "{connections} offline:",
+  "slots.connectionsUnsupported": "{connections} not supported:",
   "slots.showConnection": "Show {name}",
   "slots.limitReached": "Full · {used} of {limit}",
   "slots.loadingClients": "Loading VPN Clients…",
@@ -1065,7 +1067,9 @@ export const en = {
   "settings.kernel": "Kernel",
   "settings.unsupported": "Unavailable on this console",
   "settings.missingModules": "missing {modules}",
-  "settings.ipv6DnsRedirect": "IPv6 DNS redirect",
+  "settings.unverified": "Not verified",
+  "settings.base": "Firewall",
+  "settings.policyRouting": "Policy routing",
 
   // Resources
   "resources.title": "Resources",

@@ -407,6 +407,8 @@ type ExitMenuProps = {
   exclude?: (exit: Exit) => boolean
   /** A pick is out: the menu takes no other, and the value stays at full strength, since the line under it is what waits. */
   busy?: boolean
+  /** The Exit can't change at all, as a slot's the host can't run. */
+  disabled?: boolean
   /** The route is applying the value: a spinner in the chevron's place. */
   pending?: boolean
   align?: "start" | "end"
@@ -487,7 +489,7 @@ const holdName = (hold: Hold) => (hold === "always" ? t("exit.always") : holdWor
  * A slot's tile passes `timed`: a footer then offers a pick for a while, and a band over the search, while one holds, Keep and the way
  * back. A pick of the Exit a timed switch returns to goes back now; of the Exit it is on, Always keeps it and a hold starts it again. */
 export function ExitMenu(props: ExitMenuProps) {
-  const { value, groups, servers, sources, routes = [], list, label, placeholder = t("exit.selectExit"), busy = false, pending = false, variant = "outline", quietTrouble = false, className } = props
+  const { value, groups, servers, sources, routes = [], list, label, placeholder = t("exit.selectExit"), busy = false, disabled = false, pending = false, variant = "outline", quietTrouble = false, className } = props
   const failed = failureOf(list)
   const exits = useStandings()
   const trouble = exitTrouble(value, props, exits.standings)
@@ -498,7 +500,7 @@ export function ExitMenu(props: ExitMenuProps) {
   const pool = value === null ? null : poolKind(value, sources)
   return (
     <Picker busy={busy} onOpenChange={(on) => { if (on) setHold("always"); setOpened(null) }}>
-      <PickerTrigger variant={variant} label={label} pending={pending} className={className}>
+      <PickerTrigger variant={variant} label={label} disabled={disabled} pending={pending} className={className}>
         <span className="flex min-w-0 items-center gap-1.5">
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}

@@ -22,7 +22,8 @@ import { fingerPointer, focusLost, usable, useKeysBack } from "@/lib/focus"
 import { ago, every } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { settingsRead, stateRead } from "@/lib/queries"
-import type { Settings, SettingsView, UpdatePreferences, View } from "@/lib/schema"
+import type { HostCapabilities, Settings, SettingsView, UpdatePreferences, View } from "@/lib/schema"
+import { isFeatureUnsupported, missingWords } from "@/lib/slots"
 import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
 import { isPending, noAnswer, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
@@ -418,20 +419,43 @@ function XrayFact({ state }: { state: Read<View> }) {
   return <VersionLine running={versionWord(core.running)} next={versionWord(core.version)} heard={t("settings.releaseShips")} />
 }
 
-function capabilityLimits(caps: View["host"]["capabilities"]) {
-  const missing = (items?: readonly string[]) => (items && items.length > 0 ? t("settings.missingModules", { modules: items.join(", ") }) : t("connections.notSupported"))
-  const rows: { key: string; name: string; detail: string }[] = []
-  if (!caps.network.supported) rows.push({ key: "network", name: t("connections.smartDns"), detail: missing(caps.network.missing) })
-  if (!caps.vpnClient.supported) rows.push({ key: "vpnClient", name: t("connections.vpnClient"), detail: missing(caps.vpnClient.missing) })
-  if (!caps.gateway.supported) rows.push({ key: "gateway", name: t("gateway.title"), detail: missing(caps.gateway.missing) })
-  if (caps.network.supported && !caps.ipv6Nat) rows.push({ key: "ipv6Nat", name: t("settings.ipv6DnsRedirect"), detail: missing(["ip6table_nat"]) })
-  return rows
+type Limit = { key: string; name: string; detail: string | null }
+
+/** What the host can't do, each with what it lacks, and what its probe couldn't tell, each with the probe's error. */
+function capabilityLimits(caps: HostCapabilities): { unsupported: Limit[]; unverified: Limit[] } {
+  const features = [
+    { key: "base", name: t("settings.base"), feature: caps.base },
+    { key: "policyRouting", name: t("settings.policyRouting"), feature: caps.policyRouting },
+    { key: "network", name: t("connections.smartDns"), feature: caps.network },
+    { key: "vpnClient", name: t("connections.vpnClient"), feature: caps.vpnClient },
+    { key: "gateway", name: t("gateway.title"), feature: caps.gateway },
+  ].filter(({ feature }) => !feature.supported)
+  return {
+    unsupported: features.filter(({ feature }) => isFeatureUnsupported(feature)).map(({ feature, ...row }) => ({ ...row, detail: missingWords(feature) })),
+    unverified: features.filter(({ feature }) => !isFeatureUnsupported(feature)).map(({ feature, ...row }) => ({ ...row, detail: feature.missing?.join(", ") || null })),
+  }
+}
+
+/** A titled run of the host's limits in About, nothing while it has none. */
+function Limits({ title, rows, slot }: { title: string; rows: readonly Limit[]; slot: string }) {
+  if (rows.length === 0) return null
+  return (
+    <div className="border-border/60 mt-1 flex flex-col gap-1.5 border-t pt-2" data-slot={slot}>
+      <Quiet>{title}</Quiet>
+      {rows.map(({ key, name, detail }) => (
+        <div key={key} data-feature={key} className="flex items-baseline justify-between gap-4 text-sm">
+          <span className="shrink-0">{name}</span>
+          {detail !== null && <span className="text-muted-foreground text-right font-mono text-xs wrap-anywhere">{detail}</span>}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function About({ state }: { state: Read<View> }) {
   const caps = state.state === "read" ? state.data.host.capabilities : null
   const kernel = caps?.kernel ? (caps.iptablesBackend ? `${caps.kernel} · ${caps.iptablesBackend}` : caps.kernel) : null
-  const limits = caps ? capabilityLimits(caps) : []
+  const limits = caps && capabilityLimits(caps)
   return (
     <Card>
       <CardHeader><CardTitle>{t("settings.about")}</CardTitle></CardHeader>
@@ -444,17 +468,8 @@ function About({ state }: { state: Read<View> }) {
             <span className="tabular-nums text-right">{kernel}</span>
           </div>
         )}
-        {limits.length > 0 && (
-          <div className="border-border/60 mt-1 flex flex-col gap-1.5 border-t pt-2" data-slot="host-capabilities">
-            <Quiet>{t("settings.unsupported")}</Quiet>
-            {limits.map((item) => (
-              <div key={item.key} className="flex items-baseline justify-between gap-4 text-sm">
-                <span className="shrink-0">{item.name}</span>
-                <span className="text-muted-foreground text-right font-mono text-xs wrap-anywhere">{item.detail}</span>
-              </div>
-            ))}
-          </div>
-        )}
+        {limits && <Limits title={t("settings.unsupported")} rows={limits.unsupported} slot="host-capabilities" />}
+        {limits && <Limits title={t("settings.unverified")} rows={limits.unverified} slot="host-unverified" />}
       </CardContent>
     </Card>
   )

@@ -3,7 +3,8 @@
  *
  * Slots: [dot · (mark) · name · icons] / [Exit][timer] / [last line]. The gateway's header holds its settings and Turn off, apart
  * as `TILE_TOOLS` sets them so a finger's press of one never lands on the other.
- * Variant predicate: a failed slot's tile is red at its edge and ground; the gateway's is amber while it fails open or unifi-core waits.
+ * Variant predicate: a failed slot's tile is red at its edge and ground, as is any the host can't run, whose Exit and settings are held;
+ * the gateway's is amber while it fails open or unifi-core waits.
  * Worst-case fit: every tile keeps one compact 3-row height; a name cuts inside its header, an editing name hides the icons. */
 import { useRef, useState, type ReactNode } from "react"
 import { Trash2Icon } from "lucide-react"
@@ -28,7 +29,7 @@ import { t } from "@/lib/i18n"
 import type { ClientTrouble, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import { CLIENT_TROUBLES, nameInUse } from "@/lib/troubles"
-import { clientLine, failsOpen, GATEWAY_ID, gatewayDot, gatewayWarns, isNameTaken, osWaits, outageOf, routesOf, slotLine, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
+import { clientLine, failsOpen, GATEWAY_ID, gatewayDot, gatewayWarns, isNameTaken, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The question before a slot's delete: not asked, asked, or answered with its Delete (keeping the control's landings at press
@@ -77,7 +78,8 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
   const rename = useRef<NameEditHandle>(null)
   const client = useControl(actions.enableClient(slot.id))
   const split = slot.exit.kind === "route"
-  const failed = slot.status === "failed"
+  const unsupported = slotUnsupported(slot)
+  const failed = unsupported || slot.status === "failed"
   /* Every wait on the line (creating client, picking, switching, checking) comes before the missing handshake, so one grace timer
    * serves both the status line and the tile dot without resetting on branch transitions. */
   const facts: LineFacts = { ...useRouteFacts(view, servers, list)(slot, write.out === "exit"), unifiTrouble: view.unifiTrouble }
@@ -86,7 +88,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
     : slotLine(slot, facts).kind === "notConnected"
   const connecting = useConnectingGrace(slot.createdAt, waitingForHandshake)
   /* A tile that is down takes the keys from the sidebar's Dashboard entry and the phone's summary, which bring it into view. */
-  const down = outageOf(slot) !== null
+  const down = unsupported || outageOf(slot) !== null
   const openRename = () => rename.current?.open()
   return (
     <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} data-ingress="vpnClient" tabIndex={down ? -1 : undefined}
@@ -122,7 +124,7 @@ function GatewayDot({ gateway, servers }: { gateway: GatewayOn; servers: Map<Ser
  * UniFi's spots, so it has no name to change and nothing of UniFi's. Its settings open from its header, and Turn off sits where a
  * client's Delete does. Its Exit is any but Block, for good or for a while, as a tile's is. Its last line is a client's, unless its
  * Exit is offline, when it says the traffic goes out the WAN, never that it is dropped, or unifi-core waits, with the press that
- * fixes it. Either one turns the tile amber. */
+ * fixes it. Either one turns the tile amber. On a host that can't run it the tile is red and only Turn off is left. */
 export function GatewayTile({ gateway, view, servers, list }: { gateway: GatewayOn; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useGatewayWrite(gateway, servers, "tile")
   const { slot } = write
@@ -130,15 +132,16 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
   const open = failsOpen(gateway)
   const waits = osWaits(gateway)
   const warn = open || waits
+  const unsupported = slotUnsupported(gateway)
   const words = write.picking ? null : open ? t("gateway.failOpen") : waits ? t(gateway.osStatus === "missing" ? "gateway.os.missing" : "gateway.os.restartRequired") : null
   return (
-    <Card size="sm" data-tile={GATEWAY_ID} data-ingress="gateway" data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
-      className={cn(TILE_FRAME, TILE_CARD, warn && "ring-warning/45")}>
-      <TileHeader band={warn ? "warn" : "hatched"}>
+    <Card size="sm" data-tile={GATEWAY_ID} data-ingress="gateway" data-failed={unsupported || undefined} data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
+      className={cn(TILE_FRAME, TILE_CARD, unsupported && TILE_FAILED, warn && "ring-warning/45")}>
+      <TileHeader band={unsupported ? "failed" : warn ? "warn" : "hatched"}>
         <DotPlace><GatewayDot gateway={gateway} servers={servers} /></DotPlace>
         <span className="min-w-0 truncate font-medium" title={slot.name}>{slot.name}</span>
         <span className={TILE_TOOLS}>
-          <GatewaySettings gateway={gateway} className={TILE_ICON} />
+          <GatewaySettings gateway={gateway} disabled={unsupported} className={TILE_ICON} />
           <TurnOffGateway gateway={gateway} className={TILE_ICON} />
         </span>
       </TileHeader>

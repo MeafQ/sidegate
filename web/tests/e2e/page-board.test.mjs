@@ -1,6 +1,7 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
   servePage, addConnection, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
@@ -9,6 +10,9 @@ import {
 } from "./page-harness.mjs"
 
 servePage()
+
+/** A console that can run listeners alone. */
+const LOST = { network: { supported: false, missing: ["xt_TPROXY"] }, vpnClient: { supported: false, missing: ["wireguard"] }, gateway: { supported: false, missing: ["xt_owner"] } }
 
 /** Lists US streaming and Ads, pasted, and the route Home at sr-tv with `rules`, Everything else Direct. */
 const US = { source: "us", slice: "" }
@@ -2442,16 +2446,7 @@ describe("a routed tile's routes on the board", () => {
 
   test("unsupported console capabilities disable Network, VPN Client (before Add API key), and UniFi OS while keeping Proxy and Port forward open", async () => {
     daemon.set({ unifiTrouble: "noKey" })
-    daemon.setGateway({
-      capabilities: {
-        kernel: "4.19.152",
-        iptablesBackend: "legacy",
-        network: { supported: false, missing: ["xt_TPROXY"] },
-        vpnClient: { supported: false, missing: ["wireguard", "xt_TPROXY", "xt_owner"] },
-        gateway: { supported: false, missing: ["xt_TPROXY", "xt_owner"] },
-        ipv6Nat: false,
-      },
-    })
+    daemon.setGateway({ capabilities: LOST })
     const { page, close } = await open("", { width: 1280 })
     try {
       await addConnection(page).click()
@@ -2463,8 +2458,109 @@ describe("a routed tile's routes on the board", () => {
       assert.equal(await connectionKind(page, /^VPN Client$/).getByText("Add API key").count(), 0, "unsupported wins over missing API key")
       assert.equal(await connectionKind(page, /^Proxy$/).isEnabled(), true)
       assert.equal(await connectionKind(page, /^Port forward$/).isEnabled(), true)
+
+      const unsure = { supported: false, indeterminate: true, missing: ["modprobe: timed out"] }
+      daemon.setCapabilities({ network: unsure, vpnClient: unsure, gateway: unsure })
+      for (const kind of [/^Network$/, /^VPN Client$/, /^UniFi OS$/]) await until(() => connectionKind(page, kind).isEnabled(), `${kind}: a probe that couldn't tell disables nothing`)
+      await connectionKind(page, /^VPN Client$/).getByText("Add API key").waitFor()
     } finally {
       await close()
+    }
+  })
+
+  test("with no LAN network, Network, Proxy and Port forward are disabled and say so", async () => {
+    daemon.setGateway({ interfaces: [] })
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await addConnection(page).click()
+      for (const kind of [/^Network$/, /^Proxy$/, /^Port forward$/]) {
+        const item = connectionKind(page, kind)
+        await item.getByText("No networks", { exact: true }).waitFor()
+        assert.equal(await item.isDisabled(), true, `${kind}: disabled`)
+      }
+      for (const kind of [/^VPN Client$/, /^UniFi OS$/]) assert.equal(await connectionKind(page, kind).isEnabled(), true, `${kind}: needs no network`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a saved slot the console can't run is red and says what is missing, its Exit and settings held, and can still be renamed, deleted or turned off", async () => {
+    const pool = { kind: "group", group: "all-aurora" }
+    daemon.set({ slots: new Map([
+      ["eu", daemon.slot("eu")],
+      ["lan", { ...slotView("lan", 1, { name: "Home LAN", exit: pool }), unifi: undefined, ingress: { kind: "smartDns", interfaces: [BR0.name], allow: [] } }],
+    ]) })
+    daemon.setGateway({ capabilities: LOST, row: gatewayRow(1, { kind: "server", server: "gone" }, undefined, { status: "failed", downReason: "noUsableServer" }) })
+    for (const width of [1280, 390]) {
+      const { page, close } = await open("", { width })
+      try {
+        for (const [name, words] of [["EU", "Not supported · missing wireguard"], ["Home LAN", "Not supported · missing xt_TPROXY"], ["UniFi OS", "Not supported · missing xt_owner"]]) {
+          const box = tile(page, name)
+          await box.getByText(words, { exact: true }).waitFor()
+          assert.equal(await box.getAttribute("data-failed"), "true", `${name}: red`)
+          assert.equal(await box.getAttribute("data-warns"), null, `${name}: not amber`)
+          assert.match(await dot(box, "Not supported").getAttribute("class"), /bg-destructive/)
+          assert.equal(await box.getByRole("combobox", { name: `Exit of ${name}` }).isDisabled(), true, `${name}: its Exit is held`)
+          assert.doesNotMatch(await box.innerText(), /Offline|No server|Waiting|direct via WAN|Not connected/, name)
+        }
+        assert.equal(await tile(page, "Home LAN").locator("[data-slot=smartdns-settings]").isDisabled(), true)
+        assert.equal(await tile(page, "UniFi OS").getByRole("button", { name: /settings/i }).isDisabled(), true)
+        const summary = page.locator("[data-slot=offline-summary]")
+        if (width < 768) {
+          assert.equal((await summary.innerText()).replace(/\s+/g, " ").replaceAll(" ,", ","), "3 connections not supported: EU, UniFi OS, Home LAN")
+          await summary.getByRole("button", { name: "Show UniFi OS" }).click()
+          await until(() => page.evaluate(() => document.activeElement?.getAttribute("data-tile") === "gateway"), "the summary brings the tile into view")
+        } else {
+          await nav(page).getByText("3 not supported", { exact: true }).waitFor()
+        }
+      } finally {
+        await close()
+      }
+    }
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      for (const [id, from, to] of [["eu", "EU", "Old EU"], ["lan", "Home LAN", "Old LAN"]]) {
+        await tile(page, from).getByRole("button", { name: `Rename ${from}` }).click()
+        await page.keyboard.press("ControlOrMeta+A")
+        await page.keyboard.type(to)
+        await page.keyboard.press("Enter")
+        await until(() => daemon.slot(id)?.name === to, `${from} is renamed`)
+        await tile(page, to).getByRole("button", { name: `Delete ${to}` }).click()
+        await asking(page).getByRole("button", { name: "Delete", exact: true }).click()
+        await tile(page, to).waitFor({ state: "detached" })
+        assert.equal(daemon.slot(id), undefined)
+      }
+      await tile(page, "UniFi OS").getByRole("button", { name: "Turn off" }).click()
+      await asking(page).getByRole("button", { name: "Turn off" }).click()
+      await tile(page, "UniFi OS").waitFor({ state: "detached" })
+      assert.equal(daemon.gateway().row, null)
+    } finally {
+      await close()
+    }
+  })
+
+  test("each demo console shows what its host can run, a saved connection it can't, and at most UniFi's 8 VPN Clients", async () => {
+    const MISSING = { "no-wireguard": ["EU", "wireguard"], "no-ipset": ["Home LAN", "ipset, ip_set_hash_net, xt_set"] }
+    const NONE = { "no-wireguard": ["VPN Client"], "no-ipset": ["Network"], "listeners-only": ["Network", "VPN Client", "UniFi OS"] }
+    for (const { id } of DEMO_CONSOLES) {
+      seedDemo(daemon, { console: id })
+      const { page, close } = await open("", { width: 1280 })
+      try {
+        await tile(page, "Laptop proxy").waitFor()
+        assert.equal(await page.locator("[data-ingress=vpnClient]").count() <= 8, true, id)
+        assert.equal(await tile(page, "UniFi OS").count(), id === "listeners-only" ? 0 : 1, `${id}: UniFi OS`)
+        const closed = board(page).getByText(/^Not supported/)
+        if (MISSING[id]) await tile(page, MISSING[id][0]).getByText(`Not supported · missing ${MISSING[id][1]}`, { exact: true }).waitFor()
+        assert.equal(await closed.count(), MISSING[id] ? 1 : 0, `${id}: saved connections it can't run`)
+        if (id === "no-ipv6-nat") await tile(page, "Home LAN").locator("[data-slot=smartdns-warning][data-warning=ipv6Nat]").waitFor()
+        await addConnection(page).click()
+        await connectionKind(page, /^Proxy$/).waitFor()
+        for (const kind of ["Network", "VPN Client", "UniFi OS"]) {
+          assert.equal(await connectionKind(page, new RegExp(`^${kind}$`)).getByText("Not supported", { exact: true }).count(), NONE[id]?.includes(kind) ? 1 : 0, `${id}: ${kind}`)
+        }
+      } finally {
+        await close()
+      }
     }
   })
 })

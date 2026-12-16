@@ -101,7 +101,7 @@ export class ModelDaemon {
     /* The Gateway services exit as the view has it: its slot while stored, made when its stored value's createdAt says. */
     const gateway = this.items.get("api/slots/gateway")
     const slots = gateway ? [{ id: "gateway", ingress: { kind: "gateway", scope: gateway.value.scope }, createdAt: gateway.value.createdAt ?? "" }] : []
-    return { revision: this.revision, items: Object.fromEntries(this.items), sources, slots, host: { hostname: "gateway", available: {}, osStatus: "inactive", interfaces: [], capabilities: { network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true }, ipv6Nat: true } } } as unknown as View
+    return { revision: this.revision, items: Object.fromEntries(this.items), sources, slots, host: { hostname: "gateway", available: {}, osStatus: "inactive", interfaces: [], capabilities: { base: { supported: true }, policyRouting: { supported: true }, network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true } } } } as unknown as View
   }
 }
 

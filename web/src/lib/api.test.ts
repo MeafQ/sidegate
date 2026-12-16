@@ -8,6 +8,7 @@ type Transport = {
   attempt: (write: Write<unknown>, answer: z.ZodType<unknown>, heal: boolean, signal: AbortSignal) => Promise<Answer>
   session: () => Promise<void>
   read: <T>(schema: z.ZodType<T>, path: string) => Promise<T>
+  signIn: () => void
 }
 type Feed = { close: () => void; reconnect: () => void; wake: () => void }
 type FeedApi = { api: { events: (handlers: { change: (event: unknown) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }) => Feed } }
@@ -346,4 +347,13 @@ describe("the change feed", () => {
     assert.equal(streams.length, 3, "a wake that finds the session back reopens")
     feed.close()
   })
+})
+
+test("Sign in opens UniFi's login in a new tab, with nothing of the page in its address", (t) => {
+  const opened: unknown[][] = []
+  const page = globalThis as { window?: unknown }
+  page.window = { open: (...args: unknown[]) => { opened.push(args) } }
+  t.after(() => { delete page.window })
+  transport.signIn()
+  assert.deepEqual(opened, [["/login", "_blank", "noopener"]])
 })

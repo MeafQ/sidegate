@@ -8,7 +8,7 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { z } from "zod"
 import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, SwitchEvent, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
-import { BR0, gatewayHost, profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
+import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
 const BASE = "/sidegate/"
@@ -1763,43 +1763,100 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
   await step({ method: "DELETE", path: "api/routes/mirror", key: "d-mirror-gone" }, { status: 200 })
 })
 
+/** A 4.19 console, less `lost`'s features. */
+const restricted = (lost = {}) => ({ ...ALL_CAPABILITIES, kernel: "4.19.152", iptablesBackend: "legacy", ...lost })
+const LOST = {
+  network: { supported: false, missing: ["xt_TPROXY"] },
+  vpnClient: { supported: false, missing: ["wireguard", "xt_TPROXY", "xt_owner"] },
+  gateway: { supported: false, missing: ["xt_TPROXY", "xt_owner"] },
+}
+/** Runs `script` with both daemons' hosts able to do `capabilities` alone, then everything again. */
+async function onHost(capabilities, script) {
+  const can = (caps) => { for (const d of Object.values(daemons)) d.setCapabilities(caps) }
+  can(capabilities)
+  try { await script() } finally { can(ALL_CAPABILITIES) }
+}
+const DIRECT = { kind: "direct" }
+const NEW = { "If-None-Match": "*" }
+const SMART_DNS = { kind: "smartDns", interfaces: ["br0"], allow: [] }
+/** Both refuse alike, naming `detail` and in the same words. */
+const unsupported = (answers, detail, label) => {
+  for (const [who, { json }] of Object.entries(answers)) assert.deepEqual([json.kind, json.reason, json.detail], ["unsupported", "unsupported", detail], `${label} (${who})`)
+  assert.equal(answers.fake.json.message, answers.real.json.message, label)
+}
+
 contract("host capabilities: both daemons expose capabilities and refuse unsupported connection kinds while allowing Proxy and Port forward", async (step) => {
-  const restricted = {
-    kernel: "4.19.152",
-    iptablesBackend: "legacy",
-    network: { supported: false, missing: ["xt_TPROXY"] },
-    vpnClient: { supported: false, missing: ["wireguard", "xt_TPROXY", "xt_owner"] },
-    gateway: { supported: false, missing: ["xt_TPROXY", "xt_owner"] },
-    ipv6Nat: false,
-  }
-  for (const d of Object.values(daemons)) d.setCapabilities(restricted)
-  try {
+  const capabilities = restricted({ ...LOST, base: { supported: false, missing: ["ip6tables"] }, policyRouting: { supported: false, indeterminate: true, missing: ["ip rule: timed out"] } })
+  await onHost(capabilities, async () => {
     const view = await step({ path: "api/state" }, { status: 200, schema: View })
-    for (const [who, { json }] of Object.entries(view)) {
-      assert.deepEqual(json.host.capabilities, restricted, `${who}: exposed capabilities`)
-    }
-    const direct = { kind: "direct" }
-    const refused = (answers, wantDetail, label) => {
-      for (const [who, { json }] of Object.entries(answers)) {
-        assert.deepEqual([json.kind, json.reason, json.detail], ["unsupported", "unsupported", wantDetail], `${label} (${who})`)
-      }
-    }
-    refused(await step(write("api/slots/cap-net", "cap-net", { body: { name: "Cap Net", exit: direct, ingress: { kind: "smartDns", interfaces: ["br0"], allow: [] } }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "unsupported" }), "xt_TPROXY", "Network")
-    refused(await step(write("api/slots/cap-vpn", "cap-vpn", { body: { name: "Cap VPN", exit: direct, ingress: VPN_CLIENT }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "unsupported" }), "wireguard, xt_TPROXY, xt_owner", "VPN Client")
-    refused(await step(write("api/slots/gateway", "cap-gw", { body: { enabled: true, exit: direct }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "unsupported" }), "xt_TPROXY, xt_owner", "UniFi OS")
+    for (const [who, { json }] of Object.entries(view)) assert.deepEqual(json.host.capabilities, capabilities, `${who}: exposed capabilities`)
+    unsupported(await step(write("api/slots/cap-net", "cap-net", { body: { name: "Cap Net", exit: DIRECT, ingress: SMART_DNS }, headers: NEW }), { status: 422 }), "xt_TPROXY", "Network")
+    unsupported(await step(write("api/slots/cap-vpn", "cap-vpn", { body: { name: "Cap VPN", exit: DIRECT, ingress: VPN_CLIENT }, headers: NEW }), { status: 422 }), "wireguard, xt_TPROXY, xt_owner", "VPN Client")
+    unsupported(await step(write("api/slots/gateway", "cap-gw", { body: { enabled: true, exit: DIRECT }, headers: NEW }), { status: 422 }), "xt_TPROXY, xt_owner", "UniFi OS")
 
     await step(write("api/slots/cap-proxy", "cap-proxy", {
-      body: { name: "Cap Proxy", exit: direct, ingress: { kind: "proxy", interfaces: ["br0"], port: 1088, allow: [], username: "", udp: false } },
-      headers: { "If-None-Match": "*" },
+      body: { name: "Cap Proxy", exit: DIRECT, ingress: { kind: "proxy", interfaces: ["br0"], port: 1088, allow: [], username: "", udp: false } }, headers: NEW,
     }), { status: 200, schema: SlotView })
     await step(write("api/slots/cap-fwd", "cap-fwd", {
-      body: { name: "Cap Forward", exit: direct, ingress: { kind: "forward", interfaces: ["br0"], port: 8448, allow: [], network: "tcp", target: "example.com", targetPort: 443 } },
-      headers: { "If-None-Match": "*" },
+      body: { name: "Cap Forward", exit: DIRECT, ingress: { kind: "forward", interfaces: ["br0"], port: 8448, allow: [], network: "tcp", target: "example.com", targetPort: 443 } }, headers: NEW,
     }), { status: 200, schema: SlotView })
     await step({ method: "DELETE", path: "api/slots/cap-proxy", key: "cap-proxy-del" }, { status: 200 })
     await step({ method: "DELETE", path: "api/slots/cap-fwd", key: "cap-fwd-del" }, { status: 200 })
-  } finally {
-    const full = { network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true }, ipv6Nat: true }
-    for (const d of Object.values(daemons)) d.setCapabilities(full)
-  }
+  })
+})
+
+contract("host capabilities: a probe that couldn't tell refuses nothing", async (step) => {
+  const unsure = { supported: false, indeterminate: true, missing: ["modprobe: timed out"] }
+  await onHost(restricted({ network: unsure, vpnClient: unsure, gateway: unsure }), async () => {
+    const view = await step(write("api/slots/unsure-net", "unsure-net", { body: { name: "Unsure Net", exit: DIRECT, ingress: SMART_DNS }, headers: NEW }), { status: 200, schema: SlotView })
+    for (const [who, { json }] of Object.entries(view)) assert.notEqual(json.runtime.errorCode, "unsupported", who)
+    await step(write("api/slots/unsure-vpn", "unsure-vpn", { body: { name: "Unsure VPN", exit: DIRECT, ingress: VPN_CLIENT }, headers: NEW }), { status: 200, schema: SlotView })
+    await step(write("api/slots/gateway", "unsure-gw", { body: { enabled: true, exit: DIRECT }, headers: NEW }), { status: 200, schema: GatewayView })
+  })
+})
+
+contract("a saved slot the host can't run stays, closed, and takes a rename, a delete or Turn off alone", async (step) => {
+  const at = (version) => ({ "If-Match": `"${version}"` })
+  await step(write("api/slots/lan", "un-lan", { body: { name: "Home LAN", exit: { kind: "group", group: "all-aurora" }, ingress: SMART_DNS }, headers: NEW }), { status: 200, schema: SlotView })
+  await step(write("api/slots/vpn", "un-vpn", { body: { name: "Office", exit: DIRECT, ingress: VPN_CLIENT }, headers: NEW }), { status: 200, schema: SlotView })
+  await step(write("api/slots/gateway", "un-gw", { body: { enabled: true, exit: DIRECT }, headers: NEW }), { status: 200, schema: GatewayView })
+  await onHost(restricted(LOST), async () => {
+    const view = await step({ path: "api/state" }, { status: 200, schema: View })
+    const closed = (who, id) => {
+      const { runtime: { networkId: _own, ...runtime }, appliedServer, smartDns } = view[who].json.slots.find((slot) => slot.id === id)
+      return { runtime, appliedServer, smartDns }
+    }
+    for (const id of ["lan", "vpn", "gateway"]) {
+      assert.deepEqual(closed("fake", id), closed("real", id), `${id}: the two daemons differ`)
+      assert.deepEqual(closed("real", id).runtime, { phase: "closed", applied: { kind: "down", reason: "unselected" }, networkEstablished: false, errorCode: "unsupported" }, id)
+    }
+
+    const exits = setExit({ kind: "block" })
+    unsupported(await step(write("api/slots/lan", "un-lan-exit", { body: exits, headers: at(1) }), { status: 422 }), "xt_TPROXY", "Network's Exit")
+    unsupported(await step(write("api/slots/lan", "un-lan-in", { body: { kind: "setIngress", ingress: { ...SMART_DNS, allow: ["192.168.1.9"] } }, headers: at(1) }), { status: 422 }), "xt_TPROXY", "Network's settings")
+    unsupported(await step(write("api/slots/vpn", "un-vpn-exit", { body: exits, headers: at(1) }), { status: 422 }), "wireguard, xt_TPROXY, xt_owner", "a VPN Client's Exit")
+    unsupported(await step(write("api/slots/vpn", "un-vpn-keep", { body: { kind: "keep" }, headers: at(1) }), { status: 422 }), "wireguard, xt_TPROXY, xt_owner", "a VPN Client's Keep")
+    await step(write("api/slots/vpn", "un-vpn-stale", { body: exits, headers: at(9) }), { status: 412, kind: "staleRevision" })
+    unsupported(await step(write("api/slots/gateway", "un-gw-scope", { body: { enabled: true, scope: { protect: true, drive: false, access: false, talk: false, connect: false } }, headers: at(1) }), { status: 422 }), "xt_TPROXY, xt_owner", "UniFi OS's apps")
+    unsupported(await step({ method: "PATCH", path: "api/slots/gateway", key: "un-gw-exit", body: setExit({ kind: "group", group: "all-aurora" }), headers: at(1) }, { status: 422 }), "xt_TPROXY, xt_owner", "UniFi OS's Exit")
+
+    for (const [id, name] of [["lan", "Old LAN"], ["vpn", "Old office"]]) {
+      const renamed = await step(write(`api/slots/${id}`, `un-${id}-name`, { body: rename(name), headers: at(1) }), { status: 200, schema: SlotView })
+      for (const [who, { json }] of Object.entries(renamed)) assert.deepEqual([json.name, json.version, json.runtime.errorCode], [name, 2, "unsupported"], `${who}: ${id} renamed`)
+      await step({ method: "DELETE", path: `api/slots/${id}`, key: `un-${id}-gone` }, { status: 200 })
+    }
+    await step(write("api/slots/gateway", "un-gw-off", { body: { enabled: false }, headers: at(1) }), { status: 200, schema: GatewayView })
+  })
+})
+
+/* Go's page harness always holds a UniFi key, so its side of this refusal is pinned by TestVPNClientCreationRequiresAPIKey. */
+test("the fake refuses a new VPN Client while UniFi has no key, as Go does, and still makes a listener", async () => {
+  const { fake } = daemons
+  fake.reset()
+  fake.set({ unifiTrouble: "noKey" })
+  const made = (id, ingress) => send(fake, write(`api/slots/${id}`, `key-${id}`, { body: { name: id, exit: DIRECT, ingress }, headers: NEW }))
+  const refused = await made("keyless", VPN_CLIENT)
+  assert.deepEqual([refused.status, refused.json], [409, { kind: "conflict", reason: "noKey", message: "Add a UniFi Network API key in Settings before creating a VPN Client." }])
+  assert.equal((await made("keyless-dns", SMART_DNS)).status, 200)
+  fake.reset()
 })

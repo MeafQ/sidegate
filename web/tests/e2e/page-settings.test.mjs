@@ -1,6 +1,7 @@
 // The page end to end against the fake daemon: Settings and updates.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { ALL_CAPABILITIES } from "./fake-daemon.mjs"
 import { servePage, daemon, nav, open, requests, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
 
 servePage()
@@ -1898,46 +1899,29 @@ describe("Settings' layout", () => {
     }
   })
 
-  test("About shows kernel info and unavailable console capabilities without redundant IPv6 NAT noise", async () => {
+  test("About shows the kernel, what the console lacks, and apart from that what its probe couldn't tell", async () => {
     daemon.setCapabilities({
       kernel: "4.19.152",
       iptablesBackend: "legacy",
+      base: { supported: false, missing: ["ip6tables"] },
+      policyRouting: { supported: false },
       network: { supported: false, missing: ["xt_TPROXY"] },
       vpnClient: { supported: false, missing: ["wireguard", "xt_owner"] },
-      gateway: { supported: false, missing: ["xt_owner"] },
-      ipv6Nat: false,
+      gateway: { supported: false, indeterminate: true, missing: ["modprobe: timed out"] },
     })
     const { page, close } = await open("settings")
     try {
       const about = page.locator("#about")
+      const rows = (slot) => about.locator(`[data-slot=${slot}] [data-feature]`).allInnerTexts().then((texts) => texts.map((text) => text.replace(/\s+/g, " ")))
       await about.locator("[data-slot=host-kernel]").getByText("4.19.152 · legacy", { exact: true }).waitFor()
-      const caps = about.locator("[data-slot=host-capabilities]")
-      await caps.getByText("Unavailable on this console", { exact: true }).waitFor()
-      await caps.getByText("missing xt_TPROXY", { exact: true }).waitFor()
-      await caps.getByText("missing wireguard, xt_owner", { exact: true }).waitFor()
-      assert.equal(await caps.getByText("IPv6 DNS redirect").count(), 0, "omits IPv6 DNS redirect when Network itself is unsupported")
+      await about.locator("[data-slot=host-capabilities]").getByText("Unavailable on this console", { exact: true }).waitFor()
+      assert.deepEqual(await rows("host-capabilities"), ["Firewall missing ip6tables", "Policy routing", "Network missing xt_TPROXY", "VPN Client missing wireguard, xt_owner"])
+      await about.locator("[data-slot=host-unverified]").getByText("Not verified", { exact: true }).waitFor()
+      assert.deepEqual(await rows("host-unverified"), ["UniFi OS modprobe: timed out"], "a probe's error isn't a missing module")
 
-      daemon.setCapabilities({
-        kernel: "5.4.0-216-generic",
-        iptablesBackend: "legacy",
-        network: { supported: true },
-        vpnClient: { supported: true },
-        gateway: { supported: true },
-        ipv6Nat: false,
-      })
-      await caps.getByText("IPv6 DNS redirect", { exact: true }).waitFor()
-      await caps.getByText("missing ip6table_nat", { exact: true }).waitFor()
-
-      daemon.setCapabilities({
-        kernel: "6.8.0-142-generic",
-        iptablesBackend: "nf_tables",
-        network: { supported: true },
-        vpnClient: { supported: true },
-        gateway: { supported: true },
-        ipv6Nat: true,
-      })
+      daemon.setCapabilities({ ...ALL_CAPABILITIES, kernel: "6.8.0-142-generic", iptablesBackend: "nf_tables" })
       await about.locator("[data-slot=host-kernel]").getByText("6.8.0-142-generic · nf_tables", { exact: true }).waitFor()
-      await caps.waitFor({ state: "detached" })
+      for (const slot of ["host-capabilities", "host-unverified"]) await about.locator(`[data-slot=${slot}]`).waitFor({ state: "detached" })
     } finally {
       await close()
     }

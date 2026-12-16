@@ -719,24 +719,29 @@ export type UnifiView = z.infer<typeof UnifiView>
 export const HostInterface = z.strictObject({ name: z.string().min(1), address: z.string(), prefix: z.string(), ipv6: z.boolean(), network: z.string().optional(), localDomain: z.string().optional() })
 export type HostInterface = z.infer<typeof HostInterface>
 
-/** The gateway itself: the apps it has installed that the Gateway services exit can take, how unifi-core stands with it, on or off, and
- * the LAN interfaces a listener can take. */
-export const FeatureCapability = z.strictObject({ supported: z.boolean(), missing: z.array(z.string()).optional() })
+/** Whether the host can do a feature, and what it lacks. `indeterminate`: the probe couldn't tell, with its error in `missing`, so the
+ * feature is neither confirmed nor refused. */
+export const FeatureCapability = z.strictObject({ supported: z.boolean(), indeterminate: z.boolean().optional(), missing: z.array(z.string()).optional() })
 export type FeatureCapability = z.infer<typeof FeatureCapability>
 
 export const IPTablesBackend = z.enum(["legacy", "nf_tables"])
 export type IPTablesBackend = z.infer<typeof IPTablesBackend>
 
+/** The host's kernel and iptables backend, and what they can do: `base` is the iptables tools and filter table, `policyRouting` is
+ * `ip rule`, and the rest are the connection kinds that need more than a listener. */
 export const HostCapabilities = z.strictObject({
   kernel: z.string().optional(),
   iptablesBackend: IPTablesBackend.optional(),
+  base: FeatureCapability,
+  policyRouting: FeatureCapability,
   network: FeatureCapability,
   vpnClient: FeatureCapability,
   gateway: FeatureCapability,
-  ipv6Nat: z.boolean(),
 })
 export type HostCapabilities = z.infer<typeof HostCapabilities>
 
+/** The gateway itself: the apps it has installed that the Gateway services exit can take, how unifi-core stands with it, on or off,
+ * the LAN interfaces a listener can take, and what its kernel can do. */
 export const HostView = z.strictObject({
   hostname: z.string(),
   available: GatewayScope,

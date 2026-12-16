@@ -19,7 +19,7 @@ import { t } from "@/lib/i18n"
 import { MAX_LISTENERS, type Exit, type ServerView, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
-import { boardBoxes, freeBridges, gatewayOf, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
+import { boardBoxes, freeBridges, gatewayOf, isFeatureUnsupported, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
 
 export type Adding = "client" | "gateway" | "smartDns" | ListenerKind
 
@@ -69,15 +69,17 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
   const freeDns = freeBridges(view.slots, view.host.interfaces).length
   const usedDns = bridges - freeDns
   const lanFull = lan.free === 0
+  const noLan = bridges === 0
   const fullLan = t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })
   const count = (used: number, of: number) => t("connections.count", { used, limit: of })
-  const networkUnsupported = !caps.network.supported
+  const networkUnsupported = isFeatureUnsupported(caps.network)
+  /* Every kind on the LAN needs one of its networks. */
+  const aboutLan = lanFull ? fullLan : noLan ? t("smartDns.noBridges") : null
   const aboutSmartDns = networkUnsupported ? unsupported
-    : lanFull ? fullLan
-    : bridges === 0 ? t("smartDns.noBridges")
+    : aboutLan !== null ? aboutLan
     : freeDns === 0 ? t("slots.limitReached", { used: usedDns, limit: bridges })
     : usedDns > 0 ? count(usedDns, bridges) : null
-  const clientUnsupported = !caps.vpnClient.supported
+  const clientUnsupported = isFeatureUnsupported(caps.vpnClient)
   const noKey = !clientUnsupported && trouble === "noKey"
   const aboutClient = clientUnsupported ? unsupported
     : noKey ? t("slots.addApiKey")
@@ -85,7 +87,7 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
     : known && board.free === 0 ? t("slots.limitReached", { used: board.used, limit })
     : known ? count(board.used, limit) : null
   const on = gatewayOf(view) !== null
-  const gatewayUnsupported = !on && !caps.gateway.supported
+  const gatewayUnsupported = !on && isFeatureUnsupported(caps.gateway)
   return (
     <DropdownMenu open={open} onOpenChange={(next) => setOpen(next && !creating)}>
       <DropdownMenuTrigger asChild>
@@ -103,8 +105,8 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
           disabled={clientUnsupported || (!noKey && (trouble !== null || (known && board.free === 0)))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
           onSelect={() => openDialog("client")} />
         {(["proxy", "forward"] as const).map((kind) => (
-          <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={lanFull ? fullLan : null}
-            disabled={lanFull || creating} onSelect={() => openDialog(kind)} />
+          <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={aboutLan}
+            disabled={lanFull || noLan || creating} onSelect={() => openDialog(kind)} />
         ))}
         <DropdownMenuSeparator />
         <Kind add="gateway" mark={<EntityIcon kind="gateway" />} name={t("gateway.title")}

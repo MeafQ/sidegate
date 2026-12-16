@@ -189,12 +189,12 @@ const appConflict = (app: GatewayApp, ticked: boolean) => (data: ReadData): Conf
 
 /** The tile's settings: its icon, and the popover it opens with UniFi OS & Network, always taken, and how unifi-core stands with its
  * fix, then each app installed or still taken, a box that saves at once without the Exit. */
-export function GatewaySettings({ gateway, className }: { gateway: GatewayOn; className?: string }) {
+export function GatewaySettings({ gateway, disabled = false, className }: { gateway: GatewayOn; disabled?: boolean; className?: string }) {
   return (
     <Popover>
       <Tip lines={[{ words: t("gateway.settings") }]}>
         <PopoverTrigger asChild>
-          <Button size="icon" variant="ghost" aria-label={t("gateway.settings")} className={className}><Settings2Icon /></Button>
+          <Button size="icon" variant="ghost" aria-label={t("gateway.settings")} disabled={disabled} className={className}><Settings2Icon /></Button>
         </PopoverTrigger>
       </Tip>
       <PopoverContent align="end" aria-label={t("gateway.settings")} className="gap-2.5 p-3" data-slot="gateway-settings">

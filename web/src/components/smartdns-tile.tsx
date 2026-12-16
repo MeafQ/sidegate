@@ -1,7 +1,7 @@
 /* Network routing on LAN networks, as its tile on the Dashboard.
  *
  * Slots: [dot · name · Settings · Delete] over [networks][some active · allowed · IPv6 blocked or IPv4 only 0..1][its trouble 0..1][Exit][rules].
- * Variant predicate: red while it intercepts nowhere, whatever its Exit says; amber while one of its networks fails or something gets
+ * Variant predicate: red while the host can't run it, its settings and Exit held, and while it intercepts nowhere, whatever its Exit says; amber while one of its networks fails or something gets
  * past it; else its Exit's dot speaks. Only its gravest trouble stands here, and an amber one opens the settings, which say every one
  * in full.
  * Worst-case fit: every line cuts inside a 17rem tile, its whole words its title. */
@@ -20,7 +20,7 @@ import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TIL
 import { actions } from "@/lib/api"
 import { t, tp } from "@/lib/i18n"
 import type { ServerView, View } from "@/lib/schema"
-import { isInert, isNameTaken, networksLabel, networksTitle, outageOf, smartDnsExposure, smartDnsFailedBridges, smartDnsState, toneDot, type SmartDns } from "@/lib/slots"
+import { isInert, isNameTaken, networksLabel, networksTitle, outageOf, smartDnsExposure, smartDnsFailedBridges, smartDnsState, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
 import { nameInUse } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -29,6 +29,8 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const { ingress, smartDns: dns } = slot
   const host = view.host.interfaces
   const state = smartDnsState(slot, host)
+  const unsupported = slotUnsupported(slot)
+  const fault = unsupported ? unsupportedWords(slot, view.host.capabilities) : state.words
   const partly = smartDnsFailedBridges(slot).length
   const failed = state.tone === "bad" || slot.status === "failed"
   const warn = !failed && state.tone === "warn"
@@ -39,8 +41,8 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const limits = [
     partly > 0 ? t("networks.someActive", { n: dns.bridges.length - partly, total: dns.bridges.length }) : null,
     ingress.allow.length > 0 ? tp("smartDns.allowed", ingress.allow.length) : null,
-    /* With no IPv6 DNS redirected, all it takes is IPv4. */
-    dns.bridges.some((row) => row.ipv6Bridge && row.ipv6Blocked) ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
+    /* With no IPv6 DNS redirected, all it takes is IPv4. Unsupported, it takes nothing. */
+    unsupported ? null : dns.bridges.some((row) => row.ipv6Bridge && row.ipv6Blocked) ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
   ].filter((words) => words !== null).join(" · ")
   const open = () => { if (write.out === null) onSettings() }
   return (
@@ -53,7 +55,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
           <Tip lines={[{ words: settings }]}>
-            <Button size="icon" variant="ghost" data-slot="smartdns-settings" aria-label={settings} aria-disabled={write.out !== null || undefined} className={TILE_ICON} onClick={open}><Settings2Icon /></Button>
+            <Button size="icon" variant="ghost" data-slot="smartdns-settings" aria-label={settings} disabled={unsupported} aria-disabled={write.out !== null || undefined} className={TILE_ICON} onClick={open}><Settings2Icon /></Button>
           </Tip>
           <DeleteSlot slot={slot} out={write.out} held={false} description={rich("smartDns.deleteDesc", { bridge: <Em>{networks}</Em> })} />
         </span>
@@ -63,7 +65,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
           <span data-slot="smartdns-bridge" className="truncate" title={place}>{networks}</span>
           {limits !== "" && <span data-slot="smartdns-limits" className="truncate" title={limits}>{limits}</span>}
           {write.out === "settings" && <Quiet>{t("listener.saving")}</Quiet>}
-          {state.tone === "bad" && <ToneNote tone="bad" data-slot="smartdns-fault" title={state.words}><span className="truncate">{state.words}</span></ToneNote>}
+          {state.tone === "bad" && <ToneNote tone="bad" data-slot="smartdns-fault" title={fault}><span className={unsupported ? "wrap-anywhere" : "truncate"}>{fault}</span></ToneNote>}
           {state.tone === "warn" && (
             <TextLink data-slot="smartdns-warning" data-warning={partly > 0 ? "partly" : smartDnsExposure(slot)} className={cn(TONE_TEXT.warn, "w-fit max-w-full gap-1.5")} onClick={open}
               aria-label={t("networks.warnOpen", { warning: state.words, name: slot.name })}>
@@ -72,9 +74,11 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
           )}
         </div>
         <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)} />
-        <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
-          <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={false} rename={() => {}} />
-        </div>
+        {!unsupported && (
+          <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
+            <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={false} rename={() => {}} />
+          </div>
+        )}
       </div>
     </Card>
   )

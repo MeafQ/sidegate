@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appWords, losesGatewayServer, failsOpen, formatAllow, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, ipv4Network, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
+import { appWords, losesGatewayServer, failsOpen, formatAllow, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, ipv4Network, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT: SlotView = { ...sample<SlotView>("SlotView.serving"), ingress: { kind: "vpnClient" } }
 /* The view holds the Gateway services exit as its slot at the id `gateway` and the host's facts: made here from the exit's answer. */
 const GATEWAY_VIEW = sample<Extract<GatewayView, { enabled: true }>>("GatewayView.on")
-const CAPABILITIES = { network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true }, ipv6Nat: true }
+const CAPABILITIES = { base: { supported: true }, policyRouting: { supported: true }, network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true } }
 const HOST: HostView = { hostname: "gateway", available: GATEWAY_VIEW.available, osStatus: GATEWAY_VIEW.osStatus, interfaces: [], capabilities: CAPABILITIES }
 const gatewaySlotOf = ({ enabled: _on, scope, available: _apps, osStatus: _os, runtime, ...rest }: typeof GATEWAY_VIEW): SlotView =>
   ({ ...rest, name: "Gateway services", runtime: { ...runtime, networkId: null, networkEstablished: true }, ingress: { kind: "gateway", scope } })
@@ -746,6 +746,48 @@ describe("boardOutages", () => {
   })
 })
 
+describe("a saved slot its host can't run", () => {
+  const closed = <T extends SlotView>(slot: T): T => ({ ...slot, runtime: { ...slot.runtime, phase: "closed", applied: { kind: "down", reason: "unselected" }, networkEstablished: false, errorCode: "unsupported" } })
+  const network = { ...closed({ ...sample<SmartDns>("SlotView.smartDns"), name: "Home LAN" }) } as SmartDns
+  const gateway: GatewayOn = { ...gatewayOf({ slots: [GATEWAY_SLOT], host: HOST })!, ...closed(GATEWAY_SLOT), status: "failed", downReason: "noUsableServer", osStatus: "missing" }
+  const facts: LineFacts = { picking: false, groups: [], sources: [], servers: new Map(), list: "read", ownerServers: null, unifiTrouble: null }
+
+  test("a feature is refused only once its probe is sure", () => {
+    assert.equal(isFeatureUnsupported({ supported: true }), false)
+    assert.equal(isFeatureUnsupported({ supported: false }), true)
+    assert.equal(isFeatureUnsupported({ supported: false, indeterminate: false, missing: ["wireguard"] }), true)
+    assert.equal(isFeatureUnsupported({ supported: false, indeterminate: true, missing: ["modprobe: timed out"] }), false)
+  })
+
+  test("says it isn't supported and what its host lacks, over its routes, its client and a missing handshake", () => {
+    const capabilities = { ...CAPABILITIES, vpnClient: { supported: false, missing: ["wireguard", "xt_owner"] } }
+    for (const slot of [closed(SLOT), closed(inState("failed")), closed({ ...SLOT, unifi: { ...SLOT.unifi!, client: "deleted" } })]) {
+      assert.equal(slotUnsupported(slot), true)
+      assert.deepEqual(slotLine(slot, facts), { kind: "unsupported" })
+      assert.deepEqual(slotDot(slot, new Map()), { fill: { kind: "status", status: "failed" }, words: "Not supported", pulse: false })
+      assert.equal(outageOf(slot), null, "not offline: it runs no route")
+      assert.equal(unestablished(slot), false)
+      assert.equal(unsupportedWords(slot, capabilities), "Not supported · missing wireguard, xt_owner")
+    }
+    assert.deepEqual(slotLine(closed(SLOT), { ...facts, picking: true }), { kind: "picking" }, "a write out comes first")
+    assert.equal(unsupportedWords(SLOT, { ...capabilities, vpnClient: { supported: false } }), "Not supported")
+  })
+
+  test("Network and the UniFi OS exit are red, never failing open nor waiting on unifi-core", () => {
+    assert.deepEqual(smartDnsState(network, []), { tone: "bad", words: "Not supported" })
+    assert.deepEqual([failsOpen(gateway), osWaits(gateway), gatewayWarns(gateway)], [false, false, false])
+    assert.deepEqual(gatewayDot(gateway, new Map()), { fill: { kind: "status", status: "failed" }, words: "Not supported", pulse: false })
+  })
+
+  test("is told apart from the offline ones, the UniFi OS exit's too", () => {
+    const down = { ...inState("failed"), id: "down" as SlotId }
+    const { offline, unsupported, degraded, trouble } = boardOutages([down, closed(SLOT), network, closed(GATEWAY_SLOT)])
+    assert.deepEqual([offline.map((s) => s.id), unsupported.map((s) => s.id).toSorted(), degraded], [["down"], [GATEWAY_ID, network.id, SLOT.id].toSorted(), []])
+    assert.deepEqual(trouble, { tone: "bad", words: "1 offline" })
+    assert.deepEqual(boardOutages([closed(SLOT)]).trouble, { tone: "bad", words: "1 not supported" })
+  })
+})
+
 describe("routeUse", () => {
   test("whole-route refs carry route trouble while per-rule refs carry only that rule's trouble", () => {
     const r1 = "r1" as RuleId
@@ -793,7 +835,7 @@ describe("the Gateway services exit", () => {
   test("stays off the board: no box of UniFi's, no outage, no name of a client", () => {
     const down: SlotView = { ...GATEWAY_SLOT, status: "failed", downReason: "noUsableServer", server: null, appliedServer: null }
     assert.deepEqual(boardBoxes([down, SLOT], clients(true)).boxes.filter((b) => b.kind === "slot").map((b) => b.kind === "slot" && b.slot.id), [SLOT.id])
-    assert.deepEqual(boardOutages([down]), { offline: [], degraded: [], trouble: null })
+    assert.deepEqual(boardOutages([down]), { offline: [], unsupported: [], degraded: [], trouble: null })
     assert.equal(isNameTaken("Gateway services", { slots: [GATEWAY_SLOT], vpnClients: clients(true) }), false)
     assert.deepEqual(slotUse(GATEWAY_SLOT, onHost([GATEWAY_SLOT]), servers), gatewayUse(GATEWAY, servers))
   })
@@ -1008,7 +1050,7 @@ describe("Network routing", () => {
       assert.deepEqual(boardOutages([slot]).offline.map((s) => s.id), [DNS.id])
     }
     assert.equal(smartDnsState(ips({ dnsReady: false })).words, "Routing not active")
-    for (const slot of [domains(), ips({}), both({})]) assert.deepEqual(boardOutages([slot]), { offline: [], degraded: [], trouble: null })
+    for (const slot of [domains(), ips({}), both({})]) assert.deepEqual(boardOutages([slot]), { offline: [], unsupported: [], degraded: [], trouble: null })
   })
 
   test("warns of what gets past it, the gravest first, and stays at ease over what its IP rules do by design", () => {
@@ -1037,7 +1079,7 @@ describe("Network routing", () => {
     }
     assert.deepEqual(warned(server({ ipv6Nat: false })), [null, []], "no DNS to redirect")
     assert.deepEqual(warned(mirror({ ipv6Nat: false, ipv6Redirect: false })), ["warn", ["ipv6Nat"]], "its IPv6 DNS still gets past")
-    for (const slot of [server, mirror]) assert.deepEqual(boardOutages([slot({})]), { offline: [], degraded: [], trouble: null })
+    for (const slot of [server, mirror]) assert.deepEqual(boardOutages([slot({})]), { offline: [], unsupported: [], degraded: [], trouble: null })
   })
 
   test("on Direct it is inert: at ease whatever its bridge or allow list, its dot Direct's", () => {

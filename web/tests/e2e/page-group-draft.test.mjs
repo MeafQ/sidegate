@@ -929,7 +929,7 @@ describe("a group's ticks", () => {
 
   test("17. a tick resent and refused at UniFi's login after its first attempt landed stays on what was sent while every read is refused, says session expired with Sign in, and settles on the daemon's tick", async () => {
     tickedGroup()
-    const { page, close } = await open("groups/all", { clock: true })
+    const { page, context, close } = await open("groups/all", { clock: true })
     try {
       await rowOf(page, "Amsterdam").waitFor()
       const { keys } = await holdSave(page, async (n, r) => {
@@ -950,11 +950,12 @@ describe("a group's ticks", () => {
       await page.unroute("**/api/state")
       await page.clock.fastForward(10_000)
       await until(async () => (await boxLooks(page, "Amsterdam")) === SETTLED_TICKED, "a read that lands settles it on the daemon's tick")
-      await page.route("**/login*", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>UniFi</title>" }))
-      await said.getByRole("button", { name: "Sign in" }).click()
-      await page.waitForURL("**/login*")
-      const login = new URL(page.url())
-      assert.deepEqual([login.pathname, login.searchParams.get("redirect")], ["/login", `${BASE}groups/all`], "Sign in opens UniFi's login with redirect back to this page")
+      const here = page.url()
+      await context.route("**/login*", (r) => r.fulfill({ status: 200, contentType: "text/html", body: "<title>UniFi</title>" }))
+      const [login] = await Promise.all([context.waitForEvent("page"), said.getByRole("button", { name: "Sign in" }).click()])
+      await login.waitForURL("**/login")
+      assert.equal(new URL(login.url()).search, "", "UniFi's login is told nothing of this page")
+      assert.equal(page.url(), here, "Sign in opens UniFi's login in a new tab and leaves this page where it is")
     } finally {
       await close()
     }

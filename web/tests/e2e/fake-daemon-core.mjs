@@ -1030,40 +1030,32 @@ const GATEWAY = "gateway"
 const GATEWAY_NAME = "Gateway services"
 const NO_SCOPE = { protect: false, drive: false, access: false, talk: false, connect: false }
 const GATEWAY_INPUT = { enabled: "*bool", exit: { pointer: EXIT }, scope: { pointer: { protect: "bool", drive: "bool", access: "bool", talk: "bool", connect: "bool" } } }
-export const ALL_CAPABILITIES = {
-  network: { supported: true },
-  vpnClient: { supported: true },
-  gateway: { supported: true },
-  ipv6Nat: true,
-}
-
-const normalizeFeature = (f, fallback = true) => {
-  const supported = f?.supported ?? fallback
-  const missing = Array.isArray(f?.missing) && f.missing.length > 0 ? [...f.missing] : undefined
-  return missing ? { supported, missing } : { supported }
-}
-
-const normalizeCapabilities = (raw) => {
-  if (!raw) return { network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true }, ipv6Nat: true }
-  return {
-    ...(raw.kernel ? { kernel: raw.kernel } : {}),
-    ...(raw.iptablesBackend ? { iptablesBackend: raw.iptablesBackend } : {}),
-    network: normalizeFeature(raw.network, true),
-    vpnClient: normalizeFeature(raw.vpnClient, true),
-    gateway: normalizeFeature(raw.gateway, true),
-    ipv6Nat: raw.ipv6Nat ?? true,
-  }
-}
-
-const unsupportedRefusal = (feature, missing = []) => ({
-  status: 422,
-  kind: "unsupported",
-  reason: "unsupported",
-  message: missing.length > 0
-    ? `This console doesn't support ${feature} connections (missing ${missing.join(", ")}).`
-    : `This console doesn't support ${feature} connections.`,
-  ...(missing.length > 0 ? { detail: missing.join(", ") } : {}),
+const FEATURES = ["base", "policyRouting", "network", "vpnClient", "gateway"]
+/** As Go's hostcap.Report on the wire: each feature supported unless `raw` says otherwise, a false `indeterminate` left out. */
+const normalizeCapabilities = ({ kernel, iptablesBackend, ...features } = {}) => ({
+  ...(kernel && { kernel }),
+  ...(iptablesBackend && { iptablesBackend }),
+  ...Object.fromEntries(FEATURES.map((name) => {
+    const { supported = true, indeterminate = false, missing = [] } = features[name] ?? {}
+    return [name, { supported, ...(indeterminate && { indeterminate }), ...(missing.length > 0 && { missing: [...missing] }) }]
+  })),
 })
+
+export const ALL_CAPABILITIES = normalizeCapabilities()
+
+/** The feature each kind of slot needs, and what Go's refusal calls it. A listener needs none. */
+const NEEDS = { smartDns: ["network", "Network connections"], vpnClient: ["vpnClient", "VPN Client connections"], gateway: ["gateway", "the UniFi OS exit"] }
+const NO_KEY = { status: 409, kind: "conflict", reason: "noKey", message: "Add a UniFi Network API key in Settings before creating a VPN Client." }
+
+/** As Go's refuseUnsupported: why the host can't run a kind of slot, or null where it can or its probe couldn't tell. */
+const unsupportedRefusal = (capabilities, kind) => {
+  if (!(kind in NEEDS)) return null
+  const [feature, what] = NEEDS[kind]
+  const { supported, indeterminate, missing = [] } = capabilities[feature]
+  if (supported || indeterminate) return null
+  const detail = missing.join(", ")
+  return { status: 422, kind: "unsupported", reason: "unsupported", message: `This console doesn't support ${what}${detail && ` (missing ${detail})`}.`, ...(detail && { detail }) }
+}
 
 /** The gateway as the fake has it, its Gateway services slot off: Protect and Access installed, unifi-core.service loaded (`core`) with
  * its group (`group`), its drop-in not in place, and the LAN bridge alone to listen on. */
@@ -1170,6 +1162,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** How UniFi answers a try of a key: null takes it, `keyRefused` or `notAnswering` refuses it. */
       unifiKeyAnswer: null,
       core: { version: XRAY, running: XRAY },
+      /** Whether the kernel can redirect IPv6 DNS, on every bridge whose facts (`smartDns`) don't say. */
+      smartDnsIpv6Nat: true,
       /** The open flows a recording's sample counts, `{ slot, network, destination, flows }` each and a LAN flow's `clientIP`; they
        * never add a row. */
       activity: { tcpAvailable: true, items: [] },
@@ -1303,11 +1297,26 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     .toSorted((a, b) => { const [x, y] = [octetsOf(a), octetsOf(b)]; const at = x.findIndex((o, i) => o !== y[i]); return at < 0 ? 0 : x[at] - y[at] })
   /** A slot's runtime as its bridges' rows leave it: up while one is, and failing with the first one's error once none is. */
   const lanRuntime = (runtime, rows, up) => ({ ...runtime, networkEstablished: up, errorCode: runtime.errorCode ?? (up ? null : rows.find((row) => row.errorCode)?.errorCode ?? null) })
+  const refuseUnsupported = (kind) => unsupportedRefusal(s.gateway.capabilities, kind)
+  /** A saved slot the host can't run, as Go sends it: closed, with nothing applied. Policy still says its status and server. */
+  const closedOut = (slot) => ({
+    ...slot, appliedServer: null, rules: slot.rules.map((rule) => ({ ...rule, appliedServer: null })),
+    runtime: { ...slot.runtime, phase: "closed", applied: { kind: "down", reason: "unselected" }, networkEstablished: false, errorCode: "unsupported" },
+  })
+  /** Network routing the host can't run: what it would take and where, none of it in place. */
+  const closedSmartDns = (slot) => {
+    const none = { dnsReady: false, proxyReady: false, ipv6Nat: false, ipv6Redirect: false, ipv6Blocked: false, contentFiltering: false, ipv4Packets: 0, ipv6Packets: 0 }
+    const bridges = slot.ingress.interfaces.map((bridge) => ({
+      bridge, addresses: addressesOf(bridge), ...none, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv4Probe: null, ipv6Probe: null,
+    }))
+    return { ...smartDnsKinds(slot.exit), ...none, ipv6Bridge: bridges.some((row) => row.ipv6Bridge), bridges }
+  }
   /** A slot as Go sends it: a listener's with a row to each bridge, and Network routing's with its status, a row to each bridge and
    * the whole of them, which follows its bridges, its allow list, its Exit and what the runtime reports, its DNS facts only while its
    * route holds a domain. A default off Direct blocks the whole bridge's IPv6. Only a view holds its last checks: a write's receipt
    * leaves them null. An error of the slot's own is each bridge's. */
   const slotOut = (slot, probes = false) => {
+    if (refuseUnsupported(slot.ingress.kind)) return { ...closedOut(slot), ...(isSmartDns(slot.ingress) && { smartDns: closedSmartDns(slot) }) }
     const failing = (bridge, own) => slot.runtime.errorCode ?? own ?? (addressesOf(bridge).length === 0 ? "interface_down" : undefined)
     if (isListener(slot.ingress)) {
       const endpoints = slot.ingress.interfaces.map((bridge) => {
@@ -1322,7 +1331,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const kinds = smartDnsKinds(slot.exit)
     const blocks = leafExitOf(slot.exit).kind !== "direct" && allow.length === 0
     const bridges = interfaces.map((bridge) => {
-      const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: true, contentFiltering: false, ipv4Packets: 0, ipv6Packets: 0, ipv4Probe: null, ipv6Probe: null, ...shared, ...own[bridge] }
+      const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: s.smartDnsIpv6Nat, contentFiltering: false, ipv4Packets: 0, ipv6Packets: 0, ipv4Probe: null, ipv6Probe: null, ...shared, ...own[bridge] }
       const errorCode = failing(bridge, facts.errorCode)
       const dnsReady = facts.dnsReady && errorCode === undefined
       return {
@@ -1762,7 +1771,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const { row, available } = s.gateway
     const facts = { scope: row?.ingress.scope ?? NO_SCOPE, available, osStatus: osStatus() }
     if (!row) return { enabled: false, ...facts }
-    const { name: _name, ingress: _ingress, runtime: { networkId: _id, networkEstablished: _up, ...runtime }, ...slot } = row
+    const { name: _name, ingress: _ingress, runtime: { networkId: _id, networkEstablished: _up, ...runtime }, ...slot } = slotOut(row)
     return { enabled: true, ...facts, ...slot, runtime }
   }
   /** View.host: the apps this gateway has installed, how unifi-core stands, and the interfaces a slot can listen on. */
@@ -1786,7 +1795,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
 
   const view = () => ({
-    revision: s.revision, generatedAt: now(), slots: [...[...s.slots.values()].map((slot) => slotOut(slot, true)), ...(s.gateway.row ? [s.gateway.row] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
+    revision: s.revision, generatedAt: now(), slots: [...[...s.slots.values()].map((slot) => slotOut(slot, true)), ...(s.gateway.row ? [slotOut(s.gateway.row)] : [])], sources: [...s.sources.values()].map(sourceView), groups: [...s.groups.values()].map(groupOut),
     routes: [...s.routes.values()].map(routeOut).toSorted((a, b) => bytewise(a.id, b.id)),
     lists: [...s.lists.values()].map((l) => listOut(l)).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
@@ -2164,9 +2173,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (input.exit && badExit(input.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (input.exit?.kind === "block") return fail({ status: 422, kind: "validation", reason: "gatewayBlock", message: "The Gateway services exit can't be Block: choose Direct, or turn it off." })
       const g = s.gateway
-      if (input.enabled && !g.row && !g.capabilities.gateway.supported) {
-        return fail(unsupportedRefusal("UniFi OS", g.capabilities.gateway.missing))
-      }
+      const unsupported = input.enabled ? refuseUnsupported("gateway") : null
+      if (unsupported) return fail(unsupported)
       const installs = input.enabled && g.core
       if (installs && !g.group) return fail({ status: 409, kind: "conflict", reason: "osUnavailable", message: "This gateway has no unifi-core group, so the Gateway services exit can't take UniFi OS." })
       const placed = g.placed
@@ -2192,7 +2200,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (refusal) return fail(refusal)
       /* Its apps change by a PUT: its edit takes a slot's arms but setIngress. */
       if (edit.kind === "setIngress") return fail({ status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setIngress, a setExit with a duration, a keep or a revertNow." })
-      if (edit.kind === "rename") return fail({ status: 422, kind: "validation", reason: "malformed", message: "The Gateway services exit has no name to change." })
       const trial = edit.kind === "tryExit"
       if ((trial || edit.kind === "setExit") && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
@@ -2201,6 +2208,9 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const row = s.gateway.row
       if (!row) return fail({ status: 404, kind: "validation", reason: "gatewayOff", message: "The Gateway services exit is off." })
       if (req.headers["if-match"] !== `"${row.version}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: row.version })
+      const unsupported = refuseUnsupported("gateway")
+      if (unsupported) return fail(unsupported)
+      if (edit.kind === "rename") return fail({ status: 422, kind: "validation", reason: "malformed", message: "The Gateway services exit has no name to change." })
       if (trial && osStatus() !== "active") return fail({ ...TRIAL_CONFLICT, message: "A trial needs UniFi OS running through the Gateway services exit." })
       if (row.revert?.trial && (trial || edit.kind === "setExit")) return fail(TRIAL_CONFLICT)
       if (trial && row.revert) return fail({ ...TRIAL_CONFLICT, message: "A timed switch is running: keep it or revert it first." })
@@ -2259,12 +2269,9 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
-      if (change.ingress.kind === "smartDns" && !s.gateway.capabilities.network.supported) {
-        return fail(unsupportedRefusal("Network", s.gateway.capabilities.network.missing))
-      }
-      if (change.ingress.kind === "vpnClient" && !s.gateway.capabilities.vpnClient.supported) {
-        return fail(unsupportedRefusal("VPN Client", s.gateway.capabilities.vpnClient.missing))
-      }
+      const unsupported = refuseUnsupported(change.ingress.kind)
+      if (unsupported) return fail(unsupported)
+      if (change.ingress.kind === "vpnClient" && s.unifiTrouble === "noKey") return fail(NO_KEY)
       const listener = change.ingress.kind !== "vpnClient" ? prepareLan(id, undefined, change) : { ingress: change.ingress, password: null }
       if (listener.refusal) return fail(listener.refusal)
       const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
@@ -2292,6 +2299,9 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (change?.refusal) return fail(change.refusal)
       const problem = precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
+      /* A slot the host can't run takes a new name alone. */
+      const unsupported = edit.kind === "rename" ? null : refuseUnsupported(existing.ingress.kind)
+      if (unsupported) return fail(unsupported)
       /* As Go's EditSlot.perform: a setIngress changes how a listener listens, never its kind, and one that changes nothing keeps
        * the version. */
       if (change) {

@@ -334,6 +334,7 @@ export const ru = {
   "slot.checkingDefault": "Проверка основного выхода",
   "slot.servingRules": "Работает ({rules})",
   "slot.countOffline": "{n} не в сети",
+  "slot.countUnsupported": "{n} без поддержки",
   "slot.countDegraded": "{n} с проблемами",
   "slot.removedGroup": "Удалённая группа",
   "slot.removedSource": "Удалённый источник",
@@ -798,6 +799,7 @@ export const ru = {
   "slots.addApiKey": "Добавить API-ключ",
   "slots.newClient": "Новый VPN-клиент",
   "slots.connectionsOffline": "Не в сети ({connections}):",
+  "slots.connectionsUnsupported": "Не поддерживается ({connections}):",
   "slots.showConnection": "Показать {name}",
   "slots.limitReached": "Лимит · {used} из {limit}",
   "slots.loadingClients": "Загрузка VPN-клиентов…",
@@ -1066,7 +1068,9 @@ export const ru = {
   "settings.kernel": "Ядро",
   "settings.unsupported": "Недоступно на этой консоли",
   "settings.missingModules": "нет {modules}",
-  "settings.ipv6DnsRedirect": "Перехват IPv6 DNS",
+  "settings.unverified": "Не проверено",
+  "settings.base": "Файрвол",
+  "settings.policyRouting": "Маршрутизация по политикам",
 
   // Resources
   "resources.title": "Ресурсы",

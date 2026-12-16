@@ -56,9 +56,6 @@ export function mount({ notice, transport }: { notice?: ReactNode; transport?: A
     ],
   }], { basename: BASE.replace(/\/$/, "") || "/" })
 
-  /* Clear the /login return-bounce loop guard once Sidegate actually boots. */
-  try { sessionStorage.removeItem("sidegate:bounce") } catch {}
-
   const writes = startPage(queryClient, (route, state) => void router.navigate(route, { state }))
 
   const root = document.getElementById("root")

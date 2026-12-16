@@ -265,6 +265,7 @@ export const REFUSAL_WORDS = {
   get noUsableServers() { return t("refusal.noUsableServers") },
   get unreadableText() { return t("refusal.unreadableText") },
   get badPattern() { return t("refusal.badPattern") },
+  get noKey() { return UNIFI_TROUBLES.noKey.words },
   get keyRefused() { return UNIFI_TROUBLES.keyRefused.words },
   get notAnswering() { return UNIFI_TROUBLES.notAnswering.words },
   get reservedId() { return t("refusal.reservedId") },
