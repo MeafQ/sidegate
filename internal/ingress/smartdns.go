@@ -66,6 +66,7 @@ type SmartDNSListener struct {
 	opts     SmartDNSOptions
 	policy   atomic.Pointer[smartDNSAdmission]
 	sessions map[smartUDPKey]*smartUDPFlow // Guarded by the listener lock.
+	udpSeq   atomic.Uint64                 // Monotonic activity counter for answered UDP LRU eviction.
 	reply    replySender
 	blocks   udpBlocks // Only the UDP receive loop reports UDP blocks.
 }
@@ -353,7 +354,7 @@ type smartUDPFlow struct {
 
 	up       net.Conn // Published to eviction by answered.
 	answered atomic.Bool
-	last     atomic.Int64
+	last     atomic.Uint64
 }
 
 type smartClient struct {
@@ -392,7 +393,7 @@ func (c *clientCounts) release(key smartClient) {
 
 func (l *SmartDNSListener) oldestAnsweredLocked(peer netip.Addr) *smartUDPFlow {
 	var oldest *smartUDPFlow
-	var last int64
+	var last uint64
 	for _, f := range l.sessions {
 		if f.owner.peer == peer && f.answered.Load() {
 			if at := f.last.Load(); oldest == nil || at < last {
@@ -577,12 +578,14 @@ func (f *smartUDPFlow) run() {
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		now := time.Now()
-		f.last.Store(now.UnixNano())
+		if !reply && !f.answered.Load() {
+			return
+		}
+		f.last.Store(f.l.udpSeq.Add(1))
 		if reply {
 			f.answered.Store(true)
 		}
-		up.SetDeadline(now.Add(lim.smartActive))
+		up.SetDeadline(time.Now().Add(lim.smartActive))
 	}
 	done := make(chan struct{})
 	go func() {
@@ -625,12 +628,12 @@ func (f *smartUDPFlow) run() {
 				f.recycle(b)
 				return
 			}
+			touch(false)
 			_, err := up.Write(*b)
 			f.recycle(b)
 			if err != nil {
 				return
 			}
-			touch(false)
 		}
 	}
 }

@@ -166,6 +166,30 @@ func TestHTTPForward(t *testing.T) {
 	}
 }
 
+// A final response before the client sends an Expect: 100-continue body must
+// close the client connection cleanly without waiting for the unsent body.
+func TestHTTPForwardRejectedContinue(t *testing.T) {
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(origin.Close)
+	core := newCore()
+	core.route("tcp", "origin.test:80", origin.Listener.Addr().String())
+	l := openTest(t, newLoopback().host(), proxyIngress(), "", core.dial)
+
+	c := dialTCP(t, tcpAddr(l))
+	io.WriteString(c, "POST http://origin.test/upload HTTP/1.1\r\nHost: origin.test\r\nExpect: 100-continue\r\nContent-Length: 1024\r\n\r\n")
+	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || !resp.Close {
+		t.Fatalf("status=%d close=%v", resp.StatusCode, resp.Close)
+	}
+	expectEOF(t, c)
+}
+
 // A raw origin answers with hop headers and a body that ends at close.
 func TestHTTPForwardRawOrigin(t *testing.T) {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")

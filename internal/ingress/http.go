@@ -10,6 +10,7 @@ import (
 	"net/textproto"
 	"strconv"
 	"strings"
+	"sync/atomic"
 )
 
 const headLimit = 64 << 10
@@ -120,15 +121,27 @@ func (l *Listener) forwardHTTP(c net.Conn, r *clientReader, req *http.Request) b
 	upc := idleConn{up, idle}
 	client := idleConn{c, idle}
 
+	var body *bodyTracker
+	if req.Body != nil && req.Body != http.NoBody {
+		body = &bodyTracker{ReadCloser: req.Body, rem: req.ContentLength}
+		req.Body = body
+	}
+	bodyFinished := func() bool { return body == nil || body.done.Load() }
+
 	sent := make(chan error, 1)
 	go func() { sent <- req.Write(upc) }() // Joined below on every path.
 	join := func(keep bool) bool {
+		if keep {
+			// The request body was already consumed from c before the final
+			// response arrived, so req.Write cannot block reading c.
+			return <-sent == nil
+		}
 		select {
-		case err := <-sent:
-			return keep && err == nil
+		case <-sent:
+			return false
 		default:
 		}
-		// The body is still on its way: no reuse, and unblock the writer.
+		// The body may still be on its way: no reuse, and unblock the writer.
 		c.Close()
 		up.Close()
 		<-sent
@@ -159,7 +172,7 @@ func (l *Listener) forwardHTTP(c net.Conn, r *clientReader, req *http.Request) b
 	}
 	defer resp.Body.Close()
 	stripHop(resp.Header)
-	keep := !clientClose && req.ProtoAtLeast(1, 1)
+	keep := !clientClose && req.ProtoAtLeast(1, 1) && bodyFinished()
 	if bodyAllowed(req, resp) && resp.ContentLength < 0 && !chunked(resp.TransferEncoding) {
 		keep = false // Close-delimited: Response.Write ends it by closing.
 	}
@@ -168,6 +181,26 @@ func (l *Listener) forwardHTTP(c net.Conn, r *clientReader, req *http.Request) b
 		return join(false)
 	}
 	return join(keep)
+}
+
+type bodyTracker struct {
+	io.ReadCloser
+	rem  int64
+	done atomic.Bool
+}
+
+func (b *bodyTracker) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.rem > 0 {
+		b.rem -= int64(n)
+		if b.rem <= 0 {
+			b.done.Store(true)
+		}
+	}
+	if err == io.EOF {
+		b.done.Store(true)
+	}
+	return n, err
 }
 
 func writeInterim(w io.Writer, resp *http.Response) error {
