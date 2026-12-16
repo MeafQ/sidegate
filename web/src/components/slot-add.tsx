@@ -15,7 +15,7 @@ import { refusedExit } from "@/components/slot-write"
 import { heldEnter } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { rate, serverStanding } from "@/lib/health"
-import { t, tp } from "@/lib/i18n"
+import { t } from "@/lib/i18n"
 import { MAX_LISTENERS, type Exit, type ServerView, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
@@ -65,9 +65,14 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
   const lan = listenerBoard(view.slots)
   const bridges = lanBridges(view.host.interfaces).length
   const freeDns = freeBridges(view.slots, view.host.interfaces).length
+  const usedDns = bridges - freeDns
   const lanFull = lan.free === 0
   const fullLan = t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })
   const count = (used: number, of: number) => t("connections.count", { used, limit: of })
+  const aboutSmartDns = lanFull ? fullLan
+    : bridges === 0 ? t("smartDns.noBridges")
+    : freeDns === 0 ? t("slots.limitReached", { used: usedDns, limit: bridges })
+    : usedDns > 0 ? count(usedDns, bridges) : null
   const noKey = trouble === "noKey"
   const aboutClient = noKey ? t("slots.addApiKey")
     : trouble !== null ? t("shell.unifiLabel", { words: UNIFI_TROUBLES[trouble].words })
@@ -85,7 +90,7 @@ export function AddConnection({ view, ref, onDialog }: { view: View; ref?: Ref<H
           dialog.current = false
         }}>
         <Kind add="smartDns" mark={<EntityIcon kind="smartDns" />} name={t("connections.smartDns")}
-          about={lanFull ? fullLan : bridges === 0 ? t("smartDns.noBridges") : freeDns === 0 ? t("smartDns.bridgesFull") : tp("smartDns.bridgesFree", freeDns)}
+          about={aboutSmartDns}
           disabled={lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
         <Kind add="client" mark={<EntityIcon kind="vpnClient" />} name={t("connections.vpnClient")} about={aboutClient}
           disabled={!noKey && (trouble !== null || (known && board.free === 0))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}

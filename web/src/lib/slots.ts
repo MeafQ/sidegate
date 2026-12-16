@@ -288,14 +288,30 @@ export function ipv4Network(text: string): string | null {
   return `${ipv4Text((bits & maskOf(n)) >>> 0)}/${n}`
 }
 
-/** The most networks a listener's allow list holds, as the daemon counts them, each once. */
+/** The most entries a listener's allow list holds, as the daemon counts them, each once. */
 export const MAX_ALLOW = 64
+/** The most bridge × allow-entry combinations a Network slot holds (Go's MaxSmartDNSAllowPairs). */
+export const MAX_SMART_DNS_ALLOW_PAIRS = 256
 
-/** An allow list as typed, one entry a line or comma-separated: its entries, the first that is no masked IPv4 network as the daemon
- * takes one, with what it would be as one where it reads as an address, and whether there are more than MAX_ALLOW networks. */
+/** Formats stored canonical CIDRs for editing, dropping the redundant /32 suffix on single hosts. */
+export const formatAllow = (entries: readonly string[]): string =>
+  entries.map((cidr) => (cidr.endsWith("/32") ? cidr.slice(0, -3) : cidr)).join("\n")
+
+/** An allow list as typed, one entry a line or comma-separated: bare IPv4 addresses normalize to /32, masked CIDRs pass as-is, and
+ * unmasked non-/32 prefixes (like 192.168.1.5/24) are reported with their masked fix. */
 export function readAllow(text: string): { entries: string[]; bad: string | null; fix: string | null; tooMany: boolean } {
-  const entries = text.split(/[\s,]+/).filter((e) => e !== "")
-  const bad = entries.find((e) => ipv4Network(e) !== e) ?? null
+  const raw = text.split(/[\s,]+/).filter((e) => e !== "")
+  let bad: string | null = null
+  const entries: string[] = []
+  for (const e of raw) {
+    const net = ipv4Network(e)
+    if (net === null || (e.includes("/") && net !== e)) {
+      bad ??= e
+      entries.push(e)
+    } else {
+      entries.push(net)
+    }
+  }
   return { entries, bad, fix: bad === null ? null : ipv4Network(bad), tooMany: new Set(entries).size > MAX_ALLOW }
 }
 

@@ -264,8 +264,8 @@ function ingressChange(given, editing) {
   const interfaces = given.interfaces.toSorted()
   if (interfaces.length === 0 || interfaces.length > 64) return { refusal: INGRESS_REFUSED("Choose 1 to 64 LAN bridges.") }
   if (interfaces.some((name, i) => !/^br\d{1,13}$/.test(name) || name === interfaces[i - 1])) return { refusal: INGRESS_REFUSED("Choose distinct LAN bridges.") }
-  if (given.allow.some((a) => a === "" || a.includes(","))) return { refusal: INGRESS_REFUSED("Each allowed network must be an IPv4 prefix.") }
-  const allow = [...new Set(given.allow)].toSorted()
+  if (given.allow.some((a) => a === "" || a.includes(","))) return { refusal: INGRESS_REFUSED("Each allowed client must be an IPv4 address or network prefix.") }
+  const allow = [...new Set(given.allow.map((a) => (octetsOf(a) !== null ? `${a}/32` : a)))].toSorted()
   if (given.kind === "smartDns") return { ingress: { kind: "smartDns", interfaces, allow }, password: null }
   const common = { kind: given.kind, interfaces, port: given.port ?? 0, allow }
   const ingress = given.kind === "proxy" ? { ...common, username: given.username, udp: given.udp }
@@ -298,7 +298,7 @@ const forwardTarget = (name) => (octetsOf(name) !== null ? globalUnicast(name) :
 function listenerInvalid(l, password) {
   if (l.allow.length > 64) return "at most 64 allowed networks"
   if (!l.allow.every(maskedPrefix)) return "allowed clients must be IPv4 network prefixes"
-  if (l.kind === "smartDns") return l.interfaces.length > 1 && l.allow.length > 0 ? "allowed clients require a single network" : null
+  if (l.kind === "smartDns") return l.interfaces.length * l.allow.length > 256 ? "at most 256 network and allowed-client combinations" : null
   if (l.port < 1024) return "choose a port from 1024 to 65535"
   if (l.kind === "proxy") {
     const control = [...l.username].some((c) => c.charCodeAt(0) < 0x20 || (c.charCodeAt(0) >= 0x7f && c.charCodeAt(0) < 0xa0))

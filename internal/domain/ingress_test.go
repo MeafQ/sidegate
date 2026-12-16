@@ -181,11 +181,22 @@ func TestBridgeSelection(t *testing.T) {
 	if err := in.Validate(); err != nil || !in.HasBridge("br10") || in.HasBridge("br1") || len(in.BridgeList()) != 3 {
 		t.Fatal(in, err)
 	}
-	if _, ok := in.SingleBridge(); ok || (Ingress{}).HasBridge("") || len((Ingress{}).BridgeList()) != 0 {
-		t.Fatal("wrong single or empty bridge selection")
+	if (Ingress{}).HasBridge("") || len((Ingress{}).BridgeList()) != 0 {
+		t.Fatal("wrong empty bridge selection")
 	}
-	in.Allow = "10.0.0.0/8"
-	if err := in.Validate(); err == nil || !strings.Contains(err.Error(), "single network") {
+	in.Allow = "10.0.0.0/8,10.0.10.248/32"
+	if err := in.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	var manyBridges, manyAllow []string
+	for i := range 17 {
+		manyBridges = append(manyBridges, fmt.Sprintf("br%02d", i))
+		manyAllow = append(manyAllow, fmt.Sprintf("10.0.%d.0/24", i))
+	}
+	if err := (Ingress{Kind: IngressSmartDNS, Interfaces: strings.Join(manyBridges, ","), Allow: strings.Join(manyAllow[:16], ",")}).Validate(); err == nil {
+		t.Fatal("accepted more than MaxSmartDNSAllowPairs combinations")
+	}
+	if err := (Ingress{Kind: IngressSmartDNS, Interfaces: strings.Join(manyBridges[:16], ","), Allow: strings.Join(manyAllow[:16], ",")}).Validate(); err != nil {
 		t.Fatal(err)
 	}
 	in.Kind, in.Port = IngressProxy, SmartDNSRejectUDPPort

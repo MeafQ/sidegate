@@ -1012,12 +1012,6 @@ describe("Events", () => {
           return [s.textDecorationLine, s.backgroundColor]
         })
         assert.deepEqual(cue, ["none", "rgba(0, 0, 0, 0)"], `${at}: bare at rest, with no line under and no ground`)
-        if (!touch) {
-          await when.hover()
-          await until(async () => (await ground()) !== "rgba(0, 0, 0, 0)", `${at}: a hover gives it a ghost ground`)
-          await page.mouse.move(0, 0)
-          await until(async () => (await ground()) === "rgba(0, 0, 0, 0)", `${at}: the ghost ground leaves with the pointer`)
-        }
         const shows = async (how) => {
           await until(async () => (await card(page).innerText().catch(() => "")).trim() === clock, `${at}: ${how} shows the time`)
           assert.equal(await row.getByRole("table").count(), 0, `${at}: ${how} opens its card, not the row`)
@@ -1037,6 +1031,16 @@ describe("Events", () => {
           await page.keyboard.press(key)
           await page.waitForTimeout(150)
           await shows(`a second ${JSON.stringify(key)}`)
+        }
+        if (!touch) {
+          await page.keyboard.press("Escape")
+          await until(async () => (await card(page).count()) === 0, `${at}: Esc closes it before hover`)
+          await page.mouse.move(0, 0)
+          await until(async () => (await ground()) === "rgba(0, 0, 0, 0)", `${at}: bare before hover`)
+          await when.hover()
+          await until(async () => (await ground()) !== "rgba(0, 0, 0, 0)", `${at}: a hover gives it a ghost ground`)
+          await page.mouse.move(0, 0)
+          await until(async () => (await ground()) === "rgba(0, 0, 0, 0)", `${at}: the ghost ground leaves with the pointer`)
         }
       } finally {
         await close()

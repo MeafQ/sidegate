@@ -123,21 +123,27 @@ func TestSmartDNSIngress(t *testing.T) {
 	wantAnswer(t, "port", r.putSlotBody("other", "port", creates, listenerBody("Other", strings.Replace(deskProxy, "1080", fmt.Sprint(old.DNSPort), 1))), 409, RefusedPortBusy)
 	wantAnswer(t, "change kind", r.putSlotBody("dns", "kind", at(1), changeListener(gameForward)), 422, RefusedMalformed)
 	r.c.lans = nil
-	allowed := strings.Replace(smartIngress, "[]", `["192.168.1.3/32","192.168.1.2/32","192.168.1.3/32"]`, 1)
+	allowed := strings.Replace(smartIngress, "[]", `["192.168.1.3","192.168.1.2/32","192.168.1.3/32"]`, 1)
 	v = slotAnswered(t, r.putSlotBody("dns", "allow", at(1), changeListener(allowed)))
 	if v.Version != 2 || !slices.Equal(*v.Ingress.Allow, []string{"192.168.1.2/32", "192.168.1.3/32"}) {
 		t.Fatal(v)
 	}
 	move := changeListener(strings.Replace(allowed, "br0", "br1", 1))
 	wantAnswer(t, "move", r.putSlotBody("dns", "move", at(2), move), 409, RefusedInterfaceDown)
-	r.c.lans = []LANView{{Name: "br1", Address: "192.168.1.1"}}
-	slotAnswered(t, r.putSlotBody("dns", "move-again", at(2), move))
+	r.c.lans = []LANView{{Name: "br0", Address: "192.168.1.1"}, {Name: "br1", Address: "192.168.2.1"}}
+	both := changeListener(`{"kind":"smartDns","interfaces":["br1","br0"],"allow":["192.168.1.2","192.168.2.5/32"]}`)
+	v = slotAnswered(t, r.putSlotBody("dns", "multi-allow", at(2), both))
+	if v.Version != 3 || !slices.Equal(v.Ingress.Interfaces, []string{"br0", "br1"}) ||
+		!slices.Equal(*v.Ingress.Allow, []string{"192.168.1.2/32", "192.168.2.5/32"}) {
+		t.Fatal(v)
+	}
+	slotAnswered(t, r.putSlotBody("dns", "move-again", at(3), move))
 	r = r.reopened()
 	a := r.c.state.slots["dns"].Slot.Allocation
 	if !a.IsSmartDNS() || a.Ingress.Interfaces != "br1" || a.Ordinal != old.Ordinal || a.DNSPort != old.DNSPort || a.TPROXYPort != old.TPROXYPort {
 		t.Fatal(a)
 	}
-	if _, err := r.take(DeleteSlot{ID: "dns", Expected: 3}); err != nil {
+	if _, err := r.take(DeleteSlot{ID: "dns", Expected: 4}); err != nil {
 		t.Fatal(err)
 	}
 	other = strings.Replace(other, "br0", "br1", 1)
@@ -527,8 +533,6 @@ func newMultiSmartRig(t *testing.T) *rig {
 	r := newSmartRig(t)
 	r.c.lans = append(r.c.lans, LANView{Name: "br20", Address: "10.0.20.1", Prefix: "10.0.20.0/24", LocalDomain: "office.test"})
 	multi := strings.Replace(smartIngress, `["br0"]`, `["br20","br0"]`, 1)
-	restricted := strings.Replace(multi, "[]", `["10.0.20.2/32"]`, 1)
-	wantAnswer(t, "restricted", r.putSlotBody("dns", "bad", creates, listenerBody("DNS", restricted)), 422, RefusedMalformed)
 	v := slotAnswered(t, r.putSlotBody("dns", "new", creates, smartBody("DNS", domain.RouteExit("policy"), multi)))
 	if !slices.Equal(v.Ingress.Interfaces, []string{"br0", "br20"}) || len(v.Endpoints) != 0 || len(v.SmartDNS.Bridges) != 2 ||
 		v.SmartDNS.Bridges[0].Bridge != "br0" || !v.SmartDNS.IPv6Bridge || !slices.Equal(v.SmartDNS.Bridges[1].Addresses, []string{"10.0.20.1"}) {

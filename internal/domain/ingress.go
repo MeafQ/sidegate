@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -115,12 +116,9 @@ func (in Ingress) OverlapsBridges(other Ingress) bool {
 	return false
 }
 
-func (in Ingress) SingleBridge() (string, bool) {
-	if LANBridge(in.Interfaces) {
-		return in.Interfaces, true
-	}
-	return "", false
-}
+// MaxSmartDNSAllowPairs bounds iptables rule multiplication when a Network slot
+// combines multiple bridges with an explicit IPv4 allow list.
+const MaxSmartDNSAllowPairs = 256
 
 func (in Ingress) Validate() error {
 	switch in.Kind {
@@ -155,8 +153,8 @@ func (in Ingress) Validate() error {
 		}
 	}
 	if in.Kind == IngressSmartDNS {
-		if _, single := in.SingleBridge(); !single && in.Allow != "" {
-			return errors.New("allowed clients require a single network")
+		if in.Allow != "" && (strings.Count(in.Interfaces, ",")+1)*(strings.Count(in.Allow, ",")+1) > MaxSmartDNSAllowPairs {
+			return fmt.Errorf("at most %d network and allowed-client combinations", MaxSmartDNSAllowPairs)
 		}
 		if in != (Ingress{Kind: IngressSmartDNS, Interfaces: in.Interfaces, Allow: in.Allow}) {
 			return errors.New("Network routing takes only LAN bridges and allowed clients")

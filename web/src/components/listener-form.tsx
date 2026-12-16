@@ -26,7 +26,7 @@ import { startExit } from "@/components/slot-add"
 import { actions, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { ForwardNetwork, type Exit, type ListenerInput, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
-import { byteLength, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerPlace, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, readAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
+import { byteLength, formatAllow, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerPlace, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, readAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
@@ -57,7 +57,7 @@ function offeredPort(kind: ListenerKind, view: View, bridges: readonly string[])
 /** A stored listener as its draft holds it. */
 function storedDraft(slot: Listener): ListenerDraft {
   const { ingress } = slot
-  const common = { name: slot.name, exit: slot.exit, interfaces: ingress.interfaces, port: String(ingress.port), allow: ingress.allow.join("\n"), password: null }
+  const common = { name: slot.name, exit: slot.exit, interfaces: ingress.interfaces, port: String(ingress.port), allow: formatAllow(ingress.allow), password: null }
   return ingress.kind === "proxy"
     ? { ...common, udp: ingress.udp, username: ingress.username, target: "", targetPort: "", network: "tcp" }
     : { ...common, udp: true, username: "", target: ingress.target, targetPort: String(ingress.targetPort), network: ingress.network }
@@ -200,7 +200,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   )
 
   return (
-    <FormDialog givesBack={slot !== null} className="scroll-pb-20" media={<ConnectionMedia kind={kind} />} title={title} description={slot ? listenerPlace(slot, host) : about} described held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={close}>
+    <FormDialog givesBack={slot !== null} className="scroll-pb-20" media={<ConnectionMedia kind={kind} />} title={title} description={slot ? listenerPlace(slot, host) : about} described={slot === null} held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={close}>
       <div data-slot="listener-form" data-kind={kind} data-control={(slot ? actions.slot(slot.id) : actions.newSlot).control} className="flex min-w-0 flex-col gap-4">
         <FieldGroup className="gap-3">
           {slot === null && (

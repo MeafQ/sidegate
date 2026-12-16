@@ -1507,7 +1507,7 @@ contract("a slot's ingress: a VPN Client in UniFi, or a proxy or a forward liste
     [{ ...PROXY, port: 0 }, 422], [{ ...PROXY, port: 80 }, 422], [{ ...PROXY, interfaces: ["eth0"] }, 422], [{ ...PROXY, interfaces: [] }, 422], [{ ...PROXY, interfaces: ["br0", "br0"] }, 422],
     [{ ...PROXY, interfaces: ["br12345678901234"] }, 422], [{ ...PROXY, interfaces: Array.from({ length: 65 }, (_, i) => `br${i}`) }, 422],
     [{ ...PROXY, interfaces: null }, 400], [{ ...PROXY, interfaces: "br0" }, 400], [{ ...PROXY, interface: "br0" }, 400], [{ ...PROXY, address: "192.168.1.1" }, 400],
-    [{ ...PROXY, allow: ["192.168.1.0/33"] }, 422], [{ ...PROXY, allow: ["192.168.1.1/24"] }, 422], [{ ...PROXY, allow: ["10.0.0.7"] }, 422], [{ ...PROXY, allow: [""] }, 422],
+    [{ ...PROXY, allow: ["192.168.1.0/33"] }, 422], [{ ...PROXY, allow: ["192.168.1.1/24"] }, 422], [{ ...PROXY, allow: ["10.0.0.256"] }, 422], [{ ...PROXY, allow: [""] }, 422],
     [{ ...PROXY, username: "me" }, 422], [{ ...PROXY, password: "s3cret" }, 422], [{ ...PROXY, username: "a:b", password: "s3cret" }, 422], [{ ...PROXY, username: "me", password: "" }, 422],
     [{ ...FORWARD, network: "sctp" }, 422], [{ ...FORWARD, targetPort: 0 }, 422], [{ ...FORWARD, target: "" }, 422], [{ ...FORWARD, target: "not a host" }, 422],
   ]
@@ -1533,8 +1533,8 @@ contract("a slot's ingress: a VPN Client in UniFi, or a proxy or a forward liste
   for (const x of view.slots) assert.equal("unifi" in x, x.ingress.kind === "vpnClient", `${x.id}: UniFi's side exactly for a VPN Client`)
   assert.equal(JSON.stringify(view).includes("s3cret"), false, "no view holds a password")
 
-  const moved = slot(await edit("socks", "i-move", { ...PROXY, port: 1082, allow: ["192.168.1.0/25"], udp: true }, 1), "the listener moved")
-  assert.deepEqual([moved.version, moved.ingress], [2, { ...PROXY, port: 1082, allow: ["192.168.1.0/25"], udp: true }])
+  const moved = slot(await edit("socks", "i-move", { ...PROXY, port: 1082, allow: ["192.168.1.7", "192.168.1.0/25", "192.168.1.7/32"], udp: true }, 1), "the listener moved")
+  assert.deepEqual([moved.version, moved.ingress], [2, { ...PROXY, port: 1082, allow: ["192.168.1.0/25", "192.168.1.7/32"], udp: true }])
   assert.equal(slot(await edit("socks", "i-same", moved.ingress, 2), "the same listener").version, 2, "nothing to change keeps the version")
   slot(await make("socks-again", "i-freed", PROXY), "the port it left is free")
   await reason(await edit("socks", "i-taken", { ...PROXY, port: 2222 }, 2, 409), ["conflict", "portBusy"], "a forward's port")
@@ -1597,15 +1597,15 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
     else slot(answers, label)
   }
 
-  /* Network routing on both: an allow list is of one network, and each bridge is held whichever others go with it. */
+  /* Network routing on both: allowed clients work across multiple networks (with bare IPv4 normalized to /32), and each bridge is held whichever others go with it. */
   const DNS = { kind: "smartDns", interfaces: ["br0", "br20"], allow: [] }
   const direct = { kind: "direct" }
   await step(putRoute("names", "m-names", { name: "names", default: direct, rules: [{ id: "", inline: ["example.com"], refs: [], exit: { kind: "block" } }] }, create), { status: 200 })
-  refused(await make("odd", "m-allow", { ...DNS, allow: ["192.168.1.0/24"] }, direct, 422), MALFORMED, "allowed clients of two networks")
-  const narrow = slot(await make("home", "m-home", { ...DNS, interfaces: ["br0"], allow: ["192.168.1.0/24"] }, { kind: "route", route: "names" }), "one network with allowed clients")
-  assert.deepEqual(narrow.rows, BOTH.slice(0, 1))
-  refused(await edit("home", "m-allow-wide", { ...DNS, allow: ["192.168.1.0/24"] }, 1, 422), MALFORMED, "a second network under an allow list")
-  assert.deepEqual(slot(await edit("home", "m-wide", { ...DNS, interfaces: ["br20", "br0"] }, 1), "a second network"), { version: 2, ingress: DNS, rows: BOTH })
+  const narrow = slot(await make("home", "m-home", { ...DNS, interfaces: ["br0"], allow: ["192.168.1.7"] }, { kind: "route", route: "names" }), "one network with bare allowed client")
+  assert.deepEqual([narrow.ingress.allow, narrow.rows], [["192.168.1.7/32"], BOTH.slice(0, 1)])
+  const wideAllow = slot(await edit("home", "m-allow-wide", { ...DNS, interfaces: ["br20", "br0"], allow: ["10.0.20.9", "192.168.1.7/32"] }, 1), "a second network with allowed clients")
+  assert.deepEqual(wideAllow, { version: 2, ingress: { ...DNS, allow: ["10.0.20.9/32", "192.168.1.7/32"] }, rows: BOTH })
+  assert.deepEqual(slot(await edit("home", "m-wide", { ...DNS, interfaces: ["br20", "br0"] }, 2), "clearing allowed clients"), { version: 3, ingress: DNS, rows: BOTH })
   for (const interfaces of [["br20"], ["br0"], ["br0", "br20"]]) refused(await make("odd", `m-held-${interfaces.length}-${interfaces[0]}`, { ...DNS, interfaces }, direct, 409), HELD, `${interfaces} held`)
 
   /* Its check is of every network it is on as it starts: one it leaves ends it, and one it joins doesn't. */
@@ -1621,10 +1621,10 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
   for (const { json } of Object.values(unheard)) {
     assert.deepEqual([json.bridges, json.ipv4, json.ipv6], [["br0", "br20"], { observed: false, clientIP: "", at: null }, { observed: false, clientIP: "", at: null }])
   }
-  slot(await edit("home", "m-leave", { ...DNS, interfaces: ["br0"] }, 2), "off br20")
+  slot(await edit("home", "m-leave", { ...DNS, interfaces: ["br0"] }, 3), "off br20")
   assert.equal((await step(wide.read, { status: 404 })).real.json.reason, "noRoute", "the check went with the network")
   const one = await checks()
-  slot(await edit("home", "m-join", DNS, 3), "back on br20")
+  slot(await edit("home", "m-join", DNS, 4), "back on br20")
   for (const { json } of Object.values(await step(one.read, { status: 200, schema: SmartDNSProbeResult }))) assert.deepEqual(json.bridges, ["br0"], "a check keeps the networks it was made on")
 
   const view = (await step({ path: "api/state" }, { status: 200, schema: View })).real.json

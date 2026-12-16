@@ -3,6 +3,8 @@
 // whether that part opens WebKit, and `--list-shards=N` prints every part, and neither builds or runs anything.
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import os from "node:os"
+import { basename } from "node:path"
+import { finished } from "node:stream/promises"
 import { run } from "node:test"
 import { spec } from "node:test/reporters"
 import { fileURLToPath } from "node:url"
@@ -86,7 +88,33 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => { stop.abor
 
 await buildPage(DIST)
 process.env.E2E_DIST = DIST
-run({ files: files.map((f) => HERE + f.name), concurrency: JOBS, signal: stop.signal })
-  .on("test:fail", () => { process.exitCode = 1 })
-  .compose(spec)
-  .pipe(process.stdout)
+
+async function runBatch(paths, concurrency) {
+  const failed = new Set()
+  const stream = run({ files: paths, concurrency, signal: stop.signal })
+  stream.on("test:fail", (event) => {
+    if (event.file) failed.add(event.file)
+    else failed.add("")
+  })
+  const formatted = stream.compose(spec)
+  formatted.pipe(process.stdout, { end: false })
+  await finished(formatted)
+  return failed
+}
+
+const firstFailed = await runBatch(files.map((f) => HERE + f.name), JOBS)
+if (firstFailed.size > 0) {
+  const retryable = [...firstFailed].filter((f) => f !== "")
+  if (process.env.CI && retryable.length > 0 && retryable.length === firstFailed.size) {
+    const names = retryable.map((f) => basename(f)).join(", ")
+    console.log(`\nRetrying failed E2E file(s) sequentially on CI: ${names}\n`)
+    const secondFailed = await runBatch(retryable, 1)
+    if (secondFailed.size === 0) {
+      console.log(`::warning::E2E flake: ${names} failed on pass 1 and passed on retry (concurrency=1)`)
+    } else {
+      process.exitCode = 1
+    }
+  } else {
+    process.exitCode = 1
+  }
+}

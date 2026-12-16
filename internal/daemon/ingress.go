@@ -323,9 +323,12 @@ func (dto ingressInput) change(editing bool) (ingressChange, *Answer) {
 		return ch, invalid(RefusedMalformed, sentence(err))
 	}
 	allow := slices.Clone(*dto.Allow)
-	for _, item := range allow {
+	for i, item := range allow {
 		if item == "" || strings.Contains(item, ",") {
-			return ch, invalid(RefusedMalformed, "Each allowed network must be an IPv4 prefix.")
+			return ch, invalid(RefusedMalformed, "Each allowed client must be an IPv4 address or network prefix.")
+		}
+		if addr, err := netip.ParseAddr(item); err == nil && addr.Is4() {
+			allow[i] = netip.PrefixFrom(addr, 32).String()
 		}
 	}
 	slices.Sort(allow)

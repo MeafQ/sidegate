@@ -514,7 +514,7 @@ Proxies, forwards and Network routing share 32 slots, independent of VPN Client 
 
 An assigned socket or reserved port yields `409 portBusy`. Ports 12341–12349 and 53299 are reserved for all listeners. Ports 51831–51838 are also reserved for proxies and forwards carrying UDP. Network routing reserves its assigned DNS and relay ports on its bridges. An upgraded listener on a reserved port stays closed with `port_busy` until moved. If listeners formerly used different addresses on one bridge and now conflict, both report `port_busy` until the conflict is resolved.
 
-`allow` takes up to 64 distinct masked IPv4 prefixes. For proxies and forwards an empty array admits each bridge's connected subnets. For Network routing it selects every client on each bridge. Network routing accepts a nonempty list only with a single bridge.
+`allow` takes up to 64 distinct IPv4 addresses (normalized to `/32`) or masked IPv4 prefixes. For proxies and forwards an empty array admits each bridge's connected subnets. For Network routing it selects every client on each bridge; when nonempty, `interfaces.length * allow.length` is capped at 256.
 
 A proxy accepts HTTP and SOCKS5 on one TCP port. With `udp: true`, SOCKS5 UDP ASSOCIATE returns a separate UDP port for the lifetime of the control connection. A username and password each take up to 255 bytes. Omit the password on an edit to retain it for the same username. An empty username clears sign-in. Responses omit the password.
 
