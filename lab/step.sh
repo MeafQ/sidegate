@@ -65,7 +65,7 @@ for s in "$@"; do
   began=$(date +%s)
   echo "--- $s $(date +%T)"
   case "$suite" in
-    checks) vm_root bash -c "eval \"\$($GUEST_DIR/runtime.sh env)\" && $GUEST_DIR/checks.sh $s" || rc=1 ;;
+    checks) vm_root bash -c "eval \"\$($GUEST_DIR/runtime.sh env)\" && LAB_IPTABLES=$LAB_IPTABLES $GUEST_DIR/checks.sh $s" || rc=1 ;;
     # A step may take an argument, as in "snapshot pre".
     # shellcheck disable=SC2086
     *) vm_root "$GUEST_DIR/$suite.sh" $s || rc=1 ;;

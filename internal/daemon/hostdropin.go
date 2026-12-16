@@ -294,13 +294,14 @@ func (i hostInspection) osStatus(on bool) string {
 // daemon that stopped mid-write. A read that fails hands nothing over, so the view keeps the last one.
 func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 	for {
-		if seen, err := a.readHost(ctx); err != nil {
+		seen, err := a.readHost(ctx)
+		if err != nil {
 			log.Printf("gateway: reading the gateway's apps: %v", err)
 		} else {
 			replace(reads, seen)
 		}
 		var next <-chan time.Time
-		if a.Snapshot().gatewayEnabled() {
+		if err != nil || a.Snapshot().gatewayEnabled() {
 			next = time.After(hostInspectEvery)
 		}
 		select {

@@ -80,7 +80,7 @@ func (p Preflight) Print(out io.Writer) {
 // the second release an update stages beside the first.
 const installRoom = 256 << 20
 
-// console is what a preflight reads the console through, each read-only. A test fakes every one.
+// console is what a preflight checks the console through; capability probing runs in a scratch netns and may autoload kernel modules. A test fakes every one.
 type console struct {
 	goos, goarch string
 	dataDir      string

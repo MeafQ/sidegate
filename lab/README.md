@@ -87,7 +87,7 @@ Set `LAB_BLOCK_SUBNET` (e.g. `192.0.2.0/24`) on VM creation to block outbound pa
 - `topology.sh`, `checks.sh` — builds network namespaces and runs raw datapath / leak checks (`a`–`h`).
 - `runtime.sh`, `runtimelab/` — drives the runtime Worker with a fixed two-slot plan across boot, drift, flush, port-conflict, and crash scenarios.
 - `control.sh`, `controllab/` — drives the real daemon and Xray core against stand-in servers using production failure timers; also serves the stand-in Network Application (`controllab unifi`).
-- `page.sh`, `unifi-login.sh` — installs `nginx-core` with the real hook, cached auth/CSRF subrequest stand-in, `/login` stand-in, and drives `web/scripts/lab-page.mjs`.
+- `page.sh`, `unifi-login.sh` — configures nginx with the real hook, cached auth/CSRF subrequest stand-in, `/login` stand-in, and drives `web/scripts/lab-page.mjs`.
 - `lifecycle.sh` — runs install, update job (`systemd-run`), reboot, mid-switch `SIGKILL`, rollback recovery, weird path characters, and purge snapshot diff checks against real gateway paths inside the VM.
 - `labweb/` — HTTPS target server (`11.0.0.80`) serving feeds, sized downloads, and stand-in GitHub releases with fault-injection modes (`404`, `changed`, `cut`, `short`, `slow`, `endless`, `http`, `empty`), plus host-side `install_test.go`.
 - `step.sh`, `live.sh` — host runners for single suite steps and interactive browser sessions.

@@ -123,14 +123,22 @@ func TestProbeSharedRequirements(t *testing.T) {
 			t.Errorf("%s: %+v", id, r)
 		}
 	}
-	r := fakeHost{ruleErr: errors.New("exit status 1")}.probe(t)
+	r := fakeHost{ruleErr: fmt.Errorf("Operation not supported: %w", &exec.ExitError{})}.probe(t)
 	if !r.Base.Supported || !r.PolicyRouting.Equal(missing("ip -N rule")) || !r.Network.Equal(r.PolicyRouting) || !r.Gateway.Equal(r.PolicyRouting) || !r.VPNClient.Equal(r.PolicyRouting) {
 		t.Fatalf("policy routing: %+v", r)
 	}
 }
 
 func TestProbeIndeterminate(t *testing.T) {
-	for _, h := range []fakeHost{{absent: "unshare"}, {nsErr: syscall.EPERM}, {nsErr: syscall.ENOSYS}, {nsErr: context.DeadlineExceeded}, {ruleErr: context.DeadlineExceeded}} {
+	for _, h := range []fakeHost{
+		{absent: "unshare"},
+		{nsErr: syscall.EPERM},
+		{nsErr: syscall.ENOSYS},
+		{nsErr: context.DeadlineExceeded},
+		{ruleErr: context.DeadlineExceeded},
+		{ruleErr: syscall.EPERM},
+		{ruleErr: errors.New("fork/exec /sbin/ip: resource temporarily unavailable")},
+	} {
 		r := h.probe(t)
 		shared := r.Base
 		if h.ruleErr != nil {

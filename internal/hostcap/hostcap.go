@@ -4,6 +4,7 @@ package hostcap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"slices"
 	"strings"
@@ -86,7 +87,11 @@ func Probe(ctx context.Context) Report {
 }
 
 func runTool(ctx context.Context, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	timeout := 5 * time.Second
+	if name == "unshare" {
+		timeout = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = time.Second
@@ -95,7 +100,7 @@ func runTool(ctx context.Context, name string, args ...string) (string, error) {
 		return "", ctx.Err()
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](err); ok && len(exit.Stderr) > 0 {
-		return "", errors.New(strings.TrimSpace(string(exit.Stderr)))
+		return "", fmt.Errorf("%s: %w", strings.TrimSpace(string(exit.Stderr)), err)
 	}
 	return string(out), err
 }
@@ -191,14 +196,13 @@ func (env Env) policyRouting(ctx context.Context) Feature {
 		return missing("ip")
 	}
 	_, err := env.Run(ctx, "ip", "-N", "rule", "show")
-	switch {
-	case err == nil:
+	if err == nil {
 		return Feature{Supported: true}
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled), errors.Is(err, syscall.ETIMEDOUT):
-		return unknown("ip -N rule show: " + err.Error())
-	default:
+	}
+	if _, ok := errors.AsType[*exec.ExitError](err); ok {
 		return missing("ip -N rule")
 	}
+	return unknown("ip -N rule show: " + err.Error())
 }
 
 func conntrack(err error) Feature {

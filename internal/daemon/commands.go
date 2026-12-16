@@ -771,6 +771,9 @@ func (c *controller) clientOf(id domain.SlotID, want ClientState, reason Reason,
 }
 
 func (cmd EnableClient) perform(c *controller, s *stage) error {
+	if refusal := c.refuseUnsupported(domain.IngressVPNClient); refusal != nil {
+		return refusal
+	}
 	if _, err := c.clientOf(cmd.ID, ClientDisabled, RefusedNotDisabled, "This slot's VPN Client isn't turned off in UniFi."); err != nil {
 		return err
 	}
@@ -780,6 +783,9 @@ func (cmd EnableClient) perform(c *controller, s *stage) error {
 }
 
 func (cmd RecreateClient) perform(c *controller, s *stage) error {
+	if refusal := c.refuseUnsupported(domain.IngressVPNClient); refusal != nil {
+		return refusal
+	}
 	row, err := c.clientOf(cmd.ID, ClientDeleted, RefusedClientExists, "This slot's VPN Client is still in UniFi.")
 	if err != nil {
 		return err
