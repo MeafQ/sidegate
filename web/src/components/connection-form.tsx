@@ -1,10 +1,12 @@
 /* The fields and action row shared by Add connection's dialogs, and the LAN fields a listener and Network routing share. */
 import { useId, type ReactNode } from "react"
+import { InfoIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
+import { Fact, type Lines } from "@/components/card"
 import { DraftActions } from "@/components/commit"
 import { EntityIcon } from "@/components/entity"
 import { ExitMenu } from "@/components/exit-menu"
@@ -174,12 +176,24 @@ export function AllowField({ id, label, value, error, about, placeholder, busy, 
   )
 }
 
-export function ConnectionActions({ busy, slow, canSave, onSave, editing = false }: {
-  busy: boolean; slow: boolean; canSave: boolean; onSave: () => void; editing?: boolean
+export function ConnectionActions({ busy, slow, canSave, onSave, editing = false, notes }: {
+  busy: boolean; slow: boolean; canSave: boolean; onSave: () => void; editing?: boolean; notes?: Lines
 }) {
-  return (
+  const actions = (
     <DraftActions closes busy={busy} slow={slow} canSave={canSave} onSave={onSave}
       discardLabel={t("commit.cancel")} saveLabel={editing ? undefined : t("commit.create")}
-      className="bg-popover sticky -bottom-4 z-10 -mx-4 -mb-4 flex-wrap justify-end border-t px-4 py-3" />
+      className={notes ? "ml-auto" : "bg-popover sticky -bottom-4 z-10 -mx-4 -mb-4 flex-wrap justify-end border-t px-4 py-3"} />
+  )
+  if (!notes) return actions
+  return (
+    <div className="bg-popover sticky -bottom-4 z-10 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3">
+      <Fact lines={notes} side="top" align="start" className="text-muted-foreground w-fit justify-center text-xs">
+        <span data-slot="connection-details" className="inline-flex items-center gap-1.5">
+          <InfoIcon aria-hidden className="size-3.5 shrink-0" />
+          <span>{t("connections.details")}</span>
+        </span>
+      </Fact>
+      {actions}
+    </div>
   )
 }

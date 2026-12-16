@@ -278,7 +278,17 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
           </section>
         )}
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
-        <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} />
+        <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} notes={slot === null ? () => (
+          kind === "proxy"
+            ? [
+              { name: t("connections.note.protocols"), words: t("listener.note.proxyProtocols") },
+              { name: t("connections.note.direct"), words: t("listener.note.direct") },
+            ]
+            : [
+              { name: t("connections.note.access"), words: t("listener.note.forwardAccess") },
+              { name: t("connections.note.direct"), words: t("listener.note.direct") },
+            ]
+        ) : undefined} />
       </div>
     </FormDialog>
   )

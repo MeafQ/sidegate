@@ -170,9 +170,13 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
           )}
           {passesIpv6 && ipv6 && typed && !several && <ToneNote tone="warn" data-slot="ipv6-allow-note"><span>{t("smartDns.note.ipv6Allow")}</span></ToneNote>}
         </FieldGroup>
-        {slot !== null ? <LiveStatus key={String(slot.smartDns.dnsEnabled)} slot={slot} host={view.host.interfaces} edited={form.dirty} /> : <FieldDescription>{t("smartDns.limits")}</FieldDescription>}
+        {slot !== null && <LiveStatus key={String(slot.smartDns.dnsEnabled)} slot={slot} host={view.host.interfaces} edited={form.dirty} />}
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
-        <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} />
+        <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} notes={slot === null ? () => [
+          { name: t("connections.note.local"), words: t("smartDns.note.local") },
+          { name: t("connections.note.unifiRules"), words: t("smartDns.note.unifiRules") },
+          { name: t("connections.note.quic"), words: t("smartDns.note.quic") },
+        ] : undefined} />
       </div>
     </FormDialog>
   )

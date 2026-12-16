@@ -159,7 +159,7 @@ export function NewClientDialog({ view, servers, list, onClose }: ConnectionDial
   if (landed) return null
   const error = invalid ?? (refused && refusalWords(refused))
   return (
-    <FormDialog givesBack={false} media={<ConnectionMedia kind="vpnClient" />} title={t("slots.newClient")} description={t("slots.ipv4Only")} described className="scroll-pb-20"
+    <FormDialog givesBack={false} media={<ConnectionMedia kind="vpnClient" />} title={t("slots.newClient")} description={t("slots.clientAbout")} described className="scroll-pb-20"
       held={creating} dirty={!untouched} kept={kept} onClose={onClose}>
       <div data-control={actions.newSlot.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
         <FieldGroup>
@@ -167,7 +167,11 @@ export function NewClientDialog({ view, servers, list, onClose }: ConnectionDial
             onName={(name) => setAdding({ ...adding, name, pressedAt: null })} exit={adding.exit} onExit={(exit) => setAdding({ ...adding, exit, pressedAt: null })} />
         </FieldGroup>
         {unheard !== null && <NoAnswerRetry status={unheard.status} onRetry={unheard.retry} />}
-        <ConnectionActions busy={creating} slow={add.slow} canSave={invalid === null} onSave={create} />
+        <ConnectionActions busy={creating} slow={add.slow} canSave={invalid === null} onSave={create} notes={() => [
+          { name: t("connections.note.ipv4"), words: t("slots.note.ipv4") },
+          { name: t("connections.note.policyTable"), words: t("slots.note.policyTable") },
+          { name: t("connections.note.quicPing"), words: t("slots.note.quicPing") },
+        ]} />
       </div>
     </FormDialog>
   )

@@ -378,10 +378,10 @@ describe("the board", () => {
       assert.equal(creates().length, 0, "and made no slot")
       await held()
       assert.equal(creates().length, 0, "nor did Enter held in the name")
-      for (const stop of ["Exit", "Cancel", "Create"]) {
+      for (const stop of [/^Exit$/, /^Details\./, /^Cancel$/, /^Create$/]) {
         await page.keyboard.press("Tab")
         const at = await page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent)
-        assert.equal(at, stop)
+        assert.match(at, stop)
       }
       await held()
       await tile(page, "Client 1").waitFor()
