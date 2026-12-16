@@ -79,10 +79,11 @@ type Listener struct {
 	allow  []netip.Prefix
 	target string // A forward's host:port.
 
-	bindMu  sync.Mutex // Serializes Sync, Status and shutdown, outside mu.
-	bridges map[string]*bridgeBind
-	sem     chan struct{}
-	flows   *udpTable // A UDP forward's per-peer flows.
+	bindMu    sync.Mutex // Serializes Sync, Status and shutdown, outside mu.
+	bridges   map[string]*bridgeBind
+	slotAddrs atomic.Pointer[[]netip.Addr]
+	sem       chan struct{}
+	flows     *udpTable // A UDP forward's per-peer flows.
 
 	udpFlows  atomic.Int64 // Live UDP flows, forward peers and SOCKS targets alike.
 	udpQueued atomic.Int64 // Bytes of datagrams queued for upstream.
@@ -123,21 +124,15 @@ type BridgeStatus struct {
 }
 
 type bridgeBind struct {
-	name       string
-	addresses  []netip.Addr
-	localAddrs atomic.Pointer[[]netip.Addr]
-	link       link
-	networks   atomic.Pointer[[]netip.Prefix]
-	ctx        context.Context
-	cancel     context.CancelFunc
-	tcp        net.Listener
-	udp        *net.UDPConn
-	failed     atomic.Pointer[error]
-}
-
-func (b *bridgeBind) ownsAddr(dst netip.Addr) bool {
-	addrs := b.localAddrs.Load()
-	return addrs != nil && slices.Contains(*addrs, dst)
+	name      string
+	addresses []netip.Addr
+	link      link
+	networks  atomic.Pointer[[]netip.Prefix]
+	ctx       context.Context
+	cancel    context.CancelFunc
+	tcp       net.Listener
+	udp       *net.UDPConn
+	failed    atomic.Pointer[error]
 }
 
 func (b *bridgeBind) stop() {
@@ -235,6 +230,7 @@ func (l *Listener) Sync(bridges []BridgeConfig) []BridgeStatus {
 			delete(l.bridges, name)
 		}
 	}
+	var ready []*bridgeBind
 	for name, cfg := range desired {
 		b, bound := l.bridges[name]
 		if !bound {
@@ -242,9 +238,7 @@ func (l *Listener) Sync(bridges []BridgeConfig) []BridgeStatus {
 			b.ctx, b.cancel = context.WithCancel(context.Background())
 			l.bridges[name] = b
 		}
-		addrs := slices.Clone(cfg.Addresses)
-		b.addresses = addrs
-		b.localAddrs.Store(&addrs)
+		b.addresses = slices.Clone(cfg.Addresses)
 		allow := l.allow
 		if allow == nil {
 			allow = slices.Clone(cfg.Prefixes)
@@ -256,9 +250,44 @@ func (l *Listener) Sync(bridges []BridgeConfig) []BridgeStatus {
 		if err := l.bind(b, cfg); err != nil {
 			b.failed.Store(&err)
 			b.stop()
+			continue
 		}
+		ready = append(ready, b)
+	}
+	l.publishSlotAddrs()
+	for _, b := range ready {
+		l.serveBridge(b)
 	}
 	return l.status()
+}
+
+// Device-bound sockets can receive traffic for any local address. Publish
+// only this slot's working destinations, independently of peer admission.
+// Caller holds bindMu.
+func (l *Listener) publishSlotAddrs() {
+	var addrs []netip.Addr
+	for _, b := range l.bridges {
+		if b.err() == nil {
+			addrs = append(addrs, b.addresses...)
+		}
+	}
+	slices.SortFunc(addrs, netip.Addr.Compare)
+	addrs = slices.Compact(addrs)
+	l.slotAddrs.Store(&addrs)
+}
+
+func (l *Listener) ownsSlotAddr(dst netip.Addr) bool {
+	addrs := l.slotAddrs.Load()
+	dst = dst.Unmap()
+	return dst.Is4() && addrs != nil && slices.Contains(*addrs, dst)
+}
+
+func (l *Listener) socketFailed(b *bridgeBind, err error) {
+	l.bindMu.Lock()
+	defer l.bindMu.Unlock()
+	if b.failed.CompareAndSwap(nil, &err) && l.in.Kind != domain.IngressSmartDNS {
+		l.publishSlotAddrs()
+	}
 }
 
 func (l *Listener) bind(b *bridgeBind, cfg BridgeConfig) error {
@@ -284,6 +313,10 @@ func (l *Listener) bind(b *bridgeBind, cfg BridgeConfig) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (l *Listener) serveBridge(b *bridgeBind) {
 	if b.tcp != nil {
 		serve := l.serveProxy
 		if l.in.Kind == domain.IngressForward {
@@ -294,7 +327,6 @@ func (l *Listener) bind(b *bridgeBind, cfg BridgeConfig) error {
 	if b.udp != nil {
 		l.spawn(func() { l.forwardUDP(b) })
 	}
-	return nil
 }
 
 // Status returns the last Sync's bind results and any subsequent socket
@@ -574,7 +606,7 @@ func (l *Listener) acceptLoop(b *bridgeBind, serve func(net.Conn)) {
 				}
 				continue
 			}
-			b.failed.CompareAndSwap(nil, &err)
+			l.socketFailed(b, err)
 			return
 		}
 		// The source is checked before a byte of any protocol is read.
@@ -584,6 +616,12 @@ func (l *Listener) acceptLoop(b *bridgeBind, serve func(net.Conn)) {
 			// hostname. Reset every refusal, including a full gateway budget.
 			c.(*net.TCPConn).SetLinger(0)
 		} else if !b.permitIP(peer) {
+			c.Close()
+			continue
+		} else if !l.ownsSlotAddr(c.LocalAddr().(*net.TCPAddr).AddrPort().Addr()) {
+			if tcp, ok := c.(*net.TCPConn); ok {
+				tcp.SetLinger(0)
+			}
 			c.Close()
 			continue
 		}

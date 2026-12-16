@@ -854,7 +854,7 @@ func TestBridgeBindRollbackAndRetry(t *testing.T) {
 	in.Port = held.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 	cfg := []BridgeConfig{testBridge(in.Interfaces)}
 	l, rows, err := new(FlowEvents).open("one", in, cfg, domain.Secret{}, newCore().dial, h)
-	if err != nil || len(rows) != 1 || rows[0].Bound || !errors.Is(rows[0].Err, syscall.EADDRINUSE) || l.Alive() {
+	if err != nil || len(rows) != 1 || rows[0].Bound || !errors.Is(rows[0].Err, syscall.EADDRINUSE) || l.Alive() || l.ownsSlotAddr(localhost) {
 		t.Fatalf("UDP bind: %v %v", rows, err)
 	}
 	defer l.Close()
@@ -868,26 +868,99 @@ func TestBridgeBindRollbackAndRetry(t *testing.T) {
 		t.Fatal(rows)
 	}
 	cfg[0].Addresses = nil
-	if rows = l.Sync(cfg); rows[0].Bound || !errors.Is(rows[0].Err, ErrInterfaceDown) {
+	if rows = l.Sync(cfg); rows[0].Bound || !errors.Is(rows[0].Err, ErrInterfaceDown) || l.ownsSlotAddr(localhost) {
 		t.Fatal(rows)
 	}
 }
 
-func TestSyncAddsBridgeAndChecksOwnedAddress(t *testing.T) {
-	h := newLoopback().host()
-	in := forwardIngress("tcp,udp")
-	a := testBridge("br20")
-	l, rows, err := new(FlowEvents).open("one", in, []BridgeConfig{a}, domain.Secret{}, newCore().dial, h)
-	if err != nil || len(rows) != 1 || !rows[0].Bound {
+func TestSlotDestinations(t *testing.T) {
+	// Both test sockets listen on loopback. Only the sibling lists it,
+	// as a secondary address, so every success requires slot-wide admission.
+	a, b := testBridge("br20"), testBridge("br21")
+	a.Addresses = []netip.Addr{netip.MustParseAddr("192.168.20.1")}
+	b.Addresses = []netip.Addr{netip.MustParseAddr("192.168.21.1"), localhost}
+	proxy := proxyIngress()
+	proxy.UDP = true
+	for _, in := range []domain.Ingress{proxy, forwardIngress("tcp,udp")} {
+		in.Interfaces = "br20,br21"
+		core := newCore()
+		core.route("tcp", "svc.test:7000", echoTCP(t))
+		core.route("udp", "svc.test:7000", echoUDP(t))
+		l, rows, err := new(FlowEvents).open("one", in, []BridgeConfig{a}, domain.Secret{}, core.dial, newLoopback().host())
+		if err != nil || !rows[0].Bound {
+			t.Fatalf("open: %v %v", rows, err)
+		}
+		defer l.Close()
+		at := l.bridges[a.Name].tcp.Addr().String()
+		expectTCPReset(t, at)
+		rows = l.Sync([]BridgeConfig{a, b})
+		if len(rows) != 2 || !rows[0].Bound || !rows[1].Bound || !l.ownsSlotAddr(netip.MustParseAddr("::ffff:127.0.0.1")) ||
+			l.ownsSlotAddr(netip.MustParseAddr("192.168.21.255")) {
+			t.Fatalf("slot destinations: %v %v", rows, *l.slotAddrs.Load())
+		}
+		c := dialTCP(t, at)
+		client := listenUDP(t)
+		var dst netip.AddrPort
+		data, want := []byte("ping"), []byte("echo:ping")
+		if in.Kind == domain.IngressProxy {
+			socksGreet(t, c, "", "")
+			c.Write(socksDomain(cmdConnect, "svc.test", 7000))
+			if rep, _ := socksReply(t, c); rep != repOK {
+				t.Fatal(rep)
+			}
+			ctrl := dialTCP(t, at)
+			socksGreet(t, ctrl, "", "")
+			ctrl.Write([]byte{5, cmdAssociate, 0, atypIPv4, 0, 0, 0, 0, 0, 0})
+			rep, bound := socksReply(t, ctrl)
+			if rep != repOK || bound.Addr() != localhost {
+				t.Fatal(rep, bound)
+			}
+			dst = bound
+			data, want = datagram("svc.test", 7000, "ping"), datagram("svc.test", 7000, "echo:ping")
+		} else {
+			dst = l.bridges[a.Name].udp.LocalAddr().(*net.UDPAddr).AddrPort()
+		}
+		c.Write([]byte("echo"))
+		mustRead(t, c, "echo")
+		client.WriteToUDPAddrPort(data, dst)
+		if got, ok := readDatagram(t, client, 2*time.Second); !ok || !bytes.Equal(got, want) {
+			t.Fatalf("UDP reply %q, want %q", got, want)
+		}
+
+		l.Sync([]BridgeConfig{a})
+		expectTCPReset(t, at)
+		if in.Kind == domain.IngressForward {
+			client.WriteToUDPAddrPort(data, dst)
+			if got, ok := readDatagram(t, client, 200*time.Millisecond); ok {
+				t.Fatalf("removed destination answered %q", got)
+			}
+		}
+	}
+}
+
+func TestDisjointSlotAddressesOnSharedPort(t *testing.T) {
+	// Loopback can share the number across protocols. The lab also shares
+	// TCP across devices with SO_BINDTODEVICE.
+	core := newCore()
+	proxy := openTest(t, newLoopback().host(), proxyIngress(), "", core.dial)
+	in := forwardIngress("udp")
+	in.Interfaces = "test1"
+	in.Port = proxy.bridges["test0"].tcp.Addr().(*net.TCPAddr).AddrPort().Port()
+	other := testBridge(in.Interfaces)
+	other.Addresses = []netip.Addr{netip.MustParseAddr("192.168.21.1")}
+	forward, rows, err := new(FlowEvents).open("other", in, []BridgeConfig{other}, domain.Secret{}, core.dial, newLoopback().host())
+	if err != nil || !rows[0].Bound {
 		t.Fatalf("open: %v %v", rows, err)
 	}
-	defer l.Close()
-	added := testBridge("br21")
-	rows = l.Sync([]BridgeConfig{a, added})
-	if len(rows) != 2 || !rows[0].Bound || !rows[1].Bound {
-		t.Fatalf("added bridge via Sync: %v", rows)
+	defer forward.Close()
+	if proxy.ownsSlotAddr(other.Addresses[0]) || forward.ownsSlotAddr(localhost) {
+		t.Fatal("shared port combined disjoint slot destinations")
 	}
-	if !l.bridges["br21"].ownsAddr(added.Addresses[0]) || l.bridges["br21"].ownsAddr(netip.MustParseAddr("192.168.21.255")) {
-		t.Fatal("ownsAddr failed to distinguish gateway address from broadcast")
+	client := listenUDP(t)
+	if _, err := client.WriteToUDPAddrPort([]byte("other"), netip.AddrPortFrom(localhost, in.Port)); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := readDatagram(t, client, 200*time.Millisecond); ok || len(core.Calls()) != 0 {
+		t.Fatalf("cross-slot UDP: %q, dials %v", got, core.Calls())
 	}
 }

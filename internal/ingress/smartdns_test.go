@@ -42,7 +42,15 @@ func smartPolicy(t *testing.T, action smartdns.Action) SmartDNSPolicy {
 
 func expectReset(t *testing.T, l *SmartDNSListener) {
 	t.Helper()
-	c, err := net.DialTimeout("tcp4", l.tcp.Addr().String(), 2*time.Second)
+	expectTCPReset(t, l.tcp.Addr().String())
+	if !l.Alive() || l.Err() != nil {
+		t.Fatalf("listener failed after refusal: %v", l.Err())
+	}
+}
+
+func expectTCPReset(t *testing.T, addr string) {
+	t.Helper()
+	c, err := net.DialTimeout("tcp4", addr, 2*time.Second)
 	if err == nil {
 		defer c.Close()
 		c.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -50,9 +58,6 @@ func expectReset(t *testing.T, l *SmartDNSListener) {
 	}
 	if !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("expected RST, got %v", err)
-	}
-	if !l.Alive() || l.Err() != nil {
-		t.Fatalf("listener failed after refusal: %v", l.Err())
 	}
 }
 
@@ -105,6 +110,9 @@ func TestSmartDNSAdmission(t *testing.T) {
 	events.SetSink(func(e FlowEvent) { seen <- e })
 	l := smartListener(t, events, "br10", opts)
 	defer l.Close()
+	if l.ownsSlotAddr(localhost) {
+		t.Fatal("TPROXY must serve original destinations outside the slot address set")
+	}
 	ready := smartPolicy(t, smartdns.ActionProxy)
 	set := func(p SmartDNSPolicy) {
 		t.Helper()

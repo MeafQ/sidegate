@@ -336,6 +336,7 @@ func TestListenerMultiBridgeLive(t *testing.T) {
 		t.Fatalf("partial listener: %+v, steps %v", s, r.Steps)
 	}
 	keep, remote := labProxyTCP(t, l.peer, "192.168.20.1", tcp)
+	l.peer.resetAt(t, "192.168.21.1:1080") // The sibling failed to bind.
 	first := l.w.gates.lan("lan10")
 	labCheck(t, other.Close())
 	ready := func(p *Plan) {
@@ -362,7 +363,14 @@ func TestListenerMultiBridgeLive(t *testing.T) {
 	for i, network := range []struct {
 		peer    smartNet
 		gateway string
-	}{{l.peer, "192.168.20.1"}, {l.peer2, "192.168.21.1"}, {l.peer, "192.168.30.1"}} {
+		client  string
+	}{
+		{l.peer, "192.168.20.1", "192.168.20.2:41020"},
+		{l.peer2, "192.168.21.1", "192.168.21.2:41020"},
+		{l.peer, "192.168.30.1", "192.168.30.2:41020"},
+		{l.peer, "192.168.21.1", "192.168.20.2:41021"},
+		{l.peer2, "192.168.30.1", "192.168.21.2:41021"},
+	} {
 		peer, gw := network.peer, network.gateway
 		labProxyTCP(t, peer, gw, tcp)
 		c, _ := labSOCKS(t, peer, gw, 1)
@@ -372,7 +380,7 @@ func TestListenerMultiBridgeLive(t *testing.T) {
 			t.Fatalf("UDP ASSOCIATE %s on %s", at, gw)
 		}
 		var client *net.UDPConn
-		peer.enter(t, func() { client = labUDP(t, netip.MustParseAddr(gw).Next().String()+":41020") })
+		peer.enter(t, func() { client = labUDP(t, network.client) })
 		payload := []byte("associate " + gw)
 		frame := append(append([]byte{0, 0, 0}, socksAddress(netip.MustParseAddrPort(wan4+":8443"))...), payload...)
 		udpSend(t, client, at.String(), frame)
@@ -391,7 +399,7 @@ func TestListenerMultiBridgeLive(t *testing.T) {
 		t.Logf("%s HTTP CONNECT, SOCKS TCP/UDP and forward TCP/UDP verified", gw)
 	}
 	// One client tuple, two local destination addresses, different reply sources.
-	for _, gw := range []string{"192.168.30.1", "192.168.20.1"} {
+	for _, gw := range []string{"192.168.30.1", "192.168.21.1", "192.168.20.1"} {
 		udpExchange(t, primary, udp, gw+":2222", "11.0.0.1", []byte(gw))
 	}
 	for _, dst := range []string{"11.0.0.1", "192.168.20.1", "192.168.21.1"} {
@@ -431,5 +439,27 @@ func TestListenerMultiBridgeLive(t *testing.T) {
 		}
 	}
 	labProxyTCP(t, l.peer2, "192.168.21.1", tcp)
-	t.Log("br21 port_busy recovered, br20 session preserved through subnet addition, WAN refused, total outage recovered")
+	// Reuse the port on disjoint bridges. Each ingress must reject the
+	// other's destination even though its socket hears the source LAN.
+	proxy.Interfaces, forward.Interfaces, forward.Port = "br20", "br21", proxy.Port
+	split, err := NewPlan(5, []SlotTarget{
+		{Slot: domain.Slot{ID: "desk", Allocation: domain.Allocation{Ingress: proxy, Ordinal: 10}}, Bridges: bridges[:1], Selection: domain.Direct()},
+		{Slot: domain.Slot{ID: "forward", Allocation: domain.Allocation{Ingress: forward, Ordinal: 11}}, Bridges: bridges[1:], Selection: domain.Direct()},
+	}, nil, nil)
+	labCheck(t, err)
+	for _, s := range l.reconcile(t, &split).Slots {
+		if s.Phase != Ready || s.ErrorCode != "" {
+			t.Fatalf("shared port: %+v", s)
+		}
+	}
+	labProxyTCP(t, l.peer, "192.168.20.1", tcp)
+	labStream(t, l.peer2.dial(t, "tcp", "192.168.21.1:1080"), tcp)
+	l.peer.resetAt(t, "192.168.21.1:1080")
+	l.peer2.resetAt(t, "192.168.20.1:1080")
+	var client *net.UDPConn
+	l.peer2.enter(t, func() { client = labUDP(t, "192.168.21.2:41022") })
+	udpExchange(t, client, udp, "192.168.21.1:1080", "11.0.0.1", []byte("owned"))
+	udpSend(t, client, "192.168.20.1:1080", []byte("other slot"))
+	udpSilent(t, udp)
+	t.Log("br21 port_busy recovered, br20 session preserved, cross-bridge service and disjoint slot isolation verified")
 }

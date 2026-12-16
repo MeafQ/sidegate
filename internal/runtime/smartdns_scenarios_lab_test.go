@@ -641,18 +641,23 @@ func checkLabSplice(t *testing.T, c, server net.Conn) {
 
 func (ns smartNet) reset(t *testing.T, ip string) {
 	t.Helper()
+	ns.resetAt(t, ip+":8443")
+}
+
+func (ns smartNet) resetAt(t *testing.T, addr string) {
+	t.Helper()
 	// An immediate reset can beat connect's return to userspace.
 	var c net.Conn
 	var err error
 	deadline := time.Now().Add(2 * time.Second)
-	ns.enter(t, func() { c, err = net.DialTimeout("tcp", ip+":8443", time.Until(deadline)) })
+	ns.enter(t, func() { c, err = net.DialTimeout("tcp", addr, time.Until(deadline)) })
 	if err == nil {
 		defer c.Close()
 		labCheck(t, c.SetReadDeadline(deadline))
 		_, err = c.Read(make([]byte, 1))
 	}
 	if !errors.Is(err, syscall.ECONNRESET) {
-		t.Fatalf("%s to %s: expected TCP reset, got %v", ns, ip, err)
+		t.Fatalf("%s to %s: expected TCP reset, got %v", ns, addr, err)
 	}
 }
 
