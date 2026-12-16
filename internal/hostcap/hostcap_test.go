@@ -3,281 +3,217 @@ package hostcap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
+const checks = "filter4 filter6 raw_ct mangle_tproxy nat_redirect iprange ipset_hash_net xt_set wireguard owner4 owner6 multiport connmark"
+
 type fakeHost struct {
-	kernel        string
-	iptVersion    string
-	paths         map[string]bool
-	tools         map[string]bool
-	modinfo       map[string]bool
-	files         map[string]string
-	saveTables    map[string]string
-	ipRuleErr     error
-	conntrackErr  error
-	ran           []string
-	conntrackRead int
+	backend, absent, reject, skip string
+	ruleErr, nsErr, dumpErr       error
 }
 
-func newLegacyHost() *fakeHost {
-	return &fakeHost{
-		kernel:     "5.4.0-216-generic\n",
-		iptVersion: "iptables v1.8.4 (legacy)\n",
-		paths: map[string]bool{
-			"/sys/module/wireguard":            true,
-			"/sys/module/ip_set_hash_net":      true,
-			"/sys/module/nf_conntrack_netlink": true,
-		},
-		tools: map[string]bool{
-			"ip": true, "wg": true, "ipset": true,
-			"iptables": true, "iptables-save": true, "iptables-restore": true,
-			"ip6tables": true, "ip6tables-save": true, "ip6tables-restore": true,
-		},
-		modinfo: map[string]bool{},
-		files: map[string]string{
-			"/proc/net/ip_tables_names":    "raw\nmangle\nfilter\nnat\n",
-			"/proc/net/ip_tables_targets":  "REJECT\nCT\nTPROXY\nCONNMARK\nREDIRECT\nMARK\nERROR\n",
-			"/proc/net/ip_tables_matches":  "owner\nmark\nconnmark\nmultiport\nconntrack\naddrtype\niprange\nset\n",
-			"/proc/net/ip6_tables_names":   "mangle\nfilter\nnat\n",
-			"/proc/net/ip6_tables_targets": "REJECT\nERROR\n",
-			"/proc/net/ip6_tables_matches": "mark\n",
-		},
-		saveTables:   map[string]string{},
-		conntrackErr: errors.New("not supported"),
-	}
-}
-
-func newNFTablesHost() *fakeHost {
-	return &fakeHost{
-		kernel:     "6.8.0-142-generic\n",
-		iptVersion: "iptables v1.8.10 (nf_tables)\n",
-		paths: map[string]bool{
-			"/sys/module/nf_tables":            true,
-			"/sys/module/nft_chain_nat":        true,
-			"/sys/module/nft_compat":           true,
-			"/sys/module/wireguard":            true,
-			"/sys/module/ip_set_hash_net":      true,
-			"/sys/module/nf_conntrack_netlink": true,
-		},
-		tools: map[string]bool{
-			"ip": true, "wg": true, "ipset": true,
-			"iptables": true, "iptables-save": true, "iptables-restore": true,
-			"ip6tables": true, "ip6tables-save": true, "ip6tables-restore": true,
-		},
-		modinfo: map[string]bool{
-			"nft_reject_inet": true,
-			"nft_tproxy":      true,
-			"nft_redir":       true,
-			"nft_ct":          true,
-			"xt_CT":           true,
-			"xt_connmark":     true,
-			"xt_mark":         true,
-			"xt_owner":        true,
-			"xt_addrtype":     true,
-			"xt_multiport":    true,
-			"xt_iprange":      true,
-			"xt_set":          true,
-		},
-		files: map[string]string{
-			// On nf_tables kernels /proc/net/ip*_tables_names are empty.
-			"/proc/net/ip_tables_names":  "",
-			"/proc/net/ip6_tables_names": "",
-		},
-		saveTables: map[string]string{
-			"iptables-save:-t:filter":  "*filter\nCOMMIT\n",
-			"iptables-save:-t:raw":     "*raw\nCOMMIT\n",
-			"iptables-save:-t:mangle":  "*mangle\nCOMMIT\n",
-			"iptables-save:-t:nat":     "*nat\nCOMMIT\n",
-			"ip6tables-save:-t:filter": "*filter\nCOMMIT\n",
-			"ip6tables-save:-t:nat":    "*nat\nCOMMIT\n",
-		},
-		conntrackErr: errors.New("not supported"),
-	}
-}
-
-func (f *fakeHost) env() Env {
-	return Env{
-		Proc:   "/proc",
-		Sys:    "/sys",
-		Exists: func(path string) bool { return f.paths[path] },
+func (h fakeHost) probe(t *testing.T) Report {
+	t.Helper()
+	var runs int
+	r := ProbeWith(t.Context(), Env{
 		LookPath: func(name string) error {
-			if f.tools[name] {
-				return nil
+			if slices.Contains(strings.Fields(h.absent), name) {
+				return exec.ErrNotFound
 			}
-			return errors.New("not found")
+			return nil
 		},
 		Run: func(_ context.Context, name string, args ...string) (string, error) {
-			f.ran = append(f.ran, strings.Join(append([]string{name}, args...), " "))
-			switch name {
-			case "uname":
-				return f.kernel, nil
-			case "ip":
-				return "0: from all lookup local\n", f.ipRuleErr
-			case "iptables":
-				if len(args) == 1 && args[0] == "--version" {
-					return f.iptVersion, nil
+			switch name + " " + strings.Join(args, " ") {
+			case "uname -r":
+				return "6.8.0-generic\n", nil
+			case "iptables --version":
+				return "iptables v1.8.10 (" + h.backend + ")\n", nil
+			case "ip -N rule show":
+				return "", h.ruleErr
+			case "unshare -n sh -c " + scratchScript:
+				runs++
+				var out strings.Builder
+				for id := range strings.FieldsSeq(checks) {
+					if id == h.skip {
+						continue
+					}
+					status := "OK"
+					if slices.Contains(strings.Fields(h.reject), id) {
+						status = "FAIL"
+					}
+					fmt.Fprintln(&out, status, id)
 				}
-			case "iptables-save", "ip6tables-save":
-				key := name + ":" + strings.Join(args, ":")
-				if out, ok := f.saveTables[key]; ok {
-					return out, nil
-				}
-				return "", errors.New("table does not exist")
-			case "modinfo":
-				if len(args) == 1 && f.modinfo[args[0]] {
-					return "filename: " + args[0] + ".ko\n", nil
-				}
-				return "", errors.New("modinfo: not found")
+				return out.String(), h.nsErr
+			default:
+				t.Fatalf("unexpected host command: %s %v", name, args)
+				return "", nil
 			}
-			return "", errors.New("unexpected command: " + name)
 		},
-		Read: func(path string) ([]byte, error) {
-			if body, ok := f.files[path]; ok {
-				return []byte(body), nil
-			}
-			return nil, os.ErrNotExist
-		},
-		DumpConntrack: func() error {
-			f.conntrackRead++
-			return f.conntrackErr
-		},
+		DumpConntrack: func() error { return h.dumpErr },
+	})
+	if runs != 1 && h.absent != "unshare" {
+		t.Fatalf("ran %d namespace probes", runs)
 	}
+	return r
 }
 
-func TestProbeFullLegacy54(t *testing.T) {
-	h := newLegacyHost()
-	r := ProbeWith(t.Context(), h.env())
-	if r.Kernel != "5.4.0-216-generic" || r.IPTablesBackend != "legacy" {
-		t.Fatalf("metadata = %+v", r)
-	}
-	if !r.Base.Supported || !r.PolicyRouting.Supported || !r.Network.Supported || !r.VPNClient.Supported || !r.Gateway.Supported || !r.IPv6NAT {
-		t.Fatalf("expected full support, got %+v", r)
-	}
-	if h.conntrackRead != 0 {
-		t.Errorf("expected no DumpConntrack fallback when /sys/module/nf_conntrack_netlink exists")
-	}
-	// Fast path: everything was in /proc/net or /sys/module so modinfo never ran.
-	for _, cmd := range h.ran {
-		if strings.HasPrefix(cmd, "modinfo ") {
-			t.Errorf("unexpected modinfo call on loaded host: %q", cmd)
+func TestProbeFull(t *testing.T) {
+	for _, backend := range []string{"legacy", "nf_tables"} {
+		r := fakeHost{backend: backend}.probe(t)
+		want := AllSupported()
+		want.Kernel, want.IPTablesBackend = "6.8.0-generic", backend
+		if !r.Equal(want) {
+			t.Errorf("probe = %+v", r)
 		}
 	}
 }
 
-func TestProbeFullNFTables68(t *testing.T) {
-	h := newNFTablesHost()
-	r := ProbeWith(t.Context(), h.env())
-	if r.Kernel != "6.8.0-142-generic" || r.IPTablesBackend != "nf_tables" {
-		t.Fatalf("metadata = %+v", r)
-	}
-	if !r.Base.Supported || !r.PolicyRouting.Supported || !r.Network.Supported || !r.VPNClient.Supported || !r.Gateway.Supported || !r.IPv6NAT {
-		t.Fatalf("expected full support on nf_tables 6.8, got %+v", r)
-	}
-}
-
-func TestProbeUDMPro419ProxyForwardOnly(t *testing.T) {
-	h := newLegacyHost()
-	h.kernel = "4.19.152-al-linux-v10.2.0\n"
-	h.files["/proc/net/ip_tables_targets"] = "REJECT\nCT\nCONNMARK\nREDIRECT\nMARK\n"
-	h.files["/proc/net/ip_tables_matches"] = "mark\nconnmark\nmultiport\nconntrack\naddrtype\niprange\nset\n"
-	h.files["/proc/net/ip6_tables_names"] = "filter\n"
-	r := ProbeWith(t.Context(), h.env())
-
-	if !r.Base.Supported || !r.PolicyRouting.Supported {
-		t.Fatalf("base/policy should remain supported on 4.19: %+v", r)
-	}
-	if r.Network.Supported || !slices.Equal(r.Network.Missing, []string{"xt_TPROXY"}) {
-		t.Errorf("network = %+v, want missing [xt_TPROXY]", r.Network)
-	}
-	if r.VPNClient.Supported || !slices.Equal(r.VPNClient.Missing, []string{"xt_TPROXY", "xt_owner"}) {
-		t.Errorf("vpnClient = %+v, want missing [xt_TPROXY xt_owner]", r.VPNClient)
-	}
-	if r.Gateway.Supported || !slices.Equal(r.Gateway.Missing, []string{"xt_TPROXY", "xt_owner"}) {
-		t.Errorf("gateway = %+v, want missing [xt_TPROXY xt_owner]", r.Gateway)
-	}
-	if r.IPv6NAT {
-		t.Errorf("ipv6Nat should be false without ip6table_nat")
+func TestProbePrerequisites(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		host                  fakeHost
+		network, vpn, gateway string
+	}{
+		{"nft without compat", fakeHost{backend: "nf_tables", reject: "mangle_tproxy xt_set"}, "xt_TPROXY xt_set", "xt_TPROXY", "xt_TPROXY"},
+		{"raw", fakeHost{reject: "raw_ct"}, "xt_CT", "xt_CT", "xt_CT"},
+		{"network matches", fakeHost{reject: "nat_redirect iprange"}, "xt_REDIRECT xt_iprange", "", ""},
+		{"ipset", fakeHost{absent: "ipset", reject: "ipset_hash_net xt_set"}, "ipset", "", ""},
+		{"hash:net", fakeHost{reject: "ipset_hash_net", skip: "xt_set"}, "ip_set_hash_net", "", ""},
+		{"wireguard", fakeHost{reject: "wireguard"}, "", "wireguard", ""},
+		{"wg", fakeHost{absent: "wg"}, "", "wg", ""},
+		{"owner", fakeHost{reject: "owner4 owner6"}, "", "xt_owner", "xt_owner"},
+		{"IPv6 owner", fakeHost{reject: "owner6"}, "", "", "xt_owner"},
+		{"multiport", fakeHost{reject: "multiport"}, "", "xt_multiport", "xt_multiport"},
+		{"connmark", fakeHost{reject: "connmark"}, "", "", "xt_connmark"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.host.probe(t)
+			feature := func(s string) Feature { return Feature{Supported: s == "", Missing: strings.Fields(s)} }
+			if !r.Base.Supported || !r.PolicyRouting.Supported || !r.Network.Equal(feature(tc.network)) ||
+				!r.VPNClient.Equal(feature(tc.vpn)) || !r.Gateway.Equal(feature(tc.gateway)) {
+				t.Fatalf("%+v", r)
+			}
+		})
 	}
 }
 
-func TestProbeMissingIPSetOnlyDisablesNetwork(t *testing.T) {
-	h := newLegacyHost()
-	delete(h.tools, "ipset")
-	delete(h.paths, "/sys/module/ip_set_hash_net")
-	h.files["/proc/net/ip_tables_matches"] = "owner\nmark\nconnmark\nmultiport\nconntrack\naddrtype\niprange\n"
-
-	r := ProbeWith(t.Context(), h.env())
-	if !r.Base.Supported || !r.VPNClient.Supported || !r.Gateway.Supported {
-		t.Fatalf("only network should be disabled: %+v", r)
+func TestProbeSharedRequirements(t *testing.T) {
+	for _, tool := range strings.Fields("iptables iptables-save iptables-restore ip6tables ip6tables-save ip6tables-restore ip") {
+		r := fakeHost{absent: tool}.probe(t)
+		shared := r.Base
+		if tool == "ip" {
+			shared = r.PolicyRouting
+		}
+		if !shared.Equal(missing(tool)) || !r.Network.Equal(shared) || !r.VPNClient.Equal(shared) || !r.Gateway.Equal(shared) {
+			t.Errorf("without %s: %+v", tool, r)
+		}
 	}
-	want := []string{"ipset", "xt_set", "ip_set_hash_net"}
-	if r.Network.Supported || !slices.Equal(r.Network.Missing, want) {
-		t.Errorf("network = %+v, want missing %v", r.Network, want)
+	for id, tool := range map[string]string{"filter4": "iptables", "filter6": "ip6tables"} {
+		r := fakeHost{reject: id}.probe(t)
+		if !r.Base.Equal(missing(tool+" filter/mark/addrtype/REJECT")) || !r.Network.ConfirmedUnsupported() ||
+			!r.VPNClient.ConfirmedUnsupported() || !r.Gateway.ConfirmedUnsupported() {
+			t.Errorf("%s: %+v", id, r)
+		}
 	}
-}
-
-func TestProbeMissingWireGuardOnlyDisablesVPNClient(t *testing.T) {
-	h := newLegacyHost()
-	delete(h.paths, "/sys/module/wireguard")
-
-	r := ProbeWith(t.Context(), h.env())
-	if !r.Base.Supported || !r.Network.Supported || !r.Gateway.Supported {
-		t.Fatalf("only vpnClient should be disabled: %+v", r)
-	}
-	if r.VPNClient.Supported || !slices.Equal(r.VPNClient.Missing, []string{"wireguard"}) {
-		t.Errorf("vpnClient = %+v, want missing [wireguard]", r.VPNClient)
+	r := fakeHost{ruleErr: errors.New("exit status 1")}.probe(t)
+	if !r.Base.Supported || !r.PolicyRouting.Equal(missing("ip -N rule")) || !r.Network.Equal(r.PolicyRouting) || !r.Gateway.Equal(r.PolicyRouting) || !r.VPNClient.Equal(r.PolicyRouting) {
+		t.Fatalf("policy routing: %+v", r)
 	}
 }
 
-func TestProbeMissingConnmarkOnlyDisablesGatewayAndDeduplicates(t *testing.T) {
-	h := newLegacyHost()
-	h.files["/proc/net/ip_tables_targets"] = "REJECT\nCT\nTPROXY\nREDIRECT\nMARK\n"
-	h.files["/proc/net/ip_tables_matches"] = "owner\nmark\nmultiport\nconntrack\naddrtype\niprange\nset\n"
-
-	r := ProbeWith(t.Context(), h.env())
-	if !r.Base.Supported || !r.Network.Supported || !r.VPNClient.Supported {
-		t.Fatalf("only gateway should be disabled: %+v", r)
+func TestProbeIndeterminate(t *testing.T) {
+	for _, h := range []fakeHost{{absent: "unshare"}, {nsErr: syscall.EPERM}, {nsErr: syscall.ENOSYS}, {nsErr: context.DeadlineExceeded}, {ruleErr: context.DeadlineExceeded}} {
+		r := h.probe(t)
+		shared := r.Base
+		if h.ruleErr != nil {
+			shared = r.PolicyRouting
+		}
+		if shared.Supported || !shared.Indeterminate || shared.ConfirmedUnsupported() || len(shared.Missing) == 0 ||
+			!r.Network.Equal(shared) || !r.VPNClient.Equal(shared) || !r.Gateway.Equal(shared) {
+			t.Errorf("%+v: %+v", h, r)
+		}
 	}
-	if r.Gateway.Supported || !slices.Equal(r.Gateway.Missing, []string{"xt_connmark"}) {
-		t.Errorf("gateway = %+v, want deduplicated [xt_connmark]", r.Gateway)
+	r := fakeHost{nsErr: syscall.EPERM, absent: "wg"}.probe(t)
+	if !r.VPNClient.Equal(missing("wg")) || !r.Network.Indeterminate {
+		t.Errorf("confirmed missing tool: %+v", r)
 	}
-}
-
-func TestProbeConntrackNetlinkBuiltinFallback(t *testing.T) {
-	h := newLegacyHost()
-	delete(h.paths, "/sys/module/nf_conntrack_netlink")
-	h.conntrackErr = nil
-
-	r := ProbeWith(t.Context(), h.env())
-	if !r.Network.Supported || h.conntrackRead != 1 {
-		t.Fatalf("expected built-in conntrack netlink fallback to succeed: %+v (reads=%d)", r.Network, h.conntrackRead)
+	r = fakeHost{skip: "connmark"}.probe(t)
+	if !r.Gateway.Indeterminate || !r.Network.Supported || !r.VPNClient.Supported {
+		t.Errorf("incomplete results: %+v", r)
 	}
-}
-
-func TestProbeMissingBasePropagatesToFeatures(t *testing.T) {
-	h := newLegacyHost()
-	delete(h.tools, "ip6tables")
-
-	r := ProbeWith(t.Context(), h.env())
-	if r.Base.Supported || !slices.Equal(r.Base.Missing, []string{"ip6tables"}) {
-		t.Fatalf("base = %+v", r.Base)
+	copy := r.Clone()
+	if !copy.Equal(r) {
+		t.Fatal("clone changed report")
 	}
-	if r.Network.Supported || r.VPNClient.Supported || r.Gateway.Supported {
-		t.Fatalf("features must be unsupported when base tools are missing: %+v", r)
+	copy.Gateway.Indeterminate = false
+	if copy.Equal(r) {
+		t.Fatal("Equal omitted indeterminate")
+	}
+	copy.Gateway.Missing[0] = "changed"
+	if r.Gateway.Missing[0] == "changed" {
+		t.Fatal("clone shares reasons")
 	}
 }
 
-func TestProbeNFTablesEquivalentsIgnoredOnLegacy(t *testing.T) {
-	h := newLegacyHost()
-	h.files["/proc/net/ip_tables_targets"] = "REJECT\nCT\nCONNMARK\nREDIRECT\n"
-	h.modinfo["nft_tproxy"] = true
+func TestProbeConntrack(t *testing.T) {
+	for _, err := range []error{syscall.EPROTONOSUPPORT, syscall.ENOENT, syscall.EAFNOSUPPORT} {
+		r := fakeHost{dumpErr: fmt.Errorf("dump: %w", err)}.probe(t)
+		if !r.Network.Equal(missing("nf_conntrack_netlink")) || !r.VPNClient.Supported || !r.Gateway.Supported {
+			t.Errorf("%v: %+v", err, r)
+		}
+	}
+	for _, err := range []error{syscall.EPERM, context.DeadlineExceeded, syscall.EAGAIN} {
+		r := fakeHost{dumpErr: err}.probe(t)
+		if !r.Network.Equal(unknown("conntrack dump: "+err.Error())) || !r.Gateway.Supported || !r.VPNClient.Supported {
+			t.Errorf("%v: %+v", err, r)
+		}
+	}
+}
 
-	r := ProbeWith(t.Context(), h.env())
-	if r.Network.Supported || !slices.Equal(r.Network.Missing, []string{"xt_TPROXY"}) {
-		t.Fatalf("legacy backend must not accept nft_tproxy: %+v", r.Network)
+// The shell sees only these stand-ins. A rejection must not suppress later tests.
+func TestScratchScript(t *testing.T) {
+	dir := t.TempDir()
+	const restore = `
+	[ "$*" = "-w 5 --noflush" ] || exit 1
+	read -r table
+	read -r rule
+	case "$rule" in
+		*"--match-set sg_probe dst"*) [ -f created ] || exit 1 ;;
+		*TPROXY*) exit 1 ;;
+	esac
+	while read -r line; do [ "$line" = COMMIT ] && exit 0; done
+	exit 1
+`
+	for name, script := range map[string]string{
+		"ipset":            `[ "$*" = "create sg_probe hash:net family inet" ] && : > created`,
+		"ip":               `[ "$*" = "link add sg_wg_probe type wireguard" ]`,
+		"iptables-restore": restore, "ip6tables-restore": restore,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", scratchScript)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + dir}
+	out, err := cmd.CombinedOutput()
+	var want strings.Builder
+	for id := range strings.FieldsSeq(checks) {
+		if id == "mangle_tproxy" {
+			fmt.Fprintln(&want, "FAIL", id)
+		} else {
+			fmt.Fprintln(&want, "OK", id)
+		}
+	}
+	if err != nil || string(out) != want.String() {
+		t.Fatalf("shell: %v\n%s", err, out)
 	}
 }

@@ -419,16 +419,11 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 	if exists && row.Slot.Allocation.Ingress.Kind != cmd.Ingress.config.Kind {
 		return refuse(KindConflict, RefusedPortBusy, "Wait for removal before changing the slot type.")
 	}
-	caps := c.hostCapabilities()
-	switch cmd.Ingress.config.Kind {
-	case domain.IngressSmartDNS:
-		if !caps.Network.Supported {
-			return refuseUnsupported("Network", caps.Network.Missing)
-		}
-	case domain.IngressVPNClient:
-		if !caps.VPNClient.Supported {
-			return refuseUnsupported("VPN Client", caps.VPNClient.Missing)
-		}
+	if refusal := c.refuseUnsupported(cmd.Ingress.config.Kind); refusal != nil {
+		return refusal
+	}
+	if !exists && cmd.Ingress.config.Kind == domain.IngressVPNClient && c.key.syncer == nil {
+		return refuse(KindConflict, RefusedNoKey, "Add a UniFi Network API key in Settings before creating a VPN Client.")
 	}
 	before := row
 	next := domain.IntentRevision(c.state.retired[retiredSlot(cmd.ID)]) + 1
@@ -502,6 +497,11 @@ func (cmd EditSlot) perform(c *controller, s *stage) error {
 		return refuse(KindNotFound, RefusedSlotGone, "That slot is gone.")
 	case row.Slot.Version != cmd.Expected:
 		return stale(uint64(row.Slot.Version))
+	}
+	if cmd.Edit.kind != editRename {
+		if refusal := c.refuseUnsupported(row.Slot.Allocation.Ingress.Kind); refusal != nil {
+			return refusal
+		}
 	}
 	if cmd.Edit.kind == editTry {
 		return refuse(KindValidation, RefusedMalformed, "Only the Gateway services exit takes a trial.")

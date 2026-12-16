@@ -126,6 +126,9 @@ func (cmd PutGateway) perform(c *controller, s *stage) error {
 	case on && cmd.Expected != row.Slot.Version:
 		return stale(uint64(row.Slot.Version))
 	}
+	if refusal := c.refuseUnsupported(domain.IngressGateway); refusal != nil {
+		return refusal
+	}
 	scope := row.Scope
 	if cmd.Scope != nil {
 		scope = *cmd.Scope
@@ -169,6 +172,11 @@ func (cmd EditGateway) perform(c *controller, s *stage) error {
 		return refuse(KindNotFound, RefusedGatewayOff, "The Gateway services exit is off.")
 	case row.Slot.Version != cmd.Expected:
 		return stale(uint64(row.Slot.Version))
+	}
+	if refusal := c.refuseUnsupported(domain.IngressGateway); refusal != nil {
+		return refusal
+	}
+	switch {
 	case cmd.Edit.kind == editRename:
 		return refuse(KindValidation, RefusedMalformed, "The Gateway services exit has no name to change.")
 	case cmd.Edit.kind == editTry && c.host.osStatus(true) != osActive:
@@ -193,9 +201,6 @@ func (cmd EditGateway) perform(c *controller, s *stage) error {
 // enableGateway makes the host slot's row on exit, taking scope. Its version goes on from the last row
 // it had, so a page holding that one's is stale.
 func (c *controller) enableGateway(s *stage, exit domain.Exit, scope domain.HostScope) error {
-	if caps := c.hostCapabilities(); !caps.Gateway.Supported {
-		return refuseUnsupported("UniFi OS", caps.Gateway.Missing)
-	}
 	if err := admitHostExit(exit); err != nil {
 		return err
 	}
@@ -413,9 +418,9 @@ func (w *web) putGateway() http.Handler {
 			return refused
 		}
 		a := w.app
-		if cmd.Enabled && !a.Snapshot().gatewayEnabled() {
-			if caps := a.control.hostCapabilities(); !caps.Gateway.Supported {
-				return refuseUnsupported("UniFi OS", caps.Gateway.Missing).answer()
+		if cmd.Enabled {
+			if refusal := a.control.refuseUnsupported(domain.IngressGateway); refusal != nil {
+				return refusal.answer()
 			}
 		}
 		a.hostWrite.Lock()

@@ -769,6 +769,7 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	have := observed(spec)
 	have.dns = before.dns
 	have.ipsets = ipSetHeaders{ipSetName(shared): {9, len(shared.CandidateCIDRs())}}
+	b.flushed = ipSetName(shared)
 	report := w.finish(Report{}, *plan, cp, nil, coreObservation{}, have, &view{}, nil, false)
 	r := report.Slots[0]
 	if s := r.SmartDNS; !r.NetworkEstablished || r.Phase != Ready || r.ErrorCode != "" || !s.DNSReady || s.DNSEnabled || !s.IPEnabled || s.ProxyReady || s.Bridges[0].IPv6Redirect {
@@ -1332,5 +1333,31 @@ func TestSmartDNSDirectOnlyIPRulesAreInert(t *testing.T) {
 	}
 	if rawOnly.hasInterception("br20") {
 		t.Fatal("hasInterception must remain bridge-scoped")
+	}
+}
+
+func TestSmartDNSFailedIPv4FlushGatesBridgeUntilRetry(t *testing.T) {
+	w, plan, spec := blockOnlyWorker(t, nil)
+	b := w.dns.bound[smartBridgeKey{"dns", "br20"}]
+	b.flushed = ""
+	have := observed(spec)
+	have.ipsets = ipSetHeaders{ipSetName(b.ipMatcher): {9, 1}}
+	remove := func(family uint8, match netdiag.ConntrackMatcher) (int, error) {
+		if family != netdiag.AFInet || match == nil {
+			t.Fatal("expected scoped IPv4 sweep")
+		}
+		return 0, syscall.EPERM
+	}
+	if err := w.dns.flushIPv4(have, remove); !errors.Is(err, syscall.EPERM) {
+		t.Fatalf("flush: %v", err)
+	}
+	if s, code := w.smartStatus(plan.slots[0], have); code != ErrorCodeSmartDNSRouting || s.DNSReady || s.ProxyReady || w.dns.cleanupPending(have, "br21") {
+		t.Fatalf("after failed sweep: %s %+v", code, s)
+	}
+	if err := w.dns.flushIPv4(have, func(uint8, netdiag.ConntrackMatcher) (int, error) { return 0, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if s, code := w.smartStatus(plan.slots[0], have); code != "" || !s.DNSReady {
+		t.Fatalf("after retry: %s %+v", code, s)
 	}
 }

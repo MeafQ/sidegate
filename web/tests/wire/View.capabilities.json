@@ -1,0 +1,112 @@
+{
+  "revision": 1,
+  "generatedAt": "2026-11-04T12:00:00Z",
+  "slots": [
+    {
+      "createdAt": "2026-11-04T12:00:00Z",
+      "id": "vpn",
+      "version": 1,
+      "name": "Office",
+      "exit": {
+        "kind": "direct"
+      },
+      "revert": null,
+      "status": "direct",
+      "downReason": null,
+      "server": null,
+      "appliedServer": null,
+      "leavingBy": null,
+      "pending": false,
+      "runtime": {
+        "phase": "closed",
+        "applied": {
+          "kind": "down",
+          "reason": "unselected"
+        },
+        "networkId": "net-vpn",
+        "networkEstablished": false,
+        "errorCode": "unsupported"
+      },
+      "ingress": {
+        "kind": "vpnClient"
+      },
+      "unifi": {
+        "name": "Office",
+        "interface": "pxa1",
+        "known": false,
+        "client": "none",
+        "trouble": null
+      },
+      "backups": [],
+      "rules": []
+    }
+  ],
+  "host": {
+    "hostname": "",
+    "available": {
+      "protect": false,
+      "drive": false,
+      "access": false,
+      "talk": false,
+      "connect": false
+    },
+    "osStatus": "inactive",
+    "interfaces": [],
+    "capabilities": {
+      "base": {
+        "supported": true
+      },
+      "policyRouting": {
+        "supported": true
+      },
+      "network": {
+        "supported": false,
+        "indeterminate": true,
+        "missing": [
+          "conntrack dump: operation not permitted"
+        ]
+      },
+      "vpnClient": {
+        "supported": false,
+        "missing": [
+          "wireguard",
+          "xt_owner"
+        ]
+      },
+      "gateway": {
+        "supported": false,
+        "missing": [
+          "xt_owner"
+        ]
+      }
+    }
+  },
+  "sources": [],
+  "groups": [],
+  "routes": [],
+  "lists": [],
+  "builtIns": [
+    {
+      "id": "all",
+      "name": "All servers",
+      "resolved": [],
+      "firstChoice": null,
+      "order": [],
+      "moves7d": 0
+    }
+  ],
+  "wan": "unknown",
+  "vpnClients": {
+    "known": false,
+    "limit": 8,
+    "foreign": []
+  },
+  "core": {
+    "version": null,
+    "running": null
+  },
+  "unifi": {
+    "acceptedAt": null
+  },
+  "unifiTrouble": null
+}

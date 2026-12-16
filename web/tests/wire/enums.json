@@ -96,6 +96,7 @@
     "nameMissing",
     "nameTaken",
     "nameTooLong",
+    "noKey",
     "noReleases",
     "noRoute",
     "noUsableEntries",

@@ -82,30 +82,28 @@ const installRoom = 256 << 20
 
 // console is what a preflight reads the console through, each read-only. A test fakes every one.
 type console struct {
-	goos, goarch  string
-	dataDir       string
-	hookDir       string
-	network       string // UniFi Network's local endpoint, as bootstrap.json names it.
-	proc, sys     string
-	exists        func(path string) bool
-	lookPath      func(name string) error
-	run           func(ctx context.Context, name string, args ...string) (string, error)
-	read          func(path string) ([]byte, error)
-	free          func(path string) (uint64, error)
-	authInclude   func(hookDir string) error
-	workerGroup   func(ctx context.Context) (string, error) // nil during install: planInstall runs nginx -T after healing any leftover hook
-	reach         func(ctx context.Context, url string) error
-	dumpTCP       func(context.Context, []uint8) ([]netdiag.TCPSocket, error)
-	dumpConntrack func() error
+	goos, goarch string
+	dataDir      string
+	hookDir      string
+	network      string // UniFi Network's local endpoint, as bootstrap.json names it.
+	probe        func(context.Context) hostcap.Report
+	exists       func(path string) bool
+	lookPath     func(name string) error
+	run          func(ctx context.Context, name string, args ...string) (string, error)
+	free         func(path string) (uint64, error)
+	authInclude  func(hookDir string) error
+	workerGroup  func(ctx context.Context) (string, error) // nil during install: planInstall runs nginx -T after healing any leftover hook
+	reach        func(ctx context.Context, url string) error
+	dumpTCP      func(context.Context, []uint8) ([]netdiag.TCPSocket, error)
 }
 
 func liveConsole(dataDir, hookDir, network string) console {
 	return console{
-		goos: runtime.GOOS, goarch: runtime.GOARCH, dataDir: dataDir, hookDir: hookDir, network: network, proc: "/proc", sys: "/sys",
+		goos: runtime.GOOS, goarch: runtime.GOARCH, dataDir: dataDir, hookDir: hookDir, network: network,
 		exists:   func(path string) bool { _, err := os.Stat(path); return err == nil },
 		lookPath: func(name string) error { _, err := exec.LookPath(name); return err },
 		run:      daemon.RunTool,
-		read:     os.ReadFile,
+		probe:    hostcap.Probe,
 		free:     freeSpace,
 		authInclude: func(hookDir string) error {
 			_, err := daemon.ReadAuthInclude(hookDir)
@@ -114,10 +112,6 @@ func liveConsole(dataDir, hookDir, network string) console {
 		workerGroup: nginxWorkerGroup,
 		reach:       reachNetwork,
 		dumpTCP:     netdiag.DumpLiveTCP,
-		dumpConntrack: func() error {
-			_, err := netdiag.DumpConntrack(netdiag.AFInet)
-			return err
-		},
 	}
 }
 
@@ -146,20 +140,8 @@ func installPreflight(dataDir, hookDir string) func(context.Context) Preflight {
 	}
 }
 
-func (c console) capEnv() hostcap.Env {
-	return hostcap.Env{
-		Proc:          c.proc,
-		Sys:           c.sys,
-		Exists:        c.exists,
-		LookPath:      c.lookPath,
-		Run:           c.run,
-		Read:          c.read,
-		DumpConntrack: c.dumpConntrack,
-	}
-}
-
 func (c console) check(ctx context.Context) Preflight {
-	caps := hostcap.ProbeWith(ctx, c.capEnv())
+	caps := c.probe(ctx)
 	return Preflight{
 		c.platform(ctx, caps.Kernel),
 		c.systemd(),
@@ -168,10 +150,11 @@ func (c console) check(ctx context.Context) Preflight {
 		c.nginx(ctx),
 		c.disk(),
 		c.timeout(),
-		c.networkFeature(caps),
-		c.vpnClientFeature(caps),
-		c.gatewayFeature(caps),
+		c.unifiGateway(ctx),
 		c.unifiNetwork(ctx),
+		optional("Network", caps.Network, "ipset, TPROXY, conntrack", "Network connections"),
+		optional("VPN Client", caps.VPNClient, "wg, wireguard, TPROXY, owner", "VPN Client connections"),
+		optional("UniFi OS", caps.Gateway, "TPROXY, owner, connmark", "The UniFi OS exit"),
 		c.tcpDiagnostics(ctx),
 	}
 }
@@ -210,12 +193,15 @@ func (c console) systemd() CheckResult {
 func (c console) policyRouting(caps hostcap.Report) CheckResult {
 	const name = "Policy routing"
 	if caps.PolicyRouting.Supported {
-		return passed(name, "ip rule list answers")
+		return passed(name, "ip -N rule show answers")
+	}
+	if caps.PolicyRouting.Indeterminate {
+		return lacks(name, probeFailure(caps.PolicyRouting), "check that ip -N rule show answers")
 	}
 	if slices.Contains(caps.PolicyRouting.Missing, "ip") {
 		return lacks(name, "no ip command", "install iproute2's ip")
 	}
-	return lacks(name, "ip rule list failed", "the kernel needs policy routing (CONFIG_IP_MULTIPLE_TABLES)")
+	return lacks(name, "ip -N rule show failed", "the kernel needs policy routing (CONFIG_IP_MULTIPLE_TABLES)")
 }
 
 func (c console) timeout() CheckResult {
@@ -230,7 +216,7 @@ func (c console) timeout() CheckResult {
 func (c console) netfilterBase(caps hostcap.Report) CheckResult {
 	const name = "Netfilter"
 	if !caps.Base.Supported {
-		return lacks(name, "missing "+strings.Join(caps.Base.Missing, ", "), "every connection uses iptables and ip6tables for Xray's loopback guard")
+		return lacks(name, probeFailure(caps.Base), "every connection uses iptables and ip6tables for Xray's loopback guard")
 	}
 	backend := "iptables"
 	if caps.IPTablesBackend != "" {
@@ -239,51 +225,23 @@ func (c console) netfilterBase(caps hostcap.Report) CheckResult {
 	return passed(name, backend+" and ip6tables with save/restore, filter, mark, addrtype, REJECT")
 }
 
-func (c console) networkFeature(caps hostcap.Report) CheckResult {
-	const name = "Network"
-	if !caps.Network.Supported {
-		return CheckResult{
-			Name:   name,
-			Status: CheckWarn,
-			Detail: "missing " + strings.Join(caps.Network.Missing, ", "),
-			Hint:   "Proxy and Port forward still work; Network connections will be disabled",
-		}
+func probeFailure(f hostcap.Feature) string {
+	detail := strings.Join(f.Missing, ", ")
+	if f.Indeterminate {
+		return "could not probe (" + detail + ")"
 	}
-	if !caps.IPv6NAT {
-		return CheckResult{
-			Name:   name,
-			Status: CheckWarn,
-			Detail: "IPv4 supported; IPv6 DNS redirect unavailable (missing ip6table_nat)",
-			Hint:   "IPv4 Network routing works; IPv6 DNS on dual-stack networks won't redirect",
-		}
-	}
-	return passed(name, "ipset, TPROXY, conntrack, IPv6 NAT")
+	return "missing " + detail
 }
 
-func (c console) vpnClientFeature(caps hostcap.Report) CheckResult {
-	const name = "VPN Client"
-	if !caps.VPNClient.Supported {
-		return CheckResult{
-			Name:   name,
-			Status: CheckWarn,
-			Detail: "missing " + strings.Join(caps.VPNClient.Missing, ", "),
-			Hint:   "Proxy and Port forward still work; VPN Client connections will be disabled",
-		}
+func optional(name string, f hostcap.Feature, detail, feature string) CheckResult {
+	if f.Supported {
+		return passed(name, detail)
 	}
-	return passed(name, "wg, wireguard, TPROXY, owner")
-}
-
-func (c console) gatewayFeature(caps hostcap.Report) CheckResult {
-	const name = "UniFi OS"
-	if !caps.Gateway.Supported {
-		return CheckResult{
-			Name:   name,
-			Status: CheckWarn,
-			Detail: "missing " + strings.Join(caps.Gateway.Missing, ", "),
-			Hint:   "Proxy and Port forward still work; UniFi OS exit will be disabled",
-		}
+	result := CheckResult{Name: name, Status: CheckWarn, Detail: probeFailure(f)}
+	if f.ConfirmedUnsupported() {
+		result.Hint = feature + " will be disabled."
 	}
-	return passed(name, "TPROXY, owner, connmark")
+	return result
 }
 
 // Probe only the bounded, read-only dump used by activity. SOCK_DESTROY
@@ -332,12 +290,35 @@ func (c console) disk() CheckResult {
 	return passed(name, fmt.Sprintf("%s free on %s", mib(free), data))
 }
 
-// unifiNetwork is soft: without the local Network app sidegate still installs, and manages no VPN Clients.
+func (c console) loaded(ctx context.Context, unit string) bool {
+	out, err := c.run(ctx, "systemctl", "show", "-p", "LoadState", "--value", unit)
+	return err == nil && strings.TrimSpace(out) == "loaded"
+}
+
+const gatewayHint = "Sidegate requires an integrated ARM64 UniFi OS Cloud Gateway with local UniFi Network. Cloud Key, UNVR, UNAS and standalone UXG are unsupported."
+
+func (c console) unifiGateway(ctx context.Context) CheckResult {
+	const name = "UniFi Gateway"
+	if c.loaded(ctx, "udapi-server.service") {
+		return passed(name, "udapi-server.service loaded")
+	}
+	if out, err := c.run(ctx, "iptables-save"); err == nil {
+		for line := range strings.Lines(out) {
+			if strings.HasPrefix(line, ":UBIOS_") {
+				return passed(name, "UBIOS firewall chains present")
+			}
+		}
+	}
+	return lacks(name, "no udapi-server.service or UBIOS firewall chains", gatewayHint)
+}
+
 func (c console) unifiNetwork(ctx context.Context) CheckResult {
 	const name = "UniFi Network"
+	if !c.loaded(ctx, "unifi.service") {
+		return lacks(name, "unifi.service is not loaded", gatewayHint)
+	}
 	if err := c.reach(ctx, c.network); err != nil {
-		return CheckResult{Name: name, Status: CheckWarn, Detail: fmt.Sprintf("%s: %v", c.network, err),
-			Hint: "without UniFi Network on this console, as on a Protect-only NVR, sidegate manages no VPN Clients"}
+		return CheckResult{Name: name, Status: CheckWarn, Detail: "installed, API not answering yet: " + err.Error()}
 	}
 	return passed(name, c.network+" answers")
 }
@@ -361,7 +342,7 @@ func reachNetwork(ctx context.Context, endpoint string) error {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return errors.New("no answer in 3s")
 		}
-		// The URL is already in the line, so only what went wrong.
+		// Only report the cause of the local connection failure.
 		if failed := (*url.Error)(nil); errors.As(err, &failed) {
 			return failed.Err
 		}

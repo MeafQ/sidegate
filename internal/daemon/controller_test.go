@@ -88,6 +88,7 @@ func newRigWith(t *testing.T, dir string, now time.Time, targets []probeTarget) 
 	app := &App{Queries: &Queries{state: q, metrics: reader}, writer: writer, bootstrap: Bootstrap{DataDir: dir, ClientDNS: "1.1.1.1"}}
 	r := &rig{t: t, dir: dir, app: app, clock: now, writer: writer}
 	c := newController(st, state, recovered, app, targets)
+	c.key.syncer = &boundSyncer{}
 	c.now = func() time.Time { return r.clock }
 	c.goals, c.plans = make(chan gateway.Plan, 1), make(chan observationPlan, 1)
 	c.fetchJobs = make(chan catalogue.Request, 1)
@@ -203,9 +204,30 @@ func (r *rig) storeLineages(tx transaction) {
 
 func (r *rig) putSlot(id domain.SlotID, intent domain.SlotIntent) {
 	r.t.Helper()
-	if _, err := r.c.accept(context.Background(), r.c.now(), PutSlot{ID: id, Intent: intent}); err != nil {
+	if err := r.createSlot(id, intent); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+// The default rig has no UniFi actor. Its fixture slots start with a durable
+// binding. Tests driving their own syncer control when that binding arrives.
+type boundSyncer struct{ recordingSyncer }
+
+func (r *rig) createSlot(id domain.SlotID, intent domain.SlotIntent) error {
+	ctx := r.t.Context()
+	if _, err := r.c.accept(ctx, r.c.now(), PutSlot{ID: id, Intent: intent}); err != nil {
+		return err
+	}
+	if _, bound := r.c.key.syncer.(*boundSyncer); bound {
+		row, changed := r.c.state.slots[id].withClient(domain.NetworkID("net-"+id), true)
+		if changed {
+			if err := r.c.store.commit(ctx, transaction{Slots: []slotRow{row}}); err != nil {
+				return err
+			}
+			r.c.state.slots[id] = row
+		}
+	}
+	return nil
 }
 
 func (r *rig) frame(wan domain.WANState, signals ...domain.Signal) {

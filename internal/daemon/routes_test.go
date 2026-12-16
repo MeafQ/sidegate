@@ -48,8 +48,7 @@ func (r *rig) split(slot domain.SlotID, exit domain.Exit, rules ...domain.RouteR
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	_, err = r.c.accept(ctx, r.c.now(), PutSlot{ID: slot, Intent: intent})
-	return err
+	return r.createSlot(slot, intent)
 }
 
 func (r *rig) putSplit(slot domain.SlotID, exit domain.Exit, rules ...domain.RouteRule) {

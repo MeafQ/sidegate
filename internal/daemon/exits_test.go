@@ -90,10 +90,9 @@ func TestARenameOfADirectSlotLogsNothing(t *testing.T) {
 // A gate opens only for a client UniFi has. Direct is no way round that.
 func TestDirectOpensNoGateWithoutAClient(t *testing.T) {
 	r := newRig(t, t.TempDir())
+	r.c.key.syncer = &recordingSyncer{}
 	electA(t, r)
 	r.setExit("eu", domain.DirectExit())
-	r.settle()
-	r.app.control.key.syncer = &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}
 	r.settle()
 	got := r.targetOf("eu").Selection
 	if reason, down := got.Down(); !down || reason != domain.PlumbingUnavailable {

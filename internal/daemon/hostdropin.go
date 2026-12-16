@@ -288,23 +288,25 @@ func (i hostInspection) osStatus(on bool) string {
 	return osActive
 }
 
-// watchHost reads the gateway's apps and unifi-core's group every hostInspectEvery, and at once when
-// nudged, and hands each read to the controller, the first as the daemon starts. Each read first takes
+// watchHost reads at startup and on each nudge. Only an enabled exit needs
+// periodic inspection of unifi-core and the apps. Each read first takes
 // away a drop-in the exit as published doesn't take, whatever left it: a load whose undo failed too, or a
 // daemon that stopped mid-write. A read that fails hands nothing over, so the view keeps the last one.
 func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
-	tick := time.NewTicker(hostInspectEvery)
-	defer tick.Stop()
 	for {
 		if seen, err := a.readHost(ctx); err != nil {
 			log.Printf("gateway: reading the gateway's apps: %v", err)
 		} else {
 			replace(reads, seen)
 		}
+		var next <-chan time.Time
+		if a.Snapshot().gatewayEnabled() {
+			next = time.After(hostInspectEvery)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-tick.C:
+		case <-next:
 		case <-a.hostNudge:
 		}
 	}

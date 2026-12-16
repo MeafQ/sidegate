@@ -147,9 +147,9 @@ Number of entries: 0" ;;
 	}
 }
 
-func TestIPSetMissingTool(t *testing.T) {
+func TestIPSetOptionalReadFailure(t *testing.T) {
 	k := &kernel{}
-	calls := smartDNSTools(t, "exit 127")
+	calls := smartDNSTools(t, "echo unexpected >&2; exit 1")
 	if _, err := k.observeIPSets(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}

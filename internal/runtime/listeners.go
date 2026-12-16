@@ -25,8 +25,9 @@ const listenerPrefix = "lan"
 
 func listenerGate(gate string) bool { return strings.HasPrefix(gate, listenerPrefix) }
 
-// The codes a LAN slot reports while its listener can't bind. Each costs that slot alone.
+// Slot-local planning and listener errors.
 const (
+	ErrorCodeUnsupported    = "unsupported"
 	ErrorCodePortBusy       = "port_busy"
 	ErrorCodeInterfaceDown  = "interface_down"
 	ErrorCodeListenerFailed = "listener_failed"

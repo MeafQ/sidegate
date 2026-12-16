@@ -23,6 +23,7 @@ import (
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
+	"sidegate/internal/hostcap"
 	"sidegate/internal/metrics"
 	"sidegate/internal/rulelist"
 	gateway "sidegate/internal/runtime"
@@ -81,8 +82,8 @@ func wireRig(t *testing.T) *rig {
 	r.c.clientsKnown, r.c.key.answered = true, r.clock
 	r.c.foreign = []unifi.ForeignClient{{ID: "n-theirs", Name: "Theirs", Enabled: true}}
 	no := false
-	r.c.owned["serving"] = unifi.Owned{NetworkID: "n1", Slot: "serving", Name: "Serving", Enabled: &yes, Routes: []unifi.Route{{ID: "r1", Name: "To serving", Kind: unifi.TrafficRoute, Target: "n1", Enabled: true, KillSwitch: &yes}}}
-	r.c.owned["direct"] = unifi.Owned{NetworkID: "n2", Slot: "direct", Name: "Direct", Enabled: &no}
+	r.c.owned["serving"] = unifi.Owned{NetworkID: "net-serving", Slot: "serving", Name: "Serving", Enabled: &yes, Routes: []unifi.Route{{ID: "r1", Name: "To serving", Kind: unifi.TrafficRoute, Target: "net-serving", Enabled: true, KillSwitch: &yes}}}
+	r.c.owned["direct"] = unifi.Owned{NetworkID: "net-direct", Slot: "direct", Name: "Direct", Enabled: &no}
 	for _, id := range []domain.SlotID{"assigned", "source", "all", "dead", "split"} {
 		r.c.owned[id] = unifi.Owned{Slot: id, Name: string(id)}
 	}
@@ -100,6 +101,12 @@ func wireSamples(t *testing.T) map[string]any {
 	r := wireRig(t)
 	view := r.app.Snapshot()
 	samples := map[string]any{"View.board": view}
+	limited := newRig(t, t.TempDir())
+	limited.putSlot("vpn", exitIntent(t, "Office", domain.DirectExit()))
+	caps := restrictedCapabilities()
+	caps.Network = hostcap.Feature{Indeterminate: true, Missing: []string{"conntrack dump: operation not permitted"}}
+	limited.app.SetCapabilities(caps)
+	samples["View.capabilities"] = limited.app.Snapshot()
 	for _, s := range view.Slots {
 		samples["SlotView."+string(s.ID)] = s
 	}

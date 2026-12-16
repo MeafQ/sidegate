@@ -1010,6 +1010,11 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 			}
 			continue
 		}
+		// The up flag read above is enough to close and delete a stale
+		// owned link, even on a host that no longer has wg.
+		if _, wanted := want.links[name]; !wanted {
+			continue
+		}
 		l, err := k.readLink(ctx, name)
 		if err != nil {
 			return err

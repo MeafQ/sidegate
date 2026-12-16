@@ -977,20 +977,10 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		})
 		reply(true)
 	case "setCapabilities":
-		var dto CapabilitiesDTO
+		var caps hostcap.Report
 		encoded, _ := json.Marshal(in)
-		json.Unmarshal(encoded, &dto)
-		h.paused(func(app *App) {
-			caps := hostcap.AllSupported()
-			caps.Kernel = dto.Kernel
-			caps.IPTablesBackend = dto.IPTablesBackend
-			caps.Network = hostcap.Feature{Supported: dto.Network.Supported, Missing: slices.Clone(dto.Network.Missing)}
-			caps.VPNClient = hostcap.Feature{Supported: dto.VPNClient.Supported, Missing: slices.Clone(dto.VPNClient.Missing)}
-			caps.Gateway = hostcap.Feature{Supported: dto.Gateway.Supported, Missing: slices.Clone(dto.Gateway.Missing)}
-			caps.IPv6NAT = dto.IPv6NAT
-			app.SetCapabilities(caps)
-			app.control.publish(time.Now())
-		})
+		json.Unmarshal(encoded, &caps)
+		h.paused(func(app *App) { app.SetCapabilities(caps) })
 		reply(true)
 	case "reference":
 		h.paused(func(app *App) {

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"sidegate/internal/domain"
@@ -759,6 +760,46 @@ func TestPutGatewayOnAFailedUnitsReadRefuses(t *testing.T) {
 	if g := gatewayAnswered(t, "on again", r.write(http.MethodPut, "api/slots/gateway", "k2", creates, onBody)); !g.Enabled || g.OSStatus != osMissing && g.OSStatus != osRestartRequired {
 		t.Errorf("on once systemd answers: %+v", g)
 	}
+}
+
+func TestHostWatcherPollsOnlyWhileEnabled(t *testing.T) {
+	fake := &fakeSystemctl{}
+	dropIn := newDropIn(t, fake)
+	placeDropIn(t, dropIn)
+	synctest.Test(t, func(t *testing.T) {
+		app := &App{dropIn: dropIn, hostNudge: make(chan struct{}, 1)}
+		app.view.Store(&View{})
+		reads := make(chan hostInspection, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go app.watchHost(ctx, reads)
+		synctest.Wait()
+		if onDisk(dropIn) || !slices.Contains(fake.calls, reload) || len(reads) != 1 {
+			t.Fatalf("startup cleanup: %v", fake.calls)
+		}
+		quiet := func() {
+			t.Helper()
+			fake.calls = nil
+			time.Sleep(2 * hostInspectEvery)
+			synctest.Wait()
+			if len(fake.calls) != 0 {
+				t.Fatalf("polled while off: %v", fake.calls)
+			}
+		}
+		quiet()
+		app.view.Store(&View{Slots: []SlotView{{ID: hostSlotID}}})
+		app.nudgeHost()
+		synctest.Wait()
+		time.Sleep(hostInspectEvery)
+		synctest.Wait()
+		if !slices.Equal(fake.calls, []string{showUnits, showUnits}) {
+			t.Fatalf("enabled: %v", fake.calls)
+		}
+		app.view.Store(&View{})
+		app.nudgeHost()
+		synctest.Wait()
+		quiet()
+	})
 }
 
 // A host read that fails on systemd hands watchHost's controller nothing, so the view keeps the apps and

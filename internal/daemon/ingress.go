@@ -31,31 +31,34 @@ type HostView struct {
 
 // FeatureCapabilityDTO reports whether one connection kind's host prerequisites are available.
 type FeatureCapabilityDTO struct {
-	Supported bool     `json:"supported"`
-	Missing   []string `json:"missing,omitempty"`
+	Supported     bool     `json:"supported"`
+	Indeterminate bool     `json:"indeterminate,omitempty"`
+	Missing       []string `json:"missing,omitempty"`
 }
 
 // CapabilitiesDTO reports the console's probed kernel and netfilter support per connection kind.
 type CapabilitiesDTO struct {
 	Kernel          string               `json:"kernel,omitempty"`
 	IPTablesBackend string               `json:"iptablesBackend,omitempty"`
+	Base            FeatureCapabilityDTO `json:"base"`
+	PolicyRouting   FeatureCapabilityDTO `json:"policyRouting"`
 	Network         FeatureCapabilityDTO `json:"network"`
 	VPNClient       FeatureCapabilityDTO `json:"vpnClient"`
 	Gateway         FeatureCapabilityDTO `json:"gateway"`
-	IPv6NAT         bool                 `json:"ipv6Nat"`
 }
 
 func capabilitiesDTO(r hostcap.Report) CapabilitiesDTO {
 	feature := func(f hostcap.Feature) FeatureCapabilityDTO {
-		return FeatureCapabilityDTO{Supported: f.Supported, Missing: slices.Clone(f.Missing)}
+		return FeatureCapabilityDTO{Supported: f.Supported, Indeterminate: f.Indeterminate, Missing: slices.Clone(f.Missing)}
 	}
 	return CapabilitiesDTO{
 		Kernel:          r.Kernel,
 		IPTablesBackend: r.IPTablesBackend,
+		Base:            feature(r.Base),
+		PolicyRouting:   feature(r.PolicyRouting),
 		Network:         feature(r.Network),
 		VPNClient:       feature(r.VPNClient),
 		Gateway:         feature(r.Gateway),
-		IPv6NAT:         r.IPv6NAT,
 	}
 }
 

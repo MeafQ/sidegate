@@ -112,6 +112,7 @@ type App struct {
 	dropIn        hostDropIn    // unifi-core's drop-in for the OS tier, and what reads how it stands.
 	hostWrite     sync.Mutex    // Held by a gateway write from its install to its settle, and by watchHost's read.
 	hostNudge     chan struct{} // Asks watchHost to read again now.
+	probeHost     func(context.Context) hostcap.Report
 	// corePID is the core unit's MainPID as the runtime last reported it, 0 when none runs, which api/resources samples.
 	corePID   atomic.Int64
 	resources *resources
@@ -387,16 +388,19 @@ func (a *App) SetBuild(build Build, installer Installer) {
 	a.updates.selected = a.updateChannel
 }
 
-// SetCapabilities records the console's probed kernel and netfilter capabilities. Call before Run,
-// or from a paused test harness before publishing.
+// SetCapabilityProber schedules one probe at startup. Saved slots stay in
+// the plan until a prerequisite is confirmed missing. Call before Run.
+func (a *App) SetCapabilityProber(probe func(context.Context) hostcap.Report) {
+	a.probeHost = probe
+	a.SetCapabilities(hostcap.Pending())
+}
+
+// SetCapabilities publishes the report and the affected slots together. Call
+// before Run, on the controller loop, or while a test has paused that loop.
 func (a *App) SetCapabilities(caps hostcap.Report) {
 	copy := caps.Clone()
 	a.control.capabilities.Store(&copy)
-	if prev := a.view.Load(); prev != nil {
-		next := *prev
-		next.Host.Capabilities = capabilitiesDTO(copy)
-		a.view.Store(&next)
-	}
+	a.control.publish(a.control.now())
 }
 
 // Snapshot returns the latest published view, which the controller replaced after its
@@ -743,6 +747,15 @@ func (c *controller) due(source domain.Source, fs catalogue.FetchState) time.Tim
 
 func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshes <-chan catalogue.Refresh, reads <-chan listResult,
 	frames <-chan signalFrame, reports <-chan gateway.Report) error {
+	var probed chan hostcap.Report
+	if probe := c.app.probeHost; probe != nil {
+		probed = make(chan hostcap.Report, 1)
+		probeCtx, cancel := context.WithCancel(ctx)
+		var probing sync.WaitGroup
+		probing.Go(func() { probed <- probe(probeCtx) })
+		defer probing.Wait()
+		defer cancel()
+	}
 	tick := time.NewTicker(evaluateEvery)
 	defer tick.Stop()
 	if err := c.settle(ctx); err != nil {
@@ -768,6 +781,8 @@ func (c *controller) run(ctx context.Context, commands <-chan envelope, refreshe
 			answers = f.Answers
 		case r := <-reports:
 			err = c.applyReport(ctx, r)
+		case caps := <-probed:
+			c.app.SetCapabilities(caps)
 		case lans := <-c.lanReads:
 			c.updateLAN(lans)
 		case seen := <-c.hostReads:
@@ -1275,7 +1290,7 @@ func (c *controller) desired() (gateway.Plan, error) {
 	}
 	var targets []gateway.SlotTarget
 	var removals []domain.Slot
-	host, _ := c.gateway()
+	var scope domain.HostScope
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		row := c.state.slots[id]
 		if row.Deleting {
@@ -1284,6 +1299,9 @@ func (c *controller) desired() (gateway.Plan, error) {
 		}
 		if c.planError(row) != "" {
 			continue
+		}
+		if row.isHost() {
+			scope = row.Scope
 		}
 		operation := c.state.operationOf(row, c.world.routes)
 		target := gateway.SlotTarget{
@@ -1323,7 +1341,22 @@ func (c *controller) desired() (gateway.Plan, error) {
 	}
 	c.matcher.forget()
 	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
-	return plan.WithPasted(pasted).WithHost(host.Scope), err
+	return plan.WithPasted(pasted).WithHost(scope), err
+}
+
+// capability names the prerequisites shared by planning and write admission.
+func (c *controller) capability(kind domain.IngressKind) (string, hostcap.Feature) {
+	caps := c.hostCapabilities()
+	switch kind {
+	case domain.IngressSmartDNS:
+		return "Network connections", caps.Network
+	case domain.IngressVPNClient:
+		return "VPN Client connections", caps.VPNClient
+	case domain.IngressGateway:
+		return "the UniFi OS exit", caps.Gateway
+	default:
+		return "", hostcap.Feature{Supported: true}
+	}
 }
 
 // A saved listener can occupy a newly reserved port or collide with
@@ -1331,6 +1364,9 @@ func (c *controller) desired() (gateway.Plan, error) {
 // bridge. Keep both editable without invalidating the whole plan.
 func (c *controller) planError(row slotRow) string {
 	a := row.Slot.Allocation
+	if _, f := c.capability(a.Ingress.Kind); f.ConfirmedUnsupported() {
+		return gateway.ErrorCodeUnsupported
+	}
 	if !a.IsListener() {
 		return ""
 	}

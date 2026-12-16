@@ -113,11 +113,14 @@ func probeDestroy4(fd diagSocket) error {
 // ProbeTCPDestroy reports whether an IPv4 close can be attempted. Check
 // dispatch once, independently of any real socket or activity sample.
 func (d *Diag) ProbeTCPDestroy() bool {
-	if d.blocked(tcpDump4) != nil || d.blocked(tcpDestroy4) != nil {
+	allowed := func() bool {
+		return d.blocked(tcpDump4) == nil && d.blocked(tcpDestroy4) == nil && d.blocked(socketMarks) == nil
+	}
+	if !allowed() {
 		return false
 	}
 	d.probe.Do(func() {
-		if d.Capabilities().TCPDestroy4 != Unknown || d.blocked(tcpDump4) != nil {
+		if d.Capabilities().TCPDestroy4 != Unknown || !allowed() {
 			return
 		}
 		fd, err := d.open()
@@ -130,7 +133,7 @@ func (d *Diag) ProbeTCPDestroy() bool {
 			d.record(tcpDestroy4, err)
 		}
 	})
-	return d.blocked(tcpDump4) == nil && d.blocked(tcpDestroy4) == nil
+	return allowed()
 }
 
 // CloseFlows resets the core's IPv4 sockets with the slot's mark. A download

@@ -25,7 +25,7 @@
       "kind": "up",
       "server": "a"
     },
-    "networkId": null,
+    "networkId": "net-serving",
     "networkEstablished": true,
     "errorCode": null
   },

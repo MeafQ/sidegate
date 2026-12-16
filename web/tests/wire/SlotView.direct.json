@@ -18,7 +18,7 @@
     "applied": {
       "kind": "direct"
     },
-    "networkId": null,
+    "networkId": "net-direct",
     "networkEstablished": true,
     "errorCode": null
   },

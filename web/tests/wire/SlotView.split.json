@@ -20,7 +20,7 @@
       "kind": "up",
       "server": "a"
     },
-    "networkId": null,
+    "networkId": "net-split",
     "networkEstablished": true,
     "errorCode": null
   },

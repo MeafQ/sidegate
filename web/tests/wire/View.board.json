@@ -23,7 +23,7 @@
           "kind": "down",
           "reason": "unselected"
         },
-        "networkId": null,
+        "networkId": "net-all",
         "networkEstablished": false,
         "errorCode": null
       },
@@ -66,7 +66,7 @@
           "kind": "down",
           "reason": "unselected"
         },
-        "networkId": null,
+        "networkId": "net-assigned",
         "networkEstablished": false,
         "errorCode": null
       },
@@ -145,7 +145,7 @@
           "kind": "down",
           "reason": "unselected"
         },
-        "networkId": null,
+        "networkId": "net-dead",
         "networkEstablished": false,
         "errorCode": null
       },
@@ -184,7 +184,7 @@
         "applied": {
           "kind": "direct"
         },
-        "networkId": null,
+        "networkId": "net-direct",
         "networkEstablished": true,
         "errorCode": null
       },
@@ -264,7 +264,7 @@
           "kind": "up",
           "server": "a"
         },
-        "networkId": null,
+        "networkId": "net-serving",
         "networkEstablished": true,
         "errorCode": null
       },
@@ -305,7 +305,7 @@
           "kind": "down",
           "reason": "unselected"
         },
-        "networkId": null,
+        "networkId": "net-source",
         "networkEstablished": false,
         "errorCode": null
       },
@@ -348,7 +348,7 @@
           "kind": "up",
           "server": "a"
         },
-        "networkId": null,
+        "networkId": "net-split",
         "networkEstablished": true,
         "errorCode": null
       },
@@ -444,6 +444,12 @@
       }
     ],
     "capabilities": {
+      "base": {
+        "supported": true
+      },
+      "policyRouting": {
+        "supported": true
+      },
       "network": {
         "supported": true
       },
@@ -452,8 +458,7 @@
       },
       "gateway": {
         "supported": true
-      },
-      "ipv6Nat": true
+      }
     }
   },
   "sources": [
@@ -879,5 +884,5 @@
   "unifi": {
     "acceptedAt": "2026-11-04T12:00:00Z"
   },
-  "unifiTrouble": "noKey"
+  "unifiTrouble": null
 }

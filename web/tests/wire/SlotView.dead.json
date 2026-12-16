@@ -20,7 +20,7 @@
       "kind": "down",
       "reason": "unselected"
     },
-    "networkId": null,
+    "networkId": "net-dead",
     "networkEstablished": false,
     "errorCode": null
   },

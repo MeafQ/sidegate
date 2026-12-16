@@ -1,36 +1,38 @@
+// Package hostcap checks the tools and kernel operations Sidegate uses.
 package hostcap
 
 import (
 	"context"
-	"fmt"
-	"os"
+	"errors"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"sidegate/internal/netdiag"
 )
 
-const probeCommandTimeout = 5 * time.Second
-
-// Feature reports whether one connection kind or host prerequisite is supported.
+// Feature separates a rejected prerequisite from a probe that could not run.
+// Missing lists confirmed gaps, or the reasons an indeterminate probe failed.
 type Feature struct {
-	Supported bool     `json:"supported"`
-	Missing   []string `json:"missing,omitempty"`
+	Supported     bool     `json:"supported"`
+	Indeterminate bool     `json:"indeterminate,omitempty"`
+	Missing       []string `json:"missing,omitempty"`
 }
 
-// Equal reports whether f and other carry the same verdict and missing list.
+func (f Feature) ConfirmedUnsupported() bool { return !f.Supported && !f.Indeterminate }
+
 func (f Feature) Equal(other Feature) bool {
-	return f.Supported == other.Supported && slices.Equal(f.Missing, other.Missing)
+	return f.Supported == other.Supported && f.Indeterminate == other.Indeterminate && slices.Equal(f.Missing, other.Missing)
 }
 
 func (f Feature) clone() Feature {
-	return Feature{Supported: f.Supported, Missing: slices.Clone(f.Missing)}
+	f.Missing = slices.Clone(f.Missing)
+	return f
 }
 
-// Report is a read-only snapshot of the console's kernel, netfilter, and tool capabilities.
+// Report describes the console's shared prerequisites and each optional connection kind.
 type Report struct {
 	Kernel          string  `json:"kernel"`
 	IPTablesBackend string  `json:"iptablesBackend,omitempty"`
@@ -39,410 +41,276 @@ type Report struct {
 	Network         Feature `json:"network"`
 	VPNClient       Feature `json:"vpnClient"`
 	Gateway         Feature `json:"gateway"`
-	IPv6NAT         bool    `json:"ipv6Nat"`
 }
 
-// AllSupported returns a Report with every feature available. Tests and non-Linux
-// daemon runs use this as their default unless overridden.
 func AllSupported() Report {
-	return Report{
-		Base:          Feature{Supported: true},
-		PolicyRouting: Feature{Supported: true},
-		Network:       Feature{Supported: true},
-		VPNClient:     Feature{Supported: true},
-		Gateway:       Feature{Supported: true},
-		IPv6NAT:       true,
-	}
+	return uniform(Feature{Supported: true})
 }
 
-// Clone returns a deep copy of r.
+func Pending() Report {
+	return uniform(Feature{Indeterminate: true})
+}
+
+func uniform(f Feature) Report {
+	return Report{Base: f, PolicyRouting: f, Network: f, VPNClient: f, Gateway: f}
+}
+
 func (r Report) Clone() Report {
-	return Report{
-		Kernel:          r.Kernel,
-		IPTablesBackend: r.IPTablesBackend,
-		Base:            r.Base.clone(),
-		PolicyRouting:   r.PolicyRouting.clone(),
-		Network:         r.Network.clone(),
-		VPNClient:       r.VPNClient.clone(),
-		Gateway:         r.Gateway.clone(),
-		IPv6NAT:         r.IPv6NAT,
-	}
-}
-
-// Equal reports whether r and other are identical.
-func (r Report) Equal(other Report) bool {
-	return r.Kernel == other.Kernel &&
-		r.IPTablesBackend == other.IPTablesBackend &&
-		r.Base.Equal(other.Base) &&
-		r.PolicyRouting.Equal(other.PolicyRouting) &&
-		r.Network.Equal(other.Network) &&
-		r.VPNClient.Equal(other.VPNClient) &&
-		r.Gateway.Equal(other.Gateway) &&
-		r.IPv6NAT == other.IPv6NAT
-}
-
-// Env abstracts the read-only host queries ProbeWith uses. Zero fields fall back to
-// the live host.
-type Env struct {
-	Proc          string
-	Sys           string
-	Exists        func(path string) bool
-	LookPath      func(name string) error
-	Run           func(ctx context.Context, name string, args ...string) (string, error)
-	Read          func(path string) ([]byte, error)
-	DumpConntrack func() error
-}
-
-// Probe inspects the live host without changing kernel or filesystem state.
-func Probe(ctx context.Context) Report {
-	return ProbeWith(ctx, Env{})
-}
-
-// ProbeWith inspects a host through env. Any nil callback defaults to the live host.
-func ProbeWith(ctx context.Context, env Env) Report {
-	p := newProber(env)
-	return p.probe(ctx)
-}
-
-func runTool(ctx context.Context, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeCommandTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	if err != nil {
-		return string(out), fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return string(out), nil
-}
-
-type prober struct {
-	env     Env
-	proc    map[string]map[string]bool
-	modules map[string]bool
-	tables  map[string]bool
-	backend string
-}
-
-func newProber(env Env) *prober {
-	if env.Proc == "" {
-		env.Proc = "/proc"
-	}
-	if env.Sys == "" {
-		env.Sys = "/sys"
-	}
-	if env.Exists == nil {
-		env.Exists = func(path string) bool { _, err := os.Stat(path); return err == nil }
-	}
-	if env.LookPath == nil {
-		env.LookPath = func(name string) error { _, err := exec.LookPath(name); return err }
-	}
-	if env.Run == nil {
-		env.Run = runTool
-	}
-	if env.Read == nil {
-		env.Read = os.ReadFile
-	}
-	if env.DumpConntrack == nil {
-		env.DumpConntrack = func() error {
-			_, err := netdiag.DumpConntrack(netdiag.AFInet)
-			return err
-		}
-	}
-	return &prober{
-		env:     env,
-		proc:    map[string]map[string]bool{},
-		modules: map[string]bool{},
-		tables:  map[string]bool{},
-	}
-}
-
-var iptablesTools = []string{
-	"iptables", "iptables-save", "iptables-restore",
-	"ip6tables", "ip6tables-save", "ip6tables-restore",
-}
-
-type tableSpec struct {
-	tool      string // "iptables" or "ip6tables"
-	table     string // "filter", "raw", "mangle", "nat"
-	legacyMod string // e.g. "iptable_raw", "ip6table_nat"
-}
-
-type extSpec struct {
-	procFile  string   // under /proc/net
-	procName  string   // name as printed in /proc/net/<procFile>
-	canonical string   // reported in Missing if unavailable
-	mods      []string // legacy / x_tables module names
-	nftMods   []string // native nf_tables module equivalents (accepted only on nf_tables)
-}
-
-var (
-	tblFilter4 = tableSpec{"iptables", "filter", "iptable_filter"}
-	tblFilter6 = tableSpec{"ip6tables", "filter", "ip6table_filter"}
-	tblRaw4    = tableSpec{"iptables", "raw", "iptable_raw"}
-	tblMangle4 = tableSpec{"iptables", "mangle", "iptable_mangle"}
-	tblNat4    = tableSpec{"iptables", "nat", "iptable_nat"}
-	tblNat6    = tableSpec{"ip6tables", "nat", "ip6table_nat"}
-
-	extReject4   = extSpec{"ip_tables_targets", "REJECT", "ipt_REJECT", []string{"ipt_REJECT"}, []string{"nft_reject_inet", "nft_reject_ipv4"}}
-	extReject6   = extSpec{"ip6_tables_targets", "REJECT", "ip6t_REJECT", []string{"ip6t_REJECT"}, []string{"nft_reject_inet", "nft_reject_ipv6"}}
-	extMark      = extSpec{"ip_tables_matches", "mark", "xt_mark", []string{"xt_mark"}, nil}
-	extAddrtype  = extSpec{"ip_tables_matches", "addrtype", "xt_addrtype", []string{"xt_addrtype"}, nil}
-	extCT        = extSpec{"ip_tables_targets", "CT", "xt_CT", []string{"xt_CT"}, nil}
-	extTPROXY    = extSpec{"ip_tables_targets", "TPROXY", "xt_TPROXY", []string{"xt_TPROXY"}, []string{"nft_tproxy"}}
-	extREDIRECT  = extSpec{"ip_tables_targets", "REDIRECT", "xt_REDIRECT", []string{"xt_REDIRECT", "ipt_REDIRECT"}, []string{"nft_redir"}}
-	extCONNMARK  = extSpec{"ip_tables_targets", "CONNMARK", "xt_connmark", []string{"xt_connmark"}, nil}
-	extConnmarkM = extSpec{"ip_tables_matches", "connmark", "xt_connmark", []string{"xt_connmark"}, nil}
-	extOwner     = extSpec{"ip_tables_matches", "owner", "xt_owner", []string{"xt_owner"}, nil}
-	extConntrack = extSpec{"ip_tables_matches", "conntrack", "xt_conntrack", []string{"xt_conntrack"}, []string{"nft_ct"}}
-	extMultiport = extSpec{"ip_tables_matches", "multiport", "xt_multiport", []string{"xt_multiport"}, nil}
-	extIPRange   = extSpec{"ip_tables_matches", "iprange", "xt_iprange", []string{"xt_iprange"}, nil}
-	extSet       = extSpec{"ip_tables_matches", "set", "xt_set", []string{"xt_set"}, nil}
-)
-
-func (p *prober) probe(ctx context.Context) Report {
-	var r Report
-	if out, err := p.env.Run(ctx, "uname", "-r"); err == nil {
-		r.Kernel = strings.TrimSpace(out)
-	}
-
-	// Policy routing (ip + CONFIG_IP_MULTIPLE_TABLES).
-	var policyMissing []string
-	if p.env.LookPath("ip") != nil {
-		addMissing(&policyMissing, "ip")
-	} else if _, err := p.env.Run(ctx, "ip", "rule", "list"); err != nil {
-		addMissing(&policyMissing, "ip rule")
-	}
-	r.PolicyRouting = makeFeature(policyMissing)
-
-	// Check iptables / ip6tables tool presence first.
-	var missingTools []string
-	for _, tool := range iptablesTools {
-		if p.env.LookPath(tool) != nil {
-			addMissing(&missingTools, tool)
-		}
-	}
-	if len(missingTools) > 0 {
-		r.Base = makeFeature(missingTools)
-		r.Network = makeFeature(p.missingWithTools(missingTools, policyMissing, "ipset"))
-		r.VPNClient = makeFeature(p.missingWithTools(missingTools, policyMissing, "wg"))
-		r.Gateway = makeFeature(p.missingWithTools(missingTools, policyMissing))
-		return r
-	}
-
-	p.backend = p.detectBackend(ctx)
-	r.IPTablesBackend = p.backend
-	p.loadProc()
-
-	// Base netfilter: required for Xray's markGuard (Proxy, Port forward, and every other kind).
-	var baseMissing []string
-	for _, tbl := range []tableSpec{tblFilter4, tblFilter6} {
-		if !p.hasTable(ctx, tbl) {
-			addMissing(&baseMissing, tbl.legacyMod)
-		}
-	}
-	for _, ext := range []extSpec{extReject4, extReject6, extMark, extAddrtype} {
-		if !p.hasExt(ctx, ext) {
-			addMissing(&baseMissing, ext.canonical)
-		}
-	}
-	r.Base = makeFeature(baseMissing)
-
-	// Network routing: FakeIP DNS + ipset + transparent TCP/UDP relay + scoped conntrack cleanup.
-	netMissing := inheritMissing(baseMissing, policyMissing)
-	if p.env.LookPath("ipset") != nil {
-		addMissing(&netMissing, "ipset")
-	}
-	for _, tbl := range []tableSpec{tblRaw4, tblMangle4, tblNat4} {
-		if !p.hasTable(ctx, tbl) {
-			addMissing(&netMissing, tbl.legacyMod)
-		}
-	}
-	for _, ext := range []extSpec{extCT, extTPROXY, extREDIRECT, extConntrack, extIPRange, extSet} {
-		if !p.hasExt(ctx, ext) {
-			addMissing(&netMissing, ext.canonical)
-		}
-	}
-	if !p.hasModule(ctx, "ip_set_hash_net") {
-		addMissing(&netMissing, "ip_set_hash_net")
-	}
-	if !p.hasConntrackNetlink(ctx) {
-		addMissing(&netMissing, "nf_conntrack_netlink")
-	}
-	r.Network = makeFeature(netMissing)
-	r.IPv6NAT = p.hasTable(ctx, tblNat6)
-
-	// VPN Client: kernel WireGuard links + TPROXY + coreGuard owner/multiport.
-	vpnMissing := inheritMissing(baseMissing, policyMissing)
-	if p.env.LookPath("wg") != nil {
-		addMissing(&vpnMissing, "wg")
-	}
-	if !p.hasModule(ctx, "wireguard") {
-		addMissing(&vpnMissing, "wireguard")
-	}
-	for _, tbl := range []tableSpec{tblRaw4, tblMangle4} {
-		if !p.hasTable(ctx, tbl) {
-			addMissing(&vpnMissing, tbl.legacyMod)
-		}
-	}
-	for _, ext := range []extSpec{extCT, extTPROXY, extOwner, extMultiport} {
-		if !p.hasExt(ctx, ext) {
-			addMissing(&vpnMissing, ext.canonical)
-		}
-	}
-	r.VPNClient = makeFeature(vpnMissing)
-
-	// UniFi OS (Gateway services exit): TPROXY + owner/connmark/conntrack/multiport.
-	gwMissing := inheritMissing(baseMissing, policyMissing)
-	for _, tbl := range []tableSpec{tblRaw4, tblMangle4} {
-		if !p.hasTable(ctx, tbl) {
-			addMissing(&gwMissing, tbl.legacyMod)
-		}
-	}
-	for _, ext := range []extSpec{extCT, extTPROXY, extCONNMARK, extConnmarkM, extOwner, extConntrack, extMultiport} {
-		if !p.hasExt(ctx, ext) {
-			addMissing(&gwMissing, ext.canonical)
-		}
-	}
-	r.Gateway = makeFeature(gwMissing)
-
+	r.Base, r.PolicyRouting = r.Base.clone(), r.PolicyRouting.clone()
+	r.Network, r.VPNClient, r.Gateway = r.Network.clone(), r.VPNClient.clone(), r.Gateway.clone()
 	return r
 }
 
-func (p *prober) missingWithTools(baseTools, policyMissing []string, extraTools ...string) []string {
-	out := inheritMissing(baseTools, policyMissing)
-	for _, tool := range extraTools {
-		if p.env.LookPath(tool) != nil {
-			addMissing(&out, tool)
-		}
-	}
-	return out
+func (r Report) Equal(other Report) bool {
+	return r.Kernel == other.Kernel && r.IPTablesBackend == other.IPTablesBackend &&
+		r.Base.Equal(other.Base) && r.PolicyRouting.Equal(other.PolicyRouting) &&
+		r.Network.Equal(other.Network) && r.VPNClient.Equal(other.VPNClient) && r.Gateway.Equal(other.Gateway)
 }
 
-func (p *prober) detectBackend(ctx context.Context) string {
-	out, err := p.env.Run(ctx, "iptables", "--version")
-	if err != nil {
-		return ""
-	}
-	switch {
-	case strings.Contains(out, "(nf_tables)"):
-		return "nf_tables"
-	case strings.Contains(out, "(legacy)"):
-		return "legacy"
-	default:
-		return ""
-	}
+// Env supplies all host interaction. Only unshare runs mutating commands.
+type Env struct {
+	LookPath      func(name string) error
+	Run           func(ctx context.Context, name string, args ...string) (string, error)
+	DumpConntrack func() error
 }
 
-func (p *prober) loadProc() {
-	for _, name := range []string{
-		"ip_tables_names", "ip_tables_targets", "ip_tables_matches",
-		"ip6_tables_names", "ip6_tables_targets", "ip6_tables_matches",
-	} {
-		raw, err := p.env.Read(filepath.Join(p.env.Proc, "net", name))
-		if err != nil {
+func Probe(ctx context.Context) Report {
+	return ProbeWith(ctx, Env{
+		LookPath: func(name string) error { _, err := exec.LookPath(name); return err },
+		Run:      runTool,
+		DumpConntrack: func() error {
+			_, err := netdiag.DumpConntrack(netdiag.AFInet)
+			return err
+		},
+	})
+}
+
+func runTool(ctx context.Context, name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && len(exit.Stderr) > 0 {
+		return "", errors.New(strings.TrimSpace(string(exit.Stderr)))
+	}
+	return string(out), err
+}
+
+func missing(name string) Feature { return Feature{Missing: []string{name}} }
+
+func unknown(reason string) Feature {
+	return Feature{Indeterminate: true, Missing: []string{reason}}
+}
+
+// One confirmed gap is decisive even if another check couldn't run. Keep
+// probe diagnostics out of the list of missing prerequisites in that case.
+func requires(parts ...Feature) Feature {
+	var gaps, failures []string
+	confirmed, uncertain := false, false
+	for _, p := range parts {
+		if p.Supported {
 			continue
 		}
-		set := map[string]bool{}
-		for f := range strings.FieldsSeq(string(raw)) {
-			set[f] = true
-		}
-		p.proc[name] = set
-	}
-}
-
-func (p *prober) hasModule(ctx context.Context, mod string) bool {
-	if ok, seen := p.modules[mod]; seen {
-		return ok
-	}
-	ok := p.env.Exists(filepath.Join(p.env.Sys, "module", mod))
-	if !ok {
-		_, err := p.env.Run(ctx, "modinfo", mod)
-		ok = err == nil
-	}
-	p.modules[mod] = ok
-	return ok
-}
-
-func (p *prober) hasTable(ctx context.Context, tbl tableSpec) bool {
-	key := tbl.tool + ":" + tbl.table
-	if ok, seen := p.tables[key]; seen {
-		return ok
-	}
-	procFile := "ip_tables_names"
-	if tbl.tool == "ip6tables" {
-		procFile = "ip6_tables_names"
-	}
-	ok := p.proc[procFile][tbl.table] || p.hasModule(ctx, tbl.legacyMod)
-	if !ok && p.backend == "nf_tables" {
-		if tbl.table == "nat" {
-			ok = p.hasModule(ctx, "nft_chain_nat")
+		list := &gaps
+		if p.Indeterminate {
+			list = &failures
+			uncertain = true
 		} else {
-			ok = p.hasModule(ctx, "nf_tables") || p.saveHasTable(ctx, tbl.tool, tbl.table)
+			confirmed = true
 		}
-	}
-	p.tables[key] = ok
-	return ok
-}
-
-func (p *prober) saveHasTable(ctx context.Context, tool, table string) bool {
-	out, err := p.env.Run(ctx, tool+"-save", "-t", table)
-	if err != nil {
-		return false
-	}
-	want := "*" + table
-	for line := range strings.Lines(out) {
-		if strings.TrimSpace(line) == want {
-			return true
-		}
-	}
-	return false
-}
-
-func (p *prober) hasExt(ctx context.Context, ext extSpec) bool {
-	if p.proc[ext.procFile][ext.procName] {
-		return true
-	}
-	for _, mod := range ext.mods {
-		if p.hasModule(ctx, mod) {
-			return true
-		}
-	}
-	if p.backend == "nf_tables" {
-		for _, mod := range ext.nftMods {
-			if p.hasModule(ctx, mod) {
-				return true
+		for _, name := range p.Missing {
+			if !slices.Contains(*list, name) {
+				*list = append(*list, name)
 			}
 		}
 	}
-	return false
-}
-
-func (p *prober) hasConntrackNetlink(ctx context.Context) bool {
-	if p.hasModule(ctx, "nf_conntrack_netlink") {
-		return true
+	if confirmed {
+		return Feature{Missing: gaps}
 	}
-	// Monolithic kernels with CONFIG_NF_CT_NETLINK=y may expose neither /sys/module nor modinfo.
-	return p.env.DumpConntrack() == nil
+	return Feature{Supported: !uncertain, Indeterminate: uncertain, Missing: failures}
 }
 
-func inheritMissing(groups ...[]string) []string {
-	var out []string
-	for _, g := range groups {
-		for _, item := range g {
-			addMissing(&out, item)
+func ProbeWith(ctx context.Context, env Env) Report {
+	var r Report
+	if out, err := env.Run(ctx, "uname", "-r"); err == nil {
+		r.Kernel = strings.TrimSpace(out)
+	}
+	if out, err := env.Run(ctx, "iptables", "--version"); err == nil {
+		switch {
+		case strings.Contains(out, "(nf_tables)"):
+			r.IPTablesBackend = "nf_tables"
+		case strings.Contains(out, "(legacy)"):
+			r.IPTablesBackend = "legacy"
 		}
 	}
-	return out
-}
-
-func addMissing(dst *[]string, item string) {
-	if !slices.Contains(*dst, item) {
-		*dst = append(*dst, item)
-	}
-}
-
-func makeFeature(missing []string) Feature {
-	if len(missing) == 0 {
+	r.PolicyRouting = env.policyRouting(ctx)
+	check := env.scratch(ctx)
+	tool := func(name string) Feature {
+		if env.LookPath(name) != nil {
+			return missing(name)
+		}
 		return Feature{Supported: true}
 	}
-	return Feature{Supported: false, Missing: missing}
+	r.Base = requires(tool("iptables"), tool("iptables-save"), tool("iptables-restore"),
+		tool("ip6tables"), tool("ip6tables-save"), tool("ip6tables-restore"))
+	if r.Base.Supported {
+		r.Base = requires(check("filter4", "iptables filter/mark/addrtype/REJECT"),
+			check("filter6", "ip6tables filter/mark/addrtype/REJECT"))
+	}
+	// A missing restore binary would make every rule look rejected.
+	if r.Base.ConfirmedUnsupported() || r.PolicyRouting.ConfirmedUnsupported() {
+		shared := requires(r.Base, r.PolicyRouting)
+		r.Network = requires(shared, tool("ipset"))
+		r.VPNClient = requires(shared, tool("wg"))
+		r.Gateway = shared
+		return r
+	}
+
+	shared := requires(r.Base, r.PolicyRouting, check("raw_ct", "xt_CT"), check("mangle_tproxy", "xt_TPROXY"))
+	set := tool("ipset")
+	if set.Supported {
+		set = check("ipset_hash_net", "ip_set_hash_net")
+		if set.Supported {
+			set = check("xt_set", "xt_set")
+		}
+	}
+	r.Network = requires(shared, check("nat_redirect", "xt_REDIRECT"), check("iprange", "xt_iprange"),
+		set, conntrack(env.DumpConntrack()))
+	control := requires(shared, check("owner4", "xt_owner"), check("multiport", "xt_multiport"))
+	r.VPNClient = requires(control, tool("wg"), check("wireguard", "wireguard"))
+	r.Gateway = requires(control, check("owner6", "xt_owner"), check("connmark", "xt_connmark"))
+	return r
 }
+
+func (env Env) policyRouting(ctx context.Context) Feature {
+	if env.LookPath("ip") != nil {
+		return missing("ip")
+	}
+	_, err := env.Run(ctx, "ip", "-N", "rule", "show")
+	switch {
+	case err == nil:
+		return Feature{Supported: true}
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled), errors.Is(err, syscall.ETIMEDOUT):
+		return unknown("ip -N rule show: " + err.Error())
+	default:
+		return missing("ip -N rule")
+	}
+}
+
+func conntrack(err error) Feature {
+	switch {
+	case err == nil:
+		return Feature{Supported: true}
+	case errors.Is(err, syscall.EPROTONOSUPPORT), errors.Is(err, syscall.ENOENT),
+		errors.Is(err, syscall.EAFNOSUPPORT), errors.Is(err, syscall.EOPNOTSUPP), errors.Is(err, netdiag.ErrUnsupported):
+		return missing("nf_conntrack_netlink")
+	default:
+		return unknown("conntrack dump: " + err.Error())
+	}
+}
+
+// A failed namespace launch, timeout or missing result says nothing about
+// whether the kernel would accept the operation.
+func (env Env) scratch(ctx context.Context) func(id, name string) Feature {
+	if env.LookPath("unshare") != nil {
+		return func(string, string) Feature { return unknown("unshare not found") }
+	}
+	out, err := env.Run(ctx, "unshare", "-n", "sh", "-c", scratchScript)
+	results := make(map[string]string)
+	for line := range strings.Lines(out) {
+		status, id, _ := strings.Cut(strings.TrimSpace(line), " ")
+		results[id] = status
+	}
+	return func(id, name string) Feature {
+		if err != nil {
+			return unknown("unshare -n: " + err.Error())
+		}
+		switch results[id] {
+		case "OK":
+			return Feature{Supported: true}
+		case "FAIL":
+			return missing(name)
+		default:
+			return unknown("unshare -n: no result for " + id)
+		}
+	}
+}
+
+// Commit each payload on its actual hook in one disposable network namespace.
+// No packet crosses the chains. Only xt_set depends on a preceding operation.
+const scratchScript = `
+check() {
+	id=$1
+	shift
+	if "$@" >/dev/null 2>&1; then
+		echo "OK $id"
+	else
+		echo "FAIL $id"
+		return 1
+	fi
+}
+check filter4 iptables-restore -w 5 --noflush <<'RULES'
+*filter
+-A OUTPUT -m mark --mark 0x2000/0x2000 -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp-port-unreachable
+COMMIT
+RULES
+check filter6 ip6tables-restore -w 5 --noflush <<'RULES'
+*filter
+-A OUTPUT -m mark --mark 0x2000/0x2000 -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp6-port-unreachable
+COMMIT
+RULES
+check raw_ct iptables-restore -w 5 --noflush <<'RULES'
+*raw
+-A PREROUTING -j CT --notrack
+COMMIT
+RULES
+check mangle_tproxy iptables-restore -w 5 --noflush <<'RULES'
+*mangle
+-A PREROUTING -p tcp -j TPROXY --on-port 12345 --on-ip 127.0.0.1 --tproxy-mark 0x169
+COMMIT
+RULES
+check nat_redirect iptables-restore -w 5 --noflush <<'RULES'
+*nat
+-A PREROUTING -p udp -m udp --dport 53 -m conntrack --ctdir ORIGINAL -j REDIRECT --to-ports 53101
+COMMIT
+RULES
+check iprange iptables-restore -w 5 --noflush <<'RULES'
+*mangle
+-A PREROUTING -m iprange --src-range 192.0.2.1-192.0.2.10 -j RETURN
+COMMIT
+RULES
+if check ipset_hash_net ipset create sg_probe hash:net family inet; then
+	check xt_set iptables-restore -w 5 --noflush <<'RULES'
+*mangle
+-A PREROUTING -m set --match-set sg_probe dst -j RETURN
+COMMIT
+RULES
+fi
+check wireguard ip link add sg_wg_probe type wireguard
+check owner4 iptables-restore -w 5 --noflush <<'RULES'
+*filter
+-A OUTPUT -m owner --uid-owner 0 -j RETURN
+COMMIT
+RULES
+check owner6 ip6tables-restore -w 5 --noflush <<'RULES'
+*filter
+-A OUTPUT -m owner --gid-owner 0 -j REJECT
+COMMIT
+RULES
+check multiport iptables-restore -w 5 --noflush <<'RULES'
+*filter
+-A OUTPUT -p udp -m multiport --dports 51831:51838 -j RETURN
+COMMIT
+RULES
+check connmark iptables-restore -w 5 --noflush <<'RULES'
+*mangle
+-A OUTPUT -m conntrack --ctstate NEW -j CONNMARK --set-xmark 0x1/0x1
+-A OUTPUT -m connmark --mark 0x1/0x1 -j MARK --set-xmark 0x169/0x169
+COMMIT
+RULES
+exit 0
+`

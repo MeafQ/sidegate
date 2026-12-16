@@ -124,31 +124,36 @@ func TestEnsureNginxPutsTheHookBack(t *testing.T) {
 	}
 }
 
-// A logged-out browser opening the page goes to UniFi's login; everything else that isn't an
-// HTML navigation keeps nginx's 401.
-func TestTheHookSendsALoggedOutBrowserToTheLogin(t *testing.T) {
+func TestNginxSignInOnlyForHTML(t *testing.T) {
 	hook := string(renderHook("include auth.conf;", []byte("p")))
-	page := hook[strings.Index(hook, "location ^~ "+DefaultBasePath+" {"):]
-	page = page[:strings.Index(page, "\n}\n")]
-	if !strings.Contains(page, "error_page 401 = @sidegate_login;") {
-		t.Errorf("the page's location doesn't hand its 401 to the login:\n%s", page)
+	page, login, found := strings.Cut(hook, "location @sidegate_login {")
+	if !found || !strings.Contains(page, "error_page 401 = @sidegate_login;") ||
+		!strings.Contains(page, "proxy_intercept_errors off;") || strings.Contains(page, "proxy_intercept_errors on;") {
+		t.Fatalf("nginx must intercept only its own 401: \n%s", hook)
 	}
-	base := strings.TrimSuffix(DefaultBasePath, "/")
-	login := regexp.MustCompile(`(?s)location @sidegate_login \{.*?set \$sidegate_back ` + regexp.QuoteMeta(DefaultBasePath) + `;.*?if \(\$request_uri ~ "\^\(` + regexp.QuoteMeta(DefaultBasePath) + `\[A-Za-z0-9/_\.~-\]\*\)\(\\\?\|\$\)"\) \{\s*set \$sidegate_back \$1;\s*\}\s*if \(\$http_accept ~\* "text/html"\) \{\s*return 302 /login\?redirect=\$sidegate_back;\s*\}\s*return 401;\s*\}`)
-	if !login.MatchString(hook) {
-		t.Errorf("the hook has no safe login location that whitelists $request_uri and sends only HTML navigations to /login?redirect=$sidegate_back:\n%s", hook)
+	for _, forbidden := range []string{"sub_filter", "$sidegate_back", "/login?", "portal-root"} {
+		if strings.Contains(hook, forbidden) {
+			t.Errorf("unexpected %q in hook", forbidden)
+		}
 	}
-	if strings.Contains(hook, "redirect=$uri") {
-		t.Errorf("the hook must not put decoded $uri in Location (header injection):\n%s", hook)
+	match := regexp.MustCompile(`(?s)^\s*add_header Cache-Control "no-store" always;\s*default_type text/html;\s*if \(\$http_accept ~\* "text/html"\) \{\s*return 401 '([^']+)';\s*\}\s*return 401;\s*\}\s*$`).FindStringSubmatch(login)
+	if match == nil {
+		t.Fatalf("expected an HTML 401 and a bare 401 for other requests:\n%s", login)
 	}
-	if !strings.Contains(hook, `sub_filter '<div id="portal-root"></div>'`) || !strings.Contains(hook, `var p="`+base+`"`) || !strings.Contains(hook, `document.baseURI`) || !strings.Contains(hook, `sidegate:bounce`) {
-		t.Errorf("the hook lacks the portal-root bounce sub_filter for %s:\n%s", DefaultBasePath, hook)
+	body := match[1]
+	if strings.Contains(body, "$") {
+		t.Fatal("nginx would interpolate the sign-in page")
 	}
-	if regexp.MustCompile(`(?m)^\s*sub_filter_once\b`).MatchString(hook) {
-		t.Errorf("the hook must not set sub_filter_once (on is default and repeating it fails nginx -t):\n%s", hook)
-	}
-	if !strings.Contains(page, "proxy_intercept_errors off;") || regexp.MustCompile(`(?m)^\s*proxy_intercept_errors\s+on`).MatchString(page) {
-		t.Errorf("the page doesn't keep proxy_intercept_errors off, so a server-level on would take the daemon's own 401s and 403s:\n%s", page)
+	for _, want := range []string{
+		"<title>Sidegate — Sign in</title>", "Sign in to UniFi OS to open Sidegate",
+		`<a href="/login" target="_blank" rel="noopener">Sign in to UniFi OS</a>`,
+		`<meta http-equiv="refresh" content="30">`, "color-scheme: light dark",
+		`fetch("` + DefaultBasePath + `api/session"`, `credentials:"same-origin"`,
+		`"focus"`, `"visibilitychange"`, "if (response.ok) location.reload()",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("sign-in page missing %q", want)
+		}
 	}
 }
 

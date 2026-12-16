@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"regexp/syntax"
 	"strings"
@@ -84,6 +83,7 @@ const (
 	RefusedBadEntry Reason = "badRuleEntry"
 
 	// Room.
+	RefusedNoKey         Reason = "noKey"
 	RefusedClientsFull   Reason = "clientsFull"
 	RefusedPortBusy      Reason = "portBusy"
 	RefusedBridgeBusy    Reason = "bridgeBusy"
@@ -193,18 +193,20 @@ func refuse(kind CommandKind, reason Reason, message string) error {
 	return &CommandError{Kind: kind, Reason: reason, Message: message}
 }
 
-func refuseUnsupported(feature string, missing []string) *CommandError {
-	msg := fmt.Sprintf("This console doesn't support %s connections.", feature)
-	if len(missing) > 0 {
-		msg = fmt.Sprintf("This console doesn't support %s connections (missing %s).", feature, strings.Join(missing, ", "))
+func (c *controller) refuseUnsupported(kind domain.IngressKind) *CommandError {
+	name, feature := c.capability(kind)
+	if !feature.ConfirmedUnsupported() {
+		return nil
 	}
-	return &CommandError{Kind: KindUnsupported, Reason: RefusedUnsupported, Message: msg, Detail: strings.Join(missing, ", ")}
+	detail := strings.Join(feature.Missing, ", ")
+	message := "This console doesn't support " + name
+	if detail != "" {
+		message += " (missing " + detail + ")"
+	}
+	return &CommandError{Kind: KindUnsupported, Reason: RefusedUnsupported, Message: message + ".", Detail: detail}
 }
 
-// errorBody is every error's JSON, with revision only on a stale write, detail only on a pattern
-// Go can't read and a pasted list's line, diagnostics only on pasted text with no usable servers,
-// usedBy only on inUse, and ruleIndex, with entryIndex, entry and fault or with ref, only on a route's
-// rule at fault.
+// errorBody carries the fields specific to each refusal in addition to its kind, reason and message.
 type errorBody struct {
 	Kind             string               `json:"kind"`
 	Reason           Reason               `json:"reason"`

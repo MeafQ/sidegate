@@ -693,7 +693,9 @@ func TestAManualStartDeletesABindingFromAnEarlierRun(t *testing.T) {
 	s.mu.Unlock()
 	pass()
 	r.close()
-	deletes(t, newRig(t, r.dir))
+	again := newRig(t, r.dir)
+	again.c.key.syncer = nil
+	deletes(t, again)
 }
 
 // networkAppRig is a controller whose passes run the real client against fakeNetworkApp, one by
@@ -884,6 +886,7 @@ func TestNoAPIKeyLeavesUniFiAloneAndSaysSo(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.putSlot("eu", poolIntent(t, "EU"))
+	r.c.key.syncer = nil
 	r.settle()
 	if got := r.app.Snapshot(); got.UniFiTrouble == nil || *got.UniFiTrouble != unifiNoKey || slotTrouble(t, got, "eu") != nil {
 		t.Errorf("trouble %v, the slot's %v", got.UniFiTrouble, slotTrouble(t, got, "eu"))

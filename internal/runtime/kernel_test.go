@@ -722,3 +722,52 @@ func TestALinkSampleIsOneMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleLinkWithoutWireGuardDoesNotFenceNetwork(t *testing.T) {
+	k, _, dir := guardKernel(t)
+	if err := os.WriteFile(filepath.Join(dir, "sys/pxa1/flags"), []byte("0x1003\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PROBE_DIR", dir)
+	target := smartTarget(t, "192.168.20.2/32")
+	want := k.render(lanPlan(t, 1, []SlotTarget{target}).kernel(func(SlotTarget) bool { return true }, true))
+	calls := smartDNSTools(t, `case "$*" in
+	"iptables-save -c") echo '`+saveOf(want, "iptables")+`' ;;
+	"ip6tables-save -c") echo '`+saveOf(want, "ip6tables")+`' ;;
+	"ip -N rule show") echo '`+strings.Join(want.rules, "\n")+`' ;;
+	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
+	"ip -4 route show table all"|"ipset list -t") ;;
+	"ip link del dev pxa1") mv "$PROBE_DIR/sys/pxa1" "$PROBE_DIR/deleted" ;;
+	*) exit 127 ;;
+	esac`)
+	have := k.observe(t.Context(), want)
+	if have.readErr != nil || !have.links["pxa1"].up {
+		t.Fatalf("stale link observation: %v\n%s", have.readErr, calls())
+	}
+	after, steps, err := k.converge(t.Context(), want, have, nil)
+	if err != nil || after.readErr != nil || len(after.links) != 0 || !slices.Equal(steps, []string{"link pxa1 down", "link pxa1 delete"}) ||
+		!after.bridgeRouting("br20", true) || strings.Contains(calls(), "wg ") || !strings.Contains(calls(), "ip link del dev pxa1") {
+		t.Fatalf("steps=%v read=%v err=%v\n%s", steps, after.readErr, err, calls())
+	}
+}
+
+func TestListenerPlanOnlyRequiresBaseGuards(t *testing.T) {
+	proxy := lanSlot("proxy", domain.FirstListenerOrdinal, 1080, "")
+	forward := lanSlot("forward", domain.FirstListenerOrdinal+1, 8080, "")
+	forward.Allocation.Ingress.Kind = domain.IngressForward
+	forward.Allocation.Ingress.Target = "example.org"
+	forward.Allocation.Ingress.TargetPort = 443
+	forward.Allocation.Ingress.Network = "tcp"
+	plan := lanPlan(t, 1, []SlotTarget{lanTarget(proxy, domain.Direct()), lanTarget(forward, domain.Direct())})
+	spec := (&kernel{}).render(plan.kernel(func(SlotTarget) bool { return true }, true))
+	have := observed(spec)
+	have.chainsRead = true
+	if len(spec.chains) != 2 || !guarded(spec, have) || !plan.NeedsCore(time.Now()) {
+		t.Fatalf("listener guard: %+v", spec.chains)
+	}
+	for ref, rules := range spec.chains {
+		if !slices.Equal(rules, markGuard(ref.tool, nil)) || strings.Contains(strings.Join(rules, " "), "-m owner") || strings.Contains(strings.Join(rules, " "), "-m multiport") {
+			t.Errorf("non-base guard: %v", rules)
+		}
+	}
+}

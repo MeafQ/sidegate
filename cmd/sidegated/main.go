@@ -215,7 +215,7 @@ func open(ctx context.Context, dataDir string) (*daemon.App, error) {
 	app.SetPage(page)
 	app.SetBuild(build, install.Installer{})
 	if runtime.GOOS == "linux" {
-		app.SetCapabilities(hostcap.Probe(ctx))
+		app.SetCapabilityProber(hostcap.Probe)
 	}
 	return app, nil
 }

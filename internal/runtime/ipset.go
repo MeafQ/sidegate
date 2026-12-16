@@ -9,7 +9,6 @@ import (
 	"math/bits"
 	"net/netip"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -78,27 +77,12 @@ func parseIPSets(out []byte) (ipSetHeaders, error) {
 func (k *kernel) observeIPSets(ctx context.Context, required bool) (ipSetHeaders, error) {
 	out, err := k.run(ctx, nil, "ipset", "list", "-t")
 	if err != nil {
-		// tools runs under coreutils timeout, which exits 127 for ENOENT.
-		// When no slot needs IP sets, a missing binary or absent ip_set kernel module means no sets exist.
-		if !required && ipsetUnavailable(err) {
+		if !required {
 			return nil, nil
 		}
 		return nil, err
 	}
 	return parseIPSets(out)
-}
-
-func ipsetUnavailable(err error) bool {
-	if errors.Is(err, os.ErrNotExist) {
-		return true
-	}
-	if e, ok := errors.AsType[*exec.ExitError](err); ok && e.ExitCode() == 127 {
-		return true
-	}
-	msg := err.Error()
-	return strings.Contains(msg, "Kernel support protocol") ||
-		strings.Contains(msg, "ip_set") ||
-		strings.Contains(msg, "Protocol not supported")
 }
 
 func ipSetSize(n int) int {
@@ -226,7 +210,7 @@ func ipSetClients(n dnsNetworks, in domain.Ingress, bridge BridgeBinding, matche
 
 // Wait for all three tables to reference the new set. A failed netlink
 // sweep stays due even if the next reconciliation has no writes.
-func (d *smartRuntime) flushIPv4(have kernelObs) error {
+func (d *smartRuntime) flushIPv4(have kernelObs, remove func(uint8, netdiag.ConntrackMatcher) (int, error)) error {
 	var pending []*smartBinding
 	for _, b := range d.bound {
 		name := ipSetName(b.ipMatcher)
@@ -244,7 +228,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs) error {
 	for _, b := range pending {
 		matches = append(matches, ipSetClients(n, b.a.Ingress, b.bridge, b.ipMatcher))
 	}
-	_, err := netdiag.DeleteConntrack(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
+	_, err := remove(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
 		return slices.ContainsFunc(matches, func(match netdiag.ConntrackMatcher) bool { return match(e) })
 	})
 	if err != nil {
@@ -381,6 +365,13 @@ func (d *smartRuntime) flushIPv6(have kernelObs) error {
 }
 
 func (d *smartRuntime) cleanupPending(have kernelObs, bridge string) bool {
+	for key, b := range d.bound {
+		if key.bridge == bridge {
+			if name := ipSetName(b.ipMatcher); name != "" && b.flushed != name {
+				return true
+			}
+		}
+	}
 	// An absent bridge has no connected sources to flush. Its first
 	// appearance will trigger flushIPv6, even if a fence is already up.
 	if len(have.addrs[bridge]) != 0 && have.blocksWAN6(bridge) && !d.flushed6[bridge] {
@@ -399,5 +390,5 @@ func (d *smartRuntime) flushIPs(have kernelObs) error {
 		return have.readErr
 	}
 	d.observeScopes(have)
-	return errors.Join(d.flushIPv4(have), d.flushQUIC(have), d.flushIPv6(have))
+	return errors.Join(d.flushIPv4(have, netdiag.DeleteConntrack), d.flushQUIC(have), d.flushIPv6(have))
 }
