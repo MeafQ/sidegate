@@ -382,6 +382,22 @@ describe("LAN listeners", () => {
     }
   })
 
+  test("a refused Exit appears under Exit on proxy creation", async () => {
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, /Proxy/)
+      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      await page.route("**/api/slots/*", (r) => r.fulfill({ status: 422, headers: { "Sidegate-Revision": "1" },
+        json: { kind: "validation", reason: "serverGone", message: "That server is gone." } }))
+      await dialog.getByRole("button", { name: "Create", exact: true }).click()
+      const exit = dialog.locator("[data-slot=field]").filter({ has: page.getByText("Exit", { exact: true }) })
+      assert.equal(await exit.locator("[data-slot=field-error]").innerText(), "Server gone")
+      assert.equal(await page.locator("[data-sonner-toast]").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
   test("Add proxy makes one on the host's interface and its address, in one create with its Exit, and its tile lands", async () => {
     const { page, close } = await open("")
     try {

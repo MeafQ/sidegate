@@ -59,12 +59,10 @@ function headerRating(server: ServerView): ServerRating {
   return serverStanding(server) === "usable" ? rate(server).rating : "none"
 }
 
-/** What a Test answered: the ping it got, or a Dot and its word with the reason in its card. Where one card serves a whole
- * option, as in a menu, the option's card holds the reason and the answer has none of its own (`carded` false). */
-export function TestAnswer({ result, carded = true }: { result: ProbeResult; carded?: boolean }) {
+function TestAnswer({ result }: { result: ProbeResult }) {
   const failed = testWords(result)
   if (!failed) return <span className="whitespace-nowrap tabular-nums">{ms(result.pingMs)}</span>
-  return <DotWord rating={failed.rating} words={failed.words} reason={carded ? [{ words: failed.reason }] : []} />
+  return <DotWord rating={failed.rating} words={failed.words} reason={[{ words: failed.reason }]} />
 }
 
 /** Test: the gauge, and the answer standing beside it for the minute the store keeps it (`ANSWER_MS`). A Test is a write whose

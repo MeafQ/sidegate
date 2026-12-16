@@ -1,9 +1,10 @@
+import { ipv4Network } from "../../shared/ipv4.ts"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { appWords, losesGatewayServer, failsOpen, formatAllow, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, ipv4Network, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
+import { appWords, losesGatewayServer, failsOpen, formatAllow, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -1149,6 +1150,14 @@ describe("Network routing", () => {
     assert.deepEqual([smartDnsState(none, LAN).tone, smartDnsFailedBridges(none), boardOutages([none]).offline.length], ["bad", [], 1])
     assert.equal(smartDnsBridgeFault(across({}).smartDns.bridges[0]), null)
     assert.equal(slotDot({ ...one, status: "failed", downReason: "confirmedDead" } as SmartDns, new Map()).fill.kind, "status", "a failed Exit is red over it")
+  })
+
+  test("a failed network reports its fault alone even when its exposure flags are set", () => {
+    const noisy = { proxyReady: false, contentFiltering: true, ipv6Bridge: true, ipv6Nat: false }
+    const slot = across({ br0: { ...noisy, dnsReady: false }, br20: { ...noisy, errorCode: "smart_dns_routing" } })
+    assert.deepEqual(smartDnsWarnings(slot), [])
+    assert.equal(smartDnsExposure(slot), undefined)
+    assert.deepEqual(smartDnsFailedBridges(slot).map((row) => row.bridge), ["br0", "br20"])
   })
 
   test("names the network a warning is of, unless it is of them all", () => {

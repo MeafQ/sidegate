@@ -2,7 +2,8 @@
 // device where its route has domains.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { BR0, parseEntry, server, slotView, source } from "./fake-daemon.mjs"
+import { parseEntry } from "../../shared/route-entry.ts"
+import { BR0, server, slotView, source } from "./fake-daemon.mjs"
 import { board, chooseConnection, connectionKind, creates, daemon, addConnection, open, opened, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
 
 servePage()

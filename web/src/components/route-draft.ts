@@ -1,7 +1,7 @@
-import { entryText, refConflict, refKey, refKind, refLabel, refTrouble, sameRef, typedEntry, type RefKind } from "@/lib/lists"
-import type { DraftMatch, LeafExit, MatchResponse, MatchSourceView, RouteInput, RouteRuleInput, RouteView, RuleId, SliceRef } from "@/lib/schema"
-import { MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_REFS } from "@/lib/schema"
-import { sameExit } from "@/lib/slots"
+import { entryText, refConflict, refKey, refKind, refLabel, refTrouble, sameRef, type RefKind } from "../lib/lists.ts"
+import type { DraftMatch, LeafExit, MatchResponse, MatchSourceView, RouteInput, RouteRuleInput, RuleId, SliceRef } from "../lib/schema.ts"
+import { MAX_REFS } from "../lib/schema.ts"
+import { parseEntry } from "../../shared/route-entry.ts"
 
 /* A route as its page edits it: one document, its name, its rules and its default, saved in one write under one If-Match. */
 
@@ -14,7 +14,7 @@ export type DraftRule = { readonly key: string; readonly id: RuleId | null; read
 export type RouteDraft = { readonly name: string; readonly default: LeafExit | null; readonly rules: readonly DraftRule[] }
 
 /** The rule as sent: the daemon names one sent with no id. */
-export const ruleInput = (r: DraftRule & { exit: LeafExit }): RouteRuleInput => ({ ...(r.id && { id: r.id }), inline: [...r.inline], refs: [...r.refs], exit: r.exit })
+const ruleInput = (r: DraftRule & { exit: LeafExit }): RouteRuleInput => ({ ...(r.id && { id: r.id }), inline: [...r.inline], refs: [...r.refs], exit: r.exit })
 
 export const bodyOf = (draft: RouteDraft): RouteInput => {
   if (draft.default === null) throw new Error("Save waits for Everything else's Exit")
@@ -43,27 +43,12 @@ export function missingOf({ rules, default: fallback }: Pick<RouteDraft, "rules"
   return fallback === null ? { at: "default", what: "exit" } : null
 }
 
-/** Whether a rule's own entries are within what one rule holds. */
-export const inlineRoom = (inline: readonly string[]) => ({ entries: MAX_INLINE_ENTRIES - inline.length, bytes: MAX_INLINE_BYTES - new TextEncoder().encode(inline.join("\n")).length })
 export const refRoom = (refs: readonly SliceRef[]) => MAX_REFS - refs.length
 
-/** A typed entry as the core stores it, so a match test's `matchedInline` finds it: `domain:` before a domain, a single address as its
- * /32, both lower case. Only what `typedEntry` reads as an entry has one. */
-export function coreEntry(typed: string): string | null {
-  const t = typedEntry(typed)
-  if (t.kind === "fault") return null
-  const raw = typed.trim().toLowerCase()
-  if (raw.startsWith("full:")) return raw
-  let bare = raw.replace(/^domain:/, "").replace(/^\|\|(.*)\^$/, "$1").replace(/^\+\./, "")
-  const rule = /^(domain-suffix|domain|host-suffix|host|ip-cidr),([^,]+)/.exec(bare)
-  if (rule) bare = rule[2] ?? ""
-  bare = bare.trim().replace(/\.$/, "")
-  if (t.kind === "ipv4") return bare.includes("/") ? bare : `${bare}/32`
-  return `domain:${bare}`
+function sameEntry(typed: string, stored: string): boolean {
+  const parsed = parseEntry(typed)
+  return parsed.kind !== "fault" && parsed.at === stored
 }
-
-/** Whether `typed` is the entry a match named, as the core stores it. */
-export const sameEntry = (typed: string, stored: string) => typed === stored || coreEntry(typed) === stored || entryText(typed) === entryText(stored)
 
 /** One rule's part in a match test of the draft. */
 export type RuleVerdict = {
@@ -123,12 +108,4 @@ export function refHeld(ref: SliceRef, rules: readonly DraftRule[], at: number):
   if (rules[at]?.refs.some((r) => sameRef(r, ref))) return { kind: "here" }
   const i = rules.findIndex((rule) => refConflict(ref, rule.refs) === "inRoute")
   return i < 0 ? null : { kind: "elsewhere", n: i + 1 }
-}
-
-/** Whether a rule is as stored: the same entries, refs and Exit, so its live status stands for it. */
-export function unchanged(rule: DraftRule, stored: RouteView | null): boolean {
-  const was = stored?.rules.find((r) => r.id === rule.id)
-  if (!was || rule.exit === null) return false
-  return sameExit(was.exit, rule.exit) && was.refs.length === rule.refs.length && was.refs.every((r, i) => sameRef(r, rule.refs[i] as SliceRef))
-    && was.inline.length === rule.inline.length && was.inline.every((e, i) => sameEntry(rule.inline[i] as string, e))
 }

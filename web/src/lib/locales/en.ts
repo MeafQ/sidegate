@@ -98,7 +98,6 @@ export const en = {
   "failure.address_blocked": "Not a public address",
   "failure.too_many_redirects": "Too many redirects",
   "failure.redirect_refused": "Unsafe redirect",
-  "failure.timeout": "Timeout",
   "failure.network": "Connection failed",
   "failure.too_large": "Too large",
   "failure.bad_encoding": "Unreadable answer",

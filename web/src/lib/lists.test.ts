@@ -2,10 +2,11 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import {
-  entryKind, entryText, fitName, freeName, inlineBytes, kindWords, listTrouble, listsAttention, looksLikeAddress, looksLikeDestination, nameTooLong, pickable, profileDefault, profileRules, refConflict, refCounts,
-  refKindCount, refLabel, refLoaded, refMeta, refTrouble, refUses, splitEntries, typedEntry, usesByRoute,
+  entryKind, entryText, fitName, freeName, kindWords, listTrouble, listsAttention, looksLikeAddress, looksLikeDestination, nameTooLong, pickable, profileDefault, profileRules, refConflict, refCounts,
+  refKindCount, refLabel, refLoaded, refMeta, refTrouble, refUses, usesByRoute,
 } from "./lists.ts"
-import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchSourceView, type RouteView, type SliceRef } from "./schema.ts"
+import { inlineBytes, parseEntry, splitEntries } from "../../shared/route-entry.ts"
+import { MAX_INLINE_BYTES, MAX_NAME_LENGTH, type FeedView, type ListId, type MatchSourceView, type RouteView, type SliceRef } from "./schema.ts"
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const bundle = read<FeedView>("MatchSourceView.bundle")
@@ -86,16 +87,44 @@ describe("an entry of a rule's own", () => {
   })
 
   test("is read as typed as the daemon reads it, a range overlapping unroutable space private", () => {
-    for (const ok of ["example.com", "domain:example.com", "full:a.example", "||ads.example^", "DOMAIN-SUFFIX,x.example", "203.0.113.7", "198.51.100.0/24"]) assert.notEqual(typedEntry(ok).kind, "fault", ok)
+    for (const ok of ["example.com", "domain:example.com", "full:a.example", "||ads.example^", "DOMAIN-SUFFIX,x.example", "203.0.113.7", "198.51.100.0/24"]) assert.notEqual(parseEntry(ok).kind, "fault", ok)
     for (const [bad, fault] of [["10.0.0.1", "private"], ["192.168.0.0/16", "private"], ["0.0.0.0/0", "private"], ["2001:db8::1", "ipv6"], ["not an entry", "invalid"], ["localhost", "invalid"]] as const) {
-      const typed = typedEntry(bad)
+      const typed = parseEntry(bad)
       assert.equal(typed.kind === "fault" && typed.fault, fault, bad)
     }
   })
 
   test("a paste splits on lines, commas and spaces, each once", () => {
     assert.deepEqual(splitEntries("a.example\nb.example, c.example  a.example"), ["a.example", "b.example", "c.example"])
-    assert.equal(inlineBytes(["ab", "c"]), 4)
+    assert.deepEqual(splitEntries("DOMAIN,a.example,Proxy\nHOST-SUFFIX, .example, b.example IP-CIDR,203.0.113.7/24,no-resolve;*.example.com"),
+      ["DOMAIN,a.example,Proxy", "HOST-SUFFIX, .example", "b.example", "IP-CIDR,203.0.113.7/24,no-resolve", "*.example.com"])
+    assert.deepEqual(splitEntries("foo.test,DOMAIN,x.example,HOST,y.example"), ["foo.test", "DOMAIN,x.example", "HOST,y.example"])
+  })
+
+  test("uses the daemon's canonical entry and faults", () => {
+    for (const [raw, at] of [
+      [" DOMAIN , X.Example ,Proxy", "full:x.example"], ["HOST,x.example", "full:x.example"], ["full:X.example", "full:x.example"],
+      ["HOST-SUFFIX,.lan", "domain:lan"], ["DOMAIN-SUFFIX,.Example", "domain:example"], ["domain:lan", "domain:lan"], ["+.lan", "domain:lan"],
+      ["*.Example.com", "domain:example.com"], [".a.b", "domain:a.b"], ["||a.b^", "domain:a.b"], ["||a.b", "domain:a.b"],
+      ["203.0.113.7/24", "203.0.113.0/24"], ["ip-cidr,203.0.113.7/24,proxy", "203.0.113.0/24"], ["198.20.0.1", "198.20.0.1/32"],
+    ]) assert.deepEqual(parseEntry(raw), { kind: at.includes("/") ? "ipv4" : "domain", at }, raw)
+    for (const raw of ["full:lan", "*.lan", "domain:x.123", "01.2.3.4", "x.y.", "a_b.test", "-a.test", "a-.test", "a.123", "ip-cidr,x.test",
+      "203.0.113.7/08", "1.2.3.4/33", "a.b\nc.d", "||a.b^$dns", "||a.b^^", "domain:1.2.3.4", "a".repeat(64) + ".com"]) {
+      assert.deepEqual(parseEntry(raw), { kind: "fault", fault: "invalid" }, raw)
+    }
+    for (const raw of ["198.18.0.1", "198.18.0.0/15", "198.16.0.0/14", "192.0.0.0/8", "8.8.8.8/0", "100.64.0.1", "IP-CIDR,198.19.255.255"]) {
+      assert.deepEqual(parseEntry(raw), { kind: "fault", fault: "private" }, raw)
+    }
+    for (const raw of ["ip-cidr6,anything", "::ffff:1.2.3.4", "2001:db8::/32"]) assert.deepEqual(parseEntry(raw), { kind: "fault", fault: "ipv6" })
+  })
+
+  test("counts submitted and canonical bytes with a delimiter after every entry", () => {
+    assert.equal(inlineBytes(["ab", "c"]), 5)
+    assert.equal(inlineBytes(["é"]), 3)
+    const raw = Array.from({ length: 64 }, (_, i) => String(i).padStart(52, "x") + ".example")
+    assert.equal(inlineBytes(raw), 3904)
+    assert.equal(inlineBytes(raw.map((e) => "domain:" + e)), 4352)
+    assert.equal(inlineBytes(["a".repeat(MAX_INLINE_BYTES - 1)]), MAX_INLINE_BYTES)
   })
 
   test("a search is a destination when it is one domain or address", () => {

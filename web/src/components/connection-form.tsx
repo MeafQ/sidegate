@@ -10,6 +10,8 @@ import { Fact, type Lines } from "@/components/card"
 import { DraftActions } from "@/components/commit"
 import { EntityIcon } from "@/components/entity"
 import { ExitMenu } from "@/components/exit-menu"
+import { NAME_REFUSALS } from "@/components/name-edit"
+import { EXIT_REFUSALS } from "@/components/slot-write"
 import { NoMatch, type Read } from "@/components/page"
 import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger } from "@/components/pickers"
 import { t } from "@/lib/i18n"
@@ -17,6 +19,23 @@ import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type Serv
 import { bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, readAllow } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
+
+/** Route a refusal only to a field this dialog renders. Settings leave Name and Exit to the tile. */
+export function connectionForm<D extends object>(blank: D, fields: readonly (keyof D)[]) {
+  const visible = new Set<string>(fields.map(String))
+  function fieldOf(reason: string, changed: ReadonlySet<keyof D>) {
+    const field = NAME_REFUSALS.has(reason) ? "name" : EXIT_REFUSALS.has(reason) ? "exit"
+      : reason === "portBusy" ? "port" : reason === "interfaceDown" || reason === "bridgeBusy" ? "interfaces"
+        : changed.size === 1 ? [...changed][0] : undefined
+    return typeof field === "string" && visible.has(field) ? field as keyof D : undefined
+  }
+  return {
+    blank, fieldOf, ownsNoAnswer: true,
+    shows: ({ field }: { field: string | null }) => field !== null && visible.has(field),
+    print: (field: keyof D, value: D[keyof D]) =>
+      field === "exit" || field === "password" ? null : Array.isArray(value) ? value.join(", ") : String(value),
+  }
+}
 
 /** Retry can land an earlier draft. Consume that landing once, leaving later edits in the dialog. */
 export function useCloseOnSave(landings: number, form: { dirty: boolean; discard: () => void }, onClose: () => void) {

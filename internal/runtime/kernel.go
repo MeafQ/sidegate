@@ -526,10 +526,13 @@ func hostLines(a domain.Allocation, mark string, owners hostOwners) map[chainRef
 	return lines
 }
 
-// privateIPv4 is every IPv4 range that isn't a public address: the gateway's, its networks', loopback,
-// link-local, multicast and reserved.
-var privateIPv4 = []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-	"172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4"}
+var privateIPv4 = func() []string {
+	var cidrs []string
+	for _, prefix := range domain.RoutingExclusions() {
+		cidrs = append(cidrs, prefix.String())
+	}
+	return cidrs
+}()
 
 // coreGuard keeps the slots' TPROXY listeners on loopback to root, which runs the
 // daemon and the core. Without it any local user could send traffic through our

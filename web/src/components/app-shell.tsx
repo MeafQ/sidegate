@@ -63,7 +63,7 @@ const TOP_MARK = "min-w-7 items-center justify-center [&_svg]:size-4"
 /** Nothing while the WAN is up, as UniFi's and the gateway's marks beside it. Down or unknown, its globe, whose card says the state;
  * down, which stops every client, it says so in words beside the globe too, where the bar has room. Gone while it had the keys, it
  * leaves them on the control beside it. */
-export function WanStatus({ wan, stale = false }: { wan: "up" | keyof typeof WAN_STATES; stale?: boolean }) {
+function WanStatus({ wan, stale = false }: { wan: "up" | keyof typeof WAN_STATES; stale?: boolean }) {
   if (wan === "up") return null
   return <WanMark wan={wan} stale={stale} />
 }
@@ -140,7 +140,7 @@ export const UNIFI_PART = "unifi"
  * Settings, so its card holds Settings on its line, opening Settings at UniFi. UniFi not answering is fixed by nothing here, so its
  * card is a plain card of rows, as the daemon's mark's is: the trouble, and when UniFi last answered once it has since the daemon
  * started (`answered`). `disabled` is a control the trouble keeps from acting, as the board's Add box. */
-export function UnifiCard({ trouble, answered, label, className, disabled, children }: { trouble: UnifiTrouble; answered: string | null; label: string; className?: string; disabled?: boolean; children: ReactNode }) {
+function UnifiCard({ trouble, answered, label, className, disabled, children }: { trouble: UnifiTrouble; answered: string | null; label: string; className?: string; disabled?: boolean; children: ReactNode }) {
   const { tone, words } = UNIFI_TROUBLES[trouble]
   const named: Line = { name: "UniFi", words, drawn: <Toned tone={tone}>{words}</Toned> }
   if (trouble === "notAnswering") {
@@ -168,7 +168,7 @@ const UNIFI_SAID: Record<UnifiTrouble, string> = {
 
 /** Nothing while UniFi can make VPN Clients. In trouble, a router in the trouble's colour, whose card is UniFi's, and from 640px the
  * trouble in words beside it; narrower, where its words hide, its corner cue says its tone by its shape, as the WAN's does. */
-export function UnifiMark({ trouble, answered, stale = false }: { trouble: UnifiTrouble | null; answered: string | null; stale?: boolean }) {
+function UnifiMark({ trouble, answered, stale = false }: { trouble: UnifiTrouble | null; answered: string | null; stale?: boolean }) {
   if (trouble === null) return null
   const { tone, words } = UNIFI_TROUBLES[trouble]
   return (

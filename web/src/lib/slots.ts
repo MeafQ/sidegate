@@ -1,3 +1,4 @@
+import { ipv4Bits, ipv4Network } from "../../shared/ipv4.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
 import { ListenerFault, MAX_LISTENERS, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
@@ -197,13 +198,14 @@ export type SmartDnsWarning = SmartDnsExposure | "ipv6IpOnly"
 type Warned = Pick<SmartDns, "ingress" | "status" | "smartDns">
 /** What one network of it warns of. One that isn't intercepted says its fault, not what its rules do by design. */
 export function smartDnsBridgeWarnings({ ingress, status, smartDns: dns }: Warned, bridge: SmartDNSBridge): SmartDnsWarning[] {
+  if (smartDnsBridgeFault(bridge) !== null) return []
   const ipv6Bypass = bridge.ipv6Bridge && ingress.allow.length > 0 && ((dns.dnsEnabled && !bridge.ipv6Redirect) || (status !== "direct" && !bridge.ipv6Blocked))
   return [
-    ...(bridge.dnsReady && !bridge.proxyReady ? ["proxyWaiting" as const] : []),
+    ...(!bridge.proxyReady ? ["proxyWaiting" as const] : []),
     ...(dns.dnsEnabled && bridge.contentFiltering ? ["contentFiltering" as const] : []),
     ...(ipv6Bypass ? ["ipv6Bypass" as const] : []),
     ...(dns.dnsEnabled && bridge.ipv6Bridge && !bridge.ipv6Nat ? ["ipv6Nat" as const] : []),
-    ...(dns.ipEnabled && bridge.dnsReady && bridge.ipv6Bridge && !bridge.ipv6Blocked && !ipv6Bypass ? ["ipv6IpOnly" as const] : []),
+    ...(dns.ipEnabled && bridge.ipv6Bridge && !bridge.ipv6Blocked && !ipv6Bypass ? ["ipv6IpOnly" as const] : []),
   ]
 }
 const WARNINGS = ["proxyWaiting", "contentFiltering", "ipv6Bypass", "ipv6Nat", "ipv6IpOnly"] as const satisfies readonly SmartDnsWarning[]
@@ -282,31 +284,10 @@ export function listenerProtocolNote(ingress: ListenerIngress): string | null {
   return ingress.network === "tcp" ? null : networkWords(ingress.network)
 }
 
-/** An IPv4 address's 32 bits, as Go's netip reads one: four decimal octets with no leading zero, or null. */
-function ipv4Bits(text: string): number | null {
-  const octets = text.split(".")
-  if (octets.length !== 4 || !octets.every((o) => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)) return null
-  return octets.reduce((n, o) => n * 256 + Number(o), 0)
-}
 /** The client addresses accepted by the daemon's closeTarget. */
 export function canCloseClient(ip: string): boolean {
   const bits = ipv4Bits(ip)
   return bits !== null && bits !== 0 && (bits >>> 24) !== 127
-}
-
-const ipv4Text = (bits: number): string => [24, 16, 8, 0].map((sh) => (bits >>> sh) & 255).join(".")
-const maskOf = (length: number): number => (length === 0 ? 0 : (0xffffffff << (32 - length)) >>> 0)
-/** A prefix length as Go's netip.ParsePrefix reads one, 0 to 32 with no leading zero, or null. */
-const lengthOf = (text: string): number | null => (/^(0|[1-9]\d?)$/.test(text) && Number(text) <= 32 ? Number(text) : null)
-
-/** `text` as the IPv4 network it names, masked as the daemon stores one: "192.168.1.5/24" is "192.168.1.0/24" and a bare
- * "192.168.1.7" is "192.168.1.7/32"; null for no IPv4 address or prefix. */
-export function ipv4Network(text: string): string | null {
-  const [address = "", length = "32", ...more] = text.split("/")
-  const bits = ipv4Bits(address)
-  const n = lengthOf(length)
-  if (more.length > 0 || bits === null || n === null) return null
-  return `${ipv4Text((bits & maskOf(n)) >>> 0)}/${n}`
 }
 
 /** The most entries a listener's allow list holds, as the daemon counts them, each once. */

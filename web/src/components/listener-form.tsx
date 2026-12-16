@@ -18,10 +18,9 @@ import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, described, Labelled, NetworksField, networksTrouble, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { ListenerEndpoints } from "@/components/listener-endpoints"
-import { NAME_REFUSALS } from "@/components/name-edit"
 import { startExit } from "@/components/slot-add"
 import { actions, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
@@ -71,26 +70,14 @@ function ingressOf(kind: ListenerKind, d: ListenerDraft): ListenerInput {
   return { kind, ...common, udp: d.udp, username, ...(username !== "" && d.password !== null ? { password: d.password } : {}) }
 }
 
-/** Fields a refusal stands under: a name's, a port's and a network's. Any other stands under the one field a write changed, else it
- * is a toast. */
-const FIELD_OF: Record<string, keyof ListenerDraft> = { nameTaken: "name", nameMissing: "name", nameTooLong: "name", portBusy: "port", interfaceDown: "interfaces" }
-const fieldOf = (reason: string, changed: ReadonlySet<keyof ListenerDraft>): keyof ListenerDraft | undefined =>
-  FIELD_OF[reason] ?? (changed.size === 1 ? [...changed][0] : undefined)
-const printDraft = (field: keyof ListenerDraft, value: ListenerDraft[keyof ListenerDraft]): string | null =>
-  (field === "password" || field === "exit" ? null : Array.isArray(value) ? value.join(", ") : String(value))
-
-/** What both forms share: their draft's words and where a refusal stands. Each draws its no answer with its own Retry. */
-const formCommon = (blank: ListenerDraft) => ({
-  blank,
-  print: printDraft,
-  shows: (refusal: { reason: string }, changed: ReadonlySet<keyof ListenerDraft>) => NAME_REFUSALS.has(refusal.reason) || refusal.reason in FIELD_OF || changed.size === 1,
-  fieldOf,
-  ownsNoAnswer: true,
-})
+function listenerFields(kind: ListenerKind): (keyof ListenerDraft)[] {
+  return kind === "proxy" ? ["interfaces", "port", "allow", "udp", "username", "password"]
+    : ["interfaces", "port", "allow", "target", "targetPort", "network"]
+}
 
 /** A new listener's form, on its kind's Add control: its name, Exit and ingress in one create. */
 const newForm = (kind: ListenerKind, blank: ListenerDraft): Form<ListenerDraft, SlotInput, SlotView> => ({
-  ...formCommon(blank),
+  ...connectionForm(blank, ["name", "exit", ...listenerFields(kind)]),
   action: actions.newSlot[kind],
   what: blank.name,
   stored: () => null,
@@ -99,7 +86,7 @@ const newForm = (kind: ListenerKind, blank: ListenerDraft): Form<ListenerDraft, 
 
 /** A stored listener's settings, on its slot's one control as a way of its own: its ingress replaced whole, of the kind it is. */
 const settingsForm = (slot: Listener): Form<ListenerDraft, SlotEdit, SlotView, SlotWay> => ({
-  ...formCommon(storedDraft(slot)),
+  ...connectionForm(storedDraft(slot), listenerFields(slot.ingress.kind)),
   action: actions.slot(slot.id),
   way: "settings",
   pinRevision: slot.version,
@@ -166,16 +153,17 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   /* An untouched, empty field blocks Create without showing an error before the first edit. */
   const required = (field: keyof ListenerDraft) => form.touched.has(field) ? requiredWords() : null
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
+  const exitError = slot === null ? refused("exit") : null
   const networksError = networksTrouble(d.interfaces, slot?.ingress.interfaces ?? [], host) ?? refused("interfaces")
   const portError = d.port.trim() === "" ? required("port") : port === null ? t("listener.badPort", LISTEN_PORTS)
-    : isReservedPort(port, kind === "proxy" ? "tcp,udp" : d.network) ? t("listener.portReserved") : clash ? t("listener.portTaken", { name: clash.name }) : refused("port")
+    : isReservedPort(port, kind === "proxy" ? "tcp,udp" : d.network) ? t("listener.portReserved") : clash ? t("listener.portTaken", { name: clash.name }) : refused("port") ?? (kind === "proxy" ? refused("udp") : null)
   const allowError = allowTrouble(d.allow) ?? refused("allow")
   const targetError = kind !== "forward" ? null : d.target.trim() === "" ? required("target") : refused("target")
-  const targetPortError = kind !== "forward" ? null : d.targetPort.trim() === "" ? required("targetPort") : portOf(d.targetPort, TARGET_PORTS) === null ? t("listener.badPort", TARGET_PORTS) : refused("targetPort")
+  const targetPortError = kind !== "forward" ? null : d.targetPort.trim() === "" ? required("targetPort") : portOf(d.targetPort, TARGET_PORTS) === null ? t("listener.badPort", TARGET_PORTS) : refused("targetPort") ?? refused("network")
   const userError = usernameIssue === "tooLong" ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES }) : usernameIssue === "bad" ? t("listener.badUsername") : refused("username")
   const passwordError = d.password !== null && byteLength(d.password) > MAX_SIGN_IN_BYTES ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES })
     : needsPassword && form.touched.has("password") ? requiredWords() : refused("password")
-  const errors = [nameError, networksError, portError, allowError, targetError, targetPortError, userError, passwordError]
+  const errors = [nameError, exitError, networksError, portError, allowError, targetError, targetPortError, userError, passwordError]
   const complete = port !== null && (kind !== "forward" || (d.target.trim() !== "" && portOf(d.targetPort, TARGET_PORTS) !== null))
   const ready = complete && errors.every((e) => e === null) && !needsPassword && (slot === null || form.dirty)
   const can = !out && ready && (form.refusal === null || form.retries)
@@ -200,7 +188,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
         <FieldGroup className="gap-3">
           {slot === null && (
             <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError}
-              onName={(name) => form.edit({ name })} exit={d.exit} onExit={(exit) => form.edit({ exit })} />
+              onName={(name) => form.edit({ name })} exit={d.exit} exitError={exitError} onExit={(exit) => form.edit({ exit })} />
           )}
           <div className="grid grid-cols-1 gap-3 @min-[29rem]/field-group:grid-cols-[minmax(0,1fr)_12rem]">
             <NetworksField id={`${f}-networks`} host={host} stored={slot?.ingress.interfaces ?? []} value={d.interfaces} error={networksError} busy={out}

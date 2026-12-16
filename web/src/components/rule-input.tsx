@@ -16,11 +16,12 @@ import { PopoverContent } from "@/components/ui/popover"
 import { CLOSING_TAKES_NOTHING, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { Quiet, TONE_TEXT } from "@/components/status"
-import { coreEntry, inlineRoom, itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
+import { itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
 import { t } from "@/lib/i18n"
-import { countWords, entryKind, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, splitEntries, typedEntry, type RefKind } from "@/lib/lists"
+import { countWords, entryKind, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, type RefKind } from "@/lib/lists"
 import { catalogRead } from "@/lib/queries"
-import { MAX_INLINE_ENTRIES, type MatchSourceView, type SliceRef } from "@/lib/schema"
+import { inlineBytes, parseEntry, splitEntries } from "../../shared/route-entry.ts"
+import { MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, type MatchSourceView, type SliceRef } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
 /** Where the daemon pinned a refusal of the Save: an entry of the rule's own, or a ref. */
@@ -57,14 +58,24 @@ const heldWords = (held: Held): string | null => (held.kind === "elsewhere" ? t(
 
 /** What one press adds of typed text: the entries it holds that are entries, and why the rest aren't, or the limit it meets. */
 function adding(text: string, inline: readonly string[]): { add: string[]; refused: string | null } {
-  const entries = splitEntries(text)
-  const have = new Set(inline.map((e) => coreEntry(e) ?? e))
-  const bad = entries.flatMap((e) => { const t = typedEntry(e); return t.kind === "fault" ? [`${e}: ${FAULT_WORDS[t.fault]}`] : [] })
-  const good = entries.filter((e) => typedEntry(e).kind !== "fault" && !have.has(coreEntry(e) ?? e))
-  const room = inlineRoom(inline)
-  if (good.length > room.entries) return { add: [], refused: t("rule.maxEntriesPerRule", { max: MAX_INLINE_ENTRIES }) }
-  if (new TextEncoder().encode([...inline, ...good].join("\n")).length > 4096) return { add: [], refused: t("rule.maxBytesPerRule") }
-  return { add: good, refused: bad.length > 0 ? bad.join(" · ") : null }
+  const have = new Set<string>()
+  const add: string[] = []
+  const bad: string[] = []
+  for (const raw of inline) {
+    const entry = parseEntry(raw)
+    if (entry.kind !== "fault") have.add(entry.at)
+  }
+  for (const raw of splitEntries(text)) {
+    const entry = parseEntry(raw)
+    if (entry.kind === "fault") bad.push(`${raw}: ${FAULT_WORDS[entry.fault]}`)
+    else if (!have.has(entry.at)) {
+      have.add(entry.at)
+      add.push(raw)
+    }
+  }
+  if (have.size > MAX_INLINE_ENTRIES) return { add: [], refused: t("rule.maxEntriesPerRule", { max: MAX_INLINE_ENTRIES }) }
+  if (inlineBytes([...inline, ...add]) > MAX_INLINE_BYTES || inlineBytes([...have]) > MAX_INLINE_BYTES) return { add: [], refused: t("rule.maxBytesPerRule") }
+  return { add, refused: bad.length > 0 ? bad.join(" · ") : null }
 }
 
 /** A rule's match popover, the content of the Popover its match box opens. */
@@ -125,7 +136,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   const custom = itemsOf(rule, lists).filter((item): item is Entry => item.ref === null && (q === "" || item.label.toLowerCase().includes(q)))
   const loadingTags = q !== "" && catalogs.some((c) => c.isFetching)
 
-  const one = splitEntries(text).length === 1 ? typedEntry(text) : null
+  const one = splitEntries(text).length === 1 ? parseEntry(text) : null
   /* A word that is no entry but names a list or a tag is a search, so Add isn't offered for it. */
   const searching = one?.kind === "fault" && one.fault === "invalid" && plain.length + tags.length + profiles.length > 0
   const typed = q === "" || searching ? null : adding(text, rule.inline)
@@ -135,7 +146,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     ? t("rule.thisRuleOnly")
     : one.kind === "fault"
       ? FAULT_WORDS[one.fault]
-      : t("rule.kindThisRuleOnly", { kind: one.kind === "domain" ? t("list.entryKind.domain") : text.includes("/") ? t("list.entryKind.ipRange") : t("list.entryKind.ip") })
+      : t("rule.kindThisRuleOnly", { kind: entryKind(one.at) })
 
   const type = (next: string) => {
     setText(next)
@@ -148,7 +159,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     const { add, refused: why } = adding(from, rule.inline)
     if (add.length === 0 && why === null && splitEntries(from).length > 0) { setRefused(t("rule.alreadyInRule")); return }
     if (add.length > 0) onChange({ inline: [...rule.inline, ...add] })
-    const left = splitEntries(from).filter((e) => typedEntry(e).kind === "fault")
+    const left = splitEntries(from).filter((e) => parseEntry(e).kind === "fault")
     setText(left.join(", "))
     setRefused(why)
     setArmed(null)
@@ -243,7 +254,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
           }}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData("text")
-            if (splitEntries(pasted).length < 2) return
+            if (!pasted.includes(",") && splitEntries(pasted).length < 2) return
             e.preventDefault()
             addText(pasted)
           }}>
@@ -268,7 +279,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
             <CommandGroup heading={t("rule.group.custom")}>
               {custom.map((item) => {
                 const entry = rule.inline[item.at] ?? item.label
-                const typedAs = typedEntry(entry)
+                const typedAs = parseEntry(entry)
                 const fault = verdict?.faults.get(item.at) ?? null
                 const bad = pinnedOn(item, pin) ?? (fault ? FAULT_WORDS[fault] : typedAs.kind === "fault" ? FAULT_WORDS[typedAs.fault] : null)
                 const shown = litOf(item, verdict, lit)

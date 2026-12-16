@@ -99,7 +99,6 @@ export const ru = {
   "failure.address_blocked": "Не публичный адрес",
   "failure.too_many_redirects": "Слишком много перенаправлений",
   "failure.redirect_refused": "Небезопасное перенаправление",
-  "failure.timeout": "Тайм-аут",
   "failure.network": "Ошибка подключения",
   "failure.too_large": "Слишком большой",
   "failure.bad_encoding": "Нечитаемый ответ",

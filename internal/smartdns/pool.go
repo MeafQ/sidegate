@@ -9,10 +9,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sidegate/internal/domain"
 )
 
 var (
-	ReservedPrefix   = netip.MustParsePrefix("198.18.0.0/15")
+	ReservedPrefix   = netip.MustParsePrefix(domain.SmartDNSRange)
 	ServicePrefix    = netip.MustParsePrefix("198.18.0.0/24")
 	ErrPoolExhausted = errors.New("smartdns: fake IP pool exhausted")
 )

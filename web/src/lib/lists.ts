@@ -1,3 +1,5 @@
+import { ipv4Bits } from "../../shared/ipv4.ts"
+import { hostname, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { count, listFailureWords, sliceFailureWords } from "./format.ts"
 import { t, tp } from "./i18n.ts"
 import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceFailureCode, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
@@ -200,43 +202,9 @@ export const entryText = (entry: string) => entry.replace(/^domain:/, "").replac
 
 /** What an entry is, in a word. */
 export function entryKind(entry: string): string {
-  if (entry.startsWith("full:")) return t("list.entryKind.exactDomain")
-  const bare = entryText(entry)
-  if (IPV4.test(bare)) return t("list.entryKind.ip")
-  if (CIDR.test(bare)) return t("list.entryKind.ipRange")
-  return t("list.entryKind.domain")
-}
-
-const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
-const CIDR = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\/([12]?\d|3[0-2])$/
-const DOMAIN = /^(?=.{1,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z0-9-]{2,63}\.?$/i
-const IPV6 = /^\[?[0-9a-f:]*:[0-9a-f:.]*\]?(\/\d+)?$/i
-
-/** Every IPv4 range no public destination is in, internal/rulelist's unroutable: an entry that overlaps one is private. */
-const UNROUTABLE: readonly (readonly [number, number])[] = [
-  [0x00000000, 8], [0x0a000000, 8], [0x64400000, 10], [0x7f000000, 8], [0xa9fe0000, 16], [0xac100000, 12], [0xc0a80000, 16], [0xe0000000, 4], [0xf0000000, 4],
-]
-const toInt = (ip: string) => ip.split(".").reduce((a, o) => (a * 256) + Number(o), 0)
-function isPrivate(entry: string): boolean {
-  const [ip = "", bits = "32"] = entry.split("/")
-  const [v, b] = [toInt(ip), Number(bits)]
-  /* Two prefixes overlap when the shorter one holds the other's network. */
-  return UNROUTABLE.some(([net, len]) => { const m = Math.min(b, len); return Math.floor(v / 2 ** (32 - m)) === Math.floor(net / 2 ** (32 - m)) })
-}
-
-/** What a typed entry looks like, ahead of the daemon's word: a domain, an IPv4 address or range, or a fault as the daemon names one.
- * The prefixes a pasted line may carry (`domain:`, `full:`, AdGuard's `||x^`, a Clash or Surge rule) are read as the daemon reads them. */
-export type Typed = { readonly kind: "domain" | "ipv4"; readonly text: string } | { readonly kind: "fault"; readonly fault: "invalid" | "private" | "ipv6"; readonly text: string }
-
-export function typedEntry(raw: string): Typed {
-  const text = raw.trim()
-  let bare = text.replace(/^(domain|full):/i, "").replace(/^\|\|(.*)\^$/, "$1").replace(/^\+\./, "")
-  const rule = /^(DOMAIN-SUFFIX|DOMAIN|HOST-SUFFIX|HOST|IP-CIDR),([^,]+)/i.exec(bare)
-  if (rule) bare = rule[2] ?? ""
-  bare = bare.trim()
-  if (IPV4.test(bare) || CIDR.test(bare)) return isPrivate(bare) ? { kind: "fault", fault: "private", text } : { kind: "ipv4", text }
-  if (IPV6.test(bare) && bare.includes(":")) return { kind: "fault", fault: "ipv6", text }
-  return DOMAIN.test(bare) ? { kind: "domain", text } : { kind: "fault", fault: "invalid", text }
+  const parsed = parseEntry(entry)
+  if (parsed.kind === "ipv4") return parsed.at.endsWith("/32") ? t("list.entryKind.ip") : t("list.entryKind.ipRange")
+  return parsed.kind === "domain" && parsed.at.startsWith("full:") ? t("list.entryKind.exactDomain") : t("list.entryKind.domain")
 }
 
 export const FAULT_WORDS: Record<"invalid" | "private" | "ipv6", string> = {
@@ -244,12 +212,6 @@ export const FAULT_WORDS: Record<"invalid" | "private" | "ipv6", string> = {
   get private() { return t("list.fault.private") },
   get ipv6() { return t("list.fault.ipv6") },
 }
-
-/** What a paste holds: one entry a line, or several split by commas or spaces, each once, in the order typed. */
-export const splitEntries = (text: string): string[] => [...new Set(text.split(/[\s,;]+/).map((e) => e.trim()).filter(Boolean))]
-
-/** The bytes a rule's own entries take, as the daemon counts its 4 KiB. */
-export const inlineBytes = (inline: readonly string[]) => new TextEncoder().encode(inline.join("\n")).length
 
 /** The extensions of the files rulesets come as, which a search for a ruleset's file name ends in and no destination does. */
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -260,7 +222,7 @@ const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
 /** Whether a search is an address, IPv4 or IPv6, rather than a domain. */
 export function looksLikeAddress(query: string): boolean {
   const q = query.trim()
-  return IPV4.test(q) || (IPV6.test(q) && q.includes(":"))
+  return ipv4Bits(q) !== null || isIPv6(q.replace(/^\[|\]$/g, ""))
 }
 
 /** Whether a search looks like a destination to test, a domain or an address, rather than words to find: a file's name, such as
@@ -269,7 +231,7 @@ export function looksLikeDestination(query: string): boolean {
   const q = query.trim()
   if (q === "" || /\s/.test(q)) return false
   if (looksLikeAddress(q)) return true
-  return DOMAIN.test(q) && !FILE_EXTENSIONS.has(q.replace(/\.$/, "").split(".").at(-1)?.toLowerCase() ?? "")
+  return q.includes(".") && hostname(q.toLowerCase().replace(/\.$/, "")) && !FILE_EXTENSIONS.has(q.replace(/\.$/, "").split(".").at(-1)?.toLowerCase() ?? "")
 }
 
 /* ── A list as Rulesets rates it ── */

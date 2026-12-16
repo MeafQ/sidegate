@@ -699,27 +699,6 @@ func (c *controller) putFeed(s *stage, cmd PutList, current listState, exists bo
 	return nil
 }
 
-// fitName trims name and bounds it to at most max runes.
-func fitName(name string, max int) string {
-	r := []rune(strings.TrimSpace(name))
-	if len(r) <= max {
-		return string(r)
-	}
-	return strings.TrimSpace(string(r[:max]))
-}
-
-// freeName is base, or base with the first number that frees it, within domain.MaxNameLength, and takes it.
-func freeName(base string, taken map[string]bool) string {
-	base = fitName(base, domain.MaxNameLength)
-	name := base
-	for n := 2; taken[nameKey(name)]; n++ {
-		suffix := fmt.Sprintf(" (%d)", n)
-		name = fitName(base, domain.MaxNameLength-len(suffix)) + suffix
-	}
-	taken[nameKey(name)] = true
-	return name
-}
-
 // listNameTaken says another list than id has the name a key stands for.
 func (c *controller) listNameTaken(id domain.MatchSourceID, key string) bool {
 	for other, l := range c.state.lists {

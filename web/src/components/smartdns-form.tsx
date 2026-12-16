@@ -13,10 +13,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { FieldGroup } from "@/components/ui/field"
 import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionNameError, NetworksField, networksTrouble, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, NetworksField, networksTrouble, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
-import { NAME_REFUSALS } from "@/components/name-edit"
-import { EXIT_REFUSALS } from "@/components/slot-write"
 import { DotMark, Pending, Quiet, ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -36,26 +34,9 @@ const storedDraft = ({ name, exit, ingress }: SmartDns): SmartDnsDraft =>
 
 const ingressOf = (d: SmartDnsDraft) => ({ kind: "smartDns" as const, interfaces: d.interfaces, allow: readAllow(d.allow).entries })
 
-/** The field a refusal stands under. Any other stands under the one field the write changed, or is a toast. */
-const FIELD_OF: Record<string, keyof SmartDnsDraft> = {
-  nameTaken: "name", nameMissing: "name", nameTooLong: "name", bridgeBusy: "interfaces", interfaceDown: "interfaces",
-  ...Object.fromEntries([...EXIT_REFUSALS].map((reason) => [reason, "exit" as const])),
-}
-const fieldOf = (reason: string, changed: ReadonlySet<keyof SmartDnsDraft>): keyof SmartDnsDraft | undefined =>
-  FIELD_OF[reason] ?? (changed.size === 1 ? [...changed][0] : undefined)
-
-/** What both forms share: their draft's words and where a refusal stands. Each draws its no answer with its own Retry. */
-const formCommon = (blank: SmartDnsDraft) => ({
-  blank,
-  print: (field: keyof SmartDnsDraft, value: SmartDnsDraft[keyof SmartDnsDraft]): string | null => (field === "exit" ? null : Array.isArray(value) ? value.join(", ") : String(value)),
-  shows: (refusal: { reason: string }, changed: ReadonlySet<keyof SmartDnsDraft>) => NAME_REFUSALS.has(refusal.reason) || refusal.reason in FIELD_OF || changed.size === 1,
-  fieldOf,
-  ownsNoAnswer: true,
-})
-
 /** A new one's form, on the Network Add control. */
 const newForm = (blank: SmartDnsDraft): Form<SmartDnsDraft, SlotInput, SlotView> => ({
-  ...formCommon(blank),
+  ...connectionForm(blank, ["name", "exit", "interfaces", "allow"]),
   action: actions.newSlot.smartDns,
   what: blank.name,
   stored: () => null,
@@ -64,7 +45,7 @@ const newForm = (blank: SmartDnsDraft): Form<SmartDnsDraft, SlotInput, SlotView>
 
 /** A stored one's settings, on its slot's one control as a way of its own. */
 const settingsForm = (slot: SmartDns): Form<SmartDnsDraft, SlotEdit, SlotView, SlotWay> => ({
-  ...formCommon(storedDraft(slot)),
+  ...connectionForm(storedDraft(slot), ["interfaces", "allow"]),
   action: actions.slot(slot.id),
   way: "settings",
   pinRevision: slot.version,
@@ -298,7 +279,7 @@ function NetworkRow({ slot, row, at }: { slot: SmartDns; row: SmartDNSBridge; at
   const now = useNow()
   const { dnsEnabled } = slot.smartDns
   const fault = smartDnsBridgeFault(row)
-  const warning = fault === null ? smartDnsBridgeWarnings(slot, row).find(isExposure) : undefined
+  const warning = smartDnsBridgeWarnings(slot, row).find(isExposure)
   const trouble = fault ?? (warning && smartDnsExposureWords(warning))
   const tone = fault !== null ? "bad" : warning ? "warn" : null
   const families = [{ name: t("smartDns.ipv4"), packets: row.ipv4Packets, on: true }, { name: t("smartDns.ipv6"), packets: row.ipv6Packets, on: row.ipv6Redirect }].filter((family) => family.on)

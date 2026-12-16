@@ -51,20 +51,7 @@ type ipSpan struct {
 	rule uint8
 }
 
-// Keep in sync with rulelist.unroutable and runtime.privateIPv4. Even a
-// catch-all rule must leave these destinations to the gateway.
-var directIPv4 = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	ReservedPrefix,
-	netip.MustParsePrefix("224.0.0.0/4"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-}
+var directIPv4 = domain.RoutingExclusions()
 
 func ipv4Number(addr netip.Addr) uint32 {
 	b := addr.As4()

@@ -3,6 +3,7 @@
 // answered with its first response and refused with any other, If-Match on replace, If-None-Match: * on create, a 412
 // that names the revision stored, and an SSE change feed. With `unifi` set to a token it also plays UniFi's login in front:
 // see `unifiLogin`.
+import { hostname, inlineBytes, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { above, parseRelease } from "../../shared/version.ts"
 import LIMITS from "../wire/limits.json" with { type: "json" }
 import ACME_FEED from "../../../internal/catalogue/testdata/acme-shape.json" with { type: "json" }
@@ -438,26 +439,18 @@ const MAX_ENTRIES = LIMITS.maxRuleEntries
 const MAX_TEXT = LIMITS.maxManualRuleBytes
 const MIN_REFRESH = LIMITS.minRefreshSeconds
 const MAX_REFRESH = LIMITS.maxRefreshSeconds
-/** Go's unroutable ranges, as first octets and prefixes a check reaches. */
-const PRIVATE = [[0, 8], [10, 8], [127, 8], [100 * 256 + 64, 10, 2], [169 * 256 + 254, 16, 2], [172 * 256 + 16, 12, 2], [192 * 256 + 168, 16, 2], [224, 4], [240, 4]]
-const isPrivate = ([a, b]) => PRIVATE.some(([net, bits, octets = 1]) => {
-  const value = octets === 2 ? a * 256 + b : a
-  const shift = octets * 8 - bits
-  return value >> shift === net >> shift
-})
-const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
 /** Go's rulelist.ParseDestination: a host name or a public IPv4 address as a match test types it, or its refusal. */
 function destinationOf(query) {
   const q = query.trim().toLowerCase().replace(/\.$/, "")
   const refused = (reason, message) => ({ refusal: { status: 422, kind: "validation", reason, message } })
-  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(q)
-  if (ip && ip.slice(1, 5).every((o) => Number(o) <= 255 && String(Number(o)) === o)) {
-    const octets = ip.slice(1, 5).map(Number)
-    if (isPrivate(octets)) return refused("privateDestination", "Private IP addresses aren't matched by lists.")
-    return { kind: "ipv4", normalized: octets.join("."), octets }
+  const addr = q.replace(/^\[+|\]+$/g, "")
+  const octets = octetsOf(addr)
+  if (octets) {
+    if (parseEntry(addr).fault === "private") return refused("privateDestination", "Private IP addresses aren't matched by lists.")
+    return { kind: "ipv4", normalized: addr, octets }
   }
-  if (q.includes(":")) return refused("ipv6Destination", "IPv6 is not supported.")
-  if (q === "" || !HOSTNAME.test(q) || /^[0-9]+$/.test(q.split(".").at(-1))) return refused("badDestination", "Enter a domain or IPv4 address.")
+  if (isIPv6(addr) && !addr.includes("/")) return refused("ipv6Destination", "IPv6 is not supported.")
+  if (!hostname(q)) return refused("badDestination", "Enter a domain or IPv4 address.")
   return { kind: "domain", normalized: q }
 }
 
@@ -490,22 +483,11 @@ function readEntries(text) {
     const entry = line.replace(/[ \t]#.*$/, "").trim().toLowerCase()
     if (entry === "") continue
     const bad = (why) => ({ refusal: { status: 422, kind: "validation", reason: "badRuleEntry", message: `${why} on line ${i + 1}.`, detail: `${why} on line ${i + 1}` } })
-    const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(entry)
-    if (ip) {
-      const octets = ip.slice(1, 5).map(Number)
-      const bits = Number(ip[5] ?? 32)
-      if (octets.some((o) => o > 255) || bits > 32) return bad("Invalid entry")
-      if (isPrivate(octets)) return bad("Private IP range")
-      ips.add(`${octets.join(".")}/${bits}`)
-      continue
-    }
-    if (/^[0-9a-f:]*:[0-9a-f:]*:[0-9a-f:]*(\/\d+)?$/.test(entry)) {
-      skipped++ // As Go's rulelist: pasted text skips and counts an IPv6 line, as a fetched list does.
-      continue
-    }
-    const [, scheme, name] = /^(domain:|full:|\*\.|\.)?(.*)$/.exec(entry)
-    if (!HOSTNAME.test(name) || (scheme !== "domain:" && !name.includes("."))) return bad("Invalid entry")
-    domains.add(`${scheme === "full:" ? "full:" : "domain:"}${name}`)
+    const read = parseEntry(entry)
+    if (read.fault === "ipv6") skipped++
+    else if (read.fault) return bad(read.fault === "private" ? "Private IP range" : "Invalid entry")
+    else if (read.kind === "domain") domains.add(read.at)
+    else ips.add(read.at)
   }
   if (domains.size + ips.size === 0) return { refusal: { status: 422, kind: "validation", reason: "noUsableEntries", message: "No domains or IPs." } }
   if (domains.size + ips.size > MAX_ENTRIES) return { refusal: { status: 422, kind: "validation", reason: "tooManyEntries", message: "Too many entries." } }
@@ -637,63 +619,6 @@ export function homeLibrary({ exits = {} } = {}) {
   return library([geosite, geoip, roscom, ads, work, streaming], [home, workRoute])
 }
 
-const PRIVATE_V4 = [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16], ["224.0.0.0", 4], ["240.0.0.0", 4]]
-const V4 = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/
-const v4Value = (addr) => {
-  const m = V4.exec(addr)
-  if (!m || m.slice(1, 5).some((o) => Number(o) > 255)) return null
-  return m.slice(1, 5).reduce((n, o) => n * 256 + Number(o), 0)
-}
-const top = (value, bits) => (bits === 0 ? 0 : Math.floor(value / 2 ** (32 - bits)))
-const overlaps = ([a, x], [b, y]) => top(a, Math.min(x, y)) === top(b, Math.min(x, y))
-const v4Text = (n) => [24, 16, 8, 0].map((s) => Math.floor(n / 2 ** s) % 256).join(".")
-/** Go's netip prefix of an address or a CIDR, or null: [value, bits], or "ipv6" for one of IPv6. */
-const prefixOf = (entry) => {
-  const [addr, bits, ...more] = entry.split("/")
-  if (more.length > 0) return null
-  if (addr.includes(":") && /^[0-9a-f:.]+$/.test(addr) && (bits === undefined || /^(0|[1-9]\d{0,2})$/.test(bits))) return "ipv6"
-  const value = v4Value(addr)
-  if (value === null) return null
-  if (bits === undefined) return [value, 32]
-  if (!/^(0|[1-9]\d?)$/.test(bits) || Number(bits) > 32) return null
-  return [value, Number(bits)]
-}
-const label = (l) => l !== "" && l.length <= 63 && /^[a-z0-9-]+$/.test(l) && !l.startsWith("-") && !l.endsWith("-")
-/** Go's rulelist hostname: lower-case labels, not all digits at the end. */
-const isHostname = (name) => name !== "" && name.length <= 253 && name.split(".").every(label) && !/^\d+$/.test(name.split(".").at(-1))
-const dotted = (name) => isHostname(name) && name.includes(".")
-const named = (prefix, name, ok) => (ok ? { at: prefix + name } : { fault: "invalid" })
-const checkIP = (p) => {
-  if (p === "ipv6") return { fault: "ipv6" }
-  if (PRIVATE_V4.some(([a, bits]) => overlaps(p, [v4Value(a), bits]))) return { fault: "private" }
-  return { at: `${v4Text(p[0] - (p[0] % 2 ** (32 - p[1])))}/${p[1]}` }
-}
-/** Go's rulelist.ParseEntry: one entry as a rule's own is typed, in the core's syntax, or its fault. */
-export function parseEntry(raw) {
-  const entry = raw.trim().toLowerCase()
-  if (entry === "" || /[\r\n]/.test(entry)) return { fault: "invalid" }
-  if (entry.includes(",")) {
-    const [type, rest] = [entry.slice(0, entry.indexOf(",")).trim(), entry.slice(entry.indexOf(",") + 1)]
-    const val = rest.split(",")[0].trim()
-    if (type === "domain-suffix" || type === "host-suffix") return named("domain:", val.replace(/^\./, ""), isHostname(val.replace(/^\./, "")))
-    if (type === "domain" || type === "host") return named("full:", val, dotted(val))
-    if (type === "ip-cidr") { const p = prefixOf(val); return p === null ? { fault: "invalid" } : checkIP(p) }
-    if (type === "ip-cidr6") return { fault: "ipv6" }
-    return { fault: "invalid" }
-  }
-  if (entry.startsWith("||")) {
-    const rest = entry.slice(2)
-    const name = rest.replace(/\^$/, "")
-    return /[$/*]/.test(rest) || name.includes("^") ? { fault: "invalid" } : named("domain:", name, dotted(name))
-  }
-  if (entry.startsWith("domain:")) return named("domain:", entry.slice(7), isHostname(entry.slice(7)))
-  if (entry.startsWith("full:")) return named("full:", entry.slice(5), dotted(entry.slice(5)))
-  const p = prefixOf(entry)
-  if (p !== null) return checkIP(p)
-  if (entry.startsWith("+.")) return named("domain:", entry.slice(2), isHostname(entry.slice(2)))
-  const name = entry.startsWith("*.") ? entry.slice(2) : entry.startsWith(".") ? entry.slice(1) : entry
-  return named("domain:", name, dotted(name))
-}
 const isDomainEntry = (entry) => entry.startsWith("domain:") || entry.startsWith("full:")
 
 /** The bundle at a URL: one a test seeds for it, or a geosite.dat or geoip.dat by its file. Any other holds one list. */
@@ -840,27 +765,6 @@ function bySource(buckets, bucketSeconds) {
     .map((sum) => ({ ...sum, start: new Date(sum.start).toISOString() }))
 }
 
-/** The daemon's analytics step: it keeps 15-minute steps and sums them into the buckets a read asks for. */
-export const STEP_MS = 900e3
-
-/** Analytics steps of 15 minutes, as the daemon keeps them, summed into the read's buckets: counts and seconds add up, and each
- * ping is the mean of the steps that have one. Each step is a bucket's fields with a `start` in ms. */
-export function inBuckets(steps, from, to, bucketSeconds, lineages = [], sources = []) {
-  const size = bucketSeconds * 1000
-  const buckets = new Map()
-  for (const step of steps) {
-    if (step.start < from || step.start >= to || (lineages.length > 0 && !lineages.includes(step.lineage)) || (sources.length > 0 && !sources.includes(step.source))) continue
-    const start = Math.floor(step.start / size) * size
-    const key = `${step.lineage}/${start}`
-    const b = buckets.get(key) ?? { ...step, start, pings: [], p95s: [], forcedSwitchAways: 0, servedSeconds: 0, incidents: 0 }
-    Object.assign(b, { forcedSwitchAways: b.forcedSwitchAways + step.forcedSwitchAways, servedSeconds: b.servedSeconds + step.servedSeconds, incidents: b.incidents + step.incidents })
-    if (step.pingMedianMs !== null) b.pings.push(step.pingMedianMs)
-    if (step.pingP95Ms !== null) b.p95s.push(step.pingP95Ms)
-    buckets.set(key, b)
-  }
-  const mean = (xs) => (xs.length ? Math.round(xs.reduce((a, x) => a + x, 0) / xs.length) : null)
-  return [...buckets.values()].map(({ pings, p95s, start, ...b }) => ({ ...b, start: new Date(start).toISOString(), pingMedianMs: mean(pings), pingP95Ms: mean(p95s) }))
-}
 const down = (s) => ({ ...s, health: { ...s.health, verdict: "failed" } })
 const refused = (index, tag, position, code, field) => ({ reason: "refused", index, tag, position, code, field })
 
@@ -2395,14 +2299,12 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         const r = sent ?? {}
         if (!Array.isArray(r.inline) || !Array.isArray(r.refs)) return invalid("malformed", "A rule's inline and refs are lists, [] for none.", { ruleIndex: i })
         const inline = []
-        let bytes = 0
         for (const [j, entry] of r.inline.entries()) {
-          bytes += byteLength(entry) + 1
           const read = parseEntry(entry)
           if (read.fault) return invalid("badRuleEntry", `"${entry}" is no domain or public IPv4 range.`, { ruleIndex: i, entryIndex: j, entry, fault: read.fault })
           if (!inline.includes(read.at)) inline.push(read.at)
         }
-        if (bytes > LIMITS.maxInlineBytes) return invalid("tooManyEntries", `A rule holds at most ${LIMITS.maxInlineEntries} entries of its own, in ${LIMITS.maxInlineBytes} bytes.`, { ruleIndex: i })
+        if (inlineBytes(r.inline) > LIMITS.maxInlineBytes) return invalid("tooManyEntries", `A rule holds at most ${LIMITS.maxInlineEntries} entries of its own, in ${LIMITS.maxInlineBytes} bytes.`, { ruleIndex: i })
         if (r.id && !/^[a-zA-Z0-9_-]{1,32}$/.test(r.id)) return invalid("badId", "A rule ID is 1 to 32 letters, digits, dashes and underscores.")
         if (r.exit?.kind === "route" && !badExit(r.exit, true)) return invalid("malformed", "A route can't point at another route.", { ruleIndex: i })
         if (badExit(r.exit)) return invalid("malformed", "An Exit is one server, group or source, all servers, Direct or Block.")
@@ -2422,7 +2324,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         const at = { ruleIndex: i }
         if (ids.has(r.id)) return invalid("malformed", `rule "${r.id}" is malformed or repeated`, at)
         if (r.inline.length + r.refs.length === 0) return invalid("ruleEmpty", "A rule matches at least one entry or list.", at)
-        if (r.inline.length > LIMITS.maxInlineEntries) return invalid("tooManyEntries", "A rule holds too many entries of its own.", at)
+        if (r.inline.length > LIMITS.maxInlineEntries || inlineBytes(r.inline) > LIMITS.maxInlineBytes) return invalid("tooManyEntries", "A rule holds too many entries of its own.", at)
         if (r.refs.length > LIMITS.maxRefs) return invalid("tooManyEntries", `A rule matches at most ${LIMITS.maxRefs} lists.`, at)
         for (const ref of r.refs) {
           const key = `${ref.source}\0${ref.slice}`

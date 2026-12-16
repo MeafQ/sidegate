@@ -11,7 +11,6 @@ import { failedAt, limitedHistory, MARKS_NAMED, MOST_BARS, stabilityOf, stabilit
 import { t } from "@/lib/i18n"
 import { useMainWide } from "@/lib/main-width"
 import { exitWords, ownerOf, poolOnline, type OwnerExit } from "@/lib/slots"
-import { dotWords, type Dot } from "@/lib/troubles"
 import type { LineageId, ServerView, SourceView, View } from "@/lib/schema"
 import { cn } from "@/lib/utils"
 
@@ -56,20 +55,6 @@ export function RatingDot({ server }: { server: ServerView }) {
       <RatingMark rating={rating} />
     </span>
   )
-}
-
-/** A group's or source's dot, heard and hovered as its reasons, the group's or source's own, or its rating's word while it has none.
- * A source whose first refresh runs has the faint Pending dot. `said`: the words drawn beside it, and a dot whose every reason is
- * among them is only drawn, so a screen reader hears them once. `card`: a dot that stands alone opens its reasons' card on hover,
- * a tap or the keyboard; inside another control, such as a link or an option, it can't. */
-export function GroupDot({ state, said, card = false }: { state: Dot; said?: readonly string[]; card?: boolean }) {
-  const words = dotWords(state)
-  const mark = <RatingMark rating={state.rating} className={cn(state.kind === "first" && "motion-safe:animate-pulse")} />
-  if (said && state.why.length > 0 && state.why.every((w) => said.includes(w))) return <span aria-hidden className="flex shrink-0">{mark}</span>
-  if (card && state.why.length > 0) {
-    return <Fact lines={state.why.map((why) => ({ words: why }))} label={words} cue="box" className="-mx-2.5 size-7 shrink-0 items-center justify-center">{mark}</Fact>
-  }
-  return <span className="flex shrink-0" role="img" aria-label={words} title={words}>{mark}</span>
 }
 
 const BAR_HEIGHT = ["h-[3px]", "h-1.5", "h-[9px]", "h-3"] as const

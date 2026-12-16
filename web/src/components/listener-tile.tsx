@@ -4,6 +4,7 @@
  * Variant predicate: at one address the address is its own Copy; at more the port opens them all, each with a Copy of its own. Red while
  * it listens nowhere, whatever its Exit says; amber while it fails on some of its networks, its trouble then opening the settings.
  * Worst-case fit: `useAddressFit` and the container steps below, down to a 13rem tile. */
+import { ipv4Network } from "../../shared/ipv4.ts"
 import { useLayoutEffect, useRef } from "react"
 import { ArrowRightIcon, ChevronDownIcon, Settings2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -24,7 +25,7 @@ import { actions } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import type { HostInterface, ServerView, View } from "@/lib/schema"
 import { nameInUse } from "@/lib/troubles"
-import { bridgeName, endpointAt, ipv4Network, isNameTaken, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, toneDot, type Listener } from "@/lib/slots"
+import { bridgeName, endpointAt, isNameTaken, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, toneDot, type Listener } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Let the arrow move first, then use the spare padding and tighten the digits before dropping a type size.

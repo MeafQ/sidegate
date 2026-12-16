@@ -97,10 +97,6 @@ func (t SlotTarget) hasDomains() bool {
 	return slices.ContainsFunc(t.Rules, func(r RuleTarget) bool { return len(r.Domains) > 0 })
 }
 
-func (t SlotTarget) hasIPs() bool {
-	return slices.ContainsFunc(t.Rules, func(r RuleTarget) bool { return len(r.IPs) > 0 })
-}
-
 // Project only routes that need an authenticated socket. A Direct domain
 // must be relayed if a later IP decision could otherwise take its traffic.
 type smartProjection struct {

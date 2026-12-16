@@ -486,7 +486,7 @@ contract("a match test names every slice and rule a destination is in, a draft's
     }, `${who}: a draft's entries as typed, its faults and what it refers to that holds nothing`)
     assert.deepEqual(none[who].json.routes, [{ route: "home", revision: saved[who].json.revision, ...verdict({ earlierOtherKind: [0, 1] }) }], `${who}: rules that hold IPs may take a name's address first`)
   }
-  for (const [query, reason] of [["", "badDestination"], ["not a host", "badDestination"], ["1.2.3", "badDestination"], ["2001:db8::1", "ipv6Destination"], ["192.168.1.1", "privateDestination"]]) {
+  for (const [query, reason] of [["", "badDestination"], ["not a host", "badDestination"], ["1.2.3", "badDestination"], ["2001:db8::1", "ipv6Destination"], ["192.168.1.1", "privateDestination"], ["198.18.0.1", "privateDestination"]]) {
     const refused = await step(match(query), { status: 422, kind: "validation" })
     assert.equal(refused.real.json.reason, reason, query)
   }
@@ -766,6 +766,7 @@ contract("a pasted list: made at an id the daemon picks, replaced, its text read
 contract("a pasted line that is no entry is refused by its line, an IPv6 one skipped and counted, and text with none or too many is refused", async (step) => {
   const refused = [
     ["example.com\n10.0.0.1\n", "badRuleEntry", "Private IP range on line 2"], ["# c\n\nnot a host\n", "badRuleEntry", "Invalid entry on line 3"], ["::1\n", "noUsableEntries"],
+    ["198.18.0.1\n", "badRuleEntry", "Private IP range on line 1"], ["198.16.0.0/14\n", "badRuleEntry", "Private IP range on line 1"],
     ["localhost\n", "badRuleEntry", "Invalid entry on line 1"], ["http://video.example\n", "badRuleEntry", "Invalid entry on line 1"], ["1.1.1.1/33\n", "badRuleEntry", "Invalid entry on line 1"],
     ["", "noUsableEntries"], ["# nothing\n// more\n", "noUsableEntries"], ["SRS\x02\x00binary", "unsupportedFormat"], ["#" + "x".repeat(512 * 1024), "tooLarge"],
   ]
@@ -950,12 +951,14 @@ contract("routes: reusable rules of their own entries and slices of lists, share
   assert.deepEqual(await place((who) => putRoute("home", "u-nest-rule", homeOf([on([ref(stream[who])], { kind: "route", route: "other" })]), create)), ["malformed", only({ ruleIndex: 0 })])
   assert.deepEqual(await place(putRoute("home", "u-rule-empty", homeOf([on([], { kind: "block" }, { inline: ["a.example"] }), on([])]), create)), ["ruleEmpty", only({ ruleIndex: 1 })])
   assert.deepEqual(await place(putRoute("home", "u-lists", homeOf([{ inline: null, refs: [], exit: { kind: "block" } }]), create)), ["malformed", only({ ruleIndex: 0 })])
-  for (const [entry, fault] of [["not an entry", "invalid"], ["10.0.0.1", "private"], ["2001:db8::/32", "ipv6"], ["localhost", "invalid"]]) {
+  for (const [entry, fault] of [["not an entry", "invalid"], ["10.0.0.1", "private"], ["198.18.0.1", "private"], ["198.18.0.0/15", "private"], ["198.16.0.0/14", "private"], ["192.0.0.0/8", "private"], ["01.2.3.4", "invalid"], ["a_b.test", "invalid"], ["2001:db8::/32", "ipv6"], ["localhost", "invalid"]]) {
     assert.deepEqual(await place(putRoute("home", `u-entry-${fault}-${entry}`, homeOf([on([], { kind: "block" }, { inline: ["ok.example", entry] })]), create)), ["badRuleEntry", only({ ruleIndex: 0, entryIndex: 1, entry, fault })], entry)
   }
   assert.deepEqual(await place(putRoute("home", "u-count", homeOf([on([], { kind: "block" }, { inline: Array.from({ length: 65 }, (_, i) => `a${i}.example`) })]), create)), ["tooManyEntries", only({ ruleIndex: 0 })])
   const long = (i) => `${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.x${i}.example`
   assert.deepEqual(await place(putRoute("home", "u-bytes", homeOf([on([], { kind: "block" }, { inline: Array.from({ length: 25 }, (_, i) => long(i)) })]), create)), ["tooManyEntries", only({ ruleIndex: 0 })])
+  const expanded = Array.from({ length: 64 }, (_, i) => String(i).padStart(52, "x") + ".example")
+  assert.deepEqual(await place(putRoute("home", "u-expanded", homeOf([on([], { kind: "block" }, { inline: expanded })]), create)), ["tooManyEntries", only({ ruleIndex: 0 })])
   const saved = await step((who) => putRoute("home", "u-save", homeOf([on([ref(stream[who])], { kind: "group", group: AURORA }, { id: "r1", inline: ["Tracker.Example", "198.51.100.7", "tracker.example"] }), on([ref(ads[who])], { kind: "block" })]), create), { status: 200, schema: RouteView })
   for (const [who, { json }] of Object.entries(saved)) {
     assert.deepEqual(json.rules.map((r) => [r.inline, r.refs, r.exit.kind, r.domains, r.ips]), [[["domain:tracker.example", "198.51.100.7/32"], [ref(stream[who])], "group", 2, 2], [[], [ref(ads[who])], "block", 1, 0]], `${who}: entries in the core's syntax, once each`)
