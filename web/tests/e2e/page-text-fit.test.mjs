@@ -75,7 +75,7 @@ const footLayout = (page) => page.locator("[data-slot=table-foot]").evaluate((fo
 const LARGE = [["ru-RU", 320, "dark"], ["ru-RU", 360, "light"], ["en-US", 320, "light"], ["en-US", 360, "dark"]]
 
 describe("enlarged text on a phone", () => {
-  for (const [locale, label] of [["ru-RU", "Выбрать клиент"], ["en-US", "Pick client"]]) {
+  for (const [locale, label] of [["ru-RU", "Выбрать клиента"], ["en-US", "Pick client"]]) {
     test(`the client picker wraps names and subnets at 320px and 150%, ${locale}`, async () => {
       const { page, close } = await openAt("", { width: 320, scale: 150, locale })
       try {

@@ -321,19 +321,18 @@ export function readAllow(text: string): { entries: string[]; bad: string | null
 export function allowSelection(text: string) {
   const lines = text.split("\n")
   const host = (entry: string) => entry.endsWith("/32") ? entry.slice(0, -3) : entry
-  const entries = new Set(lines.flatMap((line) => line.split("#", 1)[0].split(/[\s,]+/).map(host)))
-  const checked = (cidr: string) => entries.has(host(cidr))
-  const toggle = (cidr: string) => {
-    if (!checked(cidr)) return text + (text && !text.endsWith("\n") ? "\n" : "") + cidr
+  const entries = new Set(lines.flatMap((line) => line.split(/[\s,]+/).map(host)))
+  const checked = (entry: string) => entries.has(host(entry))
+  const toggle = (entry: string) => {
+    if (!checked(entry)) return text + (text && !text.endsWith("\n") ? "\n" : "") + entry
     return lines.flatMap((line) => {
-      const [content] = line.split("#", 1)
-      const parts = content.split(/([\s,]+)/)
+      const parts = line.split(/([\s,]+)/)
       for (let i = parts.length - 1; i >= 0; i -= 2) {
-        if (host(parts[i]) !== host(cidr)) continue
+        if (host(parts[i]) !== host(entry)) continue
         if (i === parts.length - 1 && i > 0) parts.splice(i - 1, 2)
         else parts.splice(i, 2)
       }
-      const kept = parts.join("") + line.slice(content.length)
+      const kept = parts.join("")
       return kept !== line && !kept.trim() ? [] : [kept]
     }).join("\n")
   }

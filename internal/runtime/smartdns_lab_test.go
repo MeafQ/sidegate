@@ -160,8 +160,9 @@ with socket.socket(2,2) as s:
     else: raise AssertionError("expected reverse NAT ICMP rejection")
 with socket.socket() as s:
     s.settimeout(2)
-    s.connect(("198.18.1.2",53))
-    try: s.recv(512)
+    try:
+        s.connect(("198.18.1.2",53))
+        s.recv(512)
     except ConnectionResetError: pass
     else: raise AssertionError("unmapped TCP did not reset")
 `)

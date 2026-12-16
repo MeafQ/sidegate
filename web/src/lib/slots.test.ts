@@ -1194,20 +1194,20 @@ describe("LAN networks", () => {
     const ip = "192.168.1.9"
     const cidr = ip + "/32"
     const prefix = "192.168.1.0/24"
-    const typed = "# keep 192.168.1.9\n192.168.1.90,  192.168.1.8\n\nunfinished"
+    const typed = "192.168.1.90,  192.168.1.8\n\nunfinished"
     const selected = allowSelection(typed)
-    assert.equal(selected.checked(cidr), false)
-    assert.equal(selected.toggle(cidr), typed + "\n" + cidr)
-    assert.equal(allowSelection(typed + "\n" + cidr).toggle(cidr), typed)
-    assert.equal(allowSelection(ip + "\n" + typed + "\n" + cidr).toggle(cidr), typed)
+    assert.equal(selected.checked(ip), false)
+    assert.equal(selected.toggle(ip), typed + "\n" + ip)
+    assert.equal(allowSelection(typed + "\n" + ip).toggle(ip), typed)
+    assert.equal(allowSelection(ip + "\n" + typed + "\n" + cidr).toggle(ip), typed)
     for (const input of [ip + ", " + prefix, prefix + " " + cidr, ip + "\n" + prefix]) {
       const draft = allowSelection(input)
-      assert.ok(draft.checked(cidr))
-      assert.equal(draft.toggle(cidr), prefix)
+      assert.ok(draft.checked(ip))
+      assert.equal(draft.toggle(ip), prefix)
     }
     assert.equal(allowSelection(prefix).toggle(prefix), "")
     assert.equal(allowSelection("").toggle(prefix), prefix)
-    assert.equal(allowSelection(prefix).checked(cidr), false)
+    assert.equal(allowSelection(prefix).checked(ip), false)
   })
 
   test("are one to a bridge, with every address and subnet it has", () => {

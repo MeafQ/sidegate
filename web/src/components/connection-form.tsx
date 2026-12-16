@@ -18,7 +18,7 @@ import { Pending, Quiet } from "@/components/status"
 import { unifiClientsRead } from "@/lib/queries"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type SlotView, type UniFiClientsView, type View } from "@/lib/schema"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type SlotView, type View } from "@/lib/schema"
 import { allowChoices, allowSelection, bridgeChoices, bridgeLabel, isNameTaken, MAX_ALLOW, MAX_BRIDGES, networksLabel, readAllow, type LanBridge } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import type { ReadData } from "@/lib/write"
@@ -221,18 +221,18 @@ export function allowTrouble(typed: string): string | null {
 type AllowDraft = { bridges: readonly LanBridge[]; value: string; onChange: (value: string) => void }
 
 function AllowPicker({ busy, ...draft }: AllowDraft & { busy: boolean }) {
-  const read = useRead(unifiClientsRead)
   return (
     <Picker busy={busy}>
       <PickerTrigger variant="ghost" label={t("allow.pick")}>{t("allow.pick")}</PickerTrigger>
       <PickerContent floor="20rem" align="end">
-        <AllowList {...draft} read={read} />
+        <AllowList {...draft} />
       </PickerContent>
     </Picker>
   )
 }
 
-function AllowList({ bridges, value, onChange, read }: AllowDraft & { read: Read<UniFiClientsView> }) {
+function AllowList({ bridges, value, onChange }: AllowDraft) {
+  const read = useRead(unifiClientsRead)
   const { search } = usePicker()
   const failed = failureOf(read)
   const { networks, fixed, dynamic } = allowChoices(bridges, read.state === "read" && !failed ? read.data.clients : [])
@@ -262,7 +262,7 @@ function AllowList({ bridges, value, onChange, read }: AllowDraft & { read: Read
       {fixed.length > 0 && (
         <CommandGroup heading={t("allow.fixed")}>
           {fixed.map(({ ip, name, online }) => (
-            <PickerItem key={ip} value={ip} keywords={[name]} checked={checked(ip + "/32")} onSelect={() => onChange(toggle(ip + "/32"))}>
+            <PickerItem key={ip} value={ip} keywords={[name]} checked={checked(ip)} onSelect={() => onChange(toggle(ip))}>
               {row(name, ip, !online)}
             </PickerItem>
           ))}

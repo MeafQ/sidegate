@@ -576,6 +576,13 @@ func tcpPeer(c net.Conn) netip.Addr {
 	return netip.Addr{}
 }
 
+func tcpLocal(c net.Conn) netip.Addr {
+	if a, ok := c.LocalAddr().(*net.TCPAddr); ok {
+		return a.AddrPort().Addr().Unmap()
+	}
+	return netip.Addr{}
+}
+
 func (b *bridgeBind) permitIP(ip netip.Addr) bool { return permits(*b.networks.Load(), ip) }
 
 func permits(allow []netip.Prefix, ip netip.Addr) bool {
@@ -618,7 +625,7 @@ func (l *Listener) acceptLoop(b *bridgeBind, serve func(net.Conn)) {
 		} else if !b.permitIP(peer) {
 			c.Close()
 			continue
-		} else if !l.ownsSlotAddr(c.LocalAddr().(*net.TCPAddr).AddrPort().Addr()) {
+		} else if !l.ownsSlotAddr(tcpLocal(c)) {
 			if tcp, ok := c.(*net.TCPConn); ok {
 				tcp.SetLinger(0)
 			}

@@ -149,11 +149,8 @@ func (c *Client) Clients(ctx context.Context) ([]ClientInfo, error) {
 			d.multiple = true
 		}
 		d.live = ip
-		if d.mac == "" {
-			continue
-		}
 		if owner, seen := owners[ip]; seen && owner != d {
-			owners[ip] = nil // More than one live MAC claims it.
+			owners[ip] = nil // More than one live row claims it.
 		} else {
 			owners[ip] = d
 		}
@@ -165,13 +162,20 @@ func (c *Client) Clients(ctx context.Context) ([]ClientInfo, error) {
 
 	byIP := make(map[netip.Addr]clientChoice)
 	for _, d := range devices {
-		ip := cmp.Or(d.fixed, d.live)
+		fixedOK := d.fixed.IsValid() && !d.multiple && (!d.live.IsValid() || d.live == d.fixed)
+		if fixedOK {
+			if owner, taken := owners[d.fixed]; taken && owner != d {
+				fixedOK = false
+			}
+		}
+		ip := d.fixed
+		if !fixedOK && d.live.IsValid() {
+			ip = d.live
+		}
 		if !ip.IsValid() {
 			continue
 		}
-		owner, taken := owners[ip]
-		conflict := taken && owner != d || d.multiple || d.live.IsValid() && d.live != ip
-		info := ClientInfo{IP: ip, Name: cmp.Or(d.name, d.hostname), FixedIP: d.fixed.IsValid() && !conflict, Online: d.online}
+		info := ClientInfo{IP: ip, Name: cmp.Or(d.name, d.hostname), FixedIP: fixedOK, Online: d.online}
 		choice := clientChoice{info, d.name != ""}
 		if old, ok := byIP[ip]; !ok || choice.preferredTo(old) {
 			byIP[ip] = choice

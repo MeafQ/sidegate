@@ -16,7 +16,7 @@ import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "@/comp
 import { ActionCard, Fact } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { FaultIcon, Quiet, TONE_TEXT } from "@/components/status"
-import { ApiError } from "@/lib/api"
+import { ApiError, errorWords } from "@/lib/api"
 import { httpStatus, timeoutWords } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import type { Tone } from "@/lib/troubles"
@@ -41,6 +41,7 @@ export function Toolbar({ className, ...props }: ComponentProps<"div">) {
 export function failedWords(error: unknown): string {
   if (!(error instanceof ApiError)) return t("page.failedToLoad")
   if (error.kind === "mismatch") return t("page.pageOutOfDate")
+  if (error.reason !== null) return errorWords(error)
   return error.kind === "network" ? timeoutWords() : httpStatus(error.status)
 }
 
@@ -73,6 +74,7 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
   const known = error instanceof ApiError
   useEffect(() => { if (!known) console.error(error) }, [error, known])
   const words = failedWords(error)
+  const retryable = !(error instanceof ApiError && (error.reason === "keyRefused" || error.reason === "noKey"))
   if (place === "empty") {
     return (
       <Empty role="alert" data-read-failed className="flex-none gap-2.5 border-0 px-4 py-6">
@@ -80,16 +82,18 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
           <EmptyMedia className="text-muted-foreground mb-0"><FaultIcon tone="bad" muted /></EmptyMedia>
           <EmptyTitle className="text-muted-foreground text-xs/relaxed font-normal">{words}</EmptyTitle>
         </EmptyHeader>
-        <EmptyContent>
-          <RetryRead error={error} retry={retry} retrying={retrying} place={here} />
-        </EmptyContent>
+        {retryable && (
+          <EmptyContent>
+            <RetryRead error={error} retry={retry} retrying={retrying} place={here} />
+          </EmptyContent>
+        )}
       </Empty>
     )
   }
   if (place !== "page") {
     return (
       <span role="alert" data-read-failed className={cn("text-muted-foreground flex items-center gap-2", place === "row" && "w-full")}>
-        <FaultIcon tone="bad" muted /><span className={cn(place === "row" && "min-w-0 flex-1")}>{words}</span><RetryRead error={error} retry={retry} retrying={retrying} place={here} />
+        <FaultIcon tone="bad" muted /><span className={cn(place === "row" && "min-w-0 flex-1")}>{words}</span>{retryable && <RetryRead error={error} retry={retry} retrying={retrying} place={here} />}
       </span>
     )
   }
@@ -97,7 +101,7 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
     <Alert data-read-failed className="bg-muted/50 text-muted-foreground flex min-h-10 items-center gap-2 py-1.5 pr-1.5 *:[svg]:translate-y-0">
       <FaultIcon tone="bad" muted />
       <span className="min-w-0 flex-1">{words}</span>
-      <RetryRead error={error} retry={retry} retrying={retrying} place={here} />
+      {retryable && <RetryRead error={error} retry={retry} retrying={retrying} place={here} />}
     </Alert>
   )
 }

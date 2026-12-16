@@ -1146,7 +1146,7 @@ export const ru = {
   "listener.deleteDesc": "Перестанет слушать {endpoint}. Устройства на нём отключатся.",
   "listener.saving": "Сохранение…",
   "listener.exit": "Выход",
-  "allow.pick": "Выбрать клиент",
+  "allow.pick": "Выбрать клиента",
   "allow.network": "Вся сеть",
   "allow.fixed": "Клиенты со статическим IP",
   "allow.dynamic": "Клиенты с динамическим IP",

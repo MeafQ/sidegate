@@ -102,7 +102,7 @@ func TestClients(t *testing.T) {
 		{netip.MustParseAddr("192.168.1.10"), "Desk", true, true},
 		{netip.MustParseAddr("192.168.1.18"), "", true, true},
 		{netip.MustParseAddr("192.168.1.16"), "Alpha", false, true},
-		{netip.MustParseAddr("192.168.1.14"), "Moved", false, true},
+		{netip.MustParseAddr("192.168.1.13"), "Moved", false, true},
 		{netip.MustParseAddr("192.168.1.12"), "Owner", false, true},
 		{netip.MustParseAddr("192.168.1.11"), "tablet", false, true},
 		{netip.MustParseAddr("192.168.1.15"), "", false, true},
