@@ -722,6 +722,8 @@ export const en = {
   "traffic.dropped": "Some events were lost under heavy load: {count}.",
   "traffic.ready": "Press Record to capture new connections.",
   "traffic.waiting": "Waiting for new connections…",
+  "traffic.directOnly": "Direct traffic stays on UniFi and isn’t recorded.",
+  "traffic.directSkipped": "Connections that go directly through UniFi aren’t recorded.",
   "traffic.waitingClient": "Waiting for new connections from this client…",
   "traffic.waitingPick": "Waiting for this client. Choose a connection, then use Close connections to capture retries.",
   "traffic.waitingRetry": "Waiting for new connections from this client. Use Close connections to capture retries.",

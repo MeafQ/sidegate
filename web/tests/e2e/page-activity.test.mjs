@@ -781,6 +781,29 @@ test("Without a key a typed IPv4 selects exactly that client, alongside recorded
   } finally { await close() }
 })
 
+test("A Network explains native Direct coverage while idle, waiting and showing rows", async () => {
+  seedDemo(daemon)
+  daemon.changeSlot("dns", { exit: { kind: "direct" }, status: "direct" })
+  const { page, close } = await open("traffic?slot=dns", { clock: true })
+  try {
+    const direct = line(page).getByText("Direct traffic stays on UniFi and isn’t recorded.")
+    await direct.waitFor()
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    await direct.waitFor()
+    assert.doesNotMatch(await line(page).innerText(), /Waiting/)
+    daemon.changeSlot("dns", { exit: { kind: "route", route: "household" } })
+    const note = page.getByText("Connections that go directly through UniFi aren’t recorded.")
+    await note.waitFor()
+    daemon.recordHit({ slot: "dns", destination: "www.youtube.com:443", rule: "d2", exit: { kind: "server", server: "de" } })
+    await poll(page)
+    await row(page, "www.youtube.com:443").waitFor()
+    assert.equal(await note.isVisible(), true)
+    await choose(page, "all")
+    await note.waitFor({ state: "hidden" })
+  } finally { await close() }
+})
+
 test("On a phone the picker opens over the page under a finger and one tap isolates a device, at 390 and 320 px", async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { clock: true, width: 390, height: 844, touch: true })

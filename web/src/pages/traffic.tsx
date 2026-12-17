@@ -418,6 +418,8 @@ function Traffic({ view }: { view: View }) {
 
   const tcpDestroy = recording?.tcpDestroyAvailable ?? true
   const target = closeTarget(pick, census, view.slots, tcpDestroy)
+  const networkExit = slot && isSmartDns(slot) ? slot.exit : null
+  const splitDirect = networkExit?.kind === "route" && view.routes.find((r) => r.id === networkExit.route)?.default.kind === "direct"
 
   let tableBody: ReactNode = null
   let tableLine: ReactNode
@@ -435,6 +437,8 @@ function Traffic({ view }: { view: View }) {
     )
   } else if (q && items.length > 0) {
     tableLine = <NoMatch label={t("traffic.clearSearch")} onClear={() => { setSearch(""); searchField.current?.focus() }} />
+  } else if (networkExit?.kind === "direct") {
+    tableLine = <TrafficCalm title={t("traffic.directOnly")} />
   } else if (pick.client && slot?.ingress.kind === "gateway") {
     tableLine = <TrafficCalm title={t("traffic.gatewayClient")} />
   } else if (state === "recording") {
@@ -479,6 +483,7 @@ function Traffic({ view }: { view: View }) {
           <InfoIcon aria-hidden className="size-3.5" />
         </Fact>
       </div>
+      {splitDirect && <Quiet>{t("traffic.directSkipped")}</Quiet>}
       {notes?.map((note) => <ToneNote key={note} tone="warn">{note}</ToneNote>)}
       {recording !== null && failure && <ReadFailed place="row" {...failure} />}
       <TrafficTable layout={layout} sort={effectiveSort} onSort={toggleSort} line={tableLine}>
