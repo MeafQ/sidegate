@@ -27,7 +27,7 @@ describe("EN/RU localization and header polish", () => {
       await page.getByRole("button", { name: "Добавить подключение" }).click()
       await page.getByRole("menuitem", { name: /Прокси/ }).click()
       await page.getByRole("button", { name: "Разрешённые клиенты" }).click()
-      for (const text of ["Клиенты со статическим IP", "Не в сети", "Клиенты с динамическим IP", "Назначьте статический IP в UniFi"]) {
+      for (const text of ["Статический IP", "Не в сети", "Динамический IP", "закрепите в UniFi"]) {
         await opened(page).getByText(text).first().waitFor()
       }
       await opened(page).getByRole("option", { name: /NAS/ }).click()

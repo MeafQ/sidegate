@@ -760,7 +760,7 @@ describe("Network routing", () => {
       await laptop.waitFor()
       assert.equal(await laptop.getAttribute("aria-checked"), "true")
       assert.equal(await menu.getByRole("option", { name: /iPhone/ }).getAttribute("aria-disabled"), "true")
-      await menu.getByText("Set a Fixed IP in UniFi").waitFor()
+      await menu.getByText("set Fixed IP in UniFi", { exact: true }).waitFor()
       await laptop.click()
       assert.equal(await allow.count(), 0)
       await laptop.click()

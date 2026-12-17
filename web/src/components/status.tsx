@@ -58,8 +58,8 @@ export function DotMark({ look: { fill, words, pulse }, decorative = false }: { 
 export const lastKnownWords = () => t("status.lastActiveServer")
 
 /** A quiet fact: muted text. */
-export function Quiet({ children, className, title, "aria-label": label }: { children: ReactNode; className?: string; title?: string; "aria-label"?: string }) {
-  return <span className={cn("text-muted-foreground", className)} title={title} aria-label={label}>{children}</span>
+export function Quiet({ className, ...props }: ComponentProps<"span">) {
+  return <span className={cn("text-muted-foreground", className)} {...props} />
 }
 
 /** "25 / 35 ms" as a column draws it, with the p95 in `p95ClassName` so a narrow column can hide it. */

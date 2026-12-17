@@ -76,6 +76,30 @@ const LARGE = [["ru-RU", 320, "dark"], ["ru-RU", 360, "light"], ["en-US", 320, "
 
 describe("enlarged text on a phone", () => {
   for (const [locale, label] of [["ru-RU", "Разрешённые клиенты"], ["en-US", "Allowed clients"]]) {
+    test(`the picker aligns fixed, offline and unnamed dynamic clients on narrow phones, ${locale}`, async () => {
+      const { page, close } = await openAt("", { width: 320, scale: 100, locale })
+      try {
+        await page.locator("[data-slot=smartdns-settings]").click()
+        await page.getByRole("button", { name: label, exact: true }).tap()
+        const menu = opened(page)
+        await menu.getByRole("option", { name: "192.168.1.88", exact: true }).waitFor()
+        await menu.getByText("—", { exact: true }).waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        for (const width of [320, 360]) {
+          await page.setViewportSize({ width, height: 830 })
+          const rows = await menu.locator("[cmdk-item]").evaluateAll((items) => items.map((item) => {
+            const ip = item.querySelector(".font-mono").getBoundingClientRect()
+            const name = item.querySelector("bdi, span[aria-hidden]").getBoundingClientRect()
+            return { right: ip.right, inline: name.right < ip.left && name.bottom > ip.top && name.top < ip.bottom }
+          }))
+          assert.equal(rows.length, 7)
+          assert.ok(rows.every((row) => row.inline && Math.abs(row.right - rows[0].right) < 1), JSON.stringify(rows))
+          const headings = await menu.locator("[cmdk-group-heading]").evaluateAll((els) => els.map((el) => el.clientHeight))
+          assert.equal(headings[1], headings[0], `the dynamic heading fits one line at ${width}px`)
+        }
+      } finally { await close() }
+    })
+
     test(`the client picker wraps names and addresses at 320px and 150%, ${locale}`, async () => {
       const { page, close } = await openAt("", { width: 320, scale: 150, locale })
       try {

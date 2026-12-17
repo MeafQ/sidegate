@@ -280,11 +280,13 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
     const problems = [batch.full && capacity.words, batch.unmasked && t("allow.unmasked"), batch.invalid && t("allow.invalid")]
     setRefused(problems.filter(Boolean).join(" · ") || null)
   }
-  const row = (name: string, address: string, offline = false) => (
-    <span className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 wrap-anywhere">
-      {name && <bdi>{name}</bdi>}
-      <span className="font-mono">{address}</span>
-      {offline && <Quiet>{t("rating.bad")}</Quiet>}
+  const row = (name: string, address: string, online: boolean) => (
+    <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-[17rem]/menu:flex-wrap">
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">
+        {name ? <bdi className="truncate">{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
+        {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
+      </span>
+      <span className="ml-auto shrink-0 font-mono tabular-nums">{address}</span>
     </span>
   )
   const problem = refused ?? (full && !duplicate ? capacity.words : null)
@@ -321,16 +323,21 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
             return (
               <PickerItem key={ip} value={ip} checked={checked} disabled={busy || (full && !checked)}
                 onSelect={() => onChange(checked ? value.filter((item) => item !== entry) : sortedAllow([...value, entry]))}>
-                {row(name, ip, !online)}
+                {row(name, ip, online)}
               </PickerItem>
             )
           })}
         </CommandGroup>
       )}
       {dynamic.length > 0 && (
-        <CommandGroup heading={<>{t("allow.dynamic")}<span className="block font-normal">{t("allow.setFixed")}</span></>}>
-          {dynamic.map(({ ip, name }) => (
-            <PickerItem key={ip} value={ip} disabled>{row(name, ip)}</PickerItem>
+        <CommandGroup heading={
+          <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+            <span>{t("allow.dynamic")}</span>
+            <Quiet className="font-normal">{t("allow.setFixed")}</Quiet>
+          </span>
+        }>
+          {dynamic.map(({ ip, name, online }) => (
+            <PickerItem key={ip} value={ip} disabled>{row(name, ip, online)}</PickerItem>
           ))}
         </CommandGroup>
       )}
