@@ -6,7 +6,7 @@
  * Variant predicate: blockers left decide Delete's state; once a row's fix saved, Cancel reads Close; a write out holds the dialog.
  * Worst-case fit: the screen less 2rem tall, the blockers' list scrolling with faded edges; a long name wraps anywhere. */
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
-import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon, Trash2Icon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -16,7 +16,6 @@ import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
 import { useGatewayWrite, useSlotWrite } from "@/components/slot-write"
-import { isBlock } from "@/components/gateway"
 import { useRouteRepoint } from "@/components/route-repoint"
 import { EntityMark } from "@/components/entity"
 import { DialogMedia, Manifest, ManifestRow } from "@/components/manifest"
@@ -31,12 +30,12 @@ import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { listed, timeLeft } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { exitWords, gatewayDot, gatewayOf, isGateway, losesGatewayServer, mayBeServing, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
+import { exitWords, gatewayDot, gatewayOf, isBlock, isGateway, losesGatewayServer, mayBeServing, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
-export function DeleteButton({ name, surface = "bar", disabled = false, tip, label, className, ref, onDelete }: {
-  name: string; surface?: "bar" | "tile"; disabled?: boolean; tip?: string; label?: string; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
+export function DeleteButton({ name, icon: Icon = Trash2Icon, surface = "bar", disabled = false, tip, label, className, ref, onDelete }: {
+  name: string; icon?: LucideIcon; surface?: "bar" | "tile"; disabled?: boolean; tip?: string; label?: string; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
 }) {
   const ghost = surface === "tile"
   return (
@@ -48,7 +47,7 @@ export function DeleteButton({ name, surface = "bar", disabled = false, tip, lab
             : "hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/40 dark:hover:bg-destructive/20",
           className,
         )} onClick={onDelete}>
-        <Trash2Icon />
+        <Icon />
       </Button>
     </Tip>
   )

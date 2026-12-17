@@ -62,7 +62,7 @@ async function choose(page, dialog, ...names) {
   await opened(page).waitFor({ state: "detached" })
 }
 const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim()
-const family = (dialog, name) => dialog.locator(`[data-family=${name}]`)
+const result = (dialog) => dialog.locator("[data-slot=dns-result]")
 async function settingsOf(page, name = "Home DNS") {
   await tile(page, name).locator("[data-slot=smartdns-settings]").click()
   const dialog = page.getByRole("dialog", { name: `Settings of ${name}` })
@@ -155,7 +155,7 @@ describe("Network routing", () => {
       await entry.fill("10.0.10.7")
       await entry.press("Enter")
       await page.keyboard.press("Escape")
-      assert.equal(await dialog.locator("[data-slot=ipv6-allow-note]").count(), 0, "no IPv6 on that VLAN")
+      assert.equal(await dialog.locator("[id$='allow-note']").count(), 0, "no IPv6 on that VLAN")
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
       assert.deepEqual(JSON.parse(creates()[0].body), { name: "Guests", exit: on("mixed"), ingress: { kind: "smartDns", interfaces: ["br10"], allow: ["10.0.10.7/32"] } })
@@ -320,7 +320,7 @@ describe("Network routing", () => {
       const save = dialog.getByRole("button", { name: "Save", exact: true })
       assert.equal(await save.isDisabled(), true, "nothing changed")
       await addAllow(page, dialog, "192.168.1.0/25\n192.168.1.128/26")
-      assert.match(await words(dialog.locator("[data-slot=ipv6-allow-note]")), /^Allowed clients are IPv4 only, so IPv6 traffic and DNS stay on UniFi\.$/)
+      assert.match(await words(dialog.locator("[id$='allow-note']")), /^Allowed clients are IPv4 only, so IPv6 traffic and DNS stay on UniFi\.$/)
       const verify = dialog.locator("[data-slot=smartdns-verify]")
       assert.equal(await verify.isDisabled(), true, "a check is of what is stored")
       await dialog.getByText("Save your changes first").waitFor()
@@ -343,7 +343,7 @@ describe("Network routing", () => {
       await card.getByRole("button", { name: "IPv6 bypass. Open settings of Home DNS" }).click()
       await dialog.waitFor()
       await choose(page, dialog, /IoT/)
-      assert.equal(await dialog.locator("[data-slot=ipv6-allow-note]").count(), 0, "IoT has no IPv6 to get past it")
+      assert.equal(await dialog.locator("[id$='allow-note']").count(), 0, "IoT has no IPv6 to get past it")
       await save.click()
       await until(async () => (await words(card.locator("[data-slot=smartdns-bridge]"))) === "IoT · br10", "moved")
       assert.equal(await card.locator("[data-slot=smartdns-warning]").count(), 0)
@@ -399,25 +399,20 @@ describe("Network routing", () => {
       try {
         const dialog = await settingsOf(page)
         const live = dialog.locator("[data-slot=smartdns-live]")
-        if (notes.length === 0) {
-          assert.equal(await live.count(), 0, "no boilerplate status section when healthy without DNS or notes")
-        } else {
-          assert.equal(await live.locator("[data-slot=smartdns-status]").count(), 0, "no redundant ready line")
-          assert.deepEqual(await live.locator("[data-slot=smartdns-note]").allInnerTexts(), notes)
-          assert.deepEqual([await live.locator("[data-slot=smartdns-verify]").count(), await live.locator("[data-family]").count(), await live.getByRole("status").count()], [0, 0, 0])
-        }
+        assert.equal(await live.count(), 0, "no DNS section")
+        assert.deepEqual(await dialog.locator("[id$='networks-note']").allInnerTexts(), notes)
         await addAllow(page, dialog, "192.168.1.0/25")
         const passes = exit.kind !== "direct" && exit.route !== "ranges"
-        assert.equal(await dialog.locator("[data-slot=ipv6-allow-note]").count(), passes ? 1 : 0, "IPv6 gets past an allow list only where it would be taken")
+        assert.equal(await dialog.locator("[id$='allow-note']").count(), passes ? 1 : 0, "IPv6 gets past an allow list only where it would be taken")
         if (exit === AMS) {
           daemon.changeSlot("dns", { status: "failed", downReason: "confirmedDead" })
-          await until(async () => (await live.locator("[data-slot=smartdns-status]").getAttribute("data-tone")) === "bad", "an offline default turns Live status red")
+          await until(async () => (await dialog.locator("[data-slot=smartdns-status]").getAttribute("data-tone")) === "bad", "an offline default reports a system fault")
         }
       } finally { await close() }
     })
   }
 
-  test("Verify from this device says which address asked, over each family, and stops once both are seen", async () => {
+  test("Test from this device says which address asked, over each family, and stops once both are seen", async () => {
     seedOne()
     daemon.changeSmartDns("dns", { ipv4Packets: 1204, ipv6Packets: 1 })
     daemon.setDnsHits({ ipv4: "192.168.1.23", ipv6: "fd00::23" })
@@ -428,14 +423,11 @@ describe("Network routing", () => {
       const dialog = await settingsOf(page)
       assert.equal(await dialog.locator("[data-slot=smartdns-status]").count(), 0, "healthy DNS check omits redundant ready line")
       await dialog.getByRole("heading", { name: "DNS check", exact: true }).waitFor()
-      assert.equal(await family(dialog, "ipv4").getAttribute("data-state"), "idle")
-      assert.match(await words(family(dialog, "ipv4")), /1,204 connections/)
-      assert.match(await words(family(dialog, "ipv6")), /1 connection/)
-      await dialog.getByRole("button", { name: "Verify from this device" }).click()
-      for (const [name, ip] of [["ipv4", "192.168.1.23"], ["ipv6", "fd00::23"]]) {
-        await dialog.locator(`[data-family=${name}][data-state=verified]`).waitFor()
-        assert.match(await words(family(dialog, name)), new RegExp(`Verified ${ip} · just now`))
-      }
+      assert.equal(await result(dialog).count(), 0)
+      assert.doesNotMatch(await words(dialog), /connections|IPv4 DNS|IPv6 DNS/)
+      assert.equal(probes().length, 0)
+      await dialog.getByRole("button", { name: "Test from this device" }).click()
+      await result(dialog).getByRole("button", { name: /Verified · IPv4 \+ IPv6.*192\.168\.1\.23.*fd00::23/ }).waitFor()
       assert.equal(looked.length, 1, "the browser looked the name up once")
       assert.match(looked[0], /^https:\/\/[0-9a-f]{16}\.check\.sidegate\.internal\/$/)
       const start = requests("POST", "api/slots/dns/dns-probe")
@@ -444,10 +436,10 @@ describe("Network routing", () => {
       await page.waitForTimeout(900)
       assert.equal(probes().length, reads, "a check that is done reads no more")
 
-      /* Opened again, the last check is told as that. */
+      /* A result belongs to this dialog only. */
       await page.keyboard.press("Escape")
       await settingsOf(page)
-      await until(async () => (await family(dialog, "ipv4").getAttribute("data-state")) === "last", "the last check")
+      assert.equal(await result(dialog).count(), 0)
     } finally { await close() }
   })
 
@@ -459,8 +451,8 @@ describe("Network routing", () => {
     try {
       const dialog = await settingsOf(page)
       for (const change of [{ interfaces: ["br10"] }, { allow: ["10.0.10.15/32"] }]) {
-        await dialog.getByRole("button", { name: "Verify from this device" }).click()
-        const verified = dialog.locator("[data-family=ipv4][data-state=verified]")
+        await dialog.getByRole("button", { name: "Test from this device" }).click()
+        const verified = dialog.locator("[data-slot=dns-result][data-state=verified]")
         await verified.waitFor()
         daemon.changeSlot("dns", { ingress: { ...daemon.slot("dns").ingress, ...change } })
         await verified.waitFor({ state: "detached" })
@@ -476,7 +468,7 @@ describe("Network routing", () => {
     await page.route("**/api/slots/dns/dns-probe", (route) => route.abort("timedout"))
     try {
       const dialog = await settingsOf(page)
-      const verify = dialog.getByRole("button", { name: "Verify from this device" })
+      const verify = dialog.getByRole("button", { name: "Test from this device" })
       const retry = dialog.getByRole("button", { name: "Retry", exact: true })
       await verify.click()
       await retry.waitFor()
@@ -501,11 +493,10 @@ describe("Network routing", () => {
     })
     try {
       const dialog = await settingsOf(page)
-      await dialog.getByRole("button", { name: "Verify from this device" }).click()
-      await dialog.locator("[data-family=ipv4][data-state=verified]").waitFor()
+      await dialog.getByRole("button", { name: "Test from this device" }).click()
+      await dialog.locator("[data-slot=dns-result][data-state=verified]").waitFor()
       assert.equal(polls, 2)
-      assert.match(await words(family(dialog, "ipv4")), /Verified IoT · 10\.0\.10\.15/)
-      assert.match(await words(family(dialog, "ipv6")), /Verified Default · fd00::15/)
+      await result(dialog).getByRole("button", { name: /IPv4 IoT · 10\.0\.10\.15.*IPv6 Default · fd00::15/ }).waitFor()
     } finally { await close() }
   })
 
@@ -520,20 +511,16 @@ describe("Network routing", () => {
       await card.getByRole("button", { name: /^UniFi DNS filter active/ }).click()
       const dialog = page.getByRole("dialog", { name: "Settings of Home DNS" })
       await dialog.getByText(/content filtering may answer DNS first/).waitFor()
-      await dialog.getByRole("button", { name: "Verify from this device" }).click()
-      await dialog.locator("[data-family=ipv4][data-state=elsewhere]").waitFor()
-      assert.match(await words(family(dialog, "ipv4")), /Intercepted elsewhere UniFi’s DNS filter likely answered/)
-      assert.equal(await family(dialog, "ipv6").getAttribute("data-state"), "off")
-      assert.match(await words(family(dialog, "ipv6")), /No IPv6 on this VLAN/)
-
+      await dialog.getByRole("button", { name: "Test from this device" }).click()
+      await dialog.locator("[data-slot=dns-result][data-state=elsewhere]").waitFor()
+      await result(dialog).getByRole("button", { name: /Intercepted elsewhere.*UniFi’s DNS filter likely answered/ }).waitFor()
       daemon.changeSmartDns("dns", { contentFiltering: false })
       await dialog.getByText(/content filtering may answer DNS first/).waitFor({ state: "hidden" })
-      await dialog.getByRole("button", { name: "Verify from this device" }).click()
-      await dialog.locator("[data-family=ipv4][data-state=missed]").waitFor()
-      assert.match(await words(family(dialog, "ipv4")), /Not observed.*another VLAN, outside Allowed clients, or using DoH/)
-
-      await dialog.getByRole("button", { name: "Verify from this device" }).click()
-      await dialog.locator("[data-family=ipv4][data-state=out]").waitFor()
+      await dialog.getByRole("button", { name: "Test from this device" }).click()
+      await dialog.locator("[data-slot=dns-result][data-state=missed]").waitFor()
+      await result(dialog).getByRole("button", { name: /Not observed.*another VLAN, outside Allowed clients, or using DoH/ }).waitFor()
+      await dialog.getByRole("button", { name: "Test from this device" }).click()
+      await dialog.locator("[data-slot=smartdns-verify][aria-busy=true]").waitFor()
       await page.keyboard.press("Escape")
       await dialog.waitFor({ state: "hidden" })
       await page.waitForTimeout(400)
@@ -552,7 +539,7 @@ describe("Network routing", () => {
       const dialog = newDialog(page)
       const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
       await choose(page, dialog, /Default/)
-      const allowNote = dialog.locator("[data-slot=ipv6-allow-note]")
+      const allowNote = dialog.locator("[id$='allow-note']")
       await addAllow(page, dialog, "192.168.1.0/25")
       assert.equal(await allowNote.count(), 0, "Direct leaves nothing to get past")
       await exit.click()
@@ -576,11 +563,11 @@ describe("Network routing", () => {
       const settings = await settingsOf(page, "Default")
       const live = settings.locator("[data-slot=smartdns-live]")
       assert.equal(await live.locator("[data-slot=smartdns-status]").count(), 0)
-      const notes = live.locator("[data-slot=smartdns-note]")
+      const notes = settings.locator("[id$='networks-note']")
       assert.deepEqual(await notes.allInnerTexts(), ["IP rules match IPv4 only. IPv6 stays Direct."])
       const verify = live.locator("[data-slot=smartdns-verify]")
-      const families = live.locator("[data-family]")
-      const unchecked = async (why) => assert.deepEqual([await verify.count(), await families.count()], [0, 0], why)
+      const checked = result(settings)
+      const unchecked = async (why) => assert.deepEqual([await verify.count(), await checked.count()], [0, 0], why)
       await unchecked("nothing to verify")
       await chips(settings).getByRole("button").click()
       await unchecked("nor while it is edited")
@@ -602,11 +589,11 @@ describe("Network routing", () => {
       daemon.changeRoute("ranges", { rules: [rule("r0", DIRECT, "cdn.example"), ...ranges] })
       await settingsOf(page, "Default")
       await verify.waitFor()
-      assert.equal(await families.count(), 2)
+      assert.equal(await checked.count(), 0)
       assert.deepEqual(await notes.allInnerTexts(), ["IP rules match IPv4 only. IPv6 stays Direct."])
       assert.equal(await page.locator("[data-ingress=smartDns]").getAttribute("data-warns"), null, "which is no fault")
       await verify.click()
-      await live.locator("[data-family=ipv4][data-state=out]").waitFor()
+      await live.locator("[data-slot=smartdns-verify][aria-busy=true]").waitFor()
       daemon.changeRoute("ranges", { rules: ranges })
       await until(async () => (await verify.count()) === 0, "its check went with its domains")
       await unchecked("its check went with its domains")
@@ -828,7 +815,7 @@ describe("Network routing", () => {
       assert.equal(await dialog.getByText("No allowed clients on IoT").count(), 0)
       await page.keyboard.press("Escape")
       await menu.waitFor({ state: "detached" })
-      await dialog.locator("[data-slot=ipv6-allow-note]").waitFor()
+      await dialog.locator("[id$='allow-note']").waitFor()
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
       assert.deepEqual(daemon.slot("dns").ingress.allow, ["10.0.10.0/24", "192.168.1.20/32", "192.168.1.31/32"])
@@ -932,14 +919,19 @@ describe("Network routing", () => {
       const status = dialog.locator("[data-slot=smartdns-status]")
       assert.equal(await words(status), "br20 · Traffic redirect failed")
       assert.equal(await status.getAttribute("data-tone"), "warn")
-      const states = () => dialog.locator("[data-bridge]").evaluateAll((els) => els.map((el) => [el.getAttribute("data-bridge"), el.getAttribute("data-state")]))
-      assert.deepEqual(await states(), [["br0", "good"], ["br10", "warn"], ["br20", "bad"]])
-      await dialog.getByText(/^IoT · UniFi’s content filtering may answer DNS first/).waitFor()
+      assert.equal(await dialog.locator("[data-bridge]").count(), 0)
+      const note = dialog.locator("[id$='networks-note']")
+      await note.getByText(/^IoT · UniFi’s content filtering may answer DNS first/).waitFor()
+      assert.equal(await networksOf(dialog).getAttribute("aria-invalid"), null)
+      await choose(page, dialog, /Default/)
+      await note.waitFor({ state: "detached" })
+      await choose(page, dialog, /Default/, /IoT/, /br20/)
       daemon.changeSmartDns("dns", { errorCode: "interface_down" }, "br10")
-      await until(async () => (await words(status)) === "2 networks failed", "counted")
+      await note.getByText("IoT · Interface down").waitFor()
       daemon.changeSmartDns("dns", { errorCode: "smart_dns_routing" }, "br0")
       await until(async () => (await status.getAttribute("data-tone")) === "bad", "none left")
-      await page.keyboard.press("Escape")
+      await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+      await dialog.waitFor({ state: "hidden" })
       assert.deepEqual(await look(), [null, "true"])
       await page.locator("[data-slot=offline-summary]").waitFor({ state: "attached" })
     } finally { await close() }
@@ -954,20 +946,15 @@ describe("Network routing", () => {
     await page.route("https://*.check.sidegate.internal/**", (r) => r.abort())
     try {
       const dialog = await settingsOf(page)
-      const row = (bridge) => dialog.locator(`[data-bridge=${bridge}]`)
-      assert.equal(await dialog.locator("[data-family]").count(), 0, "each network says its own")
-      assert.match(await words(row("br0")), /^Default · br0 IPv4 DNS 1,204 connections IPv6 DNS 7 connections$/)
-      assert.match(await words(row("br10")), /^IoT · br10 IPv4 DNS 3 connections$/, "no IPv6 there")
-      await dialog.getByRole("button", { name: "Verify from this device" }).click()
-      await dialog.locator("[data-family=ipv4][data-state=verified]").waitFor()
-      assert.match(await words(family(dialog, "ipv4")), /Verified IoT · 10\.0\.10\.15 · just now/)
-      await until(async () => /Last verified 10\.0\.10\.15 · just now/.test(await words(row("br10"))), "its own row keeps it")
-      assert.doesNotMatch(await words(row("br0")), /verified/i, "the other wasn't asked from")
+      assert.equal(await dialog.locator("[data-bridge], [data-family]").count(), 0)
+      await dialog.getByRole("button", { name: "Test from this device" }).click()
+      await result(dialog).getByRole("button", { name: /Verified · IPv4.*IoT · 10\.0\.10\.15/ }).waitFor()
+      assert.doesNotMatch(await result(dialog).textContent(), /Default|IPv6/)
     } finally { await close() }
   })
 
-  for (const [theme, locale, width] of [["light", "en-US", 360], ["dark", "ru-RU", 360]]) {
-    test(`on several networks fits ${width}px in ${locale}: the tile, the live status and the list of networks`, async () => {
+  for (const [theme, locale, width] of [["light", "en-US", 360], ["dark", "ru-RU", 360], ["light", "en-US", 320], ["dark", "ru-RU", 320]]) {
+    test(`on several networks fits ${width}px in ${locale}: the tile, the DNS check and the list of networks`, async () => {
       seedOne({ at: [DEFAULT, IOT, BARE] })
       daemon.setGateway({ interfaces: [DEFAULT, { ...IOT, network: "Guests and visitors of the house" }, BARE] })
       daemon.changeSmartDns("dns", { errorCode: "smart_dns_routing" }, "br10")
@@ -979,7 +966,7 @@ describe("Network routing", () => {
         await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
         assert.deepEqual(await page.evaluate(() => {
           const doc = document.documentElement
-          return [...document.querySelectorAll("[data-ingress=smartDns], [role=dialog], [data-bridge], [data-family], [data-slot=popover-content]")]
+          return [...document.querySelectorAll("[data-ingress=smartDns], [role=dialog], [data-slot=dns-result], [data-slot=popover-content]")]
             .filter((el) => { const { left, right } = el.getBoundingClientRect(); return el.scrollWidth > el.clientWidth + 1 || left < -1 || right > doc.clientWidth + 1 })
             .map((el) => `${el.outerHTML.slice(0, 90)}: ${el.scrollWidth} > ${el.clientWidth}`)
             .concat(doc.scrollWidth > doc.clientWidth ? [`the page is ${doc.scrollWidth}px wide`] : [])
@@ -991,10 +978,13 @@ describe("Network routing", () => {
         await fits("the tile")
         await card.locator("[data-slot=smartdns-settings]").tap()
         const dialog = page.getByRole("dialog")
+        const check = dialog.locator("[data-slot=smartdns-live]")
+        assert.equal(await check.evaluate((el) => el.querySelector("h3").clientHeight <= el.querySelector("button").clientHeight), true, "one DNS check line")
         await dialog.locator("[data-slot=smartdns-verify]").tap()
-        await dialog.locator("[data-family=ipv6][data-state=verified]").waitFor()
-        assert.match(await words(dialog.locator("[data-bridge=br0]")), locale === "ru-RU" ? /1 204 332 соединения/ : /1,204,332 connections/)
-        await fits("the live status")
+        await dialog.locator("[data-slot=dns-result][data-state=verified]").waitFor()
+        assert.doesNotMatch(await words(dialog), /connections|соединени/)
+        assert.equal(await result(dialog).getByRole("button").evaluate((button) => button.clientHeight < 44), true, "one result line")
+        await fits("the DNS check")
         await networksOf(dialog).tap()
         await page.getByRole("option").first().waitFor()
         await fits("the list of networks")

@@ -28,9 +28,9 @@ const addGateway = (page) => connectionKind(page, /UniFi OS/)
 const newDialog = (page) => page.getByRole("dialog", { name: "New UniFi OS client", exact: true })
 const settingsOf = async (page) => {
   await gatewayTile(page).getByRole("button", { name: "UniFi OS settings", exact: true }).click()
-  const popover = page.locator("[data-slot=gateway-settings]")
-  await popover.waitFor()
-  return popover
+  const settings = page.getByRole("dialog", { name: "UniFi OS settings" })
+  await settings.waitFor()
+  return settings
 }
 const line = (page) => gatewayTile(page).locator("[data-slot=slot-line]")
 const puts = () => requests("PUT", "api/slots/gateway")
@@ -206,30 +206,30 @@ describe("Gateway services", () => {
     }
   })
 
-  test("its settings list UniFi OS & Network always, and each app installed or still taken: a box saves at once without the Exit, keeping a timed switch", async () => {
+  test("its settings list UniFi OS & Network always, and each app installed or still taken: Save sends all edits without the Exit, keeping a timed switch", async () => {
     seedGateway({ exit: DIRECT, revert: { exit: AURORA, at: new Date(Date.now() + 4 * HOUR).toISOString() }, scope: { ...NONE, drive: true }, placed: true, live: true })
     const { page, close } = await open("")
     try {
-      const popover = await settingsOf(page)
-      const words = await popover.innerText()
+      const settings = await settingsOf(page)
+      const words = await settings.innerText()
       assert.match(words, /UniFi OS & Network/)
       assert.match(words, /Cloud portal, remote access, updates/)
-      await popover.getByText("Active", { exact: true }).waitFor()
-      const boxes = popover.getByRole("checkbox")
+      await settings.getByText("Active", { exact: true }).waitFor()
+      const boxes = settings.getByRole("checkbox")
       assert.deepEqual(await boxes.evaluateAll((els) => els.map((e) => [e.labels[0]?.textContent, e.getAttribute("aria-checked")])),
         [["Protect", "false"], ["Drive", "true"], ["Access", "false"]], "installed, and Drive still taken")
 
-      await popover.getByRole("checkbox", { name: "Access" }).click()
-      await until(() => daemon.gateway().row.ingress.scope.access, "Access saved")
+      await settings.getByRole("checkbox", { name: "Access" }).click()
+      await settings.getByRole("checkbox", { name: "Drive" }).click()
+      assert.equal(puts().length, 0)
+      await settings.getByRole("button", { name: "Save" }).click()
+      await settings.waitFor({ state: "detached" })
+      assert.equal(puts().length, 1)
       const [save] = puts()
       assert.equal(save.ifMatch, '"1"')
-      assert.deepEqual(JSON.parse(save.body), { enabled: true, scope: { ...NONE, drive: true, access: true } }, "no Exit")
+      assert.deepEqual(JSON.parse(save.body), { enabled: true, scope: { ...NONE, access: true } }, "no Exit")
       assert.deepEqual(daemon.gateway().row.revert?.exit, AURORA, "the timed switch holds")
 
-      await until(async () => (await popover.getByRole("checkbox", { name: "Access" }).getAttribute("aria-checked")) === "true", "Access ticked")
-      await popover.getByRole("checkbox", { name: "Drive" }).click()
-      await until(() => daemon.gateway().row.ingress.scope.drive === false, "Drive let go")
-      await popover.getByRole("checkbox", { name: "Drive" }).waitFor({ state: "detached" })
       assert.equal(await gatewayTile(page).locator("[data-slot=tile-scope]").innerText(), "System · Access")
       await gatewayTile(page).locator("[data-slot=timer-segment]").waitFor()
     } finally {
@@ -237,7 +237,7 @@ describe("Gateway services", () => {
     }
   })
 
-  test("an app's box with no answer for 30 s says so with Retry in the settings while they are open, and the toast says it once they close", async () => {
+  test("an unanswered scope save retries inline under the same key", async () => {
     seedGateway({ placed: true, live: true })
     const { page, close } = await openPage("", { locale: "en-US", clock: true })
     try {
@@ -248,25 +248,58 @@ describe("Gateway services", () => {
         lost.push(r.request().headers()["idempotency-key"])
         return r.abort()
       })
-      const popover = await settingsOf(page)
-      const access = popover.getByRole("checkbox", { name: "Access" })
+      const settings = await settingsOf(page)
+      const access = settings.getByRole("checkbox", { name: "Access" })
       await access.click()
-      await until(() => lost.length > 0 && access.getAttribute("aria-disabled"), "the write out")
+      await settings.getByRole("button", { name: "Save" }).click()
+      await until(() => lost.length > 0 && access.isDisabled(), "the write out")
       await page.clock.fastForward(31_000)
-      await popover.getByText("Request timed out", { exact: true }).waitFor()
+      await settings.getByText("Request timed out", { exact: true }).waitFor()
       const said = toast(page, "timed out")
       assert.equal(await said.count(), 0, "the settings say it, and no toast does")
 
-      await page.keyboard.press("Escape")
-      await popover.waitFor({ state: "detached" })
-      await said.waitFor()
       down = false
-      await said.getByRole("button", { name: "Retry" }).click()
-      await until(() => daemon.gateway().row.ingress.scope.access, "Access saved by the toast's Retry")
+      await settings.getByRole("button", { name: "Retry" }).click()
+      await settings.waitFor({ state: "detached" })
+      assert.equal(daemon.gateway().row.ingress.scope.access, true)
       assert.deepEqual(puts().map((r) => r.idempotencyKey), [lost[0]], "Retry sends the same write under its key")
     } finally {
       await close()
     }
+  })
+
+  test("repairs leave a scope draft open and Cancel asks before discarding it", async () => {
+    seedGateway({ placed: false, live: false })
+    const { page, close } = await open("")
+    try {
+      const settings = await settingsOf(page)
+      const access = settings.getByRole("checkbox", { name: "Access" })
+      await access.click()
+      for (const name of ["Re-apply", "Restart"]) {
+        await settings.getByRole("button", { name, exact: true }).click()
+        await page.getByRole("alertdialog").getByRole("button", { name, exact: true }).click()
+        await settings.getByRole("button", { name, exact: true }).waitFor({ state: "detached" })
+        assert.equal(await access.isChecked(), true)
+        assert.equal(daemon.gateway().row.ingress.scope.access, false)
+      }
+      await settings.getByRole("button", { name: "Cancel" }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Discard", exact: true }).click()
+      await settings.waitFor({ state: "detached" })
+      assert.equal(await (await settingsOf(page)).getByRole("checkbox", { name: "Access" }).isChecked(), false)
+    } finally { await close() }
+  })
+
+  test("without apps only a pending repair offers settings, with Close alone", async () => {
+    seedGateway({ available: NONE, placed: true, live: false })
+    const { page, close } = await open("")
+    try {
+      const settings = await settingsOf(page)
+      assert.equal(await settings.getByRole("button", { name: "Save" }).count(), 0)
+      await settings.getByRole("button", { name: "Close", exact: true }).last().click()
+      await line(page).getByRole("button", { name: "Restart" }).click()
+      await page.getByRole("alertdialog").getByRole("button", { name: "Restart" }).click()
+      await gatewayTile(page).getByRole("button", { name: "UniFi OS settings" }).waitFor({ state: "detached" })
+    } finally { await close() }
   })
 
   test("UniFi OS waiting on a restart: the tile turns amber with a short Restart, which asks first, then restarts it", async () => {
@@ -288,8 +321,8 @@ describe("Gateway services", () => {
       const [restart] = requests("POST", "api/host/restart-os")
       assert.equal(restart.idempotencyKey, null, "a bare press")
       assert.equal(restart.body, "")
-      const popover = await settingsOf(page)
-      await popover.getByText("Active", { exact: true }).waitFor()
+      const settings = await settingsOf(page)
+      await settings.getByText("Active", { exact: true }).waitFor()
     } finally {
       await close()
     }
@@ -313,6 +346,8 @@ describe("Gateway services", () => {
     try {
       await line(page).getByText("Needs re-applying", { exact: true }).waitFor()
       await line(page).getByRole("button", { name: "Re-apply", exact: true }).click()
+      assert.equal(puts().length, 0)
+      await page.getByRole("alertdialog").getByRole("button", { name: "Re-apply" }).click()
       await line(page).getByText("Restart required", { exact: true }).waitFor()
       const [reapply] = puts()
       assert.equal(reapply.ifMatch, '"1"')

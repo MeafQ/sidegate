@@ -49,6 +49,7 @@ export type ConnectionKind = Ingress["kind"]
 
 /** A slot whose traffic comes in through `kind`. */
 type Through<K extends ConnectionKind> = SlotView & { readonly ingress: Extract<Ingress, { kind: K }> }
+export const isBlock = (exit: Exit): boolean => exit.kind === "block"
 /** The Gateway services exit's slot. */
 export const isGateway = (slot: SlotView): slot is Through<"gateway"> => slot.ingress.kind === "gateway"
 /** A slot whose traffic comes in on a LAN listener: a proxy or a forward. */

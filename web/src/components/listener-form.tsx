@@ -4,8 +4,7 @@
  * the IPv4 ranges listed, and a proxy may ask for a sign-in.
  *
  * Slots: [Name][Exit] on a new one; [Networks][Port], a proxy's UDP toggle joined to its port, then its [Username][Password]; a
- * forward's [Target][Target port · TCP · UDP]; [Allowed clients]; a stored one's [Addresses] where
- * it has several; the Save's no answer; [Cancel][Create | Save].
+ * forward's [Target][Target port · TCP · UDP]; [Allowed clients]; runtime faults; the Save's no answer; [Cancel][Create | Save].
  * Variant predicate: a stored password is never read back, and left empty under the same username it stays. A stored listener keeps
  * a network it has, even once the host no longer reads it.
  * Worst-case fit: the dialog's fields pair up two to a row when 29rem fits, one under another on a phone. On a narrow form the port
@@ -18,15 +17,15 @@ import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry } from "@/components/commit"
-import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
-import { ListenerEndpoints } from "@/components/listener-endpoints"
+import { ToneNote } from "@/components/status"
 import { actions, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { ForwardNetwork, type Exit, type ListenerInput, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
 import { validForwardTarget } from "../../shared/forward-target.ts"
 import { excludedIPv4, ipv4Prefix } from "../../shared/ipv4.ts"
-import { allowLimit, bridgeChoices, byteLength, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerPlace, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, sortedAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
+import { allowLimit, applyingIngress, bridgeChoices, bridgeName, byteLength, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerFault, listenerFaultWords, listenerPlace, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, sortedAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
@@ -123,6 +122,29 @@ function SettingsDialog({ slot, ...dialog }: ConnectionDialogProps & { slot: Lis
   return <ListenerFields kind={slot.ingress.kind} slot={slot} form={form} landings={control.saved} {...dialog} />
 }
 
+/** Bridge faults follow the draft until the binding that caused them changes. */
+function listenerNotes(slot: Listener, host: View["host"]["interfaces"], d: ListenerDraft, port: number | null): {
+  port?: RuntimeNote; networks?: RuntimeNote; system?: string
+} {
+  if (applyingIngress(slot)) return {}
+  const { ingress } = slot
+  const same = port === ingress.port && (ingress.kind === "proxy" ? d.udp === ingress.udp : d.network === ingress.network)
+    && d.interfaces.length === ingress.interfaces.length && d.interfaces.every((name) => ingress.interfaces.includes(name))
+  const rows = slot.endpoints ?? []
+  const fault = listenerFault(slot)
+  const affected = (code: "port_busy" | "interface_down") => {
+    const bridges = rows.filter((row) => !row.ready && row.errorCode === code).map((row) => row.bridge)
+    const names = (bridges.length || fault !== code ? bridges : ingress.interfaces)
+      .filter((name) => d.interfaces.includes(name)).map((name) => bridgeName(host, name))
+    if (names.length) return { tone: "bad" as const, words: t("listener.fault.on", { fault: listenerFaultWords(code), network: names.join(", ") }) }
+  }
+  const failed = fault === "listener_failed" || rows.some((row) => !row.ready && (row.errorCode === "listener_failed" || (!row.errorCode && !fault)))
+  return {
+    networks: affected("interface_down"), port: same ? affected("port_busy") : undefined,
+    system: failed ? listenerFaultWords("listener_failed") : undefined,
+  }
+}
+
 /** The dialog's fields over either form. */
 function ListenerFields({ kind, slot, form, landings, view, servers, list, onClose }: ConnectionDialogProps & {
   kind: ListenerKind; slot: Listener | null; landings: number
@@ -181,9 +203,10 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const about = kind === "proxy" ? t("listener.proxyAbout") : t("listener.forwardAbout")
 
   const usernameAbout = storedUser !== "" && username === "" ? t("listener.signInRemoved") : undefined
+  const notes = slot ? listenerNotes(slot, host, d, port) : {}
   const portInput = (
     <Input id={`${f}-port`} inputMode="numeric" className="font-mono tabular-nums" value={d.port} readOnly={out} placeholder="1080"
-      {...described(`${f}-port`, portError)} onChange={(e) => { typedPort.current = true; form.edit({ port: e.target.value }) }} />
+      {...described(`${f}-port`, portError, false, notes.port)} onChange={(e) => { typedPort.current = true; form.edit({ port: e.target.value }) }} />
   )
 
   return (
@@ -195,13 +218,13 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               onName={(name) => form.edit({ name })} exit={d.exit} exitError={exitError} onExit={(exit) => form.edit({ exit })} />
           )}
           <div className="grid grid-cols-1 gap-3 @min-[29rem]/field-group:grid-cols-[minmax(0,1fr)_12rem]">
-            <NetworksField id={`${f}-networks`} host={host} stored={slot?.ingress.interfaces ?? []} value={d.interfaces} error={networksError} busy={out}
+            <NetworksField id={`${f}-networks`} host={host} stored={slot?.ingress.interfaces ?? []} value={d.interfaces} error={networksError} note={notes.networks} busy={out}
               onChange={(interfaces) => form.edit({
                 interfaces,
                 /* The port follows the networks until it is the reader's own. */
                 ...(slot === null && kind === "proxy" && !typedPort.current ? { port: offeredPort(kind, view, interfaces) } : {}),
               })} />
-            <Labelled id={`${f}-port`} label={t("listener.port")} error={portError}>
+            <Labelled id={`${f}-port`} label={t("listener.port")} error={portError} note={notes.port}>
               {kind === "proxy" ? (
                 <>
                   <ButtonGroup className="w-full" aria-label={`${t("listener.port")} · ${t("listener.network")}`}>
@@ -257,12 +280,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
           <AllowField id={`${f}-allow`} bridges={chosen} trouble={view.unifiTrouble} capacity={capacity} value={d.allow} error={allowError}
             busy={out} onChange={(allow) => form.edit({ allow })} />
         </FieldGroup>
-        {slot !== null && (slot.ingress.interfaces.length > 1 || (slot.endpoints ?? []).flatMap((row) => row.addresses).length > 1) && (
-          <section aria-labelledby={`${f}-addresses`} className="flex min-w-0 flex-col gap-2 border-t pt-4">
-            <h3 id={`${f}-addresses`} className="font-medium">{t("listener.addresses")}</h3>
-            <ListenerEndpoints slot={slot} host={host} />
-          </section>
-        )}
+        {notes.system && <ToneNote tone="bad" role="status">{notes.system}</ToneNote>}
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} notes={slot === null ? () => (
           kind === "proxy"

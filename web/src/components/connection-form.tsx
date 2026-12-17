@@ -16,7 +16,7 @@ import { NAME_REFUSALS } from "@/components/name-edit"
 import { EXIT_REFUSALS } from "@/components/slot-write"
 import { NoMatch, failureOf, useRead, type Read } from "@/components/page"
 import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
-import { Pending, Quiet } from "@/components/status"
+import { Pending, Quiet, ToneNote } from "@/components/status"
 import { unifiClientsRead } from "@/lib/queries"
 import { comesBack } from "@/lib/focus"
 import { rate, serverStanding } from "@/lib/health"
@@ -40,7 +40,7 @@ export function startExit(view: View, servers: Map<ServerView["id"], ServerView>
 }
 
 /** Settings belong to a specific ingress kind, even if the slot id is reused. */
-export function storedConnection<S extends SlotView, D>(slot: S, accepts: (now: SlotView) => now is S, draft: (now: S) => D) {
+export function storedConnection<S extends SlotView, D>(slot: SlotView, accepts: (now: SlotView) => now is S, draft: (now: S) => D) {
   return (data: ReadData | undefined) => {
     const now = data && "slots" in data ? data.slots.find((s) => s.id === slot.id) : null
     return now && now.ingress.kind === slot.ingress.kind && accepts(now) ? { value: draft(now), revision: now.version } : null
@@ -85,22 +85,36 @@ export function ConnectionMedia({ kind }: { kind: ConnectionKind }) {
   )
 }
 
-/** One labelled field of the dialog, with its error under it. */
-export function Labelled({ id, label, error, about, children }: { id: string; label: string; error: string | null; about?: string; children: ReactNode }) {
+export type RuntimeNote = { tone: "bad" | "warn" | "quiet"; words: string }
+type FieldNote = RuntimeNote | RuntimeNote[]
+
+/** A validation error takes precedence. Runtime notes describe the saved configuration and never invalidate a draft. */
+export function Labelled({ id, label, error, about, note, children }: {
+  id: string; label: string; error: string | null; about?: string; note?: FieldNote; children: ReactNode
+}) {
+  const notes = error !== null || !note ? [] : Array.isArray(note) ? note : [note]
+  const tint = notes.some((n) => n.tone === "bad") ? "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-destructive/60"
+    : notes.some((n) => n.tone === "warn") && "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-warning/60"
   return (
-    <Field className="gap-1.5">
+    <Field className={cn("gap-1.5", tint)}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       {children}
       {about !== undefined && error === null && <FieldDescription id={`${id}-about`}>{about}</FieldDescription>}
+      {notes.length > 0 && (
+        <div id={`${id}-note`} data-slot="field-note" role="status" className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+          {notes.map(({ words, tone }) => tone === "quiet" ? <Quiet key={words}>{words}</Quiet> : <ToneNote key={words} tone={tone}><span>{words}</span></ToneNote>)}
+        </div>
+      )}
       {error !== null && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </Field>
   )
 }
 
-/** The fields' wiring to their errors, for a screen reader. */
-export const described = (id: string, error: string | null, about = false) => ({
+export const described = (id: string, error: string | null, about = false, note?: FieldNote) => ({
   "aria-invalid": error !== null || undefined,
-  "aria-describedby": error !== null ? `${id}-error` : about ? `${id}-about` : undefined,
+  "aria-describedby": error !== null ? `${id}-error` : [
+    about && `${id}-about`, (Array.isArray(note) ? note.length > 0 : !!note) && `${id}-note`,
+  ].filter(Boolean).join(" ") || undefined,
 })
 
 export type ConnectionDialogProps = { view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onClose: () => void }
@@ -158,9 +172,9 @@ export function networksTrouble(chosen: readonly string[], stored: readonly stri
  * many addresses it has. A tick is of the bridges there are now, so one added in UniFi later joins only by its own. Those `stored`
  * that the host no longer has stay listed, to be let go. `taken` says what holds one that can't be ticked; one held though ticked,
  * as when another slot took it since, can still be let go. */
-export function NetworksField({ id, host, stored, value, error, busy, taken, onChange }: {
+export function NetworksField({ id, host, stored, value, error, note, busy, taken, onChange }: {
   id: string; host: readonly HostInterface[]; stored: readonly string[]; value: readonly string[]; error: string | null; busy: boolean
-  taken?: (bridge: string) => string | null; onChange: (bridges: string[]) => void
+  note?: FieldNote; taken?: (bridge: string) => string | null; onChange: (bridges: string[]) => void
 }) {
   const label = t("networks.label")
   const rows = bridgeChoices(host, [...stored, ...value]).map((bridge) => ({ ...bridge, on: value.includes(bridge.name), gone: bridge.addresses.length === 0, holder: taken?.(bridge.name) ?? null }))
@@ -170,9 +184,9 @@ export function NetworksField({ id, host, stored, value, error, busy, taken, onC
   const one = value.length === 1 ? rows.find((row) => row.on) : undefined
   const pick = (bridge: string, on: boolean) => onChange(on ? value.filter((name) => name !== bridge) : [...value, bridge].toSorted())
   return (
-    <Labelled id={id} label={label} error={error} about={none ? t("networks.none") : undefined}>
+    <Labelled id={id} label={label} error={error} note={note} about={none ? t("networks.none") : undefined}>
       <Picker busy={busy || none}>
-        <PickerTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none)}>
+        <PickerTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none, note)}>
           <span data-slot="networks-value" className={cn("min-w-0 text-left wrap-anywhere whitespace-normal", value.length === 0 && "text-muted-foreground")}>
             {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
           </span>
@@ -210,16 +224,16 @@ type AllowDraft = {
 }
 
 /** The allow list is a set of explicit prefixes. The empty set takes each selected network's connected subnets. */
-export function AllowField({ id, error, busy, bridges, ...draft }: AllowDraft & {
-  id: string; error: string | null; busy: boolean; bridges: readonly LanBridge[]
+export function AllowField({ id, error, note, busy, bridges, ...draft }: AllowDraft & {
+  id: string; error: string | null; note?: RuntimeNote; busy: boolean; bridges: readonly LanBridge[]
 }) {
   const { networks, missing } = allowNetworks(bridges, draft.value)
-  const note = missing.length ? t("allow.missing", { names: missing.join(", ") }) : undefined
+  const about = missing.length ? t("allow.missing", { names: missing.join(", ") }) : undefined
   const empty = bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
   return (
-    <Labelled id={id} label={t("allow.label")} error={error} about={note}>
+    <Labelled id={id} label={t("allow.label")} error={error} about={about} note={note}>
       <Picker busy={busy}>
-        <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, error, !!note) }} />
+        <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, error, !!about, note) }} />
       </Picker>
     </Labelled>
   )

@@ -1,4 +1,4 @@
-/* UniFi OS settings apply one app at a time. The creation dialog sends the selected apps together with the exit. */
+/* UniFi OS settings save the selected apps together. Only creation sets the Exit. */
 import { useId, useRef, useState } from "react"
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { PowerIcon, RotateCcwIcon, Settings2Icon } from "lucide-react"
@@ -6,29 +6,27 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { DialogClose } from "@/components/ui/dialog"
+import { DeleteButton } from "@/components/delete-dialog"
 import { Tip } from "@/components/card"
 import { DialogMedia, Em, rich } from "@/components/manifest"
 import { useView } from "@/lib/queries"
-import { BoxMark, BusyButton, NoAnswerRetry, TickBox } from "@/components/commit"
-import { ConnectionActions, ConnectionExit, ConnectionMedia, workingSource, type ConnectionDialogProps } from "@/components/connection-form"
+import { BoxMark, BusyButton, NoAnswerRetry } from "@/components/commit"
+import { ConnectionActions, ConnectionExit, ConnectionMedia, storedConnection, useCloseOnSave, workingSource, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { dismiss, say } from "@/components/toast"
 import { heldEnter } from "@/components/tile"
-import { actions, api, GATEWAY_RESTART, signIn } from "@/lib/api"
+import { actions, api, GATEWAY_RESTART, signIn, type GatewayWay } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
-import type { Exit, GatewayInput, GatewayScope, ServerView, View } from "@/lib/schema"
-import { appWords, GATEWAY_APPS, gatewayOf, listedApps, NO_APPS, osWaits, sameExit, siteName, turnOffConflict, type GatewayApp, type GatewayOn } from "@/lib/slots"
+import type { Exit, GatewayInput, GatewayScope, GatewayView, ServerView, View } from "@/lib/schema"
+import { appWords, GATEWAY_APPS, isBlock, isGateway, listedApps, NO_APPS, osWaits, sameExit, siteName, turnOffConflict, type GatewayOn } from "@/lib/slots"
 import { ending, unsure } from "@/lib/use-update"
-import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
-import type { Conflicted, ReadData } from "@/lib/write"
+import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
+import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
-
-/** The Exit the Gateway services exit never takes: bare Block, since its traffic fails open and never drops. */
-export const isBlock = (exit: Exit): boolean => exit.kind === "block"
 
 // ───── Turn off ─────
 
@@ -52,10 +50,8 @@ export function TurnOffGateway({ gateway, className }: { gateway: GatewayOn; cla
   }
   return (
     <>
-      <Tip lines={[{ words: t("gateway.turnOff") }]}>
-        <Button ref={trigger} size="icon" variant="ghost" aria-label={t("gateway.turnOff")} aria-haspopup="dialog"
-          disabled={busy} className={className} onClick={() => setAsked("open")}><PowerIcon /></Button>
-      </Tip>
+      <DeleteButton ref={trigger} name={t("gateway.title")} label={t("gateway.turnOff")} tip={t("gateway.turnOff")}
+        icon={PowerIcon} surface="tile" disabled={busy} className={className} onDelete={() => setAsked("open")} />
       <AlertDialog open={asked !== null} onOpenChange={(open) => { if (!turning) setAsked(open ? "open" : null) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
@@ -152,11 +148,28 @@ function RestartOs({ className }: { className?: string }) {
 function Reapply({ gateway, className }: { gateway: GatewayOn; className?: string }) {
   const write = useControl(actions.gateway, "reapply")
   const busy = isPending(write.phase)
+  const [open, setOpen] = useState(false)
   return (
-    <BusyButton size="sm" variant="outline" busy={busy} spinning={busy && write.way === "reapply"} className={className}
-      onClick={() => write.press({ enabled: true }, { what: t("gateway.title"), precondition: { kind: "replace", revision: gateway.version } })}>
-      {t("gateway.reapply")}
-    </BusyButton>
+    <>
+      <BusyButton size="sm" variant="outline" busy={busy} spinning={busy && write.way === "reapply"} className={className}
+        onClick={() => setOpen(true)}>{t("gateway.reapply")}</BusyButton>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <DialogMedia tone="warn"><RotateCcwIcon aria-hidden /></DialogMedia>
+            <AlertDialogTitle>{t("gateway.reapplyTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("gateway.reapplyDesc")}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("commit.cancel")}</AlertDialogCancel>
+            <Button disabled={busy} onClick={() => {
+              setOpen(false)
+              write.press({ enabled: true }, { what: t("gateway.title"), precondition: { kind: "replace", revision: gateway.version } })
+            }}>{t("gateway.reapply")}</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 
@@ -176,72 +189,67 @@ export function OsWords({ gateway, className }: { gateway: GatewayOn; className?
 
 // ───── settings ─────
 
-/** An app's box's conflict, read at the version past the one it was pressed over: the app already as asked is agreed; otherwise the
- * box asks again over what is stored now, the rest of its apps as they stand there. */
-const appConflict = (app: GatewayApp, ticked: boolean) => (data: ReadData): Conflicted<GatewayInput> | null => {
-  const now = gatewayOf(data as View)
-  if (!now) return null
-  if (now.scope[app] === ticked) return { kind: "agreed" }
-  const words = (on: boolean) => `${appWords(app)}: ${on ? t("gateway.on") : t("gateway.off")}`
-  return { kind: "control", theirs: words(now.scope[app]), mine: words(ticked), again: { pressed: { enabled: true, scope: { ...now.scope, [app]: ticked } }, precondition: { kind: "replace", revision: now.version } } }
-}
+const settingsForm = (gateway: GatewayOn): Form<GatewayScope, GatewayInput, GatewayView, GatewayWay> => ({
+  action: actions.gateway, way: "scope", what: t("gateway.settings"), blank: gateway.scope,
+  stored: storedConnection(gateway, isGateway, (slot) => slot.ingress.scope),
+  pinRevision: gateway.version,
+  body: (scope) => ({ enabled: true, scope }),
+  print: (app, on) => `${appWords(app)} · ${t(on ? "gateway.on" : "gateway.off")}`,
+  shows: () => false, ownsNoAnswer: true,
+})
 
-/** The tile's settings: its icon, and the popover it opens with UniFi OS & Network, always taken, and how unifi-core stands with its
- * fix, then each app installed or still taken, a box that saves at once without the Exit. */
 export function GatewaySettings({ gateway, disabled = false, className }: { gateway: GatewayOn; disabled?: boolean; className?: string }) {
+  const [opener, setOpener] = useState<HTMLButtonElement | null>(null)
   return (
-    <Popover>
-      <Tip lines={[{ words: t("gateway.settings") }]}>
-        <PopoverTrigger asChild>
-          <Button size="icon" variant="ghost" aria-label={t("gateway.settings")} disabled={disabled} className={className}><Settings2Icon /></Button>
-        </PopoverTrigger>
-      </Tip>
-      <PopoverContent align="end" aria-label={t("gateway.settings")} className="gap-2.5 p-3" data-slot="gateway-settings">
-        <GatewaySettingsBody gateway={gateway} />
-      </PopoverContent>
-    </Popover>
+    <>
+      {(listedApps(gateway).length > 0 || osWaits(gateway)) && (
+        <Tip lines={[{ words: t("gateway.settings") }]}>
+          <Button size="icon" variant="ghost" aria-haspopup="dialog" aria-label={t("gateway.settings")} disabled={disabled}
+            className={className} onClick={(event) => setOpener(event.currentTarget)}><Settings2Icon /></Button>
+        </Tip>
+      )}
+      {opener && <GatewaySettingsBody gateway={gateway} from={opener} onClose={() => setOpener(null)} />}
+    </>
   )
 }
 
-/** The popover's body, mounted only while it is open: it owns an app box's no answer, and hands it to the toast once it closes. */
-function GatewaySettingsBody({ gateway }: { gateway: GatewayOn }) {
-  const write = useControlOwningNoAnswer(actions.gateway, "scope")
-  const out = isPending(write.phase)
-  const sent = out && write.sent?.enabled && write.sent.scope ? write.sent.scope : null
-  const shown: GatewayScope = sent ?? gateway.scope
-  const waits = out ? (write.slow ? "slow" : "quick") : null
-  const apps = listedApps(gateway)
-  const toggle = (app: GatewayApp) => {
-    const ticked = !gateway.scope[app]
-    write.press({ enabled: true, scope: { ...gateway.scope, [app]: ticked } }, {
-      what: appWords(app), precondition: { kind: "replace", revision: gateway.version }, conflict: appConflict(app, ticked),
-    })
-  }
+/** Repairs use the saved configuration. Only Save submits the draft or closes its dialog. */
+function GatewaySettingsBody({ gateway, from, onClose }: { gateway: GatewayOn; from: HTMLElement | null; onClose: () => void }) {
+  const form = useForm(settingsForm(gateway))
+  const write = useControl(actions.gateway, "scope")
+  useCloseOnSave(write.saved, form, onClose)
+  const out = form.phase === "out"
   const id = useId()
+  const apps = GATEWAY_APPS.filter((app) => gateway.available[app] || gateway.scope[app] || form.touched.has(app))
   return (
-    <>
-      <div className="flex flex-col gap-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          <span className="flex size-4 shrink-0 opacity-50"><BoxMark ticked /></span>
-          <span className="min-w-0 flex-1 font-medium">{t("gateway.core")}</span>
-          <OsWords gateway={gateway} className="shrink-0" />
+    <FormDialog from={from} media={<ConnectionMedia kind="gateway" />} title={t("gateway.settings")} description={t("gateway.apps")}
+      held={out && form.sending} dirty={form.dirty} kept={out || form.unheard} onClose={() => { form.discard(); onClose() }}>
+      <div data-slot="gateway-settings" data-control={actions.gateway.control} className="flex min-w-0 flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="flex size-4 shrink-0 opacity-50"><BoxMark ticked /></span>
+            <span className="min-w-0 flex-1 font-medium">{t("gateway.core")}</span>
+            <OsWords gateway={gateway} className="shrink-0" />
+          </div>
+          <Quiet className="pl-6">{t("gateway.core.desc")}</Quiet>
+          {osWaits(gateway) && <OsFix gateway={gateway} className="mt-1 ml-6 self-start" />}
         </div>
-        <Quiet className="pl-6">{t("gateway.core.desc")}</Quiet>
-        {osWaits(gateway) && <OsFix gateway={gateway} className="mt-1 ml-6 self-start" />}
+        {apps.length > 0 && (
+          <div role="group" aria-label={t("gateway.apps")} className="flex flex-col gap-2 border-t pt-2.5">
+            {apps.map((app) => (
+              <div key={app} className="flex min-h-6 items-center gap-2">
+                <Checkbox id={`${id}-${app}`} checked={form.shown[app]} disabled={out} onCheckedChange={(on) => form.edit({ [app]: on === true })} />
+                <Label htmlFor={`${id}-${app}`} className="font-normal">{appWords(app)}</Label>
+              </div>
+            ))}
+          </div>
+        )}
+        {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
+        {apps.length > 0
+          ? <ConnectionActions editing busy={out} slow={form.slow} canSave={form.dirty && !out && (!form.refusal || form.retries)} onSave={form.retries ? form.retry : form.press} />
+          : <DialogClose asChild><Button variant="outline" className="self-end">{t("commit.close")}</Button></DialogClose>}
       </div>
-      {apps.length > 0 && (
-        <div role="group" aria-label={t("gateway.apps")} className="flex flex-col gap-2 border-t pt-2.5">
-          {apps.map((app) => (
-            <div key={app} className="flex min-h-6 items-center gap-2 pointer-coarse:min-h-tap">
-              <TickBox id={`${id}-${app}`} ticked={shown[app]} waits={waits} data-control={actions.gateway.control} onToggle={() => toggle(app)} />
-              <Label htmlFor={`${id}-${app}`} className="font-normal">{appWords(app)}</Label>
-            </div>
-          ))}
-        </div>
-      )}
-      {/* Unanswered, the write is out under whichever way pressed it; lost, it is this way's own and names none. */}
-      {noAnswer(write.phase) && (write.way ?? "scope") === "scope" && <NoAnswerRetry status={write.failedWith} onRetry={write.retry} />}
-    </>
+    </FormDialog>
   )
 }
 

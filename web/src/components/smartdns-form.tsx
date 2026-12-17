@@ -1,27 +1,16 @@
-/* Network routing's dialogs, in a `FormDialog`: a new one's, with its name and Exit, or a stored one's settings, whose name and Exit its
- * tile holds, with how it stands and, where its route matches domains, a check of its DNS from the device the page is open on.
- *
- * Slots: [Name][Exit] on a new one; [Networks]; [Allowed clients]; a stored one's Live status [status · Verify][warnings 0..n]
- * [IPv4 DNS][IPv6 DNS], or what it takes where it leaves DNS alone, then [a row to each network] where it is on several; a new one's
- * limits; the Save's no answer; [Cancel][Create | Save].
- * Variant predicate: a bridge takes one Network routing, so a bridge another holds can't be chosen. One allow list covers
- * all selected bridges. A check is of what is
- * stored, so it waits while the draft holds an edit. On several networks their rows say the connection count and the last check of each, so the
- * two families stand only for a check made here.
- * Worst-case fit: the fields and the two checks pair up where the dialog has room, one under another on a phone. */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react"
+/* Network routing settings keep runtime diagnostics beside the fields that can resolve them.
+ * Only a stored route that matches domains offers a DNS check, run on demand from this device. */
+import { useEffect, useId, useRef, useState } from "react"
 import { FieldGroup } from "@/components/ui/field"
-import { Item, ItemContent, ItemTitle } from "@/components/ui/item"
+import { Fact } from "@/components/card"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
-import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, NetworksField, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, NetworksField, networksTrouble, storedConnection, useCloseOnSave, type ConnectionDialogProps, type RuntimeNote } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
-import { DotMark, Pending, Quiet, ToneNote } from "@/components/status"
+import { Quiet, ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
-import { useNow } from "@/lib/clock"
-import { ago, count } from "@/lib/format"
-import { t, tp } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSBridge, type SmartDNSObservation, type SmartDNSProbeResult, type View } from "@/lib/schema"
-import { bridgeChoices, bridgeHolder, bridgeLabel, bridgeName, failedReason, allowLimit, freeBridges, isExposure, isInert, isNameTaken, isSmartDns, networksTitle, nextSlotName, sortedAllow, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsExposureWords, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, warnedNetworks, type LanBridge, type SmartDns, type SmartDnsWarning } from "@/lib/slots"
+import { t } from "@/lib/i18n"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
+import { allowLimit, applyingIngress, bridgeChoices, bridgeHolder, bridgeName, failedReason, freeBridges, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, sortedAllow, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
 import { refusalWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
@@ -119,6 +108,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   })
   const ipv6 = chosen.some((bridge) => bridge.ipv6) || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && d.interfaces.includes(row.bridge))
   /* An allow list names no IPv6 client, so IPv6 gets past what would answer its DNS or take its default. */
+  const notes = slot && !applyingIngress(slot) ? runtimeNotes(slot, view.host.interfaces, d.interfaces) : {}
   const passesIpv6 = slotDefaultExit({ exit }, view.routes).kind !== "direct" || (route?.rules.some((r) => r.domains > 0) ?? false)
 
   return (
@@ -131,13 +121,14 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
             <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError} onName={(name) => { typedName.current = true; form.edit({ name }) }}
               exit={exit} onExit={(next) => form.edit({ exit: next })} exitError={exitError} />
           )}
-          <NetworksField id={`${f}-networks`} host={view.host.interfaces} stored={stored} value={d.interfaces} error={networksError} busy={out} onChange={pickNetworks}
+          <NetworksField id={`${f}-networks`} host={view.host.interfaces} stored={stored} value={d.interfaces} error={networksError} note={notes.networks} busy={out} onChange={pickNetworks}
             taken={(bridge) => { const holder = bridgeHolder(view.slots, bridge, slot?.id); return holder ? t("smartDns.bridgeTaken", { name: holder.name }) : null }} />
           <AllowField id={`${f}-allow`} bridges={chosen} trouble={view.unifiTrouble} capacity={capacity} value={d.allow} error={allowError}
+            note={passesIpv6 && ipv6 && d.allow.length > 0 ? { tone: "warn", words: t("smartDns.note.ipv6Allow") } : undefined}
             busy={out} onChange={(allow) => form.edit({ allow })} />
-          {passesIpv6 && ipv6 && d.allow.length > 0 && <ToneNote tone="warn" data-slot="ipv6-allow-note"><span>{t("smartDns.note.ipv6Allow")}</span></ToneNote>}
         </FieldGroup>
-        {slot !== null && <LiveStatus key={JSON.stringify([slot.smartDns.dnsEnabled, slot.ingress.interfaces, slot.ingress.allow])} slot={slot} host={view.host.interfaces} edited={form.dirty} />}
+        {notes.system && <ToneNote data-slot="smartdns-status" tone={notes.system.tone} role="status"><span>{notes.system.words}</span></ToneNote>}
+        {slot?.smartDns.dnsEnabled && <DnsCheck key={JSON.stringify([slot.smartDns.dnsEnabled, slot.ingress.interfaces, slot.ingress.allow])} slot={slot} host={view.host.interfaces} edited={form.dirty} />}
         {form.unheard && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <ConnectionActions busy={out} slow={form.slow} canSave={can} editing={slot !== null} onSave={press} notes={slot === null ? () => [
           { name: t("connections.note.local"), words: t("smartDns.note.local") },
@@ -149,11 +140,36 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   )
 }
 
-/** A warning in full, under Live status: what waits is its status, and the allow list's own stands under its field. */
-const NOTES: Partial<Record<SmartDnsWarning, () => string>> = {
-  contentFiltering: () => t("smartDns.note.contentFiltering"),
-  ipv6Nat: () => t("smartDns.note.ipv6Nat"),
-  ipv6IpOnly: () => t("smartDns.note.ipv6IpOnly"),
+/** Only networks still selected can carry a field diagnostic. A failed redirect or internal listener has no editable port here. */
+function runtimeNotes(slot: SmartDns, host: readonly HostInterface[], selected: string[]): {
+  networks?: RuntimeNote[]; system?: { tone: "bad" | "warn"; words: string }
+} {
+  const dns = slot.smartDns
+  const fault = smartDnsFault(slot)
+  const networks: RuntimeNote[] = []
+  const rows = dns.bridges.filter((row) => selected.includes(row.bridge))
+  const named = (names: string[], words: string) => t("networks.named", { network: names.map((name) => bridgeName(host, name)).join(", "), words })
+  const down = dns.bridges.filter((row) => row.errorCode === "interface_down").map((row) => row.bridge)
+  const missing = (fault === "interface_down" && !down.length ? slot.ingress.interfaces : down).filter((name) => selected.includes(name))
+  if (missing.length) networks.push({ tone: "bad", words: named(missing, listenerFaultWords("interface_down")) })
+  for (const warning of ["contentFiltering", "ipv6Nat", "ipv6IpOnly"] as const) {
+    const affected = rows.filter((row) => smartDnsBridgeWarnings(slot, row).includes(warning))
+    if (!affected.length) continue
+    const words = t(`smartDns.note.${warning}`)
+    networks.push({ tone: warning === "ipv6IpOnly" ? "quiet" : "warn", words: affected.length === selected.length ? words : named(affected.map((row) => row.bridge), words) })
+  }
+  const state = smartDnsState(slot, host)
+  const failures = dns.bridges.filter((row) => row.errorCode !== "interface_down" && smartDnsBridgeFault(row) !== null)
+  if (state.tone === "bad" && fault !== "interface_down" && (fault || !down.length || failures.length)) {
+    return { networks, system: { tone: "bad", words: state.words } }
+  }
+  if (failures.length) {
+    const words = failures.map((row) => named([row.bridge], smartDnsBridgeFault(row) ?? "")).join(" · ")
+    return { networks, system: { tone: dns.dnsReady ? "warn" : "bad", words } }
+  }
+  if (slot.status === "failed") return { networks, system: { tone: "bad", words: failedReason(slot) } }
+  if (!isInert(slot) && dns.dnsReady && !dns.proxyReady) return { networks, system: { tone: "warn", words: t("smartDns.state.proxyWaiting") } }
+  return { networks }
 }
 
 /** How often a check reads what the gateway saw, and for how long. */
@@ -204,139 +220,41 @@ function useDnsCheck({ id, smartDns: dns }: SmartDns): { check: Check; verify: (
   return { check, verify: () => void run() }
 }
 
-/** Actionable runtime diagnostics for a stored Network: DNS verification when domain rules are active, faults or warnings when
- * present, and per-network rows when several networks are selected. Hidden completely on a single healthy non-DNS network. */
-function LiveStatus({ slot, host, edited }: { slot: SmartDns; host: readonly HostInterface[]; edited: boolean }) {
+function DnsCheck({ slot, host, edited }: { slot: SmartDns; host: readonly HostInterface[]; edited: boolean }) {
   const { check, verify } = useDnsCheck(slot)
   const title = useId()
-  const dns = slot.smartDns
-  const state = smartDnsState(slot, host)
-  const several = dns.bridges.length > 1
-  const failed = state.tone === "bad" || slot.status === "failed"
-  const partly = !failed && smartDnsFailedBridges(slot).length > 0
-  const waiting = !failed && !partly && !isInert(slot) && !dns.proxyReady
-  const hasTrouble = failed || partly || waiting
-  const tone = failed ? "bad" : partly || waiting ? "warn" : null
-  const words = state.tone === "bad" ? state.words : slot.status === "failed" ? failedReason(slot) : partly ? state.words : t("smartDns.state.proxyWaiting")
-  const notes = smartDnsWarnings(slot).flatMap((warning) => {
-    const note = NOTES[warning]
-    const network = warnedNetworks(slot, warning, host)
-    return note ? [{ warning, words: network === null ? note() : t("networks.named", { network, words: note() }) }] : []
-  })
-  if (!dns.dnsEnabled && !hasTrouble && notes.length === 0 && !several) return null
-  const checked = check.phase === "out" || check.phase === "done"
-  const lost = check.phase === "failed" && unanswered(check.error)
-  const heading = dns.dnsEnabled ? t("smartDns.dnsCheck") : hasTrouble ? t("smartDns.live") : several ? t("networks.label") : null
   return (
-    <section data-slot="smartdns-live" aria-labelledby={heading !== null ? title : undefined} className="@container/live flex min-w-0 flex-col gap-3 border-t pt-4">
-      {(heading !== null || hasTrouble || dns.dnsEnabled) && (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-          <div className="flex min-w-0 grow basis-56 flex-col gap-0.5">
-            {heading !== null && <h3 id={title} className="font-medium">{heading}</h3>}
-            {hasTrouble && (
-              <span data-slot="smartdns-status" data-tone={tone ?? "warn"} className="flex min-w-0 items-center gap-1.5">
-                <DotMark decorative look={{ fill: tone === "bad" ? { kind: "status", status: "failed" } : { kind: "rated", rating: "unstable" }, words, pulse: false }} />{words}
-              </span>
-            )}
-          </div>
-          {dns.dnsEnabled && <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {edited && <Quiet>{t("smartDns.saveFirst")}</Quiet>}
-            <BusyButton variant="outline" data-slot="smartdns-verify" busy={check.phase === "out"} disabled={edited} onClick={verify}>{t("smartDns.verify")}</BusyButton>
-          </div>}
-        </div>
-      )}
-      {notes.map(({ warning, words }) => isExposure(warning)
-        ? <ToneNote key={warning} tone="warn" data-slot="smartdns-note"><span>{words}</span></ToneNote>
-        : <p key={warning} data-slot="smartdns-note" className="text-muted-foreground">{words}</p>)}
-      {check.phase === "failed" && (lost
-        ? !edited && <NoAnswerRetry status={check.error instanceof ApiError && check.error.status >= 500 ? check.error.status : null} onRetry={verify} />
-        : <ToneNote tone="bad" role="status"><span>{errorWords(check.error as ApiError)}</span></ToneNote>)}
-      {dns.dnsEnabled && (!several || checked) && (
-        <div className="grid grid-cols-1 gap-2 @min-[26rem]/live:grid-cols-2">
-          <FamilyCheck family="ipv4" slot={slot} host={host} check={check} />
-          <FamilyCheck family="ipv6" slot={slot} host={host} check={check} />
-        </div>
-      )}
-      {several && (
-        <ul aria-label={t("networks.label")} className="flex min-w-0 flex-col gap-2">
-          {dns.bridges.map((row) => <NetworkRow key={row.bridge} slot={slot} row={row} at={bridgeChoices(host, [row.bridge]).find((bridge) => bridge.name === row.bridge)} />)}
-        </ul>
-      )}
+    <section data-slot="smartdns-live" aria-labelledby={title} className="flex min-w-0 flex-col gap-1.5 border-t pt-3">
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <h3 id={title} className="font-medium">{t("smartDns.dnsCheck")}</h3>
+        <BusyButton size="sm" variant="outline" data-slot="smartdns-verify" busy={check.phase === "out"} disabled={edited} onClick={verify}>{t("smartDns.verify")}</BusyButton>
+      </div>
+      {edited ? <Quiet>{t("smartDns.saveFirst")}</Quiet> : check.phase === "done" ? <DnsResult result={check.result} host={host} />
+        : check.phase === "failed" && (unanswered(check.error)
+          ? <NoAnswerRetry status={check.error instanceof ApiError && check.error.status >= 500 ? check.error.status : null} onRetry={verify} />
+          : <ToneNote tone="bad" role="status"><span>{errorWords(check.error as ApiError)}</span></ToneNote>)}
     </section>
   )
 }
 
-/** One of several networks: how it stands, its fault before its gravest warning, the connections intercepted on it over each family, and
- * the last check that was seen there. */
-function NetworkRow({ slot, row, at }: { slot: SmartDns; row: SmartDNSBridge; at: LanBridge | undefined }) {
-  const now = useNow()
-  const { dnsEnabled } = slot.smartDns
-  const fault = smartDnsBridgeFault(row)
-  const warning = smartDnsBridgeWarnings(slot, row).find(isExposure)
-  const trouble = fault ?? (warning && smartDnsExposureWords(warning))
-  const tone = fault !== null ? "bad" : warning ? "warn" : null
-  const families = [{ name: t("smartDns.ipv4"), packets: row.ipv4Packets, on: true }, { name: t("smartDns.ipv6"), packets: row.ipv6Packets, on: row.ipv6Redirect }].filter((family) => family.on)
-  const last = [row.ipv4Probe, row.ipv6Probe].filter((probe) => probe !== null).toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]
-  const name = bridgeLabel(at ?? { name: row.bridge })
+/** Keep addresses and network names in the result's detail card, including when each family used a different network. */
+function DnsResult({ result, host }: { result: SmartDNSProbeResult; host: readonly HostInterface[] }) {
+  const seen = (["ipv4", "ipv6"] as const).flatMap((family) => {
+    const { observed, bridge, clientIP } = result[family]
+    return observed ? [{ name: family === "ipv4" ? "IPv4" : "IPv6", words: bridge ? `${bridgeName(host, bridge)} · ${clientIP}` : clientIP }] : []
+  })
+  const state = seen.length ? "verified" : result.contentFiltering ? "elsewhere" : "missed"
   return (
-    <Item asChild variant="outline" size="sm" data-bridge={row.bridge} data-state={tone ?? "good"} className="items-start">
-      <li>
-        <ItemContent>
-          <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <DotMark decorative look={{ fill: tone === "bad" ? { kind: "status", status: "failed" } : isInert(slot) ? { kind: "status", status: "direct" } : { kind: "rated", rating: tone === "warn" ? "unstable" : "good" }, words: name, pulse: false }} />
-              <ItemTitle className="wrap-anywhere">{name}</ItemTitle>
-            </span>
-            {trouble !== undefined && <ToneNote tone={tone ?? "warn"} data-slot="smartdns-network-trouble"><span>{trouble}</span></ToneNote>}
-          </span>
-          {dnsEnabled && fault === null && families.map((family) => (
-            <Quiet key={family.name} className="flex min-w-0 flex-wrap justify-between gap-x-3 tabular-nums"><span>{family.name}</span><span>{tp("smartDns.connections", family.packets, { count: count(family.packets) })}</span></Quiet>
-          ))}
-          {dnsEnabled && last !== undefined && (
-            <Quiet className="flex min-w-0 flex-wrap justify-between gap-x-3 tabular-nums"><span>{t("smartDns.check.last")}</span><span className="wrap-anywhere">{t("smartDns.check.by", { ip: last.clientIP, when: ago(last.at, now) })}</span></Quiet>
-          )}
-        </ItemContent>
-      </li>
-    </Item>
-  )
-}
-
-/** One family's DNS: what the check saw of it, on which of several networks, or the last one that did, and the connections intercepted
- * over it so far, which several networks say each for itself. */
-function FamilyCheck({ family, slot: { smartDns: dns }, host, check }: { family: "ipv4" | "ipv6"; slot: SmartDns; host: readonly HostInterface[]; check: Check }) {
-  const now = useNow()
-  const other = family === "ipv4" ? "ipv6" : "ipv4"
-  const off = family === "ipv6" && !dns.bridges.some((row) => row.ipv6Redirect)
-  const several = dns.bridges.length > 1
-  const last = several ? null : dns.bridges[0]?.[family === "ipv4" ? "ipv4Probe" : "ipv6Probe"] ?? null
-  const packets = family === "ipv4" ? dns.ipv4Packets : dns.ipv6Packets
-  const by = (clientIP: string, at: string) => t("smartDns.check.by", { ip: clientIP, when: ago(at, now) })
-  const seenBy = ({ bridge, clientIP, at }: SmartDNSObservation) => at && (several && bridge !== undefined
-    ? t("smartDns.check.on", { network: bridgeName(host, bridge), ip: clientIP, when: ago(at, now) }) : by(clientIP, at))
-  const said = (): { state: string; words: ReactNode; about: string | null } => {
-    if (check.phase === "out" && !off) return { state: "out", words: <Pending words={t("common.checkingEllipsis")} />, about: null }
-    const seen = check.phase === "done" ? check.result[family] : null
-    if (seen?.observed) return { state: "verified", words: <span className="text-success font-medium">{t("smartDns.check.verified")}</span>, about: seenBy(seen) }
-    if (off) return { state: "off", words: <Quiet>{t(dns.ipv6Bridge ? "smartDns.check.off" : "smartDns.check.noIpv6")}</Quiet>, about: null }
-    if (check.phase === "done") {
-      if (check.result[other].observed) return { state: "unused", words: <Quiet>{t("smartDns.check.unused")}</Quiet>, about: t("smartDns.check.unusedAbout", { family: other === "ipv4" ? "IPv4" : "IPv6" }) }
-      return check.result.contentFiltering
-        ? { state: "elsewhere", words: <ToneNote tone="warn">{t("smartDns.check.elsewhere")}</ToneNote>, about: t("smartDns.check.elsewhereAbout") }
-        : { state: "missed", words: <ToneNote tone="warn">{t("smartDns.check.missed")}</ToneNote>, about: t("smartDns.check.missedAbout") }
-    }
-    return last ? { state: "last", words: t("smartDns.check.last"), about: by(last.clientIP, last.at) } : { state: "idle", words: <Quiet>{t("smartDns.check.idle")}</Quiet>, about: null }
-  }
-  const { state, words, about } = said()
-  return (
-    <Item variant="outline" size="sm" data-family={family} data-state={state} className="items-start">
-      <ItemContent>
-        <span className="flex min-w-0 items-center justify-between gap-2">
-          <ItemTitle>{t(family === "ipv4" ? "smartDns.ipv4" : "smartDns.ipv6")}</ItemTitle>
-          {!several && <Quiet className="shrink-0 tabular-nums">{tp("smartDns.connections", packets, { count: count(packets) })}</Quiet>}
-        </span>
-        <div role={check.phase === "out" || check.phase === "done" ? "status" : undefined}>{words}</div>
-        {about && <Quiet className="wrap-anywhere tabular-nums">{about}</Quiet>}
-      </ItemContent>
-    </Item>
+    <div role="status" data-slot="dns-result" data-state={state} className="flex min-w-0">
+      {seen.length ? (
+        <Fact lines={seen} className="text-success">{t("smartDns.check.verified")} · {seen.map((line) => line.name).join(" + ")}</Fact>
+      ) : (
+        <ToneNote tone="warn">
+          <Fact lines={[{ words: t(result.contentFiltering ? "smartDns.check.elsewhereAbout" : "smartDns.check.missedAbout") }]}>
+            {t(result.contentFiltering ? "smartDns.check.elsewhere" : "smartDns.check.missed")}
+          </Fact>
+        </ToneNote>
+      )}
+    </div>
   )
 }
