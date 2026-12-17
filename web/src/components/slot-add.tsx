@@ -102,7 +102,7 @@ export function AddConnection({ view, creating, ref, onDialog, variant, onboardi
           <AddConnectionLabel full={onboarding} />
         </BusyButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" collisionPadding={8} onKeyDownCapture={heldEnter}
+      <DropdownMenuContent align="end" onKeyDownCapture={heldEnter}
         onCloseAutoFocus={(e) => {
           if (dialog.current) e.preventDefault()
           dialog.current = false

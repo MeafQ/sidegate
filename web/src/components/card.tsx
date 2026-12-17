@@ -5,12 +5,13 @@
  * trigger whose card says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words that move the page,
  * their underline `LinkWords`; `ExternalLink` a link out of the app, [words · ↗] or a mark alone.
  * Variant predicate: how a card opens (`Opens`: fact, button, option); `cue`, how a fact is drawn at rest; `level`, a card
- * beside its trigger on a phone too. On a phone every other card opens under its trigger, 16px in from the screen's edge.
+ * beside its trigger on a phone too. Cards keep at least 16px clear at the edges of the screen.
  * Worst-case fit: a card is 20rem wide at most and the screen less 2rem, its words wrapping anywhere; a fact's, a link's and an
  * action card's hit area is 44px tall under a finger (`tap`). */
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
 import { ExternalLinkIcon } from "lucide-react"
 import { Popover as P, Slot } from "radix-ui"
+import { useAnchor } from "@/components/ui/floating"
 import { focusCameBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -51,17 +52,10 @@ export function Rows({ lines, className }: { lines: readonly Line[]; className?:
 
 /** Where a card opens beside what it describes. On a phone there is no beside, so every card opens under it, unless it opens above. */
 export type Side = "left" | "right" | "bottom" | "top"
-/** Which edge of what it describes a card lines up with on a wide screen: under it, centred unless it says; beside it, its top. */
+/** Which edge of its trigger a card lines up with: under it, centred unless it says; beside it, its top. */
 export type Align = "start" | "center" | "end"
 
-/** On a phone a card stands under its trigger, 16px in from the edge of the screen the trigger is nearer, whatever its place in its
- * row: anchored there with no width, a card opening from it is pushed back in by the 16px it keeps from the edge. */
 const PHONE_INSET = 16
-const underOnPhone = (trigger: Element): DOMRect => {
-  const t = trigger.getBoundingClientRect()
-  const screen = document.documentElement.clientWidth
-  return new DOMRect(t.x + t.width / 2 < screen / 2 ? PHONE_INSET : screen - PHONE_INSET, t.y, 0, t.height)
-}
 
 /** A card's popover parts share a scope of their own, so a card can stand on a control that is another popover's trigger, as a
  * slot's server line is, and the control still opens its own popover. */
@@ -69,16 +63,14 @@ const useCardScope = P.createPopoverScope()
 type CardScope = ReturnType<typeof useCardScope>
 
 /** A card, mounted only while it is open, beside its trigger and not around it: a trigger at rest costs no popover, and is the same
- * element, its focus with it, whether its card is open or not. The anchor is its trigger, and on a phone the screen's width at the
- * trigger's line. */
-function OpenCard({ trigger, onOpenChange, ...content }: { trigger: { current: Element | null }; onOpenChange: (open: boolean) => void } & Omit<ComponentProps<typeof CardContent>, "scope">) {
+ * element, its focus with it, whether its card is open or not. */
+function OpenCard({ trigger, onOpenChange, hover = false, ...content }: { trigger: { current: Element | null }; onOpenChange: (open: boolean) => void; hover?: boolean } & Omit<ComponentProps<typeof CardContent>, "scope">) {
   const scope = useCardScope(undefined)
-  const isWide = useWide()
-  const measured = isWide || content.level ? trigger as { current: Element } : { current: { getBoundingClientRect: () => (trigger.current ? underOnPhone(trigger.current) : new DOMRect()) } }
+  useAnchor(trigger, true, () => onOpenChange(false), hover)
   return (
     <P.Root {...scope} open onOpenChange={onOpenChange}>
-      <P.Anchor {...scope} virtualRef={measured} />
-      <CardContent scope={scope} {...content} />
+      <P.Anchor {...scope} virtualRef={trigger as { current: Element }} />
+      <CardContent scope={scope} updatePositionStrategy={hover ? "optimized" : "always"} {...content} />
     </P.Root>
   )
 }
@@ -144,13 +136,12 @@ export type Held = { open: boolean; onOpenChange: (open: boolean) => void }
 
 function useCard(opens: Opens, held?: Held) {
   const id = useId()
-  const [own, setOwn] = useState(false)
-  const open = held?.open ?? own
-  const setOpen = held?.onOpenChange ?? setOwn
-  const setOpenRef = useRef(setOpen)
+  const [openedBy, setBy] = useState<OpenedBy | null>(null)
+  const open = held?.open ?? openedBy !== null
+  const setOpenRef = useRef(held?.onOpenChange)
   const openRef = useRef(open)
   useLayoutEffect(() => {
-    setOpenRef.current = setOpen
+    setOpenRef.current = held?.onOpenChange
     openRef.current = open
   })
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -164,14 +155,16 @@ function useCard(opens: Opens, held?: Held) {
   const forceClose = () => {
     clearTimer()
     openRef.current = false
-    setOpenRef.current(false)
+    setBy(null)
+    setOpenRef.current?.(false)
   }
   const commitOpen = (next: boolean, by: OpenedBy, keepWarm = false) => {
     clearTimer()
     openRef.current = next
     if (next) activateCard(id, by, forceClose)
     else deactivateCard(id, keepWarm)
-    setOpenRef.current(next)
+    setBy(next ? by : null)
+    setOpenRef.current?.(next)
   }
   const trigger = useRef<Element | null>(null)
   const focuses = opens === "fact" || opens === "button"
@@ -205,7 +198,7 @@ function useCard(opens: Opens, held?: Held) {
     hovering.current = false
     suppressed.current = false
     clearTimer()
-    if (!openRef.current) return
+    if (!openRef.current || openedBy !== "hover") return
     timer.current = setTimeout(() => {
       timer.current = undefined
       commitOpen(false, "hover", true)
@@ -222,9 +215,9 @@ function useCard(opens: Opens, held?: Held) {
   }
   const triggerProps = {
     ref: (el: Element | null) => { trigger.current = el },
-    ...hover,
-    /* A key scrolls an option's list under a mouse at rest, which enters cells without the user moving it, so only a move opens. */
-    ...(opens === "option" && { onPointerEnter: undefined, onPointerMove: (e: PointerEvent) => { if (!openRef.current) enter(e) } }),
+    // Scrolling or a live reorder can send pointerenter to a new row under a stationary mouse.
+    onPointerMove: (e: PointerEvent) => { if (!hovering.current || (opens === "option" && !openRef.current)) enter(e) },
+    onPointerLeave: leave,
     onPointerDown: (e: PointerEvent) => {
       press.current = { kind: "down", by: e.pointerType }
       clearTimer()
@@ -258,6 +251,7 @@ function useCard(opens: Opens, held?: Held) {
     },
   }
   const contentProps = {
+    hover: openedBy === "hover" || opens === "option",
     ...hover,
     /* A card closes when its trigger loses focus, so a press inside one that holds a chart keeps focus where it is: off the plot
      * it returns the chart to its week, and the card stays. */
@@ -280,9 +274,9 @@ function CardContent({ scope, lines, side = "bottom", align, level = false, dial
   const isDialog = dialog ?? Boolean(children)
   return (
     <P.Portal {...scope}>
-      <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={beside ? (align ?? (side === "bottom" || side === "top" ? "center" : "start")) : side === "top" ? (align ?? "start") : "start"} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={isDialog ? undefined : true}
+      <P.Content {...scope} side={side === "top" ? "top" : beside ? side : "bottom"} align={align ?? (side === "bottom" || side === "top" || !beside ? "center" : "start")} sideOffset={4} collisionPadding={PHONE_INSET} aria-hidden={isDialog ? undefined : true}
         role={isDialog && !props["aria-hidden"] ? "dialog" : "tooltip"}
-        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-w-[min(20rem,calc(100vw-2rem))] flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed pointer-coarse:text-sm/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
+        className={cn("bg-popover text-popover-foreground border-border ring-foreground/10 dark:ring-foreground/20 data-open:animate-in data-open:fade-in-0 z-50 flex max-h-(--radix-popover-content-available-height) max-w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain flex-col gap-1 rounded-lg border p-2.5 text-xs/relaxed pointer-coarse:text-sm/relaxed wrap-anywhere shadow-md ring-1 outline-hidden",
           named && ROWS, className)}
         {...props}>
         {lines.map((line, i) => line.name !== undefined
@@ -422,7 +416,7 @@ export function ActionCard({ lines, label, slot, className, cardClassName, side,
           }}
           onCloseAutoFocus={(e) => {
             e.preventDefault()
-            if (!left.current && (document.activeElement === null || document.activeElement === document.body)) trigger.current?.focus()
+            if (!left.current && (document.activeElement === null || document.activeElement === document.body)) trigger.current?.focus({ preventScroll: true })
             left.current = false
           }}>
           {only ? <span className="flex items-center gap-2">{only.name === undefined ? <span className="min-w-0 flex-1">{only.drawn ?? only.words}</span> : <Rows lines={lines} className="min-w-0 flex-1" />}{action}</span> : action}

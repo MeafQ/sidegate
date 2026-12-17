@@ -1,12 +1,17 @@
 import * as React from "react"
+import { FloatingAnchor, FloatingRoot, useCloseAutoFocus } from "@/components/ui/floating"
 import { cn } from "@/lib/utils"
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 import { CheckIcon, ChevronRightIcon } from "lucide-react"
 
 function DropdownMenu({
-  ...props
+  open, defaultOpen, onOpenChange, ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) {
-  return <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} />
+  return (
+    <FloatingRoot open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
+      {(state) => <DropdownMenuPrimitive.Root data-slot="dropdown-menu" {...props} {...state} />}
+    </FloatingRoot>
+  )
 }
 
 function DropdownMenuPortal({
@@ -21,14 +26,17 @@ function DropdownMenuTrigger({
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Trigger>) {
   return (
-    <DropdownMenuPrimitive.Trigger
-      data-slot="dropdown-menu-trigger"
-      {...props}
-    />
+    <FloatingAnchor>
+      <DropdownMenuPrimitive.Trigger
+        data-slot="dropdown-menu-trigger"
+        {...props}
+      />
+    </FloatingAnchor>
   )
 }
 
 function DropdownMenuContent({
+  onCloseAutoFocus,
   className,
   align = "start",
   sideOffset = 4,
@@ -38,9 +46,11 @@ function DropdownMenuContent({
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
+        onCloseAutoFocus={useCloseAutoFocus(onCloseAutoFocus)}
+        collisionPadding={16}
         sideOffset={sideOffset}
         align={align}
-        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards", className )}
+        className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) w-(--radix-dropdown-menu-trigger-width) min-w-32 max-w-[calc(100vw-2rem)] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:overflow-hidden data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards", className )}
         {...props}
       />
     </DropdownMenuPrimitive.Portal>
@@ -196,9 +206,13 @@ function DropdownMenuShortcut({
 }
 
 function DropdownMenuSub({
-  ...props
+  open, defaultOpen, onOpenChange, ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub>) {
-  return <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />
+  return (
+    <FloatingRoot open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
+      {(state) => <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} {...state} />}
+    </FloatingRoot>
+  )
 }
 
 function DropdownMenuSubTrigger({
@@ -210,18 +224,20 @@ function DropdownMenuSubTrigger({
   inset?: boolean
 }) {
   return (
-    <DropdownMenuPrimitive.SubTrigger
-      data-slot="dropdown-menu-sub-trigger"
-      data-inset={inset}
-      className={cn(
-        "flex min-h-7 pointer-coarse:min-h-tap cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs pointer-coarse:text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7.5 data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
-        className
-      )}
-      {...props}
-    >
-      {children}
-      <ChevronRightIcon className="ml-auto" />
-    </DropdownMenuPrimitive.SubTrigger>
+    <FloatingAnchor>
+      <DropdownMenuPrimitive.SubTrigger
+        data-slot="dropdown-menu-sub-trigger"
+        data-inset={inset}
+        className={cn(
+          "flex min-h-7 pointer-coarse:min-h-tap cursor-default items-center gap-2 rounded-md px-2 py-1 text-xs pointer-coarse:text-sm outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-7.5 data-open:bg-accent data-open:text-accent-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+          className
+        )}
+        {...props}
+      >
+        {children}
+        <ChevronRightIcon className="ml-auto" />
+      </DropdownMenuPrimitive.SubTrigger>
+    </FloatingAnchor>
   )
 }
 
@@ -232,7 +248,8 @@ function DropdownMenuSubContent({
   return (
     <DropdownMenuPrimitive.SubContent
       data-slot="dropdown-menu-sub-content"
-      className={cn("z-50 min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards", className )}
+      collisionPadding={16}
+      className={cn("z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-32 max-w-[calc(100vw-2rem)] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards", className )}
       {...props}
     />
   )

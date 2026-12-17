@@ -219,7 +219,7 @@ describe("the phone's top bar", () => {
 })
 
 describe("cards on a phone", () => {
-  test("17. on a phone a card stands under what opened it, 16 px in from the edge of the screen that is nearer", async () => {
+  test("on a phone a card centres under its trigger with at least 16 px clear on each side", async () => {
     seedTroubled()
     daemon.set({ wan: "down" })
     const { page, close } = await open("sources/steady", { width: 390 })
@@ -227,19 +227,18 @@ describe("cards on a phone", () => {
       const under = async (trigger) => {
         const [t, c] = [await trigger.boundingBox(), await card(page).locator(":scope > *").boundingBox()]
         assert.ok(c.y >= t.y + t.height, "under it, never over it")
-        return c
+        const x = Math.max(16, Math.min(t.x + (t.width - c.width) / 2, 390 - 16 - c.width))
+        assert.ok(Math.abs(c.x - x) <= 1, `card at ${c.x}, expected ${x}`)
       }
-      /* A section heading's dotted server count is left of the middle. */
       const mark = page.locator("th button:has([data-slot=dotted])").first()
       await mark.click()
       await card(page).getByRole("link", { name: /Support/ }).waitFor()
-      assert.equal(Math.round((await under(mark)).x), 16, "a count left of the middle: its card's left edge 16 px in")
+      await under(mark)
       await page.keyboard.press("Escape")
       const globe = page.locator("header").getByRole("button", { name: "WAN down" })
       await globe.click()
       await until(async () => (await card(page).innerText().catch(() => "")).includes("WAN"), "the globe's card")
-      const right = await under(globe)
-      assert.equal(Math.round(right.x + right.width), 390 - 16, "a mark right of the middle: its card's right edge 16 px in")
+      await under(globe)
     } finally {
       await close()
     }
@@ -922,6 +921,23 @@ describe("Events", () => {
         await close()
       }
     }
+  })
+
+  test("a short screen keeps the Reason choices scrollable and closes the select when the filter scrolls away", async () => {
+    daemon.set({ switches: Array.from({ length: 15 }, (_, i) => event(`s${i}`, "failureMove", [probe])) })
+    const { page, close } = await open("events", { width: 360, height: 300 })
+    try {
+      await page.getByRole("combobox", { name: "Reason" }).click()
+      const menu = page.locator("[data-slot=select-content]")
+      const list = menu.locator("[data-radix-select-viewport]")
+      await menu.locator("[role=option][data-highlighted]").waitFor()
+      const box = await menu.boundingBox()
+      assert.ok(box.x >= 16 && box.x + box.width <= 344 && box.y >= 15 && box.y + box.height <= 285, JSON.stringify(box))
+      await page.keyboard.press("End")
+      await until(() => list.evaluate((el) => el.scrollTop > 0), "End scrolls the choices")
+      await page.locator("[data-scroller]").evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await menu.waitFor({ state: "detached" })
+    } finally { await close() }
   })
 
   test("17. a mark keeps its colour in every state of the menu item it stands in: a reason's mark in the Reason menu at rest, under the pointer and under the keyboard", async () => {

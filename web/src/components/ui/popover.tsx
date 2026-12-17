@@ -1,21 +1,27 @@
 import * as React from "react"
+import { FloatingAnchor, FloatingRoot, useCloseAutoFocus } from "@/components/ui/floating"
 import { cn } from "@/lib/utils"
 import { Popover as PopoverPrimitive } from "radix-ui"
 import { heldUnderToast } from "@/components/ui/sonner"
 
 function Popover({
-  ...props
+  open, defaultOpen, onOpenChange, ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  return (
+    <FloatingRoot open={open} defaultOpen={defaultOpen} onOpenChange={onOpenChange}>
+      {(state) => <PopoverPrimitive.Root data-slot="popover" {...props} {...state} />}
+    </FloatingRoot>
+  )
 }
 
 function PopoverTrigger({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Trigger>) {
-  return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
+  return <FloatingAnchor><PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} /></FloatingAnchor>
 }
 
 function PopoverContent({
+  onCloseAutoFocus,
   className,
   align = "center",
   sideOffset = 4,
@@ -27,11 +33,12 @@ function PopoverContent({
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content
         data-slot="popover-content"
+        onCloseAutoFocus={useCloseAutoFocus(onCloseAutoFocus)}
         align={align}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         className={cn(
-          "z-50 flex max-h-(--radix-popover-content-available-height) w-72 max-w-[calc(100vw-2rem)] origin-(--radix-popover-content-transform-origin) flex-col gap-4 rounded-lg bg-popover p-2.5 text-xs pointer-coarse:text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
+          "z-50 flex max-h-(--radix-popover-content-available-height) w-72 max-w-[calc(100vw-2rem)] origin-(--radix-popover-content-transform-origin) flex-col gap-4 overflow-y-auto overscroll-contain rounded-lg bg-popover p-2.5 text-xs pointer-coarse:text-sm text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-hidden data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-closed:fill-mode-forwards",
           className
         )}
         onInteractOutside={(e) => { heldUnderToast(e); onInteractOutside?.(e) }}
@@ -44,7 +51,7 @@ function PopoverContent({
 function PopoverAnchor({
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Anchor>) {
-  return <PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} />
+  return <FloatingAnchor custom><PopoverPrimitive.Anchor data-slot="popover-anchor" {...props} /></FloatingAnchor>
 }
 
 function PopoverHeader({ className, ...props }: React.ComponentProps<"div">) {

@@ -82,6 +82,69 @@ describe("A route's rules", () => {
     }
   })
 
+  test("chip and icon tips centre on the button and server cards stay inside the screen", async () => {
+    seed()
+    for (const [width, locale, remove] of [[360, "en-US", "Remove"], [640, "ru-RU", "Убрать"], [1280, "en-US", "Remove"]]) {
+      const { page, close } = await open("routes/home", { width, locale })
+      try {
+        const rule = page.locator("[data-rule]").first()
+        await rule.waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        for (const part of ["remove-match", "matches", "drag"]) {
+          const trigger = rule.locator(`[data-part=${part}]`).first()
+          await trigger.hover()
+          const tip = page.locator("[role=tooltip]")
+          await tip.waitFor()
+          if (part === "remove-match") assert.equal(await tip.innerText(), remove)
+          const [at, box] = await Promise.all([trigger.boundingBox(), tip.boundingBox()])
+          const x = Math.max(16, Math.min(at.x + (at.width - box.width) / 2, width - 16 - box.width))
+          assert.ok(Math.abs(box.x - x) <= 1, `${width}px ${part} at ${box.x}, expected ${x}`)
+          assert.ok(Math.abs(box.y - at.y - at.height - 4) <= 1, `${width}px ${part} below the button`)
+          await page.mouse.move(0, 0)
+          await tip.waitFor({ state: "detached" })
+        }
+        await page.locator("[data-slot=route-segment][data-segment=server]").first().hover()
+        const tip = page.locator("[role=tooltip]").filter({ hasText: "Amsterdam" })
+        await tip.waitFor()
+        const box = await tip.boundingBox()
+        assert.ok(box.x >= 16 && box.x + box.width <= width - 16, `${width}px server card at ${box.x} + ${box.width}`)
+        assert.ok(await tip.evaluate((el) => el.scrollWidth <= el.clientWidth))
+      } finally { await close() }
+    }
+  })
+
+  test("a small page scroll closes a hover, while a focused fact and an open menu last until their triggers leave the page", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 390, height: 440 })
+    try {
+      const scroller = page.locator("[data-scroller]")
+      const trigger = card(page, 1).locator("[data-slot=route-segment]")
+      const tip = page.locator("[role=tooltip]")
+      await trigger.hover()
+      await tip.waitFor()
+      await scroller.evaluate((el) => { el.scrollTop += 2 })
+      await tip.waitFor({ state: "detached" })
+      await trigger.focus()
+      await tip.waitFor()
+      await scroller.evaluate((el) => { el.scrollTop += 32 })
+      await until(async () => {
+        const box = await tip.boundingBox()
+        const at = await trigger.boundingBox()
+        return Math.abs(box.y - at.y - at.height - 4) <= 1 || Math.abs(at.y - box.y - box.height - 4) <= 1
+      }, "focused card follows its trigger")
+      const end = () => scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await end()
+      await tip.waitFor({ state: "detached" })
+      await card(page, 1).locator("[data-part=actions]").click()
+      const menu = page.locator("[data-slot=dropdown-menu-content]")
+      await menu.waitFor()
+      await end()
+      await menu.waitFor({ state: "detached" })
+      await until(() => page.evaluate(() => getComputedStyle(document.body).pointerEvents !== "none"), "the modal menu releases the page")
+      assert.ok(await scroller.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "focus did not scroll back")
+    } finally { await close() }
+  })
+
   test("the grip stands over the rule's number on a narrow page and beside it on a wide one, and Everything else's box lines up with the rules' at both", async () => {
     seed()
     for (const [width, touch] of [[390, true], [1280, false]]) {

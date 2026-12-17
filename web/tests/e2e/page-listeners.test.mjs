@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
-import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, newSlot, open as openPage, opened, requests, servePage, tile, until } from "./page-harness.mjs"
+import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, requests, servePage, tile, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -286,6 +286,37 @@ describe("LAN listeners", () => {
       const forward = tile(page, "NAS SSH")
       await forward.getByRole("button", { name: "Copy " + BR0.address + ":2222" }).click()
       assert.equal(await page.evaluate(() => getSelection().toString()), BR0.address + ":2222")
+    } finally { await close() }
+  })
+
+  test("a dialog picker scrolls its own list, drops an option tip on scroll and closes only when the field leaves view", async () => {
+    manyServers(40)
+    const { page, close } = await openPage("", { width: 390, height: 390 })
+    try {
+      await chooseConnection(page, "Proxy")
+      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
+      await exit.click()
+      const picker = opened(page)
+      const list = picker.locator("[cmdk-list]")
+      await picker.locator("[cmdk-input]").fill("Node")
+      await picker.locator("[cmdk-item] [data-slot=bars]").first().hover()
+      const tip = page.locator("[role=tooltip]")
+      await tip.waitFor()
+      const box = await picker.boundingBox()
+      assert.ok(box.y >= 15 && box.y + box.height <= 375, `picker at ${box.y} + ${box.height}`)
+      await list.evaluate((el) => { el.scrollTop += 2 })
+      await tip.waitFor({ state: "detached" })
+      assert.ok(await list.evaluate((el) => el.scrollTop > 0))
+      await dialog.evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await picker.waitFor({ state: "detached" })
+      await page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
+      assert.ok(await dialog.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1))
+      await allowBox(dialog).click()
+      await opened(page).locator("[cmdk-input]").fill("192.168.1.9")
+      await opened(page).getByRole("option", { name: /192.168.1.9/ }).click()
+      await chips(dialog).first().waitFor()
+      assert.ok(await opened(page).isVisible(), "the well stays anchored as the first chip replaces its button")
     } finally { await close() }
   })
 

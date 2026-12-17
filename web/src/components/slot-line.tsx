@@ -225,7 +225,8 @@ export function RoutePopover({ children, ...details }: RouteDetails & { children
       <PopoverTrigger asChild onPointerDown={() => { openedByPointer.current = true }} onKeyDown={() => { openedByPointer.current = false }}>
         {children}
       </PopoverTrigger>
-      <PopoverContent align="start" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+      {/* A live Traffic row can change rank without scrolling, including when a pointer press leaves focus outside the table. */}
+      <PopoverContent align="start" updatePositionStrategy="always" className="@container/menu w-[min(34rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0"
         onOpenAutoFocus={(e) => {
           // Keyboard opens focus the scrollable list. Pointer opens leave focus on the trigger.
           if (openedByPointer.current) e.preventDefault()

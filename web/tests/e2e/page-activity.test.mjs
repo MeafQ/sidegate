@@ -174,6 +174,56 @@ test("Traffic opens idle from navigation and reads once, Record starts empty and
   } finally { await close() }
 })
 
+test("live reordering clears a hover, follows an open route, then closes it when the row leaves view", async () => {
+  seedDemo(daemon)
+  // WebKit leaves the table unfocused on a pointer press, so a live poll really moves the open row.
+  const { page, close } = await open("traffic", { engine: "webkit", clock: true, width: WIDE, height: 720 })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    const at = Date.now()
+    const newer = (i) => daemon.recordHit({ slot: "eu", destination: `new${i}.example:443`, at: at + i * 1000 })
+    daemon.recordHit({ ...SNIFFED, at })
+    await poll(page)
+    const sniffed = row(page, SNIFFED.destination)
+    const match = sniffed.locator("[data-slot=route-match]")
+    const server = sniffed.locator("[data-slot=exit-server]")
+    await server.hover()
+    const tip = page.locator("[role=tooltip]").filter({ hasText: "Germany" })
+    await tip.waitFor()
+    newer(1)
+    await poll(page)
+    await until(async () => (await rows(page).first().innerText()).includes("new1.example"), "the hovered row moved")
+    await tip.waitFor({ state: "detached" })
+
+    const follows = async (trigger, surface, i) => {
+      const before = await trigger.boundingBox()
+      newer(i)
+      await poll(page)
+      await until(async () => (await trigger.boundingBox()).y > before.y + 30, "the open row moved")
+      await until(async () => {
+        const [at, box] = await Promise.all([trigger.boundingBox(), surface.boundingBox()])
+        return Math.abs(box.y - at.y - at.height - 4) <= 1 || Math.abs(at.y - box.y - box.height - 4) <= 1
+      }, "the details stayed on their row")
+    }
+    await server.click()
+    await tip.waitFor()
+    await follows(server, tip, 2)
+    await page.keyboard.press("Escape")
+    await tip.waitFor({ state: "detached" })
+    await match.click()
+    const popup = page.locator("[data-slot=popover-content][data-state=open]")
+    await popup.locator("[data-route=h1][data-matched=true]").waitFor()
+    await follows(match, popup, 3)
+    for (let i = 4; i < 15; i++) newer(i)
+    await poll(page)
+    await until(async () => (await rows(page).count()) === 15, "new rows keep arriving")
+    await popup.waitFor({ state: "detached" })
+    assert.equal(daemon.recording().state, "recording")
+    assert.equal(presses("stop").length, 0)
+  } finally { await close() }
+})
+
 test("Stop freezes the rows and the polling, Clear while recording starts over empty, and Clear after Stop returns to idle", async () => {
   seedDemo(daemon)
   daemon.set({ activity: { tcpAvailable: true, items: [{ slot: "socks", network: "tcp", destination: "b.example:443", flows: 2 }] } })

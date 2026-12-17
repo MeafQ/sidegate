@@ -86,6 +86,32 @@ const offered = (page) => opened(page).locator("[cmdk-item]").evaluateAll((els) 
 const probes = () => daemon.log().filter((r) => r.path.includes("/dns-probe"))
 
 describe("Network routing", () => {
+  test("network details fit short screens and scroll inside the card", async () => {
+    seed()
+    for (const [width, locale, words] of [
+      [360, "ru-RU", "Проксируемый трафик идёт мимо паузы клиентов, правил Policy Table и CyberSecure IDS/IPS"],
+      [640, "en-US", "Proxied traffic skips client Pause, Policy Table rules, and CyberSecure IDS/IPS"],
+      [1280, "en-US", "Proxied traffic skips client Pause, Policy Table rules, and CyberSecure IDS/IPS"],
+    ]) {
+      const { page, close } = await open("", { width, height: 280, locale })
+      try {
+        await page.locator("[data-slot=add-connection]").click()
+        await page.locator("[data-add=smartDns]").click()
+        await page.locator("[data-slot=connection-details]").hover()
+        const tip = page.locator("[role=tooltip]")
+        await tip.getByText(words, { exact: true }).waitFor()
+        const box = await tip.boundingBox()
+        assert.ok(box.x >= 16 && box.x + box.width <= width - 16 && box.y >= 15 && box.y + box.height <= 265, JSON.stringify(box))
+        assert.ok(await tip.evaluate((el) => el.scrollWidth <= el.clientWidth))
+        if (width === 360) {
+          await tip.hover()
+          await tip.evaluate((el) => { el.scrollTop = el.scrollHeight })
+          await until(() => tip.evaluate((el) => el.scrollTop > 0), "the notes scroll inside their card")
+        }
+      } finally { await close() }
+    }
+  })
+
   test("Add offers it with the bridges left, on Direct until any Exit is picked; its name follows UniFi's network", async () => {
     seed()
     const { page, close } = await open("")

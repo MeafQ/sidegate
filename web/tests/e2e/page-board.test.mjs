@@ -665,6 +665,50 @@ describe("the board", () => {
     }
   })
 
+  test("single and pool exits centre their server cards under the full tile row", async () => {
+    daemon.set({ slots: new Map([
+      ["eu", daemon.slot("eu")],
+      ["tv", slotView("tv", 1, { name: "TV", exit: { kind: "server", server: "l-ams" } })],
+    ]) })
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      for (const name of ["EU", "TV"]) {
+        const trigger = tile(page, name).locator("[data-slot=active-server]")
+        await trigger.hover()
+        const tip = page.locator("[role=tooltip]").filter({ hasText: "Stability" })
+        await tip.waitFor()
+        const [at, box] = await Promise.all([trigger.boundingBox(), tip.boundingBox()])
+        assert.ok(Math.abs(box.y - at.y - at.height - 4) <= 1, name)
+        assert.ok(Math.abs(box.x + box.width / 2 - at.x - at.width / 2) <= 1, name)
+        await page.mouse.move(0, 0)
+        await tip.waitFor({ state: "detached" })
+      }
+    } finally { await close() }
+  })
+
+  test("an offline pool and the timer actions stay inside the viewport", async () => {
+    const revert = { exit: { kind: "direct" }, at: new Date(Date.now() + 3600e3).toISOString() }
+    daemon.changeSlot("eu", { revert, status: "failed", downReason: "confirmedDead", appliedServer: null, server: null })
+    const { page, close } = await open("", { width: 360 })
+    try {
+      const eu = tile(page, "EU")
+      for (const width of [360, 640, 1280]) {
+        await page.setViewportSize({ width, height: 760 })
+        for (const slot of ["active-server", "timer-segment"]) {
+          const trigger = eu.locator(`[data-slot=${slot}]`)
+          await trigger.click()
+          const surface = page.locator(slot === "active-server" ? "[role=tooltip]" : "[role=dialog]").filter({ hasText: "All Aurora" })
+          await surface.waitFor()
+          const box = await surface.boundingBox()
+          assert.ok(box.x >= 16 && box.x + box.width <= width - 16, `${width}px ${slot} at ${box.x} + ${box.width}`)
+          assert.ok(await surface.evaluate((el) => el.scrollWidth <= el.clientWidth))
+          await page.keyboard.press("Escape")
+          await surface.waitFor({ state: "detached" })
+        }
+      }
+    } finally { await close() }
+  })
+
   test("17. a slot on a server Exit names the server in its menu alone: its line is the ping at the right inside ServerFact (no stability bars), when it leaves by while it does, and Last active beside it when no pass vouches for the server", async () => {
     const eu = slotView("eu", 3, { name: "EU", exit: { kind: "server", server: "l-ams" } })
     const shows = async (slot) => {

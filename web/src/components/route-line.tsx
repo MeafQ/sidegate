@@ -114,7 +114,7 @@ export function RouteState({ route, line: state, view, servers, list, single = r
       /* One ServerFact row whether the Exit is a pool or a single server: a pool names the server it chose on the left, while a
        * single server is already named in the Exit above so the row shows only Last active (when unconfirmed) and the ping. */
       return (
-        <ServerFact server={state.server} lastKnown={state.lastKnown} align={single && !state.lastKnown ? "end" : "center"}>
+        <ServerFact server={state.server} lastKnown={state.lastKnown}>
           <button type="button" data-slot="active-server" className={cn(ACTIVE_ROW, state.lastKnown && "text-muted-foreground")}>
             {single
               ? state.lastKnown && <Quiet className="truncate">{t("routeLine.lastActive")}</Quiet>
