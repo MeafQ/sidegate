@@ -250,7 +250,7 @@ export function OccupiedTile({ client }: { client: VpnClients["foreign"][number]
           </Tip>
         </span>
       </TileHeader>
-      <div className={cn(TILE_BODY, "min-h-16 justify-center")}>
+      <div className={cn(TILE_BODY, "justify-center")}>
         {!retained || (!trouble && routes.length === 0 && !check.error) ? <Quiet>{t("slots.managedInUnifi")}</Quiet> : <>
           {trouble && <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned>}
           {routes.length === 1 && <Quiet className="truncate" title={routes[0].name}>{routes[0].name}</Quiet>}

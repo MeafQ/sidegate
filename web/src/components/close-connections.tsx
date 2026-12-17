@@ -43,7 +43,7 @@ type CloseTarget = Target | { readonly why: MessageKey }
 
 export function closeTarget(pick: TrafficPick, census: Census, slots: readonly SlotView[], tcpDestroy: boolean): CloseTarget {
   const selected = slots.find((s) => s.id === pick.slot)
-  if (selected && isSmartDns(selected) && selected.exit.kind === "direct") return { why: "traffic.directOnly" }
+  if (selected && isSmartDns(selected) && selected.exit.kind === "direct") return { why: "traffic.close.directOnly" }
   if (!pick.client) {
     if (selected) return { kind: "slot", slot: selected }
     const lan = slots.filter((s) => !isGateway(s))

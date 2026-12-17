@@ -419,7 +419,8 @@ function Traffic({ view }: { view: View }) {
   const tcpDestroy = recording?.tcpDestroyAvailable ?? true
   const target = closeTarget(pick, census, view.slots, tcpDestroy)
   const networkExit = slot && isSmartDns(slot) ? slot.exit : null
-  const splitDirect = networkExit?.kind === "route" && view.routes.find((r) => r.id === networkExit.route)?.default.kind === "direct"
+  const networkRoute = networkExit?.kind === "route" ? view.routes.find((r) => r.id === networkExit.route) : undefined
+  const splitDirect = networkRoute !== undefined && (networkRoute.default.kind === "direct" || networkRoute.rules.some((r) => r.exit.kind === "direct" && r.ips > 0))
 
   let tableBody: ReactNode = null
   let tableLine: ReactNode
@@ -447,7 +448,9 @@ function Traffic({ view }: { view: View }) {
       : t("traffic.waitingRetry")
     tableLine = <TrafficCalm title={waiting} />
   } else if (state === "stopped") {
-    tableLine = <TrafficCalm title={t("traffic.noneRecorded")} />
+    tableLine = total > 0
+      ? <NoMatch label={t("traffic.clearFilters")} onClear={() => { setPick({ slot: null, client: null }); setSearch("") }} />
+      : <TrafficCalm title={t("traffic.noneRecorded")} />
   } else {
     tableLine = <TrafficCalm title={t("traffic.ready")} />
   }

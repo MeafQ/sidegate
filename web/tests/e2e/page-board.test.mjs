@@ -103,6 +103,30 @@ describe("the four bands of a connection tile", () => {
     } finally { await close() }
   })
 
+  test("an occupied VPN Client tile matches the four-band height even when alone in a row", async () => {
+    seedDemo(daemon)
+    const slots = new Map(["dns", "eu"].map((id) => [id, daemon.slot(id)]))
+    daemon.set({
+      slots,
+      vpnClients: {
+        known: true,
+        limit: 8,
+        foreign: [
+          { id: "n0", name: "Windscribe", enabled: true },
+        ],
+      },
+    })
+    for (const [touch, width, expected] of [[false, 1280, 157], [true, 320, 177]]) {
+      const { page, close } = await open("", { touch, width, height: 844 })
+      try {
+        await page.getByRole("group", { name: "Windscribe" }).waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        const heights = await boxes(page).evaluateAll((tiles) => tiles.map((t) => Math.round(t.getBoundingClientRect().height)))
+        assert.deepEqual(heights, Array(4).fill(expected), `touch=${touch} width=${width}: ${heights}`)
+      } finally { await close() }
+    }
+  })
+
   for (const locale of ["en-US", "ru-RU"]) {
     test(`all five tiles keep four bands through faults on narrow screens in ${locale}`, async () => {
       seed()

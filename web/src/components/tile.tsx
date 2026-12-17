@@ -38,8 +38,9 @@ const BAND = {
 
 /** A tile's card: its header band runs edge to edge, and its body holds the rest. */
 export const TILE_CARD = "gap-0 p-0"
-/** On touch a 28px scope or status button and a 32px Exit need 14px between them for their 44px hit areas. */
-export const TILE_BODY = "flex flex-1 flex-col gap-2 px-3 py-2.5 pointer-coarse:gap-3.5"
+/** On touch a 28px scope or status button and a 32px Exit need 14px between them for their 44px hit areas. The minimum height
+ * matches a healthy four-band body (`157px` / `177px` total), so single-message tiles stay aligned even alone in a row. */
+export const TILE_BODY = "flex flex-1 flex-col gap-2 px-3 py-2.5 min-h-[7.5rem] pointer-coarse:gap-3.5 pointer-coarse:min-h-[8.5rem]"
 export const TILE_SCOPE = "text-muted-foreground flex min-h-7 min-w-0 items-center gap-2"
 /** Keep the Exit and status together at the foot of the tile. */
 export const TILE_EXIT = "mt-auto flex flex-col gap-2 pointer-coarse:gap-3.5"

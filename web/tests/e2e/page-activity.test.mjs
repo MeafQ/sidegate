@@ -788,6 +788,7 @@ test("A Network explains native Direct coverage while idle, waiting and showing 
   try {
     const direct = line(page).getByText("Direct traffic stays on UniFi and isn’t recorded.")
     await direct.waitFor()
+    await blocked(page, "Direct traffic stays on UniFi — nothing to close")
     await button(page, "Record").click()
     await button(page, "Stop").waitFor()
     await direct.waitFor()
@@ -799,7 +800,24 @@ test("A Network explains native Direct coverage while idle, waiting and showing 
     await poll(page)
     await row(page, "www.youtube.com:443").waitFor()
     assert.equal(await note.isVisible(), true)
-    await choose(page, "all")
+    // A non-Direct default with a Direct IP rule still has native Direct bypass traffic.
+    const routes = new Map(daemon.routes().map((r) => [r.id, r]))
+    const household = routes.get("household")
+    routes.set("household", {
+      ...household,
+      default: { kind: "server", server: "l-fra" },
+      rules: [{ id: "d1", inline: ["10.0.0.0/8"], refs: [], exit: { kind: "direct" }, domains: 0, ips: 1 }],
+    })
+    daemon.set({ routes })
+    await poll(page)
+    assert.equal(await note.isVisible(), true)
+    // Stopping with a filter that hides recorded rows offers Clear filters instead of "No connections recorded".
+    await button(page, "Stop").click()
+    await button(page, "Record").waitFor()
+    await choose(page, "slot:eu")
+    await line(page).getByRole("button", { name: "Clear filters" }).waitFor()
+    await line(page).getByRole("button", { name: "Clear filters" }).click()
+    await row(page, "www.youtube.com:443").waitFor()
     await note.waitFor({ state: "hidden" })
   } finally { await close() }
 })
