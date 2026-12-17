@@ -278,10 +278,10 @@ export function listenerWords(ingress: ListenerIngress): string {
 export const ingressWords = (ingress: IngressInput): string => (ingress.kind === "smartDns" ? ingress.interfaces.join(", ") : listenerWords(ingress))
 
 /** What a listener's tile says of its protocol, only where it isn't its kind's default: a proxy speaks HTTP + SOCKS5 with UDP, so
- * says "UDP off" alone; a forward sends TCP, so says "UDP" or "TCP + UDP". Null at the default. */
+ * says "UDP off" alone; a forward sends TCP, so says "UDP" or "TCP+UDP". Null at the default. */
 export function listenerProtocolNote(ingress: ListenerIngress): string | null {
   if (ingress.kind === "proxy") return ingress.udp ? null : t("listener.udpOff")
-  return ingress.network === "tcp" ? null : networkWords(ingress.network)
+  return ingress.network === "tcp" ? null : networkWords(ingress.network).replaceAll(" ", "")
 }
 
 /** The client addresses accepted by the daemon's closeTarget. */

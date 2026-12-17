@@ -1,11 +1,11 @@
 /* The Connections board's stored tiles: a VPN Client's, the Gateway services exit's, and one UniFi manages; and a slot's Delete,
  * which a LAN listener's tile shares.
  *
- * Slots: [kind · dot · name · icons] / [Exit][timer] / [last line]. The gateway's header holds its settings and Turn off, apart
+ * Slots: [kind · dot · name · icons] / [scope] / [Exit][timer] / [last line]. The gateway's header holds its settings and Turn off, apart
  * as `TILE_TOOLS` sets them so a finger's press of one never lands on the other.
  * Variant predicate: a failed slot's tile is red at its edge and ground, as is any the host can't run, whose Exit and settings are held;
  * the gateway's is amber while it fails open or unifi-core waits.
- * Worst-case fit: every tile keeps one compact 3-row height; a name cuts inside its header, an editing name hides the icons. */
+ * Worst-case fit: a name cuts inside its header, an editing name hides the icons. */
 import { useRef, useState, type ReactNode } from "react"
 import { Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
@@ -22,14 +22,14 @@ import { DotMark, Quiet, Toned } from "@/components/status"
 import { GatewaySettings, isBlock, OsFix, TurnOffGateway } from "@/components/gateway"
 import { RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
 import { useGatewayWrite, useSlotWrite, type SlotOut } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
 import { actions, UNIFI_SETTINGS } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import type { ClientTrouble, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import { CLIENT_TROUBLES, nameInUse } from "@/lib/troubles"
-import { clientLine, failsOpen, GATEWAY_ID, gatewayDot, gatewayWarns, isNameTaken, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
+import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isNameTaken, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The question before a slot's delete: not asked, asked, or answered with its Delete (keeping the control's landings at press
@@ -71,8 +71,7 @@ export function DeleteSlot({ slot, out, held, description }: { slot: SlotView; o
   )
 }
 
-/** A VPN Client's tile. Every tile keeps the exact same compact 3-row height and honest ExitMenu whether plain or routed. A failed
- * slot's tile is red at its edge and faintly in its ground, with its Offline badge on its last line, so it stands out from the board at a glance. */
+/** A VPN Client's Policy Table and interface stand above its Exit, whether plain or routed. */
 export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
   const rename = useRef<NameEditHandle>(null)
@@ -103,11 +102,14 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
         </span>
       </TileHeader>
       <div className={TILE_BODY}>
-        <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)} />
-        <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
+        <div data-slot="tile-scope" className={TILE_SCOPE}>
+          <span className="truncate">{t("connections.note.policyTable")}</span>
+          {slot.unifi?.interface && <span className="ml-auto shrink-0 font-mono">{slot.unifi.interface}</span>}
+        </div>
+        <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)}>
           {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />
             : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} shownExit={write.shown.exit} />}
-        </div>
+        </SlotExit>
       </div>
     </Card>
   )
@@ -133,6 +135,8 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
   const waits = osWaits(gateway)
   const warn = open || waits
   const unsupported = slotUnsupported(gateway)
+  const apps = GATEWAY_APPS.filter((app) => gateway.scope[app]).map(appWords)
+  const scope = apps.length ? `${t("gateway.system")} · ${apps.join(", ")}` : t("gateway.system")
   const words = write.picking ? null : open ? t("gateway.failOpen") : waits ? t(gateway.osStatus === "missing" ? "gateway.os.missing" : "gateway.os.restartRequired") : null
   return (
     <Card size="sm" data-tile={GATEWAY_ID} data-ingress="gateway" data-failed={unsupported || undefined} data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
@@ -146,13 +150,15 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
         </span>
       </TileHeader>
       <div className={TILE_BODY}>
-        <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(slot, view)} />
-        <div data-slot="slot-line" className={cn("flex min-h-7 items-center gap-1.5", waits && "flex-wrap gap-y-1")}>
+        <div data-slot="tile-scope" className={TILE_SCOPE}>
+          <span className="truncate" title={scope}>{scope}</span>
+        </div>
+        <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(slot, view)} wrapStatus={waits}>
           {words !== null ? <Toned tone="warn" className="min-w-0 truncate">{words}</Toned>
             : slot.exit.kind === "route" ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
             : <SlotState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} shownExit={write.shown.exit} />}
           {waits && <OsFix gateway={gateway} className="ml-auto" />}
-        </div>
+        </SlotExit>
       </div>
     </Card>
   )
@@ -163,7 +169,7 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
  * so its header holds the way to UniFi's settings. */
 export function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
-    <Card size="sm" className={cn("border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 border ring-0", TILE_CARD)} role="group" aria-label={name}>
+    <Card size="sm" className={cn("ring-border/70 bg-muted/20 dark:bg-muted/15 min-w-0", TILE_CARD)} role="group" aria-label={name}>
       <TileHeader kind="vpnClient" band="quiet">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
@@ -175,7 +181,7 @@ export function OccupiedTile({ name, trouble }: { name: string; trouble: ClientT
           </Tip>
         </span>
       </TileHeader>
-      <div className={cn(TILE_BODY, "min-h-[5.5rem]")}>
+      <div className={cn(TILE_BODY, "min-h-16 justify-center")}>
         {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>{t("slots.managedInUnifi")}</Quiet>}
       </div>
     </Card>

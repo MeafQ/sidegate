@@ -17,7 +17,7 @@ import { AddConnection, AddConnectionLabel, NewClientDialog, type Adding } from 
 import { NewSmartDnsDialog, SmartDnsSettingsDialog } from "@/components/smartdns-form"
 import { SmartDnsTile } from "@/components/smartdns-tile"
 import { GatewayTile, OccupiedTile, SlotTile } from "@/components/slot-tiles"
-import { BOARD_GRID, BOARD_ITEM, TILE_BODY, TILE_CARD, TileHeader } from "@/components/tile"
+import { BOARD_GRID, BOARD_ITEM, DotPlace, TILE_BODY, TILE_CARD, TILE_EXIT, TILE_SCOPE, TileHeader } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { isPending, useControl } from "@/lib/use-write"
 import { focusLost } from "@/lib/focus"
@@ -247,15 +247,18 @@ export function BoardWaiting() {
         {["w-20", "w-14"].map((width) => (
           <Card key={width} size="sm" className={cn("min-w-0", TILE_CARD)}>
             <TileHeader band="plain">
-              <span className="flex h-6 shrink-0 items-center"><RatingMark rating="none" /></span>
+              <DotPlace><RatingMark rating="none" /></DotPlace>
               <Skeleton className={cn("h-2 rounded-full", width)} />
             </TileHeader>
             <div className={TILE_BODY}>
-              <span aria-hidden className={cn(buttonVariants({ variant: "outline" }), "w-full min-w-0 justify-between font-normal")}>
-                <Skeleton className="h-2 w-1/3 rounded-full" />
-                <ChevronsUpDownIcon className="text-muted-foreground" />
-              </span>
-              <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5"><Pending words={t("slots.loadingConnections")} /></div>
+              <div className={TILE_SCOPE}><Skeleton className="h-2 w-1/3 rounded-full" /></div>
+              <div className={TILE_EXIT}>
+                <span aria-hidden className={cn(buttonVariants({ variant: "outline" }), "w-full min-w-0 justify-between font-normal")}>
+                  <Skeleton className="h-2 w-1/3 rounded-full" />
+                  <ChevronsUpDownIcon className="text-muted-foreground" />
+                </span>
+                <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5"><Pending words={t("slots.loadingConnections")} /></div>
+              </div>
             </div>
           </Card>
         ))}

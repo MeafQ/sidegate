@@ -931,7 +931,7 @@ describe("LAN listeners", () => {
     const ingress = forward.ingress as Extract<Listener["ingress"], { kind: "forward" }>
     assert.equal(listenerProtocolNote({ ...ingress, network: "tcp" }), null, "TCP")
     assert.equal(listenerProtocolNote({ ...ingress, network: "udp" }), "UDP")
-    assert.equal(listenerProtocolNote({ ...ingress, network: "tcp,udp" }), "TCP + UDP")
+    assert.equal(listenerProtocolNote({ ...ingress, network: "tcp,udp" }), "TCP+UDP")
   })
 
   test("takes bare IPv4 addresses and masked IPv4 networks in its allow list, and offers a fix for unmasked prefixes", () => {

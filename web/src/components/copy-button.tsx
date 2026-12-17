@@ -76,7 +76,7 @@ export function CopyIconButton({ text, label, field, className }: { text: string
 }
 
 /** The listening address is its own copy action. Keep its dimensions during feedback. */
-export function CopyAddress({ text, children }: { text: string; children: ReactNode }) {
+export function CopyAddress({ text, className, children }: { text: string; className?: string; children: ReactNode }) {
   const field = useRef<HTMLSpanElement>(null)
   const { copy, copied, feedback } = useCopy(text, field)
   const label = t("copy.label", { what: text })
@@ -84,7 +84,7 @@ export function CopyAddress({ text, children }: { text: string; children: ReactN
     <>
       <Tip lines={[{ words: feedback || t("copy.copy") }]}>
         <Button type="button" variant="ghost" aria-label={label} onClick={() => void copy()}
-          className="relative -mx-1 h-auto min-h-7 min-w-0 justify-start justify-self-stretch border-0 px-1 text-left font-normal whitespace-normal @max-[17rem]/tile:justify-center pointer-coarse:h-auto pointer-coarse:min-h-10 pointer-coarse:px-1">
+          className={cn("relative -mx-1 h-auto min-h-7 min-w-0 justify-start justify-self-stretch border-0 px-1 text-left font-normal whitespace-normal @max-[17rem]/tile:justify-center pointer-coarse:h-auto pointer-coarse:px-1", className)}>
           <span ref={field} className={cn("min-w-0 wrap-anywhere select-all", copied && "opacity-0")}>{children}</span>
           {copied && (
             <span aria-hidden className="text-success @container/copy absolute inset-x-1 flex items-center gap-1 @max-[17rem]/tile:justify-center">

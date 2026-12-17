@@ -215,6 +215,7 @@ describe("LAN listeners", () => {
             await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
             const [box, left, tip, right] = await Promise.all([nas, listen, arrow, target].map((el) => el.boundingBox()))
             assert.ok(box.x <= left.x && left.x + left.width <= tip.x + 2 && tip.x + tip.width <= right.x && right.x + right.width <= box.x + box.width + 0.5)
+            assert.ok(await shows(target.locator(":scope > :first-child"), await nas.elementHandle()), "the complete IPv4 target fits")
             if (port === 65535) {
               const sizes = await Promise.all([listen.getByText(address + ":" + port, { exact: true }), target, nas].map(
                 (node) => node.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
@@ -890,7 +891,7 @@ describe("a listener on several networks", () => {
       assert.equal(await words(network), "Default, IoT")
       assert.equal(await network.getAttribute("title"), "Default · br0, IoT · br20")
       assert.equal(await proxy.getByRole("button", { name: /^Copy/ }).count(), 0, "no one address stands for them all")
-      assert.equal(await words(tile(page, "NAS SSH").locator("[data-slot=listener-network]")), "3 networks")
+      assert.equal(await tile(page, "NAS SSH").locator("[data-slot=tile-scope]").getAttribute("title"), "Default · br0, IoT · br20, Guest · br30")
       assert.equal(await tile(page, "NAS SSH").locator("[data-slot=listener-target]").textContent(), "192.168.1.20:22")
 
       const addresses = proxy.locator("[data-slot=listener-addresses]")
@@ -1011,7 +1012,7 @@ describe("a listener's protocol at a glance", () => {
         assert.equal(await protocol("nas").count(), 0, "TCP is the default")
         assert.equal(await target("dns"), "1.1.1.1:53")
         assert.equal(await protocol("dns").innerText(), "UDP")
-        assert.equal(await protocol("backup").innerText(), "TCP + UDP")
+        assert.equal(await protocol("backup").innerText(), "TCP+UDP")
         assert.equal(await target("backup"), LONG + ":8443")
         const backup = card(page, "backup")
         const [arrow, destination] = await Promise.all([
@@ -1038,6 +1039,32 @@ describe("a listener's protocol at a glance", () => {
         }
       } finally { await close() }
     }
+  })
+
+  test("a 17rem forward keeps both five-digit ports clear of the arrow and protocol", async () => {
+    seed()
+    daemon.changeHost({ interfaces: [{ ...BR0, address: "204.244.244.244" }] })
+    const ingress = { ...daemon.slot("backup").ingress, port: 44445, targetPort: 44444 }
+    daemon.changeSlot("backup", { ingress })
+    const { page, close } = await openPage("", { width: 304, touch: true })
+    try {
+      const row = card(page, "backup").locator("[data-slot=tile-scope]")
+      await row.waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      for (const target of [LONG, "204.244.244.244"]) {
+        daemon.changeSlot("backup", { ingress: { ...ingress, target } })
+        const destination = row.locator("[data-slot=listener-target]")
+        await until(async () => await destination.textContent() === target + ":44444", "the new destination")
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+        const [listen, arrow, port, protocol] = await Promise.all([
+          row.getByRole("button"), row.locator("[data-slot=listener-arrow]"), destination.locator(":scope > :last-child"), row.locator("[data-slot=listener-protocol]"),
+        ].map((el) => el.boundingBox()))
+        assert.equal((await row.boundingBox()).height, 28)
+        assert.ok(listen.x + listen.width <= arrow.x + 2 && arrow.x + arrow.width <= port.x)
+        assert.ok(port.x + port.width <= protocol.x && protocol.x + protocol.width <= 304 - 16)
+        assert.ok((await destination.getAttribute("title")).includes(target + ":44444"))
+      }
+    } finally { await close() }
   })
 
   test("a tile keeps its listening address and target during a save or fault", async () => {

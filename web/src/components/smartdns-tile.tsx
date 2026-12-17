@@ -1,6 +1,6 @@
 /* Network routing on LAN networks, as its tile on the Dashboard.
  *
- * Slots: [kind · dot · name · Settings · Delete] over [networks][some active · allowed · IPv6 blocked or IPv4 only 0..1][its trouble 0..1][Exit][rules].
+ * Slots: [kind · dot · name · Settings · Delete] over [networks · limits][its trouble 0..1][Exit][rules].
  * Variant predicate: red while the host can't run it, its settings and Exit held, and while it intercepts nowhere, whatever its Exit says; amber while one of its networks fails or something gets
  * past it; else its Exit's dot speaks. Only its gravest trouble stands here, and an amber one opens the settings, which say every one
  * in full.
@@ -16,7 +16,7 @@ import { DotMark, FaultIcon, Quiet, TONE_TEXT, ToneNote } from "@/components/sta
 import { RoutedState, saysDown, SlotExit } from "@/components/slot-line"
 import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { t, tp } from "@/lib/i18n"
 import type { ServerView, View } from "@/lib/schema"
@@ -61,9 +61,11 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
         </span>
       </TileHeader>
       <div className={TILE_BODY}>
-        <div data-slot="smartdns-place" className="text-muted-foreground flex min-w-0 flex-col gap-0.5">
-          <span data-slot="smartdns-bridge" className="truncate" title={place}>{networks}</span>
-          {limits !== "" && <span data-slot="smartdns-limits" className="truncate" title={limits}>{limits}</span>}
+        <div data-slot="smartdns-place" className="flex min-w-0 flex-col gap-0.5">
+          <div data-slot="tile-scope" className={TILE_SCOPE}>
+            <span data-slot="smartdns-bridge" className="truncate" title={place}>{networks}</span>
+            {limits !== "" && <span data-slot="smartdns-limits" className="ml-auto truncate" title={limits}>{limits}</span>}
+          </div>
           {write.out === "settings" && <Quiet>{t("listener.saving")}</Quiet>}
           {state.tone === "bad" && <ToneNote tone="bad" data-slot="smartdns-fault" title={fault}><span className={unsupported ? "wrap-anywhere" : "truncate"}>{fault}</span></ToneNote>}
           {state.tone === "warn" && (
@@ -73,12 +75,9 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
             </TextLink>
           )}
         </div>
-        <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)} />
-        {!unsupported && (
-          <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5">
-            <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={false} rename={() => {}} />
-          </div>
-        )}
+        <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)}>
+          {!unsupported && <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={false} rename={() => {}} />}
+        </SlotExit>
       </div>
     </Card>
   )

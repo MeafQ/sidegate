@@ -42,6 +42,128 @@ async function addCreated(page) {
 /** The board's boxes: its tiles, never a group inside one, as a tile's Exit and its timer. */
 const boxes = (page) => board(page).locator(":scope > li > [role=group]")
 
+describe("the four bands of a connection tile", () => {
+  const allow = ["192.168.1.10/32", "192.168.20.10/32"]
+  const seed = () => {
+    seedDemo(daemon)
+    const slots = new Map(["dns", "eu", "socks", "nas"].map((id) => [id, daemon.slot(id)]))
+    daemon.set({ slots, vpnClients: clients() })
+  }
+  const measure = (page) => boxes(page).evaluateAll((tiles) => tiles.map((tile) => {
+    const box = (selector) => tile.querySelector(selector).getBoundingClientRect()
+    const { top, height, bottom } = tile.getBoundingClientRect()
+    const scope = box("[data-slot=tile-scope]")
+    const exit = box("[role=combobox]")
+    const line = box("[data-slot=slot-line]")
+    return { kind: tile.dataset.ingress, top, height, scope: scope.top, scopeHeight: scope.height,
+      exit: exit.top, exitBottom: exit.bottom, line: line.top, inset: bottom - line.bottom }
+  }))
+  const aligned = (row) => {
+    for (const key of ["scope", "exit", "exitBottom", "line"]) {
+      const positions = row.map((tile) => tile[key])
+      assert.ok(Math.max(...positions) - Math.min(...positions) <= 1, `${key} in a row: ${positions}`)
+    }
+    for (const tile of row) {
+      assert.equal(tile.scopeHeight, 28, tile.kind)
+      assert.equal(tile.inset, 10, `${tile.kind} ends with only the card padding`)
+    }
+  }
+
+  test("all five kinds align across rows and a Network warning moves its neighbours' Exits and status lines together", async () => {
+    seed()
+    const { page, close } = await open("", { width: 1280 })
+    try {
+      await page.locator("[data-ingress=gateway]").waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const healthy = await measure(page)
+      assert.deepEqual(healthy.map((t) => t.kind), ["smartDns", "vpnClient", "proxy", "forward", "gateway"])
+      assert.equal(await boxes(page).locator("[data-slot=smartdns-warning]").count(), 0)
+      const heights = healthy.map((t) => t.height)
+      assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, `healthy heights: ${heights}`)
+      const rows = Object.values(Object.groupBy(healthy, (t) => t.top))
+      assert.deepEqual(rows.map((row) => row.length), [3, 2])
+      for (const row of rows) aligned(row)
+
+      daemon.changeSlot("dns", { ingress: { ...daemon.slot("dns").ingress, allow } })
+      await page.locator("[data-slot=smartdns-warning][data-warning=ipv6Bypass]").waitFor()
+      const mixed = await measure(page)
+      const first = mixed.filter((t) => t.top === mixed[0].top)
+      assert.equal(first.length, 3)
+      aligned(first)
+      assert.ok(first[0].height > healthy[0].height)
+      assert.equal(mixed.at(-1).height, healthy.at(-1).height, "the next row stays compact")
+    } finally { await close() }
+  })
+
+  for (const locale of ["en-US", "ru-RU"]) {
+    test(`each scope fits one line on a phone in ${locale}, including copy feedback beside the network`, async () => {
+      seed()
+      const slots = new Map(daemon.slots().map((slot) => [slot.id, slot]))
+      const add = (id, ingress) => slots.set(id, slotView(id, 1, { name: id, exit: { kind: "direct" }, ingress }))
+      add("single", { ...daemon.slot("socks").ingress, interfaces: ["br0"], port: 1081, username: "", udp: false })
+      add("multi", { ...daemon.slot("nas").ingress, interfaces: ["br0", "br20"], port: 51820, target: "10.0.10.5", targetPort: 51820, network: "tcp,udp" })
+      daemon.set({ slots })
+      daemon.changeSlot("dns", { ingress: { ...daemon.slot("dns").ingress, allow } })
+      daemon.changeSlot("nas", { ingress: { ...daemon.slot("nas").ingress, network: "udp" } })
+      const { ingress } = daemon.gateway().row
+      daemon.changeGateway({ ingress: { ...ingress, scope: { ...ingress.scope, talk: true } } })
+      const { page, close } = await open("", { locale, width: 320, height: 844, touch: true })
+      try {
+        const ru = locale === "ru-RU"
+        const scope = (id) => page.locator(`[data-tile=${id}] [data-slot=tile-scope]`)
+        const protocol = (id) => scope(id).locator("[data-slot=listener-protocol]")
+        await scope("gateway").waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        assert.equal(await scope("gateway").innerText(), `${ru ? "Система" : "System"} · Protect, Talk`)
+        assert.deepEqual(await scope("eu").locator("span").allTextContents(), ["Policy Table", "pxa1"])
+        assert.equal(await scope("dns").locator("[data-slot=smartdns-limits]").getAttribute("title"), ru ? "2 разрешено · Только IPv4" : "2 allowed · IPv4 only")
+        assert.equal(await scope("socks").getByRole("button").innerText(), ":1080")
+        assert.equal(await scope("socks").locator("[data-slot=listener-network]").innerText(), "Default, IoT")
+        assert.equal(await protocol("nas").innerText(), "UDP")
+        assert.equal(await scope("nas").getAttribute("title"), "Default · br0")
+        assert.equal(await scope("multi").getByRole("button").innerText(), ":51820")
+        assert.equal(await scope("multi").locator("[data-slot=listener-target]").textContent(), "10.0.10.5:51820")
+        assert.equal(await protocol("multi").innerText(), "TCP+UDP")
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } }))
+        for (const width of [320, 360, 304]) { // 304px leaves exactly 17rem for the tile.
+          await page.setViewportSize({ width, height: 844 })
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+          const problems = await page.locator("[data-tile]").evaluateAll((tiles) => {
+            const issues = document.documentElement.scrollWidth > innerWidth ? ["page"] : []
+            for (const tile of tiles) {
+              const scope = tile.querySelector("[data-slot=tile-scope]")
+              if (scope.getBoundingClientRect().height !== 28) issues.push(`${tile.dataset.tile} wrapped`)
+              for (const el of [tile, scope, ...scope.querySelectorAll("button, [data-slot=listener-target] > span, [data-slot=listener-protocol]")]) {
+                const { left, right } = el.getBoundingClientRect()
+                if (left < 0 || right > innerWidth || el.scrollWidth > el.clientWidth + 1) issues.push(`${tile.dataset.tile}: ${el.innerText}`)
+              }
+            }
+            return issues
+          })
+          assert.deepEqual(problems, [], `${width}px`)
+          const copy = scope("single").getByRole("button")
+          // A tap can scroll the board. Measure movement within the scope itself.
+          const neighbours = () => scope("single").evaluate((row) => {
+            const frame = row.getBoundingClientRect()
+            return [...row.querySelectorAll("[data-slot=listener-network], [data-slot=listener-protocol]")].map((el) => {
+              const { left, top, width, height } = el.getBoundingClientRect()
+              return [left - frame.left, top - frame.top, width, height]
+            })
+          })
+          const before = await neighbours()
+          assert.equal(before.length, 2)
+          await copy.tap()
+          const feedback = copy.getByText(ru ? "Скопировано" : "Copied", { exact: true })
+          await feedback.waitFor()
+          const [words, area] = await Promise.all([feedback.boundingBox(), copy.boundingBox()])
+          assert.ok(words.x >= area.x && words.x + words.width <= area.x + area.width, "the confirmation fits inside Copy")
+          assert.deepEqual(await neighbours(), before)
+        }
+      } finally { await close() }
+    })
+  }
+})
+
 describe("the board", () => {
   test("kind filters include UniFi clients, preserve an unfinished rename and clear when the last matching tile goes", async () => {
     seedDemo(daemon)
@@ -2449,7 +2571,7 @@ describe("a routed tile's routes on the board", () => {
   const routes = (page) => page.locator("[data-slot=route-rows]")
   const routeRow = (page, name) => routes(page).locator("[data-slot=route-row]").filter({ hasText: name })
 
-  test("17. Row 3 is one control ending in the chevron that opens every rule and Everything else with hover cards for matches and live servers, clickable pool Exits, and a keyboard-scrollable list", async () => {
+  test("17. The status line is one control ending in the chevron that opens every rule and Everything else with hover cards for matches and live servers, clickable pool Exits, and a keyboard-scrollable list", async () => {
     seedHome()
     const { page, close } = await open("")
     try {

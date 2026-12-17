@@ -57,6 +57,7 @@ describe("Gateway services", () => {
       await addGateway(page).tap()
       await newDialog(page).getByRole("button", { name: "Create", exact: true }).tap()
       await page.getByRole("button", { name: "All 11", pressed: true }).waitFor()
+      assert.equal(await gatewayTile(page).locator("[data-slot=tile-scope]").innerText(), "System")
       await until(() => gatewayTile(page).evaluate((el) => el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight),
         "the gateway is focused and visible")
     } finally { await close() }
@@ -104,6 +105,7 @@ describe("Gateway services", () => {
       await dialog.getByRole("checkbox", { name: "Protect" }).click()
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await gatewayTile(page).waitFor()
+      assert.equal(await gatewayTile(page).locator("[data-slot=tile-scope]").innerText(), "System · Protect")
       const [on] = puts()
       assert.equal(on.ifNoneMatch, "*")
       assert.deepEqual(JSON.parse(on.body), { enabled: true, exit: AURORA, scope: { ...NONE, protect: true } })
@@ -195,6 +197,7 @@ describe("Gateway services", () => {
       await popover.getByRole("checkbox", { name: "Drive" }).click()
       await until(() => daemon.gateway().row.ingress.scope.drive === false, "Drive let go")
       await popover.getByRole("checkbox", { name: "Drive" }).waitFor({ state: "detached" })
+      assert.equal(await gatewayTile(page).locator("[data-slot=tile-scope]").innerText(), "System · Access")
       await gatewayTile(page).locator("[data-slot=timer-segment]").waitFor()
     } finally {
       await close()

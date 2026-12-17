@@ -2,10 +2,10 @@
  * Client says now, or a routed slot's summary that opens its routes. Every kind of slot draws them alike: a VPN Client, the Gateway
  * services exit, a LAN listener and Network routing.
  *
- * Slots: `SlotExit` [ExitMenu][timer]; `SlotState` [state words · fix]; `RoutedState` [rules · else Exit][state] ▾ → [route ›][rule rows].
+ * Slots: `SlotExit` [ExitMenu · timer][status]; `SlotState` [state words · fix]; `RoutedState` [rules · else Exit][state] ▾ → [route ›][rule rows].
  * Variant predicate: a slot the host can't run says so, its Exit held; a VPN Client's trouble takes the last line before its route; a routed slot's line opens its routes.
  * Worst-case fit: the routes' popover is 34rem wide at most and scrolls past 24rem tall; under 30rem a rule takes two lines. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ArrowRightIcon, BanIcon, ChevronDownIcon, ChevronRightIcon, CornerDownRightIcon, GlobeIcon, TimerIcon, Undo2Icon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -19,7 +19,7 @@ import { Flag } from "@/components/flag"
 import { ActionCard, Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
 import { Pending, Quiet, Toned } from "@/components/status"
-import { OfflineBadge } from "@/components/tile"
+import { OfflineBadge, TILE_EXIT } from "@/components/tile"
 import type { useGatewayWrite, useSlotWrite, SlotOut } from "@/components/slot-write"
 import { TrialChoice, trialOffered, useTrialLeft } from "@/components/trial"
 import { actions } from "@/lib/api"
@@ -440,9 +440,10 @@ export const saysDown = (slot: SlotView, view: View) => !slotUnsupported(slot) &
  * whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. The Gateway services
  * exit's write (`tryExit`) asks a pick for good whether to try it first while a UniFi OS trial is offered. A slot the host can't run
  * keeps its Exit, which the daemon refuses to change. */
-export function SlotExit({ slot, write, view, servers, list, exclude, quietTrouble }: {
+export function SlotExit({ slot, write, view, servers, list, exclude, quietTrouble, wrapStatus, children }: {
   slot: SlotView; write: Pick<ReturnType<typeof useSlotWrite>, "shown" | "pending" | "pick" | "pickTimed" | "keep" | "revertNow"> & Partial<Pick<ReturnType<typeof useGatewayWrite>, "slot" | "tryExit">>
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; exclude?: (exit: Exit) => boolean; quietTrouble: boolean
+  wrapStatus?: boolean; children: ReactNode
 }) {
   const [asked, setAsked] = useState<{ exit: Exit; version: number } | null>(null)
   const gateway = write.tryExit && write.slot ? write.slot : null
@@ -450,7 +451,7 @@ export function SlotExit({ slot, write, view, servers, list, exclude, quietTroub
   const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
   const held = slotUnsupported(slot)
   return (
-    <>
+    <div className={TILE_EXIT}>
       {gateway && write.tryExit && <TrialChoice gateway={gateway} exit={asked?.version === gateway.version && trialOffered(gateway) ? asked.exit : null} words={words} onTry={write.tryExit} onPermanent={write.pick} onClose={() => setAsked(null)} />}
       <ButtonGroup className="w-full min-w-0">
         <ExitMenu value={write.shown.exit} onChange={pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} disabled={held} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
@@ -458,6 +459,7 @@ export function SlotExit({ slot, write, view, servers, list, exclude, quietTroub
           label={t("delete.exitOf", { name: slot.name })} quietTrouble={quietTrouble} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending || held} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
-    </>
+      {children && <div data-slot="slot-line" className={cn("flex min-h-7 items-center gap-1.5", wrapStatus && "flex-wrap gap-y-1")}>{children}</div>}
+    </div>
   )
 }

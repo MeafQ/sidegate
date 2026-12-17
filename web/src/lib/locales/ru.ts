@@ -1098,6 +1098,7 @@ export const ru = {
 
   // Gateway services
   "gateway.title": "UniFi OS",
+  "gateway.system": "Система",
   "gateway.settings": "Настройки UniFi OS",
   "gateway.core": "UniFi OS и Network",
   "gateway.core.desc": "Облачный портал, удалённый доступ, обновления",
