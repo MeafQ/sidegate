@@ -1217,7 +1217,7 @@ export const ru = {
   "smartDns.bridgeHeld": "Сеть {network} уже занята: {name}",
   "smartDns.noBridges": "Нет сетей",
   "smartDns.note.local": "Остаётся нативным на UniFi (подсети LAN, локальный DNS, межвлановый трафик)",
-  "smartDns.note.unifiRules": "Проксируемый трафик идёт мимо паузы клиентов, Traffic Rules и CyberSecure IDS/IPS",
+  "smartDns.note.unifiRules": "Проксируемый трафик идёт мимо паузы клиентов, правил Policy Table и CyberSecure IDS/IPS",
   "smartDns.note.quic": "Отклоняется для совпавших адресов, чтобы браузеры переходили на TCP",
   "smartDns.deleteDesc": "Остановит маршрутизацию {bridge}. Трафик снова пойдёт через UniFi.",
   "smartDns.state.ready": "Работает · Прокси готов",

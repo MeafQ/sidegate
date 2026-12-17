@@ -1216,7 +1216,7 @@ export const en = {
   "smartDns.bridgeHeld": "{name} already routes {network}",
   "smartDns.noBridges": "No networks",
   "smartDns.note.local": "Stays native on UniFi (LAN subnets, local DNS, inter-VLAN)",
-  "smartDns.note.unifiRules": "Proxied traffic skips client Pause, Traffic Rules, and CyberSecure IDS/IPS",
+  "smartDns.note.unifiRules": "Proxied traffic skips client Pause, Policy Table rules, and CyberSecure IDS/IPS",
   "smartDns.note.quic": "Rejected on matched destinations so browsers fall back to TCP",
   "smartDns.deleteDesc": "Stops routing {bridge}. Its traffic goes back to UniFi.",
   "smartDns.state.ready": "Routing active · Proxy ready",
