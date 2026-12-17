@@ -31,9 +31,7 @@
 </div>
 
 > [!NOTE]
-> **Beta (`0.x`)** · Sidegate runs on ARM64 UniFi OS Cloud Gateways with the local Network app, policy routing, and basic Netfilter support. Tested on UCG Ultra (UniFi OS 6.0.4, Network 11.0.99); UCG Max and UCG Fiber share the same stack and remain untested.
->
-> Proxies and Port forwards work on any supported console; **Network**, **VPN Client**, and **UniFi OS** are enabled automatically from kernel and firmware capabilities (check with `sidegate check` or **Settings → About**). Standalone UXG gateways lack the local UniFi OS services Sidegate needs. Expect breaking changes before `1.0`.
+> **Beta (`0.x`)** · Runs on ARM64 UniFi OS Cloud Gateways with the local Network app, policy routing, and Netfilter (tested on UCG Ultra — UniFi OS 6.0.4, Network 11.0.99; UCG Max/Fiber share the stack, untested; standalone UXG not supported). Connection types enable automatically from kernel and firmware support (`sidegate check` or **Settings → About**). Expect breaking changes before `1.0`.
 
 ---
 
@@ -46,7 +44,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 ```
 
 1. Open `https://<gateway-ip>/sidegate/`, click **Add source**, and paste a subscription URL or server links.
-2. Click **Add connection → Network**, select one or more networks, and pick an exit — no UniFi setup or API key needed. To route only specific devices, pick Fixed IP clients or enter IPv4/CIDR addresses under **Allowed clients**. **Direct** keeps traffic on UniFi.
+2. Click **Add connection → Network**, select one or more networks (and optionally **Allowed clients**), and pick an exit — no UniFi setup or API key needed.
 
 Only **VPN Clients** require a UniFi Network API key. Add it in **Settings**, create the VPN Client, then assign devices or VLANs to it in UniFi's **Policy Table**.
 
@@ -64,11 +62,11 @@ Every connection gets its own server, group, source, or split route:
 
 | Connection | Best for | Pros | Tradeoffs & requirements |
 | --- | --- | --- | --- |
-| **Network** ([details](docs/operate.md#networks)) | Whole VLANs or selected IPv4 devices | Fastest; no UniFi setup or API key; unmatched **Direct** traffic stays native on UniFi (IPv6, QUIC, hardware offload) | Proxied traffic skips client Pause, Policy Table rules, and CyberSecure IDS/IPS; domain rules need gateway DNS (no DoH); requires `ipset` + `TPROXY` |
-| **VPN Client** | Per-device or VLAN routing in UniFi | Native UniFi WireGuard client; integrates with Policy Table, client Pause, and CyberSecure IDS/IPS | Slower (local WireGuard hop; **Direct** still passes through Xray); shares UniFi's **8-client** cap; requires API key + kernel WireGuard |
-| **Proxy** ([details](docs/operate.md#lan-listeners)) | Apps and devices with HTTP/SOCKS5 settings | HTTP + SOCKS5 (UDP) on one LAN port; optional sign-in and allowlist; works on any supported firmware | Must configure proxy settings on each client |
-| **Port forward** ([details](docs/operate.md#lan-listeners)) | One LAN port → one fixed host:port | TCP, UDP, or both; works on any supported firmware | No sign-in (restrict with **Allowed clients**) |
-| **UniFi OS** | Gateway services (UniFi OS, Network, Protect, Drive…) | Automatic WAN fail-open if the exit goes down | Requires `iptables owner` (`unifi-core` group) |
+| **Network** ([details](docs/operate.md#networks)) | Whole VLANs or specific IPv4 devices | Fastest; no API key or UniFi setup; **Direct** stays native on UniFi | Routed traffic skips Policy Table, Pause & IDS/IPS; domain rules need gateway DNS; needs `ipset` + `TPROXY` |
+| **VPN Client** | Per-device / VLAN rules in UniFi | Native WireGuard; works with Policy Table, Pause & IDS/IPS | Slower (WireGuard hop; **Direct** still uses Xray); 8-client UniFi cap; needs API key + kernel WireGuard |
+| **Proxy** ([details](docs/operate.md#lan-listeners)) | Apps with HTTP/SOCKS5 settings | HTTP + SOCKS5 (UDP) on one LAN port; optional auth & allowlist | Per-client setup; works on any supported console |
+| **Port forward** ([details](docs/operate.md#lan-listeners)) | One LAN port → fixed `host:port` | TCP, UDP, or both | No auth (restrict with **Allowed clients**); works on any supported console |
+| **UniFi OS** | Gateway services (Network, Protect…) | Automatic WAN fail-open if the exit drops | Needs `iptables owner` (`unifi-core`) |
 
 Networks, Proxies, and Port forwards share a **32-connection** limit; VPN Clients share UniFi's **8-client** cap (including disabled clients).
 
@@ -151,8 +149,8 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Limitations
 
-- **IPv4 only for routed traffic.** IPv6 traffic from VPN Client devices still goes out over WAN. Whole-network routing (**Networks**) with a non-Direct default rejects forwarded global IPv6 so dual-stack clients fall back to IPv4 (when **Allowed clients** is set, IPv6 stays on UniFi). Rulesets skip IPv6 entries.
-- **No QUIC or ping on routed traffic.** UDP/443 is dropped on VPN Clients and rejected on matched Network destinations so browsers fall back to TCP; ICMP is dropped on VPN Clients. Unmatched Direct traffic on a Network keeps native IPv6, QUIC, and ping.
+- **IPv6.** LAN listeners, **Allowed clients**, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through **Proxy** exits). **VPN Clients** and **Networks** with **Allowed clients** leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** reject global IPv6 so clients fall back to IPv4.
+- **QUIC & ping.** **VPN Clients** drop `UDP/443` and ICMP; **Networks** reject `UDP/443` on matched destinations (browsers fall back to TCP) and FakeIP domains cannot be pinged. Unmatched **Direct** traffic on a Network keeps native IPv6, QUIC, and ping; **UniFi OS**, **Proxy** (SOCKS5 UDP), and **Port forward** allow `UDP/443`.
 - **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
 
 ---
