@@ -2042,17 +2042,20 @@ func (c *controller) routeView(use exitUse, selection domain.Selection, memory p
 // commit.
 func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory, report gateway.SlotReport, now time.Time, w world) SlotView {
 	intent := row.Slot.Intent
+	applying := row.ingressApplying(report)
 	if code := c.planError(row); code != "" {
+		applying = false
 		report = gateway.SlotReport{ErrorCode: code}
-	} else if !row.acceptsReport(report) {
-		report = gateway.SlotReport{}
+	} else if applying {
+		// The zero phase means a confirmed closure. No matching readback is unknown.
+		report = gateway.SlotReport{Phase: gateway.Unknown}
 	}
 	applied := appliedOf(report, "")
 	view := SlotView{
 		CreatedAt: row.CreatedAt, ID: row.Slot.ID, Version: row.Slot.Version, Name: intent.Name(), Exit: exitDTO(intent.Exit()),
 		Server: lineageOf(row.Selection), AppliedServer: lineageOf(applied), Backups: []domain.LineageID{}, Rules: []SlotRuleView{},
 		Runtime: SlotReportDTO{Phase: phaseNames[report.Phase], Applied: selectionDTO(applied), NetworkEstablished: report.NetworkEstablished},
-		Ingress: ingressView(row),
+		Ingress: ingressView(row), IngressApplying: applying,
 	}
 	if row.Slot.Allocation.IsVPNClient() {
 		view.Unifi = ptrTo(c.slotUnifi(row))

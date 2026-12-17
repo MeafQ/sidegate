@@ -69,7 +69,7 @@ describe("the four bands of a connection tile", () => {
     }
   }
 
-  test("all five kinds align across rows and a Network warning moves its neighbours' Exits and status lines together", async () => {
+  test("all five kinds align across rows and stay compact through Network warnings, failures and pending edits", async () => {
     seed()
     const { page, close } = await open("", { width: 1280 })
     try {
@@ -90,12 +90,40 @@ describe("the four bands of a connection tile", () => {
       const first = mixed.filter((t) => t.top === mixed[0].top)
       assert.equal(first.length, 3)
       aligned(first)
-      assert.ok(first[0].height > healthy[0].height)
-      assert.equal(mixed.at(-1).height, healthy.at(-1).height, "the next row stays compact")
+      assert.deepEqual(mixed, healthy)
+      assert.ok(mixed.every((t) => t.height === 157), JSON.stringify(mixed))
+      daemon.changeSlot("dns", { ingressApplying: true })
+      daemon.changeSmartDns("dns", { dnsReady: false })
+      const tile = page.locator("[data-tile=dns]")
+      await tile.getByText("Applying…").waitFor()
+      assert.equal(await tile.getAttribute("data-failed"), null)
+      daemon.changeSlot("dns", { ingressApplying: false })
+      await tile.locator("[data-slot=slot-line]").getByText("Routing not active").waitFor()
+      assert.deepEqual(await measure(page), healthy)
     } finally { await close() }
   })
 
   for (const locale of ["en-US", "ru-RU"]) {
+    test(`all five tiles keep four bands through faults on narrow screens in ${locale}`, async () => {
+      seed()
+      daemon.failListener("socks", { br20: "port_busy" })
+      daemon.failListener("nas", { br0: "interface_down" })
+      daemon.changeSmartDns("dns", { contentFiltering: true })
+      for (const touch of [false, true]) {
+        const { page, close } = await open("", { locale, touch, width: 320, height: 844 })
+        try {
+          await page.locator("[data-ingress=gateway]").waitFor()
+          await page.evaluate(() => document.fonts.ready)
+          for (const width of [320, 360]) {
+            await page.setViewportSize({ width, height: 844 })
+            const sizes = await page.locator("[data-tile]").evaluateAll((tiles) => tiles.map((tile) => [tile.offsetHeight, tile.scrollWidth - tile.clientWidth]))
+            assert.deepEqual(sizes, Array(5).fill([touch ? 177 : 157, 0]))
+            assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+          }
+        } finally { await close() }
+      }
+    })
+
     test(`each scope fits one line on a phone in ${locale}, including copy feedback beside the network`, async () => {
       seed()
       const slots = new Map(daemon.slots().map((slot) => [slot.id, slot]))
@@ -116,7 +144,8 @@ describe("the four bands of a connection tile", () => {
         await page.evaluate(() => document.fonts.ready)
         assert.equal(await scope("gateway").innerText(), `${ru ? "Система" : "System"} · Protect, Talk`)
         assert.deepEqual(await scope("eu").locator("span").allTextContents(), ["Policy Table", "pxa1"])
-        assert.equal(await scope("dns").locator("[data-slot=smartdns-limits]").getAttribute("title"), ru ? "2 разрешено · Только IPv4" : "2 allowed · IPv4 only")
+        await scope("dns").locator("[data-slot=smartdns-warning][data-warning=ipv6Bypass]").waitFor()
+        assert.equal(await scope("dns").locator("[data-slot=smartdns-limits]").count(), 0)
         assert.equal(await scope("socks").getByRole("button").innerText(), ":1080")
         assert.equal(await scope("socks").locator("[data-slot=listener-network]").innerText(), "Default, IoT")
         assert.equal(await protocol("nas").innerText(), "UDP")
@@ -133,6 +162,7 @@ describe("the four bands of a connection tile", () => {
             const issues = document.documentElement.scrollWidth > innerWidth ? ["page"] : []
             for (const tile of tiles) {
               const scope = tile.querySelector("[data-slot=tile-scope]")
+              if (tile.getBoundingClientRect().height !== 177) issues.push(`${tile.dataset.tile} height ${tile.getBoundingClientRect().height}`)
               if (scope.getBoundingClientRect().height !== 28) issues.push(`${tile.dataset.tile} wrapped`)
               for (const el of [tile, scope, ...scope.querySelectorAll("button, [data-slot=listener-target] > span, [data-slot=listener-protocol]")]) {
                 const { left, right } = el.getBoundingClientRect()

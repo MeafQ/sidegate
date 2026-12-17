@@ -124,10 +124,15 @@ export function gatewayDot(gateway: GatewayOn, servers: ReadonlyMap<LineageId, S
   return look
 }
 
+/** An ingress edit waits for its own readback. A closed gate or a confirmed plan fault still wins. */
+export const applyingIngress = (slot: Pick<SlotView, "ingressApplying" | "runtime">) =>
+  slot.ingressApplying && slot.runtime.phase !== "closed" && slot.runtime.errorCode === null
+
 /** Why a listener takes no connections on any of its networks, from its runtime's error or its bridges', or null while one listens or
  * it fails for another reason. Bridges that aren't up and say no fault wait, as after a change, until the runtime is ready. */
-export function listenerFault(slot: Pick<SlotView, "ingress" | "runtime" | "endpoints">): ListenerFault | null {
+export function listenerFault(slot: Pick<SlotView, "ingress" | "runtime" | "endpoints" | "ingressApplying">): ListenerFault | null {
   if (slot.ingress.kind !== "proxy" && slot.ingress.kind !== "forward") return null
+  if (applyingIngress(slot)) return null
   const fault = ListenerFault.safeParse(slot.runtime.errorCode)
   if (fault.success) return fault.data
   const rows = slot.endpoints ?? []
@@ -137,9 +142,9 @@ export function listenerFault(slot: Pick<SlotView, "ingress" | "runtime" | "endp
 }
 
 /** The networks a listener takes no connections on while it listens on another. */
-export function listenerPartialFault(slot: Pick<SlotView, "ingress" | "runtime" | "endpoints">): ListenerBridge[] {
+export function listenerPartialFault(slot: Pick<SlotView, "ingress" | "runtime" | "endpoints" | "ingressApplying">): ListenerBridge[] {
   const rows = slot.endpoints ?? []
-  return listenerFault(slot) === null && rows.some((row) => row.ready) ? rows.filter((row) => !row.ready) : []
+  return !applyingIngress(slot) && listenerFault(slot) === null && rows.some((row) => row.ready) ? rows.filter((row) => !row.ready) : []
 }
 
 const LISTENER_FAULT_WORDS: Record<ListenerFault, string> = {
@@ -151,8 +156,8 @@ export const listenerFaultWords = (fault: ListenerFault): string => LISTENER_FAU
 
 const endpointFaultWords = (row: Pick<ListenerBridge, "errorCode">): string => listenerFaultWords(ListenerFault.safeParse(row.errorCode).data ?? "listener_failed")
 /** Why one of a listener's networks takes no connections, or null while it does or hasn't said yet. */
-export function endpointFault(slot: Pick<SlotView, "ingress" | "runtime" | "endpoints">, row: ListenerBridge): string | null {
-  if (row.ready) return null
+export function endpointFault(slot: Pick<SlotView, "ingress" | "runtime" | "endpoints" | "ingressApplying">, row: ListenerBridge): string | null {
+  if (row.ready || applyingIngress(slot)) return null
   if (row.errorCode !== undefined || listenerPartialFault(slot).length > 0) return endpointFaultWords(row)
   const fault = listenerFault(slot)
   return fault === null ? null : listenerFaultWords(fault)
@@ -185,8 +190,8 @@ export function smartDnsBridgeFault(bridge: Pick<SmartDNSBridge, "dnsReady" | "e
 }
 
 /** The networks Network routing doesn't intercept while it intercepts another. */
-export const smartDnsFailedBridges = ({ smartDns: dns }: Pick<SmartDns, "smartDns">): SmartDNSBridge[] =>
-  (dns.dnsReady ? dns.bridges.filter((bridge) => smartDnsBridgeFault(bridge) !== null) : [])
+export const smartDnsFailedBridges = (slot: SmartDns): SmartDNSBridge[] =>
+  (!applyingIngress(slot) && slot.smartDns.dnsReady ? slot.smartDns.bridges.filter((bridge) => smartDnsBridgeFault(bridge) !== null) : [])
 
 /** What lets traffic past Network routing, or leaves it failing, which turns its dot amber: its proxied traffic fails until the core is
  * ready; UniFi's own DNS filter answers first; and its devices' IPv6 gets past its domains or its default, as its allow list is IPv4,
@@ -239,6 +244,7 @@ export const isInert = ({ smartDns: dns }: Pick<SmartDns, "smartDns">): boolean 
  * exposure, or at ease, its Exit's dot then speaking for it. `host` gives the networks their names; without it they are bridges. */
 export function smartDnsState(slot: SmartDns, host: readonly HostInterface[] = []): { tone: Tone | null; words: string } {
   if (slotUnsupported(slot)) return { tone: "bad", words: t("connections.notSupported") }
+  if (applyingIngress(slot)) return { tone: null, words: t("listener.applying") }
   const fault = smartDnsFault(slot)
   if (fault !== null) return { tone: "bad", words: smartDnsFaultWords(fault) }
   if (!slot.smartDns.dnsReady) return { tone: "bad", words: t("smartDns.state.down") }
@@ -247,9 +253,13 @@ export function smartDnsState(slot: SmartDns, host: readonly HostInterface[] = [
   if (failed.length > 1) return { tone: "warn", words: tp("networks.failed", failed.length) }
   const exposure = smartDnsExposure(slot)
   if (!exposure) return { tone: null, words: t(isInert(slot) ? "smartDns.state.inert" : "smartDns.state.ready") }
+  return { tone: "warn", words: exposureWords(slot, exposure, host) }
+}
+
+export function exposureWords(slot: Warned, exposure: SmartDnsExposure, host: readonly HostInterface[]): string {
   const network = warnedNetworks(slot, exposure, host)
   const words = smartDnsExposureWords(exposure)
-  return { tone: "warn", words: network === null ? words : t("networks.named", { network, words }) }
+  return network === null ? words : t("networks.named", { network, words })
 }
 
 /** An address and port as they are typed, "192.168.1.1:1080". */
@@ -533,6 +543,7 @@ const NO_CLIENT_WORDS: Record<Exclude<SlotUnifi["client"], "present">, string> =
 export const toneDot = (tone: Tone, words: string): SlotDotLook => ({ fill: tone === "bad" ? { kind: "status", status: "failed" } : { kind: "rated", rating: "unstable" }, words, pulse: false })
 
 export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, connecting = false): SlotDotLook {
+  if (applyingIngress(slot)) return { fill: { kind: "status", status: "checking" }, words: t("listener.applying"), pulse: true }
   if (slotUnsupported(slot)) return toneDot("bad", t("connections.notSupported"))
   if (slot.unifi?.known && slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
   if (isSmartDns(slot)) {
@@ -576,7 +587,7 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
  * Direct or Block on purpose is never one; degraded while some route failed and another still carries or is checked. An unsupported
  * slot runs no route at all, which is its own state. */
 export function outageOf(slot: SlotView): "offline" | "degraded" | null {
-  if (slotUnsupported(slot)) return null
+  if (slotUnsupported(slot) || applyingIngress(slot)) return null
   const routes = routesOf(slot)
   if (!routes.some((r) => r.status === "failed")) return null
   const carries = routes.some((r) => r.status === "serving" || r.status === "direct" || r.status === "block")

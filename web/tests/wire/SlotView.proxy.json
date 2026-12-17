@@ -1,4 +1,5 @@
 {
+  "ingressApplying": true,
   "createdAt": "2026-11-04T12:00:00Z",
   "id": "proxy",
   "version": 1,
@@ -14,7 +15,7 @@
   "leavingBy": null,
   "pending": false,
   "runtime": {
-    "phase": "closed",
+    "phase": "unknown",
     "applied": {
       "kind": "down",
       "reason": "unselected"

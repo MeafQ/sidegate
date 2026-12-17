@@ -147,9 +147,12 @@ type routeState struct {
 // slotRow is one slot's durable row: its default route's state, and each rule's. Nothing changes Rules
 // in place, since a published row shares it.
 type slotRow struct {
-	Slot      domain.Slot
-	CreatedAt time.Time
-	Deleting  bool
+	// First intent revision with this LAN configuration. In memory only, since
+	// runtime reports from before a restart cannot reach the new controller.
+	ingressSince domain.IntentRevision
+	Slot         domain.Slot
+	CreatedAt    time.Time
+	Deleting     bool
 	routeState
 	Rules map[domain.RuleID]routeState
 	// RoutingOp is the last change to what the slot's rules match, whose flows end once the whole slot

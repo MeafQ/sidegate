@@ -304,6 +304,7 @@ export const SlotView = z.strictObject({
   runtime: SlotReport,
   /** Where its traffic comes in. */
   ingress: Ingress,
+  ingressApplying: z.boolean(),
   /** UniFi's VPN Client of it: a VPN Client's alone. */
   unifi: SlotUnifi.optional(),
   /** Where a listener takes connections, a row to a bridge: a proxy's or a forward's alone. */

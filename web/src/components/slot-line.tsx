@@ -18,7 +18,7 @@ import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
 import { ActionCard, Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
-import { Pending, Quiet, Toned } from "@/components/status"
+import { Pending, Quiet, ToneNote, Toned } from "@/components/status"
 import { OfflineBadge, TILE_EXIT } from "@/components/tile"
 import type { useSlotWrite, SlotOut } from "@/components/slot-write"
 import { actions } from "@/lib/api"
@@ -28,7 +28,7 @@ import { useNow } from "@/lib/clock"
 import type { Exit, ServerView, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControls } from "@/lib/use-write"
 import { CLIENT_TROUBLES } from "@/lib/troubles"
-import { clientLine, drawnServer, exitWords, failedReason, lastKnown, ownerOf, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, slotUnsupported, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, unsupportedWords, type LineFacts, type Route } from "@/lib/slots"
+import { applyingIngress, clientLine, drawnServer, exitWords, failedReason, lastKnown, ownerOf, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, slotUnsupported, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, unsupportedWords, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The tile's last line, in the state `slotLine` names. What UniFi couldn't do stands in Trouble words, with its fix where the page
@@ -68,7 +68,7 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
     return <span className="flex min-w-0 flex-1"><OfflineBadge words={state.reason} /></span>
   }
   switch (state.kind) {
-    case "unsupported": return <Toned tone="bad" className="min-w-0 wrap-anywhere whitespace-normal">{unsupportedWords(slot, view.host.capabilities)}</Toned>
+    case "unsupported": return <IngressFault words={unsupportedWords(slot, view.host.capabilities)} />
     case "clientDisabled":
       return <><Toned tone="warn" className="min-w-0 flex-1 truncate">{t("slot.noClient.disabled")}</Toned><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>{t("slots.enable")}</ActionButton></>
     case "clientDeleted": {
@@ -433,12 +433,32 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
  * again: the slot's own route or one of its rules failed, while no VPN Client trouble takes the line and the host can run it. */
 export const saysDown = (slot: SlotView, view: View) => !slotUnsupported(slot) && clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
 
+function IngressFault({ words, settings }: { words: string; settings?: () => void }) {
+  return <>
+    <ToneNote tone="bad" title={words} className="flex-1"><span className="truncate">{words}</span></ToneNote>
+    {settings && <Button size="sm" variant="outline" onClick={settings}>{t("nav.settings")}</Button>}
+  </>
+}
+
+/** Only an ingress failure, a pending edit or a waiting proxy takes the route's line. */
+export function IngressState({ slot, out, fault, waiting, onSettings, children }: {
+  slot: SlotView; out: SlotOut; fault: string | null; waiting?: string; onSettings?: () => void; children: ReactNode
+}) {
+  if (out === "settings" || applyingIngress(slot)) {
+    const words = t(out === "settings" ? "listener.saving" : "listener.applying")
+    return <Pending words={words} value={words} />
+  }
+  if (fault) return <IngressFault words={fault} settings={onSettings} />
+  if (waiting) return <ToneNote tone="warn" title={waiting}><span className="truncate">{waiting}</span></ToneNote>
+  return children
+}
+
 /** A slot's Exit as its tile holds it: its menu, any but what `exclude` leaves out, and a timed switch's end beside it, in one group
  * whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */
-export function SlotExit({ slot, write, view, servers, list, exclude, quietTrouble, wrapStatus, children }: {
+export function SlotExit({ slot, write, view, servers, list, exclude, quietTrouble, children }: {
   slot: SlotView; write: Pick<ReturnType<typeof useSlotWrite>, "shown" | "pending" | "pick" | "pickTimed" | "keep" | "revertNow">
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; exclude?: (exit: Exit) => boolean; quietTrouble: boolean
-  wrapStatus?: boolean; children: ReactNode
+  children: ReactNode
 }) {
   const held = slotUnsupported(slot)
   return (
@@ -449,7 +469,7 @@ export function SlotExit({ slot, write, view, servers, list, exclude, quietTroub
           label={t("delete.exitOf", { name: slot.name })} quietTrouble={quietTrouble} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending || held} onKeep={write.keep} onRevertNow={write.revertNow} />}
       </ButtonGroup>
-      {children && <div data-slot="slot-line" className={cn("flex min-h-7 items-center gap-1.5", wrapStatus && "flex-wrap gap-y-1")}>{children}</div>}
+      {children && <div data-slot="slot-line" className="flex min-h-7 min-w-0 items-center gap-1.5">{children}</div>}
     </div>
   )
 }

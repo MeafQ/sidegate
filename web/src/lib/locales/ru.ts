@@ -1168,7 +1168,7 @@ export const ru = {
   "networks.selectAvailable": "Выбрать все доступные",
   "networks.named": "{network} · {words}",
   "networks.warnOpen": "{warning}. Открыть настройки {name}",
-  "networks.someActive": "Активно {n} из {total}",
+  "listener.applying": "Применение…",
   "listener.port": "Порт",
   "listener.badPort": "Порт от {min} до {max}",
   "listener.portTaken": "Этот порт слушает {name}",

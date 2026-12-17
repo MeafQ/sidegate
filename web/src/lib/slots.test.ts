@@ -14,7 +14,7 @@ const GATEWAY_VIEW = sample<Extract<GatewayView, { enabled: true }>>("GatewayVie
 const CAPABILITIES = { base: { supported: true }, policyRouting: { supported: true }, network: { supported: true }, vpnClient: { supported: true }, gateway: { supported: true } }
 const HOST: HostView = { hostname: "gateway", available: GATEWAY_VIEW.available, osStatus: GATEWAY_VIEW.osStatus, interfaces: [], capabilities: CAPABILITIES }
 const gatewaySlotOf = ({ enabled: _on, scope, available: _apps, osStatus: _os, runtime, ...rest }: typeof GATEWAY_VIEW): SlotView =>
-  ({ ...rest, name: "Gateway services", runtime: { ...runtime, networkId: null, networkEstablished: true }, ingress: { kind: "gateway", scope } })
+  ({ ...rest, ingressApplying: false, name: "Gateway services", runtime: { ...runtime, networkId: null, networkEstablished: true }, ingress: { kind: "gateway", scope } })
 const GATEWAY_SLOT = gatewaySlotOf(GATEWAY_VIEW)
 
 test("removing a server or source can empty one rule of the gateway's return route", () => {
@@ -1020,6 +1020,15 @@ describe("Network routing", () => {
   const ips = of(IP_ONLY)
   const both = of(DNS)
   const failing = (errorCode: string): SmartDns => ({ ...DNS, runtime: { ...DNS.runtime, errorCode } })
+
+  test("an outstanding ingress report stays neutral unless a failure is confirmed", () => {
+    const applying = { ...domains({ dnsReady: false, proxyReady: false }), ingressApplying: true }
+    assert.deepEqual(smartDnsState(applying), { tone: null, words: "Applying…" })
+    assert.equal(boardOutages([applying]).trouble, null)
+    assert.equal(slotDot(applying, new Map()).words, "Applying…")
+    assert.equal(smartDnsState({ ...applying, runtime: { ...applying.runtime, phase: "closed" } }).tone, "bad")
+    assert.equal(smartDnsState({ ...applying, runtime: { ...applying.runtime, errorCode: "smart_dns_routing" } }).tone, "bad")
+  })
 
   test("is down on a fault of its own, a listener's, or while it doesn't intercept", () => {
     assert.equal(smartDnsFault(failing("smart_dns_overlap")), "smart_dns_overlap")

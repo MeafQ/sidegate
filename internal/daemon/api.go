@@ -355,25 +355,26 @@ func (c *controller) vpnClients() VpnClients {
 
 // SlotView is schema.ts's SlotView.
 type SlotView struct {
-	CreatedAt     time.Time             `json:"createdAt"`
-	ID            domain.SlotID         `json:"id"`
-	Version       domain.IntentRevision `json:"version"`
-	Name          string                `json:"name"`
-	Exit          ExitDTO               `json:"exit"`
-	Revert        *RevertDTO            `json:"revert"` // Null while the slot's Exit is its own for good.
-	Status        string                `json:"status"`
-	DownReason    *string               `json:"downReason"`
-	Server        *domain.LineageID     `json:"server"`
-	AppliedServer *domain.LineageID     `json:"appliedServer"`
-	LeavingBy     *time.Time            `json:"leavingBy"`
-	Pending       bool                  `json:"pending"`
-	Runtime       SlotReportDTO         `json:"runtime"`
-	Ingress       IngressDTO            `json:"ingress"`
-	Endpoints     []ListenerBridgeDTO   `json:"endpoints,omitempty"`
-	SmartDNS      *SmartDNSDTO          `json:"smartDns,omitempty"`
-	Unifi         *SlotUnifi            `json:"unifi,omitempty"`
-	Backups       []domain.LineageID    `json:"backups"`
-	Rules         []SlotRuleView        `json:"rules"`
+	IngressApplying bool                  `json:"ingressApplying"`
+	CreatedAt       time.Time             `json:"createdAt"`
+	ID              domain.SlotID         `json:"id"`
+	Version         domain.IntentRevision `json:"version"`
+	Name            string                `json:"name"`
+	Exit            ExitDTO               `json:"exit"`
+	Revert          *RevertDTO            `json:"revert"` // Null while the slot's Exit is its own for good.
+	Status          string                `json:"status"`
+	DownReason      *string               `json:"downReason"`
+	Server          *domain.LineageID     `json:"server"`
+	AppliedServer   *domain.LineageID     `json:"appliedServer"`
+	LeavingBy       *time.Time            `json:"leavingBy"`
+	Pending         bool                  `json:"pending"`
+	Runtime         SlotReportDTO         `json:"runtime"`
+	Ingress         IngressDTO            `json:"ingress"`
+	Endpoints       []ListenerBridgeDTO   `json:"endpoints,omitempty"`
+	SmartDNS        *SmartDNSDTO          `json:"smartDns,omitempty"`
+	Unifi           *SlotUnifi            `json:"unifi,omitempty"`
+	Backups         []domain.LineageID    `json:"backups"`
+	Rules           []SlotRuleView        `json:"rules"`
 }
 
 // RevertDTO is schema.ts's SlotRevert: the Exit a timed switch returns to, and when, in UTC.

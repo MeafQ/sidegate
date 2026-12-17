@@ -1,7 +1,7 @@
 /* The Dashboard's tile primitives, which every tile on its Connections board shares: a VPN Client's, the Gateway services exit's, a
  * LAN listener's, one UniFi manages, and the new connection's card.
  *
- * Slots: `TileHeader` [kind · dot · name · icons] over [scope][trouble 0..1][Exit][status].
+ * Slots: `TileHeader` [kind · dot · name · icons] over [scope][Exit][status].
  * Variant predicate: a plain header takes the connection's tint. Failures and warnings override it. UniFi's own clients stay quiet.
  * Worst-case fit: the header truncates the name and the grid takes as many 17rem columns as fit. */
 import type { KeyboardEvent, ReactNode } from "react"
@@ -41,7 +41,7 @@ export const TILE_CARD = "gap-0 p-0"
 /** On touch a 28px scope or status button and a 32px Exit need 14px between them for their 44px hit areas. */
 export const TILE_BODY = "flex flex-1 flex-col gap-2 px-3 py-2.5 pointer-coarse:gap-3.5"
 export const TILE_SCOPE = "text-muted-foreground flex min-h-7 min-w-0 items-center gap-2"
-/** A warning in one tile moves the entire row's Exits and status lines down together. */
+/** Keep the Exit and status together at the foot of the tile. */
 export const TILE_EXIT = "mt-auto flex flex-col gap-2 pointer-coarse:gap-3.5"
 /** A stored slot's card: a container its lines lay out on, brought into view and focused by `showTile`. */
 export const TILE_FRAME = "@container/tile min-w-0 scroll-mt-4 outline-none focus:outline-2 focus:outline-offset-2 focus:outline-ring"

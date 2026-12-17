@@ -293,3 +293,54 @@ func TestListenerBridgeReadback(t *testing.T) {
 		t.Fatal("removed report retained", got)
 	}
 }
+
+func TestIngressApplyingTracksOnlyTheConfiguration(t *testing.T) {
+	r := newListenerRig(t)
+	initial := slotAnswered(t, r.putSlotBody("game", "new", creates, listenerBody("Game", gameForward)))
+	if !initial.IngressApplying || initial.Runtime.Phase != "unknown" {
+		t.Fatal("create ended before readback")
+	}
+	report := appliedReport(r.targetOf("game"))
+	report.ListenerBridges = []gateway.ListenerBridgeStatus{{Bridge: "br0", Ready: true}}
+	apply := func(want bool) {
+		t.Helper()
+		if err := r.c.applyReport(t.Context(), gateway.Report{Slots: []gateway.SlotReport{report}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.app.Snapshot().Slots[0].IngressApplying; got != want {
+			t.Fatalf("report %d applying %t, want %t", report.Intent, got, want)
+		}
+	}
+	apply(false)
+	if v := slotAnswered(t, r.putSlotBody("game", "name", at(1), `{"kind":"rename","name":"Play"}`)); v.IngressApplying {
+		t.Fatal("rename began applying")
+	}
+	port := strings.Replace(gameForward, "3000", "3001", 1)
+	for i, in := range []string{port, strings.Replace(port, "192.168.1.0/24", "192.168.1.5/32", 1)} {
+		v := slotAnswered(t, r.putSlotBody("game", fmt.Sprint("edit", i), at(i+2), changeListener(in)))
+		if !v.IngressApplying {
+			t.Fatal("old bridge readback accepted")
+		}
+		apply(true)
+		report.Intent = v.Version
+		apply(false) // Same addresses, phase and readiness still require a publication.
+	}
+}
+
+func TestNetworkApplyingWaitsForTheSelectedBridge(t *testing.T) {
+	r := newSmartRig(t)
+	if !r.addSmartDNS().IngressApplying {
+		t.Fatal("no readback yet")
+	}
+	if r.readySmartDNS(gateway.SmartDNSBridgeStatus{}).IngressApplying {
+		t.Fatal("ready")
+	}
+	r.c.lans = append(r.c.lans, LANView{Name: "br1", Address: "192.168.2.1"})
+	v := slotAnswered(t, r.putSlotBody("dns", "move", at(1), changeListener(strings.Replace(smartIngress, "br0", "br1", 1))))
+	if !v.IngressApplying || v.Runtime.Phase != "unknown" || v.SmartDNS.DNSReady {
+		t.Fatalf("old report: %+v", v)
+	}
+	if r.readySmartDNS(gateway.SmartDNSBridgeStatus{}).IngressApplying {
+		t.Fatal("new bridge report missed")
+	}
+}

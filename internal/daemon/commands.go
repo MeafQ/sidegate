@@ -554,6 +554,11 @@ func (c *controller) edit(s *stage, before slotRow, intent domain.SlotIntent) er
 
 // stageSlot stages one slot's next row, and the routes and returns of every slot as the world reads them.
 func (c *controller) stageSlot(s *stage, row slotRow) {
+	before := c.state.slots[row.Slot.ID]
+	a := row.Slot.Allocation
+	if (a.IsSmartDNS() || a.IsListener()) && (before.Deleting || before.Slot.Allocation.Ingress != a.Ingress) {
+		row.ingressSince = row.Slot.Version
+	}
 	rows := maps.Clone(c.state.slots)
 	rows[row.Slot.ID] = row
 	s.tx.Slots = append(s.tx.Slots, row)

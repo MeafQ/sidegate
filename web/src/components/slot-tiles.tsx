@@ -215,7 +215,7 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
         <div data-slot="tile-scope" className={TILE_SCOPE}>
           <span className="truncate" title={scope}>{scope}</span>
         </div>
-        <SlotExit slot={gateway} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(gateway, view)} wrapStatus={waits}>
+        <SlotExit slot={gateway} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(gateway, view)}>
           {words !== null ? <Toned tone="warn" className="min-w-0 truncate">{words}</Toned>
             : gateway.exit.kind === "route" ? <RoutedState slot={gateway} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
             : <SlotState slot={gateway} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} shownExit={write.shown.exit} />}

@@ -472,6 +472,9 @@ func listenerChanged(old, next gateway.SlotReport) bool {
 // previous selection cannot land a move on the new one.
 func (row slotRow) acceptsReport(s gateway.SlotReport) bool {
 	a := row.Slot.Allocation
+	if s.Intent < row.ingressSince {
+		return false
+	}
 	if s.SmartDNS != nil {
 		return a.IsSmartDNS() && slices.EqualFunc(a.Ingress.BridgeList(), s.SmartDNS.Bridges,
 			func(name string, b gateway.SmartDNSBridgeStatus) bool { return name == b.Bridge })
@@ -480,7 +483,12 @@ func (row slotRow) acceptsReport(s gateway.SlotReport) bool {
 		return a.IsListener() && slices.EqualFunc(a.Ingress.BridgeList(), s.ListenerBridges,
 			func(name string, b gateway.ListenerBridgeStatus) bool { return name == b.Bridge })
 	}
-	return !a.IsSmartDNS()
+	return !a.IsSmartDNS() || s.Phase == gateway.Closed
+}
+
+func (row slotRow) ingressApplying(report gateway.SlotReport) bool {
+	a := row.Slot.Allocation
+	return (a.IsListener() || a.IsSmartDNS()) && (report.Slot == "" || !row.acceptsReport(report))
 }
 
 // Bridge readback can change without a landing or any other durable write.
@@ -491,13 +499,14 @@ func (c *controller) lanChanged(next gateway.Report) bool {
 			continue
 		}
 		old := c.reportOf(s.Slot)
-		if old.Phase != s.Phase || old.ErrorCode != s.ErrorCode || old.NetworkEstablished != s.NetworkEstablished ||
+		row := c.state.slots[s.Slot]
+		if row.ingressApplying(old) != row.ingressApplying(s) || old.Phase != s.Phase || old.ErrorCode != s.ErrorCode || old.NetworkEstablished != s.NetworkEstablished ||
 			listenerChanged(old, s) || smartDNSChanged(old, s) {
 			return true
 		}
 	}
 	for _, old := range c.last.Slots {
-		if (old.SmartDNS != nil || len(old.ListenerBridges) > 0) &&
+		if a := c.state.slots[old.Slot].Slot.Allocation; (a.IsSmartDNS() || a.IsListener()) &&
 			!slices.ContainsFunc(next.Slots, func(s gateway.SlotReport) bool { return s.Slot == old.Slot }) {
 			return true
 		}

@@ -293,7 +293,7 @@ func (r *rig) reportApplied(slots ...domain.SlotID) {
 	var reports []gateway.SlotReport
 	for _, slot := range slots {
 		row := r.c.state.slots[slot]
-		report := gateway.SlotReport{Slot: slot, Phase: gateway.Ready, Applied: row.Selection, Operation: r.operation(slot)}
+		report := gateway.SlotReport{Slot: slot, Intent: row.Slot.Version, Phase: gateway.Ready, Applied: row.Selection, Operation: r.operation(slot)}
 		if _, down := row.Selection.Down(); down {
 			report.Phase = gateway.Closed
 		}

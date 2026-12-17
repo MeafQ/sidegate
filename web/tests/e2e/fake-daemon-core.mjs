@@ -685,7 +685,7 @@ export const slotView = (id, version, input, routes = undefined, catalogue = und
   const { password: _password, ...ingress } = input.ingress ?? VPN_CLIENT
   const client = ingress.kind === "vpnClient"
   return {
-    createdAt: new Date(wall()).toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
+    createdAt: new Date(wall()).toISOString(), id, version, ingressApplying: false, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: client ? "n1" : null, networkEstablished: client || isSmartDns(ingress), errorCode: null }, ingress,
     ...(client ? { unifi: { name: input.name, interface: "pxa1", known: true, client: "present", routes: [], trouble: null } } : {}), backups: ["l-fra"], rules,
   }
@@ -1670,7 +1670,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const { row, available } = s.gateway
     const facts = { scope: row?.ingress.scope ?? NO_SCOPE, available, osStatus: osStatus() }
     if (!row) return { enabled: false, ...facts }
-    const { name: _name, ingress: _ingress, runtime: { networkId: _id, networkEstablished: _up, ...runtime }, ...slot } = slotOut(row)
+    const { name: _name, ingress: _ingress, ingressApplying: _applying, runtime: { networkId: _id, networkEstablished: _up, ...runtime }, ...slot } = slotOut(row)
     return { enabled: true, ...facts, ...slot, runtime }
   }
   /** View.host: the apps this gateway has installed, how unifi-core stands, and the interfaces a slot can listen on. */

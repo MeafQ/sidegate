@@ -522,6 +522,8 @@ A server's `health` reads its record, which outlives restarts and refreshes: its
 | `proxy` | `kind, interfaces, port, allow, username, udp` and `password` if `username` is nonempty |
 | `forward` | `kind, interfaces, port, allow, target, targetPort, network` |
 
+`ingressApplying` stays true until the runtime reports the current Network, Proxy or Port forward configuration. Renaming a slot leaves it unchanged. A confirmed plan failure takes precedence.
+
 `IngressDTO.interfaces` selects 1–64 distinct bridge names, each `br` followed by 1–13 digits. Writes accept any order. Reads return lexical order, for example `["br0","br20"]`. The gateway tracks address changes automatically. Each newly selected bridge needs a live IPv4 address or the write returns `409 interfaceDown`. Saved bridges stay editable while down. VPN Client and gateway ingresses omit `interfaces`. Only a VPN Client has `unifi`. The gateway has a dedicated write at `api/slots/gateway`.
 
 Proxies, forwards and Network routing share 32 slots, independent of VPN Client capacity. Each Network routing slot holds its bridges exclusively against other Network routing slots through removal (`409 bridgeBusy`). A proxy or forward uses one port from 1024–65535 across all selected bridges. Slots on disjoint bridges can share a port. On an overlapping bridge, two forwards can share a port only for disjoint protocols. A forward takes a hostname or IPv4 address, a target port of 1–65535 and a `network` of `tcp`, `udp` or `tcp,udp`.

@@ -1167,7 +1167,7 @@ export const en = {
   "networks.selectAvailable": "Select all available",
   "networks.named": "{network} · {words}",
   "networks.warnOpen": "{warning}. Open settings of {name}",
-  "networks.someActive": "{n} of {total} active",
+  "listener.applying": "Applying…",
   "listener.port": "Port",
   "listener.badPort": "A port from {min} to {max}",
   "listener.portTaken": "{name} listens on this port",

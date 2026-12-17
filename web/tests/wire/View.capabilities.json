@@ -3,6 +3,7 @@
   "generatedAt": "2026-11-04T12:00:00Z",
   "slots": [
     {
+      "ingressApplying": false,
       "createdAt": "2026-11-04T12:00:00Z",
       "id": "vpn",
       "version": 1,
