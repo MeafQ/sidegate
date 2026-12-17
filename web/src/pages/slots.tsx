@@ -28,7 +28,7 @@ function Step({ n, done = false, title, about, children }: { n: number; done?: b
 }
 
 /** Direct and Block need no source, so either step can go first. */
-function GetStarted({ sourced, focusAdd, children }: { sourced: boolean; focusAdd: () => void; children: ReactNode }) {
+function GetStarted({ sourced, focusAdd, children }: { sourced: boolean; focusAdd: () => boolean; children: ReactNode }) {
   const add = useAdd(focusAdd)
   return (
     <EmptyState icon={<ListChecksIcon />} title={t("onboarding.title")} className="max-w-lg">

@@ -103,7 +103,7 @@ function useBoardGrid(visible: boolean) {
 }
 
 export function Board({ data, onboarding: Onboarding }: {
-  data: View; onboarding?: ComponentType<{ sourced: boolean; focusAdd: () => void; children: ReactNode }>
+  data: View; onboarding?: ComponentType<{ sourced: boolean; focusAdd: () => boolean; children: ReactNode }>
 }) {
   const list = useRead(serversRead)
   const recovered = useRecovered(list.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot='connections']")))
@@ -175,7 +175,7 @@ export function Board({ data, onboarding: Onboarding }: {
       {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
       <div className="flex flex-col gap-2">
         {Onboarding
-          ? <Onboarding sourced={sourced} focusAdd={() => add.current?.focus()}>{button}</Onboarding>
+          ? <Onboarding sourced={sourced} focusAdd={() => { if (!add.current?.isConnected) return false; add.current.focus(); return true }}>{button}</Onboarding>
           : <Actions>{button}</Actions>}
         {!Onboarding && (
           <section ref={grid} data-slot="connections" className={BOARD_GRID} aria-label={t("connections.title")}>

@@ -240,7 +240,7 @@ function ModeToggle() {
 
 type Shell = { add: ReturnType<typeof useSourceAdding>["open"]; newGroup: ReturnType<typeof useGroupAdding> }
 /** Opens the Add dialog, which the shell owns so the list and any page can start one. */
-export function useAdd(onAdded?: () => void) {
+export function useAdd(onAdded?: () => boolean) {
   const open = useOutletContext<Shell>().add
   return () => open(onAdded)
 }

@@ -409,7 +409,7 @@ function addBody(shown: AddDraft): SourceInput {
  * id under a new key. Answered, it closes onto the new source or the next onboarding step, and so does the last Add pressed when it lands later,
  * sent again by its toast's Retry or found by a read. An earlier Add that lands is a source of its own, and the dialog stays with
  * the last. */
-function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: () => void; onClose: () => void }) {
+function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: () => boolean; onClose: () => void }) {
   const navigate = useNavigate()
   const view = useView()
   const form = useForm<AddDraft, SourceInput, SourceView>({
@@ -428,7 +428,7 @@ function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: (
   useEffect(() => {
     if (added === undefined) return
     onClose()
-    if (onAdded) requestAnimationFrame(onAdded)
+    if (onAdded) requestAnimationFrame(() => { if (!onAdded()) navigate(`/sources/${added}`) })
     else navigate(`/sources/${added}`)
   })
   const canAdd = !out && form.refusal === null && (typed.kind === "url" ? draft.userAgent.trim() !== "" : pasted && draft.name.trim() !== "" && !taken)
@@ -483,8 +483,8 @@ function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: (
 
 /** Adding a source: what opens one, and its dialog. A second can't open meanwhile, since the dialog is modal. */
 export function useSourceAdding() {
-  const [opening, setOpening] = useState<{ id: string; onAdded?: () => void } | null>(null)
-  const open = (onAdded?: () => void) => setOpening((o) => o ?? { id: newId(), onAdded })
+  const [opening, setOpening] = useState<{ id: string; onAdded?: () => boolean } | null>(null)
+  const open = (onAdded?: () => boolean) => setOpening((o) => o ?? { id: newId(), onAdded })
   const dialog = opening !== null && <AddSource key={opening.id} opening={opening.id} onAdded={opening.onAdded} onClose={() => setOpening(null)} />
   return { open, dialog }
 }

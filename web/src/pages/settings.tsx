@@ -179,7 +179,7 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
         )}
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>
-        {(!view || !isFeatureUnsupported(view.host.capabilities.vpnClient)) && <>{t("settings.apiKeyRequired")} </>}
+        {view && !isFeatureUnsupported(view.host.capabilities.vpnClient) && <>{t("settings.apiKeyRequired")} </>}
         {t("settings.apiKeyBenefits")} {t("settings.apiKeyHelp")}
       </FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}

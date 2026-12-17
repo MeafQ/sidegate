@@ -1055,7 +1055,7 @@ export const en = {
   "settings.showApiKey": "Show API key",
   "settings.apiKeyChanges": "API key changes",
   "settings.apiKeyRequired": "Required only for WireGuard VPN Clients.",
-  "settings.apiKeyBenefits": "Also adds device names in Traffic, Fixed IP client picking and names for VLANs without DHCP.",
+  "settings.apiKeyBenefits": "Adds device names in Traffic, Fixed IP client picking and names for VLANs without DHCP.",
   "settings.apiKeyHelp": "Generate in UniFi Network under Settings → Control Plane → Integrations.",
   "settings.retention": "Retention",
   "settings.retentionChanges": "Retention changes",

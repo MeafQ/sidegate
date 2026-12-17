@@ -439,7 +439,7 @@ describe("Settings", () => {
       assert.match(await help.innerText(), /Required only for WireGuard VPN Clients/)
       daemon.setCapabilities({ ...ALL_CAPABILITIES, vpnClient: { supported: false, missing: ["wireguard"] } })
       await until(async () => !(await help.innerText()).includes("WireGuard"), "unsupported VPN Client omitted")
-      assert.match(await help.innerText(), /device names in Traffic, Fixed IP client picking and names for VLANs without DHCP.*Control Plane → Integrations/)
+      assert.match(await help.innerText(), /^Adds device names in Traffic, Fixed IP client picking and names for VLANs without DHCP.*Control Plane → Integrations/)
       daemon.setCapabilities({ ...ALL_CAPABILITIES, vpnClient: { supported: false, indeterminate: true } })
       await until(async () => (await help.innerText()).includes("WireGuard"), "inconclusive probe keeps VPN Client help")
     } finally { await close() }
