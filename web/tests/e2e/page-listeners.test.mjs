@@ -891,7 +891,7 @@ describe("a listener on several networks", () => {
       assert.equal(await words(network), "Default, IoT")
       assert.equal(await network.getAttribute("title"), "Default · br0, IoT · br20")
       assert.equal(await proxy.getByRole("button", { name: /^Copy/ }).count(), 0, "no one address stands for them all")
-      assert.equal(await tile(page, "NAS SSH").locator("[data-slot=tile-scope]").getAttribute("title"), "Default · br0, IoT · br20, Guest · br30")
+      assert.match(await tile(page, "NAS SSH").locator("[data-slot=listener-target]").getAttribute("title"), /^Default · br0, IoT · br20, Guest · br30 · /)
       assert.equal(await tile(page, "NAS SSH").locator("[data-slot=listener-target]").textContent(), "192.168.1.20:22")
 
       const addresses = proxy.locator("[data-slot=listener-addresses]")

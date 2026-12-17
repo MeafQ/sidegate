@@ -93,7 +93,7 @@ function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostIn
     ? "group-data-[fit~=xs]/pair:text-xs group-data-[fit~=2xs]/pair:text-2xs group-data-[fit~=tight]/pair:tracking-tight group-data-[fit~=tighter]/pair:tracking-tighter"
     : "@max-[25rem]/tile:text-xs"
   return (
-    <div ref={row} data-slot="tile-scope" title={forward ? place : undefined} className={cn(TILE_SCOPE, "gap-1.5",
+    <div ref={row} data-slot="tile-scope" className={cn(TILE_SCOPE, "gap-1.5",
       forward ? [
         "grid justify-items-start @max-[15rem]/tile:justify-items-center @min-[15rem]/tile:grid-flow-col @min-[15rem]/tile:auto-cols-max @min-[15rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_1fr]",
         "group/pair data-[fit]:-mx-1 data-[fit]:gap-x-0.5 @max-[17rem]/tile:data-[fit]:-mx-1.5",
@@ -108,7 +108,7 @@ function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostIn
         <ArrowRightIcon data-slot="listener-arrow" aria-hidden className="size-3.5 @max-[17rem]/tile:size-3 @max-[15rem]/tile:rotate-90" />
         {/* Reserve a five-digit port and the start of a hostname even beside a long listening address. */}
         <span data-slot="listener-target" aria-hidden className={cn("flex w-full min-w-0 items-center justify-end @max-[15rem]/tile:justify-center", numbers,
-          targetIP ? "@min-[15rem]/tile:min-w-max group-data-[fit~=truncate]/pair:min-w-0" : "@min-[15rem]/tile:min-w-[9ch]")} title={listenerWords(ingress)}>
+          targetIP ? "@min-[15rem]/tile:min-w-max group-data-[fit~=truncate]/pair:min-w-0" : "@min-[15rem]/tile:min-w-[9ch]")} title={`${place} · ${listenerWords(ingress)}`}>
           <span className="truncate">{ingress.target}</span>
           <span className="text-foreground shrink-0 font-medium whitespace-nowrap">:{ingress.targetPort}</span>
         </span>
