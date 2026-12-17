@@ -939,6 +939,9 @@ func (w *web) deleteSlot() http.Handler {
 					writeAnswer(rw, failure)
 					return nil
 				}
+				if fresh, ok := w.app.published.Load().slots[id]; ok && !fresh.Deleting && fresh.Slot.Version == expected && fresh.Slot.Allocation.Ingress.Kind == cmd.kind {
+					cmd.bound = fresh.Slot.Allocation.NetworkID
+				}
 			}
 		}
 		return runs{cmd}

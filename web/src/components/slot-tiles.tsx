@@ -30,7 +30,7 @@ import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import type { PolicyRoute, VpnClients, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
-import { CLIENT_TROUBLES, nameInUse } from "@/lib/troubles"
+import { CLIENT_TROUBLES, nameInUse, UNIFI_TROUBLES } from "@/lib/troubles"
 import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isNameTaken, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -118,7 +118,8 @@ export function DeleteSlot({ slot, out, held, description, unifiTrouble }: { slo
               right={<Quiet className="flex flex-col items-end">{routeKind(route)}{!route.enabled && <span>{t("slots.routeDisabled")}</span>}</Quiet>} />)}
           </Manifest>}
           {refused && <ToneNote tone="warn" role="status">{t("clientTrouble.routed")}</ToneNote>}
-          {check.error && <ToneNote tone="warn" role="status">{check.error}</ToneNote>}
+          {check.error ? <ToneNote tone="warn" role="status">{check.error}</ToneNote>
+            : keyed && unifiTrouble && <ToneNote tone={UNIFI_TROUBLES[unifiTrouble].tone} role="status">{UNIFI_TROUBLES[unifiTrouble].words}</ToneNote>}
           {clear && !unavailable && <Quiet role="status">{t("slots.routesClear")}</Quiet>}
           {(blocked || clear || unavailable) && <div className="flex flex-wrap items-center justify-between gap-2">
             <Button asChild variant="ghost" size="sm"><ExternalLink href={UNIFI_SETTINGS}>{t("shell.openUnifi")}</ExternalLink></Button>
@@ -161,7 +162,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
-          <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} unifiTrouble={view.unifiTrouble} description={t(view.unifiTrouble === null ? "slots.deleteDesc" : "slots.deleteUnsynced")} />
+          <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} unifiTrouble={view.unifiTrouble} description={t(view.unifiTrouble === "noKey" ? "slots.deleteUnsynced" : "slots.deleteDesc")} />
         </span>
       </TileHeader>
       <div className={TILE_BODY}>
@@ -250,7 +251,7 @@ export function OccupiedTile({ client }: { client: VpnClients["foreign"][number]
         </span>
       </TileHeader>
       <div className={cn(TILE_BODY, "min-h-16 justify-center")}>
-        {!retained ? <Quiet>{t("slots.managedInUnifi")}</Quiet> : <>
+        {!retained || (!trouble && routes.length === 0 && !check.error) ? <Quiet>{t("slots.managedInUnifi")}</Quiet> : <>
           {trouble && <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned>}
           {routes.length === 1 && <Quiet className="truncate" title={routes[0].name}>{routes[0].name}</Quiet>}
           {routes.length > 1 && <Fact lines={routes.map((r) => ({ words: r.name }))}><span className="truncate">{routes.map((r) => r.name).join(", ")}</span></Fact>}

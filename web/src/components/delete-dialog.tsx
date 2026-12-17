@@ -6,7 +6,7 @@
  * Variant predicate: blockers left decide Delete's state; once a row's fix saved, Cancel reads Close; a write out holds the dialog.
  * Worst-case fit: the screen less 2rem tall, the blockers' list scrolling with faded edges; a long name wraps anywhere. */
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
-import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon, Trash2Icon, type LucideIcon } from "lucide-react"
+import { ArrowRightIcon, CheckIcon, ChevronsUpDownIcon, ServerIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -34,8 +34,8 @@ import { exitWords, gatewayDot, gatewayOf, isBlock, isGateway, losesGatewayServe
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
-export function DeleteButton({ name, icon: Icon = Trash2Icon, surface = "bar", disabled = false, tip, label, className, ref, onDelete }: {
-  name: string; icon?: LucideIcon; surface?: "bar" | "tile"; disabled?: boolean; tip?: string; label?: string; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
+export function DeleteButton({ name, surface = "bar", disabled = false, tip, label, className, ref, onDelete }: {
+  name: string; surface?: "bar" | "tile"; disabled?: boolean; tip?: string; label?: string; className?: string; ref?: Ref<HTMLButtonElement>; onDelete: () => void
 }) {
   const ghost = surface === "tile"
   return (
@@ -47,7 +47,7 @@ export function DeleteButton({ name, icon: Icon = Trash2Icon, surface = "bar", d
             : "hover:border-destructive/30 hover:bg-destructive/10 hover:text-destructive dark:hover:border-destructive/40 dark:hover:bg-destructive/20",
           className,
         )} onClick={onDelete}>
-        <Icon />
+        <Trash2Icon />
       </Button>
     </Tip>
   )

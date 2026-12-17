@@ -16,7 +16,8 @@ function copyLegacy(text: string): boolean {
   area.setAttribute("readonly", "")
   area.style.cssText = "position:fixed;inset:0;opacity:0;pointer-events:none"
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
-  document.body.append(area)
+  const host = active?.closest("[data-radix-popper-content-wrapper], [role='dialog']") ?? document.body
+  host.append(area)
   area.select()
   area.setSelectionRange(0, text.length)
   let ok = false

@@ -1,7 +1,7 @@
 /* UniFi OS settings save the selected apps together. Only creation sets the Exit. */
 import { useId, useRef, useState } from "react"
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { PowerIcon, RotateCcwIcon, Settings2Icon } from "lucide-react"
+import { RotateCcwIcon, Settings2Icon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -51,11 +51,11 @@ export function TurnOffGateway({ gateway, className }: { gateway: GatewayOn; cla
   return (
     <>
       <DeleteButton ref={trigger} name={t("gateway.title")} label={t("gateway.turnOff")} tip={t("gateway.turnOff")}
-        icon={PowerIcon} surface="tile" disabled={busy} className={className} onDelete={() => setAsked("open")} />
+        surface="tile" disabled={busy} className={className} onDelete={() => setAsked("open")} />
       <AlertDialog open={asked !== null} onOpenChange={(open) => { if (!turning) setAsked(open ? "open" : null) }}>
         <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
-            <DialogMedia tone="bad"><PowerIcon aria-hidden /></DialogMedia>
+            <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
             <AlertDialogTitle>{t("gateway.turnOffTitle")}</AlertDialogTitle>
             <AlertDialogDescription>{rich("gateway.turnOffDesc", { site: <Em>{site}</Em> })}</AlertDialogDescription>
           </AlertDialogHeader>
