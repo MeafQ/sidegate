@@ -334,7 +334,7 @@ func TestFlowEvents(t *testing.T) {
 				}
 				l := openTest(t, h, forwardIngress(network), "", core.dial)
 				events := make(chan FlowEvent, 4)
-				l.events.SetSink(func(e FlowEvent) {
+				l.events.SetSink("", func(e FlowEvent) {
 					// Reenter the listener. A callback under its lock would deadlock.
 					l.Flows()
 					events <- e
@@ -416,7 +416,7 @@ func TestFlowEventWaitsForLastUDPRead(t *testing.T) {
 	c := &lateDatagram{Conn: a, reading: make(chan struct{}), closed: make(chan struct{}), finish: make(chan struct{})}
 	l := openTest(t, newLoopback().host(), forwardIngress("udp"), "", func(context.Context, string, string) (net.Conn, error) { return c, nil })
 	events := make(chan FlowEvent, 3)
-	l.events.SetSink(func(e FlowEvent) { events <- e })
+	l.events.SetSink("", func(e FlowEvent) { events <- e })
 	client := listenUDP(t)
 	client.WriteToUDP([]byte("ping"), l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr))
 	select {

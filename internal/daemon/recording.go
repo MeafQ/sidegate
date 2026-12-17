@@ -146,8 +146,8 @@ type recordingSession struct {
 	done              chan struct{}
 	rows              map[recordingKey]*recordingRow
 	meters            map[uint64]recordingMeter
-	lanNames          map[lanKey]map[string]*recordingRow // LAN rows at this destination, by peer IP.
-	pendingLAN        map[lanKey]gateway.RecordingEvent   // Recent decisions by original address.
+	lanNames          map[lanKey]map[*recordingRow]struct{} // Rows by the destination the core saw.
+	pendingLAN        map[lanKey]gateway.RecordingEvent     // Recent decisions by original address.
 	ignored           map[string]struct{}
 	baselineUncertain bool
 	lastSample        time.Time
@@ -159,6 +159,7 @@ type recordingSession struct {
 type recordingKey struct {
 	slot                           domain.SlotID
 	clientIP, network, destination string
+	address                        string // For a name observed after routing by address.
 }
 
 // Neither a LAN routing webhook nor a transparent socket sample identifies
@@ -173,11 +174,13 @@ type recordingRow struct {
 	decision  time.Time
 	undecided time.Time // Newest LAN meter open still waiting for a webhook.
 	active    int       // Live LAN meters. OpenFlows is only the last sample.
+	observed  bool      // A relay supplied the name and protocol independently of the route.
 }
 
 type recordingMeter struct {
 	row      *recordingRow
-	up, down uint64 // Already included in the row.
+	opened   time.Time
+	up, down uint64 // Held separately until the name is known and the flow closes.
 	absent   bool   // Reclaim a missed close after two samples without this meter.
 }
 
@@ -262,7 +265,7 @@ func (r *trafficRecorder) arm(ctx context.Context, s *recordingSession) error {
 	if s.epoch == "" {
 		s.epoch = epoch
 	}
-	s.lanNames = make(map[lanKey]map[string]*recordingRow)
+	s.lanNames = make(map[lanKey]map[*recordingRow]struct{})
 	s.pendingLAN = make(map[lanKey]gateway.RecordingEvent)
 	s.rows = make(map[recordingKey]*recordingRow)
 	s.meters = make(map[uint64]recordingMeter)
@@ -499,6 +502,9 @@ func (s *recordingSession) snapshot() RecordingView {
 		return v
 	}
 	v.Dropped = s.queue.Dropped.Load()
+	// A name may arrive after a sample. Keep live meters separate from
+	// finalized hits so moving one cannot move a sibling's bytes or times.
+	live := make(map[*recordingRow]*RecordingItem)
 	v.Items = make([]RecordingItem, 0, len(s.rows))
 	for _, row := range s.rows {
 		item := row.RecordingItem
@@ -506,10 +512,16 @@ func (s *recordingSession) snapshot() RecordingView {
 			item.ClientName = s.names[item.ClientIP]
 		}
 		v.Items = append(v.Items, item)
+		if row.active > 0 {
+			live[row] = &v.Items[len(v.Items)-1]
+		}
+	}
+	for _, m := range s.meters {
+		live[m.row].addMeter(m, m.opened)
 	}
 	slices.SortFunc(v.Items, func(a, b RecordingItem) int {
 		return cmp.Or(b.LastSeenAt.Compare(a.LastSeenAt), cmp.Compare(a.Slot, b.Slot), cmp.Compare(a.Network, b.Network),
-			cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.ClientIP, b.ClientIP))
+			cmp.Compare(a.Destination, b.Destination), cmp.Compare(a.ClientIP, b.ClientIP), cmp.Compare(a.OriginalDestination, b.OriginalDestination))
 	})
 	return v
 }
@@ -527,24 +539,33 @@ func (s *recordingSession) includes(slot domain.SlotID) bool {
 	return s.Scope == "" || s.Scope == slot
 }
 
-func (s *recordingSession) row(k recordingKey, at time.Time) *recordingRow {
+func (s *recordingSession) row(k recordingKey) *recordingRow {
 	row := s.rows[k]
 	if row == nil {
 		if s.Capped {
 			return nil
 		}
-		row = &recordingRow{RecordingItem: RecordingItem{Slot: k.slot, ClientIP: k.clientIP, Network: k.network, Destination: k.destination,
-			FirstSeenAt: at, LastSeenAt: at}}
+		row = &recordingRow{RecordingItem: RecordingItem{Slot: k.slot, ClientIP: k.clientIP, Network: k.network, Destination: k.destination, OriginalDestination: k.address}}
 		s.rows[k] = row
 		s.Capped = len(s.rows) == recordingLimit
 	}
-	if at.Before(row.FirstSeenAt) {
-		row.FirstSeenAt = at
-	}
-	if at.After(row.LastSeenAt) {
-		row.LastSeenAt = at
-	}
 	return row
+}
+
+func (item *RecordingItem) seen(first, last time.Time) {
+	if item.FirstSeenAt.IsZero() || first.Before(item.FirstSeenAt) {
+		item.FirstSeenAt = first
+	}
+	if last.After(item.LastSeenAt) {
+		item.LastSeenAt = last
+	}
+}
+
+func (item *RecordingItem) addMeter(m recordingMeter, end time.Time) {
+	item.seen(m.opened, end)
+	item.Hits++
+	item.Up = ptrTo(*item.Up + m.up)
+	item.Down = ptrTo(*item.Down + m.down)
 }
 
 func (s *recordingSession) drain() {
@@ -561,36 +582,70 @@ func (s *recordingSession) event(e gateway.RecordingEvent) {
 	if !s.includes(e.Slot) || s.Capped || e.Network == "dns" && e.OutboundTag != "block" {
 		return
 	}
-	k := recordingKey{e.Slot, e.ClientIP, e.Network, e.Destination}
+	k := recordingKey{slot: e.Slot, clientIP: e.ClientIP, network: e.Network, destination: e.Destination}
 	if e.MeterID != 0 {
-		if e.Closed {
-			// Only opens in this generation have an entry.
-			if meter, ok := s.meters[e.MeterID]; ok {
+		meter, found := s.meters[e.MeterID]
+		switch {
+		case e.Closed:
+			if found {
 				meter.count(e.Up, e.Down)
-				if e.At.After(meter.row.LastSeenAt) {
-					meter.row.LastSeenAt = e.At
-				}
+				meter.row.addMeter(meter, e.At)
 				meter.row.active--
 				delete(s.meters, e.MeterID)
 			}
-			return
+		case e.OriginalDestination != "":
+			// Never synthesize an open after Clear or a lost queue event.
+			if found {
+				s.observeMeter(k, meter, e)
+			}
+		case !found:
+			row := s.lanRow(k, e.At)
+			row.active++
+			s.meters[e.MeterID] = recordingMeter{row: row, opened: e.At}
 		}
-		if _, ok := s.meters[e.MeterID]; ok {
-			return
-		}
-		row := s.lanRow(k, e.At)
-		row.Hits++
-		row.active++
-		s.meters[e.MeterID] = recordingMeter{row: row}
 		return
 	}
 	if e.LAN {
 		s.lanDecision(e)
 		return
 	}
-	row := s.row(k, e.At)
+	row := s.row(k)
+	row.seen(e.At, e.At)
 	row.Hits++
 	s.decision(row, e)
+}
+
+// Move only the reporting meter. Several clients (or several requests from
+// one client) can share an IP and port while asking for different names.
+// The core still reports its route and exit against the original address.
+func (s *recordingSession) observeMeter(k recordingKey, m recordingMeter, e gateway.RecordingEvent) {
+	raw := m.row
+	if raw.observed || raw.Destination != e.OriginalDestination || raw.ClientIP != k.clientIP || raw.Slot != k.slot || raw.Network != k.network {
+		return
+	}
+	address := lanKey{k.slot, k.network, raw.Destination}
+	raw.active--
+	if raw.active == 0 && raw.Hits == 0 {
+		delete(s.lanNames[address], raw)
+		delete(s.rows, recordingKey{slot: k.slot, clientIP: k.clientIP, network: k.network, destination: raw.Destination})
+	}
+	k.address = raw.Destination
+	row := s.row(k)
+	if !row.observed {
+		row.observed = true
+		row.Up, row.Down = new(uint64), new(uint64)
+		s.indexLAN(address, row)
+	}
+	row.Protocol = e.Protocol
+	if !raw.decision.IsZero() && !raw.decision.Before(row.decision) && m.opened.Sub(raw.decision) <= lanDecisionWindow {
+		row.decision, row.LastRoute, row.LastRule, row.LastExit = raw.decision, raw.LastRoute, raw.LastRule, raw.LastExit
+	}
+	if m.opened.After(row.decision) && m.opened.After(row.undecided) {
+		row.undecided = m.opened
+	}
+	row.active++
+	m.row = row
+	s.meters[e.MeterID] = m
 }
 
 func (s *recordingSession) decision(row *recordingRow, e gateway.RecordingEvent) {
@@ -599,8 +654,10 @@ func (s *recordingSession) decision(row *recordingRow, e gateway.RecordingEvent)
 	}
 	row.decision = e.At
 	row.undecided = time.Time{}
-	row.Protocol = e.Protocol
-	row.OriginalDestination = e.OriginalDestination
+	if !row.observed {
+		row.Protocol = e.Protocol
+		row.OriginalDestination = e.OriginalDestination
+	}
 	row.LastRoute = nil
 	if e.Route != "" {
 		row.LastRoute = ptrTo(e.Route)
@@ -627,21 +684,23 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 		s.pendingLAN[raw] = e
 	}
 	if raw != named {
-		for ip, row := range s.lanNames[raw] {
-			if !row.acceptsLAN(e.At) {
+		for row := range s.lanNames[raw] {
+			if row.observed || !row.acceptsLAN(e.At) {
 				continue
 			}
 			if !row.decision.IsZero() {
 				s.decision(row, e)
 				continue
 			}
-			delete(s.lanNames[raw], ip)
-			delete(s.rows, recordingKey{raw.slot, ip, raw.network, raw.destination})
-			if target := s.lanNames[named][ip]; target != nil {
+			delete(s.lanNames[raw], row)
+			key := recordingKey{slot: raw.slot, clientIP: row.ClientIP, network: raw.network, destination: raw.destination}
+			delete(s.rows, key)
+			key.destination = named.destination
+			if target := s.rows[key]; target != nil {
 				s.mergeLAN(target, row)
 			} else {
 				row.Destination = named.destination
-				s.rows[recordingKey{named.slot, ip, named.network, named.destination}] = row
+				s.rows[key] = row
 				s.indexLAN(named, row)
 			}
 		}
@@ -649,7 +708,7 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 			delete(s.lanNames, raw)
 		}
 	}
-	for _, row := range s.lanNames[named] {
+	for row := range s.lanNames[named] {
 		if row.acceptsLAN(e.At) {
 			s.decision(row, e)
 		}
@@ -658,9 +717,9 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 
 func (s *recordingSession) indexLAN(k lanKey, row *recordingRow) {
 	if s.lanNames[k] == nil {
-		s.lanNames[k] = make(map[string]*recordingRow)
+		s.lanNames[k] = make(map[*recordingRow]struct{})
 	}
-	s.lanNames[k][row.ClientIP] = row
+	s.lanNames[k][row] = struct{}{}
 }
 
 func (s *recordingSession) mergeLAN(target, raw *recordingRow) {
@@ -678,14 +737,9 @@ func (s *recordingSession) mergeLAN(target, raw *recordingRow) {
 		}
 		target.OpenFlows = ptrTo(open)
 	}
-	if raw.FirstSeenAt.Before(target.FirstSeenAt) {
-		target.FirstSeenAt = raw.FirstSeenAt
+	if raw.Hits > 0 {
+		target.seen(raw.FirstSeenAt, raw.LastSeenAt)
 	}
-	if raw.LastSeenAt.After(target.LastSeenAt) {
-		target.LastSeenAt = raw.LastSeenAt
-	}
-	// Each meter keeps its counted deltas. Subsequent samples and closes
-	// contribute only the bytes that were not already merged.
 	for id, meter := range s.meters {
 		if meter.row == raw {
 			meter.row = target
@@ -701,7 +755,7 @@ func (s *recordingSession) lanRow(k recordingKey, at time.Time) *recordingRow {
 	if recent {
 		k.destination = pending.Destination
 	}
-	row := s.row(k, at)
+	row := s.row(k)
 	if row.Up == nil {
 		row.Up, row.Down = new(uint64), new(uint64)
 		s.indexLAN(lanKey{k.slot, k.network, k.destination}, row)
@@ -716,17 +770,9 @@ func (s *recordingSession) lanRow(k recordingKey, at time.Time) *recordingRow {
 	return row
 }
 
-// Counters are monotone per meter. An older in-flight sample cannot undo a
-// newer read or count the same bytes twice. Final deltas survive the close.
+// An older in-flight sample cannot undo a newer read.
 func (m *recordingMeter) count(up, down uint64) {
-	if up > m.up {
-		m.row.Up = ptrTo(*m.row.Up + (up - m.up))
-		m.up = up
-	}
-	if down > m.down {
-		m.row.Down = ptrTo(*m.row.Down + (down - m.down))
-		m.down = down
-	}
+	m.up, m.down = max(m.up, up), max(m.down, down)
 }
 
 func (s *recordingSession) baseline(sample *activityRead) {
@@ -810,6 +856,7 @@ func (s *recordingSession) reconcile(sample *activityRead) {
 	if seen != nil {
 		for id, m := range s.meters {
 			if !seen[id] && m.absent {
+				m.row.addMeter(m, m.opened)
 				m.row.active--
 				delete(s.meters, id)
 				continue

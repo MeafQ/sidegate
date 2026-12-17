@@ -227,7 +227,7 @@ func TestCloseClientCountsOneAssociationAndPreservesTerminalEvents(t *testing.T)
 	in.Username, in.UDP = "ann", true
 	l := openTest(t, newLoopback().host(), in, "s3cret", core.dial)
 	events := make(chan FlowEvent, 8)
-	l.events.SetSink(func(e FlowEvent) { events <- e })
+	l.events.SetSink("", func(e FlowEvent) { events <- e })
 	// Still negotiating a TCP command, with no upstream yet.
 	waiting := dialTCP(t, tcpAddr(l))
 	socksGreet(t, waiting, "ann", "s3cret")

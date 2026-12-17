@@ -431,7 +431,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 - Clear during recording starts a new generation, discards all rows and resets the loss and byte counters. The same scope and ten-minute deadline apply. Clear after Stop erases the snapshot and returns `idle`.
 - A missing or invalid token on a POST, an invalid body or an absent generation on Stop or Clear gets `400 malformed`. An unknown scope gets `400 badQuery`. A different owner's write or a Start while recording gets `409 conflict` with reason `busy`. A stale generation or a Stop or Clear with no session gets `409 conflict` with reason `stale`. A failed arm gets `503 unavailable`.
 
-`items` is always an array. Each `RecordingItem` groups events by `(slot, clientIP, network, destination)`. The network is `tcp`, `udp` or `dns`. Rows with an unknown client share the empty `clientIP` for that slot, network and destination. The newest `lastSeenAt` comes first, with ties ordered by slot, network, destination and client IP. A routed TCP example follows.
+`items` is always an array. Each `RecordingItem` groups events by `(slot, clientIP, network, destination)`. For Network routing, a name observed after an address match is also grouped by `originalDestination`. The network is `tcp`, `udp` or `dns`. Rows with an unknown client share the empty `clientIP` for that slot, network and destination. The newest `lastSeenAt` comes first, with ties ordered by slot, network, destination, client IP and original destination. A routed TCP example follows.
 
 ```json
 {
@@ -458,7 +458,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 
 `clientName` is the device name UniFi Network lists for that IP, or its hostname if no name is configured. It is `""` while unknown, including when the API key is missing or UniFi is unavailable. The daemon reads active clients in the background at Start and refreshes on owner polls at most once every 30 seconds. Names can change on existing rows. The lookup table lives only in memory during recording. A frozen snapshot keeps the names shown at Stop until the snapshot is erased.
 
-For TCP and UDP, `destination` is a host and port. When routing recognized a different hostname, `originalDestination` holds the original address and port. Otherwise it is `""`. `protocol` is Xray's protocol string or `""` when unknown. `lastRoute` is the split route’s ID at the last decision, or null for a standalone exit or unknown decision. `lastRule` is the matched RuleID or null for a default or unknown rule. `lastExit` is null when unknown, or one of `{ "kind": "direct" }`, `{ "kind": "block" }` and `{ "kind": "server", "server": LineageID }`. It describes the last observed decision after balancer selection.
+For TCP and UDP, `destination` is a host and port. When routing or the recording relay recognized a different hostname, `originalDestination` holds the original address and port. Otherwise it is `""`. `protocol` is the observed protocol or `""` when unknown. `lastRoute` is the split route’s ID at the last decision, or null for a standalone exit or unknown decision. `lastRule` is the matched RuleID or null for a default or unknown rule. `lastExit` is null when unknown, or one of `{ "kind": "direct" }`, `{ "kind": "block" }` and `{ "kind": "server", "server": LineageID }`. It describes the last observed decision after balancer selection.
 
 `firstSeenAt` and `lastSeenAt` are the UTC RFC 3339 times of the first and last recorded events in the group. `hits` counts new route decisions for transparent traffic and meter opens for LAN traffic. Every row has at least one hit. For LAN rows, meter opens and closes set the times. A routing decision can update multiple active LAN rows at the same destination. A closed row without a decision can receive one within two seconds of closing. Polling never changes these timestamps or adds hits.
 
@@ -466,7 +466,7 @@ For TCP and UDP, `destination` is a host and port. When routing recognized a dif
 
 LAN counts remain available independently. `up` and `down` are nonnegative byte totals for LAN meters opened during this generation, including meters that have since closed. Closing a meter that was open before Record or Clear adds no bytes. Both fields are null for transparent traffic.
 
-Network routing records relayed TCP and UDP traffic as LAN flows. A proxy default records the selected server. A mirrored Direct connection records its domain rule and `lastExit: { "kind": "direct" }`. Native Direct traffic bypasses the relay.
+Network routing records relayed TCP and UDP traffic as LAN flows. While recording a new TCP connection to a real IP, the relay looks for a visible TLS server name or HTTP Host in the first 8 KiB already sent upstream. The name identifies that meter only. The original IP and port remain the routing input. FakeIP connections keep their DNS name. A proxy default records the selected server. A mirrored Direct connection records its domain rule and `lastExit: { "kind": "direct" }`. Native Direct traffic bypasses the relay.
 
 Each Block event adds one hit with the device's `clientIP` and `lastExit: { "kind": "block" }`. An explicit rule supplies `lastRule`. A catch-all Block, either the slot's Exit or a route's default, sets `lastRule` to null. Block hits have no meter, so `up` and `down` are null.
 

@@ -93,9 +93,29 @@ func pipe(client net.Conn, r io.Reader, up net.Conn, idle time.Duration) {
 		defer close(done)
 		finish(client, download(client, up, idle, progress))
 	}()
-	finish(up, copyStream(up, r, idle, progress))
+	// Only wrap the upload. Downloads still see the raw socket for splice,
+	// and ordinary meters need no per-write recording check.
+	upload := up
+	if m, ok := up.(*meter); ok && m.observe != nil {
+		upload = &observedUpload{Conn: up, observer: m.observe}
+		m.observe = nil
+	}
+	finish(up, copyStream(upload, r, idle, progress))
 	<-done
 	closeBoth()
+}
+
+type observedUpload struct {
+	net.Conn
+	observer *uploadObserver
+}
+
+func (u *observedUpload) Write(p []byte) (int, error) {
+	n, err := u.Conn.Write(p)
+	if u.observer != nil && n > 0 && u.observer.wrote(p[:n]) {
+		u.observer = nil
+	}
+	return n, err
 }
 
 func copyStream(dst net.Conn, src io.Reader, idle time.Duration, progress func()) error {

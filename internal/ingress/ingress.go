@@ -551,7 +551,7 @@ func (l *Listener) untrack(c io.Closer, readDone <-chan struct{}) {
 // accounting to that handler, even after it has taken the open map away.
 func (l *Listener) unlockFlow(c io.Closer, closed bool, readDone <-chan struct{}) {
 	sink := l.events.sink.Load()
-	if sink != nil {
+	if sink != nil && (sink.scope == "" || sink.scope == l.slot) {
 		if m, ok := c.(*meter); ok {
 			event := FlowEvent{Flow: m.snapshot(), Slot: l.slot, At: time.Now().UTC(), Closed: closed}
 			l.mu.Unlock()
@@ -562,7 +562,12 @@ func (l *Listener) unlockFlow(c io.Closer, closed bool, readDone <-chan struct{}
 				event.Down = m.down.Load()
 				event.At = time.Now().UTC()
 			}
-			(*sink)(event)
+			if !closed && l.in.Kind == domain.IngressSmartDNS && m.network == "tcp" {
+				if dst, err := netip.ParseAddrPort(m.destination); err == nil {
+					m.observe = &uploadObserver{events: l.events, generation: sink.generation, open: event, port: dst.Port()}
+				}
+			}
+			sink.send(event)
 			return
 		}
 	}

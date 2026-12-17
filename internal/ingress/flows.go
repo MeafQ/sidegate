@@ -21,26 +21,36 @@ type Flow struct {
 	Down        uint64 // Bytes read back from the upstream.
 }
 
-// FlowEvent is an upstream meter entering or leaving the tracked set. The
+// FlowEvent reports an open, an observed name (OriginalDestination set), or a close.
+// Name events keep the meter ID and never change the upstream dial target. The
 // terminal event follows both directions of I/O, even on a forced shutdown.
 type FlowEvent struct {
 	Flow
-	Slot   domain.SlotID
-	At     time.Time
-	Closed bool
+	Slot                          domain.SlotID
+	OriginalDestination, Protocol string
+	At                            time.Time
+	Closed                        bool
 }
 
 // FlowEvents is shared by a worker's listeners, including ones bound while a
 // recording is in progress. A sink must return promptly and can run concurrently.
 type FlowEvents struct {
-	sink atomic.Pointer[func(FlowEvent)]
+	sink atomic.Pointer[flowSink]
 }
 
-func (e *FlowEvents) SetSink(sink func(FlowEvent)) {
+type flowSink struct {
+	scope      domain.SlotID
+	send       func(FlowEvent)
+	generation uint64
+}
+
+var nextSinkID atomic.Uint64
+
+func (e *FlowEvents) SetSink(scope domain.SlotID, sink func(FlowEvent)) {
 	if sink == nil {
 		e.sink.Store(nil)
 	} else {
-		e.sink.Store(&sink)
+		e.sink.Store(&flowSink{scope, sink, nextSinkID.Add(1)})
 	}
 }
 
@@ -53,6 +63,7 @@ type meter struct {
 	id                             uint64 // Assigned on first observation under the listener lock.
 	clientIP, network, destination string
 	up, down                       atomic.Uint64
+	observe                        *uploadObserver // Owned solely by the Smart DNS upload loop.
 }
 
 func (m *meter) Read(p []byte) (int, error) {

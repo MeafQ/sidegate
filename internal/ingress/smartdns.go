@@ -192,6 +192,32 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 	pipe(client, client, up, l.h.lim.tcpIdle)
 }
 
+// A recording can end or rotate between writes. Keep only its generation,
+// so a quiet socket cannot retain a discarded recording queue.
+type uploadObserver struct {
+	events     *FlowEvents
+	generation uint64
+	open       FlowEvent
+	port       uint16
+	prefix     requestPrefix
+}
+
+func (o *uploadObserver) wrote(b []byte) bool {
+	sink := o.events.sink.Load()
+	if sink == nil || sink.generation != o.generation {
+		return true
+	}
+	host, protocol, done := o.prefix.add(b)
+	if host != "" {
+		event := o.open
+		event.OriginalDestination = event.Destination
+		event.Destination = net.JoinHostPort(host, strconv.Itoa(int(o.port)))
+		event.Protocol = protocol
+		sink.send(event)
+	}
+	return done
+}
+
 type smartTarget struct {
 	rule    domain.RuleID
 	ok      bool

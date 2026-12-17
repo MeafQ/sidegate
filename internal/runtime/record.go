@@ -37,7 +37,7 @@ func (p corePlan) recordsSlots() bool {
 	return p.Recording != nil && slices.ContainsFunc(p.Slots, func(s coreSlot) bool { return p.Recording.includes(s.ID) })
 }
 
-// RecordingEvent is a route decision, or a LAN meter boundary when MeterID
+// RecordingEvent is a route decision, or a LAN meter event when MeterID
 // is nonzero. LAN decisions supply routing details for the same meter hits.
 type RecordingEvent struct {
 	Route                                                         domain.RouteID
@@ -115,11 +115,10 @@ func (w *Worker) SetRecording(ctx context.Context, gen string, scope domain.Slot
 	}
 	spec := &RecordingSpec{Socket: path, Generation: gen, Scope: scope}
 	r.target.Store(&recordingTarget{spec, queue})
-	r.lan.SetSink(func(e ingress.FlowEvent) {
-		if spec.includes(e.Slot) {
-			queue.offer(RecordingEvent{Slot: e.Slot, ClientIP: e.ClientIP, Network: e.Network, Destination: e.Destination, At: e.At,
-				LAN: true, MeterID: e.ID, Closed: e.Closed, Up: e.Up, Down: e.Down})
-		}
+	r.lan.SetSink(scope, func(e ingress.FlowEvent) {
+		queue.offer(RecordingEvent{Slot: e.Slot, ClientIP: e.ClientIP, Network: e.Network, Destination: e.Destination, At: e.At,
+			OriginalDestination: e.OriginalDestination, Protocol: e.Protocol,
+			LAN: true, MeterID: e.ID, Closed: e.Closed, Up: e.Up, Down: e.Down})
 	})
 	done := w.requestRecording(spec)
 	r.mu.Unlock()
@@ -228,7 +227,7 @@ func (r *recordingControl) reconciled(cp corePlan, core coreObservation, steps [
 }
 
 func (r *recordingControl) discard() {
-	r.lan.SetSink(nil)
+	r.lan.SetSink("", nil)
 	r.target.Store(nil)
 }
 

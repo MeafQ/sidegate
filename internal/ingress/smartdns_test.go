@@ -107,7 +107,7 @@ func TestSmartDNSAdmission(t *testing.T) {
 	}
 	events := new(FlowEvents)
 	seen := make(chan FlowEvent, 4)
-	events.SetSink(func(e FlowEvent) { seen <- e })
+	events.SetSink("", func(e FlowEvent) { seen <- e })
 	l := smartListener(t, events, "br10", opts)
 	defer l.Close()
 	if l.ownsSlotAddr(localhost) {

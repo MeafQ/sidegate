@@ -1060,3 +1060,90 @@ func TestSmartDNSRecordingNeverWaitsForRecorder(t *testing.T) {
 		}
 	})
 }
+
+func TestSmartDNSRecordingObservedNames(t *testing.T) {
+	for _, first := range []bool{false, true} {
+		t.Run(fmt.Sprintf("decision first %t", first), func(t *testing.T) {
+			recordingTest(t, func(t *testing.T, f *recordingRig) {
+				start := *f.view("/start", "{}").StartedAt
+				const ip, a, b = "203.0.113.8:443", "192.168.1.10", "192.168.1.20"
+				decision := gateway.RecordingEvent{Slot: "lan", Network: "tcp", LAN: true, Destination: ip, Route: "split", Rule: "by-ip", OutboundTag: "o.de.5f2c"}
+				if first {
+					f.emit(decision)
+				}
+				open := func(id uint64, client, dst string) gateway.RecordingEvent {
+					e := gateway.RecordingEvent{Slot: "lan", Network: "tcp", LAN: true, ClientIP: client, Destination: dst, MeterID: id, At: start.Add(time.Duration(id) * time.Millisecond)}
+					f.emit(e)
+					f.flows = append(f.flows, gateway.Flow{Slot: "lan", Network: "tcp", MeterID: id, Destination: dst, Up: ptrTo(id), Down: ptrTo(id * 10)})
+					return e
+				}
+				one, two := open(1, a, ip), open(2, b, ip)
+				three, four := open(3, a, ip), open(4, a, ip)
+				open(5, a, ip) // No visible name.
+				if rows := f.view("", "").Items; len(rows) != 2 || *rows[0].Up != 13 {
+					t.Fatal(rows)
+				}
+				name := func(e gateway.RecordingEvent, host string) {
+					e.OriginalDestination, e.Destination, e.Protocol = e.Destination, host, "tls"
+					f.emit(e)
+				}
+				name(two, "two.example:443")
+				name(three, "three.example:443")
+				name(four, "one.example:443")
+				name(one, "one.example:443")
+				name(one, "ignored.example:443")
+				one.Closed, one.Up, one.Down, one.At = true, 9, 90, start.Add(time.Second)
+				f.emit(one)
+				f.flows = f.flows[1:]
+				if !first {
+					f.emit(decision)
+				}
+				v := f.view("", "")
+				if len(v.Items) != 4 {
+					t.Fatal(v.Items)
+				}
+				for _, row := range v.Items {
+					if row.LastRoute == nil || *row.LastRoute != "split" || row.LastRule == nil || *row.LastRule != "by-ip" || row.LastExit == nil || row.LastExit.Server != "de" || *row.OpenFlows != 1 || *row.Down != 10*(*row.Up) {
+						t.Fatal(row)
+					}
+					if row.Destination != ip && (row.OriginalDestination != ip || row.Protocol != "tls") {
+						t.Fatal(row)
+					}
+					switch row.Destination {
+					case "one.example:443":
+						if row.ClientIP != a || row.Hits != 2 || *row.Up != 13 || !row.FirstSeenAt.Equal(start.Add(time.Millisecond)) || !row.LastSeenAt.Equal(one.At) {
+							t.Fatal(row)
+						}
+					case "two.example:443":
+						if row.ClientIP != b || row.Hits != 1 || *row.Up != 2 {
+							t.Fatal(row)
+						}
+					case "three.example:443":
+						if row.ClientIP != a || row.Hits != 1 || *row.Up != 3 {
+							t.Fatal(row)
+						}
+					case ip:
+						if row.ClientIP != a || row.Hits != 1 || *row.Up != 5 || row.OriginalDestination != "" || row.Protocol != "" || !row.FirstSeenAt.Equal(start.Add(5*time.Millisecond)) {
+							t.Fatal(row)
+						}
+					default:
+						t.Fatal(row)
+					}
+				}
+				// The same name via FakeIP and another real address has different routing inputs.
+				open(6, a, "one.example:443")
+				name(open(7, a, "203.0.113.9:443"), "one.example:443")
+				if rows := f.view("", "").Items; len(rows) != 6 {
+					t.Fatal(rows)
+				}
+				f.view("/clear", generationBody(v.Generation))
+				name(two, "stale.example:443")
+				two.Closed = true
+				f.emit(two)
+				if rows := f.view("", "").Items; len(rows) != 0 {
+					t.Fatal(rows)
+				}
+			})
+		})
+	}
+}

@@ -128,7 +128,7 @@ func udpPin(pins *atomic.Int32) func(netip.Addr) (string, func(), bool) {
 func TestSmartDNSUDPForwardAndMeter(t *testing.T) {
 	events := new(FlowEvents)
 	seen := make(chan FlowEvent, 8)
-	events.SetSink(func(e FlowEvent) { seen <- e })
+	events.SetSink("", func(e FlowEvent) { seen <- e })
 	core := newCore()
 	const address = "media.example.net:50005"
 	core.route("udp", address, echoUDP(t))
@@ -618,7 +618,7 @@ func TestSmartDNSUDPLateDial(t *testing.T) {
 	defer remote.Close()
 	defer up.Close()
 	events := new(FlowEvents)
-	events.SetSink(func(e FlowEvent) { t.Errorf("late dial became visible: %+v", e) })
+	events.SetSink("", func(e FlowEvent) { t.Errorf("late dial became visible: %+v", e) })
 	opts := SmartDNSOptions{Pin: udpPin(&pins), Dial: func(context.Context, string, domain.RuleID, string) (net.Conn, error) {
 		close(started)
 		<-resume
