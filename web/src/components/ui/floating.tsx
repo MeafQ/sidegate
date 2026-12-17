@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffectEvent, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react"
+import { createContext, useCallback, useContext, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react"
 import { Slot } from "radix-ui"
+import { focusBack } from "@/lib/focus"
 
 /** The viewport and every clipping ancestor count, including the page scroller below the shell header.
  * A partially visible trigger still works, even at the very bottom of a dialog. */
@@ -47,13 +48,20 @@ export function useAnchor(anchor: RefObject<Element | null>, open: boolean, dism
 }
 
 type State = { open: boolean; onOpenChange: (open: boolean) => void }
-type Layer = { trigger: RefObject<HTMLElement | null>; detached: RefObject<boolean> }
+type Layer = {
+  setAnchor: (el: HTMLElement | null) => void
+  setTrigger: (el: HTMLElement | null) => void
+  trigger: RefObject<HTMLElement | null>
+  detached: RefObject<boolean>
+  anchored?: boolean
+}
 const Floating = createContext<Layer | null>(null)
 
 /** Route a lost anchor through the same close as Escape, including controlled picker sessions. */
 export function FloatingRoot({ open, defaultOpen = false, onOpenChange, children }: Partial<State> & { defaultOpen?: boolean; children: (state: State) => ReactNode }) {
   const [own, setOwn] = useState(defaultOpen)
   const shown = open ?? own
+  const anchor = useRef<HTMLElement>(null)
   const trigger = useRef<HTMLElement>(null)
   const detached = useRef(false)
   const change = (next: boolean) => {
@@ -61,29 +69,52 @@ export function FloatingRoot({ open, defaultOpen = false, onOpenChange, children
     onOpenChange?.(next)
   }
   useLayoutEffect(() => { if (shown) detached.current = false }, [shown])
-  useAnchor(trigger, shown, () => {
+  useAnchor(anchor, shown, () => {
     detached.current = true
     change(false)
   })
+  const layer = useMemo<Layer>(() => ({
+    setAnchor: (el) => { anchor.current = el },
+    setTrigger: (el) => { trigger.current = el },
+    trigger,
+    detached,
+  }), [])
   return (
-    <Floating value={{ trigger, detached }}>
+    <Floating value={layer}>
       {children({ open: shown, onOpenChange: change })}
     </Floating>
   )
 }
 
-/** Compose with both the caller's ref and Radix's. A chip well has one stable anchor across changes to its + button. */
+/** Compose with both the caller's ref and Radix's. A chip well has one stable anchor across changes to its + button,
+ * while its inner trigger stays the focus target when a detached close restores focus without scrolling. */
 export function FloatingAnchor({ children, custom }: { children: ReactElement; custom?: boolean }) {
   const layer = useContext(Floating)
-  const anchor = <Slot.Root ref={layer?.trigger}>{children}</Slot.Root>
-  return custom ? <Floating value={null}>{anchor}</Floating> : anchor
+  const bind = useCallback((el: HTMLElement | null) => {
+    if (!layer) return
+    if (custom) {
+      layer.setAnchor(el)
+    } else {
+      layer.setTrigger(el)
+      if (!layer.anchored) layer.setAnchor(el)
+    }
+  }, [layer, custom])
+  const nested = useMemo(() => (custom && layer ? { ...layer, anchored: true } : null), [custom, layer])
+  const node = <Slot.Root ref={layer ? bind : undefined}>{children}</Slot.Root>
+  return nested ? <Floating value={nested}>{node}</Floating> : node
 }
 
-/** Returning focus to an offscreen trigger would undo the user's scroll. */
+/** Returning focus to an offscreen trigger with Radix's bare `.focus()` would undo the user's scroll;
+ * restore it with `preventScroll` instead so focus never drops to `document.body`. */
 export function useCloseAutoFocus(onCloseAutoFocus?: (event: Event) => void) {
   const layer = useContext(Floating)
   return (event: Event) => {
-    if (layer?.detached.current) event.preventDefault()
+    const detached = layer?.detached.current === true
+    const before = document.activeElement
+    if (detached) event.preventDefault()
     onCloseAutoFocus?.(event)
+    if (!detached || document.activeElement !== before) return
+    const el = layer?.trigger.current
+    if (el?.isConnected) focusBack(el, { preventScroll: true })
   }
 }

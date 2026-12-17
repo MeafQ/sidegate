@@ -137,12 +137,15 @@ export type Held = { open: boolean; onOpenChange: (open: boolean) => void }
 function useCard(opens: Opens, held?: Held) {
   const id = useId()
   const [openedBy, setBy] = useState<OpenedBy | null>(null)
+  if (held && !held.open && openedBy !== null) setBy(null)
   const open = held?.open ?? openedBy !== null
   const setOpenRef = useRef(held?.onOpenChange)
   const openRef = useRef(open)
+  const byRef = useRef<OpenedBy | null>(open ? openedBy : null)
   useLayoutEffect(() => {
     setOpenRef.current = held?.onOpenChange
     openRef.current = open
+    byRef.current = open ? openedBy : null
   })
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const hovering = useRef(false)
@@ -155,12 +158,14 @@ function useCard(opens: Opens, held?: Held) {
   const forceClose = () => {
     clearTimer()
     openRef.current = false
+    byRef.current = null
     setBy(null)
     setOpenRef.current?.(false)
   }
   const commitOpen = (next: boolean, by: OpenedBy, keepWarm = false) => {
     clearTimer()
     openRef.current = next
+    byRef.current = next ? by : null
     if (next) activateCard(id, by, forceClose)
     else deactivateCard(id, keepWarm)
     setBy(next ? by : null)
@@ -198,7 +203,7 @@ function useCard(opens: Opens, held?: Held) {
     hovering.current = false
     suppressed.current = false
     clearTimer()
-    if (!openRef.current || openedBy !== "hover") return
+    if (!openRef.current || byRef.current !== "hover") return
     timer.current = setTimeout(() => {
       timer.current = undefined
       commitOpen(false, "hover", true)

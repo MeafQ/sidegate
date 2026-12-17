@@ -135,13 +135,35 @@ describe("A route's rules", () => {
       const end = () => scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
       await end()
       await tip.waitFor({ state: "detached" })
-      await card(page, 1).locator("[data-part=actions]").click()
+      const actions = card(page, 1).locator("[data-part=actions]")
+      await actions.click()
       const menu = page.locator("[data-slot=dropdown-menu-content]")
       await menu.waitFor()
       await end()
       await menu.waitFor({ state: "detached" })
       await until(() => page.evaluate(() => getComputedStyle(document.body).pointerEvents !== "none"), "the modal menu releases the page")
       assert.ok(await scroller.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1), "focus did not scroll back")
+      assert.equal(await actions.evaluate((el) => el === document.activeElement), true, "detached close restores focus without scrolling instead of dropping to body")
+    } finally { await close() }
+  })
+
+  test("a tip held shut during a rule drag stays shut after the drop", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { width: 1280 })
+    try {
+      const grip = card(page, 1).getByRole("button", { name: "Move rule 1", exact: true })
+      const box = await grip.boundingBox()
+      const cx = box.x + box.width / 2
+      const cy = box.y + box.height / 2
+      await page.mouse.move(cx, cy)
+      await page.mouse.down()
+      await page.mouse.move(cx, cy + 40, { steps: 3 })
+      await page.mouse.move(cx, cy, { steps: 3 })
+      await page.waitForTimeout(350)
+      await page.mouse.move(cx + 250, cy + 40, { steps: 3 })
+      await page.mouse.up()
+      await page.waitForTimeout(150)
+      assert.equal(await page.locator("[role=tooltip]").count(), 0, "no phantom Drag to reorder tooltip appears after drop")
     } finally { await close() }
   })
 
