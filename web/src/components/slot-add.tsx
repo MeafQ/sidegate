@@ -1,5 +1,5 @@
 /* Add connection opens one dialog at a time. A missing UniFi key takes the VPN Client item to Settings. */
-import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { useId, useLayoutEffect, useRef, useState, type Ref } from "react"
 import { Link } from "react-router"
 import { ChevronDownIcon, PlusIcon } from "lucide-react"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -9,7 +9,7 @@ import { NAME_REFUSALS } from "@/components/name-edit"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
 import { FormDialog } from "@/components/form-dialog"
 import { UNIFI_PART } from "@/components/app-shell"
-import { EntityIcon } from "@/components/entity"
+import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
 import type { ListenerKind } from "@/components/listener-form"
 import { refusedExit } from "@/components/slot-write"
 import { heldEnter } from "@/components/tile"
@@ -18,26 +18,32 @@ import { t } from "@/lib/i18n"
 import { MAX_LISTENERS, type Exit, type View } from "@/lib/schema"
 import { isPending, noAnswer, useControlOwningNoAnswer, useUnsaved } from "@/lib/use-write"
 import { refusalWords, UNIFI_TROUBLES } from "@/lib/troubles"
+import { cn } from "@/lib/utils"
 import { boardBoxes, freeBridges, gatewayOf, isFeatureUnsupported, lanBridges, listenerBoard, nextSlotName, sameExit } from "@/lib/slots"
 
 export type Adding = "client" | "gateway" | "smartDns" | ListenerKind
 
-/** Keep the status on the name's line so the hint can use the full row, even on a phone. */
-function Kind({ add, mark, name, about, disabled = false, to, onSelect }: {
-  add: Adding; mark: ReactNode; name: string; about: string | null; disabled?: boolean; to?: { pathname: string; hash: string }; onSelect?: () => void
+function Kind({ add, name, about, disabled = false, to, onSelect }: {
+  add: Adding; name: string; about: string | null; disabled?: boolean; to?: { pathname: string; hash: string }; onSelect?: () => void
 }) {
+  const connectionKind = add === "client" ? "vpnClient" : add
   const hint = useId()
   const status = useId()
   const body = (
     <>
-      <span className="flex w-full items-center gap-2">
-        <span className="flex shrink-0 items-center gap-2 group-data-disabled/dropdown-menu-item:opacity-50">{mark}{name}</span>
-        {about && <span id={status} className="text-muted-foreground ml-auto min-w-0 text-right">{about}</span>}
+      <span className={cn("mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md group-data-disabled/dropdown-menu-item:opacity-50", CONNECTION_BADGE[connectionKind])}>
+        <EntityIcon kind={connectionKind} className="size-3.5" />
       </span>
-      <span id={hint} className="text-muted-foreground text-xs">{t(`connections.hint.${add}`)}</span>
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex w-full items-baseline gap-2">
+          <span className="font-medium group-data-disabled/dropdown-menu-item:opacity-50">{name}</span>
+          {about && <span id={status} className="text-muted-foreground ml-auto shrink-0 text-right">{about}</span>}
+        </span>
+        <span id={hint} className="text-muted-foreground text-xs leading-snug">{t(`connections.hint.${add}`)}</span>
+      </span>
     </>
   )
-  const item = { textValue: name, "data-add": add, "aria-label": name, "aria-describedby": about ? `${hint} ${status}` : hint, disabled, className: "flex-col items-start gap-0 data-disabled:opacity-100" }
+  const item = { textValue: name, "data-add": add, "aria-label": name, "aria-describedby": about ? `${hint} ${status}` : hint, disabled, className: "items-start gap-2.5 px-2.5 py-2 data-disabled:opacity-100" }
   if (to) return <DropdownMenuItem asChild {...item}><Link to={to}>{body}</Link></DropdownMenuItem>
   return <DropdownMenuItem {...item} onSelect={onSelect}>{body}</DropdownMenuItem>
 }
@@ -107,19 +113,19 @@ export function AddConnection({ view, creating, ref, onDialog, variant, onboardi
           if (dialog.current) e.preventDefault()
           dialog.current = false
         }}>
-        <Kind add="smartDns" mark={<EntityIcon kind="smartDns" />} name={t("connections.smartDns")}
+        <Kind add="smartDns" name={t("connections.smartDns")}
           about={aboutSmartDns}
           disabled={networkUnsupported || lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
-        <Kind add="client" mark={<EntityIcon kind="vpnClient" />} name={t("connections.vpnClient")} about={aboutClient}
+        <Kind add="client" name={t("connections.vpnClient")} about={aboutClient}
           disabled={clientUnsupported || (!noKey && (trouble !== null || (known && board.free === 0)))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
           onSelect={() => openDialog("client")} />
         <DropdownMenuSeparator />
         {(["proxy", "forward"] as const).map((kind) => (
-          <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={aboutLan}
+          <Kind key={kind} add={kind} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={aboutLan}
             disabled={lanFull || noLan || creating} onSelect={() => openDialog(kind)} />
         ))}
         <DropdownMenuSeparator />
-        <Kind add="gateway" mark={<EntityIcon kind="gateway" />} name={t("gateway.title")}
+        <Kind add="gateway" name={t("gateway.title")}
           about={on ? t("gateway.on") : gatewayUnsupported ? unsupported : null}
           disabled={on || gatewayUnsupported} onSelect={() => openDialog("gateway")} />
       </DropdownMenuContent>
