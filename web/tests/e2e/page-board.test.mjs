@@ -1631,14 +1631,15 @@ describe("Dashboard", () => {
     daemon.set({ slots: new Map(), vpnClients: clients() })
     const { page, close } = await open("")
     try {
-      await page.getByText("Get started", { exact: true }).waitFor()
-      assert.equal(await page.locator("[data-slot=empty] [data-done]").count(), 1)
+      const onboarding = page.locator("[data-slot=onboarding]")
+      await onboarding.waitFor()
+      assert.equal(await onboarding.locator("[data-done]").count(), 1)
       await chooseConnection(page, /VPN Client/)
       await newSlot(page).waitFor()
-      assert.equal(await page.locator("[data-slot=empty]").count(), 1, "setup stays behind the dialog")
+      assert.equal(await onboarding.count(), 1, "setup stays behind the dialog")
       await createSlot(page).click()
       await tile(page, "Client 1").waitFor()
-      assert.equal(await page.locator("[data-slot=empty]").count(), 0)
+      assert.equal(await onboarding.count(), 0)
       await until(() => addConnection(page).evaluate((el) => el === document.activeElement), "focus follows Add to the toolbar")
     } finally {
       await close()
@@ -1664,14 +1665,15 @@ describe("Dashboard", () => {
     daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), unifiTrouble: "noKey" })
     const { page, close } = await open("")
     try {
-      await page.getByText("Get started", { exact: true }).waitFor()
+      const onboarding = page.locator("[data-slot=onboarding]")
+      await onboarding.waitFor()
       await chooseConnection(page, /Proxy/)
       const dialog = page.getByRole("dialog", { name: "New proxy" })
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await dialog.waitFor({ state: "detached" })
       await board(page).getByText(/:1080/).waitFor()
       assert.equal(creates().length, 1)
-      assert.equal(await page.getByText("Get started", { exact: true }).count(), 0)
+      assert.equal(await onboarding.count(), 0)
     } finally {
       await close()
     }
@@ -1681,17 +1683,17 @@ describe("Dashboard", () => {
     daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), unifiTrouble: "noKey" })
     const { page, close } = await open("")
     try {
-      const empty = page.locator("[data-slot=empty]")
-      await empty.getByText("Get started", { exact: true }).waitFor()
-      assert.deepEqual(await stepsOf(empty), [
+      const onboarding = page.locator("[data-slot=onboarding]")
+      await onboarding.waitFor()
+      assert.deepEqual(await stepsOf(onboarding), [
         "1 Add a server source Paste a subscription URL or server links Add source",
         "2 Add a connection Network, VPN Client, Proxy, Port forward or UniFi OS Add connection",
       ])
-      assert.ok((await empty.boundingBox()).height < 320)
+      assert.ok((await onboarding.boundingBox()).height < 320)
       assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0)
       assert.equal(await page.locator("[data-slot=add-connection]").count(), 1)
-      const source = empty.getByRole("button", { name: "Add source" })
-      const connection = addConnection(empty)
+      const source = onboarding.getByRole("button", { name: "Add source" })
+      const connection = addConnection(onboarding)
       assert.equal(await source.getAttribute("data-variant"), "default")
       assert.equal(await connection.getAttribute("data-variant"), "outline")
       await source.click()
@@ -1702,8 +1704,8 @@ describe("Dashboard", () => {
       await until(() => connection.evaluate((el) => el === document.activeElement), "step 2 has focus")
       assert.equal(page.url(), daemon.url)
       assert.equal(await connection.getAttribute("data-variant"), "default")
-      assert.equal(await empty.getByRole("img", { name: "Done" }).count(), 1)
-      assert.equal((await stepsOf(empty))[0], "Source added")
+      assert.equal(await onboarding.getByRole("img", { name: "Done" }).count(), 1)
+      assert.equal((await stepsOf(onboarding))[0], "Source added")
       await chooseConnection(page, /^Network$/)
       const network = page.getByRole("dialog", { name: "New network" })
       await network.getByText("Choose an exit to route traffic. Direct keeps traffic on UniFi.").waitFor()
@@ -1716,7 +1718,7 @@ describe("Dashboard", () => {
     daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), vpnClients: clients() })
     const { page, close } = await open("")
     try {
-      await page.getByText("Get started", { exact: true }).waitFor()
+      await page.locator("[data-slot=onboarding]").waitFor()
       await addMenu(page, "Source")
       const dialog = page.getByRole("dialog", { name: "Add source" })
       await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
@@ -1731,7 +1733,7 @@ describe("Dashboard", () => {
       const { page, close } = await open("", { locale, touch: true, width: 360, height: 740 })
       try {
         const ru = locale === "ru-RU"
-        const button = page.locator("[data-slot=empty] [data-slot=add-connection]")
+        const button = page.locator("[data-slot=onboarding] [data-slot=add-connection]")
         const menu = page.getByRole("menu")
         for (const width of [360, 390]) {
           await page.setViewportSize({ width, height: 740 })
@@ -1780,7 +1782,7 @@ describe("Dashboard", () => {
     const { page, close } = await open("")
     try {
       await board(page).getByRole("group", { name: "Office WireGuard", exact: true }).waitFor()
-      assert.equal(await page.getByText("Get started", { exact: true }).count(), 0)
+      assert.equal(await page.locator("[data-slot=onboarding]").count(), 0)
     } finally {
       await close()
     }
@@ -2699,12 +2701,12 @@ describe("a routed tile's routes on the board", () => {
       const { page, close } = await open("", { width: 1280 })
       try {
         if (id === "fresh-setup") {
-          const empty = page.locator("[data-slot=empty]")
-          await empty.getByText("Get started", { exact: true }).waitFor()
-          assert.equal(await empty.getByRole("listitem").count(), 2)
-          assert.equal(await empty.locator("[data-done]").count(), 0)
-          await addConnection(empty).waitFor()
-          await empty.getByRole("button", { name: "Add source" }).waitFor()
+          const onboarding = page.locator("[data-slot=onboarding]")
+          await onboarding.waitFor()
+          assert.equal(await onboarding.getByRole("listitem").count(), 2)
+          assert.equal(await onboarding.locator("[data-done]").count(), 0)
+          await addConnection(onboarding).waitFor()
+          await onboarding.getByRole("button", { name: "Add source" }).waitFor()
           assert.equal(daemon.gateway().row, null)
           for (const rows of [daemon.sources(), daemon.catalogue(), daemon.groups(), daemon.routes(), daemon.lists(), daemon.slots()]) assert.deepEqual(rows, [])
           continue

@@ -31,7 +31,7 @@ describe("EN/RU localization and header polish", () => {
         await opened(page).getByText(text).first().waitFor()
       }
       await opened(page).getByRole("option", { name: /NAS/ }).click()
-      assert.equal(await page.locator("[data-slot=allow-box] [data-chip]").innerText(), "192.168.1.20")
+      assert.equal((await page.locator("[data-slot=allow-box] [data-chip]").innerText()).replace(/\s+/g, " "), "NAS 192.168.1.20")
     } finally { await close() }
   })
 

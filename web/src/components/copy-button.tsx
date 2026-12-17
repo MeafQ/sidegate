@@ -5,20 +5,43 @@ import { Button } from "@/components/ui/button"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
-/** How long Copy says Copied. */
+/** How long Copy says Copied or shows a copy failure. */
 const COPIED_MS = 1500
+const FAILED_MS = 3500
+
+/** Synchronous fallback for non-secure HTTP LAN origins where `navigator.clipboard` is unavailable. */
+function copyLegacy(text: string): boolean {
+  const area = document.createElement("textarea")
+  area.value = text
+  area.setAttribute("readonly", "")
+  area.style.cssText = "position:fixed;inset:0;opacity:0;pointer-events:none"
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  document.body.append(area)
+  area.select()
+  area.setSelectionRange(0, text.length)
+  let ok = false
+  try { ok = document.execCommand("copy") } finally {
+    area.remove()
+    active?.focus({ preventScroll: true })
+  }
+  return ok
+}
 
 /** If the page can't write to the clipboard, select exactly the text the user can copy by hand. */
 function useCopy(text: string, field: RefObject<HTMLElement | null>) {
   const [said, setSaid] = useState<"copied" | "failed" | null>(null)
   useEffect(() => {
-    if (said !== "copied") return
-    const timer = setTimeout(() => setSaid(null), COPIED_MS)
+    if (said === null) return
+    const timer = setTimeout(() => setSaid(null), said === "copied" ? COPIED_MS : FAILED_MS)
     return () => clearTimeout(timer)
   }, [said])
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      } else if (!copyLegacy(text)) {
+        throw new Error("copy failed")
+      }
       setSaid("copied")
     } catch {
       setSaid("failed")

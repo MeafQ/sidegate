@@ -1,10 +1,10 @@
 import type { ReactNode } from "react"
-import { CheckIcon, ListChecksIcon, PlusIcon } from "lucide-react"
+import { CheckIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useAdd } from "@/components/app-shell"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
-import { EmptyState, Loaded } from "@/components/page"
+import { Loaded } from "@/components/page"
 import { Board, BoardWaiting } from "@/components/slot-board"
 import { t } from "@/lib/i18n"
 import { stateRead } from "@/lib/queries"
@@ -31,7 +31,7 @@ function Step({ n, done = false, title, about, children }: { n: number; done?: b
 function GetStarted({ sourced, focusAdd, children }: { sourced: boolean; focusAdd: () => boolean; children: ReactNode }) {
   const add = useAdd(focusAdd)
   return (
-    <EmptyState icon={<ListChecksIcon />} title={t("onboarding.title")} className="max-w-lg">
+    <section data-slot="onboarding" aria-label={t("onboarding.title")} className="mx-auto flex w-full max-w-lg flex-col py-6">
       <ol className="bg-card w-full divide-y rounded-lg border text-left">
         {sourced ? <Step n={1} done title={t("onboarding.sourceAdded")} /> : (
           <Step n={1} title={t("onboarding.addServerSource")} about={t("onboarding.addServerSourceAbout")}>
@@ -40,7 +40,7 @@ function GetStarted({ sourced, focusAdd, children }: { sourced: boolean; focusAd
         )}
         <Step n={2} title={t("onboarding.addConnection")} about={t("onboarding.addConnectionAbout")}>{children}</Step>
       </ol>
-    </EmptyState>
+    </section>
   )
 }
 

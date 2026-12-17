@@ -178,7 +178,7 @@ describe("LAN listeners", () => {
         assert.ok(left.x + left.width <= tip.x && tip.x + tip.width <= right.x)
         assert.ok(Math.abs(left.y + left.height / 2 - right.y - right.height / 2) < 1)
         assert.ok(await shows(listen, await nas.elementHandle()))
-        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text } } }))
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.copied = text } } }))
         if (width === 320) await listen.tap()
         else await listen.press("Enter")
         await row.getByRole("status").filter({ hasText: "Copied" }).waitFor({ state: "attached" })
@@ -243,7 +243,7 @@ describe("LAN listeners", () => {
       seedListeners()
       const { page, close } = await openPage("", { width, locale: "ru-RU", touch: width === 320 })
       try {
-        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } }))
+        await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => {} } }))
         for (const kind of ["proxy", "forward"]) {
           const row = page.locator(`[data-ingress=${kind}] [data-slot=listener-endpoint]`)
           const button = row.getByRole("button")
@@ -270,7 +270,7 @@ describe("LAN listeners", () => {
     seedListeners()
     const { page, close } = await open("")
     try {
-      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: {
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
         writeText: async (text) => {
           if (window.copied) throw new Error("Clipboard unavailable")
           window.copied = text
@@ -284,8 +284,22 @@ describe("LAN listeners", () => {
       await copy.click()
       assert.equal(await page.evaluate(() => window.copied), address)
       const forward = tile(page, "NAS SSH")
+      assert.equal(await forward.getByRole("button", { name: "Copy " + BR0.address + ":2222" }).count(), 1)
       await forward.getByRole("button", { name: "Copy " + BR0.address + ":2222" }).click()
       assert.equal(await page.evaluate(() => getSelection().toString()), BR0.address + ":2222")
+      /* Over plain HTTP non-localhost origins navigator.clipboard is absent; the legacy fallback still copies. */
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true })
+        window.legacyCopied = false
+        document.execCommand = (cmd) => {
+          if (cmd !== "copy") return false
+          window.legacyCopied = getSelection().toString() === document.activeElement?.value || document.activeElement?.value
+          return true
+        }
+      })
+      await forward.getByRole("button", { name: "Copy " + BR0.address + ":2222" }).click()
+      await forward.getByRole("status").filter({ hasText: "Copied" }).waitFor({ state: "attached" })
+      assert.equal(await page.evaluate(() => window.legacyCopied), true)
     } finally { await close() }
   })
 
@@ -652,7 +666,7 @@ describe("a listener on several networks", () => {
       await trigger.click()
       await menu.locator("[cmdk-input]").fill("camera")
       await menu.getByRole("option", { name: /Hall camera/ }).click()
-      assert.deepEqual(await chips(dialog).allInnerTexts(), ["192.168.1.0/25", "192.168.1.98", "192.168.1.99", "192.168.20.8"])
+      assert.deepEqual((await chips(dialog).allInnerTexts()).map((s) => s.replace(/\s+/g, " ")), ["192.168.1.0/25", "192.168.1.98", "192.168.1.99", "Hall camera 192.168.20.8"])
       await page.keyboard.press("Escape")
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
@@ -727,7 +741,7 @@ describe("a listener on several networks", () => {
       const dialog = await settingsOf(page, "Desk")
       await chips(dialog).first().getByRole("button").click()
       await addAllow(page, dialog, "192.168.1.14")
-      assert.deepEqual(await chips(dialog).allInnerTexts(), ["192.168.1.14", "192.168.1.20"])
+      assert.deepEqual((await chips(dialog).allInnerTexts()).map((s) => s.replace(/\s+/g, " ")), ["MacBook Pro 192.168.1.14", "NAS 192.168.1.20"])
       assert.ok(await dialog.getByRole("button", { name: "Save", exact: true }).isDisabled())
     } finally { await close() }
   })
@@ -760,13 +774,13 @@ describe("a listener on several networks", () => {
       await pasteAllow(page, "192.168.1.14, 10.0.0.2/24\nbad 192.168.1.14/32")
       assert.equal(await input.inputValue(), "10.0.0.2/24, bad")
       await menu.getByRole("alert").filter({ hasText: /Add CIDRs with host bits.*valid IPv4/ }).waitFor()
-      assert.deepEqual(await chips(dialog).allInnerTexts(), ["192.168.1.14"])
+      assert.deepEqual((await chips(dialog).allInnerTexts()).map((s) => s.replace(/\s+/g, " ")), ["MacBook Pro 192.168.1.14"])
       await input.fill("192.168.1.14/32")
       assert.ok(await menu.getByRole("option", { name: "Already allowed" }).isDisabled())
       await input.fill("10.0.0.2/24")
       await menu.getByRole("option", { name: "Add 10.0.0.0/24" }).click()
       await page.keyboard.press("Escape")
-      assert.deepEqual(await chips(dialog).allInnerTexts(), ["10.0.0.0/24", "192.168.1.14"])
+      assert.deepEqual((await chips(dialog).allInnerTexts()).map((s) => s.replace(/\s+/g, " ")), ["10.0.0.0/24", "MacBook Pro 192.168.1.14"])
       await chips(dialog).first().getByRole("button").press("Enter")
       const remove = chips(dialog).getByRole("button")
       assert.ok(await remove.evaluate((el) => document.activeElement === el))
@@ -870,7 +884,7 @@ describe("a listener on several networks", () => {
     seedSlots(stored("socks", "Laptop proxy", { ...PROXY, username: "", interfaces: ["br0", "br20"] }), stored("nas", "NAS SSH", { ...FORWARD, interfaces: ["br0", "br20", "br30"] }))
     const { page, close } = await open("")
     try {
-      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied = text } } }))
+      await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.copied = text } } }))
       const proxy = tile(page, "Laptop proxy")
       const network = proxy.locator("[data-slot=listener-network]")
       assert.equal(await words(network), "Default, IoT")

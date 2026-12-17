@@ -1,5 +1,6 @@
 /* The fields and action row shared by Add connection's dialogs, and the LAN fields a listener and Network routing share. */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react"
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
+import { useQuery } from "@tanstack/react-query"
 import { InfoIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandEmpty, CommandGroup } from "@/components/ui/command"
@@ -230,15 +231,34 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
   const { open, setOpen, busy } = usePicker()
   const { value, trouble, onChange } = draft
   const lookup = trouble !== "noKey" && trouble !== "keyRefused" && networks.length > 0
+  const cached = useQuery({ ...unifiClientsRead, enabled: false })
+  const names = useMemo(() => {
+    const byCidr = new Map<string, string>()
+    for (const c of cached.data?.clients ?? []) {
+      if (c.fixedIP && c.name) byCidr.set(`${c.ip}/32`, c.name)
+    }
+    return byCidr
+  }, [cached.data])
   return (
     <>
       <ChipBox slot="allow-box" scroll field={field} locked={busy} open={open} onOpenChange={setOpen}
         empty={empty} label={t("allow.label")} add={t("allow.add")}>
-        {value.map((cidr) => (
-          <Chip key={cidr} manual label={allowLabel(cidr)} locked={busy} onRemove={() => onChange(value.filter((entry) => entry !== cidr))}>
-            <span className="truncate font-mono tracking-tight">{allowLabel(cidr)}</span>
-          </Chip>
-        ))}
+        {value.map((cidr) => {
+          const address = allowLabel(cidr)
+          const name = names.get(cidr)
+          return (
+            <Chip key={cidr} manual label={name ? `${name} · ${address}` : address} locked={busy} onRemove={() => onChange(value.filter((entry) => entry !== cidr))}>
+              {name ? (
+                <span className="flex min-w-0 items-baseline gap-1.5" title={`${name} · ${address}`}>
+                  <bdi className="truncate">{name}</bdi>
+                  <span className="text-muted-foreground shrink-0 font-mono tracking-tight">{address}</span>
+                </span>
+              ) : (
+                <span className="truncate font-mono tracking-tight">{address}</span>
+              )}
+            </Chip>
+          )
+        })}
       </ChipBox>
       <PickerContent floor="20rem" focusSearch={!lookup} onCloseAutoFocus={() => {
         // The first chip replaces the empty trigger. Keep the new + tooltip closed over Save on return.
@@ -252,7 +272,7 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
 }
 
 function AllowList({ networks, lookup, value, capacity, trouble, onChange }: AllowDraft & { networks: IPv4Prefix[]; lookup: boolean }) {
-  const read = useRead({ ...unifiClientsRead, enabled: lookup })
+  const read = useRead({ ...unifiClientsRead, enabled: lookup, staleTime: 0, refetchOnMount: "always" })
   const { search, setSearch, setHighlighted, highlighted, busy } = usePicker()
   const [refused, setRefused] = useState<string | null>(null)
   const failed = lookup && failureOf(read)
