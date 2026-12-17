@@ -40,9 +40,67 @@ async function addCreated(page) {
 }
 
 /** The board's boxes: its tiles, never a group inside one, as a tile's Exit and its timer. */
-const boxes = (page) => board(page).locator("ul > li > [role=group]")
+const boxes = (page) => board(page).locator(":scope > li > [role=group]")
 
 describe("the board", () => {
+  test("kind filters include UniFi clients, preserve an unfinished rename and clear when the last matching tile goes", async () => {
+    seedDemo(daemon)
+    const { page, close } = await open("")
+    try {
+      await page.getByRole("button", { name: "All 11", pressed: true }).waitFor()
+      const proxy = tile(page, "Laptop proxy")
+      await proxy.getByRole("img", { name: "Proxy", exact: true }).hover()
+      await page.locator("[role=tooltip]").getByText("Proxy", { exact: true }).waitFor()
+      await proxy.getByRole("button", { name: "Rename Laptop proxy" }).click()
+      await proxy.getByRole("textbox").fill("New name")
+      await page.getByRole("button", { name: "VPN Clients 7" }).click()
+      assert.equal(await board(page).getByRole("listitem").count(), 7)
+      await tile(page, "Office WireGuard").waitFor()
+      await page.getByRole("button", { name: "Proxies 1" }).click()
+      assert.equal(await proxy.getByRole("textbox").inputValue(), "New name")
+      await proxy.getByRole("textbox").press("Escape")
+      await proxy.getByRole("button", { name: "Delete Laptop proxy" }).click()
+      await asking(page).getByRole("button", { name: "Delete", exact: true }).click()
+      await page.getByRole("button", { name: "All 10", pressed: true }).waitFor()
+      assert.equal(await board(page).getByRole("listitem").count(), 10)
+      assert.equal(await page.getByRole("button", { name: /^Proxies/ }).count(), 0)
+    } finally { await close() }
+  })
+
+  test("all five kind filters, Add and inline rename fit narrow phones in both languages", async () => {
+    seedDemo(daemon)
+    for (const locale of ["en-US", "ru-RU"]) {
+      const { page, close } = await open("", { locale, width: 320, height: 844, touch: true })
+      try {
+        const add = page.locator("[data-slot=add-connection]")
+        await add.waitFor()
+        await page.evaluate(() => document.fonts.ready)
+        const controls = page.locator("main button[aria-pressed], [data-slot=add-connection]")
+        assert.equal(await controls.count(), 7)
+        const header = page.locator('[data-tile=socks] [data-slot=tile-header]')
+        for (const [width, scale] of [[320, 100], [360, 100], [320, 150]]) {
+          await page.setViewportSize({ width, height: 844 })
+          await page.evaluate((scale) => { document.documentElement.style.fontSize = `${scale}%` }, scale)
+          await until(() => page.evaluate(() => document.getAnimations().every((a) => !(a instanceof CSSTransition) || a.playState !== "running")), "controls settle")
+          const fits = await controls.evaluateAll((buttons) => buttons.every((button) => {
+            const { left, right } = button.getBoundingClientRect()
+            return left >= 0 && right <= innerWidth && button.scrollWidth <= button.clientWidth + 1
+          }))
+          assert.ok(fits, `${locale} at ${width}px and ${scale}%`)
+          await header.locator("[data-slot=name-edit] button").tap()
+          await header.getByRole("textbox").fill("Very long connection name ".repeat(3))
+          assert.equal(await header.locator("[data-slot=listener-settings]").isVisible(), false)
+          assert.ok(await header.evaluate((el) => {
+            const buttons = el.querySelectorAll("[data-slot=name-edit-row] button")
+            return buttons.length === 2 && [...buttons].every((b) => b.getBoundingClientRect().right <= el.getBoundingClientRect().right)
+              && el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth
+          }))
+          await header.getByRole("textbox").press("Escape")
+        }
+      } finally { await close() }
+    }
+  })
+
   test("17. a tile per VPN Client: foreign ones first, read-only with real names, then our slots oldest first", async () => {
     const second = { ...slotView("a-later", 1, { name: "Second", exit: { kind: "group", group: "all-aurora" } }), createdAt: new Date(Date.now() + 60_000).toISOString() }
     second.unifi = { ...second.unifi, interface: "pxa2" }
@@ -51,6 +109,7 @@ describe("the board", () => {
     try {
       await board(page).getByText("Office WireGuard").waitFor()
       assert.equal(await boxes(page).count(), 3)
+      assert.equal(await page.getByRole("button", { name: "All 3", exact: true }).count(), 0, "one kind needs no filters")
       const words = await boxes(page).allInnerTexts()
       assert.match(words[0], /^Office WireGuard/)
       assert.match(words[0], /Managed in UniFi/)
@@ -2608,7 +2667,7 @@ describe("a routed tile's routes on the board", () => {
         }
         if (id === "no-api-key") {
           assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0)
-          assert.equal(await board(page).locator("[data-slot=category-panel]").first().getAttribute("data-kind"), "smartDns")
+          assert.equal(await boxes(page).first().getAttribute("data-ingress"), "smartDns")
           assert.equal(await page.locator("[data-ingress=vpnClient]").count(), 0)
           await tile(page, "NAS SSH").waitFor()
           await tile(page, "Home LAN").locator("[data-slot=smartdns-settings]").click()

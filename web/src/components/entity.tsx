@@ -15,7 +15,7 @@ import { LinkWords, TextLink } from "@/components/card"
 import { DotMark, Quiet } from "@/components/status"
 import type { ListKind, RefKind } from "@/lib/lists"
 import { t } from "@/lib/i18n"
-import { exitAt, GATEWAY_ID, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type PoolKind, type Use } from "@/lib/slots"
+import { exitAt, GATEWAY_ID, revealing, routeAt, ruleAt, ruleWordsOf, usageWords, type CarryGroup, type ConnectionKind, type PoolKind, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
@@ -32,6 +32,15 @@ const ICON = {
 } as const satisfies Record<PoolKind | "dashboard" | "route" | "rulesets" | "list" | "feed" | "tag" | "profile" | "vpnClient" | "gateway" | "proxy" | "forward" | "smartDns", LucideIcon>
 
 type EntityKind = keyof typeof ICON
+
+/** Tinted icon badge classes per connection kind, shared by Dashboard tiles and connection dialog headers. */
+export const CONNECTION_BADGE: Record<ConnectionKind, string> = {
+  gateway: "bg-kind-gateway/15 text-kind-gateway",
+  smartDns: "bg-kind-smartdns/15 text-kind-smartdns",
+  vpnClient: "bg-kind-vpn/15 text-kind-vpn",
+  proxy: "bg-kind-proxy/15 text-kind-proxy",
+  forward: "bg-kind-forward/15 text-kind-forward",
+}
 
 /** The surface behind a badged icon, so its corner status dot's cutout ring matches the background in both themes. */
 export type BadgeSurface = "page" | "sidebar" | "popover" | "card"

@@ -773,7 +773,7 @@ export const en = {
   "traffic.close.nothing": "No active connections to close",
   "traffic.close.udpReset": "UDP reset",
   "connections.title": "Connections",
-  "connections.gateway": "Gateway",
+  "connections.allKinds": "All",
   "connections.vpnClients": "VPN Clients",
   "connections.all": "All connections",
   "connections.proxies": "Proxies",

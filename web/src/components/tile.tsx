@@ -1,14 +1,17 @@
 /* The Dashboard's tile primitives, which every tile on its Connections board shares: a VPN Client's, the Gateway services exit's, a
  * LAN listener's, one UniFi manages, and the new connection's card.
  *
- * Slots: `TileHeader` [dot · mark · name · icons] over the tile's body; `TileDot` the slot's status dot; `TILE_TOOLS` the icons.
- * Variant predicate: a header's band says what the tile is: plain, failed, quiet (UniFi's), hatched (the gateway's) or warn.
+ * Slots: `TileHeader` [kind · dot · name · icons] over the tile's body; `TileDot` the slot's status dot; `TILE_TOOLS` the icons.
+ * Variant predicate: a plain header takes the connection's tint. Failures and warnings override it. UniFi's own clients stay quiet.
  * Worst-case fit: the header is 36px tall as a field's line is, its name cut inside it; the grid takes as many 17rem columns as fit. */
 import type { KeyboardEvent, ReactNode } from "react"
 import { BanIcon, CircleHelpIcon, GlobeIcon, PauseIcon, UnplugIcon } from "lucide-react"
+import { Tip } from "@/components/card"
+import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
 import { DotMark } from "@/components/status"
+import { t } from "@/lib/i18n"
 import type { ServerView, SlotView } from "@/lib/schema"
-import { slotDot } from "@/lib/slots"
+import { slotDot, type ConnectionKind } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Negative vertical margin keeps its
@@ -18,13 +21,18 @@ export const TILE_ICON = "text-muted-foreground hover:text-foreground shrink-0 -
  * quarter rem past each side (`Button`'s icon sizes), so they stand two of those apart: neighbours' hit areas meet, never overlap. */
 export const TILE_TOOLS = "ml-auto flex shrink-0 items-center gap-2 group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden"
 
-/** A tile's header band, by what the tile is: a slot's, a failed one's, one UniFi manages, or the Gateway services exit's, hatched
- * (index.css's `hatch`), and amber while it wants the owner's eye. */
+const KIND_BAND: Record<ConnectionKind, string> = {
+  smartDns: "bg-kind-smartdns/[0.08] border-b-kind-smartdns/20 dark:bg-kind-smartdns/10 dark:border-b-kind-smartdns/20",
+  vpnClient: "bg-kind-vpn/[0.08] border-b-kind-vpn/20 dark:bg-kind-vpn/10 dark:border-b-kind-vpn/20",
+  proxy: "bg-kind-proxy/[0.08] border-b-kind-proxy/20 dark:bg-kind-proxy/10 dark:border-b-kind-proxy/20",
+  forward: "bg-kind-forward/[0.08] border-b-kind-forward/20 dark:bg-kind-forward/10 dark:border-b-kind-forward/20",
+  gateway: "bg-kind-gateway/[0.08] border-b-kind-gateway/20 dark:bg-kind-gateway/10 dark:border-b-kind-gateway/20",
+}
+
 const BAND = {
   plain: "bg-muted/40 dark:bg-muted/30 border-border",
   failed: "bg-destructive/[0.09] dark:bg-destructive/[0.18] border-destructive/25",
   quiet: "bg-transparent border-border/70",
-  hatched: "bg-muted/65 dark:bg-muted/50 hatch border-border",
   warn: "bg-warning/[0.10] dark:bg-warning/[0.15] hatch-warn border-warning/30",
 } as const
 
@@ -37,13 +45,32 @@ export const TILE_FRAME = "@container/tile min-w-0 scroll-mt-4 outline-none focu
 export const TILE_WARN = "ring-warning/45"
 export const TILE_FAILED = "ring-destructive/45 bg-destructive/[0.05] dark:bg-destructive/[0.14]"
 
-/** A tile's header band: its dot, its name and its icons on a tinted strip over the body, 36px tall as a field's line is. */
-export function TileHeader({ band, className, children }: { band: keyof typeof BAND; className?: string; children: ReactNode }) {
-  return <div data-slot="tile-header" className={cn("flex min-h-9 items-center gap-2 border-b px-3 py-1.5", BAND[band], className)}>{children}</div>
+/** Keep the kind and status on the name's line even when a refused name has a message underneath. */
+export function TileHeader({ kind, band, className, children }: { kind?: ConnectionKind; band: keyof typeof BAND; className?: string; children: ReactNode }) {
+  const tint = kind && band === "plain" ? KIND_BAND[kind] : BAND[band]
+  const label = kind && t(kind === "gateway" ? "gateway.title" : `connections.${kind}`)
+  return (
+    <div data-slot="tile-header" className={cn("group/tile-header flex min-h-9 items-center gap-2 border-b px-3 py-1.5", tint, className)}>
+      {kind && label && (
+        <DotPlace>
+          <Tip lines={[{ words: label }]}>
+            <span role="img" aria-label={label} className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-[5px]", CONNECTION_BADGE[kind])}>
+              <EntityIcon kind={kind} className="size-3.5" />
+            </span>
+          </Tip>
+        </DotPlace>
+      )}
+      {children}
+    </div>
+  )
 }
 
-/** A header's leading place for the dot, on the name's line. */
-export const DotPlace = ({ children }: { children: ReactNode }) => <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7">{children}</span>
+/** On narrow tiles the editor needs the space normally taken by the kind badge and status dot. */
+export const DotPlace = ({ children }: { children: ReactNode }) => (
+  <span className="flex h-6 shrink-0 items-center pointer-coarse:h-7 @max-[17.5rem]/tile:group-has-[[data-slot=name-edit][data-editing]]/tile-header:hidden">
+    {children}
+  </span>
+)
 
 /** Ratings and outages keep their colours. Neutral states use distinct shapes even without the tooltip. */
 export function TileDot({ slot, servers, connecting = false }: { slot: SlotView; servers: Map<ServerView["id"], ServerView>; connecting?: boolean }) {
@@ -79,6 +106,6 @@ export const heldEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repe
 
 /** A board's grid: as many columns as fit a tile 17rem wide, so a server's name, its ping and the chevron end uncut: three at 1280px,
  * one on a phone. */
-export const BOARD_GRID = "grid items-start grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2"
-/** A tile's item in the board's list: fill the column without stretching to match a taller neighbour. */
+export const BOARD_GRID = "grid grid-cols-[repeat(auto-fill,minmax(min(17rem,100%),1fr))] gap-2"
+/** Each tile fills its track and matches the tallest tile in its row. */
 export const BOARD_ITEM = "flex min-w-0 *:min-w-0 *:flex-1"

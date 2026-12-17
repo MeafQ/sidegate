@@ -1,6 +1,6 @@
 /* A LAN listener, a proxy or a forward, as its tile on the Dashboard.
  *
- * Slots: [dot · name · Settings · Delete] over [address:port · → target 0..1][networks · protocol 0..1][its trouble 0..1][Exit][state].
+ * Slots: [kind · dot · name · Settings · Delete] over [address:port · → target 0..1][networks · protocol 0..1][its trouble 0..1][Exit][state].
  * Variant predicate: at one address the address is its own Copy; at more the port opens them all, each with a Copy of its own. Red while
  * it listens nowhere, whatever its Exit says; amber while it fails on some of its networks, its trouble then opening the settings.
  * Worst-case fit: `useAddressFit` and the container steps below, down to a 13rem tile. */
@@ -133,9 +133,9 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
   const open = () => { if (write.out === null) onSettings() }
   return (
     <Card size="sm" data-failed={failed || undefined} data-warns={warn || undefined} data-tile={slot.id} data-ingress={ingress.kind} data-fault={fault ?? undefined} tabIndex={down ? -1 : undefined}
-      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && TILE_WARN)} role="group" aria-label={slot.name} aria-description={ingress.kind === "proxy" ? t("connections.proxy") : t("connections.forward")}
+      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && TILE_WARN)} role="group" aria-label={slot.name}
       data-control={actions.slot(slot.id).control}>
-      <TileHeader band={failed ? "failed" : warn ? "warn" : "plain"} className="group/tile-header items-start @max-[13rem]/tile:flex-wrap">
+      <TileHeader kind={ingress.kind} band={failed ? "failed" : warn ? "warn" : "plain"} className="items-start @max-[13rem]/tile:flex-wrap">
         <DotPlace>{fault ? <DotMark look={toneDot("bad", listenerFaultWords(fault))} /> : warn && trouble ? <DotMark look={toneDot("warn", trouble)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
         <NameEdit as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />

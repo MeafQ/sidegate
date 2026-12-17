@@ -774,7 +774,7 @@ export const ru = {
   "traffic.close.nothing": "Нет активных соединений для закрытия",
   "traffic.close.udpReset": "UDP сброшен",
   "connections.title": "Подключения",
-  "connections.gateway": "Шлюз",
+  "connections.allKinds": "Все",
   "connections.vpnClients": "VPN-клиенты",
   "connections.all": "Все подключения",
   "connections.proxies": "Прокси",

@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { parseEntry } from "../../shared/route-entry.ts"
 import { BR0, server, slotView, source } from "./fake-daemon.mjs"
-import { board, chooseConnection, connectionKind, creates, daemon, addConnection, open, opened, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
+import { chooseConnection, connectionKind, creates, daemon, addConnection, open, opened, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -131,7 +131,7 @@ describe("Network routing", () => {
       assert.deepEqual(JSON.parse(creates()[0].body), { name: "Guests", exit: on("mixed"), ingress: { kind: "smartDns", interfaces: ["br10"], allow: ["10.0.10.7/32"] } })
 
       const made = tile(page, "Guests")
-      await board(page).getByRole("heading", { name: "Networks", exact: true }).waitFor()
+      await page.getByRole("button", { name: "Networks 1", exact: true }).waitFor()
       assert.equal(await words(made.locator("[data-slot=smartdns-bridge]")), "IoT · br10")
       assert.equal(await made.locator("[data-slot=smartdns-bridge]").getAttribute("title"), "IoT · br10 · 10.0.10.1")
       assert.equal(await words(made.locator("[data-slot=smartdns-limits]")), "1 allowed")
@@ -574,7 +574,8 @@ describe("Network routing", () => {
     seedOne({ exit: on("ranges") })
     const { page, close } = await open("", { locale: "ru-RU" })
     try {
-      await page.getByRole("heading", { name: "Сети", exact: true }).waitFor()
+      await page.getByRole("button", { name: "Сети 1", exact: true }).waitFor()
+      await page.getByRole("img", { name: "Сеть", exact: true }).waitFor()
       await page.locator("[data-slot=smartdns-settings]").click()
       const dialog = page.getByRole("dialog")
       await dialog.getByText("IP-правила действуют только для IPv4. IPv6 идёт напрямую.", { exact: true }).waitFor()

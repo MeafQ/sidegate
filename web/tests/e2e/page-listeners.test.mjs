@@ -41,7 +41,7 @@ const edits = (id) => requests("PUT", `api/slots/${id}`)
 const creates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(`${BASE}api/slots/`) && r.ifNoneMatch === "*")
 
 describe("LAN listeners", () => {
-  test("small categories share a row and align panel and tile heights", async () => {
+  test("a single row aligns tiles across connection kinds", async () => {
     seedListeners()
     const { page, close } = await open("")
     try {
@@ -55,7 +55,7 @@ describe("LAN listeners", () => {
       assert.equal(a.y, b.y)
       assert.equal(b.y, forward.y)
       assert.ok(a.x < b.x && b.x < forward.x)
-      assert.equal(await board(page).getByRole("list").count(), 3, "no empty gateway category")
+      assert.equal(await board(page).locator(":scope > li").count(), 3, "one flat list")
       for (const box of [proxy, tile(page, "NAS SSH")]) {
         const address = await box.locator("[data-slot=listener-endpoint]").boundingBox()
         const exit = await box.getByRole("combobox").boundingBox()
@@ -66,7 +66,7 @@ describe("LAN listeners", () => {
     } finally { await close() }
   })
 
-  test("Gateway leads and shares a row with two VPN Clients or, when those don't fit, the two LAN categories", async () => {
+  test("the board fills equal-width tracks in Add menu order at every width", async () => {
     seedListeners()
     const exit = { kind: "direct" }
     daemon.setGateway({ row: gatewayRow(1, exit, undefined, { name: "UniFi OS" }) })
@@ -76,12 +76,10 @@ describe("LAN listeners", () => {
     daemon.set({ slots })
     const { page, close } = await openPage("", { width: 1280 })
     try {
-      const gateway = board(page).getByRole("list", { name: "Gateway", exact: true })
-      await gateway.getByRole("group", { name: "UniFi OS" }).waitFor()
-      assert.equal(await gateway.getByRole("listitem").count(), 1)
-      const clients = board(page).getByRole("list", { name: "VPN Clients", exact: true })
-      assert.equal(await clients.getByRole("listitem").count(), 2)
-      const rows = () => board(page).locator("ul > li > [role=group]").evaluateAll((tiles) => {
+      await tile(page, "UniFi OS").waitFor()
+      await page.getByRole("button", { name: "UniFi OS", exact: true }).waitFor()
+      await page.getByRole("button", { name: "VPN Clients 2", exact: true }).waitFor()
+      const rows = () => board(page).locator(":scope > li > [role=group]").evaluateAll((tiles) => {
         const lines = new Map()
         for (const tile of tiles) {
           const { top, left, width } = tile.getBoundingClientRect()
@@ -101,20 +99,20 @@ describe("LAN listeners", () => {
           }
         }
       }
-      const top = ["UniFi OS", "EU", "TV"]
-      const lan = ["Laptop proxy", "NAS SSH"]
-      await check(1280, [top, lan])
-      await check(960, [["UniFi OS"], ["EU", "TV"], lan])
-      await check(390, [...top, ...lan].map((name) => [name]))
-      await check(1280, [top, lan])
+      const first = ["EU", "TV", "Laptop proxy"]
+      const last = ["NAS SSH", "UniFi OS"]
+      await check(1280, [first, last])
+      await check(960, [["EU", "TV"], ["Laptop proxy", "NAS SSH"], ["UniFi OS"]])
+      await check(390, [...first, ...last].map((name) => [name]))
+      await check(1280, [first, last])
       slots.delete("tv")
       await page.reload()
-      await check(1280, [["UniFi OS", "EU"], lan])
-      await check(1440, [["UniFi OS", "EU", ...lan]])
+      await check(1280, [["EU", "Laptop proxy", "NAS SSH"], ["UniFi OS"]])
+      await check(1440, [["EU", "Laptop proxy", ...last]])
       slots.set("tv", tv)
       slots.set("work", slotView("work", 1, { name: "Work", exit }))
       await page.reload()
-      await check(1280, [["UniFi OS", ...lan], ["EU", "TV", "Work"]])
+      await check(1280, [["EU", "TV", "Work"], ["Laptop proxy", ...last]])
     } finally { await close() }
   })
 
@@ -124,13 +122,8 @@ describe("LAN listeners", () => {
     daemon.changeSlot("socks", { runtime: { ...proxy.runtime, errorCode: "port_busy" } })
     const { page, close } = await openPage("", { width: 390, height: 844, touch: true })
     try {
-      await board(page).getByRole("heading", { name: "Proxies", exact: true }).waitFor()
-      await board(page).getByRole("heading", { name: "Port forwards", exact: true }).waitFor()
-      for (const [category, name] of [["VPN Clients", "EU"], ["Proxies", "Laptop proxy"], ["Port forwards", "NAS SSH"]]) {
-        const list = board(page).getByRole("list", { name: category, exact: true })
-        await list.getByRole("group", { name, exact: true }).waitFor()
-        assert.equal(await list.getByRole("listitem").count(), 1, `${category} counts only its own connections`)
-      }
+      await page.getByRole("button", { name: "Port forwards 1" }).tap()
+      assert.equal(await tile(page, "Laptop proxy").count(), 0)
       const summary = page.locator("[data-slot=offline-summary]")
       assert.match(await summary.innerText(), /1 connection offline/)
       await summary.getByRole("button", { name: "Show Laptop proxy" }).tap()
@@ -152,13 +145,14 @@ describe("LAN listeners", () => {
     seedListeners()
     const { page, close } = await open("")
     try {
-      await board(page).waitFor()
+      await page.getByRole("button", { name: "Proxies 1" }).click()
       await chooseConnection(page, "VPN Client")
       const draft = newSlot(page)
       await draft.getByRole("textbox", { name: "Name" }).fill("Laptop")
       await draft.getByRole("button", { name: "Create" }).click()
       await tile(page, "Laptop").waitFor()
       await tile(page, "NAS SSH").waitFor()
+      await page.getByRole("button", { name: "All 4", pressed: true }).waitFor()
     } finally { await close() }
   })
 
@@ -377,7 +371,7 @@ describe("LAN listeners", () => {
         assert.doesNotMatch(await tile(page, name).innerText(), /VPN Client|wgclt|Unrouted/, `${name} says nothing of UniFi`)
       }
       await tile(page, "EU").waitFor()
-      assert.deepEqual(await board(page).locator("ul > li > [role=group]").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label"))), ["EU", "Laptop proxy", "NAS SSH"], "connections in category order")
+      assert.deepEqual(await board(page).locator(":scope > li > [role=group]").evaluateAll((tiles) => tiles.map((t) => t.getAttribute("aria-label"))), ["EU", "Laptop proxy", "NAS SSH"], "connections in category order")
     } finally {
       await close()
     }

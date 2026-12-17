@@ -1,7 +1,7 @@
 /* The Connections board's stored tiles: a VPN Client's, the Gateway services exit's, and one UniFi manages; and a slot's Delete,
  * which a LAN listener's tile shares.
  *
- * Slots: [dot · (mark) · name · icons] / [Exit][timer] / [last line]. The gateway's header holds its settings and Turn off, apart
+ * Slots: [kind · dot · name · icons] / [Exit][timer] / [last line]. The gateway's header holds its settings and Turn off, apart
  * as `TILE_TOOLS` sets them so a finger's press of one never lands on the other.
  * Variant predicate: a failed slot's tile is red at its edge and ground, as is any the host can't run, whose Exit and settings are held;
  * the gateway's is amber while it fails open or unifi-core waits.
@@ -94,7 +94,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
     <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} data-ingress="vpnClient" tabIndex={down ? -1 : undefined}
       className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED)} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
-      <TileHeader band={failed ? "failed" : "plain"} className="group/tile-header items-start">
+      <TileHeader kind="vpnClient" band={failed ? "failed" : "plain"} className="items-start">
         <DotPlace><TileDot slot={slot} servers={servers} connecting={connecting} /></DotPlace>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
@@ -120,8 +120,8 @@ function GatewayDot({ gateway, servers }: { gateway: GatewayOn; servers: Map<Ser
   return <TileDot slot={gateway} servers={servers} />
 }
 
-/** The Gateway services exit's tile, set apart from the VPN Clients by its hatched band: it takes none of
- * UniFi's spots, so it has no name to change and nothing of UniFi's. Its settings open from its header, and Turn off sits where a
+/** The Gateway services exit takes none of UniFi's spots and has no name to change.
+ * Its settings open from its header, and Turn off sits where a
  * client's Delete does. Its Exit is any but Block, for good or for a while, as a tile's is. Its last line is a client's, unless its
  * Exit is offline, when it says the traffic goes out the WAN, never that it is dropped, or unifi-core waits, with the press that
  * fixes it. Either one turns the tile amber. On a host that can't run it the tile is red and only Turn off is left. */
@@ -137,7 +137,7 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
   return (
     <Card size="sm" data-tile={GATEWAY_ID} data-ingress="gateway" data-failed={unsupported || undefined} data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
       className={cn(TILE_FRAME, TILE_CARD, unsupported && TILE_FAILED, warn && TILE_WARN)}>
-      <TileHeader band={unsupported ? "failed" : warn ? "warn" : "hatched"}>
+      <TileHeader kind="gateway" band={unsupported ? "failed" : warn ? "warn" : "plain"}>
         <DotPlace><GatewayDot gateway={gateway} servers={servers} /></DotPlace>
         <span className="min-w-0 truncate font-medium" title={slot.name}>{slot.name}</span>
         <span className={TILE_TOOLS}>
@@ -164,7 +164,7 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
 export function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
   return (
     <Card size="sm" className={cn("border-border/70 bg-muted/20 dark:bg-muted/15 min-w-0 border ring-0", TILE_CARD)} role="group" aria-label={name}>
-      <TileHeader band="quiet">
+      <TileHeader kind="vpnClient" band="quiet">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className={TILE_TOOLS}>

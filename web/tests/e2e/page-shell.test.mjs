@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
+  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
   refreshButton, requests, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
@@ -1693,7 +1693,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     try {
       const cdp = await context.newCDPSession(page)
       await cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "pointer", value: "coarse" }, { name: "hover", value: "none" }] })
-      await page.getByRole("region", { name: "Connections" }).waitFor()
+      await board(page).waitFor()
       const mainX = () => page.locator("[data-slot=main]").evaluate((el) => Math.round(el.getBoundingClientRect().left))
       assert.equal(await mainX(), 0, "hidden skip link does not push main sideways on coarse pointer")
       const skip = page.getByRole("link", { name: "Skip to content" })

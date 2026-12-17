@@ -1,6 +1,6 @@
 /* Network routing on LAN networks, as its tile on the Dashboard.
  *
- * Slots: [dot · name · Settings · Delete] over [networks][some active · allowed · IPv6 blocked or IPv4 only 0..1][its trouble 0..1][Exit][rules].
+ * Slots: [kind · dot · name · Settings · Delete] over [networks][some active · allowed · IPv6 blocked or IPv4 only 0..1][its trouble 0..1][Exit][rules].
  * Variant predicate: red while the host can't run it, its settings and Exit held, and while it intercepts nowhere, whatever its Exit says; amber while one of its networks fails or something gets
  * past it; else its Exit's dot speaks. Only its gravest trouble stands here, and an amber one opens the settings, which say every one
  * in full.
@@ -47,9 +47,9 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const open = () => { if (write.out === null) onSettings() }
   return (
     <Card size="sm" data-failed={failed || undefined} data-warns={warn || undefined} data-tile={slot.id} data-ingress="smartDns" tabIndex={down ? -1 : undefined}
-      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && TILE_WARN)} role="group" aria-label={slot.name} aria-description={t("connections.smartDns")}
+      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && TILE_WARN)} role="group" aria-label={slot.name}
       data-control={actions.slot(slot.id).control}>
-      <TileHeader band={failed ? "failed" : warn ? "warn" : "plain"} className="group/tile-header items-start @max-[13rem]/tile:flex-wrap">
+      <TileHeader kind={ingress.kind} band={failed ? "failed" : warn ? "warn" : "plain"} className="items-start @max-[13rem]/tile:flex-wrap">
         <DotPlace>{state.tone !== null && slot.status !== "failed" ? <DotMark look={toneDot(state.tone, state.words)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
         <NameEdit as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />

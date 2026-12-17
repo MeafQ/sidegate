@@ -45,8 +45,10 @@ export function siteName(view: Pick<View, "host"> | undefined): string {
 /** The Gateway services exit's id: its slot's in the view, its writes' address, and its tile's on the Dashboard. */
 export const GATEWAY_ID = "gateway" as SlotId
 
+export type ConnectionKind = Ingress["kind"]
+
 /** A slot whose traffic comes in through `kind`. */
-type Through<K extends Ingress["kind"]> = SlotView & { readonly ingress: Extract<Ingress, { kind: K }> }
+type Through<K extends ConnectionKind> = SlotView & { readonly ingress: Extract<Ingress, { kind: K }> }
 /** The Gateway services exit's slot. */
 export const isGateway = (slot: SlotView): slot is Through<"gateway"> => slot.ingress.kind === "gateway"
 /** A slot whose traffic comes in on a LAN listener: a proxy or a forward. */
@@ -438,47 +440,6 @@ export type Box =
 
 /** The board's positions, how many of them are free, how many VPN Clients there are, ours and the rest, and how many past UniFi's limit. */
 export type Board = { boxes: Box[]; free: number; used: number; overflow: number }
-
-type Category = Ingress["kind"]
-const categories: Category[] = ["smartDns", "gateway", "vpnClient", "proxy", "forward"]
-
-/** The categories a tie would rather keep on one row, the most wanted first: any pair of a line will do. */
-const NEIGHBOURS: readonly (readonly [Category, Category])[][] = [[["gateway", "vpnClient"]], [["proxy", "forward"]], [["smartDns", "proxy"], ["smartDns", "forward"]]]
-
-/** Keep each category intact. A long list takes a full row and wraps within it.
- * With only five categories there are at most 52 ways to group them into rows.
- * Fill earlier rows first. On a tie prefer Gateway with VPN Clients, then both
- * listeners together, then Networks beside a listener: that keeps short and
- * tall tiles on their own lines. */
-export function boardRows(columns: number, counts: Record<Category, number>): Category[][] {
-  const blocks = categories.filter((kind) => counts[kind] > 0)
-  const fits = (row: Category[]) => row.reduce((sum, kind) => sum + counts[kind], 0) <= columns
-  const paired = (rows: Category[][], a: Category, b: Category) => rows.some((row) => row.includes(a) && row.includes(b))
-  const better = (rows: Category[][], best: Category[][]) => {
-    if (rows.length !== best.length) return rows.length < best.length
-    for (const kinds of NEIGHBOURS) {
-      const beside = kinds.some(([a, b]) => paired(rows, a, b))
-      if (beside !== kinds.some(([a, b]) => paired(best, a, b))) return beside
-    }
-    return false
-  }
-  let best = blocks.map((kind) => [kind])
-  function place(index: number, rows: Category[][]) {
-    if (rows.length > best.length) return
-    if (index === blocks.length) {
-      if (better(rows, best)) best = rows
-      return
-    }
-    const kind = blocks[index]
-    for (const row of rows) {
-      const joined = [...row, kind]
-      if (fits(joined)) place(index + 1, rows.map((r) => r === row ? joined : r))
-    }
-    place(index + 1, [...rows, [kind]])
-  }
-  place(0, [])
-  return best
-}
 
 const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 

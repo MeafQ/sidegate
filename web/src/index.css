@@ -45,11 +45,6 @@
     --color-kind-forward: var(--kind-forward);
     --color-kind-vpn: var(--kind-vpn);
     --color-kind-smartdns: var(--kind-smartdns);
-    --color-kind-gateway-ink: color-mix(in oklab, var(--kind-gateway) 45%, var(--foreground));
-    --color-kind-proxy-ink: color-mix(in oklab, var(--kind-proxy) 45%, var(--foreground));
-    --color-kind-forward-ink: color-mix(in oklab, var(--kind-forward) 45%, var(--foreground));
-    --color-kind-vpn-ink: color-mix(in oklab, var(--kind-vpn) 45%, var(--foreground));
-    --color-kind-smartdns-ink: color-mix(in oklab, var(--kind-smartdns) 45%, var(--foreground));
     /* Tints the page mixes from its tones, named once: a lit card's wash (5% on a card), a lit chip's or a troubled chip's tint on
        the page (12%, a warning's 14%), and red text strong enough to read 6:1 on its own tint. */
     --color-brand-wash: color-mix(in oklab, var(--brand) 5%, var(--card));
@@ -196,11 +191,6 @@
       inset-inline: 0;
     }
   }
-}
-/* The Gateway services exit's hatch over its tile's header band: thin diagonal lines in a faint ink, amber while it wants the
-   owner's eye, so the gateway's own traffic stands apart from the VPN Clients at a glance. */
-@utility hatch {
-  background-image: repeating-linear-gradient(-45deg, transparent 0 5px, color-mix(in oklab, var(--foreground) 9%, transparent) 5px 7px);
 }
 @utility hatch-warn {
   background-image: repeating-linear-gradient(-45deg, transparent 0 5px, color-mix(in oklab, var(--warning) 14%, transparent) 5px 7px);

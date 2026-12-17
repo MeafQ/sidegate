@@ -9,7 +9,7 @@ import { Chip, ChipBox } from "@/components/chip-box"
 import { ipv4Network, type IPv4Prefix } from "../../shared/ipv4.ts"
 import { Fact, type Lines } from "@/components/card"
 import { DraftActions } from "@/components/commit"
-import { EntityIcon } from "@/components/entity"
+import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
 import { ExitMenu } from "@/components/exit-menu"
 import { NAME_REFUSALS } from "@/components/name-edit"
 import { EXIT_REFUSALS } from "@/components/slot-write"
@@ -20,8 +20,8 @@ import { unifiClientsRead } from "@/lib/queries"
 import { comesBack } from "@/lib/focus"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type Ingress, type ServerView, type SlotView, type View } from "@/lib/schema"
-import { allowBatch, allowChoices, allowLabel, allowLimit, allowNetworks, bridgeChoices, bridgeLabel, isNameTaken, MAX_BRIDGES, networksLabel, sortedAllow, type LanBridge } from "@/lib/slots"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type ServerView, type SlotView, type View } from "@/lib/schema"
+import { allowBatch, allowChoices, allowLabel, allowLimit, allowNetworks, bridgeChoices, bridgeLabel, isNameTaken, MAX_BRIDGES, networksLabel, sortedAllow, type ConnectionKind, type LanBridge } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import type { ReadData } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -75,17 +75,8 @@ export function useCloseOnSave(landings: number, form: { dirty: boolean; discard
   }, [landings, form, onClose])
 }
 
-/** Tinted icon badge classes per connection kind, shared by Dashboard panels and connection dialog headers. */
-export const CONNECTION_BADGE: Record<Ingress["kind"], string> = {
-  gateway: "bg-kind-gateway/15 text-kind-gateway",
-  smartDns: "bg-kind-smartdns/15 text-kind-smartdns",
-  vpnClient: "bg-kind-vpn/15 text-kind-vpn",
-  proxy: "bg-kind-proxy/15 text-kind-proxy",
-  forward: "bg-kind-forward/15 text-kind-forward",
-}
-
 /** Tinted 32px icon tile for a connection dialog's header, matching AlertDialog's DialogMedia. */
-export function ConnectionMedia({ kind }: { kind: Ingress["kind"] }) {
+export function ConnectionMedia({ kind }: { kind: ConnectionKind }) {
   return (
     <span data-slot="dialog-media" data-kind={kind} className={cn("inline-flex size-8 shrink-0 items-center justify-center rounded-lg *:[svg:not([class*='size-'])]:size-4", CONNECTION_BADGE[kind])}>
       <EntityIcon kind={kind} />

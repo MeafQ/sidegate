@@ -79,7 +79,7 @@ export const fading = (page) => page.locator('[data-slot=popover-content][data-s
 export const opened = (page) => page.locator('[data-slot=popover-content][data-state="open"]').filter({ has: page.locator("[cmdk-list]") })
 export const toast = (page, text) => page.locator("[data-sonner-toast]").filter({ hasText: text })
 export const requests = (method, path) => daemon.log().filter((r) => r.method === method && r.path === BASE + path)
-export const board = (page) => page.getByRole("region", { name: "Connections", exact: true })
+export const board = (page) => page.getByRole("list", { name: "Connections", exact: true })
 export const tile = (page, name) => board(page).getByRole("group", { name, exact: true })
 export const addConnection = (page) => page.getByRole("button", { name: "Add connection", exact: true })
 export const connectionKind = (page, name) => page.getByRole("menuitem", { name })

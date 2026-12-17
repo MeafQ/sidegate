@@ -5,8 +5,8 @@
  * Variant predicate: `as` is a heading (`h2`) or a tile's label (`span`); `lines` 1 truncates, 2 or 3 cut at a word with the
  * pencil after the last; `trigger` "pencil" draws the pencil alone, for a row whose name has a press of its own; `commit` "inline"
  * has the ✓ and ×, "form" (a new item, whose page has its own Create and Cancel) the × alone while the name is refused. The field is 18rem wide from `@row` of its nearest container, and fills its row below it.
- * Worst-case fit: at rest the name truncates or wraps and the pencil stays beside its last letter; the field holds 8rem whatever
- * its holder (a phone, a docked pane, a tile), takes 16px text under a finger so Safari doesn't zoom, and its ✓ and × reach
+ * Worst-case fit: at rest the name truncates or wraps and the pencil stays beside its last letter. The field holds 8rem unless
+ * a narrow tile needs room for its buttons, takes 16px text under a finger so Safari doesn't zoom, and its ✓ and × reach
  * 44px apart from each other. Opening the field moves nothing: it is as tall as the name's line. */
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref, type RefObject } from "react"
 import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
@@ -36,7 +36,7 @@ const ROOT: Record<Size, string> = { h2: "text-sm pointer-coarse:text-base font-
 const LINE: Record<Size, string> = { h2: "min-h-7", span: "min-h-6 pointer-coarse:min-h-7" }
 const FIELD: Record<Size, string> = {
   h2: "h-7 font-semibold text-sm pointer-coarse:text-base",
-  span: "h-6 pointer-coarse:h-7 font-medium",
+  span: "h-6 pointer-coarse:h-7 font-medium @max-[17.5rem]/tile:min-w-0",
 }
 /** The name's button: the muted ground under the pointer past its words' inset, as a ghost button's, and a control's focus ring. While
  * another write is out it dims as a disabled button does, and while its own rename is out it spins. */

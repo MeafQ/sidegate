@@ -5,7 +5,7 @@ import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
 import { allowBatch, allowChoices, allowLimit, allowNetworks, appWords, losesGatewayServer, failsOpen, allowLabel, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, sortedAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
-import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT: SlotView = { ...sample<SlotView>("SlotView.serving"), ingress: { kind: "vpnClient" } }
@@ -16,28 +16,6 @@ const HOST: HostView = { hostname: "gateway", available: GATEWAY_VIEW.available,
 const gatewaySlotOf = ({ enabled: _on, scope, available: _apps, osStatus: _os, runtime, ...rest }: typeof GATEWAY_VIEW): SlotView =>
   ({ ...rest, name: "Gateway services", runtime: { ...runtime, networkId: null, networkEstablished: true }, ingress: { kind: "gateway", scope } })
 const GATEWAY_SLOT = gatewaySlotOf(GATEWAY_VIEW)
-
-test("whole categories share rows, preferring the gateway beside VPN clients when space allows", () => {
-  const rows = (columns: number, gateway: number, vpnClient: number, proxy: number, forward: number, smartDns = 0) =>
-    boardRows(columns, { gateway, vpnClient, proxy, forward, smartDns })
-  const pairs = [["gateway", "vpnClient"], ["proxy", "forward"]]
-  assert.deepEqual(rows(3, 1, 1, 1, 1), pairs)
-  assert.deepEqual(rows(3, 1, 2, 1, 1), pairs)
-  assert.deepEqual(rows(3, 1, 10, 1, 1), [["gateway", "proxy", "forward"], ["vpnClient"]])
-  assert.deepEqual(rows(3, 1, 1, 2, 2), [["gateway", "proxy"], ["vpnClient", "forward"]])
-  assert.deepEqual(rows(3, 0, 2, 2, 1), [["vpnClient"], ["proxy", "forward"]])
-  assert.deepEqual(rows(4, 1, 1, 1, 1), [["gateway", "vpnClient", "proxy", "forward"]])
-  assert.deepEqual(rows(4, 1, 3, 2, 2), pairs)
-  assert.deepEqual(rows(2, 1, 1, 1, 1), pairs)
-  assert.deepEqual(rows(1, 1, 2, 2, 1), [["gateway"], ["vpnClient"], ["proxy"], ["forward"]])
-  assert.deepEqual(rows(3, 0, 0, 2, 1), [["proxy", "forward"]])
-  assert.deepEqual(rows(4, 0, 0, 0, 0), [])
-  assert.deepEqual(rows(3, 1, 1, 1, 1, 1), [["smartDns", "proxy", "forward"], ["gateway", "vpnClient"]])
-  assert.deepEqual(rows(1, 1, 1, 1, 1, 1), [["smartDns"], ["gateway"], ["vpnClient"], ["proxy"], ["forward"]])
-  assert.deepEqual(rows(3, 0, 2, 0, 0, 2), [["smartDns"], ["vpnClient"]])
-  assert.deepEqual(rows(2, 0, 2, 1, 0, 1), [["smartDns", "proxy"], ["vpnClient"]])
-  assert.deepEqual(rows(1, 0, 0, 0, 0, 2), [["smartDns"]])
-})
 
 test("removing a server or source can empty one rule of the gateway's return route", () => {
   const view = sample<NonNullable<Parameters<typeof losesGatewayServer>[0]>>("View.board")

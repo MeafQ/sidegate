@@ -1,8 +1,9 @@
-// The page end to end against the fake daemon: the Gateway services exit, turned on from the board's Add menu, pinned on the
+// The page end to end against the fake daemon: the Gateway services exit, turned on from the board's Add menu, on the
 // Dashboard apart from the VPN Clients, its Exit any but Block for good or a while, its apps saved from its settings without its
 // Exit, UniFi OS's restart and drop-in on its tile, a delete that repoints it, and Turn off.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { seedDemo } from "./demo-seed.mjs"
 import { gatewayRow, groupView } from "./fake-daemon.mjs"
 import { addConnection, board, connectionKind, daemon, open as openPage, opened, requests, servePage, tile, toast, until } from "./page-harness.mjs"
 
@@ -47,6 +48,20 @@ async function pick(page, value, hold = "Always") {
 }
 
 describe("Gateway services", () => {
+  test("creating UniFi OS from a filtered phone board reveals and focuses its last tile", async () => {
+    seedDemo(daemon, { gateway: false })
+    const { page, close } = await openPage("", { width: 360, height: 800, touch: true })
+    try {
+      await page.getByRole("button", { name: "Proxies 1" }).tap()
+      await addConnection(page).tap()
+      await addGateway(page).tap()
+      await newDialog(page).getByRole("button", { name: "Create", exact: true }).tap()
+      await page.getByRole("button", { name: "All 11", pressed: true }).waitFor()
+      await until(() => gatewayTile(page).evaluate((el) => el === document.activeElement && el.getBoundingClientRect().bottom <= innerHeight),
+        "the gateway is focused and visible")
+    } finally { await close() }
+  })
+
   test("at 150% on a phone the edge of UniFi OS settings opens settings, never Turn off", async () => {
     seedGateway()
     const { page, close } = await openPage("", { width: 390, height: 844, touch: true })
@@ -64,7 +79,7 @@ describe("Gateway services", () => {
     }
   })
 
-  test("at UniFi's limit Add still offers Gateway services, which can be turned on once and is pinned first", async () => {
+  test("at UniFi's limit Add still offers Gateway services, which can be turned on once and follows the VPN Clients", async () => {
     daemon.set({ vpnClients: { known: true, limit: 8, foreign: Array.from({ length: 7 }, (_, i) => ({ id: `n${i}`, name: `Office ${i}`, enabled: true })) } })
     const { page, close } = await open("")
     try {
@@ -93,8 +108,8 @@ describe("Gateway services", () => {
       assert.equal(on.ifNoneMatch, "*")
       assert.deepEqual(JSON.parse(on.body), { enabled: true, exit: AURORA, scope: { ...NONE, protect: true } })
 
-      const tiles = board(page).locator("ul > li > [role=group]")
-      assert.equal(await tiles.first().getAttribute("aria-label"), TITLE, "pinned first")
+      const tiles = board(page).locator(":scope > li > [role=group]")
+      assert.equal(await tiles.last().getAttribute("aria-label"), TITLE, "last in the Add menu and on the board")
       await newDialog(page).waitFor({ state: "detached" })
       await addConnection(page).click()
       assert.equal(await addGateway(page).isDisabled(), true, "cannot create a second UniFi OS connection")
