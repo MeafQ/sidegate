@@ -86,6 +86,8 @@ Xray's built-in observatory is disabled; the daemon owns all server ranking and 
 - **Shared fate.** Servers share a fate by source, wire signature (`protocol/transport+masks/security`), and host, as well as expired or over-quota subscriptions. When a fate is in doubt or down, outages aren't charged to individual servers, doubted servers rank below clear ones, and down fates probe a small rotating set of canaries instead of hammering every dead member.
 - **Spread selection and fresh moves.** One spread selector picks rivals, watched servers, and fetch exits across distinct sources, wires, and (for UDP) hosts; failure rounds widen across untried corners before declaring a slot dead. Moves go straight to the top server only if it has a fresh clear pass; otherwise a brief election probes the top spread candidates first.
 
+For a timed switch, the gateway stores the return exit and its UTC deadline in `state.db`. The return exit counts as in use. If the deadline passes while `sidegated` is down, it restores the exit before publishing its first view.
+
 ## Authentication and security
 
 sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are admitted. Non-admin users, API keys, and peer tokens receive `403`.
@@ -97,10 +99,6 @@ sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are ad
 - **Fetches through a server.** When direct WAN gets no answer, subscription refreshes, remote rulesets, and release checks retry through up to two working core servers (any HTTP response is final). TLS stays end-to-end, DNS resolves at the exit, and every hop must be public HTTPS — LAN targets and unverified LAN hops are excluded. Exits are picked by the spread selector and written to `exits.json` for the updater.
 
 See [web/API.md](../web/API.md) for the HTTP API contract.
-
-### UniFi OS trial
-
-**Try for 5 min** is a monotonic-clock timed switch on the host slot, separate from the 1/4/24h switches. The gateway owns expiry and reverts automatically unless confirmed via **Keep**, or immediately if `sidegated` restarts. The return exit is tracked as an active reference and falls back to WAN if no usable server remains.
 
 ### Subscription URL replacement
 

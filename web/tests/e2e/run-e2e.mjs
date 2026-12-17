@@ -24,7 +24,7 @@ const SECONDS = {
   "page-exit-menu.test.mjs": 105, "page-group-draft.test.mjs": 95, "e2e.test.mjs": 88, "page-stability.test.mjs": 76,
   "page-route.test.mjs": 68, "page-activity.test.mjs": 61, "page-listeners.test.mjs": 60, "page-lists.test.mjs": 50,
   "page-name-edit.test.mjs": 44, "retry.test.mjs": 37, "page-text-fit.test.mjs": 25, "save.test.mjs": 23,
-  "page-routing.test.mjs": 21, "page-timed-switch.test.mjs": 19, "page-gateway.test.mjs": 18, "page-trial.test.mjs": 18,
+  "page-routing.test.mjs": 21, "page-timed-switch.test.mjs": 19, "page-gateway.test.mjs": 18,
   "page-draft-guards.test.mjs": 16, "page-i18n.test.mjs": 15, "page-pickers.test.mjs": 13, "page-search-field.test.mjs": 10,
   "page-source-replace.test.mjs": 9, "page-group-activity.test.mjs": 7, "store.test.mjs": 4,
 }

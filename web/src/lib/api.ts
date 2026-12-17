@@ -7,7 +7,7 @@ import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
   ChangeEvent, CloseFlowsView, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UniFiClientsView, UpdateView, UsageRef,
-  type UpdatePreferences, type GatewayEdit, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
+  type UpdatePreferences, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
 export * from "@/lib/schema"
@@ -456,8 +456,8 @@ export type SlotWay = (typeof SLOT_WAYS)[number]
 const ITEM_WAYS = ["rename", "save", "repoint", "delete"] as const
 export type ItemWay = (typeof ITEM_WAYS)[number]
 /** The ways into the Gateway services exit's one control: its tile's Exit, a delete dialog's blocker row, turning it on, an app's box,
- * Re-apply, Turn off, and the UniFi OS trial's strip across pages. */
-const GATEWAY_WAYS = ["tile", "repoint", "create", "scope", "reapply", "off", "trial"] as const
+ * Re-apply and Turn off. */
+const GATEWAY_WAYS = ["tile", "repoint", "create", "scope", "reapply", "off"] as const
 export type GatewayWay = (typeof GATEWAY_WAYS)[number]
 /** The ways into one pasted server's write: its editor's Save, and Remove. */
 const SERVER_WAYS = ["save", "remove"] as const
@@ -480,9 +480,9 @@ export const actions = {
   deleteSlot: (id: SlotId): Action<void, unknown, SlotWay> => ({ control: control(`slot:${id}`), ways: SLOT_WAYS, method: "DELETE", path: `api/slots/${id}`, body: none, settles: "state", answer: accepted }),
   newSlot: { client: newSlot("vpnClient"), smartDns: newSlot("smartDns"), proxy: newSlot("proxy"), forward: newSlot("forward") },
   /** The Gateway services exit on, its apps, or off: an Exit sent is its own for good, so an app's box leaves it out and keeps a
-   * timed switch. Its PATCH is one SlotEdit but a rename, or a UniFi OS trial, on the same control. */
+   * timed switch. Its PATCH is a setExit, keep or revertNow on the same control. */
   gateway: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PUT", path: GATEWAY_PATH, creation: gatewayMade, body: whole<GatewayInput>, settles: "state", answer: GatewayView } satisfies Action<GatewayInput, GatewayView, GatewayWay>,
-  gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: GATEWAY_PATH, creation: gatewayMade, body: whole<GatewayEdit>, settles: "state", answer: GatewayView } satisfies Action<GatewayEdit, GatewayView, GatewayWay>,
+  gatewayEdit: { control: control("gateway"), ways: GATEWAY_WAYS, method: "PATCH", path: GATEWAY_PATH, creation: gatewayMade, body: whole<SlotEdit>, settles: "state", answer: GatewayView } satisfies Action<SlotEdit, GatewayView, GatewayWay>,
   enableClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/enable`, body: none, settles: "state", answer: accepted }),
   recreateClient: (id: SlotId): Action<void, unknown> => ({ control: control(`client:${id}`), method: "POST", path: `api/slots/${id}/client/recreate`, body: none, settles: "state", answer: accepted }),
   /** A changed subscription URL can take the full 30 s fetch deadline before the write. */

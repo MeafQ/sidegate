@@ -225,7 +225,7 @@ const NO_RELEASES = { status: 422, kind: "unsupported", reason: "noReleases", me
 const EXIT = { kind: "string", server: "string", group: "string", source: "string", route: "string" }
 const SLOT = { name: "string", exit: EXIT }
 /** As Go's decodeSlotEdit: each arm of a slot's edit by its keys, spelled exactly. */
-const SLOT_EDIT_FIELDS = { tryExit: ["exit", "kind"], rename: ["kind", "name"], setExit: ["duration", "exit", "kind"], keep: ["kind"], revertNow: ["kind"], setIngress: ["ingress", "kind"] }
+const SLOT_EDIT_FIELDS = { rename: ["kind", "name"], setExit: ["duration", "exit", "kind"], keep: ["kind"], revertNow: ["kind"], setIngress: ["ingress", "kind"] }
 const SLOT_EDIT_ARMS = { status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setExit with a duration, a keep, a revertNow or a setIngress." }
 /** Every field an ingress as sent can hold, by its JSON type, as Go's ingressInput decodes it: one off this list, or of another type, is
  * no ingress at all, and a null is a field left out. A port is Go's uint16. */
@@ -924,7 +924,6 @@ const DNS_PROBE_MS = 2 * 60_000
 const DNS_PROBE_LIMIT = 64
 
 /** The Gateway services exit's id, a slot's that no slot may take, and the name its runtime row carries. */
-const TRIAL_CONFLICT = { status: 409, kind: "conflict", reason: "trialConflict", message: "A trial is running: keep it or revert it first." }
 const GATEWAY = "gateway"
 const GATEWAY_NAME = "Gateway services"
 const NO_SCOPE = { protect: false, drive: false, access: false, talk: false, connect: false }
@@ -1651,7 +1650,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       refreshUsedBy()
       return null
     }
-    if (row.revert?.trial && input.exit) return TRIAL_CONFLICT
     /* An Exit named is the exit's for good: it ends a timed switch. A scope alone keeps one. */
     const exit = input.exit ?? row.exit
     const revert = input.exit ? null : row.revert
@@ -2122,30 +2120,21 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (refusal) return fail(refusal)
       /* Its apps change by a PUT: its edit takes a slot's arms but setIngress. */
       if (edit.kind === "setIngress") return fail({ status: 400, kind: "validation", reason: "malformed", message: "A slot's edit is a rename, a setIngress, a setExit with a duration, a keep or a revertNow." })
-      const trial = edit.kind === "tryExit"
-      if ((trial || edit.kind === "setExit") && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
+      if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
       const BLOCKED = { status: 422, kind: "validation", reason: "gatewayBlock", message: "The Gateway services exit can't be Block: choose Direct, or turn it off." }
-      if ((trial || edit.kind === "setExit") && edit.exit.kind === "block") return fail(BLOCKED)
+      if (edit.kind === "setExit" && edit.exit.kind === "block") return fail(BLOCKED)
       const row = s.gateway.row
       if (!row) return fail({ status: 404, kind: "validation", reason: "gatewayOff", message: "The Gateway services exit is off." })
       if (req.headers["if-match"] !== `"${row.version}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: row.version })
       const unsupported = refuseUnsupported("gateway")
       if (unsupported) return fail(unsupported)
       if (edit.kind === "rename") return fail({ status: 422, kind: "validation", reason: "malformed", message: "The Gateway services exit has no name to change." })
-      if (trial && osStatus() !== "active") return fail({ ...TRIAL_CONFLICT, message: "A trial needs UniFi OS running through the Gateway services exit." })
-      if (row.revert?.trial && (trial || edit.kind === "setExit")) return fail(TRIAL_CONFLICT)
-      if (trial && row.revert) return fail({ ...TRIAL_CONFLICT, message: "A timed switch is running: keep it or revert it first." })
-      if (trial && sameExit(edit.exit, row.exit)) return fail({ ...TRIAL_CONFLICT, message: "The Gateway services exit is on that Exit already." })
       const base = row.revert?.exit ?? row.exit
       let { exit, revert } = row
       switch (edit.kind) {
         case "keep": revert = null; break
         case "revertNow": exit = base; revert = null; break
-        case "tryExit":
-          exit = edit.exit
-          revert = { exit: base, at: new Date(clockNow() + 5 * 60_000).toISOString(), trial: true }
-          break
         case "setExit":
           exit = edit.exit
           revert = edit.duration !== "always" && !sameExit(edit.exit, base) ? { exit: base, at: new Date(clockNow() + edit.duration.seconds * 1000).toISOString() } : null
@@ -2213,7 +2202,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (unread) return fail(unread)
       const { edit, refusal } = decodeSlotEdit(value, body)
       if (refusal) return fail(refusal)
-      if (edit.kind === "tryExit") return fail({ status: 422, kind: "validation", reason: "malformed", message: "Only the Gateway services exit takes a trial." })
       if (edit.kind === "rename" && !edit.name.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
       if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)

@@ -145,8 +145,41 @@ describe("Gateway services", () => {
     }
   })
 
+  test("active UniFi OS switches immediately and its timer offers Keep and Revert", async () => {
+    seedGateway({ placed: true, live: true })
+    const { page, close } = await open("")
+    try {
+      await pick(page, "direct")
+      await until(() => patches().length === 1, "permanent switch without confirmation")
+      assert.deepEqual(patches()[0], { kind: "setExit", exit: DIRECT, duration: "always" })
+      assert.equal(await page.locator("[data-slot=dialog-content], [data-slot=alert-dialog-content]").count(), 0)
+      assert.deepEqual(daemon.gateway().row.exit, DIRECT)
+      assert.equal(daemon.gateway().row.revert, null)
+      const timer = gatewayTile(page).locator("[data-slot=timer-segment]")
+      assert.equal(await timer.count(), 0)
+
+      for (const [hours, action] of [[1, "revertNow"], [24, "keep"]]) {
+        await pick(page, "group:all-aurora", `${hours}h`)
+        await timer.click()
+        assert.deepEqual(patches().at(-1), { kind: "setExit", exit: AURORA, duration: { seconds: hours * 3600 } })
+        const card = page.getByRole("dialog", { name: /^Temporary switch/ })
+        const keep = card.getByRole("button", { name: /^Keep / })
+        const revert = card.getByRole("button", { name: "Revert to Direct" })
+        await keep.waitFor()
+        await revert.waitFor()
+        await (action === "keep" ? keep : revert).click()
+        await timer.waitFor({ state: "detached" })
+        assert.deepEqual(patches().at(-1), { kind: action })
+        assert.deepEqual(daemon.gateway().row.exit, action === "keep" ? AURORA : DIRECT)
+        assert.equal(daemon.gateway().row.revert, null)
+      }
+    } finally {
+      await close()
+    }
+  })
+
   test("its Exit is switched on the tile for good or for a while, by PATCH, and Block is never offered; with nothing up it says it goes direct via WAN", async () => {
-    seedGateway()
+    seedGateway({ placed: true, live: true })
     const { page, close } = await open("")
     try {
       await exitOf(page).click()

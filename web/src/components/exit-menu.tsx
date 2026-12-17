@@ -23,7 +23,6 @@ import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
 import { exitServers, exitWords, poolKind, routeTroubles, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
 import { multiHomes } from "@/lib/sections"
-import { useTrialLeft } from "@/components/trial"
 import { cn } from "@/lib/utils"
 
 /* The Servers table's facts, in its order, both against the right edge: a group's dot sums up the rest, with the reason on hover.
@@ -427,18 +426,17 @@ const HOLDS: readonly Hold[] = ["always", ...HOLD_SECONDS]
 const noRepeat = (e: KeyEvent) => { if (e.key === "Enter" && e.repeat) e.preventDefault() }
 
 /** The band over a slot's search while a timed switch holds: how long is left, then Keep and Revert, each naming where it leaves
- * the slot, in the order and the words of the timer's card on the tile. A UniFi OS trial counts its seconds on the gateway's clock. */
+ * the slot, in the order and the words of the timer's card on the tile. */
 function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert: SlotRevert; current: string; back: string; now: number; onKeep: () => void; onRevertNow: () => void }) {
-  const trial = useTrialLeft(revert)
-  const left = trial ?? timeLeft(revert.at, now)
+  const left = timeLeft(revert.at, now)
   const keepLabel = t("delete.keepCurrent", { exit: current })
   const revertLabel = t("exit.revertTo", { back })
   /* In the menu a phone gets, Keep and Revert take a line of their own under how long is left, and a line each where they don't fit
    * side by side. */
   return (
     <div data-slot="timed-band" className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3 @max-[24rem]/menu:h-auto @max-[24rem]/menu:flex-col @max-[24rem]/menu:items-stretch @max-[24rem]/menu:py-2">
-      <span className="shrink-0 text-xs pointer-coarse:text-sm font-medium whitespace-nowrap tabular-nums" aria-label={trial ? t("trial.aria", { back, left: left.heard }) : t("exit.temporaryAria", { left: left.heard })}>
-        {t(trial ? "trial.bandLeft" : "exit.temporaryLeft", { left: left.shown })}
+      <span className="shrink-0 text-xs pointer-coarse:text-sm font-medium whitespace-nowrap tabular-nums" aria-label={t("exit.temporaryAria", { left: left.heard })}>
+        {t("exit.temporaryLeft", { left: left.shown })}
       </span>
       <span className="ml-auto flex min-w-0 items-center gap-1 @max-[24rem]/menu:ml-0 @max-[24rem]/menu:flex-wrap @max-[24rem]/menu:*:flex-auto">
         <Button type="button" size="sm" variant="outline" className="min-w-0" title={keepLabel} onKeyDown={noRepeat} onClick={onKeep}>
@@ -528,7 +526,7 @@ function exitTrouble(value: Exit | null, { groups, sources, builtIns, routes = [
 function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold, words }: {
   menu: ExitMenuProps; exits: ReturnType<typeof useStandings>; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
 }) {
-  const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list } = props
+  const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude } = props
   const { search, setHighlighted, setOpen } = usePicker()
   const failed = failureOf(list)
   const close = () => setOpen(false)
@@ -537,9 +535,6 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
   const timed = props.allowRoute ? props.timed : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
   const base = timed?.revert?.exit ?? value
-  /* While a UniFi OS trial runs, the menu offers only its Keep and its way back: any other switch waits until it ends. */
-  const trial = timed?.revert?.trial ? timed.revert : null
-  const exclude = trial ? (exit: Exit) => !sameExit(exit, trial.exit) && (value === null || !sameExit(exit, value)) : props.exclude
   const pick = (exit: Exit) => {
     close()
     if (props.allowRoute && props.timed) {
@@ -562,8 +557,7 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
       failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
       empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
-      footer={trial ? <Quiet data-slot="trial-first" className="px-1.5 py-0.5 text-xs pointer-coarse:text-sm">{t("trial.endFirst")}</Quiet>
-        : timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? t("exit.timedHint", { base: words(base) }) : null} />}>
+      footer={timed && <HoldFooter hold={hold} onHold={setHold} hint={hold !== "always" && base !== null ? t("exit.timedHint", { base: words(base) }) : null} />}>
       <ExitOptions value={value} exclude={exclude} pick={pick} close={close} groups={groups} servers={servers} sources={sources} builtIns={builtIns} routes={routes} lists={lists} slots={slots} allowRoute={allowRoute} serverOnly={serverOnly} list={list} search={search} cards={cards} exits={exits} now={now} />
     </PickerList>
   )

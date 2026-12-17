@@ -120,11 +120,13 @@ Run `sidegate` over SSH (as `root`) or remotely from [UniFi Site Manager](https:
 1. In Site Manager, open **Network → UniFi Devices → \<gateway\> → Settings → Debug**.
 2. Run `sidegate` (or `/data/sidegate/current/sidegate` if `/usr/local/bin` isn't in `PATH`). Run `sidegate status` for a quick health check.
 3. Pick a connection by number to view or switch its exit, test servers, or refresh subscriptions (`r` reload, `n`/`p` page, `0` back, `q` quit).
-4. CLI exit switches are temporary by default (5 minutes for active UniFi OS, 1 hour for other connections) and revert automatically unless you choose **Keep**; **Revert** returns immediately.
+4. CLI switches last one hour on every connection, including UniFi OS. Choose **Keep** to make the switch permanent or **Revert** to return immediately.
 
-### Try an exit for 5 minutes
+### Switching exits on the Dashboard
 
-When changing the exit of a running **UniFi OS** connection, choose **Try for 5 min** to test it safely. The timer runs on the gateway (closing the browser tab won't stop it) and automatically reverts unless you click **Keep**—or immediately if `sidegated` restarts. If no usable exit remains, UniFi OS falls back to WAN.
+Selecting an exit applies it immediately. **Always** is the default. For a temporary switch, select **1h**, **4h** or **24h** before choosing the exit. The gateway runs the timer even if you close the page. Open the timer on the tile to keep the new exit or revert early.
+
+If no usable server remains, **UniFi OS** automatically falls back to WAN.
 
 ## Troubleshooting & recovery
 

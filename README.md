@@ -66,7 +66,7 @@ Every connection gets its own server, group, source, or split route:
 - **VPN Clients** — native UniFi WireGuard clients routed through UniFi's Policy Table (up to 8, shared with UniFi's limit).
 - **Proxies** — HTTP and SOCKS5 (with UDP) listeners on a LAN IP, with optional credentials and allowlists.
 - **Port forwards** — TCP, UDP, or both forwarded from a LAN port to a fixed target (up to 32 combined across Networks, Proxies, and Port forwards, [setup and limits](docs/operate.md#lan-listeners)).
-- **UniFi OS** — route the gateway itself (UniFi OS, Network, Protect, Drive) with WAN fallback and a [5-minute trial](docs/operate.md#try-an-exit-for-5-minutes).
+- **UniFi OS** — route the gateway itself (UniFi OS, Network, Protect, Drive) with WAN fallback.
 
 ---
 

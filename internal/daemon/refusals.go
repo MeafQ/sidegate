@@ -98,7 +98,6 @@ const (
 	RefusedOSTierOff     Reason = "osTierOff"     // A restart of UniFi OS while the exit doesn't take it.
 	RefusedDropInMissing Reason = "dropInMissing" // A restart of UniFi OS with unifi-core's drop-in not in place.
 	RefusedReservedID    Reason = "reservedId"    // A VPN Client's slot at the exit's own ID.
-	RefusedTrialConflict Reason = "trialConflict" // A trial while UniFi OS doesn't run through the exit, on top of a timed switch or of its own Exit, or another Exit write while one runs.
 
 	// A VPN Client in the wrong state for its fix.
 	RefusedNotDisabled  Reason = "clientNotDisabled"

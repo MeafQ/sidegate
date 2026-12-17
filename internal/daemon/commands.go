@@ -65,7 +65,7 @@ type EditSlot struct {
 	Edit     SlotEdit
 }
 
-// SlotEdit is a rename, a switch of the Exit for good or for a hold, a trial of an Exit, a keep of a
+// SlotEdit is a rename, a switch of the Exit for good or for a hold, a keep of a
 // timed switch's Exit for good, or a return now to the Exit it would return to. Its constructors build each.
 type SlotEdit struct {
 	ingress ingressChange
@@ -83,7 +83,6 @@ const (
 	editSetExit
 	editKeep
 	editRevertNow
-	editTry
 )
 
 // Holds are the lengths a timed switch takes.
@@ -97,10 +96,6 @@ func SetSlotExit(exit domain.Exit, hold time.Duration) SlotEdit {
 	return SlotEdit{kind: editSetExit, exit: exit, hold: hold}
 }
 
-// TrySlotExit tries exit for trialHold, after which the slot returns to the Exit it is on for good. Only
-// the Gateway services exit takes one, while UniFi OS runs through it.
-func TrySlotExit(exit domain.Exit) SlotEdit { return SlotEdit{kind: editTry, exit: exit} }
-
 // KeepSlotExit makes a timed switch's Exit the slot's for good.
 func KeepSlotExit() SlotEdit { return SlotEdit{kind: editKeep} }
 
@@ -110,16 +105,12 @@ func RevertSlotNow() SlotEdit { return SlotEdit{kind: editRevertNow} }
 // next is the intent the edit leaves current in at now. Picking the Exit a timed switch returns to goes
 // back there at once, whatever the hold. Picking the Exit it is on for a hold starts the hold again,
 // toward the same return. A switch on top of a timed one returns where the first would have, and no
-// switch is timed to return where it already is. A trial starts only from an Exit for good, and while it
-// runs only a keep or a return now changes the Exit.
+// switch is timed to return where it already is.
 func (e SlotEdit) next(current domain.SlotIntent, now time.Time) (domain.SlotIntent, error) {
 	name, exit, base := current.Name(), current.Exit(), current.Base()
 	var back *domain.Revert
 	if r, armed := current.Revert(); armed {
 		back = &r
-	}
-	if refused := trialConflict(e, current); refused != nil {
-		return domain.SlotIntent{}, refused
 	}
 	switch e.kind {
 	case editRename:
@@ -128,8 +119,6 @@ func (e SlotEdit) next(current domain.SlotIntent, now time.Time) (domain.SlotInt
 		back = nil
 	case editRevertNow:
 		exit, back = base, nil
-	case editTry:
-		exit, back = e.exit, &domain.Revert{Exit: base, At: now.UTC().Add(trialHold), Trial: true}
 	case editSetExit:
 		if e.hold != 0 && !slices.Contains(Holds, e.hold) {
 			return domain.SlotIntent{}, refuse(KindValidation, RefusedMalformed, holdRefusal)
@@ -503,9 +492,6 @@ func (cmd EditSlot) perform(c *controller, s *stage) error {
 			return refusal
 		}
 	}
-	if cmd.Edit.kind == editTry {
-		return refuse(KindValidation, RefusedMalformed, "Only the Gateway services exit takes a trial.")
-	}
 	if cmd.Edit.kind == editIngress {
 		old := row.Slot.Allocation
 		if (!old.IsListener() && !old.IsSmartDNS()) || old.Ingress.Kind != cmd.Edit.ingress.config.Kind {
@@ -584,7 +570,7 @@ func (c *controller) stageSlot(s *stage, row slotRow) {
 func (c *controller) expireDue(ctx context.Context, now time.Time) error {
 	for _, id := range slices.Sorted(maps.Keys(c.state.slots)) {
 		row := c.state.slots[id]
-		if r, armed := row.Slot.Intent.Revert(); !armed || row.Deleting || !c.revertDue(row.Slot.Intent, r, now) {
+		if r, armed := row.Slot.Intent.Revert(); !armed || row.Deleting || now.Before(r.At) {
 			continue
 		}
 		if _, err := c.perform(ctx, now, returnSlot{ID: id}, "", nil, false); err != nil {

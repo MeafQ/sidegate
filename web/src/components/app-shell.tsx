@@ -21,7 +21,6 @@ import { routeAt, RULE_PARAM, siteName } from "@/lib/slots"
 import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { ShellStrip } from "@/components/shell-strip"
-import { TrialStrip } from "@/components/trial"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
 import { UpdateMark } from "@/components/update"
 import { signIn, UNIFI_HOME } from "@/lib/api"
@@ -432,7 +431,6 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
         </header>
         {notice}
         <ConnectionBanner {...live} />
-        <TrialStrip stale={stale} />
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
         <div ref={scroller} id={CONTENT} data-scroller className="relative outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">

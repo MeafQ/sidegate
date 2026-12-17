@@ -104,8 +104,7 @@ type SlotInputDTO struct {
 }
 
 // SlotEditDTO is schema.ts's SlotEdit, one arm by Kind: "rename" with a name, "setExit" with an Exit and
-// a duration, "setIngress" with listener settings, "keep" or "revertNow" with neither. "tryExit" with an
-// Exit is the Gateway services exit's alone.
+// a duration, "setIngress" with listener settings, "keep" or "revertNow" with neither.
 type SlotEditDTO struct {
 	Ingress  *ingressInput `json:"ingress,omitempty"`
 	Kind     string        `json:"kind"`
@@ -174,25 +173,8 @@ func (dto SlotEditDTO) admit() (SlotEdit, *Answer) {
 			return KeepSlotExit(), nil
 		}
 		return RevertSlotNow(), nil
-	case dto.Kind == "tryExit":
-		return SlotEdit{}, invalid(RefusedMalformed, "Only the Gateway services exit takes a trial.")
 	}
 	return SlotEdit{}, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, slotEditArms)
-}
-
-// admitGateway is admit for the Gateway services exit, which takes a tryExit with an Exit too.
-func (dto SlotEditDTO) admitGateway() (SlotEdit, *Answer) {
-	if dto.Kind != "tryExit" {
-		return dto.admit()
-	}
-	if dto.Name != nil || dto.Exit == nil || dto.Duration != nil || dto.Ingress != nil {
-		return SlotEdit{}, webRefusal(http.StatusBadRequest, "validation", RefusedMalformed, slotEditArms)
-	}
-	exit, err := dto.Exit.admit()
-	if err != nil {
-		return SlotEdit{}, admission(err)
-	}
-	return TrySlotExit(exit), nil
 }
 
 const slotEditArms = "A slot's edit is a rename, a setIngress, a setExit with a duration, a keep or a revertNow."
@@ -365,14 +347,10 @@ type SlotView struct {
 	Rules         []SlotRuleView        `json:"rules"`
 }
 
-// RevertDTO is schema.ts's SlotRevert: the Exit a timed switch returns to, and when, in UTC. Trial is
-// set, and true, only on the Gateway services exit's trial.
+// RevertDTO is schema.ts's SlotRevert: the Exit a timed switch returns to, and when, in UTC.
 type RevertDTO struct {
-	Exit  ExitDTO   `json:"exit"`
-	At    time.Time `json:"at"`
-	Trial bool      `json:"trial,omitempty"`
-	// Captured at publication so a state read can show the time left without reading controller state.
-	trialEnds time.Duration
+	Exit ExitDTO   `json:"exit"`
+	At   time.Time `json:"at"`
 }
 
 // SlotRuleView is schema.ts's SlotRuleView: one rule as its slot's default route is in SlotView.

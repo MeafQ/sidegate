@@ -1,5 +1,5 @@
 /* Confirmation dialog header icon (`DialogMedia`) and quiet multi-row summary (`Manifest` + `ManifestRow`) for dialogs with
- * genuinely structured facts or multiple affected items (trial gateway/return, source servers + removed groups).
+ * genuinely structured facts or multiple affected items (source servers + removed groups).
  *
  * Slots: `DialogMedia` [32px tinted icon tile]; `Manifest` [divided rows]; `ManifestRow` [left][right].
  * Worst-case fit: rows truncate long names cleanly while tabular values stay whole. */

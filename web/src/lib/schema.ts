@@ -131,13 +131,6 @@ export const SlotEdit = z.discriminatedUnion("kind", [
 ])
 export type SlotEdit = z.infer<typeof SlotEdit>
 
-/** How long a UniFi OS trial holds before the gateway returns it, in seconds. */
-export const TRIAL_SECONDS = 300
-/** PATCH /api/slots/gateway's edit (If-Match): a slot's edit, or a trial of `exit` for TRIAL_SECONDS that returns to the Exit it is
- * on unless kept. Only while UniFi OS is active on the exit and no timed switch holds; else 409 trialConflict. */
-export const GatewayEdit = z.discriminatedUnion("kind", [...SlotEdit.options, z.strictObject({ kind: z.literal("tryExit"), exit: Exit })])
-export type GatewayEdit = z.infer<typeof GatewayEdit>
-
 /** What references a group, source, list or route: a slot on it, a slot whose timed switch returns to it, a route's default
  * (rule: null) or rule, or the Gateway services exit on it or returning to it. */
 export const UsageRef = z.discriminatedUnion("kind", [
@@ -258,9 +251,8 @@ export const SlotRuleView = z.strictObject({
 })
 export type SlotRuleView = z.infer<typeof SlotRuleView>
 
-/** A timed switch's way back: the Exit the slot returns to, at `at`. `trial`: the Gateway services exit's UniFi OS trial, which
- * only Keep makes for good. */
-export const SlotRevert = z.strictObject({ exit: Exit, at: Time, trial: z.literal(true).optional() })
+/** A timed switch's way back: the Exit the slot returns to, at `at`. */
+export const SlotRevert = z.strictObject({ exit: Exit, at: Time })
 export type SlotRevert = z.infer<typeof SlotRevert>
 
 /** The latest check query Network routing saw over one transport family, from the device at `clientIP`. */

@@ -1,6 +1,0 @@
-{
-  "kind": "tryExit",
-  "exit": {
-    "kind": "direct"
-  }
-}

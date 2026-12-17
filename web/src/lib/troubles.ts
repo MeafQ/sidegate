@@ -276,7 +276,6 @@ export const REFUSAL_WORDS = {
   get osUnavailable() { return t("refusal.osUnavailable") },
   get osTierOff() { return t("refusal.osTierOff") },
   get dropInMissing() { return t("refusal.dropInMissing") },
-  get trialConflict() { return t("refusal.trialConflict") },
   get portBusy() { return t("listener.fault.portBusy") },
   get interfaceDown() { return t("listener.fault.interfaceDown") },
   get bridgeBusy() { return t("refusal.bridgeBusy") },

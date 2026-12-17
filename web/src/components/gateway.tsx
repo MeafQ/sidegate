@@ -13,7 +13,7 @@ import { useView } from "@/lib/queries"
 import { BoxMark, BusyButton, NoAnswerRetry, TickBox } from "@/components/commit"
 import { ConnectionActions, ConnectionExit, ConnectionMedia, workingSource, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
-import { Quiet, ToneNote, TONE_TEXT } from "@/components/status"
+import { Quiet, TONE_TEXT } from "@/components/status"
 import { dismiss, say } from "@/components/toast"
 import { heldEnter } from "@/components/tile"
 import { actions, api, GATEWAY_RESTART, signIn } from "@/lib/api"
@@ -275,8 +275,6 @@ export function NewGatewayDialog({ view, servers, list, onClose }: ConnectionDia
       held={creating} dirty={dirty} kept={creating || noAnswer(write.phase)} onClose={onClose}>
       <div data-control={actions.gateway.control} onKeyDown={heldEnter} className="flex min-w-0 flex-col gap-4">
         <ConnectionExit view={view} servers={servers} list={list} busy={creating} exit={exit} onExit={setExit} exclude={isBlock} />
-        {/* The first Exit has nothing a trial could return to: what keeps the owner in is a way to this page that UniFi's cloud doesn't carry. */}
-        <ToneNote tone="warn" data-slot="trial-first-setup" className="items-start [&>svg]:mt-0.5">{t("trial.firstSetup")}</ToneNote>
         {installed.length > 0 && (
           <div role="group" aria-label={t("gateway.apps")} className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="flex items-center gap-1.5 text-muted-foreground"><span className="flex opacity-50"><BoxMark ticked /></span>{t("gateway.os")}</span>

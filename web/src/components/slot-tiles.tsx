@@ -129,7 +129,6 @@ function GatewayDot({ gateway, servers }: { gateway: GatewayOn; servers: Map<Ser
  * fixes it. Either one turns the tile amber. On a host that can't run it the tile is red and only Turn off is left. */
 export function GatewayTile({ gateway, view, servers, list }: { gateway: GatewayOn; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useGatewayWrite(gateway, servers, "tile")
-  const { slot } = write
   const out: SlotOut = write.picking ? "exit" : null
   const open = failsOpen(gateway)
   const waits = osWaits(gateway)
@@ -139,11 +138,11 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
   const scope = apps.length ? `${t("gateway.system")} · ${apps.join(", ")}` : t("gateway.system")
   const words = write.picking ? null : open ? t("gateway.failOpen") : waits ? t(gateway.osStatus === "missing" ? "gateway.os.missing" : "gateway.os.restartRequired") : null
   return (
-    <Card size="sm" data-tile={GATEWAY_ID} data-ingress="gateway" data-failed={unsupported || undefined} data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={slot.name} data-control={actions.gateway.control}
+    <Card size="sm" data-tile={GATEWAY_ID} data-ingress="gateway" data-failed={unsupported || undefined} data-fails-open={open || undefined} data-warns={warn || undefined} tabIndex={-1} role="group" aria-label={gateway.name} data-control={actions.gateway.control}
       className={cn(TILE_FRAME, TILE_CARD, unsupported && TILE_FAILED, warn && TILE_WARN)}>
       <TileHeader kind="gateway" band={unsupported ? "failed" : warn ? "warn" : "plain"}>
         <DotPlace><GatewayDot gateway={gateway} servers={servers} /></DotPlace>
-        <span className="min-w-0 truncate font-medium" title={slot.name}>{slot.name}</span>
+        <span className="min-w-0 truncate font-medium" title={gateway.name}>{gateway.name}</span>
         <span className={TILE_TOOLS}>
           <GatewaySettings gateway={gateway} disabled={unsupported} className={TILE_ICON} />
           <TurnOffGateway gateway={gateway} className={TILE_ICON} />
@@ -153,10 +152,10 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
         <div data-slot="tile-scope" className={TILE_SCOPE}>
           <span className="truncate" title={scope}>{scope}</span>
         </div>
-        <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(slot, view)} wrapStatus={waits}>
+        <SlotExit slot={gateway} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(gateway, view)} wrapStatus={waits}>
           {words !== null ? <Toned tone="warn" className="min-w-0 truncate">{words}</Toned>
-            : slot.exit.kind === "route" ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
-            : <SlotState slot={slot} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} shownExit={write.shown.exit} />}
+            : gateway.exit.kind === "route" ? <RoutedState slot={gateway} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} />
+            : <SlotState slot={gateway} view={view} servers={servers} list={list} out={out} connecting={false} rename={() => {}} shownExit={write.shown.exit} />}
           {waits && <OsFix gateway={gateway} className="ml-auto" />}
         </SlotExit>
       </div>

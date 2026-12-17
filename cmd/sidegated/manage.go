@@ -251,18 +251,8 @@ func (v *managementView) connection(s daemon.SlotView, servers bool) screen {
 	}
 	if r := s.Revert; r != nil {
 		m.title += "\nReturns at " + r.At.UTC().Format("02 Jan 15:04:05 UTC") + " to " + v.exit(r.Exit)
-		if r.Trial {
-			m.title += " (trial)"
-		}
 		m.rows = []choice{action("Keep "+v.exit(s.Exit), "keep"), action("Revert to "+v.exit(r.Exit), "revertNow")}
 		return m
-	}
-	if gateway && v.Host.OSStatus != "active" {
-		m.title += "\nUniFi OS must be active for a trial."
-		return m
-	}
-	if gateway && (s.Status == "failed" || slices.ContainsFunc(s.Rules, func(r daemon.SlotRuleView) bool { return r.Status == "failed" })) {
-		m.title += "\nWarning: the trial returns to an exit reporting a failure."
 	}
 	add := func(e daemon.ExitDTO, rev uint64) {
 		if e == s.Exit {
@@ -271,13 +261,8 @@ func (v *managementView) connection(s daemon.SlotView, servers bool) screen {
 		row := action(v.exit(e), "setExit")
 		row.edit.Exit = &e
 		row.targetRevision = rev
-		if gateway {
-			row.edit.Kind = "tryExit"
-			row.detail = "Try for 5 min"
-		} else {
-			row.edit.Duration = &daemon.HoldDTO{Seconds: 3600}
-			row.detail = "Switch for 1 h"
-		}
+		row.edit.Duration = &daemon.HoldDTO{Seconds: 3600}
+		row.detail = "Switch for 1 h"
 		m.rows = append(m.rows, row)
 	}
 	if servers {
@@ -436,7 +421,7 @@ func (c *console) review(ctx context.Context, where, pick choice, site, title st
 		fmt.Fprintln(c.out, "This test updates server health and can affect routing.")
 	case pick.refresh != "":
 		fmt.Fprintln(c.out, "The new server list can affect active connections.")
-	case pick.edit.Kind == "tryExit" || pick.edit.Kind == "setExit":
+	case pick.edit.Kind == "setExit":
 		fmt.Fprintf(c.out, "%s. Traffic can be interrupted.\nReturns automatically unless kept.\n", pick.detail)
 	case pick.edit.Kind == "keep":
 		fmt.Fprintln(c.out, "This makes the current exit permanent. Check access first.")

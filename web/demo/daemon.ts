@@ -29,8 +29,6 @@ interface FakeDaemonHandle {
   set(patch: Record<string, unknown>): void
   endUpdate(result: { outcome: string; reason?: string | null; message?: string | null }): void
   completeSourceRefresh(id: string): void
-  gateway(): { row: { revert: { trial?: boolean; at: string } | null } | null }
-  elapse(ms: number): void
 }
 
 const daemon: FakeDaemonHandle = createFakeDaemon({ base: BASE, recordLog: false })
@@ -97,22 +95,8 @@ export const demoTransport: ApiTransport = handlerTransport(BASE, {
   },
 })
 
-let trialTimer: number | undefined
-/* The demo has no daemon loop to return an idle gateway. Wake the fake clock at the saved deadline. */
-function scheduleReturn() {
-  window.clearTimeout(trialTimer)
-  const revert = daemon.gateway().row?.revert
-  if (revert?.trial) {
-    trialTimer = window.setTimeout(() => {
-      daemon.elapse(0)
-      scheduleReturn()
-    }, Math.max(1, Date.parse(revert.at) - Date.now()))
-  }
-}
-
 /* Simulate async daemon actions finishing so visitors don't see perpetual spinners. */
 function finishLater(method: string, rel: string, status: number, body: string) {
-  if (rel === "api/slots/gateway" && status === 200) scheduleReturn()
   if (status !== 202 || method !== "POST") return
   if (rel === "api/update") {
     try {

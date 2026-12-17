@@ -138,7 +138,6 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["GatewayView.off"] = GatewayView{Available: HostScopeDTO{Protect: true, Talk: true}, OSStatus: osInactive}
 	samples["GatewayInput.on"] = GatewayInputDTO{Enabled: ptr(true), Exit: &ExitDTO{Kind: "group", Group: "mine"}, Scope: &HostScopeDTO{Protect: true, Drive: true}}
 	samples["GatewayInput.off"] = GatewayInputDTO{Enabled: ptr(false)}
-	samples["GatewayEdit.trial"] = SlotEditDTO{Kind: "tryExit", Exit: &ExitDTO{Kind: "direct"}}
 
 	ms := func(n int) *time.Duration {
 		d := time.Duration(n) * time.Millisecond
@@ -645,14 +644,6 @@ func TestWireInputsAdmit(t *testing.T) {
 			var dto SlotEditDTO
 			if refused := decode(body, &dto); refused != nil {
 				t.Errorf("%s: %s", name, refused.Body)
-				continue
-			}
-			if dto.Kind == "tryExit" {
-				req := httptest.NewRequest(http.MethodPatch, "/api/slots/gateway", nil)
-				req.Header.Set("If-Match", `"1"`)
-				if _, refused := parseEditGateway(req, body); refused != nil {
-					t.Errorf("%s: %s", name, refused.Body)
-				}
 				continue
 			}
 			if dto.Kind == "setIngress" {

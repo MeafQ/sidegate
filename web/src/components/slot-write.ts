@@ -6,9 +6,9 @@ import { actions, type GatewayWay, type SlotWay } from "@/lib/api"
 import { holdWords, time } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { useView } from "@/lib/queries"
-import type { Exit, GatewayEdit, HoldSeconds, ServerView, SlotEdit, SlotView, View } from "@/lib/schema"
+import type { Exit, HoldSeconds, ServerView, SlotEdit, SlotView, View } from "@/lib/schema"
 import { exitWords, gatewayOf, ingressWords, sameExit, type GatewayOn } from "@/lib/slots"
-import { isPending, noAnswer, useControl, useControlOwningNoAnswer } from "@/lib/use-write"
+import { isPending, useControl } from "@/lib/use-write"
 import type { PressHow, Refusal } from "@/lib/write"
 
 /** The reasons the daemon refuses a picked Exit for (`admitExit` in internal/daemon/commands.go): each is about the Exit, not the slot. */
@@ -23,12 +23,12 @@ export const refusedExit = (reason: string, exit: Exit, view: View | undefined, 
 export type SlotOut = "name" | "exit" | "settings" | "remove" | null
 
 /** The name and Exit `edit` leaves `slot` on, as the tile shows them while it is out. */
-function editedOf(slot: SlotView, edit: GatewayEdit | null): { name: string; exit: Exit } {
+function editedOf(slot: SlotView, edit: SlotEdit | null): { name: string; exit: Exit } {
   const stored = { name: slot.name, exit: slot.exit }
   if (!edit) return stored
   switch (edit.kind) {
     case "rename": return { ...stored, name: edit.name }
-    case "setExit": case "tryExit": return { ...stored, exit: edit.exit }
+    case "setExit": return { ...stored, exit: edit.exit }
     case "keep": case "setIngress": return stored
     case "revertNow": return { ...stored, exit: slot.revert?.exit ?? slot.exit }
   }
@@ -40,40 +40,34 @@ const heldWords = (slot: SlotView, words: (exit: Exit) => string) =>
 
 /** What the reader's edit asked for, as a conflict names it: a name, an Exit for good or for a while, a Keep or a Revert now, or a
  * listener's settings. */
-function editWords(edit: GatewayEdit, slot: SlotView, words: (exit: Exit) => string): string {
+function editWords(edit: SlotEdit, slot: SlotView, words: (exit: Exit) => string): string {
   switch (edit.kind) {
     case "rename": return edit.name
     case "setExit": return edit.duration === "always" ? words(edit.exit) : t("slots.forDuration", { exit: words(edit.exit), duration: holdWords(edit.duration.seconds) })
     case "keep": return t("delete.keepCurrent", { exit: words(slot.exit) })
     case "revertNow": return t("slots.backTo", { exit: words(slot.revert?.exit ?? slot.exit) })
     case "setIngress": return ingressWords(edit.ingress)
-    case "tryExit": return t("trial.forExit", { exit: words(edit.exit) })
   }
 }
 
 /** What an edit of an Exit's owner presses: one edit of what the page shows, `slot`, at its version. A conflict names what is stored
  * now, read by `stored`, and what the reader asked for. Keep mine sends a rename or a pick again; a Keep or a Revert now was of the
  * switch the reader saw, so Keep mine puts it on that Exit for good, whatever happened since. */
-function editPress<E extends GatewayEdit>(write: { press: (edit: E, how: Omit<PressHow<E>, "way">) => void }, slot: SlotView, servers: Map<ServerView["id"], ServerView>, view: View | undefined, stored: (data: View) => SlotView | null, inDialog: boolean) {
-  return (edit: E, shows?: (refusal: Refusal) => boolean) => write.press(edit, {
+function editPress(write: { press: (edit: SlotEdit, how: Omit<PressHow<SlotEdit>, "way">) => void }, slot: SlotView, servers: Map<ServerView["id"], ServerView>, view: View | undefined, stored: (data: View) => SlotView | null, inDialog: boolean) {
+  return (edit: SlotEdit, shows?: (refusal: Refusal) => boolean) => write.press(edit, {
     what: slot.name,
     shows,
     precondition: { kind: "replace", revision: slot.version },
-    refused: (refusal) => (edit.kind === "setExit" || edit.kind === "tryExit" ? refusedExit(refusal.reason, edit.exit, view, servers) : undefined),
+    refused: (refusal) => (edit.kind === "setExit" ? refusedExit(refusal.reason, edit.exit, view, servers) : undefined),
     conflict: (data) => {
       const { groups, sources, routes } = data as View
       const now = stored(data as View)
       if (!now) return null
       if (edit.kind === "keep" && now.revert === null && sameExit(now.exit, slot.exit)) return { kind: "agreed" }
-      /* A trial's Revert now that its own end beat, and a trial whose no answer had landed, are what was asked. */
-      if (edit.kind === "revertNow" && slot.revert?.trial && now.revert === null && sameExit(now.exit, slot.revert.exit)) return { kind: "agreed" }
-      if (edit.kind === "tryExit" && now.revert?.trial && sameExit(now.exit, edit.exit) && sameExit(now.revert.exit, slot.exit)) return { kind: "agreed" }
       const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
       if (inDialog) return { kind: "form", stored: now.name !== slot.name ? now.name : heldWords(now, words) }
-      /* A trial decision belongs to one version. Never offer to reapply it to a later trial, or as a permanent pick. */
-      if (slot.revert?.trial || now.revert?.trial || edit.kind === "tryExit") return undefined
       const ended = edit.kind === "keep" || edit.kind === "revertNow"
-      const again = (ended ? { kind: "setExit", exit: editedOf(slot, edit).exit, duration: "always" } : edit) as E
+      const again: SlotEdit = ended ? { kind: "setExit", exit: editedOf(slot, edit).exit, duration: "always" } : edit
       return {
         kind: "control",
         theirs: edit.kind === "rename" ? now.name : heldWords(now, words),
@@ -124,22 +118,6 @@ export function useGatewayWrite(gateway: GatewayOn, servers: Map<ServerView["id"
   const out = isPending(write.phase)
   const edit = out && write.sent !== null && "kind" in write.sent ? write.sent : null
   return {
-    slot: gateway, shown: editedOf(gateway, edit), pending: out, picking: edit !== null && write.way === way, refusal: write.refusal, ...exitEdits(press),
-    /** A UniFi OS trial of `exit`, which returns to the Exit the exit is on now unless kept. */
-    tryExit: (exit: Exit) => press({ kind: "tryExit", exit }),
-  }
-}
-
-/** A running UniFi OS trial's Keep and Revert now, as the strip across pages presses them, over the trial's version: a Keep of a
- * trial since ended or begun again is stale. The strip draws its own no answer, whose Retry sends the same write. */
-export function useTrialWrite(gateway: GatewayOn, servers: Map<ServerView["id"], ServerView>) {
-  const write = useControlOwningNoAnswer(actions.gatewayEdit, "trial")
-  const view = useView().data
-  const press = editPress(write, gateway, servers, view, gatewayOf, false)
-  const out = isPending(write.phase)
-  const sent = out && write.way === "trial" && write.sent !== null && "kind" in write.sent ? write.sent.kind : null
-  return {
-    out, sent, keep: () => press({ kind: "keep" }), revertNow: () => press({ kind: "revertNow" }),
-    noAnswer: noAnswer(write.phase) && write.way === "trial", failedWith: write.failedWith, retry: write.retry,
+    shown: editedOf(gateway, edit), pending: out, picking: edit !== null && write.way === way, refusal: write.refusal, ...exitEdits(press),
   }
 }

@@ -1446,9 +1446,6 @@ contract("the Gateway services exit: on with an Exit and a scope, its Exit edite
     "among the slots on, its scope its ingress, with no VPN Client or tunnel")
   await refused(write(PATH, "g-on-again", { body: { enabled: true, exit: home, scope: APPS }, headers: { "If-None-Match": "*" } }), 412, "stale")
 
-  await refused({ method: "PATCH", path: PATH, key: "g-trial-inactive", body: { kind: "tryExit", exit: direct }, headers: at(1) }, 409, "trialConflict")
-  await refused({ method: "PATCH", path: PATH, key: "g-trial-extra", body: { kind: "tryExit", exit: direct, duration: "always" }, headers: at(1) }, 400, "malformed")
-  await refused(write("api/slots/eu", "g-trial-client", { body: { kind: "tryExit", exit: direct }, headers: at(1) }), 422, "malformed")
   const away = gateway(await patch("g-away", setExit(direct, 3600), 1), "for an hour")
   assert.deepEqual([away.exit, away.back, away.version], [direct, home, 2])
   assert.deepEqual((await state()).groups.find((g) => g.id === AURORA).usedBy, [{ kind: "slot", slot: "eu" }, { kind: "gatewayRevert" }])

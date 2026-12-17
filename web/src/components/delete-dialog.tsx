@@ -16,7 +16,6 @@ import { BusyButton } from "@/components/commit"
 import { ExitMenu } from "@/components/exit-menu"
 import { ReadFailed, failureOf, useRead, type FailedRead, type Read } from "@/components/page"
 import { useGatewayWrite, useSlotWrite } from "@/components/slot-write"
-import { useTrialLeft } from "@/components/trial"
 import { isBlock } from "@/components/gateway"
 import { useRouteRepoint } from "@/components/route-repoint"
 import { EntityMark } from "@/components/entity"
@@ -243,23 +242,9 @@ function SlotBlocker({ slot, doomed, view, servers, list, onPress }: { slot: Slo
 
 /** The Gateway services exit on what is deleted: its new Exit is any but Block, as its own menu's is. */
 function GatewayBlocker({ gateway, doomed, view, servers, list, onPress }: { gateway: GatewayOn; doomed: Doomed; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onPress: () => void }) {
-  const write = useGatewayWrite(gateway, servers, "repoint", !!gateway.revert?.trial)
-  if (gateway.revert?.trial) {
-    const back = exitWords(gateway.revert.exit, view.groups, view.sources, servers, view.routes)
-    return (
-      <li className={ROW}>
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <DotMark look={gatewayDot(gateway, servers)} />{gateway.name}
-        </span>
-        <BusyButton size="sm" variant="outline" className="min-w-0 max-sm:w-full" busy={write.pending} spinning={write.picking}
-          onClick={() => { onPress(); write.revertNow() }}>
-          <span className="block truncate">{t("exit.revertTo", { back })}</span>
-        </BusyButton>
-      </li>
-    )
-  }
+  const write = useGatewayWrite(gateway, servers, "repoint")
   const doomedExit = doomedExits(doomed, view, servers)
-  return <SlotRow slot={write.slot} write={{ ...write, here: write.picking }} exclude={(exit) => isBlock(exit) || doomedExit?.(exit) === true} dot={<DotMark look={gatewayDot(gateway, servers)} />} doomed={doomed} view={view} servers={servers} list={list} onPress={onPress} />
+  return <SlotRow slot={gateway} write={{ ...write, here: write.picking }} exclude={(exit) => isBlock(exit) || doomedExit?.(exit) === true} dot={<DotMark look={gatewayDot(gateway, servers)} />} doomed={doomed} view={view} servers={servers} list={list} onPress={onPress} />
 }
 
 function SlotRow({ slot, write, exclude, dot, doomed, view, servers, list, onPress }: {
@@ -295,14 +280,14 @@ function RevertBlocker({ slot, view, servers, onPress }: { slot: SlotView; view:
 /** The Gateway services exit whose timed switch returns to what is deleted: Keep, as a slot's. */
 function GatewayRevertBlocker({ gateway, view, servers, onPress }: { gateway: GatewayOn; view: View; servers: Map<ServerView["id"], ServerView>; onPress: () => void }) {
   const write = useGatewayWrite(gateway, servers, "repoint", true)
-  return <RevertRow slot={write.slot} write={{ ...write, here: write.picking }} dot={<DotMark look={gatewayDot(gateway, servers)} />} view={view} servers={servers} onPress={onPress} />
+  return <RevertRow slot={gateway} write={{ ...write, here: write.picking }} dot={<DotMark look={gatewayDot(gateway, servers)} />} view={view} servers={servers} onPress={onPress} />
 }
 
 function RevertRow({ slot, write, dot, view, servers, onPress }: { slot: SlotView; write: RowWrite; dot: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onPress: () => void }) {
   const now = useNow()
   const { here } = write
   const current = exitWords(write.shown.exit, view.groups, view.sources, servers, view.routes)
-  const left = useTrialLeft(slot.revert) ?? (slot.revert && timeLeft(slot.revert.at, now))
+  const left = slot.revert && timeLeft(slot.revert.at, now)
   return (
     <li className={ROW}>
       <span className="flex min-w-0 flex-1 items-center gap-2" title={t("delete.revertsTitle", { name: slot.name })}>
@@ -448,7 +433,6 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
     : tp(slots > 0 ? "count.connection" : allRules ? "count.rule" : "count.route", blockers.length)
   const reverts = blockers.filter((b) => b.kind === "slotRevert" || b.kind === "gatewayRevert").length
   const fix = ofList ? t("delete.fixList")
-    : blockers.some((b) => b.kind === "gateway" && b.gateway.revert?.trial) ? t("trial.endFirst")
     : reverts === 0 ? t("delete.fixChoose")
     : reverts === blockers.length ? t("delete.fixKeep")
     : t("delete.fixBoth")

@@ -115,15 +115,8 @@ func (v visit) current() daemon.SlotView {
 	return state.Slots[0]
 }
 
-func (v visit) edit(kind string, exit daemon.ExitDTO) {
+func (v visit) edit(edit daemon.SlotEditDTO) {
 	v.t.Helper()
-	edit := map[string]any{"kind": kind}
-	if exit.Kind != "" {
-		edit["exit"] = exit
-	}
-	if kind == "setExit" {
-		edit["duration"] = "always"
-	}
 	v.call("PATCH", slotPath, edit, fmt.Sprintf("If-Match: \"%d\"", v.current().Version), nil)
 }
 
@@ -280,16 +273,6 @@ func (v visit) compare(a, b provider) {
 	t.Log("shared loss: neither management path worked. Both HTTPS paths worked. No gateway change.")
 }
 
-func (v visit) trial(a, b provider) {
-	t := v.t
-	v.edit("tryExit", b.exit())
-	v.serving(b)
-	s := v.current()
-	if s.Revert == nil || !s.Revert.Trial || s.Revert.Exit != a.exit() || observed(t, management) != "" {
-		t.Fatal("expected a trial on B with a return to A and no management connection")
-	}
-}
-
 func (v visit) returned(a provider) {
 	v.t.Helper()
 	s := v.current()
@@ -302,40 +285,30 @@ func (v visit) returned(a provider) {
 	}
 }
 
-func (v visit) expire(a, b provider) {
-	t := v.t
-	defer interruptService(t, b.ns)()
-	start := time.Now()
-	v.trial(a, b)
-	v.test(b)
-	for _, ns := range []string{"lan", "wgsrv"} {
-		if r := login(t, ns).current().Revert; r == nil || !r.Trial {
-			t.Fatalf("new %s session missed the active trial", ns)
-		}
-	}
-	t.Log("B passed the general probe while management failed. No more page requests until the path returns.")
-	time.Sleep(time.Until(start.Add(294 * time.Second)))
-	if observed(t, management) != "" || observed(t, general) != b.ip {
-		t.Fatal("selective loss did not persist to the end of the trial")
-	}
-	eventually(t, 30*time.Second, "no return after five minutes", func() bool { return observed(t, management) == a.ip })
-	took := time.Since(start)
-	if took < 299*time.Second {
-		t.Fatal("early return")
-	}
-	login(t, "wgsrv").returned(a)
-	t.Logf("first fresh management request via A after %s without the page", took.Round(time.Millisecond))
-}
-
 func (v visit) restart(a, b provider) visit {
 	t := v.t
 	defer interruptService(t, b.ns)()
-	v.trial(a, b)
+	exit := b.exit()
+	v.edit(daemon.SlotEditDTO{Kind: "setExit", Exit: &exit, Duration: &daemon.HoldDTO{Seconds: 3600}})
+	v.serving(b)
+	v.test(b)
+	back := v.current().Revert
+	if back == nil || back.Exit != a.exit() || observed(t, management) != "" {
+		t.Fatal("expected selective loss on B with a timed return to A")
+	}
+
 	labRun(t, "systemctl", "stop", "lab-control")
 	labRun(t, page, "daemon")
 	fresh := login(t, "wgsrv")
+	fresh.serving(b)
+	for _, ns := range []string{"lan", "wgsrv"} {
+		if r := login(t, ns).current().Revert; r == nil || *r != *back {
+			t.Fatalf("new %s session missed the saved return to A", ns)
+		}
+	}
+	fresh.edit(daemon.SlotEditDTO{Kind: "revertNow"})
 	fresh.returned(a)
-	t.Log("daemon restart during a trial restored A before the first new session")
+	t.Log("timed switch survived restart and Revert restored management via A")
 	return fresh
 }
 
@@ -343,7 +316,7 @@ func (v visit) restart(a, b provider) visit {
 // egress address as well as a matching view at every handover.
 func (v visit) failover(a, b provider) {
 	t := v.t
-	v.edit("setExit", daemon.ExitDTO{Kind: "group", Group: "management"})
+	v.edit(daemon.SlotEditDTO{Kind: "setExit", Exit: &daemon.ExitDTO{Kind: "group", Group: "management"}, Duration: &daemon.HoldDTO{}})
 	serving := func(p provider) bool {
 		s := v.current()
 		return s.Status == "serving" && s.AppliedServer != nil && *s.AppliedServer == p.ref.Lineage && observed(t, management) == p.ip
@@ -423,7 +396,6 @@ func TestManagementRecovery(t *testing.T) {
 	v.serving(a)
 	v.compare(a, b)
 	v.returned(a)
-	v.expire(a, b)
 	v = v.restart(a, b)
 	v.failover(a, b)
 	v.call("PUT", slotPath, map[string]bool{"enabled": false}, fmt.Sprintf("If-Match: \"%d\"", v.current().Version), nil)

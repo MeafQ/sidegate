@@ -88,10 +88,10 @@ func runMenu(t *testing.T, input io.Reader, state func(int) string, responses ..
 
 func TestManageConfirmedActions(t *testing.T) {
 	network := strings.Replace(menuState, `"kind":"proxy"`, `"kind":"smartDns"`, 1)
-	held := strings.Replace(menuState, `"version":7`, `"version":7,"revert":{"trial":true,"exit":{"kind":"group","group":"eu"}}`, 1)
+	held := strings.Replace(menuState, `"version":7`, `"version":7,"revert":{"exit":{"kind":"group","group":"eu"}}`, 1)
 	for _, tc := range []struct{ name, state, keys, method, path, version, body, feedback string }{
-		{"trial", menuState, "1\n1", "PATCH", "slots/gateway", `"7"`, `{"kind":"tryExit","exit":{"kind":"group","group":"eu"}}`, "Try for 5 min"},
-		{"server", menuState, "1\n2\n1", "PATCH", "slots/gateway", `"7"`, `{"kind":"tryExit","exit":{"kind":"server","server":"de"}}`, "Berlin 1 · Aurora"},
+		{"gateway", menuState, "1\n1", "PATCH", "slots/gateway", `"7"`, `{"kind":"setExit","exit":{"kind":"group","group":"eu"},"duration":{"seconds":3600}}`, "Switch for 1 h"},
+		{"server", menuState, "1\n2\n1", "PATCH", "slots/gateway", `"7"`, `{"kind":"setExit","exit":{"kind":"server","server":"de"},"duration":{"seconds":3600}}`, "Berlin 1 · Aurora"},
 		{"timed", menuState, "2\n1", "PUT", "slots/lan", `"3"`, `{"kind":"setExit","exit":{"kind":"direct"},"duration":{"seconds":3600}}`, "Switch for 1 h"},
 		{"network block", network, "2\n2", "PUT", "slots/lan", `"3"`, `{"kind":"setExit","exit":{"kind":"block"},"duration":{"seconds":3600}}`, "Switch for 1 h"},
 		{"network server", network, "2\n3\n1", "PUT", "slots/lan", `"3"`, `{"kind":"setExit","exit":{"kind":"server","server":"de"},"duration":{"seconds":3600}}`, "Berlin 1 · Aurora"},
@@ -119,7 +119,7 @@ func TestManageNoImplicitChanges(t *testing.T) {
 			t.Fatalf("%q wrote %+v", keys, writes)
 		}
 	}
-	for _, change := range [][2]string{{`"version":7`, `"version":8`}, {`"revision":4`, `"revision":5`}, {"active", "inactive"}, {"Europe", "Other"}} {
+	for _, change := range [][2]string{{`"version":7`, `"version":8`}, {`"revision":4`, `"revision":5`}, {"Europe", "Other"}} {
 		out, writes := runMenu(t, strings.NewReader("1\n1\nyes\nq"), func(n int) string {
 			if n < 3 {
 				return menuState

@@ -507,6 +507,17 @@ func TestAReturnDueAtStartLandsBeforeTheFirstView(t *testing.T) {
 	}
 }
 
+func TestLegacyGatewayRevertDecodesAsTimedSwitch(t *testing.T) {
+	intent, err := decodeIntent([]byte(`{"name":"UniFi OS","exit":{"direct":true},"revert":{"exit":{"server":"a"},"at":"2026-11-27T13:00:00Z","trial":true}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := domain.Revert{Exit: domain.ServerExit("a"), At: time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC)}
+	if back, armed := intent.Revert(); !armed || back != want || intent.Exit() != domain.DirectExit() {
+		t.Fatalf("decoded intent: %+v", intent)
+	}
+}
+
 // A slot stored before timed switches loads on its Exit for good, and one that is timed round-trips.
 func TestATimedIntentIsStored(t *testing.T) {
 	permanent, err := decodeIntent([]byte(`{"name":"EU","exit":{"group":"g"}}`))

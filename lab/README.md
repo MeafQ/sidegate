@@ -13,7 +13,7 @@ lab/verify-runtime.sh   # reboot VM, let runtime Worker build slots and run chec
 lab/verify-listeners.sh # check live TCP attribution, SOCKS5 TCP/UDP, HTTP and forwards in isolated namespaces
 lab/verify-smartdns.sh  # check Network routing (FakeIP DNS, ipset, TCP splice, raw UDP relay, fail-open, WAL)
 lab/verify-udp-cone.sh  # pin Xray UDP full-cone session-key regression baseline against deployed Xray
-lab/verify-recovery.sh  # test the UniFi OS exit, selective management loss and the five-minute return
+lab/verify-recovery.sh  # test the UniFi OS exit, selective management loss and timed switches
 lab/verify-control.sh   # run controller against a real Xray core on stand-in servers
 lab/verify-page.sh      # run sidegated behind nginx + stand-in login and drive Playwright
 lab/verify-lifecycle.sh # test install, reboots, mid-switch kills, rollback, upgrade, and uninstall
@@ -49,7 +49,7 @@ Slow checks (run from `web/` or repo root with the Lima VM running):
 | Network routing lab | FakeIP DNS, `ipset`, TCP splice, raw UDP relay, fail-open, WAL on kernel 5.4 | `lab/verify-smartdns.sh` |
 | Xray UDP cone baseline | pinned Xray UDP full-cone routing regression checks | `lab/verify-udp-cone.sh` |
 | Control lab | controller with real Xray core and stand-in servers | `lab/verify-control.sh` |
-| Gateway recovery | compare two paths to one service, trial expiry, daemon restart and group fallback | `lab/verify-recovery.sh` |
+| Gateway recovery | compare two paths to one service, timed switches across a daemon restart and group fallback | `lab/verify-recovery.sh` |
 | Page lab | built UI behind real nginx hook + stand-in login | `lab/verify-page.sh` |
 | Lifecycle lab | install, update job, rollback recovery, uninstall | `lab/verify-lifecycle.sh` |
 | Data path | TPROXY + WireGuard leak checks | `lab/verify-datapath.sh` |
@@ -62,7 +62,7 @@ Run `lab/verify-recovery.sh` with an idle `unifi-lab` VM. It uses the page lab's
 The service in the web namespace answers HTTPS on 443 and 8883. The latter stands in for a separate management connection. Each request reports the source address it sees, so the test checks actual egress as well as the daemon's state.
 
 - Compare both exits through the core's existing probe routes without moving the gateway. Lose only the management path on one exit, then on both, while ordinary HTTPS still works.
-- Try the impaired exit. Stop making page requests and wait the full five minutes. Verify that fresh traffic returns via the original exit. Repeat with a daemon restart during the trial.
+- Switch to the impaired exit for an hour. Restart the daemon, check that both sessions see the same return deadline, then revert and verify that management traffic uses the original exit.
 - Stop both providers one at a time, then deny the management path on direct WAN too. Verify local status, fresh sign-ins on the independent paths and recovery when the providers return.
 
 The test uses normal failure timers. The times in `lab/results/recovery-<date>.md` are observations from that run. A successful TLS request cannot establish that a real UniFi account can control the site. See the [field check](../docs/operate.md#field-check) for that distinction.

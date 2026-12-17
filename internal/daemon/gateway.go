@@ -52,7 +52,7 @@ type PutGateway struct {
 }
 
 // EditGateway is one owner edit of the exit's Exit at version Expected: a switch for good or for a hold,
-// a trial, a keep of a timed switch or trial, or a return now. It has no name to change.
+// a keep of a timed switch, or a return now. It has no name to change.
 type EditGateway struct {
 	Request  domain.RequestID
 	Expected domain.IntentRevision
@@ -176,11 +176,8 @@ func (cmd EditGateway) perform(c *controller, s *stage) error {
 	if refusal := c.refuseUnsupported(domain.IngressGateway); refusal != nil {
 		return refusal
 	}
-	switch {
-	case cmd.Edit.kind == editRename:
+	if cmd.Edit.kind == editRename {
 		return refuse(KindValidation, RefusedMalformed, "The Gateway services exit has no name to change.")
-	case cmd.Edit.kind == editTry && c.host.osStatus(true) != osActive:
-		return refuse(KindConflict, RefusedTrialConflict, "A trial needs UniFi OS running through the Gateway services exit.")
 	}
 	intent, err := cmd.Edit.next(row.Slot.Intent, s.now)
 	if err != nil {
@@ -189,13 +186,7 @@ func (cmd EditGateway) perform(c *controller, s *stage) error {
 	if err := admitHostExit(intent.Exit()); err != nil {
 		return err
 	}
-	if err := c.edit(s, row, intent); err != nil {
-		return err
-	}
-	if cmd.Edit.kind == editTry {
-		c.startTrial(s, intent)
-	}
-	return nil
+	return c.edit(s, row, intent)
 }
 
 // enableGateway makes the host slot's row on exit, taking scope. Its version goes on from the last row
@@ -374,7 +365,7 @@ func parsePutGateway(r *http.Request, body []byte) (PutGateway, *Answer) {
 	return cmd, nil
 }
 
-// parseEditGateway reads one SlotEdit of the exit under If-Match: a setExit, a tryExit, a keep or a revertNow.
+// parseEditGateway reads one SlotEdit of the exit under If-Match: a setExit, a keep or a revertNow.
 func parseEditGateway(r *http.Request, body []byte) (Command, *Answer) {
 	expected, refused := precondition(r)
 	if refused != nil {
@@ -387,11 +378,11 @@ func parseEditGateway(r *http.Request, body []byte) (Command, *Answer) {
 	if dto.Kind == "rename" {
 		return nil, invalid(RefusedMalformed, "The Gateway services exit has no name to change.")
 	}
-	edit, refused := dto.admitGateway()
+	edit, refused := dto.admit()
 	if refused != nil {
 		return nil, refused
 	}
-	if edit.kind == editSetExit || edit.kind == editTry {
+	if edit.kind == editSetExit {
 		if err := admitHostExit(edit.exit); err != nil {
 			return nil, admission(err)
 		}

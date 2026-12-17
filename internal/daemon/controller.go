@@ -605,8 +605,6 @@ type controller struct {
 	fetchJobs chan catalogue.Request
 	listJobs  chan listJob
 	now       func() time.Time
-	mono      func() time.Duration // The monotonic clock a trial runs on.
-	trial     trialClock           // The trial this daemon started, if it still runs.
 	newKeys   func() (domain.SlotKeys, map[domain.SecretRef]domain.Secret, error)
 	pressed   map[domain.MatchSourceID]bool   // Feeds the owner asked to read, paused or not, until one is handed out.
 	fetchGens map[domain.MatchSourceID]uint64 // Each feed's commits since start, so a refresh another commit outran is dropped.
@@ -676,7 +674,7 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		app.exits = newFetchExits(app.bootstrap.RunDir)
 	}
 	c := &controller{
-		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now, mono: monotonic(),
+		store: st, state: state, world: recovered, app: app, exits: app.exits, targets: targets, timings: app.bootstrap.Timings.apply(), queue: fetch.NewQueue[domain.SourceID](), listQueue: fetch.NewQueue[domain.MatchSourceID](), pressed: map[domain.MatchSourceID]bool{}, fetchGens: map[domain.MatchSourceID]uint64{}, matcher: newMatcher(), now: time.Now,
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
@@ -2059,10 +2057,7 @@ func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory,
 		view.Endpoints = c.listenerView(view.Ingress.Interfaces, report)
 	}
 	if r, armed := intent.Revert(); armed {
-		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At, Trial: r.Trial}
-		if r.Trial && c.trial.intent == intent {
-			view.Revert.trialEnds = c.trial.ends
-		}
+		view.Revert = &RevertDTO{Exit: exitDTO(r.Exit), At: r.At}
 	}
 	if id := row.Slot.Allocation.NetworkID; id != "" {
 		s := string(id)

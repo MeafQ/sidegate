@@ -225,16 +225,6 @@ export function timeLeft(endsAt: string, now: number): { shown: string; heard: s
   return { shown: spanWords(left), heard: spanSpoken(left) }
 }
 
-/** What a UniFi OS trial has left, on the gateway's clock: its end less the view's `generatedAt`, less what this page's clock has
- * counted since it read that view (`readAt`), so a browser whose clock is wrong still counts the gateway's minutes. "4:12", heard
- * "5 minutes"; at its end "0:00", heard as returning. */
-export function trialLeft(endsAt: string, generatedAt: string, readAt: number, now: number): { ms: number; shown: string; heard: string } {
-  const ms = Math.max(0, Date.parse(endsAt) - Date.parse(generatedAt) - Math.max(0, now - readAt))
-  const seconds = Math.ceil(ms / 1000)
-  const shown = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
-  return { ms, shown, heard: ms > 0 ? tp("unit.minute", Math.ceil(ms / MINUTE)) : t("trial.returning") }
-}
-
 /** When a pin the daemon holds wears off, by its end: "in 2h", heard "in 2 hours", counted as a timed switch's time left. The pin
  * holds firm for the 1, 4 or 24 hours its press asked for and ends whole at its end; a failover moves the slots off it sooner but
  * leaves the pin. A pin made since the page's clock last ticked reads its own length, 1h and not 2h. */

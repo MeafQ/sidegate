@@ -217,7 +217,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	mux := http.NewServeMux()
 	api := apiRoutes{w: w, mux: mux}
 	api.read("api/session", w.session)
-	api.read("api/state", func(*http.Request) (any, *Answer) { return a.pageSnapshot(), nil })
+	api.read("api/state", func(*http.Request) (any, *Answer) { return a.Snapshot(), nil })
 	api.read("api/servers", w.servers)
 	api.read("api/unifi/clients", w.unifiClients)
 	api.read("api/analytics", w.analytics)
@@ -975,7 +975,7 @@ func malformed() *Answer {
 }
 
 // slotEditFields is each edit arm's keys, spelled exactly.
-var slotEditFields = map[string][]string{"setIngress": {"ingress", "kind"}, "rename": {"kind", "name"}, "setExit": {"duration", "exit", "kind"}, "keep": {"kind"}, "revertNow": {"kind"}, "tryExit": {"exit", "kind"}}
+var slotEditFields = map[string][]string{"setIngress": {"ingress", "kind"}, "rename": {"kind", "name"}, "setExit": {"duration", "exit", "kind"}, "keep": {"kind"}, "revertNow": {"kind"}}
 
 // decodeSlotEdit takes one arm of a slot's edit with exactly its keys, as the wire spells them, and no
 // null: encoding/json would match "Kind" to kind and read a null as a field left out.

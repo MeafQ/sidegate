@@ -20,8 +20,7 @@ import { ActionCard, Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
 import { Pending, Quiet, Toned } from "@/components/status"
 import { OfflineBadge, TILE_EXIT } from "@/components/tile"
-import type { useGatewayWrite, useSlotWrite, SlotOut } from "@/components/slot-write"
-import { TrialChoice, trialOffered, useTrialLeft } from "@/components/trial"
+import type { useSlotWrite, SlotOut } from "@/components/slot-write"
 import { actions } from "@/lib/api"
 import { counted, ms, time, timeLeft } from "@/lib/format"
 import { t } from "@/lib/i18n"
@@ -402,12 +401,10 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
   }, [])
   const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
   const [temporary, back, at] = [words(slot.exit), words(revert.exit), time(revert.at)]
-  /* A UniFi OS trial counts its seconds on the gateway's clock. */
-  const trial = useTrialLeft(revert)
-  const left = trial ?? timeLeft(revert.at, now)
+  const left = timeLeft(revert.at, now)
   const lines: Line[] = [
-    { name: trial ? t("trial.trying") : t("slots.temporary"), words: temporary },
-    { name: t("slots.reverts"), words: trial ? t("trial.stripTime", { left: trial.shown }) : t("slots.revertsAtIn", { at, left: left.shown }) },
+    { name: t("slots.temporary"), words: temporary },
+    { name: t("slots.reverts"), words: t("slots.revertsAtIn", { at, left: left.shown }) },
     { name: t("slots.backToLabel"), words: back },
   ]
   const keepLabel = t("delete.keepCurrent", { exit: temporary })
@@ -423,7 +420,7 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
     </span>
   )
   return (
-    <ActionCard lines={lines} action={action} slot="timer-segment" label={trial ? t("trial.aria", { back, left: left.heard }) : t("slots.temporarySwitchAria", { back, left: left.heard })}
+    <ActionCard lines={lines} action={action} slot="timer-segment" label={t("slots.temporarySwitchAria", { back, left: left.heard })}
       className={cn(buttonVariants({ variant: "outline" }), "bg-secondary/75 hover:bg-accent dark:bg-secondary/75 dark:hover:bg-accent text-foreground shrink-0 font-medium tabular-nums")}>
       <TimerIcon className="size-3.5 shrink-0" aria-hidden />
       <span ref={mark}>{t("slots.leftBadge", { left: left.shown })}</span>
@@ -437,24 +434,17 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
 export const saysDown = (slot: SlotView, view: View) => !slotUnsupported(slot) && clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
 
 /** A slot's Exit as its tile holds it: its menu, any but what `exclude` leaves out, and a timed switch's end beside it, in one group
- * whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. The Gateway services
- * exit's write (`tryExit`) asks a pick for good whether to try it first while a UniFi OS trial is offered. A slot the host can't run
- * keeps its Exit, which the daemon refuses to change. */
+ * whether a timed switch holds or not, so arming or ending one keeps the Exit's control, and its focus, in place. */
 export function SlotExit({ slot, write, view, servers, list, exclude, quietTrouble, wrapStatus, children }: {
-  slot: SlotView; write: Pick<ReturnType<typeof useSlotWrite>, "shown" | "pending" | "pick" | "pickTimed" | "keep" | "revertNow"> & Partial<Pick<ReturnType<typeof useGatewayWrite>, "slot" | "tryExit">>
+  slot: SlotView; write: Pick<ReturnType<typeof useSlotWrite>, "shown" | "pending" | "pick" | "pickTimed" | "keep" | "revertNow">
   view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; exclude?: (exit: Exit) => boolean; quietTrouble: boolean
   wrapStatus?: boolean; children: ReactNode
 }) {
-  const [asked, setAsked] = useState<{ exit: Exit; version: number } | null>(null)
-  const gateway = write.tryExit && write.slot ? write.slot : null
-  const pick = gateway ? (exit: Exit) => (trialOffered(gateway) ? setAsked({ exit, version: gateway.version }) : write.pick(exit)) : write.pick
-  const words = (exit: Exit) => exitWords(exit, view.groups, view.sources, servers, view.routes)
   const held = slotUnsupported(slot)
   return (
     <div className={TILE_EXIT}>
-      {gateway && write.tryExit && <TrialChoice gateway={gateway} exit={asked?.version === gateway.version && trialOffered(gateway) ? asked.exit : null} words={words} onTry={write.tryExit} onPermanent={write.pick} onClose={() => setAsked(null)} />}
       <ButtonGroup className="w-full min-w-0">
-        <ExitMenu value={write.shown.exit} onChange={pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} disabled={held} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
+        <ExitMenu value={write.shown.exit} onChange={write.pick} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} busy={write.pending} disabled={held} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
           exclude={exclude} timed={{ revert: slot.revert, onPickTimed: write.pickTimed, onKeep: write.keep, onRevertNow: write.revertNow }}
           label={t("delete.exitOf", { name: slot.name })} quietTrouble={quietTrouble} className="min-w-0 flex-1" />
         {slot.revert !== null && <TimerSegment slot={slot} revert={slot.revert} view={view} servers={servers} busy={write.pending || held} onKeep={write.keep} onRevertNow={write.revertNow} />}

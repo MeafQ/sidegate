@@ -26,7 +26,7 @@ test("removing a server or source can empty one rule of the gateway's return rou
   route.default = { kind: "direct" }
   route.rules = [route.rules[0]]
   const back: Exit = { kind: "route", route: route.id }
-  view.slots = [{ ...GATEWAY_SLOT, exit: { kind: "direct" }, revert: { exit: back, at: "2026-12-13T12:00:00Z", trial: true } }]
+  view.slots = [{ ...GATEWAY_SLOT, exit: { kind: "direct" }, revert: { exit: back, at: "2026-12-13T12:00:00Z" } }]
   const removes = (s: ServerView) => s.source === first.source
   assert.equal(losesGatewayServer(view, servers, removes), false, "there is an independent second member")
   servers.set(second.id, { ...second, presence: "missing" })

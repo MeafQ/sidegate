@@ -376,15 +376,14 @@ type intentWire struct {
 }
 
 type revertWire struct {
-	Exit  exitWire  `json:"exit"`
-	At    time.Time `json:"at"`
-	Trial bool      `json:"trial,omitempty"`
+	Exit exitWire  `json:"exit"`
+	At   time.Time `json:"at"`
 }
 
 func encodeIntent(i domain.SlotIntent) ([]byte, error) {
 	w := intentWire{Name: i.Name(), Exit: exitToWire(i.Exit())}
 	if r, armed := i.Revert(); armed {
-		w.Revert = &revertWire{Exit: exitToWire(r.Exit), At: r.At.UTC(), Trial: r.Trial}
+		w.Revert = &revertWire{Exit: exitToWire(r.Exit), At: r.At.UTC()}
 	}
 	return json.Marshal(w)
 }
@@ -396,7 +395,7 @@ func decodeIntent(data []byte) (domain.SlotIntent, error) {
 	}
 	var revert *domain.Revert
 	if w.Revert != nil {
-		revert = &domain.Revert{Exit: w.Revert.Exit.exit(), At: w.Revert.At, Trial: w.Revert.Trial}
+		revert = &domain.Revert{Exit: w.Revert.Exit.exit(), At: w.Revert.At}
 	}
 	return domain.NewIntent(w.Name, w.Exit.exit(), revert)
 }
