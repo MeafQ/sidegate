@@ -53,7 +53,7 @@ function UnifiHeading({ state }: { state: Read<View> }) {
   const trouble = standing?.kind === "trouble" ? UNIFI_TROUBLES[standing.trouble] : null
   const lastWorked = standing?.kind === "trouble" ? standing.lastWorked : null
   return (
-    <div className="flex min-h-6 min-w-0 flex-wrap items-center gap-2">
+    <div data-slot="unifi-heading" className="flex min-h-6 min-w-0 flex-wrap items-center gap-2">
       <div className="flex min-w-0 items-center gap-2">
         <RouterIcon aria-hidden className={cn("size-4 shrink-0", routerTone(standing))} />
         <CardTitle>UniFi</CardTitle>

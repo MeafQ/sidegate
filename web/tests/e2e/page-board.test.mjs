@@ -2069,7 +2069,7 @@ describe("Dashboard", () => {
         }
         daemon.set({ unifiTrouble: null, vpnClients: clients() })
         await page.goto(daemon.url + "settings")
-        await until(async () => (await page.locator("#unifi").locator("[data-slot=card-header]").innerText()).replace(/\s+/g, " ").trim() === "UniFi Connected", "UniFi accepted: the name and Connected, no trouble's words")
+        await until(async () => (await page.locator("#unifi").locator("[data-slot=unifi-heading]").innerText()).replace(/\s+/g, " ").trim() === "UniFi Connected", "UniFi accepted: the name and Connected, no trouble's words")
         assert.equal(await header.getByRole("button", { name: /^UniFi/ }).count(), 0, "the mark goes with the trouble")
       } finally {
         await close()
