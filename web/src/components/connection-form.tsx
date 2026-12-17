@@ -21,7 +21,7 @@ import { unifiClientsRead } from "@/lib/queries"
 import { comesBack } from "@/lib/focus"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type ServerView, type SlotView, type View } from "@/lib/schema"
+import { MAX_NAME_LENGTH, type Exit, type HostInterface, type ServerView, type SlotView, type UniFiClient, type View } from "@/lib/schema"
 import { allowBatch, allowChoices, allowLabel, allowLimit, allowNetworks, bridgeChoices, bridgeLabel, isNameTaken, MAX_BRIDGES, networksLabel, sortedAllow, type ConnectionKind, type LanBridge } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
 import type { ReadData } from "@/lib/write"
@@ -235,7 +235,7 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
   const names = useMemo(() => {
     const byCidr = new Map<string, string>()
     for (const c of cached.data?.clients ?? []) {
-      if (c.fixedIP && c.name) byCidr.set(`${c.ip}/32`, c.name)
+      if (c.name) byCidr.set(`${c.ip}/32`, c.name)
     }
     return byCidr
   }, [cached.data])
@@ -300,15 +300,22 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
     const problems = [batch.full && capacity.words, batch.unmasked && t("allow.unmasked"), batch.invalid && t("allow.invalid")]
     setRefused(problems.filter(Boolean).join(" · ") || null)
   }
-  const row = (name: string, address: string, online: boolean) => (
-    <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-[17rem]/menu:flex-wrap">
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">
-        {name ? <bdi className="truncate" title={name}>{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
-        {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
-      </span>
-      <span className="ml-auto shrink-0 font-mono tabular-nums">{address}</span>
-    </span>
-  )
+  const row = ({ ip, name, online }: UniFiClient) => {
+    const entry = ip + "/32"
+    const checked = value.includes(entry)
+    return (
+      <PickerItem key={ip} value={ip} checked={checked} disabled={busy || (full && !checked)}
+        onSelect={() => onChange(checked ? value.filter((item) => item !== entry) : sortedAllow([...value, entry]))}>
+        <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-[17rem]/menu:flex-wrap">
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">
+            {name ? <bdi className="truncate" title={name}>{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
+            {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
+          </span>
+          <span className="ml-auto shrink-0 font-mono tabular-nums">{ip}</span>
+        </span>
+      </PickerItem>
+    )
+  }
   const problem = refused ?? (full && !duplicate ? capacity.words : null)
   return (
     <PickerList label={label} placeholder={t(lookup ? "allow.search" : "allow.enter")} shouldFilter={false} onSearchChange={type}
@@ -335,30 +342,15 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
           {duplicate ? t("allow.already") : <span>{t("rule.addOne")}<span className="font-mono">{allowLabel(cidr)}</span></span>}
         </PickerItem>
       )}
-      {fixed.length > 0 && (
-        <CommandGroup heading={t("allow.fixed")}>
-          {fixed.map(({ ip, name, online }) => {
-            const entry = ip + "/32"
-            const checked = value.includes(entry)
-            return (
-              <PickerItem key={ip} value={ip} checked={checked} disabled={busy || (full && !checked)}
-                onSelect={() => onChange(checked ? value.filter((item) => item !== entry) : sortedAllow([...value, entry]))}>
-                {row(name, ip, online)}
-              </PickerItem>
-            )
-          })}
-        </CommandGroup>
-      )}
+      {fixed.length > 0 && <CommandGroup heading={t("allow.fixed")}>{fixed.map(row)}</CommandGroup>}
       {dynamic.length > 0 && (
         <CommandGroup heading={
           <span className="flex flex-wrap items-baseline gap-x-1.5">
             <span>{t("allow.dynamic")}</span>
-            <Quiet className="font-normal">{t("allow.setFixed")}</Quiet>
+            <Quiet className="font-normal">· {t("allow.ipMayChange")}</Quiet>
           </span>
         }>
-          {dynamic.map(({ ip, name, online }) => (
-            <PickerItem key={ip} value={ip} disabled>{row(name, ip, online)}</PickerItem>
-          ))}
+          {dynamic.map(row)}
         </CommandGroup>
       )}
       {lookup && read.state === "waiting" && <Pending className="px-2.5" words={t("common.loading")} />}

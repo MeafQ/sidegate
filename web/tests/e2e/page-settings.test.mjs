@@ -440,7 +440,7 @@ describe("Settings", () => {
       assert.match(await about.innerText(), /Required only for WireGuard VPN Clients/)
       assert.equal(await help.innerText(), "Generate in UniFi Network under Settings → Control Plane → Integrations.")
       await about.getByRole("button").click()
-      await page.locator("[role=tooltip]").getByText("Adds device names in Traffic, Fixed IP client picking and names for VLANs without DHCP.").waitFor()
+      await page.locator("[role=tooltip]").getByText("Adds device names in Traffic, UniFi client picking and names for VLANs without DHCP.").waitFor()
       await page.keyboard.press("Escape")
       daemon.setCapabilities({ ...ALL_CAPABILITIES, vpnClient: { supported: false, missing: ["wireguard"] } })
       await until(async () => !(await about.innerText()).includes("WireGuard"), "unsupported VPN Client omitted")

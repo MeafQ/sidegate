@@ -76,7 +76,7 @@ const LARGE = [["ru-RU", 320, "dark"], ["ru-RU", 360, "light"], ["en-US", 320, "
 
 describe("enlarged text on a phone", () => {
   for (const [locale, label] of [["ru-RU", "Разрешённые клиенты"], ["en-US", "Allowed clients"]]) {
-    test(`the picker aligns fixed, offline and unnamed dynamic clients on narrow phones, ${locale}`, async () => {
+    test(`the picker keeps client addresses aligned and wraps the dynamic IP note as a unit, ${locale}`, async () => {
       const { page, close } = await openAt("", { width: 320, scale: 100, locale })
       try {
         await page.locator("[data-slot=smartdns-settings]").click()
@@ -85,7 +85,7 @@ describe("enlarged text on a phone", () => {
         await menu.getByRole("option", { name: "192.168.1.88", exact: true }).waitFor()
         await menu.getByText("—", { exact: true }).waitFor()
         await page.evaluate(() => document.fonts.ready)
-        for (const width of [320, 360]) {
+        for (const width of [320, 360, 1280]) {
           await page.setViewportSize({ width, height: 830 })
           const rows = await menu.locator("[cmdk-item]").evaluateAll((items) => items.map((item) => {
             const ip = item.querySelector(".font-mono").getBoundingClientRect()
@@ -94,8 +94,16 @@ describe("enlarged text on a phone", () => {
           }))
           assert.equal(rows.length, 7)
           assert.ok(rows.every((row) => row.inline && Math.abs(row.right - rows[0].right) < 1), JSON.stringify(rows))
-          const headings = await menu.locator("[cmdk-group-heading]").evaluateAll((els) => els.map((el) => el.clientHeight))
-          assert.equal(headings[1], headings[0], `the dynamic heading fits one line at ${width}px`)
+          const heading = await menu.locator("[cmdk-group-heading]").nth(1).evaluate((el) => {
+            const [title, note] = el.firstElementChild.children
+            const line = parseFloat(getComputedStyle(el).lineHeight)
+            return {
+              fits: el.scrollWidth <= el.clientWidth && title.offsetHeight <= line && note.offsetHeight <= line,
+              inline: title.offsetTop === note.offsetTop,
+            }
+          })
+          assert.ok(heading.fits, `the label and note each fit intact at ${width}px`)
+          if (width === 1280) assert.ok(heading.inline, "the dynamic heading fits one line on desktop")
         }
       } finally { await close() }
     })

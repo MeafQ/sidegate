@@ -18,7 +18,7 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 ## What it changes on the gateway
 
 - **`/data/sidegate`** stores releases, Xray, settings, and analytics. Runtime state lives under `/run/sidegate` and `/run/sidegate-http`.
-- **UniFi Network API key.** Only WireGuard VPN Clients require a key. It also enables device names in **Traffic**, the Fixed IP picker in **Allowed clients**, and names for VLANs without DHCP. Without a key, enter IPv4 addresses and subnets manually. To add a key, generate it in UniFi Network under **Settings → Control Plane → Integrations** and paste it into sidegate’s **Settings → UniFi**. By default, sidegate stores the key in `/data/sidegate/network-key` (`0600`).
+- **UniFi Network API key.** Only WireGuard VPN Clients require a key. It also enables device names in **Traffic**, the UniFi client picker in **Allowed clients**, and names for VLANs without DHCP. Without a key, enter IPv4 addresses and subnets manually. To add a key, generate it in UniFi Network under **Settings → Control Plane → Integrations** and paste it into sidegate’s **Settings → UniFi**. By default, sidegate stores the key in `/data/sidegate/network-key` (`0600`).
 - Run `sidegate` for the menu or `sidegate status` for gateway status. If the name is taken or `/usr/local/bin` is read-only, use `/data/sidegate/current/sidegate`. Both paths follow upgrades and rollbacks.
 - **Systemd units:** `sidegated.service` (enabled at boot) and `sidegate-core.service` (Xray, started on demand).
 - **Nginx hook:** `/data/unifi-core/config/http/shared-runnable-sidegate.conf`, serving `/sidegate/` behind UniFi's login.
@@ -43,7 +43,7 @@ On the **Dashboard**, open **Add connection** and choose **Proxy** or **Port for
 
 - **Proxy** accepts HTTP and SOCKS5 on one TCP port, with optional username and password. UDP is on by default. The client must support SOCKS5 UDP ASSOCIATE, keep its TCP control connection open, and be able to reach the temporary UDP port returned by the proxy. A passing UDP DNS check does not guarantee that QUIC will work.
 - **Port forward** sends TCP, UDP or both to one fixed host and port. Forwards have no sign-in, so restrict the client networks.
-- **Allowed clients** defaults to each selected network's connected subnets. Pick clients with a Fixed IP in UniFi or enter IPv4 addresses and CIDRs. Separate pasted entries with spaces, commas or line breaks. Packets must arrive on one of the selected bridges. Listing another VLAN's subnet does not open a socket on its bridge.
+- **Allowed clients** defaults to each selected network's connected subnets. Pick clients from UniFi or enter IPv4 addresses and CIDRs. Prefer a Fixed IP. If a Dynamic IP changes, the old address stays on the list. Separate pasted entries with spaces, commas or line breaks. Packets must arrive on one of the selected bridges. Listing another VLAN's subnet does not open a socket on its bridge.
 
 Use domain rules for destinations supplied by name. The gateway does not resolve those names to match IP lists. Without a matching domain rule, the route's default exit applies. Direct uses IPv4 over the WAN and blocks local destinations.
 
