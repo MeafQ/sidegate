@@ -29,7 +29,7 @@ import { t, tp } from "@/lib/i18n"
 import { useMainWide } from "@/lib/main-width"
 import { stateRead, useServerIndex } from "@/lib/queries"
 import type { RecordingItem, RouteView, ServerView, SlotView, View } from "@/lib/schema"
-import { exitWords, ruleSummary, slotName } from "@/lib/slots"
+import { isSmartDns, ruleSummary, slotName } from "@/lib/slots"
 import { useRecording, type Recorder } from "@/lib/use-recording"
 import { cn } from "@/lib/utils"
 
@@ -48,7 +48,11 @@ const DEFAULT_DIR: Record<SortColumn, SortDir> = { source: "asc", destination: "
 const WIDE = { hits: 25, transferred: 34, exit: 48, source: 62 } as const
 const PANE = "flex min-w-0 flex-col gap-1.5"
 
-const keyOf = (item: Pick<RecordingItem, "slot" | "clientIP" | "network" | "destination">) => `${item.slot}/${item.clientIP}/${item.network}/${item.destination}`
+const keyOf = (item: Pick<RecordingItem, "slot" | "clientIP" | "network" | "destination" | "originalDestination">) =>
+  `${item.slot}/${item.clientIP}/${item.network}/${item.destination}/${item.originalDestination}`
+
+/** Network relays learn a name only after the IP rule or default has already won. */
+const byAddress = (slot: SlotView, item: RecordingItem) => isSmartDns(slot) && item.originalDestination !== ""
 /** The LAN device a row came from as shown: the name UniFi lists, else its address, "" while unknown. */
 const clientOf = (item: RecordingItem) => item.clientName || item.clientIP
 /** All a row has carried, or null while neither counter is known. */
@@ -81,7 +85,7 @@ function compare(sort: SortState, slots: Slots, who: TrafficLayout["who"]) {
     return x === y ? 0 : x === "" ? 1 : y === "" ? -1 : by * x.localeCompare(y)
   }
   const place = (a: RecordingItem, b: RecordingItem) =>
-    a.destination.localeCompare(b.destination) || name(a).localeCompare(name(b)) || client(a, b, 1) || a.network.localeCompare(b.network) || a.clientIP.localeCompare(b.clientIP)
+    a.destination.localeCompare(b.destination) || name(a).localeCompare(name(b)) || client(a, b, 1) || a.network.localeCompare(b.network) || a.clientIP.localeCompare(b.clientIP) || a.originalDestination.localeCompare(b.originalDestination)
   const recent = (a: RecordingItem, b: RecordingItem) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || place(a, b)
   switch (sort.by) {
     case "destination": return (a: RecordingItem, b: RecordingItem) => sign * a.destination.localeCompare(b.destination) || place(a, b)
@@ -94,14 +98,6 @@ function compare(sort: SortState, slots: Slots, who: TrafficLayout["who"]) {
     case "transferred": return (a: RecordingItem, b: RecordingItem) => compareKnown(carried(a), carried(b), sort.dir) || recent(a, b)
     case "lastSeen": return (a: RecordingItem, b: RecordingItem) => sign * (Date.parse(a.lastSeenAt) - Date.parse(b.lastSeenAt)) || place(a, b)
   }
-}
-
-/** A connection's current exit in words, fallback when no decision or server is known. */
-function exitText(slot: SlotView, view: View, servers: Servers): string {
-  const exit = slot.exit
-  const words = exitWords(exit, view.groups, view.sources, servers, view.routes)
-  const server = slot.appliedServer ? servers.get(slot.appliedServer) : undefined
-  return server && exit.kind !== "server" && exit.kind !== "direct" && exit.kind !== "block" && exit.kind !== "route" ? `${words} → ${server.label}` : words
 }
 
 /** A server exit button opening Dashboard's `ServerFact` card right in place. */
@@ -128,17 +124,12 @@ function LeafBadge({ kind }: { kind: "direct" | "block" }) {
 }
 
 /** The actual exit a row took: a server with its flag and `ServerFact` hovercard, Direct, or Block. */
-function ExitValue({ view, slot, item, servers }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers }) {
-  if (item.lastExit) {
-    if (item.lastExit.kind === "direct" || item.lastExit.kind === "block") return <LeafBadge kind={item.lastExit.kind} />
-    const server = servers.get(item.lastExit.server)
-    return server ? <ExitServer server={server} /> : <Quiet className="max-w-full truncate">{t("traffic.unknownServer")}</Quiet>
-  }
-  if (slot.exit.kind === "route") return null
-  if (slot.exit.kind === "direct" || slot.exit.kind === "block") return <LeafBadge kind={slot.exit.kind} />
-  const applied = slot.appliedServer ? servers.get(slot.appliedServer) : undefined
-  if (applied) return <ExitServer server={applied} />
-  return <Quiet className="max-w-full truncate">{exitText(slot, view, servers)}</Quiet>
+function ExitValue({ item, servers }: { item: RecordingItem; servers: Servers }) {
+  const exit = item.lastExit
+  if (!exit) return <Quiet>—</Quiet>
+  if (exit.kind === "direct" || exit.kind === "block") return <LeafBadge kind={exit.kind} />
+  const server = servers.get(exit.server)
+  return server ? <ExitServer server={server} /> : <Quiet className="max-w-full truncate">{t("traffic.unknownServer")}</Quiet>
 }
 
 /** The split-route rule that matched a row: opens Dashboard's `RouteRows` popover in place with the winning rule highlighted,
@@ -151,7 +142,7 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
     : matched === "default" ? t("delete.everythingElse")
     : route.name
   return (
-    <RoutePopover slot={slot} name={route.name} view={view} servers={servers} matched={matched} testDestination={destinationHost(item.destination)}>
+    <RoutePopover slot={slot} name={route.name} view={view} servers={servers} matched={matched} testDestination={destinationHost(byAddress(slot, item) ? item.originalDestination : item.destination)}>
       <button
         type="button"
         data-slot="route-match"
@@ -170,7 +161,7 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
 function ExitCell({ view, slot, item, servers }: { view: View; slot: SlotView; item: RecordingItem; servers: Servers }) {
   const { exit } = slot
   const route = exit.kind === "route" && exit.route === item.lastRoute ? view.routes.find((r) => r.id === exit.route) : undefined
-  const value = <ExitValue view={view} slot={slot} item={item} servers={servers} />
+  const value = <ExitValue item={item} servers={servers} />
   if (!route) return value
   return (
     <div className="flex max-w-full min-w-0 flex-col items-start gap-0.5">
@@ -264,9 +255,10 @@ function Row({ view, slot, item, servers, layout }: { view: View; slot: SlotView
             <bdi ref={field} dir="ltr" title={item.destination} className="min-w-0 truncate font-medium">{item.destination}</bdi>
             <CopyIconButton text={item.destination} label={t("copy.label", { what: item.destination })} field={field} />
           </div>
-          <Quiet className="truncate">
+          <Quiet className="wrap-anywhere">
             {transport}
             {item.originalDestination && <> · <bdi dir="ltr">{item.originalDestination}</bdi></>}
+            {byAddress(slot, item) && <span className="whitespace-nowrap"> · {t("traffic.byAddress")}</span>}
           </Quiet>
           {(foldSource || foldExit) && (
             <div className="flex min-w-0 flex-col items-start gap-1 pt-0.5">

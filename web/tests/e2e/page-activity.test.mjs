@@ -180,6 +180,35 @@ test("Traffic opens idle from navigation and reads once, Record starts empty and
   } finally { await close() }
 })
 
+test("Network names keep each routing address searchable and test that IP. Unknown exits stay unknown", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { clock: true, width: WIDE })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    const named = { slot: "dns", ...MACBOOK, destination: "media.example:443", protocol: "tls", rule: "d4", exit: { kind: "server", server: "de" } }
+    for (const ip of ["198.51.100.8", "198.51.100.9"]) daemon.recordHit({ ...named, originalDestination: ip + ":443" })
+    daemon.recordHit({ ...named, destination: "www.youtube.com:443", rule: "d2" })
+    daemon.recordHit({ slot: "eu", destination: "unknown.example:443" })
+    await poll(page)
+    const unknown = row(page, "unknown.example:443")
+    await unknown.waitFor()
+    assert.equal(await unknown.locator("td").nth(2).innerText(), "—", "the applied server cannot fill an unknown decision")
+    assert.doesNotMatch(await row(page, "www.youtube.com:443").innerText(), /by address/)
+    const search = page.getByPlaceholder("Search destinations…")
+    await search.fill("media.example")
+    await until(async () => (await rows(page).count()) === 2, "one name on two IPs")
+    await search.fill("198.51.100.8")
+    await until(async () => (await rows(page).count()) === 1, "the first address alone")
+    assert.match(await rows(page).innerText(), /TCP · TLS · 198\.51\.100\.8:443 · by address/)
+    await rows(page).locator("[data-slot=route-match]").click()
+    await page.getByRole("link", { name: "Test 198.51.100.8 in Household" }).click()
+    await page.waitForURL(/\/routes\/household$/)
+    const testInput = page.getByRole("textbox", { name: "Search rules or domain/IP" })
+    await until(async () => (await testInput.inputValue()) === "198.51.100.8", "test the route by address")
+  } finally { await close() }
+})
+
 for (const engine of ENGINES) test(`live reordering clears a hover and keeps server and route details on their row until it leaves view in ${engine}`, async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { engine, clock: true, width: WIDE, height: 720 })
@@ -575,7 +604,7 @@ test("One connection's table shows each row's client alone, by name over its add
     assert.deepEqual(await heads(page), ["Destination", "Exit", "Hits", "Last seen", "Transferred"], "UniFi OS has no LAN clients to show")
     await page.setViewportSize({ width: 704, height: 800 })
     await until(async () => !(await heads(page)).includes("Exit"), "the exit under the destination")
-    assert.doesNotMatch((await table(page))[0][0], /UniFi OS|—/, "nor under the destination")
+    assert.equal((await table(page))[0][0], "fw-update.example.com:443\nTCP\n—", "the unknown exit folds under the destination, with no client or applied server")
   } finally { await close() }
 })
 

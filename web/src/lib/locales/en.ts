@@ -735,6 +735,7 @@ export const en = {
   "traffic.lastSeen": "Last seen",
   "traffic.byTransferred": "Transferred",
   "traffic.unknownServer": "Unknown server",
+  "traffic.byAddress": "by address",
   "traffic.blockedAtDns": "Blocked at DNS",
   "traffic.ruleMatch": "Rule {n} · {summary}",
   "traffic.rulePopover": "{rule} · {route}",

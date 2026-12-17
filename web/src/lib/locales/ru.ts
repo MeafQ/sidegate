@@ -736,6 +736,7 @@ export const ru = {
   "traffic.lastSeen": "Время",
   "traffic.byTransferred": "Передано",
   "traffic.unknownServer": "Неизвестный сервер",
+  "traffic.byAddress": "по IP-адресу",
   "traffic.blockedAtDns": "Заблокировано в DNS",
   "traffic.ruleMatch": "Правило {n} · {summary}",
   "traffic.rulePopover": "{rule} · {route}",

@@ -32,6 +32,7 @@ const DEMO_TRAFFIC = [
   { at: 400, every: 4_000, slot: "appletv", destination: "cdn.video.example:443", originalDestination: "203.0.113.8:443", protocol: "tls", rule: "h3", exit: { kind: "server", server: "us" }, ...APPLE_TV },
   { at: 450, every: 6_000, slot: "socks", destination: "files.example.net:443", protocol: "tls", exit: { kind: "server", server: "de" }, up: 3_200, down: 840_000, ...MACBOOK },
   { at: 700, every: 5_500, slot: "dns", destination: "www.youtube.com:443", protocol: "tls", rule: "d2", exit: { kind: "server", server: "de" }, up: 4_100, down: 1_260_000, ...IPHONE },
+  { at: 800, every: 7_500, slot: "dns", destination: "media.example:443", originalDestination: "198.51.100.8:443", protocol: "tls", rule: "d4", exit: { kind: "server", server: "de" }, up: 2_400, down: 420_000, ...MACBOOK },
   { at: 900, every: 6_500, slot: "dns", network: "dns", destination: "ads.doubleclick.net", protocol: "dns", rule: "d1", exit: { kind: "block" }, ...IPHONE },
   { at: 1_100, every: 9_000, slot: "dns", destination: "203.0.113.12:8443", rule: "d3", exit: { kind: "block" }, ...IPHONE },
   { at: 1_250, every: 9_500, slot: "dns", network: "udp", destination: "203.0.113.12:5353", rule: "d3", exit: { kind: "block" }, ...IPHONE },
@@ -216,6 +217,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
       { id: "d1", inline: [], refs: [{ source: "geosite", slice: "category-ads-all" }], exit: { kind: "block" } },
       { id: "d2", inline: [], refs: [{ source: "geosite", slice: "youtube" }, { source: "streaming", slice: "" }], exit: { kind: "group", group: "mine" } },
       { id: "d3", inline: ["203.0.113.0/24"], refs: [], exit: { kind: "block" } },
+      { id: "d4", inline: ["198.51.100.0/24"], refs: [], exit: { kind: "group", group: "mine" } },
     ],
   })
   const ROUTE_SLOTS = [onRoute("appletv", 5, "Apple TV", "home", ["h5"]), onRoute("laptop", 6, "Work laptop", "work")]
