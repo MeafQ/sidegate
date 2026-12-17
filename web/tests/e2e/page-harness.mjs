@@ -11,7 +11,7 @@ export { BASE }
 /** The file's browser and daemon, from its first check on. */
 export let browser
 export let daemon
-/** WebKit, launched by the first check that runs in it, since WebKit focuses no button a press lands on. */
+/** WebKit, launched by the first check that runs in it. */
 let webkitBrowser
 
 /** Serves the page to every check of the file, each from a daemon just reset. */
@@ -31,8 +31,7 @@ export function servePage() {
   beforeEach(() => daemon.reset())
 }
 
-/** The engines a press or a pointer is checked in: WebKit focuses no button a press lands on, where Chromium does, and the two
- * hear a pointer leave content that goes from under it differently. */
+/** Button focus on click varies by engine and platform. The engines also differ when content moves out from under the pointer. */
 export const ENGINES = ["chromium", "webkit"]
 
 /** Opens a page; `clock` installs a clock the test can run on, at the time it gives or now; `engine` is "chromium" or "webkit";

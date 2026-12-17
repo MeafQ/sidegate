@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
-import { daemon, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
+import { daemon, ENGINES, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -145,6 +145,12 @@ test("Traffic opens idle from navigation and reads once, Record starts empty and
     assert.match(page.url(), /\/traffic$/, "opening the route breakdown keeps the recording alive")
     assert.equal(daemon.recording()?.state, "recording")
 
+    assert.equal(await matchTrigger.evaluate((el) => el === document.activeElement), true, "Chromium keeps focus on the clicked rule")
+    daemon.recordHit({ slot: "eu", destination: "newer.example:443" })
+    await poll(page)
+    await row(page, "newer.example:443").waitFor()
+    assert.match(await rows(page).last().innerText(), /newer\.example/, "the focused rule holds its row in place")
+
     await routePopover.getByRole("link", { name: "Test cdn.video.example in Home" }).click()
     await page.waitForURL(/\/routes\/home$/)
     const search = page.getByRole("textbox", { name: "Search rules or domain/IP" })
@@ -174,10 +180,9 @@ test("Traffic opens idle from navigation and reads once, Record starts empty and
   } finally { await close() }
 })
 
-test("live reordering clears a hover, follows an open route, then closes it when the row leaves view", async () => {
+for (const engine of ENGINES) test(`live reordering clears a hover and keeps server and route details on their row until it leaves view in ${engine}`, async () => {
   seedDemo(daemon)
-  // WebKit leaves the table unfocused on a pointer press, so a live poll really moves the open row.
-  const { page, close } = await open("traffic", { engine: "webkit", clock: true, width: WIDE, height: 720 })
+  const { page, close } = await open("traffic", { engine, clock: true, width: WIDE, height: 720 })
   try {
     await button(page, "Record").click()
     await button(page, "Stop").waitFor()
@@ -196,7 +201,13 @@ test("live reordering clears a hover, follows an open route, then closes it when
     await until(async () => (await rows(page).first().innerText()).includes("new1.example"), "the hovered row moved")
     await tip.waitFor({ state: "detached" })
 
+    // Reproduce macOS WebKit's unfocused click. Linux WebKit and Chromium focus buttons on mousedown, holding the rows still.
+    const clickWithoutFocus = async (trigger) => {
+      await trigger.evaluate((el) => el.addEventListener("mousedown", (e) => e.preventDefault(), { once: true }))
+      await trigger.click()
+    }
     const follows = async (trigger, surface, i) => {
+      assert.equal(await sniffed.evaluate((el) => el.matches(":focus-within")), false, "the open row is free to move")
       const before = await trigger.boundingBox()
       newer(i)
       await poll(page)
@@ -206,12 +217,12 @@ test("live reordering clears a hover, follows an open route, then closes it when
         return Math.abs(box.y - at.y - at.height - 4) <= 1 || Math.abs(at.y - box.y - box.height - 4) <= 1
       }, "the details stayed on their row")
     }
-    await server.click()
+    await clickWithoutFocus(server)
     await tip.waitFor()
     await follows(server, tip, 2)
     await page.keyboard.press("Escape")
     await tip.waitFor({ state: "detached" })
-    await match.click()
+    await clickWithoutFocus(match)
     const popup = page.locator("[data-slot=popover-content][data-state=open]")
     await popup.locator("[data-route=h1][data-matched=true]").waitFor()
     await follows(match, popup, 3)
