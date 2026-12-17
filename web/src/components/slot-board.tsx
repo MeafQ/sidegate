@@ -1,5 +1,5 @@
 /* Connections follow the order of the Add menu. Creation always opens over the board so the tiles stay in place. */
-import { useCallback, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
+import { useCallback, useContext, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { Link, useLocation } from "react-router"
 import { ChevronsUpDownIcon, FileQuestionIcon, PlusIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState, ReadFailed, firstControl, Toolbar, useRead, useRecovered } from "@/components/page"
 import { showTile } from "@/components/nav"
 import { LinkWords, TextLink } from "@/components/card"
+import { DialogDrafts } from "@/components/form-dialog"
 import { FaultIcon, Pending, RatingMark } from "@/components/status"
 import { NewGatewayDialog } from "@/components/gateway"
 import { ListenerDialog, type ListenerKind } from "@/components/listener-form"
@@ -73,7 +74,7 @@ function KindFilters({ counts, filter, onChange }: {
   if (present.length < 2) return null
   const total = present.reduce((sum, { kind }) => sum + counts[kind], 0)
   const chip = (kind: Filter, label: string, count: number, dot?: string) => (
-    <Button key={kind} type="button" size="sm" variant={filter === kind ? "secondary" : "outline"} aria-pressed={filter === kind}
+    <Button key={kind} type="button" size="sm" data-slot="kind-filter" variant={filter === kind ? "secondary" : "outline"} aria-pressed={filter === kind}
       className={cn("rounded-full", filter === kind ? "border-foreground/20" : "text-muted-foreground")} onClick={() => onChange(kind)}>
       {dot && <span aria-hidden className={cn("size-1.5 rounded-full", dot)} />}
       {label}
@@ -81,11 +82,21 @@ function KindFilters({ counts, filter, onChange }: {
     </Button>
   )
   return (
-    <>
+    <div role="group" data-slot="kind-filters" aria-label={t("connections.title")} className="contents">
       {chip("all", t("connections.allKinds"), total)}
       {present.map(({ kind, heading, dot }) => chip(kind, t(heading), counts[kind], dot))}
-    </>
+    </div>
   )
+}
+
+/** Keeps a tile with an unsaved inline rename visible while filtering, while still reporting its draft to the page's leave blocker. */
+function TileDrafts({ id, onDraft, children }: { id: string; onDraft: (id: string, key: string, dirty: boolean) => void; children: ReactNode }) {
+  const parent = useContext(DialogDrafts)
+  const report = useCallback((key: string, dirty: boolean) => {
+    onDraft(id, key, dirty)
+    parent?.(key, dirty)
+  }, [id, onDraft, parent])
+  return <DialogDrafts value={report}>{children}</DialogDrafts>
 }
 
 export function Board({ data, onboarding: Onboarding }: {
@@ -112,6 +123,20 @@ export function Board({ data, onboarding: Onboarding }: {
   if (opening?.slot && listener === null && dns === null) setOpening(null)
   const add = useRef<HTMLButtonElement>(null)
   const [filter, setFilter] = useState<Filter>("all")
+  const [drafting, setDrafting] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map())
+  const reportDraft = useCallback((id: string, draftKey: string, dirty: boolean) => {
+    setDrafting((was) => {
+      const held = was.get(id)
+      if ((held?.has(draftKey) ?? false) === dirty) return was
+      const next = new Map(was)
+      const keys = new Set(held)
+      if (dirty) keys.add(draftKey)
+      else keys.delete(draftKey)
+      if (keys.size > 0) next.set(id, keys)
+      else next.delete(id)
+      return next
+    })
+  }, [])
   const lan = {
     proxy: listeners.filter((slot) => slot.ingress.kind === "proxy"),
     forward: listeners.filter((slot) => slot.ingress.kind === "forward"),
@@ -169,7 +194,9 @@ export function Board({ data, onboarding: Onboarding }: {
   const tile = { view: data, servers, list }
   const dialog = { ...tile, onClose: () => setOpening(null) }
   const item = (kind: ConnectionKind, id: string, card: ReactNode) => (
-    <li key={id} className={BOARD_ITEM} hidden={filter !== "all" && filter !== kind}>{card}</li>
+    <li key={id} className={BOARD_ITEM} hidden={filter !== "all" && filter !== kind && !drafting.has(id)}>
+      <TileDrafts id={id} onDraft={reportDraft}>{card}</TileDrafts>
+    </li>
   )
   return (
     <>

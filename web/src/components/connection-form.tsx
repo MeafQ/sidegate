@@ -283,7 +283,7 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
   const row = (name: string, address: string, online: boolean) => (
     <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-[17rem]/menu:flex-wrap">
       <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">
-        {name ? <bdi className="truncate">{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
+        {name ? <bdi className="truncate" title={name}>{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
         {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
       </span>
       <span className="ml-auto shrink-0 font-mono tabular-nums">{address}</span>
@@ -331,7 +331,7 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
       )}
       {dynamic.length > 0 && (
         <CommandGroup heading={
-          <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+          <span className="flex flex-wrap items-baseline gap-x-1.5">
             <span>{t("allow.dynamic")}</span>
             <Quiet className="font-normal">{t("allow.setFixed")}</Quiet>
           </span>

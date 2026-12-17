@@ -37,7 +37,7 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
 }
 
 /** Fields and choices to resume after Keep editing, including Radix toggles and the route editor's buttons. */
-const EDITOR_FIELD = "input:not([type=hidden]), textarea, select, [role=combobox], [role=radio], [role=checkbox], [role=switch], button[aria-pressed], [data-part], [data-add-rule]"
+const EDITOR_FIELD = "input:not([type=hidden]), textarea, select, [role=combobox], [role=radio], [role=checkbox], [role=switch], button[aria-pressed]:not([data-slot=kind-filter]), [data-part], [data-add-rule]"
 
 /** Each open form remembers its own field even if the reader visits a different form before trying to close this one. */
 export function useEditorFocus() {
