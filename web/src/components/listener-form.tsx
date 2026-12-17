@@ -10,7 +10,7 @@
  * a network it has, even once the host no longer reads it.
  * Worst-case fit: the dialog's fields pair up two to a row when 29rem fits, one under another on a phone. On a narrow form the port
  * group gives back its horizontal padding so a five-digit port and both protocol toggles fit together. */
-import { useId, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { ButtonGroup } from "@/components/ui/button-group"
 import { FieldGroup } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -104,7 +104,8 @@ export function ListenerDialog({ kind, slot, ...dialog }: ConnectionDialogProps 
 function NewDialog({ kind, ...dialog }: ConnectionDialogProps & { kind: ListenerKind }) {
   const { view, servers } = dialog
   const [blank] = useState<ListenerDraft>(() => {
-    const interfaces = lanBridges(view.host.interfaces).slice(0, 1).map((bridge) => bridge.name)
+    const eligible = lanBridges(view.host.interfaces)
+    const interfaces = eligible.length === 1 ? [eligible[0].name] : []
     return {
       name: nextSlotName(view.slots, view.vpnClients, kind === "proxy" ? "Proxy" : "Forward"), exit: startExit(view, servers),
       interfaces, port: offeredPort(kind, view, interfaces), allow: [],
@@ -129,6 +130,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
 }) {
   const out = form.phase === "out"
   const d = form.shown
+  const typedPort = useRef(false)
   const host = view.host.interfaces
   const f = `listener-${useId()}`
 
@@ -152,7 +154,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const required = (field: keyof ListenerDraft) => form.touched.has(field) ? requiredWords() : null
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
   const exitError = slot === null ? refused("exit") : null
-  const networksError = networksTrouble(d.interfaces, slot?.ingress.interfaces ?? [], host) ?? refused("interfaces")
+  const networksError = networksTrouble(d.interfaces, slot?.ingress.interfaces ?? [], host, form.touched.has("interfaces")) ?? refused("interfaces")
   const portError = d.port.trim() === "" ? required("port") : port === null ? t("listener.badPort", LISTEN_PORTS)
     : isReservedPort(port, kind === "proxy" ? "tcp,udp" : d.network) ? t("listener.portReserved") : clash ? t("listener.portTaken", { name: clash.name }) : refused("port") ?? (kind === "proxy" ? refused("udp") : null)
   const capacity = allowLimit()
@@ -166,7 +168,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const passwordError = d.password !== null && byteLength(d.password) > MAX_SIGN_IN_BYTES ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES })
     : needsPassword && form.touched.has("password") ? requiredWords() : refused("password")
   const errors = [nameError, exitError, networksError, portError, allowError, targetError, targetPortError, userError, passwordError]
-  const complete = port !== null && (kind !== "forward" || (d.target.trim() !== "" && portOf(d.targetPort, TARGET_PORTS) !== null))
+  const complete = d.interfaces.length > 0 && port !== null && (kind !== "forward" || (d.target.trim() !== "" && portOf(d.targetPort, TARGET_PORTS) !== null))
   const ready = complete && errors.every((e) => e === null) && !needsPassword && (slot === null || form.dirty)
   const can = !out && ready && (form.refusal === null || form.retries)
   const press = () => {
@@ -181,7 +183,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const usernameAbout = storedUser !== "" && username === "" ? t("listener.signInRemoved") : undefined
   const portInput = (
     <Input id={`${f}-port`} inputMode="numeric" className="font-mono tabular-nums" value={d.port} readOnly={out} placeholder="1080"
-      {...described(`${f}-port`, portError)} onChange={(e) => form.edit({ port: e.target.value })} />
+      {...described(`${f}-port`, portError)} onChange={(e) => { typedPort.current = true; form.edit({ port: e.target.value }) }} />
   )
 
   return (
@@ -197,7 +199,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               onChange={(interfaces) => form.edit({
                 interfaces,
                 /* The port follows the networks until it is the reader's own. */
-                ...(slot === null && d.port !== "" && d.port === offeredPort(kind, view, d.interfaces) ? { port: offeredPort(kind, view, interfaces) } : {}),
+                ...(slot === null && kind === "proxy" && !typedPort.current ? { port: offeredPort(kind, view, interfaces) } : {}),
               })} />
             <Labelled id={`${f}-port`} label={t("listener.port")} error={portError}>
               {kind === "proxy" ? (

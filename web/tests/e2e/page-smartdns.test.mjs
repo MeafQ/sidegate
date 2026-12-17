@@ -55,7 +55,8 @@ const networksOf = (dialog) => dialog.getByRole("combobox", { name: /^(Networks|
 /** Leaves the dialog on the networks named alone. */
 async function choose(page, dialog, ...names) {
   await networksOf(dialog).click()
-  await opened(page).getByRole("button", { name: "Clear", exact: true }).click()
+  const clear = opened(page).getByRole("button", { name: "Clear", exact: true })
+  if (await clear.isEnabled()) await clear.click()
   for (const name of names) await page.getByRole("option", { name }).click()
   await page.keyboard.press("Escape")
   await opened(page).waitFor({ state: "detached" })
@@ -125,8 +126,11 @@ describe("Network routing", () => {
       const dialog = newDialog(page)
       await dialog.waitFor()
       const name = dialog.getByRole("textbox", { name: "Name" })
-      assert.equal(await name.inputValue(), "Default")
-      assert.equal(await words(networksOf(dialog)), "Default · br0 · 192.168.1.0/24")
+      assert.equal(await name.inputValue(), "Network 1")
+      assert.equal(await words(networksOf(dialog)), "Choose networks")
+      assert.equal(await dialog.getByRole("button", { name: "Create" }).isDisabled(), true)
+      assert.equal(await dialog.getByRole("alert").count(), 0)
+      await allowBox(dialog).getByText("Choose networks first").waitFor()
 
       const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
       assert.equal(await words(exit), "Direct", "a Create alone takes no traffic")
@@ -172,13 +176,27 @@ describe("Network routing", () => {
     } finally { await close() }
   })
 
+  test("a typed name survives the first network choice even if it matches the suggestion", async () => {
+    seed()
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, "Network")
+      const dialog = newDialog(page)
+      const name = dialog.getByRole("textbox", { name: "Name" })
+      await name.fill("Home")
+      await name.fill("Network 1")
+      await choose(page, dialog, /IoT/)
+      assert.equal(await name.inputValue(), "Network 1")
+    } finally { await close() }
+  })
+
   test("a bridge takes one: it is marked with what holds it, a race is said under it, and none left closes the way in", async () => {
     seedOne()
     const { page, close } = await open("")
     try {
       await chooseConnection(page, "Network")
       const dialog = newDialog(page)
-      assert.equal(await words(networksOf(dialog)), "IoT · br10 · 10.0.10.0/24", "opens on a free one")
+      assert.equal(await words(networksOf(dialog)), "Choose networks", "two are free")
       await networksOf(dialog).click()
       const held = page.getByRole("option", { name: /Default/ })
       assert.equal(await held.getAttribute("aria-disabled"), "true")
@@ -218,6 +236,7 @@ describe("Network routing", () => {
       try {
         await chooseConnection(page, "Network")
         const dialog = newDialog(page)
+        await choose(page, dialog, /Default/)
         if (value !== "direct") await pick(page, dialog.getByRole("combobox", { name: "Exit", exact: true }), value)
         assert.equal(await dialog.getByRole("alert").count(), 0)
         await dialog.getByRole("button", { name: "Create", exact: true }).click()
@@ -238,6 +257,7 @@ describe("Network routing", () => {
     try {
       await chooseConnection(page, "Network")
       const dialog = newDialog(page)
+      await choose(page, dialog, /Default/)
       await pick(page, dialog.getByRole("combobox", { name: "Exit", exact: true }), "route:rest")
       await page.route("**/api/slots/*", (r) => r.fulfill({ status: 404, headers: { "Sidegate-Revision": "1" }, json: { kind: "validation", reason: "routeGone", message: "That route is gone." } }))
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
@@ -531,6 +551,7 @@ describe("Network routing", () => {
       await chooseConnection(page, "Network")
       const dialog = newDialog(page)
       const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
+      await choose(page, dialog, /Default/)
       const allowNote = dialog.locator("[data-slot=ipv6-allow-note]")
       await addAllow(page, dialog, "192.168.1.0/25")
       assert.equal(await allowNote.count(), 0, "Direct leaves nothing to get past")

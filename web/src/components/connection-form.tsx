@@ -147,8 +147,8 @@ export function ConnectionFields({ name, error, onName, ...exit }: ExitProps & {
 }
 
 /** Why a choice of networks can't be sent: none, too many, or one the host no longer has, which is kept only where it is stored. */
-export function networksTrouble(chosen: readonly string[], stored: readonly string[], host: readonly HostInterface[]): string | null {
-  if (chosen.length === 0) return requiredWords()
+export function networksTrouble(chosen: readonly string[], stored: readonly string[], host: readonly HostInterface[], touched: boolean): string | null {
+  if (chosen.length === 0) return touched ? requiredWords() : null
   if (chosen.length > MAX_BRIDGES) return t("networks.tooMany", { limit: MAX_BRIDGES })
   const gone = chosen.find((bridge) => !stored.includes(bridge) && !host.some((at) => at.name === bridge))
   return gone === undefined ? null : t("networks.goneNew", { network: gone })
@@ -215,7 +215,7 @@ export function AllowField({ id, error, busy, bridges, ...draft }: AllowDraft & 
 }) {
   const { networks, missing } = allowNetworks(bridges, draft.value)
   const note = missing.length ? t("allow.missing", { names: missing.join(", ") }) : undefined
-  const empty = bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
+  const empty = bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
   return (
     <Labelled id={id} label={t("allow.label")} error={error} about={note}>
       <Picker busy={busy}>

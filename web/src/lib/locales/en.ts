@@ -1140,6 +1140,7 @@ export const en = {
   "allow.label": "Allowed clients",
   "allow.add": "Add client",
   "allow.subnet": "All clients on {subnet}",
+  "allow.chooseNetworks": "Choose networks first",
   "allow.subnets": "All clients on the selected networks",
   "allow.search": "Search clients or enter IPv4/CIDR",
   "allow.enter": "Enter IPv4 or CIDR",

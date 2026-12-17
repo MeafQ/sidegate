@@ -64,7 +64,8 @@ function offeredName(view: View, bridges: readonly string[]): string {
 export function NewSmartDnsDialog(dialog: ConnectionDialogProps) {
   const { view } = dialog
   const [blank] = useState<SmartDnsDraft>(() => {
-    const interfaces = freeBridges(view.slots, view.host.interfaces).slice(0, 1).map((bridge) => bridge.name)
+    const eligible = freeBridges(view.slots, view.host.interfaces)
+    const interfaces = eligible.length === 1 ? [eligible[0].name] : []
     return { name: offeredName(view, interfaces), exit: { kind: "direct" }, interfaces, allow: [] }
   })
   const form = useForm(newForm(blank))
@@ -86,6 +87,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
 }) {
   const out = form.phase === "out"
   const d = form.shown
+  const typedName = useRef(false)
   const f = `smartdns-${useId()}`
   const stored = slot?.ingress.interfaces ?? []
   const chosen = bridgeChoices(view.host.interfaces, d.interfaces).filter((bridge) => d.interfaces.includes(bridge.name))
@@ -99,11 +101,11 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
 
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
   const networksError = held ? t("smartDns.bridgeHeld", { name: held.holder.name, network: bridgeName(view.host.interfaces, held.bridge) })
-    : networksTrouble(d.interfaces, stored, view.host.interfaces) ?? refused("interfaces")
+    : networksTrouble(d.interfaces, stored, view.host.interfaces, form.touched.has("interfaces")) ?? refused("interfaces")
   const capacity = allowLimit(d.interfaces.length)
   const allowError = d.allow.length > capacity.limit ? capacity.words : refused("allow")
   const exitError = slot !== null ? null : refused("exit")
-  const ready = [nameError, networksError, allowError, exitError].every((e) => e === null) && (slot === null || form.dirty)
+  const ready = d.interfaces.length > 0 && [nameError, networksError, allowError, exitError].every((e) => e === null) && (slot === null || form.dirty)
   const can = !out && ready && (form.refusal === null || form.retries)
   const press = () => {
     if (!can) return
@@ -113,7 +115,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   const pickNetworks = (interfaces: string[]) => form.edit({
     interfaces,
     /* The name follows the networks until it is the reader's own. */
-    ...(slot === null && d.name === offeredName(view, d.interfaces) ? { name: offeredName(view, interfaces) } : {}),
+    ...(slot === null && !typedName.current ? { name: offeredName(view, interfaces) } : {}),
   })
   const ipv6 = chosen.some((bridge) => bridge.ipv6) || slot?.smartDns.bridges.some((row) => row.ipv6Bridge && d.interfaces.includes(row.bridge))
   /* An allow list names no IPv6 client, so IPv6 gets past what would answer its DNS or take its default. */
@@ -126,7 +128,7 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
       <div data-slot="smartdns-form" data-control={(slot ? actions.slot(slot.id) : actions.newSlot.smartDns).control} className="flex min-w-0 flex-col gap-4">
         <FieldGroup className="gap-3">
           {slot === null && (
-            <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError} onName={(name) => form.edit({ name })}
+            <ConnectionFields view={view} servers={servers} list={list} busy={out} name={d.name} error={nameError} onName={(name) => { typedName.current = true; form.edit({ name }) }}
               exit={exit} onExit={(next) => form.edit({ exit: next })} exitError={exitError} />
           )}
           <NetworksField id={`${f}-networks`} host={view.host.interfaces} stored={stored} value={d.interfaces} error={networksError} busy={out} onChange={pickNetworks}

@@ -1141,6 +1141,7 @@ export const ru = {
   "allow.label": "Разрешённые клиенты",
   "allow.add": "Добавить клиента",
   "allow.subnet": "Все клиенты сети {subnet}",
+  "allow.chooseNetworks": "Сначала выберите сети",
   "allow.subnets": "Все клиенты выбранных сетей",
   "allow.search": "Найти клиента или ввести IPv4/CIDR",
   "allow.enter": "Введите IPv4 или CIDR",
