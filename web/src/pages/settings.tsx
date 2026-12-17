@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useLocation } from "react-router"
 import { EyeIcon, EyeOffIcon, InfoIcon, RouterIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Switch } from "@/components/ui/switch"
@@ -179,8 +179,7 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
         )}
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>
-        {view && !isFeatureUnsupported(view.host.capabilities.vpnClient) && <>{t("settings.apiKeyRequired")} </>}
-        {t("settings.apiKeyBenefits")} {t("settings.apiKeyHelp")}
+        {t("settings.apiKeyHelp")}
       </FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
       {silent && <FieldError id={line} className={TONE_TEXT.warn}>{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
@@ -191,10 +190,23 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
 }
 
 function UnifiPart({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) {
+  const view = state.state === "read" ? state.data : undefined
+  const benefits = t("settings.apiKeyBenefits")
   return (
     <Card>
-      <CardHeader><UnifiHeading state={state} /></CardHeader>
-      <CardContent><KeyField view={state.state === "read" ? state.data : undefined} onDraft={onDraft} /></CardContent>
+      <CardHeader>
+        <UnifiHeading state={state} />
+        {view && (
+          <CardDescription data-slot="unifi-about">
+            {isFeatureUnsupported(view.host.capabilities.vpnClient) ? t("settings.apiKeyOptional") : t("settings.apiKeyRequired")}
+            <Fact label={benefits} lines={[{ words: benefits }]} cue="box" side="bottom" align="start"
+              className="text-muted-foreground -my-1.5 ml-1 inline-flex size-7 items-center justify-center align-middle">
+              <InfoIcon aria-hidden className="size-3.5" />
+            </Fact>
+          </CardDescription>
+        )}
+      </CardHeader>
+      <CardContent><KeyField view={view} onDraft={onDraft} /></CardContent>
     </Card>
   )
 }
