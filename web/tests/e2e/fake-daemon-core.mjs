@@ -3,6 +3,7 @@
 // answered with its first response and refused with any other, If-Match on replace, If-None-Match: * on create, a 412
 // that names the revision stored, and an SSE change feed. With `unifi` set to a token it also plays UniFi's login in front:
 // see `unifiLogin`.
+import { validForwardTarget } from "../../shared/forward-target.ts"
 import { hostname, inlineBytes, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { above, parseRelease } from "../../shared/version.ts"
 import CLIENTS from "../wire/UniFiClientsView.json" with { type: "json" }
@@ -279,11 +280,6 @@ const octetsOf = (text) => {
   const parts = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text)
   return parts && parts.slice(1).every((o) => Number(o) <= 255 && (o === "0" || !o.startsWith("0"))) ? parts.slice(1).map(Number) : null
 }
-/** Go's netip.Addr.IsGlobalUnicast of an IPv4 address: not unspecified, loopback, link-local, multicast or the broadcast. */
-const globalUnicast = (text) => {
-  const o = octetsOf(text)
-  return o !== null && o[0] !== 0 && o[0] !== 127 && !(o[0] === 169 && o[1] === 254) && o[0] < 224 && text !== "255.255.255.255"
-}
 /** An IPv4 prefix as Go's netip.ParsePrefix reads it, already masked. */
 const maskedPrefix = (entry) => {
   const [address, bits, ...more] = entry.split("/")
@@ -293,9 +289,6 @@ const maskedPrefix = (entry) => {
   const mask = Number(bits) === 0 ? 0 : (0xffffffff << (32 - Number(bits))) >>> 0
   return ((n & mask) >>> 0) === n
 }
-const HOST_LABEL = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/
-/** Go's validForwardTarget: a global unicast IPv4 address, or a hostname. */
-const forwardTarget = (name) => (octetsOf(name) !== null ? globalUnicast(name) : name.length <= 253 && name.replace(/[0-9.]/g, "") !== "" && name.split(".").every((l) => HOST_LABEL.test(l)))
 /** As Go's Ingress.Validate of a LAN ingress with `password` its stored one or null: why it can't listen, or null. */
 function listenerInvalid(l, password) {
   if (l.allow.length > 64) return "at most 64 allowed networks"
@@ -308,7 +301,7 @@ function listenerInvalid(l, password) {
     return (l.username === "") !== (password === null) || odd ? "use a proxy username and password together, without a colon in the username" : null
   }
   if (!["tcp", "udp", "tcp,udp"].includes(l.network)) return "choose TCP, UDP or both"
-  return l.targetPort === 0 || !forwardTarget(l.target) ? "a forward needs a hostname or IPv4 address and destination port" : null
+  return l.targetPort === 0 || !validForwardTarget(l.target) ? "a forward needs a hostname or IPv4 address and destination port" : null
 }
 const overlap = (a, b) => a.interfaces.some((name) => b.interfaces.includes(name))
 /** Go's AllocateListener: two listeners on one bridge and port clash unless both are forwards on apart networks. */

@@ -42,7 +42,7 @@ On the **Dashboard**, open **Add connection** and choose **Proxy** or **Port for
 
 - **Proxy** accepts HTTP and SOCKS5 on one TCP port, with optional username and password. UDP is on by default. The client must support SOCKS5 UDP ASSOCIATE, keep its TCP control connection open, and be able to reach the temporary UDP port returned by the proxy. A passing UDP DNS check does not guarantee that QUIC will work.
 - **Port forward** sends TCP, UDP or both to one fixed host and port. Forwards have no sign-in, so restrict the client networks.
-- **Allowed from** defaults to each selected network's connected subnets. Enter IPv4 addresses or subnets one per line, such as `192.168.1.7` for one computer. Packets must arrive on one of the selected bridges. Listing another VLAN's subnet does not open a socket on its bridge.
+- **Allowed clients** defaults to each selected network's connected subnets. Pick clients with a Fixed IP in UniFi or enter IPv4 addresses and CIDRs. Separate pasted entries with spaces, commas, or line breaks. Packets must arrive on one of the selected bridges. Listing another VLAN's subnet does not open a socket on its bridge.
 
 Use domain rules for destinations supplied by name. The gateway does not resolve those names to match IP lists. Without a matching domain rule, the route's default exit applies. Direct uses IPv4 over the WAN and blocks local destinations.
 

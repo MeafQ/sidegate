@@ -4,7 +4,7 @@
  * the IPv4 ranges listed, and a proxy may ask for a sign-in.
  *
  * Slots: [Name][Exit] on a new one; [Networks][Port], a proxy's UDP toggle joined to its port, then its [Username][Password]; a
- * forward's [Target][Target port · TCP · UDP]; [Allowed from]; a stored one's [Addresses] where
+ * forward's [Target][Target port · TCP · UDP]; [Allowed clients]; a stored one's [Addresses] where
  * it has several; the Save's no answer; [Cancel][Create | Save].
  * Variant predicate: a stored password is never read back, and left empty under the same username it stays. A stored listener keeps
  * a network it has, even once the host no longer reads it.
@@ -18,13 +18,15 @@ import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Tip } from "@/components/card"
 import { NoAnswerRetry } from "@/components/commit"
-import { AllowField, allowTrouble, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
+import { AllowField, ConnectionActions, ConnectionFields, ConnectionMedia, connectionForm, connectionNameError, described, Labelled, NetworksField, networksTrouble, startExit, storedConnection, useCloseOnSave, type ConnectionDialogProps } from "@/components/connection-form"
 import { FormDialog } from "@/components/form-dialog"
 import { ListenerEndpoints } from "@/components/listener-endpoints"
 import { actions, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { ForwardNetwork, type Exit, type ListenerInput, type SlotEdit, type SlotInput, type SlotView, type View } from "@/lib/schema"
-import { byteLength, formatAllow, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerPlace, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, readAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
+import { validForwardTarget } from "../../shared/forward-target.ts"
+import { excludedIPv4, ipv4Prefix } from "../../shared/ipv4.ts"
+import { allowLimit, bridgeChoices, byteLength, isListener, isReservedPort, lanBridges, LISTEN_PORTS, listenerPlace, MAX_SIGN_IN_BYTES, networkWords, nextSlotName, portOf, sortedAllow, TARGET_PORTS, usernameTrouble, type Listener } from "@/lib/slots"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
@@ -36,7 +38,7 @@ export type ListenerKind = ListenerInput["kind"]
  * password left null keeps what is stored. */
 type ListenerDraft = {
   name: string; exit: Exit
-  interfaces: string[]; port: string; allow: string
+  interfaces: string[]; port: string; allow: string[]
   udp: boolean; username: string; password: string | null
   target: string; targetPort: string; network: ForwardNetwork
 }
@@ -55,7 +57,7 @@ function offeredPort(kind: ListenerKind, view: View, bridges: readonly string[])
 /** A stored listener as its draft holds it. */
 function storedDraft(slot: Listener): ListenerDraft {
   const { ingress } = slot
-  const common = { name: slot.name, exit: slot.exit, interfaces: ingress.interfaces, port: String(ingress.port), allow: formatAllow(ingress.allow), password: null }
+  const common = { name: slot.name, exit: slot.exit, interfaces: ingress.interfaces, port: String(ingress.port), allow: sortedAllow(ingress.allow), password: null }
   return ingress.kind === "proxy"
     ? { ...common, udp: ingress.udp, username: ingress.username, target: "", targetPort: "", network: "tcp" }
     : { ...common, udp: true, username: "", target: ingress.target, targetPort: String(ingress.targetPort), network: ingress.network }
@@ -63,7 +65,7 @@ function storedDraft(slot: Listener): ListenerDraft {
 
 /** The ingress a draft sends, on the networks it chose. A password goes only where one was typed. */
 function ingressOf(kind: ListenerKind, d: ListenerDraft): ListenerInput {
-  const common = { interfaces: d.interfaces, port: portOf(d.port, LISTEN_PORTS) ?? 0, allow: readAllow(d.allow).entries }
+  const common = { interfaces: d.interfaces, port: portOf(d.port, LISTEN_PORTS) ?? 0, allow: d.allow }
   if (kind === "forward") return { kind, ...common, target: d.target.trim(), targetPort: portOf(d.targetPort, TARGET_PORTS) ?? 0, network: d.network }
   const username = d.username.trim()
   return { kind, ...common, udp: d.udp, username, ...(username !== "" && d.password !== null ? { password: d.password } : {}) }
@@ -105,7 +107,7 @@ function NewDialog({ kind, ...dialog }: ConnectionDialogProps & { kind: Listener
     const interfaces = lanBridges(view.host.interfaces).slice(0, 1).map((bridge) => bridge.name)
     return {
       name: nextSlotName(view.slots, view.vpnClients, kind === "proxy" ? "Proxy" : "Forward"), exit: startExit(view, servers),
-      interfaces, port: offeredPort(kind, view, interfaces), allow: "",
+      interfaces, port: offeredPort(kind, view, interfaces), allow: [],
       udp: true, username: "", password: null, target: "", targetPort: "", network: "tcp",
     }
   })
@@ -133,8 +135,7 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   useCloseOnSave(landings, form, onClose)
 
   const refused = (field: keyof ListenerDraft) => (form.refusal?.field === field ? refusalWords(form.refusal) : null)
-  const chosen = lanBridges(host).filter((bridge) => d.interfaces.includes(bridge.name))
-  const subnets = chosen.flatMap((bridge) => bridge.prefixes)
+  const chosen = bridgeChoices(host, d.interfaces).filter((bridge) => d.interfaces.includes(bridge.name))
   const others = view.slots.filter(isListener).filter((s) => s.id !== slot?.id)
   const port = portOf(d.port, LISTEN_PORTS)
   /* As the daemon allocates: two on one network and port clash unless both are forwards on protocols apart. */
@@ -154,8 +155,12 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
   const networksError = networksTrouble(d.interfaces, slot?.ingress.interfaces ?? [], host) ?? refused("interfaces")
   const portError = d.port.trim() === "" ? required("port") : port === null ? t("listener.badPort", LISTEN_PORTS)
     : isReservedPort(port, kind === "proxy" ? "tcp,udp" : d.network) ? t("listener.portReserved") : clash ? t("listener.portTaken", { name: clash.name }) : refused("port") ?? (kind === "proxy" ? refused("udp") : null)
-  const allowError = allowTrouble(d.allow) ?? refused("allow")
-  const targetError = kind !== "forward" ? null : d.target.trim() === "" ? required("target") : refused("target")
+  const capacity = allowLimit()
+  const allowError = d.allow.length > capacity.limit ? capacity.words : refused("allow")
+  const target = d.target.trim()
+  const targetError = kind !== "forward" ? null : target === "" ? required("target") : !validForwardTarget(target) ? t("listener.badTarget") : refused("target")
+  const directTarget = d.exit.kind === "direct" ? ipv4Prefix(target) : null
+  const targetAbout = directTarget && excludedIPv4(directTarget) ? t("listener.directTarget") : undefined
   const targetPortError = kind !== "forward" ? null : d.targetPort.trim() === "" ? required("targetPort") : portOf(d.targetPort, TARGET_PORTS) === null ? t("listener.badPort", TARGET_PORTS) : refused("targetPort") ?? refused("network")
   const userError = usernameIssue === "tooLong" ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES }) : usernameIssue === "bad" ? t("listener.badUsername") : refused("username")
   const passwordError = d.password !== null && byteLength(d.password) > MAX_SIGN_IN_BYTES ? t("listener.tooLong", { limit: MAX_SIGN_IN_BYTES })
@@ -211,8 +216,8 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
             </Labelled>
             {kind === "forward" && (
               <>
-                <Labelled id={`${f}-target`} label={t("listener.target")} error={targetError}>
-                  <Input id={`${f}-target`} className="font-mono" autoComplete="off" spellCheck={false} value={d.target} readOnly={out} placeholder="203.0.113.7" {...described(`${f}-target`, targetError)} onChange={(e) => form.edit({ target: e.target.value })} />
+                <Labelled id={`${f}-target`} label={t("listener.target")} error={targetError} about={targetAbout}>
+                  <Input id={`${f}-target`} className="font-mono" autoComplete="off" spellCheck={false} value={d.target} readOnly={out} placeholder="203.0.113.7" {...described(`${f}-target`, targetError, !!targetAbout)} onChange={(e) => form.edit({ target: e.target.value })} />
                 </Labelled>
                 <Labelled id={`${f}-target-port`} label={t("listener.targetPort")} error={targetPortError}>
                   <ButtonGroup className="w-full" aria-label={`${t("listener.targetPort")} · ${t("listener.network")}`}>
@@ -247,9 +252,8 @@ function ListenerFields({ kind, slot, form, landings, view, servers, list, onClo
               </Labelled>
             </div>
           )}
-          <AllowField bridges={chosen} hasKey={view.unifiTrouble !== "noKey"} id={`${f}-allow`} label={t("listener.allow")} value={d.allow} error={allowError}
-            about={d.interfaces.length > 1 ? t("listener.allowSubnets") : subnets.length > 0 ? t("listener.allowSubnet", { subnet: subnets.join(", ") }) : t("listener.allowAbout")}
-            placeholder={subnets[0] ?? "192.168.1.0/24"} busy={out} onChange={(allow) => form.edit({ allow })} />
+          <AllowField id={`${f}-allow`} bridges={chosen} trouble={view.unifiTrouble} capacity={capacity} value={d.allow} error={allowError}
+            busy={out} onChange={(allow) => form.edit({ allow })} />
         </FieldGroup>
         {slot !== null && (slot.ingress.interfaces.length > 1 || (slot.endpoints ?? []).flatMap((row) => row.addresses).length > 1) && (
           <section aria-labelledby={`${f}-addresses`} className="flex min-w-0 flex-col gap-2 border-t pt-4">

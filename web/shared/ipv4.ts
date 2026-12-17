@@ -24,3 +24,19 @@ export function ipv4Prefix(text: string) {
 export function ipv4Network(text: string): string | null {
   return ipv4Prefix(text)?.network ?? null
 }
+
+export type IPv4Prefix = NonNullable<ReturnType<typeof ipv4Prefix>>
+
+/** Two prefixes overlap if their common high bits match, whichever one is wider. */
+export function ipv4Overlaps(a: IPv4Prefix, b: IPv4Prefix): boolean {
+  const mask = maskOf(Math.min(a.length, b.length))
+  return (a.base & mask) === (b.base & mask)
+}
+
+/** domain.RoutingExclusions, also blocked by the kernel on Direct. */
+const excluded = [
+  "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+  "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
+].map((cidr) => ipv4Prefix(cidr)!)
+
+export const excludedIPv4 = (prefix: IPv4Prefix): boolean => excluded.some((range) => ipv4Overlaps(range, prefix))

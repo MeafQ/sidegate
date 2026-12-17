@@ -116,6 +116,13 @@ func (c *Client) Clients(ctx context.Context) ([]ClientInfo, error) {
 	var devices []*device
 	byMAC := make(map[string]*device)
 	owners := make(map[netip.Addr]*device)
+	claim := func(ip netip.Addr, d *device) {
+		if owner, seen := owners[ip]; seen && owner != d {
+			owners[ip] = nil // Distinct devices claim this address.
+		} else {
+			owners[ip] = d
+		}
+	}
 	merge := func(row *clientRecord) *device {
 		hw, _ := net.ParseMAC(strings.TrimSpace(row.MAC))
 		mac := hw.String()
@@ -149,25 +156,22 @@ func (c *Client) Clients(ctx context.Context) ([]ClientInfo, error) {
 			d.multiple = true
 		}
 		d.live = ip
-		if owner, seen := owners[ip]; seen && owner != d {
-			owners[ip] = nil // More than one live row claims it.
-		} else {
-			owners[ip] = d
-		}
+		claim(ip, d)
 	}
 	// Known devices supply the configured name and reservation even offline.
 	for _, row := range known {
 		merge(row)
 	}
+	// Count only the final reservation after known devices override live rows.
+	for _, d := range devices {
+		if d.fixed.IsValid() {
+			claim(d.fixed, d)
+		}
+	}
 
 	byIP := make(map[netip.Addr]clientChoice)
 	for _, d := range devices {
-		fixedOK := d.fixed.IsValid() && !d.multiple && (!d.live.IsValid() || d.live == d.fixed)
-		if fixedOK {
-			if owner, taken := owners[d.fixed]; taken && owner != d {
-				fixedOK = false
-			}
-		}
+		fixedOK := owners[d.fixed] == d && !d.multiple && (!d.live.IsValid() || d.live == d.fixed)
 		ip := d.fixed
 		if !fixedOK && d.live.IsValid() {
 			ip = d.live

@@ -12,16 +12,17 @@
  * drag, a rule lifts on a firmer neutral edge with a shadow, its grip lit, and the others stay as they are.
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
-import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type Ref } from "react"
+import { useId, useRef, type ReactNode } from "react"
 import { Link } from "react-router"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react"
+import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { FieldError } from "@/components/ui/field"
-import { Popover, PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
+import { Popover } from "@/components/ui/popover"
 import { LinkWords, Tip, type Line } from "@/components/card"
+import { Chip, ChipBox } from "@/components/chip-box"
 import { RemoveButton } from "@/components/delete-dialog"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { FaultIcon, TONE_CHIP, TONE_TEXT } from "@/components/status"
@@ -132,11 +133,9 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
             <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
           </span>
           <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
-            <PopoverAnchor asChild>
-              <MatchBox className="min-w-0 flex-1" needs={needsMatch} rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
-                editing={editing} onEditing={onEditing}
-                onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
-            </PopoverAnchor>
+            <MatchBox needs={needsMatch} rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
+              editing={editing} onEditing={onEditing}
+              onRemoveItem={(item) => { if (!locked) onChange(withoutItem(rule, item)) }} />
             {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} onMoveRef={onMoveRef} />}
           </Popover>
         </div>
@@ -158,25 +157,16 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   )
 }
 
-/** Chips and their × remove button: 24px tall on a pointer, 30px under a finger (holding a 24px × inset 3px from every border, with an
- * expanded hit area), capped at 18rem wide. In a light theme a chip is a white pill raised in the box's grey well; in a dark one, a muted fill. A lit or
- * troubled chip mixes its tint into the page's ground, so its words keep their contrast in either theme. */
-const CHIP = "inline-flex h-6 max-w-[min(100%,18rem)] min-w-0 shrink-0 cursor-default items-center gap-1 rounded-[5px] border border-border/80 bg-background shadow-[0_1px_1px_rgb(0_0_0_/_0.04)] pl-2 pr-0.5 text-2xs pointer-coarse:text-xs font-medium pointer-coarse:h-7.5 dark:border-transparent dark:bg-muted dark:shadow-none"
-/** Manual literal domain/CIDR chips: recessed dashed outline token pill, visually distinct from elevated linked ruleset chips. */
-const CHIP_MANUAL = "border-dashed border-foreground/22 bg-transparent shadow-none dark:border-foreground/25 dark:bg-transparent"
 const CHIP_LIT = {
   won: "border-brand bg-brand-tint text-foreground shadow-none dark:border-brand dark:bg-brand/12",
   shadowed: "border-foreground/45 bg-background text-foreground shadow-none dark:border-foreground/45 dark:bg-transparent",
 } as const
-const REMOVE = "relative inline-flex size-[18px] shrink-0 items-center justify-center rounded-[3px] transition-colors after:absolute after:-inset-1 after:content-[''] pointer-coarse:size-6"
-const CHIPS = "flex w-full min-w-0 flex-wrap gap-1.5"
-
 /** An item as its chip draws it: lit, troubled, or plain, a ruleset led by its kind's mark; a text search's words marked; its × taking
  * it out of the rule. A ruleset's name is a link to it on Rulesets, opened there, beside its ×, never around it. A troubled chip
  * leads with its tone's fault mark instead. A ruleset's card, on hover or the keys on its link or ×, names it and says what kind
  * it is and how much it holds, or, troubled, why and what it still holds; its link and × are described by the same words, so the
  * tint is never the only telling. An entry of the rule's own has no page and no card: its title is its whole. */
-function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: string | null; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
+function MatchChip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: string | null; lit: Lit; words: string; locked: boolean; onRemove: () => void }) {
   const trouble = lit ? null : item.trouble
   const why = useId()
   const labelRef = useRef<HTMLSpanElement>(null)
@@ -209,21 +199,12 @@ function Chip({ item, meta, lit, words, locked, onRemove }: { item: Item; meta: 
       <span ref={labelRef} className={labelClass}><Found text={item.label} query={words} /></span>
     </span>
   )
-  const removeButton = (
-    <button type="button" data-part="remove-match" aria-label={t("rule.removeMatch", { label: item.label })} aria-describedby={trouble ? why : undefined} disabled={locked} onClick={onRemove}
-      className={cn(REMOVE,
-        trouble ? "text-current/70 hover:bg-current/15 hover:text-current" : "text-muted-foreground hover:bg-foreground/10 hover:text-foreground",
-        "focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-50")}>
-      <XIcon aria-hidden className="size-3 pointer-coarse:size-3.5" />
-    </button>
-  )
   return (
-    <span data-chip data-manual={manual || undefined} data-lit={lit ?? undefined} data-trouble={trouble?.tone}
-      className={cn(CHIP, lit ? CHIP_LIT[lit] : trouble ? TONE_CHIP[trouble.tone] : manual && CHIP_MANUAL)}>
+    <Chip label={item.label} manual={manual} locked={locked} onRemove={onRemove} describedBy={trouble ? why : undefined}
+      data-lit={lit ?? undefined} data-trouble={trouble?.tone} className={lit ? CHIP_LIT[lit] : trouble ? TONE_CHIP[trouble.tone] : undefined}>
       {manual ? body : <Tip lines={lines}>{body}</Tip>}
       {trouble && <span id={why} className="sr-only">{troubleSaid(trouble)}</span>}
-      {trouble ? removeButton : <Tip lines={[{ words: t("commit.remove") }]}>{removeButton}</Tip>}
-    </span>
+    </Chip>
   )
 }
 
@@ -233,77 +214,22 @@ const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count ==
 /** The rule's matches: every chip wrapping freely (lit and troubled first, each with its ×), and a full-height `+` button pinned
  * to the right edge that stretches as the box grows. Clicking empty space in the well also opens the match popover (clicking a
  * chip does not), while `+` remains the keyboard and assistive trigger. */
-function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing, onEditing, onRemoveItem, ref, className, ...anchor }: {
+function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing, onEditing, onRemoveItem }: {
   rule: DraftRule; n: number; lists: readonly MatchSourceView[]; words: string; verdict: RuleVerdict | null; lit: Lit; locked: boolean
   /** The draft waits for a match here. */
   needs: boolean
   editing: boolean; onEditing: (open: boolean) => void
   onRemoveItem: (item: Item) => void
-  ref?: Ref<HTMLDivElement>
-} & ComponentProps<"div">) {
+}) {
   const q = words.trim().toLowerCase()
   const items = itemsOf(rule, lists).map((item) => ({ item, meta: item.ref && refKindCount(item.ref, lists), lit: litOf(item, verdict, lit), found: q !== "" && item.label.toLowerCase().includes(q) }))
   const rank = ({ item, lit, found }: (typeof items)[number]) => (lit || found ? 0 : item.trouble ? 1 : 2)
   const sorted = items.toSorted((a, b) => rank(a) - rank(b))
-  const root = useRef<HTMLDivElement | null>(null)
-  const chips = useRef<HTMLDivElement>(null)
-  /* Remember whether the popover was already open on pointerdown so clicking empty space closes it cleanly instead of reopening. */
-  const openOnDown = useRef(false)
-  const inEmptyWell = (target: EventTarget | null) => target instanceof Element && target.closest("[data-chip]") === null
-  /* A removed chip's × had the keys: the × now in its place takes them, else the one before it, else the box's `+` button. */
-  const refocus = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const was = refocus.current
-    if (was === null) return
-    refocus.current = null
-    const removes = [...(chips.current?.querySelectorAll<HTMLElement>("[data-part=remove-match]") ?? [])]
-    const to = removes[Math.min(was, removes.length - 1)] ?? root.current?.querySelector<HTMLElement>("[data-part=matches]")
-    if (to) focusBack(to, { preventScroll: true })
-  })
-  const remove = (item: Item, place: number) => {
-    if (locked) return
-    if (chips.current?.contains(document.activeElement)) refocus.current = place
-    onRemoveItem(item)
-  }
   return (
-    <div ref={(el) => { root.current = el; if (typeof ref === "function") ref(el); else if (ref) ref.current = el }} {...anchor} data-slot="match-box" data-needs={needs || undefined}
-      className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", needs && NEEDS, className)}>
-      {sorted.length === 0 ? (
-        <PopoverTrigger asChild>
-          <button type="button" data-part="matches" aria-disabled={locked || undefined}
-            className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
-            <span className="truncate">{t("rule.addPlaceholder")}</span>
-            <span className="sr-only">{t("rule.numbered", { n })}</span>
-            <PlusIcon aria-hidden className="size-3.5 shrink-0" />
-          </button>
-        </PopoverTrigger>
-      ) : (
-        <>
-          <div data-slot="match-well"
-            onPointerDown={() => { openOnDown.current = editing }}
-            onClick={(e) => {
-              const wasOpen = openOnDown.current
-              openOnDown.current = false
-              if (locked || wasOpen || !inEmptyWell(e.target) || window.getSelection()?.toString()) return
-              onEditing(true)
-            }}
-            className={cn("flex min-w-0 flex-1 items-center px-1.5 py-1.5", !locked && "cursor-text")}>
-            <div ref={chips} data-slot="chips" className={CHIPS}>
-              {sorted.map(({ item, meta, lit }, place) => <Chip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => remove(item, place)} />)}
-            </div>
-          </div>
-          <Tip lines={[{ words: t("rule.addMatch") }]}>
-            <PopoverTrigger asChild>
-              <button type="button" data-part="matches" aria-label={t("rule.addMatchTo", { n })}
-                aria-disabled={locked || undefined}
-                className="tap-none border-foreground/[0.08] text-muted-foreground hover:bg-foreground/[0.06] dark:border-border/60 dark:hover:bg-muted/80 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-8 shrink-0 items-center justify-center self-stretch border-l transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default pointer-coarse:w-10">
-                <PlusIcon aria-hidden className="size-4" />
-              </button>
-            </PopoverTrigger>
-          </Tip>
-        </>
-      )}
-    </div>
+    <ChipBox slot="match-box" className={cn("flex-1", needs && NEEDS)} needs={needs} locked={locked} open={editing} onOpenChange={onEditing}
+      empty={t("rule.addPlaceholder")} context={t("rule.numbered", { n })} label={t("rule.addMatchTo", { n })} add={t("rule.addMatch")}>
+      {sorted.map(({ item, meta, lit }) => <MatchChip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => onRemoveItem(item)} />)}
+    </ChipBox>
   )
 }
 

@@ -1,4 +1,4 @@
-import { ipv4Bits, ipv4Network, ipv4Prefix } from "../../shared/ipv4.ts"
+import { ipv4Bits, ipv4Network, ipv4Overlaps, ipv4Prefix, type IPv4Prefix } from "../../shared/ipv4.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
 import { ListenerFault, MAX_LISTENERS, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UniFiClient, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
@@ -295,61 +295,61 @@ export const MAX_ALLOW = 64
 /** The most bridge × allow-entry combinations a Network slot holds (Go's MaxSmartDNSAllowPairs). */
 export const MAX_SMART_DNS_ALLOW_PAIRS = 256
 
-/** Formats stored canonical CIDRs for editing, dropping the redundant /32 suffix on single hosts. */
-export const formatAllow = (entries: readonly string[]): string =>
-  entries.map((cidr) => (cidr.endsWith("/32") ? cidr.slice(0, -3) : cidr)).join("\n")
+/** The daemon sorts the canonical strings lexically, including the /32 suffix. */
+export const sortedAllow = (entries: readonly string[]) => [...new Set(entries)].toSorted()
+export const allowLabel = (cidr: string) => cidr.endsWith("/32") ? cidr.slice(0, -3) : cidr
 
-/** An allow list as typed, one entry a line or comma-separated: bare IPv4 addresses normalize to /32, masked CIDRs pass as-is, and
- * unmasked non-/32 prefixes (like 192.168.1.5/24) are reported with their masked fix. */
-export function readAllow(text: string): { entries: string[]; bad: string | null; fix: string | null; tooMany: boolean } {
-  const raw = text.split(/[\s,]+/).filter((e) => e !== "")
-  let bad: string | null = null
-  const entries: string[] = []
-  for (const e of raw) {
-    const net = ipv4Network(e)
-    if (net === null || (e.includes("/") && net !== e)) {
-      bad ??= e
-      entries.push(e)
-    } else {
-      entries.push(net)
+/** Only Network slots have a second limit on the number of bridge and prefix pairs. */
+export function allowLimit(networks = 0) {
+  const limit = Math.min(MAX_ALLOW, Math.floor(MAX_SMART_DNS_ALLOW_PAIRS / Math.max(1, networks)))
+  const words = limit === MAX_ALLOW ? t("listener.allowTooMany", { limit }) : t("smartDns.allowTooMany", { limit, networks: tp("networks.count", networks) })
+  return { limit, words }
+}
+
+/** Never widen a pasted prefix. Only the explicit Add row can supply its masked form.
+ * Keep every unaccepted token in the editor, including valid ones beyond the limit. */
+export function allowBatch(text: string, current: readonly string[], limit: number) {
+  const tokens = text.split(/[\s,]+/).filter(Boolean)
+  const have = new Set(current)
+  const add: string[] = []
+  const left: string[] = []
+  let full = false
+  let invalid = false
+  let unmasked = false
+  for (const raw of tokens) {
+    const cidr = ipv4Network(raw)
+    if (cidr === null) invalid = true
+    else if (raw.includes("/") && raw !== cidr) unmasked = true
+    else if (have.has(cidr)) continue
+    else if (have.size >= limit) full = true
+    else {
+      have.add(cidr)
+      add.push(cidr)
+      continue
     }
+    left.push(raw)
   }
-  return { entries, bad, fix: bad === null ? null : ipv4Network(bad), tooMany: new Set(entries).size > MAX_ALLOW }
+  return { add, left, full, invalid, unmasked }
 }
 
-/** The picker's checks reflect explicit entries, even while another line is incomplete. */
-export function allowSelection(text: string) {
-  const lines = text.split("\n")
-  const host = (entry: string) => entry.endsWith("/32") ? entry.slice(0, -3) : entry
-  const entries = new Set(lines.flatMap((line) => line.split(/[\s,]+/).map(host)))
-  const checked = (entry: string) => entries.has(host(entry))
-  const toggle = (entry: string) => {
-    if (!checked(entry)) return text + (text && !text.endsWith("\n") ? "\n" : "") + entry
-    return lines.flatMap((line) => {
-      const parts = line.split(/([\s,]+)/)
-      for (let i = parts.length - 1; i >= 0; i -= 2) {
-        if (host(parts[i]) !== host(entry)) continue
-        if (i === parts.length - 1 && i > 0) parts.splice(i - 1, 2)
-        else parts.splice(i, 2)
-      }
-      const kept = parts.join("")
-      return kept !== line && !kept.trim() ? [] : [kept]
-    }).join("\n")
-  }
-  return { checked, toggle }
+/** Include secondary subnets. A chip may cover a whole subnet or only a part of it. */
+export function allowNetworks(bridges: readonly LanBridge[], allow: readonly string[]) {
+  const ranges = allow.map(ipv4Prefix).filter((p) => p !== null)
+  const missing: string[] = []
+  const networks = bridges.flatMap(({ name, network, prefixes }) => {
+    const valid = prefixes.map(ipv4Prefix).filter((p) => p !== null)
+    if (allow.length && !valid.some((p) => ranges.some((r) => ipv4Overlaps(p, r)))) missing.push(network || name)
+    return valid
+  })
+  return { networks, missing }
 }
 
-/** Every selected prefix, including secondary subnets, and the clients inside them. */
-export function allowChoices(bridges: readonly LanBridge[], clients: readonly UniFiClient[]) {
-  const networks = bridges.flatMap(({ name, network, prefixes }) => prefixes.flatMap((prefix) => {
-    const parsed = ipv4Prefix(prefix)
-    return parsed ? [{ bridge: name, label: network || name, ...parsed }] : []
-  }))
+export function allowChoices(networks: readonly IPv4Prefix[], clients: readonly UniFiClient[]) {
   const visible = clients.filter(({ ip }) => {
     const bits = ipv4Bits(ip)
     return bits !== null && networks.some(({ base, length }) => bits >= base && bits < base + 2 ** (32 - length))
   })
-  return { networks, fixed: visible.filter((c) => c.fixedIP), dynamic: visible.filter((c) => !c.fixedIP) }
+  return { fixed: visible.filter((c) => c.fixedIP), dynamic: visible.filter((c) => !c.fixedIP) }
 }
 
 /** A LAN bridge, whole: every address and subnet the host reads on it, one bridge to a network in UniFi. With no address, the host

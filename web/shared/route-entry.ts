@@ -1,4 +1,4 @@
-import { ipv4Prefix } from "./ipv4.ts"
+import { excludedIPv4, ipv4Prefix } from "./ipv4.ts"
 
 type Parsed =
   | { kind: "domain" | "ipv4"; at: string }
@@ -17,12 +17,6 @@ function named(name: string, prefix: "full:" | "domain:", single = false): Parse
   return (single || name.includes(".")) && hostname(name) ? { kind: "domain", at: prefix + name } : invalid
 }
 
-/** Mirrors domain.RoutingExclusions. Compare the common prefix, including when the rule encloses an excluded network. */
-const excluded = [
-  "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-  "172.16.0.0/12", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4",
-].map((cidr) => ipv4Prefix(cidr)!)
-
 export function isIPv6(entry: string): boolean {
   const [ip, bits, ...extra] = entry.split("/")
   if (!ip.includes(":") || extra.length || (bits !== undefined && (!/^(0|[1-9]\d{0,2})$/.test(bits) || Number(bits) > 128))) return false
@@ -34,10 +28,7 @@ function address(entry: string): Parsed {
   if (entry.includes(":")) return isIPv6(entry) ? ipv6 : invalid
   const prefix = ipv4Prefix(entry)
   if (!prefix) return invalid
-  for (const { base, length } of excluded) {
-    const size = 2 ** (32 - Math.min(length, prefix.length))
-    if (Math.floor(prefix.base / size) === Math.floor(base / size)) return { kind: "fault", fault: "private" }
-  }
+  if (excludedIPv4(prefix)) return { kind: "fault", fault: "private" }
   return { kind: "ipv4", at: prefix.network }
 }
 

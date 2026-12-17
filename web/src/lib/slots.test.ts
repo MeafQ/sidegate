@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { allowChoices, allowSelection, appWords, losesGatewayServer, failsOpen, formatAllow, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, readAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
+import { allowBatch, allowChoices, allowLimit, allowNetworks, appWords, losesGatewayServer, failsOpen, allowLabel, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, sortedAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, boardRows, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -954,17 +954,13 @@ describe("LAN listeners", () => {
     assert.equal(ipv4Network("192.168.1.7"), "192.168.1.7/32", "a bare address is its /32")
     assert.equal(ipv4Network("192.168.1.5/24"), "192.168.1.0/24", "a host bit set is masked off")
     for (const bad of ["10.0.0.0/33", "10.0.0.0/08", "256.1.1.1", "01.2.3.4", "fe80::/10", "lan", "10.0.0/8", "10.0.0.0/8/8"]) assert.equal(ipv4Network(bad), null, bad)
-    assert.deepEqual(readAllow("10.0.0.0/8, 192.168.1.0/24\n\n172.16.0.0/12"), { entries: ["10.0.0.0/8", "192.168.1.0/24", "172.16.0.0/12"], bad: null, fix: null, tooMany: false })
-    assert.deepEqual(readAllow("10.0.0.0/8 nope"), { entries: ["10.0.0.0/8", "nope"], bad: "nope", fix: null, tooMany: false })
-    assert.deepEqual(readAllow("192.168.1.7"), { entries: ["192.168.1.7/32"], bad: null, fix: null, tooMany: false }, "a bare address normalizes to /32")
-    assert.equal(formatAllow(["192.168.1.7/32", "10.0.0.0/8"]), "192.168.1.7\n10.0.0.0/8", "/32 drops suffix for editing")
-    assert.deepEqual([readAllow("192.168.1.5/24").bad, readAllow("192.168.1.5/24").fix], ["192.168.1.5/24", "192.168.1.0/24"], "an unmasked one is refused, its network offered")
-    assert.deepEqual(readAllow("  "), { entries: [], bad: null, fix: null, tooMany: false })
-    const many = Array.from({ length: 65 }, (_, i) => `10.0.${i}.0/24`)
-    assert.equal(readAllow(many.slice(0, 64).join("\n")).tooMany, false, "64 networks")
-    assert.equal(readAllow([...many.slice(0, 64), many[0]].join("\n")).tooMany, false, "a network twice is one")
-    assert.equal(readAllow("10.0.0.1\n10.0.0.1/32").tooMany, false)
-    assert.equal(readAllow(many.join("\n")).tooMany, true, "65 networks")
+    const current = ["192.168.1.7/32"]
+    const batch = allowBatch("192.168.1.7, 10.0.0.0/8 192.168.1.5/24\nnope 10.0.0.2 10.0.0.2/32 10.0.0.22", current, 3)
+    assert.deepEqual(batch, { add: ["10.0.0.0/8", "10.0.0.2/32"], left: ["192.168.1.5/24", "nope", "10.0.0.22"], full: true, invalid: true, unmasked: true })
+    assert.deepEqual(allowBatch("192.168.1.5/24", [], 1).left, ["192.168.1.5/24"])
+    assert.deepEqual(allowBatch("10.0.0.1 10.0.0.1/32", [], 1).left, [])
+    assert.deepEqual(sortedAllow([...current, ...batch.add, ...current]).map(allowLabel), ["10.0.0.0/8", "10.0.0.2", "192.168.1.7"])
+    assert.deepEqual([allowLimit(), allowLimit(0), allowLimit(4), allowLimit(5), allowLimit(64)].map((c) => c.limit), [64, 64, 64, 51, 4])
   })
 
   const on = (...endpoints: ListenerBridge[]): Listener => ({ ...PROXY, ingress: { ...PROXY.ingress, interfaces: endpoints.map((row) => row.bridge) }, endpoints })
@@ -1183,31 +1179,19 @@ describe("LAN networks", () => {
       { name: "Phone", ip: "192.168.1.99", fixedIP: false, online: true },
       { name: "Camera", ip: "192.168.20.15", fixedIP: true, online: true },
     ]
-    const chosen = allowChoices(lanBridges(LAN).slice(0, 1), clients)
-    assert.deepEqual(chosen.networks.map((n) => n.network), ["192.168.1.0/24", "192.168.2.0/24"])
+    const { networks } = allowNetworks(lanBridges(LAN).slice(0, 1), [])
+    const chosen = allowChoices(networks, clients)
+    assert.deepEqual(networks.map((n) => n.network), ["192.168.1.0/24", "192.168.2.0/24"])
     assert.deepEqual(chosen.fixed, [clients[0]])
     assert.deepEqual(chosen.dynamic, [clients[1]])
-    assert.deepEqual(allowChoices([], clients), { networks: [], fixed: [], dynamic: [] })
+    assert.deepEqual(allowChoices([], clients), { fixed: [], dynamic: [] })
   })
 
-  test("the client picker toggles whole entries, preserving other text and removing duplicate hosts", () => {
-    const ip = "192.168.1.9"
-    const cidr = ip + "/32"
-    const prefix = "192.168.1.0/24"
-    const typed = "192.168.1.90,  192.168.1.8\n\nunfinished"
-    const selected = allowSelection(typed)
-    assert.equal(selected.checked(ip), false)
-    assert.equal(selected.toggle(ip), typed + "\n" + ip)
-    assert.equal(allowSelection(typed + "\n" + ip).toggle(ip), typed)
-    assert.equal(allowSelection(ip + "\n" + typed + "\n" + cidr).toggle(ip), typed)
-    for (const input of [ip + ", " + prefix, prefix + " " + cidr, ip + "\n" + prefix]) {
-      const draft = allowSelection(input)
-      assert.ok(draft.checked(ip))
-      assert.equal(draft.toggle(ip), prefix)
-    }
-    assert.equal(allowSelection(prefix).toggle(prefix), "")
-    assert.equal(allowSelection("").toggle(prefix), prefix)
-    assert.equal(allowSelection(prefix).checked(ip), false)
+  test("finds networks without an allowed client, including a bridge that disappeared", () => {
+    const bridges = bridgeChoices(LAN, ["br99"]).filter((b) => ["br0", "br20", "br99"].includes(b.name))
+    assert.deepEqual(allowNetworks(bridges, []).missing, [])
+    assert.deepEqual(allowNetworks(bridges, ["192.168.2.15/32"]).missing, ["IoT", "br99"])
+    assert.deepEqual(allowNetworks(bridges, ["0.0.0.0/0"]).missing, ["br99"])
   })
 
   test("are one to a bridge, with every address and subnet it has", () => {

@@ -269,7 +269,8 @@ describe("A rule's match popover", () => {
         el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
       }, text)
       await paste(Array.from({ length: 64 }, (_, i) => String(i).padStart(52, "x") + ".example").join("\n"))
-      await opened(page).getByText(/At most 4 KiB/).waitFor()
+      await opened(page).getByRole("alert").filter({ hasText: /At most 4 KiB/ }).waitFor()
+      assert.equal((await smart(page, 2).inputValue()).split(", ").length, 64, "the entire rejected paste stays editable")
       assert.equal(await custom(page).count(), 0)
       await paste("one.example\ntwo.example, 198.51.100.7\nDOMAIN,one.example,Proxy\nDOMAIN-SUFFIX,two.example\nIP-CIDR,203.0.113.7/24,no-resolve\n203.0.113.0/24")
       const entries = ["one.example", "two.example", "198.51.100.7", "DOMAIN,one.example,Proxy", "IP-CIDR,203.0.113.7/24,no-resolve"]

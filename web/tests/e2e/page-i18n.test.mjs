@@ -26,12 +26,12 @@ describe("EN/RU localization and header polish", () => {
     try {
       await page.getByRole("button", { name: "Добавить подключение" }).click()
       await page.getByRole("menuitem", { name: /Прокси/ }).click()
-      await page.getByRole("combobox", { name: "Выбрать клиента" }).click()
-      for (const text of ["Вся сеть", "Клиенты со статическим IP", "Не в сети", "Клиенты с динамическим IP", "Назначьте статический IP в UniFi"]) {
+      await page.getByRole("button", { name: "Разрешённые клиенты" }).click()
+      for (const text of ["Клиенты со статическим IP", "Не в сети", "Клиенты с динамическим IP", "Назначьте статический IP в UniFi"]) {
         await opened(page).getByText(text).first().waitFor()
       }
       await opened(page).getByRole("option", { name: /NAS/ }).click()
-      assert.equal(await page.getByLabel("Разрешено с", { exact: true }).inputValue(), "192.168.1.20")
+      assert.equal(await page.locator("[data-slot=allow-box] [data-chip]").innerText(), "192.168.1.20")
     } finally { await close() }
   })
 

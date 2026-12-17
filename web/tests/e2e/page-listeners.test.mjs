@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
 import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, newSlot, open as openPage, opened, requests, servePage, tile, until } from "./page-harness.mjs"
+import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
 
@@ -441,14 +442,14 @@ describe("LAN listeners", () => {
     }
   })
 
-  test("a bridge with two addresses is one choice with both its subnets, which the hint names", async () => {
+  test("a bridge with two addresses is one choice with both its subnets", async () => {
     daemon.changeHost({ interfaces: [BR0, BR0_2, BR10] })
     const { page, close } = await open("")
     try {
       await chooseConnection(page, /Port forward/)
       const dialog = page.getByRole("dialog", { name: "New port forward" })
       await dialog.waitFor()
-      await dialog.getByText("Empty allows 192.168.1.0/24, 192.168.2.0/24.").waitFor()
+      await dialog.getByText("All clients on the selected networks").waitFor()
       const choice = networksOf(dialog)
       assert.equal(await words(choice), "br0 · 192.168.1.0/24 · 192.168.2.0/24")
       await choice.click()
@@ -530,7 +531,7 @@ describe("LAN listeners", () => {
     }
   })
 
-  test("refuses what the daemon would before sending: a system port, an address for a network, a colon or 256 bytes in a sign-in", async () => {
+  test("refuses what the daemon would before sending: a system port, a colon or 256 bytes in a sign-in", async () => {
     const { page, close } = await open("")
     try {
       await chooseConnection(page, /Proxy/)
@@ -541,9 +542,7 @@ describe("LAN listeners", () => {
       await field("Port").fill("80")
       await dialog.getByText("A port from 1024 to 65535").waitFor()
       await field("Port").fill("1090")
-      await field("Allowed from").fill("192.168.1.5/24")
-      await dialog.getByText("192.168.1.5/24 isn't a network. Use 192.168.1.0/24").waitFor()
-      await field("Allowed from").fill("192.168.1.7\n192.168.1.0/25")
+      await addAllow(page, dialog, "192.168.1.7\n192.168.1.0/25")
       await field("Username").fill("a:b")
       await dialog.getByText("No colon or control characters").waitFor()
       await field("Username").fill("x".repeat(256))
@@ -555,22 +554,41 @@ describe("LAN listeners", () => {
       await field("Password").fill("s3cret")
       await create.click()
       const [made] = await until(() => creates().length === 1 && creates(), "the create")
-      assert.deepEqual(JSON.parse(made.body).ingress, { kind: "proxy", ...LAN, port: 1090, allow: ["192.168.1.7/32", "192.168.1.0/25"], username: "family", password: "s3cret", udp: true })
+      assert.deepEqual(JSON.parse(made.body).ingress, { kind: "proxy", ...LAN, port: 1090, allow: ["192.168.1.0/25", "192.168.1.7/32"], username: "family", password: "s3cret", udp: true })
     } finally {
       await close()
     }
   })
 
-  test("a forward's target port is any from 1", async () => {
+  test("a forward accepts a hostname or unicast IPv4 address and a target port from 1", async () => {
     const { page, close } = await open("")
     try {
       await chooseConnection(page, /Port forward/)
       const dialog = page.getByRole("dialog", { name: "New port forward" })
       await dialog.waitFor()
+      await dialog.getByLabel("Port", { exact: true }).fill("2223")
       await dialog.getByLabel("Target port", { exact: true }).fill("0")
       await dialog.getByText("A port from 1 to 65535").waitFor()
       await dialog.getByLabel("Target port", { exact: true }).fill("53")
       assert.equal(await dialog.getByText("A port from 1 to 65535").count(), 0)
+      const target = dialog.getByLabel("Target", { exact: true })
+      const create = dialog.getByRole("button", { name: "Create", exact: true })
+      for (const invalid of ["::1", "127.0.0.1", "a..b", "1.2.3", "nas:80"]) {
+        await target.fill(invalid)
+        await dialog.getByText("Enter a hostname or unicast IPv4 address").waitFor()
+        assert.ok(await create.isDisabled(), invalid)
+      }
+      await target.fill("NAS.home")
+      assert.ok(await create.isEnabled())
+      await target.fill("192.168.1.25")
+      const warning = dialog.getByText("Direct blocks this address.")
+      assert.equal(await warning.count(), 0)
+      await dialog.getByRole("combobox", { name: "Exit", exact: true }).click()
+      await opened(page).getByText("Direct", { exact: true }).click()
+      await warning.waitFor()
+      assert.ok(await create.isEnabled())
+      await target.fill("203.0.113.7")
+      assert.equal(await warning.count(), 0)
     } finally {
       await close()
     }
@@ -593,13 +611,12 @@ describe("a listener on several networks", () => {
     const { page, close } = await open("")
     try {
       const dialog = await settingsOf(page, "Desk")
-      const trigger = dialog.getByRole("combobox", { name: "Pick client" })
+      const trigger = allowBox(dialog)
       const manual = "192.168.1.99, 192.168.1.98\n192.168.1.0/25"
-      const allow = dialog.getByLabel("Allowed from", { exact: true })
-      await allow.fill(manual)
       assert.equal(requests("GET", "api/unifi/clients").length, 0, "no eager read before opening the picker")
       const menu = opened(page)
       await trigger.click()
+      await pasteAllow(page, manual)
       await menu.getByRole("option", { name: /MacBook/ }).waitFor()
       assert.equal(await menu.getByRole("option", { name: /Hall camera/ }).count(), 0)
       await page.keyboard.press("Escape")
@@ -610,12 +627,12 @@ describe("a listener on several networks", () => {
       await trigger.click()
       await menu.locator("[cmdk-input]").fill("camera")
       await menu.getByRole("option", { name: /Hall camera/ }).click()
-      assert.equal(await allow.inputValue(), manual + "\n192.168.20.8")
+      assert.deepEqual(await chips(dialog).allInnerTexts(), ["192.168.1.0/25", "192.168.1.98", "192.168.1.99", "192.168.20.8"])
       await page.keyboard.press("Escape")
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
       assert.equal(requests("GET", "api/unifi/clients").length, 2, "reopening refreshes the inventory inside the dialog")
-      assert.deepEqual(JSON.parse(edits("desk")[0].body).ingress.allow, ["192.168.1.99/32", "192.168.1.98/32", "192.168.1.0/25", "192.168.20.8/32"])
+      assert.deepEqual(JSON.parse(edits("desk")[0].body).ingress.allow, ["192.168.1.0/25", "192.168.1.98/32", "192.168.1.99/32", "192.168.20.8/32"])
     } finally { await close() }
   })
 
@@ -625,18 +642,21 @@ describe("a listener on several networks", () => {
     const { page, close } = await open("")
     try {
       const dialog = await settingsOf(page, "NAS SSH")
-      await dialog.getByRole("combobox", { name: "Pick client" }).click()
+      await chips(dialog).getByRole("button").click()
+      await allowBox(dialog).click()
       const retry = opened(page).getByRole("button", { name: "Retry" })
       await retry.click()
       await until(() => requests("GET", "api/unifi/clients").length === 2, "retry asks again")
       await retry.waitFor()
+      const entry = opened(page).locator("[cmdk-input]")
+      await entry.fill("192.168.1.42")
+      await entry.press("Enter")
       await page.keyboard.press("Escape")
-      await dialog.getByLabel("Allowed from").fill("192.168.1.42")
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
       assert.deepEqual(daemon.slot("nas").ingress.allow, ["192.168.1.42/32"])
       const reopened = await settingsOf(page, "NAS SSH")
-      await reopened.getByRole("combobox", { name: "Pick client" }).click()
+      await allowBox(reopened).click()
       await opened(page).getByRole("option", { name: /MacBook/ }).waitFor()
       assert.equal(requests("GET", "api/unifi/clients").length, 3)
     } finally { await close() }
@@ -645,11 +665,16 @@ describe("a listener on several networks", () => {
   test("without a key the client picker makes no request, and a refused key shows its reason without Retry", async () => {
     seedListeners()
     daemon.set({ unifiTrouble: "noKey" })
-    const { page, close } = await open("")
+    const { page, close } = await openPage("", { width: 390, touch: true })
     try {
       const dialog = await settingsOf(page, "Laptop proxy")
-      assert.equal(await dialog.getByRole("combobox", { name: "Pick client" }).count(), 0)
-      await dialog.getByLabel("Allowed from").fill("192.168.1.44")
+      await allowBox(dialog).tap()
+      const entry = opened(page).getByPlaceholder("Enter IPv4 or CIDR")
+      await opened(page).getByText(/UniFi API key in Settings/).waitFor()
+      assert.ok(await entry.evaluate((el) => document.activeElement === el))
+      await entry.fill("192.168.1.44")
+      await entry.press("Enter")
+      await page.keyboard.press("Escape")
       await dialog.getByRole("button", { name: "Save", exact: true }).click()
       await dialog.waitFor({ state: "hidden" })
       assert.deepEqual(daemon.slot("socks").ingress.allow, ["192.168.1.44/32"])
@@ -659,13 +684,90 @@ describe("a listener on several networks", () => {
       await page.reload()
       const refusedDialog = await settingsOf(page, "Laptop proxy")
       assert.equal(requests("GET", "api/unifi/clients").length, 0, "still lazy with a refused key")
-      await refusedDialog.getByRole("combobox", { name: "Pick client" }).click()
+      await allowBox(refusedDialog).tap()
       const menu = opened(page)
-      await menu.getByRole("alert").waitFor()
-      assert.match(await menu.getByRole("alert").textContent(), /Key refused/)
+      await menu.getByText("Key refused").waitFor()
+      assert.ok(await menu.getByPlaceholder("Enter IPv4 or CIDR").evaluate((el) => document.activeElement === el))
+      assert.equal(requests("GET", "api/unifi/clients").length, 0)
       assert.equal(await menu.getByRole("button", { name: "Retry" }).count(), 0, "keyRefused shows no futile Retry")
       await page.keyboard.press("Escape")
       await refusedDialog.getByRole("button", { name: "Cancel", exact: true }).click()
+    } finally { await close() }
+  })
+
+  test("removing the first of two addresses and adding it back leaves Save disabled", async () => {
+    seedSlots(stored("desk", "Desk", { ...PROXY, username: "", allow: ["192.168.1.14/32", "192.168.1.20/32"] }))
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "Desk")
+      await chips(dialog).first().getByRole("button").click()
+      await addAllow(page, dialog, "192.168.1.14")
+      assert.deepEqual(await chips(dialog).allInnerTexts(), ["192.168.1.14", "192.168.1.20"])
+      assert.ok(await dialog.getByRole("button", { name: "Save", exact: true }).isDisabled())
+    } finally { await close() }
+  })
+
+  test("no selected network focuses manual entry on touch and reads no clients", async () => {
+    seedListeners()
+    const { page, close } = await openPage("", { width: 390, touch: true })
+    try {
+      const dialog = await settingsOf(page, "Laptop proxy")
+      await networksOf(dialog).tap()
+      await opened(page).getByRole("button", { name: "Clear", exact: true }).tap()
+      assert.equal(await words(networksOf(dialog)), "Choose networks")
+      await page.keyboard.press("Escape")
+      await page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
+      await allowBox(dialog).tap()
+      const input = opened(page).getByPlaceholder("Enter IPv4 or CIDR")
+      assert.ok(await input.evaluate((el) => document.activeElement === el))
+      assert.equal(requests("GET", "api/unifi/clients").length, 0)
+    } finally { await close() }
+  })
+
+  test("manual entries keep rejected text, confirm a masked network and restore focus on removal", async () => {
+    seedListeners()
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "Laptop proxy")
+      await allowBox(dialog).click()
+      const menu = opened(page)
+      const input = menu.getByPlaceholder("Search clients or enter IPv4/CIDR")
+      await pasteAllow(page, "192.168.1.14, 10.0.0.2/24\nbad 192.168.1.14/32")
+      assert.equal(await input.inputValue(), "10.0.0.2/24, bad")
+      await menu.getByRole("alert").filter({ hasText: /Confirm each CIDR.*valid IPv4/ }).waitFor()
+      assert.deepEqual(await chips(dialog).allInnerTexts(), ["192.168.1.14"])
+      await input.fill("192.168.1.14/32")
+      assert.ok(await menu.getByRole("option", { name: "Already allowed" }).isDisabled())
+      await input.fill("10.0.0.2/24")
+      await menu.getByRole("option", { name: "Add 10.0.0.0/24" }).click()
+      await page.keyboard.press("Escape")
+      assert.deepEqual(await chips(dialog).allInnerTexts(), ["10.0.0.0/24", "192.168.1.14"])
+      await chips(dialog).first().getByRole("button").press("Enter")
+      const remove = chips(dialog).getByRole("button")
+      assert.ok(await remove.evaluate((el) => document.activeElement === el))
+      await remove.press("Enter")
+      assert.ok(await allowBox(dialog).evaluate((el) => document.activeElement === el))
+      assert.ok(await dialog.getByRole("button", { name: "Save", exact: true }).isDisabled())
+    } finally { await close() }
+  })
+
+  test("a UniFi outage offers Retry without a false empty search", async () => {
+    seedListeners()
+    daemon.set({ unifiTrouble: "notAnswering" })
+    const { page, close } = await open("")
+    try {
+      const dialog = await settingsOf(page, "Laptop proxy")
+      await allowBox(dialog).click()
+      const menu = opened(page)
+      await menu.locator("[cmdk-input]").fill("Desk")
+      const retry = menu.getByRole("button", { name: "Retry" })
+      await retry.waitFor()
+      assert.match(await words(menu), /Not answering/)
+      assert.doesNotMatch(await words(menu), /Try again|No matches/)
+      daemon.set({ unifiTrouble: null })
+      await retry.click()
+      await menu.locator("[cmdk-input]").clear()
+      await menu.getByRole("option", { name: /MacBook/ }).waitFor()
     } finally { await close() }
   })
 
@@ -701,8 +803,9 @@ describe("a listener on several networks", () => {
       await until(async () => (await options(page)).length === 1, "one left")
       assert.match((await options(page))[0], /Guest/)
       await page.keyboard.press("Escape")
-      await dialog.getByText("Only clients arriving on these networks. One IPv4 address or CIDR per line. Empty allows each network's subnet.").waitFor()
-      await dialog.getByLabel("Allowed from", { exact: true }).fill("10.0.0.0/8")
+      await dialog.getByText("All clients on the selected networks").waitFor()
+      await addAllow(page, dialog, "10.0.0.0/8")
+      await dialog.getByText("No allowed clients on Default, IoT").waitFor()
       await create.click()
       const [made] = await until(() => creates().length === 1 && creates(), "the create")
       assert.deepEqual(JSON.parse(made.body).ingress, { kind: "proxy", interfaces: ["br0", "br20"], port: 1080, allow: ["10.0.0.0/8"], username: "", udp: true }, "each by name, none to come")

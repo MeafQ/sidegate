@@ -112,6 +112,30 @@ func TestClients(t *testing.T) {
 	}
 }
 
+func TestClientsConflictingReservations(t *testing.T) {
+	c, app := setup(t)
+	const ip = "192.168.1.25"
+	first := map[string]any{"mac": "aa:bb:cc:dd:ee:01", "ip": ip, "use_fixedip": true, "fixed_ip": ip}
+	second := map[string]any{"mac": "aa:bb:cc:dd:ee:02", "use_fixedip": true, "fixed_ip": ip}
+	for _, online := range []bool{false, true} {
+		app.intercept = func(w http.ResponseWriter, r *http.Request) bool {
+			rows := []map[string]any{}
+			if strings.HasSuffix(r.URL.Path, "/rest/user") {
+				rows = append(rows, first, second)
+			} else if online {
+				rows = append(rows, first)
+			}
+			legacyAnswer(w, 200, rows, nil)
+			return true
+		}
+		got, err := c.Clients(t.Context())
+		want := []ClientInfo{{IP: netip.MustParseAddr(ip), Online: online}}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("clients %v, %v; want %v", got, err, want)
+		}
+	}
+}
+
 func TestClientsUnavailable(t *testing.T) {
 	for _, path := range []string{"/stat/sta", "/rest/user"} {
 		for status, kind := range map[int]FailureKind{401: Unauthorized, 403: Unauthorized, 503: Unavailable, 200: Schema} {

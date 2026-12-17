@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, slotView } from "./fake-daemon.mjs"
 import { BASE, chooseConnection, creates, daemon, nav, newSlot, open as openPage, requests, servePage, tile, toast, until } from "./page-harness.mjs"
+import { addAllow, chips } from "./allow-field.mjs"
 
 servePage()
 
@@ -151,9 +152,9 @@ describe("leaving a draft", () => {
     }
   })
 })
-for (const [kind, settings, field] of [
-  ["smartDns", "smartdns-settings", "Allowed clients"],
-  ["proxy", "listener-settings", "Allowed from"],
+for (const [kind, settings] of [
+  ["smartDns", "smartdns-settings"],
+  ["proxy", "listener-settings"],
 ]) {
   const seed = () => {
     const ingress = { kind, interfaces: ["br0"], allow: [], ...(kind === "proxy" ? { port: 1080, username: "", udp: true } : {}) }
@@ -163,9 +164,9 @@ for (const [kind, settings, field] of [
   }
   const edit = async (page) => {
     await tile(page, "Office").locator(`[data-slot=${settings}]`).click()
-    const dialog = page.getByRole("dialog")
-    const allow = dialog.getByRole("textbox", { name: field })
-    await allow.fill("192.168.1.5")
+    const dialog = page.getByRole("dialog", { name: /^Settings of / })
+    await addAllow(page, dialog, "192.168.1.5")
+    const allow = chips(dialog)
     return { dialog, allow, save: dialog.getByRole("button", { name: "Save", exact: true }) }
   }
 
@@ -182,7 +183,7 @@ for (const [kind, settings, field] of [
       const [write] = requests("PUT", "api/slots/office")
       assert.deepEqual([write.ifMatch, write.status], ['"1"', 412])
       assert.deepEqual(daemon.slot("office").ingress.allow, theirs)
-      assert.equal(await allow.inputValue(), "192.168.1.5")
+      assert.equal(await allow.innerText(), "192.168.1.5")
       await save.click()
       await dialog.waitFor({ state: "detached" })
       assert.equal(requests("PUT", "api/slots/office")[1].ifMatch, '"2"')
@@ -203,13 +204,14 @@ for (const [kind, settings, field] of [
       await page.clock.fastForward(31_000)
       await dialog.getByText("Request timed out").waitFor()
       await page.unroute("**/api/slots/office", abort)
-      await allow.fill("192.168.1.8")
+      await allow.getByRole("button").click()
+      await addAllow(page, dialog, "192.168.1.8")
       await dialog.getByRole("button", { name: "Retry" }).click()
       await until(() => daemon.slot("office").version === 2, "the first save landed")
       await until(() => save.isEnabled(), "the newer draft is ready to save")
       assert.equal(requests("PUT", "api/slots/office")[0].idempotencyKey, lost[0])
       assert.deepEqual(daemon.slot("office").ingress.allow, ["192.168.1.5/32"])
-      assert.equal(await allow.inputValue(), "192.168.1.8")
+      assert.equal(await allow.innerText(), "192.168.1.8")
       await save.click()
       await dialog.waitFor({ state: "detached" })
       assert.equal(requests("PUT", "api/slots/office")[1].ifMatch, '"2"')

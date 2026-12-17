@@ -75,10 +75,10 @@ export function menuKeyHandOff(search: string, setSearch: (next: string) => void
 
 /** Gives a popover's keys to where they start, as it opens or when the control that held them goes: under a finger its frame, so
  * the keyboard a focused field brings up covers nothing until the field is tapped, and `menuKeyHandOff` hands the frame's keys on
- * to its search; else `first`, its search unless an editor names its own first control, or the frame where it has none. */
-export function takeKeys(content: HTMLElement | null, first = "[cmdk-input]") {
+ * to its search. With `focusSearch`, an entry field is ready to type into on touch too. Otherwise `first`, its search unless an editor names its own first control, or the frame where it has none. */
+export function takeKeys(content: HTMLElement | null, first = "[cmdk-input]", focusSearch = false) {
   if (!content) return
-  const to = fingerPointer() ? content : (content.querySelector<HTMLElement>(first) ?? content)
+  const to = !focusSearch && fingerPointer() ? content : (content.querySelector<HTMLElement>(first) ?? content)
   to.focus({ preventScroll: true })
 }
 
@@ -309,12 +309,14 @@ const FLOOR = {
  * still mounted, gives the focus nothing; and its highlight is on the current row, scrolled to the list's middle, so the reader
  * sees where they are first. Its own first focus would land on a header's first button, as a timed switch's Keep, where a held
  * Enter keeps it. Closed, it fades and takes no key or press until it has gone (`CLOSING_TAKES_NOTHING`). */
-export function PickerContent({ floor, align = "start", children }: { floor: keyof typeof FLOOR; align?: "start" | "end"; children: ReactNode }) {
+export function PickerContent({ floor, align = "start", focusSearch = false, onCloseAutoFocus, children }: {
+  floor: keyof typeof FLOOR; align?: "start" | "end"; focusSearch?: boolean; onCloseAutoFocus?: (e: Event) => void; children: ReactNode
+}) {
   const { open, search, setSearch, setHighlighted } = usePicker()
   const content = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!open) return
-    takeKeys(content.current)
+    takeKeys(content.current, "[cmdk-input]", focusSearch)
     /* A frame on, once cmdk has highlighted its first row. */
     const frame = requestAnimationFrame(() => {
       const row = content.current?.querySelector<HTMLElement>("[cmdk-item][data-current]:not([data-disabled=true])")
@@ -326,10 +328,11 @@ export function PickerContent({ floor, align = "start", children }: { floor: key
       list.scrollTop += at.top - box.top - (box.height - at.height) / 2
     })
     return () => cancelAnimationFrame(frame)
-  }, [open, setHighlighted])
+  }, [open, setHighlighted, focusSearch])
   return (
     <PopoverContent ref={content} align={align} className={cn("@container/menu overflow-hidden p-0", FLOOR[floor])}
-      onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
+      onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, "[cmdk-input]", focusSearch) }}
+      onCloseAutoFocus={onCloseAutoFocus}
       onKeyDown={menuKeyHandOff(search, setSearch)}
       {...CLOSING_TAKES_NOTHING}>
       {children}

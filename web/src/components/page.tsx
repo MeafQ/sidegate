@@ -35,9 +35,8 @@ export function Toolbar({ className, ...props }: ComponentProps<"div">) {
   return <div {...props} className={cn("flex min-h-7 min-w-0 flex-wrap items-center gap-2", className)} />
 }
 
-/** What a read that failed says, in the fewest words and the same words for every read: "Timeout" where no answer came, "HTTP 502"
- * for the status the answer had, and for an answer the page can't read, that the page is out of date. Anything else is a bug in the
- * page: the reader gets a word and the console the error. */
+/** A daemon refusal uses its localized reason. Other failures show Timeout, the HTTP status or the need
+ * to reload an outdated page. Unexpected errors are logged by ReadFailed. */
 export function failedWords(error: unknown): string {
   if (!(error instanceof ApiError)) return t("page.failedToLoad")
   if (error.kind === "mismatch") return t("page.pageOutOfDate")
@@ -74,7 +73,7 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
   const known = error instanceof ApiError
   useEffect(() => { if (!known) console.error(error) }, [error, known])
   const words = failedWords(error)
-  const retryable = !(error instanceof ApiError && (error.reason === "keyRefused" || error.reason === "noKey"))
+  const retryable = !(error instanceof ApiError && error.reason !== null && error.status < 500)
   if (place === "empty") {
     return (
       <Empty role="alert" data-read-failed className="flex-none gap-2.5 border-0 px-4 py-6">

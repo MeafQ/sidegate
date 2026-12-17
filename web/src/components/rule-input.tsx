@@ -57,25 +57,29 @@ const LIT_ROW = { won: "ring-1 ring-inset ring-brand", shadowed: "ring-1 ring-in
 const heldWords = (held: Held): string | null => (held.kind === "elsewhere" ? t("rule.inRuleN", { n: held.n }) : null)
 
 /** What one press adds of typed text: the entries it holds that are entries, and why the rest aren't, or the limit it meets. */
-function adding(text: string, inline: readonly string[]): { add: string[]; refused: string | null } {
+function adding(text: string, inline: readonly string[]) {
   const have = new Set<string>()
   const add: string[] = []
   const bad: string[] = []
+  const left: string[] = []
   for (const raw of inline) {
     const entry = parseEntry(raw)
     if (entry.kind !== "fault") have.add(entry.at)
   }
-  for (const raw of splitEntries(text)) {
+  const entries = splitEntries(text)
+  for (const raw of entries) {
     const entry = parseEntry(raw)
-    if (entry.kind === "fault") bad.push(`${raw}: ${FAULT_WORDS[entry.fault]}`)
-    else if (!have.has(entry.at)) {
+    if (entry.kind === "fault") {
+      left.push(raw)
+      bad.push(`${raw}: ${FAULT_WORDS[entry.fault]}`)
+    } else if (!have.has(entry.at)) {
       have.add(entry.at)
       add.push(raw)
     }
   }
-  if (have.size > MAX_INLINE_ENTRIES) return { add: [], refused: t("rule.maxEntriesPerRule", { max: MAX_INLINE_ENTRIES }) }
-  if (inlineBytes([...inline, ...add]) > MAX_INLINE_BYTES || inlineBytes([...have]) > MAX_INLINE_BYTES) return { add: [], refused: t("rule.maxBytesPerRule") }
-  return { add, refused: bad.length > 0 ? bad.join(" · ") : null }
+  if (have.size > MAX_INLINE_ENTRIES) return { add: [], left: entries, refused: t("rule.maxEntriesPerRule", { max: MAX_INLINE_ENTRIES }) }
+  if (inlineBytes([...inline, ...add]) > MAX_INLINE_BYTES || inlineBytes([...have]) > MAX_INLINE_BYTES) return { add: [], left: entries, refused: t("rule.maxBytesPerRule") }
+  return { add, left, refused: bad.length > 0 ? bad.join(" · ") : null }
 }
 
 /** A rule's match popover, the content of the Popover its match box opens. */
@@ -156,10 +160,9 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   }
   const addText = (from = text) => {
     if (locked) return
-    const { add, refused: why } = adding(from, rule.inline)
+    const { add, left, refused: why } = adding(from, rule.inline)
     if (add.length === 0 && why === null && splitEntries(from).length > 0) { setRefused(t("rule.alreadyInRule")); return }
     if (add.length > 0) onChange({ inline: [...rule.inline, ...add] })
-    const left = splitEntries(from).filter((e) => parseEntry(e).kind === "fault")
     setText(left.join(", "))
     setRefused(why)
     setArmed(null)
