@@ -699,7 +699,7 @@ describe("Network routing", () => {
       const proxied = row("video.example")
       assert.match(await words(proxied), /TCP · TLS/)
 
-      await page.getByRole("combobox", { name: "Show traffic from" }).click()
+      await page.getByRole("combobox", { name: "Connection", exact: true }).click()
       const pick = opened(page).locator('[data-pick="slot:dns"]')
       assert.equal(await pick.locator("[data-entity=smartDns]").count(), 1, "Network routing's own mark")
       await pick.click()

@@ -1,7 +1,6 @@
 /* Close connections: the Traffic page's button beside Clear, and the ask before live connections close. What closes is what the
  * page's pick shows, and nothing in the ask changes it: every connection but UniFi OS, one connection, or one LAN client's
- * traffic on the connections it used. It sends once: a second press can close a client that reconnected since, so nothing sends
- * it again by itself.
+ * traffic on a selected connection or the ones it used. Each press sends once, since a retry could close a new connection.
  *
  * Slots: [Close connections], its card saying why while nothing it shows can close. The ask is [header: DialogMedia + title +
  * natural description using inline ● Connection marks] [ToneNote 0..1 when a kernel skips VPN TCP] [failure 0..1] [Cancel] [Close all | Close].
@@ -19,7 +18,7 @@ import { Button } from "@/components/ui/button"
 import { ApiError, api, errorWords, unanswered, type CloseFlowsView, type ServerView, type SlotView } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { listed } from "@/lib/format"
-import { t, tp } from "@/lib/i18n"
+import { t, tp, type MessageKey } from "@/lib/i18n"
 import { canCloseClient, isListener, isSmartDns, slotName } from "@/lib/slots"
 import type { ControlKey } from "@/lib/write"
 
@@ -40,26 +39,28 @@ const isVpn = (slot: SlotView) => slot.ingress.kind === "vpnClient"
 const isGateway = (slot: SlotView) => slot.ingress.kind === "gateway"
 
 /** What the pick closes, or why nothing it shows can close. */
-function targetOf(pick: TrafficPick, census: Census, slots: readonly SlotView[], tcpDestroy: boolean): Target | { readonly why: string | null } {
-  if (pick.kind === "all") {
+type CloseTarget = Target | { readonly why: MessageKey }
+
+export function closeTarget(pick: TrafficPick, census: Census, slots: readonly SlotView[], tcpDestroy: boolean): CloseTarget {
+  const selected = slots.find((s) => s.id === pick.slot)
+  if (!pick.client) {
+    if (selected) return { kind: "slot", slot: selected }
     const lan = slots.filter((s) => !isGateway(s))
-    return lan.length > 0 ? { kind: "all", slots: lan, spared: slots.find(isGateway) } : { why: t("traffic.close.allBlocked") }
+    return lan.length > 0 ? { kind: "all", slots: lan, spared: slots.find(isGateway) } : { why: "traffic.close.allBlocked" }
   }
-  if (pick.kind === "slot") {
-    const slot = slots.find((s) => s.id === pick.slot)
-    return slot ? { kind: "slot", slot } : { why: null }
-  }
-  if (!canCloseClient(pick.ip)) return { why: t("traffic.close.ipv4Only") }
-  const client = census.clients.find((c) => c.ip === pick.ip)
-  const order: readonly string[] = slots.map((s) => s.id)
-  const used = [...(client?.slots ?? new Map<string, number>())]
-    .toSorted((a, b) => b[1] - a[1] || order.indexOf(a[0]) - order.indexOf(b[0]))
-    .map(([id]) => id)
-  const applicable = used.flatMap((id) => slots.filter((s) => s.id === id && !isGateway(s)))
+  const { ip, name } = pick.client
+  if (!canCloseClient(ip)) return { why: "traffic.close.ipv4Only" }
+  if (selected && isGateway(selected)) return { why: "traffic.gatewayClient" }
+  const active = census.clients.find((c) => c.ip === ip)
+  // A specific connection permits a client close even before its first new
+  // flow. Across connections keep the scope to those seen in this recording.
+  const applicable = selected ? [selected] : slots.filter((s) => !isGateway(s) && active?.slots.has(s.id))
+    .toSorted((a, b) => (active?.slots.get(b.id) ?? 0) - (active?.slots.get(a.id) ?? 0))
+  if (applicable.length === 0) return { why: "traffic.close.pickConnection" }
   const kept = tcpDestroy ? [] : applicable.filter(isVpn)
   const closable = applicable.filter((s) => !kept.includes(s))
-  if (closable.length === 0) return { why: t("traffic.close.clientBlocked") }
-  return { kind: "client", client: { ip: pick.ip, name: client?.name ?? "" }, slots: closable, kept }
+  if (closable.length === 0) return { why: "traffic.close.clientBlocked" }
+  return { kind: "client", client: { ip, name: active?.name || name }, slots: closable, kept }
 }
 
 /** Connections by name in a plain toast run: "EU and Laptop proxy". */
@@ -180,12 +181,11 @@ function whatOf(target: Target): string {
 }
 
 /** Close connections beside Clear, which asks before it closes what the pick shows, and while nothing it shows can close, says why. */
-export function CloseConnections({ pick, census, slots, servers, tcpDestroy }: {
-  pick: TrafficPick; census: Census; slots: readonly SlotView[]; servers: Servers; tcpDestroy: boolean
+export function CloseConnections({ target, servers, tcpDestroy }: {
+  target: CloseTarget; servers: Servers; tcpDestroy: boolean
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const [ask, setAsk] = useState<Target | null>(null)
-  const target = targetOf(pick, census, slots, tcpDestroy)
   const blocked = "why" in target
   const button = (
     <Button ref={trigger} type="button" variant="outline" data-control={CONTROL} aria-haspopup="dialog" aria-disabled={blocked || undefined}
@@ -196,7 +196,7 @@ export function CloseConnections({ pick, census, slots, servers, tcpDestroy }: {
   )
   return (
     <>
-      {blocked && target.why !== null ? <Tip lines={[{ words: target.why }]}>{button}</Tip> : button}
+      {blocked ? <Tip lines={[{ words: t(target.why) }]}>{button}</Tip> : button}
       {ask && <CloseAsk target={ask} servers={servers} tcpDestroy={tcpDestroy} onDone={() => setAsk(null)} trigger={trigger} />}
     </>
   )

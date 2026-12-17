@@ -12,19 +12,15 @@ const rows = (page) => page.locator("[data-slot=traffic-row]")
 const meta = (page) => page.locator("[data-slot=traffic-meta] [role=status]")
 const line = (page) => page.locator("[data-slot=table-line]")
 const button = (page, name) => page.getByRole("button", { name, exact: true })
-/** The one picker of what the table shows, what its trigger says, and its open list's rows by their values. */
-const picker = (page, name = "Show traffic from") => page.getByRole("combobox", { name, exact: true })
-const pickerText = async (page) => (await picker(page).innerText()).trim()
+/** The two filters and the rows in the open list. */
+const picker = (page, name = "Connection") => page.getByRole("combobox", { name, exact: true })
+const pickerText = async (page, name) => (await picker(page, name).innerText()).trim()
 const option = (page, value) => opened(page).locator(`[data-pick="${value}"]`)
 const optionIds = (page) => opened(page).locator("[data-pick]").evaluateAll((els) => els.map((el) => el.getAttribute("data-pick")))
-/** Each group's heading and its rows' values, in the order shown. */
-const pickerGroups = (page) => opened(page).locator("[cmdk-group]").evaluateAll((groups) => groups.map((g) => ({
-  heading: g.querySelector("[cmdk-group-heading]")?.textContent ?? "", rows: [...g.querySelectorAll("[data-pick]")].map((el) => el.getAttribute("data-pick")),
-})))
 /** A row's words, each run of spaces as one. */
 const optionText = async (page, value) => (await option(page, value).innerText()).replace(/\s+/g, " ").trim()
 /** Opens the picker and picks the row `value`, which closes it. */
-async function choose(page, value, name) {
+async function choose(page, value, name = value.startsWith("client:") ? "Client" : "Connection") {
   await picker(page, name).click()
   await option(page, value).click()
   await until(async () => (await opened(page).count()) === 0, "the picker closes on a pick")
@@ -75,14 +71,12 @@ test("Traffic opens idle from navigation and reads once, Record starts empty and
     assert.equal(await button(page, "Clear").isDisabled(), true, "Clear stands by, with nothing to clear")
     assert.equal(await recorderButton(page).getAttribute("data-variant"), "outline")
     const idle = await controlBoxes(page)
-    assert.equal(await pickerText(page), "All traffic")
+    assert.equal(await pickerText(page), "All connections")
+    assert.equal(await pickerText(page, "Client"), "All clients")
     await picker(page).click()
-    assert.deepEqual(await pickerGroups(page), [
-      { heading: "", rows: ["all"] },
-      { heading: "Clients", rows: [] },
-      { heading: "Connections", rows: [...daemon.slots().map((slot) => `slot:${slot.id}`), "slot:gateway"] },
-    ], "before Record: every row, Clients section with its prompt, and every connection to pick")
-    assert.equal(await optionText(page, "all"), "All traffic", "no count with nothing recorded")
+    assert.deepEqual(await optionIds(page), ["all", ...daemon.slots().map((slot) => `slot:${slot.id}`), "slot:gateway"])
+    assert.equal(await optionText(page, "all"), "All connections", "no count with nothing recorded")
+    assert.equal(requests("GET", "api/unifi/clients").length, 0, "inventory waits for the client picker")
     await page.keyboard.press("Escape")
     assert.equal(await page.locator("[data-slot=traffic-sources], [data-slot=traffic-pills]").count(), 0, "no rail and no pills")
 
@@ -608,48 +602,68 @@ test("One connection's table shows each row's client alone, by name over its add
   } finally { await close() }
 })
 
-test("One searchable picker groups every row, each LAN client across its connections and every connection, keeps a connection's rows with no client under it, and keeps only a connection in the address", async () => {
+test("Client inventory and a connection scope Close connections before the first hit", async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { clock: true, width: WIDE })
   try {
-    /* Idle before Record: Clients section stays visible with a quiet prompt, and hides while searching. */
-    await picker(page).click()
-    assert.equal(await opened(page).locator("[data-slot=clients-hint]").innerText(), "Press Record to capture active clients.")
-    await opened(page).getByPlaceholder("Search clients or connections…").fill("eu")
-    assert.equal(await opened(page).locator("[data-slot=clients-hint]").count(), 0)
-    await page.keyboard.press("Escape")
-
+    await picker(page, "Client").click()
+    await option(page, "client:192.168.20.9").waitFor()
+    assert.equal(await optionText(page, "client:192.168.20.9"), "Kitchen speaker 192.168.20.9", "dynamic inventory before Record")
+    await option(page, "client:192.168.1.14").click()
+    await choose(page, "slot:socks")
+    assert.equal(await pickerText(page, "Client"), "MacBook Pro")
+    assert.equal(await pickerText(page), "Laptop proxy")
+    assert.ok(page.url().endsWith("/traffic?slot=socks"))
     await button(page, "Record").click()
     await button(page, "Stop").waitFor()
+    await line(page).getByText(/Close connections to capture retries/).waitFor()
+    await openAsk(page)
+    assert.equal(await desc(page), "Disconnects MacBook Pro (192.168.1.14) on Laptop proxy.")
+    await confirm(page).click()
+    await answered(page)
+    assert.deepEqual(closes(), [{ id: "socks", body: { clientIP: MACBOOK.clientIP } }])
+    hitFromDevices()
+    await poll(page)
+    await row(page, FILES).waitFor()
+    assert.equal(await rows(page).count(), 1)
+    const own = ["Destination", "Exit", "Hits", "Last seen", "Transferred"]
+    assert.deepEqual(await heads(page), own, "both parts of the source are already selected")
     await picker(page).click()
-    assert.equal(await opened(page).locator("[data-slot=clients-hint]").innerText(), "Waiting for client traffic…")
-    await page.keyboard.press("Escape")
+    assert.equal(await optionText(page, "slot:eu"), "EU 1", "only the selected client's count")
+    await option(page, "all").click()
+  } finally { await close() }
+})
 
+test("Connection and Client narrow each other independently and both survive Clear", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { clock: true, width: WIDE })
+  try {
+    const own = ["Destination", "Exit", "Hits", "Last seen", "Transferred"]
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
     hitFromDevices()
     await poll(page)
     await until(async () => (await rows(page).count()) === 7, "every device's rows")
-    const connections = [...daemon.slots().map((slot) => `slot:${slot.id}`), "slot:gateway"]
     await picker(page).click()
-    assert.deepEqual(await pickerGroups(page), [
-      { heading: "", rows: ["all"] },
-      { heading: "Clients", rows: ["client:192.168.1.14", "client:192.168.1.88", "client:192.168.1.23", "client:192.168.1.31"] },
-      { heading: "Connections", rows: connections },
-    ], "every row, then each client by its destinations, then every connection: no Narrow to connection or Unattributed group")
-    assert.equal(await optionText(page, "all"), "All traffic 5")
-    assert.equal(await optionText(page, "client:192.168.1.14"), "MacBook Pro 192.168.1.14 2", "one MacBook across EU and the LAN proxy")
-    assert.equal(await optionText(page, "client:192.168.1.88"), "192.168.1.88 1", "a client UniFi has no name for, by its address alone")
-    assert.equal(await optionText(page, "slot:gateway"), "UniFi OS 1", "UniFi OS under Connections alone")
+    assert.equal(await optionText(page, "all"), "All connections 5")
+    assert.equal(await optionText(page, "slot:gateway"), "UniFi OS 1")
     assert.equal(await optionText(page, "slot:eu"), "EU 2")
-    assert.equal(await optionText(page, "slot:nas"), "NAS SSH", "a connection with nothing recorded has no count")
-    assert.equal(await opened(page).getByText("Unattributed").count(), 0)
+    assert.equal(await optionText(page, "slot:nas"), "NAS SSH")
+    await opened(page).locator("[cmdk-input]").fill("laptop proxy")
+    assert.deepEqual(await optionIds(page), ["slot:socks"])
+    await page.keyboard.press("Escape")
+    await opened(page).waitFor({ state: "detached" })
 
-    const search = opened(page).getByPlaceholder("Search clients or connections…")
+    await picker(page, "Client").click()
+    await option(page, "client:192.168.20.9").waitFor()
+    assert.deepEqual((await optionIds(page)).slice(0, 5), ["all", "client:192.168.1.14", "client:192.168.1.88", "client:192.168.1.23", "client:192.168.1.31"])
+    assert.equal(await optionText(page, "client:192.168.1.14"), "MacBook Pro 192.168.1.14 2", "one MacBook across EU and the LAN proxy")
+    assert.equal(await optionText(page, "client:192.168.1.88"), "192.168.1.88 1")
+    const search = opened(page).getByPlaceholder("Search clients or enter IPv4…")
     await search.fill("macbook")
-    assert.deepEqual(await optionIds(page), ["client:192.168.1.14"], "a search finds a client by name")
+    assert.deepEqual(await optionIds(page), ["client:192.168.1.14"])
     await search.fill("192.168.1.88")
-    assert.deepEqual(await optionIds(page), ["client:192.168.1.88"], "and by address")
-    await search.fill("laptop proxy")
-    assert.deepEqual(await optionIds(page), ["slot:socks"], "and a connection by name")
+    assert.deepEqual(await optionIds(page), ["client:192.168.1.88"])
     await search.fill("")
 
     /* Counts that arrive while it is open move no row. */
@@ -659,24 +673,24 @@ test("One searchable picker groups every row, each LAN client across its connect
     await until(async () => (await optionText(page, "client:192.168.1.31")) === "iPhone 192.168.1.31 5", "the iPhone's new count arrives")
     assert.deepEqual(await optionIds(page), before, "the rows hold their order while the picker is open")
     await page.keyboard.press("Escape")
-    await picker(page).click()
-    assert.deepEqual((await pickerGroups(page))[1].rows, ["client:192.168.1.31", "client:192.168.1.14", "client:192.168.1.88", "client:192.168.1.23"], "opened again, the most destinations first")
+    await opened(page).waitFor({ state: "detached" })
+    await picker(page, "Client").click()
+    await option(page, "client:192.168.1.31").waitFor()
+    assert.deepEqual((await optionIds(page)).slice(1, 5), ["client:192.168.1.31", "client:192.168.1.14", "client:192.168.1.88", "client:192.168.1.23"], "opened again, the most destinations first")
     await option(page, "client:192.168.1.14").click()
     await until(async () => (await rows(page).count()) === 2, "the MacBook's rows")
-    assert.equal(await pickerText(page), "MacBook Pro")
-    assert.equal(await picker(page).locator("svg.lucide-monitor-smartphone").count(), 1, "a device's mark")
+    assert.equal(await pickerText(page, "Client"), "MacBook Pro")
+    assert.equal(await picker(page, "Client").locator("svg.lucide-monitor-smartphone").count(), 1, "a device's mark")
     assert.ok(page.url().endsWith("/traffic"), "a client never stands in the address")
     assert.deepEqual(await heads(page), ["Connection", "Destination", "Exit", "Hits", "Last seen", "Transferred"], "its connections in column 1")
     assert.deepEqual(await whoAt(page, DNS), ["EU"], "the device's name never repeated on its rows")
     assert.deepEqual(await whoAt(page, FILES), ["Laptop proxy"])
     assert.equal(await meta(page).innerText(), "2 of 9 destinations")
 
-    await picker(page).click()
-    assert.equal((await pickerGroups(page)).some((g) => g.heading === "Narrow to connection"), false, "no Narrow to connection group")
-    await page.keyboard.press("Escape")
-
-    const own = ["Destination", "Exit", "Hits", "Last seen", "Transferred"]
     await choose(page, "slot:gateway")
+    await line(page).getByText(/UniFi OS traffic comes from the gateway/).waitFor()
+    assert.equal(await closeButton(page).getAttribute("aria-disabled"), "true")
+    await choose(page, "all", "Client")
     await until(async () => (await rows(page).count()) === 1, "UniFi OS's own row")
     assert.equal(await pickerText(page), "UniFi OS")
     assert.deepEqual(await heads(page), own, "UniFi OS's rows share their source: no column to say it")
@@ -693,9 +707,77 @@ test("One searchable picker groups every row, each LAN client across its connect
 
     await choose(page, "client:192.168.1.31")
     await until(async () => (await rows(page).count()) === 5, "the iPhone's rows")
+    await choose(page, "slot:eu")
     await button(page, "Clear").click()
-    await line(page).getByText("Waiting for new connections…").waitFor()
-    await until(async () => (await pickerText(page)) === "All traffic", "a cleared recording drops the client it held")
+    await line(page).getByText(/Close connections to capture retries/).waitFor()
+    assert.equal(await pickerText(page), "EU")
+    assert.equal(await pickerText(page, "Client"), "iPhone")
+    hitFromDevices()
+    await poll(page)
+    await row(page, DNS).waitFor()
+    assert.equal(await rows(page).count(), 1)
+    await button(page, "Stop").click()
+    await button(page, "Record").waitFor()
+    await button(page, "Clear").click()
+    await line(page).getByText("Press Record to capture new connections.").waitFor()
+    assert.equal(await pickerText(page), "EU")
+    assert.equal(await pickerText(page, "Client"), "iPhone")
+  } finally { await close() }
+})
+
+test("Inventory failures leave manual entry and recorded clients available during Retry", async () => {
+  seedDemo(daemon)
+  daemon.set({ readFails: { "api/unifi/clients": 1 } })
+  const { page, close } = await open("traffic", { clock: true })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    daemon.recordHit({ slot: "socks", clientIP: "192.168.1.95", destination: FILES })
+    await poll(page)
+    await row(page, FILES).waitFor()
+    await picker(page, "Client").click()
+    const retry = opened(page).getByRole("button", { name: "Retry" })
+    await retry.waitFor()
+    await option(page, "client:192.168.1.95").waitFor()
+    const search = opened(page).locator("[cmdk-input]")
+    await search.fill("192.168.1.96")
+    await option(page, "client:192.168.1.96").waitFor()
+    await search.fill("")
+    await retry.click()
+    await option(page, "client:192.168.20.9").waitFor()
+    await option(page, "client:192.168.1.95").click()
+    assert.equal(await pickerText(page, "Client"), "192.168.1.95")
+  } finally { await close() }
+})
+
+test("Without a key a typed IPv4 selects exactly that client, alongside recorded devices", async () => {
+  seedDemo(daemon)
+  daemon.set({ unifiTrouble: "noKey", unifiAcceptedAt: null })
+  const { page, close } = await open("traffic", { clock: true })
+  try {
+    await picker(page, "Client").click()
+    const input = opened(page).locator("[cmdk-input]")
+    await input.fill("192.168.1.256")
+    assert.deepEqual(await optionIds(page), [])
+    await input.fill("192.168.1.1")
+    await input.press("Enter")
+    await until(async () => (await pickerText(page, "Client")) === "192.168.1.1", "manual IP before Record")
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    await line(page).getByText(/Choose a connection, then use Close connections/).waitFor()
+    hitFromDevices()
+    daemon.recordHit({ slot: "socks", clientIP: "192.168.1.1", destination: "manual.example:80" })
+    await poll(page)
+    await row(page, "manual.example:80").waitFor()
+    assert.equal(await rows(page).count(), 1)
+    await picker(page, "Client").click()
+    await option(page, "client:192.168.1.14").waitFor()
+    await input.fill("192.168.1.1")
+    await input.press("Enter")
+    await until(async () => (await opened(page).count()) === 0, "exact IP outranks a partial match")
+    assert.equal(await pickerText(page, "Client"), "192.168.1.1")
+    assert.equal(requests("GET", "api/unifi/clients").length, 0)
+    assert.ok(page.url().endsWith("/traffic"))
   } finally { await close() }
 })
 
@@ -716,17 +798,17 @@ test("On a phone the picker opens over the page under a finger and one tap isola
     assert.equal(await flat(), true, "the page never scrolls sideways")
 
     await page.setViewportSize({ width: 320, height: 568 })
-    await picker(page).click()
+    await picker(page, "Client").click()
     await opened(page).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
     const box = await opened(page).boundingBox()
     assert.ok(box && box.x >= 0 && box.x + box.width <= 320, "the popover fits the screen")
-    for (const value of ["client:192.168.1.31", "slot:eu"]) {
+    for (const value of ["client:192.168.1.31", "client:192.168.1.14"]) {
       const row = await option(page, value).boundingBox()
       assert.ok(row && row.height >= 44, `${value} is a finger's height: ${row?.height}`)
     }
     await option(page, "client:192.168.1.31").click()
     await until(async () => (await rows(page).count()) === 1, "and the iPhone, at 320 px")
-    assert.equal(await pickerText(page), "iPhone")
+    assert.equal(await pickerText(page, "Client"), "iPhone")
     assert.equal(await meta(page).innerText(), "1 of 5 destinations")
     assert.equal(await flat(), true)
   } finally { await close() }
@@ -797,8 +879,8 @@ test("Column headers never truncate in English or Russian, by mouse or touch, fr
   seedDemo(daemon)
   const destination = "a".repeat(50) + ".example:443"
   const WORDS = {
-    "en-US": { record: "Record", stop: "Stop", picker: "Show traffic from", source: "Source", connection: "Connection", client: "Client", exit: "Exit" },
-    "ru-RU": { record: "Записать", stop: "Стоп", picker: "Показать трафик", source: "Источник", connection: "Подключение", client: "Клиент", exit: "Выход" },
+    "en-US": { record: "Record", stop: "Stop", source: "Source", connection: "Connection", client: "Client", exit: "Exit" },
+    "ru-RU": { record: "Записать", stop: "Стоп", source: "Источник", connection: "Подключение", client: "Клиент", exit: "Выход" },
   }
   for (const [locale, touch] of [["en-US", false], ["en-US", true], ["ru-RU", false], ["ru-RU", true]]) {
     const words = WORDS[locale]
@@ -824,10 +906,10 @@ test("Column headers never truncate in English or Russian, by mouse or touch, fr
       assert.ok(every.has(words.source) && every.has(words.exit), `${locale}: both Source and Exit headers were checked`)
       const wide = await heads(page)
       assert.ok(wide[0] === words.source && wide[2] === words.exit, `${locale} touch=${touch}: at 1440 px Source → Destination → Exit flow left to right: ${wide.join(" | ")}`)
-      await choose(page, "client:192.168.1.14", words.picker)
+      await choose(page, "client:192.168.1.14", words.client)
       const device = await headersFit(page, `${locale} touch=${touch} one device`)
       assert.ok(device.has(words.connection) && device.has(words.exit), `${locale}: one device names its connections`)
-      await choose(page, "all", words.picker)
+      await choose(page, "all", words.client)
       if (locale === "ru-RU" && touch) {
         await page.setViewportSize({ width: 320, height: 568 })
         const long = row(page, destination)
@@ -842,7 +924,7 @@ test("Column headers never truncate in English or Russian, by mouse or touch, fr
       await page.setViewportSize({ width: 1440, height: 800 })
       await button(page, words.stop).click()
       await button(page, words.record).waitFor()
-      await choose(page, "slot:appletv", words.picker)
+      await choose(page, "slot:appletv", words.connection)
       await until(() => page.url().endsWith("/traffic?slot=appletv"), "one connection picked")
       const one = await headersFit(page, `${locale} touch=${touch} one connection`)
       assert.ok(one.has(words.client) && one.has(words.exit), `${locale}: both Client and Exit headers were checked`)
@@ -897,7 +979,7 @@ test("Traffic lists IPv6 clients and explains why their connections cannot be cl
     await poll(page)
     await row(page, "ads.example").waitFor()
     await choose(page, `client:${ip}`)
-    assert.equal(await pickerText(page), ip)
+    assert.equal(await pickerText(page, "Client"), ip)
     await blocked(page, "Only IPv4 client connections can be closed")
     assert.equal(closes().length, 0)
   } finally { await close() }
@@ -1018,7 +1100,7 @@ test("Close connections closes what the pick shows, its ask weighed by what it r
     assert.deepEqual(closes().slice(sent), [{ id: "socks", body: { clientIP: "192.168.1.14" } }], "the LAN proxy alone")
     await toast(page, "MacBook Pro").getByText("No active connections to close").waitFor()
 
-    await choose(page, "all")
+    await choose(page, "all", "Client")
     await enabled(page)
     await openAsk(page)
     assert.equal(await desc(page), "Resets UDP on 6 VPN Clients and disconnects 1 proxy, 1 port forward and 1 network. UniFi OS isn’t affected.")

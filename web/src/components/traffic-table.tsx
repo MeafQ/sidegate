@@ -17,7 +17,7 @@ export type SortState = { by: SortColumn; dir: SortDir }
 export type TrafficLayout = {
   /** Who the Source column names: each row's client and connection while every row shows (`source`), only its client while one
    * connection that has LAN clients does (`client`), only its connection while one client's traffic shows (`slot`), and nobody
-   * where every row shares the one answer (`null`, UniFi OS's own traffic). */
+   * where every row shares the one answer (`null`, both filters set or UniFi OS). */
   readonly who: "source" | "client" | "slot" | null
   /** Source in a column of its own before Destination; narrower, folded under Destination. */
   readonly showSource: boolean

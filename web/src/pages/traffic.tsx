@@ -1,12 +1,11 @@
-/* Traffic: a recording of what every connection opened, by destination, from Record to Stop, narrowed live by one pick (a LAN
- * client across its connections, or a connection) and by a search; and Close connections, which closes live connections for what
- * the pick shows. The recording is this tab's alone and lives in the gateway's memory for ten minutes at most. Only a picked
+/* Traffic: a recording of what every connection opened, by destination, from Record to Stop, filtered by connection, device
+ * and search. The recording is this tab's alone and lives in the gateway's memory for ten minutes at most. Only a picked
  * connection is kept in the address; a client, what is searched, and every destination stay on the page. */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link } from "react-router"
 import { ActivityIcon, BanIcon, ChevronDownIcon, GlobeIcon, InfoIcon, SquareIcon } from "lucide-react"
 import { Fact } from "@/components/card"
-import { CloseConnections } from "@/components/close-connections"
+import { CloseConnections, closeTarget } from "@/components/close-connections"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
 import { CopyIconButton } from "@/components/copy-button"
 import { Flag } from "@/components/flag"
@@ -16,7 +15,7 @@ import { SearchField } from "@/components/search-field"
 import { ServerFact } from "@/components/server"
 import { RoutePopover } from "@/components/slot-line"
 import { Quiet, SlotDot, ToneNote } from "@/components/status"
-import { censusOf, EVERY_ROW, inPick, pickedSlot, pickKey, standingPick, TrafficPicker, type TrafficPick } from "@/components/traffic-picker"
+import { censusOf, TrafficPickers, type TrafficPick } from "@/components/traffic-picker"
 import { TrafficCalm, TrafficPendingRows, TrafficTable, type SortColumn, type SortDir, type SortState, type TrafficLayout } from "@/components/traffic-table"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
@@ -349,10 +348,7 @@ function usePaneLayout(who: TrafficLayout["who"]): TrafficLayout {
 function Traffic({ view }: { view: View }) {
   const servers = useServerIndex()
   const opened = useOpenedWith()
-  const [chosen, setPick] = useState<TrafficPick>(() => {
-    const slot = opened(CONNECTION)
-    return slot === null ? EVERY_ROW : { kind: "slot", slot }
-  })
+  const [pick, setPick] = useState<TrafficPick>(() => ({ slot: opened(CONNECTION), client: null }))
   const [search, setSearch] = useState("")
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
   const searchField = useRef<HTMLInputElement>(null)
@@ -365,18 +361,16 @@ function Traffic({ view }: { view: View }) {
   const slots: Slots = new Map(view.slots.map((s) => [s.id, s]))
   /* Every recording is of every connection: the pick and the search only narrow what it shows. */
   const recorded = (recording?.items ?? []).filter((item) => slots.has(item.slot))
-  const census = censusOf(recorded, slots)
-  const pick = standingPick(chosen, census, slots)
-  if (pick !== chosen) setPick(pick)
-  const picked = pickedSlot(pick)
-  useKeptInAddress({ [CONNECTION]: picked })
-  const items = recorded.filter((item) => inPick(pick, item))
+  const census = censusOf(recorded)
+  const slot = pick.slot === null ? undefined : slots.get(pick.slot)
+  if (!slot && pick.slot !== null) setPick({ ...pick, slot: null })
+  useKeptInAddress({ [CONNECTION]: slot?.id ?? null })
+  const items = recorded.filter((item) => (!slot || item.slot === slot.id) && (!pick.client || item.clientIP === pick.client.ip))
 
-  /* The Source column says only what the rows don't already share: every row names its client and connection, one connection names
-   * its client (none for UniFi OS), and one client names its connection. */
-  const who: TrafficLayout["who"] = pick.kind === "all" ? "source"
-    : pick.kind === "client" ? "slot"
-    : slots.get(pick.slot)?.ingress.kind === "gateway" ? null : "client"
+  /* Only show the part of the source that can still vary. */
+  const who: TrafficLayout["who"] = slot
+    ? pick.client || slot.ingress.kind === "gateway" ? null : "client"
+    : pick.client ? "slot" : "source"
   const layout = usePaneLayout(who)
   const { showSource, showHits, showTransferred } = layout
 
@@ -398,7 +392,7 @@ function Traffic({ view }: { view: View }) {
    * once. */
   const [focused, setFocused] = useState(false)
   const [rank, setRank] = useState<{ keys: readonly string[]; why: string }>({ keys: [], why: "" })
-  const why = [effectiveSort.by, effectiveSort.dir, pickKey(pick), q, recording?.generation ?? ""].join("\n")
+  const why = [effectiveSort.by, effectiveSort.dir, pick.slot, pick.client?.ip, q, recording?.generation ?? ""].join("\n")
   const keys = sorted.map(keyOf)
   if ((rank.why !== why || !focused) && (rank.why !== why || keys.length !== rank.keys.length || keys.some((k, i) => k !== rank.keys[i]))) setRank({ keys, why })
   const place = new Map(rank.keys.map((key, i) => [key, i]))
@@ -413,7 +407,7 @@ function Traffic({ view }: { view: View }) {
     )
   }
 
-  const total = new Set(recorded.map((item) => item.destination)).size
+  const total = census.total
   const shown = new Set(matching.map((item) => item.destination)).size
   const destinations = shown !== total && total > 0 ? tp("traffic.shownOfTotal", total, { shown }) : counted(shown, "destination")
 
@@ -421,6 +415,9 @@ function Traffic({ view }: { view: View }) {
     : state === "stopped" && recording?.stoppedAt ? `${destinations} · ${t("traffic.stoppedAt", { time: timeSeconds(recording.stoppedAt) })}`
     : state === null ? null : destinations
   const ran = state === "recording" && recorder.startedLocal !== null ? Math.min(MAX_MS, now - recorder.startedLocal) : 0
+
+  const tcpDestroy = recording?.tcpDestroyAvailable ?? true
+  const target = closeTarget(pick, census, view.slots, tcpDestroy)
 
   let tableBody: ReactNode = null
   let tableLine: ReactNode
@@ -438,8 +435,13 @@ function Traffic({ view }: { view: View }) {
     )
   } else if (q && items.length > 0) {
     tableLine = <NoMatch label={t("traffic.clearSearch")} onClear={() => { setSearch(""); searchField.current?.focus() }} />
+  } else if (pick.client && slot?.ingress.kind === "gateway") {
+    tableLine = <TrafficCalm title={t("traffic.gatewayClient")} />
   } else if (state === "recording") {
-    tableLine = <TrafficCalm title={t("traffic.waiting")} />
+    const waiting = !pick.client ? t("traffic.waiting")
+      : "why" in target ? t(target.why === "traffic.close.pickConnection" ? "traffic.waitingPick" : "traffic.waitingClient")
+      : t("traffic.waitingRetry")
+    tableLine = <TrafficCalm title={waiting} />
   } else if (state === "stopped") {
     tableLine = <TrafficCalm title={t("traffic.noneRecorded")} />
   } else {
@@ -456,7 +458,7 @@ function Traffic({ view }: { view: View }) {
   return (
     <div className={PANE}>
       <Toolbar>
-        <TrafficPicker pick={pick} census={census} slots={view.slots} servers={servers} recording={state === "recording"} onPick={setPick} className="max-w-full min-w-28 flex-[0_1_auto]" />
+        <TrafficPickers pick={pick} census={census} slots={view.slots} servers={servers} trouble={view.unifiTrouble} onPick={setPick} />
         <div className="flex min-w-0 flex-[2_1_15rem] flex-wrap items-center gap-2">
           <SearchField ref={searchField} className="min-w-0 flex-[1_1_10rem]" placeholder={t("traffic.search")} label={t("traffic.search")} value={search} onValueChange={setSearch} autoComplete="off" />
           {/* Close connections keeps its line beside Clear, past a hairline, until a phone's width takes it to a line of its own. */}
@@ -464,7 +466,7 @@ function Traffic({ view }: { view: View }) {
             <div className="flex shrink-0 items-center gap-2"><Controls recorder={recorder} elapsed={clock(ran)} /></div>
             <div className="flex shrink-0 items-center gap-2">
               <Separator orientation="vertical" className="hidden h-4 data-vertical:self-center @row/main:block" />
-              <CloseConnections pick={pick} census={census} slots={view.slots} servers={servers} tcpDestroy={recording?.tcpDestroyAvailable ?? true} />
+              <CloseConnections target={target} servers={servers} tcpDestroy={tcpDestroy} />
             </div>
           </div>
         </div>

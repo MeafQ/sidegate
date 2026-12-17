@@ -1,52 +1,26 @@
-/* What the Traffic page shows: one pick of every row, a LAN client across its connections, or a connection, made in one searchable
- * picker. A connection's rows with no client stand under every row and under that connection. Its rows keep their order while it
- * is open, so a count that arrives never moves a row under the pointer.
- *
- * Slots: the trigger is [mark 0..1] [what is picked, cut to its width] [chevrons]. The list is [All traffic] [Clients 0..1]
- * [Connections]; a row is [mark 0..1] [name, a named client's address under it] [count 0..1].
- * Worst-case fit: the trigger shrinks to its mark and a cut name beside the search; the popover is the picker's 20rem floor, the
- * screen's width on a phone. */
+/* Independent Traffic filters. Only the connection belongs in the URL. The selected
+ * device survives Clear and remains available even if it leaves the inventory. */
 import { useState, type ReactNode } from "react"
 import { ActivityIcon, MonitorSmartphoneIcon } from "lucide-react"
-import { NoMatch } from "@/components/page"
-import { Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
+import { ipv4Bits } from "../../shared/ipv4.ts"
+import { failureOf, NoMatch, useRead } from "@/components/page"
+import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
 import { EntityMark } from "@/components/entity"
-import { Quiet, SlotDot } from "@/components/status"
-import { CommandEmpty, CommandGroup } from "@/components/ui/command"
+import { Pending, Quiet, SlotDot } from "@/components/status"
+import { CommandEmpty } from "@/components/ui/command"
 import { t } from "@/lib/i18n"
-import type { RecordingItem, ServerView, SlotView } from "@/lib/schema"
+import { unifiClientsRead } from "@/lib/queries"
+import type { RecordingItem, ServerView, SlotView, View } from "@/lib/schema"
 import { isSmartDns, slotName, smartDnsState } from "@/lib/slots"
 
 type Servers = Map<ServerView["id"], ServerView>
 
-/** What the table shows: every row, one LAN client's across its connections, or one connection's. UniFi OS's own traffic is a
- * connection of its own and never has a client. */
-export type TrafficPick =
-  | { readonly kind: "all" }
-  | { readonly kind: "client"; readonly ip: string }
-  | { readonly kind: "slot"; readonly slot: string }
-
-export const EVERY_ROW: TrafficPick = { kind: "all" }
-
-/** A pick in one word, for the order the rows were last ranked in. */
-export const pickKey = (pick: TrafficPick): string =>
-  pick.kind === "all" ? "all" : pick.kind === "client" ? `client:${pick.ip}` : `slot:${pick.slot}`
-
-/** The connection a pick narrows to, or null for every one or a client. */
-export const pickedSlot = (pick: TrafficPick): string | null => (pick.kind === "slot" ? pick.slot : null)
-
-/** Whether a row is one the pick shows. */
-export function inPick(pick: TrafficPick, item: RecordingItem): boolean {
-  switch (pick.kind) {
-    case "all": return true
-    case "client": return item.clientIP === pick.ip
-    case "slot": return item.slot === pick.slot
-  }
-}
+type Client = { readonly ip: string; readonly name: string }
+export type TrafficPick = { readonly slot: string | null; readonly client: Client | null }
 
 /** A LAN client the recording heard from: the name UniFi gave any of its rows, and its distinct destinations, in all and on each
  * connection it used. */
-export type TrafficClient = { readonly ip: string; readonly name: string; readonly destinations: number; readonly slots: ReadonlyMap<string, number> }
+type TrafficClient = Client & { readonly destinations: number; readonly slots: ReadonlyMap<string, number> }
 
 /** What the recording holds, each count its distinct destinations: every row's; each client's, the most first; and each
  * connection's. */
@@ -56,10 +30,10 @@ export type Census = {
   readonly bySlot: ReadonlyMap<string, number>
 }
 
-export const clientLabel = (client: Pick<TrafficClient, "ip" | "name">) => client.name || client.ip
+export const clientLabel = (client: Client) => client.name || client.ip
 
-/** The census of `items`, rows of connections not in `slots` aside. */
-export function censusOf(items: readonly RecordingItem[], slots: ReadonlyMap<string, SlotView>): Census {
+/** The distinct destinations seen on each connection and device. */
+export function censusOf(items: readonly RecordingItem[]): Census {
   const all = new Set<string>()
   const bySlot = new Map<string, Set<string>>()
   const clients = new Map<string, { name: string; all: Set<string>; slots: Map<string, Set<string>> }>()
@@ -69,7 +43,6 @@ export function censusOf(items: readonly RecordingItem[], slots: ReadonlyMap<str
     set.add(destination)
   }
   for (const item of items) {
-    if (!slots.has(item.slot)) continue
     all.add(item.destination)
     add(bySlot, item.slot, item.destination)
     if (item.clientIP === "") continue
@@ -88,127 +61,115 @@ export function censusOf(items: readonly RecordingItem[], slots: ReadonlyMap<str
   }
 }
 
-/** The pick as it can stand: a connection gone, or a client no longer in the recording, as after Clear, returns to every row. */
-export function standingPick(pick: TrafficPick, census: Census, slots: ReadonlyMap<string, SlotView>): TrafficPick {
-  switch (pick.kind) {
-    case "all": return pick
-    case "slot": return slots.has(pick.slot) ? pick : EVERY_ROW
-    case "client": return census.clients.some((c) => c.ip === pick.ip) ? pick : EVERY_ROW
-  }
-}
-
-/** A row of the list: its cmdk value, the words a search finds it by, and what picking it shows. */
-type Option = { readonly value: string; readonly keywords: readonly string[]; readonly pick: TrafficPick; readonly current: boolean; readonly lead: ReactNode; readonly label: string; readonly address: string; readonly count: number }
-type Group = { readonly key: string; readonly heading?: string; readonly options: readonly Option[] }
-
-/** A row matches a search that its words hold as typed, an address's digits in order: cmdk's own fuzzy score would find every
- * address in one. */
-const holds = (_value: string, search: string, keywords?: string[]) =>
-  (keywords ?? []).join("\n").toLowerCase().includes(search.trim().toLowerCase()) ? 1 : 0
-
 const DEVICE = <MonitorSmartphoneIcon aria-hidden className="text-muted-foreground size-3.5" />
 const EVERY = <ActivityIcon aria-hidden className="text-muted-foreground size-3.5" />
-const same = (a: TrafficPick, b: TrafficPick) => pickKey(a) === pickKey(b)
 
-/** A connection's mark: its dot, or Network routing's icon with its trouble, which its idle dot alone wouldn't tell from a listener's. */
 const SlotMark = ({ slot, servers, surface }: { slot: SlotView; servers: Servers; surface: "popover" | "page" }) =>
   isSmartDns(slot) ? <EntityMark kind="smartDns" tone={smartDnsState(slot).tone} surface={surface} /> : <SlotDot slot={slot} servers={servers} decorative />
 
-/** The list's groups as the recording and the connections stand. */
-function groupsOf(pick: TrafficPick, census: Census, slots: readonly SlotView[], servers: Servers): Group[] {
-  const dot = (slot: SlotView) => <SlotMark slot={slot} servers={servers} surface="popover" />
-  const option = (value: string, of: TrafficPick, label: string, rest: Partial<Option> = {}): Option =>
-    ({ value, keywords: [label], pick: of, current: same(of, pick), lead: null, label, address: "", count: 0, ...rest })
-  const groups: Group[] = [
-    { key: "all", options: [option("all", EVERY_ROW, t("traffic.allTraffic"), { lead: EVERY, count: census.total })] },
-    { key: "clients", heading: t("traffic.pick.clients"), options: census.clients.map((c) =>
-      option(`client:${c.ip}`, { kind: "client", ip: c.ip }, clientLabel(c), { lead: DEVICE, address: c.name ? c.ip : "", count: c.destinations, keywords: [c.name, c.ip].filter(Boolean) })) },
-    { key: "slots", heading: t("traffic.pick.connections"), options: slots.map((slot) =>
-      option(`slot:${slot.id}`, { kind: "slot", slot: slot.id }, slotName(slot), { lead: dot(slot), count: census.bySlot.get(slot.id) ?? 0 })) },
-  ]
-  return groups
-}
-
-/** The picked rows in the trigger: a client by its device mark and name; a connection by its dot. */
-function Picked({ pick, census, slots, servers }: { pick: TrafficPick; census: Census; slots: ReadonlyMap<string, SlotView>; servers: Servers }) {
-  let mark: ReactNode = null
-  let words = t("traffic.allTraffic")
-  if (pick.kind === "client") {
-    const client = census.clients.find((c) => c.ip === pick.ip)
-    mark = DEVICE
-    words = client ? clientLabel(client) : pick.ip
-  } else if (pick.kind === "slot") {
-    const slot = slots.get(pick.slot)
-    if (slot) {
-      mark = <SlotMark slot={slot} servers={servers} surface="page" />
-      words = slotName(slot)
-    }
-  }
+function Filter({ label, mark, words, children }: { label: string; mark: ReactNode; words: string; children: ReactNode }) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {mark}
-      <span className="truncate">{words}</span>
-    </span>
-  )
-}
-
-/** The one picker of what the table shows. While open, its rows keep the order they opened in; one that arrives meanwhile joins
- * its group's end. */
-export function TrafficPicker({ pick, census, slots, servers, recording, onPick, className }: {
-  pick: TrafficPick; census: Census; slots: readonly SlotView[]; servers: Servers; recording: boolean; onPick: (pick: TrafficPick) => void; className?: string
-}) {
-  const index: ReadonlyMap<string, SlotView> = new Map(slots.map((s) => [s.id, s]))
-  const groups = groupsOf(pick, census, slots, servers)
-  const [frozen, setFrozen] = useState<ReadonlyMap<string, number> | null>(null)
-  const held = frozen === null ? groups : groups.map((group) => ({
-    ...group,
-    options: group.options.toSorted((a, b) => (frozen.get(a.value) ?? Infinity) - (frozen.get(b.value) ?? Infinity)),
-  }))
-  return (
-    <Picker onOpenChange={(on) => setFrozen(on ? new Map(groups.flatMap((g) => g.options).map((o, i) => [o.value, i])) : null)}>
-      <PickerTrigger label={t("traffic.pick.label")} className={className}>
-        <Picked pick={pick} census={census} slots={index} servers={servers} />
+    <Picker>
+      <PickerTrigger label={label} className="min-w-0 flex-[1_1_10rem]">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {mark}
+          <span className="truncate">{words}</span>
+        </span>
       </PickerTrigger>
-      <PickerContent floor="20rem">
-        <PickList groups={held} recording={recording} onPick={onPick} />
-      </PickerContent>
+      <PickerContent floor="20rem">{children}</PickerContent>
     </Picker>
   )
 }
 
-function PickList({ groups, recording, onPick }: { groups: readonly Group[]; recording: boolean; onPick: (pick: TrafficPick) => void }) {
-  const { setOpen, search } = usePicker()
-  const searching = search.trim() !== ""
+type Choice = { id: string; label: string; lead: ReactNode; count: number; current: boolean; pick: () => void; address?: string }
+
+function Option({ id, label, lead, count, current, pick, address }: Choice) {
+  const { setOpen } = usePicker()
   return (
-    <PickerList label={t("traffic.pick.list")} placeholder={t("traffic.pick.search")} filter={holds}
-      empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}>
-      {groups.map((group) => {
-        if (group.key === "clients" && group.options.length === 0) {
-          if (searching) return null
-          return (
-            <CommandGroup key={group.key} heading={group.heading} data-group={group.key} forceMount>
-              <p data-slot="clients-hint" className="text-muted-foreground/75 flex items-center gap-2 px-2.5 py-1.5 text-xs pointer-coarse:text-sm">
-                <span aria-hidden className="flex h-[1.625em] w-4 shrink-0 items-center justify-center opacity-50">{DEVICE}</span>
-                <span>{t(recording ? "traffic.pick.clientsWaiting" : "traffic.pick.clientsIdle")}</span>
-              </p>
-            </CommandGroup>
-          )
-        }
-        return (
-          <CommandGroup key={group.key} heading={group.heading} data-group={group.key}>
-            {group.options.map((o) => (
-              <PickerItem key={o.value} value={o.value} keywords={[...o.keywords]} current={o.current} data-pick={o.value} lead={o.lead}
-                onSelect={() => { setOpen(false); onPick(o.pick) }}
-                aside={o.count > 0 ? <Quiet className="ml-auto shrink-0 tabular-nums">{o.count}</Quiet> : undefined}>
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{o.label}</span>
-                  {o.address && <Quiet className="truncate"><bdi dir="ltr" className="tabular-nums">{o.address}</bdi></Quiet>}
-                </span>
-              </PickerItem>
-            ))}
-          </CommandGroup>
-        )
+    <PickerItem value={id} keywords={[label, address ?? ""]} current={current} data-pick={id} lead={lead}
+      onSelect={() => { setOpen(false); pick() }}
+      aside={count > 0 ? <Quiet className="ml-auto shrink-0 tabular-nums">{count}</Quiet> : undefined}>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate">{label}</span>
+        {address && <Quiet className="truncate"><bdi dir="ltr" className="tabular-nums">{address}</bdi></Quiet>}
+      </span>
+    </PickerItem>
+  )
+}
+
+const empty = <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>
+const holds = (_value: string, search: string, keywords?: string[]) =>
+  (keywords ?? []).some((word) => word.toLowerCase().includes(search.trim().toLowerCase())) ? 1 : 0
+
+type Filters = { pick: TrafficPick; census: Census; onPick: (pick: TrafficPick) => void }
+
+function ClientList({ pick, census, lookup, onPick }: Filters & { lookup: boolean }) {
+  const { open, search } = usePicker()
+  const read = useRead({ ...unifiClientsRead, enabled: lookup && open, staleTime: 0, refetchOnMount: "always" })
+  const failed = lookup && failureOf(read)
+  const loading = lookup && read.state === "waiting"
+  const query = search.trim()
+  const clients = new Map<string, Client>()
+  const counts = new Map<string, number>()
+  for (const c of census.clients) {
+    clients.set(c.ip, c)
+    counts.set(c.ip, pick.slot === null ? c.destinations : c.slots.get(pick.slot) ?? 0)
+  }
+  if (lookup && read.state === "read" && !failed) {
+    for (const c of read.data.clients) {
+      if (!clients.get(c.ip)?.name) clients.set(c.ip, c)
+    }
+  }
+  if (pick.client && !clients.has(pick.client.ip)) clients.set(pick.client.ip, pick.client)
+
+  // Hold the order while open. Inventory and new peers join at the end.
+  const [order, setOrder] = useState<ReadonlySet<string>>(() => new Set())
+  const added = [...clients.keys()].filter((ip) => !order.has(ip))
+  if (!open && order.size) setOrder(new Set())
+  if (open && added.length) setOrder(new Set([...order, ...added]))
+  const manual = ipv4Bits(query) !== null
+  const option = ({ ip, name }: Client) => (
+    <Option key={ip} id={`client:${ip}`} label={name || ip} address={name ? ip : undefined} lead={DEVICE} count={counts.get(ip) ?? 0}
+      current={pick.client?.ip === ip} pick={() => onPick({ ...pick, client: { ip, name } })} />
+  )
+  return (
+    <PickerList label={t("traffic.pick.clients")} placeholder={t("traffic.pick.searchClient")} filter={holds}
+      failed={failed && <FailedList what={t("traffic.pick.clients")} read={failed} />} empty={!failed && !loading && empty}>
+      <Option id="all" label={t("traffic.pick.everyClient")} lead={DEVICE} current={!pick.client}
+        count={pick.slot === null ? census.total : census.bySlot.get(pick.slot) ?? 0} pick={() => onPick({ ...pick, client: null })} />
+      {manual && option(clients.get(query) ?? { ip: query, name: "" })}
+      {[...order].map((ip) => {
+        const client = clients.get(ip)
+        return client && (!manual || ip !== query) && option(client)
       })}
+      {loading && <Pending className="px-2.5" words={t("common.loading")} />}
     </PickerList>
+  )
+}
+
+export function TrafficPickers({ slots, servers, trouble, ...filters }: Filters & {
+  slots: readonly SlotView[]; servers: Servers; trouble: View["unifiTrouble"]
+}) {
+  const { pick, census, onPick } = filters
+  const slot = slots.find((s) => s.id === pick.slot)
+  const active = census.clients.find((c) => c.ip === pick.client?.ip)
+  const all = t("traffic.pick.everyConnection")
+  return (
+    <div className="flex min-w-0 flex-[1_1_21rem] flex-wrap gap-2 @dock/main:max-w-sm">
+      <Filter label={t("traffic.connection")} mark={slot ? <SlotMark slot={slot} servers={servers} surface="page" /> : EVERY} words={slot ? slotName(slot) : all}>
+        <PickerList label={t("traffic.pick.connections")} filter={holds} empty={empty}>
+          <Option id="all" label={all} lead={EVERY} current={!slot} count={pick.client ? active?.destinations ?? 0 : census.total}
+            pick={() => onPick({ ...pick, slot: null })} />
+          {slots.map((s) => (
+            <Option key={s.id} id={`slot:${s.id}`} label={slotName(s)} lead={<SlotMark slot={s} servers={servers} surface="popover" />}
+              current={s.id === pick.slot} count={(pick.client ? active?.slots : census.bySlot)?.get(s.id) ?? 0}
+              pick={() => onPick({ ...pick, slot: s.id })} />
+          ))}
+        </PickerList>
+      </Filter>
+      <Filter label={t("traffic.client")} mark={DEVICE} words={pick.client ? active?.name || clientLabel(pick.client) : t("traffic.pick.everyClient")}>
+        <ClientList {...filters} lookup={trouble !== "noKey" && trouble !== "keyRefused"} />
+      </Filter>
+    </div>
   )
 }
