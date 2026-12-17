@@ -201,13 +201,16 @@ export const SlotReport = z.strictObject({
   errorCode: z.string().nullable(),
 })
 
-/** known is false without an API key or before a first pass. Routes stay UniFi's: the page doesn't show them. */
 /** What the last pass couldn't do for one VPN Client of ours: another network holds its name, UniFi's limit left no room, UniFi
  * refused the write, or, for a client kept after its slot went, Policy Table routes still point at it. */
 export const ClientTrouble = z.enum(["nameTaken", "limitReached", "refused", "routed"])
 export type ClientTrouble = z.infer<typeof ClientTrouble>
 
+const PolicyRoute = z.strictObject({ name: z.string(), kind: z.enum(["traffic route", "policy route", "static route"]), enabled: z.boolean() })
+export type PolicyRoute = z.infer<typeof PolicyRoute>
+
 export const SlotUnifi = z.strictObject({
+  routes: z.array(PolicyRoute),
   name: z.string(),
   interface: z.string(),
   known: z.boolean(),
@@ -225,7 +228,7 @@ export type UniFiClientsView = z.infer<typeof UniFiClientsView>
 export const VpnClients = z.strictObject({
   known: z.boolean(),
   limit: Count,
-  foreign: z.array(z.strictObject({ id: z.string(), name: z.string(), enabled: z.boolean(), trouble: ClientTrouble.nullable() })),
+  foreign: z.array(z.strictObject({ id: z.string(), name: z.string(), enabled: z.boolean(), trouble: ClientTrouble.nullable(), retained: z.boolean(), routes: z.array(PolicyRoute) })),
 })
 export type VpnClients = z.infer<typeof VpnClients>
 

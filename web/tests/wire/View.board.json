@@ -31,6 +31,7 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [],
         "name": "All",
         "interface": "pxa6",
         "known": true,
@@ -74,6 +75,7 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [],
         "name": "Assigned",
         "interface": "pxa2",
         "known": true,
@@ -114,6 +116,7 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [],
         "name": "Block",
         "interface": "pxa5",
         "known": true,
@@ -153,6 +156,7 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [],
         "name": "Dead",
         "interface": "pxa7",
         "known": true,
@@ -192,6 +196,7 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [],
         "name": "Direct",
         "interface": "pxa4",
         "known": true,
@@ -272,6 +277,13 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [
+          {
+            "name": "To serving",
+            "kind": "traffic route",
+            "enabled": true
+          }
+        ],
         "name": "Serving",
         "interface": "pxa1",
         "known": true,
@@ -313,6 +325,7 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [],
         "name": "Source",
         "interface": "pxa3",
         "known": true,
@@ -356,6 +369,7 @@
         "kind": "vpnClient"
       },
       "unifi": {
+        "routes": [],
         "name": "split",
         "interface": "pxa8",
         "known": true,
@@ -864,12 +878,22 @@
     "limit": 8,
     "foreign": [
       {
+        "retained": true,
+        "routes": [
+          {
+            "name": "To kept",
+            "kind": "policy route",
+            "enabled": false
+          }
+        ],
         "id": "n-kept",
         "name": "Kept",
         "enabled": true,
         "trouble": "routed"
       },
       {
+        "retained": false,
+        "routes": [],
         "id": "n-theirs",
         "name": "Theirs",
         "enabled": true,

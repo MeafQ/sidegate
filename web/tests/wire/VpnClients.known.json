@@ -3,6 +3,8 @@
   "limit": 8,
   "foreign": [
     {
+      "retained": false,
+      "routes": [],
       "id": "n",
       "name": "Theirs",
       "enabled": true,

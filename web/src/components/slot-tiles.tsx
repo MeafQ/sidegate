@@ -6,8 +6,10 @@
  * Variant predicate: a failed slot's tile is red at its edge and ground, as is any the host can't run, whose Exit and settings are held;
  * the gateway's is amber while it fails open or unifi-core waits.
  * Worst-case fit: a name cuts inside its header, an editing name hides the icons. */
-import { useRef, useState, type ReactNode } from "react"
-import { Trash2Icon } from "lucide-react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { keys } from "@/lib/keys"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { RefreshCwIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -16,54 +18,115 @@ import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import type { Read } from "@/components/page"
 import { useConnectingGrace, useRouteFacts } from "@/components/route-line"
-import { ExternalLink, Tip } from "@/components/card"
-import { DialogMedia } from "@/components/manifest"
-import { DotMark, Quiet, Toned } from "@/components/status"
+import { ExternalLink, Fact, Tip } from "@/components/card"
+import { DialogMedia, Manifest, ManifestRow } from "@/components/manifest"
+import { DotMark, Quiet, ToneNote, Toned } from "@/components/status"
 import { GatewaySettings, isBlock, OsFix, TurnOffGateway } from "@/components/gateway"
 import { RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
 import { useGatewayWrite, useSlotWrite, type SlotOut } from "@/components/slot-write"
 import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
-import { actions, UNIFI_SETTINGS } from "@/lib/api"
+import { actions, api, testFailedWords, UNIFI_SETTINGS } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
-import type { ClientTrouble, ServerView, SlotView, View } from "@/lib/schema"
+import type { PolicyRoute, VpnClients, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import { CLIENT_TROUBLES, nameInUse } from "@/lib/troubles"
 import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isNameTaken, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** The question before a slot's delete: not asked, asked, or answered with its Delete (keeping the control's landings at press
- * so a landed delete holds the dialog open and busy until the tile unmounts with the updated view, while a refusal closes it). */
-type DeleteQuestion = { readonly kind: "none" } | { readonly kind: "asked" } | { readonly kind: "answered"; readonly landings: number }
+/** Check on return from UniFi only while the blocked dialog or retained tile is in view. */
+function useUniFiCheck(watch: boolean, onSuccess?: () => void) {
+  const qc = useQueryClient()
+  const surface = useRef<HTMLDivElement>(null)
+  const last = useRef(0)
+  const { mutate, isPending, error, reset } = useMutation({
+    onSuccess,
+    mutationFn: async () => {
+      last.current = Date.now()
+      await api.refreshUniFi()
+      await qc.invalidateQueries({ queryKey: keys.state }, { throwOnError: true })
+    },
+  })
+  useEffect(() => {
+    if (!watch || isPending) return
+    const check = () => {
+      const rect = surface.current?.getBoundingClientRect()
+      if (document.visibilityState === "visible" && rect && rect.bottom > 0 && rect.top < innerHeight && rect.width && Date.now() - last.current >= 5000) mutate()
+    }
+    document.addEventListener("visibilitychange", check)
+    return () => document.removeEventListener("visibilitychange", check)
+  }, [watch, isPending, mutate])
+  return { surface, check: mutate, checking: isPending, error: error && testFailedWords(error), reset }
+}
 
-/** Deletes a slot, asked first: a VPN Client's in UniFi with it, a listener's port with it, as `description` says. Delete is the slot's
- * own write, Pending on its button; on landing the dialog stays open and busy until the tile unmounts atomically with the view, and on
- * refusal (as while UniFi routes point at the slot) it closes with its toast. It takes no press while any write of the slot is out,
- * or one `held` beside it, as its VPN Client's. */
-export function DeleteSlot({ slot, out, held, description }: { slot: SlotView; out: SlotOut; held: boolean; description: ReactNode }) {
+function routeKind(route: PolicyRoute) {
+  switch (route.kind) {
+    case "traffic route": return t("slots.trafficRoute")
+    case "policy route": return t("slots.policyRoute")
+    case "static route": return t("slots.staticRoute")
+  }
+}
+
+type DeleteQuestion = { kind: "none" } | { kind: "asked"; blocked: boolean; refused?: boolean } | { kind: "answered"; landings: number }
+
+/** Keep a landed delete busy until the tile goes. A route added while the dialog
+ * was open leaves focus on Delete and shows the new references in place. */
+export function DeleteSlot({ slot, out, held, description, unifiTrouble }: { slot: SlotView; out: SlotOut; held: boolean; description: ReactNode; unifiTrouble?: View["unifiTrouble"] }) {
   const deletion = useControl(actions.deleteSlot(slot.id), "delete")
   const [question, setQuestion] = useState<DeleteQuestion>({ kind: "none" })
   const trigger = useRef<HTMLButtonElement>(null)
+  const qc = useQueryClient()
+  const keyed = !!slot.unifi && unifiTrouble !== "noKey"
+  const routes = keyed ? slot.unifi!.routes : []
+  const refused = question.kind === "asked" && question.refused
+  const blocked = routes.length > 0 || !!refused
+  const { surface, ...check } = useUniFiCheck(question.kind === "asked" && blocked, () => {
+    setQuestion((current) => current.kind === "asked" && current.refused ? { kind: "asked", blocked: true } : current)
+  })
   const landed = question.kind === "answered" && deletion.landings > question.landings
   const removing = out === "remove" || landed
-  if (question.kind === "answered" && !removing) setQuestion({ kind: "none" })
+  if (question.kind === "answered" && !removing) {
+    setQuestion(deletion.refusal?.reason === "routed" ? { kind: "asked", blocked: true, refused: true } : { kind: "none" })
+  }
+  if (question.kind === "asked" && routes.length && (!question.blocked || refused)) setQuestion({ kind: "asked", blocked: true })
+  useEffect(() => {
+    if (refused) void qc.invalidateQueries({ queryKey: keys.state })
+  }, [qc, refused])
+  const clear = question.kind === "asked" && question.blocked && !blocked && !check.error
+  const ask = () => {
+    setQuestion({ kind: "asked", blocked: routes.length > 0 })
+    check.reset()
+    if (keyed && unifiTrouble === null) check.check()
+  }
   const remove = () => {
     setQuestion({ kind: "answered", landings: deletion.landings })
-    deletion.press(undefined, { what: slot.name })
+    deletion.press(undefined, { what: slot.name, precondition: { kind: "replace", revision: slot.version }, shows: (r) => r.reason === "routed" })
   }
+  const unavailable = keyed && (check.error || unifiTrouble)
   return (
     <>
-      <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="-my-0.5" onDelete={() => setQuestion({ kind: "asked" })} />
-      <AlertDialog open={question.kind !== "none"} onOpenChange={(open) => { if (!removing) setQuestion(open ? { kind: "asked" } : { kind: "none" }) }}>
-        <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
+      <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="-my-0.5" onDelete={ask} />
+      <AlertDialog open={question.kind !== "none"} onOpenChange={(open) => { if (!removing && !open) setQuestion({ kind: "none" }) }}>
+        <AlertDialogContent ref={surface} className="max-h-[95dvh] grid-cols-1 overflow-y-auto" onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
             <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
             <AlertDialogTitle>{t("delete.title", { name: slot.name })}</AlertDialogTitle>
             <AlertDialogDescription>{description}</AlertDialogDescription>
           </AlertDialogHeader>
+          {routes.length > 0 && <Manifest className="max-h-60 overflow-y-auto">
+            {routes.map((route, i) => <ManifestRow key={i} left={<span className="truncate" title={route.name}>{route.name}</span>}
+              right={<Quiet className="flex flex-col items-end">{routeKind(route)}{!route.enabled && <span>{t("slots.routeDisabled")}</span>}</Quiet>} />)}
+          </Manifest>}
+          {refused && <ToneNote tone="warn" role="status">{t("clientTrouble.routed")}</ToneNote>}
+          {check.error && <ToneNote tone="warn" role="status">{check.error}</ToneNote>}
+          {clear && !unavailable && <Quiet role="status">{t("slots.routesClear")}</Quiet>}
+          {(blocked || clear || unavailable) && <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button asChild variant="ghost" size="sm"><ExternalLink href={UNIFI_SETTINGS}>{t("shell.openUnifi")}</ExternalLink></Button>
+            <BusyButton variant="outline" size="sm" busy={check.checking} onClick={() => check.check()}>{t("slots.checkAgain")}</BusyButton>
+          </div>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>
-            <BusyButton variant="destructive" busy={removing} onClick={remove}>{t("commit.delete")}</BusyButton>
+            <BusyButton variant="destructive" busy={removing || blocked || check.checking || !!unavailable} spinning={removing || check.checking} onClick={remove}>{t("commit.delete")}</BusyButton>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -98,7 +161,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
-          <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} description={t(view.unifiTrouble === null ? "slots.deleteDesc" : "slots.deleteUnsynced")} />
+          <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} unifiTrouble={view.unifiTrouble} description={t(view.unifiTrouble === null ? "slots.deleteDesc" : "slots.deleteUnsynced")} />
         </span>
       </TileHeader>
       <div className={TILE_BODY}>
@@ -166,13 +229,19 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
 /** A VPN Client someone else made in UniFi, or ours kept after its slot went. It takes a spot and nothing here touches it, so it
  * rests on a quiet solid edge and a band with no tint. A kept one says in Trouble words what keeps it, which only UniFi can end,
  * so its header holds the way to UniFi's settings. */
-export function OccupiedTile({ name, trouble }: { name: string; trouble: ClientTrouble | null }) {
+export function OccupiedTile({ client }: { client: VpnClients["foreign"][number] }) {
+  const { name, retained, routes } = client
+  const trouble = client.trouble ?? (routes.length ? "routed" : null)
+  const { surface, ...check } = useUniFiCheck(retained)
   return (
-    <Card size="sm" className={cn("ring-border/70 bg-muted/20 dark:bg-muted/15 min-w-0", TILE_CARD)} role="group" aria-label={name}>
+    <Card ref={surface} size="sm" className={cn("ring-border/70 bg-muted/20 dark:bg-muted/15 min-w-0", TILE_CARD)} role="group" aria-label={name}>
       <TileHeader kind="vpnClient" band="quiet">
         <span className="border-muted-foreground/40 size-2 shrink-0 rounded-full border-[1.5px]" aria-hidden />
         <span className="min-w-0 truncate font-medium" title={name}>{name}</span>
         <span className={TILE_TOOLS}>
+          {retained && <Tip lines={[{ words: t("slots.checkAgain") }]}>
+            <BusyButton busy={check.checking} size="icon" variant="ghost" className={TILE_ICON} icon={<RefreshCwIcon aria-hidden />} aria-label={t("slots.checkAgain")} onClick={() => check.check()} />
+          </Tip>}
           <Tip lines={[{ words: t("slots.openUnifiSettings") }]}>
             <Button asChild size="icon" variant="ghost" className={TILE_ICON}>
               <ExternalLink href={UNIFI_SETTINGS} label={t("slots.openUnifiSettings")} />
@@ -181,7 +250,12 @@ export function OccupiedTile({ name, trouble }: { name: string; trouble: ClientT
         </span>
       </TileHeader>
       <div className={cn(TILE_BODY, "min-h-16 justify-center")}>
-        {trouble ? <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned> : <Quiet>{t("slots.managedInUnifi")}</Quiet>}
+        {!retained ? <Quiet>{t("slots.managedInUnifi")}</Quiet> : <>
+          {trouble && <Toned tone={CLIENT_TROUBLES[trouble].tone} className="truncate">{CLIENT_TROUBLES[trouble].words}</Toned>}
+          {routes.length === 1 && <Quiet className="truncate" title={routes[0].name}>{routes[0].name}</Quiet>}
+          {routes.length > 1 && <Fact lines={routes.map((r) => ({ words: r.name }))}><span className="truncate">{routes.map((r) => r.name).join(", ")}</span></Fact>}
+          {check.error && <ToneNote tone="warn" role="status">{check.error}</ToneNote>}
+        </>}
       </div>
     </Card>
   )

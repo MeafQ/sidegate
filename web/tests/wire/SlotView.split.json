@@ -28,6 +28,7 @@
     "kind": "vpnClient"
   },
   "unifi": {
+    "routes": [],
     "name": "split",
     "interface": "pxa8",
     "known": true,

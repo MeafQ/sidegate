@@ -28,6 +28,7 @@
     "kind": "vpnClient"
   },
   "unifi": {
+    "routes": [],
     "name": "Dead",
     "interface": "pxa7",
     "known": true,

@@ -216,7 +216,7 @@ export function Board({ data, onboarding: Onboarding }: {
             ))}
             {board.boxes.map((box) => box.kind === "slot"
               ? item("vpnClient", box.slot.id, <SlotTile {...tile} slot={box.slot} />)
-              : box.kind === "foreign" ? item("vpnClient", `foreign:${box.id}`, <OccupiedTile name={box.name} trouble={box.trouble} />) : null)}
+              : box.kind === "foreign" ? item("vpnClient", `foreign:${box.id}`, <OccupiedTile client={box} />) : null)}
             {(["proxy", "forward"] as const).map((kind) => lan[kind].map((slot) => item(kind, slot.id,
               <ListenerTile {...tile} slot={slot} onSettings={() => setOpening({ kind, slot })} />
             )))}

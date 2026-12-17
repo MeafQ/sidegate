@@ -27,6 +27,7 @@
     "kind": "vpnClient"
   },
   "unifi": {
+    "routes": [],
     "name": "All",
     "interface": "pxa6",
     "known": true,

@@ -241,13 +241,12 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.write(http.MethodPut, "api/settings", parsePutSettings)
 	api.write(http.MethodPut, "api/settings/updates", parsePutUpdatePreferences)
 	api.handle(http.MethodPut, "api/unifi/key", w.unifiKey())
+	api.handle(http.MethodPost, "api/unifi/refresh", w.unkeyed(http.StatusOK, w.refreshUniFi))
 	api.handle(http.MethodPost, "api/slots/{id}/dns-probe", w.unkeyed(http.StatusOK, w.startDNSProbe))
 	api.read("api/slots/{id}/dns-probe/{nonce}", w.dnsProbeResult)
 	api.handle(http.MethodPost, "api/slots/{id}/close-flows", w.unkeyed(http.StatusOK, w.closeFlows))
 	api.write(http.MethodPut, "api/slots/{id}", parsePutSlot)
-	api.write(http.MethodDelete, "api/slots/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
-		return DeleteSlot{ID: domain.SlotID(r.PathValue("id"))}, nil
-	})
+	api.handle(http.MethodDelete, "api/slots/{id}", w.deleteSlot())
 	api.write(http.MethodPost, "api/slots/{id}/client/enable", func(r *http.Request, _ []byte) (Command, *Answer) {
 		return EnableClient{ID: domain.SlotID(r.PathValue("id"))}, nil
 	})
@@ -881,15 +880,69 @@ func (w *web) unifiClients(r *http.Request) (any, *Answer) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	clients, err := w.app.control.key.clients(ctx)
+	return unifiClientsView(clients), uniFiFailure(err)
+}
+
+func uniFiFailure(err error) *Answer {
 	switch {
 	case errors.Is(err, errNoUniFiKey):
-		return nil, webRefusal(http.StatusConflict, "conflict", RefusedNoKey, "Add a UniFi Network API key in Settings.")
+		return webRefusal(http.StatusConflict, "conflict", RefusedNoKey, "Add a UniFi Network API key in Settings.")
 	case refused(err):
-		return nil, webRefusal(http.StatusUnprocessableEntity, "validation", RefusedKeyRefused, "UniFi refused that key.")
+		return webRefusal(http.StatusUnprocessableEntity, "validation", RefusedKeyRefused, "UniFi refused that key.")
 	case err != nil:
-		return nil, webRefusal(http.StatusServiceUnavailable, "unavailable", RefusedNotAnswering, "UniFi didn't answer. Try again.")
+		return webRefusal(http.StatusServiceUnavailable, "unavailable", RefusedNotAnswering, "UniFi didn't answer. Try again.")
 	}
-	return unifiClientsView(clients), nil
+	return nil
+}
+
+func (w *web) refreshUniFi(r *http.Request, _ []byte) (any, *Answer) {
+	c := w.app.control
+	return struct{}{}, uniFiFailure(c.refreshClients(r.Context(), c.key.current()))
+}
+
+// A pass can change a binding without moving the slot version. Keep the
+// identity checked before the wait and compare it again inside the commit.
+type checkedDelete struct {
+	DeleteSlot
+	kind  domain.IngressKind
+	bound domain.NetworkID
+	key   unifi.Syncer
+}
+
+func (cmd checkedDelete) perform(c *controller, s *stage) error {
+	row, ok := c.state.slots[cmd.ID]
+	a := row.Slot.Allocation
+	if ok && !row.Deleting && (cmd.kind != a.Ingress.Kind || cmd.bound != a.NetworkID || a.IsVPNClient() && cmd.key != c.key.syncer) {
+		return stale(uint64(row.Slot.Version))
+	}
+	return cmd.DeleteSlot.perform(c, s)
+}
+
+func (w *web) deleteSlot() http.Handler {
+	return w.outside("delete slot", maxBody, func(rw http.ResponseWriter, r *http.Request, _ []byte) pageDecision {
+		expected, refusal := ifMatch(r)
+		if refusal != nil {
+			return refusal
+		}
+		id := domain.SlotID(r.PathValue("id"))
+		row, exists := w.app.published.Load().slots[id]
+		if expected == 0 {
+			expected = row.Slot.Version
+		}
+		a := row.Slot.Allocation
+		cmd := checkedDelete{DeleteSlot: DeleteSlot{ID: id, Expected: expected}, kind: a.Ingress.Kind, bound: a.NetworkID}
+		if exists && !row.Deleting && a.IsVPNClient() && expected == row.Slot.Version {
+			c := w.app.control
+			cmd.key = c.key.current()
+			if cmd.key != nil {
+				if failure := uniFiFailure(c.refreshClients(r.Context(), cmd.key)); failure != nil {
+					writeAnswer(rw, failure)
+					return nil
+				}
+			}
+		}
+		return runs{cmd}
+	})
 }
 
 // maxKeyBody holds { "key": ... } around the longest key install takes.

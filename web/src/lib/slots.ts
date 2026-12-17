@@ -434,7 +434,7 @@ export const freeBridges = (slots: readonly SlotView[], host: readonly HostInter
 /** One of the positions UniFi has for VPN Clients. `unknown` means the page can't tell who holds it, never that it's free. */
 export type Box =
   | { kind: "slot"; slot: SlotView }
-  | { kind: "foreign"; id: string; name: string; enabled: boolean; trouble: ClientTrouble | null }
+  | ({ kind: "foreign" } & VpnClients["foreign"][number])
   | { kind: "free"; position: number }
   | { kind: "unknown"; position: number }
 

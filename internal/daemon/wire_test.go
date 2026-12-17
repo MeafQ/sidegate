@@ -89,6 +89,9 @@ func wireRig(t *testing.T) *rig {
 	}
 	r.c.owned["gone"] = unifi.Owned{NetworkID: "n-kept", Slot: "gone", Name: "Kept", Enabled: &yes}
 	r.c.clientTroubles = map[domain.SlotID]ClientTrouble{"assigned": clientNameTaken, "gone": clientRouted}
+	serving, _ := r.c.state.slots["serving"].withClient("net-serving", false)
+	r.c.state.slots["serving"] = serving
+	r.c.clientRoutes = map[domain.NetworkID][]unifi.Route{"net-serving": r.c.owned["serving"].Routes, "n-kept": {{Name: "To kept", Kind: unifi.PolicyRoute}}}
 	row := r.c.state.slots["block"]
 	row.Slot.Allocation.NetworkID = "n-gone"
 	r.c.state.slots["block"] = row
@@ -318,9 +321,9 @@ func wireSamples(t *testing.T) map[string]any {
 	failovers := eventCounts{ForcedSwitchAways: map[eventKey[domain.LineageID]]uint64{{at.UnixMilli(), "a"}: 2}}
 	samples["SourceReport.week"], _ = sourceReport(dims, failovers, week, AnalyticsQuery{From: at, To: at.Add(15 * time.Minute), Bucket: 15 * time.Minute})
 
-	samples["SlotUnifi.unknown"] = SlotUnifi{Name: "Client", Interface: "pxa1", Client: "none"}
+	samples["SlotUnifi.unknown"] = SlotUnifi{Routes: []PolicyRouteDTO{}, Name: "Client", Interface: "pxa1", Client: "none"}
 	samples["VpnClients.unknown"] = vpnClientsDTO()
-	samples["VpnClients.known"] = VpnClients{Known: true, Limit: 8, Foreign: []ForeignClientDTO{{ID: "n", Name: "Theirs", Enabled: true}}}
+	samples["VpnClients.known"] = VpnClients{Known: true, Limit: 8, Foreign: []ForeignClientDTO{{Routes: []PolicyRouteDTO{}, ID: "n", Name: "Theirs", Enabled: true}}}
 
 	samples["SlotInput.group"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "group", Group: "mine"}}
 	samples["SlotInput.server"] = SlotInputDTO{Ingress: ingressInput{IngressDTO: IngressDTO{Kind: "vpnClient"}}, Name: "S", Exit: ExitDTO{Kind: "server", Server: "a"}}

@@ -146,13 +146,51 @@ func (k *unifiKey) shown() *UniFiTrouble {
 	return nil
 }
 
+// clientPass wakes all handlers waiting for the next published pass. The
+// controller swaps in a new immutable value before closing the old channel.
+type clientPass struct {
+	started time.Time
+	from    unifi.Syncer
+	err     error
+	next    chan struct{}
+}
+
+func (c *controller) refreshClients(ctx context.Context, key unifi.Syncer) error {
+	if key == nil {
+		return errNoUniFiKey
+	}
+	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	requested := time.Now()
+	select {
+	case c.clientRefresh <- struct{}{}:
+	default:
+	}
+	for {
+		pass := c.clientPass.Load()
+		if !pass.started.Before(requested) && pass.from == key {
+			return pass.err
+		}
+		if c.key.current() != key {
+			return errors.New("UniFi key changed")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-pass.next:
+		}
+	}
+}
+
 // clientReport is one pass over UniFi. An unavailable app leaves Err set and the rest
 // empty: nothing is known, so nothing that was known changes. From is the syncer that made
 // it, so a pass with a key the owner has since replaced changes nothing.
 type clientReport struct {
-	Report unifi.Report
-	Err    error
-	From   unifi.Syncer
+	Started time.Time
+	Quiet   bool
+	Report  unifi.Report
+	Err     error
+	From    unifi.Syncer
 }
 
 // runClients reconciles VPN Clients with UniFi. Its requests take seconds and the
@@ -160,17 +198,24 @@ type clientReport struct {
 // new key's syncer. A pass also runs a minute after the last, to notice a route or a client the
 // owner changed. It reads from the start, and until the controller has wanted something it only
 // reads, so a daemon with no slots still knows what UniFi holds and changes none of it.
-// With no syncer it waits for one. A pass UniFi didn't answer, after one it did or a refusal, isn't
-// reported: it is logged and runs again within seconds, so the controller hears of UniFi's silence
+// With no syncer it waits for one. A pass UniFi didn't answer, after one it did or a refusal, is quiet:
+// it is logged and runs again within seconds, so the controller hears of UniFi's silence
 // from its second pass in a row. after is the clock it waits on.
-func runClients(ctx context.Context, syncer unifi.Syncer, syncers <-chan unifi.Syncer, wants <-chan []unifi.Want, out chan<- clientReport, after func(time.Duration) <-chan time.Time) error {
+func runClients(ctx context.Context, syncer unifi.Syncer, syncers <-chan unifi.Syncer, wants <-chan []unifi.Want, refresh <-chan struct{}, out chan<- clientReport, after func(time.Duration) <-chan time.Time) error {
 	var current []unifi.Want
+	var started time.Time
 	ready := false
 	silent := 0 // Passes in a row with this syncer that UniFi didn't answer.
 	for {
 		wait := clientPassEvery
 		if syncer != nil {
-			report := clientReport{From: syncer}
+			// A pass for new wants or a key satisfies queued checks too.
+			select {
+			case <-refresh:
+			default:
+			}
+			started = time.Now()
+			report := clientReport{From: syncer, Started: started}
 			if ready {
 				report.Report, report.Err = syncer.Reconcile(ctx, current)
 			} else {
@@ -184,15 +229,28 @@ func runClients(ctx context.Context, syncer unifi.Syncer, syncers <-chan unifi.S
 			if silent == 1 {
 				log.Printf("unifi: %v; trying again in %s", report.Err, clientRetryAfter)
 				wait = clientRetryAfter
-			} else {
-				select {
-				case out <- report:
-				case <-ctx.Done():
-					return nil
-				}
+				report.Quiet = true
+			}
+			select {
+			case out <- report:
+			case <-ctx.Done():
+				return nil
 			}
 		}
 		select {
+		case <-refresh:
+			// Only a page request is paced. New wants and key changes still run immediately.
+			if delay := time.Until(started.Add(2 * time.Second)); delay > 0 {
+				select {
+				case <-ctx.Done():
+					return nil
+				case current = <-wants:
+					ready = true
+				case syncer = <-syncers:
+					silent = 0
+				case <-after(delay):
+				}
+			}
 		case <-ctx.Done():
 			return nil
 		case current = <-wants:
@@ -334,7 +392,17 @@ func (c *controller) wantOf(row slotRow) (unifi.Want, error) {
 // applyClients commits the _ids a pass found, and whether it found a route to each bound client, before
 // anything can depend on them. It keeps what the page shows of UniFi: each client's trouble as a value,
 // the problem and its error in the log.
-func (c *controller) applyClients(ctx context.Context, r clientReport) error {
+func (c *controller) applyClients(ctx context.Context, r clientReport) (err error) {
+	// Only the controller completes a pass, after the new inventory is readable. A
+	// first timeout stays quiet on the board but still answers interactive checks.
+	defer func() {
+		pass := &clientPass{started: r.Started, from: r.From, err: errors.Join(err, r.Err), next: make(chan struct{})}
+		previous := c.clientPass.Swap(pass)
+		close(previous.next)
+	}()
+	if r.Quiet {
+		return nil
+	}
 	c.key.passed(r.Err, c.now())
 	if r.Err != nil {
 		log.Printf("unifi: %v", r.Err)
@@ -355,6 +423,7 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) error {
 			reported[s.Slot] = s.NetworkID
 		}
 	}
+	routes := r.Report.Inventory.RoutesByClient()
 	var tx transaction
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		row := c.state.slots[id]
@@ -365,7 +434,7 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) error {
 		if client == "" || !row.Slot.Allocation.IsVPNClient() {
 			continue
 		}
-		if next, changed := row.withClient(client, !r.Report.Inventory.Routed(client)); changed {
+		if next, changed := row.withClient(client, len(routes[client]) == 0); changed {
 			tx.Slots = append(tx.Slots, next)
 		}
 	}
@@ -403,6 +472,7 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) error {
 	for _, name := range r.Report.Inventory.TakenNames {
 		taken[nameKey(name)] = struct{}{}
 	}
+	c.clientRoutes = routes
 	c.takenNames = taken
 	c.lanNetworks = r.Report.Inventory.LANNetworks
 	c.owned, c.clientTroubles, c.foreign, c.clientsKnown = owned, troubles, r.Report.Inventory.Foreign, true

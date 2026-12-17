@@ -28,6 +28,13 @@
     "kind": "vpnClient"
   },
   "unifi": {
+    "routes": [
+      {
+        "name": "To serving",
+        "kind": "traffic route",
+        "enabled": true
+      }
+    ],
     "name": "Serving",
     "interface": "pxa1",
     "known": true,

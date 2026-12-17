@@ -159,6 +159,10 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "the gateway turned off", command: func() Command {
 			return PutGateway{Expected: slot("gateway").Slot.Version}
 		}},
+		{name: "a client deleted after a live check", command: func() Command {
+			row := slot("eu").Slot
+			return checkedDelete{DeleteSlot: DeleteSlot{ID: row.ID, Expected: row.Version}, kind: row.Allocation.Ingress.Kind, bound: row.Allocation.NetworkID, key: r.c.key.syncer}
+		}},
 		{name: "a slot deleted", command: func() Command { return DeleteSlot{ID: "lab", Expected: slot("lab").Slot.Version} }},
 		{name: "a route deleted", command: func() Command { return DeleteRoute{ID: "sr-lab", Expected: 2} }},
 		{name: "a key UniFi accepted", command: func() Command {

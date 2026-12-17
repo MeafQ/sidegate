@@ -252,17 +252,44 @@ const (
 // clientNames are the wire's words. An unread client says none, beside known false.
 var clientNames = map[ClientState]string{ClientUnread: "none", ClientNone: "none", ClientPresent: "present", ClientDisabled: "disabled", ClientDeleted: "deleted"}
 
+type PolicyRouteDTO struct {
+	Name    string          `json:"name"`
+	Kind    unifi.RouteKind `json:"kind"`
+	Enabled bool            `json:"enabled"`
+}
+
+func (c *controller) policyRoutes(id domain.NetworkID) []PolicyRouteDTO {
+	routes := []PolicyRouteDTO{}
+	for _, r := range c.clientRoutes[id] {
+		routes = append(routes, PolicyRouteDTO{Name: r.Name, Kind: r.Kind, Enabled: r.Enabled})
+	}
+	slices.SortFunc(routes, func(a, b PolicyRouteDTO) int {
+		if order := cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind)); order != 0 {
+			return order
+		}
+		if a.Enabled == b.Enabled {
+			return 0
+		}
+		if a.Enabled {
+			return -1
+		}
+		return 1
+	})
+	return routes
+}
+
 // SlotUnifi is what UniFi shows for a slot. Known is false without an API key or before a first pass.
 type SlotUnifi struct {
-	Name      string         `json:"name"`
-	Interface string         `json:"interface"`
-	Known     bool           `json:"known"`
-	Client    string         `json:"client"`
-	Trouble   *ClientTrouble `json:"trouble"`
+	Routes    []PolicyRouteDTO `json:"routes"`
+	Name      string           `json:"name"`
+	Interface string           `json:"interface"`
+	Known     bool             `json:"known"`
+	Client    string           `json:"client"`
+	Trouble   *ClientTrouble   `json:"trouble"`
 }
 
 func (c *controller) slotUnifi(row slotRow) SlotUnifi {
-	return SlotUnifi{Name: row.Slot.Intent.Name(), Interface: fmt.Sprintf("pxa%d", row.Slot.Allocation.Ordinal), Known: c.clientsKnown, Client: clientNames[c.clientState(row)], Trouble: c.clientTrouble(row.Slot.ID)}
+	return SlotUnifi{Routes: c.policyRoutes(row.Slot.Allocation.NetworkID), Name: row.Slot.Intent.Name(), Interface: fmt.Sprintf("pxa%d", row.Slot.Allocation.Ordinal), Known: c.clientsKnown, Client: clientNames[c.clientState(row)], Trouble: c.clientTrouble(row.Slot.ID)}
 }
 
 func (c *controller) clientTrouble(slot domain.SlotID) *ClientTrouble {
@@ -289,10 +316,12 @@ func (c *controller) clientState(row slotRow) ClientState {
 
 // ForeignClientDTO is a VPN Client that isn't ours, or ours kept after its slot went, with what keeps it.
 type ForeignClientDTO struct {
-	ID      string         `json:"id"`
-	Name    string         `json:"name"`
-	Enabled bool           `json:"enabled"`
-	Trouble *ClientTrouble `json:"trouble"`
+	Retained bool             `json:"retained"`
+	Routes   []PolicyRouteDTO `json:"routes"`
+	ID       string           `json:"id"`
+	Name     string           `json:"name"`
+	Enabled  bool             `json:"enabled"`
+	Trouble  *ClientTrouble   `json:"trouble"`
 }
 
 // VpnClients is UniFi's capacity. Known is false without an API key or before a first pass.
@@ -313,11 +342,11 @@ func (c *controller) vpnClients() VpnClients {
 	}
 	view.Known = true
 	for _, f := range c.foreign {
-		view.Foreign = append(view.Foreign, ForeignClientDTO{ID: string(f.ID), Name: f.Name, Enabled: f.Enabled})
+		view.Foreign = append(view.Foreign, ForeignClientDTO{Routes: c.policyRoutes(f.ID), ID: string(f.ID), Name: f.Name, Enabled: f.Enabled})
 	}
 	for slot, owned := range c.owned {
 		if row, live := c.state.slots[slot]; !live || (row.Deleting && c.clientTrouble(slot) != nil) {
-			view.Foreign = append(view.Foreign, ForeignClientDTO{ID: string(owned.NetworkID), Name: owned.Name, Enabled: owned.Enabled == nil || *owned.Enabled, Trouble: c.clientTrouble(slot)})
+			view.Foreign = append(view.Foreign, ForeignClientDTO{Retained: true, Routes: c.policyRoutes(owned.NetworkID), ID: string(owned.NetworkID), Name: owned.Name, Enabled: owned.Enabled == nil || *owned.Enabled, Trouble: c.clientTrouble(slot)})
 		}
 	}
 	slices.SortFunc(view.Foreign, func(a, b ForeignClientDTO) int { return strings.Compare(a.ID, b.ID) })

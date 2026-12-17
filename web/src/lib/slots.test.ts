@@ -45,7 +45,7 @@ const LAN = [at("br0", "192.168.1.1", "Default"), at("br0", "192.168.2.1", "Defa
 /** A view of `slots` on this host, the gateway's among them where it is on. */
 const onHost = (slots: SlotView[]) => ({ slots, host: HOST })
 const slot = (id: string, minute: number): SlotView => ({ ...SLOT, id: id as SlotView["id"], name: id, createdAt: new Date(Date.UTC(2026, 10, 1, 0, minute)).toISOString() })
-const clients = (known: boolean, ...foreign: string[]): VpnClients => ({ known, limit: 8, foreign: foreign.map((id) => ({ id, name: `client ${id}`, enabled: true, trouble: null })) })
+const clients = (known: boolean, ...foreign: string[]): VpnClients => ({ known, limit: 8, foreign: foreign.map((id) => ({ id, name: `client ${id}`, enabled: true, trouble: null, retained: false, routes: [] })) })
 const shape = (slots: SlotView[], c: VpnClients) => {
   const board = boardBoxes(slots, c)
   return { ...board, boxes: board.boxes.map((b) => (b.kind === "slot" ? b.slot.id : b.kind === "foreign" ? b.id : b.kind)) }
@@ -434,10 +434,10 @@ describe("nextSlotName", () => {
   test("takes the lowest number no VPN Client on the board has", () => {
     const vpn = { kind: "vpnClient" } as const
     assert.equal(nextSlotName([], { foreign: [] }), "Client 1")
-    assert.equal(nextSlotName([{ name: "Client 1", ingress: vpn }, { name: "EU", ingress: vpn }], { foreign: [{ id: "n", name: "Client 2", enabled: true, trouble: null }] }), "Client 3")
+    assert.equal(nextSlotName([{ name: "Client 1", ingress: vpn }, { name: "EU", ingress: vpn }], { foreign: [{ id: "n", name: "Client 2", enabled: true, trouble: null, retained: false, routes: [] }] }), "Client 3")
   })
   test("passes a name whatever the case of its letters", () => {
-    assert.equal(nextSlotName([{ name: "CLIENT 1", ingress: { kind: "vpnClient" } }], { foreign: [{ id: "n", name: "client 2", enabled: true, trouble: null }] }), "Client 3")
+    assert.equal(nextSlotName([{ name: "CLIENT 1", ingress: { kind: "vpnClient" } }], { foreign: [{ id: "n", name: "client 2", enabled: true, trouble: null, retained: false, routes: [] }] }), "Client 3")
   })
   test("a proxy's and a forward's count on their own, and the Gateway services exit's name is no one's", () => {
     const proxy = { name: "Proxy 1", ingress: PROXY.ingress }

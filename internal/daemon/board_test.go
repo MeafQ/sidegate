@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -24,7 +25,7 @@ func TestAKeyWithNoSlotsStillReadsTheBoard(t *testing.T) {
 	r.c.wants, r.c.clientReports = wants, out
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go runClients(ctx, s, nil, wants, out, time.After)
+	go runClients(ctx, s, nil, wants, r.c.clientRefresh, out, time.After)
 	r.settle()
 	select {
 	case report := <-out:
@@ -53,15 +54,15 @@ func TestTheBoardReadsForeignClientsFromAPass(t *testing.T) {
 	feed := r.app.feed.join()
 	defer r.app.feed.leave(feed)
 	s.foreign = []unifi.ForeignClient{{ID: "z", Name: "Later", Enabled: false}, {ID: "b", Name: "Earlier", Enabled: true}}
-	s.routes["gone"] = []unifi.Route{{ID: "r"}}
+	s.routes["gone"] = []unifi.Route{{ID: "r", Name: "Z", Kind: unifi.StaticRoute}, {ID: "s", Name: "A", Kind: unifi.PolicyRoute, Enabled: true}}
 	r.putSlot("eu", poolIntent(t, "EU"))
 	pass()
 	clients := r.app.Snapshot().VPNClients
 	if !clients.Known {
 		t.Fatal("a pass read UniFi")
 	}
-	want := []ForeignClientDTO{{ID: "b", Name: "Earlier", Enabled: true}, {ID: "net-gone", Name: "Kept gone", Enabled: true}, {ID: "z", Name: "Later"}}
-	if len(clients.Foreign) != 3 || clients.Foreign[0] != want[0] || clients.Foreign[1] != want[1] || clients.Foreign[2] != want[2] {
+	want := []ForeignClientDTO{{ID: "b", Name: "Earlier", Enabled: true, Routes: []PolicyRouteDTO{}}, {ID: "net-gone", Name: "Kept gone", Enabled: true, Retained: true, Routes: []PolicyRouteDTO{{Name: "A", Kind: unifi.PolicyRoute, Enabled: true}, {Name: "Z", Kind: unifi.StaticRoute}}}, {ID: "z", Name: "Later", Routes: []PolicyRouteDTO{}}}
+	if !reflect.DeepEqual(clients.Foreign, want) {
 		t.Fatalf("foreign %+v", clients.Foreign)
 	}
 	if s.inspected != 1 {

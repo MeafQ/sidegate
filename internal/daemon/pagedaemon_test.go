@@ -102,6 +102,7 @@ type pageDaemon struct {
 // fakeSyncer plays UniFi: each want gets a client at once, and routes the test names
 // point at it.
 type fakeSyncer struct {
+	fail   error
 	mu     sync.Mutex
 	routes map[domain.SlotID][]unifi.Route
 	bound  map[domain.SlotID]domain.NetworkID
@@ -110,6 +111,9 @@ type fakeSyncer struct {
 func (f *fakeSyncer) Reconcile(_ context.Context, wants []unifi.Want) (unifi.Report, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		return unifi.Report{}, f.fail
+	}
 	var report unifi.Report
 	f.bound = map[domain.SlotID]domain.NetworkID{}
 	for _, w := range wants {
@@ -141,6 +145,9 @@ func (f *fakeSyncer) Clients(context.Context) ([]unifi.ClientInfo, error) {
 func (f *fakeSyncer) Inspect(context.Context) (unifi.Inventory, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		return unifi.Inventory{}, f.fail
+	}
 	var inventory unifi.Inventory
 	for slot, id := range f.bound {
 		inventory.Owned = append(inventory.Owned, unifi.Owned{NetworkID: id, Slot: slot, Routes: f.routes[slot]})
@@ -517,7 +524,7 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 			}
 		}
 	})
-	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientReports, time.After) })
+	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientRefresh, c.clientReports, time.After) })
 	// Keep replacement reads inside the harness, just like automatic refreshes.
 	document := parsedAcme(h.t, "trojan://sample@se.example:443#Stockholm")
 	failed := readFails(h.t, "http_404", time.Now())

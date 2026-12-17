@@ -164,20 +164,17 @@ func lanNetworks(nets []network) map[string]string {
 	return out
 }
 
-// Routed says whether a route targets client id. A pass lists every VPN Client UniFi holds, ours and
-// the owner's, each with the routes to it, so a client it lists nowhere is gone and no route reaches it.
-func (inv Inventory) Routed(id domain.NetworkID) bool {
+// RoutesByClient includes disabled references and clients whose owner has changed.
+// NetworkID is the binding that survives a takeover.
+func (inv Inventory) RoutesByClient() map[domain.NetworkID][]Route {
+	routes := make(map[domain.NetworkID][]Route)
 	for _, o := range inv.Owned {
-		if o.NetworkID == id && len(o.Routes) > 0 {
-			return true
-		}
+		routes[o.NetworkID] = append(routes[o.NetworkID], o.Routes...)
 	}
 	for _, f := range inv.Foreign {
-		if f.ID == id && len(f.Routes) > 0 {
-			return true
-		}
+		routes[f.ID] = append(routes[f.ID], f.Routes...)
 	}
-	return false
+	return routes
 }
 
 // The marker is how a client stays ours across a rename, a daemon that lost /data,

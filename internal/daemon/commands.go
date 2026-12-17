@@ -730,8 +730,8 @@ func (cmd DeleteSlot) perform(c *controller, s *stage) error {
 		return refuse(KindNotFound, RefusedSlotGone, "That slot is gone.")
 	case cmd.Expected != 0 && row.Slot.Version != cmd.Expected:
 		return stale(uint64(row.Slot.Version))
-	case len(c.owned[cmd.ID].Routes) > 0,
-		c.key.syncer != nil && row.Slot.Allocation.NetworkID != "" && !row.Slot.Allocation.Unrouted:
+	case row.Slot.Allocation.IsVPNClient() && c.key.syncer != nil && (len(c.clientRoutes[row.Slot.Allocation.NetworkID]) > 0 ||
+		row.Slot.Allocation.NetworkID != "" && !row.Slot.Allocation.Unrouted):
 		return refuse(KindReferenced, RefusedRouted, "UniFi routes still point at this slot. Remove them in UniFi first.")
 	}
 	before := row

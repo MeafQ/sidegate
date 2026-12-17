@@ -739,19 +739,59 @@ describe("the board", () => {
     }
   })
 
-  test("19. a delete of a slot UniFi routes to is refused: the dialog closes, the toast says still routed and the slot stays", async () => {
+  test("19. a new disabled route refuses Delete in place, and a fresh check unlocks it without deleting", async () => {
     const { page, close } = await open("")
     try {
-      await page.route("**/api/slots/eu", (r) => r.request().method() === "DELETE" ? r.fulfill({ status: 409, contentType: "application/json", headers: { "Sidegate-Revision": "1" }, body: JSON.stringify({ kind: "referenced", reason: "routed", message: "UniFi routes still point at this slot." }) }) : r.continue())
       await trash(page, "EU").click()
-      await asking(page).getByRole("button", { name: "Delete", exact: true }).click()
-      await toast(page, "still routed").waitFor()
-      await asking(page).waitFor({ state: "detached" })
-      assert.equal(await trash(page, "EU").isEnabled(), true)
-      assert.ok(daemon.slot("eu"))
+      const dialog = asking(page)
+      const remove = dialog.getByRole("button", { name: "Delete", exact: true })
+      await until(async () => await remove.isEnabled() && requests("POST", "api/unifi/refresh").length === 1, "opened with a live check")
+      withUnifi("eu", { routes: [{ name: "Guest network", kind: "static route", enabled: false }] })
+      await remove.click()
+      await dialog.getByText("Guest network").waitFor()
+      await dialog.getByText("Disabled", { exact: true }).waitFor()
+      assert.equal(await remove.isDisabled(), true)
+      assert.ok(await remove.evaluate((el) => el === document.activeElement))
+      assert.equal(await toast(page, "still routed").count(), 0)
+      assert.equal(await dialog.getByRole("link", { name: /Open UniFi/ }).getAttribute("target"), "_blank")
+      withUnifi("eu", { routes: [] })
+      await dialog.getByRole("button", { name: "Check again" }).click()
+      await dialog.getByText("No Policy Table routes left in UniFi").waitFor()
+      assert.equal(await remove.isEnabled(), true)
+      assert.equal(deletes().length, 1)
+      await remove.click()
+      await dialog.waitFor({ state: "detached" })
+      assert.equal(deletes().length, 2)
     } finally {
       await close()
     }
+  })
+
+  test("returning to a blocked dialog checks once after five seconds and never deletes", async () => {
+    withUnifi("eu", { routes: [{ name: "TV via EU", kind: "traffic route", enabled: true }] })
+    const { page, close } = await open("", { clock: true })
+    try {
+      const checks = () => requests("POST", "api/unifi/refresh").length
+      const back = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+      await trash(page, "EU").click()
+      const dialog = asking(page)
+      const check = dialog.getByRole("button", { name: "Check again" })
+      await until(async () => checks() === 1 && await check.isEnabled(), "initial inventory")
+      await back()
+      await page.clock.fastForward(5100)
+      assert.equal(checks(), 1)
+      withUnifi("eu", { routes: [] })
+      await back()
+      await back()
+      await dialog.getByText("No Policy Table routes left in UniFi").waitFor()
+      assert.equal(checks(), 2)
+      assert.equal(deletes().length, 0)
+      await dialog.getByRole("button", { name: "Cancel" }).click()
+      await dialog.waitFor({ state: "detached" })
+      await page.clock.fastForward(5100)
+      await back()
+      assert.equal(checks(), 2)
+    } finally { await close() }
   })
 
   test("19. a slot's trash takes no press while its Exit pick or its VPN Client's Enable is out", async () => {
@@ -1997,7 +2037,7 @@ describe("Dashboard", () => {
   test("17. what UniFi couldn't do for one VPN Client stands on its box in amber Trouble words, a taken name with Rename, which opens the name; a client kept for its routes says so on its row; the view carries no sentences", async () => {
     const shown = { nameTaken: "Name in use", limitReached: "Limit reached", refused: "UniFi refused" }
     for (const [trouble, words] of Object.entries(shown)) {
-      daemon.set({ vpnClients: { known: true, limit: 8, foreign: [{ id: "n-kept", name: "Old EU", enabled: true, trouble: "routed" }] } })
+      daemon.set({ vpnClients: { known: true, limit: 8, foreign: [{ id: "n-kept", name: "Old EU", enabled: true, retained: true, routes: [{ name: "Guest VPN", kind: "traffic route", enabled: true }], trouble: "routed" }] } })
       withUnifi("eu", { trouble, client: trouble === "nameTaken" ? "present" : "none" })
       const { page, close } = await open("")
       try {
@@ -2019,6 +2059,10 @@ describe("Dashboard", () => {
         const kept = board(page).getByRole("group", { name: "Old EU", exact: true })
         assert.equal(await toneOf(kept.getByText("Still routed", { exact: true })), "warn", "a kept client says what keeps it")
         assert.equal(await kept.getByText("Managed in UniFi").count(), 0)
+        await kept.getByText("Guest VPN").waitFor()
+        daemon.set({ vpnClients: clients() })
+        await kept.getByRole("button", { name: "Check again" }).click()
+        await kept.waitFor({ state: "detached" })
         const body = await page.evaluate(async (url) => (await fetch(url + "api/state")).json(), daemon.url)
         assert.ok(!("warnings" in body), "the view has no warnings")
       } finally {

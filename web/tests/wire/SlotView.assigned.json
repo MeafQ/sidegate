@@ -28,6 +28,7 @@
     "kind": "vpnClient"
   },
   "unifi": {
+    "routes": [],
     "name": "Assigned",
     "interface": "pxa2",
     "known": true,

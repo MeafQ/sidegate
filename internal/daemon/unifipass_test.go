@@ -50,7 +50,7 @@ func newPassRig(t *testing.T, syncer unifi.Syncer) *passRig {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	p.ctx = ctx
-	go runClients(ctx, syncer, p.syncers, wants, p.out, p.pace.after)
+	go runClients(ctx, syncer, p.syncers, wants, r.c.clientRefresh, p.out, p.pace.after)
 	return p
 }
 
@@ -66,7 +66,7 @@ func (p *passRig) next() (reported bool, wait time.Duration) {
 				p.t.Fatal(err)
 			}
 		}
-		return true, wait
+		return !report.Quiet, wait
 	default:
 		return false, wait
 	}

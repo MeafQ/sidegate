@@ -22,6 +22,7 @@ export function newId(): string {
 /** What the page asks of the daemon beyond its reads and its writes: a group's preview, a check for a newer release, an update,
  * and the change feed. A write's response means durable acceptance, not applied readiness: what follows arrives through `events`. */
 export interface Api {
+  refreshUniFi(): Promise<unknown>
   unifiClients(signal?: AbortSignal): Promise<UniFiClientsView>
   previewGroup(members: Members, signal?: AbortSignal): Promise<GroupPreview>
   /** What a URL holds, one the owner typed or a stored feed's, which the daemon reads and never sends back. Stores nothing. */
@@ -292,6 +293,7 @@ function liveApi(): Api & {
     attempt,
     session,
     read,
+    refreshUniFi: () => within(READ_TIMEOUT_MS, (signal) => unkeyed(z.strictObject({}), "api/unifi/refresh", undefined, signal)),
     unifiClients: (signal) => read(UniFiClientsView, "api/unifi/clients", signal),
     previewGroup: (members, signal) => unkeyed(GroupPreview, "api/groups/preview", { members }, signal),
     inspectList: (target, signal) => within(LIST_FETCH_MS, (limited) => unkeyed(ListInspection, "api/lists/inspect", target, limited), signal),

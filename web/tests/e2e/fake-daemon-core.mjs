@@ -687,7 +687,7 @@ export const slotView = (id, version, input, routes = undefined, catalogue = und
   return {
     createdAt: new Date(wall()).toISOString(), id, version, name: input.name, exit: input.exit, revert: input.revert ?? null, ...now, leavingBy: null, pending: false,
     runtime: { phase: "ready", applied, networkId: client ? "n1" : null, networkEstablished: client || isSmartDns(ingress), errorCode: null }, ingress,
-    ...(client ? { unifi: { name: input.name, interface: "pxa1", known: true, client: "present", trouble: null } } : {}), backups: ["l-fra"], rules,
+    ...(client ? { unifi: { name: input.name, interface: "pxa1", known: true, client: "present", routes: [], trouble: null } } : {}), backups: ["l-fra"], rules,
   }
 }
 
@@ -912,7 +912,7 @@ const fetchRefusal = (code, missing = []) => {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"]
+const UNKEYED = ["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"]
 /** A slot's Close active sessions, unkeyed as well: its id in the path. */
 const CLOSE_FLOWS = /^api\/slots\/([^/]+)\/close-flows$/
 /** A check of Network routing's, unkeyed, and what it saw. */
@@ -1045,7 +1045,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** How long a read of a feed's URL takes, an inspection's or a write's. */
       listFetchMs: 0,
       settings: { ...SETTINGS, revision: 5 },
-      referenced: new Set(),
       /** How far the daemon's clock runs ahead of the wall's, which `elapse` moves on. */
       clockSkew: 0,
       switches: [],
@@ -1707,7 +1706,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     lists: [...s.lists.values()].map((l) => listOut(l)).toSorted((a, b) => bytewise(a.id, b.id)), builtIns: [builtInOut()],
     wan: s.badShape ? "degraded" : s.wan, core: s.core, unifi: { acceptedAt: s.unifiAcceptedAt }, unifiTrouble: s.unifiTrouble,
     /* A row a test writes without a trouble has none. */
-    vpnClients: { ...s.vpnClients, foreign: s.vpnClients.foreign.map((f) => ({ trouble: null, ...f })) },
+    vpnClients: { ...s.vpnClients, foreign: s.vpnClients.foreign.map((f) => ({ trouble: null, retained: false, routes: [], ...f })) },
     host: hostOut(),
   })
 
@@ -1880,11 +1879,11 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     if (GET && rel === "api/switches") return json(200, s.switches)
     if (GET && rel === "api/replaced") return json(200, s.replaced)
-    if (GET && rel === "api/unifi/clients") {
+    if ((GET && rel === "api/unifi/clients") || (req.method === "POST" && rel === "api/unifi/refresh")) {
       if (s.unifiTrouble === "noKey") return fail({ ...NO_KEY, message: "Add a UniFi Network API key in Settings." })
       if (s.unifiTrouble === "keyRefused") return fail({ status: 422, kind: "validation", reason: "keyRefused", message: "UniFi refused that key." })
       if (s.unifiTrouble === "notAnswering") return fail({ status: 503, kind: "unavailable", reason: "notAnswering", message: "UniFi didn't answer. Try again." })
-      return json(200, { clients: s.unifiClients })
+      return json(200, GET ? { clients: s.unifiClients } : {})
     }
     if (GET && rel === "api/settings") return json(200, s.settings)
     if (GET && rel === "api/activity/recording") {
@@ -2261,7 +2260,14 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const id = decodeURIComponent(slotRoute[1])
       const existing = s.slots.get(id)
       if (!existing) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
-      if (s.referenced.has(id)) return fail({ status: 409, kind: "referenced", reason: "routed", message: "UniFi routes still point at this slot." })
+      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
+      if (req.headers["if-match"] !== undefined) {
+        const stale = precondition(req, existing, "slotGone")
+        if (stale) return fail(stale)
+      }
+      if (existing.unifi && s.unifiTrouble === "keyRefused") return fail({ status: 422, kind: "validation", reason: "keyRefused", message: "UniFi refused that key." })
+      if (existing.unifi && s.unifiTrouble === "notAnswering") return fail({ status: 503, kind: "unavailable", reason: "notAnswering", message: "UniFi didn't answer. Try again." })
+      if (s.unifiTrouble !== "noKey" && existing.unifi?.routes.length) return fail({ status: 409, kind: "referenced", reason: "routed", message: "UniFi routes still point at this slot." })
       s.deletedAt.set(id, existing.version)
       s.slots.delete(id)
       s.passwords.delete(id)
@@ -3080,7 +3086,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (announce) emit("source", { source: id })
       },
       /** The owner's UniFi routes come to point at a slot's VPN Client. */
-      reference: (id) => { s.referenced.add(id) },
+      reference: (id) => {
+        const slot = s.slots.get(id)
+        s.slots.set(id, { ...slot, unifi: { ...slot.unifi, routes: [{ name: "To EU", kind: "traffic route", enabled: true }] } })
+      },
       /** The update that runs ends: `outcome`, and for failed a `reason`. */
       endUpdate({ outcome, reason = null, message = null }) {
         const { running: { attempt, version }, pressedAt } = s.update

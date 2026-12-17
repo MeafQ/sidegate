@@ -209,8 +209,9 @@ func TestAPassReadsTheRoutesToTheOwnersClients(t *testing.T) {
 	}
 	ours := report.Slots[0].NetworkID
 	for pass, inv := range map[string]Inventory{"reconcile": report.Inventory, "inspect": inspected} {
-		if !inv.Routed(theirs) || inv.Routed(ours) || inv.Routed("gone") {
-			t.Errorf("%s: routed theirs %t, ours %t, gone %t", pass, inv.Routed(theirs), inv.Routed(ours), inv.Routed("gone"))
+		routes := inv.RoutesByClient()
+		if len(routes[theirs]) == 0 || len(routes[ours]) != 0 || len(routes["gone"]) != 0 {
+			t.Errorf("%s: routes by client %v", pass, routes)
 		}
 	}
 }

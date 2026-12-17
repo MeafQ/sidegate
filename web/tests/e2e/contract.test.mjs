@@ -61,7 +61,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
 }
 
 const keyed = (request) => (request.method ?? "GET") !== "GET" && !/^api\/slots\/[^/]+\/(close-flows|dns-probe)$/.test(request.path)
-  && !["api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"].includes(request.path)
+  && !["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -1210,7 +1210,13 @@ contract("a stored group saves selection and filters in one revision, including 
 })
 
 contract("a slot UniFi routes point at can't be deleted", async (step) => {
+  const check = { method: "POST", path: "api/unifi/refresh" }
+  await step({ ...check, csrf: "" }, { status: 403, kind: "csrf" })
+  await step({ method: "DELETE", path: "api/slots/eu", key: "old", headers: { "If-Match": '"2"' } }, { status: 412, kind: "staleRevision" })
   for (const d of Object.values(daemons)) d.reference("eu")
+  await step(check, { status: 200 })
+  const state = await step({ path: "api/state" }, { status: 200, schema: View })
+  for (const answer of Object.values(state)) assert.deepEqual(answer.json.slots.find((s) => s.id === "eu").unifi.routes, [{ name: "To EU", kind: "traffic route", enabled: true }])
   await step({ method: "DELETE", path: "api/slots/eu", key: "ref" }, { status: 409, kind: "referenced" })
   await step({ method: "DELETE", path: "api/slots/eu", key: "ref" }, { status: 409, kind: "referenced" })
 })

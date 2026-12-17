@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -499,7 +500,7 @@ func clientRig(t *testing.T) (*rig, *recordingSyncer, func()) {
 	r.c.wants, r.c.clientReports = wants, out
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go runClients(ctx, s, nil, wants, out, time.After)
+	go runClients(ctx, s, nil, wants, r.c.clientRefresh, out, time.After)
 	<-out // Its first read, before anything was wanted.
 	pass := func() {
 		t.Helper()
@@ -751,6 +752,9 @@ func TestAClientTheOwnerTookOverDeletesOnceItsRoutesAreGone(t *testing.T) {
 	app.clients[0]["wireguard_client_peer_public_key"] = "the owner's"
 	app.mu.Unlock()
 	pass()
+	if routes := r.slotViewOf("eu").Unifi.Routes; len(routes) != 1 || routes[0].Name != "To EU" {
+		t.Fatalf("taken-over client's routes: %+v", routes)
+	}
 	if got := r.slotViewOf("eu").Unifi.Client; got != "deleted" {
 		t.Fatalf("a client the owner took over reads %q", got)
 	}
@@ -1349,5 +1353,111 @@ func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
 	}
 	if n := settledGoroutines(before); n > before {
 		t.Errorf("goroutines grew from %d to %d", before, n)
+	}
+}
+
+func TestDeleteChecksLiveRoutesAndReplaysBeforeChecking(t *testing.T) {
+	h, server := newPageDaemon(t)
+	del := func(key string) answer {
+		return mutate(t, server.URL, http.MethodDelete, "api/slots/eu", key, map[string]string{"If-Match": `"3"`}, "")
+	}
+	set := func(routes []unifi.Route) {
+		h.syncer.mu.Lock()
+		defer h.syncer.mu.Unlock()
+		h.syncer.routes["eu"] = routes
+	}
+	set([]unifi.Route{{Name: "Disabled", Kind: unifi.StaticRoute}})
+	refusal := del("blocked")
+	if refusal.status != 409 || !strings.Contains(refusal.body, "routed") {
+		t.Fatal(refusal)
+	}
+	if routes := h.app.Snapshot().Slots[0].Unifi.Routes; len(routes) != 1 || routes[0].Enabled {
+		t.Fatalf("routes: %+v", routes)
+	}
+	set(nil)
+	h.syncer.mu.Lock()
+	h.syncer.fail = timedOut
+	h.syncer.mu.Unlock()
+	if got := del("blocked"); got != refusal {
+		t.Fatal("refusal not replayed", got)
+	}
+	if got := del("retry"); got.status != 503 || !strings.Contains(got.body, "notAnswering") {
+		t.Fatalf("delete on silence: %+v", got)
+	}
+	h.syncer.mu.Lock()
+	h.syncer.fail = nil
+	h.syncer.mu.Unlock()
+	if got := del("retry"); got.status != 200 {
+		t.Fatal("a stale blocker prevented deletion", got)
+	}
+	if got := del("retry"); got.status != 200 {
+		t.Fatal("delete not replayed", got)
+	}
+}
+
+func TestRefreshCoalescesAndWaitsForPublication(t *testing.T) {
+	s := &recordingSyncer{}
+	p := newPassRig(t, s)
+	// The actor's initial pass has started but hasn't reached the controller.
+	if wait := <-p.pace.armed; wait != clientPassEvery {
+		t.Fatal(wait)
+	}
+	done := make(chan error, 2)
+	go func() { done <- p.c.refreshClients(p.ctx, s) }()
+	if delay := <-p.pace.armed; delay <= 0 || delay > 2*time.Second {
+		t.Fatal(delay)
+	}
+	go func() { done <- p.c.refreshClients(p.ctx, s) }()
+	for len(p.c.clientRefresh) == 0 {
+		select {
+		case err := <-done:
+			t.Fatal(err)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if err := p.c.applyClients(p.ctx, <-p.out); err != nil {
+		t.Fatal(err)
+	}
+	s.failWith(timedOut)
+	p.wake()
+	if delay := <-p.pace.armed; delay != clientRetryAfter {
+		t.Fatal(delay)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("answered before publish: %v", err)
+	default:
+	}
+	if err := p.c.applyClients(p.ctx, <-p.out); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-done; !errors.Is(err, timedOut) {
+			t.Fatalf("first silence swallowed: %v", err)
+		}
+	}
+	if s.asked() != 2 || p.app.Snapshot().UniFiTrouble != nil {
+		t.Fatal("unexpected extra pass or board trouble")
+	}
+}
+
+func TestCheckedDeleteRejectsIdentityChanges(t *testing.T) {
+	r, s, pass := clientRig(t)
+	r.putSlot("eu", poolIntent(t, "EU"))
+	pass()
+	row := r.c.state.slots["eu"]
+	initial := checkedDelete{DeleteSlot: DeleteSlot{ID: "eu", Expected: row.Slot.Version}, kind: domain.IngressVPNClient, bound: row.Slot.Allocation.NetworkID, key: s}
+	for _, change := range []func(*checkedDelete){
+		func(d *checkedDelete) { d.Expected++ },
+		func(d *checkedDelete) { d.kind = domain.IngressGateway },
+		func(d *checkedDelete) { d.bound = "another" },
+		func(d *checkedDelete) { d.key = &recordingSyncer{} },
+	} {
+		cmd := initial
+		change(&cmd)
+		var refusal *CommandError
+		if _, err := r.take(cmd); !errors.As(err, &refusal) || refusal.answer().Status != 412 {
+			t.Fatalf("delete after identity changed: %v", err)
+		}
 	}
 }

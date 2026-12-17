@@ -29,7 +29,8 @@ All paths are under the page's base path, for example `/sidegate/`. For keyed wr
 | `POST api/update` | `{ version, restartsCore }`, CSRF only, sent once | `202` `UpdateView` |
 | `PUT api/unifi/key` | `{ key }`, no precondition | `{}`. `422 keyRefused` or `422 notAnswering`, see "UniFi's key" |
 | `PUT api/slots/{id}` | A create (`If-None-Match: *`) sends `SlotInput`, `{ name, exit, ingress }`. Every slot accepts a leaf Exit or a route. An edit (`If-Match`) sends one `SlotEdit`, see "Timed switches". See "Routes" | `SlotView` |
-| `DELETE api/slots/{id}` | no body | any 2xx. `409 referenced` while UniFi routes point at it, as of the daemon's last read of its VPN Client, which a restart keeps |
+| `DELETE api/slots/{id}` | no body, optional `If-Match` | With a key, checks live UniFi routes before removing a VPN Client slot. `409 routed` includes disabled references. Without a key, deletes locally. |
+| `POST api/unifi/refresh` | no body, CSRF only | `{}` after a new pass publishes. `409 noKey`, `422 keyRefused` or `503 notAnswering` on failure. |
 | `POST api/slots/{id}/dns-probe` | `{}` or no body, CSRF only | `SmartDNSProbeStart` |
 | `GET api/slots/{id}/dns-probe/{nonce}` | Nonce from the start response | `SmartDNSProbeResult`, see “Network routing” |
 | `POST api/slots/{id}/close-flows` | `{}` or `{ "clientIP": "192.168.1.23" }`, CSRF only, sent once | `CloseFlowsView`, see “Close live flows” |
@@ -292,7 +293,7 @@ A slot's `status` is `serving`, `checking`, `failed`, `direct` or `block`. A slo
 
 A `SwitchEvent` names its `owner`: a slot whose default route moved on its own, a rule (`{ kind: "rule", slot, rule }`) that did, or a group, a source or All servers (`{ kind: "builtin", builtin: "all" }`) with every slot that has a route on it in `slots`, once for the whole move. A slot joining a group that other slots use moves under that group with `slots` naming it alone.
 
-`unifi.client` is the slot's VPN Client as UniFi last showed it: `present`, `disabled` by the owner in UniFi, `deleted` from UniFi after it was bound, or `none` yet. Nothing here writes to UniFi's routes.
+`unifi.client` is the slot's VPN Client as UniFi last showed it: `present`, `disabled` by the owner in UniFi, `deleted` from UniFi after it was bound, or `none` yet. `unifi.routes` and each `vpnClients.foreign` row’s `routes` list Policy Table references by bound network ID with `name`, `kind` and `enabled`. A foreign row’s `retained` flag identifies a client kept after slot removal.
 
 `unifiTrouble` in `api/state` is what keeps UniFi from making or changing any VPN Client: `noKey` when the daemon has no API key, `keyRefused` when UniFi refused it on the last pass it answered, `notAnswering` when UniFi's Network Application didn't answer two passes in a row, and null once a pass worked. The first pass UniFi doesn't answer changes nothing here, so what was shown before stays through it. A refused key stays `keyRefused`, and after the daemon's start it stays null. The daemon runs that pass again 5 s later, or sooner when a slot changes what it needs of UniFi or a key is saved. Slots keep serving through each. `unifi.acceptedAt` is when UniFi last answered the key, kept in memory: null from the daemon's start until a pass UniFi answers, which runs a minute after the last.
 

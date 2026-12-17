@@ -72,13 +72,13 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
     case "clientDisabled":
       return <><Toned tone="warn" className="min-w-0 flex-1 truncate">{t("slot.noClient.disabled")}</Toned><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>{t("slots.enable")}</ActionButton></>
     case "clientDeleted": {
-      /* Remove asks nothing: UniFi already took the client and its routes, so nothing is left to lose. */
+      /* Remove asks nothing: The daemon checks for routes even when the client changed owners. */
       const busy = isPending(client.phase) || out !== null
       return (
         <>
           <Fact lines={[{ words: t("slots.deletedInUnifi") }]} className="text-warning min-w-0 flex-1 flex-row items-center gap-1.5"><span className="truncate">{t("slots.deleted")}</span></Fact>
           <ActionButton pending={isPending(client.phase)} disabled={busy} onClick={() => press(actions.recreateClient)}>{t("slots.recreate")}</ActionButton>
-          <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete" })}>{t("commit.remove")}</ActionButton>
+          <ActionButton pending={out === "remove"} disabled={busy} onClick={() => controls.press(actions.deleteSlot(slot.id), undefined, { what: slot.name, way: "delete", precondition: { kind: "replace", revision: slot.version } })}>{t("commit.remove")}</ActionButton>
         </>
       )
     }
