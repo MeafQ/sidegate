@@ -10,10 +10,24 @@ export const presetGroups = [
   { label: "setup", items: presets.filter((item) => item.setup) },
 ] as const
 
-// Sidebar navigation drops the query string. Keep the preset the daemon booted with until a full navigation.
+const STORAGE_KEY = "sidegate:demo-console"
+
+// Sidebar navigation drops the query string. Remember the active preset across both navigation and reloads.
 const requested = new URLSearchParams(window.location.search).get("console")
-export const activePreset = presets.find(({ id }) => id === requested) ?? presets[0]
+const saved = (() => {
+  try {
+    if (requested) {
+      window.sessionStorage.setItem(STORAGE_KEY, requested)
+      return requested
+    }
+    return window.sessionStorage.getItem(STORAGE_KEY)
+  } catch {
+    return requested
+  }
+})()
+export const activePreset = presets.find(({ id }) => id === saved) ?? presets[0]
 
 export function openPreset(id: string) {
+  try { window.sessionStorage.setItem(STORAGE_KEY, id) } catch {}
   window.location.assign(`${BASE}?${new URLSearchParams({ console: id })}`)
 }

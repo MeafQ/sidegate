@@ -1155,7 +1155,7 @@ export const en = {
   "allow.noKey": "Add a UniFi API key in Settings to pick clients by name.",
   "allow.paste": "Paste multiple entries separated by spaces, commas or newlines.",
   "allow.invalid": "Enter a valid IPv4 address or CIDR",
-  "allow.unmasked": "Confirm each CIDR with host bits separately",
+  "allow.unmasked": "Add CIDRs with host bits one at a time",
   "allow.missing": "No allowed clients on {names}",
   "networks.tooMany": "At most {limit} networks",
   "listener.allowTooMany": "At most {limit} allowed clients",

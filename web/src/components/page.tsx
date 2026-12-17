@@ -73,7 +73,7 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
   const known = error instanceof ApiError
   useEffect(() => { if (!known) console.error(error) }, [error, known])
   const words = failedWords(error)
-  const retryable = !(error instanceof ApiError && error.reason !== null && error.status < 500)
+  const retryable = !(error instanceof ApiError && error.reason !== null && error.status < 500 && error.reason !== "catalogueChanged")
   if (place === "empty") {
     return (
       <Empty role="alert" data-read-failed className="flex-none gap-2.5 border-0 px-4 py-6">

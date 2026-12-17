@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
+import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
 import { PlusIcon, XIcon } from "lucide-react"
 import { Tip } from "@/components/card"
 import { PopoverAnchor, PopoverTrigger } from "@/components/ui/popover"
@@ -45,6 +45,8 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
 }) {
   const root = useRef<HTMLDivElement | null>(null)
   const chips = useRef<HTMLDivElement>(null)
+  const emptyId = useId()
+  const emptyDescribed = [field?.["aria-describedby"], field?.id ? emptyId : undefined].filter(Boolean).join(" ") || undefined
   /* Remember whether the popover was already open on pointerdown so clicking empty space closes it cleanly instead of reopening. */
   const openOnDown = useRef(false)
   const inEmptyWell = (target: EventTarget | null) => target instanceof Element && target.closest("[data-chip]") === null
@@ -64,9 +66,9 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
         className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", className)}>
         {children.length === 0 ? (
           <PopoverTrigger asChild>
-            <button type="button" data-part="matches" {...field} aria-disabled={locked || undefined}
+            <button type="button" data-part="matches" {...field} aria-describedby={emptyDescribed} aria-disabled={locked || undefined}
               className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
-              <span className={field ? "min-w-0 wrap-anywhere" : "truncate"}>{empty}</span>
+              <span id={field?.id ? emptyId : undefined} className={field ? "min-w-0 wrap-anywhere" : "truncate"}>{empty}</span>
               {context && <span className="sr-only">{context}</span>}
               <PlusIcon aria-hidden className="size-3.5 shrink-0" />
             </button>

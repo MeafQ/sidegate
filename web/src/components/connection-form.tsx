@@ -307,10 +307,10 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
       }}
       onKeyDownCapture={(e) => {
         if (e.key !== "Enter" || !query || !(e.target instanceof HTMLInputElement) || e.nativeEvent.isComposing) return
-        if (highlighted !== "add" && highlighted !== "" && !duplicate) return
+        if (highlighted !== "add" && highlighted !== "" && cidr === null) return
         e.preventDefault()
         e.stopPropagation()
-        if (!e.repeat && !duplicate) add(cidr ?? search)
+        if (!e.repeat && !duplicate && !full) add(cidr ?? search)
       }}
       failed={<>
         {problem && <FieldError className="px-2.5 pt-1">{problem}</FieldError>}

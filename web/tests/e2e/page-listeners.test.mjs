@@ -734,7 +734,7 @@ describe("a listener on several networks", () => {
       const input = menu.getByPlaceholder("Search clients or enter IPv4/CIDR")
       await pasteAllow(page, "192.168.1.14, 10.0.0.2/24\nbad 192.168.1.14/32")
       assert.equal(await input.inputValue(), "10.0.0.2/24, bad")
-      await menu.getByRole("alert").filter({ hasText: /Confirm each CIDR.*valid IPv4/ }).waitFor()
+      await menu.getByRole("alert").filter({ hasText: /Add CIDRs with host bits.*valid IPv4/ }).waitFor()
       assert.deepEqual(await chips(dialog).allInnerTexts(), ["192.168.1.14"])
       await input.fill("192.168.1.14/32")
       assert.ok(await menu.getByRole("option", { name: "Already allowed" }).isDisabled())

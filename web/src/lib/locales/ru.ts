@@ -1162,7 +1162,7 @@ export const ru = {
   "listener.allowTooMany": "Не больше {limit} разрешённых клиентов",
   "smartDns.allowTooMany": "Разрешённых клиентов на {networks} — не больше {limit}",
   "listener.badTarget": "Укажите имя хоста или одноадресный IPv4-адрес",
-  "listener.directTarget": "Прямой выход блокирует этот адрес.",
+  "listener.directTarget": "Выход «Напрямую» блокирует этот адрес.",
   "allow.fixed": "Клиенты со статическим IP",
   "allow.dynamic": "Клиенты с динамическим IP",
   "allow.setFixed": "Назначьте статический IP в UniFi",
