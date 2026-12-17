@@ -99,7 +99,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
-          <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} description={t("slots.deleteDesc")} />
+          <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} description={t(view.unifiTrouble === null ? "slots.deleteDesc" : "slots.deleteUnsynced")} />
         </span>
       </TileHeader>
       <div className={TILE_BODY}>
@@ -120,7 +120,7 @@ function GatewayDot({ gateway, servers }: { gateway: GatewayOn; servers: Map<Ser
   return <TileDot slot={gateway} servers={servers} />
 }
 
-/** The Gateway services exit's tile, pinned first on the board and apart from the VPN Clients by its hatched band: it takes none of
+/** The Gateway services exit's tile, set apart from the VPN Clients by its hatched band: it takes none of
  * UniFi's spots, so it has no name to change and nothing of UniFi's. Its settings open from its header, and Turn off sits where a
  * client's Delete does. Its Exit is any but Block, for good or for a while, as a tile's is. Its last line is a client's, unless its
  * Exit is offline, when it says the traffic goes out the WAN, never that it is dropped, or unifi-core waits, with the press that

@@ -33,7 +33,7 @@ import { t } from "@/lib/i18n"
 import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefault, profileRules, refKey } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
-import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, isGateway, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
+import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, isGateway, mayBeServing, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
 import type { Form, Refusal } from "@/lib/write"
@@ -172,9 +172,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
    * beside the page still tells them all, so a route with one shows before it is opened. */
   const troubles = stored ? routeTroubles(stored, view).filter((t) => t.kind !== "lists") : []
   const troubleTone = troubles.some((t) => t.tone === "bad") ? "bad" : "warn"
-  const present = stored ? view.slots.filter((s) => !isGateway(s) && s.exit.kind === "route" && s.exit.route === stored.id && (s.unifi === undefined || s.unifi.client === "present")) : []
-  /* A rule's live state is the first client UniFi has on the route, while the draft holds the rule as stored. */
-  const live = present[0] ?? null
+  const interrupted = stored ? view.slots.filter((s) => !isGateway(s) && s.exit.kind === "route" && s.exit.route === stored.id && mayBeServing(s)) : []
+  /* Warn about unread clients too, but show live rule details only for a confirmed connection. */
+  const live = interrupted.find((s) => s.unifi === undefined || s.unifi.client === "present") ?? null
   const factsOf = useRouteFacts(view, servers, list)
   /* An owner is empty by its members, whatever its troubles say: a full pool whose servers all failed is Offline, not empty. */
   const emptyOwner = (exit: Exit) => ownerOf(exit, view)?.view.resolved.length === 0
@@ -475,7 +475,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 {barRefusal !== null && <FieldError>{barRefusal}</FieldError>}
                 {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
                 {isNew && rules.length === 0 ? <ToneNote tone="warn">{t("route.addOneToCreate")}</ToneNote>
-                  : present.length > 0 && !isNew && missing === null ? <Quiet>{t("route.savingReconnects", { clients: listed(present.map((s) => s.name)) })}</Quiet>
+                  : interrupted.length > 0 && !isNew && missing === null ? <Quiet>{t("route.savingReconnects", { clients: listed(interrupted.map((s) => s.name)) })}</Quiet>
                   : !isNew ? <Quiet>{t("group.unsavedChanges")}</Quiet> : null}
               </>
             )}

@@ -5,7 +5,7 @@ import { allowBox } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
-  servePage, addConnection, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
+  servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
   newSlot, open, opened, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
   toneOf, until,
 } from "./page-harness.mjs"
@@ -1520,18 +1520,19 @@ describe("Dashboard", () => {
 
   const stepsOf = async (empty) => (await empty.getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())
 
-  test("a ready but empty Dashboard keeps the two completed setup steps until a first connection", async () => {
+  test("a ready but empty Dashboard keeps the completed source step until a first connection", async () => {
     daemon.set({ slots: new Map(), vpnClients: clients() })
     const { page, close } = await open("")
     try {
-      await page.getByText("VPN Client setup", { exact: true }).waitFor()
-      assert.equal(await page.locator("[data-slot=empty] [data-done]").count(), 2)
+      await page.getByText("Get started", { exact: true }).waitFor()
+      assert.equal(await page.locator("[data-slot=empty] [data-done]").count(), 1)
       await chooseConnection(page, /VPN Client/)
       await newSlot(page).waitFor()
       assert.equal(await page.locator("[data-slot=empty]").count(), 1, "setup stays behind the dialog")
       await createSlot(page).click()
       await tile(page, "Client 1").waitFor()
       assert.equal(await page.locator("[data-slot=empty]").count(), 0)
+      await until(() => addConnection(page).evaluate((el) => el === document.activeElement), "focus follows Add to the toolbar")
     } finally {
       await close()
     }
@@ -1552,78 +1553,119 @@ describe("Dashboard", () => {
     }
   })
 
-  test("a fresh gateway can create a LAN proxy before VPN Client setup", async () => {
+  test("a fresh gateway can create a LAN proxy without a source or key", async () => {
     daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), unifiTrouble: "noKey" })
     const { page, close } = await open("")
     try {
-      await page.getByText("VPN Client setup", { exact: true }).waitFor()
+      await page.getByText("Get started", { exact: true }).waitFor()
       await chooseConnection(page, /Proxy/)
       const dialog = page.getByRole("dialog", { name: "New proxy" })
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await dialog.waitFor({ state: "detached" })
       await board(page).getByText(/:1080/).waitFor()
       assert.equal(creates().length, 1)
-      assert.equal(await page.getByText("VPN Client setup", { exact: true }).count(), 0)
+      assert.equal(await page.getByText("Get started", { exact: true }).count(), 0)
     } finally {
       await close()
     }
   })
 
-  test("17. with nothing set up and UniFi connected, the Dashboard is VPN Client setup: UniFi connected ticked, then Add source", async () => {
-    daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), vpnClients: clients() })
-    const { page, close } = await open("")
-    try {
-      const empty = page.locator("[data-slot=empty]")
-      await empty.getByText("VPN Client setup", { exact: true }).waitFor()
-      assert.deepEqual(await stepsOf(empty), [
-        "UniFi connected",
-        "2 Add a server source Paste a subscription URL or server links Add source",
-        "3 Create a VPN Client Then route devices in UniFi's Policy Table",
-      ])
-      assert.equal(await empty.getByRole("listitem").first().getByRole("img", { name: "Done" }).count(), 1, "the done step is ticked")
-      assert.ok((await empty.boundingBox()).height < 320, "compact, not a full-height panel")
-      await empty.getByRole("button", { name: "Add source" }).click()
-      await page.getByRole("dialog", { name: "Add source" }).getByLabel("Source", { exact: true }).waitFor()
-    } finally {
-      await close()
-    }
-  })
-
-  test("17. VPN Client setup stays until UniFi has a key and there is a source, each done step ticked, the rest each with its control; a key refused names itself with Settings", async () => {
+  test("Get started keeps Add source on the Dashboard and hands focus to the one Add connection button", async () => {
     daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), unifiTrouble: "noKey" })
     const { page, close } = await open("")
     try {
       const empty = page.locator("[data-slot=empty]")
-      await empty.getByText("VPN Client setup", { exact: true }).waitFor()
+      await empty.getByText("Get started", { exact: true }).waitFor()
       assert.deepEqual(await stepsOf(empty), [
-        "1 Add your UniFi API key UniFi → Settings → Control Plane → Integrations Add API key",
-        "2 Add a server source Paste a subscription URL or server links Add source",
-        "3 Create a VPN Client Then route devices in UniFi's Policy Table",
+        "1 Add a server source Paste a subscription URL or server links Add source",
+        "2 Add a connection Network, VPN Client, Proxy, Port forward or UniFi OS Add connection",
       ])
-      assert.deepEqual(await empty.getByRole("listitem").getByRole("link").allInnerTexts(), ["Add API key"], "the first step's control")
-      assert.deepEqual(await empty.getByRole("listitem").getByRole("button").allInnerTexts(), ["Add source"], "the second's")
-      await empty.getByRole("button", { name: "Add source" }).click()
+      assert.ok((await empty.boundingBox()).height < 320)
+      assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0)
+      assert.equal(await page.locator("[data-slot=add-connection]").count(), 1)
+      const source = empty.getByRole("button", { name: "Add source" })
+      const connection = addConnection(empty)
+      assert.equal(await source.getAttribute("data-variant"), "default")
+      assert.equal(await connection.getAttribute("data-variant"), "outline")
+      await source.click()
       const dialog = page.getByRole("dialog", { name: "Add source" })
-      await dialog.getByLabel("Source", { exact: true }).waitFor()
-      await page.keyboard.press("Escape")
+      await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
+      await dialog.getByRole("button", { name: "Add", exact: true }).click()
       await dialog.waitFor({ state: "detached" })
-      await empty.getByRole("link", { name: "Add API key" }).click()
-      await page.waitForURL(/\/settings#unifi$/)
-      await page.getByLabel("API key", { exact: true }).waitFor()
+      await until(() => connection.evaluate((el) => el === document.activeElement), "step 2 has focus")
+      assert.equal(page.url(), daemon.url)
+      assert.equal(await connection.getAttribute("data-variant"), "default")
+      assert.equal(await empty.getByRole("img", { name: "Done" }).count(), 1)
+      assert.equal((await stepsOf(empty))[0], "Source added")
+      await chooseConnection(page, /^Network$/)
+      const network = page.getByRole("dialog", { name: "New network" })
+      await network.getByText("Choose an exit to route traffic. Direct keeps traffic on UniFi.").waitFor()
+      await page.keyboard.press("Escape")
+      await until(() => connection.evaluate((el) => el === document.activeElement), "the form returns focus to step 2")
+    } finally { await close() }
+  })
 
-      daemon.reset()
-      daemon.set({ slots: new Map(), unifiTrouble: "noKey" })
-      await page.goto(daemon.url)
-      await empty.getByText("VPN Client setup", { exact: true }).waitFor()
-      assert.deepEqual((await stepsOf(empty)).slice(0, 2), ["1 Add your UniFi API key UniFi → Settings → Control Plane → Integrations Add API key", "Source added"], "a source alone keeps it")
+  test("Add → Source from the sidebar still opens the source over an empty Dashboard", async () => {
+    daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), vpnClients: clients() })
+    const { page, close } = await open("")
+    try {
+      await page.getByText("Get started", { exact: true }).waitFor()
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      await dialog.getByLabel("Source", { exact: true }).fill("https://sub.example.com/api/sub/abc")
+      await dialog.getByRole("button", { name: "Add", exact: true }).click()
+      await page.waitForURL(/\/sources\/[^/]+$/)
+    } finally { await close() }
+  })
 
-      daemon.set({ sources: new Map(), unifiTrouble: "keyRefused" })
-      await page.goto(daemon.url)
-      await empty.getByText("VPN Client setup", { exact: true }).waitFor()
-      assert.equal((await stepsOf(empty))[0], "1 UniFi: Key refused UniFi → Settings → Control Plane → Integrations Settings")
-    } finally {
-      await close()
-    }
+  for (const locale of ["en-US", "ru-RU"]) {
+    test(`Add connection at 360 and 390 px in ${locale} keeps all five hints and describes the key action`, async () => {
+      daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), unifiTrouble: "noKey" })
+      const { page, close } = await open("", { locale, touch: true, width: 360, height: 740 })
+      try {
+        const ru = locale === "ru-RU"
+        const button = page.locator("[data-slot=empty] [data-slot=add-connection]")
+        const menu = page.getByRole("menu")
+        for (const width of [360, 390]) {
+          await page.setViewportSize({ width, height: 740 })
+          assert.equal(await button.innerText(), ru ? "Добавить подключение" : "Add connection")
+          await button.tap()
+          await menu.waitFor()
+          const rows = await menu.evaluate(async (el) => {
+            await document.fonts.ready
+            await Promise.all(el.getAnimations().map((a) => a.finished))
+            return [...el.querySelectorAll("[role=menuitem], [role=separator]")].map((row) => {
+              if (!row.dataset.add) return null
+              const [hint, status] = row.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id))
+              const box = row.getBoundingClientRect()
+              return {
+                kind: row.dataset.add, name: row.getAttribute("aria-label"), hint: hint.innerText, status: status?.innerText,
+                fits: box.left >= 0 && box.right <= innerWidth && row.scrollWidth <= row.clientWidth && hint.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(hint).lineHeight)),
+              }
+            })
+          })
+          assert.deepEqual(rows.map((row) => row?.kind ?? null), ["smartDns", "client", null, "proxy", "forward", null, "gateway"])
+          assert.ok(rows.every((row) => !row || (row.name && row.hint && row.fits)), JSON.stringify(rows))
+          assert.equal(rows[1].name, ru ? "VPN-клиент" : "VPN Client")
+          assert.equal(rows[1].status, ru ? "Добавить API-ключ" : "Add API key")
+          await page.keyboard.press("Escape")
+          await menu.waitFor({ state: "detached" })
+        }
+      } finally { await close() }
+    })
+  }
+
+  test("a saved unread client shows its serving exit and qualifies removal from UniFi", async () => {
+    withUnifi("eu", { known: false, client: "none" })
+    daemon.set({ unifiTrouble: "noKey" })
+    const { page, close } = await open("")
+    try {
+      const eu = tile(page, "EU")
+      await eu.getByText("Amsterdam").waitFor()
+      await dot(eu, "Serving").waitFor()
+      await eu.getByRole("button", { name: "Delete EU" }).click()
+      await asking(page).getByText(/may remain in UniFi until sync resumes/).waitFor()
+    } finally { await close() }
   })
 
   test("17. a board with no source and no client of ours still shows the VPN Clients UniFi manages", async () => {
@@ -1631,7 +1673,7 @@ describe("Dashboard", () => {
     const { page, close } = await open("")
     try {
       await board(page).getByRole("group", { name: "Office WireGuard", exact: true }).waitFor()
-      assert.equal(await page.getByText("VPN Client setup", { exact: true }).count(), 0)
+      assert.equal(await page.getByText("Get started", { exact: true }).count(), 0)
     } finally {
       await close()
     }
@@ -1756,7 +1798,7 @@ describe("Dashboard", () => {
   const slotCreates = () => daemon.log().filter((r) => r.method === "PUT" && r.path.startsWith(BASE + "api/slots/"))
 
   for (const width of [1280, 390]) {
-    test(`20. at ${width}, a missing or refused key is a mark beside the globe in red, whose card is one line, "UniFi", the trouble and Settings on it, opening Settings at UniFi; only the affected kind is unavailable in Add`, async () => {
+    test(`20. at ${width}, a missing key with clients is amber and a refused key red, whose card is one line, "UniFi", the trouble and Settings on it, opening Settings at UniFi; only the affected kind is unavailable in Add`, async () => {
       const { page, close } = await open("", { width })
       try {
         const header = page.locator("header")
@@ -1769,10 +1811,11 @@ describe("Dashboard", () => {
           const mark = header.getByRole("button", { name: `UniFi: ${words}`, exact: true })
           await mark.waitFor()
           assert.equal((await mark.innerText()).trim(), width >= 640 ? `UniFi: ${words}` : "", `${trouble}: the trouble in words beside the router from 640px, a mark with none under it`)
-          assert.match(await mark.locator("svg").first().getAttribute("class"), /text-destructive/, `${trouble}: in red`)
+          const colour = trouble === "noKey" ? /text-warning/ : /text-destructive/
+          assert.match(await mark.locator("svg").first().getAttribute("class"), colour)
           const cue = mark.locator("[data-slot=unifi-cue]")
           assert.equal(await cue.isVisible(), width < 640, `${trouble}: its corner cue where its words hide`)
-          assert.match(await cue.locator("svg").getAttribute("class"), /lucide-x .*text-destructive/, `${trouble}: a red cross`)
+          assert.match(await cue.locator("svg").getAttribute("class"), trouble === "noKey" ? /lucide-minus .*text-warning/ : /lucide-x .*text-destructive/)
           await addConnection(page).click()
           if (trouble === "noKey") await connectionKind(page, /VPN Client/).getByText("Add API key").waitFor()
           else {
@@ -1789,7 +1832,7 @@ describe("Dashboard", () => {
           assert.equal(slotCreates().length, 0, `${trouble}: no slot was created`)
           await card(page).getByRole("link", { name: "Settings" }).click()
           await page.waitForURL(/\/settings#unifi$/)
-          await page.locator("#unifi").getByText(words, { exact: true }).waitFor()
+          assert.match(await page.locator("#unifi").getByText(words, { exact: true }).getAttribute("class"), colour)
           assert.equal(await card(page).count(), 0, `${trouble}: the card went with the link`)
         }
         daemon.set({ unifiTrouble: null, vpnClients: clients() })
@@ -2551,10 +2594,10 @@ describe("a routed tile's routes on the board", () => {
       try {
         if (id === "fresh-setup") {
           const empty = page.locator("[data-slot=empty]")
-          await empty.getByText("VPN Client setup", { exact: true }).waitFor()
-          assert.equal(await empty.getByRole("listitem").count(), 3)
+          await empty.getByText("Get started", { exact: true }).waitFor()
+          assert.equal(await empty.getByRole("listitem").count(), 2)
           assert.equal(await empty.locator("[data-done]").count(), 0)
-          await empty.getByRole("link", { name: "Add API key" }).waitFor()
+          await addConnection(empty).waitFor()
           await empty.getByRole("button", { name: "Add source" }).waitFor()
           assert.equal(daemon.gateway().row, null)
           for (const rows of [daemon.sources(), daemon.catalogue(), daemon.groups(), daemon.routes(), daemon.lists(), daemon.slots()]) assert.deepEqual(rows, [])
@@ -2565,6 +2608,8 @@ describe("a routed tile's routes on the board", () => {
           assert.equal(await tile(page, "Office WireGuard").count(), id === "linux-68" ? 1 : 0)
         }
         if (id === "no-api-key") {
+          assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0)
+          assert.equal(await board(page).locator("[data-slot=category-panel]").first().getAttribute("data-kind"), "smartDns")
           assert.equal(await page.locator("[data-ingress=vpnClient]").count(), 0)
           await tile(page, "NAS SSH").waitFor()
           await tile(page, "Home LAN").locator("[data-slot=smartdns-settings]").click()

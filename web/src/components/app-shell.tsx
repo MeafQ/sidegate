@@ -30,7 +30,7 @@ import { clock } from "@/lib/format"
 import { LOCALES, t, type Locale } from "@/lib/i18n"
 import { useLiveUpdates, useOffered, useView, type LiveUpdates } from "@/lib/queries"
 import type { UnifiTrouble } from "@/lib/schema"
-import { UNIFI_TROUBLES, type Tone } from "@/lib/troubles"
+import { UNIFI_TROUBLES, unifiStanding, type Tone, type UnifiStanding } from "@/lib/troubles"
 import { useLocale } from "@/lib/use-locale"
 import { RecordingProvider } from "@/lib/use-recording"
 import { useUpdateWatch } from "@/lib/use-update"
@@ -166,13 +166,14 @@ const UNIFI_SAID: Record<UnifiTrouble, string> = {
   get notAnswering() { return t("shell.unifiSaid.notAnswering") },
 }
 
-/** Nothing while UniFi can make VPN Clients. In trouble, a router in the trouble's colour, whose card is UniFi's, and from 640px the
+/** In trouble, a router in the trouble's colour, whose card is UniFi's, and from 640px the
  * trouble in words beside it; narrower, where its words hide, its corner cue says its tone by its shape, as the WAN's does. */
-function UnifiMark({ trouble, answered, stale = false }: { trouble: UnifiTrouble | null; answered: string | null; stale?: boolean }) {
-  if (trouble === null) return null
+function UnifiMark({ standing, stale = false }: { standing: UnifiStanding; stale?: boolean }) {
+  if (standing.kind !== "trouble") return null
+  const { trouble, lastWorked } = standing
   const { tone, words } = UNIFI_TROUBLES[trouble]
   return (
-    <UnifiCard trouble={trouble} answered={answered} label={t("shell.unifiLabel", { words })} className={cn(TOP_MARK, "transition-opacity sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
+    <UnifiCard trouble={trouble} answered={lastWorked} label={t("shell.unifiLabel", { words })} className={cn(TOP_MARK, "transition-opacity sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
       <span className="relative inline-flex">
         <RouterIcon aria-hidden className={TONE_TEXT[tone]} />
         <CornerCue tone={tone} slot="unifi-cue" className="sm:hidden" />
@@ -237,9 +238,12 @@ function ModeToggle() {
   )
 }
 
-type Shell = { add: () => void; newGroup: ReturnType<typeof useGroupAdding> }
+type Shell = { add: ReturnType<typeof useSourceAdding>["open"]; newGroup: ReturnType<typeof useGroupAdding> }
 /** Opens the Add dialog, which the shell owns so the list and any page can start one. */
-export const useAdd = () => useOutletContext<Shell>().add
+export function useAdd(onAdded?: () => void) {
+  const open = useOutletContext<Shell>().add
+  return () => open(onAdded)
+}
 /** Makes a group through the shell's one maker, for Save as group. */
 export const useNewGroup = () => useOutletContext<Shell>().newGroup
 
@@ -366,7 +370,7 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
   const lists = useListsTrouble()
   const board = useBoardTrouble()
   const worst = worstOf(standings, [...lists, ...board])
-  const nav = <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={adding.open} /></div>
+  const nav = <div className={cn("h-full transition-opacity", stale && STALE)}><Nav onAdd={() => adding.open()} /></div>
 
   return (
     <RecordingProvider>
@@ -415,7 +419,7 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
           </Button>
           <h1 className="max-w-lg truncate text-base font-semibold outline-none">{title}</h1>
           <span className="ml-auto flex items-center gap-2">
-            {view.data && <UnifiMark trouble={view.data.unifiTrouble} answered={view.data.unifi.acceptedAt} stale={stale} />}
+            {view.data && <UnifiMark standing={unifiStanding(view.data)} stale={stale} />}
             {view.data && <WanStatus wan={view.data.wan} stale={stale} />}
             <LanguageMenu />
             <ModeToggle />

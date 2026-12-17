@@ -94,7 +94,7 @@ describe("Network routing", () => {
       const menu = page.getByRole("menu")
       assert.deepEqual(await menu.locator("[data-add]").evaluateAll((els) => els.map((el) => el.getAttribute("data-add"))), ["smartDns", "client", "proxy", "forward", "gateway"])
       assert.equal(await menu.getByText("LAN", { exact: true }).count(), 0, "no LAN category heading")
-      assert.equal(await words(connectionKind(page, "Network")), "Network", "no count before any Network exists")
+      assert.equal(await words(connectionKind(page, "Network")), "Network Route networks or devices, no UniFi setup", "no count before any Network exists")
       await connectionKind(page, "Network").click()
       const dialog = newDialog(page)
       await dialog.waitFor()
@@ -138,7 +138,7 @@ describe("Network routing", () => {
       assert.equal(await made.locator("[data-slot=smartdns-warning]").count(), 0)
       /* Once one Network exists, Add lists its count in VPN Client style, and Settings formats /32 bare with no header subtitle. */
       await addConnection(page).click()
-      assert.equal(await words(connectionKind(page, "Network")), "Network 1 of 3")
+      assert.equal(await words(connectionKind(page, "Network")), "Network 1 of 3 Route networks or devices, no UniFi setup")
       await page.keyboard.press("Escape")
       const settings = await settingsOf(page, "Guests")
       assert.equal(await chips(settings).innerText(), "10.0.10.7")

@@ -32,7 +32,8 @@ test("whole categories share rows, preferring the gateway beside VPN clients whe
   assert.deepEqual(rows(1, 1, 2, 2, 1), [["gateway"], ["vpnClient"], ["proxy"], ["forward"]])
   assert.deepEqual(rows(3, 0, 0, 2, 1), [["proxy", "forward"]])
   assert.deepEqual(rows(4, 0, 0, 0, 0), [])
-  assert.deepEqual(rows(3, 1, 1, 1, 1, 1), [["gateway", "vpnClient"], ["smartDns", "proxy", "forward"]])
+  assert.deepEqual(rows(3, 1, 1, 1, 1, 1), [["smartDns", "proxy", "forward"], ["gateway", "vpnClient"]])
+  assert.deepEqual(rows(1, 1, 1, 1, 1, 1), [["smartDns"], ["gateway"], ["vpnClient"], ["proxy"], ["forward"]])
   assert.deepEqual(rows(3, 0, 2, 0, 0, 2), [["smartDns"], ["vpnClient"]])
   assert.deepEqual(rows(2, 0, 2, 1, 0, 1), [["smartDns", "proxy"], ["vpnClient"]])
   assert.deepEqual(rows(1, 0, 0, 0, 0, 2), [["smartDns"]])
@@ -165,7 +166,13 @@ describe("slotLine", () => {
     assert.equal(kind(unifi({ trouble: "nameTaken" })), "clientTrouble")
     assert.equal(kind(unifi({ client: "none" })), "creatingClient")
     assert.equal(kind(unifi({ client: "none" }), { unifiTrouble: "noKey" }), "noClient", "UniFi can make none")
-    assert.equal(kind(unifi({ client: "none", known: false })), "noClient")
+  })
+  test("an unread VPN Client keeps its server line and dot, with or without a key", () => {
+    const unread = unifi({ client: "none", known: false })
+    for (const unifiTrouble of [null, "noKey"] as const) {
+      assert.deepEqual(slotLine(unread, { ...facts, unifiTrouble }), slotLine(SLOT, facts))
+    }
+    assert.deepEqual(slotDot(unread, servers), slotDot(SLOT, servers))
   })
   test("then the daemon's move, its checks and its failure, a failed slot whose Exit has no servers in the list's words", () => {
     assert.equal(kind({ ...SLOT, pending: true }), "switching")

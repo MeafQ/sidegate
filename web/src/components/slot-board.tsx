@@ -1,5 +1,5 @@
 /* Connections are grouped by type. Creation always opens over the board so the tiles stay in place. */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { Link, useLocation } from "react-router"
 import { ChevronsUpDownIcon, FileQuestionIcon, PlusIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -102,7 +102,9 @@ function useBoardGrid(visible: boolean) {
   return { grid, columns }
 }
 
-export function Board({ data, children }: { data: View; children: ReactNode }) {
+export function Board({ data, onboarding: Onboarding }: {
+  data: View; onboarding?: ComponentType<{ sourced: boolean; focusAdd: () => void; children: ReactNode }>
+}) {
   const list = useRead(serversRead)
   const recovered = useRecovered(list.state, ({ parent }) => firstControl(parent?.querySelector("[data-slot='connections']")))
   const servers = useServerIndex()
@@ -122,7 +124,7 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
   const dns = opening?.slot ? smartDns.find((s) => s.id === opening.slot?.id) ?? null : null
   if (opening?.slot && listener === null && dns === null) setOpening(null)
   const add = useRef<HTMLButtonElement>(null)
-  const { grid, columns } = useBoardGrid(!children)
+  const { grid, columns } = useBoardGrid(!Onboarding)
   const lan = {
     proxy: listeners.filter((slot) => slot.ingress.kind === "proxy"),
     forward: listeners.filter((slot) => slot.ingress.kind === "forward"),
@@ -134,22 +136,31 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
     if (wasOpen.current && !opening && focusLost()) add.current?.focus({ preventScroll: true })
     wasOpen.current = opening !== null
   }, [opening])
-  /* A phone may have a long list between the form and the new tile. Reveal it once the form has given back focus.
-   * Leave the keys on Add when the tile already fits, and never interrupt another edit. */
+  /* The write can land before the board renders the new view. Wait for its tile, then reveal it only
+   * if it falls below the fold. The first connection also moves Add from onboarding to the toolbar. */
   const seen = useRef(creates)
+  const awaitingTile = useRef<string | null>(null)
   useEffect(() => {
     const landed = creates.find((create, i) => create.landings !== seen.current[i]?.landings)
     seen.current = creates
-    if (!landed) return
-    const created = data.slots.find((slot) => slot.id === landed.made)
+    if (landed) awaitingTile.current = landed.made
+    if (!awaitingTile.current) return
+    const created = data.slots.find((slot) => slot.id === awaitingTile.current)
     if (!created) return
+    awaitingTile.current = null
     requestAnimationFrame(() => {
       if (!add.current || (document.activeElement !== add.current && !focusLost())) return
       const tile = grid.current?.querySelector<HTMLElement>(`[data-tile="${CSS.escape(created.id)}"]`)
       const bounds = tile?.getBoundingClientRect()
       if (bounds && bounds.bottom > window.innerHeight) showTile(created.id)
+      else if (focusLost()) add.current.focus({ preventScroll: true })
     })
   })
+  const sourced = data.sources.length > 0
+  const button = (
+    <AddConnection ref={add} view={data} creating={creates.some((create) => isPending(create.phase))} onDialog={(kind) => setOpening({ kind, slot: null })}
+      onboarding={!!Onboarding} variant={Onboarding && !sourced ? "outline" : "default"} />
+  )
   const dialog = { view: data, servers, list, onClose: () => setOpening(null) }
   /* A link that names a client, as a pool's Used by does, brings its tile into view once the page has opened at its top. */
   const reveal = state?.revealSlot
@@ -163,10 +174,10 @@ export function Board({ data, children }: { data: View; children: ReactNode }) {
       {offline.length + unsupported.length > 0 && <OfflineSummary offline={offline} unsupported={unsupported} onShow={showTile} />}
       {list.state === "failed" && <div className="contents" {...recovered}><ReadFailed {...list} /></div>}
       <div className="flex flex-col gap-2">
-        <Actions>
-          <AddConnection ref={add} view={data} creating={creates.some((create) => isPending(create.phase))} onDialog={(kind) => setOpening({ kind, slot: null })} />
-        </Actions>
-        {children || (
+        {Onboarding
+          ? <Onboarding sourced={sourced} focusAdd={() => add.current?.focus()}>{button}</Onboarding>
+          : <Actions>{button}</Actions>}
+        {!Onboarding && (
           <section ref={grid} data-slot="connections" className={BOARD_GRID} aria-label={t("connections.title")}>
             <div className="col-span-full flex flex-col gap-3">
               {boardRows(columns, counts).map((row) => {
@@ -256,7 +267,7 @@ export function BoardWaiting() {
                 <Skeleton className="h-2 w-1/3 rounded-full" />
                 <ChevronsUpDownIcon className="text-muted-foreground" />
               </span>
-              <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5"><Pending words={t("slots.loadingClients")} /></div>
+              <div data-slot="slot-line" className="flex min-h-7 items-center gap-1.5"><Pending words={t("slots.loadingConnections")} /></div>
             </div>
           </Card>
         ))}

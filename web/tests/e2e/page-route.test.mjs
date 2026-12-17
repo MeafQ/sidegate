@@ -383,6 +383,25 @@ describe("A rule's match popover", () => {
 })
 
 describe("Saving a route", () => {
+  test("route edits and deletion fixes warn about unread VPN Clients and skip disabled ones", async () => {
+    const lib = homeLibrary()
+    const client = (id, name, known) => {
+      const slot = slotView(id, 1, { name, exit: { kind: "route", route: "home" } }, lib.routes)
+      return [id, { ...slot, unifi: { ...slot.unifi, known, client: known ? "disabled" : "none" } }]
+    }
+    daemon.set({ ...lib, slots: new Map([client("tv", "Apple TV", false), client("pc", "Desktop", true)]) })
+    const { page, close } = await open("routes/home")
+    try {
+      await card(page, 5).getByRole("button", { name: "Remove rule 5" }).click()
+      await page.getByText("Saving may reconnect Apple TV", { exact: true }).waitFor()
+      await page.getByRole("button", { name: "Discard", exact: true }).click()
+      await page.goto(daemon.url + "rulesets")
+      await page.getByRole("button", { name: "Delete Work tools" }).click()
+      const impact = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
+      assert.match(await impact.innerText(), /Each change saves immediately and interrupts Apple TV\./)
+    } finally { await close() }
+  })
+
   test("a reorder, an Exit and an entry are one draft, sent as one PUT of the whole route over its revision", async () => {
     seed()
     const { page, close } = await open("routes/home")

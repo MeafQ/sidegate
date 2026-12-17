@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
-import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SourceView } from "./schema.ts"
+import type { AnalyticsBucket, LineageId, Quota, RefreshEvent, ServerView, SlotView, SourceView } from "./schema.ts"
 import { announcementOf, CLIENT_TROUBLES, dotWords, dropRate, groupState, isTransientRefresh, nameInUse, requiredWords, sidebarTroubles, isExpired, lastWorked, refusalWords, routeRefusalWords, standingOf, unifiStanding, weekFailoverTrouble, weekLayout, weekOf, weekRead, weekSpoken, workedMark, type Week } from "./troubles.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -462,11 +462,18 @@ describe("a dot's words", () => {
 })
 
 describe("UniFi's standing", () => {
-  test("is its trouble, with when the key last worked, before whether the key was answered", () => {
+  test("only a saved VPN Client makes a missing key a warning", () => {
+    const noKey = { unifiTrouble: "noKey", unifi: { acceptedAt: null } } as const
+    const slot = sample<SlotView>("SlotView.serving")
+    assert.deepEqual(unifiStanding({ ...noKey, slots: [] }), { kind: "optional" })
+    assert.deepEqual(unifiStanding({ ...noKey, slots: [slot] }), { kind: "trouble", trouble: "noKey", lastWorked: null })
+  })
+  test("a configured key's trouble takes precedence over its last answer, even without VPN Clients", () => {
     const at = "2026-11-21T10:00:00Z"
-    assert.deepEqual(unifiStanding({ unifiTrouble: "notAnswering", unifi: { acceptedAt: at } }), { kind: "trouble", trouble: "notAnswering", lastWorked: at })
-    assert.deepEqual(unifiStanding({ unifiTrouble: null, unifi: { acceptedAt: at } }), { kind: "answered", at })
-    assert.deepEqual(unifiStanding({ unifiTrouble: null, unifi: { acceptedAt: null } }), { kind: "unanswered" })
+    assert.deepEqual(unifiStanding({ slots: [], unifiTrouble: "keyRefused", unifi: { acceptedAt: at } }), { kind: "trouble", trouble: "keyRefused", lastWorked: at })
+    assert.deepEqual(unifiStanding({ slots: [], unifiTrouble: "notAnswering", unifi: { acceptedAt: at } }), { kind: "trouble", trouble: "notAnswering", lastWorked: at })
+    assert.deepEqual(unifiStanding({ slots: [], unifiTrouble: null, unifi: { acceptedAt: at } }), { kind: "answered", at })
+    assert.deepEqual(unifiStanding({ slots: [], unifiTrouble: null, unifi: { acceptedAt: null } }), { kind: "unanswered" })
   })
 })
 

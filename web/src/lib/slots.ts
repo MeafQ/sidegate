@@ -3,7 +3,7 @@ import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
 import { ListenerFault, MAX_LISTENERS, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UniFiClient, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
-import { WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
+import { isVpnClient, WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
 import type { Conflicted, ReadData } from "./write.ts"
 
 /** The address of a new route before its Create: apart from every stored one's, which can be at any id, "new" too. */
@@ -47,8 +47,6 @@ export const GATEWAY_ID = "gateway" as SlotId
 
 /** A slot whose traffic comes in through `kind`. */
 type Through<K extends Ingress["kind"]> = SlotView & { readonly ingress: Extract<Ingress, { kind: K }> }
-/** A slot that is a VPN Client in UniFi. */
-export const isVpnClient = (slot: SlotView): slot is Through<"vpnClient"> => slot.ingress.kind === "vpnClient"
 /** The Gateway services exit's slot. */
 export const isGateway = (slot: SlotView): slot is Through<"gateway"> => slot.ingress.kind === "gateway"
 /** A slot whose traffic comes in on a LAN listener: a proxy or a forward. */
@@ -442,7 +440,7 @@ export type Box =
 export type Board = { boxes: Box[]; free: number; used: number; overflow: number }
 
 type Category = Ingress["kind"]
-const categories: Category[] = ["gateway", "smartDns", "vpnClient", "proxy", "forward"]
+const categories: Category[] = ["smartDns", "gateway", "vpnClient", "proxy", "forward"]
 
 /** The categories a tie would rather keep on one row, the most wanted first: any pair of a line will do. */
 const NEIGHBOURS: readonly (readonly [Category, Category])[][] = [[["gateway", "vpnClient"]], [["proxy", "forward"]], [["smartDns", "proxy"], ["smartDns", "forward"]]]
@@ -551,6 +549,9 @@ export const failedReason = (route: Pick<Route, "downReason">): string => (route
 /** A slot's default route's status, as its dot begins. */
 export const dotWords = (slot: Pick<SlotView, "status">): string => STATUS_WORDS[slot.status]
 
+/** Before UniFi's first read the daemon may still be serving a saved client. */
+export const mayBeServing = ({ unifi }: SlotView) => !unifi?.known || unifi.client === "present"
+
 /** What a slot's dot is drawn from: faint, saying the client's state, while UniFi has no client of it present; the worst server its routes serve on, so the box
  * and the server's row never disagree, or amber where a rule is down while the rest carries; else a status's colour. */
 type SlotDotFill = { kind: "noClient" } | { kind: "rated"; rating: Rating } | { kind: "status"; status: SlotView["status"] }
@@ -572,7 +573,7 @@ export const toneDot = (tone: Tone, words: string): SlotDotLook => ({ fill: tone
 
 export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, connecting = false): SlotDotLook {
   if (slotUnsupported(slot)) return toneDot("bad", t("connections.notSupported"))
-  if (slot.unifi && slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
+  if (slot.unifi?.known && slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
   if (isSmartDns(slot)) {
     const { tone, words } = smartDnsState(slot)
     /* A failed Exit is red, which its amber would hide. */
@@ -682,14 +683,15 @@ export type RouteFacts = {
 }
 export type LineFacts = RouteFacts & { unifiTrouble: UnifiTrouble | null; connecting?: boolean }
 
-/** The VPN Client's line, or null while UniFi has it present and in no trouble, and for a slot that is no VPN Client. */
+/** A confirmed client state can replace the route line. An unread client keeps its exit in view. */
 export function clientLine({ unifi }: Pick<SlotView, "unifi">, unifiTrouble: UnifiTrouble | null): ClientLine | null {
   if (!unifi) return null
   const { client, known, trouble } = unifi
+  if (!known && client === "none") return null
   if (client === "disabled") return { kind: "clientDisabled" }
   if (client === "deleted") return { kind: "clientDeleted" }
   if (trouble) return { kind: "clientTrouble", trouble }
-  if (client === "none") return known && !unifiTrouble ? { kind: "creatingClient" } : { kind: "noClient" }
+  if (client === "none") return unifiTrouble ? { kind: "noClient" } : { kind: "creatingClient" }
   return null
 }
 

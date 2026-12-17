@@ -406,10 +406,10 @@ function addBody(shown: AddDraft): SourceInput {
 /** One opening of Add source. Its control is the opening's own, so its draft, its "Request timed out" and its toast stay with it
  * while the id it adds at, the store's, changes. A key belongs to the whole request as sent: an Add of what the add with no answer sent
  * sends that request under its key, so an add that landed is found, not made twice; an Add of anything else is a new add, at a new
- * id under a new key. Answered, it closes onto the new source, and so does the last Add pressed when it lands later,
+ * id under a new key. Answered, it closes onto the new source or the next onboarding step, and so does the last Add pressed when it lands later,
  * sent again by its toast's Retry or found by a read. An earlier Add that lands is a source of its own, and the dialog stays with
  * the last. */
-function AddSource({ opening, onClose }: { opening: string; onClose: () => void }) {
+function AddSource({ opening, onAdded, onClose }: { opening: string; onAdded?: () => void; onClose: () => void }) {
   const navigate = useNavigate()
   const view = useView()
   const form = useForm<AddDraft, SourceInput, SourceView>({
@@ -428,7 +428,8 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
   useEffect(() => {
     if (added === undefined) return
     onClose()
-    navigate(`/sources/${added}`)
+    if (onAdded) requestAnimationFrame(onAdded)
+    else navigate(`/sources/${added}`)
   })
   const canAdd = !out && form.refusal === null && (typed.kind === "url" ? draft.userAgent.trim() !== "" : pasted && draft.name.trim() !== "" && !taken)
   const add = () => { if (canAdd) form.press() }
@@ -482,8 +483,8 @@ function AddSource({ opening, onClose }: { opening: string; onClose: () => void 
 
 /** Adding a source: what opens one, and its dialog. A second can't open meanwhile, since the dialog is modal. */
 export function useSourceAdding() {
-  const [opening, setOpening] = useState<string | null>(null)
-  const open = () => setOpening((o) => o ?? newId())
-  const dialog = opening !== null && <AddSource key={opening} opening={opening} onClose={() => setOpening(null)} />
+  const [opening, setOpening] = useState<{ id: string; onAdded?: () => void } | null>(null)
+  const open = (onAdded?: () => void) => setOpening((o) => o ?? { id: newId(), onAdded })
+  const dialog = opening !== null && <AddSource key={opening.id} opening={opening.id} onAdded={opening.onAdded} onClose={() => setOpening(null)} />
   return { open, dialog }
 }

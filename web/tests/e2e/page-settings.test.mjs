@@ -426,6 +426,25 @@ describe("Settings", () => {
     }
   })
 
+  test("a missing key without saved VPN Clients is quiet and its help follows the console's capabilities", async () => {
+    daemon.set({ slots: new Map(), unifiTrouble: "noKey" })
+    const { page, close } = await open("settings")
+    try {
+      const part = page.locator("#unifi")
+      const help = part.locator("#unifi-key-help")
+      const status = part.getByText("No API key", { exact: true })
+      assert.match(await status.getAttribute("class"), /text-muted-foreground/)
+      assert.match(await part.locator("svg.lucide-router").getAttribute("class"), /text-muted-foreground\/40/)
+      assert.equal(await page.locator("header [data-slot=unifi-cue]").count(), 0)
+      assert.match(await help.innerText(), /Required only for WireGuard VPN Clients/)
+      daemon.setCapabilities({ ...ALL_CAPABILITIES, vpnClient: { supported: false, missing: ["wireguard"] } })
+      await until(async () => !(await help.innerText()).includes("WireGuard"), "unsupported VPN Client omitted")
+      assert.match(await help.innerText(), /device names in Traffic, Fixed IP client picking and names for VLANs without DHCP.*Control Plane → Integrations/)
+      daemon.setCapabilities({ ...ALL_CAPABILITIES, vpnClient: { supported: false, indeterminate: true } })
+      await until(async () => (await help.innerText()).includes("WireGuard"), "inconclusive probe keeps VPN Client help")
+    } finally { await close() }
+  })
+
   test("17. arriving at Settings#unifi with no key focuses the API key field, and a landed key keeps focus on it", async () => {
     daemon.set({ unifiTrouble: "noKey" })
     const { page, close } = await open("")

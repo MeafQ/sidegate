@@ -32,7 +32,7 @@ import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { listed, timeLeft } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
-import { exitWords, gatewayDot, gatewayOf, isGateway, losesGatewayServer, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
+import { exitWords, gatewayDot, gatewayOf, isGateway, losesGatewayServer, mayBeServing, routeTone, ruleWords, type GatewayOn } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A Delete icon button, plain at rest with a subtle red hover, whose card names it: outlined in headings and action bars, ghost on compact client tiles. */
@@ -453,9 +453,9 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
     : reverts === blockers.length ? t("delete.fixKeep")
     : t("delete.fixBoth")
   const groups = source ? view.groups.filter((g) => source.removes.includes(g.id)) : []
-  /* A route's fix saves it at once, which interrupts the VPN Clients UniFi has on it now. */
+  /* Fixing a route saves it at once, even while its VPN Clients are unread. */
   const routes = new Set(blockers.flatMap((b) => (b.kind === "route" ? [b.route.id] : [])))
-  const interrupted = view.slots.filter((s) => !isGateway(s) && s.exit.kind === "route" && routes.has(s.exit.route) && (s.unifi === undefined || s.unifi.client === "present")).map((s) => s.name)
+  const interrupted = view.slots.filter((s) => !isGateway(s) && s.exit.kind === "route" && routes.has(s.exit.route) && mayBeServing(s)).map((s) => s.name)
   const interrupts = interrupted.length > 0 ? t("delete.interrupts", { names: listed(interrupted) }) : ""
   const [pressedAt, setPressedAt] = useState<number | null>(null)
   const landed = pressedAt !== null && remove.landings > pressedAt

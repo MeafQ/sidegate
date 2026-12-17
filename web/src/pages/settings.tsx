@@ -59,6 +59,7 @@ function UnifiHeading({ state }: { state: Read<View> }) {
         <CardTitle>UniFi</CardTitle>
       </div>
       {state.state === "failed" && <Unread words={t("settings.unavailable")} />}
+      {standing?.kind === "optional" && <Quiet>{UNIFI_TROUBLES.noKey.words}</Quiet>}
       {trouble && (lastWorked
         ? <Fact lines={[{ name: t("refresh.lastWorked"), words: ago(lastWorked, now) }]} side="right" level className="-my-0.5 justify-center"><Toned tone={trouble.tone}>{trouble.words}</Toned></Fact>
         : <Toned tone={trouble.tone}>{trouble.words}</Toned>)}
@@ -177,7 +178,10 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
           </div>
         )}
       </div>
-      <FieldDescription id={`${KEY_FIELD}-help`}>{t("settings.apiKeyHelp")}</FieldDescription>
+      <FieldDescription id={`${KEY_FIELD}-help`}>
+        {(!view || !isFeatureUnsupported(view.host.capabilities.vpnClient)) && <>{t("settings.apiKeyRequired")} </>}
+        {t("settings.apiKeyBenefits")} {t("settings.apiKeyHelp")}
+      </FieldDescription>
       {refused && <FieldError id={line}>{UNIFI_TROUBLES.keyRefused.words}</FieldError>}
       {silent && <FieldError id={line} className={TONE_TEXT.warn}>{UNIFI_TROUBLES.notAnswering.words}</FieldError>}
       {/* Save keeps the keys while the write is out, falling back to the field when Save is hidden (field cleared). */}

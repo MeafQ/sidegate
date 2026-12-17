@@ -22,25 +22,29 @@ import { boardBoxes, freeBridges, gatewayOf, isFeatureUnsupported, lanBridges, l
 
 export type Adding = "client" | "gateway" | "smartDns" | ListenerKind
 
-/** One kind in the menu: its mark and name, and at its end its room or why it has none, which a screen reader hears after the name.
- * A disabled kind dims its mark and name, never its reason. */
+/** Keep the status on the name's line so the hint can use the full row, even on a phone. */
 function Kind({ add, mark, name, about, disabled = false, to, onSelect }: {
-  add: Adding; mark: ReactNode; name: string; about: ReactNode; disabled?: boolean; to?: { pathname: string; hash: string }; onSelect?: () => void
+  add: Adding; mark: ReactNode; name: string; about: string | null; disabled?: boolean; to?: { pathname: string; hash: string }; onSelect?: () => void
 }) {
-  const id = useId()
+  const hint = useId()
+  const status = useId()
   const body = (
     <>
-      <span className="flex items-center gap-2 group-data-disabled/dropdown-menu-item:opacity-50">{mark}<span>{name}</span></span>
-      {about !== null && <span id={id} className="text-muted-foreground ml-auto max-w-40 min-w-0 text-right">{about}</span>}
+      <span className="flex w-full items-center gap-2">
+        <span className="flex shrink-0 items-center gap-2 group-data-disabled/dropdown-menu-item:opacity-50">{mark}{name}</span>
+        {about && <span id={status} className="text-muted-foreground ml-auto min-w-0 text-right">{about}</span>}
+      </span>
+      <span id={hint} className="text-muted-foreground text-xs">{t(`connections.hint.${add}`)}</span>
     </>
   )
-  const item = { "data-add": add, "aria-label": name, "aria-describedby": about !== null ? id : undefined, disabled, className: "data-disabled:opacity-100" }
+  const item = { textValue: name, "data-add": add, "aria-label": name, "aria-describedby": about ? `${hint} ${status}` : hint, disabled, className: "flex-col items-start gap-0 data-disabled:opacity-100" }
   if (to) return <DropdownMenuItem asChild {...item}><Link to={to}>{body}</Link></DropdownMenuItem>
   return <DropdownMenuItem {...item} onSelect={onSelect}>{body}</DropdownMenuItem>
 }
 
 /** Beside the Connections heading, keep the full action name for assistive technology even on a narrow row. */
-export function AddConnectionLabel() {
+export function AddConnectionLabel({ full = false }: { full?: boolean }) {
+  if (full) return <>{t("connections.add")}<ChevronDownIcon /></>
   return (
     <>
       <span className="@max-row/main:sr-only">{t("connections.add")}</span>
@@ -52,7 +56,9 @@ export function AddConnectionLabel() {
 
 const addControls = [...Object.values(actions.newSlot), actions.gateway].map((action) => action.control).join(" ")
 
-export function AddConnection({ view, creating, ref, onDialog }: { view: View; creating: boolean; ref?: Ref<HTMLButtonElement>; onDialog: (kind: Adding) => void }) {
+export function AddConnection({ view, creating, ref, onDialog, variant, onboarding }: {
+  view: View; creating: boolean; ref?: Ref<HTMLButtonElement>; onDialog: (kind: Adding) => void; variant: "default" | "outline"; onboarding: boolean
+}) {
   const [open, setOpen] = useState(false)
   const dialog = useRef(false)
   const openDialog = (kind: Adding) => {
@@ -91,9 +97,12 @@ export function AddConnection({ view, creating, ref, onDialog }: { view: View; c
   return (
     <DropdownMenu open={open} onOpenChange={(next) => setOpen(next && !creating)}>
       <DropdownMenuTrigger asChild>
-        <BusyButton ref={ref} icon={<PlusIcon />} busy={creating} onKeyDown={heldEnter} data-slot="add-connection" data-control={addControls}><AddConnectionLabel /></BusyButton>
+        <BusyButton ref={ref} icon={<PlusIcon />} busy={creating} onKeyDown={heldEnter} data-slot="add-connection" data-control={addControls}
+          variant={variant} className={onboarding ? "@max-row/main:w-full" : undefined}>
+          <AddConnectionLabel full={onboarding} />
+        </BusyButton>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" onKeyDownCapture={heldEnter}
+      <DropdownMenuContent align="end" collisionPadding={8} onKeyDownCapture={heldEnter}
         onCloseAutoFocus={(e) => {
           if (dialog.current) e.preventDefault()
           dialog.current = false
@@ -104,6 +113,7 @@ export function AddConnection({ view, creating, ref, onDialog }: { view: View; c
         <Kind add="client" mark={<EntityIcon kind="vpnClient" />} name={t("connections.vpnClient")} about={aboutClient}
           disabled={clientUnsupported || (!noKey && (trouble !== null || (known && board.free === 0)))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
           onSelect={() => openDialog("client")} />
+        <DropdownMenuSeparator />
         {(["proxy", "forward"] as const).map((kind) => (
           <Kind key={kind} add={kind} mark={<EntityIcon kind={kind} />} name={t(kind === "proxy" ? "connections.proxy" : "connections.forward")} about={aboutLan}
             disabled={lanFull || noLan || creating} onSelect={() => openDialog(kind)} />

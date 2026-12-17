@@ -2,7 +2,7 @@ import { DAY, decimal, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, t
 import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
 import { deeplinkWords } from "./rule-text.ts"
-import { MAX_NAME_LENGTH, type ClientTrouble, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SourceBucket, type SourceQuery, type SourceView, type UnifiTrouble } from "./schema.ts"
+import { MAX_NAME_LENGTH, type ClientTrouble, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SlotView, type SourceBucket, type SourceQuery, type SourceView, type UnifiTrouble, type View } from "./schema.ts"
 import { listsAttention } from "./lists.ts"
 
 /** Amber or red. */
@@ -156,23 +156,25 @@ function troublesOf(readings: Readings): Trouble[] {
   return TROUBLES.flatMap(({ kind, of }) => { const t = of(readings); return t ? [{ kind, tone: t[0], words: t[1] }] : [] })
 }
 
-/** UniFi's troubles, each of which keeps it from making any VPN Client: red where only the owner can end it, amber where UniFi
- * may come back by itself. */
+/** Reasons UniFi can't make a VPN Client, including the words used for write refusals. */
 export const UNIFI_TROUBLES: Record<UnifiTrouble, { readonly tone: Tone; readonly words: string }> = {
-  noKey: { tone: "bad", get words() { return t("unifiTrouble.noKey") } },
+  noKey: { tone: "warn", get words() { return t("unifiTrouble.noKey") } },
   keyRefused: { tone: "bad", get words() { return t("unifiTrouble.keyRefused") } },
   notAnswering: { tone: "warn", get words() { return t("unifiTrouble.notAnswering") } },
 }
 
-/** UniFi as the daemon last found it: in trouble, with when it last answered the key since the daemon started; or able to make
- * VPN Clients, the key answered at `at`, or not yet answered since the daemon started. */
+export const isVpnClient = (slot: SlotView) => slot.ingress.kind === "vpnClient"
+
+/** Only a saved VPN Client depends on UniFi sync. A configured key that stops working always needs attention. */
 export type UnifiStanding =
   | { kind: "trouble"; trouble: UnifiTrouble; lastWorked: string | null }
   | { kind: "answered"; at: string }
   | { kind: "unanswered" }
+  | { kind: "optional" }
 
-export const unifiStanding = ({ unifiTrouble, unifi }: { unifiTrouble: UnifiTrouble | null; unifi: { acceptedAt: string | null } }): UnifiStanding =>
-  unifiTrouble ? { kind: "trouble", trouble: unifiTrouble, lastWorked: unifi.acceptedAt }
+export const unifiStanding = ({ unifiTrouble, unifi, slots }: Pick<View, "unifiTrouble" | "unifi" | "slots">): UnifiStanding =>
+  unifiTrouble === "noKey" && !slots.some(isVpnClient) ? { kind: "optional" }
+  : unifiTrouble ? { kind: "trouble", trouble: unifiTrouble, lastWorked: unifi.acceptedAt }
   : unifi.acceptedAt ? { kind: "answered", at: unifi.acceptedAt } : { kind: "unanswered" }
 
 /** What UniFi couldn't do for one VPN Client of ours, in its box: each waits on the owner, in the page or in UniFi, while the slot
