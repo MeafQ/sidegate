@@ -1,7 +1,7 @@
 <div align="center">
   <img src="web/public/favicon.svg" width="60" height="60" alt="sidegate logo" />
   <h1>sidegate</h1>
-  <p><strong>Xray for ARM64 UniFi OS gateways — native WireGuard VPN Clients, direct LAN network routing, proxies, port forwards, and gateway routing.</strong></p>
+  <p><strong>Use Xray on ARM64 UniFi OS gateways to route traffic from entire networks, individual devices, or the gateway itself.</strong></p>
 
   <p>
     <a href="README.md"><img src="https://img.shields.io/badge/English-7552db?style=for-the-badge" alt="English" /></a>
@@ -26,14 +26,14 @@
 
   <br />
 
-  <img src="docs/img/hero-en.png" alt="sidegate Dashboard on desktop (Dark and Light themes) and mobile showing Gateway, Proxies, Port forwards, and VPN Clients" width="100%" />
-  <p><sub>WireGuard VPN Clients · LAN proxies &amp; port forwards · UniFi OS routing · Desktop &amp; Mobile PWA · Dark &amp; Light · EN / RU</sub></p>
+  <img src="docs/img/hero-en.png" alt="sidegate Dashboard on desktop and mobile in dark and light themes" width="100%" />
+  <p><sub>Networks · WireGuard VPN Clients · LAN proxies &amp; port forwards · UniFi OS routing · Desktop &amp; Mobile PWA · EN / RU</sub></p>
 </div>
 
 > [!NOTE]
-> **Beta (`0.x`)** · Sidegate targets ARM64 UniFi OS Cloud Gateways with the local Network app and the required WireGuard and Netfilter kernel extensions. We tested the UCG Ultra (UniFi OS 6.0.4, Network 11.0.99). The UCG Max and UCG Fiber share the same stack and remain untested.
+> **Beta (`0.x`)** · Sidegate runs on ARM64 UniFi OS Cloud Gateways with the local Network app, policy routing, and basic Netfilter support. We tested the UCG Ultra (UniFi OS 6.0.4, Network 11.0.99). The UCG Max and UCG Fiber share the same stack and remain untested.
 >
-> Older models running Linux 4.19, including the UDM Pro, lack required kernel extensions. Standalone UXG gateways lack the local UniFi OS services Sidegate needs. Run `sidegate check` or use the installer's preflight to verify your console and firmware. Expect breaking changes before `1.0`.
+> Run `sidegate check` or use the installer's preflight to see which connections your firmware supports. Only VPN Clients require WireGuard. Standalone UXG gateways lack the local UniFi OS services Sidegate needs. Expect breaking changes before `1.0`.
 
 ---
 
@@ -45,10 +45,10 @@ Installs two systemd services and serves `/sidegate/` behind UniFi's login (add 
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases/latest/download/install.sh | sh
 ```
 
-1. Open `https://<gateway-ip>/sidegate/` and add a UniFi Network API key in **Settings**.
-2. Go to **Add → Source** to import a subscription or paste server links.
-3. On the **Dashboard**, choose **Add connection** to create a **Network**, **VPN Client**, **Proxy**, **Port forward**, or **UniFi OS** connection and pick an exit or route.
-4. For a VPN Client, send devices or VLANs through it in UniFi's **Policy Table**.
+1. Open `https://<gateway-ip>/sidegate/` and choose **Add → Source**. Paste a subscription URL or server links.
+2. On the **Dashboard**, choose **Add connection → Network**. Select one or more networks and pick an exit. No UniFi configuration is needed. To route only specific devices, enter their IPv4 addresses under **Allowed clients**. **Direct** keeps traffic on UniFi.
+
+Only **VPN Clients** require a UniFi Network API key. Add it in **Settings**, create the VPN Client, then assign devices or VLANs to it in UniFi’s **Policy Table**.
 
 Updates are handled in **Settings → Updates**. For manual installs, building from source, or recovery, see [Operations & troubleshooting](docs/operate.md).
 

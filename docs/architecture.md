@@ -2,9 +2,11 @@
 
 # Architecture
 
-`sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It pairs Xray with native UniFi WireGuard VPN Clients so device and VLAN routing stays in UniFi's Policy Table while the daemon handles health checks, failover, analytics, and the embedded web UI.
+`sidegated` is a single static Go binary for ARM64 UniFi OS gateways. It configures Xray, checks server health, handles failover, collects analytics, and serves the embedded web UI.
 
-A **slot** connects one ingress to an exit. The ingress is a UniFi VPN Client, gateway services, a LAN proxy, a port forward, or a Network routing bridge. Its exit can be a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **route** (ordered domain/IPv4/ruleset rules with a default fallback exit).
+A **slot** connects one ingress to an exit. **Network** routes traffic from selected LAN bridges or devices directly on the gateway. **VPN Client** receives traffic assigned in UniFi’s Policy Table through a native WireGuard client. **Proxy** accepts HTTP and SOCKS5 on a LAN port. **Port forward** sends traffic from a LAN port to a fixed destination. **UniFi OS** routes the gateway’s own services.
+
+An exit can be a server, a group, a source, **All servers**, **Direct** (WAN), **Block**, or a reusable **route**. A route checks domains, IPv4 addresses, and rulesets in order and uses its default exit when nothing matches.
 
 ## Data path
 
@@ -90,7 +92,7 @@ sidegate relies on UniFi OS sessions — only Owner and Super Admin roles are ad
 
 - **Nginx hook.** Mounted inside UniFi's server block using UniFi's own `auth_request` include. Unauthenticated API/stream requests stay `401`; browser HTML navigations receive a `401` sign-in page (`Cache-Control: no-store`) that opens `/login` in a new tab and reloads once `api/session` answers `200` on focus (with a 30-second meta refresh fallback). Expired in-app sessions open `/login` in a new tab and auto-resume on focus without losing drafts.
 - **Local proof and dual CSRF.** Nginx strips cookies and auth tokens, injects `X-Sidegate-Auth`, `X-Sidegate-Role`, and a random root-only `X-Sidegate-Proof` token checked in constant time, and proxies over a restricted Unix socket (`root` + nginx group). Writes must satisfy both UniFi's `X-Csrf-Token` check and sidegate's per-process `X-Sidegate-Csrf` header.
-- **Credentials and listeners.** The UniFi API key is stored at `/data/sidegate/network-key` (`0600`) and stripped from responses and logs. Firewall rules restrict Xray's loopback listeners to `root`.
+- **Credentials and listeners.** The optional UniFi API key is stored by default at `/data/sidegate/network-key` (`0600`) and stripped from responses and logs. Firewall rules restrict Xray's loopback listeners to `root`.
 - **Release integrity.** In-app and script installs verify HTTPS transport to the pinned GitHub repository and SHA-256 checksums.
 - **Fetches through a server.** When direct WAN gets no answer, subscription refreshes, remote rulesets, and release checks retry through up to two working core servers (any HTTP response is final). TLS stays end-to-end, DNS resolves at the exit, and every hop must be public HTTPS — LAN targets and unverified LAN hops are excluded. Exits are picked by the spread selector and written to `exits.json` for the updater.
 

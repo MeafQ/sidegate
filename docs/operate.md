@@ -17,7 +17,8 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 
 ## What it changes on the gateway
 
-- **`/data/sidegate`** stores releases, Xray, settings, analytics, and your UniFi API key (`0600`). Runtime state lives under `/run/sidegate` and `/run/sidegate-http`.
+- **`/data/sidegate`** stores releases, Xray, settings, and analytics. Runtime state lives under `/run/sidegate` and `/run/sidegate-http`.
+- **UniFi Network API key.** Only WireGuard VPN Clients require a key. It also enables device names in **Traffic**, the Fixed IP picker in **Allowed clients**, and names for VLANs without DHCP. Without a key, enter IPv4 addresses and subnets manually. To add a key, generate it in UniFi Network under **Settings → Control Plane → Integrations** and paste it into sidegate’s **Settings → UniFi**. By default, sidegate stores the key in `/data/sidegate/network-key` (`0600`).
 - Run `sidegate` for the menu or `sidegate status` for gateway status. If the name is taken or `/usr/local/bin` is read-only, use `/data/sidegate/current/sidegate`. Both paths follow upgrades and rollbacks.
 - **Systemd units:** `sidegated.service` (enabled at boot) and `sidegate-core.service` (Xray, started on demand).
 - **Nginx hook:** `/data/unifi-core/config/http/shared-runnable-sidegate.conf`, serving `/sidegate/` behind UniFi's login.
@@ -104,7 +105,7 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated && mv sidegated sidegate
 - Always run the **new** bundle's extracted `./sidegate`.
 - To upgrade an existing install (or move from a self-built bundle to an official release), use `upgrade` instead of `install`.
 - To pass the UniFi API key during CLI install instead of in the web UI, add `--api-key-stdin`.
-- `./sidegate check` verifies console compatibility read-only (Linux ARM64, systemd, WireGuard, required netfilter extensions, nginx hook, and `/data` space) and exits 1 if any hard requirement fails; `install` runs the same checks before changing anything.
+- `./sidegate check` checks the platform, systemd, policy routing, base Netfilter features, UniFi OS services, and space on `/data`. It exits with code 1 if a requirement fails. Separate warnings identify missing features for Network, VPN Client (including WireGuard), or UniFi OS connections. `install` runs the same checks before making changes.
 
 ## DNS with split routes
 
