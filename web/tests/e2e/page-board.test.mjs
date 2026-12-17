@@ -1,6 +1,7 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { allowBox } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
@@ -2486,11 +2487,13 @@ describe("a routed tile's routes on the board", () => {
 
   test("a saved slot the console can't run is red and says what is missing, its Exit and settings held, and can still be renamed, deleted or turned off", async () => {
     const pool = { kind: "group", group: "all-aurora" }
+    // The summary breaks equal creation times by ID. Keep the rows on the same millisecond.
+    const { createdAt } = daemon.slot("eu")
     daemon.set({ slots: new Map([
       ["eu", daemon.slot("eu")],
-      ["lan", { ...slotView("lan", 1, { name: "Home LAN", exit: pool }), unifi: undefined, ingress: { kind: "smartDns", interfaces: [BR0.name], allow: [] } }],
+      ["lan", { ...slotView("lan", 1, { name: "Home LAN", exit: pool }), createdAt, unifi: undefined, ingress: { kind: "smartDns", interfaces: [BR0.name], allow: [] } }],
     ]) })
-    daemon.setGateway({ capabilities: LOST, row: gatewayRow(1, { kind: "server", server: "gone" }, undefined, { status: "failed", downReason: "noUsableServer" }) })
+    daemon.setGateway({ capabilities: LOST, row: gatewayRow(1, { kind: "server", server: "gone" }, undefined, { createdAt, status: "failed", downReason: "noUsableServer" }) })
     for (const width of [1280, 390]) {
       const { page, close } = await open("", { width })
       try {
@@ -2546,7 +2549,33 @@ describe("a routed tile's routes on the board", () => {
       seedDemo(daemon, { console: id })
       const { page, close } = await open("", { width: 1280 })
       try {
+        if (id === "fresh-setup") {
+          const empty = page.locator("[data-slot=empty]")
+          await empty.getByText("VPN Client setup", { exact: true }).waitFor()
+          assert.equal(await empty.getByRole("listitem").count(), 3)
+          assert.equal(await empty.locator("[data-done]").count(), 0)
+          await empty.getByRole("link", { name: "Add API key" }).waitFor()
+          await empty.getByRole("button", { name: "Add source" }).waitFor()
+          assert.equal(daemon.gateway().row, null)
+          for (const rows of [daemon.sources(), daemon.catalogue(), daemon.groups(), daemon.routes(), daemon.lists(), daemon.slots()]) assert.deepEqual(rows, [])
+          continue
+        }
         await tile(page, "Laptop proxy").waitFor()
+        if (id === "ucg-54" || id === "linux-68") {
+          assert.equal(await tile(page, "Office WireGuard").count(), id === "linux-68" ? 1 : 0)
+        }
+        if (id === "no-api-key") {
+          assert.equal(await page.locator("[data-ingress=vpnClient]").count(), 0)
+          await tile(page, "NAS SSH").waitFor()
+          await tile(page, "Home LAN").locator("[data-slot=smartdns-settings]").click()
+          const dialog = page.getByRole("dialog", { name: "Settings of Home LAN" })
+          await allowBox(dialog).click()
+          await opened(page).getByPlaceholder("Enter IPv4 or CIDR").waitFor()
+          assert.equal(await opened(page).getByRole("option").count(), 0)
+          assert.equal(requests("GET", "api/unifi/clients").length, 0)
+          await page.keyboard.press("Escape")
+          await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+        }
         assert.equal(await page.locator("[data-ingress=vpnClient]").count() <= 8, true, id)
         assert.equal(await tile(page, "UniFi OS").count(), id === "listeners-only" ? 0 : 1, `${id}: UniFi OS`)
         const closed = board(page).getByText(/^Not supported/)

@@ -48,13 +48,15 @@ const NO_APPS = { protect: false, drive: false, access: false, talk: false, conn
 const LISTENERS = ["socks", "nas"]
 const NO_TPROXY = { supported: false, missing: ["xt_TPROXY", "xt_owner"] }
 const LEGACY_54 = { kernel: "5.4.213", iptablesBackend: "legacy" }
+const UCG = { capabilities: { kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" }, available: NO_APPS, foreign: false }
+const SETUP = { ...UCG, setup: true, unifiTrouble: "noKey" }
 /** The hosts the demo's switcher simulates: what each one's probe says (`capabilities`, all supported but what it names), the slots
  * it has saved (`slots`, every one unless said), a saved one it can't run among them, whether any of its VPN Clients is another's
  * (`foreign`), the UniFi apps it can have (`available`), and `ipv6Nat: false` where its kernel can't redirect IPv6 DNS. */
 export const DEMO_CONSOLES = [
   {
     id: "ucg-54", label: { en: "UCG Ultra · Linux 5.4", ru: "UCG Ultra · Linux 5.4" },
-    capabilities: { kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" }, available: NO_APPS,
+    ...UCG,
   },
   {
     id: "linux-68", label: { en: "Linux 6.8 · nftables (lab)", ru: "Linux 6.8 · nftables (стенд)" },
@@ -77,12 +79,44 @@ export const DEMO_CONSOLES = [
     id: "no-ipv6-nat", label: { en: "Linux 5.4 · No IPv6 NAT", ru: "Linux 5.4 · без IPv6 NAT" },
     capabilities: LEGACY_54, ipv6Nat: false,
   },
+  {
+    id: "no-api-key", label: { en: "No API key", ru: "Без API-ключа" },
+    ...SETUP, slots: ["dns", ...LISTENERS],
+  },
+  {
+    id: "fresh-setup", label: { en: "Fresh setup", ru: "Чистая установка" },
+    ...SETUP, fresh: true,
+  },
 ]
 
 /** `liveTraffic` plays the demo's devices' connections into a recording on Traffic. */
 export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = "v0.3.0", latest = "v0.3.1", candidate = "v0.4.0-rc.1", gateway = true, liveTraffic = false, console: consoleId = null } = {}) {
   const preset = consoleId === null ? null : DEMO_CONSOLES.find((c) => c.id === consoleId)
   const ipv6Nat = preset?.ipv6Nat ?? true
+  const NETWORKS = [
+    { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
+    { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: !ipv6Nat, network: "IoT" },
+    { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: !ipv6Nat, network: "Management" },
+  ]
+  const host = {
+    interfaces: NETWORKS,
+    ...(preset && { capabilities: preset.capabilities }),
+    ...(preset?.available && { available: preset.available }),
+  }
+  const noKey = preset?.unifiTrouble === "noKey"
+  daemon.reset()
+  daemon.set({
+    version, latest, latestRestartsCore: true, candidate, candidateRestartsCore: true,
+    ...(noKey && { unifiTrouble: "noKey", unifiAcceptedAt: null }),
+    vpnClients: { known: !noKey, limit: 8, foreign: preset?.foreign === false ? [] : [{ id: "n-office", name: "Office WireGuard", enabled: true }] },
+  })
+  if (preset?.fresh) {
+    // Reset includes a sample source, pool and VPN Client. Start with only the host and its LAN.
+    daemon.set({ catalogue: [], sources: new Map(), secrets: new Map(), groups: new Map(), slots: new Map() })
+    daemon.setGateway(host)
+    return
+  }
+
   const H = (hours) => new Date(nowMs - hours * 3600e3).toISOString()
   const health = (p50, p95 = Math.round(p50 * 1.5)) => ({
     verdict: "succeeded", checkedAt: H(0.1), pingAt: H(0.1), current: true,
@@ -187,11 +221,6 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   /* Slots with no VPN Client in UniFi: Network routing and a SOCKS proxy with a user, each on two networks, and a port forward to a
    * NAS's SSH on one. */
   const HOME = [BR0.name, "br20"]
-  const NETWORKS = [
-    { ...BR0, ipv6: true, network: "Default", localDomain: "home.arpa" },
-    { name: "br20", address: "192.168.20.1", prefix: "192.168.20.0/24", ipv6: !ipv6Nat, network: "IoT" },
-    { name: "br30", address: "192.168.30.1", prefix: "192.168.30.0/24", ipv6: !ipv6Nat, network: "Management" },
-  ]
   const { unifi: _none, ...dns } = onRoute("dns", 9, "Home LAN", "household")
   const DNS_SLOT = { ...dns, ingress: { kind: "smartDns", interfaces: HOME, allow: [] } }
   const listening = (id, ordinal, input, rest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: "de", server: "de", ...rest })
@@ -274,9 +303,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     br20: { ipv4Packets: 3_420 },
   }
 
-  daemon.reset()
   daemon.set({
-    version,
     catalogue: [...acme, ...aurora, ...manual],
     sources: new Map([["acme", ACME], ["aurora", AURORA], ["manual", MANUAL]]),
     secrets: new Map([["acme", { url: "https://sub.acme.example/s/fake-token-3f9a1c7e" }], ["aurora", { url: "https://aurora.example/sub/fake-token-a81d" }]]),
@@ -301,19 +328,12 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
       { ip: "192.168.20.9", name: "Kitchen speaker", fixedIP: false, online: true },
       { ip: UNNAMED.clientIP, name: "", fixedIP: false, online: true },
     ],
-    vpnClients: { known: true, limit: 8, foreign: preset?.foreign === false ? [] : [{ id: "n-office", name: "Office WireGuard", enabled: true }] },
     switches,
     refreshes: REFRESHES,
     analytics: fakeAnalytics,
-    latest,
-    latestRestartsCore: true,
-    candidate,
-    candidateRestartsCore: true,
   })
   daemon.setGateway({
-    interfaces: NETWORKS,
-    ...(preset && { capabilities: preset.capabilities }),
-    ...(preset?.available && { available: preset.available }),
+    ...host,
     ...(on && {
       row: gatewayRow(1, { kind: "group", group: "mine" }, { ...NO_APPS, protect: preset?.available?.protect ?? true }, { name: "UniFi OS", appliedServer: "de", server: "de", backups: ["nl", "se"] }),
       placed: true, live: true,

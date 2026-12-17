@@ -1,11 +1,13 @@
 // The static GitHub Pages demo's daemon: fake-daemon-core in the browser, the page's API transport over it, and the gateway's
 // own links answered with a toast. Never bundled into web/dist.
 // @ts-expect-error untyped e2e mjs seed shared with .preview.mjs
-import { DEMO_CONSOLES, seedDemo } from "../tests/e2e/demo-seed.mjs"
+import { seedDemo } from "../tests/e2e/demo-seed.mjs"
 // @ts-expect-error untyped e2e mjs fake daemon core shared with e2e tests
 import { createFakeDaemon } from "../tests/e2e/fake-daemon-core.mjs"
 import { handlerTransport, parseSseChunks } from "../shared/transport"
 import type { ApiTransport } from "../src/lib/transport"
+import { BASE } from "@/lib/api"
+import { activePreset } from "./presets"
 import { sayDemoSimulatedRelease, sayDemoUnavailable } from "./notice"
 
 interface FakeReq {
@@ -31,16 +33,8 @@ interface FakeDaemonHandle {
   elapse(ms: number): void
 }
 
-const BASE = import.meta.env.BASE_URL || "/sidegate/"
-export const DEMO_CONSOLE_LIST = DEMO_CONSOLES as readonly { id: string; label: Record<"en" | "ru", string> }[]
-
-export function activeDemoConsole(): string {
-  const param = new URLSearchParams(window.location.search).get("console")
-  return DEMO_CONSOLE_LIST.some((c) => c.id === param) ? param! : DEMO_CONSOLE_LIST[0].id
-}
-
 const daemon: FakeDaemonHandle = createFakeDaemon({ base: BASE, recordLog: false })
-seedDemo(daemon, { version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.2", liveTraffic: true, console: activeDemoConsole() })
+seedDemo(daemon, { version: "v0.4.0", latest: "v0.4.1", candidate: "v0.5.0-rc.2", liveTraffic: true, console: activePreset.id })
 
 export const demoTransport: ApiTransport = handlerTransport(BASE, {
   fetch({ method, url, headers, body, signal }) {

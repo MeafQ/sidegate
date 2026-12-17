@@ -1498,7 +1498,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
   const recordingSnapshot = (session) => {
     const items = [...session.rows.values()]
-      .map(({ decided: _decided, slot, clientIP, ...rest }) => ({ slot, clientIP, clientName: clientIP === "" ? "" : session.names.get(clientIP) ?? "", ...rest }))
+      .map(({ decided: _decided, slot, clientIP, ...rest }) => ({ slot, clientIP, clientName: clientIP === "" || s.unifiTrouble === "noKey" ? "" : session.names.get(clientIP) ?? "", ...rest }))
       .toSorted((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || bytewise(a.slot, b.slot) || bytewise(a.network, b.network) || bytewise(a.destination, b.destination) || bytewise(a.clientIP, b.clientIP))
     const { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, interrupted, capped, dropped } = session
     return { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted, capped, dropped, limit: RECORDING_LIMIT, items }
@@ -2062,6 +2062,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (s.unifiKeyAnswer === "notAnswering") return fail({ status: 422, kind: "validation", reason: "notAnswering", message: "UniFi didn't answer. Try again." })
       s.unifiTrouble = null
       s.unifiAcceptedAt = now()
+      // Simulate the first successful inventory pass that the daemon starts on accepting the key.
+      s.vpnClients = { ...s.vpnClients, known: true }
       emit("slot")
       return json(200, {})
     }
