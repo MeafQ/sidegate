@@ -2585,8 +2585,7 @@ describe("a routed tile's routes on the board", () => {
     }
   })
 
-  test("each demo console shows what its host can run, a saved connection it can't, and at most UniFi's 8 VPN Clients", async () => {
-    const MISSING = { "no-wireguard": ["EU", "wireguard"], "no-ipset": ["Home LAN", "ipset, ip_set_hash_net, xt_set"] }
+  test("each demo console shows only connections its host can run and at most 8 VPN Clients", async () => {
     const NONE = { "no-wireguard": ["VPN Client"], "no-ipset": ["Network"], "listeners-only": ["Network", "VPN Client", "UniFi OS"] }
     for (const { id } of DEMO_CONSOLES) {
       seedDemo(daemon, { console: id })
@@ -2623,9 +2622,7 @@ describe("a routed tile's routes on the board", () => {
         }
         assert.equal(await page.locator("[data-ingress=vpnClient]").count() <= 8, true, id)
         assert.equal(await tile(page, "UniFi OS").count(), id === "listeners-only" ? 0 : 1, `${id}: UniFi OS`)
-        const closed = board(page).getByText(/^Not supported/)
-        if (MISSING[id]) await tile(page, MISSING[id][0]).getByText(`Not supported · missing ${MISSING[id][1]}`, { exact: true }).waitFor()
-        assert.equal(await closed.count(), MISSING[id] ? 1 : 0, `${id}: saved connections it can't run`)
+        assert.equal(await board(page).getByText(/^Not supported/).count(), 0, `${id}: saved connections it can't run`)
         if (id === "no-ipv6-nat") await tile(page, "Home LAN").locator("[data-slot=smartdns-warning][data-warning=ipv6Nat]").waitFor()
         await addConnection(page).click()
         await connectionKind(page, /^Proxy$/).waitFor()

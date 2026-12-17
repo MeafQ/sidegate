@@ -50,9 +50,9 @@ const NO_TPROXY = { supported: false, missing: ["xt_TPROXY", "xt_owner"] }
 const LEGACY_54 = { kernel: "5.4.213", iptablesBackend: "legacy" }
 const UCG = { capabilities: { kernel: "5.4.213-ui-ipq5322", iptablesBackend: "legacy" }, available: NO_APPS, foreign: false }
 const SETUP = { ...UCG, setup: true, unifiTrouble: "noKey" }
-/** The hosts the demo's switcher simulates: what each one's probe says (`capabilities`, all supported but what it names), the slots
- * it has saved (`slots`, every one unless said), a saved one it can't run among them, whether any of its VPN Clients is another's
- * (`foreign`), the UniFi apps it can have (`available`), and `ipv6Nat: false` where its kernel can't redirect IPv6 DNS. */
+/** Each demo host supports all features unless its probe (`capabilities`) says otherwise. `slots` limits the saved connections
+ * to those the host can create. `foreign: false` omits the VPN Client managed in UniFi, `available` lists the UniFi apps the host
+ * supports, and `ipv6Nat: false` means its kernel can't redirect IPv6 DNS. */
 export const DEMO_CONSOLES = [
   {
     id: "ucg-54", label: { en: "UCG Ultra · Linux 5.4", ru: "UCG Ultra · Linux 5.4" },
@@ -64,11 +64,12 @@ export const DEMO_CONSOLES = [
   },
   {
     id: "no-wireguard", label: { en: "Linux 5.4 · No WireGuard", ru: "Linux 5.4 · без WireGuard" },
-    capabilities: { ...LEGACY_54, vpnClient: { supported: false, missing: ["wireguard"] } }, slots: ["eu", "dns", ...LISTENERS], foreign: false,
+    capabilities: { ...LEGACY_54, vpnClient: { supported: false, missing: ["wireguard"] } }, slots: ["dns", ...LISTENERS], foreign: false,
   },
   {
     id: "no-ipset", label: { en: "Linux 5.4 · No ipset", ru: "Linux 5.4 · без ipset" },
     capabilities: { ...LEGACY_54, network: { supported: false, missing: ["ipset", "ip_set_hash_net", "xt_set"] } },
+    slots: ["eu", "down", "off", "stream", "appletv", "laptop", ...LISTENERS],
   },
   {
     id: "listeners-only", label: { en: "Linux 4.19 · Listeners only", ru: "Linux 4.19 · прокси и пробросы" },
