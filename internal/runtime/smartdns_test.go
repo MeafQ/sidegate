@@ -1639,3 +1639,48 @@ func TestSmartDNSAllowEditBeforeVerification(t *testing.T) {
 		t.Fatalf("stale relay policy %+v %v", relay.policy, err)
 	}
 }
+
+func TestSmartDNSDeferNotrackWithOmittedDNS(t *testing.T) {
+	a, _ := sharedTargets(t)
+	a.Rules = append(a.Rules, RuleTarget{ID: "ip", ListDigest: digestOf("ab"), IPs: []string{"11.0.0.0/24"}, Selection: domain.Serving(testRef("srv"))})
+	k := &kernel{}
+	want := lanPlan(t, 1, []SlotTarget{a}).kernel(func(SlotTarget) bool { return true }, false)
+	want.slots[0].omitDNS = true
+	want.slots[0].ipMatcher = testIPMatcher(t, "11.0.0.0/24")
+	spec := k.render(want)
+	have := observed(spec)
+	spec.deferSmartNotrack(have)
+	if len(spec.chains[rawPrerouting]) == 0 {
+		t.Fatal("deferSmartNotrack dropped raw CT --notrack when omitDNS hid service return")
+	}
+}
+
+func TestSmartDNSFenceReleasesRemovedClientMatchSet(t *testing.T) {
+	a, b := sharedTargets(t)
+	a.Slot.Allocation.Ingress.Allow = "192.168.20.2/32,192.168.20.4/32"
+	a.Rules = append(a.Rules, RuleTarget{ID: "ip", ListDigest: digestOf("ab"), IPs: []string{"11.0.0.0/24"}, Selection: domain.Serving(testRef("srv"))})
+	b.Rules = append(b.Rules, RuleTarget{ID: "ip", ListDigest: digestOf("cd"), IPs: []string{"12.0.0.0/24"}, Selection: domain.Serving(testRef("srv"))})
+	k := &kernel{}
+	prev := lanPlan(t, 1, []SlotTarget{a, b}).kernel(func(SlotTarget) bool { return true }, false)
+	prev.slots[0].ipMatcher = testIPMatcher(t, "11.0.0.0/24")
+	prev.slots[1].ipMatcher = testIPMatcher(t, "12.0.0.0/24")
+	have := observed(k.render(prev))
+	have.chainsRead = true
+
+	// Remove 192.168.20.4/32 from slot a while slot a is fenced and slot b stays live.
+	a.Slot.Allocation.Ingress.Allow = "192.168.20.2/32"
+	next := lanPlan(t, 2, []SlotTarget{a, b}).kernel(func(SlotTarget) bool { return true }, false)
+	next.slots[0].fence = true
+	next.slots[0].ipMatcher = prev.slots[0].ipMatcher
+	next.slots[1].ipMatcher = prev.slots[1].ipMatcher
+	changes := fenceWrites(k.render(next), have)
+	if len(changes) != 1 {
+		t.Fatalf("expected one mangle restore, got %v", changes)
+	}
+	if strings.Contains(changes[0].text, "192.168.20.4/32") {
+		t.Fatalf("removed client kept stale match-set drop/return:\n%s", changes[0].text)
+	}
+	if !strings.Contains(changes[0].text, "192.168.20.3/32") || !strings.Contains(changes[0].text, ipSetName(prev.slots[1].ipMatcher)) {
+		t.Fatalf("healthy sibling match-set lost:\n%s", changes[0].text)
+	}
+}

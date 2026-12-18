@@ -823,19 +823,30 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 		for _, p := range failed {
 			lines = append(lines, p.runs[ref]...)
 		}
+		keptLive := map[smartSource]bool{}
+		if ref == manglePrerouting {
+			for _, line := range have.chains[ref] {
+				words := strings.Fields(line)
+				name, port := field(words, "-i"), field(words, "--on-port")
+				if port != "" && !fencedPorts[name][port] {
+					keptLive[smartSource{name, field(words, "-s")}] = true
+				}
+			}
+		}
 		for _, line := range have.chains[ref] {
 			words := strings.Fields(line)
 			name := field(words, "-i")
 			if ports := fencedPorts[name]; ports != nil && line != smartServiceReturn(name) {
-				replace, held := sources[smartSource{name, field(words, "-s")}]
+				src := smartSource{name, field(words, "-s")}
+				replace, held := sources[src]
 				switch {
 				case ref == filterForward6:
 					// Only a whole-network slot can own a reject.
 					replace = slices.Contains(rejectWAN6(name), line)
 				case field(words, "--on-port") != "":
 					replace = ports[field(words, "--on-port")]
-				case !held && field(words, "--match-set") == "":
-					// A retired fence has no remaining owner.
+				case !held && !keptLive[src]:
+					// A retired fence or removed client has no remaining owner.
 					replace = field(words, "-j") == "DROP" || field(words, "-j") == "RETURN"
 				}
 				if replace {

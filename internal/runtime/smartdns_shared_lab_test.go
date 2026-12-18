@@ -193,6 +193,13 @@ func TestSmartDNSSharedBridgeLive(t *testing.T) {
 		t.Fatalf("fence: %+v", r)
 	}
 	resolvers[0].address(t, "proxy.example", dns.TypeA, wan4, 1800)
+	l.peer.enter(t, func() {
+		c, err := net.DialTimeout("tcp4", wan4+":8443", 500*time.Millisecond)
+		if err == nil {
+			c.Close()
+			t.Fatal("fenced slot client unexpectedly reached WAN")
+		}
+	})
 	resolvers[1].fake(t, "proxy.example")
 	open(l.peer2, fake, otherWAN)
 	open(l.peer2, wan4, otherWAN)
@@ -245,6 +252,8 @@ func TestSmartDNSSharedBridgeLive(t *testing.T) {
 	}
 	check(sharedLabPlan(t, 7, []SlotTarget{a, b}))
 	checkDNS()
-	check(sharedLabPlan(t, 8, nil, a.Slot, b.Slot))
+	if r := check(sharedLabPlan(t, 8, nil, a.Slot, b.Slot)); !slices.Equal(r.Deleted, []domain.SlotID{a.Slot.ID, b.Slot.ID}) {
+		t.Fatalf("missing final deletions: %+v", r)
+	}
 	t.Log("inert sibling ready, removal acknowledged, sockets and ordinal reused, last mark rule retired")
 }

@@ -329,7 +329,7 @@ function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onCh
     const checked = value.includes(entry)
     const owner = claimedBy?.(entry)
     return (
-      <PickerItem key={ip} value={ip} checked={checked} disabled={busy || !!owner || (full && !checked)}
+      <PickerItem key={ip} value={ip} checked={checked} disabled={busy || (!!owner && !checked) || (full && !checked)}
         onSelect={() => onChange(checked ? value.filter((item) => item !== entry) : sortedAllow([...value, entry]))}>
         <span className={cn("flex min-w-0 flex-1 items-baseline gap-x-2", owner ? "flex-wrap" : "@max-[17rem]/menu:flex-wrap")}>
           <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">

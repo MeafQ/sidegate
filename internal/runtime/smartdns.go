@@ -1207,7 +1207,7 @@ func smartDNSOutput(have, want []string) []string {
 func (s kernelSpec) deferSmartNotrack(have kernelObs) {
 	for _, p := range s.bridges {
 		lines := p.runs
-		if len(lines[rawPrerouting]) > 0 && !smartRunsInPlace(p.bridge.Bridge, p.domains, map[chainRef][]string{manglePrerouting: lines[manglePrerouting]}, have) {
+		if len(lines[rawPrerouting]) > 0 && !smartRunsInPlace(p.bridge.Bridge, p.domains && !p.omitDNS, map[chainRef][]string{manglePrerouting: lines[manglePrerouting]}, have) {
 			s.chains[rawPrerouting] = slices.DeleteFunc(s.chains[rawPrerouting], func(line string) bool {
 				return slices.Contains(lines[rawPrerouting], line)
 			})
