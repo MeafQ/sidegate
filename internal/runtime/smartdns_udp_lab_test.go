@@ -38,9 +38,9 @@ func (l *smartLab) udpClient(t *testing.T, ip string) *net.UDPConn {
 	return c
 }
 
-func (l *smartLab) quicRefused(t *testing.T, ip string) {
+func (peer smartNet) quicRefused(t *testing.T, ip string) {
 	t.Helper()
-	c := l.peer.dial(t, "udp", ip+":443")
+	c := peer.dial(t, "udp", ip+":443")
 	labCheck(t, c.SetDeadline(time.Now().Add(2*time.Second)))
 	sendLab(t, c, []byte("QUIC"))
 	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, syscall.ECONNREFUSED) {
@@ -287,8 +287,8 @@ func TestSmartDNSUDPLive(t *testing.T) {
 		}
 	}
 	l.blockedUDP(t, c, servers[blocked], target.Slot.ID)
-	l.quicRefused(t, fake)
-	l.quicRefused(t, first)
+	l.peer.quicRefused(t, fake)
+	l.peer.quicRefused(t, first)
 	udpConntrack(t, c, direct+":5353", voice, first+":5353", second+":5353", blocked+":5353")
 	t.Log("one client socket reached Direct and two distinct VLESS exits, Block stayed silent, both QUIC destinations returned ECONNREFUSED")
 

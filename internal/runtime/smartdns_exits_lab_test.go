@@ -74,7 +74,7 @@ func labTuple(t *testing.T, c net.Conn) *netdiag.ConntrackEntry {
 
 func (l *smartLab) redirectedQUIC(t *testing.T, dst string) net.Conn {
 	t.Helper()
-	l.quicRefused(t, dst)
+	l.peer.quicRefused(t, dst)
 	// A normal INPUT rejection can precede conntrack confirmation. Briefly
 	// accept the translated port to leave a confirmed stale NAT mapping.
 	port := strconv.Itoa(int(domain.SmartDNSRejectUDPPort))

@@ -90,7 +90,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$work" runtime.test sidegated gatew
     cd "$work"
     tar xf -
     tests=$(./runtime.test -test.list "^Test(SmartDNS.*|ListenerMultiBridge)Live$")
-    for required in TestSmartDNSIPSetLive TestSmartDNSUDPLive TestSmartDNSMultiBridgeSamePortLive TestListenerMultiBridgeLive; do
+    for required in TestSmartDNSSharedBridgeLive TestSmartDNSIPSetLive TestSmartDNSUDPLive TestSmartDNSMultiBridgeSamePortLive TestListenerMultiBridgeLive; do
       grep -Fxq "$required" <<<"$tests" || { echo "Missing $required" >&2; exit 1; }
     done
     rc=0

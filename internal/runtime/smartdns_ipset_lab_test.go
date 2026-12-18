@@ -147,7 +147,7 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 	}
 	block()
 	for _, ip := range []string{blocked, wan4} {
-		l.quicRefused(t, ip)
+		l.peer.quicRefused(t, ip)
 	}
 	clientUDP := l.udpClient(t, client)
 	l.blockedUDP(t, clientUDP, blockedUDP, target.Slot.ID)

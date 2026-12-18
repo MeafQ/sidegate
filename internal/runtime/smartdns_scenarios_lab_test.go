@@ -982,7 +982,12 @@ func TestSmartDNSWALChild(t *testing.T) {
 		t.Skip("started by TestSmartDNSCrashWALAndColdBootLive")
 	}
 	l := newSmartLab(t, dir)
-	l.prepare(t, smartLabPlan(t, 1, smartTarget(t, "")))
+	if os.Getenv("SIDEGATE_SHARED") != "" {
+		a, b := sharedLabTargets(t)
+		l.prepare(t, sharedLabPlan(t, 1, []SlotTarget{a, b}))
+	} else {
+		l.prepare(t, smartLabPlan(t, 1, smartTarget(t, "")))
+	}
 	ready := os.NewFile(3, "ready")
 	_, err := ready.Write([]byte{1})
 	labCheck(t, err)
@@ -990,7 +995,7 @@ func TestSmartDNSWALChild(t *testing.T) {
 	<-t.Context().Done()
 }
 
-func crashAfterReply(t *testing.T, d *labDNS, dir string) string {
+func crashDuringDNS(t *testing.T, dir string, check func()) {
 	t.Helper()
 	ready, signal, err := os.Pipe()
 	labCheck(t, err)
@@ -1011,12 +1016,11 @@ func crashAfterReply(t *testing.T, d *labDNS, dir string) string {
 	labCheck(t, ready.SetReadDeadline(time.Now().Add(20*time.Second)))
 	_, err = io.ReadFull(ready, make([]byte, 1))
 	labCheck(t, err)
-	addr := d.fake(t, "proxy.example")
+	check()
 	labCheck(t, cmd.Process.Kill())
 	if err := cmd.Wait(); err == nil || cmd.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		t.Fatalf("expected SIGKILL, got %v", err)
 	}
-	return addr
 }
 
 func verifyLabWAL(t *testing.T, path string, ip netip.Addr) {
@@ -1089,7 +1093,8 @@ func TestSmartDNSCrashWALAndColdBootLive(t *testing.T) {
 	exit := l.exit(t)
 	dir := smartRunDir(t)
 	d := l.peer.resolver(t, "udp", resolver4)
-	fake := crashAfterReply(t, d, dir)
+	var fake string
+	crashDuringDNS(t, dir, func() { fake = d.fake(t, "proxy.example") })
 	labCommand(t, "./sidegated", "dns-failopen", "--run-dir", dir)
 	d.address(t, "proxy.example", dnsmessage.TypeA, wan4, 1800)
 	verifyLabWAL(t, filepath.Join(dir, "fakeip.wal"), netip.MustParseAddr(fake))
