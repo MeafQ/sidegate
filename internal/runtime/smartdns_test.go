@@ -307,12 +307,12 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 		if err := w.syncSmartDNS(plan, cp, v, err, true, true); err != nil {
 			t.Fatal(err)
 		}
-		return w.dns.server.Policy("br20").Matcher
+		return w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110}).Matcher
 	}
 	read := func(s coreSlot) {
 		v.hear(goodRead{obs: coreObservation{Running: true, Epoch: "core1", Applied: map[domain.SlotID]slotShown{id: s.shown(s.lists())}}})
 	}
-	initial := w.dns.server.Policy("br20")
+	initial := w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110})
 	if initial.Slot != id || initial.LocalDomain != "site.lan" || initial.Matcher == nil ||
 		publish(nil) != initial.Matcher || relay.policy.ProxyReady || relay.policy.Allow != tgt.Slot.Allocation.Ingress.Allow {
 		t.Fatal("new binding must enforce DNS policy before proxy admission")
@@ -325,7 +325,7 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	}
 	read(slot)
 	old := publish(nil)
-	if w.dns.server.Policy("br20").Matcher != initial.Matcher || !relay.policy.ProxyReady {
+	if w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110}).Matcher != initial.Matcher || !relay.policy.ProxyReady {
 		t.Fatal("verification changed the DNS policy or left the relay closed")
 	}
 	for name, action := range actions {
@@ -361,11 +361,11 @@ func TestSmartDNSMatcherFollowsVerifiedRevision(t *testing.T) {
 	plan = lanPlan(t, 2, []SlotTarget{tgt})
 	w.gates.take(plan)
 	cp = plan.core(time.Now(), nil, nil)
-	if publish(nil) != old || relay.policy.ProxyReady || w.dns.server.Policy("br20").Matcher != initial.Matcher {
+	if publish(nil) != old || relay.policy.ProxyReady || w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110}).Matcher != initial.Matcher {
 		t.Fatal("new domains admitted against previous read")
 	}
 	read(cp.Slots[0])
-	if next := publish(nil); next == old || !relay.policy.ProxyReady || w.dns.server.Policy("br20").LocalDomain != "next.lan" {
+	if next := publish(nil); next == old || !relay.policy.ProxyReady || w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110}).LocalDomain != "next.lan" {
 		t.Fatal("new revision failed to land")
 	}
 	if _, ok := relay.policy.Match("new.example"); !ok {
@@ -606,7 +606,8 @@ func TestSmartDNSCountersAndOwnedDNSRules(t *testing.T) {
 	nat, input := target.rules()
 	save := "*nat\n:sidegate-prerouting - [0:0]\n[23:777] -A PREROUTING -i br20 -j UBIOS_DNSFILTER_JUMP\n[1:42] -A PREROUTING -j sidegate-prerouting\n[12:555] " + nat + "\nCOMMIT\n"
 	chains, jumps := readSave([]byte(save), "iptables", &d)
-	if !d.filtering["br20"] || d.filtering["br30"] || d.packets["br20"][0] != 12 || jumps[natPrerouting][0] != 1 || chains[natPrerouting][0] != nat {
+	d.count(natPrerouting, strings.Replace(nat, "53110", "53111", 1), 9)
+	if d.packets[smartdns.Endpoint{Bridge: "br20", Port: 53111}][0] != 9 || !d.filtering["br20"] || d.filtering["br30"] || d.packets[smartdns.Endpoint{Bridge: "br20", Port: 53110}][0] != 12 || jumps[natPrerouting][0] != 1 || chains[natPrerouting][0] != nat {
 		t.Fatalf("bad counters %+v", d)
 	}
 	for _, line := range []string{strings.Replace(nat, "br20", "lo", 1), strings.Replace(nat, "53110", "53299", 1), strings.Replace(input, "--ctdir ORIGINAL ", "", 1), strings.Replace(input, "53110", "50535", 1), strings.Replace(nat, "--dport 53", "--dport 853", 1)} {
@@ -1017,7 +1018,7 @@ func TestSmartDNSRecordingFollowsRouteWithIdenticalRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		relay.policy.OnBlock(netip.MustParseAddr("192.168.20.2"), netip.MustParseAddrPort("11.0.0.12:443"), "tcp", "block")
-		if dns := w.dns.server.Policy("br20").RouteID; got != id || dns != id {
+		if dns := w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110}).RouteID; got != id || dns != id {
 			t.Fatalf("IP route %q and DNS route %q, want %q", got, dns, id)
 		}
 	}
@@ -1048,7 +1049,7 @@ func TestSmartDNSLocalRevisionDuringCoreOutage(t *testing.T) {
 		t.Fatal(err)
 	}
 	sync(&next)
-	m := w.dns.server.Policy("br20").Matcher
+	m := w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110}).Matcher
 	if hit, ok := m.Match("native.example"); !ok || hit.Action != smartdns.ActionBlock || !relay.policy.ProxyReady {
 		t.Fatal("local change waited on Xray")
 	}
@@ -1225,7 +1226,7 @@ func TestSmartDNSMirrorProjectionAndGuards(t *testing.T) {
 			}
 		}
 	}
-	policy := w.dns.server.Policy("br20")
+	policy := w.dns.server.Policy(smartdns.Endpoint{Bridge: "br20", Port: 53110})
 	if hit, ok := policy.Matcher.Match("mirror.example"); !ok || !hit.Mirror || hit.Action != smartdns.ActionDirect ||
 		!policy.PassThrough(netip.MustParseAddr("10.0.10.50")) || policy.PassThrough(netip.MustParseAddr("11.0.0.10")) {
 		t.Fatal("DNS and relay projection differ")

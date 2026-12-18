@@ -167,11 +167,11 @@ func TestDirectWireForwarding(t *testing.T) {
 			up, seen := upstream(t, tt.network, pack(t, m))
 			s := NewServer(nil, ServerOptions{Upstream: up, Timeout: time.Second})
 			defer s.Close()
-			s.SetPolicy(bridge, policy)
 			l, err := s.Listen(bridge, 0, false)
 			if err != nil {
 				t.Fatal(err)
 			}
+			s.SetPolicy(Endpoint{bridge, l.Port()}, policy)
 			c := connect(t, tt.network, fmt.Sprintf("127.0.0.1:%d", l.Port()))
 			got := roundTrip(t, c, wire)
 			m.Answers[0].Header.TTL = 300
@@ -199,9 +199,9 @@ func TestTCPPolicySwapAndShutdown(t *testing.T) {
 	tcp := connect(t, "tcp", addr)
 	udp := connect(t, "udp", addr)
 	wire := pack(t, request("change.example", dns.TypeA))
-	s.SetPolicy(bridge, Policy{Matcher: mustCompile(t, Rule{"block", ActionBlock, []string{"domain:example"}, false})})
+	s.SetPolicy(Endpoint{bridge, l.Port()}, Policy{Matcher: mustCompile(t, Rule{"block", ActionBlock, []string{"domain:example"}, false})})
 	checkNegative(t, unpack(t, roundTrip(t, tcp, wire)), dns.RCodeNameError)
-	s.SetPolicy(bridge, Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:example"}, false})})
+	s.SetPolicy(Endpoint{bridge, l.Port()}, Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:example"}, false})})
 	for _, c := range []net.Conn{tcp, udp} {
 		got := unpack(t, roundTrip(t, c, wire))
 		if len(got.Answers) != 1 || !InPool(netip.AddrFrom4(got.Answers[0].Body.(*dns.AResource).A)) {
@@ -370,7 +370,7 @@ func TestUpstreamTimeoutAndShutdown(t *testing.T) {
 	wire := pack(t, request("silent.example", dns.TypeA))
 	up, _ := upstream(t, "udp", nil)
 	s := NewServer(nil, ServerOptions{Upstream: up, Timeout: 50 * time.Millisecond})
-	got := unpack(t, s.answer(t.Context(), bridge, client4, "udp", wire))
+	got := unpack(t, s.answer(t.Context(), Endpoint{bridge, 0}, client4, "udp", wire))
 	if got.RCode != dns.RCodeServerFailure || got.AuthenticData {
 		t.Fatal("expected SERVFAIL on timeout")
 	}

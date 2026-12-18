@@ -3,6 +3,7 @@ package smartdns
 import (
 	"context"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 // Policy is published as one snapshot after the route revision is verified.
 // LocalDomain is the gateway's own DNS suffix, if configured.
 type Policy struct {
+	Allow       []netip.Prefix
 	RouteID     domain.RouteID
 	Slot        domain.SlotID
 	Matcher     *Matcher
@@ -70,10 +72,16 @@ type ServerOptions struct {
 	OnBlock       func(BlockEvent)
 }
 
+// Endpoint identifies one Network slot's listener on one bridge.
+type Endpoint struct {
+	Bridge string
+	Port   uint16
+}
+
 type Server struct {
 	pool       *Pool
 	opts       ServerOptions
-	policies   sync.Map // bridge -> Policy
+	policies   sync.Map // Endpoint -> Policy
 	udpWorkers chan struct{}
 	tcpConns   chan struct{}
 
@@ -106,13 +114,15 @@ func NewServer(pool *Pool, opts ServerOptions) *Server {
 }
 
 // SetPolicy affects the next query, including on existing TCP connections.
-func (s *Server) SetPolicy(bridge string, policy Policy) {
+func (s *Server) SetPolicy(at Endpoint, policy Policy) {
 	policy.LocalDomain = canonical(policy.LocalDomain)
-	s.policies.Store(bridge, policy)
+	s.policies.Store(at, policy)
 }
 
-func (s *Server) Policy(bridge string) Policy {
-	value, _ := s.policies.Load(bridge)
+func (s *Server) ClearPolicy(at Endpoint) { s.policies.Delete(at) }
+
+func (s *Server) Policy(at Endpoint) Policy {
+	value, _ := s.policies.Load(at)
 	policy, _ := value.(Policy)
 	return policy
 }
@@ -129,13 +139,19 @@ func local(name, localDomain string) bool {
 	return false
 }
 
-func (s *Server) answer(ctx context.Context, bridge string, client netip.Addr, network string, wire []byte) []byte {
+func (s *Server) answer(ctx context.Context, at Endpoint, client netip.Addr, network string, wire []byte) []byte {
+	policy := s.Policy(at)
+	client = client.Unmap()
+	// Recheck persistent TCP clients after an allow-list edit.
+	if len(policy.Allow) != 0 && !slices.ContainsFunc(policy.Allow, func(p netip.Prefix) bool { return p.Contains(client) }) {
+		return nil
+	}
 	q, ok := parseQuery(wire)
 	if !ok {
 		return nil
 	}
 	if q.question.Class == dnsmessage.ClassINET && q.header.OpCode == 0 {
-		if reply := s.synthesize(ctx, bridge, client.Unmap(), q, network, wire); reply != nil {
+		if reply := s.synthesize(ctx, policy, at.Bridge, client, q, network, wire); reply != nil {
 			return reply
 		}
 	}
@@ -146,7 +162,7 @@ func (s *Server) answer(ctx context.Context, bridge string, client netip.Addr, n
 	return reply
 }
 
-func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Addr, q query, network string, wire []byte) []byte {
+func (s *Server) synthesize(ctx context.Context, policy Policy, bridge string, client netip.Addr, q query, network string, wire []byte) []byte {
 	name := canonical(q.question.Name.String())
 	switch name {
 	case "use-application-dns.net":
@@ -160,7 +176,7 @@ func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Add
 			if client.Is6() {
 				family = 6
 			}
-			s.opts.OnProbe(ProbeHit{Slot: s.Policy(bridge).Slot, Bridge: bridge, Nonce: nonce, Family: family, ClientIP: client, At: time.Now()})
+			s.opts.OnProbe(ProbeHit{Slot: policy.Slot, Bridge: bridge, Nonce: nonce, Family: family, ClientIP: client, At: time.Now()})
 		}
 		switch q.question.Type {
 		case dnsmessage.TypeA:
@@ -171,7 +187,6 @@ func (s *Server) synthesize(ctx context.Context, bridge string, client netip.Add
 			return q.negative(dnsmessage.RCodeSuccess)
 		}
 	}
-	policy := s.Policy(bridge)
 	if local(name, policy.LocalDomain) {
 		return nil
 	}

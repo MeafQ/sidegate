@@ -193,7 +193,7 @@ func (l *Listener) receive(c udpSocket) {
 		wire := bytes.Clone(buf[:n])
 		l.wg.Go(func() {
 			defer func() { <-l.server.udpWorkers }()
-			reply := l.server.answer(l.ctx, l.bridge, addr.Addr(), "udp", wire)
+			reply := l.server.answer(l.ctx, Endpoint{l.bridge, l.port}, addr.Addr(), "udp", wire)
 			if reply != nil {
 				c.WriteMsgUDPAddrPort(reply, info, addr)
 			}
@@ -230,7 +230,7 @@ func (l *Listener) accept(tcp net.Listener) {
 				if err != nil {
 					return
 				}
-				reply := l.server.answer(l.ctx, l.bridge, client, "tcp", wire)
+				reply := l.server.answer(l.ctx, Endpoint{l.bridge, l.port}, client, "tcp", wire)
 				c.SetWriteDeadline(time.Now().Add(l.server.opts.Timeout))
 				if reply == nil || writeFrame(c, reply) != nil {
 					return

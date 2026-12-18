@@ -299,7 +299,7 @@ func readDNSTarget(ref chainRef, line string) (dnsTarget, bool) {
 type dnsObservation struct {
 	ipv6NAT   bool
 	filtering map[string]bool
-	packets   map[string][2]uint64
+	packets   map[smartdns.Endpoint][2]uint64
 	conflict  map[string]bool
 	overlap   bool
 	err       error
@@ -311,15 +311,16 @@ func (d *dnsObservation) count(ref chainRef, line string, n uint64) {
 		return
 	}
 	if d.packets == nil {
-		d.packets = map[string][2]uint64{}
+		d.packets = map[smartdns.Endpoint][2]uint64{}
 	}
-	p := d.packets[t.bridge]
+	at := smartdns.Endpoint{Bridge: t.bridge, Port: t.port}
+	p := d.packets[at]
 	if ref == natPrerouting6 {
 		p[1] += n
 	} else {
 		p[0] += n
 	}
-	d.packets[t.bridge] = p
+	d.packets[at] = p
 }
 
 func (d *dnsObservation) inspectFilter(line string) {
@@ -898,7 +899,7 @@ func (w *Worker) bindSmartDNS(t SlotTarget, binding BridgeBinding, ipv6NAT bool)
 		b.listener, err = w.dns.server.Listen(bridge, a.DNSPort, ipv6)
 		if err != nil {
 			w.dns.probes.Delete(key)
-			w.dns.server.SetPolicy(bridge, smartdns.Policy{})
+			w.dns.server.ClearPolicy(b.endpoint())
 			return errors.Join(err, relay.Close())
 		}
 	}
@@ -923,10 +924,9 @@ func (w *Worker) unbindSmartDNS(id smartBridgeKey) error {
 	w.gates.mu.Unlock()
 	var err error
 	if b.listener != nil {
-		bridge := id.bridge
 		w.dns.probes.Delete(id)
 		err = b.listener.Close()
-		w.dns.server.SetPolicy(bridge, smartdns.Policy{})
+		w.dns.server.ClearPolicy(b.endpoint())
 	}
 	return errors.Join(err, b.relay.Close())
 }
@@ -973,6 +973,10 @@ func (w *Worker) closeRequested(req closeRequest) (CloseFlowsReport, error) {
 func (b *smartBinding) matches(a domain.Allocation) bool {
 	return a.IsSmartDNS() && a.Ingress.HasBridge(b.bridge.Bridge) && a.Ordinal == b.a.Ordinal &&
 		a.DNSPort == b.a.DNSPort && a.TPROXYPort == b.a.TPROXYPort && a.Ingress.Allow == b.a.Ingress.Allow
+}
+
+func (b *smartBinding) endpoint() smartdns.Endpoint {
+	return smartdns.Endpoint{Bridge: b.bridge.Bridge, Port: b.a.DNSPort}
 }
 
 func (b *smartBinding) alive() bool {
@@ -1061,7 +1065,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	for _, binding := range t.Bridges {
 		bridge := binding.Bridge
 		d := have.dns
-		p := d.packets[bridge]
+		p := d.packets[smartdns.Endpoint{Bridge: bridge, Port: t.Slot.Allocation.DNSPort}]
 		row := SmartDNSBridgeStatus{Bridge: bridge, Addresses: slices.Clone(binding.Addresses),
 			IPv6Bridge: binding.IPv6, IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
 			IPv4Packets: p[0], IPv6Packets: p[1], IPv6Blocked: have.blocksWAN6(bridge)}
@@ -1620,7 +1624,8 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 	b.ipMatcher, b.policy, b.verified, b.selection = ips, policy, nil, t.Selection
 	if matcher != nil {
 		b.matcher, b.localDomain = matcher, binding.LocalDomain
-		w.dns.server.SetPolicy(bridge, smartdns.Policy{Slot: t.Slot.ID, RouteID: t.routeID(), Matcher: matcher, LocalDomain: binding.LocalDomain,
+		allow, _ := b.a.Ingress.AllowPrefixes()
+		w.dns.server.SetPolicy(b.endpoint(), smartdns.Policy{Allow: allow, Slot: t.Slot.ID, RouteID: t.routeID(), Matcher: matcher, LocalDomain: binding.LocalDomain,
 			PassThrough: func(ip netip.Addr) bool {
 				_, intercepted := ips.Match(ip)
 				return !intercepted

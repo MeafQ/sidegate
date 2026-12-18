@@ -20,7 +20,7 @@ var client4 = netip.MustParseAddr("10.0.10.9")
 func synthetic(t *testing.T, s *Server, bridge string, client netip.Addr, name string, typ dns.Type) dns.Message {
 	t.Helper()
 	m := request(name, typ)
-	reply := s.answer(t.Context(), bridge, client, "udp", pack(t, m))
+	reply := s.answer(t.Context(), Endpoint{bridge, 0}, client, "udp", pack(t, m))
 	got := unpack(t, reply)
 	if !got.Response || got.ID != m.ID || got.AuthenticData || !got.RecursionDesired || !got.RecursionAvailable || !got.CheckingDisabled ||
 		len(got.Questions) != 1 || got.Questions[0] != m.Questions[0] {
@@ -55,7 +55,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		Rule{"block", ActionBlock, []string{"domain:blocked.test", "domain:arpa", "domain:internal", "domain:net"}, false},
 		Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}, false},
 	)}
-	s.SetPolicy("br10", policy)
+	s.SetPolicy(Endpoint{"br10", 0}, policy)
 	for _, tt := range []struct {
 		name string
 		typ  dns.Type
@@ -103,7 +103,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		t.Fatalf("no journal before reply: %v", err)
 	}
 	checkPin(t, p, addr, "www.proxy.test")
-	s.SetPolicy("br50", policy)
+	s.SetPolicy(Endpoint{"br50", 0}, policy)
 	next := synthetic(t, s, "br50", client6, "WWW.proxy.test", dns.TypeA)
 	if next.Answers[0].Body.(*dns.AResource).A != addr.As4() {
 		t.Fatal("did not share allocation")
@@ -121,10 +121,10 @@ func TestPlainQueryAndJournalError(t *testing.T) {
 	if s.opts.Upstream != "127.0.0.1:53" {
 		t.Fatal(s.opts.Upstream)
 	}
-	s.SetPolicy("br0", Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}, false})})
+	s.SetPolicy(Endpoint{"br0", 0}, Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}, false})})
 	q := request("proxy.test", dns.TypeA)
 	q.Additionals = nil
-	m := unpack(t, s.answer(t.Context(), "br0", client4, "tcp", pack(t, q)))
+	m := unpack(t, s.answer(t.Context(), Endpoint{"br0", 0}, client4, "tcp", pack(t, q)))
 	if len(m.Additionals) != 0 || len(m.Answers) != 1 || m.Answers[0].Header.TTL != 60 {
 		t.Fatalf("plain answer: %+v", m)
 	}
@@ -143,7 +143,7 @@ func TestProxyQueriesThrottleJournalRenewals(t *testing.T) {
 	p := testPool(t, 1, PoolOptions{Now: func() time.Time { return now }})
 	s := NewServer(p, ServerOptions{})
 	defer s.Close()
-	s.SetPolicy("br0", Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}, false})})
+	s.SetPolicy(Endpoint{"br0", 0}, Policy{Matcher: mustCompile(t, Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}, false})})
 	query := func() {
 		t.Helper()
 		m := synthetic(t, s, "br0", client4, "proxy.test", dns.TypeA)
@@ -177,7 +177,7 @@ func TestProxyQueriesThrottleJournalRenewals(t *testing.T) {
 	checkRecords(2)
 }
 
-func TestAtomicBridgePolicies(t *testing.T) {
+func TestAtomicListenerPolicies(t *testing.T) {
 	var hits atomic.Int32
 	s := NewServer(nil, ServerOptions{OnBlock: func(e BlockEvent) {
 		if string(e.RuleID) != string(e.Slot) {
@@ -190,27 +190,31 @@ func TestAtomicBridgePolicies(t *testing.T) {
 		return Policy{Slot: domain.SlotID(id), Matcher: mustCompile(t, Rule{domain.RuleID(id), ActionBlock, []string{"domain:blocked.test"}, false})}
 	}
 	a, b := policy("a"), policy("b")
-	s.SetPolicy("br0", a)
-	s.SetPolicy("br50", b)
+	s.SetPolicy(Endpoint{"br0", 0}, a)
+	s.SetPolicy(Endpoint{"br0", 53111}, b)
 	wire := pack(t, request("blocked.test", dns.TypeAAAA))
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for range 500 {
-			s.SetPolicy("br0", b)
-			s.SetPolicy("br0", a)
+			s.SetPolicy(Endpoint{"br0", 0}, b)
+			s.SetPolicy(Endpoint{"br0", 0}, a)
 		}
 	})
 	for range 8 {
 		wg.Go(func() {
 			for range 100 {
-				s.answer(context.Background(), "br0", client4, "udp", wire)
-				if got := s.Policy("br50"); got.Slot != b.Slot || got.Matcher != b.Matcher || got.LocalDomain != b.LocalDomain || got.PassThrough != nil {
-					t.Error("other bridge changed")
+				s.answer(context.Background(), Endpoint{"br0", 0}, client4, "udp", wire)
+				if got := s.Policy(Endpoint{"br0", 53111}); got.Slot != b.Slot || got.Matcher != b.Matcher || got.LocalDomain != b.LocalDomain || got.PassThrough != nil {
+					t.Error("other listener changed")
 				}
 			}
 		})
 	}
 	wg.Wait()
+	s.ClearPolicy(Endpoint{"br0", 0})
+	if s.Policy(Endpoint{"br0", 53111}).Slot != b.Slot {
+		t.Fatal("cleared a sibling")
+	}
 	if hits.Load() != 800 {
 		t.Fatalf("%d block events", hits.Load())
 	}
@@ -270,9 +274,9 @@ func TestMirroredDirectAnswers(t *testing.T) {
 			if tc.name == "no predicate" {
 				policy.PassThrough = nil
 			}
-			s.SetPolicy("br0", policy)
+			s.SetPolicy(Endpoint{"br0", 0}, policy)
 			query := pack(t, question)
-			got := unpack(t, s.answer(t.Context(), "br0", client4, "udp", query))
+			got := unpack(t, s.answer(t.Context(), Endpoint{"br0", 0}, client4, "udp", query))
 			select {
 			case sent := <-seen:
 				if !bytes.Equal(sent, query) {
