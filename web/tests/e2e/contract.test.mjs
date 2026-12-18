@@ -1603,7 +1603,7 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
     else slot(answers, label)
   }
 
-  /* Network routing on both: allowed clients work across multiple networks (with bare IPv4 normalized to /32), and each bridge is held whichever others go with it. */
+  /* Allowed clients apply across every selected network. */
   const DNS = { kind: "smartDns", interfaces: ["br0", "br20"], allow: [] }
   const direct = { kind: "direct" }
   await step(putRoute("names", "m-names", { name: "names", default: direct, rules: [{ id: "", inline: ["example.com"], refs: [], exit: { kind: "block" } }] }, create), { status: 200 })
@@ -1611,6 +1611,13 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
   assert.deepEqual([narrow.ingress.allow, narrow.rows], [["192.168.1.7/32"], BOTH.slice(0, 1)])
   const wideAllow = slot(await edit("home", "m-allow-wide", { ...DNS, interfaces: ["br20", "br0"], allow: ["10.0.20.9", "192.168.1.7/32"] }, 1), "a second network with allowed clients")
   assert.deepEqual(wideAllow, { version: 2, ingress: { ...DNS, allow: ["10.0.20.9/32", "192.168.1.7/32"] }, rows: BOTH })
+  const share = { ...DNS, interfaces: ["br20"], allow: ["192.168.1.128/25"] }
+  const overlap = ["conflict", "allowOverlap"]
+  slot(await make("shared", "m-share", share, direct), "disjoint clients")
+  refused(await edit("home", "m-clear-shared", DNS, 2, 409), HELD, "whole network needs an exclusive bridge")
+  refused(await edit("shared", "m-broader", { ...share, allow: ["10.0.20.0/24"] }, 1, 409), overlap, "contains a claimed client")
+  refused(await make("odd", "m-narrower", { ...DNS, allow: ["192.168.1.254"] }, direct, 409), overlap, "inside a claimed network")
+  await step({ method: "DELETE", path: "api/slots/shared", key: "m-remove-shared", headers: at(1) }, { status: 200 })
   assert.deepEqual(slot(await edit("home", "m-wide", { ...DNS, interfaces: ["br20", "br0"] }, 2), "clearing allowed clients"), { version: 3, ingress: DNS, rows: BOTH })
   for (const interfaces of [["br20"], ["br0"], ["br0", "br20"]]) refused(await make("odd", `m-held-${interfaces.length}-${interfaces[0]}`, { ...DNS, interfaces }, direct, 409), HELD, `${interfaces} held`)
 
@@ -1732,7 +1739,7 @@ contract("Network routing: one to a bridge, on any Exit, what it takes following
 
   const made = slot(await make("home", "d-home", { ...DNS, allow: ["192.168.1.64/26", "192.168.1.0/26"] }, onRoute("names")), "made")
   assert.deepEqual(made, { version: 1, status: "direct", ingress: { ...DNS, allow: ["192.168.1.0/26", "192.168.1.64/26"] }, exit: onRoute("names"), back: null, bridges: ["br0"], kinds: BOTH, probes: [null, null] })
-  reason(await make("second", "d-second", DNS, direct, 409), ["conflict", "bridgeBusy"], "a bridge takes one, whatever its Exit")
+  reason(await make("second", "d-second", DNS, direct, 409), ["conflict", "bridgeBusy"], "a whole-network connection needs an exclusive bridge")
   const view = await state()
   for (const x of view.slots) assert.equal("smartDns" in x, x.ingress.kind === "smartDns", `${x.id}: a status exactly for Network routing`)
 

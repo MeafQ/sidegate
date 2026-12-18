@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
-import { allowBatch, allowChoices, allowLimit, allowNetworks, appWords, losesGatewayServer, failsOpen, allowLabel, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, sortedAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
+import { allowBatch, allowChoices, allowLimit, allowNetworks, appWords, losesGatewayServer, failsOpen, allowLabel, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, sortedAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, networkPeers, clientClaims, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
 import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
@@ -1105,7 +1105,7 @@ describe("Network routing", () => {
     assert.equal(smartDnsState(ips({ proxyReady: false })).tone, "warn")
   })
 
-  test("shares the LAN's places, one to a bridge", () => {
+  test("shares LAN capacity and reserves whole networks", () => {
     const proxies = Array.from({ length: 31 }, (_, i) => ({ ...PROXY, id: `p${i}` as SlotId }))
     const { used, free, smartDns, listeners } = listenerBoard([...proxies, DNS, SLOT])
     assert.deepEqual([used, free, smartDns.length, listeners.length], [32, 0, 1, 31])
@@ -1116,6 +1116,14 @@ describe("Network routing", () => {
     assert.equal(bridgeHolder([DNS], "br0")?.id, DNS.id)
     assert.equal(bridgeHolder([DNS], "br0", DNS.id), undefined, "its own")
     assert.equal(bridgeHolder([PROXY], "br0"), undefined, "a listener holds a port, not the bridge")
+    const scoped = { ...both, ingress: { ...both.ingress, allow: ["192.168.1.0/25", "10.0.0.4/32"] } }
+    assert.deepEqual(freeBridges([scoped, PROXY], LAN).map((b) => b.name), ["br0", "br20", "br30"])
+    const peers = [scoped, PROXY]
+    assert.equal(clientClaims(networkPeers(peers, ["br0"], DNS.id)), undefined)
+    assert.equal(clientClaims(networkPeers(peers, ["br30"])), undefined)
+    const claimed = clientClaims(networkPeers(peers, ["br20", "br30"]))
+    assert.equal(claimed?.("192.168.1.128/25"), undefined)
+    for (const ip of ["10.0.0.4", "192.168.1.0/24", "192.168.1.9/32", "0.0.0.0/0"]) assert.equal(claimed?.(ip), DNS.name)
   })
 
   const MULTI = { ...sample<SmartDns>("SlotView.smartDnsMulti"), exit: POLICY } as SmartDns

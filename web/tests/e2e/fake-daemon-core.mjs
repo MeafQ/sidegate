@@ -3,6 +3,7 @@
 // answered with its first response and refused with any other, If-Match on replace, If-None-Match: * on create, a 412
 // that names the revision stored, and an SSE change feed. With `unifi` set to a token it also plays UniFi's login in front:
 // see `unifiLogin`.
+import { ipv4Overlaps, ipv4Prefix } from "../../shared/ipv4.ts"
 import { validForwardTarget } from "../../shared/forward-target.ts"
 import { hostname, inlineBytes, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { above, parseRelease } from "../../shared/version.ts"
@@ -1599,7 +1600,14 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const free = was ? [ordinalOf(id)] : ORDINALS.filter((ordinal) => !others.some((other) => other.ordinal === ordinal))
     let ordinal = free[0]
     if (isSmartDns(ingress)) {
-      if (routing.some((other) => overlap(other.ingress, ingress))) return { refusal: { status: 409, kind: "conflict", reason: "bridgeBusy", message: "That LAN bridge already has a Network routing slot." } }
+      const peers = routing.filter((other) => overlap(other.ingress, ingress))
+      if (peers.some((other) => !ingress.allow.length || !other.ingress.allow.length)) {
+        return { refusal: { status: 409, kind: "conflict", reason: "bridgeBusy", message: "A whole-network connection needs an exclusive LAN bridge." } }
+      }
+      const held = peers.flatMap((other) => other.ingress.allow.map(ipv4Prefix))
+      if (ingress.allow.map(ipv4Prefix).some((a) => held.some((b) => ipv4Overlaps(a, b)))) {
+        return { refusal: { status: 409, kind: "conflict", reason: "allowOverlap", message: "Allowed clients overlap another connection on this network." } }
+      }
       if (listeners.some((other) => other.ingress.port === REJECT_PORT)) return busy
       ordinal = free.find((at) => !listeners.some((other) => holdsPort(ingress, at, other.ingress)))
       if (was && ordinal === undefined) return busy

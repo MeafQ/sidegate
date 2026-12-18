@@ -435,9 +435,22 @@ export function listenerBoard(slots: readonly SlotView[]): { listeners: Listener
   return { listeners, smartDns, used, free: Math.max(0, MAX_LISTENERS - used) }
 }
 
-/** The Network routing slot that holds a bridge, other than `except`: a bridge takes one. */
+/** Deleting slots keep their reservations until the gateway acknowledges removal. */
+export const networkPeers = (slots: readonly SlotView[], bridges: readonly string[], except?: SlotId) =>
+  slots.filter(isSmartDns).filter((slot) => slot.id !== except && slot.ingress.interfaces.some((bridge) => bridges.includes(bridge)))
+
 export const bridgeHolder = (slots: readonly SlotView[], bridge: string, except?: SlotId): SmartDns | undefined =>
-  slots.filter(isSmartDns).find((slot) => slot.id !== except && slot.ingress.interfaces.includes(bridge))
+  networkPeers(slots, [bridge], except).find((slot) => !slot.ingress.allow.length)
+
+/** Compile once per selection, then check both the draft and every visible picker row. */
+export function clientClaims(peers: readonly SmartDns[]) {
+  const claims = peers.flatMap(({ name, ingress }) => ingress.allow.map((cidr) => ({ name, prefix: ipv4Prefix(cidr) })))
+  if (!claims.length) return undefined
+  return (cidr: string) => {
+    const candidate = ipv4Prefix(cidr)
+    return candidate ? claims.find(({ prefix }) => prefix && ipv4Overlaps(prefix, candidate))?.name : undefined
+  }
+}
 
 /** The bridges Network routing can still take. */
 export const freeBridges = (slots: readonly SlotView[], host: readonly HostInterface[]): LanBridge[] => lanBridges(host).filter((bridge) => bridgeHolder(slots, bridge.name) === undefined)

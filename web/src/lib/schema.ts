@@ -83,7 +83,7 @@ const ForwardIngress = z.strictObject({
   kind: z.literal("forward"), interfaces: Bridges, port: Port, allow: Allow, target: z.string().min(1), targetPort: Port, network: ForwardNetwork,
 })
 /** Network routing on LAN bridges: their devices' traffic to the domains and IPv4 networks the slot's route matches takes
- * its exits. Sidegate assigns its ports. `allow` [] takes every client, and a nonempty list applies across the selected bridges. */
+ * its exits. An empty allow list reserves each bridge. Shared bridges require disjoint IPv4 client lists. */
 const SmartDnsIngress = z.strictObject({ kind: z.literal("smartDns"), interfaces: Bridges, allow: Allow })
 /** Where a slot's traffic comes in: a UniFi VPN Client, the gateway's own services (the slot at id `gateway`), a listener on LAN
  * bridges, or Network routing on them. */

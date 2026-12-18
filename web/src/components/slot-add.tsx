@@ -79,7 +79,7 @@ export function AddConnection({ view, creating, ref, onDialog, variant, onboardi
   const lan = listenerBoard(view.slots)
   const bridges = lanBridges(view.host.interfaces).length
   const freeDns = freeBridges(view.slots, view.host.interfaces).length
-  const usedDns = bridges - freeDns
+  const exclusive = bridges - freeDns
   const lanFull = lan.free === 0
   const noLan = bridges === 0
   const fullLan = t("slots.limitReached", { used: lan.used, limit: MAX_LISTENERS })
@@ -89,8 +89,8 @@ export function AddConnection({ view, creating, ref, onDialog, variant, onboardi
   const aboutLan = lanFull ? fullLan : noLan ? t("smartDns.noBridges") : null
   const aboutSmartDns = networkUnsupported ? unsupported
     : aboutLan !== null ? aboutLan
-    : freeDns === 0 ? t("slots.limitReached", { used: usedDns, limit: bridges })
-    : usedDns > 0 ? count(usedDns, bridges) : null
+    : freeDns === 0 ? t("slots.limitReached", { used: exclusive, limit: bridges })
+    : exclusive > 0 ? count(exclusive, bridges) : null
   const clientUnsupported = isFeatureUnsupported(caps.vpnClient)
   const noKey = !clientUnsupported && trouble === "noKey"
   const aboutClient = clientUnsupported ? unsupported

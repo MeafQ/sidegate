@@ -10,8 +10,8 @@ import { Quiet, ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import { MAX_NAME_LENGTH, type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
-import { allowLimit, applyingIngress, bridgeChoices, bridgeHolder, bridgeName, failedReason, freeBridges, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, sortedAllow, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
-import { refusalWords } from "@/lib/troubles"
+import { allowLimit, applyingIngress, bridgeChoices, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, freeBridges, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, sortedAllow, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
+import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
 import type { Form, FormView } from "@/lib/write"
 
@@ -91,10 +91,14 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
   const nameError = slot !== null ? null : connectionNameError(d.name, view) ?? refused("name")
   const networksError = held ? t("smartDns.bridgeHeld", { name: held.holder.name, network: bridgeName(view.host.interfaces, held.bridge) })
     : networksTrouble(d.interfaces, stored, view.host.interfaces, form.touched.has("interfaces")) ?? refused("interfaces")
+  const claimedBy = clientClaims(networkPeers(view.slots, d.interfaces, slot?.id))
+  const needsClients = !!claimedBy && !d.allow.length
   const capacity = allowLimit(d.interfaces.length)
-  const allowError = d.allow.length > capacity.limit ? capacity.words : refused("allow")
+  const allowError = d.allow.length > capacity.limit ? capacity.words
+    : claimedBy && d.allow.some(claimedBy) ? t("refusal.allowOverlap")
+    : needsClients && form.touched.has("allow") ? requiredWords() : refused("allow")
   const exitError = slot !== null ? null : refused("exit")
-  const ready = d.interfaces.length > 0 && [nameError, networksError, allowError, exitError].every((e) => e === null) && (slot === null || form.dirty)
+  const ready = d.interfaces.length > 0 && !needsClients && [nameError, networksError, allowError, exitError].every((e) => e === null) && (slot === null || form.dirty)
   const can = !out && ready && (form.refusal === null || form.retries)
   const press = () => {
     if (!can) return
@@ -122,8 +126,12 @@ function SmartDnsFields({ slot, form, landings, view, servers, list, onClose }: 
               exit={exit} onExit={(next) => form.edit({ exit: next })} exitError={exitError} />
           )}
           <NetworksField id={`${f}-networks`} host={view.host.interfaces} stored={stored} value={d.interfaces} error={networksError} note={notes.networks} busy={out} onChange={pickNetworks}
+            shared={(bridge) => {
+              const peers = networkPeers(view.slots, [bridge], slot?.id)
+              return peers.length ? t("smartDns.bridgeShared", { names: peers.map((peer) => peer.name).join(", ") }) : null
+            }}
             taken={(bridge) => { const holder = bridgeHolder(view.slots, bridge, slot?.id); return holder ? t("smartDns.bridgeTaken", { name: holder.name }) : null }} />
-          <AllowField id={`${f}-allow`} bridges={chosen} trouble={view.unifiTrouble} capacity={capacity} value={d.allow} error={allowError}
+          <AllowField id={`${f}-allow`} bridges={chosen} claimedBy={claimedBy} trouble={view.unifiTrouble} capacity={capacity} value={d.allow} error={allowError}
             note={passesIpv6 && ipv6 && d.allow.length > 0 ? { tone: "warn", words: t("smartDns.note.ipv6Allow") } : undefined}
             busy={out} onChange={(allow) => form.edit({ allow })} />
         </FieldGroup>

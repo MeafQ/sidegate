@@ -166,9 +166,9 @@ describe("Network routing", () => {
       assert.equal(await made.locator("[data-slot=smartdns-bridge]").getAttribute("title"), "IoT · br10 · 10.0.10.1")
       assert.equal(await words(made.locator("[data-slot=smartdns-limits]")), "1 allowed")
       assert.equal(await made.locator("[data-slot=smartdns-warning]").count(), 0)
-      /* Once one Network exists, Add lists its count in VPN Client style, and Settings formats /32 bare with no header subtitle. */
+      /* A scoped connection leaves every bridge available. */
       await addConnection(page).click()
-      assert.equal(await words(connectionKind(page, "Network")), "Network 1 of 3 No UniFi setup · faster, skips Policy Table")
+      assert.equal(await words(connectionKind(page, "Network")), "Network No UniFi setup · faster, skips Policy Table")
       await page.keyboard.press("Escape")
       const settings = await settingsOf(page, "Guests")
       assert.equal(await chips(settings).innerText(), "10.0.10.7")
@@ -190,7 +190,103 @@ describe("Network routing", () => {
     } finally { await close() }
   })
 
-  test("a bridge takes one: it is marked with what holds it, a race is said under it, and none left closes the way in", async () => {
+  test("shared Network create and edit require clients and refuse claimed addresses and prefixes", async () => {
+    seedOne({ allow: ["192.168.1.0/27"] })
+    daemon.setGateway({ interfaces: [DEFAULT] })
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, "Network")
+      const dialog = newDialog(page)
+      const create = dialog.getByRole("button", { name: "Create", exact: true })
+      await dialog.getByRole("textbox", { name: "Name" }).fill("Desk")
+      await allowBox(dialog).getByText("Choose clients to share this network").waitFor()
+      assert.ok(await create.isDisabled())
+      await allowBox(dialog).click()
+      const menu = opened(page)
+      for (const name of [/MacBook Pro/, /iPhone/]) {
+        const row = menu.getByRole("option", { name })
+        assert.equal(await row.getAttribute("aria-disabled"), "true")
+        assert.match(await words(row), /used by Home DNS/)
+      }
+      const input = menu.locator("[cmdk-input]")
+      for (const address of ["192.168.1.7", "192.168.1.0/24"]) {
+        await input.fill(address)
+        await input.press("Enter")
+        await menu.getByText(/Some clients already/).waitFor()
+        assert.equal(await chips(dialog).count(), 0)
+      }
+      await pasteAllow(page, "192.168.1.74, 192.168.1.10")
+      await menu.getByText(/Some clients already/).waitFor()
+      assert.equal(await chips(dialog).count(), 0)
+      await page.keyboard.press("Escape")
+      await dialog.locator("[id$='allow-error']").waitFor()
+      await addAllow(page, dialog, "192.168.1.32/27")
+      await create.click()
+      await dialog.waitFor({ state: "hidden" })
+      assert.deepEqual(JSON.parse(creates()[0].body).ingress, { kind: "smartDns", interfaces: ["br0"], allow: ["192.168.1.32/27"] })
+      const edit = await settingsOf(page, "Desk")
+      const save = edit.getByRole("button", { name: "Save", exact: true })
+      await chips(edit).locator("button").click()
+      await edit.locator("[id$='allow-error']").waitFor()
+      assert.ok(await save.isDisabled())
+      await addAllow(page, edit, "192.168.1.89")
+      await save.click()
+      await edit.waitFor({ state: "hidden" })
+      assert.deepEqual(daemon.slots().find((s) => s.name === "Desk").ingress.allow, ["192.168.1.89/32"])
+    } finally { await close() }
+  })
+
+  test("a racing Network claim attaches allowOverlap to Allowed clients", async () => {
+    seed()
+    const { page, close } = await open("")
+    try {
+      await chooseConnection(page, "Network")
+      const dialog = newDialog(page)
+      await choose(page, dialog, /Default/)
+      await addAllow(page, dialog, "192.168.1.23")
+      daemon.set({ slots: new Map([...daemon.slots().map((s) => [s.id, s]), ["office", dns("office", "Office", { allow: ["192.168.1.0/26"] })]]) })
+      await dialog.getByRole("button", { name: "Create", exact: true }).click()
+      await dialog.locator("[id$='allow-error']").filter({ hasText: /Some clients already/ }).waitFor()
+      assert.equal(creates()[0].status, 409)
+      assert.equal(await dialog.locator("[id$='networks-error']").count(), 0)
+    } finally { await close() }
+  })
+
+  for (const locale of ["en-US", "ru-RU"]) {
+    test(`shared Network choices and claimed clients fit 320px and 360px in ${locale}`, async () => {
+      seed()
+      const name = "Studio".repeat(8)
+      seed({ slots: [dns("first", name, { allow: ["192.168.1.0/27"] }), dns("second", "Office", { allow: ["192.168.1.32/27"] })] })
+      const { page, close } = await open("", { width: 320, height: 800, locale, touch: true })
+      const fit = async () => {
+        await page.evaluate(() => document.fonts.ready)
+        for (const width of [320, 360]) {
+          await page.setViewportSize({ width, height: 800 })
+          assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[role=dialog], [data-slot=allow-box], [data-slot=popover-content], [cmdk-item], [cmdk-list]")]
+            .filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent)), [], String(width))
+        }
+      }
+      try {
+        await page.locator("[data-slot=add-connection]").tap()
+        await page.locator("[data-add=smartDns]").tap()
+        const dialog = page.getByRole("dialog")
+        await networksOf(dialog).tap()
+        const row = opened(page).getByRole("option", { name: /Default/ })
+        assert.match(await words(row), /Studio.*Office/)
+        assert.notEqual(await row.getAttribute("aria-disabled"), "true")
+        await fit()
+        await row.tap()
+        await page.keyboard.press("Escape")
+        const trigger = dialog.locator("[data-slot=allow-box] [data-part=matches]")
+        assert.match(await words(trigger), /Choose clients|Для общей сети/)
+        await trigger.tap()
+        await opened(page).getByRole("option", { name: /iPhone.*Studio/ }).waitFor()
+        await fit()
+      } finally { await close() }
+    })
+  }
+
+  test("whole-network connections hold their bridges through a racing create and disable Add when full", async () => {
     seedOne()
     const { page, close } = await open("")
     try {

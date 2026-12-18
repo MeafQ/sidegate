@@ -52,7 +52,7 @@ export function connectionForm<D extends object>(blank: D, fields: readonly (key
   const visible = new Set<string>(fields.map(String))
   function fieldOf(reason: string, changed: ReadonlySet<keyof D>) {
     const field = NAME_REFUSALS.has(reason) ? "name" : EXIT_REFUSALS.has(reason) ? "exit"
-      : reason === "portBusy" ? "port" : reason === "interfaceDown" || reason === "bridgeBusy" ? "interfaces"
+      : reason === "allowOverlap" ? "allow" : reason === "portBusy" ? "port" : reason === "interfaceDown" || reason === "bridgeBusy" ? "interfaces"
         : changed.size === 1 ? [...changed][0] : undefined
     return typeof field === "string" && visible.has(field) ? field as keyof D : undefined
   }
@@ -172,12 +172,12 @@ export function networksTrouble(chosen: readonly string[], stored: readonly stri
  * many addresses it has. A tick is of the bridges there are now, so one added in UniFi later joins only by its own. Those `stored`
  * that the host no longer has stay listed, to be let go. `taken` says what holds one that can't be ticked; one held though ticked,
  * as when another slot took it since, can still be let go. */
-export function NetworksField({ id, host, stored, value, error, note, busy, taken, onChange }: {
+export function NetworksField({ id, host, stored, value, error, note, busy, taken, shared, onChange }: {
   id: string; host: readonly HostInterface[]; stored: readonly string[]; value: readonly string[]; error: string | null; busy: boolean
-  note?: FieldNote; taken?: (bridge: string) => string | null; onChange: (bridges: string[]) => void
+  note?: FieldNote; taken?: (bridge: string) => string | null; shared?: (bridge: string) => string | null; onChange: (bridges: string[]) => void
 }) {
   const label = t("networks.label")
-  const rows = bridgeChoices(host, [...stored, ...value]).map((bridge) => ({ ...bridge, on: value.includes(bridge.name), gone: bridge.addresses.length === 0, holder: taken?.(bridge.name) ?? null }))
+  const rows = bridgeChoices(host, [...stored, ...value]).map((bridge) => ({ ...bridge, on: value.includes(bridge.name), gone: bridge.addresses.length === 0, holder: taken?.(bridge.name) ?? null, sharing: shared?.(bridge.name) ?? null }))
   const none = rows.length === 0
   const free = rows.filter((row) => !row.gone && row.holder === null)
   const all = [...new Set([...value, ...free.map((row) => row.name)])].toSorted()
@@ -202,11 +202,11 @@ export function NetworksField({ id, host, stored, value, error, note, busy, take
               </div>
             }>
             <CommandGroup>
-              {rows.map(({ name, network, prefixes, addresses, on, gone, holder }) => (
+              {rows.map(({ name, network, prefixes, addresses, on, gone, holder, sharing }) => (
                 <PickerItem key={name} value={name} keywords={[network ?? "", ...addresses, ...prefixes]} checked={on} disabled={holder !== null && !on} onSelect={() => pick(name, on)}>
                   <span className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-3 wrap-anywhere">
                     <span>{bridgeLabel({ name, network })}</span>
-                    <span className={cn("text-muted-foreground", holder === null && !gone && "font-mono")}>{holder ?? (gone ? t("networks.gone") : prefixes.join(" "))}</span>
+                    <span className={cn("text-muted-foreground", holder === null && !sharing && !gone && "font-mono")}>{holder ?? (gone ? t("networks.gone") : sharing ?? prefixes.join(" "))}</span>
                   </span>
                 </PickerItem>
               ))}
@@ -219,6 +219,7 @@ export function NetworksField({ id, host, stored, value, error, note, busy, take
 }
 
 type AllowDraft = {
+  claimedBy?: (cidr: string) => string | undefined
   value: readonly string[]; onChange: (value: string[]) => void
   capacity: ReturnType<typeof allowLimit>; trouble: View["unifiTrouble"]
 }
@@ -227,13 +228,16 @@ type AllowDraft = {
 export function AllowField({ id, error, note, busy, bridges, ...draft }: AllowDraft & {
   id: string; error: string | null; note?: RuntimeNote; busy: boolean; bridges: readonly LanBridge[]
 }) {
+  const [visited, setVisited] = useState(false)
+  const required = draft.claimedBy !== undefined
+  const issue = error ?? (required && visited && !draft.value.length ? requiredWords() : null)
   const { networks, missing } = allowNetworks(bridges, draft.value)
   const about = missing.length ? t("allow.missing", { names: missing.join(", ") }) : undefined
-  const empty = bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
+  const empty = required ? t("smartDns.clientsRequired") : bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
   return (
-    <Labelled id={id} label={t("allow.label")} error={error} about={about} note={note}>
-      <Picker busy={busy}>
-        <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, error, !!about, note) }} />
+    <Labelled id={id} label={t("allow.label")} error={issue} about={about} note={note}>
+      <Picker busy={busy} onOpenChange={(open) => { if (!open) setVisited(true) }}>
+        <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, issue, !!about, note) }} />
       </Picker>
     </Labelled>
   )
@@ -285,7 +289,7 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
   )
 }
 
-function AllowList({ networks, lookup, value, capacity, trouble, onChange }: AllowDraft & { networks: IPv4Prefix[]; lookup: boolean }) {
+function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onChange }: AllowDraft & { networks: IPv4Prefix[]; lookup: boolean }) {
   const read = useRead({ ...unifiClientsRead, enabled: lookup, staleTime: 0, refetchOnMount: "always" })
   const { search, setSearch, setHighlighted, highlighted, busy } = usePicker()
   const [refused, setRefused] = useState<string | null>(null)
@@ -298,6 +302,7 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
   const hint = trouble === "noKey" ? t("allow.noKey") : trouble === "keyRefused" ? t("unifiTrouble.keyRefused")
     : !lookup ? t("networks.pick") : loaded && !query && fixed.length + dynamic.length === 0 ? t("allow.empty") : null
   const cidr = ipv4Network(query)
+  const claimed = cidr !== null && !!claimedBy?.(cidr)
   const duplicate = cidr !== null && value.includes(cidr)
   const full = value.length >= capacity.limit
   const type = (text: string) => {
@@ -308,6 +313,11 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
   const add = (text: string) => {
     if (busy) return
     const batch = allowBatch(text, value, capacity.limit)
+    if (claimedBy && batch.add.some(claimedBy)) {
+      type(text.trim().replace(/[\s,]+/g, ", "))
+      setRefused(t("refusal.allowOverlap"))
+      return
+    }
     if (batch.add.length) onChange(sortedAllow([...value, ...batch.add]))
     if (!batch.add.length && !batch.left.length) { setRefused(t("allow.already")); return }
     type(batch.left.join(", "))
@@ -317,20 +327,22 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
   const row = ({ ip, name, online }: UniFiClient) => {
     const entry = ip + "/32"
     const checked = value.includes(entry)
+    const owner = claimedBy?.(entry)
     return (
-      <PickerItem key={ip} value={ip} checked={checked} disabled={busy || (full && !checked)}
+      <PickerItem key={ip} value={ip} checked={checked} disabled={busy || !!owner || (full && !checked)}
         onSelect={() => onChange(checked ? value.filter((item) => item !== entry) : sortedAllow([...value, entry]))}>
-        <span className="flex min-w-0 flex-1 items-baseline gap-x-2 @max-[17rem]/menu:flex-wrap">
+        <span className={cn("flex min-w-0 flex-1 items-baseline gap-x-2", owner ? "flex-wrap" : "@max-[17rem]/menu:flex-wrap")}>
           <span className="flex min-w-0 flex-1 items-baseline gap-1.5 @max-[17rem]/menu:basis-full">
             {name ? <bdi className="truncate" title={name}>{name}</bdi> : <Quiet aria-hidden>—</Quiet>}
             {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
           </span>
           <span className="ml-auto shrink-0 font-mono tabular-nums">{ip}</span>
+          {owner && <Quiet className="basis-full wrap-anywhere">{t("smartDns.bridgeTaken", { name: owner })}</Quiet>}
         </span>
       </PickerItem>
     )
   }
-  const problem = refused ?? (full && !duplicate ? capacity.words : null)
+  const problem = refused ?? (claimed ? t("refusal.allowOverlap") : full && !duplicate ? capacity.words : null)
   return (
     <PickerList label={label} placeholder={t(lookup ? "allow.search" : "allow.enter")} shouldFilter={false} onSearchChange={type}
       onPaste={(e) => {
@@ -352,7 +364,7 @@ function AllowList({ networks, lookup, value, capacity, trouble, onChange }: All
       </>}
       footer={<Quiet className="px-1.5 pb-1">{t("allow.paste")}</Quiet>}>
       {cidr && (
-        <PickerItem value="add" disabled={busy || duplicate || full} lead={<PlusIcon aria-hidden />} onSelect={() => add(cidr)}>
+        <PickerItem value="add" disabled={busy || claimed || duplicate || full} lead={<PlusIcon aria-hidden />} onSelect={() => add(cidr)}>
           {duplicate ? t("allow.already") : <span>{t("rule.addOne")}<span className="font-mono">{allowLabel(cidr)}</span></span>}
         </PickerItem>
       )}

@@ -278,6 +278,7 @@ export const REFUSAL_WORDS = {
   get dropInMissing() { return t("refusal.dropInMissing") },
   get portBusy() { return t("listener.fault.portBusy") },
   get interfaceDown() { return t("listener.fault.interfaceDown") },
+  get allowOverlap() { return t("refusal.allowOverlap") },
   get bridgeBusy() { return t("refusal.bridgeBusy") },
   get unsupported() { return t("refusal.unsupported") },
 }
