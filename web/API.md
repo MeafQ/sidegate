@@ -226,7 +226,8 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `sourcesGone` | A rule whose every source is gone |
 | `clientsFull` | UniFi's limit of VPN Clients is reached |
 | `slotsFull` | Every slot is taken |
-| `bridgeBusy` | Another Network routing slot holds that bridge, including during removal (`409`) |
+| `bridgeBusy` | One of the Network slots on a selected bridge covers the whole network (`409`, field `interfaces`) |
+| `allowOverlap` | IPv4 prefixes overlap another Network slot on a selected bridge (`409`, field `allow`) |
 | `unsupported` | A connection requires a confirmed missing prerequisite (`422`, kind `unsupported`). `detail` lists the gaps. See “Host capabilities” |
 | `noKey` | Reading LAN clients or creating a VPN Client without a UniFi Network API key (`409`, kind `conflict`). Add the key in Settings |
 | `reservedId` | A slot write or delete at `gateway`, the Gateway services exit's own id (`422`) |
@@ -526,11 +527,11 @@ A server's `health` reads its record, which outlives restarts and refreshes: its
 
 `IngressDTO.interfaces` selects 1–64 distinct bridge names, each `br` followed by 1–13 digits. Writes accept any order. Reads return lexical order, for example `["br0","br20"]`. The gateway tracks address changes automatically. Each newly selected bridge needs a live IPv4 address or the write returns `409 interfaceDown`. Saved bridges stay editable while down. VPN Client and gateway ingresses omit `interfaces`. Only a VPN Client has `unifi`. The gateway has a dedicated write at `api/slots/gateway`.
 
-Proxies, forwards and Network routing share 32 slots, independent of VPN Client capacity. Each Network routing slot holds its bridges exclusively against other Network routing slots through removal (`409 bridgeBusy`). A proxy or forward uses one port from 1024–65535 across all selected bridges. Slots on disjoint bridges can share a port. On an overlapping bridge, two forwards can share a port only for disjoint protocols. A forward takes a hostname or IPv4 address, a target port of 1–65535 and a `network` of `tcp`, `udp` or `tcp,udp`.
+Proxies, forwards and Network routing share 32 slots, independent of VPN Client capacity. A proxy or forward uses one port from 1024–65535 across all selected bridges. Slots on disjoint bridges can share a port. On an overlapping bridge, two forwards can share a port only for disjoint protocols. A forward takes a hostname or IPv4 address, a target port of 1–65535 and a `network` of `tcp`, `udp` or `tcp,udp`.
 
 An assigned socket or reserved port yields `409 portBusy`. Ports 12341–12349 and 53299 are reserved for all listeners. Ports 51831–51838 are also reserved for proxies and forwards carrying UDP. Network routing reserves its assigned DNS and relay ports on its bridges. An upgraded listener on a reserved port stays closed with `port_busy` until moved. If listeners formerly used different addresses on one bridge and now conflict, both report `port_busy` until the conflict is resolved.
 
-`allow` takes up to 64 distinct IPv4 addresses (normalized to `/32`) or masked IPv4 prefixes. For proxies and forwards an empty array admits each bridge's connected subnets. For Network routing it selects every client on each bridge; when nonempty, `interfaces.length * allow.length` is capped at 256.
+`allow` takes up to 64 distinct IPv4 addresses (normalized to `/32`) or masked IPv4 prefixes. For proxies and forwards an empty array admits each bridge's connected subnets. For Network routing, an empty array reserves each selected bridge exclusively among Network slots. A nonempty list applies to every selected bridge, with `interfaces.length * allow.length` capped at 256. Network slots can share a bridge only if all lists are nonempty and no prefix overlaps a prefix from another slot. A whole-network conflict returns `409 bridgeBusy` and takes precedence over `409 allowOverlap`. Reservations last until the runtime acknowledges removal.
 
 A proxy accepts HTTP and SOCKS5 on one TCP port. With `udp: true`, SOCKS5 UDP ASSOCIATE returns a separate UDP port for the lifetime of the control connection. A username and password each take up to 255 bytes. Omit the password on an edit to retain it for the same username. An empty username clears sign-in. Responses omit the password.
 
