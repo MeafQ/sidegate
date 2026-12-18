@@ -799,13 +799,17 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 
 	// A sibling may still be fenced while its new set is being prepared.
 	// Preserve its observed rules, never its unverified replacement.
-	fenced := map[string]bool{}
-	ports := map[string]bool{}
+	// A slot uses the same port on every bridge, even if only one failed.
+	fencedPorts := map[string]map[string]bool{}
 	sources := map[smartSource]bool{}
 	for _, p := range want.bridges {
 		name := p.bridge.Bridge
-		fenced[name] = fenced[name] || p.fence
-		ports[strconv.Itoa(int(p.Allocation.TPROXYPort))] = p.fence
+		if p.fence {
+			if fencedPorts[name] == nil {
+				fencedPorts[name] = map[string]bool{}
+			}
+			fencedPorts[name][strconv.Itoa(int(p.Allocation.TPROXYPort))] = true
+		}
 		for cidr := range strings.SplitSeq(p.Allocation.Ingress.Allow, ",") {
 			sources[smartSource{name, sourceCIDR(cidr)}] = p.fence
 		}
@@ -822,7 +826,7 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 		for _, line := range have.chains[ref] {
 			words := strings.Fields(line)
 			name := field(words, "-i")
-			if fenced[name] && line != smartServiceReturn(name) {
+			if ports := fencedPorts[name]; ports != nil && line != smartServiceReturn(name) {
 				replace, held := sources[smartSource{name, field(words, "-s")}]
 				switch {
 				case ref == filterForward6:

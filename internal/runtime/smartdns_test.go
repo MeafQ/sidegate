@@ -1596,6 +1596,36 @@ func TestSmartDNSSharedPlumbing(t *testing.T) {
 	}
 }
 
+func TestSmartDNSFenceSamePortOnDifferentBridges(t *testing.T) {
+	a, b := sharedTargets(t)
+	for _, s := range []*SlotTarget{&a, &b} {
+		s.Slot.Allocation.Ingress.Interfaces = "br20,br21"
+		s.Bridges = append(s.Bridges, testBinding("br21", "192.168.21.1/24"))
+	}
+	k := &kernel{}
+	plan := lanPlan(t, 1, []SlotTarget{a, b})
+	want := plan.kernel(func(SlotTarget) bool { return true }, false)
+	active := k.render(want)
+	have := observed(active)
+	have.chainsRead = true
+	// Each port is healthy on one bridge and fenced on the other.
+	for i, p := range want.slots {
+		want.slots[i].fence = (p.Slot == a.Slot.ID) == (p.bridge.Bridge == "br20")
+	}
+	fenced := k.render(want)
+	changes := fenceWrites(fenced, have)
+	if len(changes) != 1 {
+		t.Fatalf("expected one mangle restore, got %v", changes)
+	}
+	for key, p := range active.bridges {
+		for _, line := range p.runs[manglePrerouting] {
+			if strings.Contains(changes[0].text, line) == fenced.bridges[key].fence {
+				t.Fatalf("wrong TPROXY rule for %v: %s", key, line)
+			}
+		}
+	}
+}
+
 func TestSmartDNSAllowEditBeforeVerification(t *testing.T) {
 	a, _ := sharedTargets(t)
 	p := lanPlan(t, 1, []SlotTarget{a})
