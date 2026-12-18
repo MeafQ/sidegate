@@ -1609,6 +1609,9 @@ contract("a slot on several networks: a proxy or a forward on one port of them a
   await step(putRoute("names", "m-names", { name: "names", default: direct, rules: [{ id: "", inline: ["example.com"], refs: [], exit: { kind: "block" } }] }, create), { status: 200 })
   const narrow = slot(await make("home", "m-home", { ...DNS, interfaces: ["br0"], allow: ["192.168.1.7"] }, { kind: "route", route: "names" }), "one network with bare allowed client")
   assert.deepEqual([narrow.ingress.allow, narrow.rows], [["192.168.1.7/32"], BOTH.slice(0, 1)])
+  slot(await make("whole", "m-whole", { ...DNS, interfaces: ["br20"] }, direct), "a whole network on the other bridge")
+  refused(await make("odd", "m-both-conflicts", { ...DNS, allow: ["192.168.1.7"] }, direct, 409), HELD, "a whole-network reservation takes precedence over overlapping clients")
+  await step({ method: "DELETE", path: "api/slots/whole", key: "m-remove-whole", headers: at(1) }, { status: 200 })
   const wideAllow = slot(await edit("home", "m-allow-wide", { ...DNS, interfaces: ["br20", "br0"], allow: ["10.0.20.9", "192.168.1.7/32"] }, 1), "a second network with allowed clients")
   assert.deepEqual(wideAllow, { version: 2, ingress: { ...DNS, allow: ["10.0.20.9/32", "192.168.1.7/32"] }, rows: BOTH })
   const share = { ...DNS, interfaces: ["br20"], allow: ["192.168.1.128/25"] }
@@ -1679,7 +1682,7 @@ test("the daemon's samples of Network routing and of a recording of it fit the p
   ])
 })
 
-contract("Network routing: one to a bridge, on any Exit, what it takes following its Exit and its route, and its DNS check while that has a domain", async (step) => {
+contract("Network routing follows the Exit and route and offers a DNS check for domain rules", async (step) => {
   const at = (version) => ({ "If-Match": `"${version}"` })
   const state = async () => (await step({ path: "api/state" }, { status: 200, schema: View })).real.json
   const reason = (answers, expected, label) => assert.deepEqual([answers.real.json.kind, answers.real.json.reason], expected, label)
