@@ -139,6 +139,17 @@ func smartTPROXY(domains bool, ips *smartdns.IPMatcher) bool {
 	return domains || !ips.Empty()
 }
 
+// The kernel omits -s for /0. Like the empty list it cannot share
+// its bridge with another IPv4 source, but it still excludes IPv6.
+type smartSource struct{ bridge, cidr string }
+
+func sourceCIDR(cidr string) string {
+	if cidr == "0.0.0.0/0" {
+		return ""
+	}
+	return cidr
+}
+
 // An empty Allow renders one rule without a source restriction. NewPlan validates every ingress.
 func smartSources(in domain.Ingress) []netip.Prefix {
 	if in.Allow == "" {
@@ -177,17 +188,17 @@ func smartServiceReturn(bridge string) string {
 // The service exception precedes every FakeIP run on the bridge. Siblings
 // can sit between the exception and this slot's contiguous run.
 func smartRunsInPlace(bridge string, domains bool, runs map[chainRef][]string, have kernelObs) bool {
-	if !runsInPlace(runs, have) {
-		return false
-	}
-	if domains {
-		for _, ref := range smartServiceChains {
-			if run := runs[ref]; len(run) > 0 {
-				i := slices.Index(have.chains[ref], smartServiceReturn(bridge))
-				if i < 0 || i >= slices.Index(have.chains[ref], run[0]) {
-					return false
-				}
+	for ref, run := range runs {
+		chain := have.chains[ref]
+		if domains && slices.Contains(smartServiceChains, ref) {
+			i := slices.Index(chain, smartServiceReturn(bridge))
+			if i < 0 {
+				return false
 			}
+			chain = chain[i+1:]
+		}
+		if !slices.Equal(have.jumps[ref], []int{0}) || !containsRun(chain, run) {
+			return false
 		}
 	}
 	return true
@@ -467,11 +478,8 @@ func ownsSmartLine(a domain.Allocation, bridge, line string) bool {
 		return field(words, "--dport") == strconv.Itoa(int(a.DNSPort))
 	}
 	src := field(words, "-s")
-	if src == "" {
-		return a.Ingress.Allow == "" || a.Ingress.Allow == "0.0.0.0/0"
-	}
-	for prefix := range strings.SplitSeq(a.Ingress.Allow, ",") {
-		if prefix == src {
+	for cidr := range strings.SplitSeq(a.Ingress.Allow, ",") {
+		if sourceCIDR(cidr) == src {
 			return true
 		}
 	}
@@ -1024,7 +1032,7 @@ func (w *Worker) closeRequested(req closeRequest) (CloseFlowsReport, error) {
 	return w.closeSlotFlows(req.ctx, req.slot, req.clientIP)
 }
 
-// A selection edit can remove a sibling without changing this socket or its policy.
+// Allow changes update admission in place. Only the socket identity matters here.
 func (b *smartBinding) matches(a domain.Allocation) bool {
 	return a.IsSmartDNS() && a.Ingress.HasBridge(b.bridge.Bridge) && a.Ordinal == b.a.Ordinal &&
 		a.DNSPort == b.a.DNSPort && a.TPROXYPort == b.a.TPROXYPort
@@ -1123,7 +1131,7 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 		p := d.packets[smartdns.Endpoint{Bridge: bridge, Port: t.Slot.Allocation.DNSPort}]
 		row := SmartDNSBridgeStatus{Bridge: bridge, Addresses: slices.Clone(binding.Addresses),
 			IPv6Bridge: binding.IPv6, IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
-			IPv4Packets: p[0], IPv6Packets: p[1], IPv6Blocked: t.Slot.Allocation.Ingress.Allow == "" && have.blocksWAN6(bridge)}
+			IPv4Packets: p[0], IPv6Packets: p[1], IPv6Blocked: have.blocksWAN6(bridge)}
 		if value, ok := w.dns.probes.Load(smartBridgeKey{t.Slot.ID, bridge}); ok {
 			probes := value.(*bridgeProbes)
 			probes.mu.Lock()
@@ -1152,7 +1160,7 @@ func (w *Worker) bridgeStatus(t SlotTarget, have kernelObs, s *SmartDNSBridgeSta
 		return ErrorCodeSmartDNSRouting
 	}
 	if t.inert() && w.dns.failed[key] == "" {
-		if !have.chainsRead || !have.smartRouting(a, bridge, false, nil) || b != nil || a.Ingress.Allow == "" && have.hasForward6(bridge) {
+		if !have.chainsRead || !have.smartRouting(a, bridge, false, nil) || b != nil || have.hasForward6(bridge) {
 			return ErrorCodeSmartDNSRouting
 		}
 		s.DNSReady, s.ProxyReady = true, true

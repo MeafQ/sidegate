@@ -1365,6 +1365,29 @@ func TestSmartDNSDirectOnlyIPRulesAreInert(t *testing.T) {
 	}
 }
 
+func TestSmartDNSAllowEditEvictsOnlyNewIPSetClients(t *testing.T) {
+	w, _, _ := blockOnlyWorker(t, nil)
+	b := w.dns.bound[smartBridgeKey{"dns", "br20"}]
+	b.a.Ingress.Allow = "192.168.20.2/32,192.168.20.3/32"
+	spec := w.kernel.render(kernelWant{slots: []plumbing{{Slot: "dns", Allocation: b.a, bridge: b.bridge, ipMatcher: b.ipMatcher, ips: true}}})
+	have := observed(spec)
+	have.ipsets = ipSetHeaders{ipSetName(b.ipMatcher): {9, 1}}
+	checked := false
+	err := w.dns.flushIPv4(have, func(family uint8, match netdiag.ConntrackMatcher) (int, error) {
+		checked = true
+		for _, src := range []string{"192.168.20.2", "192.168.20.3", "192.168.20.4"} {
+			entry := netdiag.ConntrackEntry{Orig: netdiag.ConntrackTuple{SrcIP: netip.MustParseAddr(src), DstIP: netip.MustParseAddr("11.0.0.12")}}
+			if family != netdiag.AFInet || match(entry) != (src == "192.168.20.3") {
+				t.Fatalf("unexpected conntrack sweep for %s", src)
+			}
+		}
+		return 1, nil
+	})
+	if err != nil || !checked || b.flushedAllow != b.a.Ingress.Allow {
+		t.Fatalf("allow edit sweep: %v, flushed %q", err, b.flushedAllow)
+	}
+}
+
 func TestSmartDNSFailedIPv4FlushGatesBridgeUntilRetry(t *testing.T) {
 	w, plan, spec := blockOnlyWorker(t, nil)
 	b := w.dns.bound[smartBridgeKey{"dns", "br20"}]
@@ -1559,6 +1582,12 @@ func TestSmartDNSSharedPlumbing(t *testing.T) {
 	changes := fenceWrites(fenced, after)
 	if len(changes) != 1 || strings.Contains(changes[0].text, "--match-set") || !strings.Contains(changes[0].text, strings.Join(second.runs[manglePrerouting], "\n")) {
 		t.Fatal("fence imported sibling revision", changes)
+	}
+	previous := smartFence("br20", b.Slot.Allocation.Ingress, nil)
+	after.chains[manglePrerouting] = previous
+	changes = fenceWrites(fenced, after)
+	if len(changes) != 1 || strings.Contains(changes[0].text, "--match-set") || !strings.Contains(changes[0].text, strings.Join(previous, "\n")) {
+		t.Fatal("lost sibling fence while preparing its set", changes)
 	}
 	for _, line := range fenced.bridges[smartBridgeKey{"dns", "br20"}].runs[manglePrerouting] {
 		if !strings.Contains(line, " -s 192.168.20.2/32 ") {

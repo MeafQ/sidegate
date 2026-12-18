@@ -294,6 +294,12 @@ type quicScope struct {
 
 func (d *smartRuntime) observeScopes(have kernelObs) {
 	maps.DeleteFunc(d.flushed6, func(bridge string, _ bool) bool { return !have.blocksWAN6(bridge) })
+	owners := map[smartSource]domain.SlotID{}
+	for key, b := range d.bound {
+		for cidr := range strings.SplitSeq(b.a.Ingress.Allow, ",") {
+			owners[smartSource{key.bridge, sourceCIDR(cidr)}] = key.slot
+		}
+	}
 	for _, line := range have.chains[natPrerouting] {
 		if !strings.Contains(line, "--dport 443 ") || !strings.HasSuffix(line, fmt.Sprintf(" -j REDIRECT --to-ports %d", domain.SmartDNSRejectUDPPort)) {
 			continue
@@ -310,11 +316,9 @@ func (d *smartRuntime) observeScopes(have kernelObs) {
 				continue
 			}
 		}
-		for key, b := range d.bound {
-			if key.bridge == q.bridge && ownsSmartLine(b.a, key.bridge, line) {
-				q.slot = key.slot
-				break
-			}
+		q.slot = owners[smartSource{q.bridge, field(words, "-s")}]
+		if q.slot == "" {
+			q.slot = d.quic[line].slot
 		}
 		if !q.fake {
 			for _, m := range d.ips {

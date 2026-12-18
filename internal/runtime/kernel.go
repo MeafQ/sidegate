@@ -333,6 +333,10 @@ func hostRule() string {
 	return fmt.Sprintf("%d: from all fwmark %#x/%#x lookup %d proto %d", hostRulePref, hostRouteMark, markMask, localTable, marker)
 }
 
+func comparePlumbing(a, b plumbing) int {
+	return cmp.Or(cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal), strings.Compare(a.bridge.Bridge, b.bridge.Bridge))
+}
+
 func (k *kernel) render(want kernelWant) kernelSpec {
 	spec := kernelSpec{
 		bridges:   map[smartBridgeKey]plumbing{},
@@ -363,9 +367,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	if len(want.slots) == 0 && !want.core {
 		return spec
 	}
-	desired := slices.SortedFunc(slices.Values(want.slots), func(a, b plumbing) int {
-		return cmp.Or(cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal), strings.Compare(a.bridge.Bridge, b.bridge.Bridge))
-	})
+	desired := slices.SortedFunc(slices.Values(want.slots), comparePlumbing)
 	if len(desired) > len(spec.bridges) {
 		for _, ref := range ownedChains {
 			if ref.table != "nat" && ref != filterForward6 {
@@ -784,15 +786,29 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 	if !have.chainsRead {
 		return nil
 	}
-	fenced := map[string][]plumbing{}
+	var failed []plumbing
 	for _, p := range want.bridges {
 		if p.fence {
-			name := p.bridge.Bridge
-			fenced[name] = append(fenced[name], p)
+			failed = append(failed, p)
 		}
 	}
-	if len(fenced) == 0 {
+	if len(failed) == 0 {
 		return nil
+	}
+	slices.SortFunc(failed, comparePlumbing)
+
+	// A sibling may still be fenced while its new set is being prepared.
+	// Preserve its observed rules, never its unverified replacement.
+	fenced := map[string]bool{}
+	ports := map[string]bool{}
+	sources := map[smartSource]bool{}
+	for _, p := range want.bridges {
+		name := p.bridge.Bridge
+		fenced[name] = fenced[name] || p.fence
+		ports[strconv.Itoa(int(p.Allocation.TPROXYPort))] = p.fence
+		for cidr := range strings.SplitSeq(p.Allocation.Ingress.Allow, ",") {
+			sources[smartSource{name, sourceCIDR(cidr)}] = p.fence
+		}
 	}
 	var changes []change
 	for _, ref := range []chainRef{manglePrerouting, filterForward6} {
@@ -800,22 +816,25 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 			continue
 		}
 		var lines []string
-		// Take only the set-free runs. A sibling's desired set may not exist yet.
-		for _, name := range slices.Sorted(maps.Keys(fenced)) {
-			slices.SortFunc(fenced[name], func(a, b plumbing) int { return cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal) })
-			for _, p := range fenced[name] {
-				lines = append(lines, p.runs[ref]...)
-			}
+		for _, p := range failed {
+			lines = append(lines, p.runs[ref]...)
 		}
 		for _, line := range have.chains[ref] {
 			words := strings.Fields(line)
 			name := field(words, "-i")
-			if slots := fenced[name]; len(slots) > 0 {
-				// Replace previous fences too, even after their source changed.
-				// No scoped sibling can have an IPv6 reject. Active mangle
-				// rules always have a protocol or set, apart from the service return.
-				if ref == filterForward6 || field(words, "-p") == "" && field(words, "--match-set") == "" && line != smartServiceReturn(name) ||
-					slices.ContainsFunc(slots, func(p plumbing) bool { return ownsSmartLine(p.Allocation, name, line) }) {
+			if fenced[name] && line != smartServiceReturn(name) {
+				replace, held := sources[smartSource{name, field(words, "-s")}]
+				switch {
+				case ref == filterForward6:
+					// Only a whole-network slot can own a reject.
+					replace = slices.Contains(rejectWAN6(name), line)
+				case field(words, "--on-port") != "":
+					replace = ports[field(words, "--on-port")]
+				case !held && field(words, "--match-set") == "":
+					// A retired fence has no remaining owner.
+					replace = field(words, "-j") == "DROP" || field(words, "-j") == "RETURN"
+				}
+				if replace {
 					continue
 				}
 			}
