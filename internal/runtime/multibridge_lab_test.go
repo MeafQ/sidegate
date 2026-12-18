@@ -170,7 +170,7 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 		}
 	}
 	labCheck(t, FailOpenDNS(t.Context(), l.w.dns.options.RunDir))
-	if after := l.observe(t, plan); after.needsFailOpen(func(string) bool { return true }) || len(redirects(after)) != 0 {
+	if after := l.observe(t, plan); after.needsFailOpen(func(dnsTarget) bool { return true }) || len(redirects(after)) != 0 {
 		t.Fatalf("DNS exceptions survived fail-open: %v", after.chains)
 	}
 	for _, d := range dnsFlows {
@@ -195,7 +195,7 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 	single := smartLabPlan(t, 2, target)
 	l.apply(t, single)
 	after := l.observe(t, single)
-	if after.hasInterception("br21") || after.hasForward6("br21") || slices.Contains(after.rules, smartDNSMarkRule("br21")) ||
+	if after.hasInterception(target.Slot.Allocation, "br21") || after.hasForward6("br21") || slices.Contains(after.rules, smartDNSMarkRule("br21")) ||
 		labTuple(t, dnsFlows[1].Conn) != nil || labTuple(t, dnsFlows[0].Conn) == nil || len(l.w.dns.bound) != 1 {
 		t.Fatalf("incorrect removal: %v %v", after.rules, after.chains)
 	}

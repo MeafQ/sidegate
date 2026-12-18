@@ -312,6 +312,14 @@ func smartDNSMarkRule(bridge string) string {
 	return fmt.Sprintf("%d: from all fwmark 0x%x iif %s lookup %d proto %d", markPref, smartTproxyMark, bridge, localTable, marker)
 }
 
+func appendBridgeRule(rules []string, bridge string) []string {
+	rule := smartDNSMarkRule(bridge)
+	if slices.Contains(rules, rule) {
+		return rules
+	}
+	return append(rules, rule)
+}
+
 func smartDNSGuardRule() string {
 	return fmt.Sprintf("%d: from all to %s unreachable proto %d", ingressPref, smartdns.ReservedPrefix, marker)
 }
@@ -381,6 +389,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	if !host || owners.empty() {
 		delete(spec.chains, mangleOutput)
 	}
+	service := map[string]bool{}
 	for _, p := range desired {
 		a := p.Allocation
 		if a.IsSmartDNS() {
@@ -389,7 +398,13 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 			if p.fence {
 				lines = map[chainRef][]string{manglePrerouting: smartFence(name, a.Ingress, want.lan)}
 			} else if smartTPROXY(p.domains && !p.omitDNS, p.ipMatcher) {
-				spec.rules = append(spec.rules, smartDNSMarkRule(name))
+				spec.rules = appendBridgeRule(spec.rules, name)
+				if p.domains && !p.omitDNS && !service[name] {
+					for _, ref := range smartServiceChains {
+						spec.chains[ref] = append(spec.chains[ref], smartServiceReturn(name))
+					}
+					service[name] = true
+				}
 				spec.routes = []string{localRoute}
 			}
 			if p.nonDirect && a.Ingress.Allow == "" {
@@ -764,15 +779,16 @@ func chainChange(want kernelSpec, have kernelObs, ref chainRef) (change, bool) {
 }
 
 // A conflict can prevent normal convergence. Replace just the failed
-// bridges' runs in our own chains, leaving unrelated forwarding intact.
+// slots' runs in our own chains, leaving unrelated forwarding intact.
 func fenceWrites(want kernelSpec, have kernelObs) []change {
 	if !have.chainsRead {
 		return nil
 	}
-	fenced := map[string]bool{}
+	fenced := map[string][]plumbing{}
 	for _, p := range want.bridges {
 		if p.fence {
-			fenced[p.bridge.Bridge] = true
+			name := p.bridge.Bridge
+			fenced[name] = append(fenced[name], p)
 		}
 	}
 	if len(fenced) == 0 {
@@ -783,17 +799,27 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 		if _, changed := chainChange(want, have, ref); !changed {
 			continue
 		}
-		forFence := func(line string) bool { return fenced[field(strings.Fields(line), "-i")] }
 		var lines []string
-		for _, line := range want.chains[ref] {
-			if forFence(line) {
-				lines = append(lines, line)
+		// Take only the set-free runs. A sibling's desired set may not exist yet.
+		for _, name := range slices.Sorted(maps.Keys(fenced)) {
+			slices.SortFunc(fenced[name], func(a, b plumbing) int { return cmp.Compare(a.Allocation.Ordinal, b.Allocation.Ordinal) })
+			for _, p := range fenced[name] {
+				lines = append(lines, p.runs[ref]...)
 			}
 		}
 		for _, line := range have.chains[ref] {
-			if !forFence(line) {
-				lines = append(lines, line)
+			words := strings.Fields(line)
+			name := field(words, "-i")
+			if slots := fenced[name]; len(slots) > 0 {
+				// Replace previous fences too, even after their source changed.
+				// No scoped sibling can have an IPv6 reject. Active mangle
+				// rules always have a protocol or set, apart from the service return.
+				if ref == filterForward6 || field(words, "-p") == "" && field(words, "--match-set") == "" && line != smartServiceReturn(name) ||
+					slices.ContainsFunc(slots, func(p plumbing) bool { return ownsSmartLine(p.Allocation, name, line) }) {
+					continue
+				}
 			}
+			lines = append(lines, line)
 		}
 		partial := kernelSpec{chains: map[chainRef][]string{}}
 		if len(lines) != 0 {
@@ -872,7 +898,7 @@ func restorePayload(ref chainRef, lines []string, wanted, exists bool, jumps int
 func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
 	for key, p := range want.bridges {
 		if key.slot == slot && !p.fence && !p.omitDNS && (!p.ips || p.ipMatcher != nil && have.hasIPSet(p.ipMatcher)) &&
-			have.smartRouting(key.bridge, p.domains, p.ipMatcher) && runsInPlace(p.runs, have) {
+			have.smartRouting(p.Allocation, key.bridge, p.domains, p.ipMatcher) && smartRunsInPlace(key.bridge, p.domains, p.runs, have) {
 			return true
 		}
 	}

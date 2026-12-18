@@ -772,6 +772,7 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	have.dns = before.dns
 	have.ipsets = ipSetHeaders{ipSetName(shared): {9, len(shared.CandidateCIDRs())}}
 	b.flushed = ipSetName(shared)
+	b.flushedAllow = b.a.Ingress.Allow
 	report := w.finish(Report{}, *plan, cp, nil, coreObservation{}, have, &view{}, nil, false)
 	r := report.Slots[0]
 	if s := r.SmartDNS; !r.NetworkEstablished || r.Phase != Ready || r.ErrorCode != "" || !s.DNSReady || s.DNSEnabled || !s.IPEnabled || s.ProxyReady || s.Bridges[0].IPv6Redirect {
@@ -950,7 +951,7 @@ func blockOnlyWorker(t *testing.T, servers map[domain.ServerRef]domain.Server) (
 		t.Fatal(err)
 	}
 	name := ipSetName(m)
-	w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] = &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name}
+	w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}] = &smartBinding{bridge: tgt.Bridges[0], a: tgt.Slot.Allocation, relay: &testSmartRelay{}, ipMatcher: m, flushed: name, flushedAllow: tgt.Slot.Allocation.Ingress.Allow}
 	want := plan.kernel(func(SlotTarget) bool { return false }, false)
 	want.slots[0].ipMatcher = m
 	return w, &plan, w.kernel.render(want)
@@ -1359,7 +1360,7 @@ func TestSmartDNSDirectOnlyIPRulesAreInert(t *testing.T) {
 	if !rawOnly.hasSmartDNS(tgt.Slot.Allocation) {
 		t.Fatal("hasSmartDNS missed slot-level raw OUTPUT notrack rule")
 	}
-	if rawOnly.hasInterception("br20") {
+	if rawOnly.hasInterception(tgt.Slot.Allocation, "br20") {
 		t.Fatal("hasInterception must remain bridge-scoped")
 	}
 }
@@ -1379,7 +1380,7 @@ func TestSmartDNSFailedIPv4FlushGatesBridgeUntilRetry(t *testing.T) {
 	if err := w.dns.flushIPv4(have, remove); !errors.Is(err, syscall.EPERM) {
 		t.Fatalf("flush: %v", err)
 	}
-	if s, code := w.smartStatus(plan.slots[0], have); code != ErrorCodeSmartDNSRouting || s.DNSReady || s.ProxyReady || w.dns.cleanupPending(have, "br21") {
+	if s, code := w.smartStatus(plan.slots[0], have); code != ErrorCodeSmartDNSRouting || s.DNSReady || s.ProxyReady || w.dns.cleanupPending(have, smartBridgeKey{"dns", "br21"}, b.a.Ingress) {
 		t.Fatalf("after failed sweep: %s %+v", code, s)
 	}
 	if err := w.dns.flushIPv4(have, func(uint8, netdiag.ConntrackMatcher) (int, error) { return 0, nil }); err != nil {
@@ -1494,5 +1495,88 @@ func TestSmartDNSProbeRetention(t *testing.T) {
 	}
 	if latest.IPv4 != v4 || latest.IPv6 != v6 {
 		t.Fatalf("stale probes displaced the active binding's latest replies: %+v", latest.ProbeHits)
+	}
+}
+
+func sharedTargets(t *testing.T) (SlotTarget, SlotTarget) {
+	t.Helper()
+	a, b := smartTarget(t, "192.168.20.2/32"), smartTarget(t, "192.168.20.3/32")
+	b.Slot.ID = "other"
+	var err error
+	b.Slot.Allocation, err = domain.AllocateSmartDNS([]domain.Allocation{a.Slot.Allocation}, b.Slot.Allocation.Ingress, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, b
+}
+
+func TestSmartDNSSharedPlumbing(t *testing.T) {
+	a, b := sharedTargets(t)
+	k := &kernel{}
+	plan := lanPlan(t, 1, []SlotTarget{a, b})
+	want := plan.kernel(func(SlotTarget) bool { return true }, false)
+	spec := k.render(want)
+	have := observed(spec)
+	have.chainsRead = true
+	if !ready(spec, have, "dns") || !ready(spec, have, "other") || !slices.Equal(spec.rules, []string{smartDNSGuardRule(), smartDNSMarkRule("br20")}) {
+		t.Fatal("shared routing", spec.rules)
+	}
+	for _, ref := range smartServiceChains {
+		if strings.Count(strings.Join(spec.chains[ref], "\n"), smartServiceReturn("br20")) != 1 {
+			t.Fatal(ref, spec.chains[ref])
+		}
+	}
+	first := spec.bridges[smartBridgeKey{"dns", "br20"}]
+	second := spec.bridges[smartBridgeKey{"other", "br20"}]
+	have.chains[manglePrerouting] = slices.DeleteFunc(have.chains[manglePrerouting], func(line string) bool { return slices.Contains(first.runs[manglePrerouting], line) })
+	spec.deferSmartNotrack(have)
+	if ready(spec, have, "dns") || !ready(spec, have, "other") || !slices.Contains(spec.chains[rawPrerouting], smartServiceReturn("br20")) || !containsRun(spec.chains[rawPrerouting], second.runs[rawPrerouting]) || containsRun(spec.chains[rawPrerouting], first.runs[rawPrerouting]) {
+		t.Fatal("deferred sibling notrack")
+	}
+	deleteService := observed(spec)
+	deleteService.chains[natPrerouting] = deleteService.chains[natPrerouting][1:]
+	if ready(spec, deleteService, "other") {
+		t.Fatal("missing service return")
+	}
+	only := k.render(kernelWant{slots: want.slots[1:]})
+	after := observed(only)
+	after.chainsRead = true
+	if after.holds(a.Slot.Allocation) || !after.holds(b.Slot.Allocation) || !slices.Contains(after.rules, smartDNSMarkRule("br20")) {
+		t.Fatal("removal ownership", after.rules)
+	}
+	a.Rules = nil
+	w := Worker{dns: newSmartRuntime(Options{})}
+	w.dns.bound[smartBridgeKey{"other", "br20"}] = &smartBinding{ipMatcher: testIPMatcher(t, "11.0.0.0/24")}
+	if status, code := w.smartStatus(a, after); code != "" || !status.DNSReady || !status.ProxyReady {
+		t.Fatalf("inert sibling %+v %s", status, code)
+	}
+	if !w.dns.cleanupPending(after, smartBridgeKey{"other", "br20"}, b.Slot.Allocation.Ingress) {
+		t.Fatal("lost pending cleanup")
+	}
+	want.slots[0].fence = true
+	want.slots[1].ipMatcher = testIPMatcher(t, "11.0.0.0/24")
+	fenced := k.render(want)
+	changes := fenceWrites(fenced, after)
+	if len(changes) != 1 || strings.Contains(changes[0].text, "--match-set") || !strings.Contains(changes[0].text, strings.Join(second.runs[manglePrerouting], "\n")) {
+		t.Fatal("fence imported sibling revision", changes)
+	}
+	for _, line := range fenced.bridges[smartBridgeKey{"dns", "br20"}].runs[manglePrerouting] {
+		if !strings.Contains(line, " -s 192.168.20.2/32 ") {
+			t.Fatal("unscoped fence", line)
+		}
+	}
+}
+
+func TestSmartDNSAllowEditBeforeVerification(t *testing.T) {
+	a, _ := sharedTargets(t)
+	p := lanPlan(t, 1, []SlotTarget{a})
+	w, relay := smartTestWorker(t, p)
+	b := w.dns.bound[smartBridgeKey{"dns", "br20"}]
+	a.Slot.Allocation.Ingress.Allow = "192.168.20.4/32"
+	if !b.matches(a.Slot.Allocation) {
+		t.Fatal("allow edit would close the listener")
+	}
+	if err := w.updateSmartBinding(b, a, a.Bridges[0]); err != nil || relay.policy.Allow != a.Slot.Allocation.Ingress.Allow {
+		t.Fatalf("stale relay policy %+v %v", relay.policy, err)
 	}
 }

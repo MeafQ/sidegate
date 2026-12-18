@@ -159,7 +159,10 @@ func (l *SmartDNSListener) SetPolicy(p SmartDNSPolicy) error {
 	if networks == nil {
 		networks = slices.Clone(p.Prefixes)
 	}
-	l.policy.Store(&smartDNSAdmission{p, networks})
+	old := l.policy.Swap(&smartDNSAdmission{p, networks})
+	if old != nil && !slices.Equal(old.networks, networks) {
+		l.closeSessions(func(s *session) bool { return !permits(networks, s.peer) })
+	}
 	return nil
 }
 

@@ -711,3 +711,28 @@ func TestSmartDNSUDPGlobalCapRecyclesOwnAnsweredAndQueueFullPreservesFlow(t *tes
 		t.Fatalf("queue saturation evicted a live flow: %d", len(l.Flows()))
 	}
 }
+
+func TestSmartDNSAllowEditRetiresOnlyRemovedPeers(t *testing.T) {
+	core := newCore()
+	core.route("udp", "media.example.net:50005", echoUDP(t))
+	var pins atomic.Int32
+	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{Pin: udpPin(&pins), Dial: func(ctx context.Context, network string, _ domain.RuleID, addr string) (net.Conn, error) {
+		return core.dial(ctx, network, addr)
+	}}, nil)
+	p := smartPolicy(t, smartdns.ActionProxy)
+	p.Allow = "127.0.0.0/24"
+	udpPolicy(t, l, p)
+	send := func(ip netip.Addr) {
+		peer := netip.AddrPortFrom(ip, 4567)
+		l.sendUDP(peer, voice, []byte("hi"))
+		expectUDPReply(t, l, voice, peer, "echo:hi")
+	}
+	send(localhost)
+	send(localhost.Next())
+	p.Allow = localhost.String() + "/32"
+	udpPolicy(t, l, p)
+	send(localhost)
+	if len(core.Calls()) != 2 || l.CloseClient(localhost.Next()) != 0 || l.CloseClient(localhost) != 1 {
+		t.Fatal("allow edit replaced retained flow or kept removed peer")
+	}
+}

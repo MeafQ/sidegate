@@ -1794,6 +1794,12 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		gone := have.readErr == nil && !have.holds(r.Allocation)
 		if r.Allocation.IsSmartDNS() {
 			gone = gone && len(w.dns.forSlot(r.ID)) == 0
+			for target := range w.kernel.transitions.pending {
+				if target.port == r.Allocation.DNSPort {
+					gone = false
+					break
+				}
+			}
 		} else if r.Allocation.IsListener() {
 			gone = !w.gates.holds(gateName(r.Allocation))
 		}

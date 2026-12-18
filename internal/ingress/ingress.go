@@ -226,7 +226,7 @@ func (l *Listener) Sync(bridges []BridgeConfig) []BridgeStatus {
 		cfg, ok := desired[name]
 		if !ok || len(cfg.Addresses) == 0 || l.h.strict && !cfg.valid() || b.health(l.h) != nil {
 			b.stop()
-			l.closeSessions(netip.Addr{}, b)
+			l.closeSessions(func(s *session) bool { return s.bridge == b })
 			delete(l.bridges, name)
 		}
 	}
@@ -472,14 +472,14 @@ func (l *Listener) CloseClient(ip netip.Addr) int {
 	if !ip.IsValid() {
 		return 0
 	}
-	return l.closeSessions(ip.Unmap(), nil)
+	return l.closeSessions(func(s *session) bool { return s.peer == ip.Unmap() })
 }
 
 // CloseSessions ends every current session. Count each accepted TCP
 // connection (including a SOCKS association) and each UDP peer or transparent tuple once.
-func (l *Listener) CloseSessions() int { return l.closeSessions(netip.Addr{}, nil) }
+func (l *Listener) CloseSessions() int { return l.closeSessions(func(*session) bool { return true }) }
 
-func (l *Listener) closeSessions(ip netip.Addr, bridge *bridgeBind) int {
+func (l *Listener) closeSessions(matches func(*session) bool) int {
 	l.mu.Lock()
 	if l.closed {
 		l.mu.Unlock()
@@ -488,7 +488,7 @@ func (l *Listener) closeSessions(ip netip.Addr, bridge *bridgeBind) int {
 	var closing []io.Closer
 	n := 0
 	for c, s := range l.open {
-		if ip.IsValid() && s.peer != ip || bridge != nil && s.bridge != bridge {
+		if !matches(s) {
 			continue
 		}
 		delete(l.open, c)
@@ -500,7 +500,7 @@ func (l *Listener) closeSessions(ip netip.Addr, bridge *bridgeBind) int {
 	}
 	if l.flows != nil {
 		for key, f := range l.flows.flows {
-			if (!ip.IsValid() || f.owner.peer == ip) && (bridge == nil || f.owner.bridge == bridge) {
+			if matches(f.owner) {
 				l.flows.removeLocked(key, f)
 				n++
 			}

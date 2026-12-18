@@ -84,11 +84,11 @@ func TestSmartDNSBridgeIdentityAndActivity(t *testing.T) {
 		t.Fatal(spec.chains[rawOutput])
 	}
 	obs := observed(spec)
-	if !obs.hasInterception("br20") || !obs.hasInterception("br21") || obs.hasInterception("br22") {
+	if !obs.hasInterception(*a, "br20") || !obs.hasInterception(*a, "br21") || obs.hasInterception(*a, "br22") {
 		t.Fatal("wrong bridge ownership")
 	}
 	obs.chains = map[chainRef][]string{rawOutput: spec.chains[rawOutput]}
-	if obs.hasInterception("br20") {
+	if obs.hasInterception(*a, "br20") {
 		t.Fatal("shared mark claimed one bridge")
 	}
 	status, _ := w.smartStatus(target, obs)

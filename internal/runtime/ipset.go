@@ -248,7 +248,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 		name := ipSetName(b.ipMatcher)
 		if name == "" || !have.bridgeRouting(b.bridge.Bridge, b.listener != nil) || !b.plumbed(have) {
 			b.flushed = ""
-		} else if b.flushed != name {
+		} else if b.flushed != name || b.flushedAllow != b.a.Ingress.Allow {
 			pending = append(pending, b)
 		}
 	}
@@ -258,7 +258,16 @@ func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 	n := dnsClients(have.addrs)
 	var matches []netdiag.ConntrackMatcher
 	for _, b := range pending {
-		matches = append(matches, ipSetClients(n, b.a.Ingress, b.bridge, b.ipMatcher))
+		match := ipSetClients(n, b.a.Ingress, b.bridge, b.ipMatcher)
+		if b.flushed == ipSetName(b.ipMatcher) {
+			// Only newly covered sources need eviction on an allow-list edit.
+			old := b.a.Ingress
+			old.Allow = b.flushedAllow
+			kept := ipSetClients(n, old, b.bridge, b.ipMatcher)
+			matches = append(matches, func(e netdiag.ConntrackEntry) bool { return match(e) && !kept(e) })
+		} else {
+			matches = append(matches, match)
+		}
 	}
 	_, err := remove(netdiag.AFInet, func(e netdiag.ConntrackEntry) bool {
 		return slices.ContainsFunc(matches, func(match netdiag.ConntrackMatcher) bool { return match(e) })
@@ -268,6 +277,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 	}
 	for _, b := range pending {
 		b.flushed = ipSetName(b.ipMatcher)
+		b.flushedAllow = b.a.Ingress.Allow
 	}
 	return nil
 }
@@ -275,6 +285,7 @@ func (d *smartRuntime) flushIPv4(have kernelObs, remove removeConntrack) error {
 // Record the previous NAT scope before a binding, its Allow, or its set
 // disappears. A rule read after a restart may no longer have a live matcher.
 type quicScope struct {
+	slot   domain.SlotID
 	bridge string
 	src    netip.Prefix
 	fake   bool
@@ -297,6 +308,12 @@ func (d *smartRuntime) observeScopes(have kernelObs) {
 			var err error
 			if q.src, err = netip.ParsePrefix(src); err != nil {
 				continue
+			}
+		}
+		for key, b := range d.bound {
+			if key.bridge == q.bridge && ownsSmartLine(b.a, key.bridge, line) {
+				q.slot = key.slot
+				break
 			}
 		}
 		if !q.fake {
@@ -397,21 +414,20 @@ func (d *smartRuntime) flushIPv6(have kernelObs, remove removeConntrack) error {
 	return nil
 }
 
-func (d *smartRuntime) cleanupPending(have kernelObs, bridge string) bool {
-	for key, b := range d.bound {
-		if key.bridge == bridge {
-			if name := ipSetName(b.ipMatcher); name != "" && b.flushed != name {
-				return true
-			}
+func (d *smartRuntime) cleanupPending(have kernelObs, key smartBridgeKey, in domain.Ingress) bool {
+	bridge := key.bridge
+	if b := d.bound[key]; b != nil {
+		if name := ipSetName(b.ipMatcher); name != "" && (b.flushed != name || b.flushedAllow != in.Allow) {
+			return true
 		}
 	}
 	// An absent bridge has no connected sources to flush. Its first
 	// appearance will trigger flushIPv6, even if a fence is already up.
-	if len(have.addrs[bridge]) != 0 && have.blocksWAN6(bridge) && !d.flushed6[bridge] {
+	if in.Allow == "" && len(have.addrs[bridge]) != 0 && have.blocksWAN6(bridge) && !d.flushed6[bridge] {
 		return true
 	}
 	for line, q := range d.quic {
-		if q.bridge == bridge && !slices.Contains(have.chains[natPrerouting], line) {
+		if q.slot == key.slot && q.bridge == bridge && !slices.Contains(have.chains[natPrerouting], line) {
 			return true
 		}
 	}
