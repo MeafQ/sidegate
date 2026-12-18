@@ -419,7 +419,7 @@ func TestStoreMigratesSchema23(t *testing.T) {
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
 // the current schema.
 func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
-	if stateSchemaVersion != 26 {
+	if stateSchemaVersion != 27 {
 		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
 	}
 	for _, f := range fixtures {
@@ -566,7 +566,7 @@ func TestMigrateMultiNetwork(t *testing.T) {
 			}
 			before := rows(t, r.dir, "slots", "secrets")
 			r = r.reopened()
-			if v := schemaVersion(t, r.c.store.writer); v != 26 {
+			if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion {
 				t.Fatalf("schema %d after opening %d", v, version)
 			}
 			if got := allocations(t, r.dir); !maps.Equal(got, want) {

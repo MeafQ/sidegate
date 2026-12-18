@@ -150,12 +150,17 @@ func (b dnsBridge) matches(slot SlotView) bool {
 	return b.slot == slot.ID && b.created.Equal(slot.CreatedAt)
 }
 
-// Keep only the latest observation per active bridge and family. An issued
+type probeKey struct {
+	slot   domain.SlotID
+	bridge string
+}
+
+// Keep only the latest observation per active slot, bridge and family. An issued
 // nonce also gets its own pair, so concurrent browser checks stay independent.
 type smartDNSProbes struct {
 	mu     sync.Mutex
 	issued map[string]*dnsProbe
-	live   map[string]dnsBridge
+	live   map[probeKey]dnsBridge
 }
 
 // Only a publication can add a bridge. Arbitrary DNS queries never grow
@@ -163,25 +168,26 @@ type smartDNSProbes struct {
 func (d *smartDNSProbes) track(slots []SlotView) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	var active map[string]dnsBridge
+	var active map[probeKey]dnsBridge
 	for _, slot := range slots {
 		if dns := slot.SmartDNS; dns != nil && dns.DNSEnabled {
 			if active == nil {
-				active = make(map[string]dnsBridge)
+				active = make(map[probeKey]dnsBridge)
 			}
 			for _, bridge := range dns.Bridges {
-				b := d.live[bridge.Bridge]
+				key := probeKey{slot.ID, bridge.Bridge}
+				b := d.live[key]
 				if !b.matches(slot) {
 					b = dnsBridge{slot: slot.ID, created: slot.CreatedAt}
 				}
-				active[bridge.Bridge] = b
+				active[key] = b
 			}
 		}
 	}
 	d.live = active
 	for nonce, p := range d.issued {
 		for _, name := range p.Bridges {
-			if b := active[name]; b.slot != p.slot || !b.created.Equal(p.created) {
+			if b := active[probeKey{p.slot, name}]; b.slot != p.slot || !b.created.Equal(p.created) {
 				delete(d.issued, nonce)
 				break
 			}
@@ -222,9 +228,10 @@ func (p dnsProbe) active(at time.Time) bool {
 func (d *smartDNSProbes) observe(hit smartdns.ProbeHit) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if live, ok := d.live[hit.Bridge]; ok && live.slot == hit.Slot {
+	key := probeKey{hit.Slot, hit.Bridge}
+	if live, ok := d.live[key]; ok {
 		live.Observe(hit)
-		d.live[hit.Bridge] = live
+		d.live[key] = live
 	}
 	p := d.issued[hit.Nonce]
 	if p != nil && p.slot == hit.Slot && slices.Contains(p.Bridges, hit.Bridge) && p.active(hit.At) {
@@ -242,7 +249,7 @@ func (d *smartDNSProbes) latest(dns *SmartDNSDTO, id domain.SlotID, created time
 	defer d.mu.Unlock()
 	changed := false
 	for i, b := range dns.Bridges {
-		h := d.live[b.Bridge]
+		h := d.live[probeKey{id, b.Bridge}]
 		if h.slot != id || !h.created.Equal(created) {
 			continue
 		}

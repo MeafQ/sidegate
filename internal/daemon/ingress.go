@@ -416,6 +416,8 @@ func (c *controller) takenLAN(id domain.SlotID) []domain.Allocation {
 
 func (c *controller) checkLAN(old, in domain.Ingress, err error) error {
 	switch {
+	case errors.Is(err, domain.ErrAllowOverlap):
+		return refuse(KindConflict, RefusedAllowOverlap, sentence(domain.ErrAllowOverlap))
 	case errors.Is(err, domain.ErrBridgeBusy):
 		return refuse(KindConflict, RefusedBridgeBusy, sentence(domain.ErrBridgeBusy))
 	case errors.Is(err, domain.ErrListenerBusy):

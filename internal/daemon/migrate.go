@@ -17,11 +17,12 @@ import (
 // next. migrate runs every step a file owes in one transaction, so a step that fails leaves the file as
 // it was.
 var migrations = [...]func(context.Context, *sql.Tx) error{
-	migrateRemote,       // 21, v0.3.0's, to 22.
-	migrateIngresses,    // 22, the v0.4 dev builds', to 23.
-	migrateRetireRemote, // 23, the v0.4 dev builds', to 24.
-	migrateSmartDNS,     // 24, v0.4.0's, to 25.
-	migrateMultiNetwork, // 25, v0.5.0-rc.1's, to 26.
+	migrateRemote,         // 21, v0.3.0's, to 22.
+	migrateIngresses,      // 22, the v0.4 dev builds', to 23.
+	migrateRetireRemote,   // 23, the v0.4 dev builds', to 24.
+	migrateSmartDNS,       // 24, v0.4.0's, to 25.
+	migrateMultiNetwork,   // 25, v0.5.0-rc.1's, to 26.
+	migrateSharedNetworks, // 26 to 27.
 }
 
 // Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
@@ -215,6 +216,10 @@ func remoteAnswer(body []byte) bool {
 // Schema 25 admits kind "smartDns" in slots.allocation. Existing rows stay
 // unchanged. The version keeps v0.4.0 from opening a file it cannot decode.
 func migrateSmartDNS(context.Context, *sql.Tx) error { return nil }
+
+// Schema 27 allows disjoint client lists on a shared bridge. The encoding
+// stays the same, but older builds cannot safely serve those allocations.
+func migrateSharedNetworks(context.Context, *sql.Tx) error { return nil }
 
 // Schema 26 stores the bridge selection. Gateway addresses now come from discovery.
 func migrateMultiNetwork(ctx context.Context, tx *sql.Tx) error {

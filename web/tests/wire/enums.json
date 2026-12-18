@@ -55,6 +55,7 @@
     "unknown_format"
   ],
   "RefusalReason": [
+    "allowOverlap",
     "alreadyListed",
     "badDestination",
     "badId",

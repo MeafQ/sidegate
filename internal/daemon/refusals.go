@@ -86,6 +86,7 @@ const (
 	RefusedNoKey         Reason = "noKey"
 	RefusedClientsFull   Reason = "clientsFull"
 	RefusedPortBusy      Reason = "portBusy"
+	RefusedAllowOverlap  Reason = "allowOverlap"
 	RefusedBridgeBusy    Reason = "bridgeBusy"
 	RefusedInterfaceDown Reason = "interfaceDown"
 	RefusedSlotsFull     Reason = "slotsFull"

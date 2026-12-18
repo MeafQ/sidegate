@@ -646,7 +646,7 @@ func TestSmartDNSMultiBridgeProbe(t *testing.T) {
 	r.app.dnsProbes.start(slot, r.clock)
 	slot.CreatedAt = slot.CreatedAt.Add(time.Second)
 	r.app.dnsProbes.track([]SlotView{slot})
-	if len(r.app.dnsProbes.issued) != 0 || !r.app.dnsProbes.live["br0"].IPv6.At.IsZero() {
+	if len(r.app.dnsProbes.issued) != 0 || !r.app.dnsProbes.live[probeKey{slot.ID, "br0"}].IPv6.At.IsZero() {
 		t.Fatal("probe followed a recreated slot")
 	}
 }
@@ -662,12 +662,48 @@ func TestSmartDNSProbeAfterBridgeReassignment(t *testing.T) {
 	start := probes.start(slot, old.At)
 	old.Nonce = start.Nonce
 	probes.observe(old)
-	if !probes.live["br0"].IPv4.At.IsZero() || !probes.issued[start.Nonce].IPv4.At.IsZero() {
+	if !probes.live[probeKey{slot.ID, "br0"}].IPv4.At.IsZero() || !probes.issued[start.Nonce].IPv4.At.IsZero() {
 		t.Fatal("a delayed hit followed the bridge to its new slot")
 	}
 	old.Slot = slot.ID
 	probes.observe(old)
-	if probes.live["br0"].IPv4 != old || probes.issued[start.Nonce].IPv4 != old {
+	if probes.live[probeKey{slot.ID, "br0"}].IPv4 != old || probes.issued[start.Nonce].IPv4 != old {
 		t.Fatal("the current binding lost its hit")
 	}
+}
+
+func TestSharedSmartDNSReservationsAndProbes(t *testing.T) {
+	r := newSmartRig(t)
+	makeSlot := func(id, key, allow string) pageAnswer {
+		body := smartBody(id, domain.RouteExit("policy"), strings.Replace(smartIngress, "[]", `["`+allow+`"]`, 1))
+		return r.putSlotBody(domain.SlotID(id), key, creates, body)
+	}
+	a := slotAnswered(t, makeSlot("east", "a", "192.168.1.0/25"))
+	b := slotAnswered(t, makeSlot("west", "b", "192.168.1.128/25"))
+	lans := r.c.lans
+	r = r.reopened()
+	r.c.lans = lans
+	probes := &r.app.dnsProbes
+	for _, slot := range []SlotView{a, b} {
+		start := probes.start(slot, r.clock)
+		probes.observe(smartdns.ProbeHit{Slot: slot.ID, Bridge: "br0", Nonce: start.Nonce, At: r.clock, Family: 4})
+	}
+	r.c.publish(r.clock)
+	if len(probes.issued) != 2 || len(probes.live) != 2 {
+		t.Fatal("lost sibling probes")
+	}
+	for _, slot := range r.app.Snapshot().Slots {
+		hit := slot.SmartDNS.Bridges[0].IPv4Probe
+		if hit == nil || probes.issued[hit.Nonce].slot != slot.ID {
+			t.Fatal("mixed sibling probes", slot.ID)
+		}
+	}
+	if _, err := r.take(DeleteSlot{ID: a.ID, Expected: 1}); err != nil {
+		t.Fatal(err)
+	}
+	wantAnswer(t, "pending", makeSlot("new", "c", "192.168.1.3"), 409, RefusedAllowOverlap)
+	if err := r.c.applyReport(t.Context(), gateway.Report{Deleted: []domain.SlotID{a.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	slotAnswered(t, makeSlot("new", "d", "192.168.1.3"))
 }

@@ -216,7 +216,8 @@ func validForwardTarget(name string) bool {
 
 var (
 	ErrListenerBusy = errors.New("that LAN socket is already assigned to a slot")
-	ErrBridgeBusy   = errors.New("that LAN bridge already has a Network routing slot")
+	ErrBridgeBusy   = errors.New("a whole-network connection needs an exclusive LAN bridge")
+	ErrAllowOverlap = errors.New("allowed clients overlap another connection on this network")
 )
 
 // SmartDNSRejectUDPPort stays closed on every bridge for redirected FakeIP UDP.
@@ -230,7 +231,7 @@ func (a Allocation) conflictsWithListener(in Ingress) bool {
 		(in.Port == SmartDNSPort(a.Ordinal) || in.Port == SmartDNSTPROXYPort(a.Ordinal))
 }
 
-// AllocateSmartDNS keeps the bridge and both derived sockets through deletion
+// AllocateSmartDNS keeps the client scope and both derived sockets through deletion
 // acknowledgement. An edit keeps its ordinal and omits itself from taken.
 func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation, error) {
 	if in.Kind != IngressSmartDNS {
@@ -239,13 +240,28 @@ func AllocateSmartDNS(taken []Allocation, in Ingress, ordinal uint8) (Allocation
 	if err := in.Validate(); err != nil {
 		return Allocation{}, err
 	}
+	allow, _ := in.AllowPrefixes() // Validated above.
+	var overlap bool
 	for _, other := range taken {
 		if other.IsSmartDNS() && other.Ingress.OverlapsBridges(in) {
-			return Allocation{}, ErrBridgeBusy
+			if len(allow) == 0 || other.Ingress.Allow == "" {
+				return Allocation{}, ErrBridgeBusy
+			}
+			held, err := other.Ingress.AllowPrefixes()
+			if err != nil {
+				return Allocation{}, err
+			}
+			for _, p := range allow {
+				overlap = overlap || slices.ContainsFunc(held, p.Overlaps)
+			}
 		}
 		if other.IsListener() && other.Ingress.Port == SmartDNSRejectUDPPort {
 			return Allocation{}, ErrListenerBusy
 		}
+	}
+	// A whole-network conflict takes precedence regardless of map order.
+	if overlap {
+		return Allocation{}, ErrAllowOverlap
 	}
 	return allocateLAN(in, taken, ordinal)
 }

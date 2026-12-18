@@ -263,3 +263,34 @@ func TestAllowPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestSmartDNSSharedNetworks(t *testing.T) {
+	in := Ingress{Kind: IngressSmartDNS, Interfaces: "br0,br20", Allow: "10.0.0.0/25,10.1.0.1/32"}
+	a, err := AllocateSmartDNS(nil, in, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := Ingress{Kind: IngressSmartDNS, Interfaces: "br0,br30", Allow: "10.0.0.128/25"}
+	second, err := AllocateSmartDNS([]Allocation{a}, b, 0)
+	if err != nil || a.Ordinal == second.Ordinal || a.DNSPort == second.DNSPort || a.TPROXYPort == second.TPROXYPort {
+		t.Fatalf("%+v: %v", second, err)
+	}
+	for _, allow := range []string{"10.0.0.0/25", "10.0.0.1/32", "10.1.0.0/24", "0.0.0.0/0", "10.5.0.0/16,10.1.0.1/32"} {
+		b.Allow = allow
+		if _, err := AllocateSmartDNS([]Allocation{a}, b, 0); !errors.Is(err, ErrAllowOverlap) {
+			t.Fatalf("%s: %v", allow, err)
+		}
+	}
+	b.Allow = ""
+	if _, err := AllocateSmartDNS([]Allocation{a}, b, 0); !errors.Is(err, ErrBridgeBusy) {
+		t.Fatal(err)
+	}
+	whole := Allocation{Ingress: b}
+	if _, err := AllocateSmartDNS([]Allocation{whole}, in, 0); !errors.Is(err, ErrBridgeBusy) {
+		t.Fatal(err)
+	}
+	in.Interfaces = "br1"
+	if _, err := AllocateSmartDNS([]Allocation{a, second}, in, 0); err != nil {
+		t.Fatal(err)
+	}
+}
