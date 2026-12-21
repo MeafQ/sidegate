@@ -26,12 +26,12 @@ const BR0_2 = { name: BR0.name, address: "192.168.2.1", prefix: "192.168.2.0/24"
 const BR10 = { name: "br10", address: "10.10.0.1", prefix: "10.10.0.0/24", ipv6: false }
 const settingsOf = async (page, name) => {
   await tile(page, name).locator("[data-slot=listener-settings]").click()
-  const dialog = page.getByRole("dialog", { name: `Settings of ${name}` })
+  const dialog = page.getByRole("dialog", { name: `Settings of ${name}`, includeHidden: true })
   await dialog.waitFor()
   return dialog
 }
 const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " ").trim()
-const networksOf = (dialog) => dialog.getByRole("combobox", { name: /^(Networks|Сети)$/ })
+const networksOf = (dialog) => dialog.getByRole("combobox", { name: /^(Networks|Сети)$/, includeHidden: true })
 /** What the open list of networks offers, row by row. */
 const options = async (page) => (await page.getByRole("option").allInnerTexts()).map((o) => o.replace(/\s+/g, " ").trim())
 const addressesOf = (page) => page.locator("[data-slot=popover-content][data-state=open]")
@@ -309,7 +309,7 @@ describe("LAN listeners", () => {
     const { page, close } = await openPage("", { width: 390, height: 390 })
     try {
       await chooseConnection(page, "Proxy")
-      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      const dialog = page.getByRole("dialog", { name: "New proxy", includeHidden: true })
       const exit = dialog.getByRole("combobox", { name: "Exit", exact: true })
       await exit.click()
       const picker = opened(page)
@@ -819,9 +819,9 @@ describe("a listener on several networks", () => {
     const { page, close } = await open("")
     try {
       await chooseConnection(page, /Proxy/)
-      const dialog = page.getByRole("dialog", { name: "New proxy" })
+      const dialog = page.getByRole("dialog", { name: "New proxy", includeHidden: true })
       const choice = networksOf(dialog)
-      const create = dialog.getByRole("button", { name: "Create", exact: true })
+      const create = dialog.getByRole("button", { name: "Create", exact: true, includeHidden: true })
       const port = dialog.getByLabel("Port", { exact: true })
       assert.equal(await words(choice), "Choose networks")
       assert.equal(await create.isDisabled(), true)

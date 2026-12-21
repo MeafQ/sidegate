@@ -30,7 +30,7 @@ import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import type { PolicyRoute, VpnClients, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
-import { CLIENT_TROUBLES, nameInUse, UNIFI_TROUBLES } from "@/lib/troubles"
+import { CLIENT_TROUBLES, UNIFI_TROUBLES } from "@/lib/troubles"
 import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isNameTaken, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -160,7 +160,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
       <TileHeader kind="vpnClient" band={failed ? "failed" : "plain"} className="items-start">
         <DotPlace><TileDot slot={slot} servers={servers} connecting={connecting} /></DotPlace>
         <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
-          refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
+          refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
           <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} unifiTrouble={view.unifiTrouble} description={t(view.unifiTrouble === "noKey" ? "slots.deleteUnsynced" : "slots.deleteDesc")} />
         </span>

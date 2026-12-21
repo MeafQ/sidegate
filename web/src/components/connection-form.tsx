@@ -128,14 +128,12 @@ type ExitProps = Omit<ConnectionDialogProps, "onClose"> & {
 }
 
 export function ConnectionExit({ view, servers, list, exit, onExit, busy, exclude, exitError = null }: ExitProps & { exclude?: (exit: Exit) => boolean }) {
-  const label = t("listener.exit")
+  const id = useId()
   return (
-    <Field className="gap-1.5">
-      <FieldLabel asChild><span>{label}</span></FieldLabel>
-      <ExitMenu value={exit} onChange={onExit} allowRoute exclude={exclude} routes={view.routes} lists={view.lists} slots={view.slots} busy={busy}
-        groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} className="w-full" />
-      {exitError !== null && <FieldError>{exitError}</FieldError>}
-    </Field>
+    <Labelled id={id} label={t("listener.exit")} error={exitError}>
+      <ExitMenu modal field={{ id, ...described(id, exitError) }} value={exit} onChange={onExit} allowRoute exclude={exclude} routes={view.routes} lists={view.lists} slots={view.slots} busy={busy}
+        groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} className="w-full" />
+    </Labelled>
   )
 }
 
@@ -185,7 +183,7 @@ export function NetworksField({ id, host, stored, value, error, note, busy, take
   const pick = (bridge: string, on: boolean) => onChange(on ? value.filter((name) => name !== bridge) : [...value, bridge].toSorted())
   return (
     <Labelled id={id} label={label} error={error} note={note} about={none ? t("networks.none") : undefined}>
-      <Picker busy={busy || none}>
+      <Picker modal busy={busy || none}>
         <PickerTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none, note)}>
           <span data-slot="networks-value" className={cn("min-w-0 text-left wrap-anywhere whitespace-normal", value.length === 0 && "text-muted-foreground")}>
             {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
@@ -236,7 +234,7 @@ export function AllowField({ id, error, note, busy, bridges, ...draft }: AllowDr
   const empty = required ? t("smartDns.clientsRequired") : bridges.length === 0 ? t("allow.chooseNetworks") : bridges.length === 1 && networks.length === 1 ? t("allow.subnet", { subnet: networks[0].network }) : t("allow.subnets")
   return (
     <Labelled id={id} label={t("allow.label")} error={issue} about={about} note={note}>
-      <Picker busy={busy} onOpenChange={(open) => { if (!open) setVisited(true) }}>
+      <Picker modal busy={busy} onOpenChange={(open) => { if (!open) setVisited(true) }}>
         <AllowBox {...draft} networks={networks} empty={empty} field={{ id, ...described(id, issue, !!about, note) }} />
       </Picker>
     </Labelled>
@@ -337,7 +335,7 @@ function AllowList({ networks, lookup, value, capacity, trouble, claimedBy, onCh
             {!online && <Quiet className="shrink-0">{t("rating.bad")}</Quiet>}
           </span>
           <span className="ml-auto shrink-0 font-mono tabular-nums">{ip}</span>
-          {owner && <Quiet className="basis-full wrap-anywhere">{t("smartDns.bridgeTaken", { name: owner })}</Quiet>}
+          {owner && <Quiet className="basis-full wrap-anywhere">{t("smartDns.clientTaken", { name: owner })}</Quiet>}
         </span>
       </PickerItem>
     )

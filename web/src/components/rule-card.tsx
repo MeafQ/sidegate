@@ -8,7 +8,7 @@
  * destination test, the brand's edge or a firmer one.
  * Variant predicate: a search draws `dim` (it misses), a verdict's `won` (the brand's edge) or `shadowed` (a firmer edge), `down`
  * where the winning Exit is offline; a rule whose own Exit can carry nothing now (`down`) keeps a faint red edge at rest; `still` while the grip moves nothing; `locked` while the route's Save is out;
- * `needsMatch` while the draft can't be saved for want of this rule's match, an amber solid edge on its empty match box. Held by a
+ * an empty match box or Exit turns from amber to a field error on Save. Held by a
  * drag, a rule lifts on a firmer neutral edge with a shadow, its grip lit, and the others stay as they are.
  * Worst-case fit: every chip shows in full, matched ones and troubled ones first; long names cut with an ellipsis, never the Exit or
  * what it does. */
@@ -19,7 +19,7 @@ import { CSS } from "@dnd-kit/utilities"
 import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
-import { FieldError } from "@/components/ui/field"
+import { Field, FieldError } from "@/components/ui/field"
 import { Popover } from "@/components/ui/popover"
 import { LinkWords, Tip, type Line } from "@/components/card"
 import { Chip, ChipBox } from "@/components/chip-box"
@@ -33,13 +33,15 @@ import { t } from "@/lib/i18n"
 import { refKindCount } from "@/lib/lists"
 import type { MatchSourceView, SliceRef } from "@/lib/schema"
 import { listAt } from "@/lib/slots"
+import { requiredWords } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 
 /** A rule card's layout: narrow (`< 52rem` of `@container/main`) two stacked flex rows so WebKit never caches a stale CSS-grid row
  * height when wrapping chips and `MatchBox` never cramps below ~345px; wide (`@min-[52rem]/main`) one horizontal flex row via
  * `@min-[52rem]/main:contents` on each wrapper, matching `HEADER`. */
-const RULE_BODY = "flex min-h-11 flex-col gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:flex-row @min-[52rem]/main:items-center @min-[52rem]/main:gap-x-2"
-const RULE_ROW = "flex min-w-0 items-center gap-x-2 @min-[52rem]/main:contents"
+/* Give errors a separate grid row so the grip, arrows and actions stay centred on their controls, even for a wrapped error. */
+const RULE_BODY = "flex min-h-11 flex-col gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:flex-row @min-[52rem]/main:items-center @min-[52rem]/main:gap-x-2 @min-[52rem]/main:has-[[data-slot=field-error]]:grid @min-[52rem]/main:grid-cols-[auto_minmax(0,1fr)_auto_auto] @min-[52rem]/main:has-[[data-slot=field-error]]:gap-y-1.5"
+const RULE_ROW = "flex min-w-0 items-center gap-x-2 gap-y-1.5 @max-[52rem]/main:has-[[data-slot=field-error]]:grid @min-[52rem]/main:contents"
 /** Everything else's grid (no wrapping chips): aligns its columns identically with `RULE_BODY` at every width. */
 export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
 /** The leading track: the grip with the rule's number under it, 32px, on a narrow page; wider, the number beside the grip, 54px.
@@ -49,8 +51,8 @@ export const LEAD = "flex w-8 shrink-0 flex-col items-center justify-center gap-
 export const MATCHES = "col-span-2 @min-[52rem]/main:col-span-1"
 /** The Exit and what it does: column 2 on a narrow page (aligned with the match box, after its ↳ in column 1); wider, a column the
  * matches point into with an →. */
-export const RIGHT = "flex min-w-0 items-center gap-2 @max-[19rem]/main:col-span-2 @max-[19rem]/main:flex-wrap"
-export const EXIT_WIDTH = "min-w-0 flex-1 @max-[19rem]/main:basis-24 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
+export const RIGHT = "flex min-w-0 items-center gap-2 @max-[19rem]/main:col-span-2 @max-[19rem]/main:flex-wrap has-[[data-slot=field-error]]:grid has-[[data-slot=field-error]]:row-span-2 has-[[data-slot=field-error]]:grid-rows-subgrid grid-cols-[minmax(0,1fr)_auto] @min-[52rem]/main:grid-cols-[auto_auto_auto]"
+const EXIT_WIDTH = "w-auto @max-[19rem]/main:basis-24 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
 /** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. Switches to fixed `w-28` at `@row/main` (where p95
  * becomes visible) so Exit picker right edges align across every rule at mid-widths as well as wide. */
 export const LATENCY = "flex min-w-22 shrink-0 @max-[19rem]/main:min-w-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
@@ -82,8 +84,25 @@ export const DIM = "opacity-45"
 const SHUT = { open: false, onOpenChange: () => {} }
 /** The rule a drag holds, lifted over the rest. */
 const HELD = "relative z-20 border-foreground/20 bg-card shadow-md dark:shadow-md"
-/** An empty match box the draft waits for: the solid warning edge its unset Exit and every other incomplete control wear. */
-const NEEDS = "border-warning/60 dark:border-warning/60"
+
+export type RuleCue = "warn" | "error" | null
+
+/** Matches and Exits share the same draft hint and describe their own error after a blocked Save or Create. */
+export function RuleField({ cue, exit, children }: {
+  cue: RuleCue; exit?: boolean
+  children: (props: { className: string; field?: { "aria-invalid": true; "aria-describedby": string } }) => ReactNode
+}) {
+  const errorId = useId()
+  return (
+    <Field className={cn("min-w-0 flex-1 gap-1.5", exit && EXIT_WIDTH, cue === "error" && "row-span-2 grid grid-rows-subgrid items-center")}>
+      {children({
+        className: cn("w-full", cue === "warn" && "border-warning/60 dark:border-warning/60"),
+        field: cue === "error" ? { "aria-invalid": true, "aria-describedby": errorId } : undefined,
+      })}
+      {cue === "error" && <FieldError id={errorId}>{requiredWords()}</FieldError>}
+    </Field>
+  )
+}
 
 /** What a search draws on a rule: the words to mark, a destination's verdict, whether the rule misses (`dim`), and whether the
  * winning rule's Exit is offline (`down`). */
@@ -93,7 +112,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   rule: DraftRule; n: number; total: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]
   still: boolean; locked: boolean
   /** The draft can't be saved for want of a match of this rule's. */
-  needsMatch: boolean
+  needsMatch: RuleCue
   search: RuleSearch | null
   /** The rule's Exit picker, an ExitMenu. */
   exit: ReactNode
@@ -121,7 +140,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
       style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
       className={cn(CARD, "outline-none", down && DOWN, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim && DIM, isDragging && HELD)}>
       <div className={RULE_BODY}>
-        <div className={RULE_ROW}>
+        <div className={cn(RULE_ROW, "grid-cols-[auto_minmax(0,1fr)]")}>
           <span className={LEAD}>
             <Tip lines={[{ words: still ? t("rule.numbered", { n }) : t("rule.dragToReorder") }]} held={isDragging ? SHUT : undefined}>
               <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={t("rule.moveRule", { name: named })}
@@ -139,11 +158,11 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
             {editing && <MatchMenu rule={rule} at={n - 1} rules={rules} lists={lists} locked={locked} words={search?.words ?? ""} verdict={verdict} lit={lit} pin={pin} onChange={onChange} onMoveRef={onMoveRef} />}
           </Popover>
         </div>
-        <div className={RULE_ROW}>
+        <div className={cn(RULE_ROW, "grid-cols-[auto_minmax(0,1fr)_auto]")}>
           <NarrowExitLead />
           <div className={cn(RIGHT, "flex-1 @min-[52rem]/main:flex-none")}>
             <ExitLead />
-            <div className={EXIT_WIDTH}>{exit}</div>
+            {exit}
             <span className={LATENCY}>{segment}</span>
           </div>
           <span className={CONTROLS}>
@@ -217,7 +236,7 @@ const troubleSaid = (trouble: NonNullable<Item["trouble"]>) => (trouble.count ==
 function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing, onEditing, onRemoveItem }: {
   rule: DraftRule; n: number; lists: readonly MatchSourceView[]; words: string; verdict: RuleVerdict | null; lit: Lit; locked: boolean
   /** The draft waits for a match here. */
-  needs: boolean
+  needs: RuleCue
   editing: boolean; onEditing: (open: boolean) => void
   onRemoveItem: (item: Item) => void
 }) {
@@ -226,10 +245,12 @@ function MatchBox({ rule, n, lists, words, verdict, lit, locked, needs, editing,
   const rank = ({ item, lit, found }: (typeof items)[number]) => (lit || found ? 0 : item.trouble ? 1 : 2)
   const sorted = items.toSorted((a, b) => rank(a) - rank(b))
   return (
-    <ChipBox slot="match-box" className={cn("flex-1", needs && NEEDS)} needs={needs} locked={locked} open={editing} onOpenChange={onEditing}
-      empty={t("rule.addPlaceholder")} context={t("rule.numbered", { n })} label={t("rule.addMatchTo", { n })} add={t("rule.addMatch")}>
-      {sorted.map(({ item, meta, lit }) => <MatchChip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => onRemoveItem(item)} />)}
-    </ChipBox>
+    <RuleField cue={needs}>{(props) => (
+      <ChipBox {...props} slot="match-box" needs={needs !== null} locked={locked} open={editing} onOpenChange={onEditing}
+        empty={t("rule.addPlaceholder")} context={t("rule.numbered", { n })} label={t("rule.addMatchTo", { n })} add={t("rule.addMatch")}>
+        {sorted.map(({ item, meta, lit }) => <MatchChip key={item.key} item={item} meta={meta} lit={lit} words={words} locked={locked} onRemove={() => onRemoveItem(item)} />)}
+      </ChipBox>
+    )}</RuleField>
   )
 }
 

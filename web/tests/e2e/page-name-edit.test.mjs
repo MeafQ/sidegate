@@ -15,7 +15,7 @@ const createButton = (page) => saveBar(page).getByRole("button", { name: "Create
 const PLACES = [
   { what: "a VPN Client's tile", path: "", name: "EU", put: "api/slots/eu", row: (page) => tile(page, "EU").locator("[data-slot=name-edit]").locator("xpath=.."), seed: () => {} },
   { what: "a group", path: "groups/all-aurora", name: "All Aurora", put: "api/groups/all-aurora", row: (page) => main(page).locator("[data-slot=group-heading]"), seed: () => {} },
-  /* Pasted, so an empty name is refused, as a subscription's isn't. */
+  /* A pasted source has no provider name to fall back to. */
   { what: "a source", path: "sources/pasted", name: "Pasted", put: "api/sources/pasted", row: (page) => headingOf(page).locator("> div").first(), seed: seedTroubled },
 ]
 
@@ -112,18 +112,24 @@ describe("a name renamed in place", () => {
       })
     }
 
-    test(`${place.what}'s refused name stays open past a click away, and Esc puts the name back, nothing sent`, async () => {
+    test(`${place.what}'s blank rename stays neutral and closes on blur without a write`, async () => {
       place.seed()
       const { page, close } = await open(place.path, { width: 1440 })
       try {
         await place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true }).click()
         const field = place.row(page).getByRole("textbox", { name: `Name of ${place.name}` })
+        const before = await place.row(page).boundingBox()
         await field.fill("")
-        assert.equal(await place.row(page).getByRole("alert").innerText(), "Required")
+        assert.equal(await field.getAttribute("placeholder"), "Name")
+        assert.equal(await field.getAttribute("aria-invalid"), null)
+        assert.equal(await place.row(page).getByRole("alert").count(), 0)
+        assert.equal(await place.row(page).getByRole("button", { name: "Save name" }).isDisabled(), true)
+        assert.deepEqual(await place.row(page).boundingBox(), before)
+        await field.press("Enter")
+        assert.equal(await focusedIn(field), true)
+        await field.press("Tab")
+        assert.equal(await focusedIn(place.row(page).getByRole("button", { name: "Cancel", exact: true })), true)
         await pressAway(page, false)
-        assert.equal(await field.count(), 1, "the field stays open")
-        assert.equal(await place.row(page).getByRole("alert").innerText(), "Required", "its reason with it")
-        await field.press("Escape")
         await place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true }).waitFor()
         assert.equal(await field.count(), 0)
         assert.equal(requests("PUT", place.put).length, 0, "nothing sent")
@@ -212,6 +218,32 @@ describe("a name renamed in place", () => {
     }
   })
 
+  test("a longer server refusal stays below the field with the submitted name intact", async () => {
+    const { page, close } = await open("")
+    try {
+      await page.route("**/api/slots/eu", (route) => route.fulfill({
+        status: 422, headers: { "Sidegate-Revision": "1" },
+        json: { kind: "validation", reason: "nameTooLong", message: "Name too long" },
+      }), { times: 1 })
+      const box = tile(page, "EU")
+      await box.getByRole("button", { name: "Rename EU" }).click()
+      const field = box.getByRole("textbox", { name: "Name of EU" })
+      const long = "x".repeat(49)
+      await field.fill(long)
+      await field.press("Enter")
+      const error = box.getByRole("alert")
+      assert.equal(await error.innerText(), "At most 48 characters")
+      assert.equal(await field.inputValue(), long)
+      assert.equal(await field.getAttribute("aria-describedby"), await error.getAttribute("id"))
+      const input = await field.boundingBox()
+      assert.ok((await error.boundingBox()).y >= input.y + input.height)
+      await field.fill("Europe")
+      assert.equal(await error.count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
   test("a new group's name, a form's, keeps its draft when a click leaves it, sending nothing until Create", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
@@ -283,6 +315,9 @@ describe("a name renamed in place", () => {
       const field = main(page).getByRole("textbox", { name: "Name of New group" })
       await field.fill("")
       assert.equal(await createButton(page).isDisabled(), true, "an empty name, as typed, holds Create back")
+      await pressAway(page, false)
+      assert.equal(await field.getAttribute("aria-invalid"), "true")
+      assert.equal(await main(page).locator("[data-slot=name-edit]").getByRole("alert").innerText(), "Required")
       await field.fill("Fast EU")
       assert.equal(await createButton(page).isEnabled(), true)
       await createButton(page).click()
@@ -292,7 +327,28 @@ describe("a name renamed in place", () => {
     }
   })
 
-  test("a pasted source's empty name is Required, the field open, where a subscription's goes back to its provider's", async () => {
+  test("clearing a subscription override keeps a draft until Save restores the provider name", async () => {
+    await daemon.renameSource("aurora", "My subscription")
+    const { page, close } = await open("sources/aurora")
+    try {
+      const heading = headingOf(page)
+      await heading.getByRole("button", { name: "Rename My subscription" }).click()
+      const field = heading.getByRole("textbox", { name: "Name of My subscription" })
+      await field.fill("")
+      await pressAway(page, false)
+      assert.equal(await field.inputValue(), "")
+      assert.equal(await field.getAttribute("aria-invalid"), null)
+      assert.equal(requests("PUT", "api/sources/aurora").length, 0)
+      await heading.getByRole("button", { name: "Save name" }).click()
+      await heading.getByRole("button", { name: "Rename Aurora" }).waitFor()
+      assert.equal(daemon.source("aurora").nameSet, false)
+      assert.equal(requests("PUT", "api/sources/aurora").length, 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a pasted source's whitespace-only rename stays neutral and Esc restores the original", async () => {
     seedTroubled()
     const { page, close } = await open("sources/pasted", { width: 1280 })
     try {
@@ -301,8 +357,8 @@ describe("a name renamed in place", () => {
       const field = heading.getByRole("textbox", { name: "Name of Pasted" })
       await field.fill("  ")
       await field.press("Enter")
-      assert.equal(await heading.getByRole("alert").innerText(), "Required")
-      assert.equal(await field.getAttribute("aria-invalid"), "true")
+      assert.equal(await heading.getByRole("alert").count(), 0)
+      assert.equal(await field.getAttribute("aria-invalid"), null)
       assert.equal(await field.inputValue(), "  ", "the field stays open")
       await field.press("Escape")
       await heading.getByRole("button", { name: "Rename Pasted" }).waitFor()
@@ -324,12 +380,15 @@ describe("a name renamed in place", () => {
         await name.click()
         const field = place.row(page).getByRole("textbox", { name: `Name of ${place.name}` })
         await field.fill("")
-        await place.row(page).getByRole("alert").waitFor()
+        assert.equal(await place.row(page).getByRole("alert").count(), 0)
         const named = await pressesOf(place.row(page))
         assert.ok(named.names.includes("Save name") && named.names.includes("Cancel"), named.names.join(", "))
         assert.deepEqual([named.overlaps, named.small], [[], []], `being named: ${named.names.join(", ")}`)
         assert.ok((await field.boundingBox()).width >= 128, "the field keeps room to type")
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "no sideways scroll")
+        await pressAway(page, true)
+        await name.waitFor()
+        assert.equal(requests("PUT", place.put).length, 0)
       } finally {
         await close()
       }

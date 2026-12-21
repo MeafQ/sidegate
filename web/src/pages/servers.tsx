@@ -14,8 +14,8 @@ import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
 import { EmptyState, HEADING_STACK, Loaded, Toolbar, type Read } from "@/components/page"
-import { SearchField } from "@/components/search-field"
-import { BEST, FEED, SERVER_SEARCH, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
+import { FILTER_SEARCH, SearchField } from "@/components/search-field"
+import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/slot-board"
 import { useServerAdding } from "@/components/pasted-servers"
@@ -150,7 +150,7 @@ const columnsOf = (tab: Tab) => COLUMNS.filter((col) => col.has?.({ ofSource: ta
 function ServersWaiting({ tab }: { tab: Tab }) {
   const columns = columnsOf(tab)
   const filtered = tab !== "source"
-  const search = <SearchField disabled value="" onValueChange={() => {}} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={SERVER_SEARCH} />
+  const search = <SearchField disabled value="" onValueChange={() => {}} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={FILTER_SEARCH} />
   const frame = (
     <>
       {filtered ? <FilterLine search={search} fields={[]} /> : <Toolbar>{search}</Toolbar>}

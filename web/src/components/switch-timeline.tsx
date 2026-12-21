@@ -14,7 +14,7 @@ import { REASON_WORDS, replacedWords, SIGNAL_WORDS, ago, clock, ms, msFigure, ms
 import { t, tp } from "@/lib/i18n"
 import type { LineageId, ReplacedEvent, ServerView, Selection, SourceView, SwitchEvent, SwitchReason, Verdict, View } from "@/lib/schema"
 import type { Rating, ServerRating } from "@/lib/health"
-import { pastDownWords, routeUse, ruleNumber, type Use, slotUse } from "@/lib/slots"
+import { pastDownWords, poolUse, routeUse, ruleNumber, type Use, slotUse } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 const REASON_MARK: Record<SwitchReason, Mark> = {
@@ -22,7 +22,7 @@ const REASON_MARK: Record<SwitchReason, Mark> = {
   serverLeftFeed: "warning", serverRefused: "danger", revisionChanged: "none", recovery: "ok", udpMove: "warning",
 }
 
-/** A reason's mark, as its rail draws it and as the Reason select's option does, so an option looks like the row it filters. */
+/** A reason's mark, as its rail draws it and in the event type filter, so an option looks like the row it filters. */
 export function ReasonMark({ reason }: { reason: SwitchReason }) {
   return <span className={cn("inline-flex", REASON_MARK[reason] === "none" && "text-muted-foreground")}><MarkIcon mark={REASON_MARK[reason]} /></span>
 }
@@ -388,7 +388,13 @@ type Moved = readonly Use[]
 
 function movedOf({ owner, slots: moved }: SwitchEvent, view: View | undefined, servers: Names["servers"]): Moved {
   if (!view) return []
-  if (owner.kind !== "rule") return view.slots.filter((s) => moved.includes(s.id)).map((slot) => slotUse(slot, view, servers))
+  if (owner.kind !== "rule") {
+    const uses: Use[] = view.slots.filter((s) => moved.includes(s.id)).map((slot) => slotUse(slot, view, servers))
+    if (owner.kind === "builtin") uses.push(poolUse({ kind: "all" }, view))
+    if (owner.kind === "group" && view.groups.some((g) => g.id === owner.group)) uses.push(poolUse(owner, view))
+    if (owner.kind === "source" && view.sources.some((s) => s.id === owner.source)) uses.push(poolUse(owner, view))
+    return uses
+  }
   const slot = view.slots.find((s) => s.id === owner.slot)
   if (!slot) return []
   const route = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined

@@ -385,6 +385,9 @@ type ExitMenuProps = {
   /** The server list's read: until it answers its servers are Pending, and once it failed its reason and Retry stand under the search. */
   list: Read<unknown>
   label?: string
+  /** Form dialogs consume outside presses when dismissing the picker. */
+  modal?: boolean
+  field?: Pick<ComponentProps<typeof PickerTrigger>, "id" | "aria-invalid" | "aria-describedby">
   /** Optional placeholder shown when `value` is null. */
   placeholder?: string
   /** The Exits to omit from the menu, as the ones a delete takes with it. */
@@ -482,8 +485,8 @@ export function ExitMenu(props: ExitMenuProps) {
   const words = (exit: Exit) => exitWords(exit, groups, sources, servers, routes)
   const pool = value === null ? null : poolKind(value, sources)
   return (
-    <Picker busy={busy} onOpenChange={(on) => { if (on) setHold("always"); setOpened(null) }}>
-      <PickerTrigger variant={variant} label={label} disabled={disabled} pending={pending} className={className}>
+    <Picker modal={props.modal} busy={busy} onOpenChange={(on) => { if (on) setHold("always"); setOpened(null) }}>
+      <PickerTrigger {...props.field} variant={variant} label={label} disabled={disabled} pending={pending} className={className}>
         <span className="flex min-w-0 items-center gap-1.5">
           {value?.kind === "direct" && <GlobeIcon className="text-muted-foreground" aria-hidden />}
           {value?.kind === "block" && <BanIcon className="text-muted-foreground" aria-hidden />}

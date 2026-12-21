@@ -116,7 +116,7 @@ describe("enlarged text on a phone", () => {
           { ip: "192.168.20.254", name: "Телефон", online: true, fixedIP: false },
         ] })
         await page.locator("[data-slot=smartdns-settings]").click()
-        const trigger = page.getByRole("button", { name: label, exact: true })
+        const trigger = page.getByRole("button", { name: label, exact: true, includeHidden: true })
         await trigger.tap()
         await opened(page).getByRole("option", { name: /Телефон/ }).waitFor()
         assert.ok(await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))

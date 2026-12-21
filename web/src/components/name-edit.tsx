@@ -1,7 +1,7 @@
 /* A name renamed in place: a page's heading, a pane's, a tile's label.
  *
- * Slots: at rest one button, [name] [pencil | spinner], or the pencil alone; being named [field] [✓] [×], the reason under them
- * while it is refused.
+ * Slots: at rest one button, [name] [pencil | spinner], or the pencil alone. While editing, [field] [✓] [×].
+ * A duplicate during rename fits inside the field. Form errors and longer refusals go below.
  * Variant predicate: `as` is a heading (`h2`) or a tile's label (`span`); `lines` 1 truncates, 2 or 3 cut at a word with the
  * pencil after the last; `trigger` "pencil" draws the pencil alone, for a row whose name has a press of its own; `commit` "inline"
  * has the ✓ and ×, "form" (a new item, whose page has its own Create and Cancel) the × alone while the name is refused. The field is 18rem wide from `@row` of its nearest container, and fills its row below it.
@@ -13,12 +13,12 @@ import { CheckIcon, PencilIcon, XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useDialogDraft } from "@/components/form-dialog"
 import { FieldError } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
 import { focusLost } from "@/lib/focus"
 import { cutToLines } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { refusalWords, requiredWords } from "@/lib/troubles"
+import { REFUSAL_WORDS, refusalWords } from "@/lib/troubles"
 import { useUnsaved } from "@/lib/use-write"
 import type { Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -35,8 +35,8 @@ type Size = "h2" | "span"
 const ROOT: Record<Size, string> = { h2: "text-sm pointer-coarse:text-base font-semibold", span: "font-medium" }
 const LINE: Record<Size, string> = { h2: "min-h-7", span: "min-h-6 pointer-coarse:min-h-7" }
 const FIELD: Record<Size, string> = {
-  h2: "h-7 font-semibold text-sm pointer-coarse:text-base",
-  span: "h-6 pointer-coarse:h-7 font-medium @max-[17.5rem]/tile:min-w-0",
+  h2: "h-7",
+  span: "h-6 pointer-coarse:h-7 @max-[17.5rem]/tile:min-w-0",
 }
 /** The name's button: the muted ground under the pointer past its words' inset, as a ghost button's, and a control's focus ring. While
  * another write is out it dims as a disabled button does, and while its own rename is out it spins. */
@@ -146,10 +146,10 @@ export type NameEditProps = {
   shown: string
   /** What the field opens on, where it is another than `shown`: the name as stored, or empty for one that follows another's. */
   start?: string
-  /** What an empty name stands for; without one an empty name is Required. */
+  /** A name to fall back to when an empty override is saved. */
   placeholder?: string
   maxLength?: number
-  refuse?: (text: string) => string | null
+  refuse?: (text: string) => "nameTaken" | "nameTooLong" | null
   /** The daemon's refusal of the name's write, which opens the field again on what was sent. */
   refusal?: Refusal | null
   /** Its own rename is out: the name shows what was sent and spins. */
@@ -174,12 +174,8 @@ export type NameEditProps = {
   onOpenChange?: (open: boolean) => void
 }
 
-/** A name renamed in place, as a single control: the text is its own while the field is open, and Enter or the ✓ commits it;
- * Esc or the × puts the name back. Leaving the field closes it where nothing was typed over the name, and keeps it open on the
- * draft where something was, nothing sent, which the page's leave asks about; a "form" name's leaving keeps the draft for its form. A name the page refuses (`refuse`, or empty without a `placeholder`) keeps the
- * field open, ringed, with the reason under it. One the daemon refuses (`refusal`) opens the field again on what was sent, its
- * reason under it until the next edit, taking the keys only from nothing. Closed from its keys or its buttons, the field gives
- * the focus back to the name, which stays a stop while its rename is out. */
+/** Enter or ✓ saves a rename. Esc or × restores the old name. On blur an empty or unchanged rename closes,
+ * while a changed draft stays open. A daemon refusal reopens the field on the submitted name. */
 export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal = null, pending = false, waits = false, as = "h2", mono = false, lines = 1, autoOpen = false, commit = "inline", trigger: opens = "name", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
   const opening = start ?? shown
   const { naming, start: begin, type, finish: close } = useNaming(autoOpen ? opening : null)
@@ -194,7 +190,12 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
   const [sent, setSent] = useState("")
   const [answered, setAnswered] = useState(refusal)
   const served = showing && !pending && refusal !== null && refusal !== answered && NAME_REFUSALS.has(refusal.reason) ? refusal : null
-  const dirty = (naming.kind === "naming" && naming.text !== naming.from) || served !== null
+  const text = naming.kind === "naming" ? naming.text : served !== null ? sent : null
+  const editing = text !== null
+  // Clearing a subscription override is a real edit. Other empty renames have nothing to save or discard.
+  const missing = placeholder === undefined && text?.trim() === ""
+  const emptyRename = commit === "inline" && missing
+  const dirty = (naming.kind === "naming" && !emptyRename && naming.text !== naming.from) || served !== null
   useUnsaved(dirty)
   /* An inline name's draft outlives its field's blur, so a page that asks before a leave drops a draft hears it; a form's is its
    * form's own. */
@@ -205,10 +206,10 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
     free.current = showing
     return () => { free.current = false }
   }, [showing])
-  const text = naming.kind === "naming" ? naming.text : served !== null ? sent : null
-  const editing = text !== null
-  const refused = text === null ? null
-    : placeholder === undefined && text.trim() === "" ? requiredWords() : refuse?.(text) ?? (served && refusalWords(served))
+  const local = text === null || emptyRename ? null : missing ? "nameMissing" : refuse?.(text)
+  const refused = local ? REFUSAL_WORDS[local] : served && refusalWords(served)
+  const taken = commit === "inline" && (local ?? served?.reason) === "nameTaken"
+  const held = emptyRename || refused !== null || waits
 
   /* Focused once its effects run, not as it mounts, so a closing sheet's focus trap, which ends in the same commit, can't take the
    * focus back. A refusal comes when it comes, so its field takes the keys only from nothing. */
@@ -233,7 +234,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
     onDraft?.(next)
   }
   const finish = (keep: boolean, back = false) => {
-    if (keep && (refused !== null || waits)) return
+    if (keep && held) return
     /* Set only, since the blur that follows the field's close finishes again. */
     if (back) refocus.current = true
     setAnswered(refusal)
@@ -252,11 +253,9 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
     onDraft?.(null)
   }
 
-  /* Leaving the field and its buttons: a form keeps the draft for its form; an inline name closes where nothing was typed over it
-   * and no refusal is drawn, and stays open on the draft otherwise, for its ✓ or ×. */
   const left = () => {
     if (commit === "form") finish(true)
-    else if (text !== null && text.trim() === opening.trim() && served === null) finish(false)
+    else if (served === null && (emptyRename || text?.trim() === opening.trim())) finish(false)
   }
 
   const Root = as
@@ -294,16 +293,28 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
           e.stopPropagation()
           finish(false, true)
         }}>
-        <Input ref={field} data-inline aria-label={t("nameEdit.nameOf", { name: shown })} className={cn("min-w-32 flex-1 px-1.5", FIELD[as], mono && "font-mono")} value={text} placeholder={placeholder} maxLength={maxLength}
-          aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
-          onFocus={(e) => e.target.select()} onChange={(e) => typed(e.target.value)}
-          onKeyDown={(e) => {
-            /* The Enter's own press goes no further, or it would land on the name that has the focus back by then. */
-            if (e.key === "Enter") { e.preventDefault(); finish(true, true) }
-          }} />
-        {(commit === "inline" || refused !== null) && <RenameButtons held={refused !== null || waits} onSave={commit === "inline" ? () => finish(true, true) : undefined} onCancel={() => finish(false, true)} />}
+        <InputGroup className={cn("min-w-32 flex-1", FIELD[as])}>
+          <InputGroupInput ref={field} data-inline aria-label={t("nameEdit.nameOf", { name: shown })}
+            className={cn("px-1.5", ROOT[as], mono && "font-mono")} value={text} maxLength={maxLength}
+            placeholder={placeholder ?? (commit === "inline" ? t("nameEdit.name") : undefined)}
+            aria-invalid={refused !== null || undefined} aria-describedby={refused !== null ? errorId : undefined}
+            onFocus={(e) => e.target.select()} onChange={(e) => typed(e.target.value)}
+            onKeyDown={(e) => {
+              /* The Enter's own press goes no further, or it would land on the name that has the focus back by then. */
+              if (e.key === "Enter") { e.preventDefault(); finish(true, true) }
+            }} />
+          {taken && (
+            <InputGroupAddon align="inline-end" className="shrink-0 py-0 whitespace-nowrap">
+              <FieldError id={errorId}>
+                <span aria-hidden>{t("nameEdit.taken")}</span>
+                <span className="sr-only">{refused}</span>
+              </FieldError>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
+        {(commit === "inline" || refused !== null) && <RenameButtons held={held} onSave={commit === "inline" ? () => finish(true, true) : undefined} onCancel={() => finish(false, true)} />}
       </span>
-      {refused !== null && <FieldError id={errorId}>{refused}</FieldError>}
+      {!taken && refused !== null && <FieldError id={errorId}>{refused}</FieldError>}
     </span>
   )
 }

@@ -1,13 +1,15 @@
-/* Independent Traffic filters. Only the connection belongs in the URL. The selected
- * device survives Clear and remains available even if it leaves the inventory. */
+/* Filter adds a connection or a client. A chip edits its own selection. Only the connection belongs in the URL.
+ * The selected device survives Clear and remains available even if it leaves the inventory. */
 import { useState, type ReactNode } from "react"
-import { ActivityIcon, MonitorSmartphoneIcon } from "lucide-react"
+import { MonitorSmartphoneIcon } from "lucide-react"
 import { ipv4Bits } from "../../shared/ipv4.ts"
 import { failureOf, NoMatch, useRead } from "@/components/page"
-import { FailedList, Picker, PickerContent, PickerItem, PickerList, PickerTrigger, usePicker } from "@/components/pickers"
+import { FailedList, Picker, PickerContent, PickerItem, PickerList, usePicker } from "@/components/pickers"
+import { FilterTabs, FilterToolbar } from "@/components/filter-chips"
 import { EntityMark } from "@/components/entity"
 import { Pending, Quiet, SlotDot } from "@/components/status"
-import { CommandEmpty } from "@/components/ui/command"
+import { PopoverTrigger } from "@/components/ui/popover"
+import { CommandEmpty, CommandGroup } from "@/components/ui/command"
 import { t } from "@/lib/i18n"
 import { unifiClientsRead } from "@/lib/queries"
 import type { RecordingItem, ServerView, SlotView, View } from "@/lib/schema"
@@ -62,31 +64,16 @@ export function censusOf(items: readonly RecordingItem[]): Census {
 }
 
 const DEVICE = <MonitorSmartphoneIcon aria-hidden className="text-muted-foreground size-3.5" />
-const EVERY = <ActivityIcon aria-hidden className="text-muted-foreground size-3.5" />
 
 const SlotMark = ({ slot, servers, surface }: { slot: SlotView; servers: Servers; surface: "popover" | "page" }) =>
   isSmartDns(slot) ? <EntityMark kind="smartDns" tone={smartDnsState(slot).tone} surface={surface} /> : <SlotDot slot={slot} servers={servers} decorative />
-
-function Filter({ label, mark, words, children }: { label: string; mark: ReactNode; words: string; children: ReactNode }) {
-  return (
-    <Picker>
-      <PickerTrigger label={label} className="min-w-0 flex-[1_1_10rem]">
-        <span className="flex min-w-0 items-center gap-1.5">
-          {mark}
-          <span className="truncate">{words}</span>
-        </span>
-      </PickerTrigger>
-      <PickerContent floor="20rem">{children}</PickerContent>
-    </Picker>
-  )
-}
 
 type Choice = { id: string; label: string; lead: ReactNode; count: number; current: boolean; pick: () => void; address?: string }
 
 function Option({ id, label, lead, count, current, pick, address }: Choice) {
   const { setOpen } = usePicker()
   return (
-    <PickerItem value={id} keywords={[label, address ?? ""]} current={current} data-pick={id} lead={lead}
+    <PickerItem value={id} keywords={[label, address ?? ""]} current={current} lead={lead} data-pick={id}
       onSelect={() => { setOpen(false); pick() }}
       aside={count > 0 ? <Quiet className="ml-auto shrink-0 tabular-nums">{count}</Quiet> : undefined}>
       <span className="flex min-w-0 flex-1 flex-col">
@@ -101,9 +88,27 @@ const empty = <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact
 const holds = (_value: string, search: string, keywords?: string[]) =>
   (keywords ?? []).some((word) => word.toLowerCase().includes(search.trim().toLowerCase())) ? 1 : 0
 
-type Filters = { pick: TrafficPick; census: Census; onPick: (pick: TrafficPick) => void }
+type Filters = {
+  pick: TrafficPick; census: Census; servers: Servers; onPick: (pick: TrafficPick) => void
+  slots: readonly SlotView[]; recording: boolean; trouble: View["unifiTrouble"]
+}
 
-function ClientList({ pick, census, lookup, onPick }: Filters & { lookup: boolean }) {
+function Connections({ pick, census, slots, servers, onPick }: Filters) {
+  const counts = pick.client ? census.clients.find((c) => c.ip === pick.client?.ip)?.slots : census.bySlot
+  return (
+    <PickerList label={t("traffic.pick.connections")} filter={holds} empty={empty}>
+      <CommandGroup>
+        {slots.map((s) => (
+          <Option key={s.id} id={`slot:${s.id}`} label={slotName(s)} lead={<SlotMark slot={s} servers={servers} surface="popover" />}
+            current={s.id === pick.slot} count={counts?.get(s.id) ?? 0} pick={() => onPick({ ...pick, slot: s.id })} />
+        ))}
+      </CommandGroup>
+    </PickerList>
+  )
+}
+
+function Clients({ pick, census, recording, trouble, onPick }: Filters) {
+  const lookup = trouble !== "noKey" && trouble !== "keyRefused"
   const { open, search } = usePicker()
   const read = useRead({ ...unifiClientsRead, enabled: lookup && open, staleTime: 0, refetchOnMount: "always" })
   const failed = lookup && failureOf(read)
@@ -120,6 +125,7 @@ function ClientList({ pick, census, lookup, onPick }: Filters & { lookup: boolea
       if (!clients.get(c.ip)?.name) clients.set(c.ip, c)
     }
   }
+  const hint = !loading && !failed && !clients.size && !query
   if (pick.client && !clients.has(pick.client.ip)) clients.set(pick.client.ip, pick.client)
 
   // Hold the order while open. Inventory and new peers join at the end.
@@ -134,42 +140,65 @@ function ClientList({ pick, census, lookup, onPick }: Filters & { lookup: boolea
   )
   return (
     <PickerList label={t("traffic.pick.clients")} placeholder={t("traffic.pick.searchClient")} filter={holds}
-      failed={failed && <FailedList what={t("traffic.pick.clients")} read={failed} />} empty={!failed && !loading && empty}>
-      <Option id="all" label={t("traffic.pick.everyClient")} lead={DEVICE} current={!pick.client}
-        count={pick.slot === null ? census.total : census.bySlot.get(pick.slot) ?? 0} pick={() => onPick({ ...pick, client: null })} />
-      {manual && option(clients.get(query) ?? { ip: query, name: "" })}
-      {[...order].map((ip) => {
-        const client = clients.get(ip)
-        return client && (!manual || ip !== query) && option(client)
-      })}
-      {loading && <Pending className="px-2.5" words={t("common.loading")} />}
+      failed={failed && <FailedList what={t("traffic.pick.clients")} read={failed} />}
+      empty={!failed && !loading && !hint && empty}>
+      <CommandGroup forceMount={hint}>
+        {manual && option(clients.get(query) ?? { ip: query, name: "" })}
+        {[...order].map((ip) => {
+          const client = clients.get(ip)
+          return client && (!manual || ip !== query) && option(client)
+        })}
+        {loading && <Pending className="px-2.5" words={t("common.loading")} />}
+        {hint && (
+          <Quiet data-slot="clients-hint" className="flex items-center gap-2 px-2.5 py-4 text-xs/relaxed pointer-coarse:text-sm/relaxed">
+            <span className="flex w-4 shrink-0 justify-center opacity-50">{DEVICE}</span>
+            <span>{t(recording ? "traffic.pick.clientsWaiting" : "traffic.pick.clientsIdle")}</span>
+          </Quiet>
+        )}
+      </CommandGroup>
     </PickerList>
   )
 }
 
-export function TrafficPickers({ slots, servers, trouble, ...filters }: Filters & {
-  slots: readonly SlotView[]; servers: Servers; trouble: View["unifiTrouble"]
-}) {
-  const { pick, census, onPick } = filters
-  const slot = slots.find((s) => s.id === pick.slot)
-  const active = census.clients.find((c) => c.ip === pick.client?.ip)
-  const all = t("traffic.pick.everyConnection")
+type Field = keyof TrafficPick
+
+function AddFilter({ field, setField, ...props }: Filters & { field: Field; setField: (field: Field) => void }) {
+  const { pick } = props
+  const { setSearch, setHighlighted } = usePicker()
   return (
-    <div className="flex min-w-0 flex-[1_1_21rem] flex-wrap gap-2 @dock/main:max-w-sm">
-      <Filter label={t("traffic.connection")} mark={slot ? <SlotMark slot={slot} servers={servers} surface="page" /> : EVERY} words={slot ? slotName(slot) : all}>
-        <PickerList label={t("traffic.pick.connections")} filter={holds} empty={empty}>
-          <Option id="all" label={all} lead={EVERY} current={!slot} count={pick.client ? active?.destinations ?? 0 : census.total}
-            pick={() => onPick({ ...pick, slot: null })} />
-          {slots.map((s) => (
-            <Option key={s.id} id={`slot:${s.id}`} label={slotName(s)} lead={<SlotMark slot={s} servers={servers} surface="popover" />}
-              current={s.id === pick.slot} count={(pick.client ? active?.slots : census.bySlot)?.get(s.id) ?? 0}
-              pick={() => onPick({ ...pick, slot: s.id })} />
-          ))}
-        </PickerList>
-      </Filter>
-      <Filter label={t("traffic.client")} mark={DEVICE} words={pick.client ? active?.name || clientLabel(pick.client) : t("traffic.pick.everyClient")}>
-        <ClientList {...filters} lookup={trouble !== "noKey" && trouble !== "keyRefused"} />
-      </Filter>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 pt-2.5">
+      <FilterTabs<Field> value={field} tabs={[
+        { key: "slot", label: t("traffic.connection"), active: !!pick.slot },
+        { key: "client", label: t("traffic.client"), active: !!pick.client },
+      ]} onChange={(next) => { setField(next); setSearch(""); setHighlighted("") }} />
+      {field === "slot" ? <Connections {...props} /> : <Clients {...props} />}
     </div>
   )
+}
+
+export function TrafficToolbar({ search, children, ...props }: Filters & { search: ReactNode; children: ReactNode }) {
+  const [field, setField] = useState<Field>("slot")
+  const { pick, slots, servers, onPick } = props
+  const slot = slots.find((s) => s.id === pick.slot)
+  const client = pick.client
+  const menu = (trigger: ReactNode, list: ReactNode, onOpenChange?: (open: boolean) => void) => (
+    <Picker onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PickerContent floor="20rem">{list}</PickerContent>
+    </Picker>
+  )
+  const chip = (id: Field, value: string, mark: ReactNode) => ({
+    id, label: t(id === "slot" ? "traffic.connection" : "traffic.client"), value,
+    editor: (trigger: ReactNode) => menu(trigger, id === "slot" ? <Connections {...props} /> : <Clients {...props} />),
+    onRemove: () => onPick({ ...pick, [id]: null }),
+    children: <>{mark}<span className="truncate">{value}</span></>,
+  })
+  const chips = []
+  if (slot) chips.push(chip("slot", slotName(slot), <SlotMark slot={slot} servers={servers} surface="page" />))
+  if (client) chips.push(chip("client", clientLabel(client), DEVICE))
+  // A quick reopen may reuse the fading popover. Choose the missing filter on every open.
+  const add = (trigger: ReactNode) => menu(trigger, <AddFilter {...props} field={field} setField={setField} />, (open) => {
+    if (open) setField(pick.slot && !pick.client ? "client" : "slot")
+  })
+  return <FilterToolbar before={search} add={add} chips={chips}>{children}</FilterToolbar>
 }

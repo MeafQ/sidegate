@@ -178,8 +178,7 @@ export const sourceAnalyticsRead = (q: SourceQuery) =>
 
 export const useView = () => useQuery(stateRead)
 export const useServers = () => useQuery(serversRead)
-export const useSwitches = () => useQuery(switchesRead)
-export const useReplaced = () => useQuery({ ...READ, queryKey: keys.replaced, queryFn: ({ signal }) => read(z.array(ReplacedEvent), "api/replaced", signal) })
+export const replacedRead = queryOptions({ ...READ, queryKey: keys.replaced, queryFn: ({ signal }) => read(z.array(ReplacedEvent), "api/replaced", signal) })
 export const useRefreshes = (id: SourceId, enabled = true) =>
   useQuery({ ...READ, queryKey: keys.refreshes(id), queryFn: ({ signal }) => read(z.array(RefreshEvent), `api/sources/${id}/refreshes`, signal), enabled })
 /** The release offered over the one that runs, for the marks that lead to it. */

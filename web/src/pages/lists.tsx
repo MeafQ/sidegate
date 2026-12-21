@@ -47,7 +47,7 @@ import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/
 import { MAX_NAME_LENGTH, type FeedView, type ListId, type MatchResponse, type MatchSourceInput, type MatchSourceView, type View } from "@/lib/schema"
 import { fromProfileAt, type Use } from "@/lib/slots"
 import { useMainWide } from "@/lib/main-width"
-import { nameInUse, workedMark } from "@/lib/troubles"
+import { workedMark } from "@/lib/troubles"
 import { isPending, useControl } from "@/lib/use-write"
 import { cn } from "@/lib/utils"
 
@@ -141,7 +141,7 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
       <NameEdit trigger="pencil" as="span" mono={mono} maxLength={MAX_NAME_LENGTH}
         shown={shown} start={list.name}
         pending={renamingOut} waits={pending} refusal={rename.refusal}
-        refuse={(text) => (listNameTaken(text, view.lists, list.id) ? nameInUse() : null)} onCommit={press} />
+        refuse={(text) => (listNameTaken(text, view.lists, list.id) ? "nameTaken" : null)} onCommit={press} />
     </span>
   )
 }
@@ -551,8 +551,8 @@ function Lists({ view }: { view: View }) {
       <div className="flex min-w-0 flex-col gap-4">
         <Toolbar>
           <SearchField ref={searchControl} value={search} onValueChange={typeSearch} label={t("lists.searchLabel")} placeholder={t("lists.searchPlaceholder")}
-            className="min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label={t("server.testing")} className="size-3.5" /> : undefined} />
-          <Button className="shrink-0" onClick={add}>
+            className="max-w-xl min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label={t("server.testing")} className="size-3.5" /> : undefined} />
+          <Button className="shrink-0 @row/main:ml-auto" onClick={add}>
             <PlusIcon />{t("commit.add")}
           </Button>
           {failed !== null && <ToneNote tone="warn" role="status" data-slot="test-status" className="basis-full">{failed}</ToneNote>}

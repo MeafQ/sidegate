@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { parseEntry } from "../../shared/route-entry.ts"
 import { BR0, server, slotView, source } from "./fake-daemon.mjs"
-import { chooseConnection, connectionKind, creates, daemon, addConnection, open, opened, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
+import { chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -50,8 +50,8 @@ function seedOne(options) {
   seed({ slots: [dns("dns", "Home DNS", options)] })
 }
 
-const newDialog = (page) => page.getByRole("dialog", { name: "New network", exact: true })
-const networksOf = (dialog) => dialog.getByRole("combobox", { name: /^(Networks|Сети)$/ })
+const newDialog = (page) => page.getByRole("dialog", { name: "New network", exact: true, includeHidden: true })
+const networksOf = (dialog) => dialog.getByRole("combobox", { name: /^(Networks|Сети)$/, includeHidden: true })
 /** Leaves the dialog on the networks named alone. */
 async function choose(page, dialog, ...names) {
   await networksOf(dialog).click()
@@ -65,7 +65,7 @@ const words = async (locator) => (await locator.innerText()).replace(/\s+/g, " "
 const result = (dialog) => dialog.locator("[data-slot=dns-result]")
 async function settingsOf(page, name = "Home DNS") {
   await tile(page, name).locator("[data-slot=smartdns-settings]").click()
-  const dialog = page.getByRole("dialog", { name: `Settings of ${name}` })
+  const dialog = page.getByRole("dialog", { name: `Settings of ${name}`, includeHidden: true })
   await dialog.waitFor()
   return dialog
 }
@@ -87,6 +87,83 @@ const offered = (page) => opened(page).locator("[cmdk-item]").evaluateAll((els) 
 const probes = () => daemon.log().filter((r) => r.path.includes("/dns-probe"))
 
 describe("Network routing", () => {
+  for (const engine of ENGINES) test(`clearing Networks keeps the dialog, trigger and open choices in place (${engine})`, async () => {
+    seed()
+    daemon.setGateway({ interfaces: [DEFAULT] })
+    for (const [width, height] of [[1280, 900], [1280, 370], [390, 740]]) {
+      const { page, close } = await open("", { width, height, touch: width < 600, engine })
+      try {
+        await page.emulateMedia({ reducedMotion: "reduce" })
+        await page.addStyleTag({ content: "::-webkit-scrollbar { width: 15px } ::-webkit-scrollbar-thumb { background: gray }" })
+        await chooseConnection(page, "Network")
+        const dialog = newDialog(page)
+        const trigger = networksOf(dialog)
+        await trigger.click()
+        const menu = opened(page)
+        const option = menu.getByRole("option", { name: /Default/ })
+        await option.waitFor()
+        const positions = async () => {
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+          return Promise.all([dialog, trigger, option].map(async (el) => {
+            const { x, y, width } = await el.boundingBox()
+            return { x, y, width }
+          }))
+        }
+        const before = await positions()
+        await menu.getByRole("button", { name: "Clear", exact: true }).click()
+        await dialog.locator("[id$='networks-error']").filter({ hasText: "Required" }).waitFor()
+        assert.deepEqual(await positions(), before, `${width}×${height} showing the error`)
+        await option.click()
+        await dialog.locator("[id$='networks-error']").waitFor({ state: "detached" })
+        assert.deepEqual(await positions(), before, `${width}×${height} clearing the error`)
+      } finally { await close() }
+    }
+  })
+
+  for (const engine of ENGINES) for (const touch of [false, true]) {
+    test(`outside presses dismiss only the active form picker (${engine}, ${touch ? "touch" : "mouse"})`, async () => {
+      seed()
+      const { page, close } = await open("", { engine, touch, width: touch ? 390 : 1280 })
+      try {
+        await chooseConnection(page, "Network")
+        const dialog = newDialog(page)
+        const label = dialog.locator("label").filter({ hasText: /^Networks$/ })
+        const networks = networksOf(dialog)
+        const press = (x, y) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
+        const closed = () => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
+        const settled = (locator) => locator.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+        await settled(dialog)
+        // The modal picker blocks its neighbours, so aim at their positions in the form.
+        const text = await label.boundingBox()
+        const box = await networks.boundingBox()
+        const x = text.x + text.width / 2
+        const y = text.y + text.height / 2
+        const beside = text.x + text.width + 20
+        assert.ok(beside < box.x + box.width, "the label leaves space beside its text")
+        await page.mouse.click(beside, y)
+        assert.equal(await networks.getAttribute("aria-expanded"), "false", "blank space beside the label is inert")
+        for (const [left, top] of [[x, y], [beside, y], [box.x + 20, box.y + box.height / 2]]) {
+          await allowBox(dialog).click()
+          await settled(opened(page))
+          await press(left, top)
+          await closed()
+          assert.equal(await networks.getAttribute("aria-expanded"), "false")
+        }
+        await press(x, y)
+        await opened(page).getByRole("option", { name: /Default/ }).waitFor()
+        await page.keyboard.press("Escape")
+        await closed()
+        await until(() => networks.evaluate((el) => el === document.activeElement), "Escape returns focus to Networks")
+        await dialog.getByText("Exit", { exact: true }).click()
+        await opened(page).locator('[data-value="direct"]').waitFor()
+        await settled(opened(page))
+        await press(5, 5)
+        await closed()
+        assert.ok(await dialog.isVisible(), "the form stays open")
+      } finally { await close() }
+    })
+  }
+
   test("network details fit short screens and scroll inside the card", async () => {
     seed()
     for (const [width, locale, words] of [
@@ -200,6 +277,10 @@ describe("Network routing", () => {
       const create = dialog.getByRole("button", { name: "Create", exact: true })
       await dialog.getByRole("textbox", { name: "Name" }).fill("Desk")
       await allowBox(dialog).getByText("Choose clients to share this network").waitFor()
+      const well = dialog.locator("[data-slot=allow-box]")
+      const ring = () => well.evaluate((el) => getComputedStyle(el).boxShadow)
+      assert.equal(await allowBox(dialog).getAttribute("aria-invalid"), null)
+      assert.equal(await ring(), "none")
       assert.ok(await create.isDisabled())
       await allowBox(dialog).click()
       const menu = opened(page)
@@ -219,8 +300,12 @@ describe("Network routing", () => {
       await menu.getByText(/Some clients already/).waitFor()
       assert.equal(await chips(dialog).count(), 0)
       await page.keyboard.press("Escape")
-      await dialog.locator("[id$='allow-error']").waitFor()
+      await dialog.locator("[id$='allow-error']").filter({ hasText: "Required" }).waitFor()
+      assert.equal(await allowBox(dialog).getAttribute("aria-invalid"), "true")
+      assert.notEqual(await ring(), "none")
       await addAllow(page, dialog, "192.168.1.32/27")
+      assert.equal(await allowBox(dialog).getAttribute("aria-invalid"), null)
+      assert.equal(await ring(), "none")
       await create.click()
       await dialog.waitFor({ state: "hidden" })
       assert.deepEqual(JSON.parse(creates()[0].body).ingress, { kind: "smartDns", interfaces: ["br0"], allow: ["192.168.1.32/27"] })
@@ -247,6 +332,7 @@ describe("Network routing", () => {
       daemon.set({ slots: new Map([...daemon.slots().map((s) => [s.id, s]), ["office", dns("office", "Office", { allow: ["192.168.1.0/26"] })]]) })
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       await dialog.locator("[id$='allow-error']").filter({ hasText: /Some clients already/ }).waitFor()
+      assert.notEqual(await dialog.locator("[data-slot=allow-box]").evaluate((el) => getComputedStyle(el).boxShadow), "none", "the populated box also shows a refused prefix")
       assert.equal(creates()[0].status, 409)
       assert.equal(await dialog.locator("[id$='networks-error']").count(), 0)
     } finally { await close() }
@@ -256,7 +342,7 @@ describe("Network routing", () => {
     test(`shared Network choices and claimed clients fit 320px and 360px in ${locale}`, async () => {
       seed()
       const name = "Studio".repeat(8)
-      seed({ slots: [dns("first", name, { allow: ["192.168.1.0/27"] }), dns("second", "Office", { allow: ["192.168.1.32/27"] })] })
+      seed({ slots: [dns("first", name, { allow: ["192.168.1.0/27"] }), dns("second", "Office", { allow: ["192.168.1.32/27"] }), dns("whole", name + " LAN", { at: IOT, exit: DIRECT })] })
       const { page, close } = await open("", { width: 320, height: 800, locale, touch: true })
       const fit = async () => {
         await page.evaluate(() => document.fonts.ready)
@@ -274,6 +360,9 @@ describe("Network routing", () => {
         const row = opened(page).getByRole("option", { name: /Default/ })
         assert.match(await words(row), /Studio.*Office/)
         assert.notEqual(await row.getAttribute("aria-disabled"), "true")
+        const held = opened(page).getByRole("option", { name: /IoT/ })
+        assert.equal(await held.getAttribute("aria-disabled"), "true")
+        assert.match(await words(held), locale === "ru-RU" ? /Все клиенты закреплены за «Studio/ : /All clients assigned to Studio/)
         await fit()
         await row.tap()
         await page.keyboard.press("Escape")
@@ -296,7 +385,7 @@ describe("Network routing", () => {
       await networksOf(dialog).click()
       const held = page.getByRole("option", { name: /Default/ })
       assert.equal(await held.getAttribute("aria-disabled"), "true")
-      assert.match(await words(held), /used by Home DNS/)
+      assert.match(await words(held), /All clients assigned to Home DNS/)
       await held.click({ force: true })
       assert.equal(await held.getAttribute("aria-checked"), "false")
       await opened(page).getByRole("button", { name: "Select all available", exact: true }).click()
@@ -795,7 +884,7 @@ describe("Network routing", () => {
       const proxied = row("video.example")
       assert.match(await words(proxied), /TCP · TLS/)
 
-      await page.getByRole("combobox", { name: "Connection", exact: true }).click()
+      await page.getByRole("button", { name: "Filter", exact: true }).click()
       const pick = opened(page).locator('[data-pick="slot:dns"]')
       assert.equal(await pick.locator("[data-entity=smartDns]").count(), 1, "Network routing's own mark")
       await pick.click()
@@ -897,7 +986,7 @@ describe("Network routing", () => {
       assert.equal(await allow.count(), 0)
       await laptop.click()
       assert.equal((await allow.innerText()).replace(/\s+/g, " "), "MacBook Pro 192.168.1.14", "bare IP round-trips cleanly without false dirty state and shows best-effort name")
-      assert.equal(await dialog.getByRole("button", { name: "Save", exact: true }).isDisabled(), true)
+      assert.equal(await dialog.getByRole("button", { name: "Save", exact: true, includeHidden: true }).isDisabled(), true)
       await laptop.click()
       await phone.click()
       assert.equal(await phone.getAttribute("aria-checked"), "true")
@@ -963,7 +1052,7 @@ describe("Network routing", () => {
     try {
       await chooseConnection(page, "Network")
       const dialog = newDialog(page)
-      const name = dialog.getByRole("textbox", { name: "Name" })
+      const name = dialog.getByRole("textbox", { name: "Name", includeHidden: true })
       const create = dialog.getByRole("button", { name: "Create", exact: true })
       await networksOf(dialog).click()
       await opened(page).getByRole("button", { name: "Select all", exact: true }).click()

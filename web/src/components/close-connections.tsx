@@ -1,6 +1,6 @@
 /* Close connections: the Traffic page's button beside Clear, and the ask before live connections close. What closes is what the
  * page's pick shows, and nothing in the ask changes it: every connection but UniFi OS, one connection, or one LAN client's
- * traffic on a selected connection or the ones it used. Each press sends once, since a retry could close a new connection.
+ * traffic on a selected connection or all supported connections. Each press sends once, since a retry could close a new connection.
  *
  * Slots: [Close connections], its card saying why while nothing it shows can close. The ask is [header: DialogMedia + title +
  * natural description using inline ● Connection marks] [ToneNote 0..1 when a kernel skips VPN TCP] [failure 0..1] [Cancel] [Close all | Close].
@@ -9,10 +9,10 @@ import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { MonitorSmartphoneIcon, UnplugIcon } from "lucide-react"
 import { Tip } from "@/components/card"
 import { BusyButton, NoAnswer } from "@/components/commit"
-import { DialogMedia, Em, listedEm, listedNodes, rich } from "@/components/manifest"
+import { DialogMedia, Em, listedEm, rich } from "@/components/manifest"
 import { SlotDot, ToneNote } from "@/components/status"
 import { say } from "@/components/toast"
-import { clientLabel, type Census, type TrafficPick } from "@/components/traffic-picker"
+import { clientLabel, type TrafficPick } from "@/components/traffic-picker"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { ApiError, api, errorWords, unanswered, type CloseFlowsView, type ServerView, type SlotView } from "@/lib/api"
@@ -25,43 +25,38 @@ import type { ControlKey } from "@/lib/write"
 const CONTROL = "close-connections" as ControlKey
 
 type Servers = Map<ServerView["id"], ServerView>
-type Client = { readonly ip: string; readonly name: string }
+type Client = NonNullable<TrafficPick["client"]>
 
 /** What a press closes: every connection but UniFi OS, `spared` where it stands; one connection; or one client's traffic on the
- * connections it can close it on, `kept` those a kernel without single-socket close leaves open. */
+ * selected connection or all eligible connections, skipping VPN Clients without single-socket close support. */
 type Target =
   | { readonly kind: "all"; readonly slots: readonly SlotView[]; readonly spared: SlotView | undefined }
   | { readonly kind: "slot"; readonly slot: SlotView }
-  | { readonly kind: "client"; readonly client: Client; readonly slots: readonly SlotView[]; readonly kept: readonly SlotView[] }
+  | { readonly kind: "client"; readonly client: Client; readonly slots: readonly SlotView[]; readonly selected: SlotView | undefined; readonly skippedVpn: boolean }
 
 const isLan = (slot: SlotView) => isListener(slot) || isSmartDns(slot)
 const isVpn = (slot: SlotView) => slot.ingress.kind === "vpnClient"
+const directOnly = (slot: SlotView) => isSmartDns(slot) && slot.exit.kind === "direct"
 const isGateway = (slot: SlotView) => slot.ingress.kind === "gateway"
 
 /** What the pick closes, or why nothing it shows can close. */
 type CloseTarget = Target | { readonly why: MessageKey }
 
-export function closeTarget(pick: TrafficPick, census: Census, slots: readonly SlotView[], tcpDestroy: boolean): CloseTarget {
+export function closeTarget(pick: TrafficPick, slots: readonly SlotView[], tcpDestroy: boolean): CloseTarget {
   const selected = slots.find((s) => s.id === pick.slot)
-  if (selected && isSmartDns(selected) && selected.exit.kind === "direct") return { why: "traffic.close.directOnly" }
+  if (selected && directOnly(selected)) return { why: "traffic.close.directOnly" }
   if (!pick.client) {
     if (selected) return { kind: "slot", slot: selected }
     const lan = slots.filter((s) => !isGateway(s))
     return lan.length > 0 ? { kind: "all", slots: lan, spared: slots.find(isGateway) } : { why: "traffic.close.allBlocked" }
   }
-  const { ip, name } = pick.client
-  if (!canCloseClient(ip)) return { why: "traffic.close.ipv4Only" }
-  if (selected && isGateway(selected)) return { why: "traffic.gatewayClient" }
-  const active = census.clients.find((c) => c.ip === ip)
-  // A specific connection permits a client close even before its first new
-  // flow. Across connections keep the scope to those seen in this recording.
-  const applicable = selected ? [selected] : slots.filter((s) => !isGateway(s) && active?.slots.has(s.id))
-    .toSorted((a, b) => (active?.slots.get(b.id) ?? 0) - (active?.slots.get(a.id) ?? 0))
-  if (applicable.length === 0) return { why: "traffic.close.pickConnection" }
-  const kept = tcpDestroy ? [] : applicable.filter(isVpn)
-  const closable = applicable.filter((s) => !kept.includes(s))
-  if (closable.length === 0) return { why: "traffic.close.clientBlocked" }
-  return { kind: "client", client: { ip, name: active?.name || name }, slots: closable, kept }
+  if (!canCloseClient(pick.client.ip)) return { why: "traffic.close.ipv4Only" }
+  const candidates = selected ? [selected] : slots
+  const eligible = candidates.filter((s) => !isGateway(s) && !directOnly(s))
+  if (!eligible.length) return { why: candidates.some(directOnly) ? "traffic.close.directOnly" : "traffic.gatewayClient" }
+  const closable = tcpDestroy ? eligible : eligible.filter(isLan)
+  if (!closable.length) return { why: "traffic.close.clientBlocked" }
+  return { kind: "client", client: pick.client, slots: closable, selected, skippedVpn: closable.length < eligible.length }
 }
 
 /** Connections by name in a plain toast run: "EU and Laptop proxy". */
@@ -156,21 +151,20 @@ function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
       note: null,
     }
   }
-  const { client, slots, kept } = target
+  const { client, slots, selected, skippedVpn } = target
   const clientNode = client.name
     ? <><Em>{client.name}</Em> (<bdi dir="ltr" className="tabular-nums">{client.ip}</bdi>)</>
     : <Em ltr>{client.ip}</Em>
-  const where = listedNodes(slots.map((slot) => (
-    isLan(slot)
-      ? <InlineSlot key={slot.id} slot={slot} servers={servers} />
-      : rich("traffic.close.namedTcp", { name: <InlineSlot key={slot.id} slot={slot} servers={servers} /> })
-  )))
+  const where = selected && <InlineSlot slot={selected} servers={servers} />
+  const description = selected
+    ? rich("traffic.close.clientDesc", { client: clientNode, where: isVpn(selected) ? rich("traffic.close.namedTcp", { name: where }) : where })
+    : <>{rich("traffic.close.clientAll", { client: clientNode })}{slots.some(isVpn) && ` ${t("traffic.close.clientTcp")}`}</>
   return {
     title: t("traffic.close.clientTitle"),
-    description: rich("traffic.close.clientDesc", { client: clientNode, where }),
+    description,
     tone: "calm",
     confirm: t("traffic.close.confirm"),
-    note: kept.length > 0 ? rich("traffic.close.clientKept", { names: listedNodes(kept.map((s) => <InlineSlot key={s.id} slot={s} servers={servers} />)) }) : null,
+    note: skippedVpn ? t("traffic.close.clientKept") : null,
   }
 }
 

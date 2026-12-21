@@ -276,7 +276,21 @@ describe("the board", () => {
             return buttons.length === 2 && [...buttons].every((b) => b.getBoundingClientRect().right <= el.getBoundingClientRect().right)
               && el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth
           }))
-          await header.getByRole("textbox").press("Escape")
+          const before = await header.boundingBox()
+          const field = header.getByRole("textbox")
+          await field.fill("")
+          assert.equal(await field.getAttribute("placeholder"), locale === "ru-RU" ? "Имя" : "Name")
+          assert.deepEqual(await header.boundingBox(), before)
+          await field.fill(daemon.slot("eu").name)
+          const hint = header.getByRole("alert")
+          assert.equal(await hint.locator("[aria-hidden]").innerText(), locale === "ru-RU" ? "Занято" : "In use")
+          assert.deepEqual(await header.boundingBox(), before)
+          const input = await field.boundingBox()
+          const error = await hint.boundingBox()
+          const group = await header.locator("[data-slot=input-group]").boundingBox()
+          assert.ok(input.width >= 24 && input.x + input.width <= error.x && error.x + error.width <= group.x + group.width,
+            `${locale} at ${width}px and ${scale}%: ${JSON.stringify({ input, error, group })}`)
+          await field.press("Escape")
         }
       } finally { await close() }
     }
@@ -623,7 +637,9 @@ describe("the board", () => {
       assert.equal(creates().length, 0, "and made no slot")
       await held()
       assert.equal(creates().length, 0, "nor did Enter held in the name")
-      for (const stop of [/^Exit$/, /^Details\./, /^Cancel$/, /^Create$/]) {
+      await page.keyboard.press("Tab")
+      assert.ok(await exitField(page).evaluate((el) => el === document.activeElement), "Tab reaches Exit")
+      for (const stop of [/^Details\./, /^Cancel$/, /^Create$/]) {
         await page.keyboard.press("Tab")
         const at = await page.evaluate(() => document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent)
         assert.match(at, stop)
@@ -1101,7 +1117,7 @@ describe("the board", () => {
     }
   })
 
-  test("17. a name another VPN Client has, whatever the case of its letters, is refused in the tile's name field: ringed, Name in use under it, Enter and leaving keep it open, and × or Esc puts the old name back", async () => {
+  test("17. a name another VPN Client has, whatever the case of its letters, is refused in the tile's name field: ringed, In use inside it, Enter and leaving keep it open, and × or Esc puts the old name back", async () => {
     daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["home", slotView("home", 1, { name: "Home", exit: { kind: "block" } })]]), vpnClients: clients("Office") })
     const { page, close } = await open("")
     try {
@@ -1113,8 +1129,13 @@ describe("the board", () => {
       for (const [typed, out] of [["home", () => name.press("Escape")], [" OFFICE ", () => cancel.click()]]) {
         await pencil.click()
         assert.equal(await cancel.count(), 1, "the × stands beside every name being typed, for a hand with no Esc")
+        const header = box.locator("[data-slot=tile-header]")
+        const before = await header.boundingBox()
         await name.fill(typed)
-        assert.equal(await error.innerText(), "Name in use", typed)
+        assert.equal(await error.locator("[aria-hidden]").innerText(), "In use", typed)
+        assert.equal(await error.locator(".sr-only").innerText(), "Name in use")
+        assert.equal(await box.getByRole("button", { name: "Save name" }).isDisabled(), true)
+        assert.deepEqual(await header.boundingBox(), before, "a duplicate keeps the header still")
         assert.equal(await name.getAttribute("aria-invalid"), "true", `${typed}: ringed`)
         assert.equal(await name.getAttribute("aria-describedby"), await error.getAttribute("id"))
         await name.press("Enter")
@@ -1136,7 +1157,7 @@ describe("the board", () => {
     }
   })
 
-  test("17. an empty name keeps the tile's field open with Required under it; Esc, Enter and the field's ✓ and × each give the focus back to Rename", async () => {
+  test("17. an empty rename stays neutral on Enter; Esc, Enter and the field's ✓ and × each give the focus back to Rename", async () => {
     for (const width of [1280, 360]) {
       daemon.reset()
       const { page, close } = await open("", { width, touch: width < 640 })
@@ -1147,9 +1168,8 @@ describe("the board", () => {
         await named("EU").getByRole("button", { name: "Rename EU" }).click()
         await field("EU").fill("  ")
         await field("EU").press("Enter")
-        await page.mouse.click(5, 300)
-        assert.equal(await named("EU").getByRole("alert").innerText(), "Required", `${width} px`)
-        assert.equal(await field("EU").inputValue(), "  ", `${width} px: Enter and leaving keep it open`)
+        assert.equal(await named("EU").getByRole("alert").count(), 0, `${width} px`)
+        assert.equal(await field("EU").inputValue(), "  ", `${width} px: Enter keeps it open`)
         const sizes = await named("EU").evaluate((t) => ["Save name", "Cancel"].map((n) => t.querySelector(`button[aria-label="${n}"]`).getBoundingClientRect().height))
         const want = width < 640 ? 28 : 24
         assert.deepEqual(sizes, [want, want], `${width} px: its ✓ and ×`)
@@ -1175,7 +1195,7 @@ describe("the board", () => {
     }
   })
 
-  test("17. a rename the daemon refuses as taken opens the name field again on what was sent, with Name in use under it and no toast, until the next edit, which saves; Esc puts the old name back; and what is typed elsewhere keeps the keys", async () => {
+  test("17. a rename the daemon refuses as taken opens the name field again on what was sent, with In use inside it and no toast, until the next edit, which saves; Esc puts the old name back; and what is typed elsewhere keeps the keys", async () => {
     daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["home", slotView("home", 1, { name: "Home", exit: { kind: "block" } })]]) })
     const { page, close } = await open("")
     try {
@@ -1196,7 +1216,7 @@ describe("the board", () => {
       }
       const refused = async () => {
         await error.waitFor()
-        assert.deepEqual([await error.innerText(), await name.inputValue(), await name.getAttribute("aria-invalid")], ["Name in use", "Default", "true"])
+        assert.deepEqual([await error.locator("[aria-hidden]").innerText(), await name.inputValue(), await name.getAttribute("aria-invalid")], ["In use", "Default", "true"])
         assert.equal(await box.getByRole("button", { name: "Cancel", exact: true }).count(), 1, "the × beside it")
         assert.equal(await page.locator("[data-sonner-toast]").count(), 0, "said once, in the field")
       }
@@ -2621,7 +2641,7 @@ describe("the board's add box, a tile's rename and a tile on a phone", () => {
     }
   })
 
-  test("17. a refused name's ✓ is disabled, and a press on it keeps the field open with the keys in it", async () => {
+  test("17. a blank rename's ✓ is disabled, and a press on it keeps the field open with the keys in it", async () => {
     for (const width of [1280, 360]) {
       daemon.reset()
       const { page, close } = await open("", { width, touch: width < 640 })
@@ -2635,7 +2655,7 @@ describe("the board's add box, a tile's rename and a tile on a phone", () => {
         const at = await save.boundingBox()
         await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
         assert.equal(await field.evaluate((el) => el === document.activeElement), true, `${width} px: the field keeps the keys`)
-        assert.equal(await named.getByRole("alert").innerText(), "Required")
+        assert.equal(await named.getByRole("alert").count(), 0)
         await field.fill("Europe")
         assert.equal(await save.isEnabled(), true, `${width} px: a name it takes, the ✓ saves`)
         await save.click()

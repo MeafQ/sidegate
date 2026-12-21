@@ -39,6 +39,35 @@ const verdictOver = (page) => page.evaluate(() => {
 })
 
 describe("Rulesets", () => {
+  test("search matches the Route editor on desktop and still shares or wraps the row with Add on phones", async () => {
+    seed()
+    const { page, close } = await open("rulesets", { width: 1440 })
+    try {
+      const field = page.locator("[data-slot=input-group]").filter({ has: search(page) })
+      const bar = field.locator("..")
+      const wide = await field.boundingBox()
+      const add = await addButton(page).boundingBox()
+      const line = await bar.boundingBox()
+      assert.equal(wide.width, 576)
+      assert.equal(add.y, wide.y)
+      assert.ok(Math.abs(add.x + add.width - line.x - line.width) <= 1, "Add stays at the right edge")
+      await page.setViewportSize({ width: 390, height: 844 })
+      const phone = await field.boundingBox()
+      const beside = await addButton(page).boundingBox()
+      assert.equal(beside.y, phone.y)
+      assert.ok(phone.width < wide.width && phone.x + phone.width < beside.x)
+      await page.setViewportSize({ width: 320, height: 568 })
+      const narrow = await field.boundingBox()
+      assert.equal(narrow.width, (await bar.boundingBox()).width)
+      assert.ok((await addButton(page).boundingBox()).y >= narrow.y + narrow.height)
+      assert.ok(await noSideScroll(page))
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.goto(daemon.url + "routes/home")
+      const route = page.locator("[data-slot=input-group]").filter({ has: page.getByRole("textbox", { name: "Search rules or domain/IP" }) })
+      assert.equal((await route.boundingBox()).width, wide.width)
+    } finally { await close() }
+  })
+
   test("the table names each list with its kind, what it holds, its trouble and the routes that use it, its actions outlined", async () => {
     seed()
     const { page, close } = await open("rulesets")
@@ -516,7 +545,7 @@ describe("edits in place", () => {
     }
   })
 
-  test("the pencil renames in the row at once, the text kept; Escape puts the name back; a name another list holds is refused under it", async () => {
+  test("the pencil renames in the row at once, the text kept; Escape puts the name back; a duplicate is refused inside the field", async () => {
     seed()
     const { page, close } = await open("rulesets")
     try {
@@ -531,8 +560,10 @@ describe("edits in place", () => {
 
       await row(page, "ads").getByRole("button", { name: "Rename Ad feed" }).click()
       const ads = row(page, "ads").getByLabel("Name of Ad feed")
+      const before = await row(page, "ads").boundingBox()
       await ads.fill("work tools")
-      await row(page, "ads").getByText("Name in use").waitFor()
+      await row(page, "ads").getByText("In use", { exact: true }).waitFor()
+      assert.deepEqual(await row(page, "ads").boundingBox(), before)
       await ads.press("Escape")
       await nameOf(page, "ads", "Ad feed").waitFor()
       assert.equal(requests("PUT", "api/lists/ads").length, 0, "nothing sent")

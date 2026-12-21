@@ -643,7 +643,7 @@ describe("the Servers table", () => {
       await rowOf(page, "Paris").waitFor()
       await page.getByPlaceholder("Search").fill("false")
       await page.getByText("No servers match").waitFor()
-      await page.getByPlaceholder("Search").fill("france")
+      await page.getByPlaceholder("Search").fill("france  PAR")
       await until(async () => (await page.locator("tbody tr").count()) === 1, "only Paris")
     } finally {
       await close()
@@ -1047,6 +1047,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         const { page, close } = await open(path, { width })
         try {
           await rowOf(page, "Paris").waitFor()
+          assert.equal(await page.locator("[data-filter-add] svg.lucide-list-filter").count(), 1, path)
           const headers = await page.locator("thead th").evaluateAll((ths) => ths.flatMap((th) => {
             const button = [...th.querySelectorAll("button")].find((b) => b.offsetWidth > 0 && b.querySelectorAll("svg").length === 2)
             if (!button) return []

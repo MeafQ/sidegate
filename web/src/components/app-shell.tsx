@@ -13,6 +13,7 @@ import { GlobeIcon, GlobeOffIcon, LanguagesIcon, LogInIcon, MenuIcon, MinusIcon,
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { ActionCard, ExternalLink, Fact, Tip, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { NEW_GROUP, useGroupAdding } from "@/components/group-form"
@@ -433,14 +434,19 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
         <ConnectionBanner {...live} />
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
-        <div ref={scroller} id={CONTENT} data-scroller className="relative outline-none flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))]">
+        {/* The same floating scrollbar as the sidebar leaves the full width for the page. Radix's measuring wrapper
+            fills short pages and grows with long ones without imposing a table's intrinsic width. */}
+        <ScrollArea className="min-h-0 flex-1" viewportProps={{
+          ref: scroller, id: CONTENT, "data-scroller": true,
+          className: "relative overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))] [&>div]:flex! [&>div]:min-h-full text-xs/relaxed pointer-coarse:text-sm/relaxed",
+        }}>
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
           {/* The page's insets, the shell's to set by the viewport as its own edges are: `--page-x` at its sides, `--page-y` at its top and
               bottom and between its blocks (`BLOCK_GAP`). What reaches out to the page's edges, as `DraftBar`, reads them. */}
-          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full max-w-7xl flex-1 flex-col [--page-x:var(--shell-x)] [--page-y:--spacing(4)] px-(--page-x) pt-(--page-y) pb-[max(var(--page-y),var(--toast-room,0px))] text-xs/relaxed pointer-coarse:text-sm/relaxed *:transition-opacity md:[--page-y:--spacing(6)]", BLOCK_GAP)}>
+          <div data-stale={stale || undefined} className={cn("mx-auto flex w-full min-w-0 max-w-7xl flex-1 flex-col [--page-x:var(--shell-x)] [--page-y:--spacing(4)] px-(--page-x) pt-(--page-y) pb-[max(var(--page-y),var(--toast-room,0px))] *:transition-opacity md:[--page-y:--spacing(6)]", BLOCK_GAP)}>
             <Outlet context={{ add: adding.open, newGroup } satisfies Shell} />
           </div>
-        </div>
+        </ScrollArea>
       </main>
       {adding.dialog}
     </div>

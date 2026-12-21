@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Fact, HOVER_GROUND, LinkWords, TextLink, Tip, type Line } from "@/components/card"
 import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
-import { FilterHeader, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
+import { FilterHeader, matchesAmong, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
 import { offlineStatusLine, stabilityHeader, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
@@ -230,8 +230,7 @@ export function passes(field: FieldValue, s: ServerView, named: ReadonlySet<stri
   if (field.kind === "pattern") return named === null || named.has(s.id)
   const has = FACET_OF.get(field.key)?.values?.of(s, n) ?? []
   if (field.kind === "one") return field.value === null || has.includes(field.value)
-  const { not, values } = field.value
-  return values.length === 0 || has.some((v) => values.includes(v)) !== not
+  return matchesAmong(field.value, has)
 }
 
 type ColumnKey = "box" | "status" | "country" | "name" | "source" | "protocol" | "ping" | "stability" | "usedBy" | "test" | "edit"

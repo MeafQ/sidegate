@@ -10,6 +10,19 @@ import { SearchIcon, XIcon } from "lucide-react"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { t } from "@/lib/i18n"
 
+/** Search beside filters and a result count, sharing the first row with the count on narrow pages. */
+export const FILTER_SEARCH = "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"
+
+/** Every word must occur somewhere in the same row. Skip building row text for an empty search. */
+export function searchMatcher(query: string) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return null
+  return (text: string) => {
+    const lower = text.toLowerCase()
+    return words.every((word) => lower.includes(word))
+  }
+}
+
 type Props = Omit<ComponentProps<"input">, "ref" | "type" | "value" | "onChange" | "onKeyDown" | "className" | "disabled" | "placeholder"> & {
   value: string
   onValueChange: (value: string) => void

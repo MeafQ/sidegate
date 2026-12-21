@@ -20,7 +20,7 @@ import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { HEADING_STACK, Loaded, useRead, type Read } from "@/components/page"
 import { bodyOf, drawnOf, matchless, missingOf, ruleHas, type DraftRule, type Drawn, type RouteDraft } from "@/components/route-draft"
 import { RouteSegment, useRouteFacts } from "@/components/route-line"
-import { CARD, CONTROLS, DIM, DOWN, EXIT_WIDTH, ExitLead, HEADER, LATENCY, LEAD, MATCHES, NarrowExitLead, RIGHT, RuleCard, WON, WON_DOWN, type RuleSearch } from "@/components/rule-card"
+import { CARD, CONTROLS, DIM, DOWN, ExitLead, HEADER, LATENCY, LEAD, MATCHES, NarrowExitLead, RIGHT, RuleCard, RuleField, WON, WON_DOWN, type RuleCue, type RuleSearch } from "@/components/rule-card"
 import type { Pin } from "@/components/rule-input"
 import { SearchField } from "@/components/search-field"
 import { NotFound } from "@/components/slot-board"
@@ -34,7 +34,7 @@ import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefaul
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
 import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, isGateway, mayBeServing, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
-import { nameInUse, nameTooLongWords, refusalWords, routeRefusalWords } from "@/lib/troubles"
+import { refusalWords, routeRefusalWords } from "@/lib/troubles"
 import { isPending, useControl, useForm } from "@/lib/use-write"
 import type { Form, Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
@@ -321,12 +321,11 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   }, [ruleKeys])
 
   const missing = missingOf(form.shown)
-  /* A Save or Create pressed while a rule is incomplete, until none is: it cues every incomplete rule. */
+  /* A blocked Save or Create marks all missing fields until the draft is complete. */
   const [tried, setTried] = useState(false)
   if (tried && missing === null) setTried(false)
-  /* Every incomplete control says so at once, on a new route as on a stored one: a rule's empty match box and unset Exit, and
-   * Everything else's unset Exit (`key` null). Only a rule whose matches are open waits, until a Save is pressed; each clears once filled. */
-  const cued = (key: string | null) => missing !== null && (tried || key === null || editing !== key)
+  /* While drafting, hold off on the amber hint for the rule whose matches are open. */
+  const cue = (key: string | null): RuleCue => tried ? "error" : key !== null && editing === key ? null : "warn"
   const nameTyped = typedName !== name
   const canSave = (isNew || form.dirty) && !out && !nameBlocked && rules.length > 0
   /* Create takes the name as typed in its open field, as Enter would. An incomplete rule takes the press instead: it opens. */
@@ -367,9 +366,11 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   useLayoutEffect(() => { if (page.asks && saving) page.blocker.reset?.() }, [page.asks, page.blocker, saving])
 
   /* A card whose segment says its Exit is down has its fault there, beside the Exit, so the Exit's trigger doesn't again. */
-  const exitMenu = (value: LeafExit | null, label: string, down: boolean, onChange: (exit: LeafExit) => void, needs = false) => (
-    <ExitMenu value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down}
-      className={cn("w-full", needs && "border-warning/60 dark:border-warning/60")} onChange={onChange} />
+  const exitMenu = (value: LeafExit | null, label: string, down: boolean, onChange: (exit: LeafExit) => void, key: string | null) => (
+    <RuleField exit cue={value === null ? cue(key) : null}>{(props) => (
+      <ExitMenu {...props} value={value} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list} label={label} busy={out} align="end" quietTrouble={down}
+        onChange={onChange} />
+    )}</RuleField>
   )
   const shownName = rename?.shown ?? (name.trim() || t("shell.title.newRoute"))
   const defState = drawn === null ? null : drawn.winner === null ? "won" : "missed"
@@ -388,10 +389,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 {rename !== null ? (
                   /* A rename saves at once, and carries none of the rules' edits along. */
                   <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} shown={rename.shown} start={rename.start} pending={rename.pending} waits={rename.waits} refusal={rename.refusal}
-                    refuse={(text) => (nameTooLong(text) ? nameTooLongWords() : nameTaken(text, view.routes, stored?.id) ? nameInUse() : null)} onCommit={rename.onCommit} />
+                    refuse={(text) => (nameTooLong(text) ? "nameTooLong" : nameTaken(text, view.routes, stored?.id) ? "nameTaken" : null)} onCommit={rename.onCommit} />
                 ) : (
                   <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} commit="form" autoOpen shown={name} waits={out} refusal={form.refusal}
-                    refuse={(text) => (nameTooLong(text) ? nameTooLongWords() : nameTaken(text, view.routes) ? nameInUse() : null)}
+                    refuse={(text) => (nameTooLong(text) ? "nameTooLong" : nameTaken(text, view.routes) ? "nameTaken" : null)}
                     onDraft={setTyping} onCommit={(next) => edit({ name: next })} />
                 )}
               </span>
@@ -425,9 +426,9 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
                 <ol aria-label={t("route.rulesLabel")} className="flex flex-col gap-2 [overflow-anchor:none]">
                   {rules.map((rule, i) => (
-                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={cued(rule.key) && matchless(rule)}
+                    <RuleCard key={rule.key} rule={rule} n={i + 1} total={rules.length} rules={rules} lists={view.lists} still={out || rules.length < 2} locked={out} needsMatch={matchless(rule) ? cue(rule.key) : null}
                       search={searchOf(rule, i)} pin={pinOf(i)} editing={editing === rule.key} onEditing={(open) => setEditing(open ? rule.key : null)}
-                      exit={exitMenu(rule.exit, t("route.exitOfRule", { n: i + 1 }), segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), cued(rule.key) && rule.exit === null)}
+                      exit={exitMenu(rule.exit, t("route.exitOfRule", { n: i + 1 }), segments[i]?.down ?? false, (exit) => changeRule(rule.key, { exit }), rule.key)}
                       segment={segments[i]?.node} down={segments[i]?.down ?? false}
                       onChange={(patch) => changeRule(rule.key, patch)} onMoveRef={(ref, fromIndex) => moveRef(fromIndex, rule.key, ref)} onRemove={() => removeRule(i)} onMove={(by) => moveRule(i, i + by)} />
                   ))}
@@ -460,7 +461,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
               <NarrowExitLead />
               <div className={RIGHT}>
                 <ExitLead />
-                <div className={EXIT_WIDTH}>{exitMenu(defaultExit, stored ? t("route.everythingElseExitOf", { name: stored.name }) : t("route.everythingElseExit"), defSegment.down, (exit) => edit({ default: exit }), cued(null) && defaultExit === null)}</div>
+                {exitMenu(defaultExit, stored ? t("route.everythingElseExitOf", { name: stored.name }) : t("route.everythingElseExit"), defSegment.down, (exit) => edit({ default: exit }), null)}
                 <span className={LATENCY}>{defSegment.node}</span>
               </div>
               <span aria-hidden className={CONTROLS} />

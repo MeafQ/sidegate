@@ -24,13 +24,13 @@ export function Drawn({ facet, drawing, wordsClassName, titled = true }: { facet
 
 /** One value a filter offers, drawn as its column draws it, and what it says at its right: how many of the list's rows have it, or a
  * server's ping. `other`: nothing in the list has it, so it stands after those something has. */
-export type FacetOption = { value: string; drawing: Drawing; aside: ReactNode; other?: boolean }
+export type FacetOption = { value: string; drawing: Drawing; aside: ReactNode; other?: boolean; keywords?: string[] }
 
 const rowOf = (o: FacetOption) => `${o.drawing.words} ${o.value}`
 
 /** What a search finds, best first. cmdk's own filter moves the rows as it ranks them and never puts them back. */
 const found = (options: FacetOption[], search: string) =>
-  options.map((o) => ({ o, score: defaultFilter(rowOf(o), search) })).filter((x) => x.score > 0).toSorted((a, b) => b.score - a.score).map((x) => x.o)
+  options.map((o) => ({ o, score: defaultFilter(rowOf(o), search, o.keywords) })).filter((x) => x.score > 0).toSorted((a, b) => b.score - a.score).map((x) => x.o)
 
 /** A filter's footer, while it is set, whatever it ticks: Is none of nothing is set too. */
 function ClearFilter({ onClear }: { onClear: () => void }) {

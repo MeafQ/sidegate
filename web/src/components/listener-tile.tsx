@@ -24,7 +24,6 @@ import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TIL
 import { actions } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import type { HostInterface, ServerView, View } from "@/lib/schema"
-import { nameInUse } from "@/lib/troubles"
 import { applyingIngress, bridgeName, endpointAt, isNameTaken, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, toneDot, type Listener } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
@@ -141,7 +140,7 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
       <TileHeader kind={ingress.kind} band={failed ? "failed" : warn ? "warn" : "plain"} className="items-start @max-[13rem]/tile:flex-wrap">
         <DotPlace>{fault ? <DotMark look={toneDot("bad", listenerFaultWords(fault))} /> : warn && trouble ? <DotMark look={toneDot("warn", trouble)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
         <NameEdit as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
-          refuse={(text) => (isNameTaken(text, view, slot.id) ? nameInUse() : null)} refusal={write.refusal} onCommit={write.rename} />
+          refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
           <Tip lines={[{ words: settings }]}>
             <Button size="icon" variant="ghost" data-slot="listener-settings" aria-label={settings} aria-disabled={write.out !== null || undefined} className={TILE_ICON} onClick={open}><Settings2Icon /></Button>

@@ -9,13 +9,13 @@ import { CloseConnections, closeTarget } from "@/components/close-connections"
 import { BusyButton, NoAnswerRetry } from "@/components/commit"
 import { CopyIconButton } from "@/components/copy-button"
 import { Flag } from "@/components/flag"
-import { EmptyState, Loaded, NoMatch, ReadFailed, Toolbar } from "@/components/page"
+import { EmptyState, Loaded, NoMatch, ReadFailed } from "@/components/page"
 import { FACT_CELL } from "@/components/route-line"
-import { SearchField } from "@/components/search-field"
+import { SearchField, searchMatcher } from "@/components/search-field"
 import { ServerFact } from "@/components/server"
 import { RoutePopover } from "@/components/slot-line"
 import { Quiet, SlotDot, ToneNote } from "@/components/status"
-import { censusOf, TrafficPickers, type TrafficPick } from "@/components/traffic-picker"
+import { censusOf, TrafficToolbar, type TrafficPick } from "@/components/traffic-picker"
 import { TrafficCalm, TrafficPendingRows, TrafficTable, type SortColumn, type SortDir, type SortState, type TrafficLayout } from "@/components/traffic-table"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
@@ -348,7 +348,7 @@ function usePaneLayout(who: TrafficLayout["who"]): TrafficLayout {
 function Traffic({ view }: { view: View }) {
   const servers = useServerIndex()
   const opened = useOpenedWith()
-  const [pick, setPick] = useState<TrafficPick>(() => ({ slot: opened(CONNECTION), client: null }))
+  const [selection, setPick] = useState<TrafficPick>(() => ({ slot: opened(CONNECTION), client: null }))
   const [search, setSearch] = useState("")
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT)
   const searchField = useRef<HTMLInputElement>(null)
@@ -362,6 +362,10 @@ function Traffic({ view }: { view: View }) {
   /* Every recording is of every connection: the pick and the search only narrow what it shows. */
   const recorded = (recording?.items ?? []).filter((item) => slots.has(item.slot))
   const census = censusOf(recorded)
+  // The recording can supply a display name. Only the selected address and connection scope a close.
+  const client = selection.client
+  const name = client && census.clients.find((c) => c.ip === client.ip)?.name
+  const pick = client && name ? { ...selection, client: { ip: client.ip, name } } : selection
   const slot = pick.slot === null ? undefined : slots.get(pick.slot)
   if (!slot && pick.slot !== null) setPick({ ...pick, slot: null })
   useKeptInAddress({ [CONNECTION]: slot?.id ?? null })
@@ -382,10 +386,11 @@ function Traffic({ view }: { view: View }) {
   }
 
   const q = search.trim().toLowerCase()
-  const matching = items.filter((item) => {
+  const matches = searchMatcher(q)
+  const matching = matches ? items.filter((item) => {
     const slot = slots.get(item.slot)
-    return slot !== undefined && `${item.destination} ${item.originalDestination} ${slotName(slot)} ${item.clientName} ${item.clientIP} ${item.network} ${item.protocol}`.toLowerCase().includes(q)
-  })
+    return slot !== undefined && matches(`${item.destination} ${item.originalDestination} ${slotName(slot)} ${item.clientName} ${item.clientIP} ${item.network} ${item.protocol}`)
+  }) : items
   const sorted = matching.toSorted(compare(effectiveSort, slots, who))
 
   /* Rows keep their places while the table holds focus. Asking for another order, pick, search or a cleared recording re-ranks at
@@ -417,7 +422,7 @@ function Traffic({ view }: { view: View }) {
   const ran = state === "recording" && recorder.startedLocal !== null ? Math.min(MAX_MS, now - recorder.startedLocal) : 0
 
   const tcpDestroy = recording?.tcpDestroyAvailable ?? true
-  const target = closeTarget(pick, census, view.slots, tcpDestroy)
+  const target = closeTarget(pick, view.slots, tcpDestroy)
   const networkExit = slot && isSmartDns(slot) ? slot.exit : null
   const networkRoute = networkExit?.kind === "route" ? view.routes.find((r) => r.id === networkExit.route) : undefined
   const splitDirect = networkRoute !== undefined && (networkRoute.default.kind === "direct" || networkRoute.rules.some((r) => r.exit.kind === "direct" && r.ips > 0))
@@ -444,7 +449,7 @@ function Traffic({ view }: { view: View }) {
     tableLine = <TrafficCalm title={t("traffic.gatewayClient")} />
   } else if (state === "recording") {
     const waiting = !pick.client ? t("traffic.waiting")
-      : "why" in target ? t(target.why === "traffic.close.pickConnection" ? "traffic.waitingPick" : "traffic.waitingClient")
+      : "why" in target ? t("traffic.waitingClient")
       : t("traffic.waitingRetry")
     tableLine = <TrafficCalm title={waiting} />
   } else if (state === "stopped") {
@@ -464,20 +469,17 @@ function Traffic({ view }: { view: View }) {
 
   return (
     <div className={PANE}>
-      <Toolbar>
-        <TrafficPickers pick={pick} census={census} slots={view.slots} servers={servers} trouble={view.unifiTrouble} onPick={setPick} />
-        <div className="flex min-w-0 flex-[2_1_15rem] flex-wrap items-center gap-2">
-          <SearchField ref={searchField} className="min-w-0 flex-[1_1_10rem]" placeholder={t("traffic.search")} label={t("traffic.search")} value={search} onValueChange={setSearch} autoComplete="off" />
-          {/* Close connections keeps its line beside Clear, past a hairline, until a phone's width takes it to a line of its own. */}
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-            <div className="flex shrink-0 items-center gap-2"><Controls recorder={recorder} elapsed={clock(ran)} /></div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Separator orientation="vertical" className="hidden h-4 data-vertical:self-center @row/main:block" />
-              <CloseConnections target={target} servers={servers} tcpDestroy={tcpDestroy} />
-            </div>
+      <TrafficToolbar pick={pick} onPick={setPick} servers={servers} census={census} slots={view.slots} recording={state === "recording"} trouble={view.unifiTrouble}
+        search={<SearchField ref={searchField} className="min-w-0 max-w-56 flex-[1_1_11.5rem]" placeholder={t("search.placeholder")} label={t("traffic.searchLabel")} value={search} onValueChange={setSearch} autoComplete="off" />}>
+        {/* Close connections keeps its line beside Clear, past a hairline, until a phone's width takes it to a line of its own. */}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <div className="flex shrink-0 items-center gap-2"><Controls recorder={recorder} elapsed={clock(ran)} /></div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Separator orientation="vertical" className="hidden h-4 data-vertical:self-center @row/main:block" />
+            <CloseConnections target={target} servers={servers} tcpDestroy={tcpDestroy} />
           </div>
         </div>
-      </Toolbar>
+      </TrafficToolbar>
       {noAnswer && <NoAnswerRetry status={noAnswer.status} onRetry={() => recorder.press(noAnswer.press)} className="flex-wrap" />}
       <div data-slot="traffic-meta" className="text-muted-foreground flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <span role="status" className="min-w-0 flex-1 tabular-nums">{meta}</span>

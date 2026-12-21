@@ -7,8 +7,8 @@
  * Variant predicate: `variant` is outline, a button of its own, or ghost, flush in a row that draws its own edges; `busy` refuses
  * to open and keeps the keys (`aria-disabled`, never `disabled`), with no hover or pointer that says it would; `floor` is the
  * popover's least width, 32rem for an Exit, 20rem for a rule list. Under a finger the popover's frame takes the keys as it opens,
- * so no keyboard comes up until the search is tapped (`takeKeys`). Every close, whatever its way, empties the search and the
- * highlight, and an opening highlights the current row in the list's middle.
+ * so no keyboard comes up until the search is tapped (`takeKeys`). Each opening starts with an empty search and highlights the
+ * current row in the middle of the list.
  * Worst-case fit: the popover is as wide as its trigger and its floor, at most the screen less 16px a side, and no taller than
  * the room below or above its trigger: the list alone shrinks and scrolls, its header, search, failed read and footer whole. */
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref, type SyntheticEvent } from "react"
@@ -243,29 +243,32 @@ export function ListSearch({ value, onValueChange, placeholder, label }: { value
   )
 }
 
-/** What a picker is doing while it is open: its search and the row it highlights, both emptied as it closes, whatever its way. */
+/** What a picker is doing while it is open: its search and the row it highlights, both reset on opening. */
 type Session = {
   open: boolean; setOpen: (open: boolean) => void; busy: boolean
   search: string; setSearch: (search: string) => void; highlighted: string; setHighlighted: (row: string) => void
 }
 const PickerSession = createContext<Session | null>(null)
 
-/** The picker around a part of it: its open state, its search and its highlight, and `setOpen(false)`, which every pick calls. */
+/** The picker around a part of it: its open state, its search and its highlight, and `setOpen(false)` to finish picking. */
 export function usePicker() {
   const session = useContext(PickerSession)
   if (!session) throw new Error("usePicker outside a Picker")
   return session
 }
 
-/** A picker's popover and its session. `busy`, a pick is out: it opens no more. Every close, by a pick, Escape, a press outside, a
- * link or a band's button, empties the search and the highlight, so it opens fresh. `onOpenChange` hears each change it makes. */
-export function Picker({ busy = false, onOpenChange, children }: { busy?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
+/** A picker's popover and its session. `busy`, a pick is out: it opens no more. `onOpenChange` hears each change it makes. */
+export function Picker({ modal = false, busy = false, onOpenChange, children }: {
+  /** In forms the first press outside only dismisses the picker. Toolbar filters can switch in one press. */
+  modal?: boolean; busy?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode
+}) {
   const [open, setShown] = useState(false)
   const [search, setSearch] = useState("")
   const [highlighted, setHighlighted] = useState("")
   const setOpen = (on: boolean) => {
     if (on && busy) return
-    if (!on) {
+    // Clearing the search while fading makes cmdk refocus this input over the next picker's search.
+    if (on) {
       setSearch("")
       setHighlighted("")
     }
@@ -273,7 +276,7 @@ export function Picker({ busy = false, onOpenChange, children }: { busy?: boolea
     onOpenChange?.(on)
   }
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover modal={modal} open={open} onOpenChange={setOpen}>
       <PickerSession value={{ open, setOpen, busy, search, setSearch, highlighted, setHighlighted }}>{children}</PickerSession>
     </Popover>
   )

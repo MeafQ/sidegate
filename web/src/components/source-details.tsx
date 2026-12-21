@@ -37,11 +37,10 @@ type Remote = Extract<SourceView["origin"], { kind: "remote" }>
 /** Marks the refresh interval a subscription gets by default. */
 const DefaultMark = () => <span className="size-1.5 rounded-full bg-current" aria-hidden />
 
-/** The one field's mark, in its corner: a link for a URL, a list with its count for what is pasted. Its label and title say what it
- * read. */
+/** The input group centers the mark vertically as the text area grows. */
 export function TextMark({ kind, label, count = null }: { kind: "url" | "pasted"; label: string; count?: number | null }) {
   return (
-    <span role="img" aria-label={label} title={label} className="text-muted-foreground absolute right-2.5 bottom-2 flex items-center gap-1 text-2xs tabular-nums [&_svg]:size-3.5">
+    <span role="img" aria-label={label} title={label} className="text-muted-foreground absolute right-2.5 flex items-center gap-1 text-2xs tabular-nums [&_svg]:size-3.5">
       {kind === "url" ? <LinkIcon aria-hidden /> : <><ListIcon aria-hidden />{count}</>}
     </span>
   )
@@ -367,7 +366,7 @@ function StoredSource({ source, tab }: { source: SourceView; tab: Tab }) {
   const nameControl = (
     /* A subscription's name may be cleared, to follow its provider's again; pasted servers keep one. */
     <NameEdit lines={3} shown={rename.sent?.name || source.name} start={base.name} placeholder={pasted ? undefined : source.name} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
-      refuse={(text) => (nameInUse(view.data, text, source.id) ? nameInUseWords() : null)} refusal={rename.refusal} onCommit={pressRename} />
+      refuse={(text) => (nameInUse(view.data, text, source.id) ? "nameTaken" : null)} refusal={rename.refusal} onCommit={pressRename} />
   )
   return (
     <div className="flex flex-1 flex-col gap-4">

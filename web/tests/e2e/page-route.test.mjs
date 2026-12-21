@@ -32,6 +32,10 @@ const press = async (page, key) => {
 }
 const dims = async (locator) => (await locator.getAttribute("class")).split(/\s+/).includes("opacity-45")
 const focusedIs = (page, selector) => page.evaluate((s) => document.activeElement?.matches(s) ?? false, selector)
+const expectRequired = async (trigger) => {
+  assert.equal(await trigger.getAttribute("aria-invalid"), "true")
+  assert.equal(await trigger.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby"))?.innerText), "Required")
+}
 
 describe("A route's rules", () => {
   test("each rule is one row: its number, its matches in a box with the troubled first, its Exit and what it does, and no chevron", async () => {
@@ -684,7 +688,7 @@ describe("Saving a route", () => {
       assert.deepEqual(saved.rules[2].exit, { kind: "direct" })
       await page.getByRole("button", { name: "Rename House" }).click()
       await page.getByRole("textbox", { name: "Name of House" }).fill("work")
-      await page.getByText("Name in use").waitFor()
+      await page.getByText("In use", { exact: true }).waitFor()
       await page.keyboard.press("Escape")
       await page.getByRole("button", { name: "Rename House" }).waitFor()
       assert.equal(puts().length, 2, "a refused name sends nothing")
@@ -724,6 +728,10 @@ describe("Saving a route", () => {
       await name.waitFor()
       assert.equal(await name.evaluate((el) => el === document.activeElement), true, "a new route's name opens to type over")
       assert.equal(await page.getByRole("button", { name: "Save name" }).count(), 0, "no ✓ of its own: Create saves it")
+      await name.fill("")
+      await expectRequired(name)
+      await name.fill("Home")
+      assert.equal(await page.locator("[data-slot=name-edit]").getByRole("alert").innerText(), "Name in use")
       await name.fill("Streaming")
       const matchBox = card(page, 1).locator("[data-slot=match-box]")
       const exit = card(page, 1).getByRole("combobox", { name: "Exit of rule 1" })
@@ -736,28 +744,36 @@ describe("Saving a route", () => {
       assert.doesNotMatch(await matchBox.getAttribute("class"), /border-dashed/, "the warning's edge is solid, as the Exit's")
       assert.match(await exit.getAttribute("class"), /border-warning\/60/, "the unset Exit on the warning's edge at once")
       assert.doesNotMatch(await exit.getAttribute("class"), /border-dashed/)
+      assert.equal(await card(page, 1).locator("[aria-invalid=true], [data-slot=field-error]").count(), 0)
+      const emptyCardH = (await card(page, 1).boundingBox()).height
       await create.click()
       await smart(page, 1).waitFor()
       assert.equal(await focusedIs(page, "[cmdk-input]"), true, "a press on Create opens the rule's matches on their search")
       assert.equal(await matchBox.getAttribute("data-needs"), "true", "the open rule still cues once Create was pressed")
       assert.doesNotMatch(await matchBox.getAttribute("class"), /border-dashed/)
-      assert.match(await matchBox.getAttribute("class"), /border-warning\/60/, "the empty match box on the warning's solid edge")
-      assert.match(await exit.getAttribute("class"), /border-warning\/60/, "the unset Exit on the warning's edge")
-      const emptyCardH = (await card(page, 1).boundingBox()).height
+      await expectRequired(box(page, 1))
+      await expectRequired(exit)
+      assert.equal(await card(page, 1).locator("[data-slot=field-error]").count(), 2)
+      assert.doesNotMatch(await matchBox.getAttribute("class"), /border-warning/)
+      assert.doesNotMatch(await exit.getAttribute("class"), /border-warning/)
+      assert.notEqual(await matchBox.evaluate((el) => getComputedStyle(el).boxShadow), "none")
       await smart(page, 1).fill("example.net")
       await smart(page, 1).press("Enter")
       await page.keyboard.press("Escape")
-      await until(async () => (await matchBox.getAttribute("data-needs")) === null, "a match clears the dash")
-      const chipCardH = (await card(page, 1).boundingBox()).height
-      assert.ok(Math.abs(emptyCardH - chipCardH) < 0.5, `empty dashed MatchBox must match 1-chip height (${emptyCardH} -> ${chipCardH})`)
+      await until(async () => (await matchBox.getAttribute("data-needs")) === null, "a match clears its error")
+      assert.equal(await box(page, 1).getAttribute("aria-invalid"), null)
+      assert.equal(await card(page, 1).locator("[data-slot=field-error]").count(), 1)
       await until(() => focusedIs(page, "[data-part=matches]"), "the keys back on the matches")
-      assert.match(await exit.getAttribute("class"), /border-warning\/60/, "the Exit still waits")
+      await expectRequired(exit)
       await create.focus()
       await page.keyboard.press("Enter")
       await opened(page).getByRole("option", { name: /^Block/ }).waitFor()
       assert.equal(await focusedIs(page, "[cmdk-input]"), true, "Enter on Create opens the rule's Exit on its search")
       await opened(page).getByRole("option", { name: /^Block/ }).click()
       assert.doesNotMatch(await exit.getAttribute("class"), /border-warning/, "an Exit picked clears its edge")
+      assert.equal(await card(page, 1).locator("[aria-invalid=true], [data-slot=field-error]").count(), 0)
+      const chipCardH = (await card(page, 1).boundingBox()).height
+      assert.ok(Math.abs(emptyCardH - chipCardH) < 0.5, `empty card must match 1-chip height (${emptyCardH} -> ${chipCardH})`)
       assert.equal(daemon.log().filter((r) => r.method === "PUT" && r.path.includes("/api/routes/")).length, 0, "nothing written before Create")
       await create.click()
       await page.waitForURL(/\/routes\/(?!new)[^/]+$/)
@@ -767,6 +783,24 @@ describe("Saving a route", () => {
     } finally {
       await close()
     }
+  })
+
+  test("a wrapped Required message keeps the arrow beside the exit on a narrow phone", async () => {
+    seed()
+    const { page, close } = await open("route/new", { width: 320, touch: true, locale: "ru-RU", theme: "light" })
+    try {
+      await page.locator("[data-slot=route-heading] input").fill("Дом")
+      await page.locator("[data-slot=draft-bar]").getByRole("button", { name: "Создать" }).tap()
+      const rule = page.locator("[data-rule]").first()
+      await opened(page).waitFor()
+      await page.keyboard.press("Escape")
+      await opened(page).waitFor({ state: "hidden" })
+      assert.deepEqual(await rule.locator("[data-slot=field-error]").allTextContents(), ["Обязательное поле", "Обязательное поле"])
+      const arrow = await rule.locator("[data-part=exit-lead]").boundingBox()
+      const exit = await rule.locator("[role=combobox]").boundingBox()
+      assert.ok(Math.abs(arrow.y + arrow.height / 2 - exit.y - exit.height / 2) < 1)
+      assert.ok(await rule.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    } finally { await close() }
   })
 
   test("a new route of a profile whose default is a proxy waits for Everything else's Exit: Create opens it, and writes only once one is picked", async () => {
@@ -796,9 +830,11 @@ describe("Saving a route", () => {
       await create.click()
       await opened(page).getByRole("option", { name: /^Direct/ }).waitFor()
       assert.equal(await focusedIs(page, "[cmdk-input]"), true, "a press on Create opens Everything else's Exit on its search")
-      assert.match(await fallback.getAttribute("class"), /border-warning\/60/, "the unset Exit on the warning's edge")
+      await expectRequired(fallback)
+      assert.doesNotMatch(await fallback.getAttribute("class"), /border-warning/)
       assert.equal(daemon.log().filter((r) => r.method === "PUT" && r.path.includes("/api/routes/")).length, 0, "nothing written before an Exit is picked")
       await opened(page).getByRole("option", { name: /^Direct/ }).click()
+      assert.equal(await fallback.getAttribute("aria-invalid"), null)
       assert.doesNotMatch(await fallback.getAttribute("class"), /border-warning/, "an Exit picked clears its edge")
       await create.click()
       await page.waitForURL(/\/routes\/(?!new)[^/]+$/)
@@ -884,6 +920,9 @@ describe("Opening a route", () => {
       await saveButton(page).click()
       await smart(page, 6).waitFor()
       await until(() => focusedIs(page, "[cmdk-input]"), "a press on Save opens the blank rule's matches on their search")
+      await expectRequired(box(page, 6))
+      await expectRequired(card(page, 6).getByRole("combobox", { name: "Exit of rule 6" }))
+      assert.equal(await card(page, 5).locator("[aria-invalid=true]").count(), 0)
       await page.keyboard.press("Escape")
       await smart(page, 6).waitFor({ state: "detached" })
       /* The closed popover hands the keys back to its trigger a task after it goes. */

@@ -6,7 +6,7 @@ import type { Busy } from "@/components/group-form"
 import type { Exitable } from "@/components/nav"
 import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
 import { EditServer } from "@/components/pasted-servers"
-import { SearchField } from "@/components/search-field"
+import { FILTER_SEARCH, SearchField, searchMatcher } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
 import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, tallied, type Column, type Names } from "@/components/server-table"
 import { SkippedCount, type SkippedFix } from "@/components/source-heading"
@@ -86,8 +86,6 @@ export type Order =
   | { kind: "group"; order: ServerView["id"][] | null; placed: (s: ServerView) => boolean }
   /** A source's tab: feed order, under its config headings where it has them. */
   | { kind: "feed" }
-/** Search width in every server toolbar: 14rem on wide, flex-1 on row 1 beside the count on narrow. */
-export const SERVER_SEARCH = "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"
 
 export const BEST: Order = { kind: "best" }
 export const FEED: Order = { kind: "feed" }
@@ -114,7 +112,7 @@ const searchText = (s: ServerView, sources: readonly SourceView[], uses: readonl
   s.label, countryName(s.country.code), s.country.code, PROTOCOL_WORDS[s.protocol], s.protocol, TRANSPORT_WORDS[s.transport], RATING_WORDS[rate(s).rating],
   STANDING_WORDS[serverStanding(s)],
   sources.find((x) => x.id === s.source)?.name, ...s.seen.flatMap((seen) => [seen.config, seen.tag]), ...uses.flatMap((c) => [carryName(c), carryExit(c)]),
-].filter((x): x is string => typeof x === "string").join(" ").toLowerCase()
+].filter((x): x is string => typeof x === "string").join(" ")
 
 /** The function `fn` last drew with, as one function for as long as the component stands, for a child that draws again only when
  * what it is given moves. */
@@ -206,9 +204,8 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const words = useDeferredValue(search.trim().toLowerCase())
   const found = useMemo(() => {
     void locale
-    /* Each word narrows further. */
-    const each = words.split(/\s+/).filter(Boolean)
-    return each.length === 0 ? ordered : ordered.filter((s) => { const text = searchText(s, sources, uses.get(s.id) ?? []); return each.every((word) => text.includes(word)) })
+    const matches = searchMatcher(words)
+    return matches ? ordered.filter((s) => matches(searchText(s, sources, uses.get(s.id) ?? []))) : ordered
   }, [ordered, words, sources, uses, locale])
   /* A rule's filters only dim what they leave out, so its rows stay in sight to be picked. */
   const hiding = filters?.kind === "view" ? filters.fields : []
@@ -270,7 +267,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} edit={edit} />
     )
   }
-  const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={SERVER_SEARCH} />
+  const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={FILTER_SEARCH} />
   return (
     <>
       {filters ? (

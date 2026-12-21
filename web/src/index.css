@@ -211,13 +211,27 @@
   min-width: max(8rem, var(--radix-dropdown-menu-trigger-width, 0px));
   max-width: var(--radix-dropdown-menu-content-available-width, 100vw);
 }
-/* A dialog taller than the screen (a small phone, a long form) scrolls inside itself, close button and all, instead of
-   running off the top and bottom. Unlayered like the rule above. */
-[data-slot="dialog-content"],
-[data-slot="alert-dialog-content"] {
-  max-height: calc(100svh - 2rem);
+/* Classic scrollbars take space from the content. Keep that space stable in native scroll regions
+   that can grow while open. Overlay scrollbars already leave the entire width available. */
+@layer base {
+  :where([data-dialog-surface], .overflow-y-auto, textarea) {
+    scrollbar-gutter: stable;
+    scrollbar-width: thin;
+  }
+}
+/* Keep the opening top edge as errors come and go, including under an open picker. The bottom can
+   grow to the viewport inset, then the dialog scrolls. A smaller viewport still leaves both insets. */
+[data-dialog-surface] {
+  max-height: calc(100svh - var(--dialog-top, 1rem) - 1rem);
+  /* Keep the opening zoom, but never animate the change from centring to an anchored top. */
+  transition-property: none;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+[data-dialog-surface][data-anchored] {
+  --dialog-top: max(1rem, 50svh - var(--dialog-half));
+  top: var(--dialog-top);
+  translate: -50% 0;
 }
 /* While the gateway is unreachable the page dims what it shows, which is out of date, but never a failed read's card or its Retry,
    which say what went wrong and fix it: every part of the page that holds no such card is dimmed. Unlayered like the rules above. */

@@ -63,12 +63,13 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
   return (
     <PopoverAnchor asChild>
       <div ref={root} data-slot={slot} data-needs={needs || undefined}
-        className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors", className)}>
+        className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 pointer-coarse:min-h-11 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors",
+          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", className)}>
         {children.length === 0 ? (
           <PopoverTrigger asChild>
             <button type="button" data-part="matches" {...field} aria-describedby={emptyDescribed} aria-disabled={locked || undefined}
               className="tap-none text-muted-foreground hover:bg-foreground/[0.04] dark:hover:bg-muted/40 hover:text-foreground focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex w-full min-w-0 items-center justify-between gap-2 pl-2.5 pr-2.5 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset aria-disabled:cursor-default">
-              <span id={field?.id ? emptyId : undefined} className={field ? "min-w-0 wrap-anywhere" : "truncate"}>{empty}</span>
+              <span id={field?.id ? emptyId : undefined} className={field?.id ? "min-w-0 wrap-anywhere" : "truncate"}>{empty}</span>
               {context && <span className="sr-only">{context}</span>}
               <PlusIcon aria-hidden className="size-3.5 shrink-0" />
             </button>

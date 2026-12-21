@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, nav, open, openFilter, openHolding, readoutOf,
+  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, nav, open, opened, openFilter, openHolding, readoutOf,
   refreshButton, requests, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
@@ -260,7 +260,7 @@ describe("an unreachable gateway", () => {
         for (let n = el; n; n = n.parentElement) opacity *= Number(getComputedStyle(n).opacity)
         return { box: [r.x, r.y, r.width, r.height].join(), opacity }
       }), selectors)
-      const SHOWN = ['header button[aria-label="WAN down"]', "nav[aria-label=Main]", "[data-slot=main] > div > div > *"]
+      const SHOWN = ['header button[aria-label="WAN down"]', "nav[aria-label=Main]", "[data-scroller] [data-slot=connections]"]
       const before = await looks(SHOWN)
       assert.equal(await mark.count(), 0, "no banner while connected")
       assert.deepEqual(before.map((l) => l.opacity), [1, 1, 1], "nothing dimmed while connected")
@@ -825,6 +825,13 @@ describe("waiting, a failed read and an empty list", () => {
   })
 })
 
+const eventFilter = (page) => page.getByRole("button", { name: "Filter", exact: true })
+async function eventTypes(page) {
+  await eventFilter(page).click()
+  await opened(page).getByRole("radio", { name: "Event type" }).click()
+  return opened(page)
+}
+
 describe("Events", () => {
   const at = today(2 * 3600e3)
   const event = (id, reason, evidence) => ({
@@ -868,7 +875,7 @@ describe("Events", () => {
     try {
       const row = page.locator("li").filter({ hasText: "Exit changed" })
       await row.locator("[data-slot=use-run]").waitFor()
-      assert.equal(await shownWords(row.locator("[data-slot=use-run]")), "EU · Home")
+      assert.equal(await shownWords(row.locator("[data-slot=use-run]")), "EU · Home · All Aurora")
       assert.equal(await row.locator(".text-muted-foreground svg.lucide-circle").count(), 1, "the muted circle Exit changed has")
       assert.equal(await page.locator("li").filter({ hasText: "Server failed" }).getByText("EU", { exact: true }).count(), 1, "a slot's own move names it alone")
     } finally {
@@ -923,45 +930,41 @@ describe("Events", () => {
     }
   })
 
-  test("a short screen keeps the Reason choices scrollable and closes the select when the filter scrolls away", async () => {
+  test("a short screen keeps event types scrollable and closes the popover when Filter scrolls away", async () => {
     daemon.set({ switches: Array.from({ length: 15 }, (_, i) => event(`s${i}`, "failureMove", [probe])) })
     const { page, close } = await open("events", { width: 360, height: 300 })
     try {
-      await page.getByRole("combobox", { name: "Reason" }).click()
-      const menu = page.locator("[data-slot=select-content]")
-      const list = menu.locator("[data-radix-select-viewport]")
-      await menu.locator("[role=option][data-highlighted]").waitFor()
+      const menu = await eventTypes(page)
+      const list = menu.locator("[cmdk-list]")
+      await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
       const box = await menu.boundingBox()
       assert.ok(box.x >= 16 && box.x + box.width <= 344 && box.y >= 15 && box.y + box.height <= 285, JSON.stringify(box))
-      await page.keyboard.press("End")
+      await menu.locator("[cmdk-input]").press("End")
       await until(() => list.evaluate((el) => el.scrollTop > 0), "End scrolls the choices")
       await page.locator("[data-scroller]").evaluate((el) => { el.scrollTop = el.scrollHeight })
       await menu.waitFor({ state: "detached" })
     } finally { await close() }
   })
 
-  test("17. a mark keeps its colour in every state of the menu item it stands in: a reason's mark in the Reason menu at rest, under the pointer and under the keyboard", async () => {
+  test("17. event type marks keep their colour at rest and under the pointer and keyboard", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
     const { page, close } = await open("events")
     try {
-      await page.getByRole("combobox", { name: "Reason" }).click()
-      const option = page.getByRole("option", { name: "Server failed" })
-      const mark = option.locator("svg").first()
+      const menu = await eventTypes(page)
+      const option = menu.getByRole("option", { name: /Server failed/ })
+      const mark = option.locator("[data-facet] svg")
       await mark.waitFor()
       assert.equal(await toneOf(mark), "bad", "at rest")
       await option.hover()
-      await until(async () => (await option.getAttribute("data-highlighted")) !== null, "highlighted under the pointer")
+      const selected = async () => (await option.getAttribute("aria-selected")) === "true"
+      await until(selected, "highlighted under the pointer")
       assert.equal(await toneOf(mark), "bad", "under the pointer")
-      /* The keyboard's highlight is read with the pointer off the list, so no pointer move can take the highlight back. */
-      const lit = () => page.locator("[role=option][data-highlighted]").evaluateAll((els) => els.map((el) => el.textContent).join())
       await page.mouse.move(0, 0)
-      await until(async () => (await lit()) === "", "the pointer's highlight gone with the pointer")
-      while ((await option.getAttribute("data-highlighted")) === null) {
-        const was = await lit()
-        assert.notEqual(was, "UDP failed", "the keyboard passes Server failed")
-        await page.keyboard.press("ArrowDown")
-        await until(async () => (await lit()) !== was, "the keyboard moves the highlight")
-      }
+      const input = menu.locator("[cmdk-input]")
+      await input.press("End")
+      await until(async () => !(await selected()), "the end of the list")
+      await input.press("Home")
+      await until(selected, "the first event type in use")
       assert.equal(await toneOf(mark), "bad", "under the keyboard")
     } finally {
       await close()
@@ -1072,15 +1075,15 @@ describe("Events at a glance", () => {
   })
   const probe = { server: "l-ams", kind: "activeProbe", verdict: "failed", target: "gstatic-204", round: 1, at, pingMs: null, newConnectionMs: null }
 
-  test("17. Events' connection, group and reason filters are a standard control's height, 28 px, on a wide screen, and 32 px under a finger on a phone", async () => {
+  test("17. Events' Filter and its chips keep the standard height with a mouse and under a finger", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", [])] })
     for (const [width, height] of [[1280, 28], [360, 32]]) {
-      const { page, close } = await open("events", { width, touch: width < 640 })
+      const { page, close } = await open("events?client=eu&reason=exitChanged", { width, touch: width < 640 })
       try {
-        for (const name of ["Connections", "Groups", "Reason"]) {
-          const filter = page.getByRole("combobox", { name, exact: true })
-          await filter.waitFor()
-          assert.equal((await filter.boundingBox()).height, height, `${width} px: ${name} is ${height} px tall`)
+        for (const name of ["Filter", "Edit Connection filter", "Edit Event type filter"]) {
+          const button = page.getByRole("button", { name, exact: true })
+          await button.waitFor()
+          assert.equal((await button.boundingBox()).height, height, `${width} px: ${name} is ${height} px tall`)
         }
       } finally {
         await close()
@@ -1088,20 +1091,24 @@ describe("Events at a glance", () => {
     }
   })
 
-  test("Events' Connections and Reason filters persist in the URL across reload, degrade bogus params, and stay synced after clicking the sidebar link", async () => {
+  test("Events filters persist across reload, drop invalid values and stay synced after a sidebar click", async () => {
     daemon.set({ switches: [event("s1", "exitChanged", []), event("s2", "failureMove", [probe])] })
     const { page, close } = await open("events", { width: 1280 })
+    const chip = page.getByRole("button", { name: "Edit Connection filter" }).getByText("EU", { exact: true })
     try {
-      await page.getByRole("combobox", { name: "Connections", exact: true }).click()
-      await page.getByRole("option", { name: "EU", exact: true }).click()
-      await until(async () => new URL(page.url()).searchParams.get("client") === "eu", "client written to URL")
+      await eventFilter(page).click()
+      await opened(page).getByRole("option", { name: /^EU/ }).click()
+      await page.keyboard.press("Escape")
+      await until(() => new URL(page.url()).searchParams.get("client") === "eu", "client written to URL")
       await page.reload()
-      await until(async () => (await page.getByRole("combobox", { name: "Connections", exact: true }).innerText()) === "EU", "connection filter survives reload")
+      await chip.waitFor()
       await nav(page).getByRole("link", { name: "Events", exact: true }).click()
-      await until(async () => new URL(page.url()).searchParams.get("client") === "eu", "same-page sidebar click keeps address synced with mounted filter")
-      await page.goto(`${daemon.url}events?client=eu&reason=bogus`)
-      await until(async () => (await page.getByRole("combobox", { name: "Connections", exact: true }).innerText()) === "EU", "client loaded from URL")
-      assert.equal(await page.getByRole("combobox", { name: "Reason", exact: true }).innerText(), "All reasons", "bogus reason degrades to all")
+      await until(() => new URL(page.url()).searchParams.get("client") === "eu", "same-page sidebar click keeps address synced with mounted filter")
+      await page.goto(`${daemon.url}events?client=eu,gone&reason=bogus&server=missing`)
+      await chip.waitFor()
+      await until(() => new URL(page.url()).search === "?client=eu", "only the valid connection remains")
+      await eventFilter(page).click()
+      assert.equal(await opened(page).getByRole("radio", { name: "Server", exact: true }).getAttribute("aria-checked"), "true", "first unset filter opens")
     } finally {
       await close()
     }
@@ -1616,18 +1623,20 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     }
   })
 
-  test("17. Events' Clear gives the keys to the Connections filter", async () => {
+  test("17. Events' Clear gives the keys to Filter", async () => {
     const at = new Date(Date.now() - 3600e3).toISOString()
     daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: at, appliedAt: at, evidence: [] }] })
     const { page, close } = await open("events", { width: 360, touch: true })
     try {
       await page.locator("li").filter({ hasText: "Exit changed" }).waitFor()
-      await page.getByRole("combobox", { name: "Reason" }).click()
-      await page.getByRole("option", { name: "Server failed" }).click()
+      const menu = await eventTypes(page)
+      await menu.getByRole("option", { name: /Server failed/ }).click()
+      await page.keyboard.press("Escape")
+      await menu.waitFor({ state: "detached" })
       await page.getByText("No match", { exact: true }).waitFor()
       await page.getByRole("button", { name: "Clear", exact: true }).click()
       await page.locator("li").filter({ hasText: "Exit changed" }).waitFor()
-      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Connections")
+      assert.ok(await eventFilter(page).evaluate((el) => el === document.activeElement))
     } finally {
       await close()
     }
@@ -1730,7 +1739,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
       assert.equal(Math.round((await listSearch.boundingBox()).height), 32, "Rulesets' Search is 32px on touch")
       assert.equal(Math.round((await addList.boundingBox()).height), 32, "+ Add matches Search at 32px on touch")
 
-      // Dropdown radio items and Select options reach 44px on touch.
+      // Dropdown radio items and filter options reach 44px on touch.
       await page.getByRole("button", { name: /^Theme/ }).click()
       const darkItem = page.getByRole("menuitemradio", { name: "Dark" })
       await darkItem.waitFor()
@@ -1739,10 +1748,10 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
 
       daemon.set({ switches: [{ id: "s1", owner: { kind: "slot", slot: "eu" }, slots: ["eu"], intent: 1, from: { kind: "up", server: "l-ams" }, to: { kind: "up", server: "l-fra" }, reason: "exitChanged", requestedAt: today(3600e3), appliedAt: today(3600e3), evidence: [] }] })
       await page.goto(daemon.url + "events")
-      await page.getByRole("combobox", { name: "Connections", exact: true }).click()
-      const opt = page.getByRole("option", { name: "EU", exact: true })
+      await eventFilter(page).click()
+      const opt = opened(page).getByRole("option", { name: /^EU/ })
       await opt.waitFor()
-      assert.ok((await opt.evaluate((el) => el.offsetHeight)) >= 44, "SelectItem is >= 44px on touch")
+      assert.ok((await opt.evaluate((el) => el.offsetHeight)) >= 44, "Filter option is >= 44px on touch")
       await page.keyboard.press("Escape")
 
       // Group row checkbox hit area spans >= 44px tall on touch.

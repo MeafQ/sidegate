@@ -149,7 +149,7 @@ describe("routes on the board, in deletes and in Events", () => {
       await moves.first().waitFor()
       await until(async () => (await moves.count()) === 3, "three moves")
       const named = await moves.evaluateAll((lis) => lis.map((li) => [...li.querySelectorAll("a")].map((a) => a.title)))
-      for (const names of [["Apple TV", "Home #1"], ["Apple TV", "Home · removed rule"], ["EU", "Apple TV"]]) assert.ok(named.some((n) => JSON.stringify(n) === JSON.stringify(names)), `a move links ${names}: ${JSON.stringify(named)}`)
+      for (const names of [["Apple TV", "Home #1"], ["Apple TV", "Home · removed rule"], ["EU", "Apple TV", "All servers"]]) assert.ok(named.some((n) => JSON.stringify(n) === JSON.stringify(names)), `a move links ${names}: ${JSON.stringify(named)}`)
       await page.goto(`${daemon.url}servers`)
       const more = rowOf(page, "Frankfurt").locator("td[data-col=usedBy] [data-slot=used-by-more]")
       await more.waitFor()
