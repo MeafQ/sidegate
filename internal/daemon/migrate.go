@@ -9,20 +9,23 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/rulelist"
 )
 
 // migrations bring a file up one schema version each: migrations[i] takes oldestSchemaVersion+i to the
 // next. migrate runs every step a file owes in one transaction, so a step that fails leaves the file as
 // it was.
 var migrations = [...]func(context.Context, *sql.Tx) error{
-	migrateRemote,         // 21, v0.3.0's, to 22.
-	migrateIngresses,      // 22, the v0.4 dev builds', to 23.
-	migrateRetireRemote,   // 23, the v0.4 dev builds', to 24.
-	migrateSmartDNS,       // 24, v0.4.0's, to 25.
-	migrateMultiNetwork,   // 25, v0.5.0-rc.1's, to 26.
-	migrateSharedNetworks, // 26 to 27.
+	migrateRemote,          // 21, v0.3.0's, to 22.
+	migrateIngresses,       // 22, the v0.4 dev builds', to 23.
+	migrateRetireRemote,    // 23, the v0.4 dev builds', to 24.
+	migrateSmartDNS,        // 24, v0.4.0's, to 25.
+	migrateMultiNetwork,    // 25, v0.5.0-rc.1's, to 26.
+	migrateSharedNetworks,  // 26, v0.5.0-rc.2's to rc.4's, to 27.
+	migrateReservedEntries, // 27 to 28.
 }
 
 // Schema 21 differs from 22 only in lacking the remote_devices table, which 24 drops again, so the step
@@ -220,6 +223,94 @@ func migrateSmartDNS(context.Context, *sql.Tx) error { return nil }
 // Schema 27 allows disjoint client lists on a shared bridge. The encoding
 // stays the same, but older builds cannot safely serve those allocations.
 func migrateSharedNetworks(context.Context, *sql.Tx) error { return nil }
+
+// Schema 28 has no rule entry in 198.18.0.0/15, which Network answers now come from and v0.4.0 took as
+// public. An entry wider than that keeps the rest of it. A rule left with nothing to match goes, and its
+// service in every slot on the route ends.
+func migrateReservedEntries(ctx context.Context, tx *sql.Tx) error {
+	type route struct {
+		id   string
+		body []byte
+	}
+	var routes []route
+	if err := scanAll(ctx, tx, `SELECT id, body FROM routes ORDER BY id`, func(r *sql.Rows) error {
+		var row route
+		err := r.Scan(&row.id, &row.body)
+		routes = append(routes, row)
+		return err
+	}); err != nil {
+		return err
+	}
+	const onRoute = ` WHERE rule=?1 AND slot IN (SELECT id FROM slots WHERE json_extract(CAST(intent AS TEXT), '$.exit.route')=?2)`
+	now := time.Now().UnixMilli()
+	for _, row := range routes {
+		var w routeWire
+		if err := json.Unmarshal(row.body, &w); err != nil {
+			return fmt.Errorf("route %s: %w", row.id, err)
+		}
+		gone, changed := w.dropReserved()
+		if !changed {
+			continue
+		}
+		body, err := json.Marshal(w)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE routes SET revision=revision+1, body=? WHERE id=?`, body, row.id); err != nil {
+			return err
+		}
+		for _, rule := range gone {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO landings(slot, rule, at) SELECT slot, rule, ?3 FROM rule_routes`+onRoute, string(rule), row.id, now); err != nil {
+				return err
+			}
+			for _, table := range []string{"rule_routes", "rule_pending"} {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+onRoute, string(rule), row.id); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// dropReserved leaves each rule the entries this build admits, and says which rules had no other and
+// whether any entry changed.
+func (w *routeWire) dropReserved() (gone []domain.RuleID, changed bool) {
+	rules := w.Rules[:0]
+	for _, rule := range w.Rules {
+		if slices.ContainsFunc(rule.Inline, func(e string) bool { return !rulelist.Canonical(e) }) {
+			rule.Inline, changed = publicEntries(rule.Inline), true
+			if len(rule.Inline)+len(rule.Refs) == 0 {
+				gone = append(gone, rule.ID)
+				continue
+			}
+		}
+		rules = append(rules, rule)
+	}
+	w.Rules = rules
+	return gone, changed
+}
+
+// publicEntries is what this build admits of a rule's entries, each once. Entries whose parts would take
+// the rule past its room go whole.
+func publicEntries(inline []string) []string {
+	var whole, split []string
+	bytes := 0
+	for _, e := range inline {
+		for _, part := range rulelist.Public(e) {
+			if part == e {
+				whole = append(whole, e)
+			}
+			if !slices.Contains(split, part) {
+				split, bytes = append(split, part), bytes+len(part)+1
+			}
+		}
+	}
+	if len(split) > domain.MaxInline || bytes > domain.MaxInlineBytes {
+		return whole
+	}
+	return split
+}
 
 // Schema 26 stores the bridge selection. Gateway addresses now come from discovery.
 func migrateMultiNetwork(ctx context.Context, tx *sql.Tx) error {

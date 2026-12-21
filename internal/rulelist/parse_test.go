@@ -438,3 +438,31 @@ func TestPastedTextSkipsIPv6(t *testing.T) {
 		t.Errorf("a single IPv6 entry: fault %v, want %v", fault, IPv6)
 	}
 }
+
+// Public keeps what this release admits as it is, and of a wider prefix the parts it admits.
+func TestPublicKeepsWhatIsStillAdmitted(t *testing.T) {
+	for entry, want := range map[string][]string{
+		"domain:example.com": {"domain:example.com"},
+		"203.0.113.0/24":     {"203.0.113.0/24"},
+		"198.18.0.0/15":      nil,
+		"198.19.7.7/32":      nil,
+		"198.16.0.0/14":      {"198.16.0.0/15"},
+		"198.18.0.0/14":      {"198.16.0.0/15"},
+		"2001:db8::/32":      nil,
+		"example.com":        nil,
+	} {
+		got := Public(entry)
+		if !slices.Equal(got, want) {
+			t.Errorf("Public(%q) = %v, want %v", entry, got, want)
+		}
+	}
+	whole := Public("0.0.0.0/0")
+	for _, part := range whole {
+		if !Canonical(part) {
+			t.Errorf("a part of the whole space, %s, is not admitted", part)
+		}
+	}
+	if len(whole) == 0 {
+		t.Error("nothing of the whole space is admitted")
+	}
+}

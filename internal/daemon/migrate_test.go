@@ -26,6 +26,7 @@ var fixtures = []struct {
 	{"state-v0.3.0.sql", 21},
 	{"state-schema22.sql", 22},
 	{"state-schema23.sql", 23},
+	{"state-v0.4.0.sql", 24},
 }
 
 // fixtureState writes a testdata dump of a state.db into a data dir, checks it is at schema, and returns
@@ -416,10 +417,94 @@ func TestStoreMigratesSchema23(t *testing.T) {
 	reopened(t, dir)
 }
 
+// A gateway on v0.4.0 updates in place: its state.db, at schema 24, may hold rule entries in the range
+// v0.5 reserves, which would refuse the whole file. What of a wider entry is still public stays. A rule
+// left matching nothing goes, with what its slots carried and owed for it, and its service ends. A rule of
+// the same ID on another route is left alone, and so is a list that names the range.
+func TestStoreMigratesV040(t *testing.T) {
+	dir := fixtureState(t, "state-v0.4.0.sql", 24)
+	untouched := []string{"slots", "groups", "owners", "sources", "lineages", "match_sources", "match_slices", "switch_events", "pending", "secrets", "settings"}
+	before := rows(t, dir, append(untouched, "routes", "rule_routes", "rule_pending", "landings")...)
+	r := newRigAt(t, dir, t0.Add(10*time.Minute))
+	if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion {
+		t.Fatalf("schema %d after the migration", v)
+	}
+
+	type shape struct {
+		revision domain.RouteRevision
+		rules    map[domain.RuleID][]string
+	}
+	got := map[domain.RouteID]shape{}
+	for id, route := range r.c.world.routes {
+		rules := map[domain.RuleID][]string{}
+		for _, rule := range route.Rules {
+			rules[rule.ID] = rule.Inline
+		}
+		got[id] = shape{route.Revision, rules}
+	}
+	public := []string{"domain:speedtest.example", "198.0.0.0/12", "198.16.0.0/15", "198.20.0.0/14", "198.24.0.0/13", "198.32.0.0/11", "198.64.0.0/10",
+		"198.128.0.0/9", "203.0.113.0/24"}
+	want := map[domain.RouteID]shape{
+		"sr-tv": {2, map[domain.RuleID][]string{"r-streaming": nil, "r-mixed": public, "r-benchmark": nil}},
+		"sr-mx": {2, map[domain.RuleID][]string{}},
+		"sr-pc": {1, map[domain.RuleID][]string{"r-lab": {"domain:lab.example"}}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("routes after the migration:\n%v\nwant\n%v", got, want)
+	}
+
+	after := rows(t, dir, append(untouched, "routes", "rule_routes", "rule_pending", "landings")...)
+	for _, table := range untouched {
+		if !slices.Equal(before[table], after[table]) {
+			t.Errorf("%s after the migration:\n%v\nwant\n%v", table, after[table], before[table])
+		}
+	}
+	dropped := func(row string) bool {
+		return strings.HasPrefix(row, "tv|r-lab|") || strings.HasPrefix(row, "mx|r-lab|")
+	}
+	for _, table := range []string{"rule_routes", "rule_pending"} {
+		if want := slices.DeleteFunc(slices.Clone(before[table]), dropped); len(want) == len(before[table]) || !slices.Equal(after[table], want) {
+			t.Errorf("%s after the migration:\n%v\nwant\n%v", table, after[table], want)
+		}
+	}
+	for _, key := range []domain.RouteKey{{Slot: "tv", Rule: "r-lab"}, {Slot: "mx", Rule: "r-lab"}, {Slot: "pc", Rule: "r-lab"}, {Slot: "tv", Rule: "r-streaming"}} {
+		ended := countRows(t, r, `SELECT count(*) FROM landings WHERE slot=? AND rule=? AND event IS NULL`, key.Slot, key.Rule)
+		_, owed := r.c.state.pending[key]
+		if kept := key.Slot == "pc" || key.Rule == "r-streaming"; (ended == 0) != kept || owed != kept {
+			t.Errorf("%v ended %d times and owes a move %t", key, ended, owed)
+		}
+	}
+	if n := len(after["landings"]) - len(before["landings"]); n != 2 {
+		t.Errorf("%d landings were added", n)
+	}
+
+	if slots := r.desired().Slots(); len(slots) != 3 {
+		t.Errorf("planned %d of the 3 slots", len(slots))
+	}
+	r.close()
+	reopened(t, dir)
+}
+
+// A split entry never repeats one the rule already had, nor takes the rule past its room: there, the
+// entry goes whole.
+func TestMigratedEntriesFitTheirRule(t *testing.T) {
+	if got, want := publicEntries([]string{"198.128.0.0/9", "198.16.0.0/14", "198.0.0.0/8"}), []string{"198.128.0.0/9", "198.16.0.0/15", "198.0.0.0/12",
+		"198.20.0.0/14", "198.24.0.0/13", "198.32.0.0/11", "198.64.0.0/10"}; !slices.Equal(got, want) {
+		t.Errorf("entries %v, want %v", got, want)
+	}
+	full := []string{"198.0.0.0/8"}
+	for i := range domain.MaxInline - 1 {
+		full = append(full, fmt.Sprintf("domain:n%d.example", i))
+	}
+	if got := publicEntries(full); !slices.Equal(got, full[1:]) {
+		t.Errorf("a full rule kept %v", got)
+	}
+}
+
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
 // the current schema.
 func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
-	if stateSchemaVersion != 27 {
+	if stateSchemaVersion != 28 {
 		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
 	}
 	for _, f := range fixtures {
@@ -438,15 +523,34 @@ func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
 	}
 }
 
+// The release guide names the schema a build writes and the oldest it upgrades.
+func TestTheReleaseGuideNamesTheSchema(t *testing.T) {
+	guide, err := os.ReadFile("../../docs/release.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{fmt.Sprintf("`state.db` is at schema %d,", stateSchemaVersion), fmt.Sprintf(" %d (v0.3.0);", oldestSchemaVersion)} {
+		if !strings.Contains(string(guide), want) {
+			t.Errorf("docs/release.md doesn't say %q", want)
+		}
+	}
+}
+
 // A migration that fails leaves the file as it was: at its schema, every row and table unchanged, with no
-// step of the chain kept, even one that had succeeded. The step to 24 fails on a settings row it can't
-// read, after every earlier one succeeded; a schema 21 or 22 file's retagging fails on an allocation it
-// can't read.
+// step of the chain kept, even one that had succeeded. A schema 21 or 22 file's retagging fails on an
+// allocation it can't read, the step to 24 on a settings row and the last on a route, each after every
+// earlier one succeeded.
 func TestAFailedMigrationLeavesTheFileUnchanged(t *testing.T) {
-	const badAllocation, badSettings = `UPDATE slots SET allocation=CAST('{"ordinal":3,"tunnel":"not a tunnel"}' AS BLOB) WHERE id='mx'`, `UPDATE settings SET body=CAST('{"remote":' AS BLOB)`
 	for _, f := range fixtures {
-		for _, c := range []struct{ name, corrupt, refusal string }{{"allocation", badAllocation, "slot mx allocation"}, {"settings", badSettings, "to 24: settings"}} {
-			if c.name == "allocation" && f.schema == 23 {
+		for _, c := range []struct {
+			name, corrupt, refusal string
+			before                 int // The schema the step that reads it takes a file to.
+		}{
+			{"allocation", `UPDATE slots SET allocation=CAST('{"ordinal":3,"tunnel":"not a tunnel"}' AS BLOB) WHERE id='mx'`, "slot mx allocation", 23},
+			{"settings", `UPDATE settings SET body=CAST('{"remote":' AS BLOB)`, "to 24: settings", 24},
+			{"route", `UPDATE routes SET body=CAST('{"rules":' AS BLOB) WHERE id='sr-tv'`, "to 28: route sr-tv", 28},
+		} {
+			if f.schema >= c.before {
 				continue
 			}
 			t.Run(f.file+"/"+c.name, func(t *testing.T) {

@@ -608,6 +608,25 @@ func Canonical(entry string) bool {
 	return fault == 0 && at == entry
 }
 
+// Public is what this release still admits of entry, one an earlier release did: all of it, or the parts
+// of an IPv4 prefix outside every range that stays on the gateway.
+func Public(entry string) []string {
+	if Canonical(entry) {
+		return []string{entry}
+	}
+	p, err := netip.ParsePrefix(entry)
+	if err != nil || !p.Addr().Is4() {
+		return nil
+	}
+	lo := uint64(ipv4(p.Masked().Addr()))
+	parts, _ := publicCover(lo, lo+1<<(32-p.Bits())-1)
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		out = append(out, part.String())
+	}
+	return out
+}
+
 // digest needs no mark between the two kinds, since every domain begins "domain:" or "full:".
 func digest(p Parsed) string {
 	h := sha256.New()
