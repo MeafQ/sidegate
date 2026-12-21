@@ -685,6 +685,10 @@ func nginxWorkerGroup(ctx context.Context) (string, error) {
 // and fail it when the daemon exits at once. The shell gets each path as an argument and none in its text.
 // The unit starts when either binary is there, so a release current names but the disk lost still reaches
 // the recovery.
+//
+// GOMEMLIMIT is well over what the largest ruleset a gateway holds takes, and keeps garbage from doubling
+// it. When memory runs out all the same, the kernel ends the larger of the daemon and the core before any
+// of the gateway's own services, as CoreUnit has the same score.
 func daemonUnit(dataDir, runDir string) []byte {
 	binary := filepath.Join(dataDir, "current", bundleDaemon)
 	word, recovery := gateway.UnitWord, lifecycle.JournalBinary(dataDir)
@@ -697,10 +701,12 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
+Environment=GOMEMLIMIT=256MiB
 ExecStartPre=-:%s recover --data-dir %s --yes
 ExecStart=:/bin/sh -c 'test ! -d "$1" || touch "$2"; exec "$3" serve --data-dir "$4"' sh %s %s %s %s
 ExecStopPost=-:%s dns-failopen --run-dir %s
 LimitNOFILE=65536:524288
+OOMScoreAdjust=500
 SyslogIdentifier=%s
 Restart=on-failure
 RestartSec=10s

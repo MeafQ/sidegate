@@ -110,6 +110,16 @@ func TestTheCoreUnitBoundsItsMemory(t *testing.T) {
 	}
 }
 
+// The daemon's garbage is held to a limit, and the kernel kills it before the gateway's own services.
+func TestTheDaemonUnitBoundsItsMemory(t *testing.T) {
+	unit := daemonUnit("/data/sidegate", "/run/sidegate")
+	for key, want := range map[string]string{"Environment": "GOMEMLIMIT=256MiB", "OOMScoreAdjust": "500"} {
+		if got := unitValues(unit, key); !slices.Equal(got, []string{want}) {
+			t.Errorf("the daemon unit sets %s to %q, want %q", key, got, want)
+		}
+	}
+}
+
 // A path no unit can carry is refused before anything is written, by an install and an upgrade, as the
 // data dir and as the run dir bootstrap.json names.
 func TestAPathNoUnitCarriesIsRefused(t *testing.T) {
