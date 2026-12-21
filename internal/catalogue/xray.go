@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 
 	"sidegate/internal/domain"
 )
@@ -14,7 +15,11 @@ type xrayConfig struct {
 }
 
 type xrayOutbound struct {
-	raw            json.RawMessage // The outbound as sent.
+	raw json.RawMessage // The outbound as sent.
+	// hop and fragment read the outbound once, however many servers dial through it.
+	hop      func() (domain.Hop, error)
+	fragment func() (domain.Mask, bool)
+
 	Tag            string          `json:"tag"`
 	Protocol       string          `json:"protocol"`
 	Settings       json.RawMessage `json:"settings"`
@@ -144,7 +149,10 @@ func (b *builder) parseXray(data []byte) error {
 			return err
 		}
 		for i := range outbounds {
-			outbounds[i].raw = raws[i]
+			o := &outbounds[i]
+			o.raw = raws[i]
+			o.hop = sync.OnceValues(func() (domain.Hop, error) { return xrayHop(*o) })
+			o.fragment = sync.OnceValues(func() (domain.Mask, bool) { return fragmentDialer(*o) })
 		}
 		if err := b.addXrayConfig(c.Remarks, i+1, outbounds); err != nil {
 			return err
@@ -223,19 +231,19 @@ func (b *builder) xrayClosure(remarks string, root *xrayOutbound, byTag map[stri
 		if len(d.hops) >= b.limits.GraphDepth {
 			return draft{}, reject(CodeInvalidServer, "depth")
 		}
-		hop, err := xrayHop(*o)
+		hop, err := o.hop()
 		if err != nil {
 			return draft{}, err
 		}
 		via := o.dialVia()
 		next, ok := byTag[via]
 		if ok && xrayUtility[strings.ToLower(next.Protocol)] {
-			mask, fragments := fragmentDialer(*next)
+			mask, fragments := next.fragment()
 			if !fragments || hop.Transport.Kind == domain.Hysteria || len(hop.Transport.FinalMask.TCP) >= domain.MaxMasks {
 				return draft{}, reject(CodeUnresolvedDialer, "dialerProxy")
 			}
 			// Last is closest to the wire, where the freedom outbound was.
-			hop.Transport.FinalMask.TCP = append(hop.Transport.FinalMask.TCP, mask)
+			hop.Transport.FinalMask.TCP = append(slices.Clip(hop.Transport.FinalMask.TCP), mask)
 			hop.DialVia, via = "", ""
 			if !slices.Contains(closure, next) {
 				closure = append(closure, next)

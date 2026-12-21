@@ -2,6 +2,7 @@ package catalogue
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -267,13 +268,68 @@ func occurrences(e Entry, keys []domain.LineageID) []domain.Occurrence {
 	return out
 }
 
-// configKeys names each config of the document so a server's places keep naming the same config. Old keys go first, across every config at once, so a config placed ahead of another never
-// takes its key. A config claims a key with its distinct roots seen under it, so repeating a root adds
-// nothing. The most such roots wins, then a config of the name seen under the key, so it survives a
-// changed root, then the fewest roots the key never held, so a newcomer that adds roots to the
-// same ones loses to the config that kept them, then a key already at the same place, so identical
-// duplicate configs keep their own keys across refreshes. Document order decides only between configs no part
-// of that tells apart. Otherwise a config takes the least lineage ID among its roots that no other
+// maxClaims bounds the old keys one config may claim. A config needs more only where that many others
+// share its servers and none of their names or places tells them apart.
+const maxClaims = 64
+
+// claim is what a config shares with an old key, by their indexes: how many roots, how many the key never
+// held, and whether the config had its name or place under it.
+type claim struct {
+	config, key    int
+	shared, others int
+	named, placed  bool
+}
+
+// compare sorts the claim that wins first.
+func (c claim) compare(o claim) int {
+	return cmp.Or(cmp.Compare(o.shared, c.shared), cmp.Compare(boolBit(o.named), boolBit(c.named)), cmp.Compare(c.others, o.others),
+		cmp.Compare(boolBit(o.placed), boolBit(c.placed)), cmp.Compare(c.key, o.key), cmp.Compare(c.config, o.config))
+}
+
+// among is best, sorted, with c in it, less its last past maxClaims.
+func (c claim) among(best []claim) []claim {
+	if len(best) == maxClaims {
+		if c.compare(best[maxClaims-1]) > 0 {
+			return best
+		}
+		best = best[:maxClaims-1]
+	}
+	at, _ := slices.BinarySearchFunc(best, c, claim.compare)
+	return slices.Insert(best, at, c)
+}
+
+// heldKeys is every config key the matched old lineages were seen under, sorted, and by lineage the index
+// of the one each of its places was under.
+func heldKeys(olds []domain.Lineage, newTo []int) (keys []domain.LineageID, under [][]int) {
+	index := map[domain.LineageID]int{}
+	matched := slices.DeleteFunc(slices.Clone(newTo), func(i int) bool { return i < 0 })
+	for _, i := range matched {
+		for _, o := range olds[i].Seen {
+			index[o.Config] = 0
+		}
+	}
+	keys = slices.Sorted(maps.Keys(index))
+	for k, key := range keys {
+		index[key] = k
+	}
+	under = make([][]int, len(olds))
+	for _, i := range matched {
+		under[i] = make([]int, len(olds[i].Seen))
+		for at, o := range olds[i].Seen {
+			under[i][at] = index[o.Config]
+		}
+	}
+	return keys, under
+}
+
+// configKeys names each config of the document so a server's places keep naming the same config. Old keys
+// go first, across every config at once, so a config placed ahead of another never takes its key. A config
+// claims a key with its distinct roots seen under it, so repeating a root adds nothing. The most such roots
+// wins, then a config of the name seen under the key, so it survives a changed root, then the fewest roots
+// the key never held, so a newcomer that adds roots to the same ones loses to the config that kept them,
+// then a key already at the same place, so identical duplicate configs keep their own keys across
+// refreshes. Document order decides only between configs no part of that tells apart. Each config claims
+// its maxClaims best keys at most. Otherwise it takes the least lineage ID among its roots that no other
 // config's key holds, so two configs sharing a root never merge, and last a key of its own.
 func configKeys(olds []domain.Lineage, newTo []int, news []Entry, configs []config, ids []domain.LineageID,
 	source domain.SourceID, at domain.CatalogueRevision) []domain.LineageID {
@@ -283,46 +339,47 @@ func configKeys(olds []domain.Lineage, newTo []int, news []Entry, configs []conf
 			roots[s.Config] = append(roots[s.Config], j)
 		}
 	}
-	type claim struct {
-		config         int
-		key            domain.LineageID
-		shared, others int
-		named, placed  bool
-	}
-	var claims []claim
+	held, under := heldKeys(olds, newTo)
+	var claims, best []claim
+	row := make([]claim, len(held)) // What the config at hand shares with each key.
+	var shares []int                // The keys it shares anything with.
+	last, round := make([]int, len(held)), 0
 	for ci, c := range configs {
 		distinct := slices.Compact(slices.Sorted(slices.Values(roots[ci])))
-		shared := map[domain.LineageID]int{}
-		named := map[domain.LineageID]bool{}
-		placed := map[domain.LineageID]bool{}
+		shares, best = shares[:0], best[:0]
 		for _, j := range distinct {
 			i := newTo[j]
 			if i < 0 {
 				continue
 			}
-			under := map[domain.LineageID]bool{}
-			for _, o := range olds[i].Seen {
-				if !under[o.Config] {
-					under[o.Config] = true
-					shared[o.Config]++
+			round++
+			for at, k := range under[i] {
+				r, o := &row[k], &olds[i].Seen[at]
+				if r.shared == 0 {
+					*r = claim{config: ci, key: k}
+					shares = append(shares, k)
 				}
-				named[o.Config] = named[o.Config] || o.ConfigName == c.name
-				placed[o.Config] = placed[o.Config] || o.ConfigPlace == c.place
+				if last[k] != round { // One root counts once for a key, however often it was seen under it.
+					last[k] = round
+					r.shared++
+				}
+				r.named = r.named || o.ConfigName == c.name
+				r.placed = r.placed || o.ConfigPlace == c.place
 			}
 		}
-		for key, n := range shared {
-			claims = append(claims, claim{ci, key, n, len(distinct) - n, named[key], placed[key]})
+		for _, k := range shares {
+			r := row[k]
+			row[k].shared, r.others = 0, len(distinct)-r.shared
+			best = r.among(best)
 		}
+		claims = append(claims, best...)
 	}
-	slices.SortFunc(claims, func(a, b claim) int {
-		return cmp.Or(cmp.Compare(b.shared, a.shared), cmp.Compare(boolBit(b.named), boolBit(a.named)), cmp.Compare(a.others, b.others),
-			cmp.Compare(boolBit(b.placed), boolBit(a.placed)), cmp.Compare(a.key, b.key), cmp.Compare(a.config, b.config))
-	})
+	slices.SortFunc(claims, claim.compare)
 	keys := make([]domain.LineageID, len(configs))
 	taken := map[domain.LineageID]bool{}
 	for _, c := range claims {
-		if keys[c.config] == "" && !taken[c.key] {
-			keys[c.config], taken[c.key] = c.key, true
+		if key := held[c.key]; keys[c.config] == "" && !taken[key] {
+			keys[c.config], taken[key] = key, true
 		}
 	}
 	for ci := range configs {

@@ -3,12 +3,16 @@ package catalogue
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 
 	"sidegate/internal/domain"
 )
 
 type singBoxOutbound struct {
-	raw                       json.RawMessage // The outbound as sent.
+	raw json.RawMessage // The outbound as sent.
+	// hop reads the outbound once, however many servers dial through it.
+	hop func() (domain.Hop, error)
+
 	Type, Tag, Server, Detour string
 	ServerPort                flexString `json:"server_port"`
 	UUID, Flow, Security      string
@@ -80,7 +84,9 @@ func (b *builder) parseSingBox(data []byte) error {
 		return err
 	}
 	for i := range outbounds {
-		outbounds[i].raw = raws[i]
+		o := &outbounds[i]
+		o.raw = raws[i]
+		o.hop = sync.OnceValues(func() (domain.Hop, error) { return singBoxHop(*o) })
 	}
 	byTag := make(map[string]*singBoxOutbound, len(outbounds))
 	used, repeated := map[string]bool{}, map[string]bool{}
@@ -117,7 +123,7 @@ func (b *builder) singBoxClosure(root *singBoxOutbound, byTag map[string]*singBo
 		if len(d.hops) >= b.limits.GraphDepth {
 			return draft{}, reject(CodeInvalidServer, "depth")
 		}
-		hop, err := singBoxHop(*o)
+		hop, err := o.hop()
 		if err != nil {
 			return draft{}, err
 		}

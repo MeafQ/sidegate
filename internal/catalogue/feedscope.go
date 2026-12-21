@@ -15,12 +15,12 @@ import (
 // dials and probes a feed's servers unasked, so a feed may not point it at the gateway, its LAN or a
 // local socket, write raw bytes before the stream, or have it query a resolver for an ECH config. Pasted
 // text is the owner's own and keeps all of these.
-func feedRefusal(hops []domain.Hop) (rejection, bool) {
+func (b *builder) feedRefusal(hops []domain.Hop) (rejection, bool) {
 	for _, h := range hops {
 		if !publicHost(h.Endpoint.Host) {
 			return rejection{code: CodeUnsupportedOption, field: "address"}, true
 		}
-		if r, refused := maskRefusal(h.Transport.FinalMask); refused {
+		if r, refused := b.maskRefusal(h.Transport.FinalMask); refused {
 			return r, true
 		}
 		if ech := h.TLS.ECHConfigList; ech != "" && !staticECH(ech) {
@@ -32,7 +32,7 @@ func feedRefusal(hops []domain.Hop) (rejection, bool) {
 
 // maskRefusal is why a feed may not carry a finalmask: a mask only pasted text may carry, or a UDP hop
 // that dials anything but the internet.
-func maskRefusal(f domain.FinalMask) (rejection, bool) {
+func (b *builder) maskRefusal(f domain.FinalMask) (rejection, bool) {
 	for _, layer := range []struct {
 		masks    []domain.Mask
 		policies map[string]maskPolicy
@@ -40,9 +40,7 @@ func maskRefusal(f domain.FinalMask) (rejection, bool) {
 		for _, m := range layer.masks {
 			refused := layer.policies[m.Type].pasted
 			if m.Type == domain.MaskUDPHop {
-				var hop struct{ RemoteIPs []string }
-				refused = json.Unmarshal([]byte(m.Settings.Reveal()), &hop) != nil ||
-					slices.ContainsFunc(hop.RemoteIPs, func(ip string) bool { return !publicPrefix(ip) })
+				refused = !b.hopsPublicly(m)
 			}
 			if refused {
 				return rejection{code: CodeUnsupportedOption, field: maskField(m.Type)}, true
@@ -50,6 +48,22 @@ func maskRefusal(f domain.FinalMask) (rejection, bool) {
 		}
 	}
 	return rejection{}, false
+}
+
+// hopsPublicly says a UDP hop dials the internet alone. Each is read once, however many servers dial
+// through the outbound that has it.
+func (b *builder) hopsPublicly(m domain.Mask) bool {
+	public, read := b.udpHops[m]
+	if !read {
+		var hop struct{ RemoteIPs []string }
+		public = json.Unmarshal([]byte(m.Settings.Reveal()), &hop) == nil &&
+			!slices.ContainsFunc(hop.RemoteIPs, func(ip string) bool { return !publicPrefix(ip) })
+		if b.udpHops == nil {
+			b.udpHops = map[domain.Mask]bool{}
+		}
+		b.udpHops[m] = public
+	}
+	return public
 }
 
 // publicPrefix reports whether s, an address or a prefix as udphop reads it, holds only public addresses.

@@ -369,7 +369,8 @@ type builder struct {
 	elements     int   // List items the document may still build.
 	rawBytes     int64 // Bytes of Raw the entries may still take; zero builds none.
 	feed         bool
-	closureBytes int64 // Of a feed, the closureCost its servers may still take.
+	closureBytes int64                // Of a feed, the closureCost its servers may still take.
+	udpHops      map[domain.Mask]bool // Each UDP hop hopsPublicly read, and what it said.
 }
 
 func (b *builder) charge(n int) error {
@@ -469,7 +470,7 @@ func (b *builder) add(at int, d draft, err error) error {
 		return refuse(rejection{code: CodeInvalidServer, field: "depth"})
 	}
 	if b.feed { // Before NewServer copies the hops: each server keeps, and stores, its own copy.
-		if r, refused := feedRefusal(d.hops); refused {
+		if r, refused := b.feedRefusal(d.hops); refused {
 			return refuse(r)
 		}
 		cost := closureCost(d.hops)

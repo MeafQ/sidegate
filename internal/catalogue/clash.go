@@ -6,12 +6,16 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 
 	"sidegate/internal/catalogue/internal/yaml"
 	"sidegate/internal/domain"
 )
 
 type clashProxy struct {
+	// hop reads the proxy once, however many servers dial through it.
+	hop func() (domain.Hop, error)
+
 	Name              string           `yaml:"name"`
 	Type              string           `yaml:"type"`
 	Server            string           `yaml:"server"`
@@ -111,6 +115,7 @@ func (b *builder) parseClash(data []byte) error {
 			_, seen := byName[proxies[i].Name]
 			repeated[proxies[i].Name] = repeated[proxies[i].Name] || seen
 			byName[proxies[i].Name] = i
+			proxies[i].hop = sync.OnceValues(func() (domain.Hop, error) { return clashHop(proxies[i]) })
 		}
 	}
 	for i, p := range proxies {
@@ -204,7 +209,7 @@ func (b *builder) clashClosure(i int, list []*yaml.Node, proxies []clashProxy, v
 			return draft{}, reject(CodeInvalidServer, "depth")
 		}
 		p := proxies[i]
-		hop, err := clashHop(p)
+		hop, err := p.hop()
 		if err != nil {
 			return draft{}, err
 		}
