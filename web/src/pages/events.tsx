@@ -105,8 +105,7 @@ function History({ events, refreshes }: { events: SwitchEvent[]; refreshes: Read
     ], rows, !!view),
   ]
   const params = Object.fromEntries(fields.map((f) => [f.key, amongText(f.value)]))
-  params.q = search || null
-  useKeptInAddress(params)
+  useKeptInAddress(params, { q: search || null })
   const passes = (row: Values) => fields.every((f) => matchesAmong(f.value, row[f.key]))
   const matches = searchMatcher(search)
   // Search the same names as the filters. Replacements carry their own historical labels and source.
@@ -139,7 +138,7 @@ function History({ events, refreshes }: { events: SwitchEvent[]; refreshes: Read
       <Card>
         <CardContent>
           {count
-            ? <SwitchTimeline key={JSON.stringify(params)} events={shown} replaced={shownReplaced} names={{ servers, sources, list }} view={view} limit={25} />
+            ? <SwitchTimeline key={JSON.stringify(fields.map((f) => f.value))} events={shown} replaced={shownReplaced} names={{ servers, sources, list }} view={view} limit={25} />
             : pending ? <TimelineWaiting />
             : <NoMatch label={clearSearch ? t("search.clear") : undefined} onClear={clear} />}
         </CardContent>

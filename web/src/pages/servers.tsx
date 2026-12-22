@@ -67,10 +67,8 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
   const [sources, setSources] = useState(() => amongOf(opened(SOURCE), (v) => view.sources.some((s) => s.id === v)))
   const [protocols, setProtocols] = useState(() => amongOf(opened(PROTOCOL), (v) => Protocol.safeParse(v).success))
   const [search, setSearch] = useState(() => opened(SEARCH) ?? "")
-  useKeptInAddress({
-    [SEARCH]: search === "" ? null : search, [NAME]: name.include === "" ? null : name.include, [NOT_NAME]: name.exclude === "" ? null : name.exclude,
-    [STATUS]: amongText(status), [COUNTRY]: amongText(countries), [SOURCE]: amongText(sources), [PROTOCOL]: amongText(protocols),
-  })
+  useKeptInAddress({ [STATUS]: amongText(status), [COUNTRY]: amongText(countries), [SOURCE]: amongText(sources), [PROTOCOL]: amongText(protocols) },
+    { [SEARCH]: search || null, [NAME]: name.include || null, [NOT_NAME]: name.exclude || null })
   const fields: FieldValue<ViewKey>[] = [
     { kind: "pattern", key: "name", value: name, refusal: named.refusal, onChange: setName },
     { kind: "set", key: "status", value: status, onChange: setStatus },

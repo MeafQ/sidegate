@@ -404,14 +404,15 @@ function movedOf({ owner, slots: moved }: SwitchEvent, view: View | undefined, s
 
 type Entry = { at: number; key: string } & ({ event: SwitchEvent } | { replaced: ReplacedEvent })
 
-/** Switches and replaced servers newest first. A switch has its reason, from and to, and the evidence behind it on demand. */
-export function SwitchTimeline({ events, replaced = [], names, view, limit }: { events: SwitchEvent[]; replaced?: ReplacedEvent[]; names: Names; view: View | undefined; limit?: number }) {
+/** Switches and replaced servers newest first, the first `limit` of them until the rest are asked for. A switch has its reason, from
+ * and to, and the evidence behind it on demand. */
+export function SwitchTimeline({ events, replaced, names, view, limit }: { events: SwitchEvent[]; replaced: ReplacedEvent[]; names: Names; view: View | undefined; limit: number }) {
   const entries: Entry[] = [
     ...events.map((event) => ({ at: Date.parse(event.requestedAt), key: event.id, event })),
     ...replaced.map((r) => ({ at: Date.parse(r.at), key: `${r.server}/${r.at}`, replaced: r })),
   ].sort((a, b) => b.at - a.at)
-  const [shown, setShown] = useState(limit ?? entries.length)
-  const visible = entries.slice(0, shown)
+  const [all, setAll] = useState(false)
+  const visible = all ? entries : entries.slice(0, limit)
   return (
     <div className="flex flex-col gap-2">
       <ol className="flex flex-col">
@@ -419,7 +420,7 @@ export function SwitchTimeline({ events, replaced = [], names, view, limit }: { 
           ? <Row key={e.key} event={e.event} names={names} moved={movedOf(e.event, view, names.servers)} last={i === visible.length - 1} />
           : <ReplacedRow key={e.key} event={e.replaced} names={names} last={i === visible.length - 1} />)}
       </ol>
-      {shown < entries.length && <Button variant="ghost" size="sm" className="self-start" onClick={() => setShown(entries.length)}>{t("timeline.showAll", { n: entries.length })}</Button>}
+      {visible.length < entries.length && <Button variant="ghost" size="sm" className="self-start" onClick={() => setAll(true)}>{t("timeline.showAll", { n: entries.length })}</Button>}
     </div>
   )
 }

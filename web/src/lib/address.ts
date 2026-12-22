@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { useLocation, useSearchParams } from "react-router"
+import { useSettled } from "@/lib/queries"
 
 /* A page's filters kept in its address, so a reload, or Back to the page, opens on them. Each is written in place, never as a step
  * of history of its own, and a filter at its default leaves the address. */
@@ -11,12 +12,13 @@ export function useOpenedWith(): (key: string) => string | null {
   return (key) => opened.get(key)
 }
 
-/** Writes the page's filters to its address as they change: each search param its text, or gone while it is null. One call per page
- * writes every one of its filters, so two that change together never undo each other. */
-export function useKeptInAddress(kept: Readonly<Record<string, string | null>>) {
+/** Writes the page's filters to its address, the `picked` ones as they change and the `typed` ones once the typing pauses, since
+ * Safari refuses more than 100 writes in 10 s: each search param its text, or gone while it is null. One call per page writes every
+ * one of its filters, so two that change together never undo each other. */
+export function useKeptInAddress(picked: Readonly<Record<string, string | null>>, typed: Readonly<Record<string, string | null>> = {}) {
   const [params, setParams] = useSearchParams()
   const location = useLocation()
-  const text = JSON.stringify(kept)
+  const text = JSON.stringify({ ...picked, ...useSettled(typed) })
   const current = params.toString()
   useEffect(() => {
     const next = new URLSearchParams(current)

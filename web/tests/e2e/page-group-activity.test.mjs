@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { groupView, slotView } from "./fake-daemon.mjs"
-import { servePage, daemon, open, opened, openHolding, requests, rule, seedGroups, until } from "./page-harness.mjs"
+import { ENGINES, servePage, daemon, open, opened, openHolding, requests, rule, seedGroups, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -215,6 +215,32 @@ describe("group activity", () => {
       await rows(page).first().getByText("Recovered").waitFor()
       assert.equal(await rows(page).count(), 1)
       assert.ok(await search.evaluate((e) => e === document.activeElement))
+    } finally { await close() }
+  })
+
+  for (const engine of ENGINES) test(`typing a search keeps an opened event as it is and writes the address a few times at most (${engine})`, async () => {
+    const checked = { kind: "activeProbe", server: "l-ams", target: "one.one.one.one", round: 1, verdict: "succeeded", pingMs: 40, newConnectionMs: 120, at: at(1) }
+    daemon.set({ switches: [{ ...moved("open", GROUP, ["eu"], "failureMove", 1), evidence: [checked] }, moved("other", GROUP, ["eu"], "recovery", 2, "l-par", "l-fra")] })
+    const { page, close } = await open("events", { engine })
+    try {
+      const toggle = rows(page).first().locator("[data-slot=row-press]")
+      await toggle.click()
+      await rows(page).first().getByRole("table").waitFor()
+      await toggle.evaluate((el) => { el.dataset.sameRow = "" })
+      await page.evaluate(() => {
+        window.addressWrites = 0
+        const replace = history.replaceState
+        history.replaceState = function (...args) { window.addressWrites++; return replace.apply(this, args) }
+      })
+      const search = page.getByRole("textbox", { name: "Search events" })
+      /* The same word over and over still finds the event, letter by letter. */
+      const text = "frankfurt ".repeat(12).trim()
+      await search.pressSequentially(text)
+      await until(() => new URL(page.url()).searchParams.get("q") === text, "the whole search in the address")
+      assert.equal(await search.inputValue(), text)
+      const writes = await page.evaluate(() => window.addressWrites)
+      assert.ok(writes < text.length / 3, `${writes} writes for ${text.length} letters`)
+      assert.equal(await rows(page).first().locator("[data-slot=row-press][data-same-row]").getAttribute("aria-expanded"), "true", "the same row, still open")
     } finally { await close() }
   })
 
