@@ -30,7 +30,7 @@ function ItemSeparator({
 
 /* A row that is its own press (a button, a link, a label) lights under the pointer. */
 const itemVariants = cva(
-  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed pointer-coarse:text-sm/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-muted-foreground/85 dark:focus-visible:ring-ring/80 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer data-disabled:cursor-not-allowed data-disabled:opacity-60",
+  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed pointer-coarse:text-sm/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer data-disabled:cursor-not-allowed data-disabled:opacity-60",
   {
     variants: {
       variant: {

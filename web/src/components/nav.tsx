@@ -244,7 +244,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
   )
   return (
     <nav aria-label={t("nav.main")} className="flex h-full min-h-0 flex-col gap-3 p-2 text-xs/relaxed pointer-coarse:text-sm/relaxed">
-      <Link to="/" className="focus-visible:ring-ring flex items-center gap-2 rounded-md px-2 pt-1.5 pb-1 outline-none focus-visible:ring-2 focus-visible:ring-inset">
+      <Link to="/" className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex items-center gap-2 rounded-md px-2 pt-1.5 pb-1 outline-none focus-visible:ring-2 focus-visible:ring-inset">
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>
       </Link>
@@ -305,7 +305,7 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
               <Link
                 to="/settings#updates"
                 aria-label={`${t("nav.updateAvailable")} · ${offered.version}`}
-                className="hover:bg-sidebar-accent/70 dark:hover:bg-foreground/10 focus-visible:ring-muted-foreground/85 dark:focus-visible:ring-ring/80 absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-md px-3 transition-colors duration-100 outline-none pointer-coarse:min-w-12 focus-visible:ring-2 focus-visible:ring-inset"
+                className="hover:bg-sidebar-accent/70 dark:hover:bg-foreground/10 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 absolute inset-y-0 right-0 flex min-w-11 items-center justify-center rounded-md px-3 transition-colors duration-100 outline-none pointer-coarse:min-w-12 focus-visible:ring-2 focus-visible:ring-inset"
               >
                 <UpdateMark version={offered.version} />
               </Link>

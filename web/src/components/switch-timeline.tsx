@@ -321,7 +321,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
       </div>
       <Collapsible open={open} onOpenChange={setOpen} className={cn("min-w-0 flex-1 rounded-md", open && "bg-muted/40", !last && "mb-1")}>
         <div className={cn(CARD,
-          opens && "bg-muted/25 hover:bg-muted dark:hover:bg-muted/55 cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:ring-2 has-[[data-slot=row-press]:focus-visible]:ring-inset has-[[data-slot=row-press]:focus-visible]:ring-ring")}>
+          opens && "bg-muted/25 hover:bg-muted dark:hover:bg-muted/55 cursor-pointer transition-colors has-[[data-slot=row-press]:focus-visible]:ring-2 has-[[data-slot=row-press]:focus-visible]:ring-inset has-[[data-slot=row-press]:focus-visible]:ring-ring/60 dark:has-[[data-slot=row-press]:focus-visible]:ring-ring/80")}>
           <div className={cn(lines, opens && "pointer-events-none relative z-10")}>
             <span className={FIRST}>
               <span className="font-medium">{REASON_WORDS[event.reason]}</span>

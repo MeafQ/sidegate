@@ -1977,83 +1977,54 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
     }
   })
 
-  test("sidebar Item focus-visible ring meets >= 3:1 contrast against --sidebar and --sidebar-accent in light and dark mode", async () => {
-    const measureContrast = (page) => page.evaluate(() => {
-      const el = document.activeElement
-      if (!el) throw new Error("no activeElement")
-      const shadow = getComputedStyle(el).boxShadow
-      const splitTop = (s) => {
-        const out = []
-        let depth = 0, start = 0
-        for (let i = 0; i < s.length; i++) {
-          if (s[i] === "(") depth++
-          else if (s[i] === ")") depth--
-          else if (s[i] === "," && depth === 0) { out.push(s.slice(start, i).trim()); start = i + 1 }
-        }
-        if (start < s.length) out.push(s.slice(start).trim())
-        return out
-      }
-      const activeLayer = splitTop(shadow).find((layer) => /\b[1-9]\d*(?:\.\d+)?px\b/.test(layer))
-      const colorMatch = activeLayer?.match(/((?:rgba?|oklab|oklch|color)\([^)]+\))/)
-      if (!colorMatch) throw new Error(`no visible ring layer in box-shadow: ${shadow}`)
-      const ringCss = colorMatch[1]
-      const opaqueAncestor = (node) => {
-        for (let cur = node.parentElement; cur; cur = cur.parentElement) {
-          const bg = getComputedStyle(cur).backgroundColor
-          if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg
-        }
-        return getComputedStyle(document.body).backgroundColor
-      }
-      const sidebarBg = opaqueAncestor(el)
-      const itemBg = getComputedStyle(el).backgroundColor
+  /** The contrast, as WCAG has it, of the focused control's ring with each ground it touches: the fill it stands in or around, and for
+   * a ring outside the control the ground there too. Canvas mixes the colours as the page draws them. */
+  const ringContrast = (page) => page.evaluate(async () => {
+    const el = document.activeElement.closest("[data-slot=input-group]") ?? document.activeElement
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished))
+    const layers = getComputedStyle(el).boxShadow.split(/,(?![^(]*\))/).map((layer) => layer.trim())
+    const ring = layers.find((layer) => /0px 0px 0px 2px/.test(layer))
+    if (!ring) throw new Error(`no ring on ${el.outerHTML.slice(0, 200)}: ${layers.join(" | ")}`)
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+    const painted = (colours) => {
+      canvas.clearRect(0, 0, 1, 1)
+      for (const colour of colours) { canvas.fillStyle = colour; canvas.fillRect(0, 0, 1, 1) }
+      return [...canvas.getImageData(0, 0, 1, 1).data]
+    }
+    const grounds = (from) => { const all = []; for (let at = from; at; at = at.parentElement) all.unshift(getComputedStyle(at).backgroundColor); return all }
+    const lum = ([r, g, b]) => [r, g, b].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+    const inset = ring.includes("inset")
+    const colour = ring.match(/(?:rgba?|oklab|oklch|color)\([^)]+\)/)[0]
+    const [fill, around] = [grounds(el), grounds(el.parentElement)]
+    const drawn = painted([...(inset ? fill : around), colour])
+    return { fill: ratio(drawn, painted(fill)), ...(inset ? {} : { around: ratio(drawn, painted(around)) }) }
+  })
+  const ringReads = async (page, what) => {
+    for (const [on, ratio] of Object.entries(await ringContrast(page))) assert.ok(ratio >= 3, `${what}: the ring reads ${ratio.toFixed(2)}:1 on its ${on}`)
+  }
 
-      // Composite via 2D canvas so Chromium resolves oklab/oklch/rgba identically to rendered pixels.
-      const sample = (bg, fg) => {
-        const c = document.createElement("canvas")
-        c.width = c.height = 1
-        const ctx = c.getContext("2d")
-        ctx.fillStyle = bg
-        ctx.fillRect(0, 0, 1, 1)
-        if (fg) {
-          ctx.fillStyle = fg
-          ctx.fillRect(0, 0, 1, 1)
-        }
-        return [...ctx.getImageData(0, 0, 1, 1).data]
-      }
-      const lum = ([r, g, b]) => [r, g, b].map((v) => {
-        const s = v / 255
-        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
-      }).reduce((acc, c, i) => acc + c * [0.2126, 0.7152, 0.0722][i], 0)
-      const ratio = (a, b) => {
-        const [la, lb] = [lum(a), lum(b)]
-        return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
-      }
-      const backdrop = itemBg === "rgba(0, 0, 0, 0)" ? sample(sidebarBg) : sample(sidebarBg, itemBg)
-      const backdropCss = `rgb(${backdrop[0]}, ${backdrop[1]}, ${backdrop[2]})`
-      const ring = sample(backdropCss, ringCss)
-      return { ratio: ratio(ring, backdrop), ringCss, backdropCss, shadow }
-    })
-
+  test("a focus ring reads 3:1 and more in either theme, on the sidebar's entries, a button, a field and a dialog's Delete", async () => {
     for (const theme of ["light", "dark"]) {
-      const { page, close } = await open("servers", { width: 1280, theme })
+      const { page, close } = await open("groups/all-aurora", { width: 1280, theme })
       try {
         await nav(page).getByRole("link", { name: "Dashboard" }).waitFor()
-        // Focus via keyboard Tab so :focus-visible matches.
-        await page.locator("body").click({ position: { x: 1, y: 1 } })
         await page.keyboard.press("Tab") // Skip to content
-        await page.keyboard.press("Tab") // Dashboard (inactive, on --sidebar)
-        const inactive = await measureContrast(page)
-        assert.ok(inactive.ratio >= 3, `${theme} inactive sidebar Item ring contrast ${inactive.ratio.toFixed(2)}:1 < 3:1 (${inactive.ringCss} on ${inactive.backdropCss})`)
-
-        // Tab until we reach the active current-page link ("All servers", on --sidebar-accent).
-        for (let i = 0; i < 10; i++) {
-          const isCurrent = await page.evaluate(() => document.activeElement?.getAttribute("aria-current") === "page")
-          if (isCurrent) break
-          await page.keyboard.press("Tab")
-        }
-        assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-current")), "page", `${theme}: reached active sidebar Item`)
-        const active = await measureContrast(page)
-        assert.ok(active.ratio >= 3, `${theme} active sidebar Item ring contrast ${active.ratio.toFixed(2)}:1 < 3:1 (${active.ringCss} on ${active.backdropCss})`)
+        await page.keyboard.press("Tab") // the wordmark
+        await ringReads(page, `${theme}, the wordmark`)
+        await page.keyboard.press("Tab")
+        await ringReads(page, `${theme}, an entry`)
+        for (let i = 0; i < 12 && await page.evaluate(() => document.activeElement.getAttribute("aria-current")) !== "page"; i++) await page.keyboard.press("Tab")
+        assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-current")), "page", "on the page's own entry")
+        await ringReads(page, `${theme}, the page's own entry`)
+        await page.getByRole("textbox", { name: "Search servers", exact: true }).focus()
+        await ringReads(page, `${theme}, a search`)
+        await page.getByRole("button", { name: "Delete All Aurora", exact: true }).focus()
+        await ringReads(page, `${theme}, the heading's Delete`)
+        await page.keyboard.press("Enter")
+        const remove = page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true })
+        await remove.focus()
+        await ringReads(page, `${theme}, the dialog's Delete`)
       } finally {
         await close()
       }

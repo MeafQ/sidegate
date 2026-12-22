@@ -148,7 +148,8 @@
 
 /* shadcn/ui v4 Neutral, at the stock radius, with success and warning added for status marks. Light's muted text is a step darker
    than stock, so it reads 4.5:1 on the muted and sidebar-accent fills too, and so is light's red, so it reads 4.8:1 on its own 15%
-   tint. Dark's ring is a step lighter, so a focus ring at 80% reads 3:1 and more on the page, a card and a muted fill. */
+   tint. Light's ring is darker and dark's lighter than stock, so a focus ring, at 60% in light and 80% in dark, reads 3:1 and more
+   on the page, a card, a muted fill and a destructive button. */
 :root {
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -175,7 +176,7 @@
     --kind-smartdns: oklch(0.48 0.13 155);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --ring: oklch(0.371 0 0);
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
@@ -184,7 +185,7 @@
     --sidebar-accent: oklch(0.955 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar-ring: oklch(0.371 0 0);
 }
 
 .dark {
