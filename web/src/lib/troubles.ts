@@ -233,6 +233,7 @@ export const REFUSAL_WORDS = {
   get duplicateUrl() { return t("refusal.duplicateUrl") },
   get replacementImpact() { return t("refusal.replacementImpact") },
   get subscriptionLimit() { return t("refusal.subscriptionLimit") },
+  get subscriptionEnded() { return t("refusal.subscriptionEnded") },
   get reviewExpired() { return t("refusal.reviewExpired") },
   get formatChanged() { return t("refusal.formatChanged") },
   get bucketRemoved() { return t("refusal.bucketRemoved") },

@@ -176,12 +176,26 @@ A write goes again under its key at 1, 2, 4, 8 and 15 s after it was first sent,
 
 ## Errors
 
-Every error from the daemon has this body, with `revision` only on a `412`, `detail` only on a refused pattern, a refused line of a pasted list, a failed read, a missing tag or an unsupported connection, `existingSourceId` and `existingName` only on `duplicateUrl`, `usedBy` only on `inUse`, a `UsageRef` for each route the delete was refused for (see "What a slot uses"), and `ruleIndex` only on a route's save refused for one of its rules, from 0: with `entryIndex`, `entry` and `fault` (`invalid`, `private` or `ipv6`) for an entry of its own that is none, as typed and by its index from 0, or with `ref`, `{ source, slice }`, for a slice it refers to:
+Every error from the daemon holds `kind`, `reason` and `message`, and these where they apply:
+
+| Field | On |
+|---|---|
+| `revision` | A `412`: the one stored now |
+| `detail` | `badPattern`, a refused line of pasted text and `fetchFailed`: the cause in English; `missingTag`: each tag; `unsupported`: the gaps |
+| `line`, `fault` | A refused line of pasted text: its number, from 1, and `invalid`, `private` or `conditional`, a sing-box rule's condition no entry carries |
+| `failure` | A URL that couldn't be read: the code a feed's `fetch.failureCode` would hold |
+| `ruleIndex` | A route's save refused for one of its rules, from 0: with `entryIndex`, `entry` and `fault` (`invalid`, `private` or `ipv6`) for an entry of its own that is none, as typed and by its index from 0, or with `ref`, `{ source, slice }`, for a slice it refers to |
+| `existingSourceId`, `existingName` | `duplicateUrl` |
+| `usedBy` | `inUse` and `replacementImpact`: a `UsageRef` for each use (see "What a slot uses") |
+| `confirmation` | `replacementImpact` (see "Saving a source") |
+| `diagnostics` | Pasted text with no usable servers |
 
 ```json
-{ "kind": "validation", "reason": "sourceEmpty", "message": "That source has no servers now.", "revision": 6 }
+{ "kind": "staleRevision", "reason": "stale", "message": "Changed by another editor.", "revision": 6 }
 { "kind": "validation", "reason": "badRuleEntry", "message": "\"10.0.0.1\" is no domain or public IPv4 range.", "ruleIndex": 1, "entryIndex": 0, "entry": "10.0.0.1", "fault": "private" }
-{ "kind": "validation", "reason": "missingTag", "message": "Some tags aren't in the bundle.", "detail": "netflix", "ruleIndex": 0, "ref": { "source": "4f1c…", "slice": "netflix" } }
+{ "kind": "validation", "reason": "badRuleEntry", "message": "Private IP range on line 2.", "detail": "Private IP range on line 2", "line": 2, "fault": "private" }
+{ "kind": "validation", "reason": "fetchFailed", "message": "HTTP 404.", "detail": "HTTP 404", "failure": "http_404" }
+{ "kind": "validation", "reason": "missingTag", "message": "Some tags aren't in the bundle.", "detail": "netflix", "failure": "missing_tag", "ruleIndex": 0, "ref": { "source": "4f1c…", "slice": "netflix" } }
 ```
 
 `reason` names the cause, one name per cause, and the page words it from its one table, `REFUSAL_WORDS` in `src/lib/troubles.ts`. `message` is a sentence for the CLI and the log; the page shows it only for a reason it has no words for. The reasons are `Reason` in `internal/daemon/refusals.go`, and `tests/wire/enums.json` holds that list and the page's table equal:
@@ -217,9 +231,10 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `bucketRemoved` | A new ref to a profile's cell its profile no longer holds, or a new URL whose profile lacks a cell a rule stands for |
 | `tooManyRules` | More than 32 rules on one route |
 | `tooManyEntries`, `noUsableEntries` | Entries past 250,000, or none. Past 512 KiB of pasted text or 8 MiB fetched they are `tooLarge`. A rule's own entries past 64 or 4 KiB, or its refs past 64, are `tooManyEntries` too, with `ruleIndex` |
-| `badRuleEntry` | A pasted line that is no entry: `detail` names the line and why, `Invalid entry on line 3`, `Private IP range on line 2`. Or a rule's own entry that is none: `ruleIndex`, `entryIndex`, `entry` and `fault` name it |
+| `badRuleEntry` | A pasted line that is no entry, named by `line`, or a rule's own entry that is none, named by `ruleIndex`, `entryIndex` and `entry`. `fault` says why. In a pasted JSON rule-set the line is the one the entry or condition at fault is on, or the last one read of broken JSON |
 | `unsupportedFormat` | A file the gateway can't read as a list: an unknown binary, an archive, or a compiled rule-set it can't follow |
-| `fetchFailed` | A read a write needed failed. `detail` names why (e.g. `HTTP 404`, `Request timed out`, `Connection failed`) |
+| `fetchFailed` | A read a write needed failed. `failure` says why (`http_404`, `timeout`, `network`), and `detail` in English |
+| `subscriptionEnded` | A subscription's new URL whose provider says it has expired, and whose document lists none of the source's servers |
 | `badSelection` | A ref to a slice its list can't hold: anything but `""` of pasted text or a single feed, a tag that isn't letters, digits and `-_.!` of a bundle, or anything but an action or a cell of a profile |
 | `missingTag` | A tag a rule refers to isn't in the bundle, or a profile names one its bundles lack. `detail` names each, `youtube` or `geosite:twitch-ads` |
 | `deeplinkNotSupported` | A Happ or INCY deeplink (`happ://`, `incy://`) where a URL or pasted entries belong: it pins the lists it names, so it never refreshes. The page says so as it is typed, before anything is sent |
@@ -277,7 +292,7 @@ Never put a URL with a token, a credential, raw provider JSON, a private key, co
 
 ### Saving a source
 
-Changing the URL of an existing subscription checks the new document first with the submitted User-Agent, the source’s device identity and the usual download paths. A failed read, unreadable document or empty subscription leaves the source unchanged. The field receives a 422 refusal such as `fetchFailed` with a safe `detail`, `unreadableText`, `subscriptionLimit` or `noUsableServers`. Creating a source, keeping its URL and automatic refresh use their ordinary paths.
+Changing the URL of an existing subscription checks the new document first with the submitted User-Agent, the source’s device identity and the usual download paths. A failed read, unreadable document or empty subscription leaves the source unchanged. The field receives a 422 refusal such as `fetchFailed`, `subscriptionEnded`, `unreadableText`, `subscriptionLimit` or `noUsableServers`. Creating a source, keeping its URL and automatic refresh use their ordinary paths.
 
 If an Exit currently in use or held for a return would lose its last server, the write returns `409 replacementImpact` with `usedBy: UsageRef[]` and an opaque `confirmation`. To proceed, resend the same input and revision with `confirmReplacement` set to that value and a fresh idempotency key. The daemon holds a bounded set of checked documents in memory for up to ten minutes. A valid confirmation uses that document without another download. An unknown, expired or mismatched confirmation returns `409 reviewExpired` without downloading or changing anything. Save without a confirmation to start another check. The controller checks the revision and affected uses again before committing the URL, catalogue and refresh state together. No reachability test of the listed servers is implied.
 

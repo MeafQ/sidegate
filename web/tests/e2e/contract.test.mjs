@@ -95,6 +95,7 @@ async function sendKeyed(daemon, request, firsts, who) {
 
 const shapeOf = (answer) => ({
   status: answer.status, etag: answer.etag, kind: answer.json?.kind, reason: answer.json?.reason, detail: answer.json?.detail, revision: answer.json?.revision,
+  line: answer.json?.line, fault: answer.json?.fault, failure: answer.json?.failure,
   json: answer.type?.startsWith("application/json") ?? false,
 })
 
@@ -787,14 +788,14 @@ contract("a pasted list: made at an id the daemon picks, replaced, its text read
 
 contract("a pasted line that is no entry is refused by its line, an IPv6 one skipped and counted, and text with none or too many is refused", async (step) => {
   const refused = [
-    ["example.com\n10.0.0.1\n", "badRuleEntry", "Private IP range on line 2"], ["# c\n\nnot a host\n", "badRuleEntry", "Invalid entry on line 3"], ["::1\n", "noUsableEntries"],
-    ["198.18.0.1\n", "badRuleEntry", "Private IP range on line 1"], ["198.16.0.0/14\n", "badRuleEntry", "Private IP range on line 1"],
-    ["localhost\n", "badRuleEntry", "Invalid entry on line 1"], ["http://video.example\n", "badRuleEntry", "Invalid entry on line 1"], ["1.1.1.1/33\n", "badRuleEntry", "Invalid entry on line 1"],
+    ["example.com\n10.0.0.1\n", "badRuleEntry", "Private IP range on line 2", 2, "private"], ["# c\n\nnot a host\n", "badRuleEntry", "Invalid entry on line 3", 3, "invalid"], ["::1\n", "noUsableEntries"],
+    ["198.18.0.1\n", "badRuleEntry", "Private IP range on line 1", 1, "private"], ["198.16.0.0/14\n", "badRuleEntry", "Private IP range on line 1", 1, "private"],
+    ["localhost\n", "badRuleEntry", "Invalid entry on line 1", 1, "invalid"], ["http://video.example\n", "badRuleEntry", "Invalid entry on line 1", 1, "invalid"], ["1.1.1.1/33\n", "badRuleEntry", "Invalid entry on line 1", 1, "invalid"],
     ["", "noUsableEntries"], ["# nothing\n// more\n", "noUsableEntries"], ["SRS\x02\x00binary", "unsupportedFormat"], ["#" + "x".repeat(512 * 1024), "tooLarge"],
   ]
-  for (const [i, [text, reason, detail]] of refused.entries()) {
-    const answer = await step(makeList(`b-${i}`, manual("Bad", text)), { status: 422, kind: "validation" })
-    assert.deepEqual([answer.real.json.reason, answer.real.json.detail], [reason, detail], text.slice(0, 40))
+  for (const [i, [text, reason, detail, line, fault]] of refused.entries()) {
+    const { json } = (await step(makeList(`b-${i}`, manual("Bad", text)), { status: 422, kind: "validation" })).real
+    assert.deepEqual([json.reason, json.detail, json.line, json.fault], [reason, detail, line, fault], text.slice(0, 40))
   }
   const taken = await step(makeList("b-good", manual("Good", ".a.example\n*.b.example # note\nfull:c.example\ndomain:ru\nA.example\n8.8.8.8\n")), { status: 200, schema: MatchSourceView })
   for (const { json } of [taken.fake, taken.real]) assert.deepEqual(counted(json), [["", 4, 1, 0, null]], "a name repeated in another form is one")
@@ -858,11 +859,26 @@ contract("a single feed: refused before it is read, made once, its URL its own r
   await step((who) => ({ path: at(who, "/url") }), { status: 404, kind: "validation" })
 })
 
+contract("a feed whose read fails is refused by the read's code, made or inspected", async (step) => {
+  const failures = [
+    ["http_404", "fetchFailed", "HTTP 404"], ["timeout", "fetchFailed", "Request timed out"], ["network", "fetchFailed", "Could not connect"], ["unexpected_304", "fetchFailed", "Fetch failed"],
+    ["unknown_format", "unsupportedFormat"], ["malformed", "unsupportedFormat"], ["no_usable_entries", "noUsableEntries"], ["too_large", "tooLarge"], ["too_many_entries", "tooManyEntries"],
+  ]
+  for (const [i, [code, reason, detail]] of failures.entries()) {
+    for (const d of Object.values(daemons)) d.set({ listFetchAnswer: code })
+    for (const request of [makeList(`f-${i}`, FEED), { method: "POST", path: "api/lists/inspect", body: { url: FEED.url } }]) {
+      const { json } = (await step(request, { status: 422, kind: "validation" })).real
+      assert.deepEqual([json.reason, json.detail, json.failure], [reason, detail, code], `${request.path}: ${code}`)
+    }
+  }
+})
+
 contract("a feed on a VPN subscription's host shows its host alone, whichever came first", async (step) => {
   await step(makeList("h-new", { ...FEED, url: "https://aurora.example/rules/ads.txt" }), { status: 200, schema: MatchSourceView })
   const before = await step({ path: "api/state" }, { status: 200, schema: View })
   assert.equal(before.real.json.lists[0].address, "aurora.example/rules/ads.txt", "no subscription's host is known yet")
-  await step(write("api/sources/aurora", "h-typo", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://typo.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 422, kind: "validation" })
+  const typo = await step(write("api/sources/aurora", "h-typo", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://typo.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 422, kind: "validation" })
+  assert.deepEqual([typo.real.json.reason, typo.real.json.failure], ["fetchFailed", "http_404"])
   for (const d of Object.values(daemons)) assert.equal(d.secrets("aurora").url, "https://aurora.example/sub")
   const saved = await step(write("api/sources/aurora", "h-sub", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://aurora.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: SourceView })
   for (const { json } of [saved.fake, saved.real]) assert.equal(json.origin.host, "aurora.example", "a subscription's host, which carries no token")
@@ -943,6 +959,8 @@ contract("an inspection reads a URL or a stored feed's, and refuses one it can't
   const text = madeIds(await step(makeList("i-text"), { status: 200 }))
   assert.equal(await reason((who) => inspect({ sourceId: text[who] }), 404), "listGone", "pasted text has no URL to read")
   await step(inspect({ url: "https://lists.example/a" }, { csrf: null }), { status: 403, kind: "csrf" })
+  const found = await step(inspect({ url: "https://lists.example/a" }), { status: 200, schema: ListInspection })
+  for (const { json } of [found.fake, found.real]) assert.deepEqual(json, { kind: "inspection", format: "single", entries: { domains: 1, ips: 1, skipped: 0 } })
 })
 
 contract("routes: reusable rules of their own entries and slices of lists, shared across slots, no nesting, and what they use can't go", async (step) => {

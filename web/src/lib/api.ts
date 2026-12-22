@@ -6,7 +6,7 @@ import { keys } from "@/lib/keys"
 import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, CloseFlowsView, EntryFault, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UniFiClientsView, UpdateView, UsageRef,
+  ChangeEvent, CloseFlowsView, EntryFault, Failure, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UniFiClientsView, UpdateView, UsageRef,
   type UpdatePreferences, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
@@ -112,7 +112,8 @@ const listFetches = (pressed: MatchSourceInput) => (pressed.kind === "feed" && p
 const ErrorBody = z.object({
   kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional(),
   existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(), confirmation: z.string().optional(),
-  ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), fault: EntryFault.optional(), ref: SliceRef.optional(),
+  ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), line: z.number().int().positive().optional(),
+  fault: EntryFault.optional(), failure: Failure.optional(), ref: SliceRef.optional(),
 })
 const KINDS: readonly ApiErrorKind[] = ["validation", "staleRevision", "unsupported", "capacity", "referenced", "conflict", "unavailable", "retryable", "csrf"]
 const isKind = (k: string): k is ApiErrorKind => (KINDS as readonly string[]).includes(k)

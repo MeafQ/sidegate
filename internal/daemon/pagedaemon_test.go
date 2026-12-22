@@ -95,7 +95,8 @@ type pageDaemon struct {
 	releases *releaseServer
 	job      *fakeSystemd
 	// sourceRead plays a rule source's read. With none, a single list or every list of a bundle reads
-	// two entries, or fails as listFetchAnswer says, and a profile holds two buckets.
+	// two entries, or fails as listFetchAnswer says, and a profile holds two buckets. An inspection finds a
+	// single list, or fails the same.
 	sourceRead      func(context.Context, rulelist.SourceRequest) rulelist.SourceRead
 	listFetchAnswer string
 }
@@ -537,6 +538,11 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 		return catalogue.Refresh{Basis: req.Basis(), Outcome: fetch.Updated, Document: document, Next: fetchedNow()}
 	}
 	app.sourceRead = h.readSource
+	app.sourceInspect = func(context.Context, domain.Secret) (rulelist.Inspection, fetch.FailureCode) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return rulelist.Inspection{Format: rulelist.FormatSingle, Entries: rulelist.Counts{Domains: 1, IPs: 1}}, fetch.FailureCode(h.listFetchAnswer)
+	}
 	actor(func() { fetching(ctx, listJobs, listResults, app.fetchListJob) })
 	actor(func() { c.run(ctx, app.commands, results, listResults, frames, reports) })
 	return func() {

@@ -2,7 +2,7 @@ import { ipv4Bits } from "../../shared/ipv4.ts"
 import { hostname, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { count, listFailureWords, sliceFailureWords } from "./format.ts"
 import { t, tp } from "./i18n.ts"
-import { MAX_NAME_LENGTH, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceFailureCode, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
+import { MAX_NAME_LENGTH, type EntryFault, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceFailureCode, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
 
 /* Rulesets as the page names, counts and rates them, and the slices of them a route's rules refer to. A list is pasted text or a
  * feed; a feed holds one list, a bundle of tagged lists (`geosite.dat`, `geoip.dat`) or a routing profile's lists, one a bucket. */
@@ -207,10 +207,11 @@ export function entryKind(entry: string): string {
   return parsed.kind === "domain" && parsed.at.startsWith("full:") ? t("list.entryKind.exactDomain") : t("list.entryKind.domain")
 }
 
-export const FAULT_WORDS: Record<"invalid" | "private" | "ipv6", string> = {
+export const FAULT_WORDS: Record<EntryFault, string> = {
   get invalid() { return t("list.fault.invalid") },
   get private() { return t("list.fault.private") },
   get ipv6() { return t("list.fault.ipv6") },
+  get conditional() { return t("list.fault.conditional") },
 }
 
 /** The extensions of the files rulesets come as, which a search for a ruleset's file name ends in and no destination does. */

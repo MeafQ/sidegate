@@ -1,7 +1,7 @@
 /* The page's one write path, its pure part: what a write is, the machine of one control's write, when it settles, and
  * what its toast says. No React, no fetch, no timers: use-write.ts runs it. */
 import type { ZodType } from "zod"
-import type { SettingsView, UsageRef, View } from "./schema.ts"
+import type { EntryFault, SettingsView, UsageRef, View } from "./schema.ts"
 import { httpStatus } from "./format.ts"
 import { t } from "./i18n.ts"
 import { refusalWords, toastWhy } from "./troubles.ts"
@@ -140,7 +140,7 @@ export type Replacement = { readonly confirmation: string; readonly usedBy: read
  * slice it refers to that is refused. */
 export type Pinned = {
   readonly ruleIndex: number
-  readonly entryIndex?: number; readonly entry?: string; readonly fault?: "invalid" | "private" | "ipv6"
+  readonly entryIndex?: number; readonly entry?: string; readonly fault?: EntryFault
   readonly ref?: { readonly source: string; readonly slice: string }
 }
 

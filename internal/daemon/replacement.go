@@ -48,7 +48,7 @@ func (c *controller) replaceDocument(s *stage, source *domain.Source, check *Che
 	doc, next := check.Refresh.Document, check.Refresh.Next
 	rec := c.reconcile(*source, doc, s.now)
 	if c.endedSubscription(source.ID, next.Provider(), rec, s.now, true) {
-		return &CommandError{Kind: KindValidation, Reason: RefusedFetchFailed, Message: "The provider says this subscription has ended.", Detail: "Subscription has ended"}
+		return refuse(KindValidation, RefusedSubscriptionEnded, "The provider says this subscription has ended.")
 	}
 	event := refreshEvent{Source: source.ID, At: s.now, Outcome: fetch.Updated}
 	c.applyDocument(s, source, doc, rec, s.now, &event)
@@ -243,16 +243,15 @@ func (w *web) checkSourceURL(rw http.ResponseWriter, r *http.Request, current do
 func checkRefused(code fetch.FailureCode) *Answer {
 	switch code {
 	case fetch.FailNoUsableEntries:
-		return invalid(RefusedNoServers, "That URL lists no server this gateway can use.")
+		return readRefusal(code, RefusedNoServers, "That URL lists no server this gateway can use.").answer()
 	case fetch.FailTooLarge:
-		return invalid(RefusedTooLarge, "That subscription is too large.")
+		return readRefusal(code, RefusedTooLarge, "That subscription is too large.").answer()
 	case fetch.FailTooManyEntries:
-		return invalid(RefusedSubscriptionLimit, "That subscription lists too many servers.")
+		return readRefusal(code, RefusedSubscriptionLimit, "That subscription lists too many servers.").answer()
 	case fetch.FailUnknownFormat, fetch.FailMalformed:
-		return invalid(RefusedUnreadable, "That URL isn't a subscription this gateway can read.")
+		return readRefusal(code, RefusedUnreadable, "That URL isn't a subscription this gateway can read.").answer()
 	}
-	detail := fetchFailureDetail(code)
-	return (&CommandError{Kind: KindValidation, Reason: RefusedFetchFailed, Message: detail + ".", Detail: detail}).answer()
+	return fetchFailed(code).answer()
 }
 
 const (

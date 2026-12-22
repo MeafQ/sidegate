@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 )
 
 // TestEveryRefusalNamesItsReason reads the daemon's source: every error body and every refusal is
@@ -96,5 +97,17 @@ func TestASlotWithNoNameIsRefusedForThat(t *testing.T) {
 	}
 	if _, err := domain.NewIntent(" ", domain.DirectExit(), nil); err != domain.ErrNoName {
 		t.Errorf("a blank name is %v", err)
+	}
+}
+
+// Whatever a read fails with is on the refusal it makes, of a list and of a subscription alike.
+func TestAFailedReadsRefusalCarriesItsCode(t *testing.T) {
+	for _, code := range append(wireEnums(t)["FailureCode"], "http_404") {
+		for of, refused := range map[string]*Answer{"list": fetchRefused(fetch.FailureCode(code), nil), "subscription": checkRefused(fetch.FailureCode(code))} {
+			var body errorBody
+			if err := json.Unmarshal(refused.Body, &body); err != nil || string(body.Failure) != code || body.Reason == RefusedFetchFailed && body.Detail == "" {
+				t.Errorf("a %s that failed with %s is refused as %s", of, code, refused.Body)
+			}
+		}
 	}
 }

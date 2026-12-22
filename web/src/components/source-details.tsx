@@ -142,7 +142,7 @@ function printSource(field: keyof SourceDraft, value: SourceDraft[keyof SourceDr
 
 /** The refusals of a subscription's new URL, fetched and checked before it is stored: each stands under the URL, whatever else
  * the Save changed. */
-const URL_REASONS: ReadonlySet<string> = new Set(["fetchFailed", "reviewExpired", "noUsableServers", "unreadableText", "tooLarge", "subscriptionLimit", "notHttps", "urlMissing", "duplicateUrl"])
+const URL_REASONS: ReadonlySet<string> = new Set(["fetchFailed", "subscriptionEnded", "reviewExpired", "noUsableServers", "unreadableText", "tooLarge", "subscriptionLimit", "notHttps", "urlMissing", "duplicateUrl"])
 
 /** The field a refusal of a Save stands under: a new URL's check under the URL, a reviewed replacement's impact under none. */
 function sourceFieldOf(reason: string, changed: ReadonlySet<keyof SourceDraft>): keyof SourceDraft | undefined {
@@ -262,8 +262,8 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
   /* A new URL whose list would take servers from what uses them: its uses, and Save sends the same reviewed body with the token
    * that confirms it, under a new key. An edit drops the refusal, and its token with it. */
   const impact = form.refusal?.reason === "replacementImpact" ? form.refusal.replacement ?? null : null
-  /* The same URL can be checked again after a failed fetch or an expired review. */
-  const refusalHolds = form.refusal !== null && form.refusal.reason !== "fetchFailed" && form.refusal.reason !== "reviewExpired" && impact === null
+  /* The same URL can be checked again after a failed fetch, an ended subscription or an expired review. */
+  const refusalHolds = form.refusal !== null && !["fetchFailed", "subscriptionEnded", "reviewExpired"].includes(form.refusal.reason) && impact === null
   const canSave = form.dirty && !out && !refusalHolds && url.kind !== "invalid" && draft.userAgent.trim() !== "" && (!pasted || draft.text.trim() !== "")
   /* With no edit since a Save got no answer, Save is that Save's Retry: its key, its bytes and the revision it was sent at. */
   const save = () => {

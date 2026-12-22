@@ -35,6 +35,12 @@
     "serverRefused",
     "unselected"
   ],
+  "EntryFault": [
+    "conditional",
+    "invalid",
+    "ipv6",
+    "private"
+  ],
   "FailureCode": [
     "address_blocked",
     "bad_encoding",
@@ -138,6 +144,7 @@
     "sourcesGone",
     "stale",
     "storageFault",
+    "subscriptionEnded",
     "subscriptionLimit",
     "textMissing",
     "tokenExpired",

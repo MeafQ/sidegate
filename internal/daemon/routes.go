@@ -391,9 +391,6 @@ type RouteRuleInputDTO struct {
 	Exit   ExitDTO       `json:"exit"`
 }
 
-// faultNames is how a refusal names why an entry is none.
-var faultNames = map[rulelist.Fault]string{rulelist.Invalid: "invalid", rulelist.Private: "private", rulelist.IPv6: "ipv6", rulelist.Conditional: "invalid"}
-
 // inlineOf reads a rule's entries as typed into the core's syntax, each once in the order first typed,
 // and the first that is none as its fault.
 func inlineOf(rule int, raw []string) ([]string, *RuleFault) {

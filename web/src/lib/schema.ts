@@ -451,7 +451,7 @@ export const FailureCode = z.enum([
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])
 export type HttpFailure = z.infer<typeof HttpFailure>
-const Failure = z.union([FailureCode, HttpFailure])
+export const Failure = z.union([FailureCode, HttpFailure])
 export type Failure = z.infer<typeof Failure>
 
 /** Why a stored slice stayed frozen on its last snapshot: tag gone from bundle, bucket dropped from profile, or unusable/oversized. */
@@ -655,8 +655,9 @@ export type SourceText = z.infer<typeof SourceText>
 export const ListUrl = z.strictObject({ revision: Count, url: z.string() })
 export type ListUrl = z.infer<typeof ListUrl>
 
-/** Why an entry of a rule's own is none: not a domain or IPv4 range at all, a private range, or IPv6. */
-export const EntryFault = z.enum(["invalid", "private", "ipv6"])
+/** Why an entry of a rule's own, or a line of pasted text, is none: not a domain or IPv4 range at all, a private range, IPv6, or a
+ * sing-box rule's condition, which only a line has. */
+export const EntryFault = z.enum(["invalid", "private", "ipv6", "conditional"])
 export type EntryFault = z.infer<typeof EntryFault>
 
 /** POST /api/match: one destination, and a route's rules as an editor holds them, entries as typed. */

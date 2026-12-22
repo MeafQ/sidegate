@@ -3,10 +3,11 @@ import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { z } from "zod"
 import {
-  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, CloseFlowsView, CountrySource, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_LISTENERS, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, FailureCode, GroupInput, GroupPreview, GroupView, ProbeResult, RecordingView, ReplacedEvent, ResourcesView, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
+  AnalyticsReport, BuiltInExitView, CatalogView, ChangeEvent, CheckFailure, CloseFlowsView, CountrySource, GatewayInput, GatewayView, HOLD_SECONDS, ListInspection, ListText, ListUrl, MatchInput, MatchResponse, MatchSourceInput, MatchSourceView, MAX_INLINE_BYTES, MAX_INLINE_ENTRIES, MAX_LISTENERS, MAX_NAME_LENGTH, MAX_REFS, MAX_RULES, MAX_TOTAL_ENTRIES, Settings, DiagnosticCode, DownReason, EntryFault, FailureCode, GroupInput, GroupPreview, GroupView, ProbeResult, RecordingView, ReplacedEvent, ResourcesView, RouteInput, RouteView, RuntimePhase, ServerPage, Session, SettingsView, SignalKind, SliceFailureCode, UDPState,
   SlotEdit, SlotHold, SlotInput, SlotUnifi, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, StorageFault, SourceReport, SourceText, SourceView, SwitchEvent, SwitchReason, UpdatePreferences, UpdateOutcome, UpdateReason, UpdateView, Verdict, View, UniFiClientsView, VpnClients,
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
+import { FAULT_WORDS } from "./lists.ts"
 import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
 
 /* internal/daemon's TestWireSamples writes these from the real view functions, so a Go change without new samples fails
@@ -120,7 +121,7 @@ test("a slot's edit is one arm with exactly its fields, and a timed switch holds
 
 test("every Go enum equals the schema's", () => {
   const enums = read("enums.json") as Record<string, string[]>
-  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, CountrySource, FailureCode, SliceFailureCode, DiagnosticCode, StorageFault, UpdateOutcome, UpdateReason, CheckFailure }
+  const ours: Record<string, { options: readonly string[] }> = { DownReason, SwitchReason, SignalKind, Verdict, RuntimePhase, UDPState, CountrySource, FailureCode, SliceFailureCode, DiagnosticCode, EntryFault, StorageFault, UpdateOutcome, UpdateReason, CheckFailure }
   assert.deepEqual(Object.keys(enums).filter((name) => name !== "RefusalReason").toSorted(), Object.keys(ours).toSorted())
   for (const [name, schema] of Object.entries(ours)) {
     assert.deepEqual([...schema.options].toSorted(), enums[name], `${name} differs between Go and schema.ts`)
@@ -144,7 +145,7 @@ test("the page's caps and their words are Go's", () => {
 
 test("every code Go sends has words of its own, and the page has none for a code Go doesn't send", () => {
   const enums = read("enums.json") as Record<string, string[]>
-  for (const [name, words] of [["FailureCode", FAILURE_WORDS], ["SliceFailureCode", SLICE_FAILURE_WORDS], ["DiagnosticCode", DIAGNOSTIC_WORDS]] as const) {
+  for (const [name, words] of [["FailureCode", FAILURE_WORDS], ["SliceFailureCode", SLICE_FAILURE_WORDS], ["DiagnosticCode", DIAGNOSTIC_WORDS], ["EntryFault", FAULT_WORDS]] as const) {
     assert.deepEqual(Object.keys(words).toSorted(), enums[name], `${name}: the page's words and Go's codes differ`)
     /* A tag a bundle dropped and a list a profile dropped are both Removed beside their own table's name. */
     const distinct = name === "SliceFailureCode" ? Object.keys(words).length - 1 : Object.keys(words).length

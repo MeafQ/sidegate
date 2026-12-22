@@ -240,7 +240,20 @@ func TestAPastedListOverHTTP(t *testing.T) {
 	wantReason(t, "a name in use", put("c2", "api/lists", creates, pastedBody(" STREAMING ", "a.example")), http.StatusUnprocessableEntity, RefusedNameTaken)
 	wantReason(t, "a name too long", put("c2-long", "api/lists", creates, pastedBody(strings.Repeat("a", domain.MaxNameLength+1), "a.example")), http.StatusUnprocessableEntity, RefusedNameTooLong)
 	wantReason(t, "no precondition", put("c3", "api/lists", nil, pastedBody("B", "a.example")), http.StatusPreconditionRequired, RefusedNoRevision)
-	wantReason(t, "an entry that isn't one", put("b1", path, at(1), pastedBody("Streaming", "a.example\n\nnot an entry\n")), http.StatusUnprocessableEntity, RefusedBadEntry)
+	for i, c := range []struct {
+		text  string
+		line  int
+		fault string
+	}{
+		{"a.example\n\nnot an entry\n", 3, "invalid"},
+		{"a.example\n10.0.0.1", 2, "private"},
+		{"{\"rules\": [\n{\"domain\": \"a.example\"},\n{\"domain\": \"b.example\", \"port\": 443}\n]}", 3, "conditional"},
+	} {
+		refused := wantReason(t, "a line that is no entry", put(fmt.Sprintf("b%d", i), path, at(1), pastedBody("Streaming", c.text)), http.StatusUnprocessableEntity, RefusedBadEntry)
+		if refused.Line != c.line || refused.Fault != c.fault || refused.EntryIndex != nil {
+			t.Errorf("%q is refused as %+v, want line %d, %s", c.text, refused, c.line, c.fault)
+		}
+	}
 	wantReason(t, "a change to a feed", put("o1", path, at(1), feedBody("Streaming", "https://lists.example/x")), http.StatusUnprocessableEntity, RefusedOriginFixed)
 	renamed := decodeAs[MatchSourceView](t, put("r1", path, at(1), `{"kind":"manual","name":"streaming"}`))
 	if renamed.Revision != 2 || renamed.Name != "streaming" || renamed.Slices[0].Domains != 1 {
@@ -315,7 +328,7 @@ func TestABundlesTagsLoadWithTheRouteThatNeedsThem(t *testing.T) {
 		t.Errorf("the tag no rule refers to stays: %+v", view.Lists[0].Slices)
 	}
 	refused := wantReason(t, "a tag the bundle lacks", put("r3", "api/routes/home", at(2), routeBody(rule("netflix", "deadtag"))), http.StatusUnprocessableEntity, RefusedMissingTag)
-	if refused.RuleIndex == nil || *refused.RuleIndex != 0 || refused.Ref == nil || refused.Ref.Slice != "deadtag" || refused.Detail != "deadtag" {
+	if refused.RuleIndex == nil || *refused.RuleIndex != 0 || refused.Ref == nil || refused.Ref.Slice != "deadtag" || refused.Detail != "deadtag" || refused.Failure != rulelist.FailMissingTag {
 		t.Errorf("the refusal %+v", refused)
 	}
 	bad := wantReason(t, "an entry that is none", put("r4", "api/routes/home", at(2), routeBody(rule("netflix"),

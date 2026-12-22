@@ -1589,7 +1589,7 @@ var refusalStatus = map[CommandKind]int{
 // answer is the refusal as web/API.md words it. A missing item is a validation refusal
 // with a 404, which is how the page tells it from any other 404.
 func (e *CommandError) answer() *Answer {
-	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message, Detail: e.Detail, UsedBy: e.UsedBy, Confirmation: e.Confirmation}
+	body := errorBody{Kind: string(e.Kind), Reason: e.Reason, Message: e.Message, Detail: e.Detail, Failure: e.Failure, UsedBy: e.UsedBy, Confirmation: e.Confirmation}
 	if e.Kind == KindNotFound || e.Kind == KindPrecondition {
 		body.Kind = string(KindValidation)
 	}

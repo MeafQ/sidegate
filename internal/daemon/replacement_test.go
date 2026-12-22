@@ -155,6 +155,7 @@ type refusalBody struct {
 	Reason       Reason     `json:"reason"`
 	Message      string     `json:"message"`
 	Detail       string     `json:"detail"`
+	Failure      string     `json:"failure"`
 	Confirmation string     `json:"confirmation"`
 	UsedBy       []UsageRef `json:"usedBy"`
 }
@@ -242,32 +243,33 @@ func TestAReplacementURLIsReadOnceAndSavedWithWhatItRead(t *testing.T) {
 // its refreshes stand. The refusal names no part of the URL.
 func TestAReplacementThatDoesNotReadChangesNothing(t *testing.T) {
 	cases := []struct {
-		name   string
-		answer func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh
-		reason Reason
-		detail string
+		name    string
+		answer  func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh
+		reason  Reason
+		failure string
+		detail  string
 	}{
 		{"a typo's host", func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh {
 			return readFails(t, fetch.FailNetwork, at)
-		}, RefusedFetchFailed, "Could not connect"},
+		}, RefusedFetchFailed, "network", "Could not connect"},
 		{"a typo's path", func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh {
 			return readFails(t, fetch.HTTPFailure(404), at)
-		}, RefusedFetchFailed, "HTTP 404"},
+		}, RefusedFetchFailed, "http_404", "HTTP 404"},
 		{"an empty feed", func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh {
 			return readFails(t, fetch.FailNoUsableEntries, at)
-		}, RefusedNoServers, ""},
+		}, RefusedNoServers, "no_usable_entries", ""},
 		{"a document of no servers", func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh {
 			return listing(t, catalogue.Document{}, at, at.Add(time.Hour))
-		}, RefusedNoServers, ""},
+		}, RefusedNoServers, "no_usable_entries", ""},
 		{"an unreadable feed", func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh {
 			return readFails(t, fetch.FailUnknownFormat, at)
-		}, RefusedUnreadable, ""},
+		}, RefusedUnreadable, "unknown_format", ""},
 		{"too many servers", func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh {
 			return readFails(t, fetch.FailTooManyEntries, at)
-		}, RefusedSubscriptionLimit, ""},
+		}, RefusedSubscriptionLimit, "too_many_entries", ""},
 		{"a placeholder of an ended subscription", func(t *testing.T, at time.Time) func(catalogue.Request) catalogue.Refresh {
 			return listing(t, newProvider(t, "1.1.1.1:1"), at, at.Add(-time.Hour))
-		}, RefusedFetchFailed, "Subscription has ended"},
+		}, RefusedSubscriptionEnded, "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -277,8 +279,8 @@ func TestAReplacementThatDoesNotReadChangesNothing(t *testing.T) {
 			before, hosts := acmeNow(t, r), presentAt(r)
 			refused := r.putAcme("k1", remoteInput(t, "Acme", newURL, "", ""))
 			body := refusalOf(t, refused)
-			if refused.status != http.StatusUnprocessableEntity || body.Reason != tc.reason || body.Detail != tc.detail {
-				t.Errorf("answered %d %+v, want 422 %s %q", refused.status, body, tc.reason, tc.detail)
+			if refused.status != http.StatusUnprocessableEntity || body.Reason != tc.reason || body.Failure != tc.failure || body.Detail != tc.detail {
+				t.Errorf("answered %d %+v, want 422 %s %q %q", refused.status, body, tc.reason, tc.failure, tc.detail)
 			}
 			if strings.Contains(refused.body, "secret-token") || strings.Contains(refused.body, "new.example.org") {
 				t.Errorf("the refusal quotes the URL: %s", refused.body)
@@ -481,7 +483,7 @@ func TestAReplacementOfAFailingSourceDependsOnNothingOld(t *testing.T) {
 	start := r.clock
 	p.answers = []func(catalogue.Request) catalogue.Refresh{listing(t, newProvider(t, "1.1.1.1:1"), start, start.Add(-time.Hour))}
 	ex := r.putAcme("expired", remoteInput(t, "Acme", newURL, "", ""))
-	if ex.status != http.StatusUnprocessableEntity || refusalOf(t, ex).Detail != "Subscription has ended" || len(presentAt(r)) != 0 {
+	if ex.status != http.StatusUnprocessableEntity || refusalOf(t, ex).Reason != RefusedSubscriptionEnded || len(presentAt(r)) != 0 {
 		t.Fatalf("an expired placeholder over an empty source: %d %s", ex.status, ex.body)
 	}
 	p.answers = []func(catalogue.Request) catalogue.Refresh{listing(t, newProvider(t, "n1.example.net:443"), start, start.Add(time.Hour))}

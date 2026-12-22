@@ -1,5 +1,5 @@
 import { entryText, refConflict, refKey, refKind, refLabel, refTrouble, sameRef, type RefKind } from "../lib/lists.ts"
-import type { DraftMatch, LeafExit, MatchResponse, MatchSourceView, RouteInput, RouteRuleInput, RuleId, SliceRef } from "../lib/schema.ts"
+import type { DraftMatch, EntryFault, LeafExit, MatchResponse, MatchSourceView, RouteInput, RouteRuleInput, RuleId, SliceRef } from "../lib/schema.ts"
 import { MAX_REFS } from "../lib/schema.ts"
 import { parseEntry } from "../../shared/route-entry.ts"
 
@@ -56,7 +56,7 @@ export type RuleVerdict = {
   readonly refs: ReadonlySet<string>
   readonly inline: ReadonlySet<number>
   readonly unloaded: ReadonlySet<string>
-  readonly faults: ReadonlyMap<number, "invalid" | "private" | "ipv6">
+  readonly faults: ReadonlyMap<number, EntryFault>
 }
 
 /** A match test drawn on the draft's rules: each rule's part, by index, and what Everything else says. */

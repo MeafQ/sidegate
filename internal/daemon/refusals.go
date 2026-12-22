@@ -56,6 +56,7 @@ const (
 	RefusedReplacementImpact Reason = "replacementImpact"
 	RefusedReviewExpired     Reason = "reviewExpired"
 	RefusedSubscriptionLimit Reason = "subscriptionLimit"
+	RefusedSubscriptionEnded Reason = "subscriptionEnded" // The new URL answers as an ended subscription's does.
 
 	// A route and the lists its rules refer to.
 	RefusedBuiltInEmpty       Reason = "builtInEmpty" // An Exit on All servers while no source has one.
@@ -68,7 +69,7 @@ const (
 	RefusedTooManyEntries     Reason = "tooManyEntries"
 	RefusedNoEntries          Reason = "noUsableEntries"
 	RefusedUnsupportedFormat  Reason = "unsupportedFormat"    // Binary rule-set (.mrs/.srs) or unreadable archive.
-	RefusedFetchFailed        Reason = "fetchFailed"          // Synchronous remote rule-list fetch failed; Detail says why.
+	RefusedFetchFailed        Reason = "fetchFailed"          // A read a write needed failed; Failure says why.
 	RefusedBadSelection       Reason = "badSelection"         // A ref to a slice its list can't hold: no such tag, action or cell.
 	RefusedFormatChanged      Reason = "formatChanged"        // The URL holds another kind than the write was made for.
 	RefusedMissingTag         Reason = "missingTag"           // A tag isn't in the bundle; Detail names each.
@@ -79,8 +80,8 @@ const (
 	RefusedBadDestination     Reason = "badDestination"       // A match test of something that is no domain or IPv4 address.
 	RefusedIPv6Destination    Reason = "ipv6Destination"      // A match test of an IPv6 address, which no list holds.
 	RefusedPrivateDestination Reason = "privateDestination"   // A match test of a private IPv4 address, which no list holds.
-	// A pasted line, or a rule's entry, that is no entry. A line's detail says which and why; a rule's
-	// entry is named by ruleIndex, entryIndex, entry and fault.
+	// A pasted line, or a rule's entry, that is no entry, fault saying why: a line is named by line, a rule's
+	// entry by ruleIndex, entryIndex and entry.
 	RefusedBadEntry Reason = "badRuleEntry"
 
 	// Room.
@@ -159,6 +160,8 @@ type CommandError struct {
 	Message  string
 	Revision uint64
 	Detail   string
+	// Failure is the code of the failed read the refusal is of.
+	Failure fetch.FailureCode
 	// ExistingSource is the feed that already reads a URL, on a duplicateUrl refusal.
 	ExistingSource *ExistingSource
 	// UsedBy is what holds the thing an inUse refusal wouldn't delete.
@@ -177,13 +180,15 @@ type RuleFault struct {
 	Entry *EntryFault
 }
 
-// EntryFault is a rule's entry, as typed and by its index from 0, and why it is none: "invalid",
-// "private" or "ipv6".
+// EntryFault is a rule's entry, as typed and by its index from 0, and why it is none, as faultNames has it.
 type EntryFault struct {
 	Index int
 	Entry string
 	Fault string
 }
+
+// faultNames is schema.ts's EntryFault: why a pasted line or a rule's entry is none.
+var faultNames = map[rulelist.Fault]string{rulelist.Invalid: "invalid", rulelist.Private: "private", rulelist.IPv6: "ipv6", rulelist.Conditional: "conditional"}
 
 // ExistingSource names a feed a refusal points at.
 type ExistingSource struct {
@@ -223,7 +228,9 @@ type errorBody struct {
 	RuleIndex        *int                 `json:"ruleIndex,omitempty"`
 	EntryIndex       *int                 `json:"entryIndex,omitempty"`
 	Entry            *string              `json:"entry,omitempty"`
+	Line             int                  `json:"line,omitempty"` // Of pasted text, from 1.
 	Fault            string               `json:"fault,omitempty"`
+	Failure          fetch.FailureCode    `json:"failure,omitempty"`
 	Ref              *SliceRefDTO         `json:"ref,omitempty"`
 }
 
@@ -262,7 +269,8 @@ func entriesRefused(err error) *Answer {
 	var line rulelist.LineError
 	switch {
 	case errors.As(err, &line):
-		return answerOf(http.StatusUnprocessableEntity, errorBody{Kind: string(KindValidation), Reason: RefusedBadEntry, Message: sentence(err), Detail: line.Error()})
+		return answerOf(http.StatusUnprocessableEntity, errorBody{Kind: string(KindValidation), Reason: RefusedBadEntry, Message: sentence(err), Detail: line.Error(),
+			Line: line.Line, Fault: faultNames[line.Fault]})
 	case errors.Is(err, rulelist.ErrTooLarge):
 		return invalid(RefusedTooLarge, sentence(err))
 	case errors.Is(err, rulelist.ErrTooManyEntries):
@@ -282,33 +290,46 @@ func fetchRefused(code fetch.FailureCode, missing []string) *Answer {
 }
 
 func fetchRefusal(code fetch.FailureCode, missing []string) *CommandError {
-	invalid := func(reason Reason, message string) *CommandError {
-		return &CommandError{Kind: KindValidation, Reason: reason, Message: message}
-	}
 	switch code {
 	case fetch.FailTooLarge:
-		return invalid(RefusedTooLarge, "The rule list is too large.")
+		return readRefusal(code, RefusedTooLarge, "The rule list is too large.")
 	case fetch.FailTooManyEntries:
-		return invalid(RefusedTooManyEntries, "The rule list has too many entries.")
+		return readRefusal(code, RefusedTooManyEntries, "The rule list has too many entries.")
 	case fetch.FailNoUsableEntries:
-		return invalid(RefusedNoEntries, "No domains or IPv4 addresses were found.")
+		return readRefusal(code, RefusedNoEntries, "No domains or IPv4 addresses were found.")
 	case fetch.FailUnknownFormat:
-		return invalid(RefusedUnsupportedFormat, "That file isn't a rule list the gateway can read.")
+		return readRefusal(code, RefusedUnsupportedFormat, "That file isn't a rule list the gateway can read.")
 	case fetch.FailMalformed:
-		return invalid(RefusedUnsupportedFormat, "That routing profile is written wrong.")
+		return readRefusal(code, RefusedUnsupportedFormat, "That routing profile is written wrong.")
 	case rulelist.FailFormatChanged:
-		return invalid(RefusedFormatChanged, "That URL holds something else now. Inspect it again.")
+		return readRefusal(code, RefusedFormatChanged, "That URL holds something else now. Inspect it again.")
 	case rulelist.FailMissingTag:
-		return &CommandError{Kind: KindValidation, Reason: RefusedMissingTag, Message: "Some tags aren't in the bundle.", Detail: strings.Join(missing, ", ")}
+		refusal := readRefusal(code, RefusedMissingTag, "Some tags aren't in the bundle.")
+		refusal.Detail = strings.Join(missing, ", ")
+		return refusal
 	case rulelist.FailBudgetExceeded:
-		return invalid(RefusedBudgetExceeded, "The routes together would match more than the gateway has room for.")
+		return readRefusal(code, RefusedBudgetExceeded, "The routes together would match more than the gateway has room for.")
 	case rulelist.FailDeeplinkNotSupported:
-		return invalid(RefusedDeeplink, sentence(rulelist.ErrDeeplinkNotSupported))
+		return readRefusal(code, RefusedDeeplink, sentence(rulelist.ErrDeeplinkNotSupported))
 	case rulelist.FailStorage:
-		return &CommandError{Kind: KindUnavailable, Reason: RefusedStorage, Message: "The gateway's storage didn't take the download."}
+		refusal := readRefusal(code, RefusedStorage, "The gateway's storage didn't take the download.")
+		refusal.Kind = KindUnavailable
+		return refusal
 	}
+	return fetchFailed(code)
+}
+
+// readRefusal refuses a write, or an inspection, whose read of a URL failed with code.
+func readRefusal(code fetch.FailureCode, reason Reason, message string) *CommandError {
+	return &CommandError{Kind: KindValidation, Reason: reason, Message: message, Failure: code}
+}
+
+// fetchFailed is the refusal for a code with no reason of its own.
+func fetchFailed(code fetch.FailureCode) *CommandError {
 	detail := fetchFailureDetail(code)
-	return &CommandError{Kind: KindValidation, Reason: RefusedFetchFailed, Message: detail + ".", Detail: detail}
+	refusal := readRefusal(code, RefusedFetchFailed, detail+".")
+	refusal.Detail = detail
+	return refusal
 }
 
 func deeplinkRefused() *Answer {

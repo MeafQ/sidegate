@@ -477,10 +477,12 @@ function readEntries(text) {
     if (line.startsWith("#") || line.startsWith("//")) continue
     const entry = line.replace(/[ \t]#.*$/, "").trim().toLowerCase()
     if (entry === "") continue
-    const bad = (why) => ({ refusal: { status: 422, kind: "validation", reason: "badRuleEntry", message: `${why} on line ${i + 1}.`, detail: `${why} on line ${i + 1}` } })
     const read = parseEntry(entry)
     if (read.fault === "ipv6") skipped++
-    else if (read.fault) return bad(read.fault === "private" ? "Private IP range" : "Invalid entry")
+    else if (read.fault) {
+      const why = `${read.fault === "private" ? "Private IP range" : "Invalid entry"} on line ${i + 1}`
+      return { refusal: { status: 422, kind: "validation", reason: "badRuleEntry", message: `${why}.`, detail: why, line: i + 1, fault: read.fault } }
+    }
     else if (read.kind === "domain") domains.add(read.at)
     else ips.add(read.at)
   }
@@ -897,7 +899,7 @@ const FETCH_DETAIL = { timeout: "Request timed out", network: "Could not connect
   too_many_redirects: "Too many redirects", bad_encoding: "Unsupported content encoding", invalid_location: "Must start with https://" }
 /** As Go's fetchRefusal: a read a write needed that failed, by why, never quoting the URL. `missing` names the tags a bundle lacked. */
 const fetchRefusal = (code, missing = []) => {
-  const invalid = (reason, message, rest = {}) => ({ status: 422, kind: "validation", reason, message, ...rest })
+  const invalid = (reason, message, rest = {}) => ({ status: 422, kind: "validation", reason, message, failure: code, ...rest })
   switch (code) {
     case "too_large": return invalid("tooLarge", "The rule list is too large.")
     case "too_many_entries": return invalid("tooManyEntries", "The rule list has too many entries.")
@@ -906,7 +908,7 @@ const fetchRefusal = (code, missing = []) => {
     case "format_changed": return invalid("formatChanged", "That URL holds something else now. Inspect it again.")
     case "missing_tag": return invalid("missingTag", "Some tags aren't in the bundle.", missing.length > 0 ? { detail: missing.join(", ") } : {})
     case "budget_exceeded": return invalid("budgetExceeded", "The routes together would match more than the gateway has room for.")
-    case "deeplink_not_supported": return DEEPLINK
+    case "deeplink_not_supported": return { ...DEEPLINK, failure: code }
   }
   const detail = code.startsWith("http_") ? `HTTP ${code.slice(5)}` : FETCH_DETAIL[code] ?? "Fetch failed"
   return invalid("fetchFailed", `${detail}.`, { detail })
@@ -1849,10 +1851,11 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       res.writeHead(code, { "Content-Type": "application/json", ...headers })
       res.end(JSON.stringify(data))
     }
-    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName, usedBy, ruleIndex, entryIndex, entry, fault, ref }) =>
+    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName, usedBy, ruleIndex, entryIndex, entry, line, fault, failure, ref }) =>
       revision === undefined ? json(status, {
         kind, reason, message, ...(detail && { detail }), ...(existingSourceId && { existingSourceId, existingName }), ...(usedBy?.length && { usedBy }),
-        ...(ruleIndex !== undefined && { ruleIndex }), ...(entryIndex !== undefined && { entryIndex, entry, fault }), ...(ref && { ref }),
+        ...(ruleIndex !== undefined && { ruleIndex }), ...(entryIndex !== undefined && { entryIndex, entry }), ...(line && { line }), ...(fault && { fault }), ...(failure && { failure }),
+        ...(ref && { ref }),
       }) : json(status, { kind, reason, message, revision }, { ETag: `"${revision}"` })
 
     if (!url.pathname.startsWith(base)) { res.writeHead(404); return res.end() }
