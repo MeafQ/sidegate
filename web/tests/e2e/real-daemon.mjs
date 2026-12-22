@@ -14,7 +14,11 @@ export async function startRealDaemon({ port, dist, base, lans }) {
   const dir = mkdtempSync(path.join(process.platform === "win32" ? os.tmpdir() : "/tmp", "sg-rd-"))
   const binary = path.join(dir, "daemon.test")
   const built = spawnSync("go", ["test", "-c", "-o", binary, "./internal/daemon"], { cwd: REPO, stdio: "inherit" })
-  if (built.status !== 0) throw new Error("the daemon's test binary didn't build")
+  const failed = (why) => {
+    rmSync(dir, { recursive: true, force: true })
+    return new Error(why)
+  }
+  if (built.status !== 0) throw failed("the daemon's test binary didn't build")
   const env = { ...process.env, TMPDIR: dir, PAGE_DAEMON_PORT: String(port), PAGE_DAEMON_DIST: dist, PAGE_DAEMON_BASE: base }
   if (lans) env.PAGE_DAEMON_LANS = JSON.stringify(lans)
   const child = spawn(binary, ["-test.run", "^TestPageDaemon$", "-test.timeout", "0"], {
@@ -23,7 +27,7 @@ export async function startRealDaemon({ port, dist, base, lans }) {
   })
   await new Promise((resolve, reject) => {
     child.stdout.on("data", (chunk) => { if (String(chunk).includes("page daemon listening")) resolve() })
-    child.on("exit", (code) => reject(new Error(`the daemon's test binary exited with ${code}`)))
+    child.on("exit", (code) => reject(failed(`the daemon's test binary exited with ${code}`)))
   })
 
   const control = (name, { query = {}, body } = {}) => {

@@ -40,8 +40,10 @@ before(async () => {
   writeFileSync(path.join(dist, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>")
   writeFileSync(path.join(dist, "assets", "a.js"), "export {}")
   writeFileSync(path.join(dist, "assets", "a.js.gz"), gzipSync("export {}"))
-  const started = await Promise.all([startFakeDaemon({ port: FIRST_PORT, dist, base: BASE }), startRealDaemon({ port: FIRST_PORT + 1, dist, base: BASE, lans: LANS })])
-  daemons = { fake: started[0], real: started[1] }
+  const [fake, real] = await Promise.allSettled([startFakeDaemon({ port: FIRST_PORT, dist, base: BASE }), startRealDaemon({ port: FIRST_PORT + 1, dist, base: BASE, lans: LANS })])
+  /* One that started beside one that didn't is closed with the rest. */
+  daemons = { ...(fake.value && { fake: fake.value }), ...(real.value && { real: real.value }) }
+  for (const start of [fake, real]) if (start.status === "rejected") throw start.reason
 })
 
 after(async () => {

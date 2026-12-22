@@ -53,7 +53,8 @@ export function startFakeDaemon({ port = 0, dist, base }) {
     await core.handle(req, res, body)
   })
 
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    http_.once("error", reject)
     http_.listen(port, "127.0.0.1", () => resolve({
       ...core,
       dist,
