@@ -7,7 +7,7 @@ import type { Exitable } from "@/components/nav"
 import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
 import { EditServer } from "@/components/pasted-servers"
 import { RowGap, rowCountOf, useRowFocus, useRowWindow, type RowPlace } from "@/components/row-window"
-import { FILTER_SEARCH, SearchField, searchMatcher } from "@/components/search-field"
+import { COUNT_SEARCH, FILTER_SEARCH, SearchField, searchMatcher } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
 import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, tallied, type Column, type Names } from "@/components/server-table"
 import { SkippedCount, type SkippedFix } from "@/components/source-heading"
@@ -308,7 +308,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     </HeadingRow>
   )
   const counts = list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : tp("count.serverShownOf", pool.length, { shown: shown.length })
-  const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={FILTER_SEARCH} />
+  const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={filters ? FILTER_SEARCH : COUNT_SEARCH} />
   return (
     <>
       {filters ? (

@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { gatewayRow, groupView, server, slotView, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, among, BASE, boxOf, daemon, deleteRefusedOverAnOldRead, dimmed, discardOf, draftGroup, holdWrites, nav,
+  servePage, addMenu, among, BASE, boxOf, daemon, deleteRefusedOverAnOldRead, dimmed, discardOf, draftGroup, holdWrites, linesOf, nav,
   open, openFilter, openHolding, OUTSIDE, readsAnswered, requests, rowOf, rule, saveBar, saveButton, seedGroups, showOthers,
   staleDeleteAsksAgain, STORED_GROUP, tableNow, tableOf, textChip, toast, until,
 } from "./page-harness.mjs"
@@ -322,6 +322,7 @@ describe("a group's page", () => {
           await page.setViewportSize({ width, height: 900 })
           await rowOf(page, "Amsterdam").waitFor()
           const name = await nameWidth()
+          const filterAt = await page.getByRole("button", { name: "Filter", exact: true }).boundingBox()
           for (const [column, option] of columns[width]) {
             const at = `${column} on ${tab} at ${width} px`
             await openFilter(page, column)
@@ -333,6 +334,7 @@ describe("a group's page", () => {
             assert.equal(await chips().evaluate((el) => el.scrollLeft), 0, `nothing scrolled: ${at}`)
             assert.ok(chip.x >= line.x - 0.5 && chip.x + chip.width <= line.x + line.width + 0.5, `the chip shows whole: ${at}, ${chip.x}-${chip.x + chip.width} in ${line.x}-${line.x + line.width}`)
             assert.ok(filter.x >= 0 && filter.x + filter.width <= chip.x && Math.abs(filter.y - chip.y) < 1, `Filter starts the chip's row: ${at}`)
+            assert.deepEqual(filter, filterAt, `Filter where it stood with no chip: ${at}`)
             for (const end of ends) {
               const box = await end.boundingBox()
               assert.ok(box.x >= 0 && box.x + box.width <= width, `${await end.innerText()} in reach: ${at}`)
@@ -1217,7 +1219,7 @@ describe("a group's page", () => {
     })
   }
 
-  test("17. with four filters, wide wraps chips flush-left under Search with Filter and the count sharing their rows, and narrow pins the count beside Search", async () => {
+  test("17. with four filters, chips wrap flush-left under Search with Filter and the count sharing their rows, and a phone pins the count beside Search", async () => {
     daemon.addAcme()
     const among = (values) => ({ not: false, values })
     const members = { sources: among([]), countries: among(["DE"]), protocols: among(["vless"]), include: "asdsad", exclude: "", box: "ticked" }
@@ -1231,22 +1233,50 @@ describe("a group's page", () => {
       const chips = page.locator('[aria-label="Filters"] > [aria-label$=" filter"]')
       const mid = (b) => b.y + b.height / 2
 
-      /* Wide (960 px): Search, Filter, and the first chip share row 1; wrapped chips align flush-left with Search and share row 2 with the count. */
-      const [ws, wf, wc, wChips] = await Promise.all([search.boundingBox(), filter.boundingBox(), count.boundingBox(), chips.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }))])
-      assert.equal(wChips.length, 4)
-      assert.ok(Math.abs(ws.y - wf.y) < 1 && Math.abs(wf.y - wChips[0].y) < 1, "wide: Search, Filter and chip 1 share row 1")
-      const wrapped = wChips.filter((c) => c.y > ws.y + ws.height / 2)
-      assert.ok(wrapped.length > 0, "wide: later chips wrap onto row 2")
-      assert.ok(Math.abs(wrapped[0].x - ws.x) < 1, `wide: wrapped chip starts flush-left under Search (${wrapped[0].x} vs ${ws.x})`)
-      assert.ok(Math.abs(mid(wc) - mid(wrapped[wrapped.length - 1])) < 2, "wide: count shares the last chip row")
+      /* Search, Filter, and the first chip share row 1; wrapped chips align flush-left with Search and share the last row with the count. */
+      for (const width of [960, 768]) {
+        await page.setViewportSize({ width, height: 800 })
+        const [ws, wf, wc, wChips] = await Promise.all([search.boundingBox(), filter.boundingBox(), count.boundingBox(), chips.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }))])
+        assert.equal(wChips.length, 4)
+        assert.ok(Math.abs(ws.y - wf.y) < 1 && Math.abs(wf.y - wChips[0].y) < 1, `${width}px: Search, Filter and chip 1 share row 1`)
+        const wrapped = wChips.filter((c) => c.y > ws.y + ws.height / 2)
+        assert.ok(wrapped.length > 0, `${width}px: later chips wrap onto row 2`)
+        assert.ok(Math.abs(wrapped[0].x - ws.x) < 1, `${width}px: wrapped chip starts flush-left under Search (${wrapped[0].x} vs ${ws.x})`)
+        assert.ok(Math.abs(mid(wc) - mid(wrapped[wrapped.length - 1])) < 2, `${width}px: count shares the last chip row`)
+      }
 
-      /* Narrow (520 and 390 px): Search and count share row 1, Filter starts row 2 beside chip 1 with an 8px gap below Search. */
-      for (const width of [520, 390]) {
+      /* A phone (470 and 390 px): Search and count share row 1, Filter starts row 2 beside chip 1 with an 8px gap below Search. */
+      for (const width of [470, 390]) {
         await page.setViewportSize({ width, height: 800 })
         const [ns, nf, nc, nChips] = await Promise.all([search.boundingBox(), filter.boundingBox(), count.boundingBox(), chips.evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }))])
-        assert.ok(Math.abs(mid(nc) - mid(ns)) < 2 && nc.x > ns.x + ns.width, `narrow ${width}px: count shares row 1 beside Search`)
-        assert.ok(Math.abs(nf.y - (ns.y + ns.height) - 8) < 1.5, `narrow ${width}px: 8px gap between row 1 and Filter (${nf.y - (ns.y + ns.height)})`)
-        assert.ok(Math.abs(nf.y - nChips[0].y) < 1 && nChips[0].x > nf.x + nf.width, `narrow ${width}px: Filter shares row 2 with chip 1`)
+        assert.ok(Math.abs(mid(nc) - mid(ns)) < 2 && nc.x > ns.x + ns.width, `${width}px: count shares row 1 beside Search`)
+        assert.ok(Math.abs(nf.y - (ns.y + ns.height) - 8) < 1.5, `${width}px: 8px gap between row 1 and Filter (${nf.y - (ns.y + ns.height)})`)
+        assert.ok(Math.abs(nf.y - nChips[0].y) < 1 && nChips[0].x > nf.x + nf.width, `${width}px: Filter shares row 2 with chip 1`)
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. Save as group ends its line at the right edge, 8px after the count, and drops alone where both don't fit", async () => {
+    daemon.addAcme()
+    const { page, close } = await open("servers?country=DE", { width: 1024 })
+    try {
+      const bar = page.locator("[data-slot=filter-controls]")
+      const [count, save] = [bar.getByRole("status"), saveAs(page)]
+      const parts = { Search: bar.locator("[data-slot=input-group]"), Filter: bar.locator("[data-filter-add]"), Germany: page.getByRole("group", { name: "Country filter" }), count, save }
+      await save.waitFor()
+      for (const [width, lines] of [
+        [1024, ["Search · Filter · Germany · count · save"]],
+        [850, ["Search · Filter · Germany · count", "save"]],
+        [430, ["Search · count", "Filter · Germany · save"]],
+      ]) {
+        await page.setViewportSize({ width, height: 800 })
+        assert.deepEqual(await linesOf(parts), lines, `${width} px`)
+        const [line, words, button] = [await bar.boundingBox(), await count.boundingBox(), await save.boundingBox()]
+        const edge = line.x + line.width
+        assert.ok(Math.abs(button.x + button.width - edge) < 1, `${width} px: Save as group at the right edge`)
+        assert.ok(Math.abs(words.x + words.width - (width === 1024 ? button.x - 8 : edge)) < 1, `${width} px: the count's words end before it, or at the edge of a line without it`)
       }
     } finally {
       await close()

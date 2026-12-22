@@ -14,7 +14,7 @@ import { FilterLine, anySet, type FieldValue, type Pattern } from "@/components/
 import { GroupDetails, NEW_GROUP, NewGroupDetails, NO_MEMBERS, type GroupShown } from "@/components/group-form"
 import { useExitables, type Exitable } from "@/components/nav"
 import { EmptyState, HEADING_STACK, Loaded, Toolbar, type Read } from "@/components/page"
-import { FILTER_SEARCH, SearchField } from "@/components/search-field"
+import { COUNT_SEARCH, FILTER_SEARCH, SearchField } from "@/components/search-field"
 import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
 import { NotFound } from "@/components/no-page"
@@ -88,7 +88,8 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
     const why = matches !== 0 && anySet(fields.filter((f) => f.key === "status")) ? t("servers.statusNotSaved") : null
     return (
       <span className="flex items-center gap-2">
-        {why !== null && <span id={whyId} className="text-muted-foreground">{why}</span>}
+        {/* Nearer the button it is about than the count before it. */}
+        {why !== null && <span id={whyId} className="text-muted-foreground pl-2">{why}</span>}
         <BusyButton variant="default" busy={newGroup.creating} disabled={!named.current || matches === 0} aria-describedby={why !== null ? whyId : undefined} onClick={() => newGroup.create(view.groups, rule)}>{t("servers.saveAsGroup")}</BusyButton>
       </span>
     )
@@ -148,7 +149,7 @@ const columnsOf = (tab: Tab) => COLUMNS.filter((col) => col.has?.({ ofSource: ta
 function ServersWaiting({ tab }: { tab: Tab }) {
   const columns = columnsOf(tab)
   const filtered = tab !== "source"
-  const search = <SearchField disabled value="" onValueChange={() => {}} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={FILTER_SEARCH} />
+  const search = <SearchField disabled value="" onValueChange={() => {}} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={filtered ? FILTER_SEARCH : COUNT_SEARCH} />
   const frame = (
     <>
       {filtered ? <FilterLine search={search} fields={[]} /> : <Toolbar>{search}</Toolbar>}

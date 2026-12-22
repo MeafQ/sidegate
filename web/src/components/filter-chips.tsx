@@ -306,17 +306,17 @@ function cleared({ field, side }: Chip) {
   else field.onChange({ ...field.value, [side as Side]: "" })
 }
 
-/** What ends a chip line, at its right: what acts on the filters, as Save as group, then how many servers they hold or show,
- * which keeps its place there. Wrapped on wide, they stay together at the right; on narrow, the count pins beside Search on
- * row 1 so it never takes a row of its own, while any action stays after the chips. A screen reader hears the count change. */
+/** What ends a chip line, at its right: how many servers the filters hold or show, then what acts on them, as Save as group. The
+ * count takes the line's spare room, so the action stands right after it and drops alone, still at the right, where both don't
+ * fit. On a phone the count stands beside Search, and the action after the chips. A screen reader hears the count change. */
 export function LineEnd({ count, children }: { count: ReactNode; children?: ReactNode }) {
   const hasAction = children !== null && children !== undefined && children !== false
   if (count === null && !hasAction) return null
   return (
-    <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 @max-row/main:contents">
-      {hasAction && <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 @max-row/main:ml-auto">{children}</div>}
-      {count !== null && <Quiet role="status" className="shrink-0 tabular-nums @max-row/main:-order-2 @max-row/main:-mb-2">{count}</Quiet>}
-    </div>
+    <>
+      {count !== null && <Quiet role="status" className="shrink-0 grow text-right tabular-nums @max-[30rem]/main:-order-2 @max-[30rem]/main:-mb-2 @max-[30rem]/main:grow-0">{count}</Quiet>}
+      {hasAction && <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">{children}</div>}
+    </>
   )
 }
 
@@ -360,11 +360,11 @@ export function FilterToolbar({ add, chips, filterRef, disabled, before, childre
   )
 }
 
-/** A toolbar's optional Search, Filter button, active filter chips, and `LineEnd` in one flat wrapping flow. On wide (`@row/main`),
- * chips flow beside Search and wrap flush-left beneath it with no stranded Filter button or wasted column; on narrow
- * (`@max-row/main`), Search and the count share row 1 and Filter with its chips wrap below. A chip stays while its editor is
- * open, and a chip wider than the screen is cut before its ×, so every × stays in reach. `filterRef` is Filter's button, which
- * takes the keys when what held them goes. */
+/** A toolbar's optional Search, Filter button, active filter chips, and `LineEnd` in one flat wrapping flow. Chips flow beside
+ * Search and wrap flush-left beneath it with no stranded Filter button or wasted column; on a phone (`@max-[30rem]/main`), Search
+ * and the count share row 1 and Filter with its chips wrap below. A chip stays while its editor is open, and a chip wider than the
+ * screen is cut before its ×, so every × stays in reach. `filterRef` is Filter's button, which takes the keys when what held them
+ * goes. */
 export function FilterLine({ search, fields, end, filterRef, initial }: {
   search?: ReactNode; fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement>; initial?: string
 }) {
@@ -388,11 +388,11 @@ export function FilterLine({ search, fields, end, filterRef, initial }: {
   })
   return (
     <FilterToolbar filterRef={filterRef} disabled={held(fields)} chips={controls}
-      className="@max-row/main:[&_[data-slot=input-group]]:-order-3 @max-row/main:[&_[data-slot=input-group]]:-mb-2"
+      className="@max-[30rem]/main:[&_[data-slot=input-group]]:-order-3 @max-[30rem]/main:[&_[data-slot=input-group]]:-mb-2"
       add={fields.length ? (trigger) => <EditorPopover label={t("filter.title")} fields={fields} initial={initial}>{trigger}</EditorPopover> : undefined}
       before={search && <>
         {search}
-        <span aria-hidden className="hidden @max-row/main:-order-1 @max-row/main:block @max-row/main:h-0 @max-row/main:basis-full" />
+        <span aria-hidden className="hidden @max-[30rem]/main:-order-1 @max-[30rem]/main:block @max-[30rem]/main:h-0 @max-[30rem]/main:basis-full" />
       </>}>
       {end}
     </FilterToolbar>

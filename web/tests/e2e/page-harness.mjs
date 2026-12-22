@@ -286,6 +286,19 @@ export function seedTroubled(at = Date.now()) {
 
 export const headingOf = (page) => page.locator("[data-slot=source-heading]")
 
+/** Named parts as the lines they stand on, top to bottom, each line's in order: ["Search · Filter", "Save"]. */
+export async function linesOf(parts) {
+  const boxes = await Promise.all(Object.entries(parts).map(async ([name, part]) => ({ name, ...await part.boundingBox() })))
+  const lines = []
+  for (const box of boxes.toSorted((a, b) => a.y - b.y)) {
+    const middle = box.y + box.height / 2
+    const line = lines.find(([first]) => middle > first.y && middle < first.y + first.height)
+    if (line) line.push(box)
+    else lines.push([box])
+  }
+  return lines.map((line) => line.toSorted((a, b) => a.x - b.x).map((box) => box.name).join(" · "))
+}
+
 /** The words an element shows, in order: no screen reader's words, nothing hidden at this width. */
 export const shownWords = (locator) => locator.evaluate((el) => {
   /* An inline run's dot is drawn before its item, and shown where the run's sideways clip leaves it: between two items on a line. */

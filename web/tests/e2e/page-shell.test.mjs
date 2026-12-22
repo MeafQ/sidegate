@@ -98,7 +98,7 @@ test("a popover says its name, a menu its current choice, a list what a search l
     await shut()
 
     await page.goto(daemon.url + "servers")
-    const [filter, search, count] = [button("Filter"), page.getByRole("textbox", { name: "Search servers" }), page.locator("[data-slot=filter-controls] > div > [role=status]")]
+    const [filter, search, count] = [button("Filter"), page.getByRole("textbox", { name: "Search servers" }), page.locator("[data-slot=filter-controls] > [role=status]")]
     const all = Number.parseInt(await count.innerText())
     await search.fill("frankfurt")
     await until(async () => new RegExp(`^\\d of ${all} servers$`).test(await count.innerText()), "what the search leaves")
