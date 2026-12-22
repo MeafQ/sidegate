@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -124,6 +125,72 @@ func TestDirectIPRulesPassTheWANGuard(t *testing.T) {
 		if at := slices.Index(run, mark); (at >= 0) != c.want || c.want && at != len(run)-1 {
 			t.Errorf("%s: mark at %d of %q", c.name, at, run)
 		}
+	}
+}
+
+// A ping goes to the guard, which answers it, only where the guard reads back. Anywhere else the DROP takes it.
+func TestPingsReachOnlyAGuardThatStands(t *testing.T) {
+	k := &kernel{}
+	want := guardedWant(t)
+	bare := k.render(want).chains[manglePrerouting]
+	if slices.ContainsFunc(bare, func(line string) bool { return strings.Contains(line, "icmp") }) {
+		t.Fatalf("pings pass the chain with no guard read back: %q", bare)
+	}
+	for i := range want.slots {
+		want.slots[i].guarded = true
+	}
+	spec := k.render(want)
+	set := " -m set --match-set " + ipSetName(want.slots[0].ipMatcher) + " dst"
+	for _, from := range []string{" -i br20", " -s 192.168.21.0/25 -i br21", " -s 192.168.21.200/32 -i br21"} {
+		chain, pre := spec.chains[manglePrerouting], "-A sidegate-prerouting"+from
+		ping, drop := slices.Index(chain, pre+" -p icmp -m icmp --icmp-type 8"+set+" -j RETURN"), slices.Index(chain, pre+set+" -j DROP")
+		if ping < 0 || drop < ping {
+			t.Errorf("%s: a ping passes at %d and the rest is dropped at %d of %q", from, ping, drop, chain)
+		}
+	}
+	if n := strings.Count(strings.Join(spec.chains[manglePrerouting], "\n"), "icmp-type"); n != 3 {
+		t.Errorf("%d lines pass pings, want one for each source with a set", n)
+	}
+	// The Networks stand on their own runs, whichever way their pings go.
+	for _, have := range []kernelObs{observed(spec), observed(k.render(guardedWant(t)))} {
+		for key, p := range spec.bridges {
+			if !smartRunsInPlace(key.bridge, false, p.runs, have) {
+				t.Errorf("%s isn't up", key.slot)
+			}
+		}
+	}
+
+	in := domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br21", Allow: "192.168.21.0/25,192.168.21.200/32"}
+	have := observed(spec).wan[0]
+	if !have.holds("br20", domain.Ingress{}) || !have.holds("br21", in) || have.holds("br22", domain.Ingress{}) {
+		t.Errorf("a whole guard holds what %q don't say", have.rules)
+	}
+	for name, broken := range map[string]wanGuard{
+		"a client's rule gone": {rules: have.rules[:2], routes: have.routes},
+		"nothing refuses":      {rules: have.rules, routes: []string{"throw 10.0.0.0/8"}},
+		"unread":               {rules: have.rules, routes: have.routes, err: errors.New("no dump")},
+	} {
+		if broken.holds("br21", in) {
+			t.Errorf("%s: the guard is said to hold", name)
+		}
+	}
+	if !(wanGuard{rules: have.rules, routes: []string{fallbackRoute}}).holds("br21", in) {
+		t.Error("the route behind a downed sink doesn't count")
+	}
+}
+
+// Only a default that isn't Direct has a guard, so a blocked address under a Direct one drops its pings.
+func TestADirectNetworkDropsPings(t *testing.T) {
+	w, plan, _ := blockOnlyWorker(t, nil)
+	want := plan.kernel(func(SlotTarget) bool { return false }, false)
+	have := kernelObs{wan: [2]wanGuard{{rules: []string{wanGuardRule("br20", "192.168.20.2")}, routes: []string{fallbackRoute}}}}
+	if w.dnsShape(want, have, false).slots[0].guarded {
+		t.Error("a Direct Network's pings pass its chain")
+	}
+	want.slots[0].nonDirect = true
+	w.dns.ips[want.slots[0].Slot] = w.dns.bound[smartBridgeKey{want.slots[0].Slot, "br20"}].ipMatcher
+	if !w.dnsShape(want, have, false).slots[0].guarded {
+		t.Error("a guarded Network's pings are dropped")
 	}
 }
 

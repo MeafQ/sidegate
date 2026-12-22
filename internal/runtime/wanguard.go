@@ -65,6 +65,12 @@ type wanGuard struct {
 
 func (g wanGuard) empty() bool { return len(g.rules) == 0 && len(g.routes) == 0 && !g.sink }
 
+// holds says the guard, as read back, refuses what in's clients on bridge send to the WAN.
+func (g wanGuard) holds(bridge string, in domain.Ingress) bool {
+	return g.err == nil && (slices.Contains(g.routes, sinkRoute) || slices.Contains(g.routes, fallbackRoute)) &&
+		!slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !slices.Contains(g.rules, wanGuardRule(bridge, routePrefix(src))) })
+}
+
 func wanGuardRule(bridge, from string) string {
 	return fmt.Sprintf("%d: from %s fwmark 0/%#x iif %s lookup %d proto %d", wanGuardPref, from, nativeMark, bridge, wanGuardTable, marker)
 }

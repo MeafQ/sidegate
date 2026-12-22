@@ -214,6 +214,37 @@ func (ns smartNet) knock(t *testing.T, source string, dsts ...string) {
 	})
 }
 
+// ping sends one echo request to dst and says what a client hears: "reply", or the ICMP error's type and
+// code, such as "3/1", with who sent it, or "silence".
+func (ns smartNet) ping(t *testing.T, source, dst string) string {
+	t.Helper()
+	var c *net.IPConn
+	ns.enter(t, func() {
+		var err error
+		c, err = net.ListenIP("ip4:icmp", &net.IPAddr{IP: net.ParseIP(source)})
+		labCheck(t, err)
+	})
+	defer c.Close()
+	to := net.ParseIP(dst).To4()
+	_, err := c.WriteTo([]byte{8, 0, 0xf7, 0xff, 0, 0, 0, 0}, &net.IPAddr{IP: to})
+	labCheck(t, err)
+	labCheck(t, c.SetReadDeadline(time.Now().Add(500*time.Millisecond)))
+	buf := make([]byte, 1500)
+	for {
+		n, from, err := c.ReadFrom(buf)
+		switch {
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			return "silence"
+		case err != nil:
+			t.Fatal(err)
+		case n >= 8 && buf[0] == 0 && from.String() == dst:
+			return "reply"
+		case n >= 28 && buf[0] == 3 && slices.Equal(buf[24:28], to):
+			return fmt.Sprintf("%d/%d from %s", buf[0], buf[1], from)
+		}
+	}
+}
+
 func wipe(t *testing.T, tool string, tables ...string) {
 	t.Helper()
 	for _, table := range tables {
@@ -279,6 +310,12 @@ func TestSmartDNSWANGuardLive(t *testing.T) {
 		proxyEcho(t, l.peer, payload, wan4)
 		l.nativeTCP(t, direct, exitClient)
 		l.rejectIPv6(t)
+		if got := l.peer.ping(t, exitClient, wan4); got != "3/1 from 192.168.20.1" {
+			t.Fatalf("%s: a ping to the exit's side heard %s, want the gateway's host unreachable", stage, got)
+		}
+		if got := l.peer.ping(t, exitClient, hole); got != "reply" {
+			t.Fatalf("%s: a ping to the Direct rule's address heard %s", stage, got)
+		}
 		knock()
 		if got := seen(client...); len(got) == 0 || slices.ContainsFunc(got, func(s string) bool { return !strings.Contains(s, "> "+hole+" ") }) {
 			t.Fatalf("%s: the WAN saw %q, want what went to the Direct rule's address alone", stage, got)
@@ -348,12 +385,17 @@ func TestSmartDNSWANGuardLive(t *testing.T) {
 	// Direct with a rule of its own, then with none: nothing is held, and nothing is left for a boot.
 	target.Slot.Allocation.Ingress.Allow = ""
 	target.Selection = domain.Direct()
-	target.Rules = []RuleTarget{{ID: "block", ListDigest: digestOf("cd"), IPs: []string{"11.0.0.12/32"}, Selection: domain.Blocked()}}
+	const blocked = "11.0.0.12"
+	target.Rules = []RuleTarget{{ID: "block", ListDigest: digestOf("cd"), IPs: []string{blocked + "/32"}, Selection: domain.Blocked()}}
 	for i, rules := range [][]RuleTarget{target.Rules, nil} {
 		target.Rules = rules
 		p = smartLabPlan(t, uint64(3+i), target)
 		have := l.applyExit(t, p)
 		l.nativeTCP(t, payload, exitClient)
+		seen()
+		if got := l.peer.ping(t, exitClient, blocked); len(rules) != 0 && (got != "silence" || len(seen(client...)) != 0) {
+			t.Fatalf("a blocked address under Direct answered a ping with %s", got)
+		}
 		if !have.wan[0].empty() || !have.wan[1].empty() || have.chains[manglePrerouting6] != nil || have.chains[manglePostrouting6] != nil {
 			t.Fatalf("a Direct Network is still guarded: %+v", have.wan)
 		}

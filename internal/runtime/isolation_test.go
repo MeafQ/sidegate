@@ -30,7 +30,7 @@ func (r *passRig) besideNetwork(generation uint64) *Plan {
 	want := plan.kernel(func(SlotTarget) bool { return false }, true)
 	for i := range want.slots {
 		if want.slots[i].Allocation.IsSmartDNS() {
-			want.slots[i].ipMatcher = m
+			want.slots[i].ipMatcher, want.slots[i].guarded = m, true
 		}
 	}
 	spec := r.w.kernel.render(want)

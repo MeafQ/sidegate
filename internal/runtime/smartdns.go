@@ -284,6 +284,17 @@ func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ip
 	return out
 }
 
+// guardPings lets pings to setName through to the WAN guard, whose host unreachable a client hears at
+// once. They stand ahead of the slot's run, whose DROP takes them while the guard doesn't read back: past
+// it with no guard they would leave by the WAN. They aren't of the run, so the Network is up either way.
+func guardPings(in domain.Ingress, bridge, setName string) []string {
+	var lines []string
+	for _, src := range smartSources(in) {
+		lines = append(lines, "-A sidegate-prerouting"+sourceMatch(src)+" -i "+bridge+" -p icmp -m icmp --icmp-type 8 -m set --match-set "+setName+" dst -j RETURN")
+	}
+	return lines
+}
+
 func field(words []string, name string) string {
 	if i := slices.Index(words, name); i >= 0 && i+1 < len(words) {
 		return words[i+1]
@@ -1081,6 +1092,7 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 			continue
 		}
 		want.slots[i].omitDNS = p.domains && (have.dns.overlap || have.dns.err != nil)
+		want.slots[i].guarded = p.nonDirect && have.wan[0].holds(p.bridge.Bridge, p.Allocation.Ingress)
 		if p.ips {
 			want.slots[i].ipMatcher = w.dns.ips[p.Slot]
 		}

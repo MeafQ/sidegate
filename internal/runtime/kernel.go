@@ -169,6 +169,7 @@ type plumbing struct {
 	HostKey          domain.Secret
 	Open             bool
 	nonDirect, fence bool // A non-Direct default rejects WAN traffic even on a failed bridge.
+	guarded          bool // The WAN guard reads back over this bridge, so it can answer pings.
 	domains, ips     bool // Which rule families this bridge has.
 	omitDNS          bool // The synthetic range has not been cleared for this bridge.
 	ipMatcher        *smartdns.IPMatcher
@@ -453,6 +454,9 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 			}
 			if p.fence || !p.ipMatcher.Empty() {
 				shared(manglePrerouting, passForwards(name)...)
+			}
+			if p.guarded && !p.ipMatcher.Empty() {
+				spec.chains[manglePrerouting] = append(spec.chains[manglePrerouting], guardPings(a.Ingress, name, ipSetName(p.ipMatcher))...)
 			}
 			if p.nonDirect {
 				spec.guardWAN(p, want.lan, want.lan6)
