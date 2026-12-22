@@ -1648,7 +1648,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   }
   const sourceView = (sub) => {
     const { goes, using } = deletionOf(sub.id)
-    return { ...sub, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id) }
+    const origin = sub.origin.kind === "remote"
+      ? { ...sub.origin, seenAnnouncement: sub.origin.seenAnnouncement.trim() === sub.origin.provider.announcement ? sub.origin.seenAnnouncement : "" }
+      : sub.origin
+    return { ...sub, origin, resolved: s.catalogue.filter((l) => l.source === sub.id && l.presence === "present" && l.supported).map((l) => l.id), usedBy: using, removes: goes.map((g) => g.id) }
   }
   /** Whether a slot on `exit` goes through servers. */
   const onVpn = (exit) => {

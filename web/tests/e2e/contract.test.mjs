@@ -1380,7 +1380,7 @@ contract("sources: what was sent is read before what is stored, and a name comes
   assert.equal((await step(seen("pasted", "a-pasted", { seen: "x" }))).real.json.reason, "notRemote")
   await step(seen("aurora", "a-long", { seen: "x".repeat(4097) }), { status: 422 })
   const read = await step(seen("aurora", "a-seen", { seen: " Hello " }), { status: 200, schema: SourceView })
-  for (const { json } of Object.values(read)) assert.deepEqual([json.revision, json.origin.seenAnnouncement], [1, "Hello"])
+  for (const { json } of Object.values(read)) assert.deepEqual([json.revision, json.origin.seenAnnouncement], [1, ""])
 })
 
 contract("pasted servers: each once with every config it is in, a refused line in its place, and a server at a time after that", async (step) => {
