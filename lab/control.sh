@@ -14,8 +14,8 @@
 #   bad   srvB 198.51.100.20  srvD 198.51.100.50   DE
 #   solo  srvE 198.51.100.60  srvF 198.51.100.70   NL
 # Slot eu takes any DE server, over wgclt1. Slot solo has srvE as its only member, over
-# wgclt2. Slot pin has srvF as its Exit, with no UniFi side: only its gate is checked.
-# Timings are production's.
+# wgclt2. Slot pin has srvF as its Exit, with no link on UniFi's side: only its gate is checked.
+# A stand-in Network Application holds the slots' VPN Clients. Timings are production's.
 set -uo pipefail
 source "$(dirname "$0")/names.sh"
 
@@ -218,8 +218,8 @@ drop_base_feeds() { rm -f /etc/unifi-lab/feeds/good* /etc/unifi-lab/feeds/bad* /
 # write_bootstrap takes a JSON object to merge over the base. Failure timings stay production's.
 write_bootstrap() {
   local more=${1:-'{}'}
-  jq -n --arg data "$LAB_HOME" --arg run "$RUN_DIR" --argjson more "$more" '{
-    dataDir: $data, runDir: $run,
+  jq -n --arg data "$LAB_HOME" --arg run "$RUN_DIR" --arg key "$LAB_HOME/$NETWORK_KEY" --argjson more "$more" '{
+    dataDir: $data, runDir: $run, networkCredentialFile: $key, networkEndpoint: "https://127.0.0.1:8443/proxy/network",
     probeTargets: [{url: "http://203.0.113.80/ip", status: 200}, {url: "http://203.0.113.81/ip", status: 200},
       {url: "http://203.0.113.82/ip", status: 200}, {url: "http://203.0.113.83/ip", status: 200}],
     baselineTargets: [{url: "http://203.0.113.80/ip", status: 200}, {url: "http://11.0.0.80/ip", status: 200}],
@@ -331,18 +331,8 @@ world_base() {
   }' >"$CONF/world.json"
 }
 
-# The base world behind a stand-in Network Application, which counts what it is sent.
-world_direct() {
-  world_base
-  systemctl stop lab-unifi 2>/dev/null
-  systemctl reset-failed lab-unifi 2>/dev/null
-  (umask 077; echo lab-stand-in-key >"$LAB_HOME/$NETWORK_KEY")
-  systemd-run --unit=lab-unifi --collect --quiet "$CTL" unifi
-  until curl -sk -m 2 -o /dev/null https://127.0.0.1:8443/; do sleep 0.2; done
-  write_bootstrap "$(jq -n --arg key "$LAB_HOME/$NETWORK_KEY" '{networkCredentialFile: $key, networkEndpoint: "https://127.0.0.1:8443/proxy/network"}')"
-}
-
-world_closeflows() { world_direct; }
+world_direct() { world_base; }
+world_closeflows() { world_base; }
 
 world_three() {
   farm_up 5
@@ -350,9 +340,11 @@ world_three() {
   jq -n '{sources: [{id: "farm"}], slots: [{id: "a", exit: "server:farm-101"}, {id: "b", exit: "server:farm-101"}, {id: "c", exit: "server:farm-101"}]}' >"$CONF/world.json"
 }
 
-# Eight slots with groups that share nothing, so a round asks about 32 servers.
+# Eight slots with groups that share nothing, so a round asks about 32 servers. UniFi allows eight VPN
+# Clients, so the one the stand-in holds of its own makes way.
 world_storm() {
   local i j labels groups="" slots=""
+  curl -sk -m 2 -o /dev/null -X DELETE https://127.0.0.1:8443/proxy/network/api/s/default/rest/networkconf/labforeign00000000000001
   farm_up 32
   drop_base_feeds
   for i in 1 2 3 4 5 6 7 8; do
@@ -431,6 +423,14 @@ world_acme() {
   jq 'del(.countryRules)' "$LAB_HOME/$BOOTSTRAP" >"$LAB_HOME/$BOOTSTRAP.new" && mv "$LAB_HOME/$BOOTSTRAP.new" "$LAB_HOME/$BOOTSTRAP"
 }
 
+# unifi_up starts the stand-in Network Application, which holds the slots' VPN Clients and counts what it is sent.
+unifi_up() {
+  systemctl reset-failed lab-unifi 2>/dev/null
+  (umask 077; echo lab-stand-in-key >"$LAB_HOME/$NETWORK_KEY")
+  systemd-run --unit=lab-unifi --collect --quiet "$CTL" unifi
+  until curl -sk -m 2 -o /dev/null https://127.0.0.1:8443/; do sleep 0.2; done
+}
+
 daemon_start() {
   local path=()
   [ "${1:-}" = shimmed ] && path=(--setenv=PATH="$SHIM:/usr/sbin:/usr/bin:/sbin:/bin")
@@ -506,6 +506,7 @@ use_world() {
   rm -f "$STATE/world"
   world_reset
   shim_install
+  unifi_up
   "world_$name"
   daemon_start
   start=$(date +%s)
