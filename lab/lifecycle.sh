@@ -57,6 +57,7 @@ expect() {
   if [ "$got" = "$want" ]; then pass "$what = $got"; else fail "$what = '$got', want '$want'"; fi
 }
 status_of() { curl -s -m 10 -o /dev/null -w '%{http_code}' "$@"; }
+header_of() { local name=$1; shift; curl -s -m 10 -o /dev/null -D - "$@" | tr -d '\r' | sed -n "s/^$name: //Ip"; }
 page_status() { status_of -H "$LOGIN" "$URL$BASE_PATH"; }
 link_up() { [ $(( $(cat "/sys/class/net/$1/flags" 2>/dev/null || echo 0) & 1 )) -eq 1 ] && echo up || echo down; }
 active() { systemctl is-active "$1" 2>/dev/null; }
@@ -1141,6 +1142,9 @@ step_page() {
   grep -qi '<html' <<<"$body" && pass "the built page comes through the real hook with a login" || fail "page body: ${body:0:120}"
   asset=$(grep -o 'assets/[^"]*\.js' <<<"$body" | head -1)
   expect "its script, on the cached login" "$(status_of -H "$login" "$URL$BASE_PATH${asset:-no-script}")" 200
+  expect "the script to a browser that takes gzip" "$(header_of content-encoding -H "$login" -H 'Accept-Encoding: gzip' "$URL$BASE_PATH$asset")" gzip
+  expect "a script only another release has" "$(status_of -H "$login" "$URL${BASE_PATH}assets/another.js")" 404
+  grep -q "script-src 'self';" < <(header_of content-security-policy -H "$login" "$URL$BASE_PATH") && pass "the page comes with its policy" || fail "the page comes without its policy"
   expect "the API through the hook, on the cached login" "$(status_of -H "$login" "$URL${BASE_PATH}api/state")" 200
   expect "a deep link" "$(status_of -H "$login" "$URL${BASE_PATH}slots/eu")" 200
   expect "the page with no login, inside that login's cache window" "$(status_of "$URL$BASE_PATH")" 401
