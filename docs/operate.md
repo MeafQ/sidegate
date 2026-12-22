@@ -161,7 +161,7 @@ If you use the **UniFi OS** client and its `unifi-core` drop-in was cleared, cli
 
 ### Storage that can't be written
 
-If `/data` fills up or turns read-only, sidegate keeps routing and failing over with its last saved settings, but refuses changes and records nothing. `sidegate status` names the fault and `df -h /data` shows the space left. Sidegate retries by itself and recovers once writes work again.
+If `/data` fills up or turns read-only, sidegate keeps routing with its last saved settings, but a server that fails isn't replaced. It also refuses changes, records nothing and doesn't end a timed switch. `sidegate status` names the fault and `df -h /data` shows the space left. Sidegate retries by itself and recovers once writes work again.
 
 ### A network is offline without sidegate
 
