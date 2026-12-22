@@ -68,15 +68,16 @@ export interface Api {
  * daemon's own check that nginx vouched for one. */
 export type ApiErrorKind = "validation" | "staleRevision" | "unsupported" | "capacity" | "referenced" | "conflict" | "unavailable" | "retryable" | "csrf" | "login" | "network" | "mismatch" | "unknown"
 
-/** A failed read or preview. A daemon refusal has its `cause`; anything else has a `message` in the page's own words.
- * A `network` failure is `timedOut` when the request's own limit ended it, and otherwise came back with no answer at all. */
+/** A failed read or preview: what happened, which `errorWords` words where it shows, as a read can fail before the page's words are
+ * here and stand through a change of language. A `network` failure is `timedOut` when the request's own limit ended it, and otherwise
+ * came back with no answer at all. */
 export class ApiError extends Error {
   readonly status: number
   readonly kind: ApiErrorKind
   readonly refusal: Cause | null
   readonly timedOut: boolean
-  constructor({ status, kind, message, refusal = null, timedOut = false }: { status: number; kind: ApiErrorKind; message: string; refusal?: Cause | null; timedOut?: boolean }) {
-    super(message)
+  constructor({ status, kind, refusal = null, timedOut = false }: { status: number; kind: ApiErrorKind; refusal?: Cause | null; timedOut?: boolean }) {
+    super(`${kind} ${status}`)
     this.status = status
     this.kind = kind
     this.refusal = refusal
@@ -85,8 +86,16 @@ export class ApiError extends Error {
   get reason(): string | null { return this.refusal?.reason ?? null }
 }
 
-/** What a failed read or preview says: a daemon refusal in its reason's words, anything else in its own. */
-export const errorWords = (error: ApiError) => (error.refusal === null ? error.message : refusalWords(error.refusal))
+/** What a failed read or preview says: a daemon refusal in its reason's words, anything else in its kind's. */
+export function errorWords({ refusal, kind, status }: ApiError): string {
+  if (refusal !== null) return refusalWords(refusal)
+  switch (kind) {
+    case "network": return t("api.noAnswer")
+    case "mismatch": return t("api.mismatch")
+    case "login": return t(status === 401 ? "api.signedOut" : "api.refused")
+    default: return httpStatus(status)
+  }
+}
 
 /** Whether a press that failed may still have done something: no answer, or a server error. */
 export const unanswered = (error: unknown) => !(error instanceof ApiError) || error.kind === "network" || error.status >= 500
@@ -200,19 +209,17 @@ function liveApi(): Api & {
       heard(res)
       return res
     } catch {
-      throw new ApiError({ status: 0, kind: "network", message: t("api.noAnswer") })
+      throw new ApiError({ status: 0, kind: "network" })
     }
   }
 
   async function failure(res: Response): Promise<ApiError> {
     const parsed = ErrorBody.safeParse(await res.json().catch(() => null))
     if (parsed.success) {
-      const { kind, message } = parsed.data
-      return new ApiError({ status: res.status, kind: isKind(kind) ? kind : "unknown", message, refusal: causeOf(parsed.data) })
+      const { kind } = parsed.data
+      return new ApiError({ status: res.status, kind: isKind(kind) ? kind : "unknown", refusal: causeOf(parsed.data) })
     }
-    if (res.status === 401) return new ApiError({ status: 401, kind: "login", message: t("api.signedOut") })
-    if (res.status === 403) return new ApiError({ status: 403, kind: "login", message: t("api.refused") })
-    return new ApiError({ status: res.status, kind: "unknown", message: httpStatus(res.status) })
+    return new ApiError({ status: res.status, kind: res.status === 401 || res.status === 403 ? "login" : "unknown" })
   }
 
   /** One request, sent once. A POST here carries both CSRF tokens and no Idempotency-Key. */
@@ -231,13 +238,13 @@ function liveApi(): Api & {
   async function get<T>(schema: z.ZodType<T>, req: Request): Promise<T> {
     const res = await request(req)
     /* A body cut off on the way, as a page leaving mid-read cuts it, is no answer, not an answer of another version. */
-    const text = await res.text().catch(() => { throw new ApiError({ status: 0, kind: "network", message: t("api.noAnswer") }) })
+    const text = await res.text().catch(() => { throw new ApiError({ status: 0, kind: "network" }) })
     let body: unknown
     try { body = JSON.parse(text) } catch { body = undefined }
     const parsed = schema.safeParse(body)
     if (parsed.success) return parsed.data
     console.error(`${req.method ?? "GET"} ${req.path}: the answer doesn't match the page's schema\n${z.prettifyError(parsed.error)}`)
-    throw new ApiError({ status: res.status, kind: "mismatch", message: t("api.mismatch") })
+    throw new ApiError({ status: res.status, kind: "mismatch" })
   }
 
   /** Reads api/session again, which brings both tokens anew, and gives the daemon's. The one place a held token is dropped: a
@@ -273,7 +280,7 @@ function liveApi(): Api & {
     try {
       return await send(signal ? AbortSignal.any([signal, limit.signal]) : limit.signal)
     } catch (error) {
-      throw limit.signal.aborted ? new ApiError({ status: 0, kind: "network", message: t("api.noAnswer"), timedOut: true }) : error
+      throw limit.signal.aborted ? new ApiError({ status: 0, kind: "network", timedOut: true }) : error
     } finally {
       clearTimeout(timer)
     }

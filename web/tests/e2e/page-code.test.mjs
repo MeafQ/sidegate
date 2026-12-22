@@ -168,6 +168,28 @@ for (const engine of ENGINES) {
   })
 }
 
+test("a read that fails before the page's words are here says why from the first draw", async () => {
+  daemon.set({ badShape: true })
+  const { page, close } = await openWith("", async (p) => {
+    /* Everything the page's first alert has said. */
+    await p.addInitScript(() => {
+      window.said = []
+      new MutationObserver(() => {
+        const text = document.querySelector("[role=alert]")?.innerText.replace(/\s+/g, " ").trim()
+        if (text && window.said.at(-1) !== text) window.said.push(text)
+      }).observe(document, { childList: true, subtree: true, characterData: true })
+    })
+    const failed = p.waitForEvent("console", (m) => m.text().startsWith("GET api/state"))
+    await p.route("**/assets/en-*.js", async (route) => { await failed; await route.fallback() })
+  })
+  try {
+    await button(page.getByRole("alert"), "Reload").first().waitFor()
+    assert.deepEqual(await page.evaluate(() => window.said), ["Page out of date Reload"])
+  } finally {
+    await close()
+  }
+})
+
 test("a language's words load as it is picked; words that don't load leave the page in its own language, and Reload opens it in the one picked", async () => {
   seedDemo(daemon)
   const RU = "**/assets/ru-*.js"

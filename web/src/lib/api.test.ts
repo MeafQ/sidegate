@@ -19,6 +19,7 @@ const { pageModules } = await import(new URL("../../tests/page-modules.mjs", imp
 let close: () => Promise<void>
 let transport: Transport
 let installTransport: (next: ApiTransport) => () => void
+let setLocale: (next: "en" | "ru") => Promise<void>
 let presses: { ending: (id: string, what: string, error: unknown) => { why: string; button: { word: string } | null }; unsure: (error: unknown) => boolean }
 
 type Sent = { url: string; method: string; headers: Record<string, string>; body: string | null }
@@ -27,10 +28,11 @@ let answer: (sent: Sent, signal: AbortSignal | null) => Promise<Response>
 let token = "t1"
 
 before(async () => {
-  const loaded = await pageModules("/src/lib/api.ts", "/src/lib/transport.ts", "/src/lib/use-update.ts")
+  const loaded = await pageModules("/src/lib/api.ts", "/src/lib/transport.ts", "/src/lib/use-update.ts", "/src/lib/i18n.ts")
   transport = loaded.modules[0]
   installTransport = loaded.modules[1].installTransport
   presses = loaded.modules[2]
+  setLocale = loaded.modules[3].setLocale
   close = loaded.close
 })
 after(() => close())
@@ -106,6 +108,27 @@ describe("one attempt of a write, parsed into an Answer", () => {
 test("a preview's refusal says why by its codes", async () => {
   answer = json(422, { kind: "validation", reason: "fetchFailed", message: "Request timed out.", detail: "Go's own words", failure: "timeout" })
   await assert.rejects(transport.api.inspectList({ url: "https://lists.example/a" }), (error: { reason: string }) => error.reason === "fetchFailed" && transport.errorWords(error) === "Timeout")
+})
+
+test("a failed read is worded in the language the page has as it shows", async () => {
+  const cases: [() => Promise<Response>, string, string][] = [
+    [() => Promise.reject(new TypeError("fetch failed")), "Gateway not answering", "Шлюз не отвечает"],
+    [json(200, "no view"), "Bad answer from the gateway: page and daemon may differ in version", "Неверный ответ шлюза: версии интерфейса и демона могут не совпадать"],
+    [html(401), "Signed out of UniFi. Sign in again.", "Вы вышли из UniFi. Войдите снова."],
+    [html(403), "Refused by UniFi. Sign in again.", "Отклонено UniFi. Войдите снова."],
+    [html(502), "HTTP 502", "HTTP 502"],
+    [json(404, { kind: "validation", reason: "groupGone", message: "No such group." }), "Group gone", "Группа удалена"],
+  ]
+  const errors = mock.method(console, "error", () => {})
+  for (const [respond, english, russian] of cases) {
+    answer = respond
+    const error = await transport.read(z.object({ revision: z.number() }), "api/state").then(() => assert.fail("the read landed"), (e: unknown) => e)
+    assert.equal(transport.errorWords(error), english)
+    await setLocale("ru")
+    assert.equal(transport.errorWords(error), russian)
+    await setLocale("en")
+  }
+  errors.mock.restore()
 })
 
 describe("what one attempt sends", () => {
@@ -199,7 +222,7 @@ describe("a read", () => {
     answer = (_, signal) => new Promise((_resolve, reject) => signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))
     const reading = transport.read(z.unknown(), "api/state")
     let ended = false
-    const outcome = reading.then(() => "landed", (error: Error) => error.message).finally(() => { ended = true })
+    const outcome = reading.then(() => "landed", transport.errorWords).finally(() => { ended = true })
     mock.timers.tick(9_999)
     await new Promise((r) => setImmediate(r))
     assert.equal(ended, false, "still reading at 9,999 ms")
@@ -226,7 +249,7 @@ describe("a read", () => {
   test("whose body is cut off on the way is a failed read, not a page out of date", async () => {
     const errors = mock.method(console, "error", () => {})
     answer = () => Promise.resolve(new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"revis')); c.error(new TypeError("network error")) } }), { status: 200 }))
-    await assert.rejects(transport.read(z.object({ revision: z.number() }), "api/state"), { kind: "network", message: "Gateway not answering" })
+    await assert.rejects(transport.read(z.object({ revision: z.number() }), "api/state"), { kind: "network", status: 0 })
     assert.equal(errors.mock.callCount(), 0, "nothing said about versions")
     errors.mock.restore()
   })
