@@ -199,7 +199,7 @@ unit() {
 
 # Removes only what this script made, by exact name. rmdir takes a directory only if empty.
 remove_stand_ins() {
-  rm -f "$HOOKS/auth.conf" "$HOOKS/shared-runnable-network.conf" "$HOOKS/shared-runnable-zz-conflict.conf" "$HOOKS/shared-runnable-zz-noauth.conf" "$HOOK"
+  rm -f "$HOOKS/auth.conf" "$HOOKS/v2-auth.conf" "$HOOKS/shared-runnable-network.conf" "$HOOKS/shared-runnable-zz-conflict.conf" "$HOOKS/shared-runnable-zz-noauth.conf" "$HOOK"
   if [ "$(readlink "$COMMAND")" = "$DATA/current/$DAEMON_BIN" ]; then rm -f "$COMMAND"; fi
   rm -rf -- "$DATA" "$AUTH_CACHE"
   rmdir "$HOOKS" /data/unifi-core/config /data/unifi-core /data 2>/dev/null
@@ -1164,7 +1164,7 @@ step_forged() {
 # The hook with its login include gone, as a changed UniFi could leave it.
 step_contract() {
   local probe=$HOOKS/shared-runnable-zz-noauth.conf
-  grep -v 'auth\.conf' "$HOOK" | sed "s| ${BASE_PATH%/}\\([ /]\\)| /noauth-daemon\\1|g; s|http://unix:$SOCKET|http://unix:$SOCKET:$BASE_PATH|" >"$probe"
+  grep -v 'auth\.con' "$HOOK" | sed "s| ${BASE_PATH%/}\\([ /]\\)| /noauth-daemon\\1|g; s|http://unix:$SOCKET|http://unix:$SOCKET:$BASE_PATH|" >"$probe"
   chmod 600 "$probe"
   nginx -t >/dev/null 2>&1 && nginx -s reload; sleep 1
   expect "with no auth subrequest the daemon closes the page" "$(status_of -H "$AUTH_HEADER: forged" "$URL/noauth-daemon/api/state")" 401
@@ -1291,12 +1291,31 @@ step_repair() {
   wait_for "the slot opens once the binary is good" 120 slot_ready
 }
 
+unifi_app_up() { [ "$(status_of -H "$LOGIN" "$URL/proxy/labnet/")" = 200 ]; }
+
+# What UniFi changes beside the hook never keeps nginx from starting for long. The daemon looks once a
+# minute and at its own start, so until it restarts nginx meets the hook as a boot would.
 step_heal() {
+  local conflict=$HOOKS/shared-runnable-zz-conflict.conf from to
   rm -f "$HOOK"
   nginx -s reload; sleep 1
   expect "the page with its hook gone" "$(page_status)" 404
   wait_for "the daemon puts the hook back and reloads nginx" 75 page_up
   expect "the hook's mode" "$(stat -c '%a %U' "$HOOK")" "600 root"
+  while read -r from to; do
+    mv "$HOOKS/$from" "$HOOKS/$to"; sed -i "s|/$from;|/$to;|" "$HOOKS/shared-runnable-network.conf"
+    systemctl restart nginx; expect "nginx's start with the login include renamed from $from to $to" "$?" 0
+    expect "UniFi's own app, and our page with no login to ask" "$(status_of -H "$LOGIN" "$URL/proxy/labnet/") $(page_status)" "200 401"
+    systemctl restart $DAEMON
+    wait_for "the daemon takes the include by its new name" 30 page_up
+  done <<<$'auth.conf v2-auth.conf\nv2-auth.conf auth.conf'
+  echo "location ^~ $BASE_PATH { return 418; }" >"$conflict"
+  systemctl restart nginx 2>/dev/null; expect "nginx's start beside a file that takes our page's path" "$? $(active nginx)" "1 failed"
+  systemctl restart $DAEMON
+  wait_for "the daemon takes the hook out and starts nginx" 30 unifi_app_up
+  hook_gone && pass "the hook nginx refused is gone" || fail "the hook nginx refused is still there"
+  rm -f "$conflict"
+  nginx -s reload; sleep 1
 }
 
 gate_watch() {

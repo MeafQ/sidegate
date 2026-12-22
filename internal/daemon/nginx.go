@@ -27,6 +27,7 @@ const (
 	// and every try writes to flash.
 	hookRetryEvery = time.Hour
 	nginxKeepEvery = time.Minute
+	nginxUnit      = "nginx.service"
 )
 
 var authIncludeLine = regexp.MustCompile(`(?m)^\s*(include\s+\S*auth\.conf\s*;)\s*$`)
@@ -90,14 +91,16 @@ func RemoveHook(ctx context.Context, hookDir string, out io.Writer) error {
 		fmt.Fprintf(out, "nginx doesn't validate without our hook, so it wasn't reloaded: %v\n", err)
 		return nil
 	}
-	if _, err := runNginx(ctx, nil, "-s", "reload"); err != nil {
+	if err := loadNginx(ctx, nil); err != nil {
 		fmt.Fprintf(out, "nginx wasn't reloaded, so it serves the old location until it is: %v\n", err)
 	}
 	return nil
 }
 
 func renderHook(authInclude string, proof []byte) []byte {
-	return []byte(strings.NewReplacer("@AUTH_INCLUDE@", authInclude, "@PROOF@", string(proof),
+	glob := strings.TrimSpace(strings.TrimSuffix(authInclude, ";"))
+	glob = strings.TrimSuffix(glob, "f") + "[f];"
+	return []byte(strings.NewReplacer("@AUTH_INCLUDE@", glob, "@PROOF@", string(proof),
 		"@AUTH_HEADER@", AuthHeader, "@ROLE_HEADER@", RoleHeader, "@PROOF_HEADER@", ProofHeader,
 		"@SOCKET@", DefaultListenSocket, "@PAGE@", strings.TrimSuffix(DefaultBasePath, "/")).Replace(deploy.NginxHook))
 }
@@ -129,6 +132,27 @@ func (e redacted) Unwrap() error { return e.cause }
 func refusedBy(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit) && exit.ExitCode() > 0
+}
+
+// nginxDown says systemd couldn't start nginx or keep it up. One somebody stopped, or a boot hasn't come
+// to, isn't down, and is left to them.
+func nginxDown(ctx context.Context) bool {
+	out, err := RunTool(ctx, "systemctl", "show", nginxUnit, "-p", "SubState")
+	state := strings.TrimPrefix(strings.TrimSpace(out), "SubState=")
+	return err == nil && (state == "failed" || strings.HasPrefix(state, "auto-restart"))
+}
+
+// loadNginx has nginx take the config that just passed its test: one that runs reloads, and one that is
+// down starts, since it has no process to reload.
+func loadNginx(ctx context.Context, proof []byte) error {
+	if !nginxDown(ctx) {
+		_, err := runNginx(ctx, proof, "-s", "reload")
+		return err
+	}
+	// The starts that failed may have used up systemd's limit.
+	RunTool(ctx, "systemctl", "reset-failed", nginxUnit)
+	_, err := RunTool(ctx, "systemctl", "start", nginxUnit)
+	return err
 }
 
 // nginxKeeper keeps our hook in unifi-core's directory, which unifi-core may rewrite.
@@ -178,15 +202,16 @@ func (k *nginxKeeper) refusedAgo(hook []byte) (time.Duration, bool) {
 	return ago, err == nil && bytes.Equal(digest, hookDigest(hook)) && ago >= 0 && ago < hookRetryEvery
 }
 
-// ensureNginx converges the hook. It changes nothing while the hook is right. A changed
-// hook is validated before any reload, and one nginx refuses is removed, because left in
-// place it would also fail UniFi's own next reload of nginx. With no login to copy the
-// hook goes too, which closes the page.
+// ensureNginx converges the hook. It changes nothing while the hook is right and nginx isn't
+// down. A changed hook is validated before any reload, and one nginx refuses is removed, because
+// left in place it would also fail UniFi's own next reload of nginx. With no login to copy the
+// hook goes too, which closes the page. An nginx that is down has the hook validated as a changed
+// one is, since what UniFi put beside it may have broken it, and starts with or without it.
 func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 	path := filepath.Join(k.hookDir, hookName)
-	include, contractErr := ReadAuthInclude(k.hookDir)
+	include, closed := ReadAuthInclude(k.hookDir) // Why there is to be no hook.
 	var want []byte
-	if contractErr == nil {
+	if closed == nil {
 		want = renderHook(include, k.proof)
 	}
 	have, err := os.ReadFile(path)
@@ -196,16 +221,16 @@ func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 	}
 	ago, refused := k.refusedAgo(want)
 	switch {
-	case contractErr != nil && present:
+	case closed != nil && present:
 		if err := k.owe(); err != nil {
 			return err
 		}
 		if err := os.Remove(path); err != nil {
 			return err
 		}
-	case contractErr != nil:
+	case closed != nil:
 	case !present && refused:
-		return fmt.Errorf("nginx refused this hook %s ago", ago.Round(time.Second))
+		closed = fmt.Errorf("nginx refused this hook %s ago", ago.Round(time.Second))
 	case !present || !bytes.Equal(have, want) || !rootOnly(path):
 		if err := k.owe(); err != nil {
 			return err
@@ -214,14 +239,11 @@ func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 			return err
 		}
 	}
-	if !k.owed() {
-		return contractErr
+	if !k.owed() && !nginxDown(ctx) {
+		return closed
 	}
-	if contractErr != nil {
-		if _, err := runNginx(ctx, k.proof, "-t"); err != nil {
-			return errors.Join(contractErr, err)
-		}
-		return errors.Join(contractErr, k.reload(ctx))
+	if closed != nil {
+		return errors.Join(closed, k.loadTested(ctx))
 	}
 	refused, err = k.settle(ctx)
 	if refused {
@@ -230,8 +252,9 @@ func (k *nginxKeeper) ensureNginx(ctx context.Context) error {
 	return err
 }
 
-// settle tests the owed hook. One whose test fails is removed and nothing is owed, and one nginx
-// takes is reloaded. Only a test that ran and failed is a refusal.
+// settle tests the hook. One whose test fails is removed and nothing is owed, and one nginx
+// takes is loaded. Only a test that ran and failed is a refusal. An nginx that is down is tested
+// again without the hook, which may be all that kept it from starting.
 func (k *nginxKeeper) settle(ctx context.Context) (refused bool, err error) {
 	if _, err := runNginx(ctx, k.proof, "-t"); err != nil {
 		refused = refusedBy(err)
@@ -242,13 +265,24 @@ func (k *nginxKeeper) settle(ctx context.Context) (refused bool, err error) {
 		if err := durable.RemoveIfPresent(filepath.Join(k.hookDir, hookName)); err != nil {
 			return refused, errors.Join(failure, err)
 		}
-		return refused, errors.Join(failure, durable.RemoveIfPresent(k.owedPath()))
+		failure = errors.Join(failure, durable.RemoveIfPresent(k.owedPath()))
+		if nginxDown(ctx) {
+			failure = errors.Join(failure, k.loadTested(ctx))
+		}
+		return refused, failure
 	}
-	return false, k.reload(ctx)
+	return false, k.load(ctx)
 }
 
-func (k *nginxKeeper) reload(ctx context.Context) error {
-	if _, err := runNginx(ctx, k.proof, "-s", "reload"); err != nil {
+func (k *nginxKeeper) loadTested(ctx context.Context) error {
+	if _, err := runNginx(ctx, k.proof, "-t"); err != nil {
+		return err
+	}
+	return k.load(ctx)
+}
+
+func (k *nginxKeeper) load(ctx context.Context) error {
+	if err := loadNginx(ctx, k.proof); err != nil {
 		return err
 	}
 	return durable.RemoveIfPresent(k.owedPath())

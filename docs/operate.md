@@ -178,7 +178,7 @@ If the UniFi web UI has trouble loading and you want to take `/sidegate/` out of
 ```sh
 systemctl disable --now sidegated.service
 rm /data/unifi-core/config/http/shared-runnable-sidegate.conf
-nginx -t && nginx -s reload
+nginx -t && systemctl restart nginx
 ```
 
 Active Xray connections keep running without failover until you restore the service with `/data/sidegate/current/sidegate install --yes`.

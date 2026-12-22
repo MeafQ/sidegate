@@ -482,15 +482,19 @@ func TestAReleaseFromBeforeTheWANGuardComesBackWithoutIt(t *testing.T) {
 // nothing that daemon did stays in the kernel.
 func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	r := newInstallRig(t)
+	hook := daemon.HookPath(r.hooks)
 	r.cutAfter(r.request(Install, r.release("one")), "enable")
-	if lifecycle.CurrentRelease(r.data) == "" {
-		t.Fatal("one isn't current, so this proves nothing")
+	if _, err := os.Stat(hook); lifecycle.CurrentRelease(r.data) == "" || err != nil {
+		t.Fatalf("one isn't current, or nginx has no hook (%v), so this proves nothing", err)
 	}
 	if out, err := r.recover(); err != nil {
 		t.Fatalf("recover: %v\n%s", err, out)
 	}
 	if r.tornDown != 1 {
 		t.Errorf("the recovery tore the runtime down %d times", r.tornDown)
+	}
+	if _, err := os.Stat(hook); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the recovery left nginx a hook to a daemon that isn't there: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(r.data, "current")); !errors.Is(err, os.ErrNotExist) || !r.journalGone() {
 		t.Errorf("after a cut-short first install, current: %v, journal gone: %v", err, r.journalGone())
@@ -506,6 +510,10 @@ func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	if r.tornDown != 2 {
 		t.Errorf("the failed install tore the runtime down %d times", r.tornDown-1)
 	}
+	if _, err := os.Stat(hook); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the failed install left nginx a hook to a daemon that isn't there: %v", err)
+	}
+	inOrder(t, r.callLog(), "systemctl stop sidegated.service", "nginx -t", "nginx -s reload")
 	if !r.journalGone() {
 		t.Error("the journal outlived the failed install")
 	}

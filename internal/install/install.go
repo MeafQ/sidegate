@@ -993,7 +993,7 @@ func planInstall(ctx context.Context, request LifecycleRequest, state installati
 			}})
 		}
 		if plan.Prior == "" {
-			plan.rollback = append(plan.rollback, request.clearRuntime())
+			plan.rollback = append(plan.rollback, request.removeHook(), request.clearRuntime())
 		}
 		if journaled {
 			plan.tidy = &lifecycleStep{"forget the record", func(context.Context) error { return dropJournal(dataDir) }}
@@ -1362,9 +1362,7 @@ func planUninstall(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 			_, err := daemon.RunTool(ctx, "systemctl", "disable", "--now", daemonUnitName)
 			return err
 		}},
-		{fmt.Sprintf("remove %s and reload nginx if it validates", daemon.HookPath(request.hookDir)), func(ctx context.Context) error {
-			return daemon.RemoveHook(ctx, request.hookDir, request.Out)
-		}},
+		request.removeHook(),
 		{fmt.Sprintf("remove %s, unifi-core's group for the Gateway services exit, and reload systemd. unifi-core isn't restarted", daemon.HostDropInPath(request.unitDir)), func(ctx context.Context) error {
 			return daemon.RemoveHostDropIn(ctx, request.unitDir, request.Out)
 		}},
@@ -1484,7 +1482,14 @@ func removeFiles(request LifecycleRequest, b daemon.Bootstrap) error {
 	return nil
 }
 
-// clearRuntime is the step that leaves nothing of ours in the kernel, for a gateway with no release of ours.
+// removeHook and clearRuntime are the steps that leave nothing of ours in nginx and in the kernel, for a
+// gateway with no release of ours.
+func (r LifecycleRequest) removeHook() lifecycleStep {
+	return lifecycleStep{fmt.Sprintf("remove %s and reload nginx if it validates", daemon.HookPath(r.hookDir)), func(ctx context.Context) error {
+		return daemon.RemoveHook(ctx, r.hookDir, r.Out)
+	}}
+}
+
 func (r LifecycleRequest) clearRuntime() lifecycleStep {
 	return lifecycleStep{"remove every slot's links, rules, firewall chains and IP sets, and stop the core", func(ctx context.Context) error {
 		b, err := daemon.LoadBootstrap(r.DataDir)

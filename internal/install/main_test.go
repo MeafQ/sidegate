@@ -58,6 +58,7 @@ esac
 `, r.calls, filepath.Join(r.data, "nginx-owed"), r.calls, filepath.Join(r.root, "nginx-kills"), filepath.Join(r.root, "nginx-refuses"), filepath.Join(r.root, "nginx-refuses-hook"), daemon.HookPath(r.hooks))
 	systemctl := fmt.Sprintf(`#!/bin/sh
 root=${0%%/bin/*}
+[ "$*" = "show nginx.service -p SubState" ] && { echo SubState=running; exit; }
 echo "systemctl $*" >>%q
 pid=$(cat %q 2>/dev/null)
 case "$1 $2" in

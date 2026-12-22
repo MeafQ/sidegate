@@ -178,7 +178,7 @@ systemctl disable sidegated.service && reboot
 ```sh
 systemctl disable --now sidegated.service
 rm /data/unifi-core/config/http/shared-runnable-sidegate.conf
-nginx -t && nginx -s reload
+nginx -t && systemctl restart nginx
 ```
 
 Активные соединения через Xray продолжат работать без автопереключения. Вернуть сервис обратно можно командой `/data/sidegate/current/sidegate install --yes`.

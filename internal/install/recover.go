@@ -684,7 +684,7 @@ func coreToDaemon(ctx context.Context, dataDir, proc string, steady steadiness) 
 //     unit as it was, a reload, state.db as the put-back release left it, and the core back within the
 //     same boot. That release's daemon hasn't written the core's configuration yet, so a core is neither
 //     started nor waited out on the candidate's: one that doesn't stay up stops, for that daemon to start.
-//     With nothing current before, no daemon comes, and nothing of the runtime stays.
+//     With nothing current before, no daemon comes, and neither the hook nor the runtime stays.
 //     A put-back that began and didn't finish does all of it again, whatever current names, and is
 //     restored only once all of it has run. The put-back release's daemon says rolledBack once it runs,
 //     so the record stays for it.
@@ -743,7 +743,7 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 			plan.steps = append(plan.steps, restoringState(dataDir, prior))
 		}
 		if prior == "" {
-			plan.steps = append(plan.steps, request.clearRuntime(), forget)
+			plan.steps = append(plan.steps, request.removeHook(), request.clearRuntime(), forget)
 		} else {
 			plan.steps = append(plan.steps,
 				lifecycleStep{"put the core back on the core current names, in the boot of the switch: restart it if it runs another. One the switch required that runs no more is left for the daemon to start", func(ctx context.Context) error {

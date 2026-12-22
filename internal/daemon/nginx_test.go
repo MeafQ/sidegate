@@ -19,9 +19,10 @@ const networkFile = `location ^~ /proxy/network/ {
 }
 `
 
-// nginxRig is unifi-core's hook directory beside a data dir, with a stand-in nginx first on PATH. It
-// appends each call to calls, and nginx -t and -T fail while nginx-refuses exists, or while
-// nginx-refuses-hook and our hook both do.
+// nginxRig is unifi-core's hook directory beside a data dir, with stand-ins for nginx and systemctl first
+// on PATH. They append each call to calls, but for a read of nginx's unit, which answers what nginx-state
+// holds. nginx -t and -T and the unit's start fail while nginx-refuses exists, or while nginx-refuses-hook
+// and our hook both do, and only an nginx that runs reloads.
 type nginxRig struct {
 	t                        *testing.T
 	root, data, hooks, calls string
@@ -37,15 +38,29 @@ func newNginxRig(t *testing.T) *nginxRig {
 			t.Fatal(err)
 		}
 	}
-	nginx := fmt.Sprintf(`#!/bin/sh
-echo "nginx $*" >>%q
+	refuses := fmt.Sprintf(`[ -e %q ] || { [ -e %q ] && [ -e %q ]; }`,
+		filepath.Join(root, "nginx-refuses"), filepath.Join(root, "nginx-refuses-hook"), HookPath(r.hooks))
+	for name, script := range map[string]string{
+		"nginx": fmt.Sprintf(`#!/bin/sh
+echo "nginx $*" >>%[1]q
 case "$1" in
--t|-T) if [ -e %q ] || { [ -e %q ] && [ -e %q ]; }; then echo 'nginx: [emerg] refused' >&2; exit 1; fi;;
+-t|-T) if %[2]s; then echo 'nginx: [emerg] refused' >&2; exit 1; fi;;
+-s) [ "$(cat %[3]q)" = running ] || { echo 'nginx: [error] invalid PID number' >&2; exit 1; };;
 esac
-`, r.calls, filepath.Join(root, "nginx-refuses"), filepath.Join(root, "nginx-refuses-hook"), HookPath(r.hooks))
-	if err := os.WriteFile(filepath.Join(bin, "nginx"), []byte(nginx), 0o755); err != nil {
-		t.Fatal(err)
+`, r.calls, refuses, r.statePath()),
+		"systemctl": fmt.Sprintf(`#!/bin/sh
+[ "$*" = "show nginx.service -p SubState" ] && { echo "SubState=$(cat %[3]q)"; exit; }
+echo "systemctl $*" >>%[1]q
+case "$*" in
+"start nginx.service") if %[2]s; then echo failed >%[3]q; exit 1; fi; echo running >%[3]q;;
+esac
+`, r.calls, refuses, r.statePath()),
+	} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
+	r.nginxIs("running")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	if err := os.WriteFile(filepath.Join(r.hooks, "shared-runnable-network.conf"), []byte(networkFile), 0o644); err != nil {
 		t.Fatal(err)
@@ -59,6 +74,21 @@ func (r *nginxRig) callLog() string {
 }
 
 func (r *nginxRig) clearCalls() { os.Remove(r.calls) }
+
+func (r *nginxRig) statePath() string { return filepath.Join(r.root, "nginx-state") }
+
+// nginxIs puts nginx's unit in one of systemd's sub-states.
+func (r *nginxRig) nginxIs(state string) {
+	r.t.Helper()
+	if err := os.WriteFile(r.statePath(), []byte(state+"\n"), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *nginxRig) nginxState() string {
+	raw, _ := os.ReadFile(r.statePath())
+	return strings.TrimSpace(string(raw))
+}
 
 func (r *nginxRig) mode(path string) os.FileMode {
 	r.t.Helper()
@@ -121,6 +151,122 @@ func TestEnsureNginxPutsTheHookBack(t *testing.T) {
 	}
 	if mode := r.mode(path); mode != 0o600 {
 		t.Errorf("a hook others could read stayed at %o", mode)
+	}
+}
+
+// nginx refuses a config that includes a file that isn't there, and takes a glob that finds none. UniFi
+// renaming its login include then closes our page, and not the console.
+func TestTheHookIncludesTheLoginByAGlob(t *testing.T) {
+	for include, want := range map[string]string{
+		"include /data/unifi-core/config/http/auth.conf;": "include /data/unifi-core/config/http/auth.con[f];",
+		"include auth.conf ;":                             "include auth.con[f];",
+	} {
+		hook := string(renderHook(include, []byte("p")))
+		if n := strings.Count(hook, "\n    "+want+"\n"); n != 1 || strings.Contains(hook, "auth.conf") {
+			t.Errorf("%s: the hook has %q %d times:\n%s", include, want, n, hook)
+		}
+		if matches, err := filepath.Match("auth.con[f]", "auth.conf"); err != nil || !matches {
+			t.Errorf("the glob doesn't match auth.conf: %v", err)
+		}
+	}
+}
+
+// Nothing of ours changed, but nginx didn't start: UniFi put a file beside the hook that the hook doesn't
+// go with, as a firmware update may. No reload reaches an nginx that isn't there.
+func TestAnNginxThatIsDownStartsAgain(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		state, refuses string
+		noLogin        bool
+		calls          []string
+		after          string
+		hook, fails    bool
+	}{
+		"the hook keeps it from starting": {state: "failed", refuses: "nginx-refuses-hook",
+			calls: []string{"nginx -t", "nginx -t", "systemctl reset-failed nginx.service", "systemctl start nginx.service"}, after: "running", fails: true},
+		"systemd still tries": {state: "auto-restart", refuses: "nginx-refuses-hook",
+			calls: []string{"nginx -t", "nginx -t", "systemctl reset-failed nginx.service", "systemctl start nginx.service"}, after: "running", fails: true},
+		"what kept it from starting has passed": {state: "failed",
+			calls: []string{"nginx -t", "systemctl reset-failed nginx.service", "systemctl start nginx.service"}, after: "running", hook: true},
+		"UniFi's own config is broken": {state: "failed", refuses: "nginx-refuses",
+			calls: []string{"nginx -t", "nginx -t"}, after: "failed", fails: true},
+		"there is no login to copy": {state: "failed", noLogin: true,
+			calls: []string{"nginx -t", "systemctl reset-failed nginx.service", "systemctl start nginx.service"}, after: "running", fails: true},
+		"somebody stopped it": {state: "dead", refuses: "nginx-refuses-hook", after: "dead", hook: true},
+		"it starts":           {state: "start-pre", refuses: "nginx-refuses-hook", after: "start-pre", hook: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newNginxRig(t)
+			keeper := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
+			if err := keeper.ensureNginx(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r.clearCalls()
+			r.nginxIs(c.state)
+			if c.refuses != "" {
+				os.WriteFile(filepath.Join(r.root, c.refuses), nil, 0o644)
+			}
+			if c.noLogin {
+				os.Remove(filepath.Join(r.hooks, "shared-runnable-network.conf"))
+			}
+			if err := keeper.ensureNginx(ctx); (err != nil) != c.fails {
+				t.Errorf("the keeper said %v", err)
+			}
+			want := ""
+			for _, call := range c.calls {
+				want += call + "\n"
+			}
+			if got := r.callLog(); got != want {
+				t.Errorf("it called:\n%swant:\n%s", got, want)
+			}
+			if got := r.nginxState(); got != c.after {
+				t.Errorf("nginx is %s, want %s", got, c.after)
+			}
+			if _, err := os.Stat(HookPath(r.hooks)); (err == nil) != c.hook {
+				t.Errorf("the hook: %v, want it there: %v", err, c.hook)
+			}
+			if keeper.owed() {
+				t.Error("a test of the hook is still owed")
+			}
+		})
+	}
+}
+
+// Once UniFi's own config is whole again nginx starts at the next look, and doesn't wait out the hour our
+// hook does.
+func TestNginxStartsBeforeARefusedHookIsTriedAgain(t *testing.T) {
+	r := newNginxRig(t)
+	ctx := context.Background()
+	keeper := nginxKeeper{hookDir: r.hooks, dataDir: r.data, proof: []byte("p")}
+	r.nginxIs("failed")
+	broken := filepath.Join(r.root, "nginx-refuses")
+	os.WriteFile(broken, nil, 0o644)
+	if err := keeper.ensureNginx(ctx); err == nil || r.nginxState() != "failed" {
+		t.Fatalf("nginx is %s with a config it refuses: %v", r.nginxState(), err)
+	}
+	os.Remove(broken)
+	if err := keeper.ensureNginx(ctx); err == nil {
+		t.Error("the hook refused a moment ago isn't reported")
+	}
+	if r.nginxState() != "running" {
+		t.Errorf("nginx is %s, and its config is whole", r.nginxState())
+	}
+	if _, err := os.Stat(HookPath(r.hooks)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the refused hook is back: %v", err)
+	}
+}
+
+func TestRemovingTheHookStartsTheNginxItKeptDown(t *testing.T) {
+	r := newNginxRig(t)
+	os.WriteFile(HookPath(r.hooks), renderHook("include auth.conf;", []byte("p")), 0o600)
+	os.WriteFile(filepath.Join(r.root, "nginx-refuses-hook"), nil, 0o644)
+	r.nginxIs("failed")
+	var out strings.Builder
+	if err := RemoveHook(context.Background(), r.hooks, &out); err != nil || out.Len() > 0 {
+		t.Errorf("%v, and it said %q", err, out.String())
+	}
+	if r.nginxState() != "running" {
+		t.Errorf("nginx is %s, called:\n%s", r.nginxState(), r.callLog())
 	}
 }
 
