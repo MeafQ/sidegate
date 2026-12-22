@@ -78,13 +78,35 @@ func (g wanGuard) refuses(rule string) bool {
 	return g.err == nil && !g.foreign && (slices.Contains(g.routes, sinkRoute) || slices.Contains(g.routes, fallbackRoute)) && slices.Contains(g.rules, rule)
 }
 
-// mayHold says the guard may still refuse a's clients: it has a rule for them, or couldn't be read.
-func (g wanGuard) mayHold(a domain.Allocation) bool {
-	return g.err != nil || slices.ContainsFunc(a.Ingress.BridgeList(), func(bridge string) bool {
-		return slices.ContainsFunc(smartSources(a.Ingress), func(src netip.Prefix) bool {
-			return slices.Contains(g.rules, wanGuardRule(bridge, routePrefix(src)))
-		})
+// wanGuardLeft says a guard want doesn't have may still refuse someone, now or from the next boot: a rule or
+// an IPv6 line of ours stands, or one is in the boot files, or can't be read. No rule names the Network it was
+// for, and an edit may have changed what that Network's was, so any one of them counts.
+func wanGuardLeft(dataDir string, want kernelSpec, have kernelObs) bool {
+	left := func(have, want []string) bool {
+		return slices.ContainsFunc(have, func(line string) bool { return !slices.Contains(want, line) })
+	}
+	for i, path := range WANGuardFiles(dataDir) {
+		boot, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) || have.wan[i].err != nil || left(have.wan[i].rules, want.wan[i].rules) {
+			return true
+		}
+		kept := slices.DeleteFunc(lines(boot), func(line string) bool { return !strings.HasPrefix(line, "rule ") })
+		if left(kept, bootRules(want.wan[i].rules)) {
+			return true
+		}
+	}
+	return slices.ContainsFunc([]chainRef{filterForward6, manglePrerouting6, manglePostrouting6}, func(ref chainRef) bool {
+		return left(have.chains[ref], want.chains[ref])
 	})
+}
+
+// bootRules are rules as the boot files have them.
+func bootRules(rules []string) []string {
+	var out []string
+	for _, r := range rules {
+		out = append(out, strings.Join(ruleCommand("add", r), " "))
+	}
+	return out
 }
 
 // strayPings are guardPings' lines in have that no guard will answer: want has none for them, or the one
@@ -335,8 +357,8 @@ func keepWANGuard(dataDir string, want kernelSpec, have kernelObs) error {
 			continue
 		}
 		batch := addRoutes(g.routes, false)
-		for _, r := range g.rules {
-			batch += strings.Join(ruleCommand("add", r), " ") + "\n"
+		for _, r := range bootRules(g.rules) {
+			batch += r + "\n"
 		}
 		if batch == "" {
 			errs = append(errs, durable.RemoveIfPresent(path))

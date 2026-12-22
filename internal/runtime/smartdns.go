@@ -444,7 +444,7 @@ func (o kernelObs) hasForward6(bridge string) bool {
 
 func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
 	flow := markMatch(flowMark(a))
-	if o.wan[0].mayHold(a) || o.wan[1].mayHold(a) || slices.ContainsFunc(o.chains[rawOutput], func(line string) bool { return strings.Contains(line, flow) }) {
+	if slices.ContainsFunc(o.chains[rawOutput], func(line string) bool { return strings.Contains(line, flow) }) {
 		return true
 	}
 	return slices.ContainsFunc(a.Ingress.BridgeList(), func(name string) bool {
@@ -1457,8 +1457,9 @@ func (w *Worker) applySmartDNS(ctx context.Context, plan *Plan, report *Report, 
 	if conflict || have.readErr != nil {
 		return have, errors.Join(errs...)
 	}
-	// A Network now Direct is let out before its new rules stop marking what they let past the guard.
-	routing := slices.DeleteFunc(wanGuardChanges(spec, have), func(c change) bool { return c.kind != ruleDelete })
+	// A Network now Direct is let out before its new rules stop marking what they let past the guard, and
+	// after the pings its guard answers.
+	routing := slices.DeleteFunc(wanGuardChanges(spec, have), func(c change) bool { return c.kind != pingStop && c.kind != ruleDelete })
 	// A successful ip command alone isn't proof. Read the complete routing
 	// decision back before rendering any redirect or high-port exception.
 	guard := slices.Contains(spec.rules, smartDNSGuardRule()) && !have.dns.overlap && have.dns.err == nil

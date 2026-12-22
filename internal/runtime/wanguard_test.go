@@ -475,6 +475,37 @@ Number of entries: 1" ;;
 	}
 }
 
+// The pass that lets a Network out ahead of its chains stops its pings first too, and a restore that fails
+// keeps the guard's rule, which answers them, for as long as it does.
+func TestADirectNetworkKeepsItsGuardUntilItsPingsStop(t *testing.T) {
+	w, plan, spec := blockOnlyWorker(t, nil)
+	set := ipSetName(spec.bridges[smartBridgeKey{"dns", "br20"}].ipMatcher)
+	spec.chains[manglePrerouting] = append(guardPings(plan.slots[0].Slot.Allocation.Ingress, "br20", set), spec.chains[manglePrerouting]...)
+	for _, fails := range []bool{true, false} {
+		restored := map[bool]string{true: "exit 1", false: ""}[fails]
+		calls := smartDNSTools(t, `case "$*" in
+		iptables-save) echo '`+saveOf(spec, "iptables")+`' ;;
+		ip6tables-save) ;;
+		"iptables-restore "*) cat >>"$DNS_LOG"; `+restored+` ;;
+		"ip -N rule show") printf '%s\n' '`+smartDNSMarkRule("br20")+`' '`+wanGuardRule("br20", "192.168.20.2")+`' ;;
+		"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
+		"ipset list -t") echo "Name: `+set+`
+References: 9
+Number of entries: 1" ;;
+		"systemctl show "*) echo "ActiveState=inactive" ;;
+		esac`)
+		_, err := w.pass(t.Context(), plan)
+		log := calls()
+		stopped, out := strings.Index(log, "-D sidegate-prerouting"), strings.Index(log, "ip rule del pref 101")
+		if stopped < 0 || fails != (err != nil && strings.Contains(err.Error(), "stop pings no WAN guard answers: ")) {
+			t.Errorf("fails %t: the pings stop at %d, error %v:\n%s", fails, stopped, err, log)
+		}
+		if fails && out >= 0 || !fails && out < stopped {
+			t.Errorf("fails %t: pings stop at %d and the guard's rule goes at %d:\n%s", fails, stopped, out, log)
+		}
+	}
+}
+
 func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 	fakeLinks(t, nil)
 	guarded := guardedWant(t)
@@ -584,5 +615,105 @@ func TestADeleteAndAnUninstallWaitForTheGuardToGo(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// An edit can change whom a Network's guard refuses, and a delete then names only the last of it. What an
+// earlier guard left counts as well, in the kernel and in the boot files, and a sibling's own guard doesn't.
+func TestADeleteAfterAnEditWaitsForTheEarlierGuard(t *testing.T) {
+	allocate := func(allow string, ordinal uint8) domain.Allocation {
+		a, err := domain.AllocateSmartDNS(nil, domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: "br20", Allow: allow}, ordinal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	gone := domain.Slot{ID: "gone", Allocation: allocate("192.168.20.0/25", domain.FirstListenerOrdinal)}
+	sibling := smartTarget(t, "")
+	sibling.Slot = domain.Slot{ID: "beside", Allocation: allocate("192.168.20.200/32", domain.FirstListenerOrdinal+1)}
+	sibling.Rules, sibling.Selection = nil, domain.Blocked()
+	sibling.Bridges = []BridgeBinding{testBinding("br20", "192.168.20.1/24")}
+	want := lanPlan(t, 2, []SlotTarget{sibling}).kernel(func(SlotTarget) bool { return true }, false)
+	want.slots[0].ipMatcher = testIPMatcher(t, "11.0.0.0/24")
+	spec := (&kernel{}).render(want)
+	all, all6 := wanGuardRule("br20", "all"), wanGuardRule("br20", "all")
+	boot := func(rule string) string { return bootRules([]string{rule})[0] + "\n" }
+	for name, c := range map[string]struct {
+		rules, boot [2]string
+		reject6     bool
+		left        bool
+	}{
+		"nothing left":             {},
+		"IPv4's whole rule":        {rules: [2]string{all, ""}, left: true},
+		"IPv6's whole rule":        {rules: [2]string{"", all6}, left: true},
+		"IPv6's refusal":           {reject6: true, left: true},
+		"a rule on another bridge": {rules: [2]string{wanGuardRule("br21", "192.168.20.0/25"), ""}, left: true},
+		"IPv4's boot file":         {boot: [2]string{boot(all), ""}, left: true},
+		"IPv6's boot file":         {boot: [2]string{"", boot(all6)}, left: true},
+		"the sibling's boot file":  {boot: [2]string{boot(spec.wan[0].rules[0]), ""}},
+	} {
+		dir := t.TempDir()
+		have := observed(spec)
+		for i, rule := range c.rules {
+			if rule != "" {
+				have.wan[i].rules = append(slices.Clone(have.wan[i].rules), rule)
+			}
+			if c.boot[i] != "" {
+				if err := os.WriteFile(WANGuardFiles(dir)[i], []byte(c.boot[i]), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if c.reject6 {
+			have.chains[filterForward6] = rejectWAN6("br20")
+		}
+		if left := wanGuardLeft(dir, spec, have); left != c.left {
+			t.Errorf("%s: left %t", name, left)
+		}
+	}
+
+	r := newPassRig(t, false)
+	r.besideNetwork(1)
+	clear(r.w.dns.bound)
+	plan, err := NewPlan(2, []SlotTarget{workerTarget(workerSlot("slot1", 1), domain.Serving(testRef("srv")), Passage{})}, r.servers, []domain.Slot{gone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := r.w.kernel.render(plan.kernel(func(SlotTarget) bool { return false }, true))
+	for _, tool := range []string{"iptables", "ip6tables"} {
+		r.write("kernel/"+tool, saveOf(bare, tool))
+	}
+	for _, empty := range []string{"rules6", "guard", "guard6"} {
+		r.write("kernel/"+empty, "")
+	}
+	if err := os.RemoveAll(filepath.Join(r.dir, "sys", wanSink)); err != nil {
+		t.Fatal(err)
+	}
+	deleted := func(rules string) bool {
+		t.Helper()
+		r.write("kernel/rules", strings.Join(bare.rules, "\n")+"\n"+rules)
+		r.w.kernel.wanGuardGone = false
+		report, err := r.w.pass(t.Context(), &plan)
+		if rules != "" && (err == nil || !strings.Contains(err.Error(), "ip rule delete "+all)) {
+			t.Errorf("error %v, want the rule's delete", err)
+		}
+		return slices.Contains(report.Deleted, gone.ID)
+	}
+	if deleted(all + "\n") { // The rig's ip deletes no rule.
+		t.Error("the delete is reported while its earlier guard stands")
+	}
+	// A boot file nothing can replace brings the guard back at the next boot.
+	path := WANGuardFiles(r.w.dns.options.DataDir)[0]
+	if err := os.MkdirAll(filepath.Join(path, "stuck"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if deleted("") {
+		t.Error("the delete is reported while the boot file stands")
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if !deleted("") {
+		t.Error("the delete isn't reported with the guard gone")
 	}
 }
