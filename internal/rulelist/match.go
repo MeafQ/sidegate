@@ -26,11 +26,8 @@ type Destination struct {
 // and a trailing dot are dropped. Its Fault is Invalid for anything else, IPv6 for an IPv6 address and
 // Private for an IPv4 address no public destination has, since no list matches one.
 func ParseDestination(query string) (Destination, Fault) {
-	q := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(query)), ".")
-	if q == "" {
-		return Destination{}, Invalid
-	}
-	if addr, err := netip.ParseAddr(strings.Trim(q, "[]")); err == nil {
+	q := strings.TrimSpace(query)
+	if addr, err := netip.ParseAddr(strings.Trim(strings.TrimSuffix(q, "."), "[]")); err == nil {
 		switch {
 		case !addr.Is4():
 			return Destination{}, IPv6
@@ -39,7 +36,7 @@ func ParseDestination(query string) (Destination, Fault) {
 		}
 		return Destination{Kind: DestinationIPv4, Name: addr.String(), Addr: addr}, 0
 	}
-	if q = ascii(q); !hostname(q) {
+	if q = strings.TrimSuffix(ascii(q), "."); !hostname(q) {
 		return Destination{}, Invalid
 	}
 	return Destination{Kind: DestinationDomain, Name: q}, 0

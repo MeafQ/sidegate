@@ -13,13 +13,19 @@ export function hostname(name: string): boolean {
   return name.length <= 253 && labels.every((s) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(s)) && !/^\d+$/.test(labels.at(-1)!)
 }
 
+/** `text` with its ASCII letters in lower case, as rulelist.lowerASCII: a name's other letters are the browser's mapping's to fold. */
+const lowerASCII = (text: string) => text.replace(/[A-Z]+/g, (s) => s.toLowerCase())
+
 /** A name as DNS has it, as in rulelist.ascii: lowercase, and Punycode for each label past ASCII, mapped as the browser maps a URL's
  * host. A name that maps to none comes back as it is, which `hostname` refuses. */
 export function ascii(typed: string): string {
-  const name = typed.toLowerCase()
+  const name = lowerASCII(typed)
   if (/^[\0-\x7f]*$/.test(name) || name.length > 1012 || /[\0-,/:-`{-\x7f]/.test(name) || /(^|\.)-|-(\.|$)/.test(name)) return name
   return URL.canParse(`https://${name}/`) ? new URL(`https://${name}/`).hostname : name
 }
+
+/** The name a destination search asks about, as rulelist.ParseDestination reads one: a trailing dot dropped, whichever dot it was typed as. */
+export const destinationName = (query: string): string => ascii(query.trim()).replace(/\.$/, "")
 
 function named(typed: string, prefix: "full:" | "domain:", single = false): Parsed {
   const name = ascii(typed)
@@ -43,7 +49,7 @@ function address(entry: string): Parsed {
 
 /** rulelist.ParseEntry, shared by the editor, draft matches and demo daemon. */
 export function parseEntry(raw: string): Parsed {
-  const entry = raw.trim().toLowerCase()
+  const entry = lowerASCII(raw.trim())
   if (!entry || /[\r\n]/.test(entry)) return invalid
   if (entry.includes(",")) {
     const [rule, value] = entry.split(",", 2).map((s) => s.trim())

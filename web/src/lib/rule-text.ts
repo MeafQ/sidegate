@@ -84,5 +84,6 @@ export function startsList(search: string): boolean {
   if (text === "" || /\s/.test(text)) return false
   if (readRuleText(text).kind === "url") return true
   const name = entryName(text)
-  return (name.includes(".") && hostname(ascii(name))) || RANGE.test(name)
+  const host = ascii(name)
+  return (host.includes(".") && hostname(host)) || RANGE.test(name)
 }

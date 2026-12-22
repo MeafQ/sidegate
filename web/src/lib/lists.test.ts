@@ -108,6 +108,8 @@ describe("an entry of a rule's own", () => {
       ["*.Example.com", "domain:example.com"], [".a.b", "domain:a.b"], ["||a.b^", "domain:a.b"], ["||a.b", "domain:a.b"],
       ["203.0.113.7/24", "203.0.113.0/24"], ["ip-cidr,203.0.113.7/24,proxy", "203.0.113.0/24"], ["198.20.0.1", "198.20.0.1/32"],
       ["Пример.РФ", "domain:xn--e1afmkfd.xn--p1ai"], ["DOMAIN,bücher.example", "full:xn--bcher-kva.example"], ["+.рф", "domain:xn--p1ai"], ["||пример.рф^", "domain:xn--e1afmkfd.xn--p1ai"],
+      ["İ.example", "domain:xn--i-9bb.example"], ["*.İ.EXAMPLE", "domain:xn--i-9bb.example"], ["Full:İ.example", "full:xn--i-9bb.example"], ["Xn--I-9BB.example", "domain:xn--i-9bb.example"],
+      ["example.ΟΔΟΣ", "domain:example.xn--pxavbq"], ["ẞ.example", "domain:xn--zca.example"], ["例え。jp", "domain:xn--r8jz45g.jp"],
     ]) assert.deepEqual(parseEntry(raw), { kind: at.includes("/") ? "ipv4" : "domain", at }, raw)
     for (const raw of ["full:lan", "*.lan", "domain:x.123", "01.2.3.4", "x.y.", "a_b.test", "-a.test", "a-.test", "a.123", "ip-cidr,x.test",
       "203.0.113.7/08", "1.2.3.4/33", "a.b\nc.d", "||a.b^$dns", "||a.b^^", "domain:1.2.3.4", "a".repeat(64) + ".com",
@@ -130,12 +132,12 @@ describe("an entry of a rule's own", () => {
   })
 
   test("a search is a destination when it is one domain or address", () => {
-    for (const q of ["youtube.com", "oisd.nl", "example.md", "archive.zip", "198.51.100.5", "2001:db8::1", "Пример.рф", "пример.рф."]) assert.equal(looksLikeDestination(q), true, q)
-    for (const q of ["youtube", "work tools", ""]) assert.equal(looksLikeDestination(q), false, q)
+    for (const q of ["youtube.com", "oisd.nl", "example.md", "archive.zip", "198.51.100.5", "2001:db8::1", "Пример.рф", "пример.рф.", "例え。jp", "例え。jp。"]) assert.equal(looksLikeDestination(q), true, q)
+    for (const q of ["youtube", "例え", "例え。", "work tools", ""]) assert.equal(looksLikeDestination(q), false, q)
   })
 
   test("a search for a ruleset's file name is words, whatever the case of its extension", () => {
-    for (const q of ["geosite.dat", "geoip.dat", "ads.txt", "rules.json", "block.list", "custom.yaml", "GEOSITE.DAT", "ru.geoip."]) assert.equal(looksLikeDestination(q), false, q)
+    for (const q of ["geosite.dat", "geoip.dat", "ads.txt", "rules.json", "block.list", "custom.yaml", "GEOSITE.DAT", "ru.geoip.", "geosite。dat"]) assert.equal(looksLikeDestination(q), false, q)
   })
 
   test("an address is an IPv4 or IPv6 one, a domain none", () => {

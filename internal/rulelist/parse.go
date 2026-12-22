@@ -403,18 +403,18 @@ func (l *jsonList) rule(r singBoxRule) error {
 		}
 	}
 	if err := l.each(r.domain, func(d string) error {
-		name := strings.ToLower(strings.TrimSpace(d))
+		name := lowerASCII(strings.TrimSpace(d))
 		return l.add(named("full:", name, dottedHost))
 	}); err != nil {
 		return err
 	}
 	if err := l.each(r.domainSuffix, func(d string) error {
-		name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), ".")
+		name := strings.TrimPrefix(lowerASCII(strings.TrimSpace(d)), ".")
 		return l.add(named("domain:", name, hostname))
 	}); err != nil {
 		return err
 	}
-	return l.each(r.ipCIDR, func(c string) error { return l.add(parseIP(strings.ToLower(strings.TrimSpace(c)))) })
+	return l.each(r.ipCIDR, func(c string) error { return l.add(parseIP(lowerASCII(strings.TrimSpace(c)))) })
 }
 
 // errJSON is a rule-set that is no JSON object, or holds a field of the wrong type.
@@ -681,7 +681,7 @@ func unwrapYAML(entry string) string {
 }
 
 // hostsEntries recognizes hosts-file lines ("0.0.0.0 example.com" or "127.0.0.1 a.com b.com"), and
-// is each name after the address, lower case, one at a time, so a line of any length holds one at most.
+// is each name after the address, its ASCII lower case, one at a time, so a line of any length holds one at most.
 func hostsEntries(entry string) (iter.Seq[string], bool) {
 	entry = strings.TrimLeftFunc(entry, unicode.IsSpace)
 	rest, ok := strings.CutPrefix(entry, "0.0.0.0")
@@ -693,7 +693,7 @@ func hostsEntries(entry string) (iter.Seq[string], bool) {
 	}
 	return func(yield func(string) bool) {
 		for name := range strings.FieldsSeq(rest) {
-			if !yield(strings.ToLower(name)) {
+			if !yield(lowerASCII(name)) {
 				return
 			}
 		}
@@ -718,7 +718,7 @@ const (
 // canonical is an entry in the form the core takes: "domain:" or "full:" and a name, or an IPv4 prefix.
 // Accepts plain domains, Xray prefixes, Clash/Surge comma rules, AdGuard ||domain^, and IPv4/CIDR.
 func canonical(entry string) (string, kind, Fault) {
-	entry = strings.ToLower(entry)
+	entry = lowerASCII(entry)
 	if strings.Contains(entry, ",") {
 		return canonicalComma(entry)
 	}
@@ -819,6 +819,25 @@ func named(prefix, name string, valid func(string) bool) (string, kind, Fault) {
 	return "", aDomain, Invalid
 }
 
+// lowerASCII is s with its ASCII letters in lower case, which is all a keyword needs. The other letters of a
+// name are browserNames' to fold: strings.ToLower makes a plain i of İ, and so another name.
+func lowerASCII(s string) string {
+	upper := func(c byte) bool { return 'A' <= c && c <= 'Z' }
+	for i := range len(s) {
+		if !upper(s[i]) {
+			continue
+		}
+		b := []byte(s)
+		for ; i < len(b); i++ {
+			if upper(b[i]) {
+				b[i] += 'a' - 'A'
+			}
+		}
+		return string(b)
+	}
+	return s
+}
+
 // browserNames maps an internationalized name as a browser does. Real hosts have hyphens where IDNA has
 // none, so ascii refuses only those no label may have.
 var browserNames = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.CheckHyphens(false))
@@ -827,7 +846,7 @@ var browserNames = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.CheckHyph
 // ASCII. A name that maps to none comes back as it is, which hostname refuses, as does one too long to be
 // any, whose mapping would take time squared in its length.
 func ascii(name string) string {
-	name = strings.ToLower(name)
+	name = lowerASCII(name)
 	if len(name) > maxDomain*utf8.UTFMax || !strings.ContainsFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }) {
 		return name
 	}

@@ -259,12 +259,16 @@ describe("Rulesets", () => {
   })
 
   test("a domain past ASCII is tested by the name DNS has for it", async () => {
-    seed([manualList("idn", "Local shops", "пример.рф\n")])
+    seed([manualList("idn", "Local shops", "пример.рф\n例え.jp\n")])
     const { page, close } = await open("rulesets")
     try {
       await row(page, "idn").waitFor()
       await search(page).fill("WWW.Пример.рф")
       await until(async () => (await row(page, "idn").getAttribute("data-hit")) !== null, "the list that holds it lit")
+      await search(page).fill("")
+      await until(async () => (await row(page, "idn").getAttribute("data-hit")) === null, "no list lit with nothing asked")
+      await search(page).fill("例え。jp")
+      await until(async () => (await row(page, "idn").getAttribute("data-hit")) !== null, "the list that holds a name typed with 。 for its dot lit")
     } finally {
       await close()
     }

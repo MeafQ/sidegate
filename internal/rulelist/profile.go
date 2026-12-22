@@ -301,7 +301,7 @@ func bucketSpec(kind domain.BucketKind, entries []json.RawMessage) BucketSpec {
 			skip(&spec.Skipped, Invalid)
 			continue
 		}
-		entry = strings.ToLower(strings.TrimSpace(entry))
+		entry = lowerASCII(strings.TrimSpace(entry))
 		if tag, ok := strings.CutPrefix(entry, ref); ok {
 			if key := TagKey(tag); ValidTag(key) && !strings.HasPrefix(key, "!") {
 				tags[key] = true
