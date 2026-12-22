@@ -317,6 +317,17 @@ export const toneOf = (locator) => locator.evaluate((el) => {
 /** The card a fact, a button or a dot opens. */
 export const card = (page) => page.locator("[data-radix-popper-content-wrapper]").last()
 
+/** The words of the card a press on `control`, or a finger's tap, opens. Esc puts it away again. */
+export async function cardWords(control, touch = false) {
+  const page = control.page()
+  await (touch ? control.tap() : control.click())
+  await until(async () => (await page.locator("[data-radix-popper-content-wrapper]").count()) === 1, "the control's card")
+  const words = await card(page).innerText()
+  await page.keyboard.press("Escape")
+  await until(async () => (await page.locator("[data-radix-popper-content-wrapper]").count()) === 0, "the card goes with Esc")
+  return words
+}
+
 /** A source's week, whose name is its sentence: a button. */
 export const weekButton = (page) => headingOf(page).getByLabel(/^7d(?: [^:]+)?: (No failovers|\d+ failovers?) (today|in the last)/)
 

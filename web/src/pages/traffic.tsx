@@ -247,7 +247,9 @@ const Row = memo(function Row({ view, slot, item, servers, layout, ...place }: {
           <Quiet className="wrap-anywhere">
             {transport}
             {item.originalDestination && <> · <bdi dir="ltr">{item.originalDestination}</bdi></>}
-            {byAddress(slot, item) && <span className="whitespace-nowrap"> · {t("traffic.byAddress")}</span>}
+            {byAddress(slot, item) && (
+              <span className="whitespace-nowrap"> · <Fact lines={[{ words: t("traffic.byAddressAbout") }]} className="inline-flex min-h-0 py-0 tap-none">{t("traffic.byAddress")}</Fact></span>
+            )}
           </Quiet>
           {(foldSource || foldExit) && (
             <div className="flex min-w-0 flex-col items-start gap-1 pt-0.5">

@@ -766,6 +766,7 @@ export const en = {
   "traffic.byTransferred": "Transferred",
   "traffic.unknownServer": "Unknown server",
   "traffic.byAddress": "by address",
+  "traffic.byAddressAbout": "The exit was picked before the name was known, so domain rules didn’t apply.",
   "traffic.blockedAtDns": "Blocked at DNS",
   "traffic.ruleMatch": "Rule {n} · {summary}",
   "traffic.rulePopover": "{rule} · {route}",

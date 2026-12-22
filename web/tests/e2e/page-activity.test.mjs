@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { slotView } from "./fake-daemon.mjs"
-import { daemon, ENGINES, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
+import { cardWords, daemon, ENGINES, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -233,6 +233,7 @@ test("Network names keep each routing address searchable and test that IP. Unkno
     await search.fill("198.51.100.8")
     await until(async () => (await rows(page).count()) === 1, "the first address alone")
     assert.match(await rows(page).innerText(), /TCP · TLS · 198\.51\.100\.8:443 · by address/)
+    assert.equal(await cardWords(rows(page).getByRole("button", { name: /^by address/ })), "The exit was picked before the name was known, so domain rules didn’t apply.")
     await rows(page).locator("[data-slot=route-match]").click()
     await page.getByRole("link", { name: "Test 198.51.100.8 in Household" }).click()
     await page.waitForURL(/\/routes\/household$/)

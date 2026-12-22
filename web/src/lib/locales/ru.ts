@@ -767,6 +767,7 @@ export const ru = {
   "traffic.byTransferred": "Передано",
   "traffic.unknownServer": "Неизвестный сервер",
   "traffic.byAddress": "по IP-адресу",
+  "traffic.byAddressAbout": "Выход выбран до того, как стало известно имя, поэтому доменные правила не применялись.",
   "traffic.blockedAtDns": "Заблокировано в DNS",
   "traffic.ruleMatch": "Правило {n} · {summary}",
   "traffic.rulePopover": "{rule} · {route}",
