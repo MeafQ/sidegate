@@ -683,9 +683,9 @@ func TestADeadCoreReadAsDeadLosesItsRoutesAtOnce(t *testing.T) {
 
 // Every combination of what a gate reads: past a Prior's deadline, a slot not passing never opens.
 func TestNoGateOpensPastItsDeadlineOffItsSelection(t *testing.T) {
-	for bits := range 1 << 13 {
+	for bits := range 1 << 14 {
 		b := func(i int) bool { return bits&(1<<i) != 0 }
-		g := gate{up: b(0), wanted: b(1), blind: b(2), coreRead: b(3), kernelRead: b(4), ingress: b(5), passed: b(6), routine: b(7), onInstalled: b(8), moving: b(9), stays: !b(10), plumbed: b(11), settled: b(12)}
+		g := gate{up: b(0), wanted: b(1), blind: b(2), coreRead: b(3), kernelRead: b(4), ingress: b(5), passed: b(6), routine: b(7), onInstalled: b(8), moving: b(9), stays: !b(10), plumbed: b(11), settled: b(12), unread: b(13)}
 		if !g.stays && !g.moving && !g.passed && g.open() {
 			t.Errorf("opens: %+v", g)
 		}

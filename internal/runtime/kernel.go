@@ -132,7 +132,10 @@ type kernelWant struct {
 	core     bool         // The core may be running, so its loopback listeners need the owner guard.
 	local    []netip.Addr // The gateway's own addresses, as the last kernel read named them.
 	owners   hostOwners   // Whose connections the host slot takes, when it is planned.
-	blind    bool         // State has gone unread past readBound, so a gate the read missed closes too.
+	blind    bool         // The host's gate has gone unread past readBound, so it closes though the read missed it.
+	// linksLater leaves the links' WireGuard state out of every read back: the pass reads it once Smart
+	// DNS stands, so a wg that stalls holds up no Network.
+	linksLater bool
 }
 
 // hostOwners is whose connections the host slot takes: users by uid, and a group by gid, zero for none.
@@ -213,6 +216,7 @@ type kernelSpec struct {
 	routes       []string                                // `ip route show table localTable` lines.
 	retired      []string                                // See kernelWant.
 	blind        bool                                    // See kernelWant.
+	linksLater   bool                                    // See kernelWant.
 }
 
 // kernelObs is what inspection read back. Only owned links are kept; a link is
@@ -221,10 +225,13 @@ type kernelObs struct {
 	dns      dnsObservation
 	ipsets   ipSetHeaders
 	ipsetErr error
-	readErr  error // Why the read stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
-	// chainsRead says chains and jumps were read whole, which a read does before anything that can stall
-	// on one link, so the core's guard can be judged and repaired while the rest can't.
-	addrs         map[string][]netip.Prefix
+	readErr  error // Why the read of what the gates share stopped short; then only each link's up flag is known, and chainsRead says whether the chains are.
+	// unread is each gate whose own state the read couldn't get, a link of ours or hostGate, and why. It
+	// says nothing of any other gate, nor of a Network.
+	unread map[string]error
+	addrs  map[string][]netip.Prefix
+	// chainsRead says chains and jumps were read whole, so the core's guard can be judged and repaired
+	// while the rest can't.
 	chainsRead    bool
 	local         []netip.Addr // The gateway's own addresses: every interface's but loopback, our links' and the VPN Clients'.
 	links         map[string]link
@@ -241,10 +248,13 @@ type kernelObs struct {
 	hostRead, hostUp bool
 }
 
-// holds says the read showed a's gate still there: its link, of any flags, or the host's rule.
+// holds says a's gate may still be there: its link, of any flags, or the host's rule, as read or unread.
 func (o kernelObs) holds(a domain.Allocation) bool {
 	if a.IsSmartDNS() {
 		return o.hasSmartDNS(a)
+	}
+	if o.unread[gateName(a)] != nil {
+		return true
 	}
 	if a.IsHost() {
 		return o.hostUp
@@ -264,6 +274,15 @@ func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
 	}
 	l, read := o.links[linkName(a)]
 	return l.up, read
+}
+
+// failures is every part of the read that failed: what stopped it short, and each gate it couldn't read.
+func (o kernelObs) failures() []error {
+	errs := []error{o.readErr}
+	for _, name := range slices.Sorted(maps.Keys(o.unread)) {
+		errs = append(errs, o.unread[name])
+	}
+	return errs
 }
 
 type kernel struct {
@@ -339,13 +358,14 @@ func comparePlumbing(a, b plumbing) int {
 
 func (k *kernel) render(want kernelWant) kernelSpec {
 	spec := kernelSpec{
-		bridges:   map[smartBridgeKey]plumbing{},
-		links:     map[string]link{},
-		chains:    map[chainRef][]string{},
-		slotLines: map[domain.SlotID]map[chainRef][]string{},
-		retired:   want.retired,
-		core:      want.core,
-		blind:     want.blind,
+		bridges:    map[smartBridgeKey]plumbing{},
+		links:      map[string]link{},
+		chains:     map[chainRef][]string{},
+		slotLines:  map[domain.SlotID]map[chainRef][]string{},
+		retired:    want.retired,
+		core:       want.core,
+		blind:      want.blind,
+		linksLater: want.linksLater,
 	}
 	for _, p := range want.slots {
 		if p.Allocation.IsSmartDNS() {
@@ -690,7 +710,24 @@ func (c change) String() string {
 	return "unknown change"
 }
 
-// diff lists the changes that take have to want, in apply order. It is pure.
+// withhold leaves the slot of each link someone else holds as it stands. Its rules and lines name the
+// link, so new ones would take the other program's traffic. Those in place stay: a running link of ours
+// that left our group still carries the slot's, and they keep it off the WAN.
+func (s *kernelSpec) withhold(have kernelObs) {
+	for _, name := range have.foreign {
+		for ref, run := range s.slotLines[s.links[name].slot] {
+			s.chains[ref] = slices.DeleteFunc(s.chains[ref], func(line string) bool {
+				return slices.Contains(run, line) && !slices.Contains(have.chains[ref], line)
+			})
+		}
+		s.rules = slices.DeleteFunc(s.rules, func(rule string) bool {
+			return rule == ingressRule(name) && !slices.Contains(have.rules, rule)
+		})
+	}
+}
+
+// diff lists the changes that take have to want, in apply order. It is pure. A gate that went unread can
+// only close, and a link someone else holds is left alone.
 func diff(want kernelSpec, have kernelObs) []change {
 	var out []change
 	for _, name := range slices.Sorted(maps.Keys(have.links)) {
@@ -703,7 +740,10 @@ func diff(want kernelSpec, have kernelObs) []change {
 			out = append(out, change{kind: linkDelete, link: name})
 		}
 	}
-	if have.hostUp && !want.hostUp {
+	// An unread host gate rides out the reads that miss it within readBound, as an unread link does: one
+	// dump UniFi's rule edits interrupt must not drop the host's open flows to the WAN. Past the bound it
+	// closes, and its delete finds nothing to take when it was closed.
+	if (have.hostUp || !have.hostRead && want.blind) && !want.hostUp {
 		out = append(out, change{kind: linkDown, link: hostGate})
 	}
 	for _, ref := range ownedChains {
@@ -740,6 +780,9 @@ func diff(want kernelSpec, have kernelObs) []change {
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(want.links)) {
+		if have.unread[name] != nil || slices.Contains(have.foreign, name) {
+			continue
+		}
 		w := want.links[name]
 		got, exists := have.links[name]
 		if !exists {
@@ -762,7 +805,7 @@ func diff(want kernelSpec, have kernelObs) []change {
 			out = append(out, change{kind: linkUp, link: name})
 		}
 	}
-	if want.hostUp && !have.hostUp {
+	if want.hostUp && !have.hostUp && have.unread[hostGate] == nil {
 		out = append(out, change{kind: linkUp, link: hostGate})
 	}
 	slices.SortStableFunc(out, func(a, b change) int { return cmp.Compare(a.kind, b.kind) })
@@ -947,7 +990,7 @@ func ready(want kernelSpec, have kernelObs, slot domain.SlotID) bool {
 		}
 	}
 	got, ok := have.links[name]
-	if name == "" || !ok {
+	if name == "" || !ok || have.unread[name] != nil {
 		return false
 	}
 	w := want.links[name]
@@ -987,60 +1030,69 @@ func containsRun(chain, run []string) bool {
 }
 
 // conflicts lists state at our names and preferences that foreign software holds.
-// Conflict is an error, never an opportunity to take over or flush.
-func conflicts(have kernelObs) []string {
-	var out []string
+// Conflict is an error, never an opportunity to take over or flush. links are in
+// the way of the pxa links alone, and a Network has its own (inspectDNS). shared
+// are in table 100, which every slot's traffic is delivered through.
+func conflicts(have kernelObs) (links, shared []string) {
 	for _, name := range have.foreign {
-		out = append(out, "link "+name+" exists and is not ours")
+		links = append(links, "link "+name+" exists and is not ours")
 	}
 	if have.allRPFilter != "0" {
-		out = append(out, "net.ipv4.conf.all.rp_filter is "+have.allRPFilter+", pxa links need 0")
+		links = append(links, "net.ipv4.conf.all.rp_filter is "+have.allRPFilter+", pxa links need 0")
 	}
 	for _, r := range have.foreignRules {
-		out = append(out, fmt.Sprintf("foreign ip rule %q can match pxa traffic", r))
+		links = append(links, fmt.Sprintf("foreign ip rule %q can match pxa traffic", r))
 	}
 	for _, r := range have.foreignRoutes {
-		out = append(out, fmt.Sprintf("foreign route %q in table %d", r, localTable))
+		shared = append(shared, fmt.Sprintf("foreign route %q in table %d", r, localTable))
 	}
-	return out
+	return links, shared
 }
 
 func (k *kernel) observe(ctx context.Context, want kernelSpec) kernelObs {
-	obs := kernelObs{links: map[string]link{}, chains: map[chainRef][]string{}, jumps: map[chainRef][]int{}}
+	obs := kernelObs{links: map[string]link{}, unread: map[string]error{}, chains: map[chainRef][]string{}, jumps: map[chainRef][]int{}}
 	obs.readErr = k.read(ctx, want, &obs)
+	if !want.linksLater {
+		k.readLinks(ctx, want, &obs)
+	}
 	return obs
 }
 
-// read fills obs. It reads every gate first, each link's up flag from /sys and the host's rule from
-// rtnetlink, with no tool, so a wedged tool cannot hide which gates are open, then the gateway's own addresses and
-// the chains, so a link whose read stalls leaves the core's guard judged. A host rule it can't read stops
-// the read only once the chains are read, so the guard is judged then too.
+// read fills obs with every gate and what they share, but for the links' WireGuard state. It reads the
+// gates first, each link's up flag from /sys and the host's rule from rtnetlink, with no tool, so a
+// wedged tool cannot hide which are open. One it can't read is unread alone. A read of anything shared
+// that fails stops it: the gateway's own addresses, then the chains, then the rules and table 100.
 func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) error {
 	names, err := k.ownedLinks()
 	if err != nil {
 		return err
 	}
-	for name, owned := range names {
-		if owned {
-			up, err := linkIsUp(name)
-			if err != nil {
-				return err
+	for _, name := range slices.Sorted(maps.Keys(names)) {
+		if !names[name] {
+			if _, ok := want.links[name]; ok {
+				obs.foreign = append(obs.foreign, name)
 			}
+		} else if up, err := linkIsUp(name); err != nil {
+			obs.unread[name] = err
+		} else {
 			obs.links[name] = link{up: up}
 		}
 	}
-	hostUp, hostErr := readHostRule()
-	obs.hostUp, obs.hostRead = hostUp && hostErr == nil, hostErr == nil
+	hostUp, err := readHostRule()
+	obs.hostUp, obs.hostRead = hostUp && err == nil, err == nil
+	if err != nil {
+		obs.unread[hostGate] = err
+	}
 	addrs, err := interfaceAddrs()
 	if err != nil {
-		return errors.Join(hostErr, err)
+		return err
 	}
 	obs.addrs = addrs
 	obs.local = localAddrs(addrs)
 	for _, tool := range []string{"iptables", "ip6tables"} {
 		save, err := k.run(ctx, nil, tool+"-save", "-c")
 		if err != nil {
-			return errors.Join(hostErr, err)
+			return err
 		}
 		chains, jumps := readSave(save, tool, &obs.dns)
 		maps.Copy(obs.chains, chains)
@@ -1050,9 +1102,6 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 	if want.checkIPs || !k.ipsetsClean {
 		obs.ipsets, obs.ipsetErr = k.observeIPSets(ctx, want.checkIPs)
 		k.ipsetsClean = obs.ipsetErr == nil && len(obs.ipsets) == 0
-	}
-	if hostErr != nil {
-		return hostErr
 	}
 	reach := map[string]ruleReach{}
 	for name, owned := range names {
@@ -1067,26 +1116,6 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 		_, held := names[name]
 		return held
 	})
-	for name, owned := range names {
-		if !owned {
-			if _, ok := want.links[name]; ok {
-				obs.foreign = append(obs.foreign, name)
-			}
-			continue
-		}
-		// The up flag read above is enough to close and delete a stale
-		// owned link, even on a host that no longer has wg.
-		if _, wanted := want.links[name]; !wanted {
-			continue
-		}
-		l, err := k.readLink(ctx, name)
-		if err != nil {
-			return err
-		}
-		obs.links[name] = l
-	}
-	slices.Sort(obs.foreign)
-
 	rules, err := k.run(ctx, nil, "ip", "-N", "rule", "show")
 	if err != nil {
 		return err
@@ -1117,6 +1146,39 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 		obs.allRPFilter = readSysctl("all", "rp_filter")
 	}
 	return nil
+}
+
+// readLinks reads the WireGuard state of the links want names, once read has filled the rest of obs.
+// They are read at once and each on its own, so one whose read fails or stalls is unread alone, its up
+// flag as read showed it. That flag is enough to close and delete a link nothing wants, even on a host
+// that no longer has wg.
+func (k *kernel) readLinks(ctx context.Context, want kernelSpec, obs *kernelObs) {
+	if obs.readErr != nil {
+		return
+	}
+	type answer struct {
+		name string
+		link link
+		err  error
+	}
+	answers := make(chan answer)
+	asked := 0
+	for name := range obs.links {
+		if _, wanted := want.links[name]; wanted {
+			asked++
+			go func() {
+				l, err := k.readLink(ctx, name)
+				answers <- answer{name, l, err}
+			}()
+		}
+	}
+	for range asked {
+		if a := <-answers; a.err != nil {
+			obs.unread[a.name] = a.err
+		} else {
+			obs.links[a.name] = a.link
+		}
+	}
 }
 
 // interfaceAddrs is every interface's addresses, by name. Tests replace it.
@@ -1356,46 +1418,38 @@ func sortRules(rules []ipRule, reach map[string]ruleReach, retired []string) (ou
 
 // converge applies diff(want, have) and reads the result back. With nothing to
 // change it returns have untouched, so a steady-state pass costs one inspection.
-// When have could not be read whole it can only close the gates want no longer
-// holds open, and put the core's guards back once the chains were read. When
-// foreign software holds state at our names or preferences, it changes nothing of
-// theirs: it closes our open gates, since nothing behind them can be proven, puts
-// the core's guards back, which are ours alone, and reports the conflict. A gate
-// opens only through open; with no open, none does.
+// When foreign software holds state at our names or preferences, it changes nothing
+// of theirs and reports the conflict. One in the links' way closes every link, since
+// nothing behind them can be proven, and the rest converges. The host's traffic has
+// the links' TPROXY mark, so a foreign rule closes its gate too. When what every slot
+// shares conflicts, or couldn't be read, it can only close gates, fence the Networks
+// that failed and put the core's guards back, once the chains were read. A gate opens
+// only through open; with no open, none does.
 func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, open openFunc) (kernelObs, []string, error) {
-	if have.readErr != nil {
-		var changes []change
-		for _, name := range slices.Sorted(maps.Keys(have.links)) {
-			if have.links[name].up && !want.links[name].up {
-				changes = append(changes, change{kind: linkDown, link: name})
+	var conflict error
+	stands := have.readErr == nil
+	if stands {
+		links, shared := conflicts(have)
+		if all := slices.Concat(links, shared); len(all) > 0 {
+			conflict = fmt.Errorf("kernel conflicts: %s", strings.Join(all, "; "))
+			want.links = maps.Clone(want.links)
+			for name, l := range want.links {
+				l.up = false
+				want.links[name] = l
 			}
 		}
-		// An unread host gate rides out a read that failed within readBound, as an unread link does: one
-		// interrupted dump while UniFi edits its rules must not drop the host's open flows to the WAN. Past
-		// the bound it closes, and its delete finds nothing to take when it was closed.
-		if (have.hostUp || !have.hostRead && want.blind) && !want.hostUp {
-			changes = append(changes, change{kind: linkDown, link: hostGate})
-		}
-		changes = append(changes, fenceWrites(want, have)...)
-		return k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
+		stands = len(shared) == 0
+		want.hostUp = want.hostUp && stands && len(have.foreignRules) == 0
 	}
 	changes := diff(want, have)
-	if c := conflicts(have); len(c) > 0 {
-		changes = nil
-		for _, name := range slices.Sorted(maps.Keys(have.links)) {
-			if have.links[name].up {
-				changes = append(changes, change{kind: linkDown, link: name})
-			}
-		}
-		if have.hostUp {
-			changes = append(changes, change{kind: linkDown, link: hostGate})
-		}
-		changes = append(changes, fenceWrites(want, have)...)
-		changes = append(changes, guardWrites(want, have)...)
-		after, done, err := k.applyAll(ctx, changes, want, have, nil)
-		return after, done, errors.Join(fmt.Errorf("kernel conflicts: %s", strings.Join(c, "; ")), err)
+	if stands {
+		after, done, err := k.applyWithIPSets(ctx, changes, want, have, open)
+		return after, done, errors.Join(conflict, err)
 	}
-	return k.applyWithIPSets(ctx, changes, want, have, open)
+	changes = slices.DeleteFunc(changes, func(c change) bool { return c.kind != linkDown })
+	changes = append(changes, fenceWrites(want, have)...)
+	after, done, err := k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
+	return after, done, errors.Join(conflict, err)
 }
 
 // applyAll applies changes in order. A change that fails stops only what depends on

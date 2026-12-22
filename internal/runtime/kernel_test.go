@@ -454,23 +454,23 @@ func TestTeardownRemovesOurRulesWithoutTheirLinksAndNothingUnmarked(t *testing.T
 	if !slices.Contains(got, "ip rule delete 100: from all iif pxa1 unreachable proto 85") {
 		t.Errorf("teardown kept our pxa1 rule once pxa1 was gone: %v", got)
 	}
-	if len(conflicts(have)) != 0 {
-		t.Errorf("an unmarked rule at a name nobody wants is a conflict: %v", conflicts(have))
+	if links, shared := conflicts(have); len(links)+len(shared) != 0 {
+		t.Errorf("an unmarked rule at a name nobody wants is a conflict: %v %v", links, shared)
 	}
 }
 
 func TestConflictsAreReportedNotTakenOver(t *testing.T) {
 	k := &kernel{}
 	have := observed(k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}}))
-	if c := conflicts(have); len(c) != 0 {
-		t.Fatalf("our own state reported as conflicts: %v", c)
+	if links, shared := conflicts(have); len(links)+len(shared) != 0 {
+		t.Fatalf("our own state reported as conflicts: %v %v", links, shared)
 	}
 	have.foreignRules = []string{"100: from all iif pxa1 lookup main"}
 	have.foreignRoutes = []string{"local default dev lo scope host"}
 	have.foreign = []string{"pxa2"}
 	have.allRPFilter = "2"
-	if c := conflicts(have); len(c) != 4 {
-		t.Fatalf("conflicts %q, want the rule, the route, the link and rp_filter", c)
+	if links, shared := conflicts(have); len(links) != 3 || len(shared) != 1 {
+		t.Fatalf("conflicts %q and %q, want the link, rp_filter and the rule in the links' way, and the route in every slot's", links, shared)
 	}
 }
 

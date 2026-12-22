@@ -644,6 +644,7 @@ type Worker struct {
 	marks                markBook
 	remark               []domain.ServerRef // Servers whose outbounds the core holds with a mark marks can't keep, until added again.
 	kernelRead, coreRead readClock
+	gateReads            map[string]readClock // Each planned link's and the host gate's own state, by gateName.
 	backoff              backoffs
 	routing              string // What the last pass's plan would route; see fullKey.
 	epoch                domain.CoreEpoch
@@ -1001,6 +1002,7 @@ type gate struct {
 	blind       bool // State has gone unread past readBound.
 	coreRead    bool // The core was read, so the core's fields below mean something. A refuted slot reads as read.
 	kernelRead  bool // The kernel was read, so ingress and plumbed mean something.
+	unread      bool // Its own link or rule wasn't, so plumbed says nothing.
 	ingress     bool // Its iif unreachable rule holds, so a foreign iptables flush drops traffic and the repair needs no reconnect.
 	passed      bool // Readback shows the core serving every route as planned, and no add of the slot failed.
 	routine     bool // This pass is the first to see what a rewrite would write, so nothing has had a chance to apply it.
@@ -1035,7 +1037,7 @@ func (g gate) open() bool {
 		return g.up && g.stays
 	case !g.passed:
 		return g.up && g.moving && g.onInstalled
-	case !g.kernelRead:
+	case !g.kernelRead || g.unread:
 		return g.up
 	}
 	return g.plumbed && (g.up || g.settled)
@@ -1053,6 +1055,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	report := Report{Generation: plan.generation, At: now}
 	// Only Smart DNS needs the kernel ahead of the first core inventory.
 	base := plan.kernel(func(SlotTarget) bool { return false }, true)
+	base.linksLater = true
 	spec := w.kernel.render(base)
 	dnsPass := len(spec.bridges) > 0 || len(w.dns.bound) > 0 || w.dns.options.Teardown ||
 		slices.ContainsFunc(plan.removals, func(s domain.Slot) bool { return s.Allocation.IsSmartDNS() })
@@ -1087,23 +1090,30 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	if !dnsPass {
 		have = w.kernel.observe(ctx, spec)
 	}
+	w.kernel.readLinks(ctx, spec, &have)
 	core := coreObservation{readErr: adoptErr}
 	if adoptErr == nil {
 		core = c.read(ctx, cp)
 	}
 	read := time.Now()
 	kernelBlind, coreBlind := w.kernelRead.expired(have.readErr, read), w.coreRead.expired(core.readErr, read)
+	blind := w.blindGates(plan, have, read)
 	if w.dns.guardUntil.IsZero() && slices.Contains(have.rules, smartDNSGuardRule()) {
 		w.dns.guardUntil = now.Add(smartdns.DefaultTTL + smartdns.DefaultGrace)
 	}
-	problems := []error{judgeErr, ownersErr, have.readErr, core.readErr, dnsErr, w.kernel.transitions.observe(have)}
+	problems := append([]error{judgeErr, ownersErr}, have.failures()...)
+	problems = append(problems, core.readErr, dnsErr, w.kernel.transitions.observe(have))
 	if len(w.dns.bound) != 0 {
 		base.local, base.owners = have.local, owners
-		guards := guarded(w.kernel.render(w.dnsShape(base, have, false)), have)
+		guards := guarded(w.shape(base, have, false), have)
 		problems = append(problems, w.syncSmartDNS(planned, cp, c.view, core.readErr, false, guards))
 	}
 	if kernelBlind || coreBlind {
 		problems = append(problems, fmt.Errorf("core-dependent gates closed: state unread for over %s", readBound))
+	} else {
+		for _, name := range slices.Sorted(maps.Keys(blind)) {
+			problems = append(problems, fmt.Errorf("gate %s closed: its state unread for over %s", name, readBound))
+		}
 	}
 	wanted := func(t SlotTarget) bool {
 		return slices.ContainsFunc(cp.Slots, func(s coreSlot) bool { return s.ID == t.Slot.ID })
@@ -1118,7 +1128,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 		// A pass can outlast a deadline, so the deadline is read when the gate is.
 		at := time.Now()
 		g := gate{
-			up: up, wanted: wanted(t), blind: kernelBlind || coreBlind, coreRead: coreRead || refuted, kernelRead: kernelRead,
+			up: up, wanted: wanted(t), blind: kernelBlind || coreBlind || blind[gateName(a)], coreRead: coreRead || refuted,
+			kernelRead: kernelRead, unread: have.unread[gateName(a)] != nil,
 			ingress: kernelRead && (a.IsHost() || slices.Contains(have.rules, ingressRule(linkName(a)))), passed: coreRead && passedNow(t, core, at), routine: routine,
 			onInstalled: coreRead && onInstalled(t, core, at, routine), moving: t.moving(at), stays: t.mayBeUp(at, w.gates.vouches(t.Slot.ID)),
 			plumbed: kernelRead && ready(spec, have, t.Slot.ID), settled: now.Sub(w.drifted[t.Slot.ID]) >= w.poll,
@@ -1140,8 +1151,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// spare the gateway's own addresses as the newest kernel read names them.
 	specOf := func(open func(SlotTarget) bool) kernelSpec {
 		want := plan.kernel(func(t SlotTarget) bool { return !t.Slot.Allocation.IsSmartDNS() && open(t) }, !cp.empty() || core.Running || core.readErr != nil)
-		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind
-		spec := w.kernel.render(w.dnsShape(want, have, false))
+		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind || blind[hostGate]
+		spec := w.shape(want, have, false)
 		spec.deferSmartNotrack(have)
 		return spec
 	}
@@ -1168,7 +1179,8 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	have, steps, err = w.kernel.converge(ctx, spec, have, w.opening(c, planned, cp, core))
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
-	problems = append(problems, err, have.readErr, core.readErr, w.kernel.transitions.observe(have), w.dns.flushIPs(have), w.syncSmartDNS(planned, cp, c.view, core.readErr, true, guarded(spec, have)))
+	problems = append(append(problems, err), have.failures()...)
+	problems = append(problems, core.readErr, w.kernel.transitions.observe(have), w.dns.flushIPs(have), w.syncSmartDNS(planned, cp, c.view, core.readErr, true, guarded(spec, have)))
 	// Flows close only once the core and the kernel both read after repair. A LAN slot's sessions are
 	// this process's, so they wait for the core's read alone.
 	if core.readErr == nil {
@@ -1203,6 +1215,24 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	report = w.finish(report, plan, cp, refused, core, have, c.view, links, coreBlind)
 	w.recording.reconciled(cp, core, report.Steps)
 	return report, joinOnce(problems)
+}
+
+// blindGates is each planned gate, a link or the host's rule, whose own state has gone unread past
+// readBound. The others stay on theirs.
+func (w *Worker) blindGates(plan Plan, have kernelObs, now time.Time) map[string]bool {
+	reads, blind := map[string]readClock{}, map[string]bool{}
+	for _, t := range plan.slots {
+		if a := t.Slot.Allocation; a.IsVPNClient() || a.IsHost() {
+			name := gateName(a)
+			clock := w.gateReads[name]
+			if clock.expired(cmp.Or(have.readErr, have.unread[name]), now) {
+				blind[name] = true
+			}
+			reads[name] = clock
+		}
+	}
+	w.gateReads = reads
+	return blind
 }
 
 // spentCloses is the operations of slot whose close is spent, in order.
@@ -1297,7 +1327,7 @@ func (w *Worker) closeFlows(ctx context.Context, c *corePass, plan Plan, cp core
 			steps, errs = w.closeSessions(id, gateName(a), v.claim(id) == claimShown, landed, steps, errs)
 			return
 		}
-		if have.readErr != nil {
+		if have.readErr != nil || have.unread[gateName(a)] != nil {
 			return
 		}
 		due := func() []domain.EventID {

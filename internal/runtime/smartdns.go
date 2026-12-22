@@ -1117,6 +1117,14 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 	return want
 }
 
+// shape renders want as have lets it stand: each Network in its dnsShape, and nothing new on a link
+// someone else holds.
+func (w *Worker) shape(want kernelWant, have kernelObs, opening bool) kernelSpec {
+	spec := w.kernel.render(w.dnsShape(want, have, opening))
+	spec.withhold(have)
+	return spec
+}
+
 func (b *smartBinding) plumbed(have kernelObs) bool {
 	lines := smartDNSLines(b.a, b.bridge, b.listener != nil, true, b.ipv6, fmt.Sprintf("%#x/0xffffffff", smartTproxyMark), ipSetName(b.ipMatcher))
 	return have.hasIPSet(b.ipMatcher) && smartRunsInPlace(b.bridge.Bridge, b.listener != nil, lines, have) && (len(lines) > 0 || !have.hasInterception(b.a, b.bridge.Bridge))
@@ -1428,7 +1436,8 @@ func (w *Worker) updateSmartBinding(b *smartBinding, t SlotTarget, binding Bridg
 func (w *Worker) applySmartDNS(ctx context.Context, plan *Plan, report *Report, want kernelWant, spec kernelSpec, have kernelObs) (kernelObs, error) {
 	d, k := &w.dns, w.kernel
 	var errs []error
-	conflict := len(conflicts(have)) > 0
+	_, shared := conflicts(have)
+	conflict := len(shared) > 0
 	if conflict {
 		for id, p := range spec.bridges {
 			if p.nonDirect {
@@ -1437,7 +1446,7 @@ func (w *Worker) applySmartDNS(ctx context.Context, plan *Plan, report *Report, 
 		}
 	}
 	if len(d.failed) > 0 && plan == w.gates.newest() {
-		fenced := k.render(w.dnsShape(want, have, false))
+		fenced := w.shape(want, have, false)
 		after, steps, err := k.applyAll(ctx, fenceWrites(fenced, have), fenced, have, nil)
 		have = after
 		report.Steps = append(report.Steps, steps...)
@@ -1483,7 +1492,7 @@ func (w *Worker) applySmartTables(ctx context.Context, plan *Plan, report *Repor
 	var errs []error
 	want.local = have.local
 	want.core = false
-	spec := k.render(w.dnsShape(want, have, true))
+	spec := w.shape(want, have, true)
 	spec.chains[filterOutput] = smartDNSOutput(have.chains[filterOutput], spec.chains[filterOutput])
 	errs = append(errs, k.transitions.observe(have))
 	// applyAll continues after a failed write. Verify TPROXY before

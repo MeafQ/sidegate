@@ -581,8 +581,8 @@ func TestAnUnreadHostRuleLeavesTheGuardJudged(t *testing.T) {
 	k.gates.rule = func(bool) (bool, error) { return false, nil }
 	failHostRead(t)
 	have := k.observe(context.Background(), spec)
-	if have.readErr == nil || have.hostRead || !have.chainsRead {
-		t.Fatalf("read error %v, host read %t, chains read %t", have.readErr, have.hostRead, have.chainsRead)
+	if have.readErr != nil || have.unread[hostGate] == nil || have.hostRead || !have.chainsRead {
+		t.Fatalf("read error %v, unread %v, host read %t, chains read %t", have.readErr, have.unread, have.hostRead, have.chainsRead)
 	}
 	_, steps, _ := k.converge(context.Background(), spec, have, nil)
 	if restored, _ := os.ReadFile(filepath.Join(dir, "restored")); !slices.Contains(steps, "iptables filter sidegate-output write") ||
@@ -631,7 +631,7 @@ func TestANoOpHostCloseIsNoStep(t *testing.T) {
 	}
 }
 
-// A Worker holds an open host gate over a host rule it can't read until the kernel is unread past
+// A Worker holds an open host gate over a host rule it can't read until that rule is unread past
 // readBound, and closes it then.
 func TestAnOpenHostGateRidesOutAnUnreadRule(t *testing.T) {
 	r := newHostPassRig(t)
@@ -643,7 +643,7 @@ func TestAnOpenHostGateRidesOutAnUnreadRule(t *testing.T) {
 	if open, _ := sysHostRule(); !open || slices.Contains(report.Steps, "ip rule delete "+hostRule()) {
 		t.Fatalf("one unread host rule closed the gate: open %t, steps %q", open, report.Steps)
 	}
-	r.w.kernelRead.at = time.Now().Add(-readBound - time.Second)
+	r.w.gateReads[hostGate] = readClock{time.Now().Add(-readBound - time.Second)}
 	report, _ = r.pass(r.hostPlan(1, domain.Serving(testRef("srv"))))
 	if open, _ := sysHostRule(); open || !slices.Contains(report.Steps, "ip rule delete "+hostRule()) {
 		t.Errorf("a host rule unread past readBound stayed: open %t, steps %q", open, report.Steps)

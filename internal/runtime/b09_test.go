@@ -139,20 +139,22 @@ func guardKernel(t *testing.T) (*kernel, kernelSpec, string) {
 }
 
 // C02: a UniFi rebuild flushed the guard. While the kernel reads a conflict, or its read fails past the
-// chains, converge still writes the guard chain and its jump, and leaves every other chain alone.
+// chains, converge still writes the guard chain and its jump. It leaves every other chain alone when what
+// every slot shares conflicts or went unread, and repairs them past a fault of the links' own.
 func TestB09_C02_ConvergeRestoresTheGuardThroughAConflictOrAFailedRead(t *testing.T) {
-	for name, set := range map[string]func(dir string) error{
-		"conflict: all.rp_filter=1": func(dir string) error {
-			return os.WriteFile(filepath.Join(dir, "proc/all/rp_filter"), []byte("1\n"), 0o644)
-		},
-		"conflict: foreign rule": func(dir string) error {
-			return os.WriteFile(filepath.Join(dir, "rules"), []byte("50:\tfrom all lookup 52\n"+markRule()+"\n"+ingressRule("pxa1")+"\n"), 0o644)
-		},
-		"read failed": func(dir string) error { return os.WriteFile(filepath.Join(dir, "wg-fails"), nil, 0o644) },
+	for name, c := range map[string]struct {
+		file, body string
+		shared     bool
+	}{
+		"conflict: all.rp_filter=1": {file: "proc/all/rp_filter", body: "1\n"},
+		"conflict: foreign rule":    {file: "rules", body: "50:\tfrom all lookup 52\n" + markRule() + "\n" + ingressRule("pxa1") + "\n"},
+		"conflict: foreign route":   {file: "routes", body: "2 192.0.2.1 dev lo proto 85 scope 254\n", shared: true},
+		"link unread":               {file: "wg-fails"},
+		"rules unread":              {file: "rules", body: "garbled\n", shared: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			k, spec, dir := guardKernel(t)
-			if err := set(dir); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, c.file), []byte(c.body), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			have := k.observe(context.Background(), spec)
@@ -161,8 +163,8 @@ func TestB09_C02_ConvergeRestoresTheGuardThroughAConflictOrAFailedRead(t *testin
 			if !slices.Contains(steps, "iptables filter sidegate-output write") || !strings.Contains(string(restored), ":sidegate-output - [0:0]\n") {
 				t.Errorf("the core runs with no owner guard: steps %q, restored %q", steps, restored)
 			}
-			if strings.Contains(string(restored), "sidegate-input") {
-				t.Errorf("a chain that is no guard was written through the %s: %q", name, restored)
+			if strings.Contains(string(restored), "sidegate-input") == c.shared {
+				t.Errorf("a chain that is no guard: written %t, want %t: %q", c.shared, !c.shared, restored)
 			}
 		})
 	}
