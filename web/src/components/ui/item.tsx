@@ -109,7 +109,7 @@ function ItemContent({ className, ...props }: React.ComponentProps<"span">) {
     <span
       data-slot="item-content"
       className={cn(
-        "flex min-w-0 flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0.5 [&+[data-slot=item-content]]:flex-none [&+[data-slot=item-content]]:items-end [&+[data-slot=item-content]]:text-right [&+[data-slot=item-content]]:text-[11px] [&+[data-slot=item-content]]:pointer-coarse:text-xs [&+[data-slot=item-content]]:leading-tight [&+[data-slot=item-content]]:tabular-nums",
+        "flex min-w-0 flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0.5 [&+[data-slot=item-content]]:flex-none [&+[data-slot=item-content]]:items-end [&+[data-slot=item-content]]:text-right [&+[data-slot=item-content]]:text-2xs [&+[data-slot=item-content]]:pointer-coarse:text-xs [&+[data-slot=item-content]]:leading-tight [&+[data-slot=item-content]]:tabular-nums",
         className
       )}
       {...props}
@@ -136,7 +136,7 @@ function ItemDescription({ className, ...props }: React.ComponentProps<"span">) 
     <span
       data-slot="item-description"
       className={cn(
-        "line-clamp-2 min-w-0 text-left text-[11px] pointer-coarse:text-xs leading-tight font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        "line-clamp-2 min-w-0 text-left text-2xs pointer-coarse:text-xs leading-tight font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
         className
       )}
       {...props}

@@ -34,7 +34,7 @@ describe("the page's source", () => {
   })
 
   test("sizes its words on the scale and mixes no tint of its own: `text-2xs` and the tints are index.css's tokens", () => {
-    assert.deepEqual(found(/(?<![\w-])text-\[/, UI), [], "text-2xs, text-xs or a token instead")
+    assert.deepEqual(found(/(?<![\w-])text-\[/), [], "text-2xs, text-xs or a token instead")
     assert.deepEqual(found(/color-mix\(/, UI), [], "a tint in index.css, or a tone's opacity (bg-brand/12)")
   })
 
