@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils"
 
 function Step({ n, done = false, title, about, children }: { n: number; done?: boolean; title: string; about?: string; children?: ReactNode }) {
   return (
-    <li data-done={done || undefined} className="flex items-center justify-between gap-4 px-4 py-3 @max-row/main:flex-wrap @max-row/main:gap-y-2">
+    <li data-done={done || undefined} className="flex items-center justify-between gap-4 px-4 py-3 @max-[30rem]/main:flex-wrap @max-[30rem]/main:gap-y-2">
       <span className="flex min-w-0 items-center gap-3">
         {done
           ? <span className="bg-success/15 text-success flex size-6 shrink-0 items-center justify-center rounded-full"><CheckIcon aria-label={t("onboarding.done")} className="size-3.5" /></span>
@@ -35,7 +35,7 @@ function GetStarted({ sourced, focusAdd, children }: { sourced: boolean; focusAd
       <ol className="bg-card w-full divide-y rounded-lg border text-left">
         {sourced ? <Step n={1} done title={t("onboarding.sourceAdded")} /> : (
           <Step n={1} title={t("onboarding.addServerSource")} about={t("onboarding.addServerSourceAbout")}>
-            <Button className="@max-row/main:w-full" onClick={add}><PlusIcon />{t("source.addTitle")}</Button>
+            <Button className="@max-[30rem]/main:w-full" onClick={add}><PlusIcon />{t("source.addTitle")}</Button>
           </Step>
         )}
         <Step n={2} title={t("onboarding.addConnection")} about={t("onboarding.addConnectionAbout")}>{children}</Step>

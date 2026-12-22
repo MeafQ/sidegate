@@ -53,8 +53,8 @@ export function AddConnectionLabel({ full = false }: { full?: boolean }) {
   if (full) return <>{t("connections.add")}<ChevronDownIcon /></>
   return (
     <>
-      <span className="@max-row/main:sr-only">{t("connections.add")}</span>
-      <span aria-hidden className="@row/main:hidden">{t("commit.add")}</span>
+      <span className="@max-dock/main:sr-only">{t("connections.add")}</span>
+      <span aria-hidden className="@dock/main:hidden">{t("commit.add")}</span>
       <ChevronDownIcon />
     </>
   )
@@ -104,7 +104,7 @@ export function AddConnection({ view, creating, ref, onDialog, variant, onboardi
     <DropdownMenu open={open} onOpenChange={(next) => setOpen(next && !creating)}>
       <DropdownMenuTrigger asChild>
         <BusyButton ref={ref} icon={<PlusIcon />} busy={creating} onKeyDown={heldEnter} data-slot="add-connection" data-control={addControls}
-          variant={variant} className={onboarding ? "@max-row/main:w-full" : undefined}>
+          variant={variant} className={onboarding ? "@max-[30rem]/main:w-full" : undefined}>
           <AddConnectionLabel full={onboarding} />
         </BusyButton>
       </DropdownMenuTrigger>

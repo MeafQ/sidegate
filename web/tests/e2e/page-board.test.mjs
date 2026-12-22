@@ -5,7 +5,7 @@ import { allowBox } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
-  servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
+  servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, linesOf, nav,
   newSlot, open, opened, pressOver, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
   toneOf, until,
 } from "./page-harness.mjs"
@@ -2003,6 +2003,21 @@ describe("Dashboard", () => {
     } finally { await close() }
   })
 
+  test("a first step's button stands beside its words, and on a phone fills a row under them", async () => {
+    daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), unifiTrouble: "noKey" })
+    const { page, close } = await open("", { width: 480 })
+    try {
+      const steps = page.locator("[data-slot=onboarding]").getByRole("listitem")
+      const [source, connection] = [steps.first(), steps.last()].map((step) => step.locator("> span").first())
+      const parts = { source, "Add source": steps.first().getByRole("button"), connection, "Add connection": steps.last().getByRole("button") }
+      await steps.first().waitFor()
+      for (const [width, lines] of [[480, ["source · Add source", "connection · Add connection"]], [390, ["source", "Add source", "connection", "Add connection"]]]) {
+        await page.setViewportSize({ width, height: 844 })
+        assert.deepEqual(await linesOf(parts), lines, `${width} px`)
+      }
+    } finally { await close() }
+  })
+
   test("Add → Source from the sidebar still opens the source over an empty Dashboard", async () => {
     daemon.set({ sources: new Map(), slots: new Map(), groups: new Map(), vpnClients: clients() })
     const { page, close } = await open("")
@@ -2723,6 +2738,18 @@ describe("the board's add box, a tile's rename and a tile on a phone", () => {
       await addConnection(page).waitFor()
       assert.equal(await addConnection(page).count(), 1)
       assert.equal(await nav(page).getByRole("button", { name: "Add", exact: true }).count(), 1, "the list's Add stays Add")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. beside the sidebar Add connection shortens to Add, so it shares the line of all six tabs", async () => {
+    seedDemo(daemon)
+    const { page, close } = await open("", { width: 1024 })
+    try {
+      await addConnection(page).waitFor()
+      const kinds = page.locator("[data-slot=kind-filter]")
+      assert.deepEqual(await linesOf({ All: kinds.first(), "UniFi OS": kinds.last(), Add: addConnection(page) }), ["All · UniFi OS · Add"])
     } finally {
       await close()
     }
