@@ -1388,9 +1388,10 @@ test("the page's files and a deep link come from under the base path, on both", 
   }
 })
 
-test("a change event arrives over the stream on both, in the same frame form", async () => {
+test("a change event arrives over the stream on both, in the same frame form, and a keepalive event once it is quiet", async () => {
   for (const d of Object.values(daemons)) {
     d.reset()
+    if (d === daemons.fake) d.set({ keepaliveMs: 1000 })
     const stream = new AbortController()
     const res = await fetch(d.url + "api/events", { signal: stream.signal })
     assert.equal(res.status, 200)
@@ -1412,6 +1413,7 @@ test("a change event arrives over the stream on both, in the same frame form", a
     const event = JSON.parse(data)
     assert.equal(event.slot, "eu")
     assert.equal(event.resync, false)
+    await readUntil(/\n\nevent: keepalive\ndata: \{\}\n\n/)
     stream.abort()
   }
 })

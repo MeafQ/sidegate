@@ -50,8 +50,8 @@ function feed(seen: string[]): FeedEvents {
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 describe("parseSseChunks", () => {
-  test("splits whole frames, keeps the tail, and reads comments, ids and multi-line data", () => {
-    const { frames, rest } = parseSseChunks(": connected\n\nid: 7\ndata: {\"a\":1}\n\ndata: x\ndata: y\n\nevent: z\n\ndata: part")
+  test("splits whole frames, keeps the tail, reads comments, ids and multi-line data, and takes no named event for a message", () => {
+    const { frames, rest } = parseSseChunks(": connected\n\nid: 7\ndata: {\"a\":1}\n\ndata: x\ndata: y\n\nevent: keepalive\ndata: {}\n\ndata: part")
     assert.deepEqual(frames, [{ kind: "comment" }, { kind: "message", data: "{\"a\":1}", id: "7" }, { kind: "message", data: "x\ny" }])
     assert.equal(rest, "data: part")
     assert.deepEqual(parseSseChunks(rest + "ial\n\n").frames, [{ kind: "message", data: "partial" }])

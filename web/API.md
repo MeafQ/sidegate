@@ -618,7 +618,7 @@ One rule covers groups, sources, routes and lists, and the Exit a timed switch r
 
 ## Events
 
-`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A quiet gateway sends a `: keepalive` comment every 15 s so reverse proxies and tunnels keep the stream open. The `kind` field identifies which reads went stale. The kinds are `slot`, `state`, `switch`, `source`, `group`, `list` (including feed fetch outcomes), `route`, `builtIn`, `catalogue`, `settings`, `analytics` and `host` (including `osStatus`, `available`, `interfaces` and `capabilities`). An unknown kind or `resync: true` makes the page fetch everything again.
+`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A stream quiet for 15 s gets `event: keepalive` with `data: {}`, so reverse proxies and tunnels keep it open, and a page that hears nothing for longer knows the stream is dead. The `kind` field identifies which reads went stale. The kinds are `slot`, `state`, `switch`, `source`, `group`, `list` (including feed fetch outcomes), `route`, `builtIn`, `catalogue`, `settings`, `analytics` and `host` (including `osStatus`, `available`, `interfaces` and `capabilities`). An unknown kind or `resync: true` makes the page fetch everything again.
 
 Each state publication sends at most one event per kind. A `slot` or `source` ID is a hint when a single item changed. The `state` event refreshes `api/state` for changes outside the individual sections, including WAN transitions and UniFi status, even when the intent revision is unchanged.
 

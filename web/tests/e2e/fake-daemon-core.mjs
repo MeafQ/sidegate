@@ -995,11 +995,24 @@ function readServerCursor(cursor) {
 /** Pure in-memory fake daemon core. Serves both the Node HTTP test server and the browser static demo. */
 export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, recordLog = true } = {}) {
   let s
-  const sse = new Set()
+  /** Each open change stream, and the timer of its next keepalive. */
+  const sse = new Map()
+  const awaitQuiet = (res) => {
+    clearTimeout(sse.get(res))
+    const timer = setTimeout(() => { res.write("event: keepalive\ndata: {}\n\n"); awaitQuiet(res) }, s.keepaliveMs)
+    timer.unref?.()
+    sse.set(res, timer)
+  }
+  const dropStreams = () => {
+    for (const [res, timer] of sse) {
+      clearTimeout(timer)
+      res.destroy?.()
+    }
+    sse.clear()
+  }
   const reset = () => {
     for (const hold of Object.values(s?.readHolds ?? {})) hold.release()
-    for (const res of sse) res.destroy()
-    sse.clear()
+    dropStreams()
     const catalogue = auroraServers()
     s = {
       token: "token-1", stopped: false, sessionFails: 0, writeFails: 0, eventsFail: 0, badShape: false, trimNames: false, cursor: 100, revision: 41,
@@ -1054,6 +1067,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       settings: { ...SETTINGS, revision: 5 },
       /** How far the daemon's clock runs ahead of the wall's, which `elapse` moves on. */
       clockSkew: 0,
+      /** How long a change stream is quiet before its next keepalive. */
+      keepaliveMs: 15_000,
       switches: [],
       /** GET /api/replaced: servers a refresh kept across a changed connection. */
       replaced: [],
@@ -1714,7 +1729,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!active.get(probe.slot) || slot.createdAt !== probe.createdAt || probe.bridges.some((bridge) => !slot.ingress.interfaces.includes(bridge))) s.dnsProbes.delete(nonce)
     }
     const event = { id: String(++s.cursor), at: now(), revision: s.revision, kind, slot: ids.slot ?? null, source: ids.source ?? null, resync: false }
-    for (const res of sse) res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)
+    for (const res of sse.keys()) {
+      res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)
+      awaitQuiet(res)
+    }
   }
 
   const view = () => ({
@@ -2094,8 +2112,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       entry.status = 200
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" })
       res.write(": connected\n\n")
-      sse.add(res)
-      req.on("close", () => sse.delete(res))
+      awaitQuiet(res)
+      req.on("close", () => { clearTimeout(sse.get(res)); sse.delete(res) })
       return
     }
     const exitRefusal = exitRefusalOf
@@ -3187,17 +3205,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** The daemon stops: the stream drops and every API request fails until `start`. */
       stop() {
         s.stopped = true
-        for (const res of sse) res.destroy()
-        sse.clear()
+        dropStreams()
       },
       start: () => { s.stopped = false },
-      dropEvents() {
-        for (const res of sse) res.destroy()
-        sse.clear()
-      },
-      closeSse() {
-        for (const res of sse) res.destroy?.()
-        sse.clear()
-      },
+      dropEvents: dropStreams,
+      closeSse: dropStreams,
   }
 }

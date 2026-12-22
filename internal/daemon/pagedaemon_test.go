@@ -40,6 +40,7 @@ func TestPageDaemon(t *testing.T) {
 	if port == "" {
 		t.Skip("run through web/tests/e2e/real-daemon.mjs")
 	}
+	sseKeepalive = time.Second
 	h := &pageDaemon{t: t, dist: os.Getenv("PAGE_DAEMON_DIST"), base: os.Getenv("PAGE_DAEMON_BASE")}
 	h.reset()
 	listener, err := net.Listen("tcp", "127.0.0.1:"+port)

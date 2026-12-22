@@ -70,9 +70,10 @@ const (
 	enqueueLimit  = 5 * time.Second
 )
 
-// sseKeepalive is how long an idle event stream waits before writing a comment, so a
-// proxy between the page and the daemon keeps it open. Only the HTTP writer sends it:
-// App.Events stays silent when nothing changed.
+// sseKeepalive is how long an idle event stream waits before writing a keepalive, so a
+// proxy between the page and the daemon keeps it open. It is an event, not a comment, which
+// EventSource never reports, so the page can tell a stream that died without closing. Only the
+// HTTP writer sends it: App.Events stays silent when nothing changed.
 var sseKeepalive = 15 * time.Second
 
 // ChangeEvent says which reads went stale. See web/API.md.
@@ -638,7 +639,7 @@ func (w *web) events(rw http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-idle.C:
-			if _, err := io.WriteString(rw, ": keepalive\n\n"); err != nil {
+			if _, err := io.WriteString(rw, "event: keepalive\ndata: {}\n\n"); err != nil {
 				return
 			}
 			flusher.Flush()

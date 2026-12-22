@@ -27,7 +27,8 @@ export interface TransportHandler {
 
 export type SseFrame = { kind: "comment" } | { kind: "message"; data: string; id?: string }
 
-/** Splits SSE wire text into whole frames; `rest` is the unfinished tail to prepend to the next chunk. */
+/** Splits SSE wire text into whole frames; `rest` is the unfinished tail to prepend to the next chunk. A named event is no
+ * message, as EventSource has it. */
 export function parseSseChunks(buffer: string): { frames: SseFrame[]; rest: string } {
   const frames: SseFrame[] = []
   let rest = buffer
@@ -40,12 +41,14 @@ export function parseSseChunks(buffer: string): { frames: SseFrame[]; rest: stri
       continue
     }
     let id: string | undefined
+    let named = false
     const data: string[] = []
     for (const line of frame.split("\n")) {
       if (line.startsWith("id:")) id = line.slice(3).trim()
+      else if (line.startsWith("event:")) named = true
       else if (line.startsWith("data:")) data.push(line.slice(5).trimStart())
     }
-    if (data.length > 0) frames.push(id === undefined ? { kind: "message", data: data.join("\n") } : { kind: "message", data: data.join("\n"), id })
+    if (data.length > 0 && !named) frames.push(id === undefined ? { kind: "message", data: data.join("\n") } : { kind: "message", data: data.join("\n"), id })
   }
   return { frames, rest }
 }

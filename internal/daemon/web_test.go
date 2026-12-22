@@ -1287,7 +1287,7 @@ func TestIfMatchNamesARevisionOnlyInBothQuotes(t *testing.T) {
 	}
 }
 
-// An idle event stream writes a keepalive comment so a proxy keeps it open; an event
+// An idle event stream writes a keepalive event so a proxy keeps it open; another event
 // restarts the wait, and a closed page ends the stream and leaves the feed.
 func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
 	saved := sseKeepalive
@@ -1354,10 +1354,11 @@ func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
 	if f := next(); f.text != ": connected\n" {
 		t.Fatalf("first frame %q", f.text)
 	}
-	if f := next(); f.text != ": keepalive\n" {
+	const keepalive = "event: keepalive\ndata: {}\n"
+	if f := next(); f.text != keepalive {
 		t.Fatalf("first idle frame %q, want a keepalive", f.text)
 	}
-	if f := next(); f.text != ": keepalive\n" {
+	if f := next(); f.text != keepalive {
 		t.Fatalf("second idle frame %q, want repeating keepalives", f.text)
 	}
 	for deadline := time.Now().Add(2 * time.Second); app.feed.size() == 0 && time.Now().Before(deadline); {
@@ -1373,7 +1374,7 @@ func TestEventsKeepaliveOnAnIdleStream(t *testing.T) {
 		t.Fatalf("event frame %q", event.text)
 	}
 	after := next()
-	if after.text != ": keepalive\n" {
+	if after.text != keepalive {
 		t.Fatalf("frame after the event %q, want a keepalive", after.text)
 	}
 	if gap := after.at.Sub(event.at); gap < sseKeepalive*3/4 {
