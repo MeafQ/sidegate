@@ -98,7 +98,7 @@ function Check({ keys, unchecked }: { keys: ReturnType<typeof useHoldsKeys>; unc
   const check = useCheck()
   return (
     <>
-      {check.upToDate && <span role="status" className="text-muted-foreground text-xs pointer-coarse:text-sm">{t("update.upToDate")}</span>}
+      {check.upToDate && <span role="status" className="text-muted-foreground text-xs">{t("update.upToDate")}</span>}
       {unchecked && <Unchecked {...unchecked} />}
       <BusyButton variant="outline" size="sm" icon={<RefreshCwIcon />} busy={check.out} onClick={check.press} {...keys}>{t("update.check")}</BusyButton>
     </>
@@ -147,7 +147,7 @@ function UpdatesHeader({ standing }: { standing: Standing }) {
           <div className="bg-muted/50 mx-(--card-spacing) flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
             <VersionLine running={version} next={to.version} heard={t("update.newerSr")} />
             {to.notes && (
-              <Button asChild size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 h-auto min-h-7 max-w-full px-1.5 py-1 text-left whitespace-normal @max-[16rem]/main:my-0">
+              <Button asChild multiline size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground -my-1 -mr-1.5 max-w-full px-1.5 py-1 text-left @max-[16rem]/main:my-0">
                 <ExternalLink href={to.notes} label={t("update.releaseNotesFor", { version: to.version })}>{t("update.releaseNotes")}</ExternalLink>
               </Button>
             )}

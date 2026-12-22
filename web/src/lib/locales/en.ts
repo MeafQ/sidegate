@@ -1080,7 +1080,7 @@ export const en = {
   "lists.noRulesetMatches": "No ruleset matches",
   "lists.noRulesets": "No rulesets",
   "lists.searchLabel": "Search rulesets, tags, or domain/IP",
-  "lists.searchPlaceholder": "Search rulesets, tags, or domain/IP…",
+  "lists.searchPlaceholder": "Ruleset or domain…",
   "lists.filterByName": "Filter by name",
   "lists.filteredByName": "Filtered by name",
   "lists.testAsIp": "IP",

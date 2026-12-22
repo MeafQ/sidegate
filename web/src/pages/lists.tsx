@@ -32,7 +32,7 @@ import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discar
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
 import { DialogDrafts } from "@/components/form-dialog"
 import { ListDetail, type HeldDraft, type HoldDraft } from "@/components/list-detail"
-import { foundIn, HeldCount, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
+import { CARD_STACK, foundIn, HeldCount, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
@@ -164,7 +164,7 @@ function NameCell({ row, view, opens, detailPrefix, withCount, alignCount = fals
   const { list } = row
   return (
     <span className="flex min-w-0 flex-col gap-1">
-      <span className={cn("group/list-name flex min-w-0 items-center gap-x-3.5 gap-y-2", alignCount ? "@max-[18rem]/main:flex-wrap" : "-my-0.5")}>
+      <span className={cn("group/list-name flex min-w-0 items-center gap-x-3.5 gap-y-rows-sm", alignCount ? "@max-[18rem]/main:flex-wrap" : "-my-0.5")}>
         <ListName list={list} view={view} open={opens.expanded.has(list.id)} detail={`${detailPrefix}-${list.id}`} onToggle={() => opens.onToggle(row)} />
         {/* The count makes way while the name is typed, so the field's Save and Cancel never meet it. */}
         {withCount && <span className={cn("flex shrink-0 group-has-[[data-slot=name-edit][data-editing]]/list-name:hidden", alignCount && "ml-auto @max-[18rem]/main:ml-0 @max-[18rem]/main:basis-full")}><ListCount list={list} /></span>}
@@ -225,7 +225,7 @@ function FeedRefresh({ feed }: { feed: FeedView }) {
 function RowActions({ list, onDelete }: { list: MatchSourceView; onDelete: Opens["onDelete"] }) {
   const navigate = useNavigate()
   return (
-    <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-2">
+    <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-rows-sm">
       {list.kind === "feed" && <FeedRefresh feed={list} />}
       {list.kind === "feed" && list.holds.kind === "profile" && (
         <Tip lines={[{ words: t("lists.createRoute") }]}>
@@ -317,9 +317,9 @@ function ListCards({ rows, view, test, opens, detail }: { rows: readonly Row[]; 
         return (
           <li key={row.list.id} data-list={row.list.id} data-hit={row.found !== null || undefined} data-dim={row.dim || undefined} data-expanded={open || undefined}
             onClick={(e) => { if (pressesRow(e)) opens.onToggle(row) }}
-            className={cn("group/list-row flex cursor-pointer flex-col gap-3 rounded-lg border p-3 transition-colors", open && row.found === null && "bg-muted/30 dark:bg-muted/20 border-foreground/15", CARD)}>
+            className={cn("group/list-row cursor-pointer rounded-lg border p-3 transition-colors", CARD_STACK, open && row.found === null && "bg-muted/30 dark:bg-muted/20 border-foreground/15", CARD)}>
             <NameCell row={row} view={view} opens={opens} detailPrefix="list-card-detail" withCount alignCount />
-            <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <div data-slot="card-meta" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-rows-sm">
               {uses.length > 0 && <UsedBy labelled dense uses={uses} className="max-w-full flex-1 basis-28" />}
               <span className="ml-auto flex min-w-0 max-w-full items-center"><RowActions list={row.list} onDelete={opens.onDelete} /></span>
             </div>
@@ -353,7 +353,7 @@ function TestNote({ host, matched }: { host: string; matched: number }) {
 /** The line over the rows that says how the search reads them: a test's verdict, or a name filter, with the press that reads the
  * search the other way. */
 function SearchLine(props: ComponentProps<"div">) {
-  return <div data-slot="search-line" {...props} className="text-muted-foreground -mt-2 flex flex-wrap items-center gap-2 px-1" />
+  return <div data-slot="search-line" {...props} className="text-muted-foreground -mt-2 flex flex-wrap items-center gap-x-2 gap-y-rows-sm px-1" />
 }
 
 /** The expanded row IDs encoded in `?inspect=`, filtered to lists currently in the view. */

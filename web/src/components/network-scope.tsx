@@ -379,7 +379,7 @@ function Legend({ net, scope }: { net: Network; scope: Scope }) {
     <div data-slot="map-legend" className="text-2xs flex min-w-0 flex-wrap gap-x-3 gap-y-0.5">
       {keys.map(({ id, tone, name, words }) => (
         <span key={id} className="flex min-w-0 items-baseline gap-1.5">
-          <span aria-hidden className={cn("size-2 shrink-0 rounded-[2px]", tone)} />
+          <span aria-hidden className={cn("size-2 shrink-0 rounded-xs", tone)} />
           <span className="min-w-0 wrap-anywhere">{name}{words && <> <Quiet className="tabular-nums">{words}</Quiet></>}</span>
         </span>
       ))}

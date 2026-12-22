@@ -39,7 +39,7 @@ function PingHeaderFact() {
     : [{ name: "p50", words: t("server.ping.p50Desc") }]
   const label = t("server.col.ping")
   return (
-    <Fact lines={lines} label={label} side="bottom" align="end" className="inline-flex justify-center align-middle">
+    <Fact lines={lines} label={label} side="bottom" align="end" className="inline-flex justify-center align-middle pointer-coarse:ml-0 pointer-coarse:pl-0">
       {label}
     </Fact>
   )
@@ -273,7 +273,7 @@ function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: Se
 /** The dot: a server's rating now, greyed where it is dormant. Its press reaches on toward the flag, and not back over the box. */
 function StatusCell({ server, r }: { server: ServerView; r: Row }) {
   return (
-    <RatingFact server={server} className="-my-0.5 min-h-6 pointer-coarse:min-h-7 pointer-coarse:after:-right-3">
+    <RatingFact server={server} className={cn("-my-0.5 min-h-6 pointer-coarse:min-h-7 pointer-coarse:after:-right-3", r.box && "pointer-coarse:ml-0 pointer-coarse:pl-0")}>
       <span className={cn("flex", !server.health.current && "opacity-50 grayscale")}>{draw(STATUS, rate(server).rating, r, "sr-only", false)}</span>
     </RatingFact>
   )
@@ -389,8 +389,9 @@ export const COLUMNS: Column[] = [
   { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[39rem]/main:hidden", width: "w-25 @max-[45.5rem]/main:w-30", head: "pl-2 @max-[45.5rem]/main:pr-3", cell: "pl-2 @max-[45.5rem]/main:pr-3",
     render: (_, r) => <UsedByCell carries={r.uses} /> },
   { key: "test", get label() { return t("server.col.test") }, hide: "@max-[45.5rem]/main:hidden", width: "w-30", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
-  /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
-  { key: "edit", get label() { return t("server.col.edit") }, has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-clip [overflow-clip-margin:0.5rem]", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
+  /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. Its
+   * press stops at the cell's edge, short of Stability's. */
+  { key: "edit", get label() { return t("server.col.edit") }, has: (t) => t.ofManual, width: "w-10", head: "text-right px-1 last:pr-2", cell: "text-right px-1 last:pr-2 overflow-visible pointer-coarse:[&_button]:after:left-0", render: (s, r) => s.presence === "present" && <EditCell server={s} edit={r.edit} /> },
 ]
 export const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) => [f.key, f]))
 
@@ -419,7 +420,7 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   if (col.about) {
     const { label, short = label } = col
     return (
-      <Fact lines={col.about} label={label} side="bottom" align="end" className="inline-flex justify-center align-middle">
+      <Fact lines={col.about} label={label} side="bottom" align="end" className="inline-flex justify-center align-middle pointer-coarse:ml-0 pointer-coarse:pl-0">
         {short === label ? label : <><span className="@dock/main:hidden">{short}</span><span className="hidden @dock/main:inline">{label}</span></>}
       </Fact>
     )
@@ -433,12 +434,12 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
 export function ServerTable({ columns, header, rows, line, foot, children }: { columns: Column[]; header: (col: Column) => ReactNode; rows?: number; line?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
   return (
     <div className="overflow-hidden rounded-lg border">
-      {/* 19rem keeps Name readable at 150% text scale inside table-container's horizontal scroll while staying flush at 360px normal scale. */}
-      <Table aria-label={t("server.tableLabel")} aria-rowcount={rows} className="min-w-[19rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
+      {/* 17.75rem keeps Name readable at 150% text scale inside table-container's horizontal scroll while staying flush at 320px normal scale. */}
+      <Table aria-label={t("server.tableLabel")} aria-rowcount={rows} className="min-w-[17.75rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
         <TableHeader>
           <TableRow aria-rowindex={rows && 1}>
             {/* As tall as a finger's press, so a header's press never reaches into the first row. */}
-            {columns.map((col) => <TableHead key={col.key} className={cn("pointer-coarse:h-[42px]", col.width, col.head, col.hide)}>{header(col)}</TableHead>)}
+            {columns.map((col) => <TableHead key={col.key} className={cn("pointer-coarse:h-tap", col.width, col.head, col.hide)}>{header(col)}</TableHead>)}
           </TableRow>
         </TableHeader>
         {children}

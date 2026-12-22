@@ -37,8 +37,12 @@ const WIDTH = {
   lastSeen: "w-26 pointer-coarse:w-30",
   transferred: "w-28 pointer-coarse:w-32",
 } as const
+/** The line between the toolbar and the table: what is recorded, and its info, which under a finger reaches 8px past the line. */
+export const META_LINE = "text-muted-foreground flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 pointer-coarse:mt-2 pointer-coarse:mb-0.5"
+/** The rule under a row's server, a step under it on a finger's screen so it stays whole. */
+export const MATCH_WORDS = "text-muted-foreground text-xs pointer-coarse:text-2xs"
 /** A touch header's height, matching `ServerTable`'s. */
-const TOUCH_HEAD = "pointer-coarse:h-[42px]"
+const TOUCH_HEAD = "pointer-coarse:h-tap"
 
 function SortHead({ label, column, sort, onSort, right = false, className }: {
   label: string; column: SortColumn; sort: SortState; onSort: (col: SortColumn) => void; right?: boolean; className?: string

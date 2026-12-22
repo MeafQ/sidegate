@@ -64,7 +64,7 @@ export function TileHeader({ kind, band, className, children }: { kind?: Connect
       {kind && label && (
         <DotPlace>
           <Tip lines={[{ words: label }]}>
-            <span role="img" aria-label={label} className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-[5px]", CONNECTION_BADGE[kind])}>
+            <span role="img" aria-label={label} className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-sm", CONNECTION_BADGE[kind])}>
               <EntityIcon kind={kind} className="size-3.5" />
             </span>
           </Tip>

@@ -30,10 +30,13 @@ export const ruleUses = (uses: readonly RouteUse[], view: RouteReading): Use[] =
 /** A failing tag's or profile bucket's mark inside Rulesets' expanded tables, Removed or No usable entries, tinted and marked as a
  * troubled chip in a route's rule is: amber while it still holds a snapshot, red once it holds nothing. */
 export const Flag = ({ tone, className, children }: { tone: Tone; className?: string; children: ReactNode }) => (
-  <span data-slot="slice-flag" data-trouble={tone} className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-2xs font-medium pointer-coarse:text-xs", TONE_CHIP[tone], className)}>
+  <span data-slot="slice-flag" data-trouble={tone} className={cn("inline-flex h-5 shrink-0 items-center gap-1 rounded-sm border px-1.5 text-2xs font-medium", TONE_CHIP[tone], className)}>
     <FaultIcon tone={tone} className="size-3" />{children}
   </span>
 )
+
+/** A ruleset card's stack: its name over its uses and actions, far enough apart that no press reaches the other line's. */
+export const CARD_STACK = "flex flex-col gap-3 pointer-coarse:gap-4"
 
 /** A failing slice's tone: amber while it still holds entries from its last snapshot, red once it holds none. */
 export const sliceTone = ({ domains, ips }: { domains: number; ips: number }): Tone => (domains + ips > 0 ? "warn" : "bad")

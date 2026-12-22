@@ -30,7 +30,7 @@ function ItemSeparator({
 
 /* A row that is its own press (a button, a link, a label) lights under the pointer. */
 const itemVariants = cva(
-  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed pointer-coarse:text-sm/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer data-disabled:cursor-not-allowed data-disabled:opacity-60",
+  "group/item flex w-full min-w-0 min-h-7 flex-wrap items-center rounded-md text-left text-xs/relaxed transition-colors duration-100 outline-none pointer-coarse:min-h-tap focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 [a]:hover:bg-muted/40 [button]:hover:bg-muted/40 [label:not([data-disabled])]:hover:bg-muted/40 [label:not([data-disabled])]:cursor-pointer data-disabled:cursor-not-allowed data-disabled:opacity-60",
   {
     variants: {
       variant: {
@@ -109,7 +109,7 @@ function ItemContent({ className, ...props }: React.ComponentProps<"span">) {
     <span
       data-slot="item-content"
       className={cn(
-        "flex min-w-0 flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0.5 [&+[data-slot=item-content]]:flex-none [&+[data-slot=item-content]]:items-end [&+[data-slot=item-content]]:text-right [&+[data-slot=item-content]]:text-2xs [&+[data-slot=item-content]]:pointer-coarse:text-xs [&+[data-slot=item-content]]:leading-tight [&+[data-slot=item-content]]:tabular-nums",
+        "flex min-w-0 flex-1 flex-col gap-1 group-data-[size=xs]/item:gap-0.5 [&+[data-slot=item-content]]:flex-none [&+[data-slot=item-content]]:items-end [&+[data-slot=item-content]]:text-right [&+[data-slot=item-content]]:text-2xs [&+[data-slot=item-content]]:leading-tight [&+[data-slot=item-content]]:tabular-nums",
         className
       )}
       {...props}
@@ -123,7 +123,7 @@ function ItemTitle({ className, ...props }: React.ComponentProps<"span">) {
     <span
       data-slot="item-title"
       className={cn(
-        "flex w-full min-w-0 items-center gap-1.5 text-xs pointer-coarse:text-sm leading-snug font-medium underline-offset-4",
+        "flex w-full min-w-0 items-center gap-1.5 text-xs leading-snug font-medium underline-offset-4",
         className
       )}
       {...props}
@@ -136,7 +136,7 @@ function ItemDescription({ className, ...props }: React.ComponentProps<"span">) 
     <span
       data-slot="item-description"
       className={cn(
-        "line-clamp-2 min-w-0 text-left text-2xs pointer-coarse:text-xs leading-tight font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        "line-clamp-2 min-w-0 text-left text-2xs leading-tight font-normal text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
         className
       )}
       {...props}

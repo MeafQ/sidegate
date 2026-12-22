@@ -2199,7 +2199,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
         assert.equal(await link.getAttribute("href"), "/")
         assert.equal(await link.getAttribute("target"), "_blank")
         assert.equal(await link.getAttribute("rel"), "noreferrer")
-        assert.equal((await link.innerText()).trim(), "UniFi")
+        assert.equal((await link.innerText()).trim(), width === 360 ? "" : "UniFi", "a phone's bar has its icon alone")
         const [hb, lb] = [await header.boundingBox(), await link.boundingBox()]
         assert.ok(lb.x >= hb.x && lb.x + lb.width <= hb.x + hb.width + 1, `fits inside header at ${width} px`)
       } finally {

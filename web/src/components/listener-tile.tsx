@@ -26,7 +26,8 @@ import type { HostInterface, ServerView, View } from "@/lib/schema"
 import { applyingIngress, bridgeName, endpointAt, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksTitle, outageOf, planFault, planFaultWords, toneDot, type Listener } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
-/** Let the arrow move first, then use the spare padding and tighten the digits before dropping a type size.
+/** Let the arrow move first, then use the spare padding and tighten the digits before dropping a type size, and a finger's to a
+ * mouse's smallest last.
  * Only the destination host can truncate, leaving the port and protocol intact. */
 function useAddressFit(endpoint: string, target: string | null, protocol: string | null) {
   const row = useRef<HTMLDivElement>(null)
@@ -36,7 +37,7 @@ function useAddressFit(endpoint: string, target: string | null, protocol: string
     const fit = () => {
       delete el.dataset.fit
       if (el.scrollWidth <= el.clientWidth) return
-      for (const step of ["", "tight", "tighter", "xs", "xs tight", "xs tighter", "2xs", "2xs tight", "2xs tighter", "2xs tighter truncate"]) {
+      for (const step of ["", "tight", "tighter", "2xs", "2xs tight", "2xs tighter", "2xs min", "2xs min tight", "2xs min tighter", "2xs min tighter truncate"]) {
         el.dataset.fit = step
         if (el.scrollWidth <= el.clientWidth) break
       }
@@ -89,15 +90,15 @@ function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostIn
   const networks = !forward && (address === null || named)
   const row = useAddressFit(endpoint, forward ? endpointAt(ingress.target, ingress.targetPort) : null, note)
   const numbers = forward
-    ? "group-data-[fit~=xs]/pair:text-xs group-data-[fit~=2xs]/pair:text-2xs group-data-[fit~=tight]/pair:tracking-tight group-data-[fit~=tighter]/pair:tracking-tighter"
-    : "@max-[25rem]/tile:text-xs"
+    ? "group-data-[fit~=2xs]/pair:text-2xs group-data-[fit~=tight]/pair:tracking-tight group-data-[fit~=tighter]/pair:tracking-tighter"
+    : "pointer-coarse:@max-[25rem]/tile:text-2xs"
   return (
     <div ref={row} data-slot="tile-scope" className={cn(TILE_SCOPE, "gap-1.5",
       forward ? [
         "grid justify-items-start @max-[15rem]/tile:justify-items-center @min-[15rem]/tile:grid-flow-col @min-[15rem]/tile:auto-cols-max @min-[15rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_1fr]",
         /* The destination's ground ends 0.25rem past its words, in the row's own padding, so the row measures no wider for it. */
-        "group/pair -mr-1 pr-1 data-[fit]:-mr-2 data-[fit]:-ml-1 data-[fit]:gap-x-0.5 @max-[17rem]/tile:data-[fit]:-mr-2.5 @max-[17rem]/tile:data-[fit]:-ml-1.5",
-      ] : "@max-[15rem]/tile:flex-wrap")}>
+        "group/pair -mr-1 pr-1 data-[fit~=min]:[--text-2xs:0.6875rem] data-[fit]:-mr-2 data-[fit]:-ml-1 data-[fit]:gap-x-0.5 @max-[17rem]/tile:data-[fit]:-mr-2.5 @max-[17rem]/tile:data-[fit]:-ml-1.5",
+      ] : "pointer-coarse:gap-2 @max-[15rem]/tile:flex-wrap")}>
       {several ? <ListenerAddresses slot={slot} host={host} className={numbers} />
         : address === null ? <span className="text-foreground grow font-medium">{endpoint}</span> : (
           <CopyAddress key={endpoint} text={endpoint} className={forward ? undefined : "min-w-28 grow"}>

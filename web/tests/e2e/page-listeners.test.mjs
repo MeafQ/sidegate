@@ -1130,7 +1130,7 @@ describe("a listener's protocol at a glance", () => {
         const backup = card(page, "backup")
         const [arrow, destination] = await Promise.all([
           backup.locator("[data-slot=listener-arrow]").boundingBox(),
-          backup.locator("[data-slot=listener-target]").boundingBox(),
+          backup.locator("[data-slot=listener-target] > :first-child").boundingBox(),
         ])
         assert.ok(arrow.x + arrow.width <= destination.x, "a long hostname stays on the far side of the arrow")
         assert.ok(await shows(backup.locator("[data-slot=listener-target] > :last-child"), await backup.elementHandle()), "a long target keeps its port in view")

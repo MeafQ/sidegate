@@ -10,7 +10,7 @@ import { ActionCard, CutFact, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, typ
 import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import { EntityMark } from "@/components/entity"
-import { Unread, failureOf, useRead } from "@/components/page"
+import { HEADING_STACK, Unread, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
 import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey, type PlotProps } from "@/components/server-stats"
 import { Quiet, Sign, TONE_TEXT, Toned } from "@/components/status"
@@ -161,7 +161,7 @@ const WEEK_CARD = "w-[min(18rem,calc(100vw-4rem))]"
  * the readout reads, through the letters. */
 function WeekChart({ week, layout, at, plot }: { week: Week; layout: ReturnType<typeof weekLayout>; at: { x0: number; x1: number } | null; plot: PlotProps }) {
   return (
-    <span data-slot="chart" className="block text-xs">
+    <span data-slot="chart" className="block text-xs pointer-coarse:text-2xs">
       <svg aria-hidden viewBox={`0 0 ${CARD_WIDTH} 44`} className="block h-11 w-full touch-pan-y overflow-visible" {...plot}>
         {at && <rect data-slot="week-cursor" x={at.x0} y={0} width={Math.max(1, at.x1 - at.x0)} height={44} className="fill-border" />}
         <WeekLine week={week} width={CARD_WIDTH} gap={CARD_GAP} height={BAND} />
@@ -504,17 +504,17 @@ export function SourceHeading({ source, servers, refresh: r, name, openSettings,
   const traffic = facts?.traffic?.kind === "left" || facts?.traffic?.kind === "unknown" ? facts.traffic : null
   const showFacts = facts !== null || announcement.kind === "read"
   return (
-    <div ref={headingRef} data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control} ${actions.announcementSeen(source.id).control}`} className="group/source-heading flex flex-col gap-1">
+    <div ref={headingRef} data-slot="source-heading" data-control={`${actions.source(source.id).control} ${actions.refresh(source.id).control} ${actions.announcementSeen(source.id).control}`} className={cn(HEADING_STACK, "group/source-heading")}>
       {/* Keep name and source-facts flowing inline together whenever they fit; wrap naturally only when the row runs out of room. */}
-      <div className="flex items-start gap-x-4 @max-row/main:grid @max-row/main:grid-cols-[minmax(0,1fr)_auto] @max-row/main:gap-y-1 @max-row/main:pointer-coarse:gap-y-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:contents">
+      <div className="flex items-start gap-x-4 @max-row/main:grid @max-row/main:grid-cols-[minmax(0,1fr)_auto] @max-row/main:gap-y-1 @max-row/main:pointer-coarse:gap-y-4">
+        <div className="flex min-w-0 flex-1 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-4 @max-row/main:contents">
           {/* A name being typed takes the room its line has, so nothing moves, and on a phone the actions' place beside it too. */}
           <span className="flex min-w-0 max-w-full items-start gap-2 has-[[data-slot=name-edit][data-editing]]:@max-row/main:flex-1 has-[[data-slot=name-edit][data-editing]]:@max-[30rem]/main:col-span-2 @max-[17.5rem]/main:col-span-2">
             <SourceMark kind={source.origin.kind === "remote" ? "remote" : "manual"} dot={dot} />
             {name}
           </span>
           {showFacts && (
-            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-2 @max-row/main:col-span-2 @max-row/main:row-start-2 @max-[17.5rem]/main:row-start-3">
+            <div data-slot="source-facts" className="flex min-w-0 flex-wrap items-start gap-x-5 gap-y-1 pointer-coarse:gap-y-4 @max-row/main:col-span-2 @max-row/main:row-start-2 @max-[17.5rem]/main:row-start-3">
               {servedTrouble && <span className={ON_LINE}><Toned tone={servedTrouble.tone}>{servedTrouble.words}</Toned></span>}
               {expiry && <ExpiryFact expiry={expiry} trouble={troubleOf(troubles, "expiry")} />}
               {traffic && <TrafficFact traffic={traffic} trouble={troubleOf(troubles, "traffic")} />}

@@ -400,7 +400,7 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
       <Sheet open={menu} onOpenChange={setMenu}>
         {/* It opens on the page it was opened over, as its link stands in the list. Closed with no other page opened, it gives the keys
             back to Menu; a page opened from it keeps the focus it takes, its heading or a new group's name. */}
-        <SheetContent ref={sheet} side="left" className="bg-sidebar w-72 p-0"
+        <SheetContent ref={sheet} side="left" className="bg-sidebar p-0 data-[side=left]:w-72 data-[side=left]:max-w-[calc(100%-3rem)]"
           onOpenAutoFocus={(e) => {
             openedOver.current = window.location.pathname
             const current = sheet.current?.querySelector<HTMLElement>("a[aria-current=page]")
@@ -443,7 +443,7 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
             <ModeToggle />
             <Tip lines={[{ words: site }]} align="end">
               <Button asChild variant="outline" className="shrink-0">
-                <ExternalLink href={UNIFI_HOME} label={t("shell.openUnifi")} aria-description={site}>UniFi</ExternalLink>
+                <ExternalLink href={UNIFI_HOME} label={t("shell.openUnifi")} aria-description={site}><span className="max-sm:hidden">UniFi</span></ExternalLink>
               </Button>
             </Tip>
           </span>
@@ -458,7 +458,7 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
             fills short pages and grows with long ones without imposing a table's intrinsic width. */}
         <ScrollArea className="min-h-0 flex-1" viewportProps={{
           ref: scroller, id: CONTENT, "data-scroller": true,
-          className: "relative overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))] [&>div]:flex! [&>div]:min-h-full text-xs/relaxed pointer-coarse:text-sm/relaxed",
+          className: "relative overscroll-contain scroll-pb-[calc(var(--draft-bar-room,0px)+var(--toast-room,0px))] [&>div]:flex! [&>div]:min-h-full text-xs/relaxed",
         }}>
           {/* Out of date while the gateway is unreachable, what the page shows is dimmed, all but a failed read's card (index.css). */}
           {/* The page's insets, the shell's to set by the viewport as its own edges are: `--page-x` at its sides, `--page-y` at its top and

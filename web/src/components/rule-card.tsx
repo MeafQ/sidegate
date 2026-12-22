@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils"
 const RULE_BODY = "flex min-h-11 flex-col gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:flex-row @min-[52rem]/main:items-center @min-[52rem]/main:gap-x-2 @min-[52rem]/main:has-[[data-slot=field-error]]:grid @min-[52rem]/main:grid-cols-[auto_minmax(0,1fr)_auto_auto] @min-[52rem]/main:has-[[data-slot=field-error]]:gap-y-1.5"
 const RULE_ROW = "flex min-w-0 items-center gap-x-2 gap-y-1.5 @max-[52rem]/main:has-[[data-slot=field-error]]:grid @min-[52rem]/main:contents"
 /** Everything else's grid (no wrapping chips): aligns its columns identically with `RULE_BODY` at every width. */
-export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 pointer-coarse:gap-y-3.5 @min-[52rem]/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
 /** The leading track: the grip with the rule's number under it, 32px, on a narrow page; wider, the number beside the grip, 54px.
  * Everything else's ↳ takes the same, so every match box starts in one line. Under a finger the grip takes the space either side
  * of its track too, 44px from the card's edge to the match box. */
@@ -53,17 +53,17 @@ export const LEAD = "flex w-8 shrink-0 flex-col items-center justify-center gap-
 export const MATCHES = "col-span-2 @min-[52rem]/main:col-span-1"
 /** The Exit and what it does: column 2 on a narrow page (aligned with the match box, after its ↳ in column 1); wider, a column the
  * matches point into with an →. */
-export const RIGHT = "flex min-w-0 items-center gap-2 @max-[19rem]/main:col-span-2 @max-[19rem]/main:flex-wrap has-[[data-slot=field-error]]:grid has-[[data-slot=field-error]]:row-span-2 has-[[data-slot=field-error]]:grid-rows-subgrid grid-cols-[minmax(0,1fr)_auto] @min-[52rem]/main:grid-cols-[auto_auto_auto]"
-const EXIT_WIDTH = "w-auto @max-[19rem]/main:basis-24 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
+export const RIGHT = "flex min-w-0 items-center gap-2 @max-[22rem]/main:col-span-2 @max-[22rem]/main:flex-wrap has-[[data-slot=field-error]]:grid has-[[data-slot=field-error]]:row-span-2 has-[[data-slot=field-error]]:grid-rows-subgrid grid-cols-[minmax(0,1fr)_auto] @min-[52rem]/main:grid-cols-[auto_auto_auto]"
+const EXIT_WIDTH = "w-auto @max-[22rem]/main:basis-24 @min-[52rem]/main:w-44 @min-[52rem]/main:flex-none"
 /** What the Exit does now: a flag and `66 / 240 ms` on one line, never cut. Switches to fixed `w-28` at `@row/main` (where p95
  * becomes visible) so Exit picker right edges align across every rule at mid-widths as well as wide. */
-export const LATENCY = "flex min-w-22 shrink-0 @max-[19rem]/main:min-w-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
+export const LATENCY = "flex min-w-22 shrink-0 @max-[24rem]/main:min-w-0 items-center justify-end whitespace-nowrap tabular-nums @row/main:w-28"
 /** The controls' track, one icon button, which Everything else keeps empty so its Exit lines up. */
 export const CONTROLS = "flex w-7 shrink-0 items-center justify-end"
 /** What leads the Exit on a narrow page: a ↳ centred in column 1, straight under the grip and rule number. */
 export function NarrowExitLead() {
   return (
-    <span aria-hidden data-part="exit-lead" className="flex w-8 shrink-0 items-center justify-center @max-[19rem]/main:hidden @min-[52rem]/main:hidden">
+    <span aria-hidden data-part="exit-lead" className="flex w-8 shrink-0 items-center justify-center @max-[22rem]/main:hidden @min-[52rem]/main:hidden">
       <CornerDownRightIcon className="text-muted-foreground size-3.5 shrink-0" />
     </span>
   )
@@ -158,7 +158,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
                 <GripVerticalIcon aria-hidden />
               </Button>
             </Tip>
-            <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none pointer-coarse:text-xs font-medium tabular-nums">{n}</span>
+            <span aria-hidden data-part="n" className="text-muted-foreground w-5 shrink-0 text-center font-mono text-2xs leading-none font-medium tabular-nums">{n}</span>
           </span>
           <Popover open={editing} onOpenChange={(open) => { if (!open || !locked) onEditing(open) }}>
             <MatchBox needs={needsMatch} rule={rule} n={n} lists={lists} words={search?.words ?? ""} verdict={verdict} lit={lit} locked={locked}
@@ -180,7 +180,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
           </span>
         </div>
       </div>
-      {pin !== null && <FieldError data-slot="rule-refusal" className="px-3 pb-2 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{pin.words}</FieldError>}
+      {pin !== null && <FieldError data-slot="rule-refusal" className="px-3 pb-2 text-2xs leading-tight [overflow-wrap:anywhere]">{pin.words}</FieldError>}
     </li>
   )
 }
@@ -215,7 +215,7 @@ function MatchChip({ item, meta, lit, words, locked, onRemove }: { item: Item; m
   }
   const body = to ? (
     <Link to={to} state={{ inApp: true }} data-part="open-ruleset" aria-label={t("rule.openInRulesets", { label: item.label })} aria-describedby={trouble ? why : undefined}
-      className="group/link focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-[3px] outline-none focus-visible:ring-2 focus-visible:ring-inset">
+      className="group/link focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 inline-flex min-w-0 items-center gap-1 self-stretch rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-inset">
       {mark}
       <span ref={labelRef} className={labelClass}>
         <LinkWords className="decoration-current/25 underline-offset-[3px]"><Found text={item.label} query={words} /></LinkWords>

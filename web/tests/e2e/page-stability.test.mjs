@@ -683,7 +683,7 @@ describe("the reference feed", () => {
     }
   })
 
-  test("17. All servers and a group's tab start their chip line with Filter at 360, 768 and 1280 px, which opens all of the tab's filters in its columns' order, and the headers keep theirs", async () => {
+  test("17. All servers and a group's tab stand Filter before their chips at 360, 768 and 1280 px, which opens all of the tab's filters in its columns' order, and the headers keep theirs", async () => {
     daemon.addAcme()
     const among = (values) => ({ not: false, values })
     daemon.set({ groups: new Map([["lw", groupView("lw", 1, { name: "Acme", members: { sources: among(["acme"]), countries: among([]), protocols: among([]), include: "", exclude: "", box: null } }, [], daemon.catalogue())]]) })
@@ -698,7 +698,8 @@ describe("the reference feed", () => {
           assert.ok(at.x >= line.x - 0.5 && at.x + at.width <= line.x + line.width + 0.5, `${tab} at ${width} px: Filter stands in the filter line`)
           if (tab === "groups/lw") {
             const firstChip = await page.locator('[aria-label="Filters"] > [aria-label$=" filter"]').first().boundingBox()
-            assert.ok(at.x + at.width <= firstChip.x && Math.abs(at.y + at.height / 2 - (firstChip.y + firstChip.height / 2)) < 2, `${tab} at ${width} px: Filter starts the chip line`)
+            if (width === 360) assert.ok(firstChip.y >= at.y + at.height && Math.abs(firstChip.x - line.x) < 1, `${tab} at ${width} px: the chips start the line under Filter`)
+            else assert.ok(at.x + at.width <= firstChip.x && Math.abs(at.y + at.height / 2 - (firstChip.y + firstChip.height / 2)) < 2, `${tab} at ${width} px: Filter starts the chip line`)
           }
           await button.click()
           const dialog = page.getByRole("dialog")

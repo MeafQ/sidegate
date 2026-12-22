@@ -13,7 +13,7 @@ import { t } from "@/lib/i18n"
 /** Search with a count after it and no Filter. */
 export const COUNT_SEARCH = "w-56 @max-row/main:w-auto @max-row/main:min-w-0 @max-row/main:flex-1"
 /** Search before Filter, as wide as the page's width alone says, so a chip that comes or goes never moves Filter under its open
- * popover. On a phone it fills the row it shares with the count. */
+ * popover. On a phone it fills the row it shares with Filter. */
 export const FILTER_SEARCH = "min-w-0 flex-[1_1_8rem] @min-[30rem]/main:flex-[0_0_clamp(8rem,30cqi_-_5rem,14rem)]"
 
 /** Every word must occur somewhere in the same row. Skip building row text for an empty search. */

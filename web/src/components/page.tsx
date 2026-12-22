@@ -33,7 +33,7 @@ export const HEADING_STACK = "flex min-w-0 flex-col gap-1 pointer-coarse:gap-2.5
 
 /** A list page's first row: its filters, exactly as tall as their controls. */
 export function Toolbar({ className, ...props }: ComponentProps<"div">) {
-  return <div {...props} className={cn("flex min-h-7 min-w-0 flex-wrap items-center gap-2", className)} />
+  return <div {...props} className={cn("flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-rows", className)} />
 }
 
 /** A daemon refusal uses its localized reason. Other failures show Timeout, the HTTP status or the need

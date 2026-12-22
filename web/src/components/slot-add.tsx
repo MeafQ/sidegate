@@ -40,7 +40,7 @@ function Kind({ add, name, about, disabled = false, to, onSelect }: {
           <span className="font-medium group-data-disabled/dropdown-menu-item:opacity-50">{name}</span>
           {about && <span id={status} className="text-muted-foreground ml-auto shrink-0 text-right">{about}</span>}
         </span>
-        <span id={hint} className="text-muted-foreground text-xs leading-snug">{t(`connections.hint.${add}`)}</span>
+        <span id={hint} className="text-muted-foreground text-xs leading-snug pointer-coarse:text-2xs">{t(`connections.hint.${add}`)}</span>
       </span>
     </>
   )

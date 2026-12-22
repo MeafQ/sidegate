@@ -1081,7 +1081,7 @@ export const ru = {
   "lists.noRulesetMatches": "Ни один список не содержит",
   "lists.noRulesets": "Нет списков",
   "lists.searchLabel": "Поиск списков, тегов, домена или IP",
-  "lists.searchPlaceholder": "Поиск списков, тегов, домена или IP…",
+  "lists.searchPlaceholder": "Список или домен…",
   "lists.filterByName": "Фильтровать по имени",
   "lists.filteredByName": "Фильтр по имени",
   "lists.testAsIp": "IP",

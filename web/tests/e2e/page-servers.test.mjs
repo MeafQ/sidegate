@@ -1284,6 +1284,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       const dialog = await openFilter(page, "Country")
       await dialog.getByRole("option", { name: /Germany/ }).click()
       await page.keyboard.press("Escape")
+      await dialog.waitFor({ state: "detached" })
       const edit = page.getByRole("button", { name: "Edit Country filter" })
       await edit.waitFor()
       const hits = await page.evaluate(() => {

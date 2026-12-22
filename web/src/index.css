@@ -79,17 +79,31 @@
 
 /* The app's sizes past the stock scale: under a finger a press is 44px tall (`tap`), in px since a finger doesn't grow with the
    text; a page's content lays a row out side by side from 40rem (`@row`) and docks its inspector beside it from 60rem (`@dock`),
-   which the page's script reads too, so the block is static and every variable stands on :root. */
+   which the page's script reads too, so the block is static and every variable stands on :root. `rows` parts lines of full-height
+   controls and `rows-sm` lines of small ones, far enough under a finger that their 44px presses never overlap. */
 @theme static {
     --spacing-tap: 44px;
+    --spacing-rows: 0.5rem;
+    --spacing-rows-sm: 0.5rem;
     --container-row: 40rem;
     --container-dock: 60rem;
 }
 
-/* The app's one step under `text-xs`: 11px, for a dense chip's, a rule number's and a refusal's words, which take `text-xs` under a
-   finger. It sets no line height of its own, so its line keeps its block's. */
+/* The app's one step under `text-xs`: 11px, for a dense chip's, a rule number's and a refusal's words. It sets no line height of its
+   own, so its line keeps its block's. */
 @theme {
     --text-2xs: 0.6875rem;
+}
+
+/* Under a finger the page's words are 14px and their step down 12px, on `text-sm`'s line. */
+@media (pointer: coarse) {
+    :root {
+        --text-xs: 0.875rem;
+        --text-xs--line-height: calc(1.25 / 0.875);
+        --text-2xs: 0.75rem;
+        --spacing-rows: 12px;
+        --spacing-rows-sm: 16px;
+    }
 }
 
 @theme inline {

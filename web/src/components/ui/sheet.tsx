@@ -81,7 +81,7 @@ function SheetContent({
           <SheetPrimitive.Close data-slot="sheet-close" asChild>
             <Button
               variant="ghost"
-              className="absolute top-4 right-4"
+              className="absolute top-4 right-4 pointer-coarse:after:-inset-x-[9px]"
               size="icon-sm"
             >
               <XIcon
@@ -123,7 +123,7 @@ function SheetTitle({
     <SheetPrimitive.Title
       data-slot="sheet-title"
       className={cn(
-        "font-heading text-sm font-medium text-foreground",
+        "font-heading text-sm font-medium text-foreground pointer-coarse:text-base",
         className
       )}
       {...props}

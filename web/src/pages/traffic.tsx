@@ -17,7 +17,7 @@ import { ServerFact } from "@/components/server"
 import { RoutePopover } from "@/components/slot-line"
 import { Quiet, SlotDot, ToneNote } from "@/components/status"
 import { censusOf, TrafficToolbar, type TrafficPick } from "@/components/traffic-picker"
-import { TrafficCalm, TrafficPendingRows, TrafficTable, type SortColumn, type SortDir, type SortState, type TrafficLayout } from "@/components/traffic-table"
+import { MATCH_WORDS, META_LINE, TrafficCalm, TrafficPendingRows, TrafficTable, type SortColumn, type SortDir, type SortState, type TrafficLayout } from "@/components/traffic-table"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -134,7 +134,7 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
         type="button"
         data-slot="route-match"
         aria-label={t("traffic.rulePopover", { rule: label, route: route.name })}
-        className={cn("-mx-1.5 inline-flex min-h-5 max-w-[calc(100%+0.75rem)] min-w-0 items-center gap-1 rounded-md px-1.5 text-left text-xs text-muted-foreground hover:text-foreground", FACT_CELL)}
+        className={cn("-mx-1.5 inline-flex min-h-5 max-w-[calc(100%+0.75rem)] min-w-0 items-center gap-1 rounded-md px-1.5 text-left hover:text-foreground", MATCH_WORDS, FACT_CELL)}
       >
         <span className="truncate">{label}</span>
         <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
@@ -479,7 +479,7 @@ function Traffic({ view }: { view: View }) {
         search={<SearchField ref={searchField} className="min-w-0 flex-[99_1_8rem] @min-[30rem]/main:max-w-56" placeholder={t("search.placeholder")} label={t("traffic.searchLabel")} value={search} onValueChange={setSearch} autoComplete="off" />}>
         {/* The recorder's controls take the line's spare room, so Close connections stands right after them, and drops alone, still
          * at the right, where they don't all fit. A phone gives the actions a line under Search and Filter. */}
-        <div className="flex flex-auto flex-wrap items-center justify-end gap-2 @min-[30rem]/main:contents">
+        <div className="flex flex-auto flex-wrap items-center justify-end gap-x-2 gap-y-rows @min-[30rem]/main:contents">
           <div className="flex items-center justify-end gap-2 @min-[30rem]/main:flex-auto"><Controls recorder={recorder} /></div>
           <div className="flex shrink-0 items-center gap-2 @min-[30rem]/main:ml-auto">
             <Separator orientation="vertical" className="hidden h-4 data-vertical:self-center @dock/main:block" />
@@ -488,7 +488,7 @@ function Traffic({ view }: { view: View }) {
         </div>
       </TrafficToolbar>
       {noAnswer && <NoAnswerRetry status={noAnswer.status} onRetry={() => recorder.press(noAnswer.press)} className="flex-wrap" />}
-      <div data-slot="traffic-meta" className="text-muted-foreground flex min-h-7 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <div data-slot="traffic-meta" className={META_LINE}>
         <span role="status" className="min-w-0 flex-1 tabular-nums">{meta}</span>
         <Fact label={t("traffic.coverage")} lines={[{ words: t("traffic.factNew") }, { words: t("traffic.factMemory") }]} cue="box"
           className="text-muted-foreground size-7 shrink-0 items-center justify-center">

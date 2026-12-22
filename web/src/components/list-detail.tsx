@@ -123,7 +123,7 @@ function Entries({ list, hold }: { list: MatchSourceView; hold: HoldDraft }) {
           </InputGroup>
         )}
         {refused !== null || entries === 0 ? <FieldError id={`${id}-text-error`}>{refused ?? t("lists.needsAtLeastOne")}</FieldError>
-          : <p id={`${id}-text-hint`} className="text-muted-foreground text-2xs pointer-coarse:text-xs">{t("lists.entryHint")}</p>}
+          : <p id={`${id}-text-hint`} className="text-muted-foreground text-2xs">{t("lists.entryHint")}</p>}
       </Field>
       {form.unheard && <NoAnswerRetry status={form.failedWith} onRetry={form.retry} />}
       <div data-slot="entries-foot" className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
@@ -315,7 +315,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
           <SliceTable list={list} view={view} hit={hit} heading={t("lists.col.tag")} scrolls
             rows={shown.map((tag) => ({ ...tag, slice: tag.name, name: <span className="font-mono">{tag.name}</span>, words: tag.domains + tag.ips > 0 ? countWords(tag) : "—" }))} />
         )}
-      {found.length > SHOWN_TAGS && <Quiet className="text-2xs pointer-coarse:text-xs">{t("lists.showingOf", { shown: SHOWN_TAGS, total: count(found.length) })}</Quiet>}
+      {found.length > SHOWN_TAGS && <Quiet className="text-2xs">{t("lists.showingOf", { shown: SHOWN_TAGS, total: count(found.length) })}</Quiet>}
     </div>
   )
 }

@@ -20,6 +20,29 @@ async function openAt(path, { width, scale, locale, theme = "dark", touch = true
   return opened
 }
 
+/** The page's presses whose areas under a finger, `tap`'s 44px included, overlap, a row's own press under its links apart; and what
+ * scrolls sideways. */
+const phoneFaults = (page) => page.evaluate(() => {
+  const root = document.querySelector("[role=alertdialog]") ?? document.querySelector("main")
+  const presses = [...root.querySelectorAll("button, a[href], input, [role=checkbox], [role=combobox]")]
+    .filter((el) => el.dataset.slot !== "row-press" && el.closest("header, [data-slot=draft-bar]") === null && el.checkVisibility({ visibilityProperty: true }))
+    .map((el) => {
+      const b = el.getBoundingClientRect()
+      const after = getComputedStyle(el, "::after")
+      const at = { name: el.getAttribute("aria-label") ?? el.textContent.trim(), l: b.left, r: b.right, t: b.top, b: b.bottom }
+      if (after.position !== "absolute" || after.display === "none") return at
+      const [w, h, left, middle] = [parseFloat(after.width), parseFloat(after.height), b.left + el.clientLeft + parseFloat(after.left), (b.top + b.bottom) / 2]
+      return { ...at, l: Math.min(b.left, left), r: Math.max(b.right, left + w), t: Math.min(b.top, middle - h / 2), b: Math.max(b.bottom, middle + h / 2) }
+    })
+    .filter((p) => p.r - p.l > 2 && p.b - p.t > 2)
+  const overlaps = presses.flatMap((a, i) => presses.slice(i + 1)
+    .filter((b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.6 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.6).map((b) => `${a.name} × ${b.name}`))
+  const sideways = [document.documentElement, ...document.querySelectorAll("*")]
+    .filter((el) => (el === document.documentElement || /auto|scroll/.test(getComputedStyle(el).overflowX)) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth)
+    .map((el) => el.dataset.slot ?? el.tagName)
+  return { overlaps, sideways }
+})
+
 /** Opens the clients of Home LAN's first network. */
 async function openClients(page) {
   await page.locator("[data-slot=smartdns-settings]").tap()
@@ -357,4 +380,46 @@ describe("the usual text size", () => {
       }
     })
   }
+})
+
+describe("a phone at its usual text size", () => {
+  for (const [path, ready] of [
+    ["servers", "tbody [data-slot=server-name]"], ["sources/acme", "tbody [data-slot=server-name]"], ["sources/manual", "tbody [data-slot=server-name]"],
+    ["groups/mine", "tbody [data-slot=server-name]"], ["rulesets", "li[data-list]"], ["traffic", "[data-slot=traffic-meta]"], ["events", "[data-slot=when-words]"], ["settings", "#unifi-key"],
+  ]) {
+    test(`no press reaches into another and nothing scrolls sideways: ${path}`, async () => {
+      for (const [width, locale] of [[320, "ru-RU"], [390, "en-US"]]) {
+        const { page, close } = await openAt(path, { width, scale: 100, locale })
+        try {
+          await page.locator(`main ${ready}`).first().waitFor()
+          assert.deepEqual(await phoneFaults(page), { overlaps: [], sideways: [] }, `${width} px`)
+        } finally { await close() }
+      }
+    })
+  }
+
+  test("an ask stands clear of a 320 px screen's edges, its two buttons apart", async () => {
+    const { page, close } = await openAt("settings", { width: 320, scale: 100, locale: "ru-RU" })
+    try {
+      await page.locator("#unifi").getByRole("button", { name: "Убрать API-ключ" }).tap()
+      const box = await page.getByRole("alertdialog").boundingBox()
+      await until(async () => { Object.assign(box, await page.getByRole("alertdialog").boundingBox()); return box.width === 288 }, "the ask opens whole")
+      assert.equal(box.x, 16)
+      assert.deepEqual((await phoneFaults(page)).overlaps, [])
+    } finally { await close() }
+  })
+
+  test("a route's exits and Rulesets' title stand whole at 320 px", async () => {
+    const { page, close } = await openAt("routes/home", { width: 320, scale: 100, locale: "ru-RU" })
+    const cut = (locator) => locator.evaluateAll((els) => els.filter((el) => [el, ...el.querySelectorAll("*")].some((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth)).map((el) => el.textContent))
+    try {
+      const exits = page.locator("main [data-rule] [role=combobox]")
+      await exits.first().waitFor()
+      assert.deepEqual(await cut(exits), [])
+      await page.goto(daemon.url + "rulesets")
+      const title = page.locator("main > header h1")
+      await title.getByText("Списки правил", { exact: true }).waitFor()
+      assert.deepEqual(await cut(title), [])
+    } finally { await close() }
+  })
 })

@@ -258,7 +258,7 @@ function Evidence({ event, names }: { event: SwitchEvent; names: Names }) {
                 const connectText = latencySeries(g.checks.map((c) => c.newConnectionMs))
                 const picked = showPicked && g.picked
                 return (
-                  <TableRow key={g.server} className={cn("hover:bg-transparent", picked && "bg-brand-wash hover:bg-brand-wash")}>
+                  <TableRow key={g.server} className={cn("hover:bg-transparent pointer-coarse:h-tap", picked && "bg-brand-wash hover:bg-brand-wash")}>
                     <TableCell className="in-data-tight:w-full in-data-tight:max-w-0">
                       <span className="flex min-w-0 items-center gap-x-2 gap-y-1 in-data-tight:flex-wrap">
                         <ServerName id={g.server} {...names} withProvider={false} />
@@ -328,7 +328,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
             <span className={FIRST}>
               <span className="font-medium">{REASON_WORDS[event.reason]}</span>
               {moved.length > 0 && (
-                <span className={cn("text-muted-foreground min-w-0", opens && "[&_[data-slot=text-link]]:tap-none [&_[data-slot=text-link]]:pointer-events-auto")}>
+                <span className={cn("text-muted-foreground min-w-0 [&_[data-slot=text-link]]:tap-none pointer-coarse:[&_[data-slot=use-run]>span]:gap-y-1", opens && "[&_[data-slot=text-link]]:pointer-events-auto")}>
                   <UseRun uses={moved} />
                 </span>
               )}
@@ -374,7 +374,7 @@ function ReplacedRow({ event, names, last }: { event: ReplacedEvent; names: Name
         <div className={cn(LINES, "row-span-2 grid-rows-subgrid")}>
           <div className={FIRST}>
             <span className="font-medium">{replacedWords()}</span>
-            {source && <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} className="text-muted-foreground hover:text-foreground" />}
+            {source && <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} className="text-muted-foreground hover:text-foreground tap-none" />}
           </div>
           <span className={SECOND}>{twoLines ? <Moved from={<span className="min-w-0">{event.previousLabel}</span>} to={<span>{event.label}</span>} /> : <span>{event.label}</span>}</span>
         </div>

@@ -166,7 +166,7 @@ export function UseRun({ uses, wrap = false, dense = false, aligned = false, sin
 }) {
   return (
     <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-[calc(100%+0.5rem)] min-w-0 overflow-x-clip px-1", dense && !singleLine && "-my-1.5 pointer-coarse:my-0", className)}>
-      <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center", singleLine ? "flex-nowrap" : ["pointer-coarse:gap-y-2.5", dense ? "gap-y-0" : "gap-y-1"])}>
+      <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center", singleLine ? "flex-nowrap" : ["pointer-coarse:gap-y-4", dense ? "gap-y-0" : "gap-y-1"])}>
         {uses.map((use, i) => (
           <span key={usageKey(use, i)} data-inline-item data-use={use.kind} className={cn("inline-flex max-w-full min-w-0 items-center", singleLine && uses.length > 1 && "shrink-0", dense ? DENSE_DOT : RUN_DOT)}>
             <UseLink use={use} wrap={wrap} aligned={aligned} surface={surface} onFollow={onFollow} />
@@ -211,7 +211,7 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" aria-label={t("entity.usedByCount", { n: uses.length })} className="w-auto max-w-[min(28rem,calc(100vw-2rem))] gap-1.5">
-          <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-2.5">
+          <ul className="flex min-w-0 flex-col gap-1.5 pointer-coarse:gap-4">
             {uses.map((u, i) => (
               <li key={usageKey(u, i)} className="min-w-0">
                 <UseLink use={u} wrap aligned surface="popover" onFollow={() => { onOpenChange(false); onFollow?.() }} />
@@ -364,10 +364,10 @@ export function CarryGroups({ groups, surface = "page", onFollow }: { groups: re
   return (
     <ul data-slot="carries" className="flex min-w-0 flex-col divide-y">
       {groups.map((g) => (
-        <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-2.5 pointer-coarse:py-2.5">
+        <li key={g.key} data-slot="carry" className="flex min-w-0 flex-col gap-1 py-1.5 first:pt-0 last:pb-0 pointer-coarse:gap-4 pointer-coarse:py-2.5">
           <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
             <UseLink use={g.parent} wrap aligned surface={surface} onFollow={onFollow} className={g.through.length > 0 ? "font-medium" : undefined} />
-            {g.through.length > 0 && <Quiet className="text-2xs pointer-coarse:text-xs">{t("entity.activeFor")}</Quiet>}
+            {g.through.length > 0 && <Quiet className="text-2xs">{t("entity.activeFor")}</Quiet>}
           </span>
           {g.through.length > 0 && (
             <span className="pl-5">

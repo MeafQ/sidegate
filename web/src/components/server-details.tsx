@@ -133,8 +133,8 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
         }}
         onCloseAutoFocus={(e) => { if (from?.isConnected) { e.preventDefault(); focusBack(from) } }}
       >
-        <DialogHeader className="gap-1.5">
-          <div className="flex flex-wrap items-center gap-2 pr-6">
+        <DialogHeader className="gap-1.5 pointer-coarse:gap-4">
+          <div className="flex flex-wrap items-center gap-2 pr-6 pointer-coarse:pr-7">
             {status === null ? <RatingFact server={server} className={FACT_IN_ROW}>{dot}</RatingFact> : dot}
             <DialogTitle className="min-w-0 break-words">{server.label}</DialogTitle>
             {status && (
@@ -145,7 +145,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
             )}
           </div>
           <div data-slot="details-source-bar" className="flex min-h-7 items-center justify-between gap-3">
-            <span className="text-muted-foreground flex min-w-0 flex-1 items-center text-xs/relaxed pointer-coarse:text-sm/relaxed">
+            <span className="text-muted-foreground flex min-w-0 flex-1 items-center text-xs/relaxed">
               {source ? <UseLink use={{ kind: "pool", exit: { kind: "source", source: source.id }, name: source.name, pool: source.origin.kind }} onFollow={onClose} /> : <span>{t("filter.removed")}</span>}
             </span>
             {serverStanding(server) === "usable" && <span className="shrink-0"><ServerTest server={server} worded /></span>}

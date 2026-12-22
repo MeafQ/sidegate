@@ -236,7 +236,7 @@ function UnifiPart({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) 
       <CardHeader>
         <UnifiHeading state={state} />
         {view && (
-          <CardDescription data-slot="unifi-about">
+          <CardDescription data-slot="unifi-about" className="pr-8 text-balance">
             {isFeatureUnsupported(view.host.capabilities.vpnClient) ? t("settings.apiKeyOptional") : t("settings.apiKeyRequired")}
             <Fact heard={benefits} lines={[{ words: benefits }]} cue="box" side="bottom" align="start"
               className="text-muted-foreground -my-1.5 ml-1 inline-flex size-7 items-center justify-center align-middle">
@@ -453,7 +453,7 @@ function UpdateSettings({ onDraft }: { onDraft: OnDraft }) {
       {row("releaseCandidates")}
       {lost && <NoAnswerRetry status={form.failedWith} onRetry={() => { save.current?.focus(); form.retry() }} />}
       {(form.dirty || out) && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-rows">
           <DraftActions label={t("settings.updateChanges")} saveRef={save} busy={out} canSave={!!stored} control={actions.updatePreferences.control}
             onSave={form.press} onDiscard={() => { discard(); last.current?.focus({ preventScroll: true }) }} />
           <StillSaving slow={out && form.slow} />

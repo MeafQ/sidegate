@@ -42,7 +42,7 @@ export function Found({ text, query }: { text: string; query: string }) {
   const q = query.trim().toLowerCase()
   const at = q === "" ? -1 : text.toLowerCase().indexOf(q)
   if (at < 0) return <>{text}</>
-  return <>{text.slice(0, at)}<mark className="bg-primary/15 text-foreground rounded-[3px]">{text.slice(at, at + q.length)}</mark>{text.slice(at + q.length)}</>
+  return <>{text.slice(0, at)}<mark className="bg-primary/15 text-foreground rounded-xs">{text.slice(at, at + q.length)}</mark>{text.slice(at + q.length)}</>
 }
 
 /** The most tags the menu lists at once: a bundle holds thousands, and typing narrows them. */
@@ -284,7 +284,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
           }}>
           <ListSearch value={text} onValueChange={type} label={name} placeholder={t("rule.searchPlaceholder")} />
         </div>
-        {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
+        {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-2xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
         {bundles.map((bundle) => <FailedTags key={bundle.id} bundle={bundle} />)}
         <CommandList label={t("rule.listLabel", { n })} className="mt-1 max-h-none min-h-0 flex-1 px-1">
           {typed !== null && (

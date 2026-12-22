@@ -243,8 +243,8 @@ export function Nav({ onAdd }: { onAdd: () => void }) {
     </div>
   )
   return (
-    <nav aria-label={t("nav.main")} className="flex h-full min-h-0 flex-col gap-3 p-2 text-xs/relaxed pointer-coarse:text-sm/relaxed">
-      <Link to="/" className="focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex items-center gap-2 rounded-md px-2 pt-1.5 pb-1 outline-none focus-visible:ring-2 focus-visible:ring-inset">
+    <nav aria-label={t("nav.main")} className="flex h-full min-h-0 flex-col gap-3 p-2 text-xs/relaxed">
+      <Link to="/" className="pointer-coarse:w-fit focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 flex items-center gap-2 rounded-md px-2 pt-1.5 pb-1 outline-none focus-visible:ring-2 focus-visible:ring-inset">
         <Logo className="size-7 shrink-0" />
         <span className="truncate text-base font-semibold">sidegate</span>
       </Link>

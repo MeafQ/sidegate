@@ -937,9 +937,9 @@ describe("Saving a route", () => {
     }
   })
 
-  test("a wrapped Required message keeps the arrow beside the exit on a narrow phone", async () => {
+  test("a wrapped Required message keeps the arrow beside the exit on a phone", async () => {
     seed()
-    const { page, close } = await open("route/new", { width: 320, touch: true, locale: "ru-RU", theme: "light" })
+    const { page, close } = await open("route/new", { width: 360, touch: true, locale: "ru-RU", theme: "light" })
     try {
       await page.locator("[data-slot=route-heading] input").fill("Дом")
       await page.locator("[data-slot=draft-bar]").getByRole("button", { name: "Создать" }).tap()

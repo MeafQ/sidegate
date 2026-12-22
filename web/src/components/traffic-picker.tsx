@@ -150,7 +150,7 @@ function Clients({ pick, census, recording, trouble, onPick }: Filters) {
         })}
         {loading && <Pending className="px-2.5" words={t("common.loading")} />}
         {hint && (
-          <Quiet data-slot="clients-hint" className="flex items-center gap-2 px-2.5 py-4 text-xs/relaxed pointer-coarse:text-sm/relaxed">
+          <Quiet data-slot="clients-hint" className="flex items-center gap-2 px-2.5 py-4 text-xs/relaxed">
             <span className="flex w-4 shrink-0 justify-center opacity-50">{DEVICE}</span>
             <span>{t(recording ? "traffic.pick.clientsWaiting" : "traffic.pick.clientsIdle")}</span>
           </Quiet>

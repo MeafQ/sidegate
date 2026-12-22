@@ -244,7 +244,7 @@ function RouteRows({ slot, name, view, servers, onClose, matched = null, testDes
     <>
       <div className="flex min-w-0 shrink-0 border-b p-1">
         {routeId ? (
-          <Button asChild variant="ghost" size="sm" className="h-8 w-full min-w-0 justify-between gap-2 px-2 font-medium">
+          <Button asChild variant="ghost" size="sm" className="h-8 w-full min-w-0 justify-between pointer-coarse:h-8 gap-2 px-2 font-medium">
             <Link to={routeAt(routeId)} state={testDestination ? { inApp: true, testDestination } : { inApp: true }} onClick={onClose}
               title={linkTitle} aria-label={testDestination ? linkTitle : undefined}>
               <span className="flex min-w-0 items-center gap-2">
@@ -273,7 +273,7 @@ function RouteRows({ slot, name, view, servers, onClose, matched = null, testDes
           const status = routeNow(row.route, view, servers)
           const mark = fallback
             ? <span className="flex w-4 shrink-0 @min-[30rem]/menu:w-auto"><CornerDownRightIcon className={cn("size-3.5", hit ? "text-brand" : "text-muted-foreground")} aria-hidden /></span>
-            : <span className={cn("w-4 shrink-0 text-2xs pointer-coarse:text-xs tabular-nums @min-[30rem]/menu:w-auto", hit ? "text-brand font-semibold" : "text-muted-foreground font-medium")}>{i + 1}</span>
+            : <span className={cn("w-4 shrink-0 text-2xs tabular-nums @min-[30rem]/menu:w-auto", hit ? "text-brand font-semibold" : "text-muted-foreground font-medium")}>{i + 1}</span>
           const list = <RuleListName name={row.name} items={row.items} fallback={fallback} matched={hit} />
           const end = status !== null && <span className="ml-auto flex shrink-0 items-center gap-1.5 @min-[30rem]/menu:ml-0 @min-[30rem]/menu:justify-end">{status}</span>
           const body = flat ? (

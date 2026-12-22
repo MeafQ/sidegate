@@ -89,7 +89,7 @@ export function CopyAddress({ text, className, children }: { text: string; class
           <span ref={field} className={cn("min-w-0 wrap-anywhere select-all", copied && "opacity-0")}>{children}</span>
           {copied && (
             <span aria-hidden className="text-success @container/copy absolute inset-x-1 flex items-center gap-1 @max-[17rem]/tile:justify-center">
-              <CheckIcon /><span className="whitespace-nowrap @max-[7rem]/copy:text-xs @max-[6rem]/copy:hidden">{feedback}</span>
+              <CheckIcon /><span className="whitespace-nowrap pointer-coarse:@max-[7rem]/copy:text-2xs @max-[6rem]/copy:hidden">{feedback}</span>
             </span>
           )}
         </Button>

@@ -139,7 +139,7 @@ describe("a search field", () => {
     }
   })
 
-  test("on a coarse pointer All servers' search field, its × and Filter stand 32px, Search and the count share row 1, and the × reaches 44px short of its neighbours", async () => {
+  test("on a coarse pointer All servers' search field, its × and Filter stand 32px, Search and Filter fill row 1, the count under them, and the × reaches 44px short of its neighbours", async () => {
     const { page, close } = await open("servers", { width: 390, height: 844, touch: true })
     try {
       await coarse(page)
@@ -150,9 +150,9 @@ describe("a search field", () => {
       assert.equal(await heightOf(filter), 32, "Filter 32px, as tall as the field")
       const count = page.getByText(/^\d+ servers?$/)
       const [f, b, c, main] = await Promise.all([field.boundingBox(), filter.boundingBox(), count.boundingBox(), page.locator("[data-slot=main]").boundingBox()])
-      assert.ok(b.y >= f.y + f.height, "Filter on the line under the field")
-      assert.ok(Math.abs((c.y + c.height / 2) - (f.y + f.height / 2)) < 2 && c.x > f.x + f.width, "the count shares row 1 beside the field")
-      assert.ok(c.x + c.width >= main.x + main.width - 16 - 1 && f.width >= 200, `the field and count fill the narrow line: field ${f.width} of ${main.width}`)
+      assert.ok(Math.abs(b.y - f.y) < 1 && b.x > f.x + f.width, "Filter beside the field")
+      assert.ok(b.x + b.width >= main.x + main.width - 16 - 1 && f.width >= 200, `the field and Filter fill the narrow line: field ${f.width} of ${main.width}`)
+      assert.ok(c.y >= f.y + f.height, "the count on the line under the field")
       await page.getByRole("textbox", { name: "Search servers" }).fill("fr")
       const area = await hitArea(page.getByRole("button", { name: "Clear search", exact: true }), "[data-slot=main]")
       assert.ok(area.width >= 44 && area.height >= 44, `the × reaches 44px: ${area.width}×${area.height}`)

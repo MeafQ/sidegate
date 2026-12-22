@@ -97,14 +97,14 @@ function SetEditor({ field, search, setSearch }: { field: Extract<FilterField, {
     onChange: (values: string[]) => field.onChange({ ...field.value, values }), onClear: () => field.onChange(NOT_SET),
   }
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-rows-sm">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={t("filter.conditionLabel", { label })} value={field.value.not ? "none" : "any"} className="mx-2.5 shrink-0"
         onValueChange={(v) => { if (v) field.onChange({ ...field.value, not: v === "none" }) }}>
         <ToggleGroupItem value="any">{t("filter.verb.isAnyOf")}</ToggleGroupItem>
         <ToggleGroupItem value="none">{t("filter.verb.isNoneOf")}</ToggleGroupItem>
       </ToggleGroup>
       {visiblePresets.length > 0 && (
-        <div role="group" aria-label={t("filter.regions")} className="mx-2.5 flex shrink-0 flex-wrap gap-1">
+        <div role="group" aria-label={t("filter.regions")} className="mx-2.5 flex shrink-0 flex-wrap gap-1 pointer-coarse:gap-y-4">
           {visiblePresets.map((preset) => {
             const active = hasRegion(field.value.values, preset)
             return (
@@ -142,7 +142,7 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
     if (value[to] === "") onChange({ ...value, [to]: value[side], [side]: "" })
   }
   return (
-    <div className="flex flex-col gap-2 px-2.5 pb-2.5">
+    <div className="flex flex-col gap-rows-sm px-2.5 pb-2.5">
       <ToggleGroup type="single" variant="outline" size="sm" spacing={0} aria-label={t("filter.conditionLabel", { label })} value={side} onValueChange={(v) => { if (v) turn(v as Side) }}>
         <ToggleGroupItem value="include">{SIDE_WORDS.include}</ToggleGroupItem>
         <ToggleGroupItem value="exclude">{SIDE_WORDS.exclude}</ToggleGroupItem>
@@ -190,7 +190,7 @@ function Editors({ fields, initial, search, setSearch }: { fields: FilterField[]
   const field = fields.find((f) => f.key === open) ?? fields[0]
   const editor = field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />
   return (
-    <div className={cn("flex min-h-0 flex-1 flex-col gap-3 pt-2.5", fields.length === 4 && "pointer-coarse:min-h-72 pointer-coarse:gap-4")}>
+    <div className={cn("flex min-h-0 flex-1 flex-col gap-3 pt-2.5 pointer-coarse:gap-4", fields.length === 4 && "pointer-coarse:min-h-72")}>
       {fields.length === 1 ? editor : (
         <FilterTabs tabs={fields.map((f) => ({ key: f.key, label: f.label, active: isSet(f) }))} value={field.key}
           onChange={(key) => { setOpen(key); setSearch("") }}>{editor}</FilterTabs>
@@ -307,24 +307,25 @@ function cleared({ field, side }: Chip) {
 }
 
 /** What ends a chip line, at its right: how many servers the filters hold or show, then what acts on them, as Save as group. The
- * count takes the line's spare room, so the action stands right after it and drops alone, still at the right, where both don't
- * fit. On a phone the count stands beside Search, and the action after the chips. A screen reader hears the count change. */
+ * count is as tall as a chip, so the first chip beside it moves nothing under it, and takes the line's spare room, so the action
+ * stands right after it and drops alone, still at the right, where both don't fit. A screen reader hears the count change. */
 export function LineEnd({ count, children }: { count: ReactNode; children?: ReactNode }) {
   const hasAction = children !== null && children !== undefined && children !== false
   if (count === null && !hasAction) return null
   return (
     <>
-      {count !== null && <Quiet role="status" className="shrink-0 grow text-right tabular-nums @max-[30rem]/main:-order-2 @max-[30rem]/main:-mb-2 @max-[30rem]/main:grow-0">{count}</Quiet>}
-      {hasAction && <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">{children}</div>}
+      {count !== null && <Quiet role="status" className="flex min-h-7 shrink-0 grow items-center justify-end text-right tabular-nums pointer-coarse:min-h-8"><span>{count}</span></Quiet>}
+      {hasAction && <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-rows">{children}</div>}
     </>
   )
 }
 
 /** The shared Filter button and its editable chips flow directly in the toolbar, as one group to a screen reader. `children`, what acts on
- * the rows, flow after them, outside the group. */
-export function FilterToolbar({ add, chips, filterRef, disabled, before, children, className }: {
+ * the rows, flow after them, outside the group. On a phone (`@max-[30rem]/main`) `before`, its Search, and Filter fill row 1, so a chip
+ * that comes or goes never moves Filter under its open popover, and the chips and `children` stand below. */
+export function FilterToolbar({ add, chips, filterRef, disabled, before, children }: {
   add?: Editor; chips: ChipControl[]; filterRef?: Ref<HTMLButtonElement>; disabled?: boolean
-  before?: ReactNode; children?: ReactNode; className?: string
+  before?: ReactNode; children?: ReactNode
 }) {
   const line = useRef<HTMLDivElement>(null)
   /* A chip that goes with the keys on it or in its editor, by its × or its editor closed on nothing set, gives them to the chip that
@@ -349,10 +350,12 @@ export function FilterToolbar({ add, chips, filterRef, disabled, before, childre
     </Button>
   )
   return (
-    <Toolbar ref={line} data-slot="filter-controls" className={className} onFocusCapture={() => { keyed.current = null }}>
+    <Toolbar ref={line} data-slot="filter-controls" onFocusCapture={() => { keyed.current = null }}>
       <div role="group" aria-label={t("filter.filters")} className="contents">
-        {before}
-        {add ? add(trigger) : trigger}
+        <div className={cn("contents", before && "@max-[30rem]/main:flex @max-[30rem]/main:basis-full @max-[30rem]/main:gap-x-2")}>
+          {before}
+          {add ? add(trigger) : trigger}
+        </div>
         {chips.map((chip) => <FilterChip key={chip.id} {...chip} onFocus={() => { keyed.current = chip.id }} />)}
       </div>
       {children}
@@ -361,10 +364,9 @@ export function FilterToolbar({ add, chips, filterRef, disabled, before, childre
 }
 
 /** A toolbar's optional Search, Filter button, active filter chips, and `LineEnd` in one flat wrapping flow. Chips flow beside
- * Search and wrap flush-left beneath it with no stranded Filter button or wasted column; on a phone (`@max-[30rem]/main`), Search
- * and the count share row 1 and Filter with its chips wrap below. A chip stays while its editor is open, and a chip wider than the
- * screen is cut before its ×, so every × stays in reach. `filterRef` is Filter's button, which takes the keys when what held them
- * goes. */
+ * Search and wrap flush-left beneath it with no stranded Filter button or wasted column. A chip stays while its editor is open, and
+ * a chip wider than the screen is cut before its ×, so every × stays in reach. `filterRef` is Filter's button, which takes the keys
+ * when what held them goes. */
 export function FilterLine({ search, fields, end, filterRef, initial }: {
   search?: ReactNode; fields: FilterField[]; end?: ReactNode; filterRef?: Ref<HTMLButtonElement>; initial?: string
 }) {
@@ -388,12 +390,8 @@ export function FilterLine({ search, fields, end, filterRef, initial }: {
   })
   return (
     <FilterToolbar filterRef={filterRef} disabled={held(fields)} chips={controls}
-      className="@max-[30rem]/main:[&_[data-slot=input-group]]:-order-3 @max-[30rem]/main:[&_[data-slot=input-group]]:-mb-2"
       add={fields.length ? (trigger) => <EditorPopover label={t("filter.title")} fields={fields} initial={initial}>{trigger}</EditorPopover> : undefined}
-      before={search && <>
-        {search}
-        <span aria-hidden className="hidden @max-[30rem]/main:-order-1 @max-[30rem]/main:block @max-[30rem]/main:h-0 @max-[30rem]/main:basis-full" />
-      </>}>
+      before={search}>
       {end}
     </FilterToolbar>
   )
