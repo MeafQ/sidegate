@@ -2,6 +2,7 @@ import { ipv4Network } from "../../shared/ipv4.ts"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { describe, mock, test } from "node:test"
+import { setLocale } from "./i18n.ts"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
 import { allowBatch, allowChoices, allowLimit, allowNetworks, appWords, losesGatewayServer, failsOpen, allowLabel, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, sortedAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, networkPeers, clientClaims, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
@@ -433,17 +434,26 @@ describe("referencedServers", () => {
 describe("nextSlotName", () => {
   test("takes the lowest number no VPN Client on the board has", () => {
     const vpn = { kind: "vpnClient" } as const
-    assert.equal(nextSlotName([], { foreign: [] }), "Client 1")
-    assert.equal(nextSlotName([{ name: "Client 1", ingress: vpn }, { name: "EU", ingress: vpn }], { foreign: [{ id: "n", name: "Client 2", enabled: true, trouble: null, retained: false, routes: [] }] }), "Client 3")
+    assert.equal(nextSlotName([], { foreign: [] }, "vpnClient"), "Client 1")
+    assert.equal(nextSlotName([{ name: "Client 1", ingress: vpn }, { name: "EU", ingress: vpn }], { foreign: [{ id: "n", name: "Client 2", enabled: true, trouble: null, retained: false, routes: [] }] }, "vpnClient"), "Client 3")
   })
   test("passes a name whatever the case of its letters", () => {
-    assert.equal(nextSlotName([{ name: "CLIENT 1", ingress: { kind: "vpnClient" } }], { foreign: [{ id: "n", name: "client 2", enabled: true, trouble: null, retained: false, routes: [] }] }), "Client 3")
+    assert.equal(nextSlotName([{ name: "CLIENT 1", ingress: { kind: "vpnClient" } }], { foreign: [{ id: "n", name: "client 2", enabled: true, trouble: null, retained: false, routes: [] }] }, "vpnClient"), "Client 3")
   })
   test("a proxy's and a forward's count on their own, and the Gateway services exit's name is no one's", () => {
     const proxy = { name: "Proxy 1", ingress: PROXY.ingress }
-    assert.equal(nextSlotName([proxy, { name: "Client 1", ingress: { kind: "vpnClient" } }], { foreign: [] }, "Proxy"), "Proxy 2")
-    assert.equal(nextSlotName([proxy], { foreign: [] }, "Forward"), "Forward 1")
-    assert.equal(nextSlotName([{ name: "Client 1", ingress: GATEWAY_SLOT.ingress }], { foreign: [] }), "Client 1")
+    assert.equal(nextSlotName([proxy, { name: "Client 1", ingress: { kind: "vpnClient" } }], { foreign: [] }, "proxy"), "Proxy 2")
+    assert.equal(nextSlotName([proxy], { foreign: [] }, "forward"), "Port forward 1")
+    assert.equal(nextSlotName([{ name: "Client 1", ingress: GATEWAY_SLOT.ingress }], { foreign: [] }, "vpnClient"), "Client 1")
+  })
+  test("is in the page's language, but for a VPN Client's, which UniFi gets", async () => {
+    await setLocale("ru")
+    try {
+      const proxy = { name: "ПРОКСИ 1", ingress: PROXY.ingress }
+      assert.deepEqual((["proxy", "forward", "smartDns", "vpnClient"] as const).map((kind) => nextSlotName([proxy], { foreign: [] }, kind)), ["Прокси 2", "Проброс порта 1", "Сеть 1", "Client 1"])
+    } finally {
+      await setLocale("en")
+    }
   })
 })
 

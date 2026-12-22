@@ -35,6 +35,21 @@ describe("EN/RU localization and header polish", () => {
     } finally { await close() }
   })
 
+  test("a new connection's name and the notifications' region are in Russian, and a VPN Client's name, which UniFi gets, is not", async () => {
+    const { page, close } = await open("", { locale: "ru-RU" })
+    try {
+      await page.getByRole("region", { name: /^Уведомления/ }).waitFor({ state: "attached" })
+      for (const [kind, name] of [[/^Сеть/, "Сеть 1"], [/^Прокси/, "Прокси 1"], [/^Проброс порта/, "Проброс порта 1"], [/^VPN-клиент/, "Client 1"]]) {
+        await page.getByRole("button", { name: "Добавить подключение", exact: true }).click()
+        await page.getByRole("menuitem", { name: kind }).click()
+        const dialog = page.getByRole("dialog")
+        assert.equal(await dialog.getByRole("textbox", { name: "Имя", exact: true }).inputValue(), name)
+        await page.keyboard.press("Escape")
+        await dialog.waitFor({ state: "detached" })
+      }
+    } finally { await close() }
+  })
+
   test("a pasted line and a URL the daemon refuses say why in Russian", async () => {
     const { page, close } = await open("rulesets", { locale: "ru-RU" })
     try {

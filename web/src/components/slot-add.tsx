@@ -142,7 +142,7 @@ export function NewClientDialog({ view, servers, list, onClose }: ConnectionDial
   const add = useControlOwningNoAnswer(actions.newSlot.client)
   const creating = isPending(add.phase)
   const [adding, setAdding] = useState<AddingSlot>(() => {
-    const offered = nextSlotName(view.slots, view.vpnClients)
+    const offered = nextSlotName(view.slots, view.vpnClients, "vpnClient")
     const start = startExit(view, servers)
     return { offered, name: offered, start, exit: start, pressedAt: null }
   })

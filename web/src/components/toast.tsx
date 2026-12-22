@@ -138,6 +138,7 @@ function settledTop(list: Element, toast: HTMLElement): number {
  * it can be scrolled clear of them, and a sheet's last line has it too (`--toast-cover`), and when a toast appears the control any shown toast reports on is scrolled clear if it would
  * stand under them. A control names itself for this with `data-control`, its ControlKeys parted by spaces. */
 export function Toasts() {
+  useLocale()
   const host = useRef<HTMLDivElement>(null)
   const [stacked, setStacked] = useState(false)
   useEffect(() => {
@@ -186,5 +187,5 @@ export function Toasts() {
     }
   }, [])
   /* Sonner's own insets (24px, 16px to 600px), over a phone's home indicator. */
-  return <div ref={host} className="contents"><Toaster position="bottom-right" expand={!stacked} offset={{ bottom: "calc(24px + env(safe-area-inset-bottom))" }} mobileOffset={{ bottom: "calc(16px + env(safe-area-inset-bottom))" }} /></div>
+  return <div ref={host} className="contents"><Toaster containerAriaLabel={t("common.notifications")} position="bottom-right" expand={!stacked} offset={{ bottom: "calc(24px + env(safe-area-inset-bottom))" }} mobileOffset={{ bottom: "calc(16px + env(safe-area-inset-bottom))" }} /></div>
 }

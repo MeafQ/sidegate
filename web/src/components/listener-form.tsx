@@ -106,7 +106,7 @@ function NewDialog({ kind, ...dialog }: ConnectionDialogProps & { kind: Listener
     const eligible = lanBridges(view.host.interfaces)
     const interfaces = eligible.length === 1 ? [eligible[0].name] : []
     return {
-      name: nextSlotName(view.slots, view.vpnClients, kind === "proxy" ? "Proxy" : "Forward"), exit: startExit(view, servers),
+      name: nextSlotName(view.slots, view.vpnClients, kind), exit: startExit(view, servers),
       interfaces, port: offeredPort(kind, view, interfaces), allow: [],
       udp: true, username: "", password: null, target: "", targetPort: "", network: "tcp",
     }

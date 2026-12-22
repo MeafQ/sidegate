@@ -805,11 +805,10 @@ export function switchingTo(slot: Route, groups: Pick<GroupView, "id" | "name" |
 const namesTaken = (slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">) =>
   new Set([...slots.filter((slot) => slot.ingress.kind !== "gateway"), ...clients.foreign].map((client) => client.name.trim().toLowerCase()))
 
-/** What a new slot is called before it is named: a VPN Client, a proxy, a forward or a network. It can reach UniFi, so it stays plain. */
-export type NameBase = "Client" | "Proxy" | "Forward" | "Network"
-
-/** A new slot's name: the lowest "Client N" (or "Proxy N", "Forward N", "Network N") no slot or VPN Client on the board has. */
-export function nextSlotName(slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">, base: NameBase = "Client"): string {
+/** A new slot's name: its kind's word and the lowest number no slot or VPN Client on the board has, "Proxy 2". A VPN Client's reaches
+ * UniFi, so it is "Client N" in any language. */
+export function nextSlotName(slots: readonly Pick<SlotView, "name" | "ingress">[], clients: Pick<VpnClients, "foreign">, kind: Exclude<ConnectionKind, "gateway">): string {
+  const base = kind === "vpnClient" ? "Client" : t(`connections.${kind}`)
   const taken = namesTaken(slots, clients)
   for (let n = 1; ; n++) if (!taken.has(`${base.toLowerCase()} ${n}`)) return `${base} ${n}`
 }

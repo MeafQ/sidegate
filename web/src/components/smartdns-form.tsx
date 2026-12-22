@@ -47,7 +47,7 @@ const settingsForm = (slot: SmartDns): Form<SmartDnsDraft, SlotEdit, SlotView, S
 /** The name a new one is offered: UniFi's for its one network, or the next free "Network N". */
 function offeredName(view: View, bridges: readonly string[]): string {
   const network = bridges.length === 1 ? view.host.interfaces.find((at) => at.name === bridges[0] && at.network)?.network?.trim() : undefined
-  return network && !nameTooLong(network) && !isNameTaken(network, view) ? network : nextSlotName(view.slots, view.vpnClients, "Network")
+  return network && !nameTooLong(network) && !isNameTaken(network, view) ? network : nextSlotName(view.slots, view.vpnClients, "smartDns")
 }
 
 /** A new one's dialog, on Direct until an Exit is picked, so a Create alone moves no traffic. It closes as its create lands. */

@@ -18,6 +18,7 @@ export const en = {
   "common.timeout": "Timeout",
   "common.serverReplaced": "Server replaced",
   "common.dismiss": "Dismiss",
+  "common.notifications": "Notifications",
   "common.loading": "Loading",
 
   // Formatting

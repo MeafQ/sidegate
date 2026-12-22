@@ -19,6 +19,7 @@ export const ru = {
   "common.timeout": "Тайм-аут",
   "common.serverReplaced": "Сервер заменён",
   "common.dismiss": "Закрыть",
+  "common.notifications": "Уведомления",
   "common.loading": "Загрузка",
 
   // Formatting
