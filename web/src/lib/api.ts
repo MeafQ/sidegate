@@ -564,10 +564,12 @@ export const actions = {
   }),
 } as const
 
-/** What the page says beside its writes, each under a control of its own: a press of Update, a press of Check, and the release that
- * answers now. */
 /** Restart UniFi OS, a bare POST of its own: no write of the gateway's, so its one toast is its own. */
 export const GATEWAY_RESTART = control("gateway-restart")
+/** The top bar's language, whose words load as it is picked. */
+export const LANGUAGE = control("language")
+/** What the page says beside its writes, each under a control of its own: a press of Update, a press of Check, and the release that
+ * answers now. */
 export const updateControls = { update: control("update"), check: control("update-check"), release: control("release") } as const
 
 /** UniFi OS console's root, opened in a new tab from the top bar. */

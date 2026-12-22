@@ -812,12 +812,13 @@ describe("Settings", () => {
   })
 
   test("17. a failed settings read keeps Analytics' heading around its Retry, Check for updates a box that takes no press, and Retry from the keys hands them on", async () => {
-    daemon.set({ readFails: { "api/settings": 1 } })
+    daemon.set({ readFails: { "api/settings": Infinity } })
     const { page, close } = await open("settings", { noCheck: true })
     try {
       const analytics = page.locator("main [data-slot=card]").filter({ has: page.getByText("Analytics", { exact: true }) })
       const retry = analytics.getByRole("button", { name: "Retry" })
       await retry.waitFor()
+      daemon.set({ readFails: {} })
       assert.equal(await analytics.getByText("Retention", { exact: true }).count(), 1, "its label kept too")
       const check = page.getByRole("switch", { name: "Automatic checks" })
       assert.deepEqual([await check.isDisabled(), await check.getAttribute("aria-checked")], [true, "false"], "Automatic checks drawn, taking no press")
@@ -834,12 +835,13 @@ describe("Settings", () => {
   })
 
   test("17. a Retry left for the page's background while its read is out takes no keys back as the read lands", async () => {
-    daemon.set({ readFails: { "api/settings": 1 } })
+    daemon.set({ readFails: { "api/settings": Infinity } })
     const { page, close } = await open("settings", { noCheck: true })
     try {
       const analytics = page.locator("main [data-slot=card]").filter({ has: page.getByText("Analytics", { exact: true }) })
       const retry = analytics.getByRole("button", { name: "Retry" })
       await retry.waitFor()
+      daemon.set({ readFails: {} })
       let release
       const out = new Promise((r) => { release = r })
       await page.route("**/api/settings", async (r) => { if (r.request().method() === "GET") await out; await r.continue() })

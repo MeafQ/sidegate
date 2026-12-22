@@ -13,6 +13,8 @@ export async function pageModules(...paths) {
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true, include: [] },
   })
+  /* The page has its language's words before it draws, so a module can word anything. */
+  await (await vite.ssrLoadModule("/src/lib/i18n.ts")).startLocale()
   const modules = []
   for (const p of paths) modules.push(await vite.ssrLoadModule(p))
   return { modules, close: () => vite.close() }

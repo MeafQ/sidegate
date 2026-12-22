@@ -480,6 +480,8 @@ export const ru = {
   "commit.serverError": "Ошибка сервера ({status})",
   "page.failedToLoad": "Не удалось загрузить",
   "page.pageOutOfDate": "Страница устарела",
+  "page.stopped": "Страница перестала работать",
+  "page.notLoaded": "Не удалось загрузить страницу",
   "page.reload": "Перезагрузить",
   "page.noMatch": "Ничего не найдено",
   "status.lastActiveServer": "Последний активный сервер",

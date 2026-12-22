@@ -19,6 +19,7 @@ import { FaultIcon, Quiet, TONE_TEXT } from "@/components/status"
 import { ApiError, errorWords } from "@/lib/api"
 import { httpStatus, timeoutWords } from "@/lib/format"
 import { t } from "@/lib/i18n"
+import { isLost } from "@/lib/page-code"
 import type { Tone } from "@/lib/troubles"
 import { focusLost, focusQuietly, usable, useHoldsKeys } from "@/lib/focus"
 import { cn } from "@/lib/utils"
@@ -49,10 +50,11 @@ const pressedAt = new WeakMap<object, string>()
 
 /** Retry for a read: neutral, and Pending while the retry is out. A read whose failure stands in more than one place has a Retry
  * in each; the one pressed spins and the others wait at half strength, all keeping the keys, so one press shows one spinner.
- * `place` names where it stands. An answer that doesn't fit the page's schema means the page is older or newer than the daemon, so its one fix is
- * Reload, which fetches the page the daemon serves. */
+ * `place` names where it stands. An answer that doesn't fit the page's schema means the page is older or newer than the daemon, and
+ * code that didn't load may be gone from it or, in WebKit, never asked for again, so the one fix of both is Reload, which fetches the
+ * page the daemon serves. */
 export function RetryRead({ error, retry, retrying, place }: { error: unknown; retry: () => void; retrying: boolean; place: string }) {
-  const stale = error instanceof ApiError && error.kind === "mismatch"
+  const stale = isLost(error) || (error instanceof ApiError && error.kind === "mismatch")
   const key = typeof error === "object" && error !== null ? error : null
   const pressed = key && pressedAt.get(key)
   const spinning = retrying && (!pressed || pressed === place)

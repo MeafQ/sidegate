@@ -1,7 +1,6 @@
-/* Lightweight zero-dependency i18n engine. Works in both Node unit tests (defaults to English) and the browser (persisted in
- * localStorage, defaulting to browser language). */
-import { en, enPlurals, type MessageKey, type PluralKey } from "./locales/en.ts"
-import { ru, ruPlurals } from "./locales/ru.ts"
+/* The page's words, in English or Russian: the language kept in localStorage, else the browser's, else English. Each language's words
+ * are a file of their own, loaded once it is asked for, so nothing is worded as a module loads. */
+import type { MessageKey, PluralKey } from "./locales/en.ts"
 
 export type Locale = "en" | "ru"
 export type { MessageKey, PluralKey }
@@ -13,9 +12,19 @@ export const LOCALES: readonly { code: Locale; nativeName: string }[] = [
 
 export const LOCALE_STORAGE_KEY = "sidegate-locale"
 
-const MESSAGES: Record<Locale, Record<MessageKey, string>> = { en, ru }
-const PLURAL_EN = new Intl.PluralRules("en-US")
-const PLURAL_RU = new Intl.PluralRules("ru-RU")
+type Forms = { readonly one: string; readonly few?: string; readonly many?: string; readonly other?: string }
+type Words = { readonly messages: Readonly<Record<MessageKey, string>>; readonly plurals: Readonly<Record<PluralKey, Forms>>; readonly rules: Intl.PluralRules }
+
+const LOAD: Record<Locale, () => Promise<Words>> = {
+  en: async () => { const { en, enPlurals } = await import("./locales/en.ts"); return { messages: en, plurals: enPlurals, rules: new Intl.PluralRules("en-US") } },
+  ru: async () => { const { ru, ruPlurals } = await import("./locales/ru.ts"); return { messages: ru, plurals: ruPlurals, rules: new Intl.PluralRules("ru-RU") } },
+}
+const loaded: { [L in Locale]?: Words } = {}
+async function load(locale: Locale): Promise<Words> {
+  const words = await LOAD[locale]()
+  loaded[locale] = words
+  return words
+}
 
 type BrowserGlobals = {
   readonly localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void }
@@ -35,6 +44,10 @@ function detectLocale(): Locale {
 }
 
 let current: Locale = detectLocale()
+/** The current language's words, once `startLocale` has them. */
+let words: Words
+/** The language last asked for. */
+let asked: Locale = current
 const listeners = new Set<() => void>()
 
 if (browser.document) browser.document.documentElement.lang = current
@@ -43,13 +56,22 @@ export const getLocale = (): Locale => current
 
 export const intlLocale = (): string => (current === "ru" ? "ru-RU" : "en-US")
 
-export function setLocale(next: Locale): void {
+/** Loads the words of the language the page opens in, which it can't draw without. */
+export async function startLocale(): Promise<void> {
+  words = await load(current)
+}
+
+/** Keeps `next` for the next visit and switches the page to it once its words are here; of two asked for, to the last. */
+export async function setLocale(next: Locale): Promise<void> {
+  asked = next
   if (browser.document) {
-    browser.document.documentElement.lang = next
     try { browser.localStorage?.setItem(LOCALE_STORAGE_KEY, next) } catch { /* ignore */ }
   }
-  if (next === current) return
+  const fetched = loaded[next] ?? await load(next)
+  if (asked !== next || next === current) return
+  if (browser.document) browser.document.documentElement.lang = next
   current = next
+  words = fetched
   for (const listener of listeners) listener()
 }
 
@@ -64,22 +86,16 @@ function interpolate(template: string, params?: Record<string, string | number>)
 }
 
 export function t(key: MessageKey, params?: Record<string, string | number>): string {
-  return interpolate(MESSAGES[current][key], params)
+  return interpolate(words.messages[key], params)
 }
 
 /** Raw message template for the active locale, used when placeholders render as React nodes (e.g. inline emphasized facts). */
 export function tRaw(key: MessageKey): string {
-  return MESSAGES[current][key]
+  return words.messages[key]
 }
 
 export function tp(key: PluralKey, n: number, params?: Record<string, string | number>): string {
-  const values = { n, ...params }
-  if (current === "ru") {
-    const form = PLURAL_RU.select(n)
-    const forms = ruPlurals[key]
-    return interpolate(form === "one" ? forms.one : form === "few" ? forms.few : forms.many, values)
-  }
-  const form = PLURAL_EN.select(n)
-  const forms = enPlurals[key]
-  return interpolate(form === "one" ? forms.one : forms.other, values)
+  const forms: Forms = words.plurals[key]
+  /* A fraction's form is `other`, which Russian words as `many`. */
+  return interpolate(forms[words.rules.select(n) as keyof Forms] ?? forms.many ?? forms.one, { n, ...params })
 }

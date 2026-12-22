@@ -479,6 +479,8 @@ export const en = {
   "commit.serverError": "Server error ({status})",
   "page.failedToLoad": "Failed to load",
   "page.pageOutOfDate": "Page out of date",
+  "page.stopped": "This page stopped working",
+  "page.notLoaded": "This page couldn’t load",
   "page.reload": "Reload",
   "page.noMatch": "No match",
   "status.lastActiveServer": "Last active server",

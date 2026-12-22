@@ -4,4 +4,4 @@ import { DemoNotice } from "./notice"
 
 keepLinksLocal()
 const clean = new URLSearchParams(window.location.search).has("clean")
-mount({ notice: clean ? null : <DemoNotice />, transport: demoTransport })
+void mount({ notice: clean ? null : <DemoNotice />, transport: demoTransport })

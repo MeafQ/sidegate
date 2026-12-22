@@ -23,14 +23,15 @@ import { useSourceAdding } from "@/components/source-details"
 import { BLOCK_GAP } from "@/components/page"
 import { ShellStrip } from "@/components/shell-strip"
 import { RatingMark, TONE_TEXT, Toned } from "@/components/status"
+import { dismiss, say } from "@/components/toast"
 import { UpdateMark } from "@/components/update"
-import { signIn, UNIFI_HOME } from "@/lib/api"
+import { LANGUAGE, signIn, UNIFI_HOME } from "@/lib/api"
 import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { LOCALES, t, type Locale } from "@/lib/i18n"
 import { useLiveUpdates, useOffered, useView, type LiveUpdates } from "@/lib/queries"
 import type { UnifiTrouble, View } from "@/lib/schema"
-import { UNIFI_TROUBLES, unifiStanding, type Tone, type UnifiStanding } from "@/lib/troubles"
+import { toastWhy, UNIFI_TROUBLES, unifiStanding, type Tone, type UnifiStanding } from "@/lib/troubles"
 import { useLocale } from "@/lib/use-locale"
 import { RecordingProvider } from "@/lib/use-recording"
 import { useUpdateWatch } from "@/lib/use-update"
@@ -192,6 +193,8 @@ function UnifiMark({ standing, stale = false }: { standing: UnifiStanding; stale
   )
 }
 
+/** The page's language. One whose words don't load leaves the page in its own and says so, with Reload, which opens it in the one
+ * picked. */
 function LanguageMenu() {
   const [locale, setLocale] = useLocale()
   const [open, setOpen] = useState(false)
@@ -199,7 +202,7 @@ function LanguageMenu() {
   return (
     <DropdownMenu open={open} onOpenChange={(next) => { if (next) setInstant(false); setOpen(next) }}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" data-slot="locale-toggle" aria-label={t("shell.language")} className="shrink-0">
+        <Button variant="outline" size="icon" data-slot="locale-toggle" data-control={LANGUAGE} aria-label={t("shell.language")} className="shrink-0">
           <LanguagesIcon />
         </Button>
       </DropdownMenuTrigger>
@@ -210,7 +213,11 @@ function LanguageMenu() {
           /* Skip the close zoom animation while the whole page swaps language so the closing menu never stutters mid-frame. */
           setInstant(true)
           setOpen(false)
-          setLocale(next)
+          dismiss(LANGUAGE)
+          setLocale(next).catch(() => say({
+            id: LANGUAGE, mark: "danger", what: LOCALES.find((l) => l.code === next)!.nativeName, why: toastWhy(t("page.failedToLoad")), muted: null,
+            button: { word: t("page.reload"), icon: "retry" }, stays: true,
+          }, () => window.location.reload()))
         }}>
           {LOCALES.map((item) => (
             <DropdownMenuRadioItem key={item.code} value={item.code}>

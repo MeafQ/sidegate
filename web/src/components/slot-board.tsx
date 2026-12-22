@@ -1,11 +1,11 @@
 /* Connections follow the order of the Add menu. Creation always opens over the board so the tiles stay in place. */
 import { useCallback, useContext, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
-import { Link, useLocation } from "react-router"
-import { ChevronsUpDownIcon, FileQuestionIcon, PlusIcon } from "lucide-react"
+import { useLocation } from "react-router"
+import { ChevronsUpDownIcon, PlusIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { EmptyState, ReadFailed, firstControl, Toolbar, useRead, useRecovered } from "@/components/page"
+import { ReadFailed, firstControl, Toolbar, useRead, useRecovered } from "@/components/page"
 import { showTile } from "@/components/nav"
 import { LinkWords, TextLink } from "@/components/card"
 import { DialogDrafts } from "@/components/form-dialog"
@@ -264,14 +264,5 @@ export function BoardWaiting() {
         ))}
       </div>
     </div>
-  )
-}
-
-/** An address the page doesn't have. The top bar names it, so the block holds the mark and the way out. */
-export function NotFound() {
-  return (
-    <EmptyState icon={<FileQuestionIcon aria-label={t("shell.title.notFound")} />} title={t("slots.notFoundTitle")}>
-      <Button asChild variant="outline"><Link to="/">{t("slots.backToDashboard")}</Link></Button>
-    </EmptyState>
   )
 }

@@ -17,7 +17,7 @@ import { EmptyState, HEADING_STACK, Loaded, Toolbar, type Read } from "@/compone
 import { FILTER_SEARCH, SearchField } from "@/components/search-field"
 import { BEST, FEED, ServerBrowser, type Order, type ViewKey } from "@/components/server-browser"
 import { COLUMNS, PendingRows, STATUSES, ServerTable, headerOf } from "@/components/server-table"
-import { NotFound } from "@/components/slot-board"
+import { NotFound } from "@/components/no-page"
 import { useServerAdding } from "@/components/pasted-servers"
 import { SourceDetails } from "@/components/source-details"
 import { RefreshFailure, SkippedCount, SourceHeading, useRefresh, type Refreshing, type SkippedFix } from "@/components/source-heading"

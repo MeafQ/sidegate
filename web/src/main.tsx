@@ -1,3 +1,3 @@
 import { mount } from "./app"
 
-mount()
+void mount()

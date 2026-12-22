@@ -13,6 +13,8 @@ export const keys = {
   session: ["session"],
   update: ["update"],
   resources: ["resources"],
+  /** The code that draws a server's week. */
+  chartCode: ["chartCode"],
   groupPreview: (members: Members, list: number) => ["groupPreview", members, list],
   analytics: (q: AnalyticsQuery) => ["analytics", q],
   sourceAnalytics: (q: SourceQuery) => ["analytics", "sources", q],

@@ -6,14 +6,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { ChartContainer, type ChartConfig } from "@/components/ui/chart"
 import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import { EntityMark } from "@/components/entity"
 import { Unread, failureOf, useRead } from "@/components/page"
 import { RefreshControl as SharedRefreshControl, RefreshFailureCard, type RefreshTone } from "@/components/refresh-control"
-import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey } from "@/components/server-stats"
+import { DayLetter, FailoverMark, Readout, UseMark, usePlace, type ChartKey, type PlotProps } from "@/components/server-stats"
 import { Quiet, Sign, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
@@ -155,24 +154,20 @@ function WeekLine({ week, width, gap, height }: { week: Week; width: number; gap
   )
 }
 
-const CHART: ChartConfig = {}
 /** The week card's width, a server's card's. */
 const WEEK_CARD = "w-[min(18rem,calc(100vw-4rem))]"
 
 /** The week's card line: the strip's line larger, each day's two letters centred under it, today's bold, and the band on the place
  * the readout reads, through the letters. */
-function WeekChart({ week, layout, at, plot }: { week: Week; layout: ReturnType<typeof weekLayout>; at: { x0: number; x1: number } | null; plot: ReturnType<typeof usePlace>["plotProps"] }) {
+function WeekChart({ week, layout, at, plot }: { week: Week; layout: ReturnType<typeof weekLayout>; at: { x0: number; x1: number } | null; plot: PlotProps }) {
   return (
-    <ChartContainer config={CHART} className="aspect-auto h-11 w-full">
-      {/* The chart's frame holds what it draws in a box of no size, so the line takes the card's width itself. */}
-      <div className={cn("relative h-11", WEEK_CARD)}>
-        <svg aria-hidden viewBox={`0 0 ${CARD_WIDTH} 44`} className="block h-11 w-full touch-pan-y overflow-visible" {...plot}>
-          {at && <rect data-slot="week-cursor" x={at.x0} y={0} width={Math.max(1, at.x1 - at.x0)} height={44} className="fill-border" />}
-          <WeekLine week={week} width={CARD_WIDTH} gap={CARD_GAP} height={BAND} />
-          {week.days.map((d, i) => <DayLetter key={d.start} x={layout.letters[i]} y={BAND + 6} letter={dayLetter(d.start)} today={i === week.days.length - 1} />)}
-        </svg>
-      </div>
-    </ChartContainer>
+    <span data-slot="chart" className="block text-xs">
+      <svg aria-hidden viewBox={`0 0 ${CARD_WIDTH} 44`} className="block h-11 w-full touch-pan-y overflow-visible" {...plot}>
+        {at && <rect data-slot="week-cursor" x={at.x0} y={0} width={Math.max(1, at.x1 - at.x0)} height={44} className="fill-border" />}
+        <WeekLine week={week} width={CARD_WIDTH} gap={CARD_GAP} height={BAND} />
+        {week.days.map((d, i) => <DayLetter key={d.start} x={layout.letters[i]} y={BAND + 6} letter={dayLetter(d.start)} today={i === week.days.length - 1} />)}
+      </svg>
+    </span>
   )
 }
 

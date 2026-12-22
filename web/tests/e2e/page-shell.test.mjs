@@ -862,7 +862,7 @@ describe("waiting, a failed read and an empty list", () => {
   })
 
   test("3. Settings shows the last failure of its read, though it came while Settings wasn't open, and its fix with it", async () => {
-    daemon.set({ readFails: { "api/settings": 1 } })
+    daemon.set({ readFails: { "api/settings": Infinity } })
     const { page, close } = await open("settings")
     try {
       const main = page.getByRole("main")
@@ -870,8 +870,10 @@ describe("waiting, a failed read and an empty list", () => {
       await nav(page).getByRole("link", { name: "Dashboard" }).click()
       await tile(page, "EU").waitFor()
       const reads = () => requests("GET", "api/settings")
+      const before = reads().length
+      daemon.set({ readFails: {} })
       daemon.changeSettings({ unread: true })
-      await until(() => reads().length === 2 && reads().every((r) => r.status !== 0), "a read of settings the page can't read")
+      await until(() => reads().length === before + 1 && reads().every((r) => r.status !== 0), "a read of settings the page can't read")
       let release
       const held = new Promise((done) => { release = done })
       let out = false

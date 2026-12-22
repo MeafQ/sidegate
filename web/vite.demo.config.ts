@@ -1,7 +1,7 @@
 import { copyFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { mergeConfig, type Plugin, type ResolvedConfig } from "vite"
-import baseConfig from "./vite.config.ts"
+import { shared } from "./vite.config.ts"
 
 const WEB_ROOT = import.meta.dirname
 const REPO_ROOT = path.resolve(WEB_ROOT, "..")
@@ -43,7 +43,7 @@ function githubPagesFallback(): Plugin {
   }
 }
 
-export default mergeConfig(baseConfig, {
+export default mergeConfig(shared, {
   plugins: [demoHtml(), githubPagesFallback()],
   server: { fs: { allow: [REPO_ROOT] } },
   build: {

@@ -15,12 +15,14 @@ const takesGzip = (req) => {
   return weight === undefined || Number(weight.replace(/^q=/, "")) > 0
 }
 
-/** On `port`, or on one the system picks, as its `url` says. */
+/** On `port`, or on one the system picks, as its `url` says. It serves the page at `dist`, and from `serve(other)` to the next reset
+ * the one at `other`, as a daemon of another build does. */
 export function startFakeDaemon({ port = 0, dist, base }) {
+  let page = dist
   const core = createFakeDaemon({
     base,
     serveStatic(rel, req, res, entry) {
-      const built = (name) => fs.statSync(path.join(dist, name), { throwIfNoEntry: false })?.isFile() ?? false
+      const built = (name) => fs.statSync(path.join(page, name), { throwIfNoEntry: false })?.isFile() ?? false
       const deep = !built(rel)
       if (deep && /^assets(\/|$)/.test(rel)) {
         entry.status = 404
@@ -37,7 +39,7 @@ export function startFakeDaemon({ port = 0, dist, base }) {
         "Cache-Control": name.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache",
         ...(packs && { Vary: "Accept-Encoding" }), ...(packed && { "Content-Encoding": "gzip" }), ...(ext === ".html" && { "Content-Security-Policy": POLICY }),
       })
-      res.end(fs.readFileSync(path.join(dist, packed ? `${name}.gz` : name)))
+      res.end(fs.readFileSync(path.join(page, packed ? `${name}.gz` : name)))
     },
   })
 
@@ -54,6 +56,12 @@ export function startFakeDaemon({ port = 0, dist, base }) {
   return new Promise((resolve) => {
     http_.listen(port, "127.0.0.1", () => resolve({
       ...core,
+      dist,
+      serve(other) { page = other },
+      reset(...given) {
+        page = dist
+        return core.reset(...given)
+      },
       url: `http://127.0.0.1:${http_.address().port}${base}`,
       close: () => new Promise((done) => {
         core.closeSse()

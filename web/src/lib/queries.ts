@@ -181,6 +181,8 @@ export const resourcesRead = queryOptions({
   ...READ, queryKey: keys.resources, queryFn: ({ signal }) => read(ResourcesView, "api/resources", signal),
   refetchInterval: () => (document.hidden ? false : RESOURCES_POLL_MS), refetchIntervalInBackground: false,
 })
+/** The code that draws a server's week, with the chart library: a read like the week's own, whose place shows it failed and retries it. */
+export const chartCode = queryOptions({ ...READ, queryKey: keys.chartCode, queryFn: () => import("@/components/server-chart"), staleTime: Infinity, gcTime: Infinity })
 export const switchesRead = queryOptions({ ...READ, queryKey: keys.switches, queryFn: ({ signal }) => read(z.array(SwitchEvent), "api/switches", signal) })
 export const analyticsRead = (q: AnalyticsQuery, enabled = true) =>
   queryOptions({ ...READ, queryKey: keys.analytics(q), queryFn: ({ signal }) => read(AnalyticsReport, analyticsPath(q), signal), placeholderData: (prev) => prev, enabled })
