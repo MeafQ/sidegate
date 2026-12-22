@@ -32,7 +32,7 @@ fi
 cp "$cache/xray" "$stage/xray"
 chmod 755 "$stage/xray"
 
-[ -d web/node_modules ] || (cd web && npm ci --silent)
+[ -d web/node_modules ] || (cd web && npm ci --ignore-scripts --silent)
 scripts/build-page.sh >&2
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$version -X main.releases=$releases" -o "$stage/sidegated" ./cmd/sidegated
 

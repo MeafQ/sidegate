@@ -58,7 +58,7 @@ jobs:
           node-version: 22.22.0
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       # The contract tests build the daemon.
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -93,7 +93,7 @@ jobs:
           node-version: 22.22.0
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Install the browsers this part opens
         env:
           SHARD: ${{ matrix.shard }}/4

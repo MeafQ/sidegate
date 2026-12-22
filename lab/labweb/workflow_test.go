@@ -18,8 +18,9 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Run the workflow's own shell steps with bash -e. A pushed tag runs check-ci, then release then channel,
-// and Run workflow runs channel alone. Only the tag ancestry check stubs git. The channel
+// Run the workflow's own shell steps with bash -e. A pushed tag runs check-ci, then build, release and channel,
+// and Run workflow runs channel alone. Each job starts in a new checkout and gets another's files only as an
+// artifact. Only the tag ancestry check stubs git. The channel
 // pushes to a bare repository. The gh stub lists "TAG DRAFT PRERELEASE" rows, honours --limit
 // and answers -q with jq, and answers for ci.yml's runs. The build stubs log and write sidegate.json and SHA256SUMS.
 
@@ -34,7 +35,7 @@ const (
 
 // ghStub logs to $SIDEGATE_TEST_CI_LOG what a run asked GitHub, keeps the releases in $SIDEGATE_TEST_RELEASES
 // and their assets in $SIDEGATE_TEST_ASSETS/TAG. $SIDEGATE_TEST_LIST is how list answers: "fails",
-// "fails-after-create", "truncated" (a line short of its count), "empty", "reversed", or as stored.
+// "fails-after-build", "truncated" (a line short of its count), "empty", "reversed", or as stored.
 // At download, $SIDEGATE_TEST_FAIL can fail the read or let a competing publisher win the push.
 // ci.yml's runs are "ID BRANCH STATUS CONCLUSION" lines in $SIDEGATE_TEST_RUNS, newest first, a conclusion not yet
 // in as "-": api lists them all, as if they were the ones its query names, and watch ends the one it waits on as
@@ -85,7 +86,7 @@ list)
 	echo list >>"$log"
 	case ${SIDEGATE_TEST_LIST:-} in
 	fails) exit 1 ;;
-	fails-after-create) ! grep -q '^create ' "$log" || { echo "HTTP 502: Bad Gateway (https://api.github.com/graphql)" >&2; exit 1; } ;;
+	fails-after-build) ! grep -q '^build$' "$log" || { echo "HTTP 502: Bad Gateway (https://api.github.com/graphql)" >&2; exit 1; } ;;
 	empty) exit 0 ;;
 	esac
 	if [ "${SIDEGATE_TEST_LIST:-}" = reversed ]; then order="sed -n 1!G;h;\$p"; else order=cat; fi
@@ -183,7 +184,7 @@ echo "%s  sidegate-$1-arm64.tar.gz" >"$4/files/SHA256SUMS"`, sum, sum, sum)
 
 type step struct {
 	Name, Uses, Run string
-	Env             map[string]string
+	With, Env       map[string]string
 }
 
 // needs is a job's needs, one job or a list of them.
@@ -220,7 +221,7 @@ func workflowJobs(t *testing.T) map[string]job {
 	if err := yaml.Unmarshal(b, &w); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"release", "channel"} {
+	for _, name := range []string{"build", "release", "channel"} {
 		if len(w.Jobs[name].Steps) == 0 {
 			t.Fatalf("release.yml has no %s job steps", name)
 		}
@@ -233,6 +234,8 @@ type rig struct {
 	dir, tag, list, fail, branches string
 	event, ref                     string // the run's event, push or workflow_dispatch, and its ref
 	runs, watch                    string // ci.yml's runs, as the gh stub reads them, and how a watched one ends
+
+	scripts map[string]string // what a checkout's scripts link to
 }
 
 type workflowRun struct {
@@ -253,19 +256,13 @@ func newRig(t *testing.T, tag string, releases []string) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{dir: t.TempDir(), tag: tag, branches: "main:yes", event: "push", ref: "refs/tags/" + tag}
-	r.git(t, "init", "-q", "--bare")
 	ci := ciStubs(t)
-	os.MkdirAll(filepath.Join(r.dir, "work/scripts"), 0o755)
-	links := map[string]string{"build-bundle.sh": filepath.Join(ci, "build-bundle.sh"), "release-files.sh": filepath.Join(ci, "release-files.sh")}
+	r := &rig{dir: t.TempDir(), tag: tag, branches: "main:yes", event: "push", ref: "refs/tags/" + tag}
+	r.scripts = map[string]string{"build-bundle.sh": filepath.Join(ci, "build-bundle.sh"), "release-files.sh": filepath.Join(ci, "release-files.sh")}
 	for _, f := range []string{"release-latest.sh", "release-version.sh", "release-list.sh", "release-branch.sh", "release-channel.sh", "release-ci.sh"} {
-		links[f] = filepath.Join(abs, "scripts", f)
+		r.scripts[f] = filepath.Join(abs, "scripts", f)
 	}
-	for f, from := range links {
-		if err := os.Symlink(from, filepath.Join(r.dir, "work/scripts", f)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	r.git(t, "init", "-q", "--bare")
 	var state strings.Builder
 	for _, rel := range releases {
 		f := strings.Fields(rel)
@@ -283,6 +280,36 @@ func newRig(t *testing.T, tag string, releases []string) *rig {
 	write(t, filepath.Join(r.dir, "releases"), []byte(state.String()))
 	write(t, filepath.Join(r.dir, "log"), nil)
 	return r
+}
+
+// checkout is a job's own: the scripts, and nothing an earlier job made.
+func (r *rig) checkout(t *testing.T) {
+	t.Helper()
+	at := filepath.Join(r.dir, "work/scripts")
+	os.RemoveAll(filepath.Dir(at))
+	os.MkdirAll(at, 0o755)
+	for f, from := range r.scripts {
+		if err := os.Symlink(from, filepath.Join(at, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// artifact keeps a job's files or takes them back, as the action s uses does. Any other action does nothing here.
+func (r *rig) artifact(t *testing.T, s step) {
+	t.Helper()
+	kept, path := filepath.Join(r.dir, "artifacts", s.With["name"]), filepath.Join(r.dir, "work", s.With["path"])
+	var err error
+	switch action, _, _ := strings.Cut(s.Uses, "@"); action {
+	case "actions/upload-artifact":
+		os.RemoveAll(kept)
+		err = os.CopyFS(kept, os.DirFS(path))
+	case "actions/download-artifact":
+		err = os.CopyFS(path, os.DirFS(kept))
+	}
+	if err != nil {
+		t.Fatalf("%s: %v", s.Uses, err)
+	}
 }
 
 // run runs the jobs named in order, as a run pushed now would, stopping at the first step that fails.
@@ -305,8 +332,10 @@ func (r *rig) run(t *testing.T, jobs ...string) workflowRun {
 	all := workflowJobs(t)
 	run := workflowRun{stdout: map[string]string{}}
 	for _, name := range jobs {
+		r.checkout(t)
 		for i, s := range all[name].Steps {
 			if s.Run == "" {
+				r.artifact(t, s)
 				continue
 			}
 			script := filepath.Join(r.dir, fmt.Sprintf("%s%d.sh", name, i))
@@ -357,7 +386,7 @@ func runWorkflow(t *testing.T, tag, list string, releases []string) workflowRun 
 	t.Helper()
 	r := newRig(t, tag, releases)
 	r.list = list
-	return r.run(t, "release", "channel")
+	return r.run(t, "build", "release", "channel")
 }
 
 // releases is GitHub's list as "TAG DRAFT PRERELEASE" lines.
@@ -445,7 +474,7 @@ func TestTheWorkflowPublishesATagOnceAndMarksLatestOnlyAboveEveryPublishedOne(t 
 		{name: "a candidate from main with no release branch", tag: "v0.2.1-rc.1", branches: "main:yes", latest: "false", channel: "v0.2.1-rc.1"},
 		{name: "a stable-shaped prerelease isn't the channel's", tag: "v0.2.0-rc.1", published: []string{"v0.9.0 pre", "v0.1.0"}, latest: "false", channel: "v0.2.0-rc.1"},
 		{name: "a candidate-shaped stable release isn't the channel's", tag: "v0.2.0", published: []string{"v0.9.0-rc.1", "v0.1.0"}, latest: "true", channel: "v0.2.0"},
-		{name: "the list fails at publish", tag: "v0.2.0", published: []string{"v0.1.0"}, list: "fails-after-create", stop: publishStep, says: "can't read the published releases"},
+		{name: "the list fails at publish", tag: "v0.2.0", published: []string{"v0.1.0"}, list: "fails-after-build", stop: publishStep, says: "can't read the published releases"},
 		{name: "the list fails at the start", tag: "v0.2.0", published: []string{"v0.1.0"}, list: "fails", stop: tagStep, says: "can't read the published releases"},
 		{name: "the list is a line short", tag: "v0.2.0", published: []string{"v0.1.0"}, list: "truncated", stop: tagStep, says: "counted 1 releases but listed 0"},
 		{name: "the list is empty", tag: "v0.2.0", published: []string{"v0.1.0"}, list: "empty", stop: tagStep, says: "has no count"},
@@ -474,7 +503,7 @@ func TestTheWorkflowPublishesATagOnceAndMarksLatestOnlyAboveEveryPublishedOne(t 
 			t.Parallel()
 			r := newRig(t, c.tag, c.published)
 			r.list, r.branches = c.list, cmp.Or(c.branches, "main:yes")
-			run := r.run(t, "release", "channel")
+			run := r.run(t, "build", "release", "channel")
 			if c.stop == "" {
 				pre := strings.Contains(c.tag, "-rc.")
 				want := fmt.Sprintf("edit_%s_latest=%s_pre=%t", c.tag, c.latest, pre)
@@ -495,13 +524,60 @@ func TestTheWorkflowPublishesATagOnceAndMarksLatestOnlyAboveEveryPublishedOne(t 
 			if run.stopped != c.stop || !strings.Contains(run.stderr, c.says) {
 				t.Fatalf("stopped at %q saying %q, want %q saying %q; log %v", run.stopped, run.stderr, c.stop, c.says, run.log)
 			}
-			if c.stop != publishStep && (wrote(run.log) || slices.Contains(run.log, "build")) {
-				t.Errorf("a tag stopped at the start built or wrote: %v", run.log)
-			}
-			if slices.ContainsFunc(run.log, func(l string) bool { return strings.HasPrefix(l, "edit") }) {
-				t.Errorf("a stopped run published: %v", run.log)
+			if wrote(run.log) || c.stop != publishStep && slices.Contains(run.log, "build") {
+				t.Errorf("a stopped run wrote, or built a tag refused at the start: %v", run.log)
 			}
 		})
+	}
+}
+
+// Another tag's run can publish while this one is built. What is out when its turn comes decides.
+func TestAReleaseIsDecidedAgainstWhatCameOutWhileItWasBuilt(t *testing.T) {
+	for _, c := range []struct{ name, tag, meanwhile, latest, says string }{
+		{name: "a higher release", tag: "v0.2.0", meanwhile: "v0.3.0", latest: "false"},
+		{name: "a lower release", tag: "v0.2.0", meanwhile: "v0.1.1", latest: "true"},
+		{name: "the candidate's stable release", tag: "v0.2.0-rc.3", meanwhile: "v0.2.0", says: "v0.2.0 is already published"},
+		{name: "the same tag", tag: "v0.2.0", meanwhile: "v0.2.0", says: "v0.2.0 is already published"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, c.tag, []string{"v0.1.0"})
+			if run := r.run(t, "build"); run.stopped != "" || wrote(run.log) {
+				t.Fatalf("stopped at %q: %s; log %v", run.stopped, run.stderr, run.log)
+			}
+			write(t, filepath.Join(r.dir, "releases"), []byte(c.meanwhile+" false false\nv0.1.0 false false\n"))
+			run := r.run(t, "release")
+			if c.says != "" {
+				if run.stopped != publishStep || !strings.Contains(run.stderr, c.says) || wrote(run.log) {
+					t.Fatalf("stopped at %q saying %q, want %q; log %v", run.stopped, run.stderr, c.says, run.log)
+				}
+				return
+			}
+			if want := fmt.Sprintf("edit_%s_latest=%s_pre=false", c.tag, c.latest); run.stopped != "" || !slices.Contains(run.log, want) {
+				t.Fatalf("stopped at %q: %s; log %v, want %s", run.stopped, run.stderr, run.log, want)
+			}
+		})
+	}
+}
+
+// A release is built where the token can only read. A job whose token can write uses GitHub's own actions to check
+// out and to take the build's files, and builds, installs and runs nothing of them.
+func TestNothingIsBuiltWhereTheTokenCanWrite(t *testing.T) {
+	building := regexp.MustCompile(`\b(npm|npx|node|go|tar)\b|build-|release-files`)
+	jobs := workflowJobs(t)
+	for name, j := range jobs {
+		if !slices.Contains(slices.Collect(maps.Values(j.Permissions)), "write") {
+			continue
+		}
+		for _, s := range j.Steps {
+			action, _, _ := strings.Cut(s.Uses, "@")
+			if !slices.Contains([]string{"", "actions/checkout", "actions/download-artifact"}, action) || building.MatchString(s.Run) {
+				t.Errorf("the %s job can write, and has the step %q %s", name, s.Name, s.Uses)
+			}
+		}
+	}
+	if got := jobs["build"].Permissions; !maps.Equal(got, map[string]string{"contents": "read"}) {
+		t.Errorf("the build job's token has %v", got)
 	}
 }
 
@@ -535,7 +611,7 @@ func TestTheChannelRefusesAFailedFetch(t *testing.T) {
 
 func TestTheChannelRecoversFromAFailedDownload(t *testing.T) {
 	r := newRig(t, "v0.2.0", []string{"v0.1.0"})
-	if run := r.run(t, "channel", "release"); run.stopped != "" {
+	if run := r.run(t, "channel", "build", "release"); run.stopped != "" {
 		t.Fatalf("stopped at %q: %s", run.stopped, run.stderr)
 	}
 	r.fail = "download"
@@ -612,6 +688,9 @@ func TestTheWorkflowRunsOneReleaseAndOneChannelAtATime(t *testing.T) {
 	release, channel := jobs["release"], jobs["channel"]
 	if release.Concurrency.Group == "" || release.Concurrency.CancelInProgress {
 		t.Errorf("the release job's concurrency: %+v", release.Concurrency)
+	}
+	if !slices.Equal(release.Needs, needs{"build"}) || release.Permissions["contents"] != "write" {
+		t.Errorf("the release job needs %q with %v", release.Needs, release.Permissions)
 	}
 	if channel.Concurrency.Group != "release-channel" || channel.Concurrency.CancelInProgress || channel.Concurrency.Group == release.Concurrency.Group {
 		t.Errorf("the channel job's concurrency: %+v", channel.Concurrency)
@@ -728,13 +807,15 @@ const (
 	dispatchStep = "Run workflow is from main"
 	pushOnly     = "github.event_name == 'push'"
 	checksIf     = "github.event_name == 'push' && needs.check-ci.outputs.reuse != 'true'"
-	releaseIf    = "${{ !cancelled() && github.event_name == 'push' && needs.check-ci.result == 'success' && (needs.checks.result == 'success' || (needs.check-ci.outputs.reuse == 'true' && needs.checks.result == 'skipped')) }}"
+	buildIf      = "${{ !cancelled() && github.event_name == 'push' && needs.check-ci.result == 'success' && (needs.checks.result == 'success' || (needs.check-ci.outputs.reuse == 'true' && needs.checks.result == 'skipped')) }}"
+	releaseIf    = "${{ !cancelled() && needs.build.result == 'success' }}"
 	channelIf    = "${{ !cancelled() && (needs.release.result == 'success' || github.event_name == 'workflow_dispatch') }}"
 )
 
 // Run workflow takes no input, so it names no version, and skips every job but the channel's: nothing is
 // built, tagged or published. The channel job runs on it alone, and on a tag's run only once its release is.
-// A tag's release runs once check-ci passed, and checks passed or were skipped for the branch CI that did.
+// A tag is built once check-ci passed, and checks passed or were skipped for the branch CI that did, and released
+// once it's built. release says so itself, since a skipped checks would skip it too.
 func TestRunWorkflowReachesTheChannelAlone(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join(repo, ".github/workflows/release.yml"))
 	if err != nil {
@@ -749,7 +830,7 @@ func TestRunWorkflowReachesTheChannelAlone(t *testing.T) {
 	if dispatch, ok := w.On["workflow_dispatch"]; !ok || dispatch != nil || len(w.On) != 2 || w.On["push"] == nil {
 		t.Errorf("the workflow runs on %v; want a pushed tag, and Run workflow with no inputs", w.On)
 	}
-	ifs := map[string]string{"check-ci": pushOnly, "checks": checksIf, "release": releaseIf, "channel": channelIf}
+	ifs := map[string]string{"check-ci": pushOnly, "checks": checksIf, "build": buildIf, "release": releaseIf, "channel": channelIf}
 	jobs := workflowJobs(t)
 	if len(jobs) != len(ifs) {
 		t.Errorf("the workflow's jobs are %v", slices.Sorted(maps.Keys(jobs)))
