@@ -93,7 +93,7 @@ function latencySeries(values: readonly (number | null)[]): string {
   return `${values.map((v) => (v === null ? "—" : msFigure(v))).join(" · ")} ${msUnit()}`
 }
 
-/** Columns a narrow probe table hides first so it fits without sideways scroll. */
+/** Columns a narrow probe table hides first so it fits without sideways scroll. Once both are gone its names give way (`data-tight`). */
 const HIDE_ORDER = ["connect", "ping"] as const
 type OptionalCol = (typeof HIDE_ORDER)[number]
 
@@ -106,11 +106,13 @@ function useHidden(frame: RefObject<HTMLDivElement | null>) {
     if (!el || !table) return
     const fit = () => {
       const cells = (key: OptionalCol) => el.querySelectorAll<HTMLElement>(`[data-col=${key}]`)
+      table.removeAttribute("data-tight")
       for (const key of HIDE_ORDER) for (const cell of cells(key)) cell.hidden = false
       let k = 0
       for (; k < HIDE_ORDER.length && table.offsetWidth > el.clientWidth; k++) {
         for (const cell of cells(HIDE_ORDER[k])) cell.hidden = true
       }
+      table.toggleAttribute("data-tight", k === HIDE_ORDER.length)
       setHidden(k)
     }
     const resized = new ResizeObserver(fit)
@@ -155,7 +157,7 @@ function TriggerStrip({ triggers, names }: { triggers: readonly Signal[]; names:
   )
 }
 
-/** A server's summarized checks cell ("2/2 passed", "0/2 failed", or "Passed" / "Failed") whose card reveals every raw round, target host, latency, and timestamp. */
+/** A server's summarized checks cell ("2/2 passed", "2/2 failed", or "Passed" / "Failed") whose card reveals every raw round, target host, latency, and timestamp. */
 function ChecksCell({ group, hides }: { group: ServerGroup; hides: ReadonlySet<OptionalCol> }) {
   const total = group.checks.length
   const rating: Rating = group.passed === total ? "good" : group.passed > 0 ? "unstable" : group.failed > 0 ? "bad" : "none"
@@ -164,7 +166,7 @@ function ChecksCell({ group, hides }: { group: ServerGroup; hides: ReadonlySet<O
     : group.passed > 0
       ? t("timeline.checksPassed", { passed: group.passed, total })
       : group.failed > 0
-        ? t("timeline.checksFailed", { passed: 0, total })
+        ? t("timeline.checksFailed", { failed: group.failed, total })
         : t("timeline.checksUnknown", { n: total })
 
   const lines: Line[] = total === 1
@@ -239,7 +241,7 @@ function Evidence({ event, names }: { event: SwitchEvent; names: Names }) {
       {triggers.length > 0 && <TriggerStrip triggers={triggers} names={names} />}
       {groups.length > 0 && (
         <div ref={frame} className="overflow-hidden rounded-md border">
-          <Table>
+          <Table data-tight={hides.size === HIDE_ORDER.length || undefined}>
             <TableHeader>
               <TableRow>
                 <TableHead>{t("server.label")}</TableHead>
@@ -257,8 +259,8 @@ function Evidence({ event, names }: { event: SwitchEvent; names: Names }) {
                 const picked = showPicked && g.picked
                 return (
                   <TableRow key={g.server} className={cn("hover:bg-transparent", picked && "bg-brand-wash hover:bg-brand-wash")}>
-                    <TableCell>
-                      <span className="flex min-w-0 items-center gap-2">
+                    <TableCell className="in-data-tight:w-full in-data-tight:max-w-0">
+                      <span className="flex min-w-0 items-center gap-x-2 gap-y-1 in-data-tight:flex-wrap">
                         <ServerName id={g.server} {...names} withProvider={false} />
                         {picked && (
                           <span data-slot="picked-badge" className="bg-brand-tint text-brand shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium leading-none">
@@ -297,8 +299,8 @@ function Moved({ from, to }: { from: ReactNode; to: ReactNode }) {
 
 /** An event's two lines on its card: what happened on the first, with when at its end, and the from → to under both, the card's
  * full width, so a long move isn't cut beside an empty half. The words take the grid's place as its own lines (`LINES`), and for
- * expandable rows a sibling button shares those exact grid tracks with `after:inset-0` so clicking anywhere expands the row while
- * connection links and the timestamp remain directly interactive with zero nested controls. */
+ * expandable rows a sibling button shares those exact grid tracks with `after:inset-0` so clicking anywhere, between two links
+ * too, expands the row while connection links and the timestamp remain directly interactive with zero nested controls. */
 const CARD = "@container/event relative grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-0.5 rounded-md px-3 py-2"
 const LINES = "col-span-2 col-start-1 row-start-1 grid grid-cols-subgrid gap-y-0.5 text-left"
 const FIRST = "col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-x-2 @max-[14rem]/event:col-span-2"
@@ -326,7 +328,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
             <span className={FIRST}>
               <span className="font-medium">{REASON_WORDS[event.reason]}</span>
               {moved.length > 0 && (
-                <span className={cn("text-muted-foreground min-w-0", opens && "pointer-events-auto [&_[data-slot=text-link]]:tap-none")}>
+                <span className={cn("text-muted-foreground min-w-0", opens && "[&_[data-slot=text-link]]:tap-none [&_[data-slot=text-link]]:pointer-events-auto")}>
                   <UseRun uses={moved} />
                 </span>
               )}

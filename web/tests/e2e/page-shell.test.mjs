@@ -1284,7 +1284,7 @@ describe("Events", () => {
       const rows = table.locator("tbody tr")
       assert.equal(await rows.count(), 2, "grouped to 1 row per server")
       assert.match(await rows.nth(0).innerText(), /Frankfurt[\s\S]*Picked[\s\S]*38 · 44 ms[\s\S]*120 · 145 ms[\s\S]*2\/2 passed/)
-      assert.match(await rows.nth(1).innerText(), /Amsterdam[\s\S]*0\/2 failed/)
+      assert.match(await rows.nth(1).innerText(), /Amsterdam[\s\S]*2\/2 failed/)
       await rows.nth(0).getByRole("button", { name: "2/2 passed" }).click()
       await until(async () => {
         const text = await card(page).innerText().catch(() => "")
@@ -1301,6 +1301,58 @@ describe("Events", () => {
       const narrowHeaders = await table.getByRole("columnheader").allInnerTexts()
       assert.equal(narrowHeaders[0], "Server")
       assert.equal(narrowHeaders.at(-1), "Checks")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. on a phone the evidence keeps its checks in sight in either language, and a long name gives way to them", async () => {
+    const round = (server, verdict, n) => ({ server, kind: "activeProbe", verdict, target: "apple.com", round: n, at, pingMs: verdict === "failed" ? null : 38, newConnectionMs: verdict === "failed" ? null : 120 })
+    daemon.set({
+      switches: [event("s1", "failureMove", [round("l-ams", "failed", 1), round("l-fra", "succeeded", 1), round("l-ams", "failed", 2), round("l-fra", "succeeded", 2)])],
+      catalogue: daemon.catalogue().map((l) => (l.id === "l-ams" ? { ...l, label: "Amsterdam 12 VLESS Reality" } : l)),
+    })
+    for (const locale of ["en-US", "ru-RU"]) for (const width of [320, 360, 390]) {
+      const { page, close } = await open("events", { width, touch: true, locale })
+      try {
+        const press = page.locator("[data-slot=row-press]")
+        await press.waitFor({ state: "attached" })
+        await press.tap({ position: { x: 4, y: 4 } })
+        const table = page.locator("li table")
+        await table.waitFor()
+        await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))
+        const seen = await table.evaluate((el) => {
+          const frame = el.parentElement.getBoundingClientRect()
+          return [...el.querySelectorAll("tbody tr")].map((tr) => {
+            const [name, checks] = [tr.querySelector("td .truncate"), tr.lastElementChild.firstElementChild].map((x) => x.getBoundingClientRect())
+            return { past: Math.round(checks.right - frame.right), apart: Math.round(checks.left - name.right), name: Math.round(name.width) }
+          })
+        })
+        for (const { past, apart, name } of seen) assert.ok(past <= 0 && apart >= 0 && name >= 48, `${width} px, ${locale}: ${JSON.stringify(seen)}`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("17. under a finger every point of a switch that opens goes to a link, its time or the row", async () => {
+    daemon.set({ switches: [{ ...event("s2", "failureMove", [probe]), owner: { kind: "builtin", builtin: "all" } }] })
+    const { page, close } = await open("events", { width: 390, touch: true })
+    try {
+      const row = page.locator("li").filter({ hasText: "Server failed" })
+      await row.locator("[data-slot=row-press]").waitFor()
+      assert.equal(await row.getByRole("link").count(), 2, "two links with a gap between them")
+      const dead = await row.locator("[data-slot=collapsible] > div").first().evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        const points = []
+        const nearEdge = (at, from, to) => at - from < 8 || to - at < 8
+        for (let x = box.left + 2; x < box.right - 1; x += 4) for (let y = box.top + 2; y < box.bottom - 1; y += 4) {
+          if (nearEdge(x, box.left, box.right) && nearEdge(y, box.top, box.bottom)) continue // the card's rounded corners
+          if (!document.elementFromPoint(x, y)?.closest("a, button")) points.push([Math.round(x - box.left), Math.round(y - box.top)])
+        }
+        return points
+      })
+      assert.deepEqual(dead, [])
     } finally {
       await close()
     }

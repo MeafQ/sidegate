@@ -998,7 +998,7 @@ export const en = {
   "timeline.picked": "Picked",
   "timeline.roundN": "Round {n}",
   "timeline.checksPassed": "{passed}/{total} passed",
-  "timeline.checksFailed": "{passed}/{total} failed",
+  "timeline.checksFailed": "{failed}/{total} failed",
   "timeline.checksUnknown": "{n} unknown",
   "timeline.applying": "Applying",
   "timeline.showAll": "Show all {n}",
