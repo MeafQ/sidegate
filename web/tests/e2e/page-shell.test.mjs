@@ -1390,7 +1390,7 @@ describe("a heading's rename", () => {
         await pencil.waitFor()
         const drawn = await pencil.evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width >= 28, r.height, getComputedStyle(el).borderTopLeftRadius] })
         assert.deepEqual(drawn, [true, 28, "8px"], `${width} px`)
-        const under = page.locator("[data-slot=main] [data-slot=input-group], [data-slot=main] table").first()
+        const under = page.locator("[data-slot=main] table")
         const before = (await under.boundingBox()).y
         await pencil.click()
         await page.getByLabel(/^Name of /).waitFor()
