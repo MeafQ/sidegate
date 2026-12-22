@@ -278,6 +278,85 @@ func TestARulesMovesDuringAStorageFaultAreStoredAsTheyStand(t *testing.T) {
 	r.wantOn("tv", map[domain.MatchSourceID]string{"": "direct", "streaming": on, "community": "e1"})
 }
 
+// A route that flaps for as long as the disk stays bad costs neither the memory nor the write that ends the
+// fault more than its cap, and what goes leaves state.db whole: where each route is, the move each still
+// owes, and no server credited with time it didn't serve.
+func TestAProlongedFaultHoldsABoundedHistory(t *testing.T) {
+	r := newTV(t)
+	r.seed(lineage(t, "e2", "eu", "DE", "198.51.100.21"))
+	r.frame(domain.WANUp, r.probe("u1", domain.Succeeded, 10), r.probe("u2", domain.Succeeded, 20), r.probe("e1", domain.Succeeded, 30), r.probe("e2", domain.Succeeded, 40))
+	r.refuseWrites(true)
+	began := r.clock
+	r.failAlone("e1") // The one move of a route the flapping buries.
+	r.wantPending(community)
+	buried := r.c.state.pending[community].ID
+	r.runtimeReport("tv")
+	r.wantFault(storageReadOnly)
+
+	const moves = maxHeldHistory + 200
+	for i := range moves {
+		from, to := "u1", "u2"
+		if i%2 == 1 {
+			from, to = to, from
+		}
+		r.clock = r.clock.Add(keepOutFor)
+		for range recoverPasses + 1 { // The one that failed recovers.
+			r.clock = r.clock.Add(recoverSpacing)
+			r.frame(domain.WANUp, r.probe(to, domain.Succeeded, 20), r.probe(from, domain.Succeeded, 20), r.probe("e2", domain.Succeeded, 20))
+		}
+		r.failAlone(from)
+		r.wantOn("tv", map[domain.MatchSourceID]string{"streaming": to, "community": "e2"})
+		r.wantPending(streaming)
+		if s, l := len(r.c.held.Switches), len(r.c.held.Landings); s > maxHeldHistory+4 || l > maxHeldHistory+4 {
+			t.Fatalf("after %d moves the fault holds %d and %d landings", i+1, s, l)
+		}
+		if i < moves-1 {
+			r.runtimeReport("tv")
+		}
+	}
+	last := r.c.state.pending[streaming].ID
+	if tx := r.c.owed(); len(tx.Switches) < maxHeldHistory || len(tx.Landings) < maxHeldHistory {
+		t.Fatalf("the fault holds %d moves and %d landings, too few to prove a cap", len(tx.Switches), len(tx.Landings))
+	}
+
+	r.refuseWrites(false)
+	r.clock = r.clock.Add(storageRetryEvery)
+	r.settle()
+	r.wantFault("")
+	r.wantStored()
+	if n := len(r.c.held.Switches) + len(r.c.held.Landings); n != 0 {
+		t.Errorf("the fault ended and still holds %d", n)
+	}
+	landings, err := landingsSince(context.Background(), r.c.store.writer, began)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept, ends int
+	for _, l := range landings {
+		switch {
+		case l.At.Before(began):
+		case l.Move == nil:
+			ends++
+			if gap := l.At.Sub(began); l.route() != streaming || gap > 2*keepOutFor {
+				t.Errorf("%v ends %s after the fault began, want streaming with its first move", l.route(), gap)
+			}
+		case l.route() == community && l.Move.ID != buried:
+			t.Errorf("community landed %s, want %s", l.Move.ID, buried)
+		default:
+			kept++
+		}
+	}
+	if ends != 1 || kept < maxHeldHistory || kept > maxHeldHistory+4 {
+		t.Errorf("state.db has %d landings and %d ends of the fault's", kept, ends)
+	}
+	r = r.reopened()
+	r.wantStored()
+	r.wantPending(streaming)
+	if got := r.c.state.pending[streaming].ID; got != last {
+		t.Errorf("a restart owes %s, want the newest move, %s", got, last)
+	}
+}
+
 // A restart before the disk is back knows nothing of the fault's moves, and makes them again.
 func TestARestartDuringAStorageFaultIsBackOnTheLastCommit(t *testing.T) {
 	r := newRig(t, t.TempDir())

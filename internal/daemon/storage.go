@@ -47,6 +47,9 @@ const (
 	standbyCheckEvery = time.Minute
 	// standbyMetricsBytes is what a standby's measurements may take of the run dir's memory.
 	standbyMetricsBytes = 8 << 20
+	// maxHeldHistory is how many moves a fault holds, and how many landings, past which the oldest go, so a
+	// disk that stays bad for weeks costs no memory and one barely freed has room for what ends the fault.
+	maxHeldHistory = 500
 )
 
 // errStorageBack ends a daemon on a standby once the disk takes writes again, for systemd to start one on it.
@@ -153,6 +156,7 @@ func (c *controller) landOrHold(ctx context.Context, tx transaction) error {
 	case landed:
 		c.evidence.book.written(tx.Records)
 	case err == nil:
+		c.trimHeld()
 		c.held.Switches = append(c.held.Switches, tx.Switches...)
 		c.held.Landings = append(c.held.Landings, tx.Landings...)
 		c.held.DeletedSlots = append(c.held.DeletedSlots, tx.DeletedSlots...)
@@ -161,8 +165,53 @@ func (c *controller) landOrHold(ctx context.Context, tx transaction) error {
 	return err
 }
 
+// trimHeld keeps the newest maxHeldHistory moves and landings held, and whatever older state.db can't do
+// without: each route's newest landing, which says where it is and settles the move its row may still owe,
+// and each move a landing or a route names. A route's landings that go leave an end where they began, so
+// what it was on before them isn't credited with the time they covered. A slot and its secrets are deleted
+// once, so those need no bound.
+func (c *controller) trimHeld() {
+	named := map[domain.EventID]bool{}
+	for _, p := range c.state.pending {
+		named[p.ID] = true
+	}
+	newest := map[domain.RouteKey]int{}
+	for i, l := range c.held.Landings {
+		newest[l.route()] = i
+	}
+	cut, ended := len(c.held.Landings)-maxHeldHistory, map[domain.RouteKey]bool{}
+	var landings []landing
+	for i, l := range c.held.Landings {
+		if route := l.route(); i < cut && i != newest[route] {
+			if ended[route] {
+				continue
+			}
+			l, ended[route] = endOf(route, l.At), true
+		}
+		if landings = append(landings, l); l.Move != nil {
+			named[l.Move.ID] = true
+		}
+	}
+	last := map[domain.EventID]int{} // A move is held as made and again as applied.
+	for i, s := range c.held.Switches {
+		last[s.ID] = i
+	}
+	cut = len(last) - maxHeldHistory
+	var switches []domain.Switch
+	for i, s := range c.held.Switches {
+		if i != last[s.ID] {
+			continue
+		}
+		if cut--; cut < 0 || named[s.ID] {
+			switches = append(switches, s)
+		}
+	}
+	c.held.Landings, c.held.Switches = landings, switches
+}
+
 // owed is the history held and the routes as they stand, which is all a fault can have kept from state.db.
 func (c *controller) owed() transaction {
+	c.trimHeld()
 	tx := c.held
 	tx.Slots = slices.Collect(maps.Values(c.state.slots))
 	tx.Owners, tx.Retired, tx.Records = c.state.owners, c.state.retired, c.evidence.book.due(false)
