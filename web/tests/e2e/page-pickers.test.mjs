@@ -90,7 +90,7 @@ describe("a picker", () => {
         const band = menu.locator("[data-slot=timed-band]")
         await band.waitFor()
         await menu.getByRole("radio", { name: "1ч", exact: true }).click()
-        const hint = menu.getByText(`затем вернётся ${office}`, { exact: true })
+        const hint = menu.getByText(`Выберите выход · затем вернётся «${office}»`, { exact: true })
         await hint.waitFor()
         const whole = (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1
         assert.ok(await hint.evaluate(whole), `${width} px: the hint is whole`)
@@ -98,7 +98,7 @@ describe("a picker", () => {
           const edge = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)
           return [...el.querySelectorAll("button")].map((b) => [b.innerText, b.getBoundingClientRect().right <= edge + 0.5, b.querySelector(".truncate").scrollWidth <= b.querySelector(".truncate").clientWidth])
         })
-        assert.deepEqual(past, [[`Оставить ${media}`, true, true], [`Вернуть ${office}`, true, true]], `${width} px: inside the band, and whole`)
+        assert.deepEqual(past, [[`Оставить «${media}»`, true, true], [`Вернуть «${office}»`, true, true]], `${width} px: inside the band, and whole`)
       } finally {
         await close()
       }

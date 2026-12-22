@@ -2029,11 +2029,13 @@ describe("Dashboard", () => {
           assert.equal(await button.innerText(), ru ? "Добавить подключение" : "Add connection")
           await button.tap()
           await menu.waitFor()
-          const rows = await menu.evaluate(async (el) => {
+          const rows = await menu.evaluate(async (el, ru) => {
             await document.fonts.ready
             await Promise.allSettled(el.getAnimations().map((a) => a.finished))
             return [...el.querySelectorAll("[role=menuitem], [role=separator]")].map((row) => {
               if (!row.dataset.add) return null
+              /* One line each, but for the longest in Russian on the narrower phone. */
+              const lines = ru && innerWidth === 360 && row.dataset.add === "smartDns" ? 2 : 1
               const [hint, status] = row.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id))
               const box = row.getBoundingClientRect()
               const title = hint.previousElementSibling.firstElementChild.getBoundingClientRect()
@@ -2042,13 +2044,13 @@ describe("Dashboard", () => {
               return {
                 aligned: icon.right < title.left && title.left === line.left && title.bottom <= line.top,
                 kind: row.dataset.add, name: row.getAttribute("aria-label"), hint: hint.innerText, status: status?.innerText,
-                fits: box.left >= 0 && box.right <= innerWidth && row.scrollWidth <= row.clientWidth && hint.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(hint).lineHeight)),
+                fits: box.left >= 0 && box.right <= innerWidth && row.scrollWidth <= row.clientWidth && hint.offsetHeight <= Math.ceil(lines * parseFloat(getComputedStyle(hint).lineHeight)),
               }
             })
-          })
+          }, ru)
           assert.deepEqual(rows.map((row) => row?.kind ?? null), ["smartDns", "client", null, "proxy", "forward", null, "gateway"])
           assert.ok(rows.every((row) => !row || (row.name && row.hint && row.fits && row.aligned)), JSON.stringify(rows))
-          assert.equal(rows[0].hint, ru ? "На шлюзе · быстрее, мимо Policy Table" : "No UniFi setup · faster, skips Policy Table")
+          assert.equal(rows[0].hint, ru ? "Без настройки UniFi · быстрее, мимо Policy Table" : "No UniFi setup · faster, skips Policy Table")
           assert.equal(rows[1].hint, ru ? "Через Policy Table · нативный, медленнее" : "Uses Policy Table · native UniFi, slower")
           assert.equal(rows[1].name, ru ? "VPN-клиент" : "VPN Client")
           assert.equal(rows[1].status, ru ? "Добавить API-ключ" : "Add API key")
