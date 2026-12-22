@@ -363,7 +363,7 @@ const deletingOf = (remove: Pick<Shown<void, unknown, ItemWay>, "phase" | "way" 
 
 /** Where the focus goes as the dialog closes: back to what had it as the dialog opened, or, once that went with what was deleted, to
  * the page's heading, so the keys stay on the page. */
-function giveFocusBack(opener: HTMLElement | null) {
+export function giveFocusBack(opener: HTMLElement | null) {
   if (opener?.isConnected) {
     focusBack(opener)
     return

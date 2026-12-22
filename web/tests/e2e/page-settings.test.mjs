@@ -148,6 +148,52 @@ describe("Settings", () => {
     })
   }
 
+  test("the UniFi key's Remove asks first, saying what VPN Clients keep, and takes the key, its button gone and the keys at the field", async () => {
+    const { page, close } = await open("settings")
+    try {
+      const part = page.locator("#unifi")
+      const field = part.getByLabel("API key", { exact: true })
+      const remove = part.getByRole("button", { name: "Remove API key" })
+      await remove.click()
+      const ask = page.getByRole("alertdialog", { name: "Remove API key?" })
+      assert.match(await ask.innerText(), /VPN Clients keep working/)
+      await ask.getByRole("button", { name: "Cancel" }).click()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(await remove.evaluate((el) => el === document.activeElement), true, "Cancel gives the keys back")
+      assert.equal(requests("DELETE", "api/unifi/key").length, 0)
+
+      await field.fill("k3y-next")
+      await remove.click()
+      await ask.getByRole("button", { name: "Remove", exact: true }).click()
+      await ask.waitFor({ state: "detached" })
+      await remove.waitFor({ state: "detached" })
+      assert.equal(await field.getAttribute("placeholder"), null, "no dots stand for a key that is gone")
+      assert.equal(await field.inputValue(), "k3y-next", "a key typed to replace it stays")
+      assert.equal(await field.evaluate((el) => el === document.activeElement), true)
+      assert.deepEqual(requests("DELETE", "api/unifi/key").map((r) => r.status), [200])
+      assert.equal(await toast(page, "").count(), 0, "a removal that landed says nothing")
+    } finally {
+      await close()
+    }
+  })
+
+  test("the UniFi key's Remove says nothing of VPN Clients with none, and a refused one is its toast, the key kept", async () => {
+    daemon.set({ slots: new Map(), storageFault: { kind: "readOnly", since: "2026-12-01T00:00:00Z" } })
+    const { page, close } = await open("settings")
+    try {
+      const remove = page.locator("#unifi").getByRole("button", { name: "Remove API key" })
+      await remove.click()
+      const ask = page.getByRole("alertdialog", { name: "Remove API key?" })
+      assert.doesNotMatch(await ask.innerText(), /VPN Clients/)
+      await ask.getByRole("button", { name: "Remove", exact: true }).click()
+      await toast(page, "API key gateway storage not writable").waitFor()
+      await ask.waitFor({ state: "detached" })
+      assert.equal(await remove.isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a save with no answer for 30 s ends with Request timed out and its Retry under Retention and no toast, the form editable again, and Retry sends the same save under its key, keeping what was picked since", async () => {
     const { page, close } = await open("settings", { clock: true })
     try {

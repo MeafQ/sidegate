@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useLocation } from "react-router"
-import { EyeIcon, EyeOffIcon, InfoIcon, RouterIcon } from "lucide-react"
+import { EyeIcon, EyeOffIcon, InfoIcon, RouterIcon, Trash2Icon } from "lucide-react"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { Switch } from "@/components/ui/switch"
 import { ExternalLink, Fact, Tip } from "@/components/card"
-import { DraftActions, NoAnswerRetry, StillSaving } from "@/components/commit"
+import { BusyButton, DraftActions, NoAnswerRetry, StillSaving } from "@/components/commit"
+import { DeleteButton, giveFocusBack } from "@/components/delete-dialog"
 import { LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { DialogDrafts } from "@/components/form-dialog"
 import { BLOCK_GAP, ReadFailed, Unread, firstControl, useRead, useRecovered, type Read } from "@/components/page"
 import { UNIFI_PART } from "@/components/app-shell"
+import { DialogMedia } from "@/components/manifest"
 import { NumberChoices } from "@/components/pickers"
 import { ResourcesCard } from "@/components/resources"
 import { Quiet, TONE_TEXT, Toned } from "@/components/status"
@@ -24,8 +27,8 @@ import { t } from "@/lib/i18n"
 import { settingsRead, stateRead } from "@/lib/queries"
 import type { HostCapabilities, Settings, SettingsView, UpdatePreferences, View } from "@/lib/schema"
 import { isFeatureUnsupported, missingWords } from "@/lib/slots"
-import { UNIFI_TROUBLES, unifiStanding, type UnifiStanding } from "@/lib/troubles"
-import { isPending, noAnswer, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
+import { UNIFI_TROUBLES, isVpnClient, unifiStanding, type UnifiStanding } from "@/lib/troubles"
+import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, useUnsaved } from "@/lib/use-write"
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
@@ -80,21 +83,55 @@ const keyFieldBack = () => (fingerPointer() ? null : document.getElementById(KEY
 /** The refusals the key's field draws itself: UniFi refused the key it was sent, or didn't answer its try. */
 const KEY_REFUSALS = new Set(["keyRefused", "notAnswering"])
 
+/** Removes the stored key, which can't be read back, so it asks first, saying what stops with it. The ask is busy until the view has
+ * no key, which takes the button with it, so the keys go to the key's field then; a failure closes it with its toast. */
+function RemoveKey({ view, disabled, onRemove }: { view: View; disabled: boolean; onRemove: () => void }) {
+  const write = useControl(actions.removeUnifiKey, "remove")
+  const [asked, setAsked] = useState<"open" | "pressed" | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const removing = asked === "pressed" && isPending(write.phase)
+  if (asked === "pressed" && !removing) setAsked(null)
+  const remove = () => {
+    setAsked("pressed")
+    onRemove()
+    write.press(undefined, { what: t("settings.apiKey") })
+  }
+  return (
+    <>
+      {view.unifiTrouble !== "noKey" && <DeleteButton ref={trigger} name={t("settings.apiKey")} label={t("settings.removeApiKey")} tip={t("commit.remove")} disabled={disabled} onDelete={() => setAsked("open")} />}
+      <AlertDialog open={asked !== null} onOpenChange={(open) => { if (!removing) setAsked(open ? "open" : null) }}>
+        <AlertDialogContent onCloseAutoFocus={(e) => { e.preventDefault(); giveFocusBack(trigger.current ?? keyFieldBack()) }}>
+          <AlertDialogHeader>
+            <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
+            <AlertDialogTitle>{t("settings.removeApiKeyTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("settings.removeApiKeyDesc")}{view.slots.some(isVpnClient) && ` ${t("settings.removeApiKeyClients")}`}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>
+            <BusyButton variant="destructive" busy={removing} data-control={actions.removeUnifiKey.control} onClick={remove}>{t("commit.remove")}</BusyButton>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
 /** The field that replaces the key. It is write-only: a stored key is the placeholder's dots, since no route returns it, and a typed
- * or pasted key stays masked by default with an inline reveal toggle while text is present. It stops at 320px, with Discard and Save
- * beside it on wide layouts and cleanly underneath on narrow ones (`EDITOR_ROW`); Still saving… goes after Save. The daemon tries it
- * on UniFi before storing it: a refusal keeps the text, in the invalid field, until it changes or is discarded; UniFi's silence is
- * this press's amber line, and Save tries again. */
+ * or pasted key stays masked by default with an inline reveal toggle while text is present. It stops at 320px, a stored key's Remove
+ * after it, with Discard and Save beside them on wide layouts and cleanly underneath on narrow ones (`EDITOR_ROW`); Still saving…
+ * goes after Save. The daemon tries it on UniFi before storing it: a refusal keeps the text, in the invalid field, until it changes
+ * or is discarded; UniFi's silence is this press's amber line, and Save tries again. */
 /** The key field's text: as typed, or as the last press sent it while the field still holds it, with the control's landings before
  * that press, so a landing since empties the field. */
 type KeyDraft = { readonly kind: "typed"; readonly text: string } | { readonly kind: "sent"; readonly text: string; readonly landings: number }
 
 function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft }) {
   /* Its no answer is the line under the field, with its Retry, while Settings is open; left first, the toast says it. */
-  const write = useControlOwningNoAnswer(actions.unifiKey)
+  const write = useControlOwningNoAnswer(actions.unifiKey, "save")
   const [draft, setDraft] = useState<KeyDraft>({ kind: "typed", text: "" })
   const [shownAt, setShownAt] = useState<number | null>(null)
-  const pending = isPending(write.phase)
+  /* Its Remove is out over the page, in an ask of its own. */
+  const pending = isPending(write.phase) && write.way === "save"
   const reason = pending ? null : write.refusal?.reason ?? null
   /* A save that landed empties the field back to the dots. Any other ending keeps the text, a refusal only a toast says included. */
   const landed = draft.kind === "sent" && write.landings > draft.landings
@@ -148,27 +185,31 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
     <Field>
       <FieldLabel htmlFor={KEY_FIELD}>{t("settings.apiKey")}</FieldLabel>
       <div className={EDITOR_ROW}>
-        <InputGroup className={cn("w-full max-w-80 min-w-0", pending && "text-muted-foreground")}>
-          <InputGroupInput ref={field} id={KEY_FIELD} type={revealed ? "text" : "password"} autoComplete="new-password" autoCapitalize="off" spellCheck={false} className="font-mono"
-            placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
-            aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`}
-            onChange={(e) => { if (e.target.value === "") setShownAt(null); setDraft({ kind: "typed", text: e.target.value }) }}
-            onKeyDown={(e) => {
-              /* Enter saves while Save would: a key to send, none out, and not the one refused. The keys stay in the field. */
-              if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing || pending || refused || text.trim() === "") return
-              e.preventDefault()
-              press()
-            }} />
-          {text !== "" && (
-            <InputGroupAddon align="inline-end">
-              <InputGroupButton size="icon-xs" aria-label={toggleKeyLabel} title={toggleKeyLabel}
-                aria-pressed={revealed} disabled={pending} className="text-muted-foreground hover:text-foreground"
-                onMouseDown={(e) => e.preventDefault()} onClick={() => setShownAt((v) => (v === write.landings ? null : write.landings))}>
-                {revealed ? <EyeOffIcon /> : <EyeIcon />}
-              </InputGroupButton>
-            </InputGroupAddon>
-          )}
-        </InputGroup>
+        {/* Remove stays by the field where Discard and Save go under it. */}
+        <div className="flex w-full min-w-0 items-center gap-2 @row/main:contents">
+          <InputGroup className={cn("w-full max-w-80 min-w-0", pending && "text-muted-foreground")}>
+            <InputGroupInput ref={field} id={KEY_FIELD} type={revealed ? "text" : "password"} autoComplete="new-password" autoCapitalize="off" spellCheck={false} className="font-mono"
+              placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
+              aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`}
+              onChange={(e) => { if (e.target.value === "") setShownAt(null); setDraft({ kind: "typed", text: e.target.value }) }}
+              onKeyDown={(e) => {
+                /* Enter saves while Save would: a key to send, none out, and not the one refused. The keys stay in the field. */
+                if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing || pending || refused || text.trim() === "") return
+                e.preventDefault()
+                press()
+              }} />
+            {text !== "" && (
+              <InputGroupAddon align="inline-end">
+                <InputGroupButton size="icon-xs" aria-label={toggleKeyLabel} title={toggleKeyLabel}
+                  aria-pressed={revealed} disabled={pending} className="text-muted-foreground hover:text-foreground"
+                  onMouseDown={(e) => e.preventDefault()} onClick={() => setShownAt((v) => (v === write.landings ? null : write.landings))}>
+                  {revealed ? <EyeOffIcon /> : <EyeIcon />}
+                </InputGroupButton>
+              </InputGroupAddon>
+            )}
+          </InputGroup>
+          {view && <RemoveKey view={view} disabled={pending} onRemove={() => setDraft({ kind: "typed", text })} />}
+        </div>
         {/* Discard and Save stand while there is a key to save, as every editor's do while it holds an edit. */}
         {(pending || text.trim() !== "") && (
           <div className={SAVE_ROW}>

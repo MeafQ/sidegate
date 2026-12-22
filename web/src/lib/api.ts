@@ -481,9 +481,9 @@ export type ItemWay = (typeof ITEM_WAYS)[number]
  * Re-apply and Turn off. */
 const GATEWAY_WAYS = ["tile", "repoint", "create", "scope", "reapply", "off"] as const
 export type GatewayWay = (typeof GATEWAY_WAYS)[number]
-/** The ways into one pasted server's write: its editor's Save, and Remove. */
-const SERVER_WAYS = ["save", "remove"] as const
-export type ServerWay = (typeof SERVER_WAYS)[number]
+/** The ways into a pasted server's one write, and into the UniFi key's: Save, and Remove. */
+const SAVE_WAYS = ["save", "remove"] as const
+export type SaveWay = (typeof SAVE_WAYS)[number]
 /** The ways into a source's one refresh: the heading's Refresh, the Retry in its card, or the Refresh or Retry in the table's place. */
 const REFRESH_WAYS = ["heading", "card", "block"] as const
 export type RefreshWay = (typeof REFRESH_WAYS)[number]
@@ -515,11 +515,11 @@ export const actions = {
   /** Servers pasted onto a pasted source, every one its text lists, changing none it has. */
   addServers: (id: SourceId): Action<{ text: string }, SourceView> => ({ control: control(`servers:${id}`), method: "POST", path: `api/sources/${id}/servers`, body: whole, settles: "state", answer: SourceView }),
   /** One pasted server's text, the one server it lists taking its place under its id. Its Remove is a second way into its control. */
-  server: (id: SourceId, server: LineageId): Action<{ text: string }, SourceView, ServerWay> => ({
-    control: control(`server:${id}:${server}`), ways: SERVER_WAYS, method: "PUT", path: `api/sources/${id}/servers/${server}`, body: whole, settles: "state", answer: SourceView,
+  server: (id: SourceId, server: LineageId): Action<{ text: string }, SourceView, SaveWay> => ({
+    control: control(`server:${id}:${server}`), ways: SAVE_WAYS, method: "PUT", path: `api/sources/${id}/servers/${server}`, body: whole, settles: "state", answer: SourceView,
   }),
-  removeServer: (id: SourceId, server: LineageId): Action<void, SourceView, ServerWay> => ({
-    control: control(`server:${id}:${server}`), ways: SERVER_WAYS, method: "DELETE", path: `api/sources/${id}/servers/${server}`, body: none, settles: "state", answer: SourceView,
+  removeServer: (id: SourceId, server: LineageId): Action<void, SourceView, SaveWay> => ({
+    control: control(`server:${id}:${server}`), ways: SAVE_WAYS, method: "DELETE", path: `api/sources/${id}/servers/${server}`, body: none, settles: "state", answer: SourceView,
   }),
   refresh: (id: SourceId): Action<{ userAgent?: string }, unknown, RefreshWay> => ({
     control: control(`refresh:${id}`), ways: REFRESH_WAYS, method: "POST", path: `api/sources/${id}/refresh`, settles: "state", answer: accepted,
@@ -549,7 +549,8 @@ export const actions = {
   settings: { control: control("settings"), method: "PUT", path: "api/settings", body: whole, settles: "settings", answer: SettingsView } satisfies Action<Settings, SettingsView>,
   updatePreferences: { control: control("update-preferences"), method: "PUT", path: "api/settings/updates", body: whole<UpdatePreferences>, settles: "settings", answer: SettingsView } satisfies Action<UpdatePreferences, SettingsView>,
   /** A key for UniFi, tried on UniFi before it is stored. The key is the body alone and never comes back. */
-  unifiKey: { control: control("unifi:key"), method: "PUT", path: "api/unifi/key", body: (key) => ({ key }), settles: "state", answer: accepted } satisfies Action<string, unknown>,
+  unifiKey: { control: control("unifi:key"), ways: SAVE_WAYS, method: "PUT", path: "api/unifi/key", body: (key) => ({ key }), settles: "state", answer: accepted } satisfies Action<string, unknown, SaveWay>,
+  removeUnifiKey: { control: control("unifi:key"), ways: SAVE_WAYS, method: "DELETE", path: "api/unifi/key", body: none, settles: "state", answer: accepted } satisfies Action<void, unknown, SaveWay>,
   /** A Test: its answer is the result, which the daemon has put in the server's record by then, so the servers and the charts are
    * read again. */
   probe: (id: LineageId): Action<void, ProbeResult> => ({

@@ -19,7 +19,7 @@ import { FormDialog } from "@/components/form-dialog"
 import { DialogMedia, rich } from "@/components/manifest"
 import { failureOf, ReadFailed, useRead } from "@/components/page"
 import { TextMark } from "@/components/source-details"
-import { actions, type ServerWay } from "@/lib/api"
+import { actions, type SaveWay } from "@/lib/api"
 import { counted } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { serverTextRead, useServerIndex, useView } from "@/lib/queries"
@@ -117,7 +117,7 @@ export function useServerAdding(source: SourceView) {
 /** The server's text, null until it is read, at the source's revision it is of. */
 type EditDraft = { text: string | null }
 
-function editForm(source: SourceView, server: ServerView, read: { text: string; revision: number } | undefined): Form<EditDraft, { text: string }, SourceView, ServerWay> {
+function editForm(source: SourceView, server: ServerView, read: { text: string; revision: number } | undefined): Form<EditDraft, { text: string }, SourceView, SaveWay> {
   return {
     action: actions.server(source.id, server.id),
     way: "save",
@@ -223,7 +223,7 @@ export function EditServer({ source, server, from, onClose }: { source: SourceVi
   const control = useControl(actions.server(source.id, server.id))
   /* The control's landings when this opening began: a later one is its Save's or its Remove's. */
   const [landed] = useState(control.landings)
-  const [way, setWay] = useState<ServerWay | null>(null)
+  const [way, setWay] = useState<SaveWay | null>(null)
   if (control.phase === "out" && control.way !== null && control.way !== way) setWay(control.way)
   const done = control.landings > landed ? way : null
   useEffect(() => {
