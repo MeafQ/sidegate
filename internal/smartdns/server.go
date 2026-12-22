@@ -172,7 +172,9 @@ func (s *Server) answer(ctx context.Context, at Endpoint, client netip.Addr, net
 func (s *Server) synthesize(ctx context.Context, policy Policy, bridge string, client netip.Addr, q query, network string, wire []byte) []byte {
 	name := canonical(q.question.Name.String())
 	switch name {
-	case "use-application-dns.net":
+	// Firefox's DoH and Apple's iCloud Private Relay each resolve names out of sight of the domain
+	// rules, and each stays off on a network that denies the name it asks for first.
+	case "use-application-dns.net", "mask.icloud.com", "mask-h2.icloud.com":
 		return q.negative(dnsmessage.RCodeNameError)
 	case "_dns.resolver.arpa":
 		return q.negative(dnsmessage.RCodeSuccess)

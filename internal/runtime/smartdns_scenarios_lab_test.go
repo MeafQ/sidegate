@@ -694,7 +694,9 @@ func TestSmartDNSEndToEndDataPathLive(t *testing.T) {
 	for _, typ := range []dnsmessage.Type{dnsmessage.TypeAAAA, dnsmessage.TypeHTTPS, dnsmessage.TypeSVCB} {
 		d6.negative(t, "proxy.example", typ, dnsmessage.RCodeSuccess)
 	}
-	d4.negative(t, "use-application-dns.net", dnsmessage.TypeA, dnsmessage.RCodeNameError)
+	for _, canary := range []string{"use-application-dns.net", "mask.icloud.com", "mask-h2.icloud.com"} {
+		d4.negative(t, canary, dnsmessage.TypeA, dnsmessage.RCodeNameError)
+	}
 	d4.negative(t, "_dns.resolver.arpa", dnsmessage.TypeSVCB, dnsmessage.RCodeSuccess)
 
 	native4, native6 := l.direct(t, v4, "192.168.20.2"), l.direct(t, v6, "fd20::2")

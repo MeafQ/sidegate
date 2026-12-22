@@ -56,7 +56,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 	defer s.Close()
 	policy := Policy{Slot: "slot10", RouteID: "home", Matcher: mustCompile(t,
 		Rule{"block", ActionBlock, []string{"domain:blocked.test", "domain:arpa", "domain:internal", "domain:net"}, false},
-		Rule{"proxy", ActionProxy, []string{"domain:proxy.test"}, false},
+		Rule{"proxy", ActionProxy, []string{"domain:proxy.test", "domain:icloud.com"}, false},
 	)}
 	s.SetPolicy(Endpoint{"br10", 0}, policy)
 	for _, tt := range []struct {
@@ -65,6 +65,9 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		code dns.RCode
 	}{
 		{"Use-Application-DNS.net", dns.TypeA, dns.RCodeNameError},
+		{"Mask.iCloud.com", dns.TypeA, dns.RCodeNameError},
+		{"mask.icloud.com", dns.TypeHTTPS, dns.RCodeNameError},
+		{"mask-h2.icloud.com", dns.TypeAAAA, dns.RCodeNameError},
 		{"_dns.resolver.arpa", dns.TypeSVCB, dns.RCodeSuccess},
 		{"proxy.test", dns.TypeAAAA, dns.RCodeSuccess},
 		{"proxy.test", dns.TypeHTTPS, dns.RCodeSuccess},

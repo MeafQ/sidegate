@@ -115,7 +115,7 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated && mv sidegated sidegate
 
 VPN Clients, the UniFi OS client, and LAN listeners do not intercept DNS or use FakeDNS (routing profile DNS entries such as `DnsHosts` are ignored). Devices resolve domains through the DNS server configured in UniFi, and domain rules match the hostname a connection asks for while dialing the resolved IP. If your ISP poisons DNS answers, enable UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
 
-**Networks** work differently: for routes with explicit domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain rules overridden by later IP rules or a non-Direct default), answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. Leaf exits and IP-only routes skip DNS interception.
+**Networks** work differently: for routes with explicit domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain rules overridden by later IP rules or a non-Direct default), answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. It also answers `NXDOMAIN` for the names Firefox's automatic DoH and Apple's iCloud Private Relay check first, so both stay off there and domain rules see the device's lookups. Leaf exits and IP-only routes skip DNS interception.
 
 ## CLI & remote management
 
