@@ -112,12 +112,13 @@ describe("a name renamed in place", () => {
       })
     }
 
-    test(`${place.what}'s blank rename stays neutral and closes on blur without a write`, async () => {
+    test(`${place.what}'s blank rename stays neutral, and Enter or a blur closes it on the old name without a write`, async () => {
       place.seed()
       const { page, close } = await open(place.path, { width: 1440 })
       try {
         await place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true }).click()
         const field = place.row(page).getByRole("textbox", { name: `Name of ${place.name}` })
+        const rename = place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true })
         const before = await place.row(page).boundingBox()
         await field.fill("")
         assert.equal(await field.getAttribute("placeholder"), "Name")
@@ -126,11 +127,13 @@ describe("a name renamed in place", () => {
         assert.equal(await place.row(page).getByRole("button", { name: "Save name" }).isDisabled(), true)
         assert.deepEqual(await place.row(page).boundingBox(), before)
         await field.press("Enter")
-        assert.equal(await focusedIn(field), true)
+        await until(() => focusedIn(rename), "the old name, with the keys back")
+        await rename.click()
+        await field.fill("")
         await field.press("Tab")
         assert.equal(await focusedIn(place.row(page).getByRole("button", { name: "Cancel", exact: true })), true)
         await pressAway(page, false)
-        await place.row(page).getByRole("button", { name: `Rename ${place.name}`, exact: true }).waitFor()
+        await rename.waitFor()
         assert.equal(await field.count(), 0)
         assert.equal(requests("PUT", place.put).length, 0, "nothing sent")
       } finally {
@@ -349,7 +352,7 @@ describe("a name renamed in place", () => {
     }
   })
 
-  test("a pasted source's whitespace-only rename stays neutral and Esc restores the original", async () => {
+  test("a pasted source's whitespace-only rename stays neutral, and Enter restores the original", async () => {
     seedTroubled()
     const { page, close } = await open("sources/pasted", { width: 1280 })
     try {
@@ -357,11 +360,9 @@ describe("a name renamed in place", () => {
       await heading.getByRole("button", { name: "Rename Pasted" }).click()
       const field = heading.getByRole("textbox", { name: "Name of Pasted" })
       await field.fill("  ")
-      await field.press("Enter")
       assert.equal(await heading.getByRole("alert").count(), 0)
       assert.equal(await field.getAttribute("aria-invalid"), null)
-      assert.equal(await field.inputValue(), "  ", "the field stays open")
-      await field.press("Escape")
+      await field.press("Enter")
       await heading.getByRole("button", { name: "Rename Pasted" }).waitFor()
       assert.equal(requests("PUT", "api/sources/pasted").length, 0, "nothing sent")
     } finally {

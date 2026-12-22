@@ -1178,7 +1178,7 @@ describe("the board", () => {
     }
   })
 
-  test("17. an empty rename stays neutral on Enter; Esc, Enter and the field's ✓ and × each give the focus back to Rename", async () => {
+  test("17. Enter over an emptied name closes with the old one; Esc, Enter and the field's ✓ and × each give the focus back to Rename", async () => {
     for (const width of [1280, 360]) {
       daemon.reset()
       const { page, close } = await open("", { width, touch: width < 640 })
@@ -1188,9 +1188,11 @@ describe("the board", () => {
         const field = (name) => named(name).getByRole("textbox", { name: `Name of ${name}` })
         await named("EU").getByRole("button", { name: "Rename EU" }).click()
         await field("EU").fill("  ")
-        await field("EU").press("Enter")
         assert.equal(await named("EU").getByRole("alert").count(), 0, `${width} px`)
-        assert.equal(await field("EU").inputValue(), "  ", `${width} px: Enter keeps it open`)
+        await field("EU").press("Enter")
+        await until(async () => (await focused()) === "Rename EU", `${width} px: the old name, with the focus back`)
+        assert.equal(await field("EU").count(), 0)
+        await page.keyboard.press("Enter")
         const sizes = await named("EU").evaluate((t) => ["Save name", "Cancel"].map((n) => t.querySelector(`button[aria-label="${n}"]`).getBoundingClientRect().height))
         const want = width < 640 ? 28 : 24
         assert.deepEqual(sizes, [want, want], `${width} px: its ✓ and ×`)

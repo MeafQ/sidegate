@@ -172,8 +172,8 @@ export type NameEditProps = {
   onOpenChange?: (open: boolean) => void
 }
 
-/** Enter or ✓ saves a rename. Esc or × restores the old name. On blur an empty or unchanged rename closes,
- * while a changed draft stays open. A daemon refusal reopens the field on the submitted name. */
+/** Enter or ✓ saves a rename. Esc or ×, or Enter over an emptied field, restores the old name. On blur an empty or unchanged rename
+ * closes, while a changed draft stays open. A daemon refusal reopens the field on the submitted name. */
 export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal = null, pending = false, waits = false, as = "h2", mono = false, lines = 1, autoOpen = false, commit = "inline", trigger: opens = "name", ref, onCommit, onDraft, onOpenChange }: NameEditProps) {
   const opening = start ?? shown
   const { naming, start: begin, type, finish: close } = useNaming(autoOpen ? opening : null)
@@ -300,7 +300,7 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
             onFocus={(e) => e.target.select()} onChange={(e) => typed(e.target.value)}
             onKeyDown={(e) => {
               /* The Enter's own press goes no further, or it would land on the name that has the focus back by then. */
-              if (e.key === "Enter") { e.preventDefault(); finish(true, true) }
+              if (e.key === "Enter") { e.preventDefault(); finish(!emptyRename, true) }
             }} />
           {taken && (
             <InputGroupAddon align="inline-end" className="shrink-0 py-0 whitespace-nowrap">
