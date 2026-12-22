@@ -64,6 +64,13 @@ func (h hostDropIn) path() string { return HostDropInPath(h.unitDir) }
 // gateway has none.
 func (h hostDropIn) gid() (uint32, error) { return gateway.HostOSGID(h.group) }
 
+// groupless says the gateway has no domain.HostOSGroup, as a firmware update may leave it. systemd can't
+// start unifi-core under the drop-in then.
+func (h hostDropIn) groupless() bool {
+	_, err := h.gid()
+	return errors.Is(err, gateway.ErrHostOSGroup)
+}
+
 // install puts the drop-in in place and has systemd load it. It refuses, writing nothing, on a gateway
 // with no domain.HostOSGroup. A drop-in already in place is written again only if it differs, and loaded
 // again only if systemd doesn't run the unit in the group yet. A load that fails takes the drop-in away
@@ -100,8 +107,8 @@ func (h hostDropIn) install(ctx context.Context) error {
 
 // remove takes the drop-in away, with its directory once that is empty, and has systemd forget it. A
 // drop-in already gone is reloaded away too while systemd still runs the unit in its group, as after a
-// reload that failed. It restarts nothing: the claim on unifi-core's group went with the plan, so it
-// takes nothing now.
+// reload that failed. The claim on unifi-core's group went with the plan, so nothing takes it by that now
+// and it runs on, but one the group's absence keeps down starts again.
 func (h hostDropIn) remove(ctx context.Context) error {
 	err := os.Remove(h.path())
 	switch {
@@ -122,8 +129,14 @@ func (h hostDropIn) remove(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err = h.run(ctx, "systemctl", "daemon-reload")
-	return err
+	if _, err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	if !h.groupless() || h.show(ctx, "ActiveState") == "active" {
+		return nil
+	}
+	h.run(ctx, "systemctl", "reset-failed", hostUnit) // Its failed starts may have spent systemd's limit.
+	return h.restartOS(ctx)
 }
 
 // RemoveHostDropIn is uninstall's: the drop-in goes and systemd reloads. unifi-core keeps HostOSGroup
@@ -313,13 +326,16 @@ func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 	}
 }
 
-// readHost settles the drop-in on the exit as published, and reads how it all stands. It holds the
+// readHost settles the drop-in on the exit as published and the group it names, and reads how it all stands. It holds the
 // drop-in's lock, so it never reads the exit between a write's install and its commit.
 func (a *App) readHost(ctx context.Context) (hostInspection, error) {
 	a.hostWrite.Lock()
 	defer a.hostWrite.Unlock()
-	on := a.Snapshot().gatewayEnabled()
-	if !on {
+	on, groupless := a.Snapshot().gatewayEnabled(), a.dropIn.groupless()
+	if groupless && a.dropIn.placed() {
+		log.Printf("gateway: there is no group %s any more, so unifi-core's drop-in goes", domain.HostOSGroup)
+	}
+	if !on || groupless {
 		if err := a.dropIn.remove(ctx); err != nil {
 			log.Printf("gateway: removing unifi-core's drop-in: %v", err)
 		}

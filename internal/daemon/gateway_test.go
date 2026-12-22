@@ -459,6 +459,65 @@ func TestTheDropInNeedsUniFiOSsGroup(t *testing.T) {
 	}
 }
 
+// A firmware update can take the group away under a drop-in in place, and systemd then can't start
+// unifi-core at all. The next read takes the drop-in away and starts it, whether or not the exit is on.
+func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
+	const showState = "systemctl show -p ActiveState --value unifi-core.service"
+	revive := []string{reload, showState, "systemctl reset-failed unifi-core.service", "systemctl restart --no-block unifi-core.service"}
+	r, fake := gatewayRig(t)
+	h := r.app.dropIn
+	groups, err := os.ReadFile(h.group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(state string) (hostInspection, []string) {
+		t.Helper()
+		fake.calls, fake.show["ActiveState"] = nil, state
+		seen := readHost(t, r)
+		return seen, slices.DeleteFunc(slices.Clone(fake.calls), func(call string) bool { return call == showUnits })
+	}
+	for _, on := range []bool{true, false} {
+		if err := os.WriteFile(h.group, groups, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if !on {
+			r.gatewayOff()
+		} else if err := r.putGateway(domain.DirectExit(), domain.HostScope{}); err != nil {
+			t.Fatal(err)
+		}
+		placeDropIn(t, h)
+		if on {
+			if read("active"); !onDisk(h) {
+				t.Fatal("a drop-in the exit takes went with its group in place")
+			}
+		}
+		if err := os.Remove(h.group); err != nil {
+			t.Fatal(err)
+		}
+		if _, calls := read("failed"); on && !onDisk(h) || slices.Contains(calls, revive[3]) {
+			t.Fatalf("on %t: an unread /etc/group: on disk %t, calls %v", on, onDisk(h), calls)
+		}
+		if err := os.WriteFile(h.group, []byte("root:x:0:\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		placeDropIn(t, h)
+		seen, calls := read("failed")
+		if onDisk(h) || !slices.Equal(calls, revive) {
+			t.Errorf("on %t: on disk %t, calls %v", on, onDisk(h), calls)
+		}
+		if want := map[bool]string{true: osMissing, false: osInactive}[on]; seen.osStatus(on) != want {
+			t.Errorf("on %t: status %s, want %s", on, seen.osStatus(on), want)
+		}
+		if _, calls := read("failed"); !slices.Equal(calls, []string{showGroup}) {
+			t.Errorf("on %t: a read after it: calls %v", on, calls)
+		}
+		placeDropIn(t, h)
+		if _, calls := read("active"); onDisk(h) || !slices.Equal(calls, revive[:2]) {
+			t.Errorf("on %t: with unifi-core running: on disk %t, calls %v", on, onDisk(h), calls)
+		}
+	}
+}
+
 // A reload that fails takes the drop-in it wrote away again, and reloads once more, so nothing is left on
 // disk for a write that answered 503.
 func TestAFailedLoadLeavesNoDropIn(t *testing.T) {
