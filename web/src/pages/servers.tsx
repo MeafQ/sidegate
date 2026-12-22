@@ -39,12 +39,15 @@ function GroupHeader({ group, name, view, servers, onDelete, deleteWaits }: { gr
   const exit = { kind: "group", group: group.id } as const
   return (
     <div className={HEADING_STACK}>
-      {/* Each part stands on the name's 28px line, so a refused name's reason under its field moves none of them. */}
-      <div data-slot="group-heading" className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+      {/* Each part stands on the name's 28px line, so a refused name's reason under its field moves none of them. While the name is
+       * typed its troubles make way for it, and on a narrow page Delete too, as on a route's heading. */}
+      <div data-slot="group-heading" className="group/heading flex min-h-7 min-w-0 items-start gap-2">
         <span role="img" aria-label={dotWords(state)} className="flex h-7 shrink-0 items-center"><EntityMark kind="group" className="size-4" /></span>
-        {name}
-        {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="ml-3 leading-7">{t.words}</Toned>)}
-        <span className="ml-auto shrink-0">
+        <span className="flex min-w-0 flex-1 flex-wrap items-start gap-x-3 gap-y-0.5">
+          {name}
+          {state.troubles.map((t) => <Toned key={t.kind} tone={t.tone} className="leading-7 group-has-[[data-editing]]/heading:hidden">{t.words}</Toned>)}
+        </span>
+        <span className="shrink-0 @max-row/main:group-has-[[data-editing]]/heading:hidden">
           <DeleteButton name={group.name} disabled={deleteWaits} onDelete={onDelete} />
         </span>
       </div>

@@ -192,7 +192,7 @@ export function GroupDetails({ group, view, servers, heading, naming, onNamed, b
       <div ref={box} className="flex flex-1 flex-col gap-4" data-control={actions.group(group.id).control}>
         {heading(
           /* A rename saves at once, like a slot's, and carries none of the rule's edits along. */
-          <NameEdit shown={rename.sent?.name || stored.name} start={stored.name} autoOpen={naming} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
+          <NameEdit lines={2} shown={rename.sent?.name || stored.name} start={stored.name} autoOpen={naming} pending={isPending(rename.phase) && rename.way === "rename"} waits={isPending(rename.phase)}
             refusal={rename.refusal} onOpenChange={(open) => { if (!open && naming) onNamed() }} onCommit={pressRename} />,
           out,
         )}
@@ -363,7 +363,7 @@ export function NewGroupDetails({ view, servers, heading, below }: {
     <DialogDrafts.Provider value={drafts}>
       <div className="flex flex-1 flex-col gap-4" data-control={actions.createGroup(opening).control}>
         {heading(
-          <NameEdit shown={draft.name} autoOpen commit="form" waits={out} onDraft={setTyping} onCommit={(name) => { change({ name }); setWhat(name) }} />,
+          <NameEdit lines={2} shown={draft.name} autoOpen commit="form" waits={out} onDraft={setTyping} onCommit={(name) => { change({ name }); setWhat(name) }} />,
         )}
         {below({
           dimmed: (id) => chosen && !isIn(id), isTicked: (id) => ticked.has(id), busy: () => (out ? CREATING : undefined), tick, placed,

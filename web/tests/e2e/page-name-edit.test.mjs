@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary } from "./fake-daemon.mjs"
-import { daemon, draftGroup, headingOf, holdWrites, open, requests, saveBar, seedTroubled, servePage, tile, until } from "./page-harness.mjs"
+import { daemon, draftGroup, headingOf, holdWrites, linesOf, open, requests, saveBar, seedTroubled, servePage, tile, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -284,6 +284,31 @@ describe("a name renamed in place", () => {
       await field.press("Escape")
       await refresh.waitFor()
       assert.equal(await more.isVisible(), true, "back once it closes")
+    } finally {
+      await close()
+    }
+  })
+
+  test("a group's long name stands between its icon and Delete, its trouble under it, and on a narrow page both make way for its field", async () => {
+    const name = "Streaming and work servers across Western Europe with failover"
+    daemon.set({ groups: new Map([["all-aurora", { ...daemon.group("all-aurora"), name, moves7d: 15 }]]) })
+    const { page, close } = await open("groups/all-aurora", { width: 390, touch: true })
+    try {
+      const heading = main(page).locator("[data-slot=group-heading]")
+      const [rename, remove, trouble] = [heading.getByRole("button", { name: `Rename ${name}` }), heading.getByRole("button", { name: `Delete ${name}` }), heading.getByText("15 failovers in 7d", { exact: true })]
+      await trouble.waitFor()
+      for (const width of [390, 768]) {
+        await page.setViewportSize({ width, height: 844 })
+        assert.deepEqual(await linesOf({ icon: heading.getByRole("img").first(), name: rename, Delete: remove, trouble }), ["icon · name · Delete", "trouble"], `${width} px`)
+      }
+      await rename.click()
+      await heading.getByRole("textbox").waitFor()
+      for (const width of [390, 768]) {
+        await page.setViewportSize({ width, height: 844 })
+        assert.deepEqual([await trouble.isVisible(), await remove.isVisible(), (await pressesOf(heading)).overlaps], [false, false, []], `${width} px: the field, its ✓ and × alone`)
+      }
+      await page.setViewportSize({ width: 1440, height: 844 })
+      assert.deepEqual([await trouble.isVisible(), await remove.isVisible()], [false, true], "Delete stays where there is room")
     } finally {
       await close()
     }

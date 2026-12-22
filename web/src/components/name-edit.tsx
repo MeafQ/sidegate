@@ -80,7 +80,7 @@ function LongName({ lines, line, button, ...trigger }: Trigger & { lines: number
   }, [name, lines, button])
   /* Its padding puts the first line on the 28px line beside it, and leaves the line count its height's. */
   return (
-    <button ref={button} {...triggerProps(trigger)} className={cn(TRIGGER, line, "py-1 [overflow-wrap:anywhere]")}>
+    <button ref={button} {...triggerProps(trigger)} className={cn(TRIGGER, line, "py-1 pointer-coarse:py-0.5 [overflow-wrap:anywhere]")}>
       <span ref={text} />
       {/* The mark's frame outlives the swap of pencil and spinner, so the name is measured and drawn while its rename is out. */}
       <span ref={pencil} className="ml-1.5">
