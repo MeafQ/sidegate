@@ -44,7 +44,7 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/MeafQ/sidegate/releases
 ```
 
 1. Open `https://<gateway-ip>/sidegate/`, click **Add source**, and paste a subscription URL or server links.
-2. Click **Add connection → Network**, select one or more networks (and optionally **Allowed clients**), and pick an exit — no UniFi setup or API key needed.
+2. Click **Add connection → Network**, select one or more networks (each whole, or only the clients you pick), and pick an exit — no UniFi setup or API key needed.
 
 Only **VPN Clients** require a UniFi Network API key. Add it in **Settings**, create the VPN Client, then assign devices or VLANs to it in UniFi's **Policy Table**.
 
@@ -149,7 +149,7 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Limitations
 
-- **IPv6.** LAN listeners, **Allowed clients**, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through server exits). **VPN Clients** and **Networks** with **Allowed clients** leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** (even while it falls back to WAN) reject global IPv6 so clients fall back to IPv4.
+- **IPv6.** LAN listeners, client lists, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through server exits). **VPN Clients** and **Networks** limited to some clients leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** (even while it falls back to WAN) reject global IPv6 so clients fall back to IPv4.
 - **QUIC & ping.** **VPN Clients** reject `UDP/443` and ping. **Networks** reject `UDP/443` to every matched address, and none answers a ping. Browsers fall back to TCP. Unmatched **Direct** traffic on a Network keeps native IPv6, QUIC, and ping; **UniFi OS**, **Proxy** (SOCKS5 UDP), and **Port forward** allow `UDP/443`. **UniFi OS** pings leave by the WAN.
 - **Domain rules.** Outside **Networks**, UDP follows IP rules and the default exit unless the app or the forward names a host, and Encrypted Client Hello (ECH) hides a site's name. See [DNS with split routes](docs/operate.md#dns-with-split-routes).
 - **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
