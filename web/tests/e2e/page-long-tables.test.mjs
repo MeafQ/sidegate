@@ -140,7 +140,7 @@ test("1,200 servers draw the rows near the screen alone, best first to the last,
     await details.waitFor()
     await page.keyboard.press("Escape")
     await details.waitFor({ state: "detached" })
-    assert.equal(await last.evaluate((el) => el === document.activeElement), true, "its details give the keys back to its row")
+    await until(() => last.evaluate((el) => el === document.activeElement), "its details give the keys back to its row")
 
     await page.getByRole("textbox", { name: "Search servers", exact: true }).fill("Node 1150x")
     await until(async () => (await drawn(page).count()) === 1, "the one that matches")
