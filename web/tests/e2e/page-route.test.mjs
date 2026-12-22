@@ -37,6 +37,18 @@ const expectRequired = async (trigger) => {
   assert.equal(await trigger.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby"))?.innerText), "Required")
 }
 
+/** How far a press lands on a control from its middle, across and down, as the page hands it out. */
+const pressedWithin = async (control) => {
+  await control.scrollIntoViewIfNeeded()
+  return control.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+    const lands = (dx, dy) => el.contains(document.elementFromPoint(x + dx, y + dy))
+    const along = (dx, dy) => { let n = 0; while (n < 60 && lands(dx * (n + 0.5), dy * (n + 0.5))) n += 0.5; return n }
+    return { x: along(1, 0) + along(-1, 0), y: along(0, 1) + along(0, -1) }
+  })
+}
+
 describe("A route's rules", () => {
   test("each rule is one row: its number, its matches in a box with the troubled first, its Exit and what it does, and no chevron", async () => {
     seed()
@@ -215,16 +227,18 @@ describe("A route's rules", () => {
     try {
       await card(page, 1).waitFor()
       const line = await chips(page, 1).evaluate((el) => el.firstElementChild.getBoundingClientRect().height)
-      assert.equal(line, 30, "a chip is 30px tall under a finger")
+      assert.equal(line, 36, "a chip is 36px tall under a finger")
       const matchBox = await card(page, 1).locator("[data-slot=match-box]").boundingBox()
       const plus = await box(page, 1).boundingBox()
       const chipBox = await chips(page, 1).boundingBox()
       assert.ok(plus.x >= chipBox.x + chipBox.width - 1, "+ sits on the right edge of the match box")
       assert.ok(plus.height >= matchBox.height - 3, `+ stretches to the box's full height (${plus.height} vs ${matchBox.height})`)
-      const firstChip = await chips(page, 1).locator("[data-chip]").first().boundingBox()
-      const x = await chips(page, 1).locator("[data-part=remove-match]").first().boundingBox()
-      assert.ok(x.y - firstChip.y >= 2.5 && firstChip.y + firstChip.height - (x.y + x.height) >= 2.5 && firstChip.x + firstChip.width - (x.x + x.width) >= 2.5,
-        `a chip's × sits cleanly inside its borders under a finger: chip=${JSON.stringify(firstChip)} x=${JSON.stringify(x)}`)
+      for (const [what, target] of [["a chip's ×", chips(page, 1).locator("[data-part=remove-match]")], ["the grip", card(page, 1).locator("[data-part=drag]")]]) {
+        for (let i = 0; i < await target.count(); i++) {
+          const reach = await pressedWithin(target.nth(i))
+          assert.ok(reach.x >= 43 && reach.y >= 43, `${what} ${i + 1} takes 44px each way: ${JSON.stringify(reach)}`)
+        }
+      }
       await card(page, 1).getByRole("button", { name: "More for rule 1" }).click()
       await page.getByRole("menuitem", { name: "Move up" }).waitFor()
       assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Move up", "Move down", "Remove"])

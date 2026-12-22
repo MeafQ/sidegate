@@ -46,7 +46,8 @@ const RULE_ROW = "flex min-w-0 items-center gap-x-2 gap-y-1.5 @max-[52rem]/main:
 /** Everything else's grid (no wrapping chips): aligns its columns identically with `RULE_BODY` at every width. */
 export const HEADER = "grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2.5 py-1.5 pr-2 pl-1 @min-[52rem]/main:grid-cols-[auto_minmax(0,1fr)_auto_auto]"
 /** The leading track: the grip with the rule's number under it, 32px, on a narrow page; wider, the number beside the grip, 54px.
- * Everything else's ↳ takes the same, so every match box starts in one line. */
+ * Everything else's ↳ takes the same, so every match box starts in one line. Under a finger the grip takes the space either side
+ * of its track too, 44px from the card's edge to the match box. */
 export const LEAD = "flex w-8 shrink-0 flex-col items-center justify-center gap-0.5 @min-[52rem]/main:w-13.5 @min-[52rem]/main:flex-row @min-[52rem]/main:gap-0.5"
 /** The matches' track: the row's width beside the grip on a narrow page; wider, the column before the Exit. */
 export const MATCHES = "col-span-2 @min-[52rem]/main:col-span-1"
@@ -153,7 +154,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
             <Tip lines={[{ words: still ? t("rule.numbered", { n }) : t("rule.dragToReorder") }]} held={isDragging ? SHUT : undefined}>
               <Button ref={setActivatorNodeRef} type="button" variant="ghost" size="icon" data-part="drag" {...attributes} {...listeners} aria-label={t("rule.moveRule", { name: named })}
                 aria-disabled={still || undefined}
-                className={cn("text-muted-foreground tap-none size-8 pointer-coarse:size-8 active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
+                className={cn("text-muted-foreground size-8 pointer-coarse:size-8 pointer-coarse:after:-left-[5px] pointer-coarse:after:-right-[9px] active:translate-y-0 @min-[52rem]/main:min-h-10", isDragging && "bg-muted text-foreground", still ? "cursor-default opacity-35 hover:bg-transparent" : "cursor-grab touch-none active:cursor-grabbing")}>
                 <GripVerticalIcon aria-hidden />
               </Button>
             </Tip>
