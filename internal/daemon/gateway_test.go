@@ -306,7 +306,8 @@ func TestTheHostAllocationRoundTrips(t *testing.T) {
 
 // fakeSystemctl plays systemctl for a hostDropIn: show answers what it holds of unifi-core, and of a list
 // of units the LoadState units holds, or not-found; every call is kept. fails fails every call,
-// failReload daemon-reload alone, and failUnits the read of the units' LoadState alone.
+// failReload daemon-reload alone, failUnits the read of the units' LoadState alone, and failState the read
+// of unifi-core's ActiveState alone.
 type fakeSystemctl struct {
 	calls      []string
 	show       map[string]string
@@ -314,12 +315,13 @@ type fakeSystemctl struct {
 	fails      bool
 	failReload bool
 	failUnits  bool
+	failState  bool
 }
 
 func (f *fakeSystemctl) run(_ context.Context, name string, args ...string) (string, error) {
 	call := name + " " + strings.Join(args, " ")
 	f.calls = append(f.calls, call)
-	if f.fails || f.failReload && call == reload || f.failUnits && call == showUnits {
+	if f.fails || f.failReload && call == reload || f.failUnits && call == showUnits || f.failState && call == showState {
 		return "", errors.New("systemctl: wedged")
 	}
 	if len(args) >= 5 && args[0] == "show" && args[2] == "Id" {
@@ -341,6 +343,7 @@ func (f *fakeSystemctl) run(_ context.Context, name string, args ...string) (str
 
 const (
 	reload    = "systemctl daemon-reload"
+	showState = "systemctl show -p ActiveState --value unifi-core.service"
 	showGroup = "systemctl show -p Group --value unifi-core.service"
 	showUnits = "systemctl show -p Id -p LoadState unifi-core.service unifi-protect.service unifi-drive.service unifi-access.service unifi-talk.service unifi-connect.service"
 	// osGID is unifi-core's gid in these tests, as UniFi OS ships it.
@@ -460,10 +463,10 @@ func TestTheDropInNeedsUniFiOSsGroup(t *testing.T) {
 }
 
 // A firmware update can take the group away under a drop-in in place, and systemd then can't start
-// unifi-core at all. The next read takes the drop-in away and starts it, whether or not the exit is on.
+// unifi-core at all. The next read takes the drop-in away and starts it once it has failed, whether or not
+// the exit is on, and leaves it alone in any other state. A state that can't be read is read again later.
 func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
-	const showState = "systemctl show -p ActiveState --value unifi-core.service"
-	revive := []string{reload, showState, "systemctl reset-failed unifi-core.service", "systemctl restart --no-block unifi-core.service"}
+	revive := []string{showState, reload, "systemctl reset-failed unifi-core.service", "systemctl start --no-block unifi-core.service"}
 	r, fake := gatewayRig(t)
 	h := r.app.dropIn
 	groups, err := os.ReadFile(h.group)
@@ -501,6 +504,11 @@ func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
 			t.Fatal(err)
 		}
 		placeDropIn(t, h)
+		fake.failState = true
+		if _, calls := read("active"); !onDisk(h) || slices.Contains(calls, reload) || slices.Contains(calls, revive[3]) {
+			t.Errorf("on %t: with unifi-core's state unread: on disk %t, calls %v", on, onDisk(h), calls)
+		}
+		fake.failState = false
 		seen, calls := read("failed")
 		if onDisk(h) || !slices.Equal(calls, revive) {
 			t.Errorf("on %t: on disk %t, calls %v", on, onDisk(h), calls)
@@ -511,9 +519,11 @@ func TestADropInWhoseGroupIsGoneIsTakenAway(t *testing.T) {
 		if _, calls := read("failed"); !slices.Equal(calls, []string{showGroup}) {
 			t.Errorf("on %t: a read after it: calls %v", on, calls)
 		}
-		placeDropIn(t, h)
-		if _, calls := read("active"); onDisk(h) || !slices.Equal(calls, revive[:2]) {
-			t.Errorf("on %t: with unifi-core running: on disk %t, calls %v", on, onDisk(h), calls)
+		for _, state := range []string{"active", "activating", "inactive"} {
+			placeDropIn(t, h)
+			if _, calls := read(state); onDisk(h) || !slices.Equal(calls, revive[:2]) {
+				t.Errorf("on %t: with unifi-core %s: on disk %t, calls %v", on, state, onDisk(h), calls)
+			}
 		}
 	}
 }

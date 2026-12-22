@@ -108,17 +108,26 @@ func (h hostDropIn) install(ctx context.Context) error {
 // remove takes the drop-in away, with its directory once that is empty, and has systemd forget it. A
 // drop-in already gone is reloaded away too while systemd still runs the unit in its group, as after a
 // reload that failed. The claim on unifi-core's group went with the plan, so nothing takes it by that now
-// and it runs on, but one the group's absence keeps down starts again.
+// and it runs on, but one the group's absence made fail starts again. Whether it failed is read first: a
+// read that fails leaves the drop-in, for the next try to find.
 func (h hostDropIn) remove(ctx context.Context) error {
-	err := os.Remove(h.path())
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		if !h.loaded(ctx) {
-			return nil
+	_, err := os.Stat(h.path())
+	present := !errors.Is(err, os.ErrNotExist)
+	if !present && !h.loaded(ctx) {
+		return nil
+	}
+	failed := false
+	if h.groupless() {
+		state, err := h.read(ctx, "ActiveState")
+		if err != nil {
+			return err
 		}
-	case err != nil:
-		return err
-	default:
+		failed = state == "failed"
+	}
+	if present {
+		if err := os.Remove(h.path()); err != nil {
+			return err
+		}
 		dir := filepath.Dir(h.path())
 		if entries, err := os.ReadDir(dir); err == nil && len(entries) == 0 {
 			if err := os.Remove(dir); err != nil {
@@ -129,14 +138,12 @@ func (h hostDropIn) remove(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
+	if _, err := h.run(ctx, "systemctl", "daemon-reload"); err != nil || !failed {
 		return err
 	}
-	if !h.groupless() || h.show(ctx, "ActiveState") == "active" {
-		return nil
-	}
 	h.run(ctx, "systemctl", "reset-failed", hostUnit) // Its failed starts may have spent systemd's limit.
-	return h.restartOS(ctx)
+	_, err = h.run(ctx, "systemctl", "start", "--no-block", hostUnit)
+	return err
 }
 
 // RemoveHostDropIn is uninstall's: the drop-in goes and systemd reloads. unifi-core keeps HostOSGroup
@@ -167,13 +174,19 @@ func (h hostDropIn) placed() bool {
 	return err == nil && bytes.Equal(have, hostDropInBody)
 }
 
-// show is one property of unifi-core.service as systemd holds it now.
-func (h hostDropIn) show(ctx context.Context, property string) string {
+// read is one property of unifi-core.service as systemd holds it now.
+func (h hostDropIn) read(ctx context.Context, property string) (string, error) {
 	out, err := h.run(ctx, "systemctl", "show", "-p", property, "--value", hostUnit)
+	return strings.TrimSpace(out), err
+}
+
+// show is read, "" when it fails.
+func (h hostDropIn) show(ctx context.Context, property string) string {
+	value, err := h.read(ctx, property)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(out)
+	return value
 }
 
 // loaded says systemd runs unifi-core.service in HostOSGroup: the drop-in was loaded. systemd names the
@@ -301,8 +314,8 @@ func (i hostInspection) osStatus(on bool) string {
 	return osActive
 }
 
-// watchHost reads at startup and on each nudge. Only an enabled exit needs
-// periodic inspection of unifi-core and the apps. Each read first takes
+// watchHost reads at startup and on each nudge. Only an enabled exit, or a drop-in that is still to go,
+// needs periodic inspection of unifi-core and the apps. Each read first takes
 // away a drop-in the exit as published doesn't take, whatever left it: a load whose undo failed too, or a
 // daemon that stopped mid-write. A read that fails hands nothing over, so the view keeps the last one.
 func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
@@ -314,7 +327,7 @@ func (a *App) watchHost(ctx context.Context, reads chan hostInspection) error {
 			replace(reads, seen)
 		}
 		var next <-chan time.Time
-		if err != nil || a.Snapshot().gatewayEnabled() {
+		if err != nil || a.Snapshot().gatewayEnabled() || a.dropIn.placed() {
 			next = time.After(hostInspectEvery)
 		}
 		select {
