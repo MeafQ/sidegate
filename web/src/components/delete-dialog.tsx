@@ -285,7 +285,7 @@ function RevertRow({ slot, write, dot, view, servers, onPress }: { slot: SlotVie
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · {t("delete.revertsIn", { left: left.shown })}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <BusyButton size="sm" variant="outline" className="min-w-0 max-[30rem]:w-full" aria-label={t("delete.keepCurrentOn", { exit: current, name: slot.name })} busy={write.pending} spinning={here} onClick={() => { onPress(); write.keep() }}>
+        <BusyButton size="sm" variant="outline" className="w-full min-w-0 min-[30rem]:w-auto min-[30rem]:max-w-44" aria-label={t("delete.keepCurrentOn", { exit: current, name: slot.name })} busy={write.pending} spinning={here} onClick={() => { onPress(); write.keep() }}>
           <span className="block truncate">{t("delete.keepCurrent", { exit: current })}</span>
         </BusyButton>
       </span>

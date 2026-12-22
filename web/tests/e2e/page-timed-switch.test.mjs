@@ -2,6 +2,7 @@
 // returns to as a use a delete has to free.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { MAX_NAME_LENGTH } from "../../src/lib/schema.ts"
 import { groupView, library, manualList, routeOf, rule, slotView } from "./fake-daemon.mjs"
 import { chooseConnection, daemon, newSlot, open, opened, requests, servePage, shownWords, tile, until } from "./page-harness.mjs"
 
@@ -346,6 +347,34 @@ describe("the Exit a timed switch returns to, in a delete", () => {
       await close()
     }
   })
+
+  for (const width of [480, 639]) {
+    test(`in Russian at ${width}px a Keep whose Exit's name is as long as a name goes is no wider than an Exit's menu, and leaves the connection's name its room`, async () => {
+      seed()
+      const long = "Потоковое видео и всё остальное для дома и дачи".padEnd(MAX_NAME_LENGTH, "и")
+      daemon.set({ groups: new Map([...["home", "uk", "all-aurora"].map((id) => [id, daemon.group(id)]), ["us", picked("us", long, ["l-fra"])]]) })
+      timed(US, HOME)
+      const { page, close } = await open("groups/home", { width, height: 830, touch: true, locale: "ru-RU" })
+      try {
+        await page.getByRole("button", { name: /^Удалить Home/ }).click()
+        const dialog = page.getByRole("alertdialog")
+        const keep = dialog.getByRole("button", { name: `Оставить «${long}» на EU` })
+        await keep.waitFor()
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)))
+        const fit = await keep.evaluate((el) => {
+          const row = el.closest("li")
+          const [box, frame, name] = [el, el.closest("[role=alertdialog]"), row.querySelector("[title] > span:last-child")].map((x) => x.getBoundingClientRect())
+          return {
+            menu: box.width <= 11 * parseFloat(getComputedStyle(document.documentElement).fontSize), inside: box.right <= frame.right, beside: name.right <= box.left,
+            lines: Math.round(name.height / parseFloat(getComputedStyle(row).lineHeight)), cut: getComputedStyle(el.querySelector(".truncate")).textOverflow, spills: row.scrollWidth > row.clientWidth,
+          }
+        })
+        assert.deepEqual(fit, { menu: true, inside: true, beside: true, lines: 1, cut: "ellipsis", spills: false })
+      } finally {
+        await close()
+      }
+    })
+  }
 
   test("a route a slot returns to says so in its facts, and its delete's row keeps the slot where it is", async () => {
     seed()
