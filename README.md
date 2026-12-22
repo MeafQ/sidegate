@@ -149,7 +149,7 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Limitations
 
-- **IPv6.** LAN listeners, **Allowed clients**, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through **Proxy** exits). **VPN Clients** and **Networks** with **Allowed clients** leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** reject global IPv6 so clients fall back to IPv4.
+- **IPv6.** LAN listeners, **Allowed clients**, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through server exits). **VPN Clients** and **Networks** with **Allowed clients** leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** reject global IPv6 so clients fall back to IPv4.
 - **QUIC & ping.** **VPN Clients** drop `UDP/443` and ICMP; **Networks** reject `UDP/443` on matched destinations (browsers fall back to TCP) and FakeIP domains cannot be pinged. Unmatched **Direct** traffic on a Network keeps native IPv6, QUIC, and ping; **UniFi OS**, **Proxy** (SOCKS5 UDP), and **Port forward** allow `UDP/443`.
 - **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
 
