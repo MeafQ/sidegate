@@ -505,3 +505,69 @@ func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 		}
 	}
 }
+
+// A guard left behind goes on refusing what its Network sends, so a delete isn't reported, nor an uninstall
+// done, until the guard reads back gone. One that can't be read may still stand.
+func TestADeleteAndAnUninstallWaitForTheGuardToGo(t *testing.T) {
+	r := newPassRig(t, false)
+	beside := r.besideNetwork(1)
+	left := wanGuardRule("br20", "all") + "\n"
+	remove := func(name string) {
+		if err := os.RemoveAll(filepath.Join(r.dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var network domain.Slot
+	for _, target := range beside.slots {
+		if target.Slot.Allocation.IsSmartDNS() {
+			network = target.Slot
+		}
+	}
+	clear(r.w.dns.bound)
+	for _, c := range []struct {
+		name   string
+		rules  [2]string
+		unread string // The file whose read fails.
+		says   string
+	}{
+		{"IPv4's rule left", [2]string{left, ""}, "", ""},
+		{"IPv6's rule left", [2]string{"", left}, "", ""},
+		{"IPv6's rules unread", [2]string{}, "rules6", "reading the IPv6 WAN guard: "},
+		{"IPv4's table unread", [2]string{}, "guard", "reading the IPv4 WAN guard: "},
+		{"IPv6's table unread", [2]string{}, "guard6", "reading the IPv6 WAN guard: "},
+		{"the guard gone", [2]string{}, "", ""},
+	} {
+		gone := c.rules == [2]string{} && c.unread == ""
+		for _, way := range []struct {
+			name  string
+			slots []SlotTarget
+		}{{"delete", []SlotTarget{workerTarget(workerSlot("slot1", 1), domain.Serving(testRef("srv")), Passage{})}}, {"uninstall", nil}} {
+			t.Run(c.name+"/"+way.name, func(t *testing.T) {
+				plan, err := NewPlan(2, way.slots, r.servers, []domain.Slot{network})
+				if err != nil {
+					t.Fatal(err)
+				}
+				spec := r.w.kernel.render(plan.kernel(func(SlotTarget) bool { return false }, len(way.slots) > 0))
+				for _, tool := range []string{"iptables", "ip6tables"} {
+					r.write("kernel/"+tool, saveOf(spec, tool))
+				}
+				r.write("kernel/rules", strings.Join(spec.rules, "\n")+"\n"+c.rules[0])
+				r.write("kernel/rules6", c.rules[1])
+				r.write("kernel/guard", "")
+				r.write("kernel/guard6", "")
+				if c.unread != "" {
+					remove("kernel/" + c.unread)
+				}
+				remove("sys/" + wanSink)
+				r.w.kernel.wanGuardGone = false
+				report, err := r.w.pass(t.Context(), &plan)
+				if slices.Contains(report.Deleted, network.ID) != gone {
+					t.Errorf("the delete is reported as %v, error %v", report.Deleted, err)
+				}
+				if c.says != "" && (err == nil || !strings.Contains(err.Error(), c.says)) {
+					t.Errorf("error %v, want %q", err, c.says)
+				}
+			})
+		}
+	}
+}

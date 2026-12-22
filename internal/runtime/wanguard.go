@@ -78,6 +78,15 @@ func (g wanGuard) refuses(rule string) bool {
 	return g.err == nil && !g.foreign && (slices.Contains(g.routes, sinkRoute) || slices.Contains(g.routes, fallbackRoute)) && slices.Contains(g.rules, rule)
 }
 
+// mayHold says the guard may still refuse a's clients: it has a rule for them, or couldn't be read.
+func (g wanGuard) mayHold(a domain.Allocation) bool {
+	return g.err != nil || slices.ContainsFunc(a.Ingress.BridgeList(), func(bridge string) bool {
+		return slices.ContainsFunc(smartSources(a.Ingress), func(src netip.Prefix) bool {
+			return slices.Contains(g.rules, wanGuardRule(bridge, routePrefix(src)))
+		})
+	})
+}
+
 // strayPings are guardPings' lines in have that no guard will answer: want has none for them, or the one
 // there doesn't refuse. Past them a ping leaves by the WAN.
 func strayPings(want kernelSpec, have kernelObs) (stray []string, leaving bool) {
@@ -171,12 +180,13 @@ var (
 )
 
 // readWANGuard reads the guard, whose IPv4 rules are in what `ip rule show` said. Once it is known to be
-// gone, it isn't looked for again until one is wanted, and only then is a failed read a fault.
+// gone, it isn't looked for again until one is wanted. Until then a failed read is a fault even with none
+// wanted, since a guard left behind goes on refusing. Someone else's route is one only beside a guard.
 func (k *kernel) readWANGuard(ctx context.Context, want kernelSpec, rules4 []byte, obs *kernelObs) {
 	rules, err := readWANGuardRules(rules4)
 	obs.wan = [2]wanGuard{{rules: rules, err: err}}
 	wanted := !want.wan[0].empty() || !want.wan[1].empty()
-	if k.wanGuardGone && !wanted && len(rules) == 0 {
+	if k.wanGuardGone && !wanted && err == nil && len(rules) == 0 {
 		return
 	}
 	obs.wan[0].sink = linkOwned(wanSink)
@@ -198,11 +208,10 @@ func (k *kernel) readWANGuard(ctx context.Context, want kernelSpec, rules4 []byt
 			g.foreign = len(foreign) > 0
 		}
 		k.wanGuardGone = k.wanGuardGone && g.err == nil && g.empty()
-		if wanted {
-			obs.wanErr = errors.Join(obs.wanErr, g.err)
-			if g.foreign {
-				obs.wanErr = errors.Join(obs.wanErr, fmt.Errorf("foreign route %q in table %d", foreign[0], wanGuardTable))
-			}
+		if g.err != nil {
+			obs.wanErr = errors.Join(obs.wanErr, fmt.Errorf("reading the IPv%d WAN guard: %w", 4+2*i, g.err))
+		} else if wanted && g.foreign {
+			obs.wanErr = errors.Join(obs.wanErr, fmt.Errorf("foreign route %q in table %d", foreign[0], wanGuardTable))
 		}
 	}
 }

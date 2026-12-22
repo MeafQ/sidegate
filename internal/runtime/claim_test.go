@@ -80,7 +80,7 @@ func newCoreRig(t *testing.T) *coreRig {
 	r.write("bin/wg", "#!/bin/sh\ncase \"$2\" in\n"+dumps.String()+"esac\n")
 	r.write("bin/iptables-save", "#!/bin/sh\ncat "+k+"/iptables\n")
 	r.write("bin/ip6tables-save", "#!/bin/sh\ncat "+k+"/ip6tables\n")
-	r.write("bin/ip", "#!/bin/sh\ncase \"$*\" in\n'-N rule show') cat "+k+"/rules ;;\n'-N route show table 100') cat "+k+"/routes ;;\n*) echo \"unexpected: ip $*\" >&2; exit 1 ;;\nesac\n")
+	r.write("bin/ip", "#!/bin/sh\ncase \"$*\" in\n'-N rule show') cat "+k+"/rules ;;\n'-N route show table 100') cat "+k+"/routes ;;\n'-6 -N rule show' | *'route show table 8585') ;;\n*) echo \"unexpected: ip $*\" >&2; exit 1 ;;\nesac\n")
 	fails := r.path("unit-fails")
 	r.write("bin/systemctl", "#!/bin/sh\n[ \"$1\" = show ] || exit 0\nn=$(cat "+fails+" 2>/dev/null)\n"+
 		"if [ \"${n:-0}\" -gt 0 ]; then echo $((n - 1)) >"+fails+"; echo unit unread >&2; exit 1; fi\ncat "+r.path("unit")+"\n")

@@ -1051,6 +1051,7 @@ References: 9
 Number of entries: 1" ;;
 	"systemctl show "*) echo "ActiveState=inactive" ;;
 	"iptables-restore "*) cat >>"$DNS_LOG"; exit 1 ;;
+	"ip -6 -N rule show" | *"route show table 8585") ;;
 	*) exit 2 ;;
 	esac`)
 }

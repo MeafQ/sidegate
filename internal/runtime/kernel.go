@@ -262,7 +262,7 @@ type kernelObs struct {
 	routes        []string           // Ours only.
 	foreignRoutes []string           // Anyone else's in table localTable.
 	wan           [2]wanGuard
-	wanErr        error // Why what the WAN guard holds isn't known, when one is wanted.
+	wanErr        error // Why what the WAN guard holds isn't known.
 	allRPFilter   string
 	// hostRead says hostUp was read: whether hostRule, the host's gate, is in place. It is read with the
 	// links' flags, before any tool.
