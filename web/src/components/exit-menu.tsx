@@ -1,4 +1,4 @@
-import { useMemo, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode } from "react"
+import { useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as KeyEvent, type ReactNode } from "react"
 import { Link } from "react-router"
 import { BanIcon, GlobeIcon, InfoIcon, Undo2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -51,18 +51,18 @@ function Head({ title }: { title: ReactNode }) {
   )
 }
 
-/** The one option card a mouse's rest opened, or none: a key, a press or the menu's closing shuts it. */
+/** The one option card a rest opened, or none: a key, a press or the menu's closing shuts it. */
 type Opened = string | null
 
 /** Which of the menu's cards is open, held by the menu so one is open at a time, and the picker's highlight, which Show all moves.
- * `held` gives a card its state. */
-function optionCards(setHighlighted: (row: string) => void, opened: Opened, setOpened: (o: Opened | ((was: Opened) => Opened)) => void, close: () => void) {
+ * `held` gives a card its state. `keyed` is the row the keys moved the highlight to, whose card they open, or null once the mouse has it. */
+function optionCards(keyed: string | null, setHighlighted: (row: string) => void, opened: Opened, setOpened: (o: Opened | ((was: Opened) => Opened)) => void, close: () => void) {
   const held = (card: string): OptionHeld => ({
     open: opened === card,
     onOpenChange: (on) => setOpened((o) => (on ? card : o === card ? null : o)),
     onEscape: close,
   })
-  return { setHighlighted, held }
+  return { keyed, setHighlighted, held }
 }
 type OptionCards = ReturnType<typeof optionCards>
 
@@ -243,10 +243,10 @@ const MOST_SERVERS = 80
 /** The most rules a route's hover card lists inside the Exit menu. */
 const MOST_ROUTE_PREVIEW = 6
 
-/** A route option in the Exit menu, showing its rule count and fallback exit, with its rules breakdown on hover or highlight. */
-function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, hover, onPick }: {
+/** A route option in the Exit menu, showing its rule count and fallback exit, with its rules breakdown on hover or the keys' highlight. */
+function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, hover, highlighted, onPick }: {
   route: RouteView; chosen: boolean; trouble: Trouble | null; groups: GroupView[]; sources: SourceView[]; servers: Map<ServerView["id"], ServerView>; lists: readonly MatchSourceView[]
-  hover: OptionHeld; onPick: () => void
+  hover: OptionHeld; highlighted: boolean; onPick: () => void
 }) {
   const defaultWords = exitWords(route.default, groups, sources, servers)
   const summary = route.rules.length > 0 ? t("exit.rulesElse", { rules: counted(route.rules.length, "rule"), def: defaultWords }) : defaultWords
@@ -263,7 +263,7 @@ function RouteOption({ route, chosen, trouble, groups, sources, servers, lists, 
       lead={<EntityMark kind="route" tone={trouble?.tone ?? null} surface="popover" />}
       aside={(
         /* Give the route's trouble and summary room to read whole when the route name is short, while still reserving room for long route names. */
-        <OptionFact lines={lines} side="right" {...hover} className="-my-1.5 flex max-w-[72%] min-w-0 items-center py-1.5">
+        <OptionFact lines={lines} side="right" {...hover} highlighted={highlighted} className="-my-1.5 flex max-w-[72%] min-w-0 items-center py-1.5">
           {/* Its trouble in words before the rest; the leading Split icon already carries the corner status dot. */}
           <Quiet className="min-w-0 truncate tabular-nums">{trouble && <><Toned tone={trouble.tone}>{trouble.words}</Toned> · </>}{summary}</Quiet>
         </OptionFact>
@@ -279,7 +279,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
   routes: readonly RouteView[]; lists: readonly MatchSourceView[]; slots: readonly SlotView[]; allowRoute: boolean; serverOnly: boolean
   pick: (exit: Exit) => void; close: () => void; search: string; cards: OptionCards; exits: Pick<ReturnType<typeof useStandings>, "rows" | "standings">; now: number
 }) {
-  const { held, setHighlighted } = cards
+  const { keyed, held, setHighlighted } = cards
   const [showAll, setShowAll] = useState(false)
   const listed = useMemo(() => exitServers(servers.values()), [servers])
   const multi = useMemo(() => multiHomes(listed), [listed])
@@ -304,7 +304,7 @@ function ExitOptions({ value, exclude, pick, close, groups, servers, sources, bu
       {splitRows.map((sr) => (
         <RouteOption key={sr.id} route={sr} chosen={value?.kind === "route" && value.route === sr.id}
           trouble={worstTrouble(routeTroubles(sr, { slots, builtIns, groups, sources, lists }))} groups={groups} sources={sources} servers={servers} lists={lists}
-          hover={held(`route:${sr.id}`)} onPick={() => pick({ kind: "route", route: sr.id })} />
+          hover={held(`route:${sr.id}`)} highlighted={keyed === `route:${sr.id}`} onPick={() => pick({ kind: "route", route: sr.id })} />
       ))}
     </CommandGroup>
   )
@@ -530,10 +530,13 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
   menu: ExitMenuProps; exits: ReturnType<typeof useStandings>; opened: Opened; setOpened: (o: Opened | ((was: Opened) => Opened)) => void; hold: Hold; setHold: (hold: Hold) => void; words: (exit: Exit) => string
 }) {
   const { value, groups, servers, sources, builtIns, routes = [], lists = [], slots = [], allowRoute = false, serverOnly = false, list, exclude } = props
-  const { search, setHighlighted, setOpen } = usePicker()
+  const { search, highlighted, setHighlighted, setOpen } = usePicker()
   const failed = failureOf(list)
   const close = () => setOpen(false)
-  const cards = optionCards(setHighlighted, opened, setOpened, close)
+  /* Whether the last to move in the menu was a key, and so moved its highlight. The row the menu opens on is neither's. */
+  const keys = useRef(false)
+  const [byKeys, setByKeys] = useState(false)
+  const cards = optionCards(byKeys ? highlighted : null, setHighlighted, opened, setOpened, close)
   const now = useNow()
   const timed = props.allowRoute ? props.timed : undefined
   /* Where a timed pick goes back to: the Exit a switch that holds returns to, or the one the slot is on. */
@@ -555,7 +558,8 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
     else if (exit.kind !== "route") props.onChange(exit)
   }
   return (
-    <PickerList label={t("exit.exits")} onKeyDown={() => setOpened(null)} onPointerDown={() => setOpened(null)}
+    <PickerList label={t("exit.exits")} onKeyDown={() => { keys.current = true; setOpened(null) }} onPointerDown={() => setOpened(null)} onPointerMoveCapture={() => { keys.current = false }}
+      onHighlight={(row) => { setHighlighted(row); setByKeys(keys.current) }}
       header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
       failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */

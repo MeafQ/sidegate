@@ -727,7 +727,7 @@ describe("the Exit menu", () => {
     })
   }
 
-  test("17. the arrow keys open no option's card: ArrowDown four times, Up and End leave none open, and Enter picks the highlighted row", async () => {
+  test("17. the arrow keys open no server's card: ArrowDown four times, Up and End leave none open, and Enter picks the highlighted row", async () => {
     daemon.set(onAmsterdam())
     const { page, close } = await open("")
     try {
@@ -745,7 +745,7 @@ describe("the Exit menu", () => {
         await page.waitForTimeout(120)
       }
       await page.waitForTimeout(500)
-      assert.equal(await cards().count(), 0, "no option's card opens for the keys")
+      assert.equal(await cards().count(), 0, "no server's card opens for the keys")
       const named = (await highlightOf(menu)).drawn[0]
       assert.ok(named && named !== "server:l-ams", `a row other than the current one is highlighted: ${named}`)
       await page.keyboard.press("Enter")
@@ -814,6 +814,52 @@ describe("the Exit menu", () => {
     ...onAmsterdam(),
     ...library([manualList("us", "US streaming", "video.example\n")], [routeOf("home", "Home", { kind: "direct" }, [rule("r1", { kind: "block" }, { refs: [{ source: "us", slice: "" }] })])]),
   })
+  for (const engine of ENGINES) test(`17. a route's rules open beside it once the keys rest on it, in ${engine}, and not as the menu opens on it, under the next key or for the mouse on its name`, async () => {
+    daemon.set({ ...withHome(), slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "route", route: "home" } })]]) })
+    const { page, close } = await open("", { engine })
+    try {
+      const trigger = page.getByRole("combobox", { name: "Exit of EU" })
+      await trigger.click()
+      const menu = page.getByRole("dialog")
+      const cards = page.locator("[data-radix-popper-content-wrapper]").filter({ hasNot: page.locator("[cmdk-list]") })
+      const lit = (value) => until(async () => (await highlightOf(menu)).drawn[0] === value, `the highlight on ${value}`)
+      const pointAt = async (value) => {
+        const box = await menu.locator(`[data-value="${value}"]`).boundingBox()
+        await page.mouse.move(box.x + 60, box.y + 8)
+        await page.mouse.move(box.x + 64, box.y + 9)
+        await lit(value)
+      }
+      await lit("route:home")
+      await page.waitForTimeout(600)
+      assert.equal(await cards.count(), 0, "the menu opens with nothing over it")
+      await page.keyboard.press("ArrowUp")
+      await lit("block")
+      await page.keyboard.press("ArrowDown")
+      await until(async () => (await cards.count()) === 1, "its rules, the keys at rest")
+      assert.equal(await cards.innerText(), "US streaming → Block\nEverything else → Direct")
+      const [list, shown] = [await menu.locator("[cmdk-list]").boundingBox(), await cards.boundingBox()]
+      assert.ok(shown.x >= list.x + list.width - 16 || shown.x + shown.width <= list.x + 16, "beside the list, not over it")
+      await page.keyboard.press("ArrowDown")
+      await until(async () => (await cards.count()) === 0, "gone with the highlight")
+      await page.keyboard.press("ArrowUp")
+      await until(async () => (await cards.count()) === 1, "and back with it")
+      await pointAt("direct")
+      await until(async () => (await cards.count()) === 0, "gone as the mouse takes another row")
+      await pointAt("route:home")
+      await page.waitForTimeout(600)
+      assert.equal(await cards.count(), 0, "the mouse on its name opens none")
+      await page.keyboard.press("ArrowUp")
+      await page.keyboard.press("ArrowDown")
+      await until(async () => (await cards.count()) === 1, "the keys again")
+      await page.keyboard.press("Escape")
+      await menu.waitFor({ state: "hidden" })
+      await until(async () => (await cards.count()) === 0, "one Esc closes both")
+      assert.equal(slotWrites().length, 0, "no slot write")
+    } finally {
+      await close()
+    }
+  })
+
   for (const [what, value, exit, shown, face] of [
     ["a server's Ping and Stability", "server:l-par", { kind: "server", server: "l-par" }, "Paris", (row) => row.locator("[data-slot=bars]")],
     ["a route's summary", "route:home", { kind: "route", route: "home" }, "Home", (row) => row.getByText("1 rule · else Direct")],

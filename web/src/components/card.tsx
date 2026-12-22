@@ -8,7 +8,7 @@
  * beside its trigger on a phone too. Cards keep at least 16px clear at the edges of the screen.
  * Worst-case fit: a card is 20rem wide at most and the screen less 2rem, its words wrapping anywhere; a fact's, a link's and an
  * action card's hit area is 44px tall under a finger (`tap`). */
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from "react"
 import { ExternalLinkIcon } from "lucide-react"
 import { Popover as P, Slot } from "radix-ui"
 import { useAnchor } from "@/components/ui/floating"
@@ -19,8 +19,8 @@ import { cn } from "@/lib/utils"
 /** How a card opens. A fact that does nothing else opens on hover, keyboard focus, click and tap, and clicking/tapping it again,
  * clicking elsewhere or Esc closes it. A button keeps its click, tap and mobile long-press for its own action/OS menu, opening its
  * card on hover or keyboard focus and closing it as soon as the button is pressed. A fact in a list's option, which takes no focus,
- * opens on a mouse's rest alone: a press or tap on it picks the option and closes its card, held by its list so one option's card
- * is open at a time. */
+ * opens on a mouse's rest, or on the highlight's where its list asks (`OptionFact`): a press or tap on it picks the option and closes
+ * its card, held by its list so one option's card is open at a time. */
 type Opens = "fact" | "button" | "option"
 
 /** One line of a card: its words, and how it is drawn when that is more than its words, as a legend's marks are. A line with a
@@ -374,10 +374,21 @@ export function Tip({ lines, held, side, align, level, children }: {
  * with none open, since the card is the top layer and takes the key. */
 export type OptionHeld = Held & { onEscape: () => void }
 
-/** A fact in a list's option, whose press or tap picks the option and whose card a mouse's rest alone opens. The list holds
- * whether its card is open, so only one option's card is open at a time. */
-export function OptionFact({ lines, className, side, children, onEscape, ...held }: { lines: Lines; className?: string; side?: Side; children: ReactNode } & OptionHeld) {
+/** A fact in a list's option, whose press or tap picks the option and whose card a mouse's rest opens, and the keys' while the list
+ * says their highlight is on it (`highlighted`). The list holds whether its card is open, so only one option's card is open at a
+ * time. */
+export function OptionFact({ lines, className, side, highlighted = false, children, onEscape, ...held }: { lines: Lines; className?: string; side?: Side; highlighted?: boolean; children: ReactNode } & OptionHeld) {
   const { open, onOpenChange, trigger, triggerProps, contentProps } = useCard("option", held)
+  const show = useEffectEvent((on: boolean) => { if (on !== open) onOpenChange(on) })
+  /* After a rest as long as the mouse's: a held arrow passes by, and the scroll that brings the option into view closes no card. */
+  useEffect(() => {
+    if (!highlighted) return
+    const rest = setTimeout(() => show(true), HOVER_OPEN_MS)
+    return () => {
+      clearTimeout(rest)
+      show(false)
+    }
+  }, [highlighted])
   return (
     <>
       <span {...triggerProps} className={className}>{children}</span>
