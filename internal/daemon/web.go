@@ -237,6 +237,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.handle(http.MethodPost, "api/activity/recording/start", w.unkeyed(http.StatusOK, w.startRecording))
 	api.handle(http.MethodPost, "api/activity/recording/stop", w.unkeyed(http.StatusOK, w.stopRecording))
 	api.handle(http.MethodPost, "api/activity/recording/clear", w.unkeyed(http.StatusOK, w.clearRecording))
+	api.handle(http.MethodPost, "api/activity/recording/end", w.unkeyed(http.StatusOK, w.endRecording))
 	api.read("api/resources", func(*http.Request) (any, *Answer) { return a.resources.read(), nil })
 	api.handle(http.MethodGet, "api/events", http.HandlerFunc(w.events))
 	api.write(http.MethodPut, "api/settings", parsePutSettings)

@@ -6,6 +6,8 @@ export interface ApiRequest {
   headers: Record<string, string>
   body?: string
   signal?: AbortSignal
+  /** Sent to its end though the page closes. */
+  keepalive?: boolean
 }
 
 /** Callbacks run only after `events` returns and never after `close`.
@@ -27,7 +29,7 @@ export interface ApiTransport {
 }
 
 export const browserTransport: ApiTransport = {
-  fetch: (url, { method, headers, body, signal }) => fetch(url, { method, headers, body, credentials: "same-origin", signal }),
+  fetch: (url, req) => fetch(url, { ...req, credentials: "same-origin" }),
   probeHost(hostname, signal) {
     fetch(`https://${hostname}/`, { mode: "no-cors", cache: "no-store", signal }).catch(() => {})
   },

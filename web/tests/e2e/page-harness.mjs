@@ -44,7 +44,15 @@ export async function open(path, { width = 1440, height = 900, theme = "dark", t
   page.setDefaultTimeout(10_000)
   if (noCheck) await page.route("**/api/update/check", (route) => route.abort())
   await page.goto(daemon.url + path)
-  return { page, context, close: () => context.close() }
+  return { page, context, close: () => leave(page).finally(() => context.close()) }
+}
+
+/** Leaves the app. A page that holds a recording lets go of it on the way out, which the next check must not hear as its own. */
+async function leave(page) {
+  const held = daemon.recording()
+  if (held === null || held.elsewhere || page.isClosed()) return
+  await page.goto("about:blank")
+  await until(() => daemon.recording() !== held, "the closing page's recording released")
 }
 
 export async function until(check, message, timeout = 10_000) {

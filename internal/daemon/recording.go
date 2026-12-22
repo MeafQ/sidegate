@@ -370,6 +370,26 @@ func (w *web) changeRecording(req *http.Request, body []byte, clear bool) (any, 
 	return r.view(s.snapshot()), nil
 }
 
+// endRecording wipes the owner's session, running or frozen. It is one request
+// and takes no generation, since a page on its way out hears no answer.
+func (w *web) endRecording(req *http.Request, _ []byte) (any, *Answer) {
+	owner, ok := recordOwner(req)
+	if !ok {
+		return nil, malformed()
+	}
+	r := &w.app.recordings
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.advance(time.Now().UTC())
+	if s := r.session; s != nil {
+		if !s.owns(owner) {
+			return nil, recordingBusy()
+		}
+		r.wipe()
+	}
+	return r.view(emptyRecording("idle")), nil
+}
+
 // The monitor runs only while a session exists. Its wakeup channel carries
 // no data, so a frozen session can release the queue and all meter identities.
 func (r *trafficRecorder) monitor(done, ready <-chan struct{}) {

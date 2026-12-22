@@ -1011,6 +1011,63 @@ test("Recording troubles are told honestly: lost events, a core restart and the 
     daemon.recordTrouble({ capped: true })
     await poll(page)
     await page.getByText("Recording stopped at the limit of 4,096 rows.").waitFor()
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    daemon.recordHit({ slot: "appletv", destination: "203.0.113.8:443" })
+    daemon.recording().expiresAt = new Date(0).toISOString()
+    await poll(page)
+    await page.getByText("Recording stopped at the limit of 10 minutes.", { exact: true }).waitFor()
+    await row(page, "203.0.113.8:443").waitFor()
+    await until(async () => /^1 destination · Stopped at /.test(await meta(page).innerText()), "a recording at its limit is stopped, its rows kept")
+  } finally { await close() }
+})
+
+test("A recording the gateway lost keeps its rows as a stopped one and says so, and a Record refused while another tab records takes none away", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { clock: true })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    for (let i = 1; i <= 40; i++) daemon.recordHit({ slot: "appletv", destination: `203.0.113.${i}:443` })
+    await poll(page)
+    await until(async () => (await rows(page).count()) === 40, "forty rows")
+    /* As after a restart, or a sleep longer than the daemon waits for the tab's reads: it has no recording of this tab's. */
+    daemon.recordElsewhere(false)
+    await poll(page)
+    await page.getByText("Recording was interrupted, so later connections are missing.", { exact: true }).waitFor()
+    assert.equal(await rows(page).count(), 40, "every row stays")
+    assert.match(await meta(page).innerText(), /^40 destinations · Stopped at \d/)
+    const before = reads().length
+    await page.clock.fastForward(20_000)
+    await page.waitForTimeout(200)
+    assert.equal(reads().length, before, "stopped, it reads no more")
+
+    daemon.recordElsewhere()
+    await button(page, "Record").click()
+    await toast(page, "another tab").waitFor()
+    assert.equal(await rows(page).count(), 40, "the refused Record leaves them")
+    assert.match(await meta(page).innerText(), /Stopped at/)
+
+    daemon.recordElsewhere(false)
+    await button(page, "Clear").click()
+    await line(page).getByText("Press Record to capture new connections.", { exact: true }).waitFor()
+    assert.equal(await page.getByText(/Recording was interrupted/).count(), 0, "cleared, nothing is left to say")
+    assert.equal(await page.locator("[data-sonner-toast]").filter({ hasText: "Clear" }).count(), 0, "a Clear of what the gateway no longer has fails at nothing")
+  } finally { await close() }
+})
+
+for (const engine of ENGINES) test(`A page reloaded while it records lets go of the recording, so Record works again at once (${engine})`, async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { engine })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    await page.reload()
+    await line(page).getByText("Press Record to capture new connections.", { exact: true }).waitFor()
+    await until(async () => (await meta(page).innerText()) === "0 destinations", "no other tab's recording in the way")
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    assert.equal(presses("start").every((r) => r.status === 200), true)
   } finally { await close() }
 })
 

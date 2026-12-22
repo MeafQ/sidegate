@@ -45,6 +45,9 @@ export interface Api {
   stopRecording(token: string, generation: string): Promise<RecordingView>
   /** Empties a running `generation` into a new one, or erases a stopped one. Sent once. */
   clearRecording(token: string, generation: string): Promise<RecordingView>
+  /** Ends and erases this tab's recording as the page closes, so any tab can record at once. Nobody is left to hear how it went: a
+   * recording that never hears of this ends within a minute. */
+  endRecording(token: string): void
   /** Closes the live sessions on `slotId`, all of them, or one LAN device's by `clientIP`. Sent once and never again by itself: a
    * second press can close a client that reconnected since. Takes no recording token and leaves a recording running. */
   closeSlotFlows(slotId: SlotId, clientIP?: string): Promise<CloseFlowsView>
@@ -181,20 +184,18 @@ function liveApi(): Api & {
   /** The session's CSRF token, fetched once, failed at READ_TIMEOUT_MS as any read, so a held one never outlives the
    * write that waits on it. A failed fetch is forgotten, so the next write asks again; a held one is forgotten by `session` alone. */
   let csrf: Promise<string> | null = null
+  /** The last token `csrf` gave, for a request that can't wait for it. */
+  let given: string | null = null
   /** The latest of UniFi's tokens the page has seen. Each mutation sends it, or none until one is seen. */
   let unifi: string | null = null
   function token(): Promise<string> {
     const pending = csrf ?? read(Session, "api/session").then((s) => s.csrf)
     csrf = pending
-    pending.catch(() => { if (csrf === pending) csrf = null })
+    pending.then((daemon) => { given = daemon }, () => { if (csrf === pending) csrf = null })
     return pending
   }
 
-  /** The daemon's token is awaited first: fetching it can bring UniFi's. */
-  async function tokens(): Promise<Record<string, string>> {
-    const daemon = await token()
-    return unifi === null ? { [CSRF_HEADER]: daemon } : { [CSRF_HEADER]: daemon, "X-Csrf-Token": unifi }
-  }
+  const signed = (daemon: string): Record<string, string> => (unifi === null ? { [CSRF_HEADER]: daemon } : { [CSRF_HEADER]: daemon, "X-Csrf-Token": unifi })
   const heard = (res: Response) => { unifi = unifiToken(res) ?? unifi }
   const forToken = (error: ApiError) => error.kind === "csrf" || (error.kind === "login" && error.status === 403)
 
@@ -225,7 +226,8 @@ function liveApi(): Api & {
   async function request({ method = "GET", path, body, headers: own, signal }: Request): Promise<Response> {
     const headers: Record<string, string> = { ...own, Accept: "application/json" }
     if (body !== undefined) headers["Content-Type"] = "application/json"
-    const auth = method === "GET" ? {} : await tokens()
+    /* The daemon's token is awaited first: fetching it can bring UniFi's. */
+    const auth = method === "GET" ? {} : signed(await token())
     const res = await call(method, path, { ...headers, ...auth }, body, signal)
     if (res.ok) return res
     throw await failure(res)
@@ -318,6 +320,10 @@ function liveApi(): Api & {
     startRecording: (token, slot) => recorderWrite(token, "api/activity/recording/start", { slot }),
     stopRecording: (token, generation) => recorderWrite(token, "api/activity/recording/stop", { generation }),
     clearRecording: (token, generation) => recorderWrite(token, "api/activity/recording/clear", { generation }),
+    endRecording: (token) => {
+      /* Sent before this returns, as WebKit sends nothing a closing tab gets to later. */
+      if (given !== null) transport().fetch(BASE + "api/activity/recording/end", { method: "POST", headers: { ...signed(given), ...recorder(token) }, keepalive: true }).catch(() => {})
+    },
     closeSlotFlows: (slotId, clientIP) => within(READ_TIMEOUT_MS, (signal) =>
       unkeyed(CloseFlowsView, `api/slots/${encodeURIComponent(slotId)}/close-flows`, clientIP === undefined ? {} : { clientIP }, signal)),
     startDnsProbe: (slotId, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(SmartDNSProbeStart, `api/slots/${encodeURIComponent(slotId)}/dns-probe`, {}, limited), signal),

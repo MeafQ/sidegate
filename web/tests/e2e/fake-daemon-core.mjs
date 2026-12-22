@@ -915,7 +915,7 @@ const fetchRefusal = (code, missing = []) => {
 }
 
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
-const UNKEYED = ["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"]
+const UNKEYED = ["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear", "api/activity/recording/end"]
 /** A slot's Close active sessions, unkeyed as well: its id in the path. */
 const CLOSE_FLOWS = /^api\/slots\/([^/]+)\/close-flows$/
 /** A check of Network routing's, unkeyed, and what it saw. */
@@ -1994,6 +1994,14 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         Object.assign(session, { generation: newGeneration(), rows: new Map(), dropped: 0 })
       }
       return json(200, recordingSnapshot(session))
+    }
+    if (rel === "api/activity/recording/end" && req.method === "POST") {
+      const owner = recordOwner(req)
+      if (!owner) return fail(MALFORMED)
+      advanceRecording(clockNow())
+      if (s.recorder.session && s.recorder.session.owner !== owner) return fail(RECORDING_BUSY)
+      s.recorder.session = null
+      return json(200, emptyRecording("idle"))
     }
     /* As Go's closeFlows: the body's one optional clientIP, then UniFi OS's that takes none, then the slot. Closes the open flows
      * the sample counts and leaves a recording running. */
@@ -3095,7 +3103,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         s.sources.set(id, { ...current, name, revision: current.revision + 1 })
         emit("source", { source: id })
       },
-      /** The recorder as the fake holds it, or null: its owner token, state and rows. */
+      /** The recorder as the fake holds it, or null: its owner token, state and rows, and `elsewhere` for another tab's. */
       recording: () => s.recorder.session,
       /** Whether the gateway's kernel can close single TCP sockets, as every RecordingView says it. */
       setTcpDestroyAvailable: (on) => { s.tcpDestroyAvailable = on },
@@ -3115,7 +3123,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** Another tab starts its own recording, which this one only reads as busy, or with `null` it ends. */
       recordElsewhere: (on = true) => {
         s.recorder.session = null
-        if (on) openRecording("another-tab-secret-token", "", clockNow())
+        if (on) openRecording("another-tab-secret-token", "", clockNow()).elsewhere = true
       },
       /** The daemon's clock moves on by `ms`, and every timed switch that falls due by then returns. */
       elapse(ms) {

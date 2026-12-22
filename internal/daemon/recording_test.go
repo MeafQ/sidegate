@@ -172,7 +172,7 @@ func TestRecordingOwnership(t *testing.T) {
 			}
 		}
 		body := generationBody(v.Generation)
-		for action, payload := range map[string]string{"/start": "{}", "/clear": body, "/stop": body} {
+		for action, payload := range map[string]string{"/start": "{}", "/clear": body, "/stop": body, "/end": ""} {
 			f.request(action, ownerToken, payload, "", 403)
 			f.request(action, "", payload, "csrf", 400)
 			data := f.request(action, otherToken, payload, "csrf", 409)
@@ -197,6 +197,32 @@ func TestRecordingOwnership(t *testing.T) {
 		}
 		if v := f.view("/clear", body); !reflect.DeepEqual(v, emptyRecording("idle")) {
 			t.Fatal(v)
+		}
+	})
+}
+
+func TestRecordingEnd(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		idle := emptyRecording("idle")
+		if v := f.view("/end", ""); !reflect.DeepEqual(v, idle) || f.stops != 0 {
+			t.Fatal("nothing to end", v, f.stops)
+		}
+		for _, frozen := range []bool{false, true} {
+			gen := f.view("/start", "{}").Generation
+			f.emit(gateway.RecordingEvent{Slot: "vpn", Network: "tcp", Destination: "203.0.113.1:443"})
+			if frozen {
+				f.view("/stop", generationBody(gen))
+			}
+			f.stops = 0
+			if v := f.view("/end", ""); !reflect.DeepEqual(v, idle) || f.app.recordings.session != nil || f.q != nil {
+				t.Fatal("still there", v)
+			}
+			if want := map[bool]int{false: 1, true: 0}[frozen]; f.stops != want {
+				t.Fatalf("frozen %v: the core stopped %d times, want %d", frozen, f.stops, want)
+			}
+		}
+		if got := f.request("/start", otherToken, "{}", "csrf", 200); !strings.Contains(got, `"state":"recording"`) {
+			t.Fatal("another tab can't record at once", got)
 		}
 	})
 }

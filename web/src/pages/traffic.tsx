@@ -463,7 +463,9 @@ function Traffic({ view }: { view: View }) {
   const notes = recording && [
     state === "busy" && t("traffic.busyNote"),
     recording.capped && t("traffic.capped", { limit: count(recording.limit) }),
+    recording.expired && t("traffic.expired"),
     recording.interrupted && t("traffic.interrupted"),
+    recorder.lost && t("traffic.lost"),
     recording.dropped > 0 && t("traffic.dropped", { count: count(recording.dropped) }),
   ].filter((note): note is string => typeof note === "string")
 

@@ -1,8 +1,9 @@
 /* The tab's one Traffic recording, owned by this browser tab for its lifetime in JS memory only (never web storage): a random token
- * made once per tab, the reads that keep the recording alive while it runs (even while visiting another page in the app), and its
- * Record, Stop and Clear. Kept out of the query cache, so no resync or focus refetch can trade a stopped snapshot for the daemon's
- * later idle. */
+ * made once per tab, the reads that keep the recording alive while it runs (even while visiting another page in the app), its
+ * Record, Stop and Clear, and its release as the tab closes. Kept out of the query cache, so no resync or focus refetch can trade a
+ * stopped snapshot for the daemon's later idle. */
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { replaceEqualDeep } from "@tanstack/react-query"
 import { dismiss, say } from "@/components/toast"
 import { ApiError, api, signIn, type RecordingView } from "@/lib/api"
 import { t } from "@/lib/i18n"
@@ -32,11 +33,20 @@ const WHAT: Record<RecorderPress, () => string> = {
   clear: () => t("traffic.toast.clear"),
 }
 
-/** Whether `truth`, read after a press had no clear answer, shows the press landed. */
+/** Whether `truth`, read after a press had no clear answer, shows what the press was for: another recording runs after Record, none
+ * after Stop, and the one it cleared is gone. */
 function landed(press: RecorderPress, before: RecordingView | null, truth: RecordingView): boolean {
-  if (press === "start") return truth.state === "recording" && truth.generation !== before?.generation
-  if (press === "stop") return truth.state === "stopped" && truth.generation === before?.generation
-  return before?.state === "stopped" ? truth.state === "idle" : truth.state === "recording" && truth.generation !== before?.generation
+  const another = truth.generation !== before?.generation
+  if (press === "start") return truth.state === "recording" && another
+  return press === "stop" ? truth.state !== "recording" : another
+}
+
+/** `next`'s rows, each that says what it did in `was` as the same object, and all of them as the same list, so a read that brings
+ * nothing new draws nothing again. */
+function sameRows(was: RecordingView | null, next: RecordingView): RecordingView["items"] {
+  const before = new Map(was?.items.map((item) => [item.id, item]))
+  const items = next.items.map((item) => replaceEqualDeep(before.get(item.id), item))
+  return was?.items.length === items.length && items.every((item, i) => item === was.items[i]) ? was.items : items
 }
 
 /** A refusal in the recorder's own words where the daemon's reason has some, else a write's ending's. */
@@ -49,8 +59,10 @@ function refused(press: RecorderPress, error: unknown) {
 }
 
 export type Recorder = {
-  /** The last answer, null until Traffic's first read answers. */
+  /** The last answer, null until Traffic's first read answers. A recording the daemon lost reads as stopped, with the rows it last sent. */
   readonly view: RecordingView | null
+  /** The daemon lost this tab's recording: it restarted, or missed the tab's reads for too long, as while the computer slept. */
+  readonly lost: boolean
   /** The first read's failure, or a later one's while recording. */
   readonly failure: RecorderRead | null
   /** The press that is out. */
@@ -70,11 +82,12 @@ type Store = Recorder & {
 const RecordingContext = createContext<Store | null>(null)
 
 /** Holds the tab's Traffic recording across in-app navigation so leaving Traffic never wipes an active recording or a stopped
- * snapshot. Sends zero requests until Traffic opens with connections; unmounting the shell (or closing the tab) releases it. */
+ * snapshot. Sends zero requests until Traffic opens with connections. */
 export function RecordingProvider({ children }: { children: ReactNode }) {
   const [token] = useState(recordToken)
   const [page, setPage] = useState({ onTraffic: false, enabled: false })
   const [view, setView] = useState<RecordingView | null>(null)
+  const [lost, setLost] = useState(false)
   const [failure, setFailure] = useState<unknown>(null)
   const [retrying, setRetrying] = useState(false)
   const [pressing, setPressing] = useState<RecorderPress | null>(null)
@@ -86,18 +99,23 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   const [fresh, setFresh] = useState<string | null>(null)
   /* True when returning to Traffic in a state that should check the gateway once (recording, idle, or busy — never a stopped snapshot). */
   const [checkOnReturn, setCheckOnReturn] = useState(false)
-  /* What the tab holds now, for cleanup and for a read that lands after a press. */
+  /* What the tab holds now, for its release and for a read that lands after a press, and when the daemon last answered. */
   const held = useRef<RecordingView | null>(null)
+  const heard = useRef(0)
   /* Each press moves this on, so a read sent before it never lands over its answer. */
   const epoch = useRef(0)
-  const left = useRef(false)
 
-  const apply = (next: RecordingView, pressed = false) => {
+  const apply = (answer: RecordingView, pressed = false) => {
     const was = held.current
+    const gone = was?.state === "recording" && (answer.state === "idle" || answer.state === "busy")
+    const next: RecordingView = gone ? { ...was, state: "stopped", stoppedAt: new Date(heard.current).toISOString() }
+      : { ...answer, items: sameRows(was, answer) }
+    heard.current = Date.now()
     setFresh(pressed && next.state === "recording" ? next.generation : null)
     setCheckOnReturn(false)
     held.current = next
     setView(next)
+    setLost(gone)
     if (next.state !== "recording" && next.state !== "stopped") setStartedLocal(null)
     else if (next.state === "recording" && (was?.state !== "recording" || was.startedAt !== next.startedAt)) setStartedLocal(Date.now())
   }
@@ -161,20 +179,16 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
     /* A read's end moves `reads`, which schedules the next one. */
   }, [state, unread, failed, first, hidden, pressing, reads, retrying, checkOnReturn, token, activeOnTraffic])
 
-  /* Unmounting the whole app shell releases what this tab owns; closing the browser tab is backstopped by the daemon's 30s expiry. */
+  /* Left to run out, the recording would keep every tab, this one reloaded among them, from recording for half a minute or more. */
   useEffect(() => {
-    const [gone, owned, presses] = [left, held, epoch]
-    gone.current = false
-    return () => {
-      gone.current = true
-      presses.current++
-      void release(token, owned.current)
-    }
+    const leave = () => { if (held.current?.state === "recording" || held.current?.state === "stopped") api.endRecording(token) }
+    window.addEventListener("pagehide", leave)
+    return () => window.removeEventListener("pagehide", leave)
   }, [token])
 
   const press = (kind: RecorderPress) => {
     const before = held.current
-    if (pressing !== null || left.current) return
+    if (pressing !== null) return
     if (kind !== "start" && (before === null || before.generation === "")) return
     dismiss(CONTROL)
     setNoAnswer(null)
@@ -184,25 +198,22 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
       : kind === "stop" ? api.stopRecording(token, before?.generation ?? "")
       : api.clearRecording(token, before?.generation ?? "")
     void sent.then((answer) => {
-      if (left.current) return void release(token, answer)
-      if (epoch.current === at) {
-        setFailure(null)
-        apply(answer, true)
-      }
+      if (epoch.current !== at) return
+      setFailure(null)
+      apply(answer, true)
     }, async (error: unknown) => {
       const truth = await api.recording(token).catch(() => null)
-      if (left.current) return void release(token, truth)
       if (epoch.current !== at) return
-      if (truth) {
+      const done = truth !== null && landed(kind, before, truth)
+      /* A press that didn't land leaves a stopped recording as it was: only this tab still has its rows. */
+      if (truth && (done || before?.state !== "stopped")) {
         setFailure(null)
         apply(truth, true)
-        if (landed(kind, before, truth)) return
       }
+      if (done) return
       if (unsure(error)) setNoAnswer({ press: kind, status: error instanceof ApiError && error.status >= 500 ? error.status : null })
       else say(refused(kind, error), signIn)
-    }).finally(() => {
-      if (!left.current) setPressing(null)
-    })
+    }).finally(() => setPressing(null))
   }
 
   const retry = () => {
@@ -213,6 +224,7 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
 
   const store: Store = {
     view,
+    lost,
     failure: failure === null ? null : { error: failure, retry, retrying },
     pressing,
     noAnswer,
@@ -239,13 +251,4 @@ export function useRecording(enabled = true): Recorder {
 export function useIsRecording(): boolean {
   const store = useContext(RecordingContext)
   return store?.view?.state === "recording"
-}
-
-/** Best effort, never awaited by anyone: stops a running recording this tab owns and erases it, or erases a stopped one. */
-async function release(token: string, owned: RecordingView | null): Promise<void> {
-  if (owned === null || (owned.state !== "recording" && owned.state !== "stopped")) return
-  try {
-    const stopped = owned.state === "recording" ? await api.stopRecording(token, owned.generation) : owned
-    await api.clearRecording(token, stopped.generation)
-  } catch { /* The daemon ends it within a minute without this tab's reads. */ }
 }

@@ -63,7 +63,7 @@ async function send(daemon, { method = "GET", path: route, body, raw, headers = 
 }
 
 const keyed = (request) => (request.method ?? "GET") !== "GET" && !/^api\/slots\/[^/]+\/(close-flows|dns-probe)$/.test(request.path)
-  && !["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear"].includes(request.path)
+  && !["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear", "api/activity/recording/end"].includes(request.path)
 const fingerprint = (request) => JSON.stringify([request.method, request.path, request.headers?.["If-Match"], request.headers?.["If-None-Match"], request.raw ?? JSON.stringify(request.body)])
 /** A Test's answer is its result: it runs outside the daemon's commands and changes nothing to read. */
 const isTest = (request) => /^api\/servers\/[^/]+\/probe$/.test(request.path)
@@ -193,6 +193,10 @@ contract("the traffic recorder: idle until a tab owns it, and each control check
   await step({ ...start, body: {}, headers: other }, { status: 409, reason: "busy" })
   await step({ ...start, body: {}, headers: owner }, { status: 409, reason: "busy" })
   await step({ method: "POST", path: "api/activity/recording/stop", body: { generation: "wrong" }, headers: owner }, { status: 409, reason: "stale" })
+  const end = { method: "POST", path: "api/activity/recording/end" }
+  await step({ ...end, csrf: null, headers: owner }, { status: 403, kind: "csrf" })
+  await step(end, { status: 400, reason: "malformed" })
+  await step({ ...end, headers: other }, { status: 409, reason: "busy" })
 
   // Generations are opaque and differ per daemon, so drive each daemon with its own generation and compare state transitions.
   const clearGen = {}
@@ -215,6 +219,12 @@ contract("the traffic recorder: idle until a tab owns it, and each control check
     assert.equal(cleared.status, 200, `${name} clear while stopped`)
     assert.equal(RecordingView.parse(cleared.json).state, "idle")
   }
+  await step({ ...start, body: {}, headers: owner }, { status: 200, schema: RecordingView })
+  for (const what of ["running", "none"]) {
+    for (const [name, { json }] of Object.entries(await step({ ...end, headers: owner }, { status: 200, schema: RecordingView }))) assert.equal(json.state, "idle", `${name} end with ${what}`)
+  }
+  await step({ ...start, body: {}, headers: other }, { status: 200, schema: RecordingView })
+  await step({ ...end, headers: other }, { status: 200, schema: RecordingView })
 })
 
 contract("Close active sessions: a connection's or one LAN device's, checked in Go's order, leaving a recording running", async (step) => {
