@@ -113,6 +113,8 @@ var (
 	mangleOutput = chainRef{"iptables", "mangle", "OUTPUT", "sidegate-output"}
 	filterInput  = chainRef{"iptables", "filter", "INPUT", "sidegate-input"}
 	filterOutput = chainRef{"iptables", "filter", "OUTPUT", "sidegate-output"}
+	// filterForward answers what a VPN Client can't carry, which the DROPs on its link would leave unheard.
+	filterForward = chainRef{"iptables", "filter", "FORWARD", "sidegate-forward"}
 	// WireGuard listens on the IPv6 wildcard too, so the LAN could reach a pxa
 	// port over IPv6 without this.
 	filterInput6   = chainRef{"ip6tables", "filter", "INPUT", "sidegate-input"}
@@ -125,7 +127,7 @@ var (
 
 // ownedChains is in the order they are written, so nothing is marked past the WAN guard before the drop
 // behind it stands.
-var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6, filterForward6,
+var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterForward, filterInput6, filterOutput6, filterForward6,
 	manglePostrouting6, manglePrerouting6, natPrerouting, natPrerouting6}
 
 // kernelWant is what the kernel should hold.
@@ -135,11 +137,12 @@ type kernelWant struct {
 	guardDNS bool           // Keep the unreachable route while retired slots' answers can still be cached.
 	ipv6NAT  bool
 	slots    []plumbing
-	retired  []string     // Link names of slots being removed, whose rules are still ours once the link is gone.
-	core     bool         // The core may be running, so its loopback listeners need the owner guard.
-	local    []netip.Addr // The gateway's own addresses, as the last kernel read named them.
-	owners   hostOwners   // Whose connections the host slot takes, when it is planned.
-	blind    bool         // The host's gate has gone unread past readBound, so it closes though the read missed it.
+	retired  []string                  // Link names of slots being removed, whose rules are still ours once the link is gone.
+	core     bool                      // The core may be running, so its loopback listeners need the owner guard.
+	local    []netip.Addr              // The gateway's own addresses, as the last kernel read named them.
+	addrs    map[string][]netip.Prefix // Every interface's, by that read.
+	owners   hostOwners                // Whose connections the host slot takes, when it is planned.
+	blind    bool                      // The host's gate has gone unread past readBound, so it closes though the read missed it.
 	// linksLater leaves the links' WireGuard state out of every read back: the pass reads it once Smart
 	// DNS stands, so a wg that stalls holds up no Network.
 	linksLater bool
@@ -404,7 +407,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	desired := slices.SortedFunc(slices.Values(want.slots), comparePlumbing)
 	if len(desired) > len(spec.bridges) {
 		for _, ref := range ownedChains {
-			if ref.table != "nat" && !slices.Contains([]chainRef{filterForward6, manglePrerouting6, manglePostrouting6}, ref) {
+			if ref.table != "nat" && !slices.Contains([]chainRef{filterForward, filterForward6, manglePrerouting6, manglePostrouting6}, ref) {
 				spec.chains[ref] = []string{}
 			}
 		}
@@ -516,6 +519,9 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 				"-A sidegate-output -s " + tunnel + " -o wgclt+ -j RETURN",
 				"-A sidegate-output -s " + tunnel + " ! -o lo -j DROP",
 			}
+			for _, client := range clientLinks(want.addrs, a.Tunnel) {
+				spec.chains[filterForward] = append(spec.chains[filterForward], refuseUncarried(client)...)
+			}
 		}
 		spec.slotLines[p.Slot] = lines
 		for ref, l := range lines {
@@ -524,6 +530,32 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		spec.rules = append(spec.rules, ingressRule(name))
 	}
 	return spec
+}
+
+// clientLinks is UniFi's own link for the VPN Client in tunnel, by the address it holds: UniFi numbers
+// wgclt links itself, and the owner's own clients have them too.
+func clientLinks(addrs map[string][]netip.Prefix, tunnel netip.Prefix) []string {
+	var links []string
+	for name, held := range addrs {
+		if strings.HasPrefix(name, "wgclt") && slices.ContainsFunc(held, func(p netip.Prefix) bool { return tunnel.Masked().Contains(p.Addr()) }) {
+			links = append(links, name)
+		}
+	}
+	slices.Sort(links)
+	return links
+}
+
+// refuseUncarried refuses what UniFi forwards to a VPN Client and the core won't carry, so QUIC falls
+// back to TCP and a ping fails at once. No slot's readiness waits for it: the DROPs on the pxa link hold
+// the same traffic without it.
+func refuseUncarried(client string) []string {
+	out := "-A sidegate-forward -o " + client
+	return []string{
+		out + " -p udp -m udp --dport 443 -j REJECT --reject-with icmp-port-unreachable",
+		out + " -p tcp -j RETURN",
+		out + " -p udp -j RETURN",
+		out + " -j REJECT --reject-with icmp-admin-prohibited",
+	}
 }
 
 // hostLines is the host slot's run in each chain. Its gate is hostRule, which routes what mangle OUTPUT

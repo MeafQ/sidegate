@@ -288,8 +288,8 @@ func keepWANGuard(dataDir string, want kernelSpec, have kernelObs) error {
 	return errors.Join(errs...)
 }
 
-// DropWANGuard takes the guard, its boot files and its ip6tables chains away, for a daemon that doesn't
-// know them and could never lift them. No daemon runs meanwhile.
+// DropWANGuard takes the guard, its boot files and its ip6tables chains away, and what refuses for the VPN
+// Clients, for a daemon that doesn't know them and could never lift them. No daemon runs meanwhile.
 func DropWANGuard(ctx context.Context, dataDir, runDir string) error {
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
 		return err
@@ -302,7 +302,7 @@ func DropWANGuard(ctx context.Context, dataDir, runDir string) error {
 	k := &kernel{tools: newTools(lock)}
 	have := k.observe(ctx, kernelSpec{})
 	changes := wanGuardChanges(kernelSpec{}, have)
-	for _, ref := range []chainRef{manglePrerouting6, manglePostrouting6} {
+	for _, ref := range []chainRef{manglePrerouting6, manglePostrouting6, filterForward} {
 		if c, ok := chainChange(kernelSpec{}, have, ref); ok {
 			changes = append(changes, c)
 		}

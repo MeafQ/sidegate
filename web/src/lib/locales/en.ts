@@ -722,7 +722,7 @@ export const en = {
   "slots.clientAbout": "UniFi WireGuard client for Policy Table routing.",
   "slots.note.ipv4": "IPv6 traffic still goes out over WAN",
   "slots.note.policyTable": "Assign devices or VLANs to this client in UniFi Network",
-  "slots.note.quicPing": "Dropped on routed traffic; browsers fall back to TCP",
+  "slots.note.quicPing": "Refused on routed traffic; browsers fall back to TCP",
   "traffic.title": "Traffic",
   "traffic.recordingActive": "Recording traffic",
   "traffic.coverage": "What’s recorded",

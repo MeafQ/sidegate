@@ -181,6 +181,59 @@ func TestEachSlotsTunnelLeavesOnlyByAClientOrLoopback(t *testing.T) {
 	}
 }
 
+// Only the client UniFi holds for a slot refuses, by the address in the slot's /30: the owner's own clients
+// share the name, and UniFi may number a slot's client anything.
+func TestAVPNClientRefusesWhatTheCoreWontCarry(t *testing.T) {
+	addrs := map[string][]netip.Prefix{
+		"wgclt1": {netip.MustParsePrefix("10.99.0.2/32")},
+		"wgclt7": {netip.MustParsePrefix("10.70.1.2/30")},
+		"pxa1":   {netip.MustParsePrefix("10.70.1.1/30")},
+		"br0":    {netip.MustParsePrefix("192.168.1.1/24")},
+	}
+	refusals := []string{
+		"-A sidegate-forward -o wgclt7 -p udp -m udp --dport 443 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-forward -o wgclt7 -p tcp -j RETURN",
+		"-A sidegate-forward -o wgclt7 -p udp -j RETURN",
+		"-A sidegate-forward -o wgclt7 -j REJECT --reject-with icmp-admin-prohibited",
+	}
+	refused := labPlumbing(1, true)
+	refused.Refused = true
+	for _, c := range []struct {
+		name string
+		want kernelWant
+		says []string
+	}{
+		{"its client is up", kernelWant{slots: []plumbing{labPlumbing(1, true), labPlumbing(2, true)}, addrs: addrs}, refusals},
+		{"its gate is closed", kernelWant{slots: []plumbing{labPlumbing(1, false)}, addrs: addrs}, refusals},
+		{"it has no client yet", kernelWant{slots: []plumbing{labPlumbing(2, true)}, addrs: addrs}, nil},
+		{"UniFi refused it", kernelWant{slots: []plumbing{refused}, addrs: addrs}, nil},
+		{"the gateway holds its /30", kernelWant{slots: []plumbing{labPlumbing(1, true)}, addrs: addrs, local: []netip.Addr{netip.MustParseAddr("10.70.1.1")}}, nil},
+	} {
+		spec := (&kernel{}).render(c.want)
+		got, written := spec.chains[filterForward]
+		if !slices.Equal(got, c.says) || written != (c.says != nil) {
+			t.Errorf("%s: forward chain %q, written %t; want %q", c.name, got, written, c.says)
+		}
+		bare := observed(spec)
+		delete(bare.chains, filterForward)
+		delete(bare.jumps, filterForward)
+		for _, p := range c.want.slots {
+			if !ready(spec, bare, p.Slot) {
+				t.Errorf("%s: %s waits for its refusals, whose DROPs stand", c.name, p.Slot)
+			}
+		}
+		if lines := spec.chains[manglePrerouting]; !slices.Contains(lines, "-A sidegate-prerouting -i pxa"+string('0'+c.want.slots[0].Allocation.Ordinal)+" -j DROP") {
+			t.Errorf("%s: the link lost its DROP: %q", c.name, lines)
+		}
+	}
+	have := observed((&kernel{}).render(kernelWant{slots: []plumbing{labPlumbing(1, true)}, addrs: addrs}))
+	if !slices.ContainsFunc(diff(kernelSpec{}, have), func(c change) bool {
+		return c.chain == filterForward && strings.Contains(c.text, "-D FORWARD -j sidegate-forward\n") && strings.Contains(c.text, "-X sidegate-forward\n")
+	}) {
+		t.Errorf("the last slot's removal leaves its refusals: %q", kinds(diff(kernelSpec{}, have)))
+	}
+}
+
 func TestASlotIsNotReadyWithoutItsEgressGuard(t *testing.T) {
 	k := &kernel{}
 	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true), labPlumbing(2, true)}})

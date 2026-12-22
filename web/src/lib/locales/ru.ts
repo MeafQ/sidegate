@@ -723,7 +723,7 @@ export const ru = {
   "slots.clientAbout": "WireGuard-клиент UniFi для маршрутизации через Policy Table.",
   "slots.note.ipv4": "Трафик IPv6 по-прежнему идёт через WAN",
   "slots.note.policyTable": "Назначьте устройства или VLAN на этот клиент в UniFi Network",
-  "slots.note.quicPing": "Отбрасываются на маршрутизируемом трафике; браузеры переходят на TCP",
+  "slots.note.quicPing": "Отклоняются на маршрутизируемом трафике; браузеры переходят на TCP",
   "traffic.title": "Трафик",
   "traffic.recordingActive": "Идёт запись трафика",
   "traffic.coverage": "Что записывается",

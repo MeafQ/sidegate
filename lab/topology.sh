@@ -286,6 +286,14 @@ iptables_rules() {
       echo "-A sidegate-output -s 10.70.$n.0/30 -o wgclt+ -j RETURN"
       echo "-A sidegate-output -s 10.70.$n.0/30 ! -o lo -j DROP"
     done
+    echo ':sidegate-forward - [0:0]'
+    echo '-A FORWARD -j sidegate-forward'
+    for n in $SLOTS; do
+      echo "-A sidegate-forward -o wgclt$n -p udp --dport 443 -j REJECT --reject-with icmp-port-unreachable"
+      echo "-A sidegate-forward -o wgclt$n -p tcp -j RETURN"
+      echo "-A sidegate-forward -o wgclt$n -p udp -j RETURN"
+      echo "-A sidegate-forward -o wgclt$n -j REJECT --reject-with icmp-admin-prohibited"
+    done
   fi
   echo 'COMMIT'
 }

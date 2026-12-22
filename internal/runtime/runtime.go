@@ -1158,7 +1158,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	// spare the gateway's own addresses as the newest kernel read names them.
 	specOf := func(open func(SlotTarget) bool) kernelSpec {
 		want := plan.kernel(func(t SlotTarget) bool { return !t.Slot.Allocation.IsSmartDNS() && open(t) }, !cp.empty() || core.Running || core.readErr != nil)
-		want.local, want.owners, want.blind = have.local, owners, kernelBlind || coreBlind || blind[hostGate]
+		want.local, want.addrs, want.owners, want.blind = have.local, have.addrs, owners, kernelBlind || coreBlind || blind[hostGate]
 		spec := w.shape(want, have, false)
 		spec.deferSmartNotrack(have)
 		return spec

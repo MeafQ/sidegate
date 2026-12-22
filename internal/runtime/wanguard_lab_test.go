@@ -146,18 +146,24 @@ func TestSmartDNSPortForwardLive(t *testing.T) {
 }
 
 // watchWAN reads the wire on the WAN's side of the gateway. The lab masquerades nothing, so what a client
-// sent straight out still has its address. Each call takes what has come since the last one from sources.
+// sent straight out still has its address.
 func (l *smartLab) watchWAN(t *testing.T) func(sources ...string) []string {
 	t.Helper()
+	return l.wan.watch(t, "web")
+}
+
+// watch reads link's wire. Each call takes what has come since the last one from sources.
+func (ns smartNet) watch(t *testing.T, link string) func(sources ...string) []string {
+	t.Helper()
 	var fd int
-	l.wan.enter(t, func() {
-		web, err := net.InterfaceByName("web")
+	ns.enter(t, func() {
+		dev, err := net.InterfaceByName(link)
 		labCheck(t, err)
 		all := uint16(unix.ETH_P_ALL<<8&0xff00 | unix.ETH_P_ALL>>8)
 		fd, err = unix.Socket(unix.AF_PACKET, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC, int(all))
 		labCheck(t, err)
 		t.Cleanup(func() { unix.Close(fd) })
-		labCheck(t, unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: all, Ifindex: web.Index}))
+		labCheck(t, unix.Bind(fd, &unix.SockaddrLinklayer{Protocol: all, Ifindex: dev.Index}))
 	})
 	return func(sources ...string) []string {
 		t.Helper()

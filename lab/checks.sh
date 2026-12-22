@@ -56,6 +56,20 @@ check_a() {
   expect "iptables alternative" "$alt" "$want_alt"
 }
 
+udp_error() {
+  $LAN python3 - "$@" <<'EOF'
+import socket, sys
+c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+c.settimeout(2)
+c.connect((sys.argv[1], int(sys.argv[2])))
+c.send(b"who\n")
+try:
+    print("answered", c.recv(64))
+except OSError as e:
+    print(type(e).__name__)
+EOF
+}
+
 check_b() {
   expect "direct (no route) exit" "$(exit_ip $DIRECT)" $WAN_IP
   expect "route to wgclt1 (slot1) TCP exit" "$(exit_ip $SLOT1)" $SRV_A
@@ -63,7 +77,8 @@ check_b() {
   expect "route to wgclt1 (slot1) UDP exit" "$($LAN $LABWEB udp $SLOT1:9000)" $SRV_A
   expect "route to wgclt2 (slot2) UDP exit" "$($LAN $LABWEB udp $SLOT2:9000)" $SRV_B
   expect "route to wgclt3 (plain WG) exit" "$(exit_ip $WGPLAIN)" 198.51.100.30
-  if $LAN $LABWEB udp $SLOT1:443 >/dev/null 2>&1; then fail "UDP 443 through slot1 got a reply"; else pass "UDP 443 through slot1 dropped"; fi
+  expect "UDP 443 through slot1" "$(udp_error $SLOT1 443)" ConnectionRefusedError
+  expect "UDP 443 through wgclt3, the owner's own" "$($LAN $LABWEB udp $WGPLAIN:443)" 198.51.100.30
 }
 
 check_c() {
@@ -266,13 +281,11 @@ check_h() {
   local d1; d1=$(rule_pkts filter sidegate-input "$GUARD_MATCH")
   [ $((d1 - d0)) -gt 0 ] && pass "WG port 51831 from lan dropped by the loopback-only guard (+$((d1 - d0)))" || fail "guard counter did not move"
   local dir; dir=$(mktemp -d)
-  local i0; i0=$(iptables -t mangle -nvxL sidegate-prerouting | awk '$3 == "DROP" && ($4 == "all" || $4 == "0") && $6 == "pxa1" {print $1}')
   tcpdump -i eth4 -nn -U -w "$dir/eth4.pcap" "icmp and dst host $SLOT1" 2>/dev/null & local p=$!
   sleep 1
-  $LAN ping -c 2 -W 1 $SLOT1 >/dev/null 2>&1 && fail "ping through slot1 answered"
+  expect "pings through slot1 the gateway refused" "$($LAN ping -n -c 2 -W 1 $SLOT1 | grep -c 'From 192.168.1.1 .*Packet filtered')" 2
   sleep 0.5; kill $p; wait $p 2>/dev/null
-  local i1; i1=$(iptables -t mangle -nvxL sidegate-prerouting | awk '$3 == "DROP" && ($4 == "all" || $4 == "0") && $6 == "pxa1" {print $1}')
-  [ $((i1 - i0)) -ge 2 ] && pass "ICMP through slot1 dropped on pxa1 (+$((i1 - i0)))" || fail "pxa1 catch-all drop counter +$((i1 - i0))"
+  $LAN ping -n -c 1 -W 2 $WGPLAIN >/dev/null 2>&1 && pass "ping through wgclt3, the owner's own" || fail "ping through wgclt3, the owner's own, unanswered"
   expect "ICMP to $SLOT1 leaking out eth4" "$(pkts "$dir/eth4.pcap" "")" 0
   rm -rf "$dir"
 }

@@ -370,11 +370,13 @@ Number of entries: 1" ;;
 func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 	fakeLinks(t, nil)
 	spec := (&kernel{}).render(guardedWant(t))
+	spec.chains[filterForward] = refuseUncarried("wgclt1")
 	dir := t.TempDir()
 	if err := keepWANGuard(dir, spec, observed(spec)); err != nil {
 		t.Fatal(err)
 	}
 	script := `case "$*" in
+	iptables-save) echo '` + saveOf(spec, "iptables") + `' ;;
 	ip6tables-save) echo '` + saveOf(spec, "ip6tables") + `' ;;
 	"ip -N rule show") echo '` + strings.Join(spec.wan[0].rules, "\n") + `' ;;
 	"ip -N route show table 8585") echo '` + wanGuardDump(spec.wan[0]) + `' ;;
@@ -388,7 +390,7 @@ func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 		t.Error("IPv6's file went while its guard may stand")
 	}
 	log := calls()
-	for _, call := range []string{"ip rule del pref 101 fwmark 0/0x800 iif br20 lookup 8585 proto 85\n", "ip -batch -\n", "ip6tables-restore -w 5 --noflush\n"} {
+	for _, call := range []string{"ip rule del pref 101 fwmark 0/0x800 iif br20 lookup 8585 proto 85\n", "ip -batch -\n", "ip6tables-restore -w 5 --noflush\n", "\niptables-restore -w 5 --noflush\n"} {
 		if !strings.Contains(log, call) {
 			t.Errorf("no %q in\n%s", call, log)
 		}
