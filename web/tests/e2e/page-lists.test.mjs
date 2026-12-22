@@ -444,7 +444,7 @@ describe("Rulesets", () => {
       const roscomMeta = roscom.locator("[data-slot=card-meta]")
       const roscomMore = roscomMeta.locator("[data-slot=used-by-more]")
       await roscomMore.waitFor()
-      assert.match(await roscomMore.innerText(), /Home\s*\+1/, "narrow card Used by collapses overflowing routes into +N popover button")
+      assert.equal((await roscomMore.innerText()).trim(), "2", "narrow card Used by says how many routes where no name fits beside the actions")
       assert.ok((await roscomMeta.boundingBox()).height < 48, "collapsed Used by keeps Row 2 on a single line beside actions")
       assert.deepEqual(await roscomMeta.getByRole("button").evaluateAll((bs) => bs.filter((b) => b.getAttribute("data-slot") !== "used-by-more").map((b) => b.getAttribute("aria-label") ?? b.textContent)),
         ["Refresh RoscomVPN, 42m ago", "Create route from RoscomVPN", "Delete RoscomVPN"])
@@ -483,19 +483,34 @@ describe("Rulesets", () => {
 })
 
 describe("Used by adaptive single-line collapse", () => {
-  const NAMES = ["Living room television", "Office laptop", "Guests", "Kids tablet", "Home"]
+  test("names no route it would have to cut: where the first doesn't fit, it says how many there are", async () => {
+    const routes = [["r0", "Living room television"], ["r1", "Office laptop"]].map(([id, name], i) => routeOf(id, name, { kind: "direct" }, [rule(`x${i}`, { kind: "direct" }, { refs: [{ source: "many", slice: "" }] })]))
+    daemon.set(library([manualList("many", "Many")], routes))
+    const { page, close } = await open("rulesets", { width: 320, touch: true, locale: "ru-RU" })
+    try {
+      const more = page.locator("[data-slot=lists-cards] [data-slot=used-by-more]")
+      await until(async () => (await more.innerText()).trim() === "2", "how many routes use it")
+      assert.equal(await more.getAttribute("aria-label"), "Используется (2): Living room television, Office laptop")
+      await more.click()
+      assert.deepEqual(await page.getByRole("dialog", { name: "Используется: 2" }).getByRole("link").allInnerTexts(), ["Living room television", "Office laptop"])
+    } finally {
+      await close()
+    }
+  })
+
+  const NAMES = ["Home", "Living room television", "Office laptop", "Guests", "Kids tablet"]
 
   test("collapses overflowing routes into a single-line +N popover trigger with all links inside, at a phone's width and at 150% text", async () => {
     const routes = NAMES.map((name, i) => routeOf(`r${i}`, name, { kind: "direct" }, [rule(`x${i}`, { kind: "direct" }, { refs: [{ source: "many", slice: "" }] })]))
     daemon.set(library([manualList("many", "Many")], routes))
-    for (const scale of [1, 1.5]) {
+    for (const [scale, words] of [[1, /^Home\s*\+4$/], [1.5, /^5$/]]) {
       const { page, close } = await open("rulesets", { width: 360, height: 800, touch: true })
       try {
         if (scale !== 1) await page.addStyleTag({ content: `html { font-size: ${scale * 100}% }` })
         const card = page.locator('[data-slot=lists-cards] li[data-list="many"]')
         const more = card.locator("[data-slot=used-by-more]")
         await more.waitFor()
-        assert.match(await more.innerText(), /\+\d+/, `${scale}: shows +N count`)
+        assert.match((await more.innerText()).trim(), words, `${scale}: the names that fit, or how many there are`)
         assert.equal(await card.evaluate((li) => li.innerText.includes("·")), false, "dots stay CSS-drawn, not copyable text")
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${scale}: nothing past the screen's edge`)
         await more.click()

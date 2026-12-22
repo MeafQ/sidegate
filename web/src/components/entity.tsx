@@ -165,7 +165,7 @@ export function UseRun({ uses, wrap = false, dense = false, aligned = false, sin
   uses: readonly Use[]; wrap?: boolean; dense?: boolean; aligned?: boolean; singleLine?: boolean; surface?: BadgeSurface; onFollow?: () => void; className?: string
 }) {
   return (
-    <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-full min-w-0 overflow-x-clip px-1", dense && !singleLine && "-my-1.5 pointer-coarse:my-0", className)}>
+    <span data-slot="use-run" data-inline-links className={cn("-mx-1 block max-w-[calc(100%+0.5rem)] min-w-0 overflow-x-clip px-1", dense && !singleLine && "-my-1.5 pointer-coarse:my-0", className)}>
       <span className={cn(dense ? DENSE_SHIFT : RUN_SHIFT, "items-center", singleLine ? "flex-nowrap" : ["pointer-coarse:gap-y-2.5", dense ? "gap-y-0" : "gap-y-1"])}>
         {uses.map((use, i) => (
           <span key={usageKey(use, i)} data-inline-item data-use={use.kind} className={cn("inline-flex max-w-full min-w-0 items-center", singleLine && uses.length > 1 && "shrink-0", dense ? DENSE_DOT : RUN_DOT)}>
@@ -177,12 +177,12 @@ export function UseRun({ uses, wrap = false, dense = false, aligned = false, sin
   )
 }
 
-/** Collapsed `Used by` popover button matching `UsedByCell`'s chrome: shows the leading items that fit on one line plus `+N ⌄`,
- * and opens a vertical popover of every clickable `UseLink`. */
+/** Collapsed `Used by` popover button matching `UsedByCell`'s chrome: shows the leading items that fit on one line plus `+N ⌄`, or
+ * how many there are where not even the first fits, and opens a vertical popover of every clickable `UseLink`. */
 function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
   uses: readonly Use[]; lead: readonly Use[]; more: number; dense: boolean; open: boolean; onOpenChange: (open: boolean) => void; onFollow?: () => void
 }) {
-  const visible = `${lead.map(usageWords).join(" ")} +${more}`
+  const visible = lead.length === 0 ? `${more}` : `${lead.map(usageWords).join(" ")} +${more}`
   const label = t("entity.usedByMore", { visible, all: uses.map(usageWords).join(", ") })
   return (
     <span className="flex max-w-full min-w-0" onClick={(e) => e.stopPropagation()}>
@@ -203,8 +203,8 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
                   {i < lead.length - 1 && " "}
                 </span>
               ))}
-              <span className="ml-1 inline-flex shrink-0 items-center whitespace-nowrap">
-                <Quiet className="tabular-nums">+{more}</Quiet>
+              <span className={cn("inline-flex shrink-0 items-center whitespace-nowrap tabular-nums", lead.length > 0 && "ml-1")}>
+                {lead.length === 0 ? more : <Quiet>+{more}</Quiet>}
                 <ChevronDownIcon aria-hidden className="text-muted-foreground ml-1 size-3 shrink-0" />
               </span>
             </span>
@@ -224,8 +224,9 @@ function UsedByMore({ uses, lead, more, dense, open, onOpenChange, onFollow }: {
   )
 }
 
-/** Measures how many leading `uses` fit on one line inside `box` using a transient probe that inherits the box's exact font,
- * rem scale, and icon/gap metrics, leaving zero extra DOM nodes behind after measurement. */
+/** Measures how many leading `uses` fit on one line inside `box`, all of them as links or the first ones in `UsedByMore`, using a
+ * transient probe that inherits the box's exact font, rem scale, and icon/gap metrics, leaving zero extra DOM nodes behind after
+ * measurement. */
 function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boolean): number | null {
   const avail = box.getBoundingClientRect().width
   if (avail <= 0) return null
@@ -263,12 +264,15 @@ function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boo
     probe.append(el)
     return el
   })
+  /* The button with none of its names. */
   const more = document.createElement("span")
-  more.className = "ml-1 inline-flex shrink-0 items-center whitespace-nowrap tabular-nums"
-  more.textContent = `+${uses.length}`
+  more.className = cn(USED_BY_MORE_TRIGGER, "inline-flex shrink-0 whitespace-nowrap tabular-nums")
+  const count = document.createElement("span")
+  count.className = "ml-1"
+  count.textContent = `+${uses.length}`
   const chev = document.createElement("span")
   chev.className = "ml-1 inline-block size-3 shrink-0"
-  more.append(chev)
+  more.append(count, chev)
   probe.append(more)
   box.append(probe)
   try {
@@ -278,7 +282,7 @@ function measureSingleLineFit(box: HTMLElement, uses: readonly Use[], dense: boo
     const total = widths.reduce((sum, w) => sum + w, 0) + Math.max(0, widths.length - 1) * dotW
     if (total <= avail + 0.5) return uses.length
     let acc = 0
-    let fit = 1
+    let fit = 0
     for (let i = 0; i < widths.length - 1; i++) {
       const next = acc + (i > 0 ? dotW : 0) + (widths[i] as number)
       if (next + moreW <= avail + 0.5) {
