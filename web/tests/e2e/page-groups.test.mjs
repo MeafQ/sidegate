@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: a group's page, its rule, its filters and its saves.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { groupView, server, slotView, source } from "./fake-daemon.mjs"
+import { gatewayRow, groupView, server, slotView, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, among, BASE, boxOf, daemon, deleteRefusedOverAnOldRead, dimmed, discardOf, draftGroup, holdWrites, nav,
   open, openFilter, openHolding, OUTSIDE, readsAnswered, requests, rowOf, rule, saveBar, saveButton, seedGroups, showOthers,
@@ -1575,6 +1575,31 @@ describe("a group's page", () => {
       await door.release()
       await page.waitForURL(/\/servers$/)
       assert.equal(daemon.group("germany"), undefined)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a device that says it is offline still asks what a rule matches, and a rule nothing answers for 30 s no longer holds Save", async () => {
+    daemon.setGateway({ row: gatewayRow(1, { kind: "group", group: "all-aurora" }) })
+    const { page, close } = await open("groups/all-aurora", { clock: true })
+    try {
+      await rowOf(page, "Paris").waitFor()
+      /* The gateway on a LAN is reached with no Internet, and no Internet is what a browser's offline says. */
+      await page.evaluate(() => { window.dispatchEvent(new Event("offline")) })
+      const matches = async (text) => {
+        await textChip(page, "Name matches").fill(text)
+        await page.clock.runFor(1_000)
+      }
+      await openFilter(page, "Name")
+      await matches("Paris")
+      await page.getByText("1 server", { exact: true }).waitFor()
+      await until(() => saveButton(page).isEnabled(), "Save once it is answered")
+      await page.route("**/api/groups/preview", () => {})
+      await matches("Frankfurt")
+      await until(() => saveButton(page).isDisabled(), "Save waits, since the gateway could be left with no server")
+      await page.clock.runFor(31_000)
+      await until(() => saveButton(page).isEnabled(), "Save once the question has failed")
     } finally {
       await close()
     }

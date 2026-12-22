@@ -40,7 +40,7 @@ function useUniFiCheck(watch: boolean, onSuccess?: () => void) {
   const surface = useRef<HTMLDivElement>(null)
   const last = useRef(0)
   const { mutate, isPending, error, reset } = useMutation({
-    onSuccess,
+    networkMode: "always", onSuccess,
     mutationFn: async () => {
       last.current = Date.now()
       await api.refreshUniFi()

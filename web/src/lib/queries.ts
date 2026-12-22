@@ -248,7 +248,7 @@ export function useGroupPreview(members: Members, enabled = true): PreviewRead {
   const preview = useQuery({
     queryKey: keys.groupPreview(members, list.dataUpdatedAt),
     queryFn: ({ signal }) => api.previewGroup(members, signal),
-    enabled, retry: false, gcTime: 0, placeholderData: (previous) => previous,
+    ...READ, enabled, gcTime: 0, placeholderData: (previous) => previous,
   })
   const matched = preview.data?.matched ?? null
   if (preview.isError) return { state: "failed", error: preview.error, matched }

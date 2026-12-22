@@ -310,7 +310,7 @@ function liveApi(): Api & {
     read,
     refreshUniFi: () => within(READ_TIMEOUT_MS, (signal) => unkeyed(z.strictObject({}), "api/unifi/refresh", undefined, signal)),
     unifiClients: (signal) => read(UniFiClientsView, "api/unifi/clients", signal),
-    previewGroup: (members, signal) => unkeyed(GroupPreview, "api/groups/preview", { members }, signal),
+    previewGroup: (members, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(GroupPreview, "api/groups/preview", { members }, limited), signal),
     inspectList: (target, signal) => within(LIST_FETCH_MS, (limited) => unkeyed(ListInspection, "api/lists/inspect", target, limited), signal),
     match: (input, signal) => within(READ_TIMEOUT_MS, (limited) => unkeyed(MatchResponse, "api/match", input, limited), signal),
     checkForUpdate: (auto) => within(CHECK_MS, (signal) => unkeyed(UpdateView, "api/update/check", { auto }, signal)),
