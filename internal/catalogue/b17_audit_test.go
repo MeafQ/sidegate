@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
+	"runtime/debug"
 	"runtime/metrics"
 	"slices"
 	"strings"
@@ -23,8 +24,15 @@ import (
 	sgruntime "sidegate/internal/runtime"
 )
 
-// b17Slow is how long a probe that once ran for seconds may take now; it leaves room for a loaded host.
-const b17Slow = 3 * time.Second
+// b17Slow is how long a probe that once ran for seconds may take now; it leaves room for a loaded host, and
+// for the race detector, which slows a regexp some 20 times.
+var b17Slow = func() time.Duration {
+	info, _ := debug.ReadBuildInfo()
+	if slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"}) {
+		return 15 * time.Second
+	}
+	return 3 * time.Second
+}()
 
 // b17PeakLive runs fn and is the most the heap the collector last marked held over what it held
 // before, sampled while fn runs and once after it: what fn kept live, not the garbage it made.
