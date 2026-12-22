@@ -803,7 +803,7 @@ func (c *corePass) updateSocketUsers(ctx context.Context, want corePlan, obs cor
 }
 
 // point overrides each of s's routes that only says to what it serves, where its balancer names
-// anything else. A lagging rule goes to block instead: its list may not be the one its exit is for.
+// anything else. A lagging route goes to block instead: the lists before it may not be the ones its exit is for.
 func (c *corePass) point(ctx context.Context, s coreSlot, only func(domain.Selection) bool, lagging map[domain.RuleID]bool) ([]string, error) {
 	var steps []string
 	var errs []error

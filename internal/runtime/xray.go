@@ -149,18 +149,18 @@ func (s coreSlot) verifiedOn(i int, verified slotShown) (shownList, bool) {
 		return shownList{}, false // A verified user is never a substitute for a list or another revision.
 	}
 	rule := s.Rules[i].ID
-	on, served := verified.routes[rule]
 	was := slices.IndexFunc(verified.lists, func(v shownList) bool { return v.rule == rule })
-	if !served || was < 0 || servedTag(on) != servedTag(s.Rules[i].Selection) {
+	if was < 0 || verified.moved(rule, s.Rules[i].Selection) {
 		return shownList{}, false
 	}
 	return verified.lists[was], true
 }
 
-// lagging is the rules of s whose balancers own, the slot's rules in the core, feed from neither their
-// planned lists nor, on the exit planned, the ones verified, the slot as it last read back, shows them
-// on. A list that changed alone serves on, as verified, until its rewrite lands; any other list, or
-// none, could leave by an exit it was never given.
+// lagging is the routes of s that own, the slot's rules in the core, could send by an exit it was never
+// given: each rule fed from neither its planned list nor, on the exit planned, the one verified, the slot as
+// it last read back, shows it on. A list that changed alone serves on, as verified, until its rewrite lands.
+// While one does, what its rule doesn't match yet falls to the next or to the default, so a route planned on
+// another exit than it was verified on waits too.
 func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID]bool {
 	fed := map[domain.RuleID][]string{}
 	for _, r := range own {
@@ -172,13 +172,19 @@ func (s coreSlot) lagging(own []routeRule, verified slotShown) map[domain.RuleID
 			fed[domain.RuleID(rule)] = append(fed[domain.RuleID(rule)], r.RuleTag)
 		}
 	}
-	lagging := map[domain.RuleID]bool{}
+	lagging, behind := map[domain.RuleID]bool{}, false
 	for i, l := range s.lists() {
 		if slices.Equal(fed[l.rule], l.tags) {
 			continue
 		}
+		behind = true
 		if was, ok := s.verifiedOn(i, verified); !ok || !slices.Equal(fed[l.rule], was.tags) {
 			lagging[l.rule] = true
+		}
+	}
+	for _, r := range s.routes() {
+		if behind && verified.moved(r.key.Rule, r.selection) {
+			lagging[r.key.Rule] = true
 		}
 	}
 	return lagging

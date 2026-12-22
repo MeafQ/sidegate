@@ -143,7 +143,7 @@ func (s coreSlot) files() []geoFile {
 }
 
 // provide is want with each rule's list on disk for the core to load. A slot with one that can't be
-// written stays on the lists verified shows it holding, and without them it is left out, so a full tmpfs
+// written stays on the policy verified shows it serving, and without that it is left out, so a full tmpfs
 // costs no other slot anything.
 func (x *xray) provide(want corePlan, verified map[domain.SlotID]slotShown) (corePlan, error) {
 	if x.geoDir == "" {
@@ -212,32 +212,32 @@ func (x *xray) wrote(f geoFile) bool {
 // written stands for the entries of a list whose file is there, which nothing reads again.
 var written = []string{""}
 
-// onHeldLists is s with each rule whose list isn't on disk on the one verified shows it holding, where
-// that one is.
+// onHeldLists is s on the whole policy verified shows it serving: the same rules in the order they were in,
+// each with the list it held. A new list beside an old one is a policy nobody chose, where what one rule no
+// longer matches falls to the next or to the default. So it is false unless every route is still on the exit
+// it was verified on, and every list is still on disk.
 func (x *xray) onHeldLists(s coreSlot, verified slotShown) (coreSlot, bool) {
-	missing := func(r coreRule) bool {
-		return slices.ContainsFunc(r.files(), func(f geoFile) bool { return !x.wrote(f) })
+	if s.SmartDNS || verified.mode.smartDNS || len(verified.lists) != len(s.Rules) || verified.moved("", s.Selection) {
+		return s, false
 	}
-	s.Rules = slices.Clone(s.Rules)
-	for i, r := range s.Rules {
-		if !missing(r) {
-			continue
-		}
-		was, ok := s.verifiedOn(i, verified)
-		if !ok {
+	planned := s.Rules
+	s.Rules = nil
+	for _, was := range verified.lists {
+		i := slices.IndexFunc(planned, func(r coreRule) bool { return r.ID == was.rule })
+		if i < 0 || verified.moved(was.rule, planned[i].Selection) {
 			return s, false
 		}
-		r.Digest, r.Domains, r.IPs = was.digest, nil, nil
+		r := coreRule{ID: was.rule, Digest: was.digest, Selection: planned[i].Selection}
 		if slices.Contains(was.tags, ruleTag(s.ID, r, "d")) {
 			r.Domains = written
 		}
 		if slices.Contains(was.tags, ruleTag(s.ID, r, "i")) {
 			r.IPs = written
 		}
-		if missing(r) {
+		if slices.ContainsFunc(r.files(), func(f geoFile) bool { return !x.wrote(f) }) {
 			return s, false
 		}
-		s.Rules[i] = r
+		s.Rules = append(s.Rules, r)
 	}
 	return s, true
 }

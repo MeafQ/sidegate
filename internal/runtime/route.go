@@ -197,6 +197,12 @@ func (l shownList) equal(o shownList) bool {
 	return l.rule == o.rule && l.digest == o.digest && slices.Equal(l.tags, o.tags)
 }
 
+// moved says a route planned on sel wasn't shown on the exit that takes.
+func (s slotShown) moved(route domain.RuleID, sel domain.Selection) bool {
+	on, served := s.routes[route]
+	return !served || servedTag(on) != servedTag(sel)
+}
+
 func (s slotShown) equal(o slotShown) bool {
 	return maps.Equal(s.routes, o.routes) && slices.EqualFunc(s.lists, o.lists, shownList.equal) && s.mode == o.mode
 }

@@ -528,6 +528,25 @@ func TestADownRuleIsDroppedThoughTheRewriteFails(t *testing.T) {
 	}
 }
 
+// While a rewrite can't land, the core's older lists send what the new ones take from the default by the
+// default. So a default that moved with them is dropped until they land, and one that didn't serves on.
+func TestADefaultThatMovesWithItsListsWaitsForTheRewrite(t *testing.T) {
+	for name, c := range map[string]struct {
+		def  domain.Selection
+		want string
+	}{"moved": {domain.Direct(), blockTag}, "kept": {onSrv, servedTag(onSrv)}} {
+		t.Run(name, func(t *testing.T) {
+			r := newCoreRig(t)
+			r.adopted(r.ruled(1, onSrv, ruleOn("r1", "aaaaaaaa", domain.Blocked())))
+			r.failRewrites(true)
+			report, err := r.pass(r.ruled(2, c.def, ruleOn("r1", "bbbbbbbb", domain.Blocked())))
+			if one := r.slot(report, "slot1"); err == nil || r.override("slot1") != c.want || (one.Phase == Ready) != (name == "kept") {
+				t.Errorf("slot1 reports %+v, its default on %q, error %v", one, r.override("slot1"), err)
+			}
+		})
+	}
+}
+
 // Another writer's rule can match anything, so no slot passes beside it. One of a slot the plan doesn't
 // serve matches only that slot's inbounds, so the others pass and owe the rewrite that removes it.
 func TestStaleRulesAreRewrittenAndForeignOnesCloseEverySlot(t *testing.T) {

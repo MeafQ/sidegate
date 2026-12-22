@@ -173,6 +173,63 @@ func TestAListThatCannotBeWrittenCostsItsSlotAlone(t *testing.T) {
 	}
 }
 
+// A slot whose new lists don't all fit serves on the whole policy it was verified on, or not at all. With A
+// moving from X to Y and B from Y to X and Z, A's new list beside B's old one would leave both on Y, and X to
+// the default.
+func TestAPolicyIsHeldWholeOrNotAtAll(t *testing.T) {
+	const block = 4096
+	srv, other := domain.Serving(testRef("srv")), domain.Serving(testRef("other"))
+	list := func(id domain.RuleID, sel domain.Selection, head string, ips ...string) coreRule {
+		return coreRule{ID: id, Selection: sel, Digest: digestOf(head), IPs: ips}
+	}
+	slot := func(def domain.Selection, rules ...coreRule) coreSlot {
+		return coreSlot{ID: "slot1", Selection: def, Rules: rules}
+	}
+	const x, y, z = "1.1.1.0/24", "2.2.2.0/24", "3.3.3.0/24"
+	was := slot(domain.Direct(), list("A", srv, "aa", x), list("B", domain.Blocked(), "bb", y))
+	newA, newB := list("A", srv, "cc", y), list("B", domain.Blocked(), "dd", x, z)
+	moved := func(r coreRule, sel domain.Selection) coreRule { r.Selection = sel; return r }
+	for _, c := range []struct {
+		name string
+		now  coreSlot
+		held bool
+	}{
+		{"redistributed", slot(domain.Direct(), newA, newB), true},
+		{"reordered", slot(domain.Direct(), newB, newA), true},
+		{"the default moved", slot(other, newA, newB), false},
+		{"the rule whose list is there moved", slot(domain.Direct(), moved(newA, other), newB), false},
+		{"the rule whose list isn't moved", slot(domain.Direct(), newA, moved(newB, other)), false},
+		{"a rule went", slot(domain.Direct(), newB), false},
+		{"a rule came", slot(domain.Direct(), newA, newB, list("C", srv, "aa", x)), false},
+		{"a rule was replaced", slot(domain.Direct(), newA, list("C", domain.Blocked(), "dd", x, z)), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "geo")
+			w := &xray{geoDir: dir}
+			// The verified policy's lists are there, and A's new one, as after it was written for another slot.
+			for _, s := range []coreSlot{was, slot(srv, newA)} {
+				if _, err := w.provide(corePlan{Slots: []coreSlot{s}}, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.freeSpace = func(string) (diskSpace, bool) { return diskSpace{blocks: geoHeadroom / block, blockSize: block}, true }
+			got, err := w.provide(corePlan{Slots: []coreSlot{c.now}}, map[domain.SlotID]slotShown{"slot1": was.shown(was.lists())})
+			if !errors.Is(err, ErrGeoSpace) {
+				t.Fatalf("the list had room: %v", err)
+			}
+			if !c.held {
+				if len(got.Slots) != 0 || !slices.Equal(got.Unlisted, []domain.SlotID{"slot1"}) {
+					t.Fatalf("served %+v, left out %v", got.Slots, got.Unlisted)
+				}
+				return
+			}
+			if len(got.Slots) != 1 || !got.Slots[0].shown(got.Slots[0].lists()).equal(was.shown(was.lists())) {
+				t.Fatalf("served %+v, left out %v, want the verified policy %+v", got.Slots, got.Unlisted, was)
+			}
+		})
+	}
+}
+
 // One slot's list that can't be written used to stop every change to the core, another's failover too.
 func TestAFailoverLandsBesideAListThatCannotBeWritten(t *testing.T) {
 	r := newCoreRig(t)
