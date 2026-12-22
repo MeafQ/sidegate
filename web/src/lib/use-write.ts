@@ -451,6 +451,8 @@ export function startWrites(io: WritesIo): Writes {
       case "open":
         dismiss(control)
         return io.navigate(act.route)
+      case "reload":
+        return io.reload()
     }
   }
 
@@ -637,7 +639,7 @@ export function writesFor(qc: QueryClient, io?: Omit<WritesIo, "reads">): Writes
 export function startPage(qc: QueryClient, navigate: WritesIo["navigate"]): Writes {
   new QueryObserver(qc, stateRead).subscribe(() => {})
   new QueryObserver(qc, settingsRead).subscribe(() => {})
-  const writes = writesFor(qc, { attempt, signIn, newId, say: sayToast, dismiss: dismissToast, navigate })
+  const writes = writesFor(qc, { attempt, signIn, newId, say: sayToast, dismiss: dismissToast, navigate, reload: () => window.location.reload() })
   askBeforeLeaving(writes)
   return writes
 }

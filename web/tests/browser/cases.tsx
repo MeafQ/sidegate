@@ -37,7 +37,7 @@ function page(strict = true) {
   let keyCount = 0
   const writes = writesFor(qc, {
     attempt: (write) => new Promise((answer) => { attempts.push({ write, answer }) }),
-    say: (_, act) => { buttons.push(act) }, dismiss: () => {}, signIn: () => {}, navigate: () => {},
+    say: (_, act) => { buttons.push(act) }, dismiss: () => {}, signIn: () => {}, navigate: () => {}, reload: () => {},
     newId: () => `k${++keyCount}`,
   })
   const reads: { resolve: (view: View) => void; reject: (error: Error) => void }[] = []

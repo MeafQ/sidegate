@@ -220,6 +220,34 @@ describe("a form's write, against a fake daemon", () => {
     }
   })
 
+  test("a save answered in a shape the page doesn't know, as after an update, landed: it is sent once, and its toast's Reload loads the page anew", async () => {
+    const { page, close } = await open("settings")
+    try {
+      const retention = page.getByRole("radiogroup", { name: "Retention" })
+      const picked = async () => (await retention.getByRole("radio", { checked: true }).innerText()).trim()
+      await until(async () => (await picked()) === "30d", "the settings form")
+      const puts = []
+      await page.route("**/api/settings", async (route) => {
+        if (route.request().method() === "PUT") puts.push(route.request().headers()["idempotency-key"])
+        const answer = await route.fetch()
+        return route.fulfill({ response: answer, json: { ...(await answer.json()), aFieldOfTomorrow: true } })
+      })
+      await retention.getByRole("radio", { name: "90d", exact: true }).click()
+      await page.locator("button[data-control=settings]").click()
+      const said = toasts(page).filter({ hasText: "out of date" })
+      await said.waitFor()
+      assert.equal(await words(said), "Retention done, but this page is out of date Reload")
+      await page.waitForTimeout(2_500)
+      assert.equal(puts.length, 1, "no resend of what landed")
+      assert.equal(daemon.settings().analyticsRetentionDays, 90)
+      await page.unroute("**/api/settings")
+      await Promise.all([page.waitForEvent("load"), said.getByRole("button", { name: "Reload" }).click()])
+      await until(async () => (await picked()) === "90d", "the page loaded anew shows what was saved")
+    } finally {
+      await close()
+    }
+  })
+
   test("Updates saves separately from Retention, and Retention's Save keeps it", async () => {
     const { page, close } = await open("settings")
     try {

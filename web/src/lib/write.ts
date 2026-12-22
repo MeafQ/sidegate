@@ -38,7 +38,7 @@ export type Action<B, R, W extends string = string> = {
   readonly settles: ReadName | "none"
   /** Reads a yes leaves stale besides the one it settles, by their query keys, as a Test's result reaches its server's record. */
   readonly stales?: readonly (readonly unknown[])[]
-  /** Parses a 2xx body. A body that doesn't parse is version skew and reads as `unknown`: it may have landed. */
+  /** Parses a 2xx body. JSON that doesn't fit is another version's answer (`skewed`): it landed, and the page can't read it. */
   readonly answer: ZodType<R>
   /** When a write with no answer ends, from its first send, where what was pressed has the daemon take longer than END_MS to
    * answer, as a list it fetches first. */
@@ -97,6 +97,8 @@ export type Write<B> = {
  * daemon's `Sidegate-Revision`: the view revision the write was committed at, the first answer's on a replay. */
 export type Answer =
   | { readonly kind: "yes"; readonly revision: number; readonly body: unknown }
+  /** A yes in a shape the page doesn't know, from a daemon of another version than the page: it landed. */
+  | { readonly kind: "skewed" }
   /** 412 from the daemon, with the revision of the item it found stored. */
   | { readonly kind: "conflict"; readonly revision: number; readonly stored: number }
   /** The daemon's own 4xx: it looked at the key and stored nothing under it. */
@@ -106,7 +108,7 @@ export type Answer =
   /** 401 or 403 from in front of the daemon, or the daemon's csrf refusal: this attempt stored nothing, and a session
    * reread may heal it. */
   | { readonly kind: "token"; readonly status: 401 | 403 }
-  /** No connection, a 5xx, or a 2xx the page can't read: it may have landed. */
+  /** No connection, a 5xx, or a 2xx that is no answer of the daemon's: it may have landed. */
   | { readonly kind: "unknown"; readonly status: number }
 
 /** Resend offsets from the first send, then the end. Six attempts in all. */
@@ -253,6 +255,7 @@ export type Ending =
   | { readonly kind: "gone" }
   | { readonly kind: "conflict"; readonly conflicted: Disagreed<unknown> | undefined; readonly resent: boolean }
   | { readonly kind: "landed"; readonly route: string }
+  | { readonly kind: "outOfDate" }
   | { readonly kind: "failed"; readonly failed: Failed }
 
 export type Effect =
@@ -355,12 +358,14 @@ function wait<B>(record: Pending<B>, landmark: Landmark, then: Then, reads: Read
   return { next, effects: [{ kind: "stop" }, { kind: "found" }, { kind: "refetch", read: landmark.read }] }
 }
 
+/** The ask of the read the action settles on, for an ending that waits on none. */
+const rereads = <B>(record: Pending<B>): Effect[] => (record.action.settles === "none" ? [] : [{ kind: "refetch", read: record.action.settles }])
+
 /** Ends a write now: the daemon stored nothing under its key, or no attempt can have reached it. */
 function refuse<B>(record: Pending<B>, ending: Ending, lost: boolean): Step<B> {
-  const refetch: Effect[] = record.action.settles === "none" ? [] : [{ kind: "refetch", read: record.action.settles }]
   const drawn = ending.kind === "refused" && record.how.shows?.(ending.refusal) === true
   const shown: Effect[] = drawn && ending.kind === "refused" ? [{ kind: "refusal", refusal: ending.refusal }, ...said(record, ending)] : [{ kind: "say", ending }]
-  return { next: null, effects: [{ kind: "stop" }, lost ? { kind: "lost", kept: { write: record.write, unanswered: false, status: null } } : { kind: "found" }, ...shown, ...refetch] }
+  return { next: null, effects: [{ kind: "stop" }, lost ? { kind: "lost", kept: { write: record.write, unanswered: false, status: null } } : { kind: "found" }, ...shown, ...rereads(record)] }
 }
 
 /** A refusal the form draws is also said when it comes while the form is closed, so the reader hears of it where they are. */
@@ -401,6 +406,10 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
       const waiting = wait(record, landmark, then, reads, event.at)
       return { ...waiting, effects: [keep, ...waiting.effects] }
     }
+    /* The page can't read what follows either, so the write waits for none of it: it lands here, and its toast offers the page the
+     * daemon serves now. */
+    case "skewed":
+      return { next: null, effects: [{ kind: "stop" }, { kind: "found" }, ...landing(record.write, record.how, false), { kind: "say", ending: { kind: "outOfDate" } }, ...rereads(record)] }
     case "conflict": {
       const landmark = landmarkOf(record, answer)
       if (landmark === null) return refuse(record, { kind: "conflict", conflicted: undefined, resent: phase.unsure }, false)
@@ -432,8 +441,8 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
     case "front":
       return front(record, phase, { kind: "front", status: answer.status, retry: answer.retry }, event.at, reads)
     case "unknown": {
-      /* An answer with a server error's status is kept for the ending's words: one that came back with none, or a 2xx the page
-       * can't read, says nothing of what failed. */
+      /* An answer with a server error's status is kept for the ending's words: one that came back with none, or a 2xx that isn't the
+       * daemon's, says nothing of what failed. */
       const next: Out = { ...phase, failed: phase.failed + 1, status: answer.status >= 500 ? answer.status : phase.status }
       /* Every resend is out and every attempt came back: none is left to answer, so the write ends now, not at its end. */
       if (next.resent === SCHEDULE_MS.length && next.failed + next.front >= next.attempts) return abandon({ ...record, phase: next }, { kind: "noAnswer", status: next.status }, event.at, reads)
@@ -682,6 +691,7 @@ export type WritesIo = {
   readonly signIn: () => void
   /** Goes to a route, with the history state it opens with. */
   readonly navigate: (route: string, state?: unknown) => void
+  readonly reload: () => void
   /** A fresh Idempotency-Key, or a fresh id for a create. */
   readonly newId: () => string
 }
@@ -826,9 +836,11 @@ export type Act =
   | { readonly kind: "useMine"; readonly pressed: unknown; readonly precondition: Precondition }
   | { readonly kind: "signIn" }
   | { readonly kind: "open"; readonly route: string }
+  /** Load the page the daemon serves now. */
+  | { readonly kind: "reload" }
 
-/** Rule 2's one toast. `mark` carries the colour: a conflict is a warning, since nothing failed, the page was only out of date, and
- * every other refusal or failure is danger. `why` is fixed per ending, or the words of the daemon's reason for its own refusal.
+/** Rule 2's one toast. `mark` carries the colour: a conflict, and a landing the page is too old to read, are warnings, since nothing
+ * failed, the page was only out of date, and every refusal or failure is danger. `why` is fixed per ending, or the words of the daemon's reason for its own refusal.
  * `muted` is a second line that wraps and is never cut. The button's word is short and fixed, and no name goes in it.
  * A toast with a button, or a form's conflict, stays until pressed or dismissed. */
 export type Toast = {
@@ -870,6 +882,8 @@ export function toastOf(id: ControlKey, how: Pick<PressHow<unknown>, "what" | "r
     }
     case "landed":
       return { id, mark: "ok", what, why: null, muted: null, button: { word: t("write.button.open"), act: { kind: "open", route: ending.route } }, stays: true }
+    case "outOfDate":
+      return warning(t("write.outOfDate"), { word: t("page.reload"), icon: "retry", act: { kind: "reload" } })
     case "failed":
       return danger(toastWhy(ending.failed.words), null, ending.failed.reason)
   }
@@ -890,6 +904,7 @@ export function retiredToast(toast: Toast, ending: Ending): Toast | null {
     case "unifi":
     case "gone":
     case "landed":
+    case "outOfDate":
     case "failed":
       return toast
   }

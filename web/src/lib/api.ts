@@ -138,15 +138,19 @@ function unifiToken(res: Response): string | null {
 }
 
 /** What one attempt's response says of its write. A daemon refusal has a `kind`; an answer with none came from in front
- * of the daemon, which saw nothing. Only what may have landed is `unknown`. */
+ * of the daemon, which saw nothing. A 2xx with a revision is the daemon's yes, in a shape the page knows or not. Only what may have
+ * landed is `unknown`. */
 function answerOf(res: Response, text: string, schema: z.ZodType<unknown>): Answer {
   const header = res.headers.get(REVISION_HEADER)
   const revision = header !== null && /^\d+$/.test(header) ? Number(header) : null
   let body: unknown
   try { body = JSON.parse(text) } catch { body = undefined }
   if (res.ok) {
+    if (body === undefined || revision === null) return { kind: "unknown", status: res.status }
     const parsed = schema.safeParse(body)
-    return parsed.success && revision !== null ? { kind: "yes", revision, body: parsed.data } : { kind: "unknown", status: res.status }
+    if (parsed.success) return { kind: "yes", revision, body: parsed.data }
+    console.error(`${res.url}: the answer doesn't match the page's schema\n${z.prettifyError(parsed.error)}`)
+    return { kind: "skewed" }
   }
   const daemon = ErrorBody.safeParse(body)
   /* A disk that takes no write won't by the next resend, so that one 5xx is a refusal. */

@@ -206,6 +206,26 @@ describe("the table of orderings", () => {
     assert.equal(w.sent.length, 1)
   })
 
+  test("a yes in a shape the page doesn't know landed: one attempt, settled at once with its draft gone, and a toast whose Reload loads the daemon's page", async () => {
+    const w = world((d) => { d.items.set(settingsForm.action.path, { revision: 1, value: { analyticsRetentionDays: 30, secondField: 0 } }) })
+    await w.read("settings")
+    const release = w.writes.mount(settingsForm.action.control, null)
+    w.writes.edit(settingsForm.action, null, { analyticsRetentionDays: 90 })
+    w.writes.pressForm(settingsForm)
+    await w.refuse(0, { kind: "skewed" })
+    assert.equal(isPending(w.writes.shown(settingsForm.action.control).phase), false)
+    assert.equal(w.writes.shown(settingsForm.action.control).landings, 1)
+    assert.equal(w.writes.form(settingsForm).dirty, false)
+    assert.deepEqual(w.toasts(), ["Settings · done, but this page is out of date · Reload"])
+    assert.deepEqual(w.asked, ["settings"], "the page may read what is stored after all")
+    await w.wait(30_000)
+    assert.equal(w.sent.length, 1, "sent once")
+    assert.equal(w.reloaded, 0)
+    w.said[0].act()
+    assert.equal(w.reloaded, 1)
+    release()
+  })
+
   test("a 429 from in front is refused at once, its toast's Retry resending under the same key", async () => {
     const w = world()
     const box = boxAction(AMS)
@@ -1821,6 +1841,7 @@ describe("every toast the page can say", () => {
     [{ kind: "conflict", conflicted: { kind: "form", stored: null }, resent: true }, undefined, "warning EU · changed since this Save · Save again to apply, stays"],
     [{ kind: "conflict", conflicted: { kind: "control", theirs: "Acme", mine: "Fast EU", again: { pressed: {}, precondition: { kind: "replace", revision: 5 } } }, resent: true }, undefined, "warning EU · changed to Acme · Your value: Fast EU · Keep mine, stays"],
     [{ kind: "landed", route: "/groups/new" }, undefined, "ok EU · Open, stays"],
+    [{ kind: "outOfDate" }, undefined, "warning EU · done, but this page is out of date · Reload, stays"],
     [{ kind: "failed", failed: { words: "Failed", reason: "No response" } }, undefined, "danger EU · failed · No response, leaves"],
   ]
   for (const [ending, refused, words] of cases) {

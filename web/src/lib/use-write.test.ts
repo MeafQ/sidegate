@@ -48,7 +48,7 @@ function page() {
   const io: Omit<WritesIo, "reads"> = {
     attempt: () => new Promise((resolve) => { answers.push(resolve) }),
     say: (toast) => { said.push(`${toast.what} · ${toast.why}`) },
-    dismiss: () => {}, signIn: () => {}, navigate: () => {},
+    dismiss: () => {}, signIn: () => {}, navigate: () => {}, reload: () => {},
     newId: (() => { let n = 0; return () => `k${++n}` })(),
   }
   /** The state read as a page draws it: a mounted client and an observer, so a paused fetch goes on when the page is

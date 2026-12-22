@@ -376,6 +376,7 @@ export const ru = {
 
   // Write store & toasts
   "write.changedElsewhere": "изменено в другом месте",
+  "write.outOfDate": "готово, но страница устарела",
   "write.saveAgain": "Сохраните ещё раз, чтобы применить",
   "write.timedOut": "истекло время ожидания",
   "write.sessionExpired": "сессия истекла",

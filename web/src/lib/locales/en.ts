@@ -375,6 +375,7 @@ export const en = {
 
   // Write store & toasts
   "write.changedElsewhere": "changed elsewhere",
+  "write.outOfDate": "done, but this page is out of date",
   "write.saveAgain": "Save again to apply",
   "write.timedOut": "timed out",
   "write.sessionExpired": "session expired",

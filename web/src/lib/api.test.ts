@@ -70,7 +70,8 @@ describe("one attempt of a write, parsed into an Answer", () => {
   const cases: [string, () => Promise<Response>, Answer][] = [
     ["a 2xx that fits, with its revision, is a yes", json(200, { ticked: true }, { "Sidegate-Revision": "42" }), { kind: "yes", revision: 42, body: { ticked: true } }],
     ["a 2xx with no Sidegate-Revision may have landed", json(200, { ticked: true }), { kind: "unknown", status: 200 }],
-    ["a 2xx that doesn't fit its schema may have landed", json(200, { ticked: "yes" }, { "Sidegate-Revision": "42" }), { kind: "unknown", status: 200 }],
+    ["a 2xx that doesn't fit its schema landed, on a daemon of another version", json(200, { ticked: true, since: "tomorrow" }, { "Sidegate-Revision": "42" }), { kind: "skewed" }],
+    ["a 2xx with neither its schema nor a Sidegate-Revision may have landed", json(200, { ticked: "yes" }), { kind: "unknown", status: 200 }],
     ["a 2xx that isn't JSON may have landed", () => Promise.resolve(new Response("{", { status: 200, headers: { "Sidegate-Revision": "42" } })), { kind: "unknown", status: 200 }],
     ["the daemon's 412 names the stored revision in its body", json(412, { kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: 6 }, { "Sidegate-Revision": "9" }), { kind: "conflict", revision: 9, stored: 6 }],
     ["the daemon's 412 names it in ETag alone", json(412, { kind: "staleRevision", reason: "stale", message: "Changed." }, { ETag: 'W/"7"', "Sidegate-Revision": "9" }), { kind: "conflict", revision: 9, stored: 7 }],

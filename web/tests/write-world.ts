@@ -145,6 +145,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
   const fetches: Record<ReadName, number> = { state: 0, settings: 0 }
   const running: Record<ReadName, Fetch | null> = { state: null, settings: null }
   let signedIn = 0
+  let reloaded = 0
   const flush = () => new Promise((r) => setImmediate(r))
   const emit = (event: ReadEvent) => {
     if (event.kind === "landed" || event.kind === "set") cache[event.read] = event.data
@@ -182,6 +183,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
     dismiss: (id) => { dismissed.push(id) },
     signIn: () => { signedIn++ },
     navigate: () => {},
+    reload: () => { reloaded++ },
     newId: () => `k${++keys}`,
   }
   const writes = startWrites(io)
@@ -190,6 +192,7 @@ export function world(seed: (daemon: ModelDaemon) => void = () => {}, { firstRea
   return {
     daemon, writes, sent, said, dismissed, asked, staled, flush,
     get signedIn() { return signedIn },
+    get reloaded() { return reloaded },
     press<B>(action: Action<B, unknown>, pressed: B, how: PressHow<B> = { what: "EU" }) { return writes.press(action, pressed, how) },
     /** Moves mock time on, firing the store's timers on the way. */
     async wait(ms: number) {
