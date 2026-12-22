@@ -1131,7 +1131,7 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 	obs.addrs = addrs
 	obs.local = localAddrs(addrs)
 	for _, tool := range []string{"iptables", "ip6tables"} {
-		save, err := k.run(ctx, nil, tool+"-save", "-c")
+		save, err := k.run(ctx, nil, tool+"-save")
 		if err != nil {
 			return err
 		}
@@ -1359,16 +1359,6 @@ func readSave(save []byte, tool string, dns *dnsObservation) (map[chainRef][]str
 	var table string
 	builtinIndex := map[string]int{}
 	for _, line := range lines(save) {
-		var packets uint64
-		if strings.HasPrefix(line, "[") {
-			counts, rule, ok := strings.Cut(line, "] ")
-			if !ok {
-				continue
-			}
-			n, _, _ := strings.Cut(counts[1:], ":")
-			packets, _ = strconv.ParseUint(n, 10, 64)
-			line = rule
-		}
 		switch {
 		case strings.HasPrefix(line, "*"):
 			table = line[1:]
@@ -1397,9 +1387,6 @@ func readSave(save []byte, tool string, dns *dnsObservation) (map[chainRef][]str
 				}
 				if name == ref.chain {
 					chains[ref] = append(chains[ref], line)
-					if ref.table == "nat" {
-						dns.count(ref, line, packets)
-					}
 				}
 				if name == ref.builtin && line == "-A "+ref.builtin+" -j "+ref.chain {
 					jumps[ref] = append(jumps[ref], builtinIndex[name])

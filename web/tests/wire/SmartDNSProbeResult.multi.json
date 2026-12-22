@@ -18,7 +18,5 @@
     "bridge": "br20",
     "clientIP": "fd20::23",
     "at": "2026-11-04T12:00:00Z"
-  },
-  "ipv4Packets": 42,
-  "ipv6Packets": 6
+  }
 }

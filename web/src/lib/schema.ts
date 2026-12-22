@@ -265,7 +265,7 @@ export type SmartDNSProbe = z.infer<typeof SmartDNSProbe>
 /** How Network routing stands on one of its bridges, with the latest check each family saw there. */
 export const SmartDNSBridge = z.strictObject({
   bridge: z.string(), addresses: z.array(z.string()), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
-  contentFiltering: z.boolean(), errorCode: z.string().optional(), ipv4Packets: Count, ipv6Packets: Count, ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
+  contentFiltering: z.boolean(), errorCode: z.string().optional(), ipv4Probe: SmartDNSProbe.nullable(), ipv6Probe: SmartDNSProbe.nullable(),
 })
 export type SmartDNSBridge = z.infer<typeof SmartDNSBridge>
 
@@ -273,11 +273,10 @@ export type SmartDNSBridge = z.infer<typeof SmartDNSBridge>
  * its default or by a rule's IPs. With neither it is inert. `dnsReady`: what it takes is intercepted, or an inert one's interception is
  * verified off. `proxyReady`: the core takes what it proxies, if anything. `ipv6Bridge`: the bridge has IPv6; `ipv6Nat`: the kernel can
  * redirect its DNS; `ipv6Redirect`: it does; `ipv6Blocked`: the bridge's IPv6 to the internet is refused. `contentFiltering`: UniFi's own
- * DNS filter may answer first. Packets count intercepted DNS connections. The slot's own flags hold where any bridge's do, but
- * `ipv6Redirect` only where every IPv6 bridge's does. */
+ * DNS filter may answer first. The slot's own flags hold where any bridge's do, but `ipv6Redirect` only where every IPv6 bridge's does. */
 export const SmartDNSStatus = z.strictObject({
   dnsEnabled: z.boolean(), ipEnabled: z.boolean(), dnsReady: z.boolean(), proxyReady: z.boolean(), ipv6Bridge: z.boolean(), ipv6Nat: z.boolean(), ipv6Redirect: z.boolean(), ipv6Blocked: z.boolean(),
-  contentFiltering: z.boolean(), ipv4Packets: Count, ipv6Packets: Count, bridges: z.array(SmartDNSBridge),
+  contentFiltering: z.boolean(), bridges: z.array(SmartDNSBridge),
 })
 export type SmartDNSStatus = z.infer<typeof SmartDNSStatus>
 
@@ -339,7 +338,7 @@ export type SmartDNSObservation = z.infer<typeof SmartDNSObservation>
 /** GET /api/slots/{id}/dns-probe/{nonce}: what a check has seen so far. */
 export const SmartDNSProbeResult = z.strictObject({
   nonce: z.string(), hostname: z.string(), bridges: z.array(z.string()), dnsReady: z.boolean(), contentFiltering: z.boolean(),
-  ipv4: SmartDNSObservation, ipv6: SmartDNSObservation, ipv4Packets: Count, ipv6Packets: Count,
+  ipv4: SmartDNSObservation, ipv6: SmartDNSObservation,
 })
 export type SmartDNSProbeResult = z.infer<typeof SmartDNSProbeResult>
 

@@ -302,8 +302,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
   const traffic = liveTraffic ? DEMO_TRAFFIC.filter(carries) : null
   const switches = SWITCHES.map((move) => ({ ...move, slots: move.slots.filter((id) => ids.has(id)) })).filter((move) => move.slots.length > 0)
   const smartDnsBridges = {
-    [BR0.name]: { ipv4Packets: 14_820, ipv6Packets: ipv6Nat ? 6_312 : 0, ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) } },
-    br20: { ipv4Packets: 3_420 },
+    [BR0.name]: { ipv4Probe: { nonce: "936821e7a50bd3fc", clientIP: MACBOOK.clientIP, at: H(3) } },
   }
 
   daemon.set({

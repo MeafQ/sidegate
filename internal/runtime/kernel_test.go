@@ -748,8 +748,8 @@ func TestStaleLinkWithoutWireGuardDoesNotFenceNetwork(t *testing.T) {
 	target := smartTarget(t, "192.168.20.2/32")
 	want := k.render(lanPlan(t, 1, []SlotTarget{target}).kernel(func(SlotTarget) bool { return true }, true))
 	calls := smartDNSTools(t, `case "$*" in
-	"iptables-save -c") echo '`+saveOf(want, "iptables")+`' ;;
-	"ip6tables-save -c") echo '`+saveOf(want, "ip6tables")+`' ;;
+	iptables-save) echo '`+saveOf(want, "iptables")+`' ;;
+	ip6tables-save) echo '`+saveOf(want, "ip6tables")+`' ;;
 	"ip -N rule show") echo '`+strings.Join(want.rules, "\n")+`' ;;
 	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
 	"ip -4 route show table all"|"ipset list -t") ;;
@@ -774,8 +774,8 @@ func TestListenerWithoutIPSet(t *testing.T) {
 	plan := lanPlan(t, 1, []SlotTarget{lanTarget(proxy, domain.Direct())})
 	spec := k.render(plan.kernel(func(SlotTarget) bool { return true }, true))
 	calls := smartDNSTools(t, `case "$*" in
-	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
-	"ip6tables-save -c") echo '`+saveOf(spec, "ip6tables")+`' ;;
+	iptables-save) echo '`+saveOf(spec, "iptables")+`' ;;
+	ip6tables-save) echo '`+saveOf(spec, "ip6tables")+`' ;;
 	"ipset list -t") exit 127 ;;
 	esac`)
 	have := k.observe(t.Context(), spec)

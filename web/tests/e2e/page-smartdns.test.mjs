@@ -599,7 +599,6 @@ describe("Network routing", () => {
 
   test("Test from this device says which address asked, over each family, and stops once both are seen", async () => {
     seedOne()
-    daemon.changeSmartDns("dns", { ipv4Packets: 1204, ipv6Packets: 1 })
     daemon.setDnsHits({ ipv4: "192.168.1.23", ipv6: "fd00::23" })
     const { page, close } = await open("")
     const looked = []
@@ -1124,8 +1123,6 @@ describe("Network routing", () => {
 
   test("Verify hears any of its networks and says which, leaving the rest unverified", async () => {
     seedOne({ at: [DEFAULT, IOT] })
-    daemon.changeSmartDns("dns", { ipv4Packets: 1204, ipv6Packets: 7 }, "br0")
-    daemon.changeSmartDns("dns", { ipv4Packets: 3 }, "br10")
     daemon.setDnsHits({ ipv4: { bridge: "br10", clientIP: "10.0.10.15" }, ipv6: null })
     const { page, close } = await open("")
     await page.route("https://*.check.sidegate.internal/**", (r) => r.abort())
@@ -1143,7 +1140,7 @@ describe("Network routing", () => {
       seedOne({ at: [DEFAULT, IOT, BARE] })
       daemon.setGateway({ interfaces: [DEFAULT, { ...IOT, network: "Guests and visitors of the house" }, BARE] })
       daemon.changeSmartDns("dns", { errorCode: "smart_dns_routing" }, "br10")
-      daemon.changeSmartDns("dns", { ipv4Packets: 1_204_332, contentFiltering: true }, "br0")
+      daemon.changeSmartDns("dns", { contentFiltering: true }, "br0")
       daemon.setDnsHits({ ipv4: "192.168.1.23", ipv6: "fd00:1234:5678:9abc:def0:1234:5678:9abc" })
       const { page, close } = await open("", { width, height: 780, theme, locale, touch: true })
       await page.route("https://*.check.sidegate.internal/**", (r) => r.abort())
@@ -1184,7 +1181,7 @@ describe("Network routing", () => {
     test(`fits ${width}px in ${theme}, ${locale}, on ${exit.route ?? exit.kind}: the tile, both dialogs and the menu, each control named`, async () => {
       seedOne({ allow: ["192.168.1.0/25"], exit })
       daemon.changeSlot("dns", { revert: { exit: on("home"), at: new Date(Date.now() + 4 * HOUR).toISOString() } })
-      daemon.changeSmartDns("dns", { contentFiltering: true, proxyReady: false, ipv4Packets: 1_204_332 })
+      daemon.changeSmartDns("dns", { contentFiltering: true, proxyReady: false })
       const { page, close } = await open("", { width, height: 780, theme, locale, touch })
       const sound = async (where) => {
         const problems = await page.evaluate(() => {

@@ -39,7 +39,7 @@ func TestReadForwardsNamesTheUDPPortsAHostAnswersFrom(t *testing.T) {
 			t.Errorf("%s: read %v, want %v", c.name, got, c.want)
 		}
 	}
-	save := "*nat\n:PREROUTING ACCEPT [0:0]\n[3:180] -A PREROUTING -p udp -m udp --dport 5000 -j DNAT --to-destination " + host + ":5000\nCOMMIT\n"
+	save := "*nat\n:PREROUTING ACCEPT [0:0]\n-A PREROUTING -p udp -m udp --dport 5000 -j DNAT --to-destination " + host + ":5000\nCOMMIT\n"
 	for tool, want := range map[string]int{"iptables": 1, "ip6tables": 0} {
 		var dns dnsObservation
 		if readSave([]byte(save), tool, &dns); len(dns.forwards) != want {

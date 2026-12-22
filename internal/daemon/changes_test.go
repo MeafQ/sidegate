@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	gateway "sidegate/internal/runtime"
 )
 
 func TestWANChangesAloneRefreshState(t *testing.T) {
@@ -49,6 +50,25 @@ func TestUniFiAcceptanceAloneRefreshesState(t *testing.T) {
 	r.c.publish(r.c.key.answered.Add(publishEvery))
 	if len(feed) != 0 {
 		t.Fatal("a later publication of the same acceptance time should be quiet")
+	}
+}
+
+// Every pass ends in a report, and a slot event has each open tab read the whole state again.
+func TestAPassThatFindsNothingNewIsNoNews(t *testing.T) {
+	r := newSmartRig(t)
+	r.addSmartDNS()
+	found := gateway.SmartDNSBridgeStatus{IPv6NAT: true, ContentFiltering: true}
+	r.readySmartDNS(found)
+	feed, published := r.app.Events(t.Context()), r.app.Snapshot().GeneratedAt
+	for range 3 {
+		r.clock = r.clock.Add(10 * time.Second)
+		if r.readySmartDNS(found); len(feed) != 0 || !r.app.Snapshot().GeneratedAt.Equal(published) {
+			t.Fatalf("%d events, published %s, then %s", len(feed), published, r.app.Snapshot().GeneratedAt)
+		}
+	}
+	found.ContentFiltering = false
+	if r.readySmartDNS(found); len(feed) != 1 || (<-feed).Kind != "slot" {
+		t.Fatal("a pass that found the filter gone should be a slot event")
 	}
 }
 

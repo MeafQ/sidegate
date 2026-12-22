@@ -556,15 +556,15 @@ Only proxies and forwards have `SlotView.endpoints`. Each `ListenerBridgeDTO` is
 
 For `ingress.kind: "smartDns"`, Sidegate assigns the ports. The current Exit and a timed switch's return Exit can each be a server, a group, a source, All servers, Direct, Block or any route. A leaf Exit acts as the default with no rules. A non-Direct default covers unmatched public IPv4 destinations. IPv4 interception excludes gateway addresses, private networks and local bridge subnets.
 
-Only Network routing slots have `SlotView.smartDns`. Its `SmartDNSDTO` is `{ dnsEnabled, ipEnabled, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, ipv4Packets, ipv6Packets, bridges }`.
+Only Network routing slots have `SlotView.smartDns`. Its `SmartDNSDTO` is `{ dnsEnabled, ipEnabled, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, bridges }`.
 
-`bridges` contains one `SmartDNSBridgeDTO` per selected bridge in `interfaces` order. Each row is `{ bridge, addresses, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, errorCode?, ipv4Packets, ipv6Packets, ipv4Probe, ipv6Probe }`. The address list follows the same rules as listener endpoints. A per-bridge error can coexist with a ready slot. Runtime errors include `interface_down`, `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
+`bridges` contains one `SmartDNSBridgeDTO` per selected bridge in `interfaces` order. Each row is `{ bridge, addresses, dnsReady, proxyReady, ipv6Bridge, ipv6Nat, ipv6Redirect, ipv6Blocked, contentFiltering, errorCode?, ipv4Probe, ipv6Probe }`. The address list follows the same rules as listener endpoints. A per-bridge error can coexist with a ready slot. Runtime errors include `interface_down`, `smart_dns_overlap` (reserved address range), `smart_dns_routing` (routing or redirect setup) and `smart_dns_pool` (FakeIP storage).
 
 - `dnsEnabled` is true when a rule contains domain entries, inline or in a loaded list. `ipEnabled` is true for a non-Direct default or a non-Direct rule with IPv4 entries. Both reflect the configured Exit, including changes awaiting runtime verification.
 - `dnsReady` means interception setup is verified. `proxyReady` means the relay policy is verified or no relay is needed. Each slot flag is true if any bridge reports it. `runtime.networkEstablished` follows `dnsReady`. Once both flags are true, `runtime.applied.kind` reports the default as `direct`, `block`, `up` with `appliedServer`, or `down` for a verified drop when no server is available.
 - `ipv6Bridge` is true if any bridge has IPv6. `ipv6Nat` reports kernel support. The slot reports `ipv6Redirect` only with DNS enabled, at least one IPv6 bridge and active IPv6 DNS interception on every IPv6 bridge. With a nonempty IPv4 allow list or missing IPv6 NAT, clients can use another IPv6 resolver.
 - `ipv6Blocked` is true if any bridge rejects IPv6 fallback to `2000::/3` through non-bridge interfaces. This applies to the whole bridge when the default is non-Direct and `allow` is empty. Local and inter-bridge traffic is unaffected.
-- `contentFiltering` flags potentially competing UniFi DNS filtering on any bridge with DNS enabled. `ipv4Packets` and `ipv6Packets` count first packets of redirected DNS connections, summed across bridges.
+- `contentFiltering` flags potentially competing UniFi DNS filtering on any bridge with DNS enabled.
 - `ipv4Probe` and `ipv6Probe` exist only on bridge rows. Each holds the latest observed `{ nonce, clientIP, at }` for that transport family or null. Slot write responses leave both null to keep addresses and nonces out of receipts. With DNS disabled both probes are null and `ipv6Redirect` and `contentFiltering` are false.
 
 Plain Direct is inert. So is a route with a Direct default and either no rules or only Direct IP rules. Both interception flags are false. Once the runtime verifies that interception is off, both readiness flags are true and Direct is applied.
@@ -575,7 +575,7 @@ A Direct domain is mirrored when a later IP rule or the default could take its t
 
 Start a probe and have the browser resolve the returned `hostname`. `SmartDNSProbeStart` is `{ nonce, hostname, bridges, expiresAt }` with a random 16-character lowercase hex nonce, hostname `<nonce>.check.sidegate.internal` and an RFC 3339 deadline two minutes later. The daemon keeps up to 64 probes in memory.
 
-Poll the slot and nonce for `SmartDNSProbeResult`, `{ nonce, hostname, bridges, dnsReady, contentFiltering, ipv4, ipv6, ipv4Packets, ipv6Packets }`. In both responses `bridges` is the sorted array of bridge names at issue time. Readiness, filtering and packet counts are slot totals and flags.
+Poll the slot and nonce for `SmartDNSProbeResult`, `{ nonce, hostname, bridges, dnsReady, contentFiltering, ipv4, ipv6 }`. In both responses `bridges` is the sorted array of bridge names at issue time. Readiness and filtering are the slot's flags.
 
 Each family's `SmartDNSObservation` starts as `{ "observed": false, "clientIP": "", "at": null }`. A matching query on any issued bridge sets `observed` to true and supplies `bridge`, the client address and RFC 3339 time. The latest hit wins independently per family, so IPv4 and IPv6 can name different bridges. The family identifies the DNS transport regardless of record type. An absent observation alone cannot identify which resolver handled the query.
 

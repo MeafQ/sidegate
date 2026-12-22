@@ -1227,7 +1227,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   })
   /** Network routing the host can't run: what it would take and where, none of it in place. */
   const closedSmartDns = (slot) => {
-    const none = { dnsReady: false, proxyReady: false, ipv6Nat: false, ipv6Redirect: false, ipv6Blocked: false, contentFiltering: false, ipv4Packets: 0, ipv6Packets: 0 }
+    const none = { dnsReady: false, proxyReady: false, ipv6Nat: false, ipv6Redirect: false, ipv6Blocked: false, contentFiltering: false }
     const bridges = slot.ingress.interfaces.map((bridge) => ({
       bridge, addresses: addressesOf(bridge), ...none, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv4Probe: null, ipv6Probe: null,
     }))
@@ -1253,22 +1253,21 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const kinds = smartDnsKinds(slot.exit)
     const blocks = leafExitOf(slot.exit).kind !== "direct" && allow.length === 0
     const bridges = interfaces.map((bridge) => {
-      const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: s.smartDnsIpv6Nat, contentFiltering: false, ipv4Packets: 0, ipv6Packets: 0, ipv4Probe: null, ipv6Probe: null, ...shared, ...own[bridge] }
+      const facts = { dnsReady: true, proxyReady: true, ipv6Bridge: s.gateway.interfaces.some((i) => i.name === bridge && i.ipv6), ipv6Nat: s.smartDnsIpv6Nat, contentFiltering: false, ipv4Probe: null, ipv6Probe: null, ...shared, ...own[bridge] }
       const errorCode = failing(bridge, facts.errorCode)
       const dnsReady = facts.dnsReady && errorCode === undefined
       return {
         bridge, addresses: addressesOf(bridge), dnsReady, proxyReady: facts.proxyReady && errorCode === undefined, ipv6Bridge: facts.ipv6Bridge, ipv6Nat: facts.ipv6Nat,
         ipv6Redirect: kinds.dnsEnabled && dnsReady && facts.ipv6Bridge && facts.ipv6Nat && allow.length === 0, ipv6Blocked: facts.ipv6Blocked ?? (dnsReady && blocks),
-        contentFiltering: kinds.dnsEnabled && facts.contentFiltering, ...(errorCode !== undefined && { errorCode }), ipv4Packets: facts.ipv4Packets, ipv6Packets: facts.ipv6Packets,
+        contentFiltering: kinds.dnsEnabled && facts.contentFiltering, ...(errorCode !== undefined && { errorCode }),
         ipv4Probe: probes && kinds.dnsEnabled ? facts.ipv4Probe : null, ipv6Probe: probes && kinds.dnsEnabled ? facts.ipv6Probe : null,
       }
     })
     const some = (fact) => bridges.some((row) => row[fact])
-    const sum = (fact) => bridges.reduce((n, row) => n + row[fact], 0)
     const smartDns = {
       ...kinds, dnsReady: some("dnsReady"), proxyReady: some("proxyReady"), ipv6Bridge: some("ipv6Bridge"), ipv6Nat: some("ipv6Nat"),
       ipv6Redirect: some("ipv6Bridge") && bridges.every((row) => !row.ipv6Bridge || row.ipv6Redirect), ipv6Blocked: some("ipv6Blocked"), contentFiltering: some("contentFiltering"),
-      ipv4Packets: sum("ipv4Packets"), ipv6Packets: sum("ipv6Packets"), bridges,
+      bridges,
     }
     return { ...slot, runtime: lanRuntime(slot.runtime, bridges, smartDns.dnsReady), smartDns }
   }
@@ -2021,7 +2020,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!slot) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
       if (!isSmartDns(slot.ingress)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Choose a Network routing slot." })
       if (!slot.smartDns.dnsEnabled) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "DNS checks require a route with domain rules." })
-      const { dnsReady, contentFiltering, ipv4Packets, ipv6Packets } = slot.smartDns
+      const { dnsReady, contentFiltering } = slot.smartDns
       if (probeStart) {
         const nonce = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("")
         const now = clockNow()
@@ -2047,7 +2046,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         announce("slot", { slot: id })
       }
       const missed = { observed: false, clientIP: "", at: null }
-      return json(200, { nonce, hostname: probe.hostname, bridges: probe.bridges, dnsReady, contentFiltering, ipv4: probe.ipv4 ?? missed, ipv6: probe.ipv6 ?? missed, ipv4Packets, ipv6Packets }, { "Cache-Control": "no-store" })
+      return json(200, { nonce, hostname: probe.hostname, bridges: probe.bridges, dnsReady, contentFiltering, ipv4: probe.ipv4 ?? missed, ipv6: probe.ipv6 ?? missed }, { "Cache-Control": "no-store" })
     }
     if (GET && rel === "api/resources") return json(200, s.resources)
     if (rel === "api/settings" && req.method === "PUT") {

@@ -152,6 +152,24 @@ func directPackets(t *testing.T, proto string) uint64 {
 	return 0
 }
 
+// dnsPackets counts the DNS connections from bridge that our redirect took over tool's family, each by
+// its first packet: the rest pass NAT by conntrack.
+func dnsPackets(t *testing.T, tool, bridge string) (total uint64) {
+	t.Helper()
+	chain := natPrerouting
+	chain.tool = tool
+	for line := range strings.SplitSeq(labCommand(t, tool+"-save", "-c", "-t", "nat"), "\n") {
+		counts, rule, _ := strings.Cut(strings.TrimPrefix(line, "["), "] ")
+		if target, ok := readDNSTarget(chain, rule); ok && target.bridge == bridge {
+			packets, _, _ := strings.Cut(counts, ":")
+			n, err := strconv.ParseUint(packets, 10, 64)
+			labCheck(t, err)
+			total += n
+		}
+	}
+	return total
+}
+
 func TestSmartDNSUniversalExitsLive(t *testing.T) {
 	l := newSmartLab(t, "")
 	nativeDNS(t)

@@ -523,8 +523,8 @@ func TestSmartDNSRouteReadFailure(t *testing.T) {
 	relay.sessions = []ingress.Flow{{ClientIP: "192.168.20.2"}}
 	live := w.kernel.render(active.kernel(func(SlotTarget) bool { return true }, true))
 	calls := smartDNSTools(t, `case "$*" in
-	"iptables-save -c") echo '`+saveOf(live, "iptables")+`' ;;
-	"ip6tables-save -c") echo '`+saveOf(live, "ip6tables")+`' ;;
+	iptables-save) echo '`+saveOf(live, "iptables")+`' ;;
+	ip6tables-save) echo '`+saveOf(live, "ip6tables")+`' ;;
 	"ip -N rule show") echo '`+strings.Join(live.rules, "\n")+`' ;;
 	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
 	"ip -4 route show table all") echo "dump interrupted" >&2; exit 1 ;;
@@ -610,15 +610,14 @@ COMMIT' ;;
 	}
 }
 
-func TestSmartDNSCountersAndOwnedDNSRules(t *testing.T) {
+func TestSmartDNSOwnedDNSRules(t *testing.T) {
 	d := dnsObservation{}
 	target := dnsTarget{bridge: "br20", proto: "udp", dst: netip.MustParseAddr("192.168.20.1"), port: 53110}
 	nat, input := target.rules()
-	save := "*nat\n:sidegate-prerouting - [0:0]\n[23:777] -A PREROUTING -i br20 -j UBIOS_DNSFILTER_JUMP\n[1:42] -A PREROUTING -j sidegate-prerouting\n[12:555] " + nat + "\nCOMMIT\n"
+	save := "*nat\n:sidegate-prerouting - [0:0]\n-A PREROUTING -i br20 -j UBIOS_DNSFILTER_JUMP\n-A PREROUTING -j sidegate-prerouting\n" + nat + "\nCOMMIT\n"
 	chains, jumps := readSave([]byte(save), "iptables", &d)
-	d.count(natPrerouting, strings.Replace(nat, "53110", "53111", 1), 9)
-	if d.packets[smartdns.Endpoint{Bridge: "br20", Port: 53111}][0] != 9 || !d.filtering["br20"] || d.filtering["br30"] || d.packets[smartdns.Endpoint{Bridge: "br20", Port: 53110}][0] != 12 || jumps[natPrerouting][0] != 1 || chains[natPrerouting][0] != nat {
-		t.Fatalf("bad counters %+v", d)
+	if !d.filtering["br20"] || d.filtering["br30"] || jumps[natPrerouting][0] != 1 || chains[natPrerouting][0] != nat {
+		t.Fatalf("read %+v, jumps %v, chains %v", d, jumps, chains)
 	}
 	for _, line := range []string{strings.Replace(nat, "br20", "lo", 1), strings.Replace(nat, "53110", "53299", 1), strings.Replace(input, "--ctdir ORIGINAL ", "", 1), strings.Replace(input, "53110", "50535", 1), strings.Replace(nat, "--dport 53", "--dport 853", 1)} {
 		for _, ref := range []chainRef{natPrerouting, filterInput} {
@@ -1043,8 +1042,8 @@ func blockOnlyTools(t *testing.T, spec kernelSpec) func() string {
 	t.Helper()
 	name := ipSetName(spec.bridges[smartBridgeKey{"dns", "br20"}].ipMatcher)
 	return smartDNSTools(t, `case "$*" in
-	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
-	"ip6tables-save -c") echo '`+saveOf(spec, "ip6tables")+`' ;;
+	iptables-save) echo '`+saveOf(spec, "iptables")+`' ;;
+	ip6tables-save) echo '`+saveOf(spec, "ip6tables")+`' ;;
 	"ip -N rule show") echo '`+smartDNSMarkRule("br20")+`' ;;
 	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
 	"ipset list -t") echo "Name: `+name+`

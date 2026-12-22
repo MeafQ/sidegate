@@ -16,7 +16,5 @@
     "observed": false,
     "clientIP": "",
     "at": null
-  },
-  "ipv4Packets": 42,
-  "ipv6Packets": 0
+  }
 }

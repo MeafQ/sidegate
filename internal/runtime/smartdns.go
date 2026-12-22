@@ -31,7 +31,6 @@ type SmartDNSStatus struct {
 	Bridges               []SmartDNSBridgeStatus
 }
 
-// Packet counters measure the first packet of each DNS connection in NAT.
 type SmartDNSBridgeStatus struct {
 	Bridge                            string
 	Addresses                         []netip.Addr
@@ -39,7 +38,6 @@ type SmartDNSBridgeStatus struct {
 	IPv6Bridge, IPv6NAT, IPv6Redirect bool
 	IPv6Blocked, ContentFiltering     bool
 	ErrorCode                         string
-	IPv4Packets, IPv6Packets          uint64
 	IPv4Probe, IPv6Probe              smartdns.ProbeHit
 }
 
@@ -51,7 +49,6 @@ func (s SmartDNSStatus) Equal(other SmartDNSStatus) bool {
 				a.DNSReady == b.DNSReady && a.ProxyReady == b.ProxyReady &&
 				a.IPv6Bridge == b.IPv6Bridge && a.IPv6NAT == b.IPv6NAT && a.IPv6Redirect == b.IPv6Redirect &&
 				a.IPv6Blocked == b.IPv6Blocked && a.ContentFiltering == b.ContentFiltering && a.ErrorCode == b.ErrorCode &&
-				a.IPv4Packets == b.IPv4Packets && a.IPv6Packets == b.IPv6Packets &&
 				a.IPv4Probe == b.IPv4Probe && a.IPv6Probe == b.IPv6Probe
 		})
 }
@@ -334,28 +331,9 @@ type dnsObservation struct {
 	ipv6NAT   bool
 	filtering map[string]bool
 	forwards  []forward
-	packets   map[smartdns.Endpoint][2]uint64
 	conflict  map[smartBridgeKey]bool
 	overlap   bool
 	err       error
-}
-
-func (d *dnsObservation) count(ref chainRef, line string, n uint64) {
-	t, ok := readDNSTarget(ref, line)
-	if !ok {
-		return
-	}
-	if d.packets == nil {
-		d.packets = map[smartdns.Endpoint][2]uint64{}
-	}
-	at := smartdns.Endpoint{Bridge: t.bridge, Port: t.port}
-	p := d.packets[at]
-	if ref == natPrerouting6 {
-		p[1] += n
-	} else {
-		p[0] += n
-	}
-	d.packets[at] = p
 }
 
 func (d *dnsObservation) inspectFilter(line string) {
@@ -1148,10 +1126,9 @@ func (w *Worker) smartStatus(t SlotTarget, have kernelObs) (*SmartDNSStatus, str
 	for _, binding := range t.Bridges {
 		bridge := binding.Bridge
 		d := have.dns
-		p := d.packets[smartdns.Endpoint{Bridge: bridge, Port: t.Slot.Allocation.DNSPort}]
 		row := SmartDNSBridgeStatus{Bridge: bridge, Addresses: slices.Clone(binding.Addresses),
 			IPv6Bridge: binding.IPv6, IPv6NAT: d.ipv6NAT, ContentFiltering: d.filtering[bridge] || d.filtering[""] || d.filtering["br+"],
-			IPv4Packets: p[0], IPv6Packets: p[1], IPv6Blocked: have.blocksWAN6(bridge)}
+			IPv6Blocked: have.blocksWAN6(bridge)}
 		if value, ok := w.dns.probes.Load(smartBridgeKey{t.Slot.ID, bridge}); ok {
 			probes := value.(*bridgeProbes)
 			probes.mu.Lock()

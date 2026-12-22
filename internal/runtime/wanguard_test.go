@@ -283,8 +283,8 @@ func TestADirectNetworkIsLetOutBeforeItsChainChanges(t *testing.T) {
 	spec.chains[manglePrerouting] = nil
 	name := ipSetName(spec.bridges[smartBridgeKey{"dns", "br20"}].ipMatcher)
 	calls := smartDNSTools(t, `case "$*" in
-	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
-	"ip6tables-save -c") ;;
+	iptables-save) echo '`+saveOf(spec, "iptables")+`' ;;
+	ip6tables-save) ;;
 	"ip -N rule show") printf '%s\n' '`+smartDNSMarkRule("br20")+`' '`+wanGuardRule("br20", "192.168.20.2")+`' ;;
 	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
 	"ipset list -t") echo "Name: `+name+`
@@ -308,7 +308,7 @@ func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := `case "$*" in
-	"ip6tables-save -c") echo '` + saveOf(spec, "ip6tables") + `' ;;
+	ip6tables-save) echo '` + saveOf(spec, "ip6tables") + `' ;;
 	"ip -N rule show") echo '` + strings.Join(spec.wan[0].rules, "\n") + `' ;;
 	"ip -N route show table 8585") echo '` + wanGuardDump(spec.wan[0]) + `' ;;
 	`

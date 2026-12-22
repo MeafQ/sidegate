@@ -165,9 +165,20 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 		t.Fatal(status)
 	}
 	for _, s := range status.Bridges {
-		if !s.DNSReady || !s.ProxyReady || !s.IPv6Blocked || !s.IPv6Redirect || s.IPv4Probe.Nonce != s.Bridge || s.IPv6Probe.Nonce != s.Bridge || s.IPv4Packets == 0 || s.IPv6Packets == 0 {
+		if !s.DNSReady || !s.ProxyReady || !s.IPv6Blocked || !s.IPv6Redirect || s.IPv4Probe.Nonce != s.Bridge || s.IPv6Probe.Nonce != s.Bridge || dnsPackets(t, "iptables", s.Bridge) == 0 || dnsPackets(t, "ip6tables", s.Bridge) == 0 {
 			t.Fatal(s)
 		}
+	}
+	for i, peer := range []smartNet{l.peer, l.peer2} {
+		b := target.Bridges[i]
+		before := dnsPackets(t, "iptables", b.Bridge)
+		peer.resolver(t, "udp", b.Addresses[0].String()+":53").fake(t, "proxy.example")
+		if dnsPackets(t, "iptables", b.Bridge) <= before {
+			t.Fatalf("%s: a new query passed the redirect by", b.Bridge)
+		}
+	}
+	if after := steady(plan); !after.Equal(*status) {
+		t.Fatalf("DNS traffic alone changed the report from %+v to %+v", status, after)
 	}
 	labCheck(t, FailOpenDNS(t.Context(), l.w.dns.options.RunDir))
 	if after := l.observe(t, plan); after.needsFailOpen(func(dnsTarget) bool { return true }) || len(redirects(after)) != 0 {

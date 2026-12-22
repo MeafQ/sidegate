@@ -42,8 +42,6 @@
     "ipv6Redirect": false,
     "ipv6Blocked": true,
     "contentFiltering": false,
-    "ipv4Packets": 0,
-    "ipv6Packets": 0,
     "bridges": [
       {
         "bridge": "br0",
@@ -57,8 +55,6 @@
         "ipv6Redirect": false,
         "ipv6Blocked": true,
         "contentFiltering": false,
-        "ipv4Packets": 0,
-        "ipv6Packets": 0,
         "ipv4Probe": null,
         "ipv6Probe": null
       }

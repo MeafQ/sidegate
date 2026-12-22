@@ -142,7 +142,7 @@ for af,src,dst in [(2,"192.168.20.2","192.168.20.1"),(10,"fd20::2","fd20::1")]:
 	check(true)
 	obs := sample()
 	s, code := w.smartStatus(tgt, obs)
-	if code != "" || !s.DNSReady || !s.Bridges[0].IPv6Redirect || s.ProxyReady || s.Bridges[0].IPv4Packets == 0 || s.Bridges[0].IPv6Packets == 0 || s.Bridges[0].IPv4Probe.Nonce != "hit" || s.Bridges[0].IPv6Probe.Nonce != "hit" {
+	if code != "" || !s.DNSReady || !s.Bridges[0].IPv6Redirect || s.ProxyReady || dnsPackets(t, "iptables", "br20") == 0 || dnsPackets(t, "ip6tables", "br20") == 0 || s.Bridges[0].IPv4Probe.Nonce != "hit" || s.Bridges[0].IPv6Probe.Nonce != "hit" {
 		t.Fatalf("status %+v code %s\n%v", s, code, obs.chains)
 	}
 	if err := CloseGates(t.Context(), w.dns.options.RunDir); err != nil {

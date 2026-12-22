@@ -41,8 +41,6 @@
     "ipv6Redirect": true,
     "ipv6Blocked": false,
     "contentFiltering": false,
-    "ipv4Packets": 42,
-    "ipv6Packets": 0,
     "bridges": [
       {
         "bridge": "br0",
@@ -56,8 +54,6 @@
         "ipv6Redirect": true,
         "ipv6Blocked": false,
         "contentFiltering": false,
-        "ipv4Packets": 42,
-        "ipv6Packets": 0,
         "ipv4Probe": {
           "nonce": "936821e7a50bd3fc",
           "clientIP": "192.168.1.23",

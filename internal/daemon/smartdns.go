@@ -32,8 +32,6 @@ type SmartDNSDTO struct {
 	IPv6Redirect     bool                `json:"ipv6Redirect"`
 	IPv6Blocked      bool                `json:"ipv6Blocked"`
 	ContentFiltering bool                `json:"contentFiltering"`
-	IPv4Packets      uint64              `json:"ipv4Packets"`
-	IPv6Packets      uint64              `json:"ipv6Packets"`
 	Bridges          []SmartDNSBridgeDTO `json:"bridges"`
 }
 
@@ -48,8 +46,6 @@ type SmartDNSBridgeDTO struct {
 	IPv6Blocked      bool              `json:"ipv6Blocked"`
 	ContentFiltering bool              `json:"contentFiltering"`
 	ErrorCode        string            `json:"errorCode,omitempty"`
-	IPv4Packets      uint64            `json:"ipv4Packets"`
-	IPv6Packets      uint64            `json:"ipv6Packets"`
 	IPv4Probe        *SmartDNSProbeDTO `json:"ipv4Probe"`
 	IPv6Probe        *SmartDNSProbeDTO `json:"ipv6Probe"`
 }
@@ -72,8 +68,7 @@ func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.
 		for _, b := range status.Bridges {
 			bridge := SmartDNSBridgeDTO{Bridge: b.Bridge, Addresses: bridgeAddresses(b.Addresses),
 				DNSReady: b.DNSReady, ProxyReady: b.ProxyReady, ErrorCode: b.ErrorCode,
-				IPv6Bridge: b.IPv6Bridge, IPv6NAT: b.IPv6NAT, IPv6Blocked: b.IPv6Blocked,
-				IPv4Packets: b.IPv4Packets, IPv6Packets: b.IPv6Packets}
+				IPv6Bridge: b.IPv6Bridge, IPv6NAT: b.IPv6NAT, IPv6Blocked: b.IPv6Blocked}
 			if v.DNSEnabled {
 				bridge.IPv6Redirect, bridge.ContentFiltering = b.IPv6Redirect, b.ContentFiltering
 				bridge.IPv4Probe, bridge.IPv6Probe = probeDTO(b.IPv4Probe), probeDTO(b.IPv6Probe)
@@ -89,8 +84,6 @@ func (c *controller) smartDNSView(row slotRow, routes map[domain.RouteID]domain.
 		}
 		v.IPv6Blocked = v.IPv6Blocked || b.IPv6Blocked
 		v.ContentFiltering = v.ContentFiltering || b.ContentFiltering
-		v.IPv4Packets += b.IPv4Packets
-		v.IPv6Packets += b.IPv6Packets
 	}
 	v.IPv6Redirect = v.DNSEnabled && v.IPv6Bridge && allRedirect
 	c.app.dnsProbes.latest(v, row.Slot.ID, row.CreatedAt)
@@ -126,8 +119,6 @@ type SmartDNSProbeResult struct {
 	ContentFiltering bool                `json:"contentFiltering"`
 	IPv4             SmartDNSObservation `json:"ipv4"`
 	IPv6             SmartDNSObservation `json:"ipv6"`
-	IPv4Packets      uint64              `json:"ipv4Packets"`
-	IPv6Packets      uint64              `json:"ipv6Packets"`
 }
 
 const (
@@ -353,7 +344,7 @@ func (p dnsProbe) result(dns *SmartDNSDTO) SmartDNSProbeResult {
 		*o = SmartDNSObservation{Observed: true, Bridge: bridge, ClientIP: hit.ClientIP, At: &hit.At}
 	}
 	result := SmartDNSProbeResult{Nonce: p.Nonce, Hostname: p.Hostname, Bridges: p.Bridges,
-		DNSReady: dns.DNSReady, ContentFiltering: dns.ContentFiltering, IPv4Packets: dns.IPv4Packets, IPv6Packets: dns.IPv6Packets}
+		DNSReady: dns.DNSReady, ContentFiltering: dns.ContentFiltering}
 	observe(&result.IPv4, p.IPv4.Bridge, probeDTO(p.IPv4))
 	observe(&result.IPv6, p.IPv6.Bridge, probeDTO(p.IPv6))
 	for _, b := range dns.Bridges {
