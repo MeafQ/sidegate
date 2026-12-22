@@ -1,7 +1,7 @@
 // The page end to end against the fake daemon: the board, its slots and the Dashboard around it.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { allowBox, pickSome } from "./allow-field.mjs"
+import { allowBox, chips, closePicker } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
@@ -3149,13 +3149,13 @@ describe("a routed tile's routes on the board", () => {
           await tile(page, "NAS SSH").waitFor()
           await tile(page, "Home LAN").locator("[data-slot=smartdns-settings]").click()
           const dialog = page.getByRole("dialog", { name: "Settings of Home LAN" })
-          await pickSome(dialog, "Default")
-          await allowBox(dialog, "Default").click()
-          await opened(page).getByPlaceholder("IP or range", { exact: true }).waitFor()
+          const before = await chips(dialog).allInnerTexts()
+          await allowBox(dialog).click()
+          await opened(page).getByPlaceholder("IP or range like 60-80", { exact: true }).waitFor()
           assert.equal(await opened(page).getByRole("option").count(), 0)
           assert.equal(requests("GET", "api/unifi/clients").length, 0)
-          await page.keyboard.press("Escape")
-          await dialog.getByRole("radio", { name: "Whole network" }).first().click()
+          await closePicker(page)
+          assert.deepEqual(await chips(dialog).allInnerTexts(), before)
           await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
           await dialog.waitFor({ state: "detached" })
         }

@@ -3,7 +3,7 @@
 // the rows stay as they are.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { scopeBlock } from "./allow-field.mjs"
+import { allowBox, networkTab } from "./allow-field.mjs"
 import { seedDemo } from "./demo-seed.mjs"
 import { daemon, open, opened, servePage, until } from "./page-harness.mjs"
 
@@ -20,13 +20,12 @@ async function openAt(path, { width, scale, locale, theme = "dark", touch = true
   return opened
 }
 
-/** Opens the clients of Home LAN's first network, of which it is to take only some. */
+/** Opens the clients of Home LAN's first network. */
 async function openClients(page) {
   await page.locator("[data-slot=smartdns-settings]").tap()
-  const block = scopeBlock(page.getByRole("dialog", { includeHidden: true }), "br0")
-  await block.getByRole("radio").last().tap()
-  const trigger = block.locator("[data-part=matches]")
+  const trigger = allowBox(page.getByRole("dialog", { includeHidden: true }).first())
   await trigger.tap()
+  await networkTab(page, "br0").tap()
   return trigger
 }
 

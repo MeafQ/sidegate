@@ -1,107 +1,88 @@
-/* Who a Network connection takes, network by network: the Networks field as one card, whose picker says who already has what.
+/* Who a Network connection takes: one box of its networks and clients, whose popover picks them network by network over a map of the
+ * subnet.
  *
- * Slots: `ScopeField` is [Networks picker] over one block per network, then [entries on none of them 0..1]. A block is [name, subnet
- * and Whole network | Selected] over [chips][bar][Taken][Free]. The name and subnet stand only beside another network's, since the
- * picker over a lone block says them; the toggle only on a network no other connection has a part of, which is all a whole one shows.
- * Variant predicate: the bar is drawn once a range is wide enough on it to see. Ranges are borders and single clients holes, so
- * scattered clients leave one Everyone else.
- * Worst-case fit: a chip, an owner's part or a pill wraps to its own line; the chips scroll past four lines. */
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+ * Slots: `ScopeField` is [a box of chips] over [its error | its notes] and [the IPv6 note 0..1]. A chip is a whole network, a range, a
+ * client or an entry on none of the networks, each named by its network where the gateway has more than one. The popover is [network
+ * tabs 0..1][subnet map] over [search][why not][clients]; the map is [name, subnet, what is pointed at][bar][scale][whose is whose, and
+ * what is free as pills].
+ * Variant predicate: the tabs go where there is one network. Whole network stands on a network no other connection has a part of; a
+ * shared one offers what is left of it. A part too narrow for the bar is a tick 3px wide.
+ * Worst-case fit: the tabs scroll sideways; owners and pills wrap; on a short screen the map scrolls over a list that keeps 7rem; the
+ * chips scroll past four lines. */
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { PlusIcon } from "lucide-react"
+import { CheckIcon, PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CommandGroup } from "@/components/ui/command"
 import { FieldError } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
+import { Toggle } from "@/components/ui/toggle"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { Fact, type Line } from "@/components/card"
 import { Chip, ChipBox } from "@/components/chip-box"
-import { ClientGroups, ClientWords, NetworksLabelled, NetworksPicker, readsClients, type RuntimeNote } from "@/components/connection-form"
+import { ClientGroups, ClientWords, described, Labelled, readsClients, type RuntimeNote } from "@/components/connection-form"
 import { NoMatch, failureOf, useRead } from "@/components/page"
 import { FailedList, Picker, PickerContent, PickerItem, PickerList, usePicker } from "@/components/pickers"
 import { Pending, Quiet, ToneNote } from "@/components/status"
-import { comesBack, focusBack } from "@/lib/focus"
+import { comesBack } from "@/lib/focus"
 import { count, listed } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
 import {
-  drop, entriesOn, freeStretches, fullRange, isPicked, networkOn, outsideOf, ownersWords, ownShare, readTyped, refusedAt, shareWords, shortAddress, shortRange, spansIn, statusWords, stretchRows,
-  take, takeBatch, takeOutside, type Network, type Scope, type Share,
+  asStored, coverOf, drop, dropEntry, entriesOn, freeStretches, fullRange, isChosen, isWhole, leave, outsideOf, ownersWords, ownShare, partsOf, readTyped, refusedAt, shareWords, shortAddress, shortRange, spansIn,
+  statusWords, take, takeBatch, takeOutside, takeWhole, type Network, type Part, type Scope, type Share, type Typed,
 } from "@/lib/network-scope"
 import { unifiClientsRead } from "@/lib/queries"
-import type { HostInterface, SlotId, UniFiClient, View } from "@/lib/schema"
-import { allowChoices, bridgeChoices, bridgeLabel, sortedAllow, type LanBridge } from "@/lib/slots"
-import { has, minus, sizeOf, spanAt, typedAddress, typedRange, within, type Span } from "@/lib/spans"
+import type { UniFiClient, View } from "@/lib/schema"
+import { allowChoices, bridgeLabel } from "@/lib/slots"
+import { has, sizeOf, spanAt, spanOf, within, type Span } from "@/lib/spans"
 import { requiredWords } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
 import { ipv4Bits, ipv4Network, ipv4Prefix, ipv4Text } from "../../shared/ipv4.ts"
 
-/** The draft of a whole field, which every block and list in it changes. `change` says why a draft can't be taken, or takes it. */
+/** The draft of the field, which its chips and its popover change. `change` says why a draft can't be taken, or takes it. */
 type Draft = {
-  scope: Scope; nets: readonly Network[]; limit: number; host: readonly HostInterface[]
-  trouble: View["unifiTrouble"]; names: ReadonlyMap<number, string>; busy: boolean
+  scope: Scope; stored: Scope | undefined; nets: readonly Network[]
+  trouble: View["unifiTrouble"]; names: ReadonlyMap<number, string>
   change: (next: Scope) => string | null
 }
 
-export function ScopeField({ id, view, except, stored, interfaces, scope, nets, limit, networksError, networksNote, error, ipv6, tried, busy, onNetworks, onScope }: {
-  id: string; view: View; except?: SlotId; stored: readonly string[]
-  interfaces: readonly string[]; scope: Scope; nets: readonly Network[]; limit: number
-  networksError: string | null; networksNote?: RuntimeNote[]
-  /** Why the whole list can't be sent. An empty network says so in its own block. */
-  error: string | null
+export function ScopeField({ id, view, scope, stored, nets, error, missing, note, ipv6, tried, busy, onScope }: {
+  id: string; view: View; scope: Scope
+  /** What a stored connection takes, which a draft that takes the same is written as. */
+  stored: Scope | undefined
+  /** Every network the gateway has, as its other connections share it. */
+  nets: readonly Network[]
+  error: string | null; missing: boolean; note?: RuntimeNote[]
   /** The networks whose IPv6 traffic the list lets past. */
   ipv6: readonly string[]
-  tried: boolean; busy: boolean; onNetworks: (interfaces: string[], scope: Scope) => void; onScope: (scope: Scope) => void
+  tried: boolean; busy: boolean; onScope: (scope: Scope) => void
 }) {
-  const host = view.host.interfaces
+  const label = t("scope.label")
   const names = useClientNames(readsClients(view.unifiTrouble) && nets.some((net) => net.holes.length > 0 || ownShare(scope, net).lone.length > 0))
-  /** What each network had when it was let go or set whole, which a second thought gets back. */
-  const kept = useRef(new Map<string, readonly string[]>())
-  const without = (now: Scope, net: Network): Scope => {
-    const own = entriesOn(now.entries, net)
-    if (isPicked(net, now)) kept.current.set(net.bridge.name, own)
-    return { picked: now.picked.filter((name) => name !== net.bridge.name), entries: now.entries.filter((cidr) => !own.includes(cidr)) }
-  }
-  const picking = (now: Scope, bridge: string): Scope =>
-    ({ picked: [...new Set([...now.picked, bridge])].toSorted(), entries: sortedAllow([...now.entries, ...(kept.current.get(bridge) ?? [])]) })
-  const pickNetworks = (next: string[]) => {
-    let now = nets.filter((net) => !next.includes(net.bridge.name)).reduce(without, scope)
-    now = { ...now, picked: now.picked.filter((name) => next.includes(name)) }
-    onNetworks(next, next.filter((name) => !interfaces.includes(name) && kept.current.has(name)).reduce(picking, now))
-  }
+  /* An empty box says so once it was emptied or left empty, or Create was pressed over it. */
+  const [asked, setAsked] = useState(false)
+  const [tab, setTab] = useState<string | null>(null)
+  const open = (net: Network) => !net.full || isChosen(scope, net)
+  const at = nets.find((net) => net.bridge.name === tab && open(net)) ?? nets.find((net) => isChosen(scope, net)) ?? nets.find(open) ?? nets.at(0)
   const draft: Draft = {
-    scope, nets, limit, host, trouble: view.unifiTrouble, names, busy,
+    scope, stored, nets, trouble: view.unifiTrouble, names,
     change: (next) => {
-      const words = refusedAt(next, scope, nets, limit)
-      if (words === null) onScope(next)
+      const written = asStored(next, stored, nets)
+      const words = refusedAt(written, scope, nets)
+      if (words === null) onScope(written)
       return words
     },
   }
-  const at = new Map(bridgeChoices(host, [...stored, ...interfaces]).map((bridge) => [bridge.name, networkOn(view.slots, bridge, except)]))
-  const outside = outsideOf(scope.entries, nets)
-  const field = { id: `${id}-networks`, host, stored, value: interfaces, error: networksError, note: networksNote }
+  const words = missing && (tried || asked) ? requiredWords() : error
+  const about = nets.length === 0 ? t("networks.none") : undefined
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <NetworksLabelled {...field}>
-        <div data-slot="scope-card" className={cn("bg-input/20 dark:bg-input/10 border-input flex min-w-0 flex-col rounded-md border *:not-first:border-t", networksError !== null && "border-destructive/60")}>
-          <NetworksPicker {...field} flush busy={busy} onChange={pickNetworks} closed={[...at.values()].filter((net) => net.full).map((net) => net.bridge.name)}
-            filter={(_, search, keywords) => (keywords?.some((word) => word.toLowerCase().includes(search.trim().toLowerCase())) ? 1 : 0)}
-            row={(bridge, tick) => <NetworkRow key={bridge.name} bridge={bridge} net={at.get(bridge.name)!} draft={draft} {...tick} />} />
-          {nets.filter((net) => net.holder === null).map((net) => (
-            <Block key={net.bridge.name} id={`${id}-${net.bridge.name}-allow`} net={net} draft={draft} alone={interfaces.length === 1} tried={tried}
-              onWhole={(whole) => onScope(whole ? without(scope, net) : picking(scope, net.bridge.name))} />
-          ))}
-          {outside.length > 0 && (
-            <div data-slot="scope-outside" role="group" aria-label={t("scope.outside")} className="flex min-w-0 flex-wrap items-center gap-1.5 p-2.5">
-              <Quiet>{t("scope.outside")}</Quiet>
-              {outside.map((cidr) => (
-                <Chip key={cidr} manual={false} label={cidr} locked={busy} onRemove={() => draft.change({ ...scope, entries: scope.entries.filter((entry) => entry !== cidr) })}><span className="truncate tabular-nums">{cidr}</span></Chip>
-              ))}
-            </div>
-          )}
-        </div>
-      </NetworksLabelled>
-      {error !== null && <FieldError id={`${id}-allow-error`}>{error}</FieldError>}
-      {ipv6.length > 0 && <ToneNote id={`${id}-allow-note`} data-slot="field-note" tone="warn" role="status"><span>{t("scope.ipv6", { names: listed(ipv6) })}</span></ToneNote>}
+      <Labelled id={id} label={label} error={words} note={note} about={about}>
+        <Picker modal busy={busy || !at} onOpenChange={(on) => { if (on) setTab(at?.bridge.name ?? null); else setAsked(true) }}>
+          <ScopeBox label={label} field={{ id, ...described(id, words, about !== undefined, note) }} draft={draft} onRemove={(next) => { onScope(asStored(next, stored, nets)); setAsked(true) }}>
+            {at && <ScopeMenu net={at} draft={draft} isOpen={open} onTab={setTab} />}
+          </ScopeBox>
+        </Picker>
+      </Labelled>
+      {ipv6.length > 0 && <ToneNote id={`${id}-ipv6`} data-slot="field-note" tone="warn" role="status"><span>{t("scope.ipv6", { names: listed(ipv6) })}</span></ToneNote>}
     </div>
   )
 }
@@ -112,229 +93,263 @@ function useClientNames(wanted: boolean): ReadonlyMap<number, string> {
   return useMemo(() => new Map(data?.clients.flatMap((c) => (c.name ? [[ipv4Bits(c.ip)!, c.name] as const] : []))), [data])
 }
 
-/* ---------------------------------------------------------------- the Networks picker's rows */
+/* ---------------------------------------------------------------- the box and its chips */
 
-/** A network in the list: who has what of it under its name, and once it is ticked and shared, what is free as ticks of its own. */
-function NetworkRow({ bridge, net, draft, checked, disabled, onSelect }: {
-  bridge: LanBridge; net: Network; draft: Draft; checked: boolean; disabled: boolean; onSelect: () => void
-}) {
-  const gone = bridge.addresses.length === 0
-  const words = [bridge.name, bridgeLabel(bridge), ...bridge.addresses, ...bridge.prefixes, ...net.owners.map((owner) => owner.name), ...(net.holder === null ? [] : [net.holder])]
-  const names = net.shared && !(net.full && net.owners.length === 1) ? ownersWords(net) : null
-  return (
-    <>
-      <PickerItem value={bridge.name} keywords={words} checked={checked} disabled={disabled} onSelect={onSelect} className="items-start data-[disabled=true]:opacity-100 *:data-[slot=checkbox]:mt-0.5">
-        <span className={cn("flex min-w-0 flex-1 flex-col", disabled && "text-muted-foreground")}>
-          <span className="flex min-w-0 items-baseline justify-between gap-x-3">
-            <span className="min-w-0 wrap-anywhere">{bridgeLabel(bridge)} <Quiet className="whitespace-nowrap tabular-nums">{bridge.prefixes.join(" ")}</Quiet></span>
-            <span data-slot="network-status" className={cn("max-w-1/2 shrink-0 text-right wrap-anywhere", (gone || net.full || net.shared) && "text-muted-foreground")}>{gone ? t("networks.gone") : statusWords(net)}</span>
-          </span>
-          {names !== null && <Quiet className="wrap-anywhere tabular-nums">{names}</Quiet>}
-        </span>
-      </PickerItem>
-      {checked && net.shared && !net.full && stretchRows(net).map(({ span, stretches }) => {
-        const free = minus(stretches, net.taken)
-        const on = minus(free, spansIn(ownShare(draft.scope, net))).length === 0
-        return <StretchRow key={span?.from ?? "rest"} value={`${bridge.name}:${span?.from ?? "rest"}`} keywords={words} on={on} words={span ? shortRange(span, net) : t("scope.rest")} free={sizeOf(free)}
-          onSelect={() => draft.change(on ? drop(draft.scope, net, stretches) : take(draft.scope, net, stretches))} />
-      })}
-    </>
-  )
-}
-
-/** A free part of a shared network, which says in its place why the list has no room for it. */
-function StretchRow({ value, keywords, on, words, free, onSelect }: { value: string; keywords: string[]; on: boolean; words: string; free: number; onSelect: () => string | null }) {
-  const [refused, setRefused] = useState<string | null>(null)
-  return (
-    <PickerItem value={value} keywords={keywords} checked={on} className="pl-8" wraps onSelect={() => setRefused(onSelect())}
-      aside={<Quiet className="tabular-nums">{t("scope.freeCount", { n: count(free) })}</Quiet>}>
-      <span className="tabular-nums">{words}</span>
-      {refused !== null && !on && <FieldError className="order-last basis-full">{refused}</FieldError>}
-    </PickerItem>
-  )
-}
-
-/* ---------------------------------------------------------------- one network's block */
-
-function Block({ id, net, draft, alone, tried, onWhole }: { id: string; net: Network; draft: Draft; alone: boolean; tried: boolean; onWhole: (whole: boolean) => void }) {
-  const { scope, busy } = draft
-  const picked = isPicked(net, scope)
-  const share = ownShare(scope, net)
-  const empty = share.runs.length + share.lone.length === 0
-  const label = t("scope.clientsOn", { network: net.name })
-  /* An empty box says so once it was emptied or left empty, or Create was pressed over it. */
-  const [asked, setAsked] = useState(false)
-  /* A refusal is of the press before the draft last changed. */
-  const [refused, setRefused] = useState<{ words: string; of: Scope } | null>(null)
-  const change = (next: Scope) => {
-    const words = draft.change(next)
-    setRefused(words === null ? null : { words, of: scope })
-    if (words === null) setAsked(true)
-  }
-  const needs = empty && (tried || asked) && outsideOf(scope.entries, draft.nets).length === 0
-  const error = needs ? requiredWords() : refused?.of === scope ? refused.words : null
-  const toggle = !net.shared && (
-    <ToggleGroup type="single" variant="outline" size={alone ? "default" : "sm"} spacing={0} aria-label={label} disabled={busy} value={picked ? "some" : "whole"} onValueChange={(v) => { if (v) { setAsked(false); onWhole(v === "whole") } }}>
-      <ToggleGroupItem value="whole">{t("scope.whole")}</ToggleGroupItem>
-      <ToggleGroupItem value="some">{t("scope.some")}</ToggleGroupItem>
-    </ToggleGroup>
-  )
-  return (
-    <div data-slot="scope-block" data-bridge={net.bridge.name} role="group" aria-label={bridgeLabel(net.bridge)} className="flex min-w-0 flex-col gap-2 p-2.5">
-      {alone ? toggle : (
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <span className="min-w-0 wrap-anywhere"><span className="font-medium">{net.name}</span> <Quiet className="tabular-nums">{net.bridge.prefixes.join(" ")}</Quiet></span>
-          {toggle}
-        </div>
-      )}
-      {picked && (
-        <>
-          <Picker modal busy={busy} onOpenChange={(open) => { if (!open) setAsked(true) }}>
-            <ScopeBox id={id} label={label} net={net} share={share} draft={draft} change={change} errorId={error === null ? null : `${id}-error`} needs={needs} />
-          </Picker>
-          {error !== null && <FieldError id={`${id}-error`}>{error}</FieldError>}
-          <SubnetBar net={net} share={share} />
-          {net.shared && (
-            <div data-slot="occupancy" className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1">
-              <Quiet>{t("scope.taken")}</Quiet>
-              <Taken net={net} names={draft.names} />
-              <Quiet>{t("scope.left")}</Quiet>
-              <Free net={net} share={share} busy={busy} onTake={(stretches) => change(take(scope, net, stretches))} />
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
-/** The chips of one network and the list that adds to them. Ranges come first, each short beside the subnet over it. */
-function ScopeBox({ id, label, net, share, draft, change, errorId, needs }: {
-  id: string; label: string; net: Network; share: Share; draft: Draft; change: (next: Scope) => void; errorId: string | null; needs: boolean
+/** Everything the draft takes, a chip each, in the networks' order, and the popover that adds to it. */
+function ScopeBox({ label, field, draft: { scope, nets, names }, onRemove, children }: {
+  label: string; field: { id: string } & ReturnType<typeof described>; draft: Draft; onRemove: (next: Scope) => void; children: ReactNode
 }) {
   const { open, setOpen, busy } = usePicker()
-  const { scope, names } = draft
+  const lost = scope.interfaces.filter((bridge) => !nets.some((net) => net.bridge.name === bridge))
+  const several = nets.length + lost.length > 1
+  const chip = (key: string, said: string, next: () => Scope, { name, words }: { name?: string | false; words: string }) => (
+    <Chip key={key} manual={false} label={said} locked={busy} onRemove={() => onRemove(next())}>
+      <span className="flex min-w-0 items-baseline gap-1">
+        {name && <bdi className="truncate" title={name}>{name}</bdi>}
+        <span className={cn("shrink-0 tabular-nums", name && "text-muted-foreground")}>{words}</span>
+      </span>
+    </Chip>
+  )
+  const chips = nets.filter((net) => isChosen(scope, net)).flatMap((net) => {
+    const { name, bridge } = net
+    if (isWhole(scope, bridge.name)) return [chip(bridge.name, `${name} · ${t("scope.all")}`, () => leave(scope, bridge.name), { name, words: `· ${t("scope.all")}` })]
+    const { runs, lone } = ownShare(scope, net)
+    if (runs.length + lone.length === 0) return [chip(bridge.name, name, () => leave(scope, bridge.name), { name, words: spansIn(coverOf(scope, net)).length > 0 ? "" : `· ${tp("scope.devices", 0)}` })]
+    return [
+      ...runs.map((run) => chip(`${bridge.name}${run.from}`, fullRange(run, net), () => drop(scope, net, run.pieces), { name: several && name, words: shortRange(run, net) })),
+      ...lone.map((ip) => {
+        const client = names.get(ip)
+        /* A client's name says which network it is on, unless the box is on several. */
+        const on = several && (!client || scope.interfaces.length > 1) && name
+        return chip(`${bridge.name}${ip}`, client ? `${client} · ${ipv4Text(ip)}` : ipv4Text(ip), () => drop(scope, net, [spanAt(ip)]), { name: [on, client].filter(Boolean).join(" · "), words: shortAddress(ip, net) })
+      }),
+    ]
+  })
   return (
     <>
-      <label htmlFor={id} className="sr-only">{label}</label>
-      <ChipBox slot="allow-box" scroll field={{ id, "aria-invalid": needs || undefined, "aria-describedby": errorId ?? undefined }} locked={busy} open={open} onOpenChange={setOpen} empty={t("scope.add")} label={label} add={t("scope.add")}>
+      <ChipBox slot="allow-box" scroll field={field} locked={busy} open={open} onOpenChange={setOpen} empty={t("scope.add")} label={label} add={t("scope.add")}>
         {[
-          ...share.runs.map((run) => (
-            <Chip key={`run${run.from}`} manual={false} label={fullRange(run, net)} locked={busy} onRemove={() => change(drop(scope, net, run.pieces))}><span className="truncate tabular-nums">{shortRange(run, net)}</span></Chip>
-          )),
-          ...share.lone.map((at) => {
-            const name = names.get(at)
-            return (
-              <Chip key={at} manual={false} label={name ? `${name} · ${ipv4Text(at)}` : ipv4Text(at)} locked={busy} onRemove={() => change(drop(scope, net, [spanAt(at)]))}>
-                <span className="flex min-w-0 items-baseline gap-1.5">
-                  {name && <bdi className="truncate" title={name}>{name}</bdi>}
-                  <span className={cn("shrink-0 tabular-nums", name && "text-muted-foreground")}>{shortAddress(at, net)}</span>
-                </span>
-              </Chip>
-            )
-          }),
+          ...chips,
+          ...lost.map((bridge) => chip(bridge, bridge, () => leave(scope, bridge), { name: bridge, words: `· ${t("networks.gone")}` })),
+          ...outsideOf(scope.entries, nets).map((cidr) => chip(cidr, cidr, () => dropEntry(scope, cidr), { words: cidr })),
         ]}
       </ChipBox>
-      <PickerContent label={label} floor="20rem" focusSearch={!readsClients(draft.trouble)} onCloseAutoFocus={() => {
+      <PickerContent label={label} floor="20rem" onCloseAutoFocus={() => {
         /* The first chip replaces the empty trigger. Keep the new + tooltip closed over Save on return. */
-        const button = document.getElementById(id)
+        const button = document.getElementById(field.id)
         if (button) comesBack(button)
       }}>
-        <ClientList label={label} net={net} draft={draft} />
+        {children}
       </PickerContent>
     </>
   )
 }
 
-/** Who else has what of the network, each with its addresses, and the names of its single clients, in a card. */
-function Taken({ net, names }: { net: Network; names: ReadonlyMap<number, string> }) {
-  return (
-    <span data-slot="taken" className="flex min-w-0 flex-wrap gap-x-3">
-      {net.owners.map((owner) => {
-        const lines: Line[] = [...owner.runs.map((run) => ({ words: fullRange(run, net) })), ...owner.lone.map((at) => ({ name: names.get(at), words: ipv4Text(at) }))]
-        const words = <span data-part="owner" className="wrap-anywhere"><span className="text-foreground">{owner.name}</span> <Quiet className="tabular-nums">{shareWords(owner, net)}</Quiet></span>
-        return lines.length > 0 ? <Fact key={owner.id} lines={lines} className="min-w-0 justify-center">{words}</Fact> : <span key={owner.id}>{words}</span>
-      })}
-    </span>
-  )
-}
+/* ---------------------------------------------------------------- the popover: networks, the subnet, its clients */
 
-/** What is free, one press each. A pressed pill goes, so the keys go to the one in its place, or to the box. */
-function Free({ net, share, busy, onTake }: { net: Network; share: Share; busy: boolean; onTake: (stretches: readonly Span[]) => void }) {
-  const root = useRef<HTMLSpanElement>(null)
-  const pressed = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const was = pressed.current
-    if (was === null) return
-    pressed.current = null
-    const pills = [...(root.current?.querySelectorAll<HTMLElement>("[data-part=free]") ?? [])]
-    if (pills.some((pill) => pill === document.activeElement)) return
-    const to = pills[Math.min(was, pills.length - 1)] ?? root.current?.closest("[data-slot=scope-block]")?.querySelector<HTMLElement>("[data-part=matches]")
-    if (to) focusBack(to, { preventScroll: true })
-  })
-  const { offered, rest, free } = freeStretches(net, share)
-  const pill = (key: string, words: ReactNode, stretches: readonly Span[], label?: string) => (
-    <Button key={key} type="button" size="sm" variant="outline" multiline data-part="free" aria-label={label} disabled={busy} className="max-w-full text-left font-normal tabular-nums"
-      onClick={(e) => {
-        const all = root.current?.querySelectorAll("[data-part=free]") ?? []
-        pressed.current = e.currentTarget === document.activeElement ? [...all].indexOf(e.currentTarget) : null
-        onTake(stretches)
-      }}>
-      <PlusIcon aria-hidden data-icon="inline-start" /><span>{words}</span>
-    </Button>
-  )
-  return (
-    <span ref={root} data-slot="free" className="flex min-w-0 flex-wrap gap-1.5">
-      {rest.length === 0 ? <Quiet>{t("scope.none")}</Quiet> : <>
-        {offered.map((span) => pill(String(span.from), shortRange(span, net), [span], t("rule.addOne") + fullRange(span, net)))}
-        {pill("rest", <>{t("scope.rest")}{rest.length === 1 && <> <Quiet className="whitespace-nowrap">{free.length === 1 ? shortRange(free[0], net) : count(sizeOf(free))}</Quiet></>}</>, rest)}
-      </>}
-    </span>
-  )
-}
+/** What the last press came to, until the next: why it was refused, or what stayed with another connection. */
+type Said = { words: string; bad: boolean } | null
 
-/** The least part of a subnet a range can be and still read as one on the bar. */
+const OWNER_TONES = ["bg-chart-1", "bg-chart-2", "bg-chart-3", "bg-chart-4"]
+const ownerTone = (i: number) => OWNER_TONES[i % OWNER_TONES.length]
+
+/** The least part of a subnet a range can be and still read as one on a bar. */
 const SEEN = 0.02
+const isTick = (s: Span, box: Span) => s.from === s.to || sizeOf([s]) < sizeOf([box]) * SEEN
+/** Where a part stands on its bar. A tick is centred on its address, inside the bar's ends. */
+const placed = (s: Span, box: Span, tick = isTick(s, box)): CSSProperties => {
+  const size = sizeOf([box])
+  const left = ((s.from - box.from) / size) * 100
+  return tick ? { left: `clamp(0px, calc(${left}% - 1.5px), calc(100% - 3px))`, width: 3 } : { left: `${left}%`, width: `${(sizeOf([s]) / size) * 100}%` }
+}
 
-/** The network to scale: others' share muted, this connection's solid, the rest its track. Its words are the lines around it. */
-function SubnetBar({ net, share }: { net: Network; share: Share }) {
-  const theirs = net.owners.flatMap(spansIn)
-  const mine = spansIn(share)
-  if (!net.boxes.some((box) => [...theirs, ...mine].some((s) => sizeOf(within([s], [box])) >= sizeOf([box]) * SEEN))) return null
+/** One tab to a network, with how much of it is whose. One another connection has all of can't be opened. */
+function NetworkTabs({ at, draft: { nets, scope }, isOpen, onTab }: { at: Network; draft: Draft; isOpen: (net: Network) => boolean; onTab: (bridge: string) => void }) {
+  const root = useRef<HTMLDivElement>(null)
+  const { name } = at.bridge
+  useLayoutEffect(() => {
+    const strip = root.current
+    const tab = strip?.querySelector<HTMLElement>("[aria-selected=true]")
+    if (!strip || !tab) return
+    const [frame, box] = [strip.getBoundingClientRect(), tab.getBoundingClientRect()]
+    if (box.left < frame.left || box.right > frame.right) strip.scrollLeft += box.left - frame.left - 24
+  }, [name])
   return (
-    <div aria-hidden data-slot="subnet-bar" className="flex gap-1">
-      {net.boxes.map((box) => {
-        const size = sizeOf([box])
-        const parts = (spans: readonly Span[], whose: string, tone: string) => within(spans, [box]).map((s) => (
-          <span key={`${whose}${s.from}`} data-part={whose} className={cn("absolute inset-y-0 min-w-0.5", tone)} style={{ left: `${((s.from - box.from) / size) * 100}%`, width: `${(sizeOf([s]) / size) * 100}%` }} />
-        ))
+    <ToggleGroup ref={root} type="single" role="tablist" variant="outline" size="sm" spacing={1} aria-label={t("networks.label")} value={name}
+      className="no-scrollbar -my-1 w-full shrink-0 overflow-x-auto overscroll-x-contain px-2.5 py-2"
+      onWheel={(e) => { if (e.deltaX === 0) e.currentTarget.scrollLeft += e.deltaY }} onValueChange={(bridge) => { if (bridge) onTab(bridge) }}>
+      {nets.map((net) => {
+        const [bridge, active, opens] = [net.bridge.name, net === at, isOpen(net)]
+        const said = [net.name, statusWords(net), ...(net.shared && !net.holder ? [ownersWords(net)] : [])].join(" · ")
         return (
-          <div key={box.from} className="bg-foreground/10 relative h-1.5 overflow-hidden rounded-full" style={{ flexGrow: size }}>
-            {parts(theirs, "taken", "bg-muted-foreground/60")}
-            {parts(mine, "mine", "bg-primary")}
-          </div>
+          <ToggleGroupItem key={bridge} role="tab" value={bridge} data-bridge={bridge} disabled={!opens} aria-checked={undefined} aria-selected={active} aria-label={said} title={opens ? undefined : said} className="max-w-48">
+            <span className="truncate">{net.name}</span>
+            <TabStatus net={net} scope={scope} opens={opens} />
+          </ToggleGroupItem>
         )
       })}
+    </ToggleGroup>
+  )
+}
+
+function TabStatus({ net, scope, opens }: { net: Network; scope: Scope; opens: boolean }) {
+  const cover = coverOf(scope, net)
+  if (!opens) return <span className="min-w-0 truncate opacity-80">· {net.holder ?? (net.owners.length === 1 ? net.owners[0].name : t("scope.full"))}</span>
+  if (isWhole(scope, net.bridge.name)) return <CheckIcon aria-hidden />
+  if (net.taken.length + spansIn(cover).length === 0) return <span className="opacity-80">{t("scope.isFree")}</span>
+  if (![...net.owners, cover].some(({ runs }) => runs.some((run) => net.boxes.some((box) => !isTick(run, box))))) {
+    const mine = cover.runs.length + cover.lone.length
+    return <span className="tabular-nums opacity-80">{net.taken.length > 0 ? t("scope.takenCount", { n: count(sizeOf(net.taken)) }) : tp("scope.devices", mine)}</span>
+  }
+  const [box] = net.boxes
+  return (
+    <span aria-hidden data-slot="mini-bar" className="relative h-[5px] w-6 shrink-0 overflow-hidden rounded-full bg-current/20">
+      {partsOf(net, scope, box).map((part) => part.whose !== "free" && (
+        <span key={`${part.whose}${part.from}`} className={cn("absolute inset-y-0 min-w-px", part.whose === "mine" ? "bg-current" : ownerTone(part.owner))} style={placed(part, box, false)} />
+      ))}
+    </span>
+  )
+}
+
+/** The network to scale. A free part is pressed to take it and this connection's own to let it go; pointing at any says whose it is
+ * and how much. The parts are one stop for the keys, and the arrows move between them. */
+function SubnetMap({ net, draft: { scope, names }, query, typed, press }: { net: Network; draft: Draft; query: string; typed: Typed; press: (next: Scope) => void }) {
+  /* A part pointed at gives way to what is typed after it. */
+  const [at, point] = useState<{ key: string; query: string } | null>(null)
+  const setAt = (key: string | null) => point(key === null ? null : { key, query })
+  const [stop, setStop] = useState<string | null>(null)
+  const boxes = net.boxes.map((box) => ({ box, parts: partsOf(net, scope, box).map((part) => ({ part, key: `${part.whose === "taken" ? part.owner : ""}:${part.from}` })) }))
+  const all = boxes.flatMap(({ parts }) => parts)
+  const pointed = at?.query === query ? all.find(({ key }) => key === at.key)?.part : undefined
+  const first = all.find(({ key }) => key === stop) ?? all.find(({ part }) => part.whose !== "taken") ?? all.at(0)
+  const range = (part: Part) => {
+    const of = part.whose === "free" ? { from: part.from, to: part.to } : part.of
+    const name = of.from === of.to ? names.get(of.from) : undefined
+    const size = sizeOf("pieces" in of && of.pieces ? of.pieces : [of])
+    return [...(name ? [name] : []), shortRange(of, net), ...(of.to > of.from ? [tp("count.ip", size, { count: count(size) })] : [])].join(" · ")
+  }
+  const whose = (part: Part) => (part.whose === "taken" ? net.owners[part.owner].name : t(part.whose === "mine" ? "scope.yours" : "scope.left"))
+  const does = (part: Part) => (part.whose === "taken" ? null : t(part.whose === "mine" ? "scope.remove" : "scope.claim"))
+  const preview = typed.kind === "here" || typed.kind === "outside" ? typed.span : null
+  const free = sizeOf(freeStretches(net, coverOf(scope, net)).free)
+  const line = (name: string | null, words: string, does: string | null) => (
+    <span className="flex min-w-0 tabular-nums">
+      {name !== null && <><bdi className="truncate">{name}</bdi><span className="whitespace-pre"> </span></>}
+      <span className="shrink-0">{words}</span>
+      {does && <span className="shrink-0 whitespace-pre @max-[27rem]/menu:hidden"> · {does}</span>}
+    </span>
+  )
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 justify-between gap-x-3 @max-[27rem]/menu:flex-col">
+        <span className="min-w-0 truncate"><span className="font-medium">{net.name}</span> <Quiet className="tabular-nums">{net.bridge.prefixes.join(" ")}</Quiet></span>
+        <Quiet data-slot="map-readout" className="min-w-0">
+          {pointed ? line(whose(pointed), range(pointed), does(pointed)) : preview && within([preview], net.boxes).length > 0
+            ? line(null, `${typed.kind === "outside" ? typed.label : shortRange(preview, net)} · ${tp("count.ip", sizeOf([preview]), { count: count(sizeOf([preview])) })}`, null)
+            : line(null, isWhole(scope, net.bridge.name) ? t("scope.whole") : free > 0 ? t("scope.freeCount", { n: count(free) }) : t("scope.none"), null)}
+        </Quiet>
+      </div>
+      {net.boxes.length > 0 && (
+        <div data-slot="subnet-bar" role="group" aria-label={bridgeLabel(net.bridge)} className="flex flex-wrap gap-x-2 gap-y-1"
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+            const parts = [...e.currentTarget.querySelectorAll<HTMLElement>("[data-part]")]
+            const to = parts[parts.findIndex((el) => el === e.target) + (e.key === "ArrowRight" ? 1 : -1)]
+            e.preventDefault()
+            to?.focus()
+          }}>
+          {boxes.map(({ box, parts }) => (
+            <div key={box.from} className="min-w-24 basis-0" style={{ flexGrow: sizeOf([box]) }}>
+              <div className="relative h-3.5">
+                {parts.map(({ part, key }) => {
+                  /* A free part is as wide as it is, so a press lands on what it says. */
+                  const tick = part.whose !== "free" && isTick(part, box)
+                  const props = {
+                    "data-part": part.whose, "data-tick": tick || undefined, style: placed(part, box, tick),
+                    tabIndex: key === first?.key ? 0 : -1, "aria-label": [whose(part), range(part), does(part)].filter(Boolean).join(" · "),
+                    onPointerEnter: () => setAt(key), onPointerLeave: () => setAt(null), onFocus: () => { setAt(key); setStop(key) }, onBlur: () => setAt(null),
+                    className: cn("tap focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 border-popover absolute inset-y-0 outline-none focus-visible:z-20 focus-visible:ring-2",
+                      part.from === box.from && "rounded-l-sm", part.to === box.to && "rounded-r-sm",
+                      tick ? "z-10 rounded-none hover:scale-y-125" : part.to < box.to && "border-r bg-clip-padding",
+                      part.whose === "taken" ? cn(ownerTone(part.owner), "cursor-default") : part.whose === "mine" ? "bg-primary hover:bg-primary/75" : "bg-foreground/10 hover:bg-primary/35"),
+                  }
+                  return part.whose === "taken" ? <span key={key} role="img" {...props} />
+                    : <button key={key} type="button" {...props} onClick={() => press(part.whose === "free" ? take(scope, net, [part]) : drop(scope, net, part.of.pieces ?? [part.of]))} />
+                })}
+                {preview && within([preview], [box]).map((s) => <span key={s.from} aria-hidden data-slot="map-preview" className="hatch-primary border-primary pointer-events-none absolute -inset-y-0.5 z-10 rounded-sm border" style={placed(s, box)} />)}
+              </div>
+              <Scale net={net} box={box} alone={net.boxes.length === 1} />
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
 
-/* ---------------------------------------------------------------- the list that adds to a network */
+/** The addresses under a bar: every quarter of a /24, else its two ends. */
+function Scale({ net, box, alone }: { net: Network; box: Span; alone: boolean }) {
+  const marks = alone && sizeOf([box]) === 256 ? [0, 64, 128, 192] : [0]
+  return (
+    <div aria-hidden className="text-muted-foreground text-2xs relative mt-0.5 h-[1.4em] leading-[1.4] tabular-nums">
+      {marks.map((n) => <span key={n} className={cn("absolute", n > 0 && "-translate-x-1/2")} style={{ left: `${n / 2.56}%` }}>{shortAddress(box.from + n, net)}</span>)}
+      <span className="absolute right-0">{shortAddress(box.to, net)}</span>
+    </div>
+  )
+}
 
-/** UniFi's clients on one network, whatever is typed as addresses, and at the end what others have, which can only be read. */
-function ClientList({ label, net, draft }: { label: string; net: Network; draft: Draft }) {
-  const { scope, nets, limit, host, trouble, change } = draft
+const NONE: Share = { runs: [], lone: [] }
+
+/** Whose colour is whose, and what one press takes: all of a network no one else is on, or what is left of a shared one. */
+function MapLegend({ net, scope, press, onWhole }: { net: Network; scope: Scope; press: (next: Scope) => void; onWhole: () => void }) {
+  const whole = isWhole(scope, net.bridge.name)
+  const cover = coverOf(scope, net)
+  const key = (tone: string, name: string, words?: string) => (
+    <span key={name} className="flex min-w-0 items-baseline gap-1.5">
+      <span aria-hidden className={cn("size-2 shrink-0 rounded-[2px]", tone)} />
+      <span className="min-w-0 wrap-anywhere">{name}{words && <> <Quiet className="tabular-nums">{words}</Quiet></>}</span>
+    </span>
+  )
+  /* A network taken whole before another connection came to it has all of it to pick from again. */
+  const { offered, rest, free } = freeStretches(net, whole ? NONE : cover)
+  const pill = (id: string, words: string, stretches: readonly Span[], label?: string) => (
+    <Button key={id} type="button" size="sm" variant="outline" data-part="free" aria-label={label} className="font-normal tabular-nums" onClick={() => press(take(scope, net, stretches))}>
+      <PlusIcon aria-hidden data-icon="inline-start" />{words}
+    </Button>
+  )
+  const range = (span: Span) => pill(String(span.from), shortRange(span, net), [span], t("rule.addOne") + fullRange(span, net))
+  return (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+      <span data-slot="map-legend" className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5">
+        {net.owners.map((owner, i) => owner.runs.length + owner.lone.length > 0 && key(ownerTone(i), owner.name, shareWords(owner, net)))}
+        {cover.runs.length + cover.lone.length > 0 && key("bg-primary", t("scope.yours"))}
+      </span>
+      <span data-slot="map-picks" className="ml-auto flex min-w-0 flex-wrap justify-end gap-1.5">
+        {!net.shared
+          ? <Toggle variant="outline" size="sm" pressed={whole} onPressedChange={onWhole}>{whole ? <CheckIcon aria-hidden data-icon="inline-start" /> : <PlusIcon aria-hidden data-icon="inline-start" />}{t("scope.whole")}</Toggle>
+          : free.length === 1 ? range(free[0]) : rest.length > 0 && <>{offered.map(range)}{pill("rest", t("scope.rest", { n: count(sizeOf(free)) }), rest)}</>}
+      </span>
+    </div>
+  )
+}
+
+/** One network at a time: its map, UniFi's clients on it, whatever is typed as addresses, and at the end what others have, which can
+ * only be read. Another tab keeps what was typed, which may be its own. */
+function ScopeMenu({ net, draft, isOpen, onTab }: { net: Network; draft: Draft; isOpen: (net: Network) => boolean; onTab: (bridge: string) => void }) {
+  const { scope, stored, nets, trouble, change } = draft
+  const label = t("scope.clientsOn", { network: net.name })
   const lookup = readsClients(trouble)
   const read = useRead({ ...unifiClientsRead, enabled: lookup, staleTime: 0, refetchOnMount: "always" })
   const { search, setSearch, highlighted, setHighlighted } = usePicker()
-  /** What the last press came to, until the next: why it was refused, or what stayed with another connection. */
-  const [said, setSaid] = useState<{ words: string; bad: boolean } | null>(null)
+  const [said, setSaid] = useState<Said>(null)
+  /** What each network had before it was taken whole, which a second thought gets back. */
+  const kept = useRef(new Map<string, readonly string[]>())
   const failed = lookup && failureOf(read)
   const loaded = lookup && read.state === "read" && !failed
   const query = search.trim().toLowerCase()
-  const typed = readTyped(query, net, scope, host)
+  const typed = readTyped(query, net, scope, nets)
   const seen = typed.kind === "here" ? [typed.span] : null
-  const mine = spansIn(ownShare(scope, net))
+  const mine = spansIn(coverOf(scope, net))
   const bits = (client: UniFiClient) => ipv4Bits(client.ip)!
   /* A range finds the clients in it, as a name finds the clients called that. */
   const known = allowChoices(useMemo(() => net.prefixes.map((prefix) => ipv4Prefix(prefix)!), [net.prefixes]), loaded ? read.data.clients : [])
@@ -352,10 +367,10 @@ function ClientList({ label, net, draft }: { label: string; net: Network; draft:
     }
   }).filter(({ clients, addresses }) => clients.length + addresses.length > 0)
 
-  const type = (text: string) => {
+  const type = (text: string, on = net) => {
     setSearch(text)
     setSaid(null)
-    const { kind } = readTyped(text, net, scope, host)
+    const { kind } = readTyped(text, on, scope, nets)
     setHighlighted(kind === "here" || kind === "outside" ? "add" : "")
   }
   /** Takes a change to the draft, and clears the search it came from, or says why not. */
@@ -370,38 +385,41 @@ function ClientList({ label, net, draft }: { label: string; net: Network; draft:
   }
   const add = () => {
     if (typed.kind === "here" && !typed.have) commit(take(scope, net, [typed.span]), typed.keeps)
-    else if (typed.kind === "outside" && !typed.have) commit(takeOutside(scope, typed.cidrs))
+    else if (typed.kind === "outside" && !typed.have) commit(takeOutside(scope, net, typed.cidrs))
   }
   const batch = (text: string) => {
-    const { scope: next, left, why } = takeBatch(text, scope, net, { nets, limit, host })
+    const { scope: next, left, why } = takeBatch(text, scope, net, { nets, stored })
     if (next !== scope) change(next)
     type(left.join(", "))
     if (why !== null) setSaid({ words: why, bad: true })
+  }
+  const press = (next: Scope) => { const refused = change(next); setSaid(refused === null ? null : { words: refused, bad: true }) }
+  const whole = () => {
+    const { name } = net.bridge
+    if (!isWhole(scope, name)) {
+      kept.current.set(name, entriesOn(scope.entries, net))
+      return press(takeWhole(scope, net))
+    }
+    const had = kept.current.get(name) ?? []
+    press(had.length > 0 ? had.reduce((now, cidr) => take(now, net, [spanOf(cidr)!]), scope) : leave(scope, name))
   }
   const row = (client: UniFiClient) => {
     const at = spanAt(bits(client))
     const checked = has(mine, at.from)
     return (
       <PickerItem key={client.ip} value={client.ip} checked={checked}
-        onSelect={() => { const refused = change(checked ? drop(scope, net, [at]) : take(scope, net, [at])); setSaid(refused === null ? null : { words: refused, bad: true }) }}>
+        onSelect={() => press(checked ? drop(scope, net, [at]) : take(scope, net, [at]))}>
         <ClientWords {...client} />
       </PickerItem>
     )
   }
   const problem = said ?? (typed.kind === "refused" ? { words: typed.words, bad: true } : null)
   const nothing = fixed.length + dynamic.length + owned.length === 0
-  const range = (span: Span): string | null => {
-    const here = readTyped(`${ipv4Text(span.from)}-${ipv4Text(span.to)}`, net, scope, host)
-    if (here.kind === "refused") return here.words
-    if (here.kind !== "here") return null
-    if (here.have) return t("scope.already")
-    return commit(take(scope, net, [span]), here.keeps) ? null : ""
-  }
   return (
-    <PickerList label={label} placeholder={t(lookup ? "scope.search" : "scope.enter")} shouldFilter={false} onSearchChange={type}
+    <PickerList label={label} className="[&_[cmdk-list]]:min-h-28 [&_[cmdk-list]]:shrink-[999]" placeholder={t(lookup ? "scope.search" : "scope.enter")} shouldFilter={false} onSearchChange={type}
       onPaste={(e) => {
         const pasted = e.clipboardData.getData("text")
-        if (!(e.target instanceof Element) || !e.target.matches("[cmdk-input]") || pasted.trim().split(/[\s,;]+/).length < 2 || readTyped(pasted, net, scope, host).kind !== "words") return
+        if (!(e.target instanceof Element) || !e.target.matches("[cmdk-input]") || pasted.trim().split(/[\s,;]+/).length < 2 || readTyped(pasted, net, scope, nets).kind !== "words") return
         e.preventDefault()
         batch(pasted)
       }}
@@ -417,15 +435,23 @@ function ClientList({ label, net, draft }: { label: string; net: Network; draft:
         if (typed.kind === "words") batch(search)
         else add()
       }}
+      header={
+        <div data-slot="scope-map" data-bridge={net.bridge.name} className="no-scrollbar min-h-0 overflow-y-auto">
+          {nets.length > 1 && <NetworkTabs at={net} draft={draft} isOpen={isOpen} onTab={(bridge) => { onTab(bridge); type(search, nets.find((to) => to.bridge.name === bridge)) }} />}
+          <div className="flex min-w-0 flex-col gap-1.5 px-2.5 py-1.5">
+            <SubnetMap key={net.bridge.name} net={net} draft={draft} query={query} typed={typed} press={press} />
+            <MapLegend net={net} scope={scope} press={press} onWhole={whole} />
+          </div>
+        </div>
+      }
       failed={<>
         {problem && (problem.bad ? <FieldError className="px-2.5 pt-1 wrap-anywhere">{problem.words}</FieldError> : <Quiet role="status" className="px-2.5 pt-1 wrap-anywhere">{problem.words}</Quiet>)}
         {failed && <FailedList what={label} read={failed} />}
-      </>}
-      footer={<RangeRow net={net} onAdd={range} />}>
+      </>}>
       {(typed.kind === "here" || typed.kind === "outside") && (
         <CommandGroup>
           <PickerItem value="add" disabled={typed.have} lead={<PlusIcon aria-hidden />} wraps onSelect={add} aside={<Quiet className="tabular-nums">{addWords(typed)}</Quiet>}>
-            <span>{t("rule.addOne")}<span className="font-mono">{typed.kind === "here" ? fullRange(typed.span, net) : typed.label}</span></span>
+            <span>{t(typed.kind === "here" && typed.only ? "scope.only" : "rule.addOne")}<span className="font-mono">{typed.kind === "here" ? fullRange(typed.span, net) : typed.label}</span></span>
           </PickerItem>
         </CommandGroup>
       )}
@@ -457,50 +483,4 @@ function addWords(typed: Extract<ReturnType<typeof readTyped>, { kind: "here" | 
   if (typed.kind === "outside") return t("scope.outside")
   const n = sizeOf(typed.free)
   return [...(typed.span.to > typed.span.from ? [tp("count.ip", n, { count: count(n) })] : []), ...(typed.keeps.length > 0 ? [keepsWords(typed.keeps)] : [])].join(" · ")
-}
-
-/** A range by its two ends, the list's last line. The octets the network fixes stand before them. `onAdd` says why it can't be
- * added, "" where the list says it, or null once it is. */
-function RangeRow({ net, onAdd }: { net: Network; onAdd: (span: Span) => string | null }) {
-  const id = useId()
-  const first = useRef<HTMLInputElement>(null)
-  const [ends, setEnds] = useState({ from: "", to: "" })
-  const [bad, setBad] = useState<string | null>(null)
-  const [low, high] = [net.boxes[0].from, net.boxes.at(-1)!.to]
-  const tail = (address: number) => shortAddress(address, net).replace(/^\./, "")
-  const hint = net.stretches.toSorted((a, b) => sizeOf([b]) - sizeOf([a])).at(0) ?? net.boxes[0]
-  const add = () => {
-    const [from, to] = [ends.from, ends.to].map((end) => end.trim().replaceAll(",", "."))
-    if (!from && !to) return first.current?.focus()
-    const span = typedAddress(from, low) === null ? null : typedRange(`${from}-${to}`, low)
-    if (span === null || span.from < low || span.to > high) return setBad(t("scope.badEnds", { from: tail(low), to: tail(high) }))
-    const why = onAdd(span)
-    if (why !== null) return setBad(why || null)
-    setEnds({ from: "", to: "" })
-    setBad(null)
-    first.current?.focus()
-  }
-  const end = (key: keyof typeof ends, label: string, placeholder: number) => (
-    <Input ref={key === "from" ? first : undefined} value={ends[key]} aria-label={label} placeholder={tail(placeholder)} aria-invalid={bad !== null || undefined} aria-describedby={bad === null ? undefined : `${id}-bad`}
-      inputMode={net.lead === 3 ? "numeric" : "decimal"} autoComplete="off" spellCheck={false} className={cn("flex-1 text-center tabular-nums", net.lead === 3 ? "max-w-14" : "max-w-28")}
-      onChange={(e) => { setEnds({ ...ends, [key]: e.target.value }); setBad(null) }}
-      onKeyDown={(e) => {
-        if (e.key === "Home" || e.key === "End") e.stopPropagation()
-        if (e.key !== "Enter" || e.nativeEvent.isComposing) return
-        e.preventDefault()
-        e.stopPropagation()
-        if (!e.repeat) add()
-      }} />
-  )
-  return (
-    <div role="group" aria-label={t("scope.range")} data-slot="range-row" className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 px-1.5 pb-1">
-      <span aria-hidden className="@max-[22rem]/menu:hidden">{t("scope.range")}</span>
-      {net.lead > 0 && <Quiet className="ml-auto tabular-nums @max-[22rem]/menu:mr-auto @max-[22rem]/menu:ml-0">{ipv4Text(low).split(".").slice(0, net.lead).join(".")}.</Quiet>}
-      {end("from", t("scope.first"), hint.from)}
-      <Quiet aria-hidden>–</Quiet>
-      {end("to", t("scope.last"), hint.to)}
-      <Button type="button" size="icon" variant="outline" aria-label={t("scope.addRange")} onClick={add}><PlusIcon aria-hidden /></Button>
-      {bad !== null && <FieldError id={`${id}-bad`} className="basis-full">{bad}</FieldError>}
-    </div>
-  )
 }

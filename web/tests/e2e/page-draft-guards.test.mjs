@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, slotView } from "./fake-daemon.mjs"
 import { BASE, chooseConnection, creates, daemon, nav, newSlot, open as openPage, requests, servePage, tile, toast, until } from "./page-harness.mjs"
-import { addAllow, chips, pickSome } from "./allow-field.mjs"
+import { addAllow, chips } from "./allow-field.mjs"
 
 servePage()
 
@@ -167,7 +167,6 @@ for (const [kind, settings] of [
   const edit = async (page) => {
     await tile(page, "Office").locator(`[data-slot=${settings}]`).click()
     const dialog = page.getByRole("dialog", { name: /^Settings of / })
-    if (kind === "smartDns") await pickSome(dialog)
     await addAllow(page, dialog, "192.168.1.5")
     const allow = chips(dialog)
     return { dialog, allow, save: dialog.getByRole("button", { name: "Save", exact: true }) }

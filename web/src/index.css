@@ -115,6 +115,10 @@
     --color-kind-forward: var(--kind-forward);
     --color-kind-vpn: var(--kind-vpn);
     --color-kind-smartdns: var(--kind-smartdns);
+    --color-chart-1: var(--chart-1);
+    --color-chart-2: var(--chart-2);
+    --color-chart-3: var(--chart-3);
+    --color-chart-4: var(--chart-4);
     /* Tints the page mixes from its tones, named once: a lit card's wash (5% on a card), a lit chip's or a troubled chip's tint on
        the page (12%, a warning's 14%), and red text strong enough to read 6:1 on its own tint. */
     --color-brand-wash: color-mix(in oklab, var(--brand) 5%, var(--card));
@@ -149,7 +153,8 @@
 /* shadcn/ui v4 Neutral, at the stock radius, with success and warning added for status marks. Light's muted text is a step darker
    than stock, so it reads 4.5:1 on the muted and sidebar-accent fills too, and so is light's red, so it reads 4.8:1 on its own 15%
    tint. Light's ring is darker and dark's lighter than stock, so a focus ring, at 60% in light and 80% in dark, reads 3:1 and more
-   on the page, a card, a muted fill and a destructive button. */
+   on the page, a card, a muted fill and a destructive button. The chart colours tell owners apart on a bar: any two of them stand
+   apart in each kind of colour blindness, and each reads 3:1 on a popover. */
 :root {
     --background: oklch(1 0 0);
     --foreground: oklch(0.145 0 0);
@@ -174,6 +179,10 @@
     --kind-forward: oklch(0.47 0.11 192);
     --kind-vpn: oklch(0.48 0.06 258);
     --kind-smartdns: oklch(0.48 0.13 155);
+    --chart-1: #257de0;
+    --chart-2: #d9541e;
+    --chart-3: #00937a;
+    --chart-4: #7a2f8f;
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: oklch(0.371 0 0);
@@ -212,6 +221,10 @@
     --kind-forward: oklch(0.77 0.11 190);
     --kind-vpn: oklch(0.72 0.06 255);
     --kind-smartdns: oklch(0.78 0.15 158);
+    --chart-1: #338ced;
+    --chart-2: #e76624;
+    --chart-3: #00a888;
+    --chart-4: #8e4db0;
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.68 0 0);
@@ -265,6 +278,9 @@
 }
 @utility hatch-warn {
   background-image: repeating-linear-gradient(-45deg, transparent 0 5px, color-mix(in oklab, var(--warning) 14%, transparent) 5px 7px);
+}
+@utility hatch-primary {
+  background-image: repeating-linear-gradient(-45deg, transparent 0 2px, color-mix(in oklab, var(--primary) 70%, transparent) 2px 4px);
 }
 /* Doubled, so it outweighs a primitive's own widening (`pointer-coarse:after:-inset-x-1`), which comes later. */
 @utility tap-none {

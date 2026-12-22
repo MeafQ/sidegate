@@ -94,9 +94,8 @@ export function Labelled({ id, label, error, about, note, children }: {
   id: string; label: string; error: string | null; about?: string; note?: FieldNote; children: ReactNode
 }) {
   const notes = error !== null || !note ? [] : Array.isArray(note) ? note : [note]
-  /* A scope card is one field, whatever it holds. */
-  const tint = notes.some((n) => n.tone === "bad") ? "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box],[data-slot=scope-card]):not([data-slot=scope-card]_*)]:border-destructive/60"
-    : notes.some((n) => n.tone === "warn") && "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box],[data-slot=scope-card]):not([data-slot=scope-card]_*)]:border-warning/60"
+  const tint = notes.some((n) => n.tone === "bad") ? "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-destructive/60"
+    : notes.some((n) => n.tone === "warn") && "[&_:is([data-slot=input],[role=combobox],[data-slot=allow-box])]:border-warning/60"
   return (
     <Field className={cn("gap-1.5", tint)}>
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
@@ -168,74 +167,50 @@ export function networksTrouble(chosen: readonly string[], stored: readonly stri
   return gone === undefined ? null : t("networks.goneNew", { network: gone })
 }
 
-type NetworksProps = {
+/** The LAN networks a listener is on, one row to a bridge with its subnets, ticked one by one or all at once. A tick is of the bridges
+ * there are now, so one added in UniFi later joins only by its own. Those `stored` that the host no longer has stay listed, to be let
+ * go. */
+export function NetworksField({ id, host, stored, value, error, note, busy, onChange }: {
   id: string; host: readonly HostInterface[]; stored: readonly string[]; value: readonly string[]; error: string | null; busy: boolean
   note?: FieldNote; onChange: (bridges: string[]) => void
-}
-
-/** The LAN networks a listener is on, one row to a bridge with its subnets. */
-export function NetworksField(field: NetworksProps) {
-  return (
-    <NetworksLabelled {...field}>
-      <NetworksPicker {...field} row={(bridge, tick) => (
-        <PickerItem key={bridge.name} value={bridge.name} keywords={[bridge.network ?? "", ...bridge.addresses, ...bridge.prefixes]} {...tick} wraps
-          aside={<span className={cn("text-muted-foreground", bridge.addresses.length > 0 && "font-mono")}>{bridge.addresses.length === 0 ? t("networks.gone") : bridge.prefixes.join(" ")}</span>}>
-          <span>{bridgeLabel(bridge)}</span>
-        </PickerItem>
-      )} />
-    </NetworksLabelled>
-  )
-}
-
-/** The Networks label over whatever picks them, with its refusal, its notes, and that the gateway has none. */
-export function NetworksLabelled({ id, host, stored, value, error, note, children }: Omit<NetworksProps, "busy" | "onChange"> & { children: ReactNode }) {
-  return <Labelled id={id} label={t("networks.label")} error={error} note={note} about={bridgeChoices(host, [...stored, ...value]).length === 0 ? t("networks.none") : undefined}>{children}</Labelled>
-}
-
-/** LAN networks ticked one by one or all at once. A tick is of the bridges there are now, so one added in UniFi later joins only by
- * its own. Those `stored` that the host no longer has stay listed, to be let go. `closed` names those that can't be ticked; one
- * ticked before it closed can still be let go. */
-export function NetworksPicker({ id, host, stored, value, error, note, busy, closed = [], flush = false, filter, row, onChange }: NetworksProps & {
-  closed?: readonly string[]
-  /** The trigger is the top row of a card that draws its edges. */
-  flush?: boolean
-  filter?: (value: string, search: string, keywords?: string[]) => number
-  row: (bridge: LanBridge, tick: { checked: boolean; disabled: boolean; onSelect: () => void }) => ReactNode
 }) {
   const label = t("networks.label")
   const rows = bridgeChoices(host, [...stored, ...value])
   const none = rows.length === 0
-  const all = [...new Set([...value, ...rows.filter((bridge) => bridge.addresses.length > 0 && !closed.includes(bridge.name)).map((bridge) => bridge.name)])].toSorted()
+  const all = [...new Set([...value, ...rows.filter((bridge) => bridge.addresses.length > 0).map((bridge) => bridge.name)])].toSorted()
   const one = value.length === 1 ? rows.find((bridge) => bridge.name === value[0]) : undefined
   return (
-    <Picker modal busy={busy || none}>
-      <PickerTrigger id={id} variant={flush ? "ghost" : "outline"} className={cn("min-h-fit w-full py-0.5", flush && "px-2.5 py-2 not-only:rounded-b-none")} {...described(id, error, none, note)}>
-        <span data-slot="networks-value" className={cn("min-w-0 text-left wrap-anywhere whitespace-normal", value.length === 0 && "text-muted-foreground")}>
-          {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
-        </span>
-      </PickerTrigger>
-      <PickerContent label={label} floor="20rem">
-        <PickerList label={label} filter={filter} empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
-          header={
-            <div data-slot="networks-all" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b p-1">
-              <Button type="button" size="sm" variant="ghost" disabled={all.length === value.length} onClick={() => onChange(all)}>
-                {t(closed.length > 0 ? "networks.selectAvailable" : "networks.selectAll")}
-              </Button>
-              <Button type="button" size="sm" variant="ghost" disabled={value.length === 0} onClick={() => onChange([])}>{t("commit.clear")}</Button>
-            </div>
-          }>
-          <CommandGroup>
-            {rows.map((bridge) => {
-              const checked = value.includes(bridge.name)
-              return row(bridge, {
-                checked, disabled: !checked && closed.includes(bridge.name),
-                onSelect: () => onChange(checked ? value.filter((name) => name !== bridge.name) : [...value, bridge.name].toSorted()),
-              })
-            })}
-          </CommandGroup>
-        </PickerList>
-      </PickerContent>
-    </Picker>
+    <Labelled id={id} label={label} error={error} note={note} about={none ? t("networks.none") : undefined}>
+      <Picker modal busy={busy || none}>
+        <PickerTrigger id={id} className="min-h-fit w-full py-0.5" {...described(id, error, none, note)}>
+          <span data-slot="networks-value" className={cn("min-w-0 text-left wrap-anywhere whitespace-normal", value.length === 0 && "text-muted-foreground")}>
+            {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
+          </span>
+        </PickerTrigger>
+        <PickerContent label={label} floor="20rem">
+          <PickerList label={label} empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
+            header={
+              <div data-slot="networks-all" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b p-1">
+                <Button type="button" size="sm" variant="ghost" disabled={all.length === value.length} onClick={() => onChange(all)}>{t("networks.selectAll")}</Button>
+                <Button type="button" size="sm" variant="ghost" disabled={value.length === 0} onClick={() => onChange([])}>{t("commit.clear")}</Button>
+              </div>
+            }>
+            <CommandGroup>
+              {rows.map((bridge) => {
+                const checked = value.includes(bridge.name)
+                return (
+                  <PickerItem key={bridge.name} value={bridge.name} keywords={[bridge.network ?? "", ...bridge.addresses, ...bridge.prefixes]} checked={checked} wraps
+                    onSelect={() => onChange(checked ? value.filter((name) => name !== bridge.name) : [...value, bridge.name].toSorted())}
+                    aside={<span className={cn("text-muted-foreground", bridge.addresses.length > 0 && "font-mono")}>{bridge.addresses.length === 0 ? t("networks.gone") : bridge.prefixes.join(" ")}</span>}>
+                    <span>{bridgeLabel(bridge)}</span>
+                  </PickerItem>
+                )
+              })}
+            </CommandGroup>
+          </PickerList>
+        </PickerContent>
+      </Picker>
+    </Labelled>
   )
 }
 

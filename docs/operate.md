@@ -18,7 +18,7 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 ## What it changes on the gateway
 
 - **`/data/sidegate`** stores releases, Xray, settings, and analytics. Runtime state lives under `/run/sidegate` and `/run/sidegate-http`.
-- **UniFi Network API key.** Only WireGuard VPN Clients require a key. It also enables device names in **Traffic**, the UniFi client picker in **Allowed clients**, and names for VLANs without DHCP. Without a key, enter IPv4 addresses and subnets manually. To add a key, generate it in UniFi Network under **Settings → Control Plane → Integrations** and paste it into sidegate’s **Settings → UniFi**. By default, sidegate stores the key in `/data/sidegate/network-key` (`0600`).
+- **UniFi Network API key.** Only WireGuard VPN Clients require a key. It also enables device names in **Traffic**, the UniFi client pickers in connections, and names for VLANs without DHCP. Without a key, enter IPv4 addresses and subnets manually. To add a key, generate it in UniFi Network under **Settings → Control Plane → Integrations** and paste it into sidegate’s **Settings → UniFi**. By default, sidegate stores the key in `/data/sidegate/network-key` (`0600`).
 - Run `sidegate` for the menu or `sidegate status` for gateway status. If the name is taken or `/usr/local/bin` is read-only, use `/data/sidegate/current/sidegate`. Both paths follow upgrades and rollbacks.
 - **Systemd units:** `sidegated.service` (enabled at boot), `sidegate-wan-guard.service` (runs with it, before the network is up) and `sidegate-core.service` (Xray, started on demand).
 - **Nginx hook:** `/data/unifi-core/config/http/shared-runnable-sidegate.conf`, serving `/sidegate/` behind UniFi's login.
