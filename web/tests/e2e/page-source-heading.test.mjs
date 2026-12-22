@@ -680,7 +680,9 @@ describe("a source's heading", () => {
       await weekButton(page).hover()
       await card(page).locator("[data-slot=chart-readout]").waitFor()
       const read = await today()
-      await page.clock.runFor(4 * 3600e3)
+      /* The page's clock moves on by its own tick, within the time a quiet stream is taken for lost. */
+      await page.clock.setSystemTime(morning.getTime() + 4 * 3600e3)
+      await page.clock.runFor(31_000)
       await page.mouse.move(0, 0)
       await page.waitForTimeout(400)
       await weekButton(page).hover()
