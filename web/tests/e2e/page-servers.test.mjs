@@ -1461,6 +1461,23 @@ describe("a pasted source's servers one at a time", () => {
     }
   })
 
+  test("a pasted server's Edit holds the keys itself while its text is read, no card open, and gives them to the text", async () => {
+    const [alpha] = paste()
+    daemon.set({ readDelay: { [`api/sources/mine/servers/${alpha}/text`]: 600 } })
+    const { page, close } = await open("sources/mine")
+    try {
+      await rowOf(page, "Alpha").getByRole("button", { name: "Edit Alpha", exact: true }).click()
+      await editor(page).getByRole("status", { name: "Loading server…" }).waitFor()
+      assert.ok(await editor(page).evaluate((el) => el === document.activeElement), "the dialog has the keys, not Remove")
+      const field = editor(page).getByRole("textbox", { name: "Server" })
+      await field.waitFor()
+      await until(() => field.evaluate((el) => el === document.activeElement), "the text has them once it is read")
+      assert.equal(await page.getByRole("tooltip").count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a pasted server's Edit reads its text, saves an edit under its own id, and refuses two servers for one", async () => {
     const [alpha] = paste()
     const { page, close } = await open("sources/mine")

@@ -5,13 +5,14 @@
  * `DraftActions` (with `closes`), whose Save Enter in a field presses; then the Discard ask it opens over itself.
  * Variant predicate: `held`, a write out, closes nothing and swaps × for a disabled one; `dirty` asks before a close drops the draft,
  * and tells a page that holds `DialogDrafts` so its leave asks too; `givesBack` off leaves the focus to the page a close lands on.
- * Under a finger it opens with the keys on the dialog itself, so no keyboard comes up over it until a field is tapped.
+ * Under a finger it opens with the keys on the dialog itself, so no keyboard comes up over it until a field is tapped, and so it
+ * does while its field is being read, which then takes them.
  * Worst-case fit: 2xl wide at most and the screen less 2rem tall, scrolling inside itself, close button and all. */
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { XIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { DiscardDialog, useEditorFocus } from "@/components/discard-dialog"
+import { DiscardDialog, firstField, useEditorFocus } from "@/components/discard-dialog"
 import { fingerPointer, focusBack, focusQuietly, heldEnter, openerOf } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
@@ -47,12 +48,24 @@ export function FormDialog({ title, description, described = false, media, held,
   const [opener] = useState(() => from ?? openerOf())
   const content = useRef<HTMLDivElement>(null)
   useDialogDraft(dirty && !kept)
-  /* Under a finger the first field would bring a keyboard up over what the dialog says: the dialog takes the keys itself. */
+  /* Under a finger the first field would bring a keyboard up over what the dialog says: the dialog takes the keys itself. It takes
+   * them too while its field is still being read, and the field has them from it once it is drawn. */
+  const waits = useRef(false)
   const quietOpen = (e: Event) => {
-    if (!fingerPointer() || !content.current) return
+    if (!content.current) return
+    const finger = fingerPointer()
+    waits.current = !finger && firstField(content.current) === null
+    if (!finger && !waits.current) return
     e.preventDefault()
     focusQuietly(content.current)
   }
+  useEffect(() => {
+    if (!waits.current) return
+    const field = firstField(content.current)
+    if (!field) return
+    waits.current = false
+    if (document.activeElement === content.current) field.focus({ preventScroll: true })
+  })
   const editor = useEditorFocus()
   const stay = (e: Event) => { if (held) e.preventDefault() }
   const leave = () => { if (dirty) setAsking(true); else onClose() }
