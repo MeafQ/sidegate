@@ -3149,6 +3149,11 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       setDnsHits: (hits) => { s.dnsHits = { ...s.dnsHits, ...hits } },
       /** Another writer changes a setting. */
       changeSettings: (patch) => storeSettings(patch),
+      /** The disk stops taking writes, `{ kind, since }`, or takes them again, null. */
+      changeStorage(fault) {
+        s.storageFault = fault
+        announce("state")
+      },
       /** A refresh changes the source's servers without moving its revision. `announce` false is one the page hasn't heard of. */
       refreshDocument(id, { addServer, announce = true } = {}) {
         const current = s.sources.get(id)

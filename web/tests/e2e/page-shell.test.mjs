@@ -649,6 +649,57 @@ describe("an unreachable gateway", () => {
   })
 })
 
+describe("storage that takes no write", () => {
+  const banner = (page) => page.locator("[data-slot=storage-banner]")
+
+  test("the shell says since when and what is paused, in each language, while the page works on, and goes once the storage takes writes", async () => {
+    const since = today(2 * 3600_000)
+    for (const [locale, waits, said, saved] of [
+      ["en-US", " Changes and failover are paused. Connections stay up.", { readOnly: "Gateway storage read-only since", full: "Gateway storage full since", failing: "Gateway storage not writable since" }, "Gateway storage not writable"],
+      ["ru-RU", " Изменения и автопереключение приостановлены. Соединения работают.", { readOnly: "Хранилище шлюза только для чтения с", full: "Хранилище шлюза заполнено с", failing: "Хранилище шлюза недоступно для записи с" }, "Хранилище шлюза недоступно для записи"],
+    ]) {
+      const { page, close } = await open("settings", { width: 390, locale })
+      try {
+        await page.getByRole("radiogroup").first().waitFor()
+        assert.equal(await banner(page).count(), 0)
+        for (const [kind, words] of Object.entries(said)) {
+          daemon.changeStorage({ kind, since })
+          await until(async () => (await banner(page).innerText().catch(() => "")).startsWith(words), `${locale}: ${kind}`)
+          const text = await banner(page).innerText()
+          assert.ok(text.endsWith(`.${waits}`), text)
+          assert.match(text.slice(words.length, -waits.length - 1), /^ \d{1,2}:\d{2}( [AP]M)?$/, "since when, on today's clock")
+          assert.equal(await banner(page).getAttribute("role"), "status")
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, "it wraps on a phone")
+        }
+        await page.getByRole("radio", { name: /^90/ }).first().click()
+        await page.locator("button[data-control=settings]").click()
+        await toast(page, saved.charAt(0).toLowerCase() + saved.slice(1)).waitFor()
+        daemon.changeStorage(null)
+        await banner(page).waitFor({ state: "detached" })
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("while the gateway is unreachable its own banner stands alone, and the storage's is back with it", async () => {
+    daemon.set({ storageFault: { kind: "full", since: today(3600_000) } })
+    const { page, close } = await open("")
+    try {
+      await banner(page).waitFor()
+      await daemon.stop()
+      await unreachable(page).waitFor({ timeout: 15_000 })
+      assert.equal(await banner(page).count(), 0)
+      await daemon.start()
+      await reconnectOf(page).click()
+      await unreachable(page).waitFor({ state: "detached" })
+      await banner(page).waitFor()
+    } finally {
+      await close()
+    }
+  })
+})
+
 describe("waiting, a failed read and an empty list", () => {
   test("3. a week's place is 100 px in every form: a young week's strip stands in the skeleton's place, and nothing in the heading moves as it waits, lands or fails", async () => {
     seedTroubled()

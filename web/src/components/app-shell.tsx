@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Link, Outlet, useLocation, useOutletContext } from "react-router"
 import { useTheme } from "next-themes"
-import { GlobeIcon, GlobeOffIcon, LanguagesIcon, LogInIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
+import { GlobeIcon, GlobeOffIcon, HardDriveIcon, LanguagesIcon, LogInIcon, MenuIcon, MinusIcon, MonitorIcon, MoonIcon, RotateCcwIcon, RouterIcon, SettingsIcon, SunIcon, UnplugIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
@@ -29,7 +29,7 @@ import { focusBack, focusLost, focusQuietly } from "@/lib/focus"
 import { clock } from "@/lib/format"
 import { LOCALES, t, type Locale } from "@/lib/i18n"
 import { useLiveUpdates, useOffered, useView, type LiveUpdates } from "@/lib/queries"
-import type { UnifiTrouble } from "@/lib/schema"
+import type { UnifiTrouble, View } from "@/lib/schema"
 import { UNIFI_TROUBLES, unifiStanding, type Tone, type UnifiStanding } from "@/lib/troubles"
 import { useLocale } from "@/lib/use-locale"
 import { RecordingProvider } from "@/lib/use-recording"
@@ -129,6 +129,15 @@ function SignedOut({ status }: { status: 401 | 403 }) {
     <ShellStrip ref={box} slot="connection-banner" icon={<LogInIcon aria-hidden className="text-warning size-3.5 shrink-0" />}
       actions={<Button size="sm" variant="outline" className="shrink-0" onClick={signIn}><LogInIcon />{t("write.button.signIn")}</Button>}>
       {status === 401 ? t("shell.sessionExpired") : t("shell.unifiRefused")}
+    </ShellStrip>
+  )
+}
+
+/** The banner while the gateway's storage takes no write: since when, and what is paused. The daemon tries it again by itself. */
+function StorageFaulted({ kind, since }: NonNullable<View["storageFault"]>) {
+  return (
+    <ShellStrip slot="storage-banner" icon={<HardDriveIcon aria-hidden className="text-warning size-3.5 shrink-0" />}>
+      {t(`shell.storageFault.${kind}`, { time: clock(since) })} {t("shell.storageFaultPauses")}
     </ShellStrip>
   )
 }
@@ -432,6 +441,8 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
         </header>
         {notice}
         <ConnectionBanner {...live} />
+        {/* What the page says of the gateway is old while it is unreachable, and its own banner says so. */}
+        {connection.kind === "connected" && view.data?.storageFault && <StorageFaulted {...view.data.storageFault} />}
         {/* While a toast or sticky DraftBar is shown, scroll-padding keeps keyboard focus clear above both, and bottom padding keeps
             the page's end above toasts (`Toasts` sets --toast-room, `DraftBar` sets --draft-bar-room). */}
         {/* The same floating scrollbar as the sidebar leaves the full width for the page. Radix's measuring wrapper
