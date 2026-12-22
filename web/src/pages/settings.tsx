@@ -32,10 +32,6 @@ import { isPending, noAnswer, useControl, useControlOwningNoAnswer, useForm, use
 import type { Form } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
-/** A Save on its control's line, 8px after it, as every card that saves has it. Still saving… comes after Save, wrapping before it
- * would move Save or narrow the control. */
-const SAVE_ROW = "flex items-center gap-2 flex-wrap"
-
 /** Reports whether an editor holds a draft a leave would drop, and how to drop it. */
 type OnDraft = (discard: (() => void) | null) => void
 
@@ -118,9 +114,8 @@ function RemoveKey({ view, disabled, onRemove }: { view: View; disabled: boolean
 
 /** The field that replaces the key. It is write-only: a stored key is the placeholder's dots, since no route returns it, and a typed
  * or pasted key stays masked by default with an inline reveal toggle while text is present. It stops at 320px, a stored key's Remove
- * after it, with Discard and Save beside them on wide layouts and cleanly underneath on narrow ones (`EDITOR_ROW`); Still saving…
- * goes after Save. The daemon tries it on UniFi before storing it: a refusal keeps the text, in the invalid field, until it changes
- * or is discarded; UniFi's silence is this press's amber line, and Save tries again. */
+ * after it, then Discard and Save (`EDITOR_ROW`). The daemon tries it on UniFi before storing it: a refusal keeps the text, in the
+ * invalid field, until it changes or is discarded; UniFi's silence is this press's amber line, and Save tries again. */
 /** The key field's text: as typed, or as the last press sent it while the field still holds it, with the control's landings before
  * that press, so a landing since empties the field. */
 type KeyDraft = { readonly kind: "typed"; readonly text: string } | { readonly kind: "sent"; readonly text: string; readonly landings: number }
@@ -185,38 +180,35 @@ function KeyField({ view, onDraft }: { view: View | undefined; onDraft: OnDraft 
     <Field>
       <FieldLabel htmlFor={KEY_FIELD}>{t("settings.apiKey")}</FieldLabel>
       <div className={EDITOR_ROW}>
-        {/* Remove stays by the field where Discard and Save go under it. */}
-        <div className="flex w-full min-w-0 items-center gap-2 @row/main:contents">
-          <InputGroup className={cn("w-full max-w-80 min-w-0", pending && "text-muted-foreground")}>
-            <InputGroupInput ref={field} id={KEY_FIELD} type={revealed ? "text" : "password"} autoComplete="new-password" autoCapitalize="off" spellCheck={false} className="font-mono"
-              placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
-              aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`}
-              onChange={(e) => { if (e.target.value === "") setShownAt(null); setDraft({ kind: "typed", text: e.target.value }) }}
-              onKeyDown={(e) => {
-                /* Enter saves while Save would: a key to send, none out, and not the one refused. The keys stay in the field. */
-                if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing || pending || refused || text.trim() === "") return
-                e.preventDefault()
-                press()
-              }} />
-            {text !== "" && (
-              <InputGroupAddon align="inline-end">
-                <InputGroupButton size="icon-xs" aria-label={toggleKeyLabel} title={toggleKeyLabel}
-                  aria-pressed={revealed} disabled={pending} className="text-muted-foreground hover:text-foreground"
-                  onMouseDown={(e) => e.preventDefault()} onClick={() => setShownAt((v) => (v === write.landings ? null : write.landings))}>
-                  {revealed ? <EyeOffIcon /> : <EyeIcon />}
-                </InputGroupButton>
-              </InputGroupAddon>
-            )}
-          </InputGroup>
-          {view && <RemoveKey view={view} disabled={pending} onRemove={() => setDraft({ kind: "typed", text })} />}
-        </div>
+        <InputGroup className={cn("max-w-80 min-w-0 flex-[1_1_12rem]", pending && "text-muted-foreground")}>
+          <InputGroupInput ref={field} id={KEY_FIELD} type={revealed ? "text" : "password"} autoComplete="new-password" autoCapitalize="off" spellCheck={false} className="font-mono"
+            placeholder={stored ? "••••••••••••••••" : undefined} value={text} readOnly={pending}
+            aria-invalid={refused || undefined} aria-describedby={line ? `${KEY_FIELD}-help ${line}` : `${KEY_FIELD}-help`}
+            onChange={(e) => { if (e.target.value === "") setShownAt(null); setDraft({ kind: "typed", text: e.target.value }) }}
+            onKeyDown={(e) => {
+              /* Enter saves while Save would: a key to send, none out, and not the one refused. The keys stay in the field. */
+              if (e.key !== "Enter" || e.repeat || e.nativeEvent.isComposing || pending || refused || text.trim() === "") return
+              e.preventDefault()
+              press()
+            }} />
+          {text !== "" && (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton size="icon-xs" aria-label={toggleKeyLabel} title={toggleKeyLabel}
+                aria-pressed={revealed} disabled={pending} className="text-muted-foreground hover:text-foreground"
+                onMouseDown={(e) => e.preventDefault()} onClick={() => setShownAt((v) => (v === write.landings ? null : write.landings))}>
+                {revealed ? <EyeOffIcon /> : <EyeIcon />}
+              </InputGroupButton>
+            </InputGroupAddon>
+          )}
+        </InputGroup>
+        {view && <RemoveKey view={view} disabled={pending} onRemove={() => setDraft({ kind: "typed", text })} />}
         {/* Discard and Save stand while there is a key to save, as every editor's do while it holds an edit. */}
         {(pending || text.trim() !== "") && (
-          <div className={SAVE_ROW}>
+          <>
             <DraftActions label={t("settings.apiKeyChanges")} saveRef={save} busy={pending} canSave={!refused} control={actions.unifiKey.control} onSave={press}
               onDiscard={text.trim() !== "" ? discard : undefined} />
             <StillSaving slow={pending && write.slow} />
-          </div>
+          </>
         )}
       </div>
       <FieldDescription id={`${KEY_FIELD}-help`}>
@@ -278,9 +270,10 @@ const SETTINGS: Form<Retention, Settings, SettingsView> = {
   ownsNoAnswer: true,
 }
 
-/** A control, then Discard while it holds a draft, then Save, as every editor orders them: on a row's width on one line,
- * narrower Discard and Save on a line of their own under the control, 16px under it so under a finger their 44px hit areas never meet. */
-const EDITOR_ROW = "flex flex-col items-start gap-4 @row/main:flex-row @row/main:items-center @row/main:gap-2"
+/** A control, then Discard while it holds a draft, then Save, as every editor orders them, on one line where they fit. Discard and
+ * Save drop together, 16px under the control so under a finger their 44px hit areas never meet. Still saving… comes last, where it
+ * moves none of them. */
+const EDITOR_ROW = "flex flex-wrap items-center gap-x-2 gap-y-4"
 
 /** The card around Retention, its heading and label kept whatever the settings' read shows. */
 function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choices: ReactNode; children?: ReactNode }) {
@@ -290,7 +283,7 @@ function AnalyticsCard({ under, choices, children }: { under?: ReactNode; choice
       <CardContent>
         <Field>
           <FieldLabel>{t("settings.retention")}</FieldLabel>
-          <div className={EDITOR_ROW}>{choices}{children && <div className={SAVE_ROW}>{children}</div>}</div>
+          <div className={EDITOR_ROW}>{choices}{children}</div>
           {under}
         </Field>
       </CardContent>
@@ -454,7 +447,7 @@ function UpdateSettings({ onDraft }: { onDraft: OnDraft }) {
       {row("releaseCandidates")}
       {lost && <NoAnswerRetry status={form.failedWith} onRetry={() => { save.current?.focus(); form.retry() }} />}
       {(form.dirty || out) && (
-        <div className={cn(SAVE_ROW, "justify-end")}>
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <DraftActions label={t("settings.updateChanges")} saveRef={save} busy={out} canSave={!!stored} control={actions.updatePreferences.control}
             onSave={form.press} onDiscard={() => { discard(); last.current?.focus({ preventScroll: true }) }} />
           <StillSaving slow={out && form.slow} />

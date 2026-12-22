@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { ALL_CAPABILITIES } from "./fake-daemon.mjs"
-import { servePage, daemon, nav, open, requests, retryAtRest, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
+import { servePage, daemon, linesOf, nav, open, requests, retryAtRest, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -1887,15 +1887,15 @@ describe("Updates", () => {
   })
 
   /** Whether each of `a` and `b` owns the 44px-tall band its hit area is, centred on it, at its centre and 20px over and under it,
-   * and the two bands don't meet. */
+   * and the two bands don't meet, one under the other or side by side. */
   const ownBands = (first, second) => first.evaluate((a, b) => {
-    const band = (el) => { const r = el.getBoundingClientRect(); const y = r.top + r.height / 2; const h = Math.max(r.height, 44) / 2; return { x: r.left + r.width / 2, y, top: y - h, bottom: y + h } }
+    const band = (el) => { const r = el.getBoundingClientRect(); const y = r.top + r.height / 2; const h = Math.max(r.height, 44) / 2; return { x: r.left + r.width / 2, y, left: r.left, right: r.right, top: y - h, bottom: y + h } }
     const owns = (el) => { const { x, y } = band(el); return [y, y - 20, y + 20].every((at) => { const hit = document.elementFromPoint(x, at); return Boolean(hit && el.contains(hit)) }) }
     const [x, y] = [band(a), band(b)]
-    return { owns: [owns(a), owns(b)], apart: x.bottom <= y.top || y.bottom <= x.top }
+    return { owns: [owns(a), owns(b)], apart: x.bottom <= y.top || y.bottom <= x.top || x.right <= y.left || y.right <= x.left }
   }, second)
 
-  test("on a coarse pointer, Retention's choices and the Discard and Save under them, and the notes link and Update, own 44px hit areas that never meet", async () => {
+  test("on a coarse pointer, Retention's choices and the Discard and Save beside or under them, and the notes link and Update, own 44px hit areas that never meet", async () => {
     updater({ found: FOUND })
     const { page, close } = await open("settings", { width: 390, height: 844, touch: true })
     try {
@@ -1906,9 +1906,13 @@ describe("Updates", () => {
       const discard = page.getByRole("button", { name: "Discard", exact: true })
       const save = page.locator("button[data-control=settings]")
       await discard.waitFor()
-      for (const word of ["7d", "30d", "90d", "1y"]) {
-        for (const [name, under] of [["Discard", discard], ["Save", save]]) {
-          assert.deepEqual(await ownBands(retention(page, word), await under.elementHandle()), { owns: [true, true], apart: true }, `${word} and ${name}`)
+      for (const [width, lines] of [[320, ["7d · 1y", "Discard · Save"]], [390, ["7d · 1y · Discard · Save"]]]) {
+        await page.setViewportSize({ width, height: 844 })
+        assert.deepEqual(await linesOf({ "7d": retention(page, "7d"), "1y": retention(page, "1y"), Discard: discard, Save: save }), lines, `${width} px`)
+        for (const word of ["7d", "30d", "90d", "1y"]) {
+          for (const [name, button] of [["Discard", discard], ["Save", save]]) {
+            assert.deepEqual(await ownBands(retention(page, word), await button.elementHandle()), { owns: [true, true], apart: true }, `${width} px: ${word} and ${name}`)
+          }
         }
       }
       const notes = line(page).getByRole("link", { name: /^Release notes for v0\.2\.0/ })
@@ -1942,6 +1946,20 @@ describe("Settings' layout", () => {
         assert.equal(new Set(lefts).size, 1, `${width}: one column`)
       } finally { await close() }
     }
+  })
+
+  test("a new API key's Discard and Save stand beside Remove where they fit, and drop together", async () => {
+    const { page, close } = await open("settings", { width: 768 })
+    try {
+      const part = page.locator("#unifi")
+      await part.getByLabel("API key", { exact: true }).fill("k3y-one")
+      const button = (name) => part.getByRole("button", { name, exact: true })
+      const parts = { key: part.locator("[data-slot=input-group]"), Remove: button("Remove API key"), Discard: button("Discard"), Save: button("Save") }
+      for (const [width, lines] of [[768, ["key · Remove · Discard · Save"]], [390, ["key · Remove", "Discard · Save"]]]) {
+        await page.setViewportSize({ width, height: 800 })
+        assert.deepEqual(await linesOf(parts), lines, `${width} px`)
+      }
+    } finally { await close() }
   })
 
   test("a direct link brings its card to the page's top inset on a cold load and keeps it there as the cards above it read", async () => {
