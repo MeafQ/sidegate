@@ -162,13 +162,21 @@ describe("Settings", () => {
       assert.equal(await remove.evaluate((el) => el === document.activeElement), true, "Cancel gives the keys back")
       assert.equal(requests("DELETE", "api/unifi/key").length, 0)
 
+      const reveal = part.getByRole("button", { name: "Show API key" })
       await field.fill("k3y-next")
+      await reveal.waitFor()
+      assert.equal(await remove.count(), 0, "a typed key's reveal takes Remove's place")
+      await field.fill("")
+      await remove.waitFor()
+      assert.equal(await reveal.count(), 0)
+      await field.press("Enter")
+      assert.equal(await ask.count(), 0, "Enter in the empty field presses nothing")
+
       await remove.click()
       await ask.getByRole("button", { name: "Remove", exact: true }).click()
       await ask.waitFor({ state: "detached" })
       await remove.waitFor({ state: "detached" })
       assert.equal(await field.getAttribute("placeholder"), null, "no dots stand for a key that is gone")
-      assert.equal(await field.inputValue(), "k3y-next", "a key typed to replace it stays")
       assert.equal(await field.evaluate((el) => el === document.activeElement), true)
       assert.deepEqual(requests("DELETE", "api/unifi/key").map((r) => r.status), [200])
       assert.equal(await toast(page, "").count(), 0, "a removal that landed says nothing")
@@ -1948,14 +1956,14 @@ describe("Settings' layout", () => {
     }
   })
 
-  test("a new API key's Discard and Save stand beside Remove where they fit, and drop together", async () => {
+  test("a new API key's Discard and Save stand beside its field where they fit, and drop together", async () => {
     const { page, close } = await open("settings", { width: 768 })
     try {
       const part = page.locator("#unifi")
       await part.getByLabel("API key", { exact: true }).fill("k3y-one")
       const button = (name) => part.getByRole("button", { name, exact: true })
-      const parts = { key: part.locator("[data-slot=input-group]"), Remove: button("Remove API key"), Discard: button("Discard"), Save: button("Save") }
-      for (const [width, lines] of [[768, ["key · Remove · Discard · Save"]], [390, ["key · Remove", "Discard · Save"]]]) {
+      const parts = { key: part.locator("[data-slot=input-group]"), Discard: button("Discard"), Save: button("Save") }
+      for (const [width, lines] of [[768, ["key · Discard · Save"]], [390, ["key · Discard · Save"]], [320, ["key", "Discard · Save"]]]) {
         await page.setViewportSize({ width, height: 800 })
         assert.deepEqual(await linesOf(parts), lines, `${width} px`)
       }
