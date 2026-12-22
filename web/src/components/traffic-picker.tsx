@@ -170,8 +170,9 @@ function AddFilter({ field, setField, ...props }: Filters & { field: Field; setF
       <FilterTabs<Field> value={field} tabs={[
         { key: "slot", label: t("traffic.connection"), active: !!pick.slot },
         { key: "client", label: t("traffic.client"), active: !!pick.client },
-      ]} onChange={(next) => { setField(next); setSearch(""); setHighlighted("") }} />
-      {field === "slot" ? <Connections {...props} /> : <Clients {...props} />}
+      ]} onChange={(next) => { setField(next); setSearch(""); setHighlighted("") }}>
+        {field === "slot" ? <Connections {...props} /> : <Clients {...props} />}
+      </FilterTabs>
     </div>
   )
 }
@@ -181,23 +182,26 @@ export function TrafficToolbar({ search, children, ...props }: Filters & { searc
   const { pick, slots, servers, onPick } = props
   const slot = slots.find((s) => s.id === pick.slot)
   const client = pick.client
-  const menu = (trigger: ReactNode, list: ReactNode, onOpenChange?: (open: boolean) => void) => (
+  const menu = (name: string, trigger: ReactNode, list: ReactNode, onOpenChange?: (open: boolean) => void) => (
     <Picker onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PickerContent floor="20rem">{list}</PickerContent>
+      <PickerContent label={name} floor="20rem">{list}</PickerContent>
     </Picker>
   )
-  const chip = (id: Field, value: string, mark: ReactNode) => ({
-    id, label: t(id === "slot" ? "traffic.connection" : "traffic.client"), value,
-    editor: (trigger: ReactNode) => menu(trigger, id === "slot" ? <Connections {...props} /> : <Clients {...props} />),
-    onRemove: () => onPick({ ...pick, [id]: null }),
-    children: <>{mark}<span className="truncate">{value}</span></>,
-  })
+  const chip = (id: Field, value: string, mark: ReactNode) => {
+    const label = t(id === "slot" ? "traffic.connection" : "traffic.client")
+    return {
+      id, label, value,
+      editor: (trigger: ReactNode) => menu(t("filter.chipLabel", { label }), trigger, id === "slot" ? <Connections {...props} /> : <Clients {...props} />),
+      onRemove: () => onPick({ ...pick, [id]: null }),
+      children: <>{mark}<span className="truncate">{value}</span></>,
+    }
+  }
   const chips = []
   if (slot) chips.push(chip("slot", slotName(slot), <SlotMark slot={slot} servers={servers} surface="page" />))
   if (client) chips.push(chip("client", clientLabel(client), DEVICE))
   // A quick reopen may reuse the fading popover. Choose the missing filter on every open.
-  const add = (trigger: ReactNode) => menu(trigger, <AddFilter {...props} field={field} setField={setField} />, (open) => {
+  const add = (trigger: ReactNode) => menu(t("filter.title"), trigger, <AddFilter {...props} field={field} setField={setField} />, (open) => {
     if (open) setField(pick.slot && !pick.client ? "client" : "slot")
   })
   return <FilterToolbar before={search} add={add} chips={chips}>{children}</FilterToolbar>

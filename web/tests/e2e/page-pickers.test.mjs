@@ -12,7 +12,7 @@ const among = (...values) => ({ not: false, values })
 const picked = (id, name, ticked) => groupView(id, 1, { name, members: { sources: among(), countries: among(), protocols: among(), include: "", exclude: "", box: "ticked" }, ticked })
 const activeLabel = (page) => page.evaluate(() => {
   const el = document.activeElement
-  return el?.getAttribute("aria-label") ?? (el?.matches("[data-slot=popover-content]") ? "popover-content" : el?.textContent?.trim())
+  return el?.matches("[data-slot=popover-content]") ? "popover-content" : el?.getAttribute("aria-label") ?? el?.textContent?.trim()
 })
 const coarse = async (page, context) => {
   const cdp = await context.newCDPSession(page)
@@ -105,7 +105,7 @@ describe("a picker", () => {
       const dialog = page.getByRole("dialog")
       await dialog.waitFor()
       assert.equal(await activeLabel(page), "popover-content", "under a finger the frame takes the keys, so no keyboard comes up")
-      await dialog.getByRole("radio", { name: "Country", exact: true }).click()
+      await dialog.getByRole("tab", { name: "Country", exact: true }).click()
       const search = dialog.getByRole("combobox", { name: "Search country" })
       await search.waitFor()
       const fit = await dialog.evaluate((el) => {

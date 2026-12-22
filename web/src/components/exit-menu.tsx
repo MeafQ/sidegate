@@ -500,7 +500,7 @@ export function ExitMenu(props: ExitMenuProps) {
             : <span className="truncate" title={tone && trouble ? `${words(value)} · ${trouble.words}` : words(value)}>{words(value)}</span>}
         </span>
       </PickerTrigger>
-      <PickerContent floor="32rem" align={props.align}>
+      <PickerContent label={label ?? t("listener.exit")} floor="32rem" align={props.align}>
         <ExitMenuContent menu={props} exits={exits} opened={opened} setOpened={setOpened} hold={hold} setHold={setHold} words={words} />
       </PickerContent>
     </Picker>

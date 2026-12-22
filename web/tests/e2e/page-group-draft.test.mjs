@@ -615,8 +615,8 @@ describe("a group's ticks", () => {
           assert.equal(first.trim(), group ? "Selection" : "Status", `${tab} at ${width} px: the first column`)
           if (tab === "sources/aurora") continue
           await page.getByRole("button", { name: "Filter", exact: true }).click()
-          const radios = await page.getByRole("dialog").locator('[aria-label="Filter"]').getByRole("radio").allInnerTexts()
-          assert.deepEqual(radios.map((r) => r.trim()), group ? ["Selection", "Country", "Name", "Source", "Protocol"] : ["Status", "Country", "Name", "Source", "Protocol"], `${tab} at ${width} px: the filters, in the columns' order`)
+          const tabs = await page.getByRole("dialog").getByRole("tab").allInnerTexts()
+          assert.deepEqual(tabs.map((r) => r.trim()), group ? ["Selection", "Country", "Name", "Source", "Protocol"] : ["Status", "Country", "Name", "Source", "Protocol"], `${tab} at ${width} px: the filters, in the columns' order`)
         } finally {
           await close()
         }

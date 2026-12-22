@@ -95,6 +95,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   onMoveRef?: (ref: SliceRef, fromIndex: number) => void
 }) {
   const n = at + 1
+  const name = t("rule.addToRule", { n })
   const [text, setText] = useState("")
   const [highlight, setHighlight] = useState("")
   const [armed, setArmed] = useState<string | null>(null)
@@ -248,11 +249,11 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
     </CommandGroup>
   )
   return (
-    <PopoverContent ref={content} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 overflow-hidden p-0"
+    <PopoverContent ref={content} aria-label={name} align="start" className="w-[min(max(var(--radix-popover-trigger-width),32rem),calc(100vw-2rem))] gap-0 overflow-hidden p-0"
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current) }}
       onEscapeKeyDown={(e) => { if (armed !== null) { e.preventDefault(); setArmed(null) } }}
       onKeyDown={menuKeyHandOff(text, type)} {...CLOSING_TAKES_NOTHING}>
-      <Menu label={t("rule.addToRule", { n })} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== "" && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
+      <Menu label={name} shouldFilter={false} loop highlighted={highlight} onHighlight={(v) => { setHighlight(v); if (armed !== null && v !== "" && v !== armed) setArmed(null) }} onType={(c) => type(text + c)} className="min-h-0 flex-1">
         <div data-part="smart-input" className="shrink-0"
           onKeyDown={(e) => {
             /* Enter adds what is typed unless the highlight is on a list to tick, so a refused entry says why under the field. */
@@ -264,7 +265,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
             e.preventDefault()
             addText(pasted)
           }}>
-          <ListSearch value={text} onValueChange={type} label={t("rule.addToRule", { n })} placeholder={t("rule.searchPlaceholder")} />
+          <ListSearch value={text} onValueChange={type} label={name} placeholder={t("rule.searchPlaceholder")} />
         </div>
         {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
         <CommandList label={t("rule.listLabel", { n })} className="mt-1 max-h-none min-h-0 flex-1 px-1">

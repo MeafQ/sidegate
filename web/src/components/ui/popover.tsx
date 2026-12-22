@@ -20,6 +20,7 @@ function PopoverTrigger({
   return <FloatingAnchor><PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} /></FloatingAnchor>
 }
 
+/** A popover is a dialog, so it has a name: what its trigger says it opens. */
 function PopoverContent({
   onCloseAutoFocus,
   className,
@@ -28,7 +29,7 @@ function PopoverContent({
   collisionPadding = 16,
   onInteractOutside,
   ...props
-}: React.ComponentProps<typeof PopoverPrimitive.Content>) {
+}: React.ComponentProps<typeof PopoverPrimitive.Content> & { "aria-label": string }) {
   return (
     <PopoverPrimitive.Portal>
       <PopoverPrimitive.Content

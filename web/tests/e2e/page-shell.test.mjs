@@ -79,6 +79,64 @@ test("a screen reader hears a card's lines after a name that isn't them, and onc
   }
 })
 
+test("a popover says its name, a menu its current choice, a list what a search leaves of it, and no two controls of a list share a name", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("")
+  const opened = async (press, name) => {
+    await press.click()
+    await page.getByRole("dialog", { name, exact: true }).waitFor()
+  }
+  const shut = async () => {
+    await page.keyboard.press("Escape")
+    await page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
+  }
+  const button = (name, at = page) => at.getByRole("button", { name, exact: true })
+  try {
+    const exit = page.getByRole("combobox", { name: /^Exit of / }).first()
+    await opened(exit, await exit.getAttribute("aria-label"))
+    assert.deepEqual(await page.locator("[cmdk-item][aria-current]").evaluateAll((all) => all.map((el) => [el.getAttribute("aria-current"), el.hasAttribute("data-current")])), [["true", true]], "one current choice")
+    await shut()
+
+    await page.goto(daemon.url + "servers")
+    const [filter, search, count] = [button("Filter"), page.getByRole("textbox", { name: "Search servers" }), page.locator("[data-slot=filter-controls] > div > [role=status]")]
+    const all = Number.parseInt(await count.innerText())
+    await search.fill("frankfurt")
+    await until(async () => new RegExp(`^\\d of ${all} servers$`).test(await count.innerText()), "what the search leaves")
+    await search.fill("")
+    await opened(button("Filter servers by Status"), "Filter servers by Status")
+    await page.getByRole("dialog").getByRole("checkbox").first().click()
+    await shut()
+    await opened(button("Edit Status filter"), "Status filter")
+    await shut()
+    await opened(filter, "Filter")
+    await shut()
+    const tests = await page.locator("[data-slot=server-test] button").evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")))
+    assert.ok(tests.length > 1 && new Set(tests).size === tests.length && tests.every((name) => /^Test ./.test(name)), tests.join(", "))
+
+    await page.goto(daemon.url + "traffic")
+    const group = page.getByRole("group", { name: "Filters" })
+    assert.deepEqual([await button("Filter", group).count(), await button("Record", group).count(), await button("Record").count()], [1, 0, 1], "what acts on the rows is no filter")
+    await opened(filter, "Filter")
+    for (const name of ["Client", "Connection"]) {
+      await page.getByRole("tab", { name, exact: true }).click()
+      await page.getByRole("tabpanel", { name, exact: true }).waitFor()
+      assert.deepEqual(await page.getByRole("tab", { selected: true }).allInnerTexts(), [name])
+    }
+    await shut()
+
+    await page.goto(daemon.url + "routes/household")
+    await opened(page.locator("[data-part=matches]").first(), "Add to rule 1")
+    await shut()
+
+    await page.goto(daemon.url + "events")
+    const toggles = page.locator("[data-slot=row-press]")
+    await toggles.first().waitFor()
+    for (const name of await toggles.evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")))) assert.match(name, /, .*\d\d:\d\d$/, "a reason and its time")
+  } finally {
+    await close()
+  }
+})
+
 /** A moment `ms` before now, but never before today's midnight, so the time a row shows is the bare clock and never a date: two hours
  * ago at 01:00 would be yesterday's. */
 const today = (ms) => new Date(Math.max(Date.now() - ms, new Date().setHours(0, 0, 0, 0))).toISOString()
@@ -1061,7 +1119,7 @@ describe("waiting, a failed read and an empty list", () => {
 const eventFilter = (page) => page.getByRole("button", { name: "Filter", exact: true })
 async function eventTypes(page) {
   await eventFilter(page).click()
-  await opened(page).getByRole("radio", { name: "Event type" }).click()
+  await opened(page).getByRole("tab", { name: "Event type" }).click()
   return opened(page)
 }
 
@@ -1341,7 +1399,7 @@ describe("Events at a glance", () => {
       await chip.waitFor()
       await until(() => new URL(page.url()).search === "?client=eu", "only the valid connection remains")
       await eventFilter(page).click()
-      assert.equal(await opened(page).getByRole("radio", { name: "Server", exact: true }).getAttribute("aria-checked"), "true", "first unset filter opens")
+      assert.equal(await opened(page).getByRole("tab", { name: "Server", exact: true }).getAttribute("aria-selected"), "true", "first unset filter opens")
     } finally {
       await close()
     }

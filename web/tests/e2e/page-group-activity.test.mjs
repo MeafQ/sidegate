@@ -24,8 +24,8 @@ const option = (page, name) => opened(page).getByRole("option").filter({ has: pa
 const rows = (page) => page.getByRole("main").locator("ol > li")
 async function tab(page, name, trigger = "Filter") {
   await filter(page, trigger).click()
-  const button = opened(page).getByRole("radio", { name, exact: true })
-  if (await button.getAttribute("aria-checked") !== "true") await button.click()
+  const button = opened(page).getByRole("tab", { name, exact: true })
+  if (await button.getAttribute("aria-selected") !== "true") await button.click()
 }
 async function dismiss(page) {
   await page.keyboard.press("Escape")
@@ -142,7 +142,7 @@ describe("group activity", () => {
       assert.equal(await rows(page).count(), 1, "a replacement has no connection")
       await filter(page, "Remove Connection filter").click()
       await chip(page, "Event type").click()
-      assert.equal(await opened(page).getByRole("radio", { name: "Server", exact: true }).count(), 0)
+      assert.equal(await opened(page).getByRole("tab", { name: "Server", exact: true }).count(), 0)
       await opened(page).getByRole("radio", { name: "is none of" }).click()
       await dismiss(page)
       assert.equal(await rows(page).count(), 2)
@@ -301,7 +301,7 @@ describe("group activity", () => {
       await rows(page).first().waitFor()
       await search.press("Escape")
       await tab(page, "Пул", "Фильтр")
-      const tabs = opened(page).getByRole("radio").locator("span.truncate")
+      const tabs = opened(page).getByRole("tab").locator("span.truncate")
       assert.deepEqual(await tabs.allTextContents(), ["Подключение", "Сервер", "Тип события", "Пул"])
       assert.ok(await tabs.evaluateAll((els) => els.every((el) => el.scrollWidth <= el.clientWidth)), "no clipped tab labels")
       await option(page, name).tap()

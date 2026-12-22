@@ -1028,7 +1028,7 @@ describe("the page on the fake daemon's seeds", () => {
     daemon.set({ switches: [FAILOVER] })
     const { page, close } = await open(daemon.url + "events")
     try {
-      const time = page.locator("li", { hasText: "Server failed" }).first().getByRole("button", { name: /\d\d:\d\d$/ })
+      const time = page.locator("li", { hasText: "Server failed" }).first().getByRole("button", { name: /ago, .*\d\d:\d\d$/ })
       await time.waitFor()
       const label = await time.getAttribute("aria-label")
       const box = await time.boundingBox()

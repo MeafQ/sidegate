@@ -139,7 +139,7 @@ export async function openFilter(page, column) {
   if (await header.isVisible()) await header.click()
   else {
     await page.getByRole("button", { name: "Filter", exact: true }).click()
-    await page.getByRole("dialog").getByRole("radio", { name: column, exact: true }).click()
+    await page.getByRole("dialog").getByRole("tab", { name: column, exact: true }).click()
   }
   return page.getByRole("dialog")
 }

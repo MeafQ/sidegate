@@ -67,7 +67,7 @@ function ListenerAddresses({ slot, host, className }: { slot: Listener; host: re
         </Button>
       </PopoverTrigger>
       {/* The frame takes the keys: on the first Copy they would open its tip over the next address. */}
-      <PopoverContent align="start" className="overflow-y-auto" onOpenAutoFocus={(e) => { e.preventDefault(); if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus() }}>
+      <PopoverContent aria-label={t("listener.addresses")} align="start" className="overflow-y-auto" onOpenAutoFocus={(e) => { e.preventDefault(); if (e.currentTarget instanceof HTMLElement) e.currentTarget.focus() }}>
         <ListenerEndpoints slot={slot} host={host} />
       </PopoverContent>
     </Popover>

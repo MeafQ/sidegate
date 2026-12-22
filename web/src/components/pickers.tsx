@@ -312,8 +312,8 @@ const FLOOR = {
  * still mounted, gives the focus nothing; and its highlight is on the current row, scrolled to the list's middle, so the reader
  * sees where they are first. Its own first focus would land on a header's first button, as a timed switch's Keep, where a held
  * Enter keeps it. Closed, it fades and takes no key or press until it has gone (`CLOSING_TAKES_NOTHING`). */
-export function PickerContent({ floor, align = "start", focusSearch = false, onCloseAutoFocus, children }: {
-  floor: keyof typeof FLOOR; align?: "start" | "end"; focusSearch?: boolean; onCloseAutoFocus?: (e: Event) => void; children: ReactNode
+export function PickerContent({ label, floor, align = "start", focusSearch = false, onCloseAutoFocus, children }: {
+  label: string; floor: keyof typeof FLOOR; align?: "start" | "end"; focusSearch?: boolean; onCloseAutoFocus?: (e: Event) => void; children: ReactNode
 }) {
   const { open, search, setSearch, setHighlighted } = usePicker()
   const content = useRef<HTMLDivElement>(null)
@@ -333,7 +333,7 @@ export function PickerContent({ floor, align = "start", focusSearch = false, onC
     return () => cancelAnimationFrame(frame)
   }, [open, setHighlighted, focusSearch])
   return (
-    <PopoverContent ref={content} align={align} className={cn("@container/menu overflow-hidden p-0", FLOOR[floor])}
+    <PopoverContent ref={content} aria-label={label} align={align} className={cn("@container/menu overflow-hidden p-0", FLOOR[floor])}
       onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, "[cmdk-input]", focusSearch) }}
       onCloseAutoFocus={onCloseAutoFocus}
       onKeyDown={menuKeyHandOff(search, setSearch)}
@@ -397,6 +397,7 @@ export function PickerItem({ current, checked, lead, aside, className, children,
   return (
     <CommandItem
       aria-checked={checked}
+      aria-current={current || undefined}
       data-current={active || undefined}
       className={cn(
         current && "bg-muted/60 font-medium before:bg-foreground before:absolute before:inset-y-1.5 before:left-0.5 before:w-0.5 before:rounded-full",

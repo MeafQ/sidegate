@@ -250,11 +250,11 @@ describe("the Servers table", () => {
       body: JSON.stringify({ lineage: "l-fra", verdict: answer.verdict, pingMs: answer.verdict === "succeeded" ? 222 : null, newConnectionMs: null, at: new Date().toISOString() }) }))
     try {
       const row = rowOf(page, "Frankfurt")
-      await row.getByRole("button", { name: "Test", exact: true }).click()
+      await row.getByRole("button", { name: "Test Frankfurt", exact: true }).click()
       await row.getByText("222 ms", { exact: true }).waitFor()
       for (const [verdict, words, reason] of [["failed", "Failed", "No response"], ["unknown", "Not run", "No route"]]) {
         answer.verdict = verdict
-        await row.getByRole("button", { name: "Test", exact: true }).click()
+        await row.getByRole("button", { name: "Test Frankfurt", exact: true }).click()
         const shown = row.getByRole("button", { name: `${words}: ${reason}` })
         await shown.hover()
         await until(async () => (await card(page).innerText().catch(() => "")) === reason, `${words}'s reason in its card`)
@@ -274,7 +274,7 @@ describe("the Servers table", () => {
   })
 
   test("17. a Test's Failed or Not run, its dot, word and gauge, stay inside the Test cell in either language, at the narrowest page that shows it", async () => {
-    for (const [locale, test, words] of [["en-US", "Test", ["Failed", "Not run"]], ["ru-RU", "Тест", ["Ошибка", "Не выполнен"]]]) {
+    for (const [locale, test, words] of [["en-US", "Test Frankfurt", ["Failed", "Not run"]], ["ru-RU", "Проверить Frankfurt", ["Ошибка", "Не выполнен"]]]) {
       const answer = { verdict: "failed" }
       const { page, close } = await open("servers", { width: 1280, locale })
       await page.route((url) => url.pathname.endsWith("/probe"), (route) => route.fulfill({ status: 200, contentType: "application/json", headers: { "Sidegate-Revision": "1" },
@@ -331,7 +331,7 @@ describe("the Servers table", () => {
     const { page, close } = await open("servers", { width: 1280, clock: true })
     try {
       const row = rowOf(page, "Frankfurt")
-      await row.getByRole("button", { name: "Test", exact: true }).click()
+      await row.getByRole("button", { name: "Test Frankfurt", exact: true }).click()
       await row.getByText("222 ms", { exact: true }).waitFor()
       await page.clock.fastForward(30_000)
       assert.equal(await row.getByText("222 ms", { exact: true }).count(), 1, "half a minute on, it stands")
@@ -821,7 +821,7 @@ describe("the Servers table", () => {
     daemon.set({ catalogue: [server("l-fra", "Frankfurt", "DE", 9)], analytics: weekOfPings })
     const { page, close } = await open("servers")
     try {
-      await page.getByRole("button", { name: "Frankfurt" }).click()
+      await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog")
       await dialog.locator("svg.recharts-surface").waitFor()
       const words = await dialog.innerText()
@@ -1099,7 +1099,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
         }
         const mark = rowOf(page, "Paris").locator("td[data-col=stability] button")
         if (width >= 640) {
-          assert.deepEqual(await size(rowOf(page, "Paris").getByRole("button", { name: "Test", exact: true })), [28, 28], "Test is a 28px icon button")
+          assert.deepEqual(await size(rowOf(page, "Paris").getByRole("button", { name: "Test Paris", exact: true })), [28, 28], "Test is a 28px icon button")
           assert.equal(await mark.evaluate((el) => getComputedStyle(el).borderTopStyle), "solid", "Stability's mark is a bordered pill at rest")
         }
       } finally {
@@ -1171,7 +1171,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       await page.getByRole("button", { name: "Filter", exact: true }).click()
       const dialog = page.getByRole("dialog")
       for (const tab of ["Status", "Country", "Name", "Source", "Protocol"]) {
-        await dialog.getByRole("radio", { name: tab, exact: true }).click()
+        await dialog.getByRole("tab", { name: tab, exact: true }).click()
         await dialog.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
         assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true, `${tab}: no sideways scroll`)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, `${tab}: the page neither`)
@@ -1232,7 +1232,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       const row = rowOf(page, "Frankfurt")
       await row.waitFor()
       await page.route("**/api/**", (route) => route.abort())
-      const gauge = row.getByRole("button", { name: "Test", exact: true })
+      const gauge = row.getByRole("button", { name: "Test Frankfurt", exact: true })
       await gauge.click()
       assert.equal(await gauge.locator("[data-slot=spinner]").count(), 1, "the row's gauge spins")
       assert.equal(await row.getByRole("status", { name: "Testing" }).count(), 1, "and says it")

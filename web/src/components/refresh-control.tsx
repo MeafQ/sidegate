@@ -104,7 +104,7 @@ export function RefreshControl({
       {off}
       <Popover open={open} onOpenChange={(on) => { if (on) closeActiveCard(); setOpen(on) }}>
         <PopoverTrigger asChild ref={trigger} onPointerEnter={(e) => { if (e.pointerType === "mouse") closeActiveCard() }}>{button()}</PopoverTrigger>
-        <PopoverContent align="end" className="border-border w-fit max-w-[min(18rem,calc(100vw-2rem))] gap-2 border text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
+        <PopoverContent aria-label={heard} align="end" className="border-border w-fit max-w-[min(18rem,calc(100vw-2rem))] gap-2 border text-xs/relaxed" onCloseAutoFocus={() => { if (trigger.current) comesBack(trigger.current) }}>
           {failure}
         </PopoverContent>
       </Popover>

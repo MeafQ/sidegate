@@ -68,7 +68,7 @@ function TestAnswer({ result }: { result: ProbeResult }) {
  * answer is a result, not a change to the view: the store keeps the last one, and this place shows one that came while it was
  * open, so a reading taken before it opened never reads as current. While it is out the gauge spins and takes no press, but keeps
  * the keys it has, so they never fall to the page as the Test ends. In the details it is a button with its word; in the table,
- * where its header names it, the gauge alone. */
+ * where its header names it, the gauge alone, which a screen reader hears with its server's name. */
 export function ServerTest({ server, worded = false }: { server: Pick<ServerView, "id" | "label">; worded?: boolean }) {
   const test = useControl(actions.probe(server.id))
   const [before] = useState(test.answer)
@@ -79,7 +79,7 @@ export function ServerTest({ server, worded = false }: { server: Pick<ServerView
     <span data-slot="server-test" className={cn("flex items-center justify-end gap-1.5", worded ? "min-h-7" : "h-6")} data-control={actions.probe(server.id).control}>
       {testing ? <span className="sr-only" role="status" aria-label={t("server.testing")}>{t("server.testing")}</span> : result && <TestAnswer result={result} />}
       {worded ? <BusyButton size="sm" variant="outline" {...probe}>{t("server.col.test")}</BusyButton>
-        : <Tip lines={[{ words: t("server.col.test") }]}><BusyButton size="icon" variant="ghost" aria-label={t("server.col.test")} className={cn(HOVER_GROUND, "-my-0.5")} {...probe} /></Tip>}
+        : <Tip lines={[{ words: t("server.col.test") }]}><BusyButton size="icon" variant="ghost" aria-label={t("server.testOf", { name: server.label })} className={cn(HOVER_GROUND, "-my-0.5")} {...probe} /></Tip>}
     </span>
   )
 }

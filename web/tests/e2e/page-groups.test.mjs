@@ -305,7 +305,7 @@ describe("a group's page", () => {
   test("17. one chip shows whole after Filter on All servers and a group's tab at 360, 768 and 1280 px, with nothing scrolled, what ends the line in reach and Name as wide", async () => {
     daemon.addAcme()
     const { page, close } = await open("servers")
-    const chips = () => page.getByRole("group", { name: "Filters", exact: true })
+    const chips = () => page.locator("[data-slot=filter-controls]")
     const nameWidth = async () => (await page.locator("thead th").filter({ hasText: "Name" }).boundingBox()).width
     const tabs = [
       { tab: "All servers", ends: [page.getByRole("button", { name: "Save as group", exact: true })] },

@@ -337,7 +337,7 @@ function Row({ event, names, moved, last }: { event: SwitchEvent; names: Names; 
           </div>
           {opens && (
             <CollapsibleTrigger asChild>
-              <button type="button" data-slot="row-press" aria-label={REASON_WORDS[event.reason]} className={cn(lines, "z-0 outline-none after:absolute after:inset-0 after:rounded-md")} />
+              <button type="button" data-slot="row-press" aria-label={`${REASON_WORDS[event.reason]}, ${clock(event.requestedAt)}`} className={cn(lines, "z-0 outline-none after:absolute after:inset-0 after:rounded-md")} />
             </CollapsibleTrigger>
           )}
           <span className={END}>

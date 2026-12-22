@@ -307,12 +307,13 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
       ) : t("server.otherServers")}
     </HeadingRow>
   )
+  const counts = list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : tp("count.serverShownOf", pool.length, { shown: shown.length })
   const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={FILTER_SEARCH} />
   return (
     <>
       {filters ? (
         <FilterLine search={searchField} fields={lineFields} filterRef={filterButton} end={filters.kind === "view" ? (
-          <LineEnd count={list.state !== "read" ? null : words === "" && !anySet(hiding) ? counted(pool.length, "server") : tp("count.serverShownOf", pool.length, { shown: shown.length })}>
+          <LineEnd count={counts}>
             {filters.end(list.state === "read" ? ordered.filter(filterPasses).length : null)}
           </LineEnd>
         ) : filters.end} />
@@ -323,9 +324,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           {ofSource && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
               {(list.state === "read" || unheaded.length > 0) && (
-                <SkippedCount count={list.state !== "read" ? skippedWords(unheaded.length) : words === "" ? counted(pool.length, "server") : tp("count.serverShownOf", pool.length, { shown: shown.length })}
-                  entries={unheaded} withConfig fix={skipped?.fix} />
+                <SkippedCount count={counts ?? skippedWords(unheaded.length)} entries={unheaded} withConfig fix={skipped?.fix} />
               )}
+              {/* A count that opens a card names every skipped entry, so what a search leaves is said apart from it. */}
+              <span role="status" className="sr-only">{words === "" ? null : counts}</span>
               {add}
             </span>
           )}

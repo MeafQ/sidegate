@@ -636,10 +636,10 @@ describe("the reference feed", () => {
         const flags = await page.locator("tbody tr:not(:has(> th))").evaluateAll((trs) => trs.map((tr) => {
           const [flag, ...more] = tr.querySelectorAll("img")
           const name = tr.querySelector("td button[type=button]")
-          return { more: more.length, gap: name.getBoundingClientRect().left - flag.getBoundingClientRect().right, alt: flag.alt, title: flag.title }
+          return { more: more.length, gap: name.getBoundingClientRect().left - flag.getBoundingClientRect().right, alt: flag.alt, title: flag.closest("[title]")?.title ?? null }
         }))
         assert.ok(flags.every((f) => f.more === 0 && f.gap >= 0 && f.gap < 24), `${tab}: one flag a row, directly left of its name: ${JSON.stringify(flags)}`)
-        assert.ok(flags.every((f) => f.alt && f.alt === f.title), `${tab}: a flag names its country on hover`)
+        assert.ok(flags.every((f) => f.title && f.alt === ""), `${tab}: a flag names its country on hover, and says it once to a screen reader`)
         const nameAt = await page.locator("thead th").evaluateAll((ths) => ths.findIndex((th) => th.textContent.trim().startsWith("Name")) + 1)
         const names = await column(page, nameAt)
         assert.ok(names.length > 0 && names.every((n) => !/[\u{1F1E6}-\u{1F1FF}]/u.test(n)), `${tab}: no flag in a name, ${names}`)
@@ -658,7 +658,7 @@ describe("the reference feed", () => {
           if (!(await header.isVisible())) continue
           await header.click()
           const dialog = page.getByRole("dialog")
-          const tabs = await dialog.locator('[aria-label="Filter"]').getByRole("radio").all()
+          const tabs = await dialog.getByRole("tab").all()
           for (const filter of tabs.length ? tabs : [null]) {
             await filter?.click()
             const options = (await drawn("[role=dialog] :is([role=option], label)")).filter((o) => o.count !== "0")
@@ -694,7 +694,7 @@ describe("the reference feed", () => {
           await row(page, "USA · proxy").waitFor()
           const button = page.getByRole("button", { name: "Filter", exact: true })
           assert.ok(await button.isVisible(), `${tab} at ${width} px: Filter in sight`)
-          const [at, line] = [await button.boundingBox(), await page.getByRole("group", { name: "Filters", exact: true }).boundingBox()]
+          const [at, line] = [await button.boundingBox(), await page.locator("[data-slot=filter-controls]").boundingBox()]
           assert.ok(at.x >= line.x - 0.5 && at.x + at.width <= line.x + line.width + 0.5, `${tab} at ${width} px: Filter stands in the filter line`)
           if (tab === "groups/lw") {
             const firstChip = await page.locator('[aria-label="Filters"] > [aria-label$=" filter"]').first().boundingBox()
@@ -702,7 +702,7 @@ describe("the reference feed", () => {
           }
           await button.click()
           const dialog = page.getByRole("dialog")
-          assert.deepEqual((await dialog.locator('[aria-label="Filter"]').getByRole("radio").allInnerTexts()).map((x) => x.trim()), labels, `${tab} at ${width} px: every filter the tab has`)
+          assert.deepEqual((await dialog.getByRole("tab").allInnerTexts()).map((x) => x.trim()), labels, `${tab} at ${width} px: every filter the tab has`)
           const box = await dialog.boundingBox()
           assert.ok(box.x >= 0 && box.x + box.width <= width, `${tab} at ${width} px: the popover fits the screen`)
           await page.keyboard.press("Escape")
@@ -723,7 +723,7 @@ describe("the reference feed", () => {
     const members = { sources: among(["acme"]), countries: among(["DE", "NL"]), protocols: among(["vless"]), include: "an", exclude: "EDGE", box: null }
     daemon.set({ groups: new Map([["lw", groupView("lw", 1, { name: "Acme", members }, [], daemon.catalogue())]]) })
     const inReach = async (page, at) => {
-      const line = page.getByRole("group", { name: "Filters", exact: true })
+      const line = page.locator("[data-slot=filter-controls]")
       const boxes = await line.getByRole("button", { name: /^Remove / }).evaluateAll((bs) => bs.map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.right, innerWidth] }))
       assert.ok(boxes.length > 0, at)
       assert.ok(boxes.every(([left, right, screen]) => left >= 0 && right <= screen), `every × inside the screen, ${at}: ${JSON.stringify(boxes)}`)

@@ -605,6 +605,7 @@ export const ru = {
   "server.box.notSelected": "Невыбранные",
   "server.selectLabel": "Выбрать {name}",
   "server.editLabel": "Изменить {name}",
+  "server.testOf": "Проверить {name}",
   "server.udpFailed": "Сбой UDP",
   "server.measured": "Измерено",
   "server.measuredAge": "Измерено {age}",

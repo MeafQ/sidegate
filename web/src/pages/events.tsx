@@ -134,7 +134,7 @@ function History({ events, refreshes }: { events: SwitchEvent[]; refreshes: Read
     <>
       <FilterLine fields={fields} filterRef={filter} initial={fields.find((f) => !params[f.key])?.key}
         search={<SearchField ref={searchField} value={search} onValueChange={setSearch} label={t("events.searchLabel")} placeholder={t("search.placeholder")} className={FILTER_SEARCH} />}
-        end={<LineEnd count={pending ? null : <span role="status">{summary}</span>} />} />
+        end={<LineEnd count={pending ? null : summary} />} />
       <Card>
         <CardContent>
           {count

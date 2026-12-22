@@ -604,6 +604,7 @@ export const en = {
   "server.box.notSelected": "Not selected",
   "server.selectLabel": "Select {name}",
   "server.editLabel": "Edit {name}",
+  "server.testOf": "Test {name}",
   "server.udpFailed": "UDP failed",
   "server.measured": "Measured",
   "server.measuredAge": "Measured {age}",

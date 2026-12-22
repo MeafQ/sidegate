@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react"
 import { ListFilterIcon, XIcon, type LucideIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldError } from "@/components/ui/field"
@@ -157,22 +157,29 @@ function PatternEditor({ field }: { field: Extract<FilterField, { kind: "pattern
 
 type Tab<K extends string> = { key: K; label: string; active: boolean }
 
-export function FilterTabs<K extends string>({ tabs, value, onChange }: { tabs: Tab<K>[]; value: K; onChange: (key: K) => void }) {
+/** A popover's filters, a tab for each, over the editor of the one that is open, `children`. The tabs are the kit's toggle group, whose
+ * look every choice of a few has, with a tab list's roles. */
+export function FilterTabs<K extends string>({ tabs, value, onChange, children }: { tabs: Tab<K>[]; value: K; onChange: (key: K) => void; children: ReactNode }) {
+  const id = useId()
   // Four full touch labels fit in two equal rows, with room for the expanded tap targets.
   const paired = tabs.length === 4 && fingerPointer()
   return (
-    <ToggleGroup type="single" variant="outline" size="sm" spacing={paired ? 1 : 0} aria-label={t("filter.title")} value={value}
-      className={cn("mx-2.5 max-w-[calc(100%-1.25rem)] shrink-0", paired && "grid w-auto grid-cols-2 gap-y-4")} onValueChange={(v) => {
-        const tab = tabs.find((item) => item.key === v)
-        if (tab) onChange(tab.key)
-      }}>
-      {tabs.map((tab) => (
-        <ToggleGroupItem key={tab.key} aria-description={tab.active ? t("filter.activeFilter") : undefined} className="relative min-w-0 shrink" value={tab.key}>
-          <span className="truncate">{tab.label}</span>
-          {tab.active && <span aria-hidden className="bg-brand absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full" />}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
+    <>
+      <ToggleGroup type="single" role="tablist" variant="outline" size="sm" spacing={paired ? 1 : 0} aria-label={t("filter.title")} value={value}
+        className={cn("mx-2.5 max-w-[calc(100%-1.25rem)] shrink-0", paired && "grid w-auto grid-cols-2 gap-y-4")} onValueChange={(v) => {
+          const tab = tabs.find((item) => item.key === v)
+          if (tab) onChange(tab.key)
+        }}>
+        {tabs.map((tab) => (
+          <ToggleGroupItem key={tab.key} role="tab" id={`${id}-${tab.key}`} aria-checked={undefined} aria-selected={tab.key === value} aria-controls={tab.key === value ? id : undefined}
+            aria-description={tab.active ? t("filter.activeFilter") : undefined} className="relative min-w-0 shrink" value={tab.key}>
+            <span className="truncate">{tab.label}</span>
+            {tab.active && <span aria-hidden className="bg-brand absolute bottom-0.5 left-1/2 size-1 -translate-x-1/2 rounded-full" />}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      <div role="tabpanel" id={id} aria-labelledby={`${id}-${value}`} className="flex min-h-0 flex-1 flex-col">{children}</div>
+    </>
   )
 }
 
@@ -181,13 +188,13 @@ export function FilterTabs<K extends string>({ tabs, value, onChange }: { tabs: 
 function Editors({ fields, initial, search, setSearch }: { fields: FilterField[]; initial?: string } & Search) {
   const [open, setOpen] = useState<string>(() => initial ?? (fields.find(isSet) ?? fields[0]).key)
   const field = fields.find((f) => f.key === open) ?? fields[0]
+  const editor = field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col gap-3 pt-2.5", fields.length === 4 && "pointer-coarse:min-h-72 pointer-coarse:gap-4")}>
-      {fields.length > 1 && (
+      {fields.length === 1 ? editor : (
         <FilterTabs tabs={fields.map((f) => ({ key: f.key, label: f.label, active: isSet(f) }))} value={field.key}
-          onChange={(key) => { setOpen(key); setSearch("") }} />
+          onChange={(key) => { setOpen(key); setSearch("") }}>{editor}</FilterTabs>
       )}
-      {field.kind === "pattern" ? <PatternEditor key={field.key} field={field} /> : field.kind === "one" ? <OneEditor key={field.key} field={field} /> : <SetEditor key={field.key} field={field} search={search} setSearch={setSearch} />}
     </div>
   )
 }
@@ -197,13 +204,13 @@ const FIRST_STOP = "[data-picker-focus], [cmdk-input]"
 
 /** A filter's editors in a popover, which keys and presses reach as a picker's do: the editor's first stop takes the keys as it
  * opens, or under a finger its frame, and fading out it takes nothing (`CLOSING_TAKES_NOTHING`). */
-function EditorPopover({ fields, initial, open, onOpenChange, children }: { fields: FilterField[]; initial?: string; open?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
+function EditorPopover({ label, fields, initial, open, onOpenChange, children }: { label: string; fields: FilterField[]; initial?: string; open?: boolean; onOpenChange?: (open: boolean) => void; children: ReactNode }) {
   const [search, setSearch] = useState("")
   const content = useRef<HTMLDivElement>(null)
   return (
     <Popover open={open} onOpenChange={(on) => { if (!on) setSearch(""); onOpenChange?.(on) }}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent ref={content} align="start" className={cn("w-80 gap-0 overflow-hidden p-0 max-sm:w-[calc(100vw-2rem)]", fields.length === 4 && "pointer-coarse:overflow-y-auto")} onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, FIRST_STOP) }}
+      <PopoverContent ref={content} aria-label={label} align="start" className={cn("w-80 gap-0 overflow-hidden p-0 max-sm:w-[calc(100vw-2rem)]", fields.length === 4 && "pointer-coarse:overflow-y-auto")} onOpenAutoFocus={(e) => { e.preventDefault(); takeKeys(content.current, FIRST_STOP) }}
         onKeyDown={menuKeyHandOff(search, setSearch)} {...CLOSING_TAKES_NOTHING}>
         <Editors fields={fields} initial={initial} search={search} setSearch={setSearch} />
       </PopoverContent>
@@ -248,15 +255,16 @@ function FilterChip({ label, value, children, editor, active = true, refused, di
 export function FilterHeader({ label, fields, icon: Icon }: { label: string; fields: FilterField[]; icon?: LucideIcon }) {
   const on = anySet(fields)
   const Mark = Icon ?? ListFilterIcon
+  const name = t("filter.filterServersBy", { label })
   const button = (
-    <Button variant="ghost" data-active={on || undefined} aria-description={on ? t("filter.activeFilter") : undefined} className={cn(Icon ? "gap-0 px-[1px] @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={t("filter.filterServersBy", { label })} title={Icon ? label : undefined}
+    <Button variant="ghost" data-active={on || undefined} aria-description={on ? t("filter.activeFilter") : undefined} className={cn(Icon ? "gap-0 px-[1px] @max-[30rem]/main:hidden" : "-ml-2 max-w-full min-w-0", on ? ACTIVE_HEADER : "text-inherit")} aria-label={name} title={Icon ? label : undefined}
       disabled={held(fields)} {...(fields.length === 0 && { "aria-disabled": true, tabIndex: -1 })}>
       {!Icon && <span className="truncate">{label}</span>}<Mark className={cn("size-3.5", on ? "text-foreground" : "text-muted-foreground")} />
       {Icon && <ListFilterIcon aria-hidden className={cn("size-2", on ? "text-foreground" : "text-muted-foreground")} />}
     </Button>
   )
   /* Drawn before the tab is read, it stands where it will and opens nothing. */
-  const control = fields.length === 0 ? button : <EditorPopover fields={fields}>{button}</EditorPopover>
+  const control = fields.length === 0 ? button : <EditorPopover label={name} fields={fields}>{button}</EditorPopover>
   if (!Icon) return control
   return (
     <>
@@ -299,19 +307,20 @@ function cleared({ field, side }: Chip) {
 
 /** What ends a chip line, at its right: what acts on the filters, as Save as group, then how many servers they hold or show,
  * which keeps its place there. Wrapped on wide, they stay together at the right; on narrow, the count pins beside Search on
- * row 1 so it never takes a row of its own, while any action stays after the chips. */
+ * row 1 so it never takes a row of its own, while any action stays after the chips. A screen reader hears the count change. */
 export function LineEnd({ count, children }: { count: ReactNode; children?: ReactNode }) {
   const hasAction = children !== null && children !== undefined && children !== false
   if (count === null && !hasAction) return null
   return (
     <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 @max-row/main:contents">
       {hasAction && <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 @max-row/main:ml-auto">{children}</div>}
-      {count !== null && <Quiet className="shrink-0 tabular-nums @max-row/main:-order-2 @max-row/main:-mb-2">{count}</Quiet>}
+      {count !== null && <Quiet role="status" className="shrink-0 tabular-nums @max-row/main:-order-2 @max-row/main:-mb-2">{count}</Quiet>}
     </div>
   )
 }
 
-/** The shared Filter button and its editable chips flow directly in the toolbar. */
+/** The shared Filter button and its editable chips flow directly in the toolbar, as one group to a screen reader. `children`, what acts on
+ * the rows, flow after them, outside the group. */
 export function FilterToolbar({ add, chips, filterRef, disabled, before, children, className }: {
   add?: Editor; chips: ChipControl[]; filterRef?: Ref<HTMLButtonElement>; disabled?: boolean
   before?: ReactNode; children?: ReactNode; className?: string
@@ -339,10 +348,12 @@ export function FilterToolbar({ add, chips, filterRef, disabled, before, childre
     </Button>
   )
   return (
-    <Toolbar ref={line} data-slot="filter-controls" role="group" aria-label={t("filter.filters")} className={className} onFocusCapture={() => { keyed.current = null }}>
-      {before}
-      {add ? add(trigger) : trigger}
-      {chips.map((chip) => <FilterChip key={chip.id} {...chip} onFocus={() => { keyed.current = chip.id }} />)}
+    <Toolbar ref={line} data-slot="filter-controls" className={className} onFocusCapture={() => { keyed.current = null }}>
+      <div role="group" aria-label={t("filter.filters")} className="contents">
+        {before}
+        {add ? add(trigger) : trigger}
+        {chips.map((chip) => <FilterChip key={chip.id} {...chip} onFocus={() => { keyed.current = chip.id }} />)}
+      </div>
       {children}
     </Toolbar>
   )
@@ -360,13 +371,13 @@ export function FilterLine({ search, fields, end, filterRef, initial }: {
   const chips = fields.flatMap(chipsOf).filter((c) => chipSet(c) || editing === c.id)
   const controls = chips.map((chip): ChipControl => {
     const refused = chip.field.kind === "pattern" && chip.field.refusal ? true : undefined
+    const label = `${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""}`
     return {
-      id: chip.id,
-      label: `${chip.field.label}${chip.side ? ` ${SIDE_WORDS[chip.side]}` : ""}`,
+      id: chip.id, label,
       value: chip.field.kind === "one" ? oneDrawing(chip.field).words : undefined,
       active: chipSet(chip) && !refused, refused, disabled: chip.field.held,
       editor: (trigger) => (
-        <EditorPopover fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
+        <EditorPopover label={t("filter.chipLabel", { label })} fields={[chip.field]} open={editing === chip.id} onOpenChange={(on) => setEditing(on ? chip.id : null)}>
           {trigger}
         </EditorPopover>
       ),
@@ -376,8 +387,8 @@ export function FilterLine({ search, fields, end, filterRef, initial }: {
   })
   return (
     <FilterToolbar filterRef={filterRef} disabled={held(fields)} chips={controls}
-      className="@max-row/main:[&>[data-slot=input-group]]:-order-3 @max-row/main:[&>[data-slot=input-group]]:-mb-2"
-      add={fields.length ? (trigger) => <EditorPopover fields={fields} initial={initial}>{trigger}</EditorPopover> : undefined}
+      className="@max-row/main:[&_[data-slot=input-group]]:-order-3 @max-row/main:[&_[data-slot=input-group]]:-mb-2"
+      add={fields.length ? (trigger) => <EditorPopover label={t("filter.title")} fields={fields} initial={initial}>{trigger}</EditorPopover> : undefined}
       before={search && <>
         {search}
         <span aria-hidden className="hidden @max-row/main:-order-1 @max-row/main:block @max-row/main:h-0 @max-row/main:basis-full" />

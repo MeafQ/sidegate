@@ -190,7 +190,7 @@ export function NetworksField({ id, host, stored, value, error, note, busy, take
             {value.length === 0 ? t("networks.pick") : [networksLabel(host, value), ...(one?.prefixes ?? [])].join(" · ")}
           </span>
         </PickerTrigger>
-        <PickerContent floor="20rem">
+        <PickerContent label={label} floor="20rem">
           <PickerList label={label} empty={<CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}
             header={
               <div data-slot="networks-all" className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b p-1">
@@ -277,7 +277,7 @@ function AllowBox({ networks, empty, field, ...draft }: AllowDraft & {
           )
         })}
       </ChipBox>
-      <PickerContent floor="20rem" focusSearch={!lookup} onCloseAutoFocus={() => {
+      <PickerContent label={t("allow.label")} floor="20rem" focusSearch={!lookup} onCloseAutoFocus={() => {
         // The first chip replaces the empty trigger. Keep the new + tooltip closed over Save on return.
         const button = document.getElementById(field.id)
         if (button) comesBack(button)

@@ -260,7 +260,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
       {testedHost !== null && hit.size > 0 && <TestNote host={testedHost}>{t("lists.pinnedMatchesFor")}</TestNote>}
       <div className="flex min-w-0 items-center gap-2">
         <SearchField value={search} onValueChange={setSearch} label={t("lists.searchTags")} placeholder={t("lists.searchTagsPlaceholder")} className="min-w-0 flex-1" />
-        {text !== "" && catalog.state === "read" && <Quiet className="shrink-0 tabular-nums">{tp("count.tagShownOf", tags.length, { shown: count(found.length), count: count(tags.length) })}</Quiet>}
+        {text !== "" && catalog.state === "read" && <Quiet role="status" className="shrink-0 tabular-nums">{tp("count.tagShownOf", tags.length, { shown: count(found.length), count: count(tags.length) })}</Quiet>}
       </div>
       {catalog.state === "failed" ? (
         <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><ReadFailed place="empty" {...catalog} /></div>
