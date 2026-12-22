@@ -6,7 +6,7 @@ import { keys } from "@/lib/keys"
 import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
 import {
-  ChangeEvent, CloseFlowsView, EntryFault, Failure, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SliceRef, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UniFiClientsView, UpdateView, UsageRef,
+  ChangeEvent, CloseFlowsView, ErrorBody, GatewayView, GroupPreview, GroupView, ListInspection, MatchResponse, MatchSourceView, ProbeResult, RecordingView, RouteView, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, UniFiClientsView, UpdateView,
   type UpdatePreferences, type GatewayInput, type GroupId, type GroupInput, type LineageId, type ListId, type MatchInput, type MatchSourceInput, type Members, type RouteId, type RouteInput, type Settings, type SlotEdit, type SlotId, type SlotInput, type SourceId, type SourceInput, type View,
 } from "@/lib/schema"
 
@@ -113,15 +113,8 @@ const SILENCE_MS = 40_000
 export const LIST_FETCH_MS = 60_000
 /** How long a list's write waits: a feed's new URL is read first; pasted text, a rename and a schedule read nothing. */
 const listFetches = (pressed: MatchSourceInput) => (pressed.kind === "feed" && pressed.url !== undefined ? LIST_FETCH_MS : END_MS)
-/** A reason the page doesn't know, or none, is worded by the message. */
-const ErrorBody = z.object({
-  kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional(),
-  existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(), confirmation: z.string().optional(),
-  ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), line: z.number().int().positive().optional(),
-  fault: EntryFault.optional(), failure: Failure.optional(), ref: SliceRef.optional(),
-})
 /** Why a daemon refusal says it refused, with no more than it says. */
-const causeOf = ({ reason, message, detail, line, fault, failure, existingSourceId, existingName }: z.infer<typeof ErrorBody>) => ({
+const causeOf = ({ reason, message, detail, line, fault, failure, existingSourceId, existingName }: ErrorBody) => ({
   reason, message, detail: detail ?? null,
   ...(line === undefined ? {} : { line }), ...(fault === undefined ? {} : { fault }), ...(failure === undefined ? {} : { failure }),
   ...(existingSourceId === undefined ? {} : { existing: { sourceId: existingSourceId, name: existingName ?? "" } }),

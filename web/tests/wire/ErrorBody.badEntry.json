@@ -1,0 +1,9 @@
+{
+  "kind": "validation",
+  "reason": "badRuleEntry",
+  "message": "10.0.0.1 is no public range.",
+  "ruleIndex": 1,
+  "entryIndex": 0,
+  "entry": "10.0.0.1",
+  "fault": "private"
+}

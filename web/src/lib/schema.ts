@@ -1100,3 +1100,11 @@ export const SourceInput = z.strictObject({
 })
 export type SourceInput = z.infer<typeof SourceInput>
 
+/** A daemon refusal's body, by what the page reads of it. A reason the page doesn't know, or none, is worded by the message. */
+export const ErrorBody = z.object({
+  kind: z.string(), reason: z.string().default(""), message: z.string(), detail: z.string().optional(), revision: z.number().int().nonnegative().optional(),
+  existingSourceId: z.string().optional(), existingName: z.string().optional(), usedBy: z.array(UsageRef).optional(), confirmation: z.string().optional(),
+  ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), line: z.number().int().positive().optional(),
+  fault: EntryFault.optional(), failure: Failure.optional(), ref: SliceRef.optional(),
+})
+export type ErrorBody = z.infer<typeof ErrorBody>

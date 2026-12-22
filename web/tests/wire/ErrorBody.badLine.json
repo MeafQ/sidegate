@@ -1,0 +1,8 @@
+{
+  "kind": "validation",
+  "reason": "badRuleEntry",
+  "message": "Private IP range on line 2.",
+  "detail": "Private IP range on line 2",
+  "line": 2,
+  "fault": "private"
+}

@@ -1,0 +1,12 @@
+{
+  "kind": "validation",
+  "reason": "missingTag",
+  "message": "Some tags aren't in the bundle.",
+  "detail": "netflix",
+  "ruleIndex": 0,
+  "failure": "missing_tag",
+  "ref": {
+    "source": "bundle",
+    "slice": "netflix"
+  }
+}

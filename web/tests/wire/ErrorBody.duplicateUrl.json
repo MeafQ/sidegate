@@ -1,0 +1,7 @@
+{
+  "kind": "conflict",
+  "reason": "duplicateUrl",
+  "message": "Ad feed already reads that URL.",
+  "existingSourceId": "feed",
+  "existingName": "Ad feed"
+}

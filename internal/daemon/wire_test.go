@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -360,6 +361,8 @@ func wireSamples(t *testing.T) map[string]any {
 	samples["SlotEdit.keep"] = SlotEditDTO{Kind: "keep"}
 	samples["SlotEdit.revertNow"] = SlotEditDTO{Kind: "revertNow"}
 
+	refusalSamples(t, samples)
+
 	// Timed switches, last, so every sample before is of slots on their Exits for good.
 	r.mustEdit("serving", SetSlotExit(domain.DirectExit(), 4*time.Hour))
 	r.mustEdit("split", SetSlotExit(domain.BlockExit(), time.Hour))
@@ -381,6 +384,30 @@ func wireSamples(t *testing.T) map[string]any {
 	smartDNSSamples(t, samples)
 	multiBridgeSamples(t, samples)
 	return samples
+}
+
+// refusalSamples are the bodies of refusals that say more than a reason, one of each part the page reads.
+func refusalSamples(t *testing.T, samples map[string]any) {
+	t.Helper()
+	body := func(err error) json.RawMessage {
+		var refusal *CommandError
+		if !errors.As(err, &refusal) {
+			t.Fatal(err)
+		}
+		return refusal.answer().Body
+	}
+	used := []Reference{{Slot: "serving"}, {Route: "sr-split"}, {Route: "sr-split", Rule: "ads"}, {Slot: "direct", Revert: true}}
+	samples["ErrorBody.stale"] = body(stale(3))
+	samples["ErrorBody.replacementImpact"] = body(&CommandError{Kind: KindConflict, Reason: RefusedReplacementImpact, UsedBy: usageRefs(used), Confirmation: "Rg3ZpMpjubz9Ls5ABA6vNa1H",
+		Message: "The new URL lists no server for Serving. Confirm to change it anyway."})
+	samples["ErrorBody.fetchFailed"] = body(fetchFailed("http_404"))
+	samples["ErrorBody.duplicateUrl"] = json.RawMessage(duplicateRefused(ExistingSource{ID: "feed", Name: "Ad feed"}).Body)
+	samples["ErrorBody.badLine"] = json.RawMessage(entriesRefused(rulelist.LineError{Line: 2, Fault: rulelist.Private}).Body)
+	samples["ErrorBody.badEntry"] = body(&CommandError{Kind: KindValidation, Reason: RefusedBadEntry, Message: "10.0.0.1 is no public range.",
+		Rule: &RuleFault{Index: 1, Entry: &EntryFault{Index: 0, Entry: "10.0.0.1", Fault: faultNames[rulelist.Private]}}})
+	missing := fetchRefusal(rulelist.FailMissingTag, []string{"netflix"})
+	missing.Rule, missing.Ref = &RuleFault{Index: 0}, &SliceRefDTO{Source: "bundle", Slice: "netflix"}
+	samples["ErrorBody.missingTag"] = body(missing)
 }
 
 func smartDNSSamples(t *testing.T, samples map[string]any) {

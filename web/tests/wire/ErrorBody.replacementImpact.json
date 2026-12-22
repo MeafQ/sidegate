@@ -1,0 +1,26 @@
+{
+  "kind": "conflict",
+  "reason": "replacementImpact",
+  "message": "The new URL lists no server for Serving. Confirm to change it anyway.",
+  "usedBy": [
+    {
+      "kind": "slot",
+      "slot": "serving"
+    },
+    {
+      "kind": "route",
+      "route": "sr-split",
+      "rule": null
+    },
+    {
+      "kind": "route",
+      "route": "sr-split",
+      "rule": "ads"
+    },
+    {
+      "kind": "slotRevert",
+      "slot": "direct"
+    }
+  ],
+  "confirmation": "Rg3ZpMpjubz9Ls5ABA6vNa1H"
+}

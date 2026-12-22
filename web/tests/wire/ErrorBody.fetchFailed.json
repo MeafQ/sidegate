@@ -1,0 +1,7 @@
+{
+  "kind": "validation",
+  "reason": "fetchFailed",
+  "message": "HTTP 404.",
+  "detail": "HTTP 404",
+  "failure": "http_404"
+}
