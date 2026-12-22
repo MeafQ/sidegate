@@ -320,8 +320,9 @@ export function ServersPage() {
           if (pathname === NEW_GROUP) return <NewGroupTab all={all} list={list} view={data} />
           if (pathname !== "/servers" && !selected) return <NotFound />
           if (!selected) {
-            if (rows.length === 0) return <EmptyState icon={<EntityIcon kind="remote" />} title={t("servers.noSources")}><Button onClick={add}><PlusIcon />{t("source.addTitle")}</Button></EmptyState>
-            if (list.state === "read" && all.length === 0) return <EmptyState icon={<EntityIcon kind="all" />} title={t("common.noServers")} />
+            const addSource = <Button onClick={add}><PlusIcon />{t("source.addTitle")}</Button>
+            if (rows.length === 0) return <EmptyState icon={<EntityIcon kind="remote" />} title={t("servers.noSources")}>{addSource}</EmptyState>
+            if (list.state === "read" && all.length === 0) return <EmptyState icon={<EntityIcon kind="all" />} title={t("common.noServers")}>{addSource}</EmptyState>
             return <DialogsHeld><AllServers servers={all} list={list} view={data} index={index} /></DialogsHeld>
           }
           if (selected.kind === "source") return <DialogsHeld key={selected.id}><SourceTab here={selected} all={all} list={list} index={index} view={data} /></DialogsHeld>

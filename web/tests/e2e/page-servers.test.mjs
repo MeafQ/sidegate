@@ -1461,6 +1461,21 @@ describe("a pasted source's servers one at a time", () => {
     }
   })
 
+  test("All servers offers Add source where no source holds a server, as where there is no source", async () => {
+    for (const [empty, words] of [[(d) => d.updateServers([]), "No servers"], [(d) => d.set({ sources: new Map(), groups: new Map(), slots: new Map(), catalogue: [] }), "No sources"]]) {
+      empty(daemon)
+      const { page, close } = await open("servers")
+      try {
+        const block = page.locator("main [data-slot=empty]")
+        await block.getByText(words, { exact: true }).waitFor()
+        await block.getByRole("button", { name: "Add source", exact: true }).click()
+        await page.getByRole("dialog", { name: "Add source" }).waitFor()
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("a pasted server's Edit holds the keys itself while its text is read, no card open, and gives them to the text", async () => {
     const [alpha] = paste()
     daemon.set({ readDelay: { [`api/sources/mine/servers/${alpha}/text`]: 600 } })
