@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -123,6 +124,7 @@ type lab struct {
 	checks   int
 	failed   int
 	slots    map[string]*unifi.Want
+	made     map[domain.SlotID]bool // Every slot wanted so far: one no longer wanted is gone.
 	foreign  []string
 	ordinal  int
 }
@@ -150,7 +152,16 @@ func (l *lab) ctx() (context.Context, context.CancelFunc) {
 func (l *lab) reconcile(wants ...unifi.Want) (unifi.Report, error) {
 	ctx, cancel := l.ctx()
 	defer cancel()
-	return l.client.Reconcile(ctx, wants)
+	var gone []domain.SlotID
+	for slot := range l.made {
+		if !slices.ContainsFunc(wants, func(w unifi.Want) bool { return w.Slot == slot }) {
+			gone = append(gone, slot)
+		}
+	}
+	for _, w := range wants {
+		l.made[w.Slot] = true
+	}
+	return l.client.Reconcile(ctx, wants, gone)
 }
 
 func (l *lab) raw(method, path string, body any) (int, json.RawMessage) {
@@ -333,7 +344,7 @@ func (l *lab) foreignUntouched() {
 }
 
 func (l *lab) stepCreate() {
-	l.slots = map[string]*unifi.Want{}
+	l.slots, l.made = map[string]*unifi.Want{}, map[domain.SlotID]bool{}
 	for _, s := range []struct{ id, name string }{{"slot-eu", "EU"}, {"slot-us", "US"}, {"slot-as", "Asia"}} {
 		w := l.want(s.id, s.name)
 		l.slots[s.id] = &w

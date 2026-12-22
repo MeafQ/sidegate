@@ -70,8 +70,10 @@ func startSyncer(b *Bootstrap, accepted uint64) unifi.Syncer {
 // no pass has answered since the start, a key whose last pass or save worked, or a key UniFi refused or
 // didn't answer. Only the controller updates it. The recorder and client picker borrow the current client.
 type unifiKey struct {
-	mu       sync.Mutex   // Protects syncer across key changes and concurrent reads.
-	syncer   unifi.Syncer // Nil: no key.
+	mu       sync.Mutex      // Protects syncer across key changes and concurrent reads.
+	syncer   unifi.Syncer    // Nil: no key.
+	leased   context.Context // The passes' use of syncer, nil until one is asked for.
+	end      context.CancelFunc
 	trouble  UniFiTrouble // Empty once a pass, or the try before a save, worked.
 	answered time.Time    // When UniFi last answered the key: zero since the start until it does.
 }
@@ -112,8 +114,20 @@ func (k *unifiKey) clients(ctx context.Context) ([]unifi.ClientInfo, error) {
 	return reader.Clients(ctx)
 }
 
+// lease is the context every pass with the key runs under, which ends the moment the key changes.
+func (k *unifiKey) lease() context.Context {
+	if k.leased == nil {
+		k.leased, k.end = context.WithCancel(context.Background())
+	}
+	return k.leased
+}
+
 // saved is a key the page's handler just found UniFi answer, or nil and no time for a removed one.
 func (k *unifiKey) saved(syncer unifi.Syncer, at time.Time) {
+	if k.leased != nil {
+		k.end()
+		k.leased = nil
+	}
 	k.mu.Lock()
 	k.syncer = syncer
 	k.mu.Unlock()
@@ -202,73 +216,95 @@ type clientReport struct {
 	From    unifi.Syncer
 }
 
+// clientGoal is what the UniFi actor makes UniFi hold, and the key it does that with. Both come in one value,
+// so a pass never brings new wants to UniFi with a key the owner has replaced or removed.
+type clientGoal struct {
+	syncer unifi.Syncer    // Nil: no key.
+	key    context.Context // Ends once the key does, and with it every request made with it.
+	wants  []unifi.Want
+	gone   []domain.SlotID // The slots state.db knows have no client any more.
+}
+
+// live says the goal has a key, and it is still the owner's.
+func (g clientGoal) live() bool { return g.syncer != nil && g.key.Err() == nil }
+
 // runClients reconciles VPN Clients with UniFi. Its requests take seconds and the
-// controller must not wait on them. A new set of wants starts a pass at once, and so does a
-// new key's syncer. A pass also runs a minute after the last, to notice a route or a client the
-// owner changed. It reads from the start, and until the controller has wanted something it only
-// reads, so a daemon with no slots still knows what UniFi holds and changes none of it.
-// With no syncer it waits for one. A pass UniFi didn't answer, after one it did or a refusal, is quiet:
+// controller must not wait on them. A new goal starts a pass at once. A pass also runs a minute
+// after the last, to notice a route or a client the owner changed. Without a live goal it waits
+// for one. A pass UniFi didn't answer, after one it did or a refusal, is quiet:
 // it is logged and runs again within seconds, so the controller hears of UniFi's silence
 // from its second pass in a row. after is the clock it waits on.
-func runClients(ctx context.Context, syncer unifi.Syncer, syncers <-chan unifi.Syncer, wants <-chan []unifi.Want, refresh <-chan struct{}, out chan<- clientReport, after func(time.Duration) <-chan time.Time) error {
-	var current []unifi.Want
+func runClients(ctx context.Context, goals <-chan clientGoal, refresh <-chan struct{}, out chan<- clientReport, after func(time.Duration) <-chan time.Time) error {
+	var goal clientGoal
 	var started time.Time
-	ready := false
-	silent := 0 // Passes in a row with this syncer that UniFi didn't answer.
+	silent := 0 // Passes in a row with this key that UniFi didn't answer.
+	next := func(g clientGoal) {
+		if g.syncer != goal.syncer {
+			silent = 0
+		}
+		goal = g
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case g := <-goals:
+		next(g)
+	}
 	for {
 		wait := clientPassEvery
-		if syncer != nil {
-			// A pass for new wants or a key satisfies queued checks too.
+		if goal.live() {
+			// A pass for a new goal satisfies queued checks too.
 			select {
 			case <-refresh:
 			default:
 			}
 			started = time.Now()
-			report := clientReport{From: syncer, Started: started}
-			if ready {
-				report.Report, report.Err = syncer.Reconcile(ctx, current)
-			} else {
-				report.Report.Inventory, report.Err = syncer.Inspect(ctx)
-			}
-			if report.Err == nil || refused(report.Err) {
-				silent = 0
-			} else {
-				silent++
-			}
-			if silent == 1 {
-				log.Printf("unifi: %v; trying again in %s", report.Err, clientRetryAfter)
-				wait = clientRetryAfter
-				report.Quiet = true
-			}
-			select {
-			case out <- report:
-			case <-ctx.Done():
-				return nil
+			if report := goal.pass(ctx, started); goal.live() { // Else it is of no key in use.
+				if report.Err == nil || refused(report.Err) {
+					silent = 0
+				} else {
+					silent++
+				}
+				if silent == 1 {
+					log.Printf("unifi: %v; trying again in %s", report.Err, clientRetryAfter)
+					wait = clientRetryAfter
+					report.Quiet = true
+				}
+				select {
+				case out <- report:
+				case <-ctx.Done():
+					return nil
+				}
 			}
 		}
 		select {
 		case <-refresh:
-			// Only a page request is paced. New wants and key changes still run immediately.
+			// Only a page request is paced. A new goal still runs immediately.
 			if delay := time.Until(started.Add(2 * time.Second)); delay > 0 {
 				select {
 				case <-ctx.Done():
 					return nil
-				case current = <-wants:
-					ready = true
-				case syncer = <-syncers:
-					silent = 0
+				case g := <-goals:
+					next(g)
 				case <-after(delay):
 				}
 			}
 		case <-ctx.Done():
 			return nil
-		case current = <-wants:
-			ready = true
-		case syncer = <-syncers:
-			silent = 0
+		case g := <-goals:
+			next(g)
 		case <-after(wait):
 		}
 	}
+}
+
+// pass is one reconciliation of the goal, cut short by the end of its key or of ctx.
+func (g clientGoal) pass(ctx context.Context, started time.Time) clientReport {
+	key, end := context.WithCancel(g.key)
+	defer end()
+	defer context.AfterFunc(ctx, end)()
+	report, err := g.syncer.Reconcile(key, g.wants, g.gone)
+	return clientReport{Started: started, From: g.syncer, Report: report, Err: err}
 }
 
 // keyPath is the key's file: the one bootstrap.json names, or else network-key beside state.db.
@@ -372,42 +408,42 @@ func takeKey(waiting, path string) error {
 	return os.Remove(waiting)
 }
 
-// sendWants tells the UniFi actor when what a slot needs of its client changes. The host slot has none.
+// sendWants tells the UniFi actor when its goal changes: the key, or what the slots need of their clients. The
+// host slot has none. A client of a slot state.db knows has none is to go. One it doesn't know of may be a
+// lost state.db's, for a restored one to take back.
 func (c *controller) sendWants() {
-	wants := []unifi.Want{}
+	goal := clientGoal{syncer: c.key.syncer, key: c.key.lease()}
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
-		row := c.state.slots[id]
-		if row.Deleting || !row.Slot.Allocation.IsVPNClient() {
-			continue
+		switch row := c.state.slots[id]; {
+		case id == hostSlotID:
+		case row.Deleting || !row.Slot.Allocation.IsVPNClient():
+			goal.gone = append(goal.gone, id)
+		default:
+			goal.wants = append(goal.wants, c.wantOf(row))
 		}
-		wants = append(wants, c.wantOf(row))
 	}
-	key := wantsKey(wants)
-	if key == c.wantsKey && (c.wanting || !c.leftClient()) {
+	for key := range c.state.retired {
+		id, ok := strings.CutPrefix(key, retiredSlot(""))
+		if _, live := c.state.slots[domain.SlotID(id)]; ok && !live && id != string(hostSlotID) {
+			goal.gone = append(goal.gone, domain.SlotID(id))
+		}
+	}
+	slices.Sort(goal.gone)
+	key := goalKey(goal)
+	if key == c.goalKey {
 		return
 	}
-	c.wantsKey, c.wanting = key, true
-	replace(c.wants, wants)
+	c.goalKey = key
+	replace(c.clientGoals, goal)
 }
 
-// leftClient says UniFi holds a VPN Client of a slot whose delete state.db remembers. With no slot left to
-// want one, that is what lets a pass delete it. A client state.db doesn't know of may be a lost state.db's,
-// for a restored one to take back.
-func (c *controller) leftClient() bool {
-	for id := range c.owned {
-		_, live := c.state.slots[id]
-		if _, deleted := c.state.retired[retiredSlot(id)]; deleted && !live {
-			return true
-		}
+// goalKey is what tells one goal of the key in use from the next, never empty.
+func goalKey(g clientGoal) string {
+	b := new(strings.Builder)
+	for _, w := range g.wants {
+		fmt.Fprintf(b, "%s|%s|%s|%s|%s|%s|%t\n", w.Slot, w.Name, w.Bound, w.Endpoint, w.Address, w.DNS, w.Enable)
 	}
-	return false
-}
-
-func wantsKey(wants []unifi.Want) string {
-	var b strings.Builder
-	for _, w := range wants {
-		fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%s|%t\n", w.Slot, w.Name, w.Bound, w.Endpoint, w.Address, w.DNS, w.Enable)
-	}
+	fmt.Fprintf(b, "gone %v", g.gone)
 	return b.String()
 }
 
@@ -532,7 +568,7 @@ func (cmd PutUniFiKey) perform(c *controller, s *stage) error {
 	}
 	s.then(func() {
 		c.key.saved(cmd.Syncer, s.now)
-		replace(c.syncers, cmd.Syncer)
+		c.goalKey = ""
 	})
 	return nil
 }
@@ -553,7 +589,7 @@ func (DeleteUniFiKey) perform(c *controller, s *stage) error {
 		c.key.saved(nil, time.Time{})
 		c.clientRoutes, c.takenNames, c.lanNetworks, c.clientTroubles, c.foreign = nil, nil, nil, nil, nil
 		c.owned, c.clientsKnown = map[domain.SlotID]unifi.Owned{}, false
-		replace(c.syncers, nil)
+		c.goalKey = ""
 		c.passEnded(clientPass{}) // No pass comes for a handler waiting on one with the key.
 	})
 	return nil

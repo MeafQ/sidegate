@@ -301,10 +301,7 @@ func (a *App) Run(ctx context.Context) error {
 	c.hostReads = hostReads
 	start("host", func() error { return a.watchHost(ctx, hostReads) })
 	c.clientReports = make(chan clientReport, 1)
-	syncer := c.key.syncer
-	start("unifi", func() error {
-		return runClients(ctx, syncer, c.syncers, c.wants, c.clientRefresh, c.clientReports, time.After)
-	})
+	start("unifi", func() error { return runClients(ctx, c.clientGoals, c.clientRefresh, c.clientReports, time.After) })
 	start("controller", func() error { return c.run(ctx, a.commands, results, listResults, frames, reports) })
 	first := <-errs
 	cancel()
@@ -620,15 +617,13 @@ type controller struct {
 	recordsAt  time.Time
 	rankingDue bool // The ranking target changed since state.db last had it.
 
-	wants          chan []unifi.Want
-	syncers        chan unifi.Syncer // A new key's syncer, for the UniFi actor.
+	clientGoals    chan clientGoal // For the UniFi actor.
 	clientReports  chan clientReport
 	clientRefresh  chan struct{}
 	clientPass     atomic.Pointer[clientPass]
 	clientRoutes   map[domain.NetworkID][]unifi.Route
-	wantsKey       string
-	wanting        bool // The UniFi actor has had a list, so its passes write and not only read.
-	clientsKnown   bool // A pass has read UniFi, so foreign and owned mean something.
+	goalKey        string // Of the goal the actor has, empty when it has none with the key in use.
+	clientsKnown   bool   // A pass has read UniFi, so foreign and owned mean something.
 	foreign        []unifi.ForeignClient
 	takenNames     map[string]struct{} // By nameKey, every UniFi network that isn't ours, as of the last pass that read UniFi.
 	owned          map[domain.SlotID]unifi.Owned
@@ -676,7 +671,7 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 		newKeys: generateKeys, evidence: newEvidence(targets[0].ID, sitesOf(targets)),
 		diffs: map[domain.SourceID]refreshEvent{},
 		owned: map[domain.SlotID]unifi.Owned{}, seenSettings: state.settingsRevision, eventSeq: state.lastEvent,
-		clientRefresh: make(chan struct{}, 1), wants: make(chan []unifi.Want, 1), syncers: make(chan unifi.Syncer, 1),
+		clientRefresh: make(chan struct{}, 1), clientGoals: make(chan clientGoal, 1),
 	}
 	c.clientPass.Store(&clientPass{next: make(chan struct{})})
 	defaultCaps := hostcap.AllSupported()

@@ -955,18 +955,22 @@ func (r *installRig) releaseOf(daemon string) string {
 }
 
 type lifecycleSyncer struct {
-	inventory  unifi.Inventory
-	report     unifi.Report
-	err        error
-	reconciled [][]unifi.Want
+	inventory unifi.Inventory
+	report    unifi.Report
+	err       error
+	purges    int
 }
 
 func (s *lifecycleSyncer) Inspect(context.Context) (unifi.Inventory, error) {
 	return s.inventory, s.err
 }
 
-func (s *lifecycleSyncer) Reconcile(_ context.Context, wants []unifi.Want) (unifi.Report, error) {
-	s.reconciled = append(s.reconciled, wants)
+func (s *lifecycleSyncer) Reconcile(context.Context, []unifi.Want, []domain.SlotID) (unifi.Report, error) {
+	return unifi.Report{}, errors.ErrUnsupported
+}
+
+func (s *lifecycleSyncer) RemoveOwned(context.Context) (unifi.Report, error) {
+	s.purges++
 	return s.report, s.err
 }
 
@@ -995,8 +999,8 @@ func TestUninstallKeepsTheOwnersWorkAndReportsRoutes(t *testing.T) {
 	if !strings.Contains(out, `Route "example.com" still targets our VPN Client "EU"`) {
 		t.Errorf("the route wasn't reported:\n%s", out)
 	}
-	if len(syncer.reconciled) != 0 {
-		t.Errorf("uninstall without --purge wrote to UniFi: %v", syncer.reconciled)
+	if syncer.purges != 0 {
+		t.Error("uninstall without --purge deleted our VPN Clients")
 	}
 	inOrder(t, r.callLog(), "systemctl disable --now sidegated.service", "nginx -t", "nginx -s reload", "systemctl daemon-reload")
 	if r.tornDown != 1 {
@@ -1066,8 +1070,8 @@ func TestPurgeRemovesSavedWorkAndOnlyUnroutedClients(t *testing.T) {
 	if _, err := os.Stat(r.data); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the data dir stayed: %v", err)
 	}
-	if len(syncer.reconciled) != 1 || len(syncer.reconciled[0]) != 0 {
-		t.Errorf("reconciled %v", syncer.reconciled)
+	if syncer.purges != 1 {
+		t.Errorf("a purge deleted our VPN Clients %d times", syncer.purges)
 	}
 	if !strings.Contains(out, "Deleted our VPN Client n2") || !strings.Contains(out, `"EU" (n1) stays`) {
 		t.Errorf("output:\n%s", out)

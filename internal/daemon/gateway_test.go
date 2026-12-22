@@ -230,12 +230,8 @@ func TestTheHostSlotHoldsNoVPNClient(t *testing.T) {
 	}
 	_, err := r.take(PutSlot{ID: "s9", Intent: exitIntent(t, "S9", domain.DirectExit())})
 	wantRefusal(t, "a ninth VPN Client", err, KindCapacity, RefusedClientsFull)
-	r.c.wants = make(chan []unifi.Want, 1)
-	r.c.wantsKey = ""
-	r.c.sendWants()
-	wants := <-r.c.wants
-	if len(wants) != domain.MaxSlots || slices.ContainsFunc(wants, func(w unifi.Want) bool { return w.Slot == hostSlotID }) {
-		t.Errorf("wants %d, the host's among them: %v", len(wants), wants)
+	if goal := <-r.c.clientGoals; len(goal.wants) != domain.MaxSlots || len(goal.gone) != 0 || slices.ContainsFunc(goal.wants, func(w unifi.Want) bool { return w.Slot == hostSlotID }) {
+		t.Errorf("wants %d, the host's among them: %v, and gone %v", len(goal.wants), goal.wants, goal.gone)
 	}
 	if row, _ := r.c.gateway(); r.c.unplumbed(row) {
 		t.Error("the host slot waits on a VPN Client")

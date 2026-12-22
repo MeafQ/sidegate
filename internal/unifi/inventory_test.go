@@ -30,7 +30,7 @@ func trafficRoute(id, network string, blocks any) map[string]any {
 func TestAKillSwitchIsReadAndNeverWritten(t *testing.T) {
 	c, app := setup(t)
 	w := testWant("slot-a", "A", 1)
-	report, err := c.Reconcile(context.Background(), []Want{w})
+	report, err := c.Reconcile(context.Background(), []Want{w}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestAKillSwitchIsReadAndNeverWritten(t *testing.T) {
 	app.traffic = []map[string]any{trafficRoute("on", id, true), trafficRoute("off", id, false), trafficRoute("lacking", id, nil)}
 	app.sent = nil
 	w.Name = "Renamed"
-	report, err = c.Reconcile(context.Background(), []Want{w})
+	report, err = c.Reconcile(context.Background(), []Want{w}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestAMarkerClearedClientStaysOurs(t *testing.T) {
 		t.Run(fmt.Sprintf("restoring it refused %v", refused), func(t *testing.T) {
 			c, app := setup(t)
 			w := testWant("slot-a", "A", 1)
-			report, err := c.Reconcile(context.Background(), []Want{w})
+			report, err := c.Reconcile(context.Background(), []Want{w}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +84,7 @@ func TestAMarkerClearedClientStaysOurs(t *testing.T) {
 					return true
 				}
 			}
-			report, err = c.Reconcile(context.Background(), []Want{w})
+			report, err = c.Reconcile(context.Background(), []Want{w}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +110,7 @@ func TestTheInventoryNamesForeignClientsAndKeepsEnabled(t *testing.T) {
 	app.network(domain.NetworkID(off))["enabled"] = false
 	silent := ownerClient(t, app, "Theirs silent", "198.51.100.9", 8)
 
-	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)})
+	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestTheInventoryNamesForeignClientsAndKeepsEnabled(t *testing.T) {
 func TestAClientTheOwnerDisabledStaysDisabled(t *testing.T) {
 	c, app := setup(t)
 	w := testWant("slot-a", "A", 1)
-	report, err := c.Reconcile(context.Background(), []Want{w})
+	report, err := c.Reconcile(context.Background(), []Want{w}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestAClientTheOwnerDisabledStaysDisabled(t *testing.T) {
 	app.sent = nil
 
 	w.Name = "Renamed"
-	report, err = c.Reconcile(context.Background(), []Want{w})
+	report, err = c.Reconcile(context.Background(), []Want{w}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,13 +159,13 @@ func TestAClientTheOwnerDisabledStaysDisabled(t *testing.T) {
 
 func TestARetainedClientKeepsItsRoutesInTheInventory(t *testing.T) {
 	c, app := setup(t)
-	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)})
+	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := report.Slots[0].NetworkID
 	app.traffic = []map[string]any{trafficRoute("route", string(id), false)}
-	report, err = c.Reconcile(context.Background(), nil)
+	report, err = c.Reconcile(context.Background(), nil, []domain.SlotID{"slot-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestRoutesUnreadAfterAPassKeepTheResults(t *testing.T) {
 		}
 		return false
 	}
-	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)})
+	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)}, nil)
 	var failure *Error
 	if !errors.As(err, &failure) || failure.Kind != Unavailable {
 		t.Fatalf("err %v", err)
@@ -199,7 +199,7 @@ func TestAPassReadsTheRoutesToTheOwnersClients(t *testing.T) {
 	c, app := setup(t)
 	theirs := domain.NetworkID(ownerClient(t, app, "Theirs", "198.51.100.7", 6))
 	app.traffic = []map[string]any{trafficRoute("route", string(theirs), nil)}
-	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)})
+	report, err := c.Reconcile(context.Background(), []Want{testWant("slot-a", "A", 1)}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestTheInventoryNamesWhatNoSlotCanTake(t *testing.T) {
 	kept, w := testWant("slot-kept", "Kept", 2), testWant("slot-a", "A", 1)
 	wants := bind(t, c, w, kept)
 	app.traffic = []map[string]any{trafficRoute("route", string(wants[1].Bound), nil)}
-	report, err := c.Reconcile(context.Background(), wants[:1])
+	report, err := c.Reconcile(context.Background(), wants[:1], []domain.SlotID{"slot-kept"})
 	if err != nil || len(report.Retained) != 1 {
 		t.Fatalf("retained %+v, %v", report.Retained, err)
 	}
@@ -244,7 +244,7 @@ func TestTheInventoryNamesWhatNoSlotCanTake(t *testing.T) {
 	}
 
 	app.network(wants[0].Bound)["wireguard_client_configuration_filename"] = ""
-	report, err = c.Reconcile(context.Background(), wants[:1])
+	report, err = c.Reconcile(context.Background(), wants[:1], []domain.SlotID{"slot-kept"})
 	if err != nil || !reflect.DeepEqual(report.Inventory.TakenNames, want) {
 		t.Errorf("a bound client whose marker was cleared: %q, %v", report.Inventory.TakenNames, err)
 	}

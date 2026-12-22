@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -109,7 +110,11 @@ type fakeSyncer struct {
 	bound  map[domain.SlotID]domain.NetworkID
 }
 
-func (f *fakeSyncer) Reconcile(_ context.Context, wants []unifi.Want) (unifi.Report, error) {
+func (f *fakeSyncer) RemoveOwned(context.Context) (unifi.Report, error) {
+	return unifi.Report{}, errors.ErrUnsupported
+}
+
+func (f *fakeSyncer) Reconcile(_ context.Context, wants []unifi.Want, _ []domain.SlotID) (unifi.Report, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -439,12 +444,10 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 	frames := make(chan signalFrame, 8)
 	jobs := make(chan catalogue.Request, fetchCapacity)
 	results := make(chan catalogue.Refresh, fetchCapacity)
-	wants, syncers := make(chan []unifi.Want, 1), make(chan unifi.Syncer, 1)
 	listJobs := make(chan listJob, fetchCapacity)
 	listResults := make(chan listResult, fetchCapacity)
 	c.goals, c.plans, c.fetchJobs, c.listJobs = goals, make(chan observationPlan, 1), jobs, listJobs
-	c.wants, c.syncers, c.clientReports = wants, syncers, make(chan clientReport, 1)
-	syncer := app.control.key.syncer
+	c.clientGoals, c.goalKey, c.clientReports = make(chan clientGoal, 1), "", make(chan clientReport, 1)
 	var wg sync.WaitGroup
 	actor := func(run func()) {
 		wg.Add(1)
@@ -525,7 +528,7 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 			}
 		}
 	})
-	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientRefresh, c.clientReports, time.After) })
+	actor(func() { runClients(ctx, c.clientGoals, c.clientRefresh, c.clientReports, time.After) })
 	// Keep replacement reads inside the harness, just like automatic refreshes.
 	document := parsedAcme(h.t, "trojan://sample@se.example:443#Stockholm")
 	ended := fetchStateOf(h.t, map[string]any{"checked_at": time.Now(), "updated_at": time.Now(), "metadata": map[string]any{"Quota": map[string]any{"Expires": time.Now().Add(-time.Hour)}}})

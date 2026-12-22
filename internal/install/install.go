@@ -1429,7 +1429,7 @@ func removeOwnedClients(ctx context.Context, syncer unifi.Syncer, out io.Writer)
 		fmt.Fprintln(out, "UniFi has no API key here, so no VPN Client was deleted.")
 		return nil
 	}
-	report, err := syncer.Reconcile(ctx, nil)
+	report, err := syncer.RemoveOwned(ctx)
 	if err != nil {
 		fmt.Fprintf(out, "UniFi couldn't delete our VPN Clients, and any that exist stay: %v\n", err)
 		return nil

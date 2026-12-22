@@ -499,20 +499,20 @@ func TestAClientThatFallsBehindIsClosedNotWaitedFor(t *testing.T) {
 // recordingSyncer plays UniFi for the wiring tests. It gives each slot a client on the
 // first pass, keeps what a pass was asked, and can be told to fail.
 type recordingSyncer struct {
-	mu        sync.Mutex
-	passes    [][]unifi.Want
-	fail      error
-	routes    map[domain.SlotID][]unifi.Route
-	foreign   []unifi.ForeignClient
-	problem   *unifi.Problem
-	retained  []unifi.Retained
-	inspected int
+	mu       sync.Mutex
+	passes   [][]unifi.Want
+	gone     [][]domain.SlotID // Beside each of passes, the slots whose clients it was to delete.
+	fail     error
+	routes   map[domain.SlotID][]unifi.Route
+	foreign  []unifi.ForeignClient
+	problem  *unifi.Problem
+	retained []unifi.Retained
 }
 
-func (s *recordingSyncer) Reconcile(_ context.Context, wants []unifi.Want) (unifi.Report, error) {
+func (s *recordingSyncer) Reconcile(_ context.Context, wants []unifi.Want, gone []domain.SlotID) (unifi.Report, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.passes = append(s.passes, wants)
+	s.passes, s.gone = append(s.passes, wants), append(s.gone, gone)
 	if s.fail != nil {
 		return unifi.Report{}, s.fail
 	}
@@ -530,11 +530,12 @@ func (s *recordingSyncer) Reconcile(_ context.Context, wants []unifi.Want) (unif
 	return report, nil
 }
 
+func (s *recordingSyncer) RemoveOwned(context.Context) (unifi.Report, error) {
+	return unifi.Report{}, errors.ErrUnsupported
+}
+
 func (s *recordingSyncer) Inspect(context.Context) (unifi.Inventory, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.inspected++
-	return unifi.Inventory{Foreign: s.foreign}, s.fail
+	return unifi.Inventory{}, errors.ErrUnsupported
 }
 
 // clientRig is a controller wired to a real runClients, stepped by hand.
@@ -544,13 +545,13 @@ func clientRig(t *testing.T) (*rig, *recordingSyncer, func()) {
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	s := &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}
 	r.app.control.key.syncer = s
-	wants := make(chan []unifi.Want, 1)
 	out := make(chan clientReport, 1)
-	r.c.wants, r.c.clientReports = wants, out
+	r.c.clientReports = out
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go runClients(ctx, s, nil, wants, r.c.clientRefresh, out, time.After)
-	<-out // Its first read, before anything was wanted.
+	go runClients(ctx, r.c.clientGoals, r.c.clientRefresh, out, time.After)
+	r.c.sendWants()
+	<-out // Its first pass, before anything was wanted.
 	pass := func() {
 		t.Helper()
 		r.settle()
@@ -763,15 +764,15 @@ func networkAppRig(t *testing.T) (*rig, *fakeNetworkApp, func()) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.app.control.key.syncer = client
-	var wants []unifi.Want
+	var goal clientGoal
 	pass := func() {
 		t.Helper()
 		r.settle()
 		select {
-		case wants = <-r.c.wants:
+		case goal = <-r.c.clientGoals:
 		default:
 		}
-		report, err := client.Reconcile(context.Background(), wants)
+		report, err := client.Reconcile(context.Background(), goal.wants, goal.gone)
 		if err != nil {
 			t.Fatal(err)
 		}

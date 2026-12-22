@@ -402,13 +402,13 @@ func TestAnExitChangeLeavesUniFiAlone(t *testing.T) {
 	r.putSlot("eu", poolIntent(t, "EU"))
 	pass()
 	r.settle()
-	key, passes := r.c.wantsKey, len(s.lastPass(t))
+	key, passes := r.c.goalKey, len(s.lastPass(t))
 	exits := []domain.Exit{domain.ServerExit("a"), domain.ServerExit("b"), domain.GroupExit(sourceGroup("s")), domain.ServerExit("a")}
 	for _, exit := range exits {
 		r.setExit("eu", exit)
 		r.frame(domain.WANUp, r.probe("a", domain.Succeeded, 10), r.probe("b", domain.Succeeded, 20))
-		if r.c.wantsKey != key {
-			t.Fatalf("an Exit change to %+v changed what UniFi is asked:\n%s\nwas\n%s", exit, r.c.wantsKey, key)
+		if r.c.goalKey != key {
+			t.Fatalf("an Exit change to %+v changed what UniFi is asked:\n%s\nwas\n%s", exit, r.c.goalKey, key)
 		}
 	}
 	if got := len(s.lastPass(t)); got != passes {
@@ -430,7 +430,7 @@ func TestBlockKeepsTheVPNClientWantedAndStopsWatching(t *testing.T) {
 	r.frame(domain.WANUp, r.probe("only-assigned", domain.Succeeded, 10))
 	r.reportApplied("eu")
 	r.settle()
-	key := r.c.wantsKey
+	key := r.c.goalKey
 	bound := s.lastPass(t)[0]
 
 	if _, err := r.c.accept(context.Background(), r.c.now(), EditSlot{ID: "eu", Expected: r.c.state.slots["eu"].Slot.Version, Edit: SetSlotExit(domain.BlockExit(), 0)}); err != nil {
@@ -440,10 +440,10 @@ func TestBlockKeepsTheVPNClientWantedAndStopsWatching(t *testing.T) {
 	if got := r.c.state.slots["eu"].Selection; !got.IsBlocked() {
 		t.Fatalf("selection %s", describe(got))
 	}
-	if r.c.wantsKey != key {
-		t.Fatalf("Block changed what UniFi is asked:\n%s\nwas\n%s", r.c.wantsKey, key)
+	if r.c.goalKey != key {
+		t.Fatalf("Block changed what UniFi is asked:\n%s\nwas\n%s", r.c.goalKey, key)
 	}
-	r.c.wantsKey = ""
+	r.c.goalKey = ""
 	pass()
 	again := s.lastPass(t)
 	if len(again) != 1 || again[0].Slot != "eu" || again[0].Name != bound.Name || again[0].PublicKey != bound.PublicKey {

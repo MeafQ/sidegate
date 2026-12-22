@@ -116,12 +116,12 @@ func TestSavedSlotCapabilityIsolation(t *testing.T) {
 			t.Errorf("saved %s: %+v", slot.ID, slot.Runtime)
 		}
 	}
-	r.c.wantsKey = ""
+	r.c.goalKey = ""
 	r.c.sendWants()
 	select {
-	case wants := <-r.c.wants:
-		if len(wants) != 1 || wants[0].Slot != "vpn" || wants[0].Bound != "net-vpn" {
-			t.Fatalf("lost client binding: %+v", wants)
+	case goal := <-r.c.clientGoals:
+		if len(goal.wants) != 1 || goal.wants[0].Slot != "vpn" || goal.wants[0].Bound != "net-vpn" {
+			t.Fatalf("lost client binding: %+v", goal.wants)
 		}
 	default:
 		t.Fatal("no UniFi wants")

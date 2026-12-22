@@ -21,11 +21,12 @@ import (
 func TestAKeyWithNoSlotsStillReadsTheBoard(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	s := &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}, foreign: []unifi.ForeignClient{{ID: "b", Name: "Office", Enabled: true}}}
-	wants, out := make(chan []unifi.Want, 1), make(chan clientReport, 1)
-	r.c.wants, r.c.clientReports = wants, out
+	r.app.control.key.syncer = s
+	out := make(chan clientReport, 1)
+	r.c.clientReports = out
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go runClients(ctx, s, nil, wants, r.c.clientRefresh, out, time.After)
+	go runClients(ctx, r.c.clientGoals, r.c.clientRefresh, out, time.After)
 	r.settle()
 	select {
 	case report := <-out:
@@ -41,8 +42,8 @@ func TestAKeyWithNoSlotsStillReadsTheBoard(t *testing.T) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.passes) != 0 {
-		t.Fatalf("a read with nothing wanted reconciled: %v", s.passes)
+	if len(s.passes) != 1 || len(s.passes[0]) != 0 || len(s.gone[0]) != 0 {
+		t.Fatalf("with no slots UniFi was asked for %v, less those of %v", s.passes, s.gone)
 	}
 }
 
@@ -64,9 +65,6 @@ func TestTheBoardReadsForeignClientsFromAPass(t *testing.T) {
 	want := []ForeignClientDTO{{ID: "b", Name: "Earlier", Enabled: true, Routes: []PolicyRouteDTO{}}, {ID: "net-gone", Name: "Kept gone", Enabled: true, Retained: true, Routes: []PolicyRouteDTO{{Name: "A", Kind: unifi.PolicyRoute, Enabled: true}, {Name: "Z", Kind: unifi.StaticRoute}}}, {ID: "z", Name: "Later", Routes: []PolicyRouteDTO{}}}
 	if !reflect.DeepEqual(clients.Foreign, want) {
 		t.Fatalf("foreign %+v", clients.Foreign)
-	}
-	if s.inspected != 1 {
-		t.Fatalf("Inspect ran %d times, and only the first read comes before any wants", s.inspected)
 	}
 	sawNews := func() bool {
 		heard := false
@@ -165,15 +163,13 @@ func writesNothingToUniFi(t *testing.T, exit domain.Exit) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "s", "DE", "a.example"))
 	r.app.control.key.syncer = client
-	wants := make(chan []unifi.Want, 1)
-	r.c.wants = wants
 	r.putSlot("eu", poolIntent(t, "EU"))
 	r.settle()
 
 	pass := func() unifi.Report {
 		t.Helper()
 		row := r.c.state.slots["eu"]
-		report, err := client.Reconcile(context.Background(), []unifi.Want{r.c.wantOf(row)})
+		report, err := client.Reconcile(context.Background(), []unifi.Want{r.c.wantOf(row)}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -183,9 +179,9 @@ func writesNothingToUniFi(t *testing.T, exit domain.Exit) {
 	row := r.c.state.slots["eu"]
 	row.Slot.Allocation.NetworkID = report.Slots[0].NetworkID
 	r.c.state.slots["eu"] = row
-	<-wants
+	<-r.c.clientGoals
 	r.settle()
-	<-wants
+	<-r.c.clientGoals
 	app.mu.Lock()
 	app.writes = nil
 	app.mu.Unlock()
@@ -198,7 +194,7 @@ func writesNothingToUniFi(t *testing.T, exit domain.Exit) {
 		t.Fatalf("the slot reads %+v", got)
 	}
 	select {
-	case again := <-wants:
+	case again := <-r.c.clientGoals:
 		t.Fatalf("it asked UniFi for something: %+v", again)
 	default:
 	}

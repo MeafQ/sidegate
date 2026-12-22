@@ -21,7 +21,12 @@ const Limit = 8
 type Syncer interface {
 	// Reconcile makes the owned VPN Clients match wants and reports each slot.
 	// Commit every SlotResult.NetworkID durably before raising the slot's gate.
-	Reconcile(ctx context.Context, wants []Want) (Report, error)
+	// Of the owned clients left over it deletes a second one of a wanted slot and
+	// those of the slots in gone, which the caller knows have none any more. Any
+	// other may be a lost state.db's, for a restored one to take back, and stays.
+	Reconcile(ctx context.Context, wants []Want, gone []domain.SlotID) (Report, error)
+	// RemoveOwned deletes every owned VPN Client no route targets, for a purge.
+	RemoveOwned(ctx context.Context) (Report, error)
 	// Inspect reads without writing, and without wants it can only go by the marker.
 	// Use it to report on an uninstall. A pass reads Report.Inventory instead.
 	Inspect(ctx context.Context) (Inventory, error)
@@ -102,7 +107,8 @@ type SlotResult struct {
 	Problem   *Problem
 }
 
-// Retained is an owned client no want names, that this pass didn't delete.
+// Retained is an owned client no want names, that this pass didn't delete. Problem
+// is what kept it, nil for one the pass wasn't to delete.
 type Retained struct {
 	NetworkID domain.NetworkID
 	Slot      domain.SlotID
@@ -417,7 +423,23 @@ func (c *Client) readRoutes(ctx context.Context, inv *Inventory) error {
 	return nil
 }
 
-func (c *Client) Reconcile(ctx context.Context, wants []Want) (Report, error) {
+func (c *Client) Reconcile(ctx context.Context, wants []Want, gone []domain.SlotID) (Report, error) {
+	deletable := map[domain.SlotID]bool{}
+	for _, slot := range gone {
+		deletable[slot] = true
+	}
+	for _, w := range wants {
+		deletable[w.Slot] = true
+	}
+	return c.pass(ctx, wants, func(slot domain.SlotID) bool { return deletable[slot] })
+}
+
+func (c *Client) RemoveOwned(ctx context.Context) (Report, error) {
+	return c.pass(ctx, nil, func(domain.SlotID) bool { return true })
+}
+
+// pass is one reconciliation. deletable says whether an owned client no want claims may go, by its slot.
+func (c *Client) pass(ctx context.Context, wants []Want, deletable func(domain.SlotID) bool) (Report, error) {
 	nets, err := c.networks(ctx)
 	if err != nil {
 		return Report{}, err
@@ -434,6 +456,11 @@ func (c *Client) Reconcile(ctx context.Context, wants []Want) (Report, error) {
 	for _, n := range p.orphans {
 		slot, _ := n.markedSlot()
 		retained := Retained{NetworkID: domain.NetworkID(n.ID), Slot: slot, Name: n.Name}
+		if !deletable(slot) {
+			report.Retained = append(report.Retained, retained)
+			inv.Owned = append(inv.Owned, Owned{NetworkID: retained.NetworkID, Slot: slot, Name: n.Name, Enabled: n.Enabled})
+			continue
+		}
 		if halted != nil {
 			retained.Problem = &Problem{Kind: NotReached, Detail: "not checked", Err: halted}
 			report.Retained = append(report.Retained, retained)

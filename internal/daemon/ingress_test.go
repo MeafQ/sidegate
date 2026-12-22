@@ -34,7 +34,6 @@ func TestListenerSlotsNeedNoVPNClientAndKeepTheirRoute(t *testing.T) {
 	r := newListenerRig(t)
 	r.c.key.syncer = &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}
 	r.c.clientsKnown = true
-	r.c.wants = make(chan []unifi.Want, 1)
 	got := r.putSlotBody("desk", "new", creates, listenerBody("Desktop", deskProxy))
 	v := slotAnswered(t, got)
 	if v.Unifi != nil || v.Ingress.Kind != "proxy" || v.Ingress.UDP == nil || !*v.Ingress.UDP || strings.Contains(got.body, "password") || strings.Contains(got.body, "unique-desk-credential") {
@@ -47,13 +46,8 @@ func TestListenerSlotsNeedNoVPNClientAndKeepTheirRoute(t *testing.T) {
 	if v.Unifi != nil || v.Ingress.Network != "tcp,udp" || v.Ingress.Target != "play.example" {
 		t.Fatal(v.Ingress)
 	}
-	r.c.sendWants()
-	select {
-	case wants := <-r.c.wants:
-		if len(wants) != 0 {
-			t.Fatalf("listener requested VPN client %+v", wants)
-		}
-	default:
+	if goal := <-r.c.clientGoals; len(goal.wants) != 0 {
+		t.Fatalf("listener requested VPN client %+v", goal.wants)
 	}
 	if len(*r.c.clients.Load()) != 0 {
 		t.Fatal("listener was given a VPN configuration")
