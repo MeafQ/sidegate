@@ -147,7 +147,7 @@ function Rows({ sections, keep, heading, row }: {
   return sections.map((section, at) => {
     const here = drawn.filter(({ index }) => lines[index].section === at)
     return here.length > 0 && (
-      <TableBody key={lines[starts[at]].key} ref={at === 0 ? body : undefined} style={style} className={section.heading ? "border-t first:border-t-0" : undefined} onFocus={focus.onFocus} onBlur={focus.onBlur}>
+      <TableBody key={section.heading ? lines[starts[at]].key : "rows"} ref={at === 0 ? body : undefined} style={style} className={section.heading ? "border-t first:border-t-0" : undefined} onFocus={focus.onFocus} onBlur={focus.onBlur}>
         {here.map(({ index, above, place }) => {
           const { server } = lines[index]
           return (

@@ -153,6 +153,22 @@ describe("the Servers table", () => {
     }
   })
 
+  test("17. another server coming to lead the list moves the rows, and leaves the keys on theirs", async () => {
+    const { page, close } = await open("servers")
+    try {
+      const names = () => page.locator("tbody [data-slot=server-name]").allInnerTexts()
+      await page.locator("tbody [data-slot=server-name]").first().waitFor()
+      const [first, second] = await names()
+      const name = rowOf(page, first).locator("[data-slot=server-name]")
+      await name.focus()
+      daemon.updateServers(daemon.catalogue().map((l) => (l.label === second ? { ...l, health: { ...l.health, score: 1 } } : l)))
+      await until(async () => (await names())[0] === second, `${second} first`)
+      assert.equal(await name.evaluate((el) => el === document.activeElement), true, `the keys still on ${first}`)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a server both missing and unsupported reads Unsupported alike in its row, its details and the Exit menu, which takes no pick of it, and offers no Test", async () => {
     /* A tick of a group whose box is set names it, so it stays in sight while missing. */
     daemon.set({
