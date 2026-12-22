@@ -703,7 +703,7 @@ export const ru = {
   "slots.policyRoute": "Маршрут по политике",
   "slots.staticRoute": "Статический маршрут",
   "slots.killSwitchOff": "Без Kill Switch",
-  "slots.killSwitchWhy": "Если выход откажет, UniFi пустит этот трафик через WAN.",
+  "slots.killSwitchWhy": "Если VPN-клиент отключится, UniFi пустит этот трафик через WAN.",
   "slots.killSwitchFix": "Чтобы он блокировался, включите Kill Switch у маршрута в Policy Table UniFi.",
   "slots.killSwitchRoutes": "Маршруты UniFi",
   "slots.deleteDesc": "Удалит VPN-клиент из UniFi. Сначала переназначьте маршруты Policy Table, которые на него ведут.",

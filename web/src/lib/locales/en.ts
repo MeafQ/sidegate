@@ -702,7 +702,7 @@ export const en = {
   "slots.policyRoute": "Policy route",
   "slots.staticRoute": "Static route",
   "slots.killSwitchOff": "Kill Switch off",
-  "slots.killSwitchWhy": "If the Exit fails, UniFi sends this traffic out the WAN.",
+  "slots.killSwitchWhy": "If the VPN Client disconnects, UniFi sends this traffic out the WAN.",
   "slots.killSwitchFix": "To block it instead, turn on Kill Switch for the route in UniFi’s Policy Table.",
   "slots.killSwitchRoutes": "UniFi routes",
   "slots.deleteDesc": "Removes the VPN Client from UniFi. Move any Policy Table routes off it first.",
