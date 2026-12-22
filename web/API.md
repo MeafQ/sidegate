@@ -403,7 +403,7 @@ A missing key returns `409 conflict` with `noKey`, a refused key returns `422 va
 
 **New connections and Network routing blocks only.** Record and Clear both start with an empty table. The daemon attaches the new generation's routing webhooks and LAN meter observers, then samples open connections. It remembers existing socket and meter identities privately so they contribute no rows, open flows or bytes, even when a new connection uses the same destination. New events can arrive while the request is in progress.
 
-The Traffic page owns a recording from Record to Stop. It reads once on opening, half a second after Start or Clear while recording and shown, then every two seconds while recording and shown, every ten seconds while recording and hidden, every five seconds while shown and `busy`, and not at all while idle or stopped. Leaving the page stops and clears what it owns.
+A browser tab owns the recording it starts, on any of its pages, until Clear. It reads once when Traffic opens, unless it holds a stopped recording. While recording it reads half a second after Start or Clear, then every two seconds with Traffic shown and every ten without. While `busy` it reads every five seconds with Traffic shown. A tab that closes leaves its recording to end for want of reads, as below.
 
 One gateway can hold one recording. The owning tab generates a secret random token and sends it in `X-Sidegate-Record` on every recorder request. Use 16 to 128 printable, non-space ASCII characters. Keep the token in the tab and out of URLs. The daemon retains only its SHA-256 digest. The three POSTs require the usual CSRF headers and `Content-Type: application/json`. They take no idempotency key or precondition. All four routes return `200` with a `RecordingView` on success and carry `Cache-Control: no-store`. Recording data lives only in RAM. No client IP, device name, destination, token or snapshot enters a receipt, log, database or event stream.
 
@@ -499,7 +499,7 @@ A successful request returns `200` and `Cache-Control: no-store`. This example `
 - A LAN proxy or port forward keeps listening. `lanClosed` counts each accepted TCP connection, including a SOCKS5 UDP association, and each forwarded UDP peer once. Their upstream sockets close with them. `tcpSupported` is true and `udpReset` is false.
 - An inactive slot returns zero counts and `udpReset: false` with the applicable TCP capability.
 
-An invalid object, extra or repeated key, null value, wrong type or empty string gets `400 malformed`. A noncanonical IPv4 address, an unspecified or loopback address, or a device target on `gateway` gets `400 badQuery`. A missing slot gets `404 notFound` with reason `slotGone`. An unavailable worker or an operation that cannot finish gets `503 unavailable`. Some flows may already have closed.
+An invalid object, extra or repeated key, null value, wrong type or empty string gets `400 malformed`. A noncanonical IPv4 address, an unspecified or loopback address, or a device target on `gateway` gets `400 badQuery`. A missing slot gets `404 slotGone`. An unavailable worker or an operation that cannot finish gets `503 unavailable`. Some flows may already have closed.
 
 ### The gateway's disk
 
@@ -618,7 +618,7 @@ One rule covers groups, sources, routes and lists, and the Exit a timed switch r
 
 ## Events
 
-`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A stream quiet for 15 s gets `event: keepalive` with `data: {}`, so reverse proxies and tunnels keep it open, and a page that hears nothing for longer knows the stream is dead. The `kind` field identifies which reads went stale. The kinds are `slot`, `state`, `switch`, `source`, `group`, `list` (including feed fetch outcomes), `route`, `builtIn`, `catalogue`, `settings`, `analytics` and `host` (including `osStatus`, `available`, `interfaces` and `capabilities`). An unknown kind or `resync: true` makes the page fetch everything again.
+`api/events` is a stream of `id:` and `data:` frames, where the data is a `ChangeEvent`. A stream quiet for 15 s gets `event: keepalive` with `data: {}`, so reverse proxies and tunnels keep it open, and a page that hears nothing for longer knows the stream is dead. The `kind` field identifies which reads went stale. The kinds are `slot`, `state`, `switch`, `source`, `group`, `list` (including feed fetch outcomes), `route`, `builtIn`, `catalogue`, `settings`, `analytics` and `host` (including `osStatus`, `available`, `interfaces` and `capabilities`). An unknown kind makes the page fetch everything again.
 
 Each state publication sends at most one event per kind. A `slot` or `source` ID is a hint when a single item changed. The `state` event refreshes `api/state` for changes outside the individual sections, including WAN transitions and UniFi status, even when the intent revision is unchanged.
 

@@ -1728,7 +1728,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (!active.has(probe.slot)) active.set(probe.slot, slot && isSmartDns(slot.ingress) && smartDnsKinds(slot.exit).dnsEnabled)
       if (!active.get(probe.slot) || slot.createdAt !== probe.createdAt || probe.bridges.some((bridge) => !slot.ingress.interfaces.includes(bridge))) s.dnsProbes.delete(nonce)
     }
-    const event = { id: String(++s.cursor), at: now(), revision: s.revision, kind, slot: ids.slot ?? null, source: ids.source ?? null, resync: false }
+    const event = { id: String(++s.cursor), at: now(), revision: s.revision, kind, slot: ids.slot ?? null, source: ids.source ?? null }
     for (const res of sse.keys()) {
       res.write(`id: ${event.id}\ndata: ${JSON.stringify(event)}\n\n`)
       awaitQuiet(res)
@@ -1996,7 +1996,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (clientIP !== "" && (!canonical || clientIP === "0.0.0.0" || octets[0] === "127")) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Use the client's IPv4 address." })
       const id = decodeURIComponent(closing[1])
       if (id === GATEWAY && clientIP !== "") return fail({ status: 400, kind: "validation", reason: "badQuery", message: "UniFi OS traffic has no LAN client." })
-      if (!view().slots.some((slot) => slot.id === id)) return fail({ status: 404, kind: "notFound", reason: "slotGone", message: "That slot is gone." })
+      if (!view().slots.some((slot) => slot.id === id)) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
       s.closedFlows.push({ slot: id, clientIP })
       const lan = isLan(id)
       const destroy = s.tcpDestroyAvailable
@@ -2015,7 +2015,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (probeStart && body !== "" && body.trim().replace(/\s+/g, "") !== "{}") return fail(MALFORMED)
       const id = decodeURIComponent((probeStart ?? probeRead)[1])
       const slot = view().slots.find((x) => x.id === id)
-      if (!slot) return fail({ status: 404, kind: "notFound", reason: "slotGone", message: "That slot is gone." })
+      if (!slot) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
       if (!isSmartDns(slot.ingress)) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "Choose a Network routing slot." })
       if (!slot.smartDns.dnsEnabled) return fail({ status: 400, kind: "validation", reason: "badQuery", message: "DNS checks require a route with domain rules." })
       const { dnsReady, contentFiltering, ipv4Packets, ipv6Packets } = slot.smartDns
@@ -2032,7 +2032,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       }
       const nonce = decodeURIComponent(probeRead[2])
       const probe = s.dnsProbes.get(nonce)
-      if (!probe || probe.slot !== id || clockNow() >= Date.parse(probe.expiresAt)) return fail({ status: 404, kind: "notFound", reason: "noRoute", message: "That DNS probe is unknown or expired." })
+      if (!probe || probe.slot !== id || clockNow() >= Date.parse(probe.expiresAt)) return fail({ status: 404, kind: "validation", reason: "noRoute", message: "That DNS probe is unknown or expired." })
       const at = new Date(clockNow()).toISOString()
       for (const [family, hears] of [["ipv4", "dnsReady"], ["ipv6", "ipv6Redirect"]]) {
         const hit = s.dnsHits[family]

@@ -977,7 +977,6 @@ export const ChangeEvent = z.strictObject({
   kind: z.string(),
   slot: SlotId.nullable(),
   source: SourceId.nullable(),
-  resync: z.boolean(),
 })
 export type ChangeEvent = z.infer<typeof ChangeEvent>
 

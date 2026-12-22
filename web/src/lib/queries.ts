@@ -70,7 +70,7 @@ export function useLiveUpdates(): LiveUpdates {
       step({ kind: "read" })
     })
     const events = api.events({
-      change: (event) => void refreshChanged(qc, event.resync ? undefined : event.kind),
+      change: (event) => void refreshChanged(qc, event.kind),
       lost: () => {
         setReconnecting(false)
         const lost: FeedEvent = { kind: "lost", at: new Date().toISOString() }

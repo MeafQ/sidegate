@@ -4,6 +4,5 @@
   "revision": 1,
   "kind": "slot",
   "slot": "serving",
-  "source": null,
-  "resync": false
+  "source": null
 }

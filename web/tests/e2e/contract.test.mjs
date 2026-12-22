@@ -237,8 +237,8 @@ contract("Close active sessions: a connection's or one LAN device's, checked in 
   await step(close("gateway", { clientIP: "192.168.1.23" }), { status: 400, reason: "badQuery" })
   await step(close("gateway", { clientIP: "nonsense" }), { status: 400, reason: "badQuery" })
   await step(close("missing", { more: 1 }), { status: 400, reason: "malformed" })
-  await step(close("missing", {}), { status: 404, kind: "notFound", reason: "slotGone" })
-  await step(close("missing", { clientIP: "192.168.1.23" }), { status: 404, kind: "notFound", reason: "slotGone" })
+  await step(close("missing", {}), { status: 404, kind: "validation", reason: "slotGone" })
+  await step(close("missing", { clientIP: "192.168.1.23" }), { status: 404, kind: "validation", reason: "slotGone" })
 
   for (const answer of Object.values(await step(close("eu", {}), { status: 200, schema: CloseFlowsView }))) assert.equal(answer.json.lanClosed, 0, "a VPN Client has no LAN listener")
   await step(close("eu", { clientIP: "192.168.1.23" }), { status: 200, schema: CloseFlowsView })
@@ -1412,7 +1412,6 @@ test("a change event arrives over the stream on both, in the same frame form, an
     const data = /data: (\{.*"kind":"slot".*\})\n\n/.exec(frames)[1]
     const event = JSON.parse(data)
     assert.equal(event.slot, "eu")
-    assert.equal(event.resync, false)
     await readUntil(/\n\nevent: keepalive\ndata: \{\}\n\n/)
     stream.abort()
   }
@@ -1763,10 +1762,10 @@ contract("Network routing follows the Exit and route and offers a DNS check for 
   const read = (nonce) => ({ path: `api/slots/home/dns-probe/${nonce}` })
   const issued = (who) => read({ real, fake }[who].json.nonce)
   await step(issued, { status: 200, schema: SmartDNSProbeResult })
-  reason(await step(read("0000000000000000"), { status: 404 }), ["notFound", "noRoute"], "a check it never made")
+  reason(await step(read("0000000000000000"), { status: 404 }), ["validation", "noRoute"], "a check it never made")
   reason(await step({ ...start, body: { name: "x" } }, { status: 400 }), ["validation", "malformed"], "a check takes nothing")
   reason(await step(startOf("eu"), { status: 400 }), NO_DNS, "a VPN Client has no DNS to check")
-  reason(await step(startOf("none"), { status: 404 }), ["notFound", "slotGone"], "no such slot")
+  reason(await step(startOf("none"), { status: 404 }), ["validation", "slotGone"], "no such slot")
 
   /* A switch between any two Exits, for a while or for good. */
   const timed = slot(await edit("d-timed", setExit(server, 3600), 2), "a timed switch to a server")

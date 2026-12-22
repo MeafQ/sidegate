@@ -84,7 +84,6 @@ type ChangeEvent struct {
 	Kind     string                `json:"kind"`
 	Slot     *domain.SlotID        `json:"slot"`
 	Source   *domain.SourceID      `json:"source"`
-	Resync   bool                  `json:"resync"`
 }
 
 // eventFeed fans invalidations out to open pages. It never blocks a commit: a client

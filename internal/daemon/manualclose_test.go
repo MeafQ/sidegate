@@ -30,7 +30,7 @@ func (f *recordingRig) closeRequest(slot, body, csrf, media string, status int, 
 	}
 	if status != 200 {
 		var refusal errorBody
-		if json.Unmarshal(rw.Body.Bytes(), &refusal) != nil || refusal.Reason != reason || status == 404 && refusal.Kind != "notFound" || status == 503 && refusal.Kind != "unavailable" {
+		if json.Unmarshal(rw.Body.Bytes(), &refusal) != nil || refusal.Reason != reason || status == 404 && refusal.Kind != "validation" || status == 503 && refusal.Kind != "unavailable" {
 			f.t.Fatalf("refusal for %s %q: %s", slot, body, data)
 		}
 	}

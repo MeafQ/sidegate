@@ -318,7 +318,7 @@ func (w *web) dnsProbeSlot(r *http.Request) (SlotView, *Answer) {
 			return slot, nil
 		}
 	}
-	return SlotView{}, webRefusal(http.StatusNotFound, string(KindNotFound), RefusedSlotGone, "That slot is gone.")
+	return SlotView{}, webRefusal(http.StatusNotFound, "validation", RefusedSlotGone, "That slot is gone.")
 }
 
 func (w *web) startDNSProbe(r *http.Request, body []byte) (any, *Answer) {
@@ -340,7 +340,7 @@ func (w *web) dnsProbeResult(r *http.Request) (any, *Answer) {
 	}
 	p, ok := w.app.dnsProbes.lookup(slot, r.PathValue("nonce"), time.Now().UTC())
 	if !ok {
-		return nil, webRefusal(http.StatusNotFound, string(KindNotFound), RefusedNoRoute, "That DNS probe is unknown or expired.")
+		return nil, webRefusal(http.StatusNotFound, "validation", RefusedNoRoute, "That DNS probe is unknown or expired.")
 	}
 	return p.result(slot.SmartDNS), nil
 }

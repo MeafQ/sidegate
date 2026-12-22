@@ -281,7 +281,7 @@ describe("the change feed", () => {
   let seen: string[]
   let dispose: () => void
   const flush = () => new Promise((r) => setImmediate(r))
-  const change = { id: "c1", at: "2026-01-01T00:00:00Z", revision: 4, kind: "slot", slot: null, source: null, resync: false }
+  const change = { id: "c1", at: "2026-01-01T00:00:00Z", revision: 4, kind: "slot", slot: null, source: null }
 
   beforeEach(() => {
     mock.timers.enable({ apis: ["setTimeout"] })

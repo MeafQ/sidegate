@@ -1391,7 +1391,7 @@ test("A close with no answer or a refusal says so in the ask and is never sent a
     await page.waitForTimeout(500)
     assert.equal(sent.length, 1, "sent once")
     await page.unroute("**/api/slots/eu/close-flows")
-    await page.route("**/api/slots/eu/close-flows", (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ kind: "notFound", reason: "slotGone", message: "That slot is gone." }) }))
+    await page.route("**/api/slots/eu/close-flows", (route) => route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ kind: "validation", reason: "slotGone", message: "That slot is gone." }) }))
     await confirm(page).click()
     await ask(page).locator("[data-slot=close-refused]").getByText("Connection removed").waitFor()
     assert.equal(await top(), start, "a refusal keeps the same top edge")

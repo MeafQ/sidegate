@@ -145,7 +145,7 @@ func (w *web) closeFlows(req *http.Request, body []byte) (any, *Answer) {
 		return nil, badQuery("UniFi OS traffic has no LAN client.")
 	}
 	if !slices.ContainsFunc(w.app.Snapshot().Slots, func(v SlotView) bool { return v.ID == slot }) {
-		return nil, webRefusal(http.StatusNotFound, string(KindNotFound), RefusedSlotGone, "That slot is gone.")
+		return nil, webRefusal(http.StatusNotFound, "validation", RefusedSlotGone, "That slot is gone.")
 	}
 	worker := w.app.recordings.worker
 	if worker == nil {
