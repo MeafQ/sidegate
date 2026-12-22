@@ -222,6 +222,44 @@ func TestTTLGraceAndQuarantine(t *testing.T) {
 	exhausted(t, p, "old.test")
 }
 
+// The journal holds no order, so a restart finds what ends first wherever its address is: neither an
+// ended quarantine nor a lapsed grace waits for a later one at a lower address.
+func TestARestartFindsWhatEndsFirst(t *testing.T) {
+	now := time.Unix(100, 0)
+	opts := PoolOptions{Now: func() time.Time { return now }}
+	reload := func(t *testing.T, slots ...slot) *Pool {
+		p := testPool(t, len(slots), opts)
+		for i, s := range slots {
+			if err := p.appendRecord(uint32(i), s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		crash(t, p)
+		p = loadPool(t, p.path, len(slots), opts)
+		checkLists(t, p)
+		return p
+	}
+	t.Run("quarantine", func(t *testing.T) {
+		p := reload(t, slot{quarantineUntil: now.Add(DefaultQuarantine)}, slot{quarantineUntil: now.Add(time.Second)})
+		exhausted(t, p, "new.test")
+		now = now.Add(time.Second)
+		if got := allocate(t, p, "new.test"); got != poolAddr(1) {
+			t.Errorf("allocated %s, want the address whose quarantine ended", got)
+		}
+	})
+	t.Run("grace", func(t *testing.T) {
+		p := reload(t, slot{fqdn: "later.test", expiresAt: now.Add(DefaultTTL)}, slot{fqdn: "sooner.test", expiresAt: now})
+		now = now.Add(DefaultGrace)
+		name := "new.test"
+		for preferred(name, 2) != 0 {
+			name = "a" + name
+		}
+		p.Allocate(name, alone(name)) // Which retires the mapping past its grace, for the next name to take.
+		checkPin(t, p, poolAddr(0), "later.test")
+		checkPin(t, p, poolAddr(1), "")
+	})
+}
+
 func TestRenewalSurvivesShorterTTLAfterCrash(t *testing.T) {
 	now := time.Unix(800, 0)
 	opts := PoolOptions{Now: func() time.Time { return now }, Grace: time.Second}

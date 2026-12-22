@@ -6,6 +6,7 @@ import (
 	"hash/fnv"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -137,20 +138,31 @@ func openPool(path string, opts PoolOptions, size int) (*Pool, error) {
 	return p, nil
 }
 
-// arrange puts every slot in its list, as the journal left it.
+// arrange puts every slot in its list, as the journal left it: first the one whose grace or quarantine
+// ends first, since the first that hasn't ended stops a search of the list.
 func (p *Pool) arrange() {
 	now := p.now()
 	for i := range p.lists {
 		p.lists[i] = list{first: none, last: none}
 	}
+	var mapped, retired []int32
 	for i := range p.slots {
-		to := free
-		if s := &p.slots[i]; s.fqdn != "" {
-			to = idle
-		} else if now.Before(s.quarantineUntil) {
-			to = quarantined
+		switch s := &p.slots[i]; {
+		case s.fqdn != "":
+			mapped = append(mapped, int32(i))
+		case now.Before(s.quarantineUntil):
+			retired = append(retired, int32(i))
+		default:
+			p.push(int32(i), free)
 		}
-		p.push(int32(i), to)
+	}
+	slices.SortStableFunc(mapped, func(a, b int32) int { return p.slots[a].graceFrom.Compare(p.slots[b].graceFrom) })
+	slices.SortStableFunc(retired, func(a, b int32) int { return p.slots[a].quarantineUntil.Compare(p.slots[b].quarantineUntil) })
+	for _, i := range mapped {
+		p.push(i, idle)
+	}
+	for _, i := range retired {
+		p.push(i, quarantined)
 	}
 }
 
