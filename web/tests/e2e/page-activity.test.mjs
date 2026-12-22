@@ -241,6 +241,23 @@ test("Network names keep each routing address searchable and test that IP. Unkno
   } finally { await close() }
 })
 
+test("on a phone a row names its server and its rule whole where they fit", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { clock: true, width: 390, height: 844, touch: true })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    daemon.recordHit(SNIFFED)
+    await poll(page)
+    const sniffed = row(page, SNIFFED.destination)
+    for (const [slot, words] of [["exit-server", "Germany"], ["route-match", /^Rule 1 · /]]) {
+      const shown = sniffed.locator(`[data-slot=${slot}] .truncate`).filter({ hasText: words })
+      await shown.waitFor()
+      assert.ok(await shown.evaluate((el) => el.scrollWidth <= el.clientWidth), `${await shown.innerText()} is whole`)
+    }
+  } finally { await close() }
+})
+
 for (const engine of ENGINES) test(`live reordering clears a hover and keeps server and route details on their row until it leaves view in ${engine}`, async () => {
   seedDemo(daemon)
   const { page, close } = await open("traffic", { engine, clock: true, width: WIDE, height: 720 })

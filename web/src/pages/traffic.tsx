@@ -91,7 +91,7 @@ function compare({ by, dir }: SortState, who: TrafficLayout["who"]): (a: Shown, 
 function ExitServer({ server }: { server: ServerView }) {
   return (
     <ServerFact server={server} side="bottom" align="start">
-      <button type="button" data-slot="exit-server" className={cn("-mx-1.5 inline-flex min-h-5 max-w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-foreground", FACT_CELL)}>
+      <button type="button" data-slot="exit-server" className={cn("-mx-1.5 inline-flex min-h-5 max-w-[calc(100%+0.75rem)] min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-foreground", FACT_CELL)}>
         <Flag code={server.country.code} titled={false} />
         <span className="truncate">{server.label}</span>
       </button>
@@ -134,7 +134,7 @@ function RouteMatch({ view, slot, route, item, servers }: { view: View; slot: Sl
         type="button"
         data-slot="route-match"
         aria-label={t("traffic.rulePopover", { rule: label, route: route.name })}
-        className={cn("-mx-1.5 inline-flex min-h-5 max-w-full min-w-0 items-center gap-1 rounded-md px-1.5 text-left text-xs text-muted-foreground hover:text-foreground", FACT_CELL)}
+        className={cn("-mx-1.5 inline-flex min-h-5 max-w-[calc(100%+0.75rem)] min-w-0 items-center gap-1 rounded-md px-1.5 text-left text-xs text-muted-foreground hover:text-foreground", FACT_CELL)}
       >
         <span className="truncate">{label}</span>
         <ChevronDownIcon aria-hidden className="size-3 shrink-0 opacity-70" />
