@@ -21,7 +21,8 @@ const moved = (id, owner, slots, reason, minutesAgo, from = "l-fra", to = "l-ams
 const filter = (page, name = "Filter") => page.getByRole("button", { name, exact: true })
 const chip = (page, name) => filter(page, `Edit ${name} filter`)
 const option = (page, name) => opened(page).getByRole("option").filter({ has: page.getByText(name, { exact: true }) })
-const rows = (page) => page.getByRole("main").locator("ol > li")
+/** The events, and not the two rows drawn in their place while they are read: that list alone has a name. */
+const rows = (page) => page.getByRole("main").locator("ol:not([aria-label]) > li")
 async function tab(page, name, trigger = "Filter") {
   await filter(page, trigger).click()
   const button = opened(page).getByRole("tab", { name, exact: true })
