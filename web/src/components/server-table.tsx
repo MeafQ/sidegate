@@ -10,7 +10,7 @@ import { BoxMark, TickBox } from "@/components/commit"
 import { Drawn, type Drawing, type FacetOption } from "@/components/facet"
 import { FilterHeader, matchesAmong, type FieldKey, type FieldValue, type FilterField } from "@/components/filter-chips"
 import { countryDrawing } from "@/components/flag"
-import { offlineStatusLine, stabilityHeader, StabilityCell } from "@/components/server"
+import { offlineStatusLine, RatingFact, stabilityHeader, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { CarryGroups, EntityMark, USED_BY_MORE_TRIGGER } from "@/components/entity"
 import { placed, type RowPlace } from "@/components/row-window"
@@ -270,13 +270,12 @@ function BoxCell({ server, box: { ticked, waits, control }, tick }: { server: Se
   return <TickBox ticked={ticked} waits={waits} aria-label={t("server.selectLabel", { name: server.label })} data-control={control} onToggle={() => tick(server)} />
 }
 
-/** The dot: a server's rating now, its word for a screen reader and on hover. A dormant one is greyed, and says how old its last result is. */
+/** The dot: a server's rating now, greyed where it is dormant. Its press reaches on toward the flag, and not back over the box. */
 function StatusCell({ server, r }: { server: ServerView; r: Row }) {
-  const { rating, why } = rate(server)
   return (
-    <span role="img" aria-label={RATING_WORDS[rating]} title={[RATING_WORDS[rating], ...why].join(" · ")} className={cn("flex", !server.health.current && "opacity-50 grayscale")}>
-      {draw(STATUS, rating, r, "sr-only", false)}
-    </span>
+    <RatingFact server={server} className="-my-0.5 min-h-6 pointer-coarse:min-h-7 pointer-coarse:after:-right-3">
+      <span className={cn("flex", !server.health.current && "opacity-50 grayscale")}>{draw(STATUS, rate(server).rating, r, "sr-only", false)}</span>
+    </RatingFact>
   )
 }
 

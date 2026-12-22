@@ -5,7 +5,7 @@ import { allowBox } from "./allow-field.mjs"
 import { DEMO_CONSOLES, seedDemo } from "./demo-seed.mjs"
 import { BR0, gatewayRow, library, manualList, routeOf, rule, server, slotView, source } from "./fake-daemon.mjs"
 import {
-  servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
+  servePage, addConnection, addMenu, chooseConnection, connectionKind, auroraWithDown, BASE, board, boxOf, card, cardWords, creates, daemon, dot, draftGroup, ENGINES, fading, freeze, holdWrites, nav,
   newSlot, open, opened, pressOver, readsAnswered, requests, rowOf, saveBar, seedTroubled, shownWords, thaw, tickedOf, tile, toast,
   toneOf, until,
 } from "./page-harness.mjs"
@@ -171,12 +171,11 @@ describe("the four bands of a connection tile", () => {
         assert.deepEqual(await scope("eu").locator("span").allTextContents(), ["Policy Table", "pxa1"])
         await scope("dns").locator("[data-slot=smartdns-warning][data-warning=ipv6Bypass]").waitFor()
         assert.equal(await scope("dns").locator("[data-slot=smartdns-limits]").count(), 0)
-        assert.equal(await scope("socks").getByRole("button").innerText(), ":1080")
-        assert.equal(await scope("socks").locator("[data-slot=listener-network]").innerText(), "Default, IoT")
+        assert.equal(await scope("socks").locator("[data-slot=listener-addresses]").innerText(), ":1080")
+        assert.equal(await scope("socks").locator("[data-slot=tile-networks]").innerText(), "Default, IoT")
         assert.equal(await protocol("nas").innerText(), "UDP")
-        assert.equal(await scope("nas").getByRole("button").evaluate((el) => el.closest("[title]") === null), true, "Copy has no native tooltip")
-        assert.equal(await scope("nas").locator("[data-slot=listener-target]").getAttribute("title"), "Default · br0 · UDP → 192.168.1.20:22")
-        assert.equal(await scope("multi").getByRole("button").innerText(), ":51820")
+        assert.equal(await page.locator("[data-slot=tile-scope]").locator("xpath=descendant-or-self::*[@title]").count(), 0, "no words stand in a native tooltip, out of a finger's reach")
+        assert.equal(await scope("multi").locator("[data-slot=listener-addresses]").innerText(), ":51820")
         assert.equal(await scope("multi").locator("[data-slot=listener-target]").textContent(), "10.0.10.5:51820")
         assert.equal(await protocol("multi").innerText(), "TCP+UDP")
         await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => {} } }))
@@ -197,11 +196,11 @@ describe("the four bands of a connection tile", () => {
             return issues
           })
           assert.deepEqual(problems, [], `${width}px`)
-          const copy = scope("single").getByRole("button")
+          const copy = scope("single").getByRole("button", { name: /^(Copy|Копировать)/ })
           // A tap can scroll the board. Measure movement within the scope itself.
           const neighbours = () => scope("single").evaluate((row) => {
             const frame = row.getBoundingClientRect()
-            return [...row.querySelectorAll("[data-slot=listener-network], [data-slot=listener-protocol]")].map((el) => {
+            return [...row.querySelectorAll("[data-slot=tile-networks], [data-slot=listener-protocol]")].map((el) => {
               const { left, top, width, height } = el.getBoundingClientRect()
               return [left - frame.left, top - frame.top, width, height]
             })
@@ -221,6 +220,35 @@ describe("the four bands of a connection tile", () => {
 })
 
 describe("the board", () => {
+  test("a finger's tap on a tile's scope line says it whole: each network by its address, a forward's mapping, the apps and limits a phone cuts", async () => {
+    seedDemo(daemon)
+    const lan = (id, name, ingress) => slotView(id, 1, { name, exit: { kind: "direct" }, ingress: { interfaces: ["br0"], allow: [], ...ingress } })
+    const allow = Array.from({ length: 12 }, (_, i) => `192.168.1.${20 + i}/32`)
+    daemon.set({ slots: new Map([
+      ["one", lan("one", "One", { kind: "smartDns", allow })],
+      ["two", lan("two", "Two", { kind: "forward", interfaces: ["br0", "br20"], port: 2222, target: "192.168.1.20", targetPort: 22, network: "udp" })],
+      ["three", lan("three", "Three", { kind: "proxy", port: 1080, username: "", udp: false })],
+    ]) })
+    daemon.changeSmartDns("one", { ipv6Blocked: true })
+    const { ingress } = daemon.gateway().row
+    daemon.changeGateway({ ingress: { ...ingress, scope: { protect: true, drive: true, access: true, talk: true, connect: true } } })
+    const { page, close } = await open("", { locale: "ru-RU", width: 320, height: 844, touch: true })
+    try {
+      const at = (id, slot) => page.locator(`[data-tile=${id}] [data-slot=tile-scope] ${slot}`)
+      await at("one", "[data-slot=tile-networks]").waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const said = {}
+      for (const [what, control] of Object.entries({
+        network: at("one", "[data-slot=tile-networks]"), limits: at("one", "[data-slot=smartdns-limits] button"), forward: at("two", "[data-slot=listener-target]"),
+        proxy: at("three", "[data-slot=tile-networks]"), apps: at("gateway", "button"),
+      })) said[what] = await cardWords(control, true)
+      assert.deepEqual(said, {
+        network: "Default · br0\n192.168.1.1", limits: "12 разрешено · IPv6 заблокирован", forward: "Default · br0\n192.168.1.1\nIoT · br20\n192.168.20.1\nUDP → 192.168.1.20:22",
+        proxy: "Default · br0\n192.168.1.1", apps: "Система · Protect, Drive, Access, Talk, Connect",
+      })
+    } finally { await close() }
+  })
+
   test("kind filters include UniFi clients, preserve an unfinished rename and clear when the last matching tile goes", async () => {
     seedDemo(daemon)
     const { page, close } = await open("")
@@ -362,7 +390,7 @@ describe("the board", () => {
       assert.doesNotMatch(colour, /bg-success/)
       assert.equal(await box.getByRole("img", { name: "Unchecked", exact: true }).count(), 0, "the server line has no dot of its own")
       await page.goto(daemon.url + "servers")
-      await rowOf(page, "Amsterdam").getByRole("img", { name: "Unchecked", exact: true }).waitFor()
+      await rowOf(page, "Amsterdam").getByRole("button", { name: "Unchecked · Last checked 2h ago", exact: true }).waitFor()
     } finally {
       await close()
     }

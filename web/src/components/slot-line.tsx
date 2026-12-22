@@ -16,7 +16,7 @@ import type { Read } from "@/components/page"
 import { ActionButton, ACTIVE_ROW, RouteState, useRouteFacts } from "@/components/route-line"
 import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
-import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, type Line } from "@/components/card"
+import { ActionCard, CutFact, Dotted, ExternalLink, Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
 import { Pending, Quiet, ToneNote, Toned } from "@/components/status"
 import { OfflineBadge, TILE_EXIT } from "@/components/tile"
@@ -186,19 +186,9 @@ function routeRows(slot: SlotView, view: View): RouteRow[] {
 const ROUTE_COLUMNS = "@min-[30rem]/menu:grid @min-[30rem]/menu:min-h-9 @min-[30rem]/menu:grid-cols-[1.25rem_minmax(0,1.5fr)_auto_minmax(0,0.9fr)_minmax(5.5rem,max-content)] @min-[30rem]/menu:items-center @min-[30rem]/menu:gap-x-2 @min-[30rem]/menu:px-3 @min-[30rem]/menu:py-2"
 const ROUTE_ARROW = "text-muted-foreground/50 size-3 shrink-0 @min-[30rem]/menu:size-3.5"
 
-/** A rule's match summary in `RouteRows`: opens a `Fact` card when multiple items hide behind `+N` or when a single item's label
- * actually truncates; an untruncated single item stays plain text so hovering never pops up identical words. */
+/** A rule's match summary in `RouteRows`: opens a `Fact` card when multiple items hide behind `+N`, or while a single item's label
+ * is cut. */
 function RuleListName({ name, items, fallback, matched = false }: { name: string; items: readonly string[]; fallback: boolean; matched?: boolean }) {
-  const textRef = useRef<HTMLSpanElement>(null)
-  const [cut, setCut] = useState(false)
-  const single = items.length === 1
-  useLayoutEffect(() => {
-    const el = single ? textRef.current : null
-    if (!el) return
-    const obs = new ResizeObserver(() => setCut(el.scrollWidth > el.clientWidth + 1))
-    obs.observe(el)
-    return () => obs.disconnect()
-  }, [single, name])
   if (items.length > 1) {
     return (
       <span className="flex min-w-0 flex-1">
@@ -208,16 +198,7 @@ function RuleListName({ name, items, fallback, matched = false }: { name: string
       </span>
     )
   }
-  if (single && cut) {
-    return (
-      <span className="flex min-w-0 flex-1">
-        <Fact lines={[{ words: items[0] }]} heard={items[0]} side="bottom" align="start" className={cn("min-h-6 max-w-full min-w-0 flex-row items-center", matched && "font-medium")}>
-          <span ref={textRef} className="truncate">{name}</span>
-        </Fact>
-      </span>
-    )
-  }
-  return <span ref={single ? textRef : undefined} className={cn("min-w-0 flex-1 truncate", fallback && !matched && "text-muted-foreground", matched && "font-medium")}>{name}</span>
+  return <span className="flex min-w-0 flex-1"><CutFact words={name} side="bottom" align="start" className={cn("max-w-full", fallback && !matched && "text-muted-foreground", matched && "font-medium")} /></span>
 }
 
 type RouteDetails = {

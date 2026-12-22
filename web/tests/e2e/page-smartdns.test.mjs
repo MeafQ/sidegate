@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { parseEntry } from "../../shared/route-entry.ts"
 import { BR0, server, slotView, source } from "./fake-daemon.mjs"
-import { chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, pressOver, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
+import { cardWords, chooseConnection, connectionKind, creates, daemon, addConnection, ENGINES, open, opened, pressOver, requests, saveButton, servePage, tile, toast, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -240,8 +240,8 @@ describe("Network routing", () => {
 
       const made = tile(page, "Guests")
       await page.getByRole("button", { name: "Networks 1", exact: true }).waitFor()
-      assert.equal(await words(made.locator("[data-slot=smartdns-bridge]")), "IoT · br10")
-      assert.equal(await made.locator("[data-slot=smartdns-bridge]").getAttribute("title"), "IoT · br10 · 10.0.10.1")
+      const networks = made.locator("[data-slot=tile-networks]")
+      assert.deepEqual([await words(networks), await cardWords(networks)], ["IoT · br10", "IoT · br10\n10.0.10.1"])
       assert.equal(await words(made.locator("[data-slot=smartdns-limits]")), "1 allowed")
       assert.equal(await made.locator("[data-slot=smartdns-warning]").count(), 0)
       /* A scoped connection leaves every bridge available. */
@@ -531,7 +531,7 @@ describe("Network routing", () => {
       await choose(page, dialog, /IoT/)
       assert.equal(await dialog.locator("[id$='allow-note']").count(), 0, "IoT has no IPv6 to get past it")
       await save.click()
-      await until(async () => (await words(card.locator("[data-slot=smartdns-bridge]"))) === "IoT · br10", "moved")
+      await until(async () => (await words(card.locator("[data-slot=tile-networks]"))) === "IoT · br10", "moved")
       assert.equal(await card.locator("[data-slot=smartdns-warning]").count(), 0)
       assert.equal(await card.getAttribute("data-warns"), null)
     } finally { await close() }
@@ -957,8 +957,8 @@ describe("Network routing", () => {
       slotView("bare", 1, { name: "Bare proxy", exit: DIRECT, ingress: { kind: "proxy", interfaces: ["br20"], port: 1080, allow: [], username: "", udp: true } })] })
     const { page, close } = await open("")
     try {
-      assert.equal(await words(tile(page, "Laptop proxy").locator("[data-slot=listener-network]")), "IoT · br10")
-      assert.equal(await tile(page, "Bare proxy").locator("[data-slot=listener-network]").count(), 0, "UniFi names it nothing")
+      assert.equal(await words(tile(page, "Laptop proxy").locator("[data-slot=tile-networks]")), "IoT · br10")
+      assert.equal(await tile(page, "Bare proxy").locator("[data-slot=tile-networks]").count(), 0, "UniFi names it nothing")
       await chooseConnection(page, "Port forward")
       await page.getByRole("dialog").getByRole("combobox", { name: "Networks" }).click()
       assert.deepEqual((await page.getByRole("option").allInnerTexts()).map((x) => x.replace(/\s+/g, " ").trim()), ["Default · br0 192.168.1.0/24", "IoT · br10 10.0.10.0/24", "br20 10.0.20.0/24"])
@@ -1072,8 +1072,8 @@ describe("Network routing", () => {
       await dialog.waitFor({ state: "hidden" })
       const body = JSON.parse(creates()[0].body)
       assert.deepEqual([creates()[0].status, body], [200, { name: "Network 1", exit: DIRECT, ingress: { kind: "smartDns", interfaces: ["br0", "br10"], allow: ["10.0.10.0/25", "192.168.1.7/32"] } }])
-      const bridge = tile(page, "Network 1").locator("[data-slot=smartdns-bridge]")
-      assert.deepEqual([await words(bridge), await bridge.getAttribute("title")], ["Default, IoT", "Default · br0, IoT · br10"])
+      const networks = tile(page, "Network 1").locator("[data-slot=tile-networks]")
+      assert.deepEqual([await words(networks), await cardWords(networks)], ["Default, IoT", "Default · br0\n192.168.1.1\nIoT · br10\n10.0.10.1"])
       assert.equal(await words(tile(page, "Network 1").locator("[data-slot=smartdns-limits]")), "2 allowed")
     } finally { await close() }
   })

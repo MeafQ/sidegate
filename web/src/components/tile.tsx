@@ -6,14 +6,15 @@
  * Worst-case fit: the header truncates the name and the grid takes as many 17rem columns as fit. */
 import type { ReactNode, Ref } from "react"
 import { BanIcon, CircleHelpIcon, GlobeIcon, PauseIcon, UnplugIcon } from "lucide-react"
-import { Tip } from "@/components/card"
+import { Fact, Tip, type Line } from "@/components/card"
 import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
 import { NameEdit, type NameEditHandle } from "@/components/name-edit"
+import { FACT_CELL } from "@/components/route-line"
 import type { useSlotWrite } from "@/components/slot-write"
 import { DotMark } from "@/components/status"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type ServerView, type SlotView, type View } from "@/lib/schema"
-import { isNameTaken, slotDot, type ConnectionKind } from "@/lib/slots"
+import { MAX_NAME_LENGTH, type HostInterface, type ServerView, type SlotView, type View } from "@/lib/schema"
+import { isNameTaken, networksLabel, slotDot, type ConnectionKind, type Listener, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Negative vertical margin keeps its
@@ -44,6 +45,8 @@ export const TILE_CARD = "gap-0 p-0"
  * matches a healthy four-band body (`157px` / `177px` total), so single-message tiles stay aligned even alone in a row. */
 export const TILE_BODY = "flex flex-1 flex-col gap-2 px-3 py-2.5 min-h-[7.5rem] pointer-coarse:gap-3.5 pointer-coarse:min-h-[8.5rem]"
 export const TILE_SCOPE = "text-muted-foreground flex min-h-7 min-w-0 items-center gap-2"
+/** A fact on the scope line, on the same ground past its words as the address's Copy beside it. */
+export const TILE_FACT = cn("tap -mx-1 flex min-h-7 min-w-0 items-center rounded-md px-1 text-left hover:text-foreground", FACT_CELL)
 /** Keep the Exit and status together at the foot of the tile. */
 export const TILE_EXIT = "mt-auto flex flex-col gap-2 pointer-coarse:gap-3.5"
 /** A stored slot's card: a container its lines lay out on, brought into view and focused by `showTile`. */
@@ -84,6 +87,23 @@ export function TileName({ slot, view, write, ref }: { slot: SlotView; view: Vie
   return (
     <NameEdit ref={ref} as="span" maxLength={MAX_NAME_LENGTH} shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
       refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
+  )
+}
+
+/** A connection's networks as a card's rows, each whole with the gateway's addresses there. */
+export const networkLines = (slot: Listener | SmartDns, host: readonly HostInterface[]): Line[] =>
+  slot.ingress.interfaces.map((bridge) => {
+    const name = networksLabel(host, [bridge])
+    const addresses = (slot.smartDns?.bridges ?? slot.endpoints)?.find((row) => row.bridge === bridge)?.addresses
+    return addresses ? { name, words: addresses.join(", ") || t("listener.noAddress") } : { words: name }
+  })
+
+/** A connection's networks on its scope line, cut to their room, their card naming each. */
+export function TileNetworks({ slot, host, align }: { slot: Listener | SmartDns; host: readonly HostInterface[]; align: "start" | "end" }) {
+  return (
+    <Fact asChild lines={networkLines(slot, host)} align={align}>
+      <button type="button" data-slot="tile-networks" className={TILE_FACT}><span className="truncate">{networksLabel(host, slot.ingress.interfaces)}</span></button>
+    </Fact>
   )
 }
 

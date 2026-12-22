@@ -4,22 +4,22 @@
  * Variant predicate: red while the host can't run it, its settings and Exit held, and while it intercepts nowhere, whatever its Exit says; amber while one of its networks fails or something gets
  * past it; else its Exit's dot speaks. Only its gravest trouble stands here, and an amber one opens the settings, which say every one
  * in full.
- * Worst-case fit: every line cuts inside a 17rem tile, its whole words its title. */
+ * Worst-case fit: every line cuts inside a 17rem tile, its whole words in its card. */
 import { Settings2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { LinkWords, TextLink, Tip } from "@/components/card"
+import { CutFact, LinkWords, TextLink, Tip } from "@/components/card"
 import { Em, rich } from "@/components/manifest"
 import type { Read } from "@/components/page"
 import { DotMark, FaultIcon, TONE_TEXT } from "@/components/status"
 import { IngressState, RoutedState, saysDown, SlotExit } from "@/components/slot-line"
 import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName, TileNetworks } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { t, tp } from "@/lib/i18n"
 import type { ServerView, View } from "@/lib/schema"
-import { applyingIngress, exposureWords, isExposure, isInert, isUnrun, networksLabel, networksTitle, outageOf, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
+import { applyingIngress, exposureWords, isExposure, isInert, isUnrun, networksLabel, outageOf, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: SmartDns; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onSettings: () => void }) {
@@ -34,8 +34,6 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const warn = !failed && state.tone === "warn"
   const down = state.tone === "bad" || partly > 0 || outageOf(slot) !== null
   const settings = t("listener.settingsOf", { name: slot.name })
-  const networks = networksLabel(host, ingress.interfaces)
-  const place = ingress.interfaces.length > 1 ? networksTitle(host, ingress.interfaces) : [networks, ...dns.bridges.flatMap((row) => row.addresses)].join(" · ")
   const limits = [
     ingress.allow.length > 0 ? tp("smartDns.allowed", ingress.allow.length) : null,
     /* With no IPv6 DNS redirected, all it takes is IPv4. While it can't run, it takes nothing. */
@@ -57,12 +55,12 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
           <Tip lines={[{ words: settings }]}>
             <Button size="icon" variant="ghost" data-slot="smartdns-settings" aria-label={settings} disabled={unsupported} aria-disabled={write.out !== null || undefined} className={TILE_ICON} onClick={open}><Settings2Icon /></Button>
           </Tip>
-          <DeleteSlot slot={slot} out={write.out} held={false} description={rich("smartDns.deleteDesc", { bridge: <Em>{networks}</Em> })} />
+          <DeleteSlot slot={slot} out={write.out} held={false} description={rich("smartDns.deleteDesc", { bridge: <Em>{networksLabel(host, ingress.interfaces)}</Em> })} />
         </span>
       </TileHeader>
       <div className={TILE_BODY}>
         <div data-slot="tile-scope" className={TILE_SCOPE}>
-          <span data-slot="smartdns-bridge" className="truncate" title={place}>{networks}</span>
+          <TileNetworks slot={slot} host={host} align="start" />
           {warning ? (
             <Tip lines={[{ words }]}>
               <TextLink data-slot="smartdns-warning" data-warning={warning} className={cn(TONE_TEXT.warn, "ml-auto max-w-3/5 gap-1.5")} onClick={open}
@@ -70,7 +68,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
                 <FaultIcon tone="warn" /><LinkWords className="truncate">{words}</LinkWords>
               </TextLink>
             </Tip>
-          ) : limits !== "" && <span data-slot="smartdns-limits" className="ml-auto truncate" title={limits}>{limits}</span>}
+          ) : limits !== "" && <span data-slot="smartdns-limits" className="ml-auto flex min-w-0"><CutFact words={limits} align="end" /></span>}
         </div>
         <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)}>
           <IngressState slot={slot} out={write.out} fault={state.tone === "bad" ? fault : null} waiting={waiting} onSettings={unsupported ? undefined : open}>

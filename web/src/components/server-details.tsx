@@ -3,7 +3,7 @@ import { GaugeIcon } from "lucide-react"
 import { BusyButton } from "@/components/commit"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
-import { StabilityCell } from "@/components/server"
+import { RatingFact, StabilityCell } from "@/components/server"
 import { ServerStats, useServerWeek, type ServerWeek } from "@/components/server-stats"
 import { CarryGroups, UseLink } from "@/components/entity"
 import { ageLine, Quiet, RatingMark, Toned } from "@/components/status"
@@ -116,10 +116,9 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
   const week = read.state === "loading" ? last ?? read : read
   const retry = { retry: () => setOpening((n) => n + 1), retrying: read.state === "loading" }
   const old = pingAge(h, now)
-  const rated = rate(server)
-  const offline = rated.rating === "bad"
+  const offline = rate(server).rating === "bad"
   const status = headerStatus(server)
-  const dotLabel = status === null ? [RATING_WORDS[rated.rating], ...rated.why].join(" · ") : undefined
+  const dot = <RatingMark rating={headerRating(server)} />
   return (
     /* It opens at once. The week's block waits in its own frame, so the read that lands doesn't resize it. */
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
@@ -136,7 +135,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
       >
         <DialogHeader className="gap-1.5">
           <div className="flex flex-wrap items-center gap-2 pr-6">
-            <RatingMark rating={headerRating(server)} label={dotLabel} />
+            {status === null ? <RatingFact server={server} className={FACT_IN_ROW}>{dot}</RatingFact> : dot}
             <DialogTitle className="min-w-0 break-words">{server.label}</DialogTitle>
             {status && (
               <>

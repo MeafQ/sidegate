@@ -18,7 +18,7 @@ import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import type { Read } from "@/components/page"
 import { useConnectingGrace, useRouteFacts } from "@/components/route-line"
-import { ExternalLink, Fact, Tip } from "@/components/card"
+import { CutFact, ExternalLink, Fact, Tip } from "@/components/card"
 import { DialogMedia, Manifest, ManifestRow } from "@/components/manifest"
 import { DotMark, Quiet, ToneNote, Toned } from "@/components/status"
 import { GatewaySettings, OsFix, TurnOffGateway } from "@/components/gateway"
@@ -212,7 +212,7 @@ export function GatewayTile({ gateway, view, servers, list }: { gateway: Gateway
       </TileHeader>
       <div className={TILE_BODY}>
         <div data-slot="tile-scope" className={TILE_SCOPE}>
-          <span className="truncate" title={scope}>{scope}</span>
+          <CutFact words={scope} align="start" />
         </div>
         <SlotExit slot={gateway} write={write} view={view} servers={servers} list={list} exclude={isBlock} quietTrouble={open || saysDown(gateway, view)}>
           {words !== null ? <Toned tone="warn" className="min-w-0 truncate">{words}</Toned>

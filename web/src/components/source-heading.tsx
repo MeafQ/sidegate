@@ -6,7 +6,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
-import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
+import { ActionCard, CutFact, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip, type Line } from "@/components/card"
 import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import { EntityMark } from "@/components/entity"
@@ -448,15 +448,6 @@ function Actions({ source, remote, openSettings, onDelete, deleteWaits }: {
 /** An unread provider announcement: inline notice strip under the heading with an explicit Mark read action. A line cut short
  * (past 2 lines wide, 3 narrow) opens its full text in a Fact card on hover/tap/focus. */
 function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boolean; onMarkRead: () => void }) {
-  const [cut, setCut] = useState(false)
-  const measured = useRef<ResizeObserver>(null)
-  const measure = (el: HTMLSpanElement | null) => {
-    measured.current?.disconnect()
-    if (!el) return
-    measured.current = new ResizeObserver(() => setCut(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1))
-    measured.current.observe(el)
-  }
-  const line = <span ref={measure} className="text-foreground line-clamp-2 min-w-0 whitespace-pre-line break-words @max-row/main:line-clamp-3">{text}</span>
   /* Its words keep 10rem beside Mark read, else Mark read goes under them. */
   return (
     <div data-slot="announcement" className="bg-muted/40 mt-1 flex items-center justify-between gap-3 rounded-lg border px-3 py-2 @max-row/main:flex-wrap">
@@ -464,7 +455,7 @@ function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boole
         <span aria-hidden className="flex h-[1.625em] shrink-0 items-center">
           <MegaphoneIcon className="text-muted-foreground size-3.5" />
         </span>
-        {cut ? <Fact lines={[{ words: text }]} heard={text} className="min-h-0 min-w-0 max-w-full flex-1 py-0">{line}</Fact> : <p className="min-w-0 flex-1">{line}</p>}
+        <CutFact words={text} clamp="line-clamp-2 whitespace-pre-line break-words @max-row/main:line-clamp-3" className="min-h-0 flex-1" />
       </div>
       <BusyButton size="sm" variant="outline" busy={busy} icon={<CheckIcon />} className="ml-auto shrink-0" onClick={onMarkRead}>{t("source.markRead")}</BusyButton>
     </div>

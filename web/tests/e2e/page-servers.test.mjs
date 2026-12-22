@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { acme, groupView, library, routeOf, rule as routeRule, ruleView, server, slotView } from "./fake-daemon.mjs"
 import {
-  servePage, auroraWithDown, BASE, browser, card, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
+  servePage, auroraWithDown, BASE, browser, card, cardWords, daemon, manyServers, nav, open, openFilter, readoutOf, requests, rowOf,
   rowsOf, shownWords, showOthers, tableOf, toast, toneOf, until, weekButton, weekPlace,
 } from "./page-harness.mjs"
 
@@ -692,10 +692,10 @@ describe("the Servers table", () => {
     const { page, close } = await open("servers")
     try {
       const row = rowOf(page, "Amsterdam")
-      const mark = row.getByRole("img", { name: "Unchecked" })
+      const mark = row.getByRole("button", { name: "Unchecked · Last checked 12d ago", exact: true })
       await mark.waitFor()
-      assert.equal(await mark.getAttribute("title"), "Unchecked · Last checked 12d ago")
-      assert.match(await mark.getAttribute("class"), /grayscale/)
+      assert.equal(await mark.locator(".grayscale").count(), 1)
+      assert.equal(await cardWords(mark), "Unchecked\nLast checked 12d ago")
       const old = row.getByRole("button", { name: "15 / 21 ms, measured 12d ago", exact: true })
       assert.match(await old.getAttribute("class"), /text-muted-foreground/)
       await old.focus()
@@ -704,6 +704,11 @@ describe("the Servers table", () => {
       const fresh = rowOf(page, "Frankfurt").locator("td span[title='9 / 13 ms']")
       assert.equal(await fresh.count(), 1, "a current ping has no age")
       assert.doesNotMatch(await fresh.getAttribute("class") ?? "", /text-muted-foreground/)
+      assert.equal(await rowOf(page, "Frankfurt").getByRole("img", { name: "Online", exact: true }).count(), 1, "a current server's dot has no more to say than its word")
+      await row.getByRole("button", { name: "Amsterdam", exact: true }).click()
+      const details = page.getByRole("dialog", { name: "Amsterdam" })
+      assert.equal(await cardWords(details.getByRole("button", { name: "Unchecked · Last checked 12d ago", exact: true })), "Unchecked\nLast checked 12d ago", "its own details' dot too")
+      assert.ok(await details.isVisible(), "and Esc closed the card alone")
     } finally {
       await close()
     }
@@ -810,7 +815,7 @@ describe("the Servers table", () => {
     daemon.set({ catalogue: [server("l-ams", "Amsterdam", "NL", 15), { ...fra, health: { ...fra.health, current: false, checkedAt: H(3) } }, server("l-par", "Paris", "FR", 19)] })
     const { page, close } = await open("groups/all-aurora")
     try {
-      await rowOf(page, "Frankfurt").getByRole("img", { name: "Unchecked", exact: true }).waitFor()
+      await rowOf(page, "Frankfurt").getByRole("button", { name: "Unchecked · Last checked 3h ago", exact: true }).waitFor()
       await page.locator("[data-slot=group-heading]").getByRole("img", { name: "First choice: Unchecked · Last checked 3h ago", exact: true }).waitFor()
     } finally {
       await close()

@@ -1,7 +1,7 @@
 /* Facts and their cards: what a word, a mark or a control says past itself, and the words that move the page.
  *
- * Slots: `Fact` [words | mark | box] opening a card of lines; `Tip` a card on a control with its own action; `OptionFact` a fact in
- * a list's option; `ActionCard` a click/tap trigger whose card holds lines and an optional fix; `Dotted` the words of a click
+ * Slots: `Fact` [words | mark | box] opening a card of lines; `CutFact` words that open a card only while they are cut; `Tip` a card
+ * on a control with its own action; `OptionFact` a fact in a list's option; `ActionCard` a click/tap trigger whose card holds lines and an optional fix; `Dotted` the words of a click
  * card's trigger, as a count whose card says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words that
  * move the page, their underline `LinkWords`; `ExternalLink` a link out of the app, [words · ↗] or a mark alone.
  * Variant predicate: how a card opens (`Opens`: fact, button, option); `cue`, how a fact is drawn at rest; `level`, a card
@@ -351,6 +351,24 @@ export function Fact({ lines, className, label, heard, side, align, level, held,
       {open && <OpenCard trigger={trigger} onOpenChange={onOpenChange} lines={resolveLines(lines)} side={side} align={align} level={level} {...contentProps} />}
     </>
   )
+}
+
+/** Words in a line that may cut them: plain while they fit, and while they are cut a fact whose card holds them whole, so no card
+ * repeats what is in sight. `clamp` is how they are cut. */
+export function CutFact({ words, clamp = "truncate", side, align, className }: { words: string; clamp?: string; side?: Side; align?: Align; className?: string }) {
+  const [cut, setCut] = useState(false)
+  const watch = useRef<ResizeObserver>(null)
+  /* Measured as it is drawn too, since new words may take the same box. */
+  const measure = (el: HTMLElement | null) => {
+    watch.current?.disconnect()
+    if (!el) return
+    watch.current = new ResizeObserver(() => setCut(el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1))
+    watch.current.observe(el)
+  }
+  const text = <span ref={measure} className={cn("min-w-0", clamp)}>{words}</span>
+  return cut
+    ? <Fact lines={[{ words }]} heard={words} side={side} align={align} className={cn("min-h-6 min-w-0 flex-row items-center py-0", className)}>{text}</Fact>
+    : <span className={cn("flex min-w-0 items-center", className)}>{text}</span>
 }
 
 /** A card on a control that has its own action: a button's longer name, or what its action will do. Opens on hover or keyboard

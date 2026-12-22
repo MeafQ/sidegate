@@ -1,4 +1,4 @@
-import type { ReactElement } from "react"
+import type { ReactElement, ReactNode } from "react"
 import { Fact, type Align, type Line, type Side } from "@/components/card"
 import { Flag } from "@/components/flag"
 import { Unread, failureOf, type Read } from "@/components/page"
@@ -55,6 +55,16 @@ export function RatingDot({ server }: { server: ServerView }) {
       <RatingMark rating={rating} />
     </span>
   )
+}
+
+/** A server's rating by its dot, `children`: its word heard and on hover, and where the dot is dormant a card that adds how old its
+ * last result is. */
+export function RatingFact({ server, className, children }: { server: ServerView; className?: string; children: ReactNode }) {
+  const { rating, why } = rate(server)
+  const word = RATING_WORDS[rating]
+  if (why.length === 0) return <span role="img" aria-label={word} title={word} className="flex">{children}</span>
+  const words = [word, ...why]
+  return <Fact lines={words.map((line) => ({ words: line }))} heard={words.join(" · ")} cue="box" align="start" className={cn("-mx-1 w-fit justify-center px-1", className)}>{children}</Fact>
 }
 
 const BAR_HEIGHT = ["h-[3px]", "h-1.5", "h-[9px]", "h-3"] as const

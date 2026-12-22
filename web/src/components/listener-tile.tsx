@@ -10,7 +10,7 @@ import { ArrowRightIcon, ChevronDownIcon, Settings2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Tip } from "@/components/card"
+import { Fact, Tip } from "@/components/card"
 import { CopyAddress } from "@/components/copy-button"
 import { ListenerEndpoints } from "@/components/listener-endpoints"
 import { Em, rich } from "@/components/manifest"
@@ -19,11 +19,11 @@ import { DotMark, FaultIcon, TONE_TEXT } from "@/components/status"
 import { IngressState, RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
 import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FACT, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName, TileNetworks, networkLines } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import type { HostInterface, ServerView, View } from "@/lib/schema"
-import { applyingIngress, bridgeName, endpointAt, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, planFault, planFaultWords, toneDot, type Listener } from "@/lib/slots"
+import { applyingIngress, bridgeName, endpointAt, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksTitle, outageOf, planFault, planFaultWords, toneDot, type Listener } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Let the arrow move first, then use the spare padding and tighten the digits before dropping a type size.
@@ -74,7 +74,7 @@ function ListenerAddresses({ slot, host, className }: { slot: Listener; host: re
   )
 }
 
-/** A proxy names the networks beside its port. A forward uses that space for its destination,
+/** A proxy names the networks beside its port. A forward uses that space for its destination, whose card names them,
  * letting a long host yield to the port and protocol after the IPv4 pair has tried every fit. */
 function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostInterface[] }) {
   const { ingress } = slot
@@ -85,9 +85,8 @@ function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostIn
   const forward = ingress.kind === "forward"
   const targetIP = forward && ipv4Network(ingress.target) !== null
   const note = listenerProtocolNote(ingress)
-  const place = networksTitle(host, ingress.interfaces)
   const named = bridgeName(host, ingress.interfaces[0]) !== ingress.interfaces[0]
-  const network = !forward && (address === null || named) ? networksLabel(host, ingress.interfaces) : null
+  const networks = !forward && (address === null || named)
   const row = useAddressFit(endpoint, forward ? endpointAt(ingress.target, ingress.targetPort) : null, note)
   const numbers = forward
     ? "group-data-[fit~=xs]/pair:text-xs group-data-[fit~=2xs]/pair:text-2xs group-data-[fit~=tight]/pair:tracking-tight group-data-[fit~=tighter]/pair:tracking-tighter"
@@ -96,10 +95,11 @@ function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostIn
     <div ref={row} data-slot="tile-scope" className={cn(TILE_SCOPE, "gap-1.5",
       forward ? [
         "grid justify-items-start @max-[15rem]/tile:justify-items-center @min-[15rem]/tile:grid-flow-col @min-[15rem]/tile:auto-cols-max @min-[15rem]/tile:grid-cols-[minmax(max-content,1fr)_auto_1fr]",
-        "group/pair data-[fit]:-mx-1 data-[fit]:gap-x-0.5 @max-[17rem]/tile:data-[fit]:-mx-1.5",
+        /* The destination's ground ends 0.25rem past its words, in the row's own padding, so the row measures no wider for it. */
+        "group/pair -mr-1 pr-1 data-[fit]:-mr-2 data-[fit]:-ml-1 data-[fit]:gap-x-0.5 @max-[17rem]/tile:data-[fit]:-mr-2.5 @max-[17rem]/tile:data-[fit]:-ml-1.5",
       ] : "@max-[15rem]/tile:flex-wrap")}>
       {several ? <ListenerAddresses slot={slot} host={host} className={numbers} />
-        : address === null ? <span className="text-foreground font-medium">{endpoint}</span> : (
+        : address === null ? <span className="text-foreground grow font-medium">{endpoint}</span> : (
           <CopyAddress key={endpoint} text={endpoint} className={forward ? undefined : "min-w-28 grow"}>
             <span className={numbers}>{address}<wbr /><span className="text-foreground font-medium whitespace-nowrap">:{ingress.port}</span></span>
           </CopyAddress>
@@ -107,16 +107,18 @@ function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostIn
       {forward && <>
         <ArrowRightIcon data-slot="listener-arrow" aria-hidden className="size-3.5 @max-[17rem]/tile:size-3 @max-[15rem]/tile:rotate-90" />
         {/* Reserve a five-digit port and the start of a hostname even beside a long listening address. */}
-        <span data-slot="listener-target" aria-hidden className={cn("flex w-full min-w-0 items-center justify-end @max-[15rem]/tile:justify-center", numbers,
-          targetIP ? "@min-[15rem]/tile:min-w-max group-data-[fit~=truncate]/pair:min-w-0" : "@min-[15rem]/tile:min-w-[9ch]")} title={`${place} · ${listenerWords(ingress)}`}>
-          <span className="truncate">{ingress.target}</span>
-          <span className="text-foreground shrink-0 font-medium whitespace-nowrap">:{ingress.targetPort}</span>
-        </span>
+        <Fact asChild align="end" lines={[...networkLines(slot, host), { words: listenerWords(ingress) }]} heard={`${networksTitle(host, ingress.interfaces)} · ${listenerWords(ingress)}`}>
+          <button type="button" data-slot="listener-target" className={cn(TILE_FACT, "justify-end justify-self-stretch @max-[15rem]/tile:justify-center", numbers,
+            targetIP ? "@min-[15rem]/tile:min-w-max group-data-[fit~=truncate]/pair:min-w-0" : "@min-[15rem]/tile:min-w-[calc(9ch+0.5rem)]")}>
+            <span className="truncate">{ingress.target}</span>
+            <span className="text-foreground shrink-0 font-medium whitespace-nowrap">:{ingress.targetPort}</span>
+          </button>
+        </Fact>
       </>}
-      {network !== null && <span data-slot="listener-network" className={cn("truncate", !several && "ml-auto")} title={place}>{network}</span>}
-      {network !== null && note !== null && <span aria-hidden>·</span>}
+      {networks && <TileNetworks slot={slot} host={host} align="end" />}
+      {networks && note !== null && <span aria-hidden>·</span>}
       {note !== null && <span data-slot="listener-protocol" aria-hidden className={cn("shrink-0 whitespace-nowrap", forward && "text-2xs")}>{note}</span>}
-      <span className="sr-only">{forward && `${place} · `}{listenerWords(ingress)}</span>
+      {!forward && <span className="sr-only">{listenerWords(ingress)}</span>}
     </div>
   )
 }

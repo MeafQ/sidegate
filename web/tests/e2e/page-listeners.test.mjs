@@ -3,7 +3,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { BR0, gatewayRow, slotView } from "./fake-daemon.mjs"
-import { BASE, addConnection, board, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
+import { BASE, addConnection, board, cardWords, chooseConnection, connectionKind, daemon, manyServers, newSlot, open as openPage, opened, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
 import { addAllow, allowBox, chips, pasteAllow } from "./allow-field.mjs"
 
 servePage()
@@ -167,11 +167,11 @@ describe("LAN listeners", () => {
         const listen = row.getByRole("button", { name: "Copy " + full })
         await listen.waitFor()
         await page.evaluate(() => document.fonts.ready)
-        assert.equal(await row.getByRole("button").count(), 1)
         assert.equal(await listen.innerText(), full)
         assert.equal(await listen.locator("[data-slot=dotted]").count(), 0, "copying an address doesn't open a details card")
         const target = row.locator("[data-slot=listener-target]")
         assert.equal(await target.textContent(), "192.168.1.20:22")
+        assert.equal(await row.getByRole("button").count(), 2, "the whole address is one button, and its destination the other")
         const arrow = row.locator("[data-slot=listener-arrow]")
         const [box, tip, left, right] = await Promise.all([nas, arrow, listen, target].map((el) => el.boundingBox()))
         assert.ok(Math.abs(box.x + box.width / 2 - tip.x - tip.width / 2) < 0.6)
@@ -194,7 +194,7 @@ describe("LAN listeners", () => {
       const { page, close } = await openPage("", { engine, width: 320, height: 850, touch: true })
       try {
         const nas = tile(page, "NAS SSH")
-        const listen = nas.locator("[data-slot=listener-endpoint] button")
+        const listen = nas.getByRole("button", { name: /^Copy/ })
         const target = nas.locator("[data-slot=listener-target]")
         const arrow = nas.locator("[data-slot=listener-arrow]")
         await listen.waitFor()
@@ -214,7 +214,7 @@ describe("LAN listeners", () => {
             // Let the browser deliver the row's resize before reading its type and position.
             await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
             const [box, left, tip, right] = await Promise.all([nas, listen, arrow, target].map((el) => el.boundingBox()))
-            assert.ok(box.x <= left.x && left.x + left.width <= tip.x + 2 && tip.x + tip.width <= right.x && right.x + right.width <= box.x + box.width + 0.5)
+            assert.ok(box.x <= left.x && left.x + left.width <= tip.x + 2 && tip.x + tip.width <= right.x + 2 && right.x + right.width <= box.x + box.width + 0.5)
             assert.ok(await shows(target.locator(":scope > :first-child"), await nas.elementHandle()), "the complete IPv4 target fits")
             if (port === 65535) {
               const sizes = await Promise.all([listen.getByText(address + ":" + port, { exact: true }), target, nas].map(
@@ -247,7 +247,7 @@ describe("LAN listeners", () => {
         await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => {} } }))
         for (const kind of ["proxy", "forward"]) {
           const row = page.locator(`[data-ingress=${kind}] [data-slot=listener-endpoint]`)
-          const button = row.getByRole("button")
+          const button = row.getByRole("button", { name: /^Копировать/ })
           await button.waitFor()
           await page.evaluate(() => document.fonts.ready)
           const area = await button.boundingBox()
@@ -970,12 +970,12 @@ describe("a listener on several networks", () => {
     try {
       await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text) => { window.copied = text } } }))
       const proxy = tile(page, "Laptop proxy")
-      const network = proxy.locator("[data-slot=listener-network]")
-      assert.equal(await words(network), "Default, IoT")
-      assert.equal(await network.getAttribute("title"), "Default · br0, IoT · br20")
+      const networks = proxy.locator("[data-slot=tile-networks]")
+      assert.deepEqual([await words(networks), await cardWords(networks)], ["Default, IoT", "Default · br0\n192.168.1.1\nIoT · br20\n192.168.20.1"])
       assert.equal(await proxy.getByRole("button", { name: /^Copy/ }).count(), 0, "no one address stands for them all")
-      assert.match(await tile(page, "NAS SSH").locator("[data-slot=listener-target]").getAttribute("title"), /^Default · br0, IoT · br20, Guest · br30 · /)
-      assert.equal(await tile(page, "NAS SSH").locator("[data-slot=listener-target]").textContent(), "192.168.1.20:22")
+      const target = tile(page, "NAS SSH").locator("[data-slot=listener-target]")
+      assert.equal(await target.textContent(), "192.168.1.20:22")
+      assert.match(await cardWords(target), /^Default · br0\n192\.168\.1\.1\nIoT · br20\n192\.168\.20\.1\nGuest · br30\n.*\nTCP → 192\.168\.1\.20:22$/)
 
       const addresses = proxy.locator("[data-slot=listener-addresses]")
       assert.equal(await words(addresses), ":1080")
@@ -1168,12 +1168,12 @@ describe("a listener's protocol at a glance", () => {
         await until(async () => await destination.textContent() === target + ":44444", "the new destination")
         await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
         const [listen, arrow, port, protocol] = await Promise.all([
-          row.getByRole("button"), row.locator("[data-slot=listener-arrow]"), destination.locator(":scope > :last-child"), row.locator("[data-slot=listener-protocol]"),
+          row.getByRole("button", { name: /^Copy/ }), row.locator("[data-slot=listener-arrow]"), destination.locator(":scope > :last-child"), row.locator("[data-slot=listener-protocol]"),
         ].map((el) => el.boundingBox()))
         assert.equal((await row.boundingBox()).height, 28)
         assert.ok(listen.x + listen.width <= arrow.x + 2 && arrow.x + arrow.width <= port.x)
         assert.ok(port.x + port.width <= protocol.x && protocol.x + protocol.width <= 304 - 16)
-        assert.ok((await destination.getAttribute("title")).includes(target + ":44444"))
+        assert.ok((await cardWords(destination)).endsWith(target + ":44444"), "its card holds the whole of it")
       }
     } finally { await close() }
   })
@@ -1209,7 +1209,7 @@ describe("a listener's protocol at a glance", () => {
       await page.evaluate(() => { document.documentElement.style.fontSize = "150%" })
       const forward = card(page, "nas")
       const [listen, arrow, dest] = await Promise.all([
-        forward.locator("[data-slot=listener-endpoint] button").boundingBox(),
+        forward.getByRole("button", { name: /^Копировать/ }).boundingBox(),
         forward.locator("[data-slot=listener-arrow]").boundingBox(),
         forward.locator("[data-slot=listener-target]").boundingBox(),
       ])
