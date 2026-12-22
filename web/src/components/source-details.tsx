@@ -341,7 +341,7 @@ function SourceSettings({ source, onClose }: { source: SourceView; onClose: () =
         {impact !== null && <ReplacementImpact id={`${f}-impact`} usedBy={impact.usedBy} view={view.data} />}
         {state === "unheard" && <NoAnswerRetry id={`${f}-no-answer`} status={form.failedWith} onRetry={form.retry} />}
         <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
-          {pasted && <FieldDescription id={`${f}-text-about`} className="mr-auto text-xs">{t("source.pastedDescription")}</FieldDescription>}
+          {pasted && <FieldDescription id={`${f}-text-about`} className="min-w-0 flex-[1_1_10rem] text-xs">{t("source.pastedDescription")}</FieldDescription>}
           <DraftActions closes submit={impact === null} busy={state === "sending"} spinning={form.way === "save"} canSave={canSave} discardLabel={t("commit.cancel")} saveLabel={impact !== null ? t("source.replaceAnyway") : undefined} onSave={save} />
         </div>
       </div>

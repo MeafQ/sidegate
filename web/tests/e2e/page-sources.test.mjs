@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { groupView, homeLibrary, server } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, nav, open, pressOver, readsAnswered,
+  servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, linesOf, nav, open, pressOver, readsAnswered,
   refreshButton, requests, rowOf, seedTroubled, shownWords, staleDeleteAsksAgain, toast, until,
 } from "./page-harness.mjs"
 
@@ -1160,6 +1160,20 @@ describe("a source's page", () => {
       await servers.fill("trojan://pw@b.example:443#Borealis")
       assert.equal(await servers.getAttribute("aria-invalid"), null, "an edit clears it")
       assert.equal(await sourceSave(page).isEnabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. what a pasted source's Servers hold is said beside Cancel and Save, wrapping before they drop", async () => {
+    seedTroubled()
+    const { page, close } = await open("sources/pasted", { width: 390 })
+    try {
+      await page.getByRole("button", { name: "Settings for Pasted" }).click()
+      const dialog = settingsDialog(page)
+      await dialog.getByRole("textbox", { name: "Servers" }).waitFor()
+      const parts = { note: dialog.getByText("Links or JSON for all servers in this source."), Cancel: dialog.getByRole("button", { name: "Cancel", exact: true }), Save: sourceSave(page) }
+      assert.deepEqual(await linesOf(parts), ["note · Cancel · Save"])
     } finally {
       await close()
     }

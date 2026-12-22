@@ -551,7 +551,7 @@ function Lists({ view }: { view: View }) {
       <div className="flex min-w-0 flex-col gap-4">
         <Toolbar>
           <SearchField ref={searchControl} value={search} onValueChange={typeSearch} label={t("lists.searchLabel")} placeholder={t("lists.searchPlaceholder")}
-            className="max-w-xl min-w-0 flex-1 basis-60" icon={pending ? <Spinner aria-label={t("server.testing")} className="size-3.5" /> : undefined} />
+            className="max-w-xl min-w-0 flex-1 basis-32" icon={pending ? <Spinner aria-label={t("server.testing")} className="size-3.5" /> : undefined} />
           <Button className="shrink-0 @row/main:ml-auto" onClick={add}>
             <PlusIcon />{t("commit.add")}
           </Button>

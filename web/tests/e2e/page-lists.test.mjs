@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, library, manualList, routeOf, rule } from "./fake-daemon.mjs"
-import { servePage, daemon, open, pressOver, requests, shownWords, until } from "./page-harness.mjs"
+import { servePage, daemon, linesOf, open, pressOver, requests, shownWords, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -39,7 +39,7 @@ const verdictOver = (page) => page.evaluate(() => {
 })
 
 describe("Rulesets", () => {
-  test("search matches the Route editor on desktop and still shares or wraps the row with Add on phones", async () => {
+  test("search matches the Route editor on desktop and shares the row with Add on phones", async () => {
     seed()
     const { page, close } = await open("rulesets", { width: 1440 })
     try {
@@ -51,16 +51,13 @@ describe("Rulesets", () => {
       assert.equal(wide.width, 576)
       assert.equal(add.y, wide.y)
       assert.ok(Math.abs(add.x + add.width - line.x - line.width) <= 1, "Add stays at the right edge")
-      await page.setViewportSize({ width: 390, height: 844 })
-      const phone = await field.boundingBox()
-      const beside = await addButton(page).boundingBox()
-      assert.equal(beside.y, phone.y)
-      assert.ok(phone.width < wide.width && phone.x + phone.width < beside.x)
-      await page.setViewportSize({ width: 320, height: 568 })
-      const narrow = await field.boundingBox()
-      assert.equal(narrow.width, (await bar.boundingBox()).width)
-      assert.ok((await addButton(page).boundingBox()).y >= narrow.y + narrow.height)
-      assert.ok(await noSideScroll(page))
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 844 })
+        assert.deepEqual(await linesOf({ Search: field, Add: addButton(page) }), ["Search · Add"], `${width} px`)
+        const [phone, beside, row] = [await field.boundingBox(), await addButton(page).boundingBox(), await bar.boundingBox()]
+        assert.ok(Math.abs(phone.width + 8 + beside.width - row.width) <= 1, `${width} px: Search fills what Add leaves`)
+        assert.ok(await noSideScroll(page))
+      }
       await page.setViewportSize({ width: 1440, height: 900 })
       await page.goto(daemon.url + "routes/home")
       const route = page.locator("[data-slot=input-group]").filter({ has: page.getByRole("textbox", { name: "Search rules or domain/IP" }) })
