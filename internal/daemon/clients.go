@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -70,9 +71,9 @@ func startSyncer(b *Bootstrap, accepted uint64) unifi.Syncer {
 // no pass has answered since the start, a key whose last pass or save worked, or a key UniFi refused or
 // didn't answer. Only the controller updates it. The recorder and client picker borrow the current client.
 type unifiKey struct {
-	mu       sync.Mutex      // Protects syncer across key changes and concurrent reads.
+	mu       sync.Mutex      // Protects syncer, leased and end, which change together.
 	syncer   unifi.Syncer    // Nil: no key.
-	leased   context.Context // The passes' use of syncer, nil until one is asked for.
+	leased   context.Context // Every use of syncer, nil until one is asked for.
 	end      context.CancelFunc
 	trouble  UniFiTrouble // Empty once a pass, or the try before a save, worked.
 	answered time.Time    // When UniFi last answered the key: zero since the start until it does.
@@ -84,52 +85,89 @@ func (k *unifiKey) current() unifi.Syncer {
 	return k.syncer
 }
 
+// lease is the key in use and the context everything asked with it runs under, which ends the moment the
+// key changes.
+func (k *unifiKey) lease() (unifi.Syncer, context.Context) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.leased == nil {
+		k.leased, k.end = context.WithCancel(context.Background())
+	}
+	return k.syncer, k.leased
+}
+
+// within is a key's lease, cut short by the end of ctx too.
+func within(lease, ctx context.Context) (context.Context, func()) {
+	both, end := context.WithCancel(lease)
+	stop := context.AfterFunc(ctx, end)
+	return both, func() { stop(); end() }
+}
+
+var (
+	errNoUniFiKey = errors.New("no UniFi Network API key")
+	errKeyChanged = errors.New("UniFi key changed")
+)
+
+// borrow reads with the key in use. An answer that comes once the key has changed is the old key's, so it
+// is dropped.
+func borrow[T any](ctx context.Context, k *unifiKey, read func(context.Context, unifi.Syncer) (T, error)) (T, error) {
+	var none T
+	syncer, lease := k.lease()
+	if syncer == nil {
+		return none, errNoUniFiKey
+	}
+	both, end := within(lease, ctx)
+	defer end()
+	out, err := read(both, syncer)
+	switch {
+	case lease.Err() != nil && k.current() == nil:
+		return none, errNoUniFiKey
+	case lease.Err() != nil:
+		return none, errKeyChanged
+	case err != nil:
+		return none, cmp.Or(ctx.Err(), err)
+	}
+	return out, nil
+}
+
 type clientNameReader interface {
 	ClientNames(context.Context) (map[netip.Addr]string, error)
 }
 
 func (k *unifiKey) clientNames(ctx context.Context) (map[netip.Addr]string, error) {
-	reader, ok := k.current().(clientNameReader)
-	if !ok {
+	names, err := borrow(ctx, k, func(ctx context.Context, syncer unifi.Syncer) (map[netip.Addr]string, error) {
+		if reader, ok := syncer.(clientNameReader); ok {
+			return reader.ClientNames(ctx)
+		}
+		return nil, nil
+	})
+	if errors.Is(err, errNoUniFiKey) {
 		return nil, nil
 	}
-	return reader.ClientNames(ctx)
+	return names, err
 }
-
-var errNoUniFiKey = errors.New("no UniFi Network API key")
 
 type clientReader interface {
 	Clients(context.Context) ([]unifi.ClientInfo, error)
 }
 
 func (k *unifiKey) clients(ctx context.Context) ([]unifi.ClientInfo, error) {
-	syncer := k.current()
-	if syncer == nil {
-		return nil, errNoUniFiKey
-	}
-	reader, ok := syncer.(clientReader)
-	if !ok {
+	return borrow(ctx, k, func(ctx context.Context, syncer unifi.Syncer) ([]unifi.ClientInfo, error) {
+		if reader, ok := syncer.(clientReader); ok {
+			return reader.Clients(ctx)
+		}
 		return nil, errors.ErrUnsupported
-	}
-	return reader.Clients(ctx)
-}
-
-// lease is the context every pass with the key runs under, which ends the moment the key changes.
-func (k *unifiKey) lease() context.Context {
-	if k.leased == nil {
-		k.leased, k.end = context.WithCancel(context.Background())
-	}
-	return k.leased
+	})
 }
 
 // saved is a key the page's handler just found UniFi answer, or nil and no time for a removed one.
 func (k *unifiKey) saved(syncer unifi.Syncer, at time.Time) {
+	k.mu.Lock()
+	k.syncer = syncer
 	if k.leased != nil {
 		k.end()
 		k.leased = nil
 	}
-	k.mu.Lock()
-	k.syncer = syncer
 	k.mu.Unlock()
 	k.trouble, k.answered = "", at
 }
@@ -195,7 +233,7 @@ func (c *controller) refreshClients(ctx context.Context, key unifi.Syncer) error
 			return pass.err
 		}
 		if c.key.current() != key {
-			return errors.New("UniFi key changed")
+			return errKeyChanged
 		}
 		select {
 		case <-ctx.Done():
@@ -300,9 +338,8 @@ func runClients(ctx context.Context, goals <-chan clientGoal, refresh <-chan str
 
 // pass is one reconciliation of the goal, cut short by the end of its key or of ctx.
 func (g clientGoal) pass(ctx context.Context, started time.Time) clientReport {
-	key, end := context.WithCancel(g.key)
+	key, end := within(g.key, ctx)
 	defer end()
-	defer context.AfterFunc(ctx, end)()
 	report, err := g.syncer.Reconcile(key, g.wants, g.gone)
 	return clientReport{Started: started, From: g.syncer, Report: report, Err: err}
 }
@@ -412,7 +449,8 @@ func takeKey(waiting, path string) error {
 // host slot has none. A client of a slot state.db knows has none is to go. One it doesn't know of may be a
 // lost state.db's, for a restored one to take back.
 func (c *controller) sendWants() {
-	goal := clientGoal{syncer: c.key.syncer, key: c.key.lease()}
+	var goal clientGoal
+	goal.syncer, goal.key = c.key.lease()
 	for _, id := range slices.Sorted(mapKeys(c.state.slots)) {
 		switch row := c.state.slots[id]; {
 		case id == hostSlotID:

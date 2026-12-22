@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"sidegate/internal/domain"
 	gateway "sidegate/internal/runtime"
 	"sidegate/internal/smartdns"
+	"sidegate/internal/unifi"
 )
 
 const (
@@ -1050,6 +1052,112 @@ func TestRecordingUsesCurrentUniFiClient(t *testing.T) {
 	check("First")
 	key.saved(&namedSyncer{name: "Replacement"}, time.Now())
 	check("Replacement")
+}
+
+// borrowedSyncer answers a read the way its test says to, once the test has seen it asked.
+type borrowedSyncer struct {
+	*recordingSyncer
+	asked  chan context.Context
+	answer func(context.Context) error
+}
+
+func (s *borrowedSyncer) ClientNames(ctx context.Context) (map[netip.Addr]string, error) {
+	s.asked <- ctx
+	return map[netip.Addr]string{netip.MustParseAddr("192.168.1.10"): "Kept"}, s.answer(ctx)
+}
+
+func (s *borrowedSyncer) Clients(ctx context.Context) ([]unifi.ClientInfo, error) {
+	s.asked <- ctx
+	return []unifi.ClientInfo{{Name: "Kept"}}, s.answer(ctx)
+}
+
+// The page's picker and the recorder ask with the controller's key, so its end is theirs at once, and what
+// UniFi still answers it with is nobody's.
+func TestABorrowedKeyEndsWithTheKey(t *testing.T) {
+	for name, next := range map[string]unifi.Syncer{"removed": nil, "replaced": &recordingSyncer{}} {
+		for _, late := range []bool{false, true} { // late is UniFi's answer coming all the same.
+			t.Run(fmt.Sprintf("%s, late %t", name, late), func(t *testing.T) {
+				var key unifiKey
+				let := make(chan struct{})
+				syncer := &borrowedSyncer{asked: make(chan context.Context, 2), answer: func(ctx context.Context) error {
+					if late {
+						<-let
+						return nil
+					}
+					<-ctx.Done()
+					return ctx.Err()
+				}}
+				key.saved(syncer, time.Now())
+				_, pass := key.lease()
+				var reads sync.WaitGroup
+				reads.Go(func() {
+					want := errKeyChanged
+					if next == nil {
+						want = errNoUniFiKey
+					}
+					if got, err := key.clients(t.Context()); len(got) != 0 || !errors.Is(err, want) {
+						t.Errorf("the picker read %v, error %v, want %v", got, err, want)
+					}
+				})
+				reads.Go(func() {
+					if got, err := key.clientNames(t.Context()); len(got) != 0 || (err == nil) != (next == nil) {
+						t.Errorf("the recorder read %v, error %v", got, err)
+					}
+				})
+				borrowed := []context.Context{<-syncer.asked, <-syncer.asked}
+				key.saved(next, time.Now())
+				for _, ctx := range append(borrowed, pass) {
+					if ctx.Err() == nil {
+						t.Error("a request with the old key goes on")
+					}
+				}
+				close(let)
+				reads.Wait()
+				if syncer, lease := key.lease(); syncer != next || lease.Err() != nil {
+					t.Errorf("the next lease is of %v, ended %v", syncer, lease.Err())
+				}
+			})
+		}
+	}
+	var key unifiKey
+	syncer := &borrowedSyncer{asked: make(chan context.Context, 1), answer: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}
+	key.saved(syncer, time.Now())
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	if _, err := key.clients(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a read past its own deadline: %v", err)
+	}
+	if _, lease := key.lease(); lease.Err() != nil {
+		t.Error("a caller's end ended the key's lease")
+	}
+}
+
+// Every borrower and every pass gets a key with its own lease, however the key changes under them.
+func TestALeaseIsOfTheKeyItComesWith(t *testing.T) {
+	var key unifiKey
+	var uses sync.WaitGroup
+	done := make(chan struct{})
+	for range 4 {
+		uses.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+				}
+				syncer, lease := key.lease()
+				if again, next := key.lease(); (again == syncer) != (next == lease) {
+					t.Errorf("same key %t, same lease %t", again == syncer, next == lease)
+					return
+				}
+			}
+		})
+	}
+	for i := range 500 {
+		key.saved(&namedSyncer{name: fmt.Sprint(i)}, time.Now())
+	}
+	close(done)
+	uses.Wait()
 }
 
 func TestSmartDNSRecording(t *testing.T) {
