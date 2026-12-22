@@ -444,7 +444,7 @@ export type DiagnosticCode = z.infer<typeof DiagnosticCode>
 export const FailureCode = z.enum([
   "invalid_location", "address_blocked", "too_many_redirects", "redirect_refused", "timeout", "network", "too_large", "bad_encoding",
   "unexpected_304", "malformed", "unknown_format", "too_many_entries", "no_usable_entries",
-  "missing_tag", "budget_exceeded", "deeplink_not_supported", "format_changed",
+  "missing_tag", "budget_exceeded", "deeplink_not_supported", "format_changed", "storage_fault",
 ])
 export type FailureCode = z.infer<typeof FailureCode>
 export const HttpFailure = z.templateLiteral(["http_", z.int()])

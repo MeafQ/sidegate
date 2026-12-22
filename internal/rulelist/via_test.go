@@ -24,7 +24,7 @@ func viaProfiles(t *testing.T) (*Fetcher, *profileServer, func() []string) {
 	testBundles(ps)
 	var mu sync.Mutex
 	var dialed []string
-	f := NewFetcher(func() []fetch.Exit {
+	f := NewFetcher(t.TempDir(), func() []fetch.Exit {
 		return []fetch.Exit{{Dial: func(ctx context.Context, _, address string) (net.Conn, error) {
 			mu.Lock()
 			dialed = append(dialed, address)
@@ -90,7 +90,7 @@ func TestAHungReadWithADeadExitKeepsATimeout(t *testing.T) {
 	ps.mu.Lock()
 	ps.serve["/hung"] = func(w http.ResponseWriter, r *http.Request) { <-release }
 	ps.mu.Unlock()
-	f := NewFetcher(func() []fetch.Exit {
+	f := NewFetcher(t.TempDir(), func() []fetch.Exit {
 		return []fetch.Exit{{Dial: func(context.Context, string, string) (net.Conn, error) {
 			return nil, &net.OpError{Op: "dial", Net: "unix", Err: syscall.ENOENT}
 		}}}
@@ -160,7 +160,7 @@ func TestACutGeodatBundleFallsBackOnlyWhenTheWireCutIt(t *testing.T) {
 	}
 	ps.mu.Unlock()
 
-	f := NewFetcher(func() []fetch.Exit {
+	f := NewFetcher(t.TempDir(), func() []fetch.Exit {
 		return []fetch.Exit{{Dial: func(ctx context.Context, _, address string) (net.Conn, error) {
 			mu.Lock()
 			dialed = append(dialed, address)

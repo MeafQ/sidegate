@@ -179,7 +179,7 @@ func Open(ctx context.Context, b Bootstrap) (*App, error) {
 	diag := netdiag.New(log.Printf)
 	a := &App{
 		Queries: &Queries{state: d.queries, metrics: d.reader}, bootstrap: b, lock: lock, standby: fault != nil, commands: make(chan envelope), writer: d.writer,
-		diag: diag, fetcher: fetcher, lists: rulelist.NewFetcher(exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
+		diag: diag, fetcher: fetcher, lists: rulelist.NewFetcher(b.DataDir, exits.exits), exits: exits, manual: make(chan manualProbe), proof: loadProof(b.DataDir), release: lifecycle.RunningRelease(b.DataDir),
 		loop:   newSignalLoop(d.writer, targetsOf(b.BaselineTargets), gateway.CoreLogPath(b.RunDir)),
 		dropIn: gatewayHostDropIn(), hostNudge: make(chan struct{}, 1),
 	}

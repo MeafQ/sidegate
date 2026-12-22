@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"time"
 
@@ -105,17 +107,39 @@ type ProfileRead struct {
 
 // Fetcher is safe for a fixed pool of workers. It holds no state of any source. Its heavy gate lets
 // one decoding of a bundle, a compiled rule-set or a large list run at a time, whoever asked for it, so
-// the gateway's memory holds one at most.
+// the gateway's memory holds one at most. A bundle and a compiled rule-set are downloaded to dir before
+// they wait for it, so a slow host keeps no other read waiting.
 type Fetcher struct {
 	client *fetch.Client
 	now    func() time.Time
+	dir    string
 	heavy  chan struct{}
 }
 
-// NewFetcher is a Fetcher whose reads the direct WAN gets no answer to fall back through exits, nil for
-// none.
-func NewFetcher(exits fetch.Exits) *Fetcher {
-	return &Fetcher{client: fetch.NewClient(fetch.DefaultRedirects, responseTimeout, exits), now: time.Now, heavy: make(chan struct{}, 1)}
+// NewFetcher is a Fetcher that downloads to dir, whose reads the direct WAN gets no answer to fall back
+// through exits, nil for none.
+func NewFetcher(dir string, exits fetch.Exits) *Fetcher {
+	return &Fetcher{client: fetch.NewClient(fetch.DefaultRedirects, responseTimeout, exits), now: time.Now, dir: dir, heavy: make(chan struct{}, 1)}
+}
+
+// spool downloads the rest of a body to a file and gives it back from its start. The file has no name
+// left, so its close, or the daemon's end, frees it.
+func (f *Fetcher) spool(body io.Reader) (*os.File, error) {
+	file, err := os.CreateTemp(f.dir, ".download-*")
+	if err != nil {
+		return nil, err
+	}
+	if err = os.Remove(file.Name()); err == nil {
+		_, err = io.Copy(file, body)
+	}
+	if err == nil {
+		_, err = file.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
 }
 
 // decoding waits for the heavy gate, and gives back what lets it go.
@@ -232,6 +256,11 @@ func (f *Fetcher) read(ctx context.Context, client *http.Client, req SourceReque
 // that takes no entry, or takes too many fails alone, and the rest take theirs; a bundle cut short or
 // framed wrong anywhere fails them all.
 func (f *Fetcher) readBundle(ctx context.Context, body io.Reader, tags []string) (domain.BundleKind, []TagInfo, map[string]ListRead, error) {
+	file, err := f.spool(body)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	defer file.Close()
 	done, err := f.decoding(ctx)
 	if err != nil {
 		return "", nil, nil, err
@@ -243,7 +272,7 @@ func (f *Fetcher) readBundle(ctx context.Context, body io.Reader, tags []string)
 		picks[tag], collectors[tag] = []string{tag}, newCollector(ctx).sharing(shared)
 	}
 	counts := map[string]*TagInfo{}
-	format, lacked, broken, err := collectGeoDat(ctx, body, picks, collectors, counts)
+	format, lacked, broken, err := collectGeoDat(ctx, file, picks, collectors, counts)
 	switch {
 	case err != nil:
 		return "", nil, nil, err
@@ -312,10 +341,15 @@ func (f *Fetcher) inspect(ctx context.Context, client *http.Client, location dom
 		return Inspection{}, code
 	}
 	if isBundle {
+		file, err := f.spool(body)
+		if err != nil {
+			return Inspection{}, readFailure(err)
+		}
+		defer file.Close()
 		var bundle Bundle
-		_, err := f.heavily(ctx, func() (Parsed, error) {
+		_, err = f.heavily(ctx, func() (Parsed, error) {
 			var err error
-			bundle, err = InspectGeoDat(ctx, body)
+			bundle, err = InspectGeoDat(ctx, file)
 			return Parsed{}, err
 		})
 		switch {
@@ -389,12 +423,18 @@ func open(resp *http.Response, limits bodyLimits) (*bufio.Reader, bool, fetch.Fa
 
 // single reads a body that is no bundle whole, within MaxRemoteBytes: one list, or a routing profile,
 // its JSON or a deeplink that embeds it, whose buckets are read of it later. A compiled rule-set, known
-// by its first bytes, is read and decoded through the heavy gate, so one waiting for it holds none of its
-// body. Any other body past MaxProfileBytes, which no profile is, is parsed through the gate once read.
+// by its first bytes, is downloaded and then read and decoded through the heavy gate, so one waiting for
+// it holds none of its body in memory. Any other body past MaxProfileBytes, which no profile is, is
+// parsed through the gate once read.
 func (f *Fetcher) single(ctx context.Context, body *bufio.Reader) (Parsed, *Profile, error) {
 	head, _ := body.Peek(len(zstdMagic))
 	if compiledHead(head) {
-		p, err := f.heavily(ctx, func() (Parsed, error) { return readList(ctx, body) })
+		file, err := f.spool(io.LimitReader(body, MaxRemoteBytes+1))
+		if err != nil {
+			return Parsed{}, nil, err
+		}
+		defer file.Close()
+		p, err := f.heavily(ctx, func() (Parsed, error) { return readList(ctx, file) })
 		return p, nil, err
 	}
 	raw, err := readAll(body)
@@ -479,6 +519,8 @@ const (
 	FailFormatChanged fetch.FailureCode = "format_changed"
 	// A Happ or INCY deeplink, whose lists are pinned, where a routing profile's URL belongs.
 	FailDeeplinkNotSupported fetch.FailureCode = "deeplink_not_supported"
+	// A download the gateway's disk didn't take.
+	FailStorage fetch.FailureCode = "storage_fault"
 )
 
 // SliceFailure is why a stored slice stayed frozen on its last snapshot, beside fetch codes a tag
@@ -488,8 +530,8 @@ type SliceFailure string
 // A profile's cell its profile no longer holds, kept frozen while a rule refers to it.
 const FailMissingUpstream SliceFailure = "missing_upstream"
 
-// readFailure is the code for a body that wasn't read into a list: one the list's reader refused, or
-// the stream's own failure.
+// readFailure is the code for a body that wasn't read into a list: one the list's reader refused, one the
+// disk didn't take, or the stream's own failure.
 func readFailure(err error) fetch.FailureCode {
 	if code, ok := errors.AsType[codeError](err); ok {
 		return fetch.FailureCode(code)
@@ -500,6 +542,8 @@ func readFailure(err error) fetch.FailureCode {
 		errors.Is(err, ErrDeeplinkNotSupported), errors.Is(err, ErrNestedNotBundle), errors.Is(err, ErrTooManyNested),
 		errors.Is(err, ErrAmbiguousJSON), errors.Is(err, ErrSharedBundleURL), errors.Is(err, ErrMalformedProfile), errors.Is(err, ErrOverBudget):
 		return parseFailure(err)
+	case errors.As(err, new(*fs.PathError)):
+		return FailStorage
 	}
 	return fetch.BodyFailure(err)
 }

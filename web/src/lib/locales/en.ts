@@ -111,6 +111,7 @@ export const en = {
   "failure.budget_exceeded": "Too big for the gateway",
   "failure.deeplink_not_supported": "Deeplink, not a profile URL",
   "failure.format_changed": "Format changed",
+  "failure.storage_fault": "Gateway storage not writable",
 
   // Slice failures
   "sliceFailure.removed": "Removed",

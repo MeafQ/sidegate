@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,7 +31,7 @@ func served(t *testing.T, h http.HandlerFunc) (*Fetcher, *httptest.Server) {
 	t.Helper()
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
-	f := NewFetcher(nil)
+	f := NewFetcher(t.TempDir(), nil)
 	f.now = func() time.Time { return t0 }
 	f.client.Direct().Transport = srv.Client().Transport
 	return f, srv
@@ -176,7 +178,7 @@ func TestRetryAfterIsAFloorNoScheduleShortens(t *testing.T) {
 func TestTheClientReachesOnlyPublicHTTPS(t *testing.T) {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a loopback server was asked") }))
 	defer srv.Close()
-	f := NewFetcher(nil)
+	f := NewFetcher(t.TempDir(), nil)
 	for location, want := range map[string]fetch.FailureCode{
 		srv.URL:                          fetch.FailAddressBlocked,
 		"https://192.168.1.1/list":       fetch.FailAddressBlocked,
@@ -431,12 +433,12 @@ func (c *counting) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// A compiled rule-set waits for the heavy gate before its body is read, so one waiting holds none of
-// it. A text list never waits.
-func TestACompiledRuleSetWaitsForTheGateBeforeItsBody(t *testing.T) {
-	f := NewFetcher(nil)
+// A compiled rule-set is downloaded, no further than a list may be, before it waits for the heavy gate,
+// and leaves no file. A text list never waits.
+func TestACompiledRuleSetIsDownloadedBeforeItWaitsForTheGate(t *testing.T) {
+	f := NewFetcher(t.TempDir(), nil)
 	for name, prefix := range map[string]string{"srs": "SRS\x03", "mrs": zstdMagic} {
-		body := &counting{r: io.MultiReader(strings.NewReader(prefix), zeros(MaxRemoteBytes-int64(len(prefix))))}
+		body := &counting{r: io.MultiReader(strings.NewReader(prefix), zeros(2*MaxRemoteBytes))}
 		r := bufio.NewReaderSize(body, headBytes)
 		r.Peek(headBytes)     // As open does.
 		f.heavy <- struct{}{} // Another decoding holds the gate.
@@ -445,24 +447,82 @@ func TestACompiledRuleSetWaitsForTheGateBeforeItsBody(t *testing.T) {
 			_, _, err := f.single(context.Background(), r)
 			done <- err
 		}()
+		for deadline := time.Now().Add(5 * time.Second); body.read.Load() <= MaxRemoteBytes && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
 		select {
 		case err := <-done:
 			t.Fatalf("%s: decoded beside another: %v", name, err)
 		case <-time.After(100 * time.Millisecond):
 		}
-		if got := body.read.Load(); got > headBytes {
+		if got := body.read.Load(); got <= MaxRemoteBytes || got > MaxRemoteBytes+headBytes {
 			t.Errorf("%s: read %d bytes while waiting for the gate", name, got)
 		}
 		<-f.heavy
-		<-done
-		if got := body.read.Load(); got != MaxRemoteBytes {
-			t.Errorf("%s: read %d bytes once through the gate", name, got)
+		if err := <-done; !errors.Is(err, ErrTooLarge) {
+			t.Errorf("%s: once through the gate: %v", name, err)
 		}
+	}
+	if left, err := os.ReadDir(f.dir); err != nil || len(left) != 0 {
+		t.Errorf("left %v, %v", left, err)
 	}
 	f.heavy <- struct{}{}
 	defer func() { <-f.heavy }()
 	if got, _, err := f.single(context.Background(), bufio.NewReader(strings.NewReader("example.com\n"))); err != nil || len(got.Domains) != 1 {
 		t.Errorf("a text list beside a decoding: %+v, %v", got, err)
+	}
+}
+
+// A host that stalls partway through a bundle keeps no other read waiting, a bundle's or a rule-set's.
+func TestASlowDownloadHoldsNoDecodingBack(t *testing.T) {
+	stalled, release := make(chan struct{}), make(chan struct{})
+	var many []site
+	for i := range 100 {
+		many = append(many, site{geoRootDomain, fmt.Sprintf("host%02d.example", i)})
+	}
+	body := slices.Concat(geoSite("many", many...), sites())
+	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/slow":
+			w.Write(body[:len(body)/2])
+			w.(http.Flusher).Flush()
+			close(stalled)
+			<-release
+			w.Write(body[len(body)/2:])
+		case "/srs":
+			io.WriteString(w, srsFile(3, srsDefault(false, func(b *bytes.Buffer) { b.WriteByte(srsDomain); srsTrie(b, "\nremote.example") })))
+		default:
+			w.Write(body)
+		}
+	})
+	slow := make(chan SourceRead, 1)
+	go func() { slow <- readBundle(f, srv.URL+"/slow", "xbox") }()
+	<-stalled
+	time.Sleep(50 * time.Millisecond) // For the reader to take in what came, and any gate it takes first.
+	if got := readBundle(f, srv.URL+"/quick", "xbox"); got.Outcome != fetch.Updated {
+		t.Errorf("a bundle beside a slow one: %+v", got.Next)
+	}
+	if got := readSingle(f, srv.URL+"/srs", domain.FeedFetch{}); got.Outcome != fetch.Updated {
+		t.Errorf("a rule-set beside a slow bundle: %+v", got.Next)
+	}
+	if _, code := f.Inspect(context.Background(), domain.NewSecret(srv.URL+"/quick")); code != "" {
+		t.Errorf("an inspection beside a slow bundle: %s", code)
+	}
+	close(release)
+	if got := <-slow; got.Outcome != fetch.Updated {
+		t.Errorf("the slow one: %+v", got.Next)
+	}
+}
+
+// A download the disk doesn't take is the gateway's failure, not the host's, so no exit is asked for it.
+func TestADownloadTheDiskRefusesIsTheGatewaysFailure(t *testing.T) {
+	f, srv := served(t, func(w http.ResponseWriter, r *http.Request) { w.Write(sites()) })
+	f.dir = filepath.Join(f.dir, "gone")
+	if got := readBundle(f, srv.URL, "xbox"); got.Next.Failure != string(FailStorage) || fetch.Unanswered(FailStorage) {
+		t.Errorf("%+v", got.Next)
+	}
+	if _, code := f.Inspect(context.Background(), domain.NewSecret(srv.URL)); code != FailStorage {
+		t.Errorf("inspect: %s", code)
 	}
 }
 

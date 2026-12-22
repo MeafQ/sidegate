@@ -369,7 +369,7 @@ func guardedFetcher(t *testing.T) (*Fetcher, *profileServer) {
 	t.Helper()
 	f, ps := newProfileServer(t)
 	host, test := ps.srv.Listener.Addr().String(), f.client.Direct().Transport
-	f.client.Direct().Transport = NewFetcher(nil).client.Direct().Transport
+	f.client.Direct().Transport = NewFetcher(t.TempDir(), nil).client.Direct().Transport
 	guarded := f.client.Direct().Transport
 	f.client.Direct().Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == host {
@@ -580,7 +580,7 @@ func oversizedProfile() string {
 func TestAKnownProfileIsReadNoFurtherThanItsCap(t *testing.T) {
 	text := oversizedProfile()
 	var bodies []*countingBody
-	f := NewFetcher(nil)
+	f := NewFetcher(t.TempDir(), nil)
 	f.now = func() time.Time { return t0 }
 	f.client.Direct().Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		body := &countingBody{r: strings.NewReader(text)}
@@ -622,9 +622,9 @@ func TestAnOversizedProfileIsRefusedBeforeItsBucketsAreDecoded(t *testing.T) {
 	}
 }
 
-// One profile's resolution holds the heavy gate from its first bundle's read through its buckets'
-// finishing, so another's bundle is never read between its geosite.dat and its geoip.dat.
-func TestAProfileHoldsTheHeavyGateThroughEveryBundle(t *testing.T) {
+// A profile downloads each of its bundles before it takes the heavy gate, so one whose second host is
+// slow keeps no other waiting.
+func TestAProfileDownloadsEveryBundleBeforeItWaitsForTheGate(t *testing.T) {
 	f, ps := newProfileServer(t)
 	testBundles(ps)
 	ps.set("/geosite2.dat", ps.paths["/geosite.dat"])
@@ -639,20 +639,8 @@ func TestAProfileHoldsTheHeavyGateThroughEveryBundle(t *testing.T) {
 		w.Write(ip)
 	}
 	resolve := func(path string, into chan<- SourceRead) { into <- ps.read(f, path) }
-	first, second := make(chan SourceRead, 1), make(chan SourceRead, 1)
-	go resolve("/one", first)
-	<-asked // The first has decoded geosite.dat and waits on geoip.dat.
-	go resolve("/two", second)
-	deadline := time.Now().Add(5 * time.Second)
-	for ps.count("/two") == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if n := ps.count("/geosite2.dat"); n != 0 {
-		t.Errorf("the second profile read a bundle while the first held collected entries: %v", ps.asked)
-	}
-	close(release)
-	for name, ch := range map[string]chan SourceRead{"first": first, "second": second} {
+	finished := func(name string, ch <-chan SourceRead) {
+		t.Helper()
 		select {
 		case got := <-ch:
 			if got.Outcome != fetch.Updated {
@@ -662,8 +650,30 @@ func TestAProfileHoldsTheHeavyGateThroughEveryBundle(t *testing.T) {
 			t.Fatalf("%s never finished", name)
 		}
 	}
+	first, second, third := make(chan SourceRead, 1), make(chan SourceRead, 1), make(chan SourceRead, 1)
+	go resolve("/one", first)
+	<-asked // The first has geosite.dat and waits on geoip.dat.
+	go resolve("/two", second)
+	finished("the second, beside a slow download", second)
+	close(release)
+	finished("the first", first)
+	f.heavy <- struct{}{} // Another decoding holds the gate.
+	go resolve("/two", third)
+	for deadline := time.Now().Add(5 * time.Second); ps.count("/geoip2.dat") < 2 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case got := <-third:
+		t.Errorf("a profile decoded beside another decoding: %+v", got.Next)
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-f.heavy
+	finished("the third, once the gate is free", third)
 	if len(f.heavy) != 0 {
 		t.Error("the gate was kept")
+	}
+	if left, err := os.ReadDir(f.dir); err != nil || len(left) != 0 {
+		t.Errorf("left %v, %v", left, err)
 	}
 }
 

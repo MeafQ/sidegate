@@ -291,6 +291,8 @@ func fetchRefusal(code fetch.FailureCode, missing []string) *CommandError {
 		return invalid(RefusedBudgetExceeded, "The routes together would match more than the gateway has room for.")
 	case rulelist.FailDeeplinkNotSupported:
 		return invalid(RefusedDeeplink, sentence(rulelist.ErrDeeplinkNotSupported))
+	case rulelist.FailStorage:
+		return &CommandError{Kind: KindUnavailable, Reason: RefusedStorage, Message: "The gateway's storage didn't take the download."}
 	}
 	detail := fetchFailureDetail(code)
 	return &CommandError{Kind: KindValidation, Reason: RefusedFetchFailed, Message: detail + ".", Detail: detail}

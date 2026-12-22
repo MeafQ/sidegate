@@ -13,6 +13,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"unicode"
@@ -399,11 +400,14 @@ func readProfile(body *bufio.Reader) (Profile, error) {
 	return servedProfile(string(raw))
 }
 
-// nested is one bundle a profile names, and the tags each bucket picks of it.
+// nested is one bundle a profile names, and the tags each bucket picks of it. Once downloaded, resp is its
+// host's answer and body what it held.
 type nested struct {
 	url    string
 	format Format
 	picks  map[domain.ProfileBucket][]string
+	resp   *http.Response
+	body   *os.File
 }
 
 // resolve makes each bucket a list: its own entries, and the tags it picks of each bundle, every
@@ -435,27 +439,17 @@ func (f *Fetcher) resolve(ctx context.Context, client *http.Client, p Profile, b
 	if len(sites.picks) > 0 && len(addresses.picks) > 0 && sites.url != "" && sites.url == addresses.url {
 		return nil, nil, ErrSharedBundleURL // Known before either is read.
 	}
-	// One permit of the heavy gate holds through every bundle's read and every bucket's finishing, so
-	// no other decoding stands beside one bundle's collected entries while the next downloads.
-	done, err := f.decoding(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer done()
 	missing := map[domain.ProfileBucket][]string{}
 	urls := map[string]bool{}
+	var bundles []nested
 	for _, n := range []nested{sites, addresses} {
 		if len(n.picks) == 0 {
 			continue // No bucket asked picks a tag of it, so it isn't read.
 		}
-		prefix := "geosite:"
-		if n.format == FormatGeoIP {
-			prefix = "geoip:"
-		}
 		if n.url == "" {
 			for b, tags := range n.picks {
 				for _, tag := range tags {
-					missing[b] = append(missing[b], prefix+tag)
+					missing[b] = append(missing[b], n.prefix()+tag)
 				}
 			}
 			continue
@@ -463,14 +457,29 @@ func (f *Fetcher) resolve(ctx context.Context, client *http.Client, p Profile, b
 		if urls[n.url] = true; len(urls) > MaxNestedURLs {
 			return nil, nil, ErrTooManyNested
 		}
-		lacked, resp, err := f.bundle(ctx, client, n, collectors)
+		resp, err := f.download(ctx, client, &n)
 		if err != nil {
 			return nil, resp, err
+		}
+		defer n.body.Close()
+		bundles = append(bundles, n)
+	}
+	// One permit of the heavy gate holds through every bundle's decoding and every bucket's finishing, so
+	// no other decoding stands beside what one bundle left collected.
+	done, err := f.decoding(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer done()
+	for _, n := range bundles {
+		lacked, err := n.collect(ctx, collectors)
+		if err != nil {
+			return nil, n.resp, err
 		}
 		for b, tags := range n.picks {
 			for _, tag := range tags {
 				if slices.Contains(lacked, tag) {
-					missing[b] = append(missing[b], prefix+tag)
+					missing[b] = append(missing[b], n.prefix()+tag)
 				}
 			}
 		}
@@ -525,26 +534,44 @@ func (b BucketSpec) into(c *collector) error {
 	return nil
 }
 
-// bundle reads one bundle a profile names, on the profile's own client, direct or through its exit, and
-// says which tags picked of it it lacks. It sends nothing of the profile's request. Its caller holds the
-// heavy gate.
-func (f *Fetcher) bundle(ctx context.Context, client *http.Client, n nested, into map[domain.ProfileBucket]*collector) ([]string, *http.Response, error) {
+// download downloads one bundle a profile names, on the profile's own client, direct or through its exit.
+// It sends nothing of the profile's request.
+func (f *Fetcher) download(ctx context.Context, client *http.Client, n *nested) (*http.Response, error) {
 	resp, code := f.get(ctx, client, domain.NewSecret(n.url), domain.FeedFetch{})
 	if code != "" {
-		return nil, resp, codeError(code)
+		return resp, codeError(code)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, resp, codeError(fetch.FailUnexpected304)
+		return resp, codeError(fetch.FailUnexpected304)
 	}
 	body, isBundle, code := open(resp, limits)
 	switch {
 	case code != "":
-		return nil, resp, codeError(code)
+		return resp, codeError(code)
 	case !isBundle:
-		return nil, resp, ErrNestedNotBundle
+		return resp, ErrNestedNotBundle
 	}
-	format, lacked, broken, err := collectGeoDat(ctx, body, n.picks, into, nil)
+	file, err := f.spool(body)
+	if err != nil {
+		return resp, err
+	}
+	n.resp, n.body = resp, file
+	return resp, nil
+}
+
+// prefix is what a profile writes before a tag of the bundle.
+func (n nested) prefix() string {
+	if n.format == FormatGeoIP {
+		return "geoip:"
+	}
+	return "geosite:"
+}
+
+// collect decodes a downloaded bundle, and says which tags picked of it it lacks. Its caller holds the
+// heavy gate.
+func (n nested) collect(ctx context.Context, into map[domain.ProfileBucket]*collector) ([]string, error) {
+	format, lacked, broken, err := collectGeoDat(ctx, n.body, n.picks, into, nil)
 	switch {
 	case err == nil && format != "" && format != n.format:
 		err = ErrBinaryFormat
@@ -557,9 +584,9 @@ func (f *Fetcher) bundle(ctx context.Context, client *http.Client, n nested, int
 		}
 	}
 	if err != nil {
-		return nil, resp, err
+		return nil, err
 	}
-	return lacked, nil, nil
+	return lacked, nil
 }
 
 // codeError carries a fetch's own failure code through what reads a body's errors.

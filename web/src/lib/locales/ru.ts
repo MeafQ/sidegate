@@ -112,6 +112,7 @@ export const ru = {
   "failure.budget_exceeded": "Слишком большой для шлюза",
   "failure.deeplink_not_supported": "Deeplink вместо URL профиля",
   "failure.format_changed": "Формат изменился",
+  "failure.storage_fault": "Хранилище шлюза недоступно для записи",
 
   // Slice failures
   "sliceFailure.removed": "Удалён",

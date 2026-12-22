@@ -74,6 +74,7 @@ export const FAILURE_WORDS: Record<FailureCode, string> = {
   get budget_exceeded() { return t("failure.budget_exceeded") },
   get deeplink_not_supported() { return t("failure.deeplink_not_supported") },
   get format_changed() { return t("failure.format_changed") },
+  get storage_fault() { return t("failure.storage_fault") },
 }
 
 export const SLICE_FAILURE_WORDS: Record<SliceFailureCode, string> = {

@@ -47,6 +47,7 @@
     "network",
     "no_usable_entries",
     "redirect_refused",
+    "storage_fault",
     "timeout",
     "too_large",
     "too_many_entries",
