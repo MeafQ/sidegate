@@ -141,7 +141,7 @@ A log of recent failovers showing when traffic switched servers and why.
 
 | Category | Supported |
 | --- | --- |
-| **Protocols** | VLESS (Reality, XHTTP, ECH), VMess, Trojan, Shadowsocks, Hysteria2, SOCKS, HTTP, and Xray `finalmask` |
+| **Protocols** | VLESS (Reality, XHTTP, ECH), VMess, Trojan, Shadowsocks, Hysteria2, SOCKS, HTTP (carries no UDP), and Xray `finalmask` |
 | **Subscriptions** | Share links, Xray JSON, sing-box JSON, Clash / Mihomo YAML, SIP008 |
 | **Rulesets** | Plain / Xray lists, `geosite.dat` / `geoip.dat`, Clash / Mihomo YAML, Surge, sing-box JSON, AdGuard, hosts, routing profiles |
 
@@ -149,8 +149,9 @@ A log of recent failovers showing when traffic switched servers and why.
 
 ## Limitations
 
-- **IPv6.** LAN listeners, **Allowed clients**, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through server exits). **VPN Clients** and **Networks** with **Allowed clients** leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** reject global IPv6 so clients fall back to IPv4.
-- **QUIC & ping.** **VPN Clients** reject `UDP/443` and ICMP; **Networks** reject `UDP/443` on matched destinations (browsers fall back to TCP) and FakeIP domains cannot be pinged. Unmatched **Direct** traffic on a Network keeps native IPv6, QUIC, and ping; **UniFi OS**, **Proxy** (SOCKS5 UDP), and **Port forward** allow `UDP/443`.
+- **IPv6.** LAN listeners, **Allowed clients**, **Direct** exits, and rulesets are IPv4-only (remote IPv6 targets still work through server exits). **VPN Clients** and **Networks** with **Allowed clients** leave client IPv6 on WAN; whole-network non-Direct **Networks** and **UniFi OS** (even while it falls back to WAN) reject global IPv6 so clients fall back to IPv4.
+- **QUIC & ping.** **VPN Clients** reject `UDP/443` and ping. **Networks** reject `UDP/443` to every matched address, and none answers a ping. Browsers fall back to TCP. Unmatched **Direct** traffic on a Network keeps native IPv6, QUIC, and ping; **UniFi OS**, **Proxy** (SOCKS5 UDP), and **Port forward** allow `UDP/443`. **UniFi OS** pings leave by the WAN.
+- **Domain rules.** Outside **Networks**, UDP follows IP rules and the default exit unless the app or the forward names a host, and Encrypted Client Hello (ECH) hides a site's name. See [DNS with split routes](docs/operate.md#dns-with-split-routes).
 - **UniFi OS updates.** If firmware removes the services but preserves `/data/sidegate`, [re-register them over SSH](docs/operate.md#after-a-unifi-os-firmware-update).
 
 ---

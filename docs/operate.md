@@ -113,9 +113,9 @@ tar -xzf sidegate-vX.Y.Z-arm64.tar.gz sidegated && mv sidegated sidegate
 
 ## DNS with split routes
 
-VPN Clients, the UniFi OS client, and LAN listeners do not intercept DNS or use FakeDNS (routing profile DNS entries such as `DnsHosts` are ignored). Devices resolve domains through the DNS server configured in UniFi, and domain rules match the hostname a connection asks for while dialing the resolved IP. If your ISP poisons DNS answers, enable UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
+VPN Clients, the UniFi OS client, and LAN listeners do not intercept DNS or use FakeDNS (routing profile DNS entries such as `DnsHosts` are ignored). Devices resolve domains through the DNS server configured in UniFi, and domain rules match the hostname a connection asks for while dialing the resolved IP. Only HTTP and TLS over TCP show that hostname, and Encrypted Client Hello (ECH) hides it. UDP follows IP rules and the default exit, unless an app gives a **Proxy** the hostname or a **Port forward** targets one. On VPN Clients and UniFi OS, all UDP from one source port keeps the exit its first packet took until it has been quiet for two minutes. If your ISP poisons DNS answers, enable UniFi's **Encrypted DNS** on the WAN or assign a public DNS server on those networks.
 
-**Networks** work differently: for routes with explicit domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain rules overridden by later IP rules or a non-Direct default), answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. It also answers `NXDOMAIN` for the names Firefox's automatic DoH and Apple's iCloud Private Relay check first, so both stay off there and domain rules see the device's lookups. Leaf exits and IP-only routes skip DNS interception.
+**Networks** work differently: for routes with explicit domain rules, sidegate intercepts LAN port-53 DNS on the chosen bridge, assigns temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain rules overridden by later IP rules or a non-Direct default), answers blocked domains with `NXDOMAIN`, and forwards all other queries to UniFi's local resolver. It also answers `NXDOMAIN` for the names Firefox's automatic DoH and Apple's iCloud Private Relay check first, so both stay off there and domain rules see the device's lookups. Leaf exits and IP-only routes skip DNS interception, so the **Encrypted DNS** advice above applies to those Networks too.
 
 ## CLI & remote management
 
@@ -130,7 +130,7 @@ Run `sidegate` over SSH (as `root`) or remotely from [UniFi Site Manager](https:
 
 Selecting an exit applies it immediately. **Always** is the default. For a temporary switch, select **1h**, **4h** or **24h** before choosing the exit. The gateway runs the timer even if you close the page. Open the timer on the tile to keep the new exit or revert early.
 
-If no usable server remains, **UniFi OS** automatically falls back to WAN, and a **VPN Client** disconnects. Each UniFi Policy Table route to that client then follows its own **Kill Switch**: on, UniFi blocks the traffic; off, UniFi sends it out the WAN. The client's tile says **Kill Switch off** while a route has it off.
+If no usable server remains, **UniFi OS** automatically falls back to WAN over IPv4 (its IPv6 stays refused), and a **VPN Client** disconnects. Each UniFi Policy Table route to that client then follows its own **Kill Switch**: on, UniFi blocks the traffic; off, UniFi sends it out the WAN. The client's tile says **Kill Switch off** while a route has it off.
 
 ## Troubleshooting & recovery
 
