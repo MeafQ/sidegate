@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"log"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1916,12 +1917,17 @@ func (c *controller) acceptPage(ctx context.Context, now time.Time, w pageWrite)
 	return Receipt{}, errors.New("the receipt to replay was trimmed")
 }
 
-// remember stores the answer of a write that changed nothing. One the disk refuses goes out all the same,
-// and a resend of the write is decided afresh.
+// remember stores the answer of a write that changed nothing, so a resend gets that answer and never acts on
+// what changed since. A refusal the disk can't store is therefore answered as the storage's own, while a
+// Test's result goes out all the same. A 5xx promises nothing, and isn't stored.
 func (c *controller) remember(ctx context.Context, key domain.RequestID, fingerprint []byte, answer *Answer) (Receipt, error) {
 	receipt := Receipt{Request: key, Revision: c.state.revision, Answer: answer}
-	if _, err := c.land(ctx, transaction{Request: &receipt, RequestDigest: fingerprint}); err != nil {
-		return Receipt{}, err
+	if answer.Status >= http.StatusInternalServerError {
+		return receipt, nil
+	}
+	err := c.commit(ctx, transaction{Request: &receipt, RequestDigest: fingerprint})
+	if err != nil && (c.fault == nil || answer.Status >= http.StatusBadRequest) {
+		return Receipt{Revision: c.state.revision}, err
 	}
 	return receipt, nil
 }

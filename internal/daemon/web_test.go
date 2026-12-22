@@ -1454,8 +1454,16 @@ func TestDeleteChecksLiveRoutesAndReplaysBeforeChecking(t *testing.T) {
 		t.Fatalf("delete on silence: %+v", got)
 	}
 	h.syncer.mu.Lock()
+	h.syncer.fail = refusedKey
+	h.syncer.mu.Unlock()
+	keyless := del("keyless")
+	wantReason(t, "a delete on a refused key", keyless, http.StatusUnprocessableEntity, RefusedKeyRefused)
+	h.syncer.mu.Lock()
 	h.syncer.fail = nil
 	h.syncer.mu.Unlock()
+	if again := del("keyless"); again != keyless {
+		t.Fatalf("a delete a refused key refused was sent again and answered %+v, want %+v", again, keyless)
+	}
 	if got := del("retry"); got.status != 200 {
 		t.Fatal("a stale blocker prevented deletion", got)
 	}

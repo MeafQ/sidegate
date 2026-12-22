@@ -794,12 +794,32 @@ func setRevision(rw http.ResponseWriter, revision domain.IntentRevision) {
 // outsideTries is how many times outside decides a write whose read a commit of its source outran.
 const outsideTries = 2
 
-// outside is a page write its handler decides outside the controller, since that takes seconds. It
-// runs under the key's lock, so a resend waits for the first rather than deciding again, and only when
-// the key has no receipt, which the controller replays instead. decide returns nil once it has
-// answered rw with something that promises nothing, such as a probe that didn't finish. A write whose
-// read a commit outran stored nothing, so it is decided again, of a fresh read.
-func (w *web) outside(name string, limit int64, decide func(http.ResponseWriter, *http.Request, []byte) pageDecision) http.Handler {
+// decider decides one page write. It returns nil once it has answered rw with something that promises
+// nothing, such as a probe that didn't finish.
+type decider func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision
+
+// outside is a page write its handler decides outside the controller, since that takes seconds. A disk that
+// takes no write refuses it before then.
+func (w *web) outside(name string, limit int64, decide decider) http.Handler {
+	return w.tested(name, limit, w.savable(decide))
+}
+
+// savable is decide while the disk takes writes. Nothing it did outside the controller, such as a download
+// or a drop-in it put in place, would be kept otherwise.
+func (w *web) savable(decide decider) decider {
+	return func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision {
+		if fault := w.app.view.Load().StorageFault; fault != nil {
+			return storageRefusal(fault.Kind).answer()
+		}
+		return decide(rw, r, body)
+	}
+}
+
+// tested is outside whether or not the disk takes writes, as a Test's result needs none. It runs under the
+// key's lock, so a resend waits for the first rather than deciding again, and only when the key has no
+// receipt, which the controller replays instead. A write whose read a commit outran stored nothing, so it
+// is decided again, of a fresh read.
+func (w *web) tested(name string, limit int64, decide decider) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		key, body, ok := w.checked(rw, r, limit)
 		if !ok {
@@ -827,8 +847,7 @@ func (w *web) outside(name string, limit int64, decide func(http.ResponseWriter,
 
 // decideOutside decides one write under its key's lock and hands it to the controller, releasing what
 // the decision held once the controller has answered.
-func (w *web) decideOutside(rw http.ResponseWriter, r *http.Request, name string, key domain.RequestID, body []byte,
-	decide func(http.ResponseWriter, *http.Request, []byte) pageDecision) (commandResult, bool) {
+func (w *web) decideOutside(rw http.ResponseWriter, r *http.Request, name string, key domain.RequestID, body []byte, decide decider) (commandResult, bool) {
 	write := pageWrite{Key: key, Fingerprint: fingerprint(r, body), Decision: replays{}}
 	_, _, found, err := w.app.Queries.state.receipt(r.Context(), key)
 	switch {
@@ -855,7 +874,7 @@ func (w *web) decideOutside(rw http.ResponseWriter, r *http.Request, name string
 
 // probe's answer is the Test's result, which the controller only stores.
 func (w *web) probe() http.Handler {
-	return w.outside("probe", maxBody, func(rw http.ResponseWriter, r *http.Request, _ []byte) pageDecision {
+	return w.tested("probe", maxBody, func(rw http.ResponseWriter, r *http.Request, _ []byte) pageDecision {
 		result, err := w.app.Probe(r.Context(), domain.LineageID(r.PathValue("id")))
 		var refusal *CommandError
 		switch {
@@ -918,7 +937,7 @@ func (cmd checkedDelete) perform(c *controller, s *stage) error {
 }
 
 func (w *web) deleteSlot() http.Handler {
-	return w.outside("delete slot", maxBody, func(rw http.ResponseWriter, r *http.Request, _ []byte) pageDecision {
+	return w.outside("delete slot", maxBody, func(_ http.ResponseWriter, r *http.Request, _ []byte) pageDecision {
 		expected, refusal := ifMatch(r)
 		if refusal != nil {
 			return refusal
@@ -935,8 +954,7 @@ func (w *web) deleteSlot() http.Handler {
 			cmd.key = c.key.current()
 			if cmd.key != nil {
 				if failure := uniFiFailure(c.refreshClients(r.Context(), cmd.key)); failure != nil {
-					writeAnswer(rw, failure)
-					return nil
+					return failure
 				}
 				if fresh, ok := w.app.published.Load().slots[id]; ok && !fresh.Deleting && fresh.Slot.Version == expected && fresh.Slot.Allocation.Ingress.Kind == cmd.kind {
 					cmd.bound = fresh.Slot.Allocation.NetworkID

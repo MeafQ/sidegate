@@ -17,7 +17,9 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	gateway "sidegate/internal/runtime"
+	"sidegate/internal/unifi"
 )
 
 // refuseWrites has state.db refuse every write, as a disk remounted read-only does, until allowed.
@@ -142,13 +144,14 @@ func TestAServerThatDiesDuringAStorageFaultIsReplaced(t *testing.T) {
 			r.settle()
 			r.c.store.owes = nothingOwed
 
-			// A change is refused by the storage's name. A replay and a refusal need no write, and are answered.
+			// A change is refused by the storage's name, and so is one refused for what it asks, whose answer
+			// can't be stored for its resend. A replay needs no write, and is answered.
 			version := at(r.c.state.slots["eu"].Slot.Version)
 			wantReason(t, "a change", answerOfPage(r.write(http.MethodPut, "api/slots/eu", "during", version, `{"kind":"rename","name":"Away"}`)), http.StatusServiceUnavailable, RefusedStorage)
 			if again := r.write(http.MethodPut, "api/slots/eu", "before", at(r.c.state.slots["eu"].Slot.Version-1), `{"kind":"rename","name":"Home"}`); again.status != http.StatusOK || again.body != first.body {
 				t.Errorf("a replay answered %d %s, want %s", again.status, again.body, first.body)
 			}
-			wantReason(t, "a malformed change", answerOfPage(r.write(http.MethodPut, "api/slots/eu", "bad", version, `{"kind":"nonsense"}`)), http.StatusBadRequest, RefusedMalformed)
+			wantReason(t, "a malformed change", answerOfPage(r.write(http.MethodPut, "api/slots/eu", "bad", version, `{"kind":"nonsense"}`)), http.StatusServiceUnavailable, RefusedStorage)
 			if got := len(r.switches()); got != 1 {
 				t.Errorf("state.db has %d switches during the fault, want the election alone", got)
 			}
@@ -493,6 +496,71 @@ func TestTheRunningDaemonFailsOverDuringAStorageFault(t *testing.T) {
 	r.wantStored()
 	if r = r.reopened(); r.server("eu") != "b" {
 		t.Errorf("a start after the fault is on %v, want b", r.server("eu"))
+	}
+}
+
+// A refusal is one only once a resend is sure to get it. A delete refused for its routes on a disk that can't
+// store the refusal is the storage's to answer, and its key decides afresh once the disk is back.
+func TestARefusalTheDiskCannotStoreIsNotGiven(t *testing.T) {
+	s := &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}
+	p := newPassRig(t, s)
+	p.putSlot("eu", poolIntent(t, "EU"))
+	p.settle()
+	route := func(routes ...unifi.Route) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.routes["eu"] = routes
+	}
+	del := func(key string) answer {
+		return answerOfPage(p.page(http.MethodDelete, "api/slots/eu", key, at(p.c.state.slots["eu"].Slot.Version), ""))
+	}
+	route(unifi.Route{ID: "r", Name: "To EU", Kind: unifi.TrafficRoute, Enabled: true})
+	wantReason(t, "a routed delete", del("stored"), http.StatusConflict, RefusedRouted)
+
+	p.refuseWrites(true)
+	wantReason(t, "a routed delete on a disk that takes no write", del("lost"), http.StatusServiceUnavailable, RefusedStorage)
+	wantReason(t, "a routed delete already refused", del("stored"), http.StatusConflict, RefusedRouted)
+	p.refuseWrites(false)
+	p.clock = p.clock.Add(storageRetryEvery)
+	p.settle()
+	p.wantFault("")
+	route()
+	if a := del("lost"); a.status != http.StatusOK || !p.c.state.slots["eu"].Deleting {
+		t.Errorf("a resend with no route left answered %d %s", a.status, a.body)
+	}
+}
+
+// While the disk takes no write, a write that would act outside the daemon first acts on nothing, and a Test,
+// which changes nothing, still answers.
+func TestAStorageFaultStopsAWriteBeforeWhatItDoesOutside(t *testing.T) {
+	fault := func(r *rig) {
+		t.Helper()
+		r.refuseWrites(true)
+		wantReason(t, "the first write", answerOfPage(r.write(http.MethodPut, "api/groups/first", "first", creates, `{"name":"First","members":null,"ticked":[]}`)), http.StatusServiceUnavailable, RefusedStorage)
+		r.settle()
+		r.wantFault(storageReadOnly)
+	}
+	p := &provider{answers: []func(catalogue.Request) catalogue.Refresh{readFails(t, fetch.FailNetwork, time.Now())}}
+	r := replacementRig(t, p)
+	fault(r)
+	wantReason(t, "a replacement", answerOfPage(r.putAcme("url", remoteInput(t, "Acme", newURL, "", ""))), http.StatusServiceUnavailable, RefusedStorage)
+	if p.reads() != 0 {
+		t.Errorf("a replacement no write can keep was read %d times", p.reads())
+	}
+
+	r, fake := gatewayRig(t)
+	fault(r)
+	wantReason(t, "Gateway services", answerOfPage(r.write(http.MethodPut, "api/slots/gateway", "on", creates, onBody)), http.StatusServiceUnavailable, RefusedStorage)
+	if onDisk(r.app.dropIn) || len(fake.calls) != 0 {
+		t.Errorf("Gateway services no write can keep asked systemd for %v", fake.calls)
+	}
+
+	go func() {
+		m := <-r.app.manual
+		m.Reply <- domain.Signal{Server: m.Server, Verdict: domain.Succeeded}
+	}()
+	if a := r.write(http.MethodPost, "api/servers/a/probe", "test", nil, ""); a.status != http.StatusOK {
+		t.Errorf("a Test answered %d %s", a.status, a.body)
 	}
 }
 

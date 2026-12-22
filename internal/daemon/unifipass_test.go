@@ -73,6 +73,30 @@ func (p *passRig) next() (reported bool, wait time.Duration) {
 	}
 }
 
+// page sends one write as the page does, with the UniFi pass it asks for run at once.
+func (p *passRig) page(method, path, key string, headers map[string]string, body string) pageAnswer {
+	p.t.Helper()
+	rec, done := p.requestWith(method, path, key, headers, body)
+	for {
+		select {
+		case e := <-p.app.commands:
+			if err := p.c.take(p.ctx, e); err != nil {
+				p.t.Fatal(err)
+			}
+		case report := <-p.out:
+			if err := p.c.applyClients(p.ctx, report); err != nil {
+				p.t.Fatal(err)
+			}
+		case wait := <-p.pace.armed:
+			if wait < clientRetryAfter {
+				p.wake()
+			}
+		case <-done:
+			return rec.answer()
+		}
+	}
+}
+
 // wake ends the wait runClients is in, as its timer would.
 func (p *passRig) wake() { p.pace.fire <- time.Time{} }
 

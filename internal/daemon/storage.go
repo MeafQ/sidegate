@@ -61,8 +61,10 @@ type storageFault struct {
 	next  time.Time // When the disk is next tried.
 }
 
-func (f *storageFault) refusal() error {
-	return refuse(KindUnavailable, RefusedStorage, storageMessages[f.kind])
+func (f *storageFault) refusal() error { return storageRefusal(f.kind) }
+
+func storageRefusal(kind StorageFault) *CommandError {
+	return &CommandError{Kind: KindUnavailable, Reason: RefusedStorage, Message: storageMessages[kind]}
 }
 
 func (f *storageFault) shown() *StorageFaultView {

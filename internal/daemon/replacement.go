@@ -143,11 +143,11 @@ func (w *web) putSource() http.Handler {
 		}
 		defer unlock()
 		var review *sourceReview
-		result, ok := w.decideOutside(rw, r, "put source", key, body, func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision {
+		result, ok := w.decideOutside(rw, r, "put source", key, body, w.savable(func(rw http.ResponseWriter, r *http.Request, body []byte) pageDecision {
 			decision, checked := w.decideSource(rw, r, body)
 			review = checked
 			return decision
-		})
+		}))
 		if !ok {
 			w.reviews.restore(review)
 			return
