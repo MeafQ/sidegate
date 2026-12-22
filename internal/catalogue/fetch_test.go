@@ -551,6 +551,46 @@ func TestProviderMetadataNeverNamesTheLocation(t *testing.T) {
 	}
 }
 
+// Whatever part of a location holds its token, no metadata repeats it, and a word the location shares
+// with a provider's text hides nothing.
+func TestProviderMetadataIsHiddenByTokensAndNotByWords(t *testing.T) {
+	const token, panel = "aB3dE5fG7hJ9kL1m", "https://panel.example.net"
+	for _, c := range []struct {
+		name, location, said string
+		kept                 bool
+	}{
+		{"a token mid-path", "/sub/" + token + "/clash", panel + "/sub/" + token, false},
+		{"a token before an extension", "/files/" + token + ".yaml", panel + "/u/" + token, false},
+		{"one of several parameters", "/client/subscribe?token=" + token + "&flag=meta", panel + "/#/?t=" + token, false},
+		{"a short one of several", "/client/subscribe?key=abc123&flag=meta", panel + "/support?key=abc123", false},
+		{"a parameter that is all token", "/sub?" + token, panel + "/u/" + token, false},
+		{"an escaped token", "/sub?token=aB3d%2BE5fG%2F7hJ9", panel + "/u/aB3d%2BE5fG%2F7hJ9", false},
+		{"lower case hex", "/sub/deadbeefdeadbeef/json", panel + "/u/deadbeefdeadbeef", false},
+		{"the location itself", "/lists/mine", panel + "/lists/mine", false},
+		{"a route's word", "/api/v1/client/subscribe?token=" + token, panel + "/#/subscribe", true},
+		{"a client's name", "/" + token + "/sing-box", panel + "/help/sing-box", true},
+		{"a parameter's word", "/sub?token=" + token + "&flag=shadowrocket", panel + "/help/shadowrocket", true},
+		{"the panel itself", "/", panel + "/", true},
+	} {
+		location, err := url.Parse(panel + c.location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if c.kept {
+			want = c.said
+		}
+		h := http.Header{"Profile-Web-Page-Url": {c.said}, "Announce": {"See " + c.said}}
+		meta := providerMetadata(h, t0, location)
+		if meta.ProfileURL != want {
+			t.Errorf("%s: profile URL %q, want %q", c.name, meta.ProfileURL, want)
+		}
+		if (meta.Announcement != "") != c.kept {
+			t.Errorf("%s: announcement %q", c.name, meta.Announcement)
+		}
+	}
+}
+
 // A provider that ends a subscription answers 200 with its notices for a body and the
 // expiry in its headers. The body is refused, but the headers still count; only a 200's.
 func TestFetchARefused200StillReadsItsHeaders(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"sidegate/internal/daemon"
@@ -454,11 +455,16 @@ func (c *console) review(ctx context.Context, where, pick choice, site, title st
 	return c.apply(ctx, pick)
 }
 
+// testTimeout outlasts a server's Test, which waits up to 15 s for the core to give the server a route and
+// 4 s for its answer.
+const testTimeout = 30 * time.Second
+
 func (c *console) apply(ctx context.Context, pick choice) error {
 	var session daemon.Session
 	if err := c.client.do(ctx, "GET", "api/session", nil, nil, &session); err != nil {
 		return err
 	}
+	client := *c.client
 	h := make(http.Header)
 	h.Set(daemon.CSRFHeader, session.CSRF)
 	h.Set("Idempotency-Key", randomHex(16))
@@ -471,6 +477,7 @@ func (c *console) apply(ctx context.Context, pick choice) error {
 	case pick.probe != "":
 		path = "api/servers/" + url.PathEscape(string(pick.probe)) + "/probe"
 		result = &probe
+		client.client.Timeout = testTimeout
 	case pick.refresh != "":
 		path = "api/sources/" + url.PathEscape(string(pick.refresh)) + "/refresh"
 	default:
@@ -488,7 +495,7 @@ func (c *console) apply(ctx context.Context, pick choice) error {
 		}
 	}
 	for {
-		err := c.client.do(ctx, method, path, h, body, result)
+		err := client.do(ctx, method, path, h, body, result)
 		if err == nil {
 			break
 		}

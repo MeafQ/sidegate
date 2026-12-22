@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"sidegate/internal/daemon"
 	"sidegate/internal/domain"
@@ -142,6 +143,36 @@ func TestManageExplicitRetryOnly(t *testing.T) {
 		if len(writes) != tc.count || len(writes) > 1 && writes[0] != writes[1] {
 			t.Errorf("status %d, writes %v: %s", tc.status, writes, out)
 		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A server's Test may take the daemon 19 s, and nothing else half as long.
+func TestManageWaitsLongerForAServersTest(t *testing.T) {
+	l, err := dialLocal(newFakeDaemon(t, func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "{}") }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket, left := l.client.Transport, map[string]time.Duration{}
+	l.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		until, _ := r.Context().Deadline()
+		left[r.URL.Path] = time.Until(until)
+		return socket.RoundTrip(r)
+	})
+	c := console{client: l, out: io.Discard}
+	for _, pick := range []choice{{probe: "de"}, {refresh: "sub"}} {
+		if err := c.apply(t.Context(), pick); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := left["/sg/api/servers/de/probe"]; got < 25*time.Second || got > testTimeout {
+		t.Errorf("a Test is given %s", got)
+	}
+	if got := left["/sg/api/sources/sub/refresh"]; got <= 0 || got > 10*time.Second {
+		t.Errorf("a refresh after a Test is given %s", got)
 	}
 }
 

@@ -9,10 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
@@ -368,22 +371,52 @@ func providerMetadata(h http.Header, now time.Time, location *url.URL) domain.Pr
 	return meta
 }
 
-// namesLocation reports whether v contains the part of a source's location that
-// grants access: its query, or its path's last segment.
+// namesLocation reports whether v contains a part of a source's location that may
+// grant access: its address, a pair of its query, or a token anywhere in either.
 func namesLocation(v string, location *url.URL) bool {
 	if v == "" || location == nil {
 		return false
+	}
+	var secrets []string
+	tokens := func(parts ...string) {
+		for _, part := range parts {
+			if tokenLike(part) {
+				secrets = append(secrets, part)
+			}
+		}
+	}
+	if strings.Trim(location.Path, "/") != "" {
+		secrets = append(secrets, location.Host+location.Path)
+	}
+	for segment := range strings.SplitSeq(location.Path, "/") {
+		tokens(segment, strings.TrimSuffix(segment, path.Ext(segment)))
+	}
+	for pair := range strings.SplitSeq(location.RawQuery, "&") {
+		if _, value, _ := strings.Cut(pair, "="); value != "" {
+			secrets = append(secrets, pair)
+		}
+	}
+	for key, values := range location.Query() {
+		tokens(key)
+		tokens(values...)
 	}
 	unescaped, err := url.PathUnescape(v)
 	if err != nil {
 		unescaped = v
 	}
-	for _, secret := range []string{location.RawQuery, path.Base(location.Path)} {
-		if secret != "" && secret != "/" && secret != "." && (strings.Contains(v, secret) || strings.Contains(unescaped, secret)) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(secrets, func(secret string) bool {
+		return strings.Contains(v, secret) || strings.Contains(unescaped, secret)
+	})
+}
+
+// plainWords is "subscribe" or "sing-box", but no digit and no capital within a word.
+var plainWords = regexp.MustCompile(`^\pL?\p{Ll}*([-_.]\pL?\p{Ll}*)*$`)
+
+// tokenLike says part of a URL may be a credential, not what a panel calls its
+// route or a client, which a provider's text may well say too.
+func tokenLike(part string) bool {
+	n := utf8.RuneCountInString(part)
+	return n >= 16 || n >= 8 && !plainWords.MatchString(part)
 }
 
 // mergeMetadata keeps every field a 304, or a refused 200, left out.
