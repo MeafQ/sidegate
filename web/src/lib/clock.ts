@@ -23,6 +23,18 @@ function subscribe(listener: () => void) {
  * page: the list and a source's heading read the same week, so they count the same failovers. */
 export const useNow = () => useSyncExternalStore(subscribe, () => now)
 
+/** How far the daemon's clock stands from this device's, by the last read of its state. */
+let daemonAhead = 0
+
+/** Sets the daemon's clock by a read of its state: it was `at` there once the read had been sent, at `sentAt` here. Counted from the
+ * send, a countdown is never longer than what is left. */
+export function setDaemonClock(at: string, sentAt: number) {
+  daemonAhead = Date.parse(at) - sentAt
+}
+
+/** `useNow` by the daemon's clock, for what ends when the daemon says: a device whose own clock is off still counts it down right. */
+export const useDaemonNow = () => useSyncExternalStore(subscribe, () => now + daemonAhead)
+
 const QUARTER_HOUR = 15 * 60_000
 
 /** Coarse clock for large tables: advances on 15-minute boundaries (covering every timezone's midnight) so resting rows don't re-render every 30s. */

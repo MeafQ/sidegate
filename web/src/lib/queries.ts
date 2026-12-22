@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query"
 import { z } from "zod"
 import { ApiError, api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
+import { setDaemonClock } from "@/lib/clock"
 import { keys, refreshChanged } from "@/lib/keys"
 import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ResourcesView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
@@ -162,7 +163,15 @@ function analyticsPath(q: AnalyticsQuery): string {
 }
 
 /** The two reads a write settles on. use-write.ts keeps both observed while the page is open, so a write's read is always asked. */
-export const stateRead = queryOptions({ ...READ, queryKey: keys.state, queryFn: ({ signal }) => read(View, "api/state", signal) })
+export const stateRead = queryOptions({
+  ...READ, queryKey: keys.state,
+  queryFn: async ({ signal }) => {
+    const sentAt = Date.now()
+    const view = await read(View, "api/state", signal)
+    setDaemonClock(view.generatedAt, sentAt)
+    return view
+  },
+})
 /** A fresh inventory each time the client picker opens. Never keep it between opens. */
 export const unifiClientsRead = queryOptions({ ...READ, queryKey: keys.unifiClients, queryFn: ({ signal }) => api.unifiClients(signal), gcTime: 0, staleTime: "static" })
 export const settingsRead = queryOptions({ ...READ, queryKey: keys.settings, queryFn: ({ signal }) => read(SettingsView, "api/settings", signal) })

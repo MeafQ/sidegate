@@ -24,7 +24,7 @@ import type { useSlotWrite, SlotOut } from "@/components/slot-write"
 import { actions } from "@/lib/api"
 import { counted, ms, time, timeLeft } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { useNow } from "@/lib/clock"
+import { useDaemonNow } from "@/lib/clock"
 import type { Exit, ServerView, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControls } from "@/lib/use-write"
 import { CLIENT_TROUBLES } from "@/lib/troubles"
@@ -388,7 +388,7 @@ export function RoutedState({ slot, view, servers, list, out, connecting, rename
 function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }: {
   slot: SlotView; revert: SlotRevert; view: View; servers: Map<ServerView["id"], ServerView>; busy: boolean; onKeep: () => void; onRevertNow: () => void
 }) {
-  const now = useNow()
+  const now = useDaemonNow()
   const mark = useRef<HTMLSpanElement>(null)
   const inCard = useRef(false)
   useLayoutEffect(() => {

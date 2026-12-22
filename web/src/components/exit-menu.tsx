@@ -18,7 +18,7 @@ import { stabilityOf, type Stability } from "@/lib/failures"
 import { counted, countryName, holdWords, timeLeft } from "@/lib/format"
 import { lastOnlineWords, pingAge, serverStanding, STANDING_WORDS } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { useNow } from "@/lib/clock"
+import { useDaemonNow, useNow } from "@/lib/clock"
 import { groupState, UNRATED, worstTrouble, type Trouble } from "@/lib/troubles"
 import { HOLD_SECONDS, isServerExit, type BuiltInExitView, type HoldSeconds, type SlotRevert, type Exit, type GroupView, type LeafExit, type MatchSourceView, type RouteView, type ServerExit, type ServerView, type SlotView, type SourceView } from "@/lib/schema"
 import { exitServers, exitWords, poolKind, routeTroubles, ruleSummary, sameExit, type OwnerExit } from "@/lib/slots"
@@ -430,8 +430,8 @@ const noRepeat = (e: KeyEvent) => { if (e.key === "Enter" && e.repeat) e.prevent
 
 /** The band over a slot's search while a timed switch holds: how long is left, then Keep and Revert, each naming where it leaves
  * the slot, in the order and the words of the timer's card on the tile. */
-function TimedBand({ revert, current, back, now, onKeep, onRevertNow }: { revert: SlotRevert; current: string; back: string; now: number; onKeep: () => void; onRevertNow: () => void }) {
-  const left = timeLeft(revert.at, now)
+function TimedBand({ revert, current, back, onKeep, onRevertNow }: { revert: SlotRevert; current: string; back: string; onKeep: () => void; onRevertNow: () => void }) {
+  const left = timeLeft(revert.at, useDaemonNow())
   const keepLabel = t("delete.keepCurrent", { exit: current })
   const revertLabel = t("exit.revertTo", { back })
   /* In the menu a phone gets, Keep and Revert take a line of their own under how long is left, and a line each where they don't fit
@@ -556,7 +556,7 @@ function ExitMenuContent({ menu: props, exits, opened, setOpened, hold, setHold,
   }
   return (
     <PickerList label={t("exit.exits")} onKeyDown={() => setOpened(null)} onPointerDown={() => setOpened(null)}
-      header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} now={now} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
+      header={timed?.revert && value !== null && <TimedBand revert={timed.revert} current={words(value)} back={words(timed.revert.exit)} onKeep={() => { close(); timed.onKeep() }} onRevertNow={() => { close(); timed.onRevertNow() }} />}
       failed={failed && <FailedList what={t("exit.serverList")} read={failed} />}
       /* Only a list that has read says no match: while it reads or failed, its waiting or its failure says why a search finds nothing. */
       empty={list.state === "read" && !failed && <CommandEmpty className="px-2.5 py-1.5 text-left"><NoMatch compact /></CommandEmpty>}

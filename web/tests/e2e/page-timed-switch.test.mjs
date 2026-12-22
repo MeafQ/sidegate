@@ -114,6 +114,25 @@ describe("a timed switch", () => {
     }
   })
 
+  test("a device whose clock is hours off still counts a timed switch down by the gateway's, on the tile, in its menu and where a delete waits on it", async () => {
+    seed()
+    timed(US, HOME, 4)
+    for (const off of [-3, 3]) {
+      const { page, close } = await open("", { clock: Date.now() + off * HOUR })
+      try {
+        await timer(page).waitFor()
+        assert.equal(await timer(page).innerText(), "4h left", `${off} h off`)
+        await exitOf(page).click()
+        assert.equal(await opened(page).locator("[data-slot=timed-band] > span").first().innerText(), "Temporary · 4h left", `${off} h off`)
+        await page.goto(`${daemon.url}groups/home`)
+        await page.getByRole("button", { name: "Delete Home", exact: true }).click()
+        await page.getByRole("alertdialog").getByText("reverts in 4h").waitFor()
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("a 4h switch joins its timer to the Exit in one group, in the tile's three rows, and the timer opens what it is, with Keep and Revert to its way back", async () => {
     seed()
     const { page, close } = await open("")

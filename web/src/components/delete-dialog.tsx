@@ -25,7 +25,7 @@ import { stateRead } from "@/lib/queries"
 import type { Exit, GroupView, MatchSourceView, RouteRuleView, RouteView, ServerView, SlotView, SourceView, UsageRef, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import type { Action, Shown } from "@/lib/write"
-import { useNow } from "@/lib/clock"
+import { useDaemonNow } from "@/lib/clock"
 import { useFadedEdges } from "@/lib/faded-edges"
 import { focusBack, openerOf } from "@/lib/focus"
 import { listed, timeLeft } from "@/lib/format"
@@ -274,7 +274,7 @@ function GatewayRevertBlocker({ gateway, view, servers, onPress }: { gateway: Ga
 }
 
 function RevertRow({ slot, write, dot, view, servers, onPress }: { slot: SlotView; write: RowWrite; dot: ReactNode; view: View; servers: Map<ServerView["id"], ServerView>; onPress: () => void }) {
-  const now = useNow()
+  const now = useDaemonNow()
   const { here } = write
   const current = exitWords(write.shown.exit, view.groups, view.sources, servers, view.routes)
   const left = slot.revert && timeLeft(slot.revert.at, now)
