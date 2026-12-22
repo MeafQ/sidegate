@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { afterEach, describe, test } from "node:test"
 import { COUNTRY_REGIONS } from "./countries.ts"
 import { MARKS_NAMED, stabilityWord } from "./failures.ts"
-import { ago, compact, countryName, dayLetter, decimal, every, listed, ms, msPair, size, sizeOf, spanSpoken, wearsOff, weekday } from "./format.ts"
+import { ago, compact, countryName, dayLetter, decimal, every, listed, ms, msPair, size, sizeOf, spanSpoken, timeLeft, weekday } from "./format.ts"
 import { RATING_WORDS, STANDING_WORDS, lastOnlineWords } from "./health.ts"
 import { getLocale, setLocale, subscribeLocale, t, tp } from "./i18n.ts"
 import { en, enPlurals } from "./locales/en.ts"
@@ -95,7 +95,7 @@ describe("Russian localization", () => {
     const now = Date.parse("2026-11-05T12:00:00Z")
     assert.equal(ago("2026-11-05T11:59:40Z", now), "только что")
     assert.equal(ago("2026-11-05T09:00:00Z", now), "3ч назад")
-    assert.deepEqual(wearsOff("2026-11-05T13:00:00Z", now), { shown: "через 1ч", heard: "через 1 час" })
+    assert.deepEqual(timeLeft("2026-11-05T13:00:00Z", now), { shown: "1ч", heard: "1 час" })
     assert.equal(weekday("2026-11-05T12:00:00Z"), "Чт")
     assert.equal(dayLetter("2026-11-05T12:00:00Z"), "Чт")
 

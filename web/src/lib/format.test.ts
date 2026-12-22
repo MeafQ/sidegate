@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { ago, clock, count, cutToLines, day, listed, moment, ms, msPair, placePair, refreshWords, size, span, destinationHost, timeSeconds, transferRate, spanUnder, wearsOff, weekday } from "./format.ts"
+import { ago, clock, count, cutToLines, day, listed, moment, ms, msPair, placePair, refreshWords, size, span, destinationHost, timeLeft, timeSeconds, spanUnder, weekday } from "./format.ts"
 
 const S = 1000
 const H = 3600 * S
@@ -45,17 +45,17 @@ describe("a length of time", () => {
     assert.equal(ago(new Date(now - 3 * H).toISOString(), now), "3h ago")
     assert.equal(ago(new Date(now - 400 * D).toISOString(), now), "1y ago")
   })
-  test("a pick wears off within the latest it can last, in the page's span words, and under a minute in 1m", () => {
+  test("a timed switch has left the latest it can last, in the page's span words, and 1m under a minute", () => {
     const now = Date.parse("2026-11-21T12:05:00Z")
-    const at = (ms: number) => wearsOff(new Date(now + ms).toISOString(), now)
-    assert.deepEqual(at(24 * H - S), { shown: "in 1d", heard: "in 1 day" }, "right after a day-long pick")
-    assert.deepEqual(at(2 * H), { shown: "in 2h", heard: "in 2 hours" })
-    assert.deepEqual(at(5 * 60 * S), { shown: "in 5m", heard: "in 5 minutes" })
-    assert.deepEqual(at(20 * S), { shown: "in 1m", heard: "in 1 minute" })
+    const at = (ms: number) => timeLeft(new Date(now + ms).toISOString(), now)
+    assert.deepEqual(at(24 * H - S), { shown: "1d", heard: "1 day" }, "right after a day-long switch")
+    assert.deepEqual(at(2 * H), { shown: "2h", heard: "2 hours" })
+    assert.deepEqual(at(5 * 60 * S), { shown: "5m", heard: "5 minutes" })
+    assert.deepEqual(at(20 * S), { shown: "1m", heard: "1 minute" })
   })
-  test("a pick's time rounds up to the next step of its unit past the page's clock's tick, so a fresh pin reads its own length, and never over a day, the longest a pick lasts", () => {
+  test("a timed switch's time rounds up to the next step of its unit past the page's clock's tick, so a fresh one reads its own hold, and never over a day, the longest a switch holds", () => {
     const now = Date.parse("2026-11-21T12:05:00Z")
-    const shown = (ms: number) => wearsOff(new Date(now + ms).toISOString(), now).shown.replace("in ", "")
+    const shown = (ms: number) => timeLeft(new Date(now + ms).toISOString(), now).shown
     const M = 60 * S
     const cases: [number, string][] = [
       [S, "1m"], [59 * S, "1m"], [M, "1m"], [M + 31 * S, "2m"], [4 * M + 40 * S, "5m"], [5 * M, "5m"],
@@ -64,7 +64,7 @@ describe("a length of time", () => {
       [23 * H, "23h"], [23 * H + 10 * M, "1d"], [D, "1d"], [D + 30 * S, "1d"],
     ]
     assert.deepEqual(cases.map(([ms]) => shown(ms)), cases.map(([, words]) => words))
-    assert.equal(wearsOff(new Date(now + 2 * H + 29 * M).toISOString(), now).heard, "in 3 hours")
+    assert.equal(timeLeft(new Date(now + 2 * H + 29 * M).toISOString(), now).heard, "3 hours")
   })
   test("for over N, is the longest span it passes, each unit rounded down, and none under a minute", () => {
     assert.deepEqual([59 * S, 59.9 * 60 * S, 23.9 * H, 59.9 * D, 1094 * D].map(spanUnder), [null, { n: 59, unit: "m" }, { n: 23, unit: "h" }, { n: 59, unit: "d" }, { n: 2, unit: "y" }])
@@ -96,24 +96,7 @@ describe("a size", () => {
   })
 })
 
-describe("a live speed", () => {
-  test("says bytes a second in units of 1024, one decimal under 10 and none from 10", () => {
-    assert.equal(transferRate(0), "0 B/s")
-    assert.equal(transferRate(512.4), "512 B/s")
-    assert.equal(transferRate(84 * 1024), "84 KB/s")
-    assert.equal(transferRate(5.2 * 1024), "5.2 KB/s")
-    assert.equal(transferRate(5.2 * 1024 ** 2), "5.2 MB/s")
-    assert.equal(transferRate(1.5 * 1024 ** 3), "1.5 GB/s")
-  })
-  test("moves up a unit once rounding reaches 1024", () => {
-    assert.equal(transferRate(1023.6), "1.0 KB/s")
-    assert.equal(transferRate(1023.6 * 1024), "1.0 MB/s")
-  })
-  test("is a dash where no rate is known", () => {
-    assert.equal(transferRate(null), "—")
-    assert.equal(transferRate(-1), "—")
-    assert.equal(transferRate(Number.NaN), "—")
-  })
+describe("a recorded row", () => {
   test("a destination's host drops its port, an IPv6 address its brackets", () => {
     assert.deepEqual(["example.com:443", "192.0.2.1:443", "[2001:db8::1]:443", "[2001:db8::1]", "2001:db8::1", "example.com"].map(destinationHost),
       ["example.com", "192.0.2.1", "2001:db8::1", "2001:db8::1", "2001:db8::1", "example.com"])

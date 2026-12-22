@@ -201,7 +201,6 @@ export const ago = (iso: string, now = Date.now()) => (now - Date.parse(iso) < M
 
 /** How a time is heard: "3 days", "1 hour". */
 const SPOKEN_KEY = { m: "unit.minute", h: "unit.hour", d: "unit.day", mo: "unit.month", y: "unit.year" } as const
-const IN_SPOKEN_KEY = { m: "unit.inMinute", h: "unit.inHour", d: "unit.inDay", mo: "unit.inMonth", y: "unit.inYear" } as const
 export const spanSpoken = ({ n, unit }: Span) => tp(SPOKEN_KEY[unit], n)
 
 /** The shortest span `ms` stays within, for "within N": each unit rounded up and the unit chosen after rounding, so 59m10s is 1h
@@ -221,14 +220,6 @@ const TICK_MS = 30_000
 export function timeLeft(endsAt: string, now: number): { shown: string; heard: string } {
   const left = spanWithin(Math.min(Date.parse(endsAt) - now - TICK_MS, DAY))
   return { shown: spanWords(left), heard: spanSpoken(left) }
-}
-
-/** When a pin the daemon holds wears off, by its end: "in 2h", heard "in 2 hours", counted as a timed switch's time left. The pin
- * holds firm for the 1, 4 or 24 hours its press asked for and ends whole at its end; a failover moves the slots off it sooner but
- * leaves the pin. A pin made since the page's clock last ticked reads its own length, 1h and not 2h. */
-export function wearsOff(endsAt: string, now: number): { shown: string; heard: string } {
-  const left = spanWithin(Math.min(Date.parse(endsAt) - now - TICK_MS, DAY))
-  return { shown: t("format.in", { span: spanWords(left) }), heard: tp(IN_SPOKEN_KEY[left.unit], left.n) }
 }
 
 /** How long a timed switch holds: "1h", "4h", "24h". */
@@ -263,19 +254,6 @@ export function transferSize(bytes: number | null): string {
   if (bytes < 1024) return `${bytes} ${t("format.sizeUnit.B")}`
   if (bytes < BYTES.MB) return `${figure(bytes / 1024)} ${t("format.sizeUnit.KB")}`
   return size(bytes)
-}
-
-/** One decimal under 10 and none from 10, judged after rounding: a rate's figure. */
-const rateFigure = (v: number) => (tenths(v) < 10 ? decimal(tenths(v)) : String(Math.round(v)))
-
-/** A live speed in units of 1024 a second: "0 B/s", "512 B/s", "84 KB/s", "5.2 MB/s", and "—" where it isn't known. */
-export function transferRate(bytesPerSec: number | null): string {
-  if (bytesPerSec === null || !Number.isFinite(bytesPerSec) || bytesPerSec < 0) return "—"
-  const per = t("format.perSecond")
-  if (Math.round(bytesPerSec) < 1024) return `${Math.round(bytesPerSec)} ${t("format.sizeUnit.B")}${per}`
-  if (Math.round(bytesPerSec / 1024) < 1024) return `${rateFigure(bytesPerSec / 1024)} ${t("format.sizeUnit.KB")}${per}`
-  if (Math.round(bytesPerSec / BYTES.MB) < 1024) return `${rateFigure(bytesPerSec / BYTES.MB)} ${t("format.sizeUnit.MB")}${per}`
-  return `${rateFigure(bytesPerSec / BYTES.GB)} ${t("format.sizeUnit.GB")}${per}`
 }
 
 /** A destination without its port: "example.com" of "example.com:443", "192.0.2.1" of "192.0.2.1:443", "2001:db8::1" of
