@@ -112,7 +112,8 @@ type Plan struct {
 	host       domain.HostScope // Whose connections the host slot takes, when the plan holds it.
 }
 
-// NewPlan checks that every selection has a server, that every passage has a deadline and somewhere to
+// NewPlan refuses, as a SlotError, the first slot that can't run beside those before it. It checks that
+// every selection has a server, that every passage has a deadline and somewhere to
 // stay other than the selection's own server, that every rule holds a list, and that no two slots share
 // an ID, ordinal, or port. Of the slots, one at most is the host's, on HostAllocation and with no keys;
 // a LAN listener's holds a valid Ingress on a listener ordinal, its password when the Ingress names one,
@@ -122,104 +123,143 @@ type Plan struct {
 // removals is uninstall's teardown.
 func NewPlan(generation uint64, slots []SlotTarget, servers map[domain.ServerRef]domain.Server,
 	removals []domain.Slot) (Plan, error) {
-	ids, ordinals, ports := map[domain.SlotID]bool{}, map[uint8]bool{}, map[uint16]bool{}
-	ports[domain.SmartDNSRejectUDPPort] = true
-	var lan []domain.Allocation
-	hosted := false
-	copied := make([]SlotTarget, 0, len(slots))
+	taken := planned{ids: map[domain.SlotID]bool{}, ordinals: map[uint8]bool{}, ports: map[uint16]bool{domain.SmartDNSRejectUDPPort: true}}
+	admitted := make([]SlotTarget, 0, len(slots))
 	for _, t := range slots {
-		a := t.Slot.Allocation
-		switch {
-		case !domain.ValidID(string(t.Slot.ID)) || ids[t.Slot.ID]:
-			return Plan{}, fmt.Errorf("slot %q is malformed or repeated", t.Slot.ID)
-		case ordinals[a.Ordinal]:
-			return Plan{}, fmt.Errorf("slot %s: ordinal %d is taken", t.Slot.ID, a.Ordinal)
-		case a.Ingress.Validate() != nil:
-			return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, a.Ingress.Validate())
-		case !a.IsSmartDNS() && a.DNSPort != 0:
-			return Plan{}, fmt.Errorf("slot %s: only Smart DNS has a DNS port", t.Slot.ID)
-		case !a.IsListener() && !t.Password.IsZero():
-			return Plan{}, fmt.Errorf("slot %s: only a LAN proxy has a password", t.Slot.ID)
-		case a.IsSmartDNS():
-			expected, err := domain.AllocateSmartDNS(lan, a.Ingress, a.Ordinal)
-			if err != nil {
-				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
-			}
-			expected.Unrouted = a.Unrouted
-			if a != expected || ports[a.DNSPort] || ports[a.TPROXYPort] || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero() {
-				return Plan{}, fmt.Errorf("slot %s: invalid Smart DNS allocation or port in use", t.Slot.ID)
-			}
-			if len(t.Rules) > smartdns.MaxRules {
-				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, domain.ErrTooManyRules)
-			}
-			ports[a.DNSPort] = true
-			t.smart = t.projectSmartDNS()
-		case a.IsListener() && (a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal ||
-			a.TPROXYPort != 0 || a.PeerListenPort != 0 || a.Tunnel.IsValid() || a.Keys != domain.SlotKeys{} ||
-			!t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
-			return Plan{}, fmt.Errorf("slot %s: a LAN slot is on ordinal %d to %d, with nothing of a VPN Client's",
-				t.Slot.ID, domain.FirstListenerOrdinal, domain.LastListenerOrdinal)
-		case a.IsListener() && (a.Ingress.Password == "") != t.Password.IsZero():
-			return Plan{}, fmt.Errorf("slot %s: a LAN proxy's password comes with its reference, and only then", t.Slot.ID)
-		case a.IsListener():
-			if _, err := domain.AllocateListener(a.Ingress, lan, a.Ordinal); err != nil {
-				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
-			}
-		case a.IsHost() && hosted:
-			return Plan{}, fmt.Errorf("slot %s: a plan holds one host slot at most", t.Slot.ID)
-		case a.IsHost() && (!hostAllocation(a) || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
-			return Plan{}, fmt.Errorf("slot %s: a host slot is on ordinal %d and port %d alone, with nothing of a VPN Client's",
-				t.Slot.ID, domain.HostOrdinal, domain.HostTPROXYPort)
-		case a.IsHost() && ports[a.TPROXYPort]:
-			return Plan{}, fmt.Errorf("slot %s: port %d is taken", t.Slot.ID, a.TPROXYPort)
-		case a.IsHost():
-		case a.PeerListenPort == 0 || a.TPROXYPort == 0 || a.PeerListenPort == a.TPROXYPort ||
-			ports[a.PeerListenPort] || ports[a.TPROXYPort]:
-			return Plan{}, fmt.Errorf("slot %s: ports %d/%d are missing or taken", t.Slot.ID, a.PeerListenPort, a.TPROXYPort)
-		case !a.Tunnel.IsValid() || !a.Tunnel.Addr().Is4():
-			return Plan{}, fmt.Errorf("slot %s: tunnel %s is not an IPv4 prefix", t.Slot.ID, a.Tunnel)
-		case t.Keys.Host.IsZero() || a.Keys.ClientPublic == "":
-			return Plan{}, fmt.Errorf("slot %s: missing WireGuard keys", t.Slot.ID)
+		if err := t.admit(&taken, servers); err != nil {
+			return Plan{}, &SlotError{Slot: t.Slot.ID, Err: err}
 		}
-		ids[t.Slot.ID], ordinals[a.Ordinal], hosted = true, true, hosted || a.IsHost()
-		if a.IsListener() || a.IsSmartDNS() {
-			lan = append(lan, a)
-		}
-		if !a.IsListener() {
-			ports[a.TPROXYPort] = true
-		}
-		if a.IsVPNClient() {
-			ports[a.PeerListenPort] = true
-		}
-		rules := map[domain.RuleID]bool{}
-		for _, r := range t.Rules {
-			switch {
-			case !domain.ValidID(string(r.ID)) || rules[r.ID]:
-				return Plan{}, fmt.Errorf("slot %s: rule %q is malformed or repeated", t.Slot.ID, r.ID)
-			case !validDigest(r.ListDigest) || len(r.Domains)+len(r.IPs) == 0:
-				return Plan{}, fmt.Errorf("slot %s: rule %s holds no list", t.Slot.ID, r.ID)
-			}
-			rules[r.ID] = true
-		}
-		for _, r := range t.routes() {
-			if err := r.admit(servers, len(t.Rules) > 0); err != nil {
-				return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
-			}
-		}
-		bridges, err := normalizeBindings(a.Ingress, t.Bridges)
-		if err != nil {
-			return Plan{}, fmt.Errorf("slot %s: %w", t.Slot.ID, err)
-		}
-		t.Bridges = bridges
-		t.Rules, t.CloseOps = slices.Clone(t.Rules), slices.Clone(t.CloseOps)
-		copied = append(copied, t)
+		admitted = append(admitted, t)
 	}
 	for _, r := range removals {
-		if ids[r.ID] {
-			return Plan{}, fmt.Errorf("slot %s is both planned and removed", r.ID)
+		if taken.ids[r.ID] {
+			return Plan{}, &SlotError{Slot: r.ID, Err: errors.New("both planned and removed")}
 		}
 	}
-	return Plan{generation: generation, slots: copied, servers: maps.Clone(servers), removals: slices.Clone(removals)}, nil
+	return Plan{generation: generation, slots: admitted, servers: maps.Clone(servers), removals: slices.Clone(removals)}, nil
+}
+
+// SlotError is why NewPlan refuses one slot, whose others may still make a plan.
+type SlotError struct {
+	Slot domain.SlotID
+	Err  error
+}
+
+func (e *SlotError) Error() string { return fmt.Sprintf("slot %q: %v", e.Slot, e.Err) }
+func (e *SlotError) Unwrap() error { return e.Err }
+
+// ErrorCodeSlotRefused marks a slot no plan could hold as it is stored.
+const ErrorCodeSlotRefused = "slot_refused"
+
+// Closed is t taking no connection, with nothing of its Exit left to refuse.
+func (t SlotTarget) Closed() SlotTarget {
+	return SlotTarget{Slot: t.Slot, Keys: t.Keys, Password: t.Password, Operation: t.Operation, CloseOps: t.CloseOps,
+		Bridges: t.Bridges, Selection: domain.Closed(domain.PlumbingUnavailable)}
+}
+
+// planned is what the slots a plan already holds have taken.
+type planned struct {
+	ids      map[domain.SlotID]bool
+	ordinals map[uint8]bool
+	ports    map[uint16]bool
+	lan      []domain.Allocation
+	hosted   bool
+}
+
+// admit makes t the plan's own, taking what it needs, or refuses it.
+func (t *SlotTarget) admit(taken *planned, servers map[domain.ServerRef]domain.Server) error {
+	a := t.Slot.Allocation
+	switch {
+	case !domain.ValidID(string(t.Slot.ID)) || taken.ids[t.Slot.ID]:
+		return errors.New("malformed or repeated")
+	case taken.ordinals[a.Ordinal]:
+		return fmt.Errorf("ordinal %d is taken", a.Ordinal)
+	case a.Ingress.Validate() != nil:
+		return a.Ingress.Validate()
+	case !a.IsSmartDNS() && a.DNSPort != 0:
+		return errors.New("only Smart DNS has a DNS port")
+	case !a.IsListener() && !t.Password.IsZero():
+		return errors.New("only a LAN proxy has a password")
+	case a.IsSmartDNS():
+		expected, err := domain.AllocateSmartDNS(taken.lan, a.Ingress, a.Ordinal)
+		if err != nil {
+			return err
+		}
+		expected.Unrouted = a.Unrouted
+		if a != expected || taken.ports[a.DNSPort] || taken.ports[a.TPROXYPort] || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero() {
+			return errors.New("invalid Smart DNS allocation or port in use")
+		}
+		if len(t.Rules) > smartdns.MaxRules {
+			return domain.ErrTooManyRules
+		}
+	case a.IsListener() && (a.Ordinal < domain.FirstListenerOrdinal || a.Ordinal > domain.LastListenerOrdinal ||
+		a.TPROXYPort != 0 || a.PeerListenPort != 0 || a.Tunnel.IsValid() || a.Keys != domain.SlotKeys{} ||
+		!t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
+		return fmt.Errorf("a LAN slot is on ordinal %d to %d, with nothing of a VPN Client's",
+			domain.FirstListenerOrdinal, domain.LastListenerOrdinal)
+	case a.IsListener() && (a.Ingress.Password == "") != t.Password.IsZero():
+		return errors.New("a LAN proxy's password comes with its reference, and only then")
+	case a.IsListener():
+		if _, err := domain.AllocateListener(a.Ingress, taken.lan, a.Ordinal); err != nil {
+			return err
+		}
+	case a.IsHost() && taken.hosted:
+		return errors.New("a plan holds one host slot at most")
+	case a.IsHost() && (!hostAllocation(a) || !t.Keys.Host.IsZero() || !t.Keys.Client.IsZero()):
+		return fmt.Errorf("a host slot is on ordinal %d and port %d alone, with nothing of a VPN Client's",
+			domain.HostOrdinal, domain.HostTPROXYPort)
+	case a.IsHost() && taken.ports[a.TPROXYPort]:
+		return fmt.Errorf("port %d is taken", a.TPROXYPort)
+	case a.IsHost():
+	case a.PeerListenPort == 0 || a.TPROXYPort == 0 || a.PeerListenPort == a.TPROXYPort ||
+		taken.ports[a.PeerListenPort] || taken.ports[a.TPROXYPort]:
+		return fmt.Errorf("ports %d/%d are missing or taken", a.PeerListenPort, a.TPROXYPort)
+	case !a.Tunnel.IsValid() || !a.Tunnel.Addr().Is4():
+		return fmt.Errorf("tunnel %s is not an IPv4 prefix", a.Tunnel)
+	case t.Keys.Host.IsZero() || a.Keys.ClientPublic == "":
+		return errors.New("missing WireGuard keys")
+	}
+	rules := map[domain.RuleID]bool{}
+	for _, r := range t.Rules {
+		switch {
+		case !domain.ValidID(string(r.ID)) || rules[r.ID]:
+			return fmt.Errorf("rule %q is malformed or repeated", r.ID)
+		case !validDigest(r.ListDigest) || len(r.Domains)+len(r.IPs) == 0:
+			return fmt.Errorf("rule %s holds no list", r.ID)
+		}
+		rules[r.ID] = true
+	}
+	for _, r := range t.routes() {
+		if err := r.admit(servers, len(t.Rules) > 0); err != nil {
+			return err
+		}
+	}
+	bridges, err := normalizeBindings(a.Ingress, t.Bridges)
+	if err != nil {
+		return err
+	}
+	if a.IsSmartDNS() {
+		t.smart = t.projectSmartDNS()
+	}
+	t.Bridges, t.Rules, t.CloseOps = bridges, slices.Clone(t.Rules), slices.Clone(t.CloseOps)
+	taken.take(a, t.Slot.ID)
+	return nil
+}
+
+func (p *planned) take(a domain.Allocation, id domain.SlotID) {
+	p.ids[id], p.ordinals[a.Ordinal], p.hosted = true, true, p.hosted || a.IsHost()
+	if a.IsListener() || a.IsSmartDNS() {
+		p.lan = append(p.lan, a)
+	}
+	if a.IsSmartDNS() {
+		p.ports[a.DNSPort] = true
+	}
+	if !a.IsListener() {
+		p.ports[a.TPROXYPort] = true
+	}
+	if a.IsVPNClient() {
+		p.ports[a.PeerListenPort] = true
+	}
 }
 
 // hostAllocation says a is HostAllocation, whatever a pass last read of its route.

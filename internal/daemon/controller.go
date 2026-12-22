@@ -575,12 +575,13 @@ type controller struct {
 	store     *store
 	fault     *storageFault // Why state.db takes no write, nil while it does.
 	state     durableState
-	served    usage              // The week of switches, read again after a switch and each minute.
-	tests     []domain.ServerRef // Servers a Test holds, which get a route until it answers.
-	probing   []domain.ServerRef // Servers a probe was in flight to as of the last frame, which keep theirs.
-	exits     *fetchExits        // The servers a fetch falls back through, chosen at each settle.
-	window    probeWindow        // The probe routes the core is to hold.
-	planned   sentPlan           // Which servers the runtime's newest plan holds, which a report's refusals answer for.
+	served    usage                  // The week of switches, read again after a switch and each minute.
+	tests     []domain.ServerRef     // Servers a Test holds, which get a route until it answers.
+	probing   []domain.ServerRef     // Servers a probe was in flight to as of the last frame, which keep theirs.
+	exits     *fetchExits            // The servers a fetch falls back through, chosen at each settle.
+	window    probeWindow            // The probe routes the core is to hold.
+	planned   sentPlan               // Which servers the runtime's newest plan holds, which a report's refusals answer for.
+	refused   map[domain.SlotID]bool // The slots that plan couldn't hold as they are stored.
 	servedAt  time.Time
 	world     world
 	app       *App
@@ -1344,8 +1345,34 @@ func (c *controller) desired() (gateway.Plan, error) {
 		targets = append(targets, target)
 	}
 	c.matcher.forget()
-	plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
+	plan, err := c.admitted(targets, servers, removals)
 	return plan.WithPasted(pasted).WithHost(scope), err
+}
+
+// admitted plans every slot the runtime takes. One it refuses is planned closed, so nothing it carried
+// leaves on the WAN instead. It is left out if it is refused so too, or if its default is the WAN anyway:
+// the host's, which fails open, and a Network's on Direct.
+func (c *controller) admitted(targets []gateway.SlotTarget, servers map[domain.ServerRef]domain.Server, removals []domain.Slot) (gateway.Plan, error) {
+	refused := map[domain.SlotID]bool{}
+	for {
+		plan, err := gateway.NewPlan(c.state.runtimeGeneration, targets, servers, removals)
+		var bad *gateway.SlotError
+		if !errors.As(err, &bad) {
+			c.refused = refused
+			return plan, err
+		}
+		if !c.refused[bad.Slot] && !refused[bad.Slot] {
+			log.Printf("closed, since no plan can hold it: %v", bad)
+		}
+		i := slices.IndexFunc(targets, func(t gateway.SlotTarget) bool { return t.Slot.ID == bad.Slot })
+		a := targets[i].Slot.Allocation
+		if refused[bad.Slot] || a.IsHost() || a.IsSmartDNS() && targets[i].Selection.IsDirect() {
+			targets = slices.Delete(targets, i, i+1)
+		} else {
+			targets[i] = targets[i].Closed()
+		}
+		refused[bad.Slot] = true
+	}
 }
 
 // capability names the prerequisites shared by planning and write admission.
@@ -2063,7 +2090,11 @@ func (c *controller) routeView(use exitUse, selection domain.Selection, memory p
 func (c *controller) slotView(row slotRow, owners map[domain.Owner]policyMemory, report gateway.SlotReport, now time.Time, w world) SlotView {
 	intent := row.Slot.Intent
 	applying := row.ingressApplying(report)
-	if code := c.planError(row); code != "" {
+	code := c.planError(row)
+	if code == "" && c.refused[row.Slot.ID] {
+		code = gateway.ErrorCodeSlotRefused
+	}
+	if code != "" {
 		applying = false
 		report = gateway.SlotReport{ErrorCode: code}
 	} else if applying {
