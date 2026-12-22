@@ -6,6 +6,7 @@ import { flushSync } from "react-dom"
 import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query"
 import { actions } from "@/lib/api"
+import { startLocale } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
 import { refusalWords } from "@/lib/troubles"
 import { boxAction } from "../box-action"
@@ -268,4 +269,6 @@ const cases: Record<string, (strict?: boolean) => Promise<void>> = {
   },
 }
 
+/* A toast has words, which the page loads before it draws. */
+await startLocale()
 Object.assign(window, { cases })

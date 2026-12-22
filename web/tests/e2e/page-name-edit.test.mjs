@@ -228,7 +228,8 @@ describe("a name renamed in place", () => {
       const box = tile(page, "EU")
       await box.getByRole("button", { name: "Rename EU" }).click()
       const field = box.getByRole("textbox", { name: "Name of EU" })
-      const long = "x".repeat(49)
+      /* As long as the field takes, for a daemon that takes less. */
+      const long = "x".repeat(48)
       await field.fill(long)
       await field.press("Enter")
       const error = box.getByRole("alert")
