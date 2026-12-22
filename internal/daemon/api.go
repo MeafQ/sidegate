@@ -1553,10 +1553,13 @@ func diagnosticDTOs(diagnostics []catalogue.Diagnostic) []DiagnosticDTO {
 func remoteOriginDTO(remote domain.Remote, fs catalogue.FetchState, due time.Time) *RemoteOriginDTO {
 	meta, status := fs.Provider(), fs.Status()
 	view := &RemoteOriginDTO{
-		Host: fetch.DisplayHost(remote.Host), UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, SeenAnnouncement: remote.SeenAnnouncement, DueAt: due,
+		Host: fetch.DisplayHost(remote.Host), UserAgent: remote.UserAgent, RefreshEverySeconds: remote.RefreshEvery.Seconds(), Paused: remote.Paused, DueAt: due,
 		Provider: ProviderDTO{Title: meta.Title, Announcement: meta.Announcement, SupportURL: meta.SupportURL, ProfileURL: meta.ProfileURL,
 			Quota: QuotaDTO{Upload: meta.Quota.Upload, Download: meta.Quota.Download, Limit: meta.Quota.Limit, Expires: meta.Quota.Expires, Refills: meta.Quota.Refills}},
 		Fetch: fetchDTO(status.CheckedAt, status.UpdatedAt, status.Failures, status.FailureCode),
+	}
+	if strings.TrimSpace(remote.SeenAnnouncement) == meta.Announcement {
+		view.SeenAnnouncement = remote.SeenAnnouncement // An earlier one may name the source's location.
 	}
 	if meta.SuggestedRefresh > 0 {
 		s := meta.SuggestedRefresh.Seconds()

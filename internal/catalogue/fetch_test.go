@@ -583,6 +583,16 @@ func TestProviderMetadataIsHiddenByTokensAndNotByWords(t *testing.T) {
 		{"a client's name", "/" + token + "/sing-box", panel + "/help/sing-box", true},
 		{"a parameter's word", "/sub?token=" + token + "&flag=shadowrocket", panel + "/help/shadowrocket", true},
 		{"the panel itself", "/", panel + "/", true},
+		{"a token too short to be one", "/client/subscribe?token=q7&flag=meta", panel + "/u/q7", false},
+		{"a token of a panel's words", "/client/subscribe?token=private-access-token&flag=meta", panel + "/u/private-access-token", false},
+		{"a credential by a compound name", "/sub?access_token=home&flag=meta", panel + "/u/home", false},
+		{"one in camel case", "/sub?subKey=home", panel + "/u/home", false},
+		{"one in brackets", "/sub?token%5B%5D=home", panel + "/u/home", false},
+		{"one with a semicolon", "/sub?key=a;b&flag=meta", panel + "/u/a;b", false},
+		{"an escaped one", "/sub?password=q%2F7", panel + "/u/q%2F7", false},
+		{"one with a plus for its space", "/sub?pass=my+vpn", panel + "/u/my%20vpn", false},
+		{"what's beside a credential", "/sub?token=q7&flag=meta", panel + "/help/meta", true},
+		{"a short credential within a word", "/sub?token=q7", panel + "/seq77", true},
 	} {
 		location, err := url.Parse(panel + c.location)
 		if err != nil {
@@ -617,6 +627,20 @@ func TestAKeptLocationGoesWithTheNextFetch(t *testing.T) {
 	} {
 		if meta := advance(prev, c.resp, location, c.failure, t0).Provider(); meta.ProfileURL != "" || meta.Title != "Acme" {
 			t.Errorf("%s: metadata %+v", name, meta)
+		}
+	}
+}
+
+// A declined document brings back nothing an earlier release kept of the location.
+func TestAKeptLocationGoesWithADeclinedDocument(t *testing.T) {
+	for _, token := range []string{"q7", "private-access-token"} {
+		location := "https://panel.example.net/client/subscribe?token=" + token + "&flag=meta"
+		prev := FetchState{metadata: domain.ProviderMetadata{Title: "Acme", Announcement: "Yours is " + token, SupportURL: location, ProfileURL: "https://panel.example.net/u/" + token}}
+		expires := t0.Add(-time.Hour)
+		declined := FetchState{metadata: domain.ProviderMetadata{Quota: domain.Quota{Expires: &expires, ObservedAt: t0}}}
+		meta := declined.Unapplied(prev, domain.NewSecret(location)).Provider()
+		if meta.Title != "Acme" || meta.Announcement != "" || meta.SupportURL != "" || meta.ProfileURL != "" || meta.Quota.Expires == nil {
+			t.Errorf("%s: metadata %+v", token, meta)
 		}
 	}
 }
@@ -713,7 +737,7 @@ func TestFetchStateUnapplied(t *testing.T) {
 	if dummy.Outcome != fetch.Updated {
 		t.Fatalf("dummy = %v, want Updated", dummy.Outcome)
 	}
-	kept := dummy.Next.Unapplied(good.Next)
+	kept := dummy.Next.Unapplied(good.Next, domain.NewSecret(srv.URL))
 	if s := kept.Status(); !s.CheckedAt.Equal(t0.Add(time.Hour)) || !s.UpdatedAt.Equal(t0) || s.Failures != 0 || s.FailureCode != "" {
 		t.Fatalf("status = %+v, want this check over the applied body's update time", s)
 	}

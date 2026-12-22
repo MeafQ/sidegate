@@ -687,7 +687,8 @@ func newController(st *store, state durableState, recovered world, app *App, tar
 	c.evidence.book.fates = indexFates(recovered.catalogue.All())
 	c.evidence.rankAs(state.ranking, targets)
 	for id, source := range state.sources {
-		if _, remote := source.Origin.Remote(); remote {
+		if remote, ok := source.Origin.Remote(); ok {
+			state.fetches[id] = state.fetches[id].WithoutLocation(state.secrets[remote.Location])
 			c.queue.Set(id, c.due(source, state.fetches[id]))
 		}
 	}
@@ -1789,7 +1790,8 @@ func (c *controller) applyRefresh(ctx context.Context, r catalogue.Refresh) erro
 	case fetch.Updated:
 		rec := c.reconcile(source, r.Document, now)
 		if c.endedSubscription(id, r.Next.Provider(), rec, now, false) {
-			r.Next = r.Next.Unapplied(c.state.fetches[id])
+			remote, _ := source.Origin.Remote()
+			r.Next = r.Next.Unapplied(c.state.fetches[id], c.state.secrets[remote.Location])
 			st.tx.Fetches[id], event.Outcome = r.Next, fetch.Unchanged
 			break
 		}

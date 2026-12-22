@@ -1147,3 +1147,48 @@ func TestMarkAnnouncementPersistsAndPreservesRevision(t *testing.T) {
 		t.Fatalf("manual mark seen err = %v, want RefusedNotRemote", err)
 	}
 }
+
+// What an earlier release kept of a source's URL is in no view from the first, though a paused source is
+// never read again, nor in one a declined refresh leaves.
+func TestAKeptLocationIsInNoView(t *testing.T) {
+	const location = "https://panel.example.net/client/subscribe?token=private-access-token&flag=meta"
+	r := newRig(t, t.TempDir())
+	if _, err := r.c.accept(t.Context(), r.c.now(), PutSource{ID: "acme", Input: SourceInput{Name: "Acme", Remote: &RemoteInput{URL: domain.NewSecret(location), RefreshEvery: 6 * time.Hour, Paused: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "s1.example.net:443", "s2.example.net:443"), providerState(t, r.clock, r.clock, r.clock.Add(24*time.Hour), ""))
+	var leaked catalogue.FetchState
+	body, err := json.Marshal(map[string]any{"checked_at": r.clock, "updated_at": r.clock, "metadata": map[string]any{
+		"Title": "Provider", "Announcement": "See " + location, "SupportURL": location, "ProfileURL": "https://panel.example.net/u/private-access-token"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := leaked.UnmarshalBinary(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.c.store.commit(t.Context(), transaction{Fetches: map[domain.SourceID]catalogue.FetchState{"acme": leaked}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.c.accept(t.Context(), r.c.now(), MarkAnnouncement{ID: "acme", Seen: "See " + location}); err != nil {
+		t.Fatal(err)
+	}
+	hidden := func(r *rig, when string) {
+		t.Helper()
+		view, err := json.Marshal(sourceViewOf(t, r, "acme"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(view), "private-access-token") || !strings.Contains(string(view), `"title":"Provider"`) {
+			t.Errorf("%s: %s", when, view)
+		}
+	}
+	r = r.reopened()
+	hidden(r, "started again")
+	r.c.state.fetches["acme"] = leaked
+	r.clock = r.clock.Add(time.Hour)
+	refreshedWith(t, r.c, "acme", fetch.Updated, providerLinks(t, "example.com:443"), providerState(t, r.clock, r.clock, r.clock.Add(-time.Minute), ""))
+	if s := r.c.state.fetches["acme"].Status(); s.UpdatedAt.Equal(r.clock) {
+		t.Fatal("the document wasn't declined")
+	}
+	hidden(r, "a document declined")
+}

@@ -80,10 +80,21 @@ func (s FetchState) ManualDue(now time.Time) time.Time {
 // Unapplied is s, a fetch whose document the controller declined, folded onto prev: the
 // check and the provider's word count, but the catalogue still holds what prev applied. The
 // validators go, so the provider's next answer is read in full rather than a 304 that would
-// keep the declined document out for good.
-func (s FetchState) Unapplied(prev FetchState) FetchState {
+// keep the declined document out for good. location is the source's.
+func (s FetchState) Unapplied(prev FetchState, location domain.Secret) FetchState {
 	return FetchState{checkedAt: s.checkedAt, updatedAt: prev.updatedAt, retryAfter: s.retryAfter,
-		metadata: mergeMetadata(prev.metadata, s.metadata)}
+		metadata: mergeMetadata(prev.WithoutLocation(location).metadata, s.metadata)}
+}
+
+// WithoutLocation is s with no metadata that names a secret part of location, which an earlier release may
+// have kept.
+func (s FetchState) WithoutLocation(location domain.Secret) FetchState {
+	u, err := url.Parse(location.Reveal())
+	if err != nil {
+		u = nil // Nothing was ever fetched from it.
+	}
+	s.metadata = withoutLocation(s.metadata, u)
+	return s
 }
 
 // WithoutValidators is s with no ETag or Last-Modified: the provider gave them to a request that is
@@ -396,21 +407,31 @@ func namesLocation(v string, location *url.URL) bool {
 		credentials(segment, strings.TrimSuffix(segment, path.Ext(segment)))
 	}
 	for pair := range strings.SplitSeq(location.RawQuery, "&") {
-		if _, value, _ := strings.Cut(pair, "="); value != "" {
-			secrets = append(secrets, pair)
+		key, value, _ := strings.Cut(pair, "=")
+		if value == "" {
+			continue
+		}
+		secrets = append(secrets, pair)
+		if credentialKey(unescape(url.QueryUnescape, key)) {
+			secrets = append(secrets, value, unescape(url.QueryUnescape, value), unescape(url.PathUnescape, value))
 		}
 	}
 	for key, values := range location.Query() {
 		credentials(key) // Which may itself be the token.
 		credentials(values...)
 	}
-	unescaped, err := url.PathUnescape(v)
-	if err != nil {
-		unescaped = v
-	}
+	unescaped := unescape(url.PathUnescape, v)
 	return slices.ContainsFunc(secrets, func(secret string) bool {
 		return names(v, secret) || names(unescaped, secret)
 	})
+}
+
+// unescape is v read by one of net/url's unescapers, or as it stands when it isn't escaped as that expects.
+func unescape(by func(string) (string, error), v string) string {
+	if out, err := by(v); err == nil {
+		return out
+	}
+	return v
 }
 
 // names reports whether text contains secret, which one too short to be unmistakable
@@ -451,6 +472,21 @@ var panelWords = func() map[string]bool {
 	}
 	return words
 }()
+
+var credentialKeys = map[string]bool{
+	"apikey": true, "auth": true, "authorization": true, "code": true, "credential": true, "credentials": true,
+	"hash": true, "jwt": true, "key": true, "pass": true, "passwd": true, "password": true, "pwd": true,
+	"secret": true, "sig": true, "sign": true, "signature": true, "sub": true, "token": true, "uuid": true,
+}
+
+// credentialKey says a query parameter's name calls its value a credential, which it then is however short
+// it is or ordinary its words: token, access_token, accessToken, token[].
+func credentialKey(key string) bool {
+	key = strings.ToLower(key)
+	pieces := strings.FieldsFunc(key, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	return slices.ContainsFunc(pieces, func(piece string) bool { return credentialKeys[piece] }) ||
+		slices.ContainsFunc([]string{"token", "key", "secret", "password", "uuid"}, func(end string) bool { return strings.HasSuffix(key, end) })
+}
 
 // credentialLike says part of a URL may be a credential: anything long enough for one that
 // isn't made of panelWords.
