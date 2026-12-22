@@ -51,7 +51,8 @@ const (
 	Conditional // A sing-box rule matches only under a condition no entry carries.
 )
 
-// LineError is the first line a strict parse refuses. Its words are the page's.
+// LineError is the first line a strict parse refuses. A JSON rule-set's is the one the entry or condition
+// at fault is on, or the last one read of a broken one.
 type LineError struct {
 	Line  int // From 1.
 	Fault Fault
@@ -196,14 +197,17 @@ var bucketField = func() map[string]bool {
 // joined to them, so dropping one would broaden it. A field written twice is read as written last, but
 // a condition, which makes the rule conditional wherever it stands.
 type singBoxRule struct {
-	domain, domainSuffix, ipCIDR json.RawMessage
-	keyword, regex               json.RawMessage // Alternatives no entry stands for.
-	kind                         json.RawMessage // "type".
-	condition                    bool
+	domain, domainSuffix, ipCIDR jsonField
+	keyword, regex               jsonField // Alternatives no entry stands for.
+	kind                         jsonField // "type".
+	condition                    int64     // Where the first is in the text, 0 for none.
 }
 
-// errConditional says a rule matches only under a condition no entry carries.
-var errConditional = errors.New("conditional rule")
+// jsonField is a field's value as written, nil for one left out, and where in the text it begins.
+type jsonField struct {
+	raw json.RawMessage
+	at  int64
+}
 
 // readSingBoxRule reads one rule's fields, the decoder at its start: null is a rule of none. Only JSON
 // that is neither, or broken, fails it.
@@ -222,7 +226,8 @@ func readSingBoxRule(dec *json.Decoder) (singBoxRule, error) {
 		if err != nil {
 			return r, err
 		}
-		var into *json.RawMessage
+		at := dec.InputOffset()
+		var into *jsonField
 		switch token.(string) {
 		case "domain":
 			into = &r.domain
@@ -241,82 +246,78 @@ func readSingBoxRule(dec *json.Decoder) (singBoxRule, error) {
 			if err := dec.Decode(&v); err != nil {
 				return r, err
 			}
-			r.condition = r.condition || !bool(v)
+			if !bool(v) && r.condition == 0 {
+				r.condition = at
+			}
 			continue
 		}
-		if err := dec.Decode(into); err != nil {
+		if err := dec.Decode(&into.raw); err != nil {
 			return r, err
 		}
+		into.at = dec.InputOffset() - int64(len(into.raw))
 	}
 	_, err := dec.Token()
 	return r, err
 }
 
-// check is why the rule can't stand as its alternatives, and how many of them no entry stands for:
-// errConditional, or the JSON error of a field written as no strings.
-func (r singBoxRule) check() (unsupported int, err error) {
-	if r.kind != nil {
+// check is why the rule can't stand as its alternatives, 0 when it can: a condition, or a field written as
+// no strings.
+func (l *jsonList) check(r singBoxRule) Fault {
+	if r.kind.raw != nil {
+		l.at = r.kind.at
 		var t string
-		if json.Unmarshal(r.kind, &t) != nil || (t != "" && t != "default") {
-			return 0, errConditional
+		if json.Unmarshal(r.kind.raw, &t) != nil || (t != "" && t != "default") {
+			return Conditional
 		}
 	}
-	if r.condition {
-		return 0, errConditional
+	if r.condition != 0 {
+		l.at = r.condition
+		return Conditional
 	}
-	for _, field := range []json.RawMessage{r.domain, r.domainSuffix, r.ipCIDR} {
-		if _, err := eachString(field, nil); err != nil {
-			return 0, err
+	for _, field := range []jsonField{r.domain, r.domainSuffix, r.ipCIDR, r.keyword, r.regex} {
+		if l.each(field, func(string) error { return nil }) != nil {
+			return Invalid
 		}
 	}
-	for _, field := range []json.RawMessage{r.keyword, r.regex} {
-		n, err := eachString(field, nil)
-		if err != nil {
-			return 0, err
-		}
-		unsupported += n
-	}
-	return unsupported, nil
+	return 0
 }
 
-// eachString calls f, unless it is nil, with a field's one string, or each string of its array, as
-// sing-box reads it, and says how many there were. A field left out holds none; null holds one empty
-// string, as does null in the array.
-func eachString(field json.RawMessage, f func(string) error) (int, error) {
-	if f == nil {
-		f = func(string) error { return nil }
+// each calls f with a field's one string, or each string of its array, as sing-box reads it. A field left
+// out holds none; null holds one empty string, as does null in the array.
+func (l *jsonList) each(field jsonField, f func(string) error) error {
+	if field.raw == nil {
+		return nil
 	}
-	if field == nil {
-		return 0, nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(field))
+	l.at = field.at
+	dec := json.NewDecoder(bytes.NewReader(field.raw))
 	token, err := dec.Token()
 	switch token := token.(type) {
 	case nil:
 		if err != nil {
-			return 0, err
+			return err
 		}
-		return 1, f("")
+		return f("")
 	case string:
-		return 1, f(token)
+		return f(token)
 	case json.Delim:
 		if token != '[' {
-			return 0, errNotStrings
+			return errNotStrings
 		}
 	default:
-		return 0, errNotStrings
+		return errNotStrings
 	}
-	n := 0
-	for ; dec.More(); n++ {
+	for dec.More() {
 		var s string
-		if err := dec.Decode(&s); err != nil {
-			return n, err
+		err := dec.Decode(&s)
+		l.at = field.at + dec.InputOffset()
+		if err != nil {
+			return err
 		}
 		if err := f(s); err != nil {
-			return n, err
+			return err
 		}
 	}
-	return n, nil
+	return nil
 }
 
 // errNotStrings is a field written as neither a string nor an array of them.
@@ -340,17 +341,24 @@ func (e *emptyJSON) UnmarshalJSON(b []byte) error {
 
 // jsonList is a sing-box rule-set's entries as its rules are read, one at a time, within MaxEntries.
 type jsonList struct {
+	text    string
+	at      int64 // Where in text the reading is.
 	strict  bool
 	domains map[string]bool
 	ips     map[string]bool
 	skipped int
 }
 
+// refused is a strict parse's refusal of what is being read.
+func (l *jsonList) refused(fault Fault) error {
+	return LineError{Line: 1 + strings.Count(l.text[:l.at], "\n"), Fault: fault}
+}
+
 // add takes an entry, failing strict on its fault but an IPv6 one, which any list skips.
 func (l *jsonList) add(at string, into kind, fault Fault) error {
 	switch {
 	case refuses(fault, l.strict):
-		return LineError{Line: 1, Fault: fault}
+		return l.refused(fault)
 	case fault != 0:
 		l.skipped++
 		return nil
@@ -367,38 +375,31 @@ func (l *jsonList) add(at string, into kind, fault Fault) error {
 
 // rule adds what one rule stands for, or skips it whole when it can't stand.
 func (l *jsonList) rule(r singBoxRule) error {
-	unsupported, err := r.check()
-	if err != nil {
+	if fault := l.check(r); fault != 0 {
 		if l.strict {
-			fault := Invalid
-			if errors.Is(err, errConditional) {
-				fault = Conditional
-			}
-			return LineError{Line: 1, Fault: fault}
+			return l.refused(fault)
 		}
 		l.skipped++
 		return nil
 	}
-	if unsupported > 0 {
-		if l.strict {
-			return LineError{Line: 1, Fault: Invalid}
+	for _, field := range []jsonField{r.keyword, r.regex} {
+		if err := l.each(field, func(string) error { return l.add("", aDomain, Invalid) }); err != nil {
+			return err
 		}
-		l.skipped += unsupported
 	}
-	if _, err := eachString(r.domain, func(d string) error {
+	if err := l.each(r.domain, func(d string) error {
 		name := strings.ToLower(strings.TrimSpace(d))
 		return l.add(named("full:", name, dottedHost(name)))
 	}); err != nil {
 		return err
 	}
-	if _, err := eachString(r.domainSuffix, func(d string) error {
+	if err := l.each(r.domainSuffix, func(d string) error {
 		name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), ".")
 		return l.add(named("domain:", name, hostname(name)))
 	}); err != nil {
 		return err
 	}
-	_, err = eachString(r.ipCIDR, func(c string) error { return l.add(parseIP(strings.ToLower(strings.TrimSpace(c)))) })
-	return err
+	return l.each(r.ipCIDR, func(c string) error { return l.add(parseIP(strings.ToLower(strings.TrimSpace(c)))) })
 }
 
 // errJSON is a rule-set that is no JSON object, or holds a field of the wrong type.
@@ -408,11 +409,13 @@ var errJSON = errors.New("malformed rule-set")
 // take are held, until ctx is done. Its fields match whatever their case; "rules" written twice is read
 // as written last.
 func parseJSON(ctx context.Context, body string, strict bool) (Parsed, error) {
-	l := &jsonList{strict: strict}
-	err := l.read(ctx, json.NewDecoder(strings.NewReader(body)))
+	l := &jsonList{text: body, strict: strict}
+	dec := json.NewDecoder(strings.NewReader(body))
+	err := l.read(ctx, dec)
 	switch {
 	case errors.Is(err, errJSON) && strict:
-		return Parsed{}, LineError{Line: 1, Fault: Invalid}
+		l.at = dec.InputOffset()
+		return Parsed{}, l.refused(Invalid)
 	case errors.Is(err, errJSON):
 		return Parsed{}, ErrNoEntries
 	case err != nil:

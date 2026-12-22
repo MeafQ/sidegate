@@ -156,11 +156,49 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 	}
 }
 
-// The page shows these words as they are.
 func TestALineErrorsWords(t *testing.T) {
 	for fault, want := range map[Fault]string{Invalid: "Invalid entry on line 3", Private: "Private IP range on line 3", Conditional: "Unsupported rule condition on line 3"} {
 		if got := (LineError{Line: 3, Fault: fault}).Error(); got != want {
 			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// A pasted JSON rule-set is refused by the line of what is at fault, not of the text's start.
+func TestAPastedRuleSetIsRefusedByItsLine(t *testing.T) {
+	for _, c := range []struct {
+		name, rules string // From line 3.
+		want        LineError
+	}{
+		{"an entry in an array", `{"domain": ["a.example",
+			"b.example",
+			"no entry"]}`, LineError{Line: 5, Fault: Invalid}},
+		{"a private range in a later rule", `{"domain": "a.example"},
+			{"domain_suffix": "b.example",
+			 "ip_cidr": "10.0.0.0/8"}`, LineError{Line: 5, Fault: Private}},
+		{"a condition", `{"domain": "a.example"},
+			{"domain": "b.example",
+			 "port": [
+				443
+			 ]}`, LineError{Line: 5, Fault: Conditional}},
+		{"a logical rule", `{"domain": "a.example"},
+			{"type": "logical", "rules": []}`, LineError{Line: 4, Fault: Conditional}},
+		{"a keyword", `{"domain": "a.example",
+			"domain_keyword": [
+				"ads"
+			]}`, LineError{Line: 5, Fault: Invalid}},
+		{"a number among the strings", `{"domain": ["a.example",
+			5]}`, LineError{Line: 4, Fault: Invalid}},
+		{"an object for a string", `{"domain": "a.example"},
+			{"domain_regex":
+				{"a": 1}}`, LineError{Line: 5, Fault: Invalid}},
+		{"a missing comma", `{"domain": "a.example"}
+			{"domain": "b.example"}`, LineError{Line: 4, Fault: Invalid}},
+	} {
+		text := "\ufeff{\n \"version\": 3, \"rules\": [\n" + c.rules + "\n]}\n"
+		var line LineError
+		if _, err := Parse(text, true); !errors.As(err, &line) || line != c.want {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
 	}
 }
