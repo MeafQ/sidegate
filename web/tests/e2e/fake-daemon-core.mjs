@@ -2931,7 +2931,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     if (rel.startsWith("api/")) return fail({ status: 404, kind: "validation", reason: "noRoute", message: "No such route." })
 
-    if (serveStatic) return serveStatic(rel, res, entry)
+    if (serveStatic) return serveStatic(rel, req, res, entry)
     entry.status = 404
     res.writeHead(404)
     res.end()

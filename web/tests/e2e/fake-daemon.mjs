@@ -6,22 +6,38 @@ import { createFakeDaemon } from "./fake-daemon-core.mjs"
 
 export * from "./fake-daemon-core.mjs"
 
-const TYPES = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".html": "text/html" }
+const TYPES = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".html": "text/html; charset=utf-8" }
+/** As web.go's pagePolicy, so a page the gateway would refuse part of fails here too. */
+const POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.check.sidegate.internal; frame-ancestors 'self'; base-uri 'none'; object-src 'none'"
+/** As web.go's takesGzip. */
+const takesGzip = (req) => {
+  const [, weight] = (req.headers["accept-encoding"] ?? "").toLowerCase().split(",").map((coding) => coding.split(";").map((part) => part.trim())).find(([name]) => name === "gzip") ?? [null, "q=0"]
+  return weight === undefined || Number(weight.replace(/^q=/, "")) > 0
+}
 
 /** On `port`, or on one the system picks, as its `url` says. */
 export function startFakeDaemon({ port = 0, dist, base }) {
   const core = createFakeDaemon({
     base,
-    serveStatic(rel, res, entry) {
-      const file = path.join(dist, rel)
-      if (rel && fs.existsSync(file) && fs.statSync(file).isFile()) {
-        entry.status = 200
-        res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] ?? "application/octet-stream" })
-        return res.end(fs.readFileSync(file))
+    serveStatic(rel, req, res, entry) {
+      const built = (name) => fs.statSync(path.join(dist, name), { throwIfNoEntry: false })?.isFile() ?? false
+      const deep = !built(rel)
+      if (deep && /^assets(\/|$)/.test(rel)) {
+        entry.status = 404
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" })
+        return res.end("no such file\n")
       }
+      const name = deep ? "index.html" : rel
+      const packs = built(`${name}.gz`)
+      const packed = packs && takesGzip(req)
+      const ext = path.extname(name)
       entry.status = 200
-      res.writeHead(200, { "Content-Type": "text/html" })
-      res.end(fs.readFileSync(path.join(dist, "index.html")))
+      res.writeHead(200, {
+        "Content-Type": TYPES[ext] ?? "application/octet-stream", "X-Content-Type-Options": "nosniff",
+        "Cache-Control": name.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+        ...(packs && { Vary: "Accept-Encoding" }), ...(packed && { "Content-Encoding": "gzip" }), ...(ext === ".html" && { "Content-Security-Policy": POLICY }),
+      })
+      res.end(fs.readFileSync(path.join(dist, packed ? `${name}.gz` : name)))
     },
   })
 

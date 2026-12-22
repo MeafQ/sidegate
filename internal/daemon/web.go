@@ -1406,25 +1406,48 @@ var pageTypes = map[string]string{
 	".html":        "text/html; charset=utf-8",
 }
 
+// pagePolicy is index.html's. The page shares its origin with UniFi's console, so no script runs but the
+// build's own files, and no other site frames it. Components set style attributes, and a DNS check looks
+// up a name under check.sidegate.internal.
+const pagePolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+	"connect-src 'self' https://*.check.sidegate.internal; frame-ancestors 'self'; base-uri 'none'; object-src 'none'"
+
 // page serves a built file, or index.html for a deep link. Vite hashes everything under
 // assets/, so those files can be kept for good and only index.html must stay fresh.
 func (w *web) page(rw http.ResponseWriter, r *http.Request) {
-	name := strings.TrimPrefix(urlpath.Clean(r.URL.Path), strings.TrimSuffix(w.base, "/"))
-	name = strings.TrimPrefix(name, "/")
-	if w.assets == nil {
+	h := rw.Header()
+	if !w.built("index.html") {
 		http.Error(rw, "this build has no page", http.StatusServiceUnavailable)
 		return
 	}
-	data, err := fs.ReadFile(w.assets, name)
-	if err != nil || name == "" {
-		name = "index.html"
-		if data, err = fs.ReadFile(w.assets, name); err != nil {
-			http.Error(rw, "this build has no page", http.StatusServiceUnavailable)
+	name := strings.TrimPrefix(urlpath.Clean(r.URL.Path), strings.TrimSuffix(w.base, "/"))
+	name = strings.TrimPrefix(name, "/")
+	if !w.built(name) {
+		if strings.HasPrefix(name+"/", "assets/") {
+			// A page left open over an upgrade asks for its own release's files.
+			h.Set("Cache-Control", "no-store")
+			http.Error(rw, "no such file", http.StatusNotFound)
 			return
 		}
+		name = "index.html"
 	}
-	h := rw.Header()
+	file := name
+	if w.built(name + ".gz") {
+		h.Set("Vary", "Accept-Encoding")
+		if takesGzip(r) {
+			h.Set("Content-Encoding", "gzip")
+			file += ".gz"
+		}
+	}
+	data, err := fs.ReadFile(w.assets, file)
+	if err != nil {
+		http.Error(rw, "the page can't be read", http.StatusInternalServerError)
+		return
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
+	if urlpath.Ext(name) == ".html" {
+		h.Set("Content-Security-Policy", pagePolicy)
+	}
 	if contentType, known := pageTypes[urlpath.Ext(name)]; known {
 		h.Set("Content-Type", contentType)
 	} else if contentType := mime.TypeByExtension(urlpath.Ext(name)); contentType != "" {
@@ -1436,6 +1459,28 @@ func (w *web) page(rw http.ResponseWriter, r *http.Request) {
 		h.Set("Cache-Control", "no-cache")
 	}
 	rw.Write(data)
+}
+
+// built reports whether the page has the file name.
+func (w *web) built(name string) bool {
+	if w.assets == nil {
+		return false
+	}
+	info, err := fs.Stat(w.assets, name)
+	return err == nil && info.Mode().IsRegular()
+}
+
+// takesGzip reports whether r accepts gzip: by name, at any weight but 0.
+func takesGzip(r *http.Request) bool {
+	for coding := range strings.SplitSeq(strings.ToLower(strings.Join(r.Header.Values("Accept-Encoding"), ",")), ",") {
+		name, weight, weighted := strings.Cut(coding, ";")
+		if strings.TrimSpace(name) != "gzip" {
+			continue
+		}
+		q, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(weight), "q="), 64)
+		return !weighted || err == nil && q > 0
+	}
+	return false
 }
 
 // chownGroup hands the socket to the named group.

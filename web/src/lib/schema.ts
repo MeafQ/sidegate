@@ -4,6 +4,9 @@ import { z } from "zod"
  * response is parsed here, so pages trust these types. Every object is strict, because the page and the daemon ship
  * in one binary: a field Go adds and this file doesn't know fails tests instead of being dropped. */
 
+/* The page's policy (web.go's pagePolicy) allows no eval, which Zod would otherwise try, and the browser report. */
+z.config({ jitless: true })
+
 export const SourceId = z.string().min(1).brand<"SourceId">()
 export const LineageId = z.string().min(1).brand<"LineageId">()
 export const SlotId = z.string().min(1).brand<"SlotId">()

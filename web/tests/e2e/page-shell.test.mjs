@@ -1,6 +1,7 @@
 // The page end to end against the fake daemon: the list, Events, reads that wait or fail, an unreachable gateway and the Ink-Stays Rule.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
+import { seedDemo } from "./demo-seed.mjs"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, nav, open, opened, openFilter, openHolding, readoutOf,
@@ -25,6 +26,25 @@ test("two gateways with the same name are distinct in tabs, on the UniFi link an
     await nav(page).getByRole("link", { name: "Settings" }).click()
     await until(async () => (await page.title()).includes("Settings"), "the new page in the tab")
     assert.notEqual(await page.title(), await second.title())
+  } finally {
+    await close()
+  }
+})
+
+test("no page needs anything the policy it is served under refuses", async () => {
+  seedDemo(daemon)
+  const { page, context, close } = await open("")
+  const refused = []
+  await context.exposeBinding("refused", (_, what) => refused.push(what))
+  await context.addInitScript(() => addEventListener("securitypolicyviolation", (e) => window.refused(`${e.violatedDirective} ${e.blockedURI}`)))
+  try {
+    for (const path of ["", "servers", "sources/acme", "groups/mine", "routes/household", "traffic", "events", "settings"]) {
+      const answer = await page.goto(daemon.url + path)
+      assert.match(answer.headers()["content-security-policy"], /script-src 'self';/)
+      await until(async () => (await page.title()).startsWith("gateway"), `${path}: the state read`)
+      await page.getByRole("heading", { level: 1 }).waitFor()
+    }
+    assert.deepEqual(refused, [])
   } finally {
     await close()
   }

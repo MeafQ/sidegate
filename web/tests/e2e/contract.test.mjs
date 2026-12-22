@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os"
 import path from "node:path"
 import { after, before, test } from "node:test"
+import { gzipSync } from "node:zlib"
 import { z } from "zod"
 import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, SwitchEvent, UniFiClientsView, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
 import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
@@ -38,6 +39,7 @@ before(async () => {
   writeFileSync(path.join(dist, "index.html"), "<!doctype html><title>page</title>")
   writeFileSync(path.join(dist, "favicon.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>")
   writeFileSync(path.join(dist, "assets", "a.js"), "export {}")
+  writeFileSync(path.join(dist, "assets", "a.js.gz"), gzipSync("export {}"))
   const started = await Promise.all([startFakeDaemon({ port: FIRST_PORT, dist, base: BASE }), startRealDaemon({ port: FIRST_PORT + 1, dist, base: BASE, lans: LANS })])
   daemons = { fake: started[0], real: started[1] }
 })
@@ -1385,6 +1387,28 @@ test("the page's files and a deep link come from under the base path, on both", 
       assert.equal(res.status, 200, route)
       assert.ok(res.headers.get("content-type").startsWith(type), `${route}: ${res.headers.get("content-type")}`)
     }
+  }
+})
+
+test("a file goes out packed where the build packed it and the browser takes that, a lost asset is 404, and only the page has a policy, alike on both", async () => {
+  const HEADERS = ["content-type", "content-encoding", "vary", "cache-control", "content-security-policy", "x-content-type-options"]
+  const ask = async (d, route, accepts) => {
+    const res = await fetch(d.url + route, { headers: { "Accept-Encoding": accepts } })
+    return { status: res.status, body: await res.text(), ...Object.fromEntries(HEADERS.map((name) => [name, res.headers.get(name)])) }
+  }
+  for (const [route, accepts, want] of [
+    ["", "gzip", { status: 200, "content-encoding": null }],
+    ["assets/a.js", "gzip, br", { status: 200, body: "export {}", "content-encoding": "gzip", vary: "Accept-Encoding" }],
+    ["assets/a.js", "gzip;q=0", { status: 200, body: "export {}", "content-encoding": null, vary: "Accept-Encoding" }],
+    ["assets/a.js", "br", { status: 200, body: "export {}", "content-encoding": null, vary: "Accept-Encoding" }],
+    ["favicon.svg", "gzip", { status: 200, vary: null, "cache-control": "no-cache" }],
+    ["assets/gone.js", "gzip", { status: 404, "cache-control": "no-store" }],
+    ["assets/", "gzip", { status: 404 }],
+  ]) {
+    const [fake, real] = await Promise.all(Object.values(daemons).map((d) => ask(d, route, accepts)))
+    assert.deepEqual(fake, real, `${route} for ${accepts}`)
+    for (const [name, value] of Object.entries(want)) assert.equal(real[name], value, `${route} for ${accepts}: ${name}`)
+    assert.equal(real["content-security-policy"] !== null, route === "", `${route}: a policy`)
   }
 })
 

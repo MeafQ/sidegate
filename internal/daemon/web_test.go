@@ -87,33 +87,57 @@ func TestThePageIsBuiltForTheBasePath(t *testing.T) {
 	}
 }
 
-func TestPageServesPWAManifestAndIconsWithExplicitContentTypes(t *testing.T) {
+func TestThePageServesWhatItsBuildHolds(t *testing.T) {
 	h, _ := newPageDaemon(t)
 	app, _ := h.current()
 	app.proof = []byte("proof")
-	fsys := fstest.MapFS{
-		"index.html":           {Data: []byte("<!doctype html>")},
-		"manifest.webmanifest": {Data: []byte(`{"name":"sidegate"}`)},
-		"apple-touch-icon.png": {Data: []byte("\x89PNG")},
-	}
-	handler := app.Handler(fsys)
+	handler := app.Handler(fstest.MapFS{
+		"index.html":           {Data: []byte("page")},
+		"index.html.gz":        {Data: []byte("packed page")},
+		"manifest.webmanifest": {Data: []byte("manifest")},
+		"apple-touch-icon.png": {Data: []byte("icon")},
+		"assets/a-1.js":        {Data: []byte("script")},
+		"assets/a-1.js.gz":     {Data: []byte("packed script")},
+		"assets/a-1.svg":       {Data: []byte("flag")},
+	})
+	const html, js, forGood = "text/html; charset=utf-8", "text/javascript", "public, max-age=31536000, immutable"
 	for _, tc := range []struct {
-		path, wantType string
+		path, accepts  string
+		status         int
+		body, kind     string
+		encoding, vary string
+		cache, policy  string
 	}{
-		{"manifest.webmanifest", "application/manifest+json"},
-		{"apple-touch-icon.png", "image/png"},
+		{"", "", 200, "page", html, "", "Accept-Encoding", "no-cache", pagePolicy},
+		{"", "gzip, deflate, br", 200, "packed page", html, "gzip", "Accept-Encoding", "no-cache", pagePolicy},
+		{"connections/eu", "gzip", 200, "packed page", html, "gzip", "Accept-Encoding", "no-cache", pagePolicy},
+		{"assetsy", "", 200, "page", html, "", "Accept-Encoding", "no-cache", pagePolicy},
+		{"assets/a-1.js", "br;q=1.0, GZIP;q=0.5", 200, "packed script", js, "gzip", "Accept-Encoding", forGood, ""},
+		{"assets/a-1.js", "gzip;q=0, br", 200, "script", js, "", "Accept-Encoding", forGood, ""},
+		{"assets/a-1.js", "x-gzipped, deflate", 200, "script", js, "", "Accept-Encoding", forGood, ""},
+		{"assets/a-1.svg", "gzip", 200, "flag", "image/svg+xml", "", "", forGood, ""},
+		{"manifest.webmanifest", "gzip", 200, "manifest", "application/manifest+json", "", "", "no-cache", ""},
+		{"apple-touch-icon.png", "gzip", 200, "icon", "image/png", "", "", "no-cache", ""},
+		{"assets/a-0.js", "gzip", 404, "no such file\n", "text/plain; charset=utf-8", "", "", "no-store", ""},
+		{"assets/", "gzip", 404, "no such file\n", "text/plain; charset=utf-8", "", "", "no-store", ""},
 	} {
 		req := httptest.NewRequest(http.MethodGet, DefaultBasePath+tc.path, nil)
 		req.Header.Set(ProofHeader, "proof")
 		req.Header.Set(AuthHeader, "200")
 		req.Header.Set(RoleHeader, "owner")
+		if tc.accepts != "" {
+			req.Header.Set("Accept-Encoding", tc.accepts)
+		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: status %d", tc.path, rec.Code)
+		if rec.Code != tc.status || rec.Body.String() != tc.body {
+			t.Errorf("%s for %q: %d %q, want %d %q", tc.path, tc.accepts, rec.Code, rec.Body, tc.status, tc.body)
 		}
-		if got := rec.Header().Get("Content-Type"); got != tc.wantType {
-			t.Errorf("%s: Content-Type = %q, want %q", tc.path, got, tc.wantType)
+		for name, want := range map[string]string{"Content-Type": tc.kind, "Content-Encoding": tc.encoding, "Vary": tc.vary,
+			"Cache-Control": tc.cache, "Content-Security-Policy": tc.policy, "X-Content-Type-Options": "nosniff"} {
+			if got := rec.Header().Get(name); got != want {
+				t.Errorf("%s for %q: %s %q, want %q", tc.path, tc.accepts, name, got, want)
+			}
 		}
 	}
 }
