@@ -7,9 +7,10 @@
  * source bar [URL · Refresh 1h..Off · Discard · Save].
  * Variant predicate: a destination test pins the tags that hold it at the top and tints them, a profile's lists that hold it too; a
  * text search that found tags opens with it in the tag search.
- * Worst-case fit: the tags scroll inside a frame 20rem tall; names truncate in their cells, a failing slice's toned flag wraps under
- * its name; the source bar wraps the refresh choices under the URL, then its Discard and Save. */
-import { useEffect, useId, useMemo, useState } from "react"
+ * Worst-case fit: the tags scroll under their header inside a frame 20rem tall; names wrap in their cells, a failing slice's toned
+ * flag wraps under its name, and so does Used by below 40rem of the page's width; the source bar wraps the refresh choices under the
+ * URL, then its Discard and Save. */
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react"
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -27,11 +28,13 @@ import { actions, type ItemWay } from "@/lib/api"
 import { count, counted, refreshWords, sliceFailureWords } from "@/lib/format"
 import { t, tp } from "@/lib/i18n"
 import { bucketLabel, bucketsOf, countWords, maskedUrl, refUses } from "@/lib/lists"
+import { useMainWide } from "@/lib/main-width"
 import { catalogRead, listTextRead, useListUrl } from "@/lib/queries"
 import { countEntries, deeplinkWords, isDeeplink } from "@/lib/rule-text"
 import type { CatalogTag, FeedView, ListId, MatchSourceInput, MatchSourceView, SliceView, View } from "@/lib/schema"
 import { requiredWords, refusalWords } from "@/lib/troubles"
 import { useForm } from "@/lib/use-write"
+import { cn } from "@/lib/utils"
 import type { Form } from "@/lib/write"
 
 /** A destination test's hit: the brand's tint, as its row's. */
@@ -234,6 +237,47 @@ function FeedSource({ feed, hold }: { feed: FeedView; hold: HoldDraft }) {
   )
 }
 
+/* ───── what a feed holds ───── */
+
+type SliceRow = Pick<SliceView, "slice" | "domains" | "ips" | "failure"> & { name: ReactNode; entries: ReactNode }
+
+/** A bundle's tags or a profile's lists: [name · what failed | Entries | Used by]. Below 40rem of the page's width what uses one
+ * stands under its name. With `scrolls`, the rows scroll under the header, whose line is its own, since a table's leaves with them. */
+function SliceTable({ list, view, hit, heading, rows, scrolls = false }: { list: FeedView; view: View; hit: Hit; heading: string; rows: readonly SliceRow[]; scrolls?: boolean }) {
+  const wide = useMainWide(40)
+  return (
+    <div className="overflow-hidden rounded-lg border">
+      <Table containerClassName={cn(scrolls && "max-h-80 scroll-pt-10 overflow-y-auto")} className="table-fixed">
+        <TableHeader className={cn(scrolls && "bg-background sticky top-0 z-10 [&_th]:shadow-[inset_0_-1px_0_var(--border)] [&_tr]:border-0")}>
+          <TableRow>
+            <TableHead>{heading}</TableHead>
+            <TableHead className="w-26 text-right @row/main:w-36">{t("lists.entries")}</TableHead>
+            {wide && <TableHead className="w-[32%]">{t("entity.usedBy")}</TableHead>}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map(({ slice, name, entries, ...held }) => {
+            const uses = ruleUses(refUses({ source: list.id, slice }, view.routes), view)
+            return (
+              <TableRow key={slice} data-slice={slice} data-hit={hit.has(slice) || undefined} className={HIT}>
+                <TableCell className="whitespace-normal">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="min-w-0 wrap-anywhere">{name}</span>
+                    {held.failure !== null && <Flag tone={sliceTone(held)}>{sliceFailureWords(held.failure)}</Flag>}
+                  </span>
+                  {!wide && uses.length > 0 && <UsedBy uses={uses} className="mt-1" />}
+                </TableCell>
+                <TableCell className="text-right whitespace-normal tabular-nums @row/main:whitespace-nowrap">{entries}</TableCell>
+                {wide && <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={uses} /></TableCell>}
+              </TableRow>
+            )
+          })}
+        </TableBody>
+      </Table>
+    </div>
+  )
+}
+
 /* ───── a bundle's tags ───── */
 
 /** The most tags the table draws at once: a search narrows a bundle of thousands. */
@@ -268,28 +312,8 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
         : shown.length === 0 ? (
           <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5">{text === "" ? <NoMatch title={t("lists.noTags")} /> : <NoMatch onClear={() => setSearch("")} />}</div>
         ) : (
-          <div data-slot="tags-frame" className="max-h-80 overflow-y-auto rounded-lg border">
-            <Table className="@row/main:table-fixed">
-              <colgroup className="hidden @row/main:table-column-group"><col /><col className="w-28" /><col className="w-[32%]" /></colgroup>
-              <TableHeader className="bg-background sticky top-0 z-10"><TableRow><TableHead>{t("lists.col.tag")}</TableHead><TableHead className="text-right">{t("lists.entries")}</TableHead><TableHead>{t("entity.usedBy")}</TableHead></TableRow></TableHeader>
-              <TableBody>
-                {shown.map((tag) => (
-                  <TableRow key={tag.name} data-tag={tag.name} data-hit={hit.has(tag.name) || undefined} className={HIT}>
-                    <TableCell className="whitespace-normal">
-                      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="min-w-0 truncate font-mono" title={tag.name}>{tag.name}</span>
-                        {tag.failure !== null && <Flag tone={sliceTone(tag)}>{sliceFailureWords(tag.failure)}</Flag>}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right whitespace-normal tabular-nums @row/main:whitespace-nowrap">
-                      {tag.domains + tag.ips > 0 ? countWords(tag) : <Quiet>—</Quiet>}
-                    </TableCell>
-                    <TableCell className="max-w-36 overflow-hidden whitespace-normal @row/main:max-w-none"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: tag.name }, view.routes), view)} /></TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <SliceTable list={list} view={view} hit={hit} heading={t("lists.col.tag")} scrolls
+            rows={shown.map((tag) => ({ ...tag, slice: tag.name, name: <span className="font-mono">{tag.name}</span>, entries: tag.domains + tag.ips > 0 ? countWords(tag) : <Quiet>—</Quiet> }))} />
         )}
       {found.length > SHOWN_TAGS && <Quiet className="text-2xs pointer-coarse:text-xs">{t("lists.showingOf", { shown: SHOWN_TAGS, total: count(found.length) })}</Quiet>}
     </div>
@@ -313,26 +337,7 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
       {buckets.length === 0 ? (
         <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch title={t("lists.noRulesetsYet")} /></div>
       ) : (
-        <div className="overflow-hidden rounded-lg border">
-          <Table className="@row/main:table-fixed">
-            <colgroup className="hidden @row/main:table-column-group"><col /><col className="w-36" /><col className="w-[32%]" /></colgroup>
-            <TableHeader><TableRow><TableHead>{t("lists.col.ruleset")}</TableHead><TableHead className="text-right">{t("lists.entries")}</TableHead><TableHead>{t("entity.usedBy")}</TableHead></TableRow></TableHeader>
-            <TableBody>
-              {buckets.map((b) => (
-                <TableRow key={b.slice} data-slice={b.slice} data-hit={hit.has(b.slice) || undefined} className={HIT}>
-                  <TableCell className="whitespace-normal">
-                    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{bucketLabel(b.slice) ?? b.slice}</span>
-                      {b.failure !== null && <Flag tone={sliceTone(b)}>{sliceFailureWords(b.failure)}</Flag>}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right whitespace-normal tabular-nums @row/main:whitespace-nowrap">{bucketWords(b)}</TableCell>
-                  <TableCell className="max-w-36 overflow-hidden whitespace-normal @row/main:max-w-none"><UsedBy uses={ruleUses(refUses({ source: list.id, slice: b.slice }, view.routes), view)} /></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <SliceTable list={list} view={view} hit={hit} heading={t("lists.col.ruleset")} rows={buckets.map((b) => ({ ...b, name: bucketLabel(b.slice) ?? b.slice, entries: bucketWords(b) }))} />
       )}
     </div>
   )

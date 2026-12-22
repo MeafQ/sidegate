@@ -1039,7 +1039,7 @@ describe("Opening a route", () => {
     try {
       const link = phone.page.locator("[data-slot=lists-cards]").getByRole("button", { name: "geosite.dat", exact: true })
       await link.click()
-      const home = phone.page.locator('[data-slot=lists-cards] [data-tag="anthropic-beta"]').getByRole("link", { name: "Home", exact: true })
+      const home = phone.page.locator('[data-slot=lists-cards] [data-slice="anthropic-beta"]').getByRole("link", { name: "Home", exact: true })
       await home.click()
       await phone.page.waitForURL(/\/routes\/home\?rule=h5$/)
       await card(phone.page, 5).waitFor()

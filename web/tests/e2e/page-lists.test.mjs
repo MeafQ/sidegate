@@ -205,11 +205,11 @@ describe("Rulesets", () => {
       assert.match(await cell(page, "geosite", 0).locator("[data-slot=found]").innerText(), /category-ads-all/, "the tag under its Name")
       await expand(page, "geosite", "geosite.dat")
       const detail = detailOf(page)
-      await detail.locator("tr[data-tag]").first().waitFor()
+      await detail.locator("tr[data-slice]").first().waitFor()
       assert.equal(await tagSearch(detail).inputValue(), "category-ads", "the detail opens on the search that found it")
-      await until(async () => (await detail.locator("tr[data-tag]").count()) === 1, "that tag alone")
+      await until(async () => (await detail.locator("tr[data-slice]").count()) === 1, "that tag alone")
       await tagSearch(detail).fill("")
-      await until(async () => (await detail.locator("tr[data-tag]").count()) === 6, "cleared, every tag")
+      await until(async () => (await detail.locator("tr[data-slice]").count()) === 6, "cleared, every tag")
       await search(page).fill("nothing-here")
       await page.getByText("No match").waitFor()
     } finally {
@@ -243,8 +243,8 @@ describe("Rulesets", () => {
 
       await expand(page, "geosite", "geosite.dat")
       const detail = detailOf(page)
-      await detail.locator("tr[data-tag]").first().waitFor()
-      const order = await detail.locator("tr[data-tag]").evaluateAll((rows) => rows.map((r) => [r.getAttribute("data-tag"), r.hasAttribute("data-hit")]))
+      await detail.locator("tr[data-slice]").first().waitFor()
+      const order = await detail.locator("tr[data-slice]").evaluateAll((rows) => rows.map((r) => [r.getAttribute("data-slice"), r.hasAttribute("data-hit")]))
       assert.deepEqual(order.slice(0, 3), [["youtube", true], ["google", true], ["anthropic-beta", false]], "the tags that hold it pinned first, then loaded tags")
       assert.equal(await tagSearch(detail).inputValue(), "", "a destination never fills the tag search")
       assert.equal(await detail.locator("[data-slot=detail-test-note]").innerText(), "Pinned matches for youtube.com", "the tint captioned")
@@ -267,19 +267,19 @@ describe("Rulesets", () => {
     try {
       await expand(page, "geosite", "geosite.dat")
       const detail = detailOf(page, "geosite")
-      const rows = detail.locator("tr[data-tag]")
+      const rows = detail.locator("tr[data-slice]")
       await rows.first().waitFor()
       assert.equal(await detail.locator("[data-slot=trouble]").count(), 0, "no redundant trouble banner")
-      assert.equal(await rows.first().getAttribute("data-tag"), "anthropic-beta")
+      assert.equal(await rows.first().getAttribute("data-slice"), "anthropic-beta")
       assert.match(await rows.first().innerText(), /Removed\s+14\s+Home\b/)
-      assert.match(await detail.locator('tr[data-tag="youtube"]').innerText(), /412\s+Home\b/)
-      assert.equal(await detail.locator("[data-slot=tags-frame]").evaluate((el) => getComputedStyle(el).overflowY), "auto", "the tags scroll in their own frame")
+      assert.match(await detail.locator('tr[data-slice="youtube"]').innerText(), /412\s+Home\b/)
+      assert.equal(await detail.locator("[data-slot=table-container]").evaluate((el) => getComputedStyle(el).overflowY), "auto", "the tags scroll in their own frame")
       assert.equal(await detail.getByText(/tags/).count(), 0, "no duplicate tag count when search is empty")
       await tagSearch(detail).fill("net")
       await until(async () => (await rows.count()) === 1, "netflix alone")
       await detail.getByText("1 of 6 tags", { exact: true }).waitFor()
       await tagSearch(detail).fill("")
-      await detail.locator('tr[data-tag="anthropic-beta"]').getByRole("link", { name: "Home", exact: true }).click()
+      await detail.locator('tr[data-slice="anthropic-beta"]').getByRole("link", { name: "Home", exact: true }).click()
       await page.waitForURL(/\/routes\/home\?rule=h5$/)
     } finally {
       await close()
@@ -518,6 +518,62 @@ describe("Used by adaptive single-line collapse", () => {
         await pop.waitFor()
         assert.deepEqual(await pop.getByRole("link").allInnerTexts(), NAMES, `${scale}: popover lists every route`)
         await page.keyboard.press("Escape")
+      } finally {
+        await close()
+      }
+    }
+  })
+})
+
+describe("a feed's table on a narrow or scrolled page", () => {
+  /** geosite.dat's catalog with sixty more tags than it has, so its rows scroll. */
+  const longCatalog = (page) => page.route((url) => url.pathname.endsWith("/lists/geosite/catalog"), async (route) => {
+    const answer = await route.fetch()
+    const body = await answer.json()
+    const more = Array.from({ length: 60 }, (_, i) => ({ ...body.tags[0], name: `tag-${i}`, loaded: false, failure: null }))
+    await route.fulfill({ response: answer, json: { ...body, tags: [...body.tags, ...more] } })
+  })
+
+  test("a bundle's header stays over its tags as they scroll, clear of a link the keys go back to", async () => {
+    seed()
+    const { page, close } = await open("rulesets")
+    try {
+      await longCatalog(page)
+      await expand(page, "geosite", "geosite.dat")
+      const frame = detailOf(page, "geosite").locator("[data-slot=table-container]")
+      await frame.locator("tr[data-slice=tag-9]").waitFor({ state: "attached" })
+      const head = () => frame.evaluate((el) => {
+        const box = el.querySelector("thead").getBoundingClientRect()
+        return { over: Math.round(box.top - el.getBoundingClientRect().top), bottom: box.bottom, scrolled: el.scrollTop }
+      })
+      const links = frame.getByRole("link", { name: "Home", exact: true })
+      await links.nth(1).focus()
+      await frame.evaluate((el) => { el.scrollTop = 400 })
+      const at = await head()
+      assert.deepEqual([at.over, at.scrolled], [0, 400])
+      await page.keyboard.press("Shift+Tab")
+      const link = await until(async () => { const box = await links.first().boundingBox(); return (await head()).scrolled < 400 && box }, "the frame scrolls back to the first link")
+      assert.ok(link.y >= (await head()).bottom, `the link stands clear of the header: ${link.y} < ${(await head()).bottom}`)
+    } finally {
+      await close()
+    }
+  })
+
+  test("on a phone a tag's and a list's routes stand whole under its name, and nothing runs past the frame", async () => {
+    seed()
+    for (const [width, locale] of [[320, "en-US"], [320, "ru-RU"], [390, "ru-RU"]]) {
+      const { page, close } = await open("rulesets", { width, touch: true, locale })
+      try {
+        for (const id of ["geosite", "roscom"]) {
+          const card = page.locator(`[data-slot=lists-cards] li[data-list="${id}"]`)
+          await card.locator("button[aria-expanded]").first().click()
+          const frame = card.locator("[data-slot=table-container]")
+          const uses = frame.locator("tr[data-slice] td:first-child [data-slot=used-by-fit], tr[data-slice] td:first-child [data-slot=use-run]")
+          await uses.first().waitFor()
+          assert.equal(await frame.locator("th").count(), 2, `${id} at ${width}px: the name and its entries`)
+          assert.ok(await frame.evaluate((el) => el.scrollWidth <= el.clientWidth), `${id} at ${width}px, ${locale}`)
+          assert.deepEqual(await uses.locator(".truncate").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent)), [])
+        }
       } finally {
         await close()
       }
@@ -871,7 +927,7 @@ describe("edits in place", () => {
     const { page, close } = await open("rulesets")
     try {
       await expand(page, "geoip", "geoip.dat")
-      await detailOf(page).locator("tr[data-tag]").first().waitFor()
+      await detailOf(page).locator("tr[data-slice]").first().waitFor()
       daemon.changeList("geoip", null)
       await row(page, "geoip").waitFor({ state: "detached" })
       assert.equal(await table(page).locator("[data-slot=list-detail-row]").count(), 0)
