@@ -5,7 +5,7 @@ export function ipv4Bits(text: string): number | null {
   return octets.reduce((n, o) => n * 256 + Number(o), 0)
 }
 
-const ipv4Text = (bits: number): string => [24, 16, 8, 0].map((sh) => (bits >>> sh) & 255).join(".")
+export const ipv4Text = (bits: number): string => [24, 16, 8, 0].map((sh) => (bits >>> sh) & 255).join(".")
 const maskOf = (length: number): number => (length === 0 ? 0 : (0xffffffff << (32 - length)) >>> 0)
 /** A prefix length as Go's netip.ParsePrefix reads one, 0 to 32 with no leading zero, or null. */
 const lengthOf = (text: string): number | null => (/^(0|[1-9]\d?)$/.test(text) && Number(text) <= 32 ? Number(text) : null)
