@@ -89,9 +89,9 @@ export const cardLines = (stability: Stability): Line[] => [
  * stability summary (`High`, `Moderate`, `Low`, `Limited history`, or a single `—` when unchecked) beside the bars so
  * `ServerDetails` and `ServerFact` agree. A tap or keyboard focus opens its 7-day breakdown card. */
 export function StabilityCell({ stability, worded = false, side = "bottom", align, className }: { stability: Stability; worded?: boolean; side?: Side; align?: Align; className?: string }) {
-  const label = worded && stability.confidence !== "none" ? `${stabilitySummary(stability).words}. ${stability.heard}` : stability.heard
+  const heard = worded && stability.confidence !== "none" ? `${stabilitySummary(stability).words}. ${stability.heard}` : stability.heard
   return (
-    <Fact lines={() => cardLines(stability)} label={label} side={side} align={align} cue="mark" className={cn("-my-0.5 ml-auto min-h-6 w-fit flex-row items-center justify-end gap-1.5 pointer-coarse:min-h-7 pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
+    <Fact lines={() => cardLines(stability)} heard={heard} side={side} align={align} cue="mark" className={cn("-my-0.5 ml-auto min-h-6 w-fit flex-row items-center justify-end gap-1.5 pointer-coarse:min-h-7 pointer-coarse:after:-left-3.5 pointer-coarse:after:-right-2.5", className)}>
       {worded && stability.confidence === "none" ? <Quiet>—</Quiet> : worded ? stabilitySummary(stability).drawn : <StabilityMark stability={stability} />}
     </Fact>
   )
@@ -161,7 +161,7 @@ export function ServerFact({ server, lastKnown = false, offline = null, compact 
   const onlineLabel = lastOnline !== null ? t("server.serverFactLastOnline", { when: lastOnline }) : ""
   const spoken = pingSpoken(server.health, wide)
   const pingLabel = isBad ? "" : t("server.serverFactPing", { ping: age ? t("server.measuredLabel", { ping: spoken, age }) : spoken })
-  return <Fact asChild lines={lines} label={t("server.serverFactLabel", { prefix, named, label: server.label, online: onlineLabel, ping: pingLabel, stability: stability.heard })} side={side} align={align}>{children}</Fact>
+  return <Fact asChild lines={lines} heard={t("server.serverFactLabel", { prefix, named, label: server.label, online: onlineLabel, ping: pingLabel, stability: stability.heard })} side={side} align={align}>{children}</Fact>
 }
 
 /** The one card of an offline pool (group, source, or All servers), across the Route page, Dashboard tiles, and Route popovers:
@@ -185,5 +185,5 @@ export function PoolFact({ exit, view, servers, reason = t("rating.bad"), side =
     ...(latestFail ? [{ name: t("stability.lastFailure"), words: failedAt(latestFail, now) }] : []),
   ]
   const failPart = latestFail ? t("server.poolFactFail", { at: failedAt(latestFail, now) }) : ""
-  return <Fact asChild lines={lines} label={`${t("server.poolFactLabel", { reason, online, total: of, name })}${failPart}`} side={side} align={align}>{children}</Fact>
+  return <Fact asChild lines={lines} heard={`${t("server.poolFactLabel", { reason, online, total: of, name })}${failPart}`} side={side} align={align}>{children}</Fact>
 }

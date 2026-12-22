@@ -885,7 +885,7 @@ export const ru = {
   "source.traffic": "Трафик",
   "source.resetsLabel": "Сброс",
   "source.updatedLabel": "Обновлено",
-  "source.trafficUnknown": "Трафик неизвестен: сброс ожидался {day}",
+  "source.trafficUnknown": "Трафик неизвестен",
   "source.leftSr": "осталось",
   "source.resetsInSr": "сброс через ",
   "source.refreshFailingAge": "Обновить, {age}, сбой",

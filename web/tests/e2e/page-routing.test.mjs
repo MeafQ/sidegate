@@ -169,7 +169,7 @@ describe("All servers", () => {
     await tile(page, "EU").getByRole("combobox", { name: "Exit of EU" }).click()
     await opened(page).getByRole("option").first().waitFor()
   }
-  const headings = (page) => opened(page).locator("[cmdk-group-heading]").evaluateAll((els) => els.map((el) => el.textContent.replace(/PingStability$/, "").trim()))
+  const headings = (page) => opened(page).locator("[cmdk-group-heading]").evaluateAll((els) => els.map((el) => el.innerText.split("\n")[0].trim()))
   const all = (page) => opened(page).locator('[cmdk-item][data-value="all"]')
 
   test("isn't offered with one source, and with two is first under Sources, after Groups, with how many servers it has", async () => {
@@ -280,7 +280,7 @@ describe("how sure Stability is", () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {
       await page.locator("thead").getByRole("button", { name: "Stability", exact: true }).hover()
-      const legend = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
+      const legend = page.locator("[role=tooltip]").filter({ hasText: "Moderate" })
       await legend.waitFor()
       assert.equal((await legend.innerText()).replace("—", "").replace(/\s+/g, " ").trim(), "High Moderate Low Limited history Not checked")
       assert.deepEqual(await legend.locator("[data-slot=bars]").evaluateAll((els) => els.map((el) => `${el.dataset.confidence} ${el.dataset.lit ?? "—"}`)), ["measured 4", "measured 2", "measured 0", "low 2", "none —"])

@@ -168,7 +168,7 @@ function TransferredCell({ down, up }: { down: number | null; up: number | null 
       asChild
       side="bottom"
       align="end"
-      label={`${total}: ${t("traffic.received")} ${received}, ${t("traffic.sent")} ${sent}`}
+      heard={`${total}: ${t("traffic.received")} ${received}, ${t("traffic.sent")} ${sent}`}
       lines={[
         { name: t("traffic.received"), words: received },
         { name: t("traffic.sent"), words: sent },

@@ -266,7 +266,7 @@ function useCard(opens: Opens, held?: Held) {
     /* A tap or click on the trigger toggles it, so it mustn't also count as a press elsewhere. */
     onInteractOutside: (e: Event) => { if (trigger.current?.contains(e.target as Node)) e.preventDefault() },
   }
-  return { open, onOpenChange, trigger, triggerProps, contentProps }
+  return { id, open, onOpenChange, trigger, triggerProps, contentProps }
 }
 
 /** A card's lines, each in its own row and in the text's colour, the widest fitting the screen and wrapping. Named lines are rows,
@@ -296,7 +296,9 @@ function CardContent({ scope, lines, side = "bottom", align, level = false, dial
 export type Lines = readonly Line[] | (() => readonly Line[])
 const resolveLines = (lines: Lines): readonly Line[] => (typeof lines === "function" ? lines() : lines)
 
-const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`)).join(". ")
+/** A card's lines as one text, each a sentence of its own. */
+const spoken = (lines: readonly Line[]) => lines.map((l) => (l.name === undefined ? l.words : `${l.name} ${l.words}`))
+  .map((said, i) => (i === lines.length - 1 || /[.?!…]$/.test(said) ? said : `${said}.`)).join(" ")
 
 /** The ground under the pointer on a bare control, a fact or a ghost button: in a light theme a veil of the ink, so on a row tinted
  * green or red it darkens the tint rather than covering it in grey. */
@@ -313,12 +315,14 @@ const FACT_CUE = {
 } as const
 
 /** A fact in a line of facts whose card says more. It does nothing else, so a click or tap toggles its card, and it is a stop for
- * the keyboard in reading order, unless `tabIndex` takes it out, as a header that repeats down a menu is. A screen reader hears its
- * words and its card's lines. Its tap area is 28px tall, 44px under a finger. Each child is its own row, so a run of words and
- * elements goes in one element. `cue` says what it is drawn as at rest (`FACT_CUE`). `asChild` draws it as the one control it holds,
- * named by `label`. */
-export function Fact({ lines, className, label, side, align, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
-  lines: Lines; className?: string; label?: string; side?: Side; align?: Align
+ * the keyboard in reading order, unless `tabIndex` takes it out, as a header that repeats down a menu is. Its tap area is 28px tall,
+ * 44px under a finger. Each child is its own row, so a run of words and elements goes in one element. `cue` says what it is drawn as
+ * at rest (`FACT_CUE`). `asChild` draws it as the one control it holds.
+ *
+ * A screen reader hears its words, or `label` in their place, as a mark needs, then its card's lines. `heard` is all it hears, where
+ * one sentence says the fact and its lines. */
+export function Fact({ lines, className, label, heard, side, align, level, held, onKeyDown, disabled, tabIndex, cue = "words", asChild = false, children }: {
+  lines: Lines; className?: string; label?: string; heard?: string; side?: Side; align?: Align
   /** Its owner holds whether it is open, as the week's does, which forgets its place when it closes. */
   held?: Held
   onKeyDown?: (e: KeyboardEvent) => void
@@ -331,14 +335,17 @@ export function Fact({ lines, className, label, side, align, level, held, onKeyD
   asChild?: boolean
   children: ReactNode
 }) {
-  const { open, onOpenChange, trigger, triggerProps, contentProps } = useCard("fact", held)
-  const own = { "aria-label": label, "aria-disabled": disabled || undefined, tabIndex, onKeyDown, ...triggerProps }
+  const { id, open, onOpenChange, trigger, triggerProps, contentProps } = useCard("fact", held)
+  /* A name in place of a control's words leaves no room for the lines in them, and a control that is another's has none to give, so
+   * there they are its description, drawn nowhere. */
+  const about = heard === undefined && (label !== undefined || asChild) ? <span id={id} hidden>{spoken(resolveLines(lines))}</span> : null
+  const own = { "aria-label": heard ?? label, "aria-describedby": about ? id : undefined, "aria-disabled": disabled || undefined, tabIndex, onKeyDown, ...triggerProps }
   return (
     <>
-      {asChild ? <Slot.Root className={className} {...own}>{children}</Slot.Root> : (
+      {asChild ? <><Slot.Root className={className} {...own}>{children}</Slot.Root>{about}</> : (
         <button type="button" {...own} className={cn("flex min-h-7 flex-col items-stretch rounded-md text-left outline-none focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap", FACT_CUE[cue], className)}>
           {children}
-          {!label && <span className="sr-only">. {spoken(resolveLines(lines))}</span>}
+          {about ?? (heard === undefined && <span className="sr-only">. {spoken(resolveLines(lines))}</span>)}
         </button>
       )}
       {open && <OpenCard trigger={trigger} onOpenChange={onOpenChange} lines={resolveLines(lines)} side={side} align={align} level={level} {...contentProps} />}

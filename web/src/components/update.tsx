@@ -85,7 +85,7 @@ function Unchecked({ words, at }: { words: string; at: string | null }) {
   const now = useNow()
   const age = at && ago(at, now)
   return (
-    <Fact label={t("update.checkForUpdates", { details: [words, age].filter(Boolean).join(", ") })} cue="box" className="text-muted-foreground min-w-7 items-center justify-center"
+    <Fact heard={t("update.checkForUpdates", { details: [words, age].filter(Boolean).join(", ") })} cue="box" className="text-muted-foreground min-w-7 items-center justify-center"
       lines={[{ words, drawn: <Quiet>{words}</Quiet> }, ...(age ? [ageLine(age, age)] : [])]}>
       <FaultIcon tone="warn" muted />
     </Fact>

@@ -579,7 +579,7 @@ test("Each LAN device's connections are their own rows, named as UniFi names the
     const search = trafficSearch(page)
     assert.equal(await search.getAttribute("placeholder"), "Search")
     await search.fill("  MACbook   files.example   proxy ")
-    assert.equal(await rows(page).count(), 1, "all words must match the same row")
+    await until(async () => (await rows(page).count()) === 1, "all words must match the same row")
     assert.deepEqual(await whoAt(page, FILES), ["MacBook Pro\nLaptop proxy"])
     await search.fill("iphone files.example")
     await line(page).getByText("No match", { exact: true }).waitFor()

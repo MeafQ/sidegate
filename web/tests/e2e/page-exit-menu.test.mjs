@@ -422,7 +422,7 @@ describe("the Exit menu", () => {
       const stability = menu.locator('[cmdk-group-heading] button[aria-label="Stability"]').first()
       assert.equal(await stability.getAttribute("tabindex"), "-1", "no header's Stability is a stop")
       await stability.click()
-      const card = page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
+      const card = page.locator("[role=tooltip]").filter({ hasText: "Moderate" })
       await card.waitFor()
       await page.waitForTimeout(300)
       assert.equal(slotWrites().length, 0, "no slot write")
@@ -575,7 +575,7 @@ describe("the Exit menu", () => {
   })
 
   const stability = (menu) => menu.locator('[cmdk-group-heading] button[aria-label="Stability"]').first()
-  const stabilityCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
+  const stabilityCard = (page) => page.locator("[role=tooltip]").filter({ hasText: "Moderate" })
   /** Where the keys are: the rows the menu draws highlighted, the row the focused element names its active option, and what it is. */
   const keysOf = (page) => page.evaluate(() => {
     const el = document.activeElement

@@ -240,7 +240,7 @@ function UnifiPart({ state, onDraft }: { state: Read<View>; onDraft: OnDraft }) 
         {view && (
           <CardDescription data-slot="unifi-about">
             {isFeatureUnsupported(view.host.capabilities.vpnClient) ? t("settings.apiKeyOptional") : t("settings.apiKeyRequired")}
-            <Fact label={benefits} lines={[{ words: benefits }]} cue="box" side="bottom" align="start"
+            <Fact heard={benefits} lines={[{ words: benefits }]} cue="box" side="bottom" align="start"
               className="text-muted-foreground -my-1.5 ml-1 inline-flex size-7 items-center justify-center align-middle">
               <InfoIcon aria-hidden className="size-3.5" />
             </Fact>
@@ -430,7 +430,7 @@ function UpdateSettings({ onDraft }: { onDraft: OnDraft }) {
         <div className="min-w-0">
           <FieldLabel htmlFor={id} className="inline font-normal wrap-anywhere">{label()}</FieldLabel>
           {help && (
-            <Fact label={help} lines={[{ words: help }]} cue="box" className="text-muted-foreground -my-1.5 ml-2 inline-flex size-7 items-center justify-center align-middle">
+            <Fact heard={help} lines={[{ words: help }]} cue="box" className="text-muted-foreground -my-1.5 ml-2 inline-flex size-7 items-center justify-center align-middle">
               <InfoIcon aria-hidden className="size-3.5" />
               <span hidden id={`${id}-about`}>{help}</span>
             </Fact>

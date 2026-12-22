@@ -73,7 +73,7 @@ describe("the page's source", () => {
   })
 
   test("says a count, a day or a time in the locale's words only through format.ts", () => {
-    assert.deepEqual(found(/\.toLocale(?:String|DateString|TimeString)\(/, [FORMAT]), [], "count, day, time, weekday or monthDay instead")
+    assert.deepEqual(found(/\.toLocale(?:String|DateString|TimeString)\(/, [FORMAT]), [], "count, day, time or weekday instead")
   })
 
   test("draws an icon Delete button only through delete-dialog.tsx: outlined in headings and action bars, ghost in tiles", () => {

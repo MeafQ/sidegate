@@ -112,9 +112,10 @@ export function ReadFailed({ error, retry, retrying, place = "page" }: { error: 
  * the week's "7d", stands before the cross, and `markClassName` gives the cross the room its value would have taken, so nothing
  * moves. A failure that is a trouble of its own, as an interrupted update, takes its `tone`'s mark and colour instead. */
 export function Cross({ what, words, tone, action, className, markClassName, children }: { what: string; words: string; tone?: Tone; action?: ReactNode; className?: string; markClassName?: string; children?: ReactNode }) {
-  const shared = { lines: [{ words, drawn: <Quiet>{words}</Quiet> }], label: `${what}: ${words}`, className: cn("text-muted-foreground min-w-7 items-center justify-center", tone && TONE_TEXT[tone], className) }
+  const heard = `${what}: ${words}`
+  const shared = { lines: [{ words, drawn: <Quiet>{words}</Quiet> }], className: cn("text-muted-foreground min-w-7 items-center justify-center", tone && TONE_TEXT[tone], className) }
   const mark = <>{children}<span className={cn("flex items-center", markClassName)}><FaultIcon tone={tone ?? "bad"} muted={tone === undefined} /></span></>
-  return action === undefined ? <Fact {...shared} cue="box" className={cn("justify-center", shared.className)}>{mark}</Fact> : <ActionCard {...shared} action={action}>{mark}</ActionCard>
+  return action === undefined ? <Fact {...shared} heard={heard} cue="box">{mark}</Fact> : <ActionCard {...shared} label={heard} action={action}>{mark}</ActionCard>
 }
 
 /** A one-fact slot whose read failed: a quiet dash where its value would stand, and `words` for a screen reader. The failure's

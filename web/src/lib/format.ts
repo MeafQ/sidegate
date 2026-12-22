@@ -122,9 +122,6 @@ export function weekday(at: number | string | Date): string {
   return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : raw
 }
 
-/** A day by its month in full and its date: "November 28". */
-export const monthDay = (iso: string) => new Date(iso).toLocaleDateString(intlLocale(), { month: "long", day: "numeric" })
-
 /** "14:05", in local time. */
 export const time = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
 

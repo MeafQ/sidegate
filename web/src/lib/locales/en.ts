@@ -884,7 +884,7 @@ export const en = {
   "source.traffic": "Traffic",
   "source.resetsLabel": "Resets",
   "source.updatedLabel": "Updated",
-  "source.trafficUnknown": "Traffic unknown: reset was due {day}",
+  "source.trafficUnknown": "Traffic unknown",
   "source.leftSr": "left",
   "source.resetsInSr": "resets in ",
   "source.refreshFailingAge": "Refresh, {age}, failing",

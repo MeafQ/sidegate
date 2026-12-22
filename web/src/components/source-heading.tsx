@@ -17,7 +17,7 @@ import { Quiet, Sign, TONE_TEXT, Toned } from "@/components/status"
 import { actions, type RefreshWay } from "@/lib/api"
 import { useNow } from "@/lib/clock"
 import { focusBack, focusLost } from "@/lib/focus"
-import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, monthDay, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
+import { ago, day, dayLetter, DEFAULT_REFRESH, failureWords, hoursWords, inUseWords, moment, size, sizeOf, spanOf, spanSpoken, spanWords, unitOf, type Span } from "@/lib/format"
 import { skippedWords, type SkippedEntry } from "@/lib/feed"
 import { t } from "@/lib/i18n"
 import { sourceAnalyticsRead, useRefreshes } from "@/lib/queries"
@@ -94,7 +94,7 @@ function TrafficFact({ traffic, trouble }: { traffic: Extract<Traffic, { kind: "
   if (traffic.kind === "unknown") {
     const due = day(traffic.due)
     return (
-      <Fact label={t("source.trafficUnknown", { day: monthDay(traffic.due) })}
+      <Fact label={t("source.trafficUnknown")}
         lines={[
           { name: t("source.resetsLabel"), words: due, drawn: <Quiet>{due}</Quiet> },
           { name: t("source.updatedLabel"), words: t("format.ago", { span: spanWords(traffic.read) }) },
@@ -203,7 +203,7 @@ function WeekCard({ week, trouble, children }: { week: Week; trouble: Trouble | 
   const held = { open, onOpenChange: (on: boolean) => { setOpen(on); if (!on) setPlace(null) } }
   /* Its label starts with "7d" (and the trouble rate when drawn) so visible text stands in the accessible name. */
   const prefix = trouble && rate !== null ? `${sevenDay} ${formatDropRate(rate)}` : sevenDay
-  return <Fact label={`${prefix}: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
+  return <Fact heard={`${prefix}: ${weekSpoken(week)}`} lines={lines} held={held} onKeyDown={open ? onKeyDown : undefined} className={ON_LINE}><span aria-hidden className="contents">{children}</span></Fact>
 }
 
 /** "7d" muted, the week's 100px strip, and when disrupted past threshold, its normalized drop rate in the trouble's colour. */
@@ -394,7 +394,7 @@ type Link = { label: string; href: string; icon: LucideIcon }
  * opens a plain card holding only the message text (no border chrome, footer label, or Mark unread action). */
 function ReadAnnouncementFact({ text }: { text: string }) {
   return (
-    <Fact asChild label={t("source.providerMessage", { text })} side="bottom" align="start"
+    <Fact asChild heard={t("source.providerMessage", { text })} side="bottom" align="start"
       lines={[{ words: text, drawn: <span className="whitespace-pre-line break-words">{text}</span> }]}>
       <button type="button" data-slot="announcement-trigger"
         className={cn("tap text-muted-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 -mx-1.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors outline-none", HOVER_GROUND)}>
@@ -464,7 +464,7 @@ function AnnouncementBar({ text, busy, onMarkRead }: { text: string; busy: boole
         <span aria-hidden className="flex h-[1.625em] shrink-0 items-center">
           <MegaphoneIcon className="text-muted-foreground size-3.5" />
         </span>
-        {cut ? <Fact lines={[{ words: text }]} label={text} className="min-h-0 min-w-0 max-w-full flex-1 py-0">{line}</Fact> : <p className="min-w-0 flex-1">{line}</p>}
+        {cut ? <Fact lines={[{ words: text }]} heard={text} className="min-h-0 min-w-0 max-w-full flex-1 py-0">{line}</Fact> : <p className="min-w-0 flex-1">{line}</p>}
       </div>
       <BusyButton size="sm" variant="outline" busy={busy} icon={<CheckIcon />} className="ml-auto shrink-0" onClick={onMarkRead}>{t("source.markRead")}</BusyButton>
     </div>

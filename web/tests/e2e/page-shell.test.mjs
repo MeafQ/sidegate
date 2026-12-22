@@ -50,6 +50,35 @@ test("no page needs anything the policy it is served under refuses", async () =>
   }
 })
 
+test("a screen reader hears a card's lines after a name that isn't them, and once where the name says them", async () => {
+  seedDemo(daemon)
+  const { page, context, close } = await open("traffic")
+  const cdp = await context.newCDPSession(page)
+  /** A control's name and description, as the browser hands them to a screen reader. */
+  const heard = async (control) => {
+    await control.evaluate((el) => { window.asked = el })
+    const { result } = await cdp.send("Runtime.evaluate", { expression: "window.asked" })
+    const { nodes: [node] } = await cdp.send("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false })
+    return [node.name.value, node.description?.value ?? ""]
+  }
+  const button = (name, at = page) => at.getByRole("button", { name, exact: true })
+  try {
+    assert.deepEqual(await heard(button("What’s recorded")), ["What’s recorded", "New connections only. Records for up to 10 minutes."])
+    await page.goto(daemon.url + "routes/household")
+    assert.deepEqual(await heard(button("Everything else")), ["Everything else", "Traffic that no rule above matches"])
+    await page.goto(daemon.url + "rulesets")
+    await button("Add", page.getByRole("main")).click()
+    assert.match((await heard(button("Formats & limits"))).join(" | "), /^Formats & limits \| Limit 250,000 entries per ruleset\. Formats Plain, .*\. Bundles geosite\.dat, /)
+    await page.goto(daemon.url + "servers")
+    assert.deepEqual(await heard(button("Ping")), ["Ping", "p50 Median latency. p95 95th percentile"])
+    assert.match((await heard(button("Stability"))).join(" | "), /^Stability \| 4 of 4: High\. /)
+    const pill = page.locator("tbody button").filter({ has: page.locator("[data-slot=bars]") }).first()
+    assert.equal((await heard(pill))[1], "", "its name says its lines")
+  } finally {
+    await close()
+  }
+})
+
 /** A moment `ms` before now, but never before today's midnight, so the time a row shows is the bare clock and never a date: two hours
  * ago at 01:00 would be yesterday's. */
 const today = (ms) => new Date(Math.max(Date.now() - ms, new Date().setHours(0, 0, 0, 0))).toISOString()

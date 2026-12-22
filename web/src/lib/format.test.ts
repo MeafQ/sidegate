@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { readdirSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { ago, clock, count, cutToLines, day, listed, moment, monthDay, ms, msPair, placePair, refreshWords, size, span, destinationHost, timeSeconds, transferRate, spanUnder, wearsOff, weekday } from "./format.ts"
+import { ago, clock, count, cutToLines, day, listed, moment, ms, msPair, placePair, refreshWords, size, span, destinationHost, timeSeconds, transferRate, spanUnder, wearsOff, weekday } from "./format.ts"
 
 const S = 1000
 const H = 3600 * S
@@ -153,9 +153,8 @@ describe("words for a count and a run of names", () => {
     assert.equal(listed(["EU", "Home"]), "EU and Home")
     assert.equal(listed(["Living room", "Office upstairs", "Kids tablet", "Travel router", "Home"]), "Living room, Office upstairs, Kids tablet, Travel router and Home")
   })
-  test("a day is named by its weekday, or its month in full and its date", () => {
+  test("a day is named by its weekday", () => {
     assert.equal(weekday("2026-11-26T03:00:00Z"), "Thu")
-    assert.equal(monthDay("2026-11-28T03:00:00Z"), "November 28")
   })
 })
 

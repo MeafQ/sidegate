@@ -31,7 +31,7 @@ function DotWord({ rating, words, reason }: { rating: ServerRating; words: strin
   /* A word too long for its place ends in an ellipsis, whole in its card and label, rather than push the dot out of its cell. */
   const drawn = <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap"><RatingMark rating={rating} /><span className="truncate">{words}</span></span>
   if (reason.length === 0) return drawn
-  return <Fact lines={reason} label={`${words}: ${reason.map((l) => l.words).join(", ")}`} className={FACT_IN_ROW}>{drawn}</Fact>
+  return <Fact lines={reason} heard={`${words}: ${reason.map((l) => l.words).join(", ")}`} className={FACT_IN_ROW}>{drawn}</Fact>
 }
 
 /** Abnormal or actionable standing beside the dialog title (`Offline`, `Unsupported`, `Missing`). Normal states (`Online` and
@@ -40,7 +40,7 @@ function headerStatus(server: ServerView): ReactNode | null {
   const standing = serverStanding(server)
   if (standing === "unsupported") {
     return (
-      <Fact lines={[{ words: t("server.xrayCantRun") }]} label={t("server.unsupportedLabel")} className={cn(FACT_IN_ROW, "text-muted-foreground text-xs font-normal")}>
+      <Fact lines={[{ words: t("server.xrayCantRun") }]} heard={t("server.unsupportedLabel")} className={cn(FACT_IN_ROW, "text-muted-foreground text-xs font-normal")}>
         <span>{t("standing.unsupported")}</span>
       </Fact>
     )
@@ -48,7 +48,7 @@ function headerStatus(server: ServerView): ReactNode | null {
   if (standing !== "usable") {
     const reason = server.missingSince ? [{ name: t("server.since"), words: ago(server.missingSince) }] : []
     const words = <span className="text-muted-foreground text-xs font-normal">{t("standing.missing")}</span>
-    return reason.length > 0 ? <Fact lines={reason} label={t("server.missingSinceLabel", { ago: ago(server.missingSince!) })} className={FACT_IN_ROW}>{words}</Fact> : words
+    return reason.length > 0 ? <Fact lines={reason} heard={t("server.missingSinceLabel", { ago: ago(server.missingSince!) })} className={FACT_IN_ROW}>{words}</Fact> : words
   }
   const { rating } = rate(server)
   return rating === "bad" ? <Toned tone="bad" className="text-xs font-normal">{RATING_WORDS[rating]}</Toned> : null
@@ -157,7 +157,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
         </DialogHeader>
         <div data-slot="rows" className="grid grid-cols-[auto_minmax(0,1fr)] overflow-hidden rounded-lg border tabular-nums [&>[data-slot=row]:last-child>span]:border-b-0">
           <Detail label={t("server.col.country")}>
-            <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} label={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "-ml-1.5")}>
+            <Fact lines={[{ words: COUNTRY_SOURCE_WORDS[server.country.source] }]} heard={`${countryName(server.country.code)}: ${COUNTRY_SOURCE_WORDS[server.country.source]}`} className={cn(FACT_IN_ROW, "-ml-1.5")}>
               <Drawn facet="country" drawing={countryDrawing(server.country.code)} />
             </Fact>
           </Detail>
@@ -172,7 +172,7 @@ export function ServerDetails({ server, source, carries, from, onClose }: {
           <Detail label={t("server.pingPairLabel")}>
             {/* An offline server's last ping is struck through, as its row's is: it says nothing of a server that answers no check now. */}
             {offline && h.pingP50Ms !== null ? <Quiet><span className="line-through">{pingPair(h)}</span></Quiet>
-              : old ? <Fact lines={[ageLine(t("server.measuredAge", { age: old }), old)]} label={t("server.measuredLabel", { ping: pingPair(h), age: old })} className={cn("text-muted-foreground -ml-1.5", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
+              : old ? <Fact lines={[ageLine(t("server.measuredAge", { age: old }), old)]} heard={t("server.measuredLabel", { ping: pingPair(h), age: old })} className={cn("text-muted-foreground -ml-1.5", FACT_IN_ROW)}>{pingPair(h)}</Fact> : pingPair(h)}
           </Detail>
           <Detail label={t("server.col.stability")}><StabilityCell stability={stabilityOf(h, now)} worded className="-ml-1.5 mr-0 justify-start" /></Detail>
           <Detail label={t("entity.usedBy")}>

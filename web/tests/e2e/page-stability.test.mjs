@@ -211,7 +211,7 @@ describe("the Stability column", () => {
     menu: page.getByRole("dialog").locator("[cmdk-group-heading]").filter({ hasText: "Single servers" }).locator('button[aria-label="Stability"]'),
   })
   const HEADER_CARD = /^High\nModerate\nLow\nLimited history\n—\n?Not checked$/
-  const headerCard = (page) => page.locator("[data-radix-popper-content-wrapper]").filter({ hasText: "Moderate" })
+  const headerCard = (page) => page.locator("[role=tooltip]").filter({ hasText: "Moderate" })
 
   test("17. the Stability header's card names the top, the start and the bottom by their bars, then the two marks that are no level, and nothing else, opened by the mouse and the keyboard in the table and by the mouse in the Exit menu, whose headers are no stop for Tab", async () => {
     seed()

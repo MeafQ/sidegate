@@ -80,7 +80,7 @@ function WanMark({ wan, stale }: { wan: keyof typeof WAN_STATES; stale: boolean 
   }, [])
   return (
     <span ref={box} className="contents">
-      <Fact label={t("shell.wanLabel", { state: words.toLowerCase() })} lines={[{ name: t("shell.wan"), words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", wan === "down" && "sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
+      <Fact heard={t("shell.wanLabel", { state: words.toLowerCase() })} lines={[{ name: t("shell.wan"), words }]} cue="box" className={cn(TOP_MARK, "transition-opacity", wan === "down" && "sm:flex-row sm:gap-2 sm:px-1.5", stale && STALE)}>
         <span className="relative inline-flex">
           {icon}
           <CornerCue tone={tone} slot="wan-cue" />
@@ -156,7 +156,7 @@ function UnifiCard({ trouble, answered, label, className, disabled, children }: 
   if (trouble === "notAnswering") {
     const last = answered && clock(answered)
     return (
-      <Fact lines={last ? [named, { name: t("shell.lastAnswered"), words: last }] : [named]} label={last ? t("shell.lastAnsweredLabel", { label, time: last }) : label} cue="box" className={className} disabled={disabled}>
+      <Fact lines={last ? [named, { name: t("shell.lastAnswered"), words: last }] : [named]} heard={last ? t("shell.lastAnsweredLabel", { label, time: last }) : label} cue="box" className={className} disabled={disabled}>
         {children}
       </Fact>
     )

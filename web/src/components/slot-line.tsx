@@ -194,7 +194,7 @@ function RuleListName({ name, items, fallback, matched = false }: { name: string
   if (items.length > 1) {
     return (
       <span className="flex min-w-0 flex-1">
-        <Fact lines={items.map((words) => ({ words }))} label={`${name}: ${items.join(", ")}`} side="bottom" align="start" className={cn("min-h-6 max-w-full min-w-0 flex-row items-center", matched && "font-medium")}>
+        <Fact lines={items.map((words) => ({ words }))} heard={`${name}: ${items.join(", ")}`} side="bottom" align="start" className={cn("min-h-6 max-w-full min-w-0 flex-row items-center", matched && "font-medium")}>
           <span className="truncate">{name}</span>
         </Fact>
       </span>
@@ -203,7 +203,7 @@ function RuleListName({ name, items, fallback, matched = false }: { name: string
   if (single && cut) {
     return (
       <span className="flex min-w-0 flex-1">
-        <Fact lines={[{ words: items[0] }]} label={items[0]} side="bottom" align="start" className={cn("min-h-6 max-w-full min-w-0 flex-row items-center", matched && "font-medium")}>
+        <Fact lines={[{ words: items[0] }]} heard={items[0]} side="bottom" align="start" className={cn("min-h-6 max-w-full min-w-0 flex-row items-center", matched && "font-medium")}>
           <span ref={textRef} className="truncate">{name}</span>
         </Fact>
       </span>

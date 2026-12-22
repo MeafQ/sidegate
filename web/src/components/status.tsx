@@ -109,7 +109,7 @@ export function ToneNote({ tone, children, className, ...props }: { tone: Tone; 
 export function Pending({ words, value, className }: { words: string; value?: ReactNode | null; className?: string }) {
   return (
     <span role="status" className={cn("flex min-w-0 flex-1", className)}>
-      <Fact label={words} lines={[{ words }]} className="min-h-7 min-w-0 flex-1 flex-row items-center gap-2 py-0">
+      <Fact heard={words} lines={[{ words }]} className="min-h-7 min-w-0 flex-1 flex-row items-center gap-2 py-0">
         {value === undefined
           ? <Skeleton data-slot="pending-value" className="h-2 w-3/5 rounded-full motion-reduce:animate-none" />
           : value !== null && <span className="text-muted-foreground flex min-w-0 flex-1 items-center">{value}</span>}
