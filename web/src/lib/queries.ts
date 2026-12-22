@@ -6,20 +6,21 @@ import { keys, refreshChanged } from "@/lib/keys"
 import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ResourcesView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, disconnected since the feed first failed, or signed out once a
- * failed feed's session check answered 401 or 403. A disconnected or signed-out page is connected again once the feed is back
- * and a read of the state lands after that. */
+ * failed feed's session check, or a read of the state, answered 401 or 403. A disconnected or signed-out page is connected again
+ * once a read of the state lands with the feed up. */
 export type Connection =
   | { kind: "connected" }
   | { kind: "disconnected"; since: string; streamBack: boolean }
   | { kind: "signedOut"; status: 401 | 403; streamBack: boolean }
 
-/** What moves the connection: the feed lost at a moment, signed out by UniFi, the feed back, and a read of the state that landed. */
-type FeedEvent = { kind: "lost"; at: string } | { kind: "signedOut"; status: 401 | 403 } | { kind: "back" } | { kind: "read" }
+/** What moves the connection: the feed lost at a moment, signed out by UniFi with the feed up or not, the feed back, and a read of
+ * the state that landed. */
+type FeedEvent = { kind: "lost"; at: string } | { kind: "signedOut"; status: 401 | 403; streamBack: boolean } | { kind: "back" } | { kind: "read" }
 
 function connectionAfter(c: Connection, e: FeedEvent): Connection {
   switch (e.kind) {
     case "lost": return { kind: "disconnected", since: c.kind === "disconnected" ? c.since : e.at, streamBack: false }
-    case "signedOut": return { kind: "signedOut", status: e.status, streamBack: false }
+    case "signedOut": return e
     case "back": return c.kind === "connected" ? c : { ...c, streamBack: true }
     case "read": return c.kind !== "connected" && c.streamBack ? { kind: "connected" } : c
   }
@@ -35,18 +36,18 @@ export const LOST_GRACE_MS = 2_500
  * lost or a read of the state after it answers or fails. */
 export type LiveUpdates = { connection: Connection; reconnect: () => void; reconnecting: boolean }
 
-/** Keeps every page current from the daemon's event feed; a quiet gateway sends nothing. After a reconnect every
- * read is fetched again, since changes may have gone by unseen. A read still out from before is cancelled first: a refetch of a
- * query with nothing cached joins the request already out, whose answer may be older than the reconnect. A connected page shows
- * a lost feed only once it has stayed lost for LOST_GRACE_MS, unreachable since it was lost; a signed-out one at once. */
+/** Keeps every page current from the daemon's event feed. After a reconnect every read is fetched again, since changes may have
+ * gone by unseen. A connected page shows a lost feed only once it has stayed lost for LOST_GRACE_MS, unreachable since it was lost;
+ * a signed-out one at once. */
 export function useLiveUpdates(): LiveUpdates {
   const qc = useQueryClient()
   const [connection, setConnection] = useState<Connection>({ kind: "connected" })
   const [reconnecting, setReconnecting] = useState(false)
   const feed = useRef<{ reconnect: () => void } | null>(null)
   useEffect(() => {
-    /* What the page shows, and the wait on a lost feed while it still shows it connected, which the feed back or signed out ends. */
-    const live: { shown: Connection; grace?: ReturnType<typeof setTimeout> } = { shown: { kind: "connected" } }
+    /* What the page shows, whether the feed is up, and the wait on a lost feed while the page still shows it connected, which the
+     * feed back or signed out ends. */
+    const live: { shown: Connection; up: boolean; grace?: ReturnType<typeof setTimeout> } = { shown: { kind: "connected" }, up: false }
     const settle = () => { clearTimeout(live.grace); live.grace = undefined }
     const step = (e: FeedEvent) => {
       if (e.kind === "back" || e.kind === "signedOut") settle()
@@ -61,17 +62,21 @@ export function useLiveUpdates(): LiveUpdates {
         setReconnecting(false)
         const err = event.action.error
         if (err instanceof ApiError && err.kind === "login" && (err.status === 401 || err.status === 403)) {
-          step({ kind: "signedOut", status: err.status })
+          step({ kind: "signedOut", status: err.status, streamBack: live.up })
         }
         return
       }
       if (event.action.type !== "success" || event.action.manual) return
       setReconnecting(false)
+      const signedOut = live.shown.kind === "signedOut"
       step({ kind: "read" })
+      /* The feed never dropped, so nothing else asks again for the other reads the sign-out failed. */
+      if (signedOut && live.shown.kind === "connected") void qc.invalidateQueries({ predicate: (query) => query.state.status === "error" })
     })
     const events = api.events({
-      change: (event) => void refreshChanged(qc, event.kind),
+      change: (event) => void refreshChanged(qc, event.kind, !document.hidden),
       lost: () => {
+        live.up = false
         setReconnecting(false)
         const lost: FeedEvent = { kind: "lost", at: new Date().toISOString() }
         if (live.shown.kind !== "connected") step(lost)
@@ -79,17 +84,24 @@ export function useLiveUpdates(): LiveUpdates {
       },
       signedOut: (status) => {
         setReconnecting(false)
-        step({ kind: "signedOut", status })
+        step({ kind: "signedOut", status, streamBack: false })
       },
-      resync: () => {
+      opened: (again) => {
+        live.up = true
         step({ kind: "back" })
-        void refreshChanged(qc)
+        /* The page's first read of the state goes out beside the stream, so a change between the two would be in neither. */
+        void refreshChanged(qc, again ? undefined : "state")
       },
     })
     feed.current = events
     /* The page shown again tries a feed that is down at once rather than after its wait, as a phone's page reopened finds it, and
-     * a signed-out one asks the session again, so signing in from another tab reconnects. An open feed stays as it is. */
-    const wake = () => { if (document.visibilityState === "visible") events.wake() }
+     * a signed-out one asks again, so signing in from another tab reconnects. UniFi checks the session only as a request starts, so
+     * a feed can outlive it: that one stays, and a read of the state finds the session back. */
+    const wake = () => {
+      if (document.visibilityState !== "visible") return
+      events.wake()
+      if (live.up && live.shown.kind === "signedOut") void qc.refetchQueries({ queryKey: keys.state }, { cancelRefetch: false })
+    }
     window.addEventListener("focus", wake)
     document.addEventListener("visibilitychange", wake)
     return () => {

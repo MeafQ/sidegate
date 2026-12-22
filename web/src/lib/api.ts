@@ -55,10 +55,10 @@ export interface Api {
   /** Triggers one DNS lookup of `hostname` through the active transport so the gateway can observe it. */
   probeHost(hostname: string, signal?: AbortSignal): void
   /** Calls `change` for each change, `lost` each time the stream fails, `signedOut` when a failed stream's session check answers
-   * 401 or 403 (stopping retries until `reconnect` or `wake`), and `resync` after a reconnect, when changes may have been missed.
-   * Returns `close`, the unsubscribe; `reconnect`, which tries the stream now instead of after its wait, or, open already, resyncs;
-   * and `wake`, for the page shown again, which tries a stream that is down now and leaves one open or opening be. */
-  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }): { close: () => void; reconnect: () => void; wake: () => void }
+   * 401 or 403 (stopping retries until `reconnect` or `wake`), and `opened` each time it opens, `again` when changes may have gone by
+   * since it was last up. Returns `close`, the unsubscribe; `reconnect`, which tries the stream now, or, up already, says it opened
+   * again; and `wake`, for the page shown again, which tries now a stream that isn't up and leaves one that is. */
+  events(handlers: { change: (event: ChangeEvent) => void; lost: () => void; signedOut: (status: 401 | 403) => void; opened: (again: boolean) => void }): { close: () => void; reconnect: () => void; wake: () => void }
 }
 
 /** `login`: a 401 or 403 that names no kind, so the login stopped the request: UniFi's in front of the daemon, or the
@@ -103,6 +103,9 @@ const RECORD_HEADER = "X-Sidegate-Record"
 const REVISION_HEADER = "Sidegate-Revision"
 /** A check answers in 15 s at most, and 20 s leaves its way there and back. */
 const CHECK_MS = 20_000
+/** The daemon says something on a stream every 15 s at least, so one that missed two of those is dead, though the browser may not
+ * know it for minutes. */
+const SILENCE_MS = 40_000
 /** A feed's read before its write, an inspection, or a route's save that loads a bundle's tag ends in 45 s at most, a multi-MB bundle's
  * download and decoding with it. 60 s leaves its way there and back. */
 export const LIST_FETCH_MS = 60_000
@@ -317,11 +320,12 @@ function liveApi(): Api & {
      * stream and a new one opens: at once after a connection that was up, as a phone's suspended page finds its socket gone, and
      * then after a wait that doubles from 1 s to 30 s. The wait starts over only once a connection has stayed up for 30 s: a feed
      * that opens and drops at once is failing too, and each of its opens costs a resync.
-     * Any connection that follows a failure, the first included, resyncs, since changes may have gone by unseen. */
-    events({ change, lost, signedOut, resync }) {
-      /** The feed, and whether it is up; null once it failed or was closed. */
+     * A stream fails by its error, by not opening in READ_TIMEOUT_MS, and by SILENCE_MS with nothing heard. */
+    events({ change, lost, signedOut, opened }) {
+      /** The stream up or opening; null once it failed or was closed. */
       let source: { close(): void } | null = null
       let up = false
+      let overdue: ReturnType<typeof setTimeout> | undefined
       let retry: ReturnType<typeof setTimeout> | undefined
       let healthy: ReturnType<typeof setTimeout> | undefined
       let probe: AbortController | undefined
@@ -345,48 +349,59 @@ function liveApi(): Api & {
           if (probe === ac) probe = undefined
         }
       }
-      const connect = () => {
+      const stop = () => {
+        clearTimeout(overdue)
+        clearTimeout(healthy)
+        source?.close()
+        source = null
         up = false
-        const current = transport().events(BASE + "api/events", {
+      }
+      const fail = () => {
+        stop()
+        lost()
+        if (failures++ === 0) connect()
+        else retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** (failures - 2)))
+        const active = source
+        void probeAuth().then((status) => {
+          if (closed || source !== active) return
+          if (status === 401 || status === 403) {
+            authLost = true
+            clearTimeout(retry)
+            stop()
+            signedOut(status)
+          }
+        })
+      }
+      /** Fails the stream unless it says something within `ms`. */
+      const listen = (ms: number) => {
+        clearTimeout(overdue)
+        overdue = setTimeout(fail, ms)
+      }
+      const connect = () => {
+        stop()
+        listen(READ_TIMEOUT_MS)
+        source = transport().events(BASE + "api/events", {
           open: () => {
             up = true
             authLost = false
-            if (failures > 0) resync()
+            listen(SILENCE_MS)
             healthy = setTimeout(() => { failures = 0 }, 30_000)
+            opened(failures > 0)
           },
           message: (frame) => {
+            listen(SILENCE_MS)
             let data: unknown = null
             try { data = JSON.parse(frame) } catch { /* a malformed frame is dropped, as an unknown one is */ }
             const parsed = ChangeEvent.safeParse(data)
             if (parsed.success) change(parsed.data)
           },
-          error: () => {
-            if (source === current) source = null
-            lost()
-            clearTimeout(healthy)
-            if (failures++ === 0) connect()
-            else retry = setTimeout(connect, Math.min(30_000, 1000 * 2 ** (failures - 2)))
-            const active = source
-            void probeAuth().then((status) => {
-              if (closed || source !== active) return
-              if (status === 401 || status === 403) {
-                authLost = true
-                clearTimeout(retry)
-                stop()
-                signedOut(status)
-              }
-            })
-          },
+          keepalive: () => listen(SILENCE_MS),
+          error: fail,
         })
-        source = current
       }
-      const stop = () => {
-        source?.close()
-        source = null
-      }
-      /** Tries now a stream that is down, signed out or waiting out its backoff; one open or opening stays as it is. */
+      /** Tries now a stream that is signed out, waiting out its backoff or still opening, which may hang on a connection long gone. */
       const wake = () => {
-        if (closed) return
+        if (closed || up) return
         if (authLost) {
           void probeAuth().then((status) => {
             if (closed || !authLost) return
@@ -400,7 +415,6 @@ function liveApi(): Api & {
           })
           return
         }
-        if (source !== null) return
         clearTimeout(retry)
         probe?.abort()
         connect()
@@ -410,14 +424,10 @@ function liveApi(): Api & {
         close: () => {
           closed = true
           clearTimeout(retry)
-          clearTimeout(healthy)
           probe?.abort()
           stop()
         },
-        reconnect: () => {
-          if (!authLost && source !== null && up) return resync()
-          wake()
-        },
+        reconnect: () => (up ? opened(true) : wake()),
         wake,
       }
     },

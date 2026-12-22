@@ -12,7 +12,7 @@ type Transport = {
   signIn: () => void
 }
 type Feed = { close: () => void; reconnect: () => void; wake: () => void }
-type FeedApi = { api: { events: (handlers: { change: (event: unknown) => void; lost: () => void; signedOut: (status: 401 | 403) => void; resync: () => void }) => Feed } }
+type FeedApi = { api: { events: (handlers: { change: (event: unknown) => void; lost: () => void; signedOut: (status: 401 | 403) => void; opened: (again: boolean) => void }) => Feed } }
 
 const { pageModules } = await import(new URL("../../tests/page-modules.mjs", import.meta.url).href)
 let close: () => Promise<void>
@@ -311,7 +311,7 @@ describe("the change feed", () => {
     change: (event) => seen.push(`change ${(event as { id: string }).id}`),
     lost: () => seen.push("lost"),
     signedOut: (status) => seen.push(`signedOut ${status}`),
-    resync: () => seen.push("resync"),
+    opened: (again) => seen.push(again ? "opened again" : "opened"),
   })
 
   test("reads changes, reopens at once after an open stream fails, then backs off, and wakes early", async () => {
@@ -320,14 +320,14 @@ describe("the change feed", () => {
     streams[0].on.open()
     streams[0].on.message("not json")
     streams[0].on.message(JSON.stringify(change))
-    assert.deepEqual(seen, ["change c1"], "a malformed frame is dropped")
+    assert.deepEqual(seen, ["opened", "change c1"], "a malformed frame is dropped")
 
     streams[0].on.error()
     await flush()
     assert.equal(streams.length, 2, "reopened at once")
     streams[1].on.open()
     feed.reconnect()
-    assert.deepEqual(seen.slice(1), ["lost", "GET /api/session", "resync", "resync"], "an open after a failure resyncs, as a reconnect does while up")
+    assert.deepEqual(seen.slice(2), ["lost", "GET /api/session", "opened again", "opened again"], "an open after a failure may have missed changes, as Reconnect says while up")
 
     streams[1].on.error()
     await flush()
@@ -336,13 +336,48 @@ describe("the change feed", () => {
     assert.equal(streams.length, 2)
     feed.wake()
     assert.equal(streams.length, 3, "a wake tries at once")
+    feed.reconnect()
+    assert.equal(streams.length, 4, "Reconnect replaces one still opening")
+    assert.equal(streams[2].closed, true)
+    streams[3].on.open()
     feed.wake()
-    assert.equal(streams.length, 3, "one opening stays as it is")
+    assert.equal(streams.length, 4, "a wake leaves one that is up")
 
     feed.close()
-    assert.equal(streams[2].closed, true)
+    assert.equal(streams[3].closed, true)
     mock.timers.tick(60_000)
-    assert.equal(streams.length, 3)
+    assert.equal(streams.length, 4)
+  })
+
+  test("a stream that doesn't open in 10 s has failed", async () => {
+    const feed = subscribe()
+    mock.timers.tick(9_999)
+    assert.deepEqual(seen, [])
+    mock.timers.tick(1)
+    await flush()
+    assert.equal(streams[0].closed, true)
+    assert.equal(streams.length, 2)
+    assert.deepEqual(seen, ["lost", "GET /api/session"])
+    streams[1].on.open()
+    assert.equal(seen.at(-1), "opened again")
+    feed.close()
+  })
+
+  test("a stream with no change and no keepalive for 40 s has failed, and either one keeps it", async () => {
+    const feed = subscribe()
+    streams[0].on.open()
+    mock.timers.tick(39_999)
+    streams[0].on.keepalive()
+    mock.timers.tick(39_999)
+    streams[0].on.message(JSON.stringify(change))
+    mock.timers.tick(39_999)
+    assert.equal(streams.length, 1)
+    mock.timers.tick(1)
+    await flush()
+    assert.equal(streams[0].closed, true)
+    assert.equal(streams.length, 2, "reopened at once")
+    assert.deepEqual(seen, ["opened", "change c1", "lost", "GET /api/session"])
+    feed.close()
   })
 
   test("a failure whose session check is refused signs out and stops reopening", async () => {
@@ -353,7 +388,7 @@ describe("the change feed", () => {
     await flush()
     assert.equal(streams.length, 2)
     assert.equal(streams[1].closed, true, "the reopened stream is closed")
-    assert.deepEqual(seen, ["lost", "GET /api/session", "signedOut 401"])
+    assert.deepEqual(seen, ["opened", "lost", "GET /api/session", "signedOut 401"])
     mock.timers.tick(60_000)
     assert.equal(streams.length, 2)
 

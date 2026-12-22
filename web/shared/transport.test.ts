@@ -44,17 +44,22 @@ function recorder(answer: (req: TransportRequest) => Promise<Response> = async (
 
 /** Feed callbacks that log what reaches the page. */
 function feed(seen: string[]): FeedEvents {
-  return { open: () => seen.push("open"), message: (data) => seen.push(`message ${data}`), error: () => seen.push("error") }
+  return { open: () => seen.push("open"), message: (data) => seen.push(`message ${data}`), keepalive: () => seen.push("keepalive"), error: () => seen.push("error") }
 }
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 describe("parseSseChunks", () => {
-  test("splits whole frames, keeps the tail, reads comments, ids and multi-line data, and takes no named event for a message", () => {
+  test("splits whole frames, keeps the tail, and reads comments, multi-line data and an event's name", () => {
     const { frames, rest } = parseSseChunks(": connected\n\nid: 7\ndata: {\"a\":1}\n\ndata: x\ndata: y\n\nevent: keepalive\ndata: {}\n\ndata: part")
-    assert.deepEqual(frames, [{ kind: "comment" }, { kind: "message", data: "{\"a\":1}", id: "7" }, { kind: "message", data: "x\ny" }])
+    assert.deepEqual(frames, [
+      { kind: "comment" },
+      { kind: "event", name: "message", data: "{\"a\":1}" },
+      { kind: "event", name: "message", data: "x\ny" },
+      { kind: "event", name: "keepalive", data: "{}" },
+    ])
     assert.equal(rest, "data: part")
-    assert.deepEqual(parseSseChunks(rest + "ial\n\n").frames, [{ kind: "message", data: "partial" }])
+    assert.deepEqual(parseSseChunks(rest + "ial\n\n").frames, [{ kind: "event", name: "message", data: "partial" }])
   })
 })
 
@@ -114,10 +119,11 @@ describe("events", () => {
 
     streams[0].callbacks.open()
     streams[0].callbacks.open()
-    streams[0].callbacks.message("{\"kind\":\"slot\"}", "3")
+    streams[0].callbacks.message("{\"kind\":\"slot\"}")
+    streams[0].callbacks.keepalive()
     assert.deepEqual(seen, [], "nothing is delivered inside the handler's call")
     await tick()
-    assert.deepEqual(seen, ["open", "message {\"kind\":\"slot\"}"])
+    assert.deepEqual(seen, ["open", "message {\"kind\":\"slot\"}", "keepalive"])
 
     streams[0].callbacks.message("queued")
     stream.close()
@@ -125,9 +131,10 @@ describe("events", () => {
     stream.close()
     assert.equal(streams[0].closed, 1)
     streams[0].callbacks.message("after")
+    streams[0].callbacks.keepalive()
     streams[0].callbacks.error()
     await tick()
-    assert.deepEqual(seen, ["open", "message {\"kind\":\"slot\"}"], "no callbacks after close")
+    assert.deepEqual(seen, ["open", "message {\"kind\":\"slot\"}", "keepalive"], "no callbacks after close")
   })
 
   test("a message before open opens the feed first", async () => {

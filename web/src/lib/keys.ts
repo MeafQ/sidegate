@@ -47,11 +47,41 @@ export const STALE_BY_KIND: Readonly<Record<string, readonly QueryKey[]>> = {
   analytics: [["analytics"], keys.servers],
 }
 
-/** A first read in flight can predate the event. Invalidation alone joins that read and lets
- * its old answer clear the invalidation. Cancel affected reads before asking for fresh ones. */
-export async function refreshChanged(client: QueryClient, kind?: string): Promise<void> {
-  const keys = kind && Object.hasOwn(STALE_BY_KIND, kind) ? STALE_BY_KIND[kind] : undefined
-  const affected = (query: Query) => !keys || keys.some((key) => partialMatchKey(query.queryKey, key))
-  await client.cancelQueries({ predicate: affected })
-  await client.invalidateQueries({ predicate: affected })
+/** The queries whose read was out as a change came: each is owed one read more, and `refetch` says whether to ask for it at once. */
+type Owed = { refetch: boolean; asked: Promise<void> }
+const owed = new WeakMap<Query, Owed>()
+
+const invalidate = (client: QueryClient, query: Query, refetch: boolean) =>
+  client.invalidateQueries({ predicate: (q) => q === query, refetchType: refetch ? "active" : "none" }, { cancelRefetch: false })
+
+function afterRead(client: QueryClient, query: Query, refetch: boolean): Promise<void> {
+  const owes = owed.get(query)
+  if (owes) {
+    owes.refetch ||= refetch
+    return owes.asked
+  }
+  const next: Owed = { refetch, asked: Promise.resolve() }
+  next.asked = Promise.resolve(query.promise).then(() => {}, () => {}).then(() => {
+    owed.delete(query)
+    return invalidate(client, query, next.refetch)
+  })
+  owed.set(query, next)
+  return next.asked
+}
+
+/** Asks again for the reads a change of `kind` makes stale, or, with none, for every read after a gap in the feed.
+ *
+ * A read out as a change comes may predate it. It lands all the same and one more follows, however many changes came meanwhile:
+ * cancelled for each, no read slower than the changes would ever land. After a gap the read out may hang on a connection that is
+ * gone, so it is cancelled. A hidden page (`shown` false) only marks what a measurement makes stale, every server's read among
+ * them, and TanStack asks for it once the page is shown. */
+export async function refreshChanged(client: QueryClient, kind?: string, shown = true): Promise<void> {
+  const stale = kind !== undefined && Object.hasOwn(STALE_BY_KIND, kind) ? STALE_BY_KIND[kind] : null
+  if (stale === null) {
+    await client.cancelQueries()
+    return client.invalidateQueries()
+  }
+  const refetch = shown || kind !== "analytics"
+  const affected = client.getQueryCache().findAll({ predicate: (query) => stale.some((key) => partialMatchKey(query.queryKey, key)) })
+  await Promise.all(affected.map((query) => (query.state.fetchStatus === "idle" ? invalidate : afterRead)(client, query, refetch)))
 }

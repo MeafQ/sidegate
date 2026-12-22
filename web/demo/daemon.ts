@@ -59,7 +59,7 @@ export const demoTransport: ApiTransport = handlerTransport(BASE, {
     })
   },
 
-  events(url, { open, message, error }) {
+  events(url, { open, message, keepalive, error }) {
     const closeListeners = new Set<() => void>()
     let buffer = ""
     let done = false
@@ -77,7 +77,8 @@ export const demoTransport: ApiTransport = handlerTransport(BASE, {
         buffer = parsed.rest
         for (const frame of parsed.frames) {
           if (frame.kind === "comment") open()
-          else message(frame.data, frame.id)
+          else if (frame.name === "message") message(frame.data)
+          else if (frame.name === "keepalive") keepalive()
         }
       },
       end: () => {},

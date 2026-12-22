@@ -646,4 +646,4 @@ One rule covers groups, sources, routes and lists, and the Exit a timed switch r
 
 Each state publication sends at most one event per kind. A `slot` or `source` ID is a hint when a single item changed. The `state` event refreshes `api/state` for changes outside the individual sections, including WAN transitions and UniFi status, even when the intent revision is unchanged.
 
-The page runs its own retry: every failure closes the stream, and a new one opens after a wait that doubles up to 30 s. After any failure it fetches everything again when the next connection opens, so it doesn't rely on `Last-Event-ID`.
+The page runs its own retry: a stream that fails, hasn't opened in 10 s or says nothing for 40 s is closed, and a new one opens after a wait that doubles up to 30 s. After any failure it fetches everything again when the next connection opens, so it doesn't rely on `Last-Event-ID`. The first stream's opening makes it read `api/state` once more, for a change made since its first read. An event that finds a read it made stale still out leaves that read to land, and one more follows it.

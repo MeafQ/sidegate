@@ -9,10 +9,11 @@ export interface ApiRequest {
 }
 
 /** Callbacks run only after `events` returns and never after `close`.
- * A feed opens once, sends a message per frame and closes on the first error. */
+ * A feed opens once, sends a message per change and a keepalive while none comes, and closes on the first error. */
 export interface FeedEvents {
   open(): void
   message(data: string): void
+  keepalive(): void
   error(): void
 }
 
@@ -32,18 +33,20 @@ export const browserTransport: ApiTransport = {
   },
   events(url, on) {
     const source = new EventSource(url)
+    const listening = new AbortController()
+    const { signal } = listening
     const close = () => {
-      if (!source.onerror) return
-      source.onopen = source.onmessage = source.onerror = null
+      listening.abort()
       source.close()
     }
-    source.onopen = () => on.open()
-    source.onmessage = (event: MessageEvent<string>) => on.message(event.data)
+    source.addEventListener("open", () => on.open(), { signal })
+    source.addEventListener("message", (event: MessageEvent<string>) => on.message(event.data), { signal })
+    source.addEventListener("keepalive", () => on.keepalive(), { signal })
     /* EventSource would retry on its own schedule; the page owns its retries, so an error ends this stream. */
-    source.onerror = () => {
+    source.addEventListener("error", () => {
       close()
       on.error()
-    }
+    }, { signal })
     return { close }
   },
 }

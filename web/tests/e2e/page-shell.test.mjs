@@ -436,6 +436,137 @@ describe("an unreachable gateway", () => {
     }
   })
 
+  test("17. a read answered 401 with the stream still up shows Session expired, and the page shown again with the session back clears it over that same stream, every read it failed asked again", async () => {
+    const { page, close } = await open("servers")
+    try {
+      await rowOf(page, "Frankfurt").waitFor()
+      await until(() => daemon.sseClients() > 0, "the stream open")
+      const streams = requests("GET", "api/events").length
+      let expired = true
+      await page.route(/\/api\/(?!events)/, (route) => (expired
+        ? route.fulfill({ status: 401, contentType: "application/json", body: '{"code":"UNAUTHORIZED"}' })
+        : route.continue().catch(() => {})))
+      daemon.renameSlot("eu", "Europe")
+      const mark = unreachable(page)
+      await mark.getByText("Session expired", { exact: true }).waitFor()
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await page.waitForTimeout(300)
+      assert.equal(await mark.count(), 1, "still signed out while the session is")
+
+      expired = false
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await mark.waitFor({ state: "detached" })
+      await nav(page).getByRole("link", { name: "Dashboard" }).click()
+      await tile(page, "Europe").waitFor()
+      assert.equal(await page.locator("[data-stale], [data-read-failed]").count(), 0, "nothing dimmed or failed is left")
+      assert.equal(requests("GET", "api/events").length, streams, "the stream never dropped")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a stream that never opens is given up after 10 s, and Reconnect replaces one still opening at once", async () => {
+    const { page, close } = await open("", { clock: true })
+    try {
+      await tile(page, "EU").waitFor()
+      await until(() => daemon.sseClients() > 0, "the stream open")
+      let tries = 0
+      let hangs = true
+      await page.route("**/api/events", (route) => {
+        tries++
+        if (!hangs) return route.continue().catch(() => {})
+      })
+      daemon.dropEvents()
+      await until(() => tries === 1, "the try at once after the drop, which hangs")
+      await unreachable(page).waitFor()
+      await page.clock.runFor(6000)
+      assert.equal(tries, 1, "left to open for 10 s")
+      await page.clock.runFor(5000)
+      await until(() => tries === 2, "the next try, a second after the first was given up")
+      daemon.renameSlot("eu", "Europe")
+      hangs = false
+      await reconnectOf(page).click()
+      await until(() => tries === 3, "Reconnect's own try, with the second still opening")
+      await unreachable(page).waitFor({ state: "detached" })
+      await tile(page, "Europe").waitFor()
+      assert.equal(daemon.sseClients(), 1)
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a change made after the page's first read and before its stream opens is read once the stream opens", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      const { promise: held, resolve: release } = Promise.withResolvers()
+      await page.route("**/api/events", async (route) => {
+        await held
+        await route.continue().catch(() => {})
+      })
+      await page.reload()
+      await tile(page, "EU").waitFor()
+      daemon.renameSlot("eu", "Europe")
+      await page.waitForTimeout(300)
+      assert.equal(await tile(page, "EU").count(), 1, "no stream to hear of it over yet")
+      release()
+      await tile(page, "Europe").waitFor()
+      assert.equal(await unreachable(page).count(), 0, "a first open is no reconnect")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. keepalives hold a quiet stream, and one that goes silent is replaced after 40 s, the page catching up", async () => {
+    daemon.set({ keepaliveMs: 100 })
+    const { page, close } = await open("", { clock: true })
+    try {
+      await tile(page, "EU").waitFor()
+      await until(() => daemon.sseClients() > 0, "the stream open")
+      const streams = () => requests("GET", "api/events").length
+      const before = streams()
+      for (let i = 0; i < 4; i++) {
+        await page.waitForTimeout(400)
+        await page.clock.runFor(30_000)
+      }
+      assert.equal(streams(), before, "two minutes of keepalives keep the stream")
+
+      daemon.set({ keepaliveMs: 3_600_000 })
+      await page.waitForTimeout(400)
+      daemon.changeSlot("eu", { name: "Europe" }, { announce: false })
+      await page.clock.runFor(36_000)
+      assert.equal(streams(), before, "silent for less than two missed keepalives")
+      await page.clock.runFor(5000)
+      await until(() => streams() === before + 1, "a new stream after 40 s of silence")
+      await tile(page, "Europe").waitFor()
+      assert.equal(await unreachable(page).count(), 0, "back within the wait on a lost feed")
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. changes that come faster than the state answers never keep it from landing, and the last of them shows", async () => {
+    const { page, close } = await open("")
+    try {
+      await tile(page, "EU").waitFor()
+      daemon.set({ readDelay: { "api/state": 700 } })
+      const asked = requests("GET", "api/state").length
+      let changes = 0
+      const change = setInterval(() => daemon.renameSlot("eu", `Europe ${++changes}`), 200)
+      try {
+        await board(page).getByRole("group", { name: /^Europe \d+$/ }).waitFor()
+        await until(() => changes >= 15, "three seconds of changes")
+      } finally {
+        clearInterval(change)
+      }
+      await tile(page, `Europe ${changes}`).waitFor()
+      const reads = requests("GET", "api/state").length - asked
+      assert.ok(reads <= 8, `one read after another, not one a change: ${reads} for ${changes}`)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a feed dropped and back at once, as a phone's page shown again finds it, never shows the banner or dims the page, and catches up", async () => {
     const { page, close } = await open("")
     try {

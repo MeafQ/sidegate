@@ -2,18 +2,17 @@ import assert from "node:assert/strict"
 import { afterEach, beforeEach, test } from "node:test"
 import { browserTransport, installTransport, transport, type ApiTransport } from "./transport.ts"
 
-class FakeEventSource {
+class FakeEventSource extends EventTarget {
   static last: FakeEventSource
   readonly url: string
-  closed = 0
-  onopen: (() => void) | null = null
-  onmessage: ((event: { data: string }) => void) | null = null
-  onerror: (() => void) | null = null
+  closed = false
   constructor(url: string) {
+    super()
     this.url = url
     FakeEventSource.last = this
   }
-  close() { this.closed++ }
+  close() { this.closed = true }
+  send(name: string, data = "") { this.dispatchEvent(new MessageEvent(name, { data })) }
 }
 
 const calls: Array<{ url: string; init: RequestInit }> = []
@@ -41,21 +40,20 @@ test("the browser's transport sends through fetch as it is at the call, same-ori
   assert.deepEqual(calls, [{ url: "/sidegate/api/slots", init: { method: "POST", headers: { "X-Sidegate-Csrf": "t" }, body: "{}", credentials: "same-origin", signal } }])
 })
 
-test("the browser's feed is an EventSource whose error ends it", () => {
+test("the browser's feed is an EventSource whose keepalives are heard and whose error ends it", () => {
   const seen: string[] = []
-  const stream = browserTransport.events("/sidegate/api/events", { open: () => seen.push("open"), message: (data) => seen.push(data), error: () => seen.push("error") })
+  browserTransport.events("/sidegate/api/events", { open: () => seen.push("open"), message: (data) => seen.push(data), keepalive: () => seen.push("keepalive"), error: () => seen.push("error") })
   const source = FakeEventSource.last
   assert.equal(source.url, "/sidegate/api/events")
-  source.onopen?.()
-  source.onmessage?.({ data: "{}" })
-  source.onerror?.()
-  assert.deepEqual(seen, ["open", "{}", "error"])
-  assert.equal(source.closed, 1, "EventSource never retries on its own")
-  stream.close()
-  source.onmessage?.({ data: "late" })
-  source.onerror?.()
-  assert.equal(source.closed, 1)
-  assert.deepEqual(seen, ["open", "{}", "error"])
+  source.send("open")
+  source.send("message", "{\"kind\":\"slot\"}")
+  source.send("keepalive", "{}")
+  source.send("error")
+  const heard = ["open", "{\"kind\":\"slot\"}", "keepalive", "error"]
+  assert.deepEqual(seen, heard)
+  assert.equal(source.closed, true, "EventSource never retries on its own")
+  for (const name of ["message", "keepalive", "error"]) source.send(name, "late")
+  assert.deepEqual(seen, heard, "nothing after it ended")
 })
 
 test("the browser's transport probes a host over no-cors fetch and ignores rejections", async () => {
