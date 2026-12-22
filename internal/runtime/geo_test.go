@@ -6,8 +6,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"sidegate/internal/domain"
 )
 
 // The sizes a sync checks room for are the sizes it writes.
@@ -51,26 +54,26 @@ func TestASyncLeavesTheGeoDirectoryRoom(t *testing.T) {
 		t.Fatalf("the two files are %d bytes, which fit one block", need)
 	}
 	free.blocks = reserve + 1 // Room for both files' bytes, but not for the two blocks they take.
-	if err := x.syncGeo(plan); !errors.Is(err, ErrGeoSpace) {
+	if _, err := x.provide(plan, nil); !errors.Is(err, ErrGeoSpace) {
 		t.Fatalf("two small files with one block free: %v", err)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 		t.Fatalf("a refused sync wrote %d files", len(entries))
 	}
 	free.blocks = reserve + 2
-	if err := x.syncGeo(plan); err != nil {
+	if _, err := x.provide(plan, nil); err != nil {
 		t.Fatalf("a sync with room: %v", err)
 	}
 	free.blocks = 0
-	if err := x.syncGeo(plan); err != nil {
+	if _, err := x.provide(plan, nil); err != nil {
 		t.Errorf("a sync of files already there: %v", err)
 	}
 	plan.Slots = append(plan.Slots, coreSlot{ID: "t", Rules: []coreRule{rule(d2)}})
-	if err := x.syncGeo(plan); !errors.Is(err, ErrGeoSpace) {
+	if _, err := x.provide(plan, nil); !errors.Is(err, ErrGeoSpace) {
 		t.Errorf("a new generation beside the old with no room: %v", err)
 	}
 	x.freeSpace = func(string) (diskSpace, bool) { return diskSpace{}, false }
-	if err := x.syncGeo(plan); err != nil {
+	if _, err := x.provide(plan, nil); err != nil {
 		t.Errorf("a sync where the free space isn't known: %v", err)
 	}
 	if space, known := diskFree(dir); !known || space.blocks == 0 || space.blockSize == 0 {
@@ -99,5 +102,122 @@ func TestGeoRoomIsCountedInBlocks(t *testing.T) {
 		if need, ok := c.space.fits(small); need != c.need || ok != c.ok {
 			t.Errorf("%s: %d blocks, %t; want %d, %t", name, need, ok, c.need, c.ok)
 		}
+	}
+}
+
+// A slot whose list can't be written stays on the one the core verifiably feeds the same exit, or is left
+// out. The others, and what they need written, lose nothing.
+func TestAListThatCannotBeWrittenCostsItsSlotAlone(t *testing.T) {
+	const block = 4096
+	dir := filepath.Join(t.TempDir(), "geo")
+	room := uint64(geoHeadroom/block) + 3
+	x := &xray{geoDir: dir, freeSpace: func(string) (diskSpace, bool) {
+		written, _ := os.ReadDir(dir)
+		return diskSpace{blocks: room - uint64(len(written)), blockSize: block}, true
+	}}
+	srv, next := domain.Serving(testRef("srv")), domain.Serving(testRef("next"))
+	old, big, small := digestOf("aa"), digestOf("bb"), digestOf("cc")
+	var entries []string
+	for i := range 1000 {
+		entries = append(entries, fmt.Sprintf("domain:h%d.example", i))
+	}
+	slot := func(id domain.SlotID, sel domain.Selection, r coreRule) coreSlot {
+		r.ID, r.Selection = "r", sel
+		return coreSlot{ID: id, Selection: srv, Rules: []coreRule{r}}
+	}
+	onOld := func(id domain.SlotID, sel domain.Selection) coreSlot {
+		return slot(id, sel, coreRule{Digest: old, IPs: []string{"1.1.1.0/24"}})
+	}
+	before, err := x.provide(corePlan{Slots: []coreSlot{onOld("held", srv)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified := map[domain.SlotID]slotShown{}
+	for _, id := range []domain.SlotID{"held", "moved", "lost"} {
+		s := onOld(id, srv)
+		if id == "lost" {
+			s.Rules[0].Digest = digestOf("dd") // Whose file is gone.
+		}
+		verified[id] = s.shown(s.lists())
+	}
+	tooBig := coreRule{Digest: big, Domains: entries, IPs: []string{"2.2.2.0/24"}}
+	plan := corePlan{Slots: []coreSlot{slot("held", srv, tooBig), slot("moved", next, tooBig), slot("lost", srv, tooBig), slot("new", srv, tooBig),
+		slot("fits", srv, coreRule{Digest: small, Domains: []string{"domain:a.example"}}), {ID: "plain", Selection: srv}}}
+	got, err := x.provide(plan, verified)
+	if !errors.Is(err, ErrGeoSpace) || strings.Count(err.Error(), "slot ") != 4 {
+		t.Errorf("four slots without room: %v", err)
+	}
+	if want := []domain.SlotID{"moved", "lost", "new"}; !slices.Equal(got.Unlisted, want) {
+		t.Errorf("left out %v, want %v", got.Unlisted, want)
+	}
+	lists := map[domain.SlotID][]shownList{}
+	for _, s := range got.Slots {
+		lists[s.ID] = s.lists()
+	}
+	if len(lists) != 3 || lists["plain"] != nil || len(lists["fits"]) != 1 || lists["fits"][0].digest != small ||
+		!slices.EqualFunc(lists["held"], before.Slots[0].lists(), shownList.equal) {
+		t.Errorf("planned %+v", lists)
+	}
+	if held := got.Slots[0]; held.sniffs() || held.Selection != srv || plan.Slots[0].Rules[0].Digest != big {
+		t.Errorf("the held slot %+v, and the plan's own %+v", held, plan.Slots[0].Rules[0].Digest)
+	}
+	x.pruneGeo(got)
+	if names := func() (names []string) {
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			names = append(names, f.Name())
+		}
+		return names
+	}(); !slices.Equal(names, []string{ipDat(old), siteDat(small)}) {
+		t.Errorf("the core loads from %v", names)
+	}
+}
+
+// One slot's list that can't be written used to stop every change to the core, another's failover too.
+func TestAFailoverLandsBesideAListThatCannotBeWritten(t *testing.T) {
+	r := newCoreRig(t)
+	r.healthy(r.plan(1, Passage{}, Passage{}))
+	next := domain.Serving(testRef("next"))
+	ruled := func(generation uint64, head string, two domain.Selection) *Plan {
+		t.Helper()
+		one := workerTarget(r.slots[0], onSrv, Passage{})
+		one.Rules = []RuleTarget{ruleOn("r1", head, onSrv)}
+		p, err := NewPlan(generation, []SlotTarget{one, workerTarget(r.slots[1], two, Passage{})}, r.servers, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &p
+	}
+	geo := r.w.core.geoDir
+	r.writeAt(geo, "in the way")
+	report, err := r.pass(ruled(2, "aa", next))
+	one, two := r.slot(report, "slot1"), r.slot(report, "slot2")
+	if err == nil || one.Phase != Closed || one.ErrorCode != ErrorCodeRulesetUnwritten || r.up("pxa1") {
+		t.Errorf("the slot whose list isn't there: %+v, %v", one, err)
+	}
+	if two.Phase != Ready || two.Applied != next || two.ErrorCode != "" {
+		t.Errorf("the slot beside it: %+v, %v", two, err)
+	}
+
+	if err := os.Remove(geo); err != nil {
+		t.Fatal(err)
+	}
+	report, err = r.pass(ruled(2, "aa", next))
+	if one = r.slot(report, "slot1"); err != nil || one.Phase != Ready || one.ErrorCode != "" || one.AppliedDigests["r1"] != digestOf("aa") {
+		t.Fatalf("once the list is written: %+v, %v", one, err)
+	}
+	r.w.core.freeSpace = func(string) (diskSpace, bool) { return diskSpace{}, true }
+	report, err = r.pass(ruled(3, "bb", onSrv))
+	one, two = r.slot(report, "slot1"), r.slot(report, "slot2")
+	if !errors.Is(err, ErrGeoSpace) || one.Phase != Ready || one.ErrorCode != "" || one.AppliedDigests["r1"] != digestOf("aa") || !r.up("pxa1") {
+		t.Errorf("the slot that serves on its last list: %+v, %v", one, err)
+	}
+	if two.Phase != Ready || two.Applied != onSrv {
+		t.Errorf("the slot beside it moves back: %+v, %v", two, err)
+	}
+	r.w.core.freeSpace = nil
+	report, err = r.pass(ruled(3, "bb", onSrv))
+	if one = r.slot(report, "slot1"); err != nil || one.Phase != Ready || one.AppliedDigests["r1"] != digestOf("bb") {
+		t.Errorf("once there is room: %+v, %v", one, err)
 	}
 }

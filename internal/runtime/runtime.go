@@ -493,6 +493,9 @@ type RefusedServer struct {
 // ErrorCodeServerRefused marks a slot whose selection holds a refused server.
 const ErrorCodeServerRefused = "server_refused"
 
+// ErrorCodeRulesetUnwritten marks a slot closed because the core couldn't be given a rule's list.
+const ErrorCodeRulesetUnwritten = "ruleset_unwritten"
+
 // ProbeRoute reaches one immutable server revision through the core's single
 // probe inbound. The route is a VLESS user whose ID is derived from Server, and a
 // routing rule on that user selects Server's outbound. A user ID never names a
@@ -1066,7 +1069,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	}
 	c := w.corePass()
 	book, adoptErr := w.adopt(ctx, c, plan, now)
-	cp := w.corePlan(plan, now, book)
+	cp, listErr := w.core.provide(w.corePlan(plan, now, book), w.verified)
 	full := fullKey(cp)
 	routine := full != w.routing
 	w.routing = full
@@ -1101,7 +1104,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	if w.dns.guardUntil.IsZero() && slices.Contains(have.rules, smartDNSGuardRule()) {
 		w.dns.guardUntil = now.Add(smartdns.DefaultTTL + smartdns.DefaultGrace)
 	}
-	problems := append([]error{judgeErr, ownersErr}, have.failures()...)
+	problems := append([]error{judgeErr, listErr, ownersErr}, have.failures()...)
 	problems = append(problems, core.readErr, dnsErr, w.kernel.transitions.observe(have))
 	if len(w.dns.bound) != 0 {
 		base.local, base.owners = have.local, owners
@@ -1820,6 +1823,9 @@ func (w *Worker) finish(report Report, plan Plan, cp corePlan, refused map[domai
 		code := ""
 		if server, serving := t.Selection.Server(); serving && refused[server] {
 			code = ErrorCodeServerRefused
+		}
+		if slices.Contains(cp.Unlisted, t.Slot.ID) {
+			code = ErrorCodeRulesetUnwritten
 		}
 		var listenerBridges []ListenerBridgeStatus
 		var status *SmartDNSStatus

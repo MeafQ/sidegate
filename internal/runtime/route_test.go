@@ -568,8 +568,8 @@ func TestAnUnchangedPlanRendersItsConfigOnce(t *testing.T) {
 	}
 }
 
-// syncGeo writes content-addressed .dat files once per digest, and pruneGeo removes unreferenced ones.
-func TestSyncGeoWritesAndPrunesContentAddressedFiles(t *testing.T) {
+// provide writes content-addressed .dat files once per digest, and pruneGeo removes unreferenced ones.
+func TestProvideWritesAndPrunesContentAddressedFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "geo")
 	x := &xray{geoDir: dir}
 	d1, d2 := digestOf("aabbccdd"), digestOf("11223344")
@@ -577,7 +577,7 @@ func TestSyncGeoWritesAndPrunesContentAddressedFiles(t *testing.T) {
 		{ID: "slot1", Rules: []coreRule{{ID: "r1", Digest: d1, Domains: []string{"domain:a.example", "full:b.example"}, IPs: []string{"1.1.1.0/24"}}}},
 		{ID: "slot2", Rules: []coreRule{{ID: "r1", Digest: d1, Domains: []string{"domain:a.example", "full:b.example"}, IPs: []string{"1.1.1.0/24"}}}},
 	}}
-	if err := x.syncGeo(plan1); err != nil {
+	if _, err := x.provide(plan1, nil); err != nil {
 		t.Fatal(err)
 	}
 	names := func() []string {
@@ -601,7 +601,7 @@ func TestSyncGeoWritesAndPrunesContentAddressedFiles(t *testing.T) {
 	plan2 := corePlan{Slots: []coreSlot{
 		{ID: "slot1", Rules: []coreRule{{ID: "r1", Digest: d2, Domains: []string{"domain:c.example"}}}},
 	}}
-	if err := x.syncGeo(plan2); err != nil {
+	if _, err := x.provide(plan2, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(names()) != 3 {

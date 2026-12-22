@@ -193,6 +193,7 @@ type corePlan struct {
 	Recording *RecordingSpec // Only hot routing carries the receiver. Never part of xray.json.
 	Servers   map[domain.ServerRef]domain.Server
 	Slots     []coreSlot                         // Serving slots only.
+	Unlisted  []domain.SlotID                    // Left out of Slots for a list that couldn't be written.
 	Probes    []domain.ServerRef                 // Installed and published in Topology.
 	Draining  []domain.ServerRef                 // Installed but withdrawn from Topology until the drain ends.
 	Waiting   map[domain.ServerRef]domain.Server // No verdict yet: no route, but a live outbound stays.

@@ -579,7 +579,7 @@ func TestSmartDNSOnlyUserRoutes(t *testing.T) {
 			t.Fatal("Smart DNS installed a WAN outbound")
 		}
 	}
-	if len(p.geoPlan().Slots) != 0 {
+	if len(slot.files()) != 0 {
 		t.Fatal("Smart DNS supplied lists to the core")
 	}
 	p.Recording = &RecordingSpec{Socket: "/tmp/record.sock", Scope: slot.ID, Generation: "5"}

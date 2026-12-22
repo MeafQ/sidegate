@@ -41,7 +41,7 @@ func decision(t *testing.T, api coreAPI, inbound, domain string, addr string) st
 func rulesCore(t *testing.T, want corePlan) (coreAPI, string, string) {
 	t.Helper()
 	geoDir := filepath.Join(t.TempDir(), "geo")
-	if err := (&xray{geoDir: geoDir}).syncGeo(want); err != nil {
+	if _, err := (&xray{geoDir: geoDir}).provide(want, nil); err != nil {
 		t.Fatal(err)
 	}
 	socket := filepath.Join(shortDir(t), apiSocket)
@@ -138,7 +138,7 @@ func TestLargeSharedListsLandLive(t *testing.T) {
 	}
 	want := (&Worker{}).corePlan(Plan{slots: slots}, time.Now(), nil)
 	api, socket, geoDir := rulesCore(t, corePlan{})
-	if err := (&xray{geoDir: geoDir}).syncGeo(want); err != nil {
+	if _, err := (&xray{geoDir: geoDir}).provide(want, nil); err != nil {
 		t.Fatal(err)
 	}
 	began := time.Now()

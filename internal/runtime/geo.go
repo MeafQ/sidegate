@@ -7,8 +7,11 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+
+	"sidegate/internal/domain"
 )
 
 // geoTag is the single entry code inside every Sidegate-written GeoSiteList / GeoIPList file.
@@ -114,36 +117,69 @@ func (f geoFile) encode() []byte {
 	return encodeGeoIP(geoTag, f.ips)
 }
 
-// syncGeo writes any missing .dat files that want references into x.geoDir. Existing files for the
-// same content digest are untouched, since a digest uniquely names its canonical entries. The files
-// the running core reads stay until pruneGeo, so the new ones need room beside them: a sync that would
-// leave less than geoHeadroom free writes nothing. Each new file takes whole blocks.
-func (x *xray) syncGeo(want corePlan) error {
-	if x.geoDir == "" {
+// files are those that hold r's list.
+func (r coreRule) files() []geoFile {
+	var files []geoFile
+	if len(r.Domains) > 0 {
+		files = append(files, geoFile{name: siteDat(r.Digest), domains: r.Domains})
+	}
+	if len(r.IPs) > 0 {
+		files = append(files, geoFile{name: ipDat(r.Digest), ips: r.IPs})
+	}
+	return files
+}
+
+// files are those the core loads for s. Smart DNS classifies in the daemon, and must not take a tmpfs for
+// a second copy of its lists.
+func (s coreSlot) files() []geoFile {
+	if s.SmartDNS {
 		return nil
 	}
+	var files []geoFile
+	for _, r := range s.Rules {
+		files = append(files, r.files()...)
+	}
+	return files
+}
+
+// provide is want with each rule's list on disk for the core to load. A slot with one that can't be
+// written stays on the lists verified shows it holding, and without them it is left out, so a full tmpfs
+// costs no other slot anything.
+func (x *xray) provide(want corePlan, verified map[domain.SlotID]slotShown) (corePlan, error) {
+	if x.geoDir == "" {
+		return want, nil
+	}
+	var slots []coreSlot
+	var errs []error
+	for _, s := range want.Slots {
+		if err := x.syncGeo(s); err != nil {
+			errs = append(errs, fmt.Errorf("slot %s: %w", s.ID, err))
+			held, ok := x.onHeldLists(s, verified[s.ID])
+			if !ok {
+				want.Unlisted = append(want.Unlisted, s.ID)
+				continue
+			}
+			s = held
+		}
+		slots = append(slots, s)
+	}
+	want.Slots = slots
+	return want, errors.Join(errs...)
+}
+
+// syncGeo writes the .dat files s needs and x.geoDir lacks, or none of them. A digest names its list's
+// canonical entries, so a file already there is untouched. The files the running core reads stay until
+// pruneGeo, so the new ones need room beside them, and geoHeadroom with them.
+func (x *xray) syncGeo(s coreSlot) error {
 	seen := map[string]bool{}
 	var missing []geoFile
 	var sizes []uint64
-	add := func(f geoFile) {
-		if seen[f.name] {
-			return
-		}
-		seen[f.name] = true
-		if _, err := os.Stat(filepath.Join(x.geoDir, f.name)); os.IsNotExist(err) {
+	for _, f := range s.files() {
+		if !seen[f.name] && !x.wrote(f) {
 			missing = append(missing, f)
 			sizes = append(sizes, uint64(f.size()))
 		}
-	}
-	for _, s := range want.Slots {
-		for _, r := range s.Rules {
-			if len(r.Domains) > 0 {
-				add(geoFile{name: siteDat(r.Digest), domains: r.Domains})
-			}
-			if len(r.IPs) > 0 {
-				add(geoFile{name: ipDat(r.Digest), ips: r.IPs})
-			}
-		}
+		seen[f.name] = true
 	}
 	if len(missing) == 0 {
 		return nil
@@ -166,6 +202,44 @@ func (x *xray) syncGeo(want corePlan) error {
 		}
 	}
 	return nil
+}
+
+func (x *xray) wrote(f geoFile) bool {
+	_, err := os.Stat(filepath.Join(x.geoDir, f.name))
+	return err == nil
+}
+
+// written stands for the entries of a list whose file is there, which nothing reads again.
+var written = []string{""}
+
+// onHeldLists is s with each rule whose list isn't on disk on the one verified shows it holding, where
+// that one is.
+func (x *xray) onHeldLists(s coreSlot, verified slotShown) (coreSlot, bool) {
+	missing := func(r coreRule) bool {
+		return slices.ContainsFunc(r.files(), func(f geoFile) bool { return !x.wrote(f) })
+	}
+	s.Rules = slices.Clone(s.Rules)
+	for i, r := range s.Rules {
+		if !missing(r) {
+			continue
+		}
+		was, ok := s.verifiedOn(i, verified)
+		if !ok {
+			return s, false
+		}
+		r.Digest, r.Domains, r.IPs = was.digest, nil, nil
+		if slices.Contains(was.tags, ruleTag(s.ID, r, "d")) {
+			r.Domains = written
+		}
+		if slices.Contains(was.tags, ruleTag(s.ID, r, "i")) {
+			r.IPs = written
+		}
+		if missing(r) {
+			return s, false
+		}
+		s.Rules[i] = r
+	}
+	return s, true
 }
 
 // geoSiteSize is len(encodeGeoSite(code, domains)), counted without encoding.
@@ -218,13 +292,8 @@ func (x *xray) pruneGeo(want corePlan) {
 	}
 	keep := map[string]bool{}
 	for _, s := range want.Slots {
-		for _, r := range s.Rules {
-			if len(r.Domains) > 0 {
-				keep[siteDat(r.Digest)] = true
-			}
-			if len(r.IPs) > 0 {
-				keep[ipDat(r.Digest)] = true
-			}
+		for _, f := range s.files() {
+			keep[f.name] = true
 		}
 	}
 	entries, err := os.ReadDir(x.geoDir)

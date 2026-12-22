@@ -436,15 +436,6 @@ func (a coreAPI) userRoute(ctx context.Context, inbound string, network uint64, 
 	return tag, err
 }
 
-// Only list-based slots need Xray's geo assets. Smart DNS classifies in
-// the daemon and must not consume tmpfs for a second copy of its lists.
-func (p corePlan) geoPlan() corePlan {
-	if slices.ContainsFunc(p.Slots, func(s coreSlot) bool { return s.SmartDNS }) {
-		p.Slots = slices.DeleteFunc(slices.Clone(p.Slots), func(s coreSlot) bool { return s.SmartDNS })
-	}
-	return p
-}
-
 // reconcile makes the running core match want and reports what it verified. It
 // is the only entry point that changes the core, and it is level-triggered:
 // called again with the same plan it changes nothing unless rewrite. Routing is
@@ -468,10 +459,6 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 		}
 		c.x.pruneGeo(want)
 		return c.read(ctx, want), []string{"core stop"}, nil
-	}
-	geo := want.geoPlan()
-	if err := c.x.syncGeo(geo); err != nil {
-		return obs, steps, err
 	}
 	config, err := c.x.config(want)
 	if err != nil {
@@ -524,7 +511,7 @@ func (c *corePass) reconcile(ctx context.Context, want corePlan, obs coreObserva
 			return obs, steps, err
 		}
 	}
-	c.x.pruneGeo(geo)
+	c.x.pruneGeo(want)
 	return obs, steps, nil
 }
 
