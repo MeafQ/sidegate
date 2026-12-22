@@ -65,6 +65,14 @@ export async function until(check, message, timeout = 10_000) {
   }
 }
 
+/** A failed read's Retry with no read out. The state and the settings are asked for before the page is drawn: one that failed by then
+ * is asked for once more as the page draws. */
+export async function retryAtRest(scope) {
+  const retry = scope.getByRole("button", { name: "Retry" })
+  await scope.getByRole("button", { name: "Retry", disabled: false }).waitFor()
+  return retry
+}
+
 /** The rows a menu draws highlighted, and the one its search names its active option, each by its value. */
 export const highlightOf = (menu) => menu.locator("[cmdk-root]").evaluate((root) => {
   const id = root.querySelector("[cmdk-input]").getAttribute("aria-activedescendant")

@@ -5,7 +5,7 @@ import { seedDemo } from "./demo-seed.mjs"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, nav, open, opened, openFilter, openHolding, readoutOf,
-  refreshButton, requests, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
+  refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
 servePage()
@@ -866,7 +866,7 @@ describe("waiting, a failed read and an empty list", () => {
     const { page, close } = await open("settings")
     try {
       const main = page.getByRole("main")
-      await main.getByRole("button", { name: "Retry" }).waitFor()
+      await retryAtRest(main)
       await nav(page).getByRole("link", { name: "Dashboard" }).click()
       await tile(page, "EU").waitFor()
       const reads = () => requests("GET", "api/settings")

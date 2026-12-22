@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { ALL_CAPABILITIES } from "./fake-daemon.mjs"
-import { servePage, daemon, nav, open, requests, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
+import { servePage, daemon, nav, open, requests, retryAtRest, shownWords, tile, toast, toneOf, unreachable, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -796,7 +796,7 @@ describe("Settings", () => {
       await page.route("**/api/state", (r) => (failing && r.request().method() === "GET" ? r.fulfill({ status: 500, contentType: "text/html", body: "<h1>500</h1>" }) : r.continue()))
       await page.reload()
       const failed = page.locator("[data-slot=main] [data-read-failed]")
-      await failed.getByRole("button", { name: "Retry" }).waitFor()
+      await retryAtRest(failed)
       assert.equal(await failed.count(), 1, "one failed read for the state")
       assert.match(await failed.innerText(), /HTTP 500/)
       assert.equal(await page.locator("[data-slot=main]").getByText("Unavailable", { exact: true }).count(), 2, "UniFi's and Xray's dash")
@@ -816,8 +816,7 @@ describe("Settings", () => {
     const { page, close } = await open("settings", { noCheck: true })
     try {
       const analytics = page.locator("main [data-slot=card]").filter({ has: page.getByText("Analytics", { exact: true }) })
-      const retry = analytics.getByRole("button", { name: "Retry" })
-      await retry.waitFor()
+      const retry = await retryAtRest(analytics)
       daemon.set({ readFails: {} })
       assert.equal(await analytics.getByText("Retention", { exact: true }).count(), 1, "its label kept too")
       const check = page.getByRole("switch", { name: "Automatic checks" })
@@ -839,8 +838,7 @@ describe("Settings", () => {
     const { page, close } = await open("settings", { noCheck: true })
     try {
       const analytics = page.locator("main [data-slot=card]").filter({ has: page.getByText("Analytics", { exact: true }) })
-      const retry = analytics.getByRole("button", { name: "Retry" })
-      await retry.waitFor()
+      const retry = await retryAtRest(analytics)
       daemon.set({ readFails: {} })
       let release
       const out = new Promise((r) => { release = r })
