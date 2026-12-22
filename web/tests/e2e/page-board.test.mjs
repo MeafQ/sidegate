@@ -3152,7 +3152,7 @@ describe("a routed tile's routes on the board", () => {
           const before = await chips(dialog).allInnerTexts()
           await allowBox(dialog).click()
           await opened(page).getByPlaceholder("IP or range like 60-80", { exact: true }).waitFor()
-          assert.equal(await opened(page).getByRole("option").count(), 0)
+          assert.equal(await opened(page).locator("[cmdk-item]:not([data-value=whole], [data-value=rest], [aria-disabled=true])").count(), 0)
           assert.equal(requests("GET", "api/unifi/clients").length, 0)
           await closePicker(page)
           assert.deepEqual(await chips(dialog).allInnerTexts(), before)

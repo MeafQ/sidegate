@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs"
 import { describe, test } from "node:test"
 import { ipv4Bits } from "../../shared/ipv4.ts"
 import {
-  allowOf, asStored, chosenNetworks, coverOf, drop, dropEntry, entryLimit, freeBridges, freeStretches, fullRange, isWhole, lanNetworks, leave, NO_ONE, outsideOf, ownersWords, ownShare, partsOf, readTyped, refusedAt, scopeOf,
-  shareWords, shortRange, spansIn, statusWords, take, takeBatch, takeOutside, takesNoOne, takeWhole, tileShares, unnamedWhole, type Network, type Scope,
+  allowOf, asStored, chosenNetworks, coverOf, drop, dropEntry, dropWhole, entryLimit, freeBridges, fullRange, isWhole, lanNetworks, leave, NO_ONE, outsideOf, ownShare, partsOf, readTyped, refusedAt, scopeOf,
+  shareWords, shortRange, spansIn, take, takeBatch, takeOutside, takesNoOne, takeWhole, tileShares, unassigned, unnamedWhole, type Network, type Scope,
 } from "./network-scope.ts"
 import type { HostInterface, SlotId } from "./schema.ts"
 import type { SmartDns } from "./slots.ts"
@@ -30,36 +30,34 @@ const one = (bridge: string, slots = SLOTS, except?: SlotId) => on([bridge], slo
 const chipsOf = (scope: Scope, at: Network) => { const { runs, lone } = ownShare(scope, at); return [...runs.map((run) => shortRange(run, at)), ...lone.map((ip) => shortRange(spanAt(ip), at))] }
 
 describe("who has what of a network", () => {
-  test("a row says Free, Shared with each part, or Full with who has it", () => {
-    const said = (bridge: string, slots = SLOTS) => { const at = one(bridge, slots); return [statusWords(at), ownersWords(at)] }
-    assert.deepEqual(said("br30"), ["Free", ""])
-    assert.deepEqual(said("br0"), ["Shared", "Office .10–.50 · Streaming .128–.255"])
-    assert.deepEqual(said("br20"), ["Full · Cameras", ""])
-    assert.deepEqual(said("br40"), ["Shared", "Kids 4 devices"])
-    assert.deepEqual(said("br50"), ["Shared", "Lab .3.0–.3.255"])
-    assert.deepEqual(said("br60"), ["Shared", "PLCs .10.0–.10.255 + 3 devices"])
-    assert.deepEqual(said("br30", [net("Half", ["br30"], ["192.168.30.0/25"]), net("Rest", ["br30"], ["192.168.30.128/25"])]), ["Full", "Half .0–.127 · Rest .128–.255"])
-    assert.deepEqual(said("br30", [net("Wide", ["br30"], ["192.168.0.0/16"])])[0], "Full · Wide", "a wider prefix has all of it")
-    assert.deepEqual(said("br30", [net("Elsewhere", ["br30"], ["10.9.0.0/16"])]), ["Shared", "Elsewhere 0 devices"], "a list with no one here still keeps this one to a part")
+  test("one connection has all of it, several have a part each, or no one is on it", () => {
+    const said = (bridge: string, slots = SLOTS, except?: SlotId) => { const at = one(bridge, slots, except); return [at.full, at.shared, at.holder, at.owners.map((owner) => `${owner.name} ${shareWords(owner, at)}`).join(" · ")] }
+    assert.deepEqual(said("br30"), [false, false, null, ""])
+    assert.deepEqual(said("br0"), [false, true, null, "Office .10–.50 · Streaming .128–.255"])
+    assert.deepEqual(said("br20"), [true, false, "Cameras", ""])
+    assert.deepEqual(said("br40"), [false, true, null, "Kids 4 devices"])
+    assert.deepEqual(said("br60"), [false, true, null, "PLCs .10.0–.10.255 + 3 devices"])
+    assert.deepEqual(said("br30", [net("Half", ["br30"], ["192.168.30.0/25"]), net("Rest", ["br30"], ["192.168.30.128/25"])]), [true, true, null, "Half .0–.127 · Rest .128–.255"])
+    assert.deepEqual(said("br30", [net("Wide", ["br30"], ["192.168.0.0/16"])])[0], true, "a wider prefix has all of it")
+    assert.deepEqual(said("br30", [net("Elsewhere", ["br30"], ["10.9.0.0/16"])]), [false, true, null, "Elsewhere 0 devices"], "a list with no one here still keeps this one to a part")
     assert.deepEqual(freeBridges(SLOTS, HOST).map((bridge) => bridge.name), ["br0", "br30", "br40", "br50", "br60"])
-    assert.equal(statusWords(one("br20", SLOTS, "cameras" as SlotId)), "Free", "its own connection doesn't take it")
+    assert.deepEqual(said("br20", SLOTS, "cameras" as SlotId), [false, false, null, ""], "its own connection doesn't take it")
   })
 
-  test("in Russian too", async () => {
+  test("a share in Russian", async () => {
     await setLocale("ru")
     try {
-      assert.deepEqual([statusWords(one("br30")), statusWords(one("br0")), statusWords(one("br20")), ownersWords(one("br40"))], ["Свободна", "Общая", "Занята · Cameras", "Kids 4 устройства"])
+      const at = one("br40")
+      assert.deepEqual([shareWords(at.owners[0], at), chipsOf(take(NO_ONE, at, at.stretches), at)], ["4 устройства", [".0–.255 (кроме 4)"]])
     } finally { await setLocale("en") }
   })
 
   test("ranges are borders and single clients holes", () => {
-    const left = (bridge: string, slots = SLOTS) => { const at = one(bridge, slots); const { offered, rest, free } = freeStretches(at, ownShare(NO_ONE, at)); return [offered.map((s) => shortRange(s, at)), rest.length, sizeOf(free)] }
-    assert.deepEqual(left("br0"), [[".0–.9", ".51–.127"], 2, 87])
-    assert.deepEqual(left("br40"), [[], 1, 252], "four clients leave one stretch")
-    assert.deepEqual(left("br60")[0], [".0.0–.9.255", ".11.0–.255.255"])
-    const striped = [net("Stripes", ["br30"], [0, 64, 128, 192].map((n) => `192.168.30.${n}/28`)), net("Tail", ["br30"], ["192.168.30.252/30"])]
-    assert.equal((left("br30", striped)[0] as string[]).length, 3, "three at most")
-    assert.deepEqual(left("br30", [net("Low", ["br30"], ["192.168.30.4/30", "192.168.30.8/29"])]), [[".16–.255"], 2, 244], "a stretch too small to offer is in the last one")
+    const left = (bridge: string, slots = SLOTS) => { const at = one(bridge, slots); const { rest, free } = unassigned(at, NO_ONE); return [rest.map((s) => shortRange(s, at)), sizeOf(free)] }
+    assert.deepEqual(left("br30"), [[".0–.255"], 256])
+    assert.deepEqual(left("br0"), [[".0–.9", ".51–.127"], 87])
+    assert.deepEqual(left("br40"), [[".0–.255"], 252], "four clients leave one stretch")
+    assert.deepEqual(left("br60"), [[".0.0–.9.255", ".11.0–.255.255"], 65277])
   })
 
   test("a subnet is drawn part by part, each with whose it is", () => {
@@ -72,15 +70,21 @@ describe("who has what of a network", () => {
     assert.deepEqual(parts(one("br30"), { ...NO_ONE, interfaces: ["br30"], entries: ["192.168.0.0/16"] }), ["mine .0–.255"], "a wider entry has it too")
   })
 
-  test("what is free shrinks with what the draft takes", () => {
+  test("what is unassigned shrinks with what the draft takes", () => {
     const at = one("br0")
-    const words = (scope: Scope) => { const { offered, rest, free } = freeStretches(at, ownShare(scope, at)); return [offered.map((s) => shortRange(s, at)), rest.length, sizeOf(free)] }
-    assert.deepEqual(words(NO_ONE), [[".0–.9", ".51–.127"], 2, 87])
+    const words = (scope: Scope) => { const { rest, free } = unassigned(at, scope); return [rest.map((s) => shortRange(s, at)), sizeOf(free)] }
     const some = take(take(NO_ONE, at, [range("192.168.1.51", "192.168.1.99")]), at, [single("192.168.1.104"), single("192.168.1.112")])
     assert.deepEqual(chipsOf(some, at), [".51–.99", ".104", ".112"])
-    assert.deepEqual(words(some), [[".0–.9", ".100–.127"], 2, 36])
-    assert.deepEqual(words(take(some, at, at.stretches)), [[], 0, 0])
-    assert.deepEqual(freeStretches(one("br40"), ownShare(NO_ONE, one("br40"))).rest.length, 1)
+    assert.deepEqual(words(some), [[".0–.9", ".100–.127"], 36])
+    assert.deepEqual(words(take(some, at, at.stretches)), [[], 0])
+    assert.deepEqual(words(takeWhole(NO_ONE, at)), [[".0–.9", ".51–.127"], 87], "one taken whole before the others came has it all to pick from")
+  })
+
+  test("a network the connection isn't on has none of its entries", () => {
+    const guest = one("br30")
+    const stray: Scope = { interfaces: ["br0"], whole: {}, entries: ["192.168.1.7/32", "192.168.30.7/32"] }
+    assert.deepEqual(spansIn(coverOf(stray, guest)), [])
+    assert.deepEqual(outsideOf(stray.entries, on(["br0"])), ["192.168.30.7/32"])
   })
 })
 
@@ -125,6 +129,9 @@ describe("a share per network is one allow list", () => {
     const routed = drop(behind, guest, [single("192.168.30.7")])
     assert.deepEqual(routed, { interfaces: ["br30"], whole: {}, entries: ["10.9.0.0/16"] })
     assert.deepEqual(dropEntry(routed, "10.9.0.0/16"), NO_ONE, "with it gone an empty list would be everyone")
+    assert.deepEqual(dropWhole(takeOutside(takeWhole(NO_ONE, guest), guest, ["10.9.0.0/16"]), guest), routed, "nor does the whole of it")
+    assert.deepEqual(dropWhole(takeWhole(phone, one("br0")), one("br0")), phone)
+    assert.deepEqual(leave(routed, "br30"), NO_ONE, "a network the gateway lost goes with what it brought")
   })
 
   test("a whole network is narrowed by what is added, and split by what is let go", () => {
@@ -184,8 +191,9 @@ describe("a share per network is one allow list", () => {
     assert.equal(sizeOf(spansIn(ownShare(rest, home))), 252)
     assert.equal(fullRange(ownShare(rest, home).runs[0], home), "192.168.40.0–.255 (excl. 4)")
     const slots = [...SLOTS, net("Rest", ["br40"], allowOf(rest, [home]))]
-    assert.equal(ownersWords(one("br40", slots, "kids" as SlotId)), "Rest .0–.255 (excl. 4)", "as others see it, too")
-    assert.equal(statusWords(one("br40", slots)), "Full")
+    const seen = one("br40", slots, "kids" as SlotId)
+    assert.equal(shareWords(seen.owners[0], seen), ".0–.255 (excl. 4)", "as others see it, too")
+    assert.equal(one("br40", slots).full, true)
   })
 
   test("a list never grows past what the daemon stores", () => {

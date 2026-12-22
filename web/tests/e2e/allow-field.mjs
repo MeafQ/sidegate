@@ -1,11 +1,20 @@
 import { fading, opened } from "./page-harness.mjs"
 
-/** A listener's box of allowed clients, or a Network connection's of networks and clients: its + button, or all of it while empty. */
-export const allowBox = (dialog) => dialog.getByRole("button", { name: /^(Allowed clients|Networks & clients|Сети и клиенты)$/, includeHidden: true })
-export const chips = (dialog) => dialog.locator("[data-slot=allow-box] [data-chip]")
-/** A network's tab in the open popover, and whether it is taken whole. */
-export const networkTab = (page, bridge) => opened(page).locator(`[role=tab][data-bridge="${bridge}"]`)
-export const wholeNetwork = (page) => opened(page).getByRole("button", { name: /^(Whole network|Вся сеть)$/ })
+/** A Network connection's card of `bridge`, and what others have all of, a line each. */
+export const networkCard = (dialog, bridge) => dialog.locator(`[data-slot=network-card][data-bridge="${bridge}"]`)
+/** A listener's box of allowed clients, or a network card's (the first card's with no `bridge`): its + button, or all of it while empty. */
+export const allowBox = (dialog, bridge) => (bridge ? networkCard(dialog, bridge) : dialog).locator("[data-part=matches]").first()
+export const chips = (dialog) => dialog.locator(":is([data-slot=allow-box], [data-slot=network-box], [data-slot=scope-rest]) [data-chip]")
+/** The open list's row for all of its network. */
+export const wholeNetwork = (page) => opened(page).getByRole("option", { name: /^(Whole network|Вся сеть)/ })
+/** A Network connection's chips, each after its card's name, and those under the cards by themselves. */
+export const shares = (dialog) => dialog.locator("[data-slot=network-cards]").evaluate((cards) => {
+  const words = (el) => el.innerText.replace(/\s+/g, " ").trim()
+  return [
+    ...[...cards.querySelectorAll("[data-slot=network-card]")].flatMap((card) => [...card.querySelectorAll("[data-chip]")].map((chip) => `${card.getAttribute("aria-label")} ${words(chip)}`)),
+    ...[...cards.parentElement.querySelectorAll("[data-slot=scope-rest] [data-chip]")].map(words),
+  ]
+})
 
 export async function pasteAllow(page, text) {
   await opened(page).locator("[cmdk-input]").evaluate((input, value) => {
@@ -21,10 +30,9 @@ export async function closePicker(page) {
   await fading(page).waitFor({ state: "detached" })
 }
 
-/** Types or pastes `text` into the box, on `bridge`'s tab where the gateway has several networks. */
+/** Types or pastes `text` into the box, `bridge`'s where the gateway has several networks. */
 export async function addAllow(page, dialog, text, bridge) {
-  await allowBox(dialog).click()
-  if (bridge) await networkTab(page, bridge).click()
+  await allowBox(dialog, bridge).click()
   const input = opened(page).locator("[cmdk-input]")
   if (text.includes("\n")) await pasteAllow(page, text)
   else {
@@ -34,15 +42,13 @@ export async function addAllow(page, dialog, text, bridge) {
   await closePicker(page)
 }
 
+/** Takes these networks whole, each by a press on its bar. */
+export async function chooseMore(dialog, ...bridges) {
+  for (const bridge of bridges) await networkCard(dialog, bridge).locator("button[data-span=free]").first().click()
+}
+
 /** Leaves a Network connection's dialog on these networks alone, each of them whole. */
-export async function chooseWhole(page, dialog, ...bridges) {
+export async function chooseWhole(dialog, ...bridges) {
   for (let left = await chips(dialog).count(); left > 0; left = await chips(dialog).count()) await chips(dialog).first().locator("[data-part=remove-match]").click()
-  await allowBox(dialog).click()
-  await opened(page).locator("[data-slot=scope-map]").waitFor()
-  const tabs = await opened(page).getByRole("tab").count() > 0
-  for (const bridge of bridges) {
-    if (tabs) await networkTab(page, bridge).click()
-    await wholeNetwork(page).click()
-  }
-  await closePicker(page)
+  await chooseMore(dialog, ...bridges)
 }

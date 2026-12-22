@@ -91,16 +91,6 @@ export function shareWords({ runs, lone }: Share, net: Notation): string {
   return [...(ranges.length ? [ranges.join(", ")] : []), ...(lone.length || !ranges.length ? [tp("scope.devices", lone.length)] : [])].join(" + ")
 }
 
-/** Whose part is whose, on one line: "Office .10–.50 · Streaming .128–.255". */
-export const ownersWords = (net: Network): string => net.owners.map((owner) => `${owner.name} ${shareWords(owner, net)}`).join(" · ")
-
-/** A network's state in a word or two: "Free", "Shared", or "Full · Cameras". */
-export function statusWords({ holder, owners, shared, full }: Network): string {
-  if (!full) return t(shared ? "scope.shared" : "scope.isFree")
-  const name = holder ?? (owners.length === 1 ? owners[0].name : null)
-  return name === null ? t("scope.full") : t("scope.fullBy", { name })
-}
-
 /** What a connection has of its networks, for its tile: in short for its scope line, and network by network for that line's card. */
 export function tileShares({ id, ingress: { interfaces, allow } }: SmartDns, slots: readonly SlotView[], host: readonly HostInterface[]): { words: string; clients: ReadonlyMap<string, string> } {
   const clients = new Map<string, string>()
@@ -177,9 +167,10 @@ export const takesNoOne = (scope: Scope): boolean => scope.entries.length === 0 
 
 /** This connection's entries on a network as ranges and single clients, which is how its chips draw them. */
 export const ownShare = (scope: Scope, net: Network): Share => runsOf(spansOf(entriesOn(scope.entries, net)), net.holes)
+const NOTHING: Share = { runs: [], lone: [] }
 /** All a draft takes of a network: every address of a whole one, and what a wider entry, which is no one network's, has of it. */
 export const coverOf = (scope: Scope, net: Network): Share =>
-  (isWhole(scope, net.bridge.name) ? { runs: net.boxes.map((box) => ({ ...box, pieces: [box] })), lone: [] } : runsOf(within(spansOf(scope.entries), net.boxes), net.holes))
+  (!isChosen(scope, net) ? NOTHING : isWhole(scope, net.bridge.name) ? { runs: net.boxes.map((box) => ({ ...box, pieces: [box] })), lone: [] } : runsOf(within(spansOf(scope.entries), net.boxes), net.holes))
 export const spansIn = ({ runs, lone }: Share): Span[] => join([...runs.flatMap((run) => run.pieces), ...lone.map(spanAt)])
 
 const without = (scope: Scope, bridge: string) => Object.fromEntries(Object.entries(scope.whole).filter(([name]) => name !== bridge))
@@ -222,9 +213,14 @@ export function drop(scope: Scope, net: Network, spans: readonly Span[]): Scope 
 export const takeWhole = (scope: Scope, net: Network): Scope =>
   ({ interfaces: [...new Set([...scope.interfaces, net.bridge.name])].toSorted(), whole: { ...scope.whole, [net.bridge.name]: net.prefixes }, entries: outsideOf(scope.entries, [net]) })
 
-/** The draft off a network it takes whole, takes no one of, or that the gateway lost. */
-export const leave = (scope: Scope, bridge: string): Scope =>
-  settled({ interfaces: scope.interfaces.filter((name) => name !== bridge), whole: without(scope, bridge), entries: scope.entries })
+/** The draft without the whole of a network, which stays only to bring the clients of subnets behind it. */
+export const dropWhole = (scope: Scope, net: Network): Scope => put(part(scope, net), net, scope.entries)
+
+/** The draft off a network it takes no one of, or that the gateway lost. With no network left, nothing brings the entries either. */
+export const leave = (scope: Scope, bridge: string): Scope => {
+  const interfaces = scope.interfaces.filter((name) => name !== bridge)
+  return interfaces.length === 0 ? NO_ONE : settled({ interfaces, whole: without(scope, bridge), entries: scope.entries })
+}
 
 export const dropEntry = (scope: Scope, cidr: string): Scope => settled({ ...scope, entries: scope.entries.filter((entry) => entry !== cidr) })
 
@@ -253,18 +249,15 @@ export function asStored(next: Scope, stored: Scope | undefined, nets: readonly 
   return { ...next, entries: sortedAllow(entries) }
 }
 
-/** At most three stretches are offered by themselves, and none too small to plan with: everyone else has them all. */
-const MOST = 3
-const LEAST = 8
-
-/** What is still free once this connection has its share: the widest stretches in their order, and everyone else. */
-export function freeStretches(net: Network, share: Share): { offered: Span[]; rest: Span[]; free: Span[] } {
-  const mine = share.runs.flatMap((run) => run.pieces)
+/** What no one has once this connection has its share: the stretches between ranges, others' single clients and all, and the
+ * addresses in them. */
+export function unassigned(net: Network, scope: Scope): { rest: Span[]; free: Span[] } {
+  /* A network taken whole before another connection came to it has all of it to pick from again. */
+  const share = isWhole(scope, net.bridge.name) ? NOTHING : coverOf(scope, net)
   const cut = [...net.taken, ...spansIn(share)]
   const left = (s: Span) => minus([s], cut)
-  const rest = minus(net.stretches, mine).filter((s) => left(s).length > 0)
-  const offered = rest.length < 2 ? [] : rest.filter((s) => sizeOf(left(s)) >= LEAST).toSorted((a, b) => sizeOf([b]) - sizeOf([a])).slice(0, MOST).toSorted((a, b) => a.from - b.from)
-  return { offered, rest, free: rest.flatMap(left) }
+  const rest = minus(net.stretches, share.runs.flatMap((run) => run.pieces)).filter((s) => left(s).length > 0)
+  return { rest, free: rest.flatMap(left) }
 }
 
 /** A subnet from its first address to its last, each part with whose it is. A connection's range is one part to each piece of it, and

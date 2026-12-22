@@ -3,7 +3,7 @@
 // the rows stay as they are.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { allowBox, networkTab } from "./allow-field.mjs"
+import { allowBox } from "./allow-field.mjs"
 import { seedDemo } from "./demo-seed.mjs"
 import { daemon, open, opened, servePage, until } from "./page-harness.mjs"
 
@@ -23,9 +23,8 @@ async function openAt(path, { width, scale, locale, theme = "dark", touch = true
 /** Opens the clients of Home LAN's first network. */
 async function openClients(page) {
   await page.locator("[data-slot=smartdns-settings]").tap()
-  const trigger = allowBox(page.getByRole("dialog", { includeHidden: true }).first())
+  const trigger = allowBox(page.getByRole("dialog", { includeHidden: true }).first(), "br0")
   await trigger.tap()
-  await networkTab(page, "br0").tap()
   return trigger
 }
 
@@ -128,7 +127,7 @@ describe("enlarged text on a phone", () => {
         await page.evaluate(() => document.fonts.ready)
         for (const width of [320, 360, 1280]) {
           await page.setViewportSize({ width, height: 830 })
-          const rows = await menu.locator("[cmdk-item]").evaluateAll((items) => items.map((item) => {
+          const rows = await menu.locator("[cmdk-item]:not([data-value=whole], [data-value=rest])").evaluateAll((items) => items.map((item) => {
             const ip = item.querySelector(".font-mono").getBoundingClientRect()
             const name = item.querySelector("bdi, span[aria-hidden]").getBoundingClientRect()
             return { right: ip.right, inline: name.right < ip.left && name.bottom > ip.top && name.top < ip.bottom }
@@ -159,6 +158,8 @@ describe("enlarged text on a phone", () => {
         const trigger = await openClients(page)
         await opened(page).getByRole("option", { name: /Телефон/ }).waitFor()
         assert.ok(await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+        const cards = await page.locator("[data-slot=network-cards]").evaluate((root) => [root, ...root.querySelectorAll("[data-slot=network-card], [data-slot=network-card] > *, [data-chip] > span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
+        assert.deepEqual(cards, [])
         const clipped = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[cmdk-item], [cmdk-group-heading], [cmdk-list]")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
         assert.deepEqual(clipped, [])
       } finally { await close() }
