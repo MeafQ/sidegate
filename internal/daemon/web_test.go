@@ -707,6 +707,7 @@ func TestAnUpgradedBoundSlotCountsAsRoutedUntilItsClientIsRead(t *testing.T) {
 	}
 	delete(fields, "unrouted")
 	delete(fields, "kind")
+	joinSkipped(t, r.c.store.writer)
 	mustExec(t, r.c.store.writer, "PRAGMA user_version=22")
 	older, err := json.Marshal(fields)
 	if err != nil {

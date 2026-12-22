@@ -67,7 +67,7 @@ func TestTheRoscomvpnProfilesRead(t *testing.T) {
 			domain.ProxyIP:     nil,
 		} {
 			spec, present := p.Buckets[b]
-			if present != (tags != nil) || !slices.Equal(spec.Tags, tags) || spec.Skipped != 0 { // An empty bucket is none.
+			if present != (tags != nil) || !slices.Equal(spec.Tags, tags) || spec.Skipped != skips(0, 0, 0) { // An empty bucket is none.
 				t.Errorf("%s: %s is %+v, %t", name, b, spec, present)
 			}
 		}
@@ -206,10 +206,10 @@ func TestABucketsOwnEntries(t *testing.T) {
 		"ProxyIp": []
 	}`)
 	sites, ips := p.Buckets[domain.BlockSites], p.Buckets[domain.BlockIP]
-	if !slices.Equal(sites.Tags, []string{"ads"}) || !slices.Equal(sites.exact, []string{"a.example"}) || !slices.Equal(sites.suffixes, []string{"b.example", "c.example", "youtube"}) || sites.Skipped != 6 {
+	if !slices.Equal(sites.Tags, []string{"ads"}) || !slices.Equal(sites.exact, []string{"a.example"}) || !slices.Equal(sites.suffixes, []string{"b.example", "c.example", "youtube"}) || sites.Skipped != skips(0, 2, 4) {
 		t.Errorf("sites %+v", sites)
 	}
-	if !slices.Equal(ips.Tags, []string{"cn"}) || len(ips.ranges) != 2 || ips.Skipped != 4 {
+	if !slices.Equal(ips.Tags, []string{"cn"}) || len(ips.ranges) != 2 || ips.Skipped != skips(1, 0, 3) {
 		t.Errorf("ips %+v", ips)
 	}
 	if got := p.Order(); !slices.Equal(got, []domain.ProfileBucket{domain.DirectSites, domain.BlockSites, domain.BlockIP}) {
@@ -313,10 +313,10 @@ func TestEachBundleIsReadOnceForEveryBucket(t *testing.T) {
 			t.Errorf("%s: %+v", b, buckets[b])
 		}
 	}
-	if buckets[domain.BlockSites].Skipped != 1 || buckets[domain.ProxySites].Skipped != 1 {
+	if buckets[domain.BlockSites].Skipped != skips(0, 1, 0) || buckets[domain.ProxySites].Skipped != skips(0, 1, 0) {
 		t.Errorf("the pattern under ads is skipped once in each list that picks it: %+v", buckets)
 	}
-	if l := buckets[domain.DirectIP]; !slices.Equal(l.IPs, []string{"5.5.5.0/24", "9.9.9.0/24"}) || l.Skipped != 1 {
+	if l := buckets[domain.DirectIP]; !slices.Equal(l.IPs, []string{"5.5.5.0/24", "9.9.9.0/24"}) || l.Skipped != skips(0, 0, 1) {
 		t.Errorf("ips %+v", l)
 	}
 	if h := got.Profile.Holds; h.Name != "Test" || h.Order != DefaultRouteOrder || h.Default != domain.ActionDirect {
@@ -532,9 +532,9 @@ func TestAProfileIsInspected(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 	want := []BucketInfo{
-		{Bucket: domain.BlockSites, Entries: Counts{Domains: 1, Skipped: 1}, Missing: []string{"geosite:nope"}},
+		{Bucket: domain.BlockSites, Entries: Counts{Domains: 1, Skipped: skips(0, 1, 0)}, Missing: []string{"geosite:nope"}},
 		{Bucket: domain.ProxySites, Entries: Counts{Domains: 2}},
-		{Bucket: domain.DirectSites, Entries: Counts{Domains: 2, Skipped: 1}},
+		{Bucket: domain.DirectSites, Entries: Counts{Domains: 2, Skipped: skips(0, 1, 0)}},
 		{Bucket: domain.DirectIP, Entries: Counts{IPs: 1}},
 	}
 	if !slices.EqualFunc(p.Buckets, want, func(a, b BucketInfo) bool {

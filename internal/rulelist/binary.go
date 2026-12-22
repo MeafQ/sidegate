@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/zstd"
+
+	"sidegate/internal/domain"
 )
 
 // maxDecodedBinary bounds what one compiled rule-set decompresses to, whatever its compressed size, so a
@@ -85,7 +87,8 @@ func (c ctxReader) Read(b []byte) (int, error) {
 type collector struct {
 	suffixes, below, exact map[string]bool
 	ips                    map[string]bool
-	keys, skipped          int
+	keys                   int
+	skipped                domain.Skipped
 	bytes                  int // Of the names stored.
 	ctx                    context.Context
 	ticks                  int
@@ -155,7 +158,7 @@ func (c *collector) store(set map[string]bool, name string) error {
 	case set[name]:
 		return c.tick()
 	case !hostname(name):
-		return c.unmatched()
+		return c.unmatched(Invalid)
 	}
 	if c.bytes += len(name); c.bytes > maxKeyBytes {
 		return ErrTooLarge
@@ -173,8 +176,8 @@ func (c *collector) under(name string) error { return c.store(c.below, name) }
 func (c *collector) full(name string) error { return c.store(c.exact, name) }
 
 // unmatched is a key no entry stands for without matching more than it does.
-func (c *collector) unmatched() error {
-	c.skipped++
+func (c *collector) unmatched(fault Fault) error {
+	skip(&c.skipped, fault)
 	return c.key()
 }
 
@@ -183,12 +186,16 @@ func (c *collector) unmatched() error {
 // counting; an IPv6 or malformed range is skipped.
 func (c *collector) ipRange(from, to netip.Addr) error {
 	if !from.Is4() || !to.Is4() || to.Less(from) {
-		c.skipped++
+		fault := Invalid
+		if from.Is6() && to.Is6() {
+			fault = IPv6
+		}
+		skip(&c.skipped, fault)
 		return c.tick()
 	}
 	prefixes, trimmed := publicCover(uint64(ipv4(from)), uint64(ipv4(to)))
 	if trimmed {
-		c.skipped++
+		skip(&c.skipped, Private)
 	}
 	for _, p := range prefixes {
 		if err := c.prefix(p); err != nil {
@@ -252,7 +259,7 @@ func (c *collector) finish() (Parsed, error) {
 		case c.exact[name]:
 			c.suffixes[name] = true
 		case !c.suffixes[name]:
-			c.skipped++
+			skip(&c.skipped, Invalid)
 		}
 	}
 	for name := range c.exact {
@@ -261,7 +268,7 @@ func (c *collector) finish() (Parsed, error) {
 			delete(c.exact, name)
 		case !strings.Contains(name, "."):
 			delete(c.exact, name)
-			c.skipped++
+			skip(&c.skipped, Invalid)
 		}
 	}
 	if len(c.suffixes)+len(c.exact)+len(c.ips) > MaxEntries {

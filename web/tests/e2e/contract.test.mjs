@@ -9,7 +9,7 @@ import { after, before, test } from "node:test"
 import { gzipSync } from "node:zlib"
 import { z } from "zod"
 import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ReplacedEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceText, SourceView, SwitchEvent, UniFiClientsView, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
-import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, server, startFakeDaemon } from "./fake-daemon.mjs"
+import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, server, skips, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
 const BASE = "/sidegate/"
@@ -820,7 +820,7 @@ contract("a pasted list: made at an id the daemon picks, replaced, its text read
   await step(write("api/lists/stream", "l-create-at", { body: LIST, headers: create }), { status: 428, kind: "validation" })
   const made = await step(makeList("l-new"), { status: 200, schema: MatchSourceView })
   for (const { json } of [made.fake, made.real]) {
-    assert.deepEqual([json.kind, json.revision, json.name, counted(json), json.usedBy], ["manual", 1, "Streaming", [["", 1, 1, 0, null]], []])
+    assert.deepEqual([json.kind, json.revision, json.name, counted(json), json.usedBy], ["manual", 1, "Streaming", [["", 1, 1, skips(), null]], []])
     assert.match(json.id, /^[a-zA-Z0-9_-]{1,32}$/, "the daemon makes an id")
   }
   const id = madeIds(made)
@@ -837,7 +837,7 @@ contract("a pasted list: made at an id the daemon picks, replaced, its text read
   const text = await step((who) => ({ path: at(who, "/text") }), { status: 200, schema: ListText })
   assert.deepEqual(text.real.json, { revision: 1, text: LIST.text })
   const renamed = await step((who) => write(at(who), "l-rename", { body: manual("Video"), headers: { "If-Match": '"1"' } }), { status: 200, schema: MatchSourceView })
-  assert.deepEqual([renamed.real.json.name, renamed.real.json.revision, counted(renamed.real.json)], ["Video", 2, [["", 1, 1, 0, null]]], "a text left out keeps what is stored")
+  assert.deepEqual([renamed.real.json.name, renamed.real.json.revision, counted(renamed.real.json)], ["Video", 2, [["", 1, 1, skips(), null]]], "a text left out keeps what is stored")
   await step((who) => write(at(who), "l-stale", { body: LIST, headers: { "If-Match": '"1"' } }), { status: 412, kind: "staleRevision" })
   const fixed = await step((who) => write(at(who), "l-feed", { body: { kind: "feed", name: "Video", url: "https://lists.example/x" }, headers: { "If-Match": '"2"' } }), { status: 422, kind: "validation" })
   assert.equal(fixed.real.json.reason, "originFixed")
@@ -862,9 +862,9 @@ contract("a pasted line that is no entry is refused by its line, an IPv6 one ski
     assert.deepEqual([json.reason, json.detail, json.line, json.fault], [reason, detail, line, fault], text.slice(0, 40))
   }
   const taken = await step(makeList("b-good", manual("Good", ".a.example\n*.b.example # note\nfull:c.example\ndomain:ru\nA.example\n8.8.8.8\nПример.рф\nxn--e1afmkfd.xn--p1ai\n")), { status: 200, schema: MatchSourceView })
-  for (const { json } of [taken.fake, taken.real]) assert.deepEqual(counted(json), [["", 5, 1, 0, null]], "a name repeated in another form is one")
+  for (const { json } of [taken.fake, taken.real]) assert.deepEqual(counted(json), [["", 5, 1, skips(), null]], "a name repeated in another form is one")
   const v6 = await step(makeList("b-v6", manual("Dual", "a.example\n2001:db8::/32\n::1\n8.8.8.8\n")), { status: 200, schema: MatchSourceView })
-  for (const { json } of [v6.fake, v6.real]) assert.deepEqual(counted(json), [["", 1, 1, 2, null]], "IPv6 lines are skipped and counted")
+  for (const { json } of [v6.fake, v6.real]) assert.deepEqual(counted(json), [["", 1, 1, skips({ ipv6: 2 }), null]], "IPv6 lines are skipped and counted")
 })
 
 const FEED = { kind: "feed", name: "Community", url: "https://lists.example/s3cr3t", refreshEverySeconds: 21_600, paused: true }
@@ -887,7 +887,7 @@ contract("a single feed: refused before it is read, made once, its URL its own r
     assert.ok(!answer.text.includes("s3cr3t"), "no answer carries the URL's path")
     const { json } = answer
     assert.deepEqual([json.kind, json.name, json.address, json.hasHidden, json.holds, json.refreshEverySeconds, json.paused, json.revision, json.usedBy, json.fetch.outcome, counted(json)],
-      ["feed", "Community", "lists.example", true, { kind: "single" }, 21_600, true, 1, [], "ok", [["", 1, 1, 0, null]]], "its receipt shows the host alone")
+      ["feed", "Community", "lists.example", true, { kind: "single" }, 21_600, true, 1, [], "ok", [["", 1, 1, skips(), null]]], "its receipt shows the host alone")
   }
   const id = madeIds(made)
   const at = (who, rest = "") => `api/lists/${id[who]}${rest}`
@@ -950,7 +950,7 @@ contract("a feed on a VPN subscription's host shows its host alone, whichever ca
 /** The bundle and the routing profile the Go harness reads: a URL that ends in .dat holds two tags, each of one domain and one range, and
  * one that names a profile holds Lab's two cells. */
 const LAB_ENTRIES = { domains: ["domain:example.com"], ips: ["192.0.2.0/24"] }
-const LAB_DAT = { format: "geosite", tags: ["lab", "video"].map((name) => ({ name, domains: 1, ips: 1, skipped: 0, entries: LAB_ENTRIES })) }
+const LAB_DAT = { format: "geosite", tags: ["lab", "video"].map((name) => ({ name, domains: 1, ips: 1, skipped: skips(), entries: LAB_ENTRIES })) }
 const LAB = {
   name: "Lab", defaultExit: "direct", order: ["block", "proxy", "direct"], routeOrder: "block-proxy-direct", domainStrategy: "", fingerprint: "", ignored: [],
   buckets: [profileBucket("ProxySites", { domains: 1, entries: { domains: LAB_ENTRIES.domains, ips: [] } }), profileBucket("DirectIp", { ips: 1, entries: { domains: [], ips: LAB_ENTRIES.ips } })],
@@ -964,7 +964,7 @@ contract("a bundle is a feed of its catalog: a route's save loads each tag it ne
   const id = madeIds(made)
   const catalog = (who) => ({ path: `api/lists/${id[who]}/catalog` })
   const before = await step(catalog, { status: 200, schema: CatalogView })
-  for (const { json } of [before.fake, before.real]) assert.deepEqual(json, { revision: 1, tags: LAB_DAT.tags.map(({ name }) => ({ name, domains: 1, ips: 1, skipped: 0, loaded: false, failure: null })) })
+  for (const { json } of [before.fake, before.real]) assert.deepEqual(json, { revision: 1, tags: LAB_DAT.tags.map(({ name }) => ({ name, domains: 1, ips: 1, skipped: skips(), loaded: false, failure: null })) })
   const badTag = await step((who) => putRoute("home", "d-bad-tag", homeOf([on([ref(id[who], "Bad Tag")])]), create), { status: 422, kind: "validation" })
   for (const who of ["fake", "real"]) assert.deepEqual([badTag[who].json.reason, placeOf(badTag[who].json)], ["badSelection", only({ ruleIndex: 0, ref: ref(id[who], "Bad Tag") })], who)
   const saved = await step((who) => putRoute("home", "d-route", homeOf([on([ref(id[who], "video")], { kind: "block" }, { id: "r1" })]), create), { status: 200, schema: RouteView })
@@ -985,7 +985,7 @@ contract("a routing profile is a feed of its lists: a rule names one list it hol
   const made = await step(makeList("p-new", { kind: "feed", name: "Lab", url, refreshEverySeconds: 86_400 }), { status: 200, schema: MatchSourceView })
   for (const { json } of [made.fake, made.real]) {
     assert.deepEqual(json.holds, { kind: "profile", profileName: "Lab", order: ["block", "proxy", "direct"], defaultExit: "direct" })
-    assert.deepEqual(counted(json), [["direct:ips", 0, 1, 0, null], ["proxy:domains", 1, 0, 0, null]])
+    assert.deepEqual(counted(json), [["direct:ips", 0, 1, skips(), null], ["proxy:domains", 1, 0, skips(), null]])
   }
   const id = madeIds(made)
   const reason = async (request) => {
@@ -1021,7 +1021,7 @@ contract("an inspection reads a URL or a stored feed's, and refuses one it can't
   assert.equal(await reason((who) => inspect({ sourceId: text[who] }), 404), "listGone", "pasted text has no URL to read")
   await step(inspect({ url: "https://lists.example/a" }, { csrf: null }), { status: 403, kind: "csrf" })
   const found = await step(inspect({ url: "https://lists.example/a" }), { status: 200, schema: ListInspection })
-  for (const { json } of [found.fake, found.real]) assert.deepEqual(json, { kind: "inspection", format: "single", entries: { domains: 1, ips: 1, skipped: 0 } })
+  for (const { json } of [found.fake, found.real]) assert.deepEqual(json, { kind: "inspection", format: "single", entries: { domains: 1, ips: 1, skipped: skips() } })
 })
 
 contract("routes: reusable rules of their own entries and slices of lists, shared across slots, no nesting, and what they use can't go", async (step) => {

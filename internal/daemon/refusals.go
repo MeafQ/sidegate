@@ -188,7 +188,8 @@ type EntryFault struct {
 }
 
 // faultNames is schema.ts's EntryFault: why a pasted line or a rule's entry is none.
-var faultNames = map[rulelist.Fault]string{rulelist.Invalid: "invalid", rulelist.Private: "private", rulelist.IPv6: "ipv6", rulelist.Conditional: "conditional"}
+var faultNames = map[rulelist.Fault]string{rulelist.Invalid: "invalid", rulelist.Private: "private", rulelist.IPv6: "ipv6", rulelist.Conditional: "conditional",
+	rulelist.Pattern: "invalid"}
 
 // ExistingSource names a feed a refusal points at.
 type ExistingSource struct {

@@ -6,7 +6,7 @@
  * Row 1 pairs Name and count (mirroring desktop's Name column), Row 2 pairs Used by on the left and actions on the right (wrapping
  * cleanly when narrow), with a single divider only above the expanded detail. A Name is [chevron · kind icon · name] [pencil] [count], a troubled
  * list's kind icon carrying its trouble's dot on its corner and a count of nothing its red mark,
- * a single feed's count underlined in dots where it skipped lines, its card saying how many. An expanded row or card stands on one
+ * a count underlined in dots where its list skipped entries, its card saying how many and why. An expanded row or card stands on one
  * unified soft ground across desktop and mobile, its detail under it on the same ground. Actions: a feed's outlined
  * Refresh matches Sources (`[↻ 2h ago]`, amber/red when failing, peeking the failure on hover and opening its card on a click), then
  * outlined Create route for a profile and outlined Delete; a pasted list's Delete alone. Expanded rows are stored in `?inspect=` (comma-separated
@@ -25,14 +25,14 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { ActionCard, Dotted, HOVER_GROUND, Tip, type Line } from "@/components/card"
+import { Tip } from "@/components/card"
 import { EntityIcon, UsedBy } from "@/components/entity"
 import { DeleteButton, DeleteDialog } from "@/components/delete-dialog"
 import { DiscardDialog, LeaveDialog, useLeaveBlocker } from "@/components/discard-dialog"
 import { AddListDialog, useListRefresh } from "@/components/list-dialogs"
 import { DialogDrafts } from "@/components/form-dialog"
 import { ListDetail, type HeldDraft, type HoldDraft } from "@/components/list-detail"
-import { foundIn, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
+import { foundIn, HeldCount, ListMark, ruleUses, SliceChip, type FoundSlice } from "@/components/list-parts"
 import { NAME_REFUSALS, NameEdit } from "@/components/name-edit"
 import { EmptyState, Loaded, NoMatch, Toolbar, useRead } from "@/components/page"
 import { RefreshControl, RefreshFailureCard } from "@/components/refresh-control"
@@ -147,27 +147,14 @@ function ListName({ list, view, open, detail, onToggle }: { list: MatchSourceVie
   )
 }
 
-/** A list's muted count, in the row's own size. A single feed that skipped lines underlines it in dots, and its card says its exact
- * counts and the skipped. */
-function HoldsCount({ list, holds }: { list: MatchSourceView; holds: string }) {
-  const s = list.kind === "feed" && list.holds.kind === "single" ? list.slices[0] : undefined
-  const quiet = "shrink-0 whitespace-nowrap tabular-nums"
-  if (s === undefined || s.skipped === 0) return <Quiet className={quiet}>{holds}</Quiet>
-  const lines: Line[] = [
-    { name: t("lists.domains"), words: count(s.domains) },
-    ...(s.ips > 0 ? [{ name: t("lists.ips"), words: count(s.ips) }] : []),
-    { name: t("source.skipped"), words: tp("count.line", s.skipped, { count: count(s.skipped) }) },
-  ]
-  const label = [holds, ...lines.map((l) => `${l.name} ${l.words}`)].join(". ")
-  return <ActionCard lines={lines} label={label} className={cn("text-muted-foreground items-center justify-center -mx-1.5 px-1.5 transition-colors hover:text-foreground", HOVER_GROUND, quiet)}><Dotted>{holds}</Dotted></ActionCard>
-}
-
-/** What a list holds, in red with its mark where none of it is usable; nothing before a feed's first snapshot. */
+/** What a list holds, muted in the row's own size, or in red with its mark where none of it is usable; nothing before a feed's first
+ * snapshot. A bundle's and a profile's skipped entries are their detail's to say, a slice each. */
 function ListCount({ list }: { list: MatchSourceView }) {
   const holds = holdsWords(list)
   if (holds === null) return null
   if (listTrouble(list)?.kind === "empty") return <Toned tone="bad" className="shrink-0 whitespace-nowrap tabular-nums">{holds}</Toned>
-  return <HoldsCount list={list} holds={holds} />
+  const whole = list.slices.find((s) => s.slice === "")
+  return <Quiet className="flex shrink-0 whitespace-nowrap tabular-nums">{whole ? <HeldCount held={whole} words={holds} /> : holds}</Quiet>
 }
 
 /** A row's Name: its name, its count beside it in the table (or right-aligned on a mobile card via `alignCount`), and what a search found under it. */

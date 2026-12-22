@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"sidegate/internal/domain"
 )
 
 func TestParseReadsWhatTheCoreMatches(t *testing.T) {
@@ -71,7 +73,7 @@ func TestParseReadsWhatTheCoreMatches(t *testing.T) {
 			if c.ip != "" {
 				ips = []string{c.ip}
 			}
-			if err != nil || !slices.Equal(p.Domains, domains) || !slices.Equal(p.IPs, ips) || p.Skipped != 0 {
+			if err != nil || !slices.Equal(p.Domains, domains) || !slices.Equal(p.IPs, ips) || p.Skipped != skips(0, 0, 0) {
 				t.Errorf("%q, strict %v: %+v, %v", c.entry, strict, p, err)
 			}
 		}
@@ -88,8 +90,8 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 		{"localhost", Invalid},
 		{".ru", Invalid},
 		{"*.ru", Invalid},
-		{"*", Invalid},
-		{"*.*.example.com", Invalid},
+		{"*", Pattern},
+		{"*.*.example.com", Pattern},
 		{"example..com", Invalid},
 		{"example.com.", Invalid},
 		{"-a.example.com", Invalid},
@@ -118,7 +120,7 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 		{"example.com#glued", Invalid},
 		{"domain:", Invalid},
 		{"domain:.example.com", Invalid},
-		{"domain:*.example.com", Invalid},
+		{"domain:*.example.com", Pattern},
 		{"full:", Invalid},
 		{"full:ru", Invalid},
 		{"youtube", Invalid},
@@ -129,8 +131,17 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 		{"+.bad_label", Invalid},
 		{"+.-xbox", Invalid},
 		{"DOMAIN-SUFFIX,bad label", Invalid},
-		{"regexp:^ads", Invalid},
-		{"keyword:ads", Invalid},
+		{"regexp:^ads", Pattern},
+		{"keyword:ads", Pattern},
+		{"dotless:ads", Pattern},
+		{"ads*.example.com", Pattern},
+		{"||ads*.example.com^", Pattern},
+		{"/banner[0-9]+/", Pattern},
+		{"DOMAIN-KEYWORD,ads", Pattern},
+		{"DOMAIN-REGEX,^ads", Pattern},
+		{"DOMAIN-WILDCARD,*.ads.*", Pattern},
+		{"PROCESS-NAME,curl", Invalid},
+		{"||example.com^$third-party", Invalid},
 		{"geosite:netflix", Invalid},
 		{"geoip:us", Invalid},
 		{"domain:example.com @cn", Invalid},
@@ -171,21 +182,22 @@ func TestParseRefusesPastedTextByLineAndSkipsTheSameLineOfARemoteList(t *testing
 		var line LineError
 		if c.fault == IPv6 {
 			// Pasted text skips and counts an IPv6 line, as a remote list does.
-			if p, err := Parse(text, true); err != nil || p.Skipped != 1 || len(p.Domains) != 1 || len(p.IPs) != 1 {
+			if p, err := Parse(text, true); err != nil || p.Skipped != skips(1, 0, 0) || len(p.Domains) != 1 || len(p.IPs) != 1 {
 				t.Errorf("pasted %q: %+v, %v", c.entry, p, err)
 			}
 		} else if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 4, Fault: c.fault}) {
 			t.Errorf("pasted %q: %v", c.entry, err)
 		}
 		p, err := Parse(text, false)
-		if err != nil || p.Skipped != 1 || len(p.Domains) != 1 || len(p.IPs) != 1 {
+		want := map[Fault]domain.Skipped{IPv6: skips(1, 0, 0), Pattern: skips(0, 1, 0), Invalid: skips(0, 0, 1), Private: skips(0, 0, 1)}[c.fault]
+		if err != nil || p.Skipped != want || len(p.Domains) != 1 || len(p.IPs) != 1 {
 			t.Errorf("remote %q: %+v, %v", c.entry, p, err)
 		}
 	}
 }
 
 func TestALineErrorsWords(t *testing.T) {
-	for fault, want := range map[Fault]string{Invalid: "Invalid entry on line 3", Private: "Private IP range on line 3", Conditional: "Unsupported rule condition on line 3"} {
+	for fault, want := range map[Fault]string{Invalid: "Invalid entry on line 3", Private: "Private IP range on line 3", Conditional: "Unsupported rule condition on line 3", Pattern: "Invalid entry on line 3"} {
 		if got := (LineError{Line: 3, Fault: fault}).Error(); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
@@ -214,7 +226,7 @@ func TestAPastedRuleSetIsRefusedByItsLine(t *testing.T) {
 		{"a keyword", `{"domain": "a.example",
 			"domain_keyword": [
 				"ads"
-			]}`, LineError{Line: 5, Fault: Invalid}},
+			]}`, LineError{Line: 5, Fault: Pattern}},
 		{"a number among the strings", `{"domain": ["a.example",
 			5]}`, LineError{Line: 4, Fault: Invalid}},
 		{"an object for a string", `{"domain": "a.example"},
@@ -280,7 +292,7 @@ func TestTheDigestIsOfTheCanonicalEntries(t *testing.T) {
 		seen[parse(text).Digest] = text
 	}
 	remote, err := Parse("b.example\na.example\n::1\n1.1.1.1\n", false)
-	if err != nil || remote.Digest != a.Digest || remote.Skipped != 1 {
+	if err != nil || remote.Digest != a.Digest || remote.Skipped != skips(1, 0, 0) {
 		t.Errorf("a skipped line changed the digest: %+v, %v", remote, err)
 	}
 }
@@ -319,7 +331,7 @@ func TestParseReadsCommunityFormats(t *testing.T) {
 				"full:exact.surge.example",
 				"full:tracked.example",
 			}
-			if !slices.Equal(p.Domains, wantDomains) || !slices.Equal(p.IPs, []string{"1.1.1.0/24"}) || p.Skipped != 0 {
+			if !slices.Equal(p.Domains, wantDomains) || !slices.Equal(p.IPs, []string{"1.1.1.0/24"}) || p.Skipped != skips(0, 0, 0) {
 				t.Errorf("strict %v: got %+v", strict, p)
 			}
 		}
@@ -328,14 +340,14 @@ func TestParseReadsCommunityFormats(t *testing.T) {
 	t.Run("surge ipv6 and unsupported comma rules", func(t *testing.T) {
 		text := "DOMAIN-SUFFIX,ok.example\nIP-CIDR6,2001:db8::/32,no-resolve\nDOMAIN-KEYWORD,google\nPROCESS-NAME,curl\n||bad.example^$third-party\n"
 		var line LineError
-		if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 3, Fault: Invalid}) {
+		if _, err := Parse(text, true); !errors.As(err, &line) || line != (LineError{Line: 3, Fault: Pattern}) {
 			t.Errorf("strict: %v", err)
 		}
-		if p, err := Parse("DOMAIN-SUFFIX,ok.example\nIP-CIDR6,2001:db8::/32,no-resolve\n", true); err != nil || p.Skipped != 1 || len(p.Domains) != 1 {
+		if p, err := Parse("DOMAIN-SUFFIX,ok.example\nIP-CIDR6,2001:db8::/32,no-resolve\n", true); err != nil || p.Skipped != skips(1, 0, 0) || len(p.Domains) != 1 {
 			t.Errorf("strict, an IPv6 rule alone: %+v, %v", p, err)
 		}
 		p, err := Parse(text, false)
-		if err != nil || !slices.Equal(p.Domains, []string{"domain:ok.example"}) || p.Skipped != 4 {
+		if err != nil || !slices.Equal(p.Domains, []string{"domain:ok.example"}) || p.Skipped != skips(1, 1, 2) {
 			t.Errorf("remote: %+v, %v", p, err)
 		}
 	})
@@ -347,7 +359,7 @@ func TestParseReadsCommunityFormats(t *testing.T) {
 			if err != nil {
 				t.Fatalf("strict %v: %v", strict, err)
 			}
-			if !slices.Equal(p.Domains, []string{"domain:three.example", "domain:two.example", "full:one.example"}) || !slices.Equal(p.IPs, []string{"1.1.1.1/32", "8.8.8.0/24"}) || p.Skipped != 0 {
+			if !slices.Equal(p.Domains, []string{"domain:three.example", "domain:two.example", "full:one.example"}) || !slices.Equal(p.IPs, []string{"1.1.1.1/32", "8.8.8.0/24"}) || p.Skipped != skips(0, 0, 0) {
 				t.Errorf("strict %v: %+v", strict, p)
 			}
 		}
@@ -356,7 +368,7 @@ func TestParseReadsCommunityFormats(t *testing.T) {
 			t.Error("strict accepted sing-box JSON with unsupported fields")
 		}
 		p, err := Parse(mixed, false)
-		if err != nil || !slices.Equal(p.Domains, []string{"domain:ok.example"}) || !slices.Equal(p.IPs, []string{"1.1.1.0/24"}) || p.Skipped != 4 {
+		if err != nil || !slices.Equal(p.Domains, []string{"domain:ok.example"}) || !slices.Equal(p.IPs, []string{"1.1.1.0/24"}) || p.Skipped != skips(1, 1, 2) {
 			t.Errorf("remote mixed json: %+v, %v", p, err)
 		}
 	})
@@ -382,13 +394,13 @@ func TestParseReadsCommunityFormats(t *testing.T) {
 				t.Errorf("%s strict: %v, want a conditional refusal", name, err)
 			}
 			p, err := Parse(text, false)
-			if err != nil || !slices.Equal(p.Domains, []string{"full:ok.example"}) || len(p.IPs) != 0 || p.Skipped != 1 {
+			if err != nil || !slices.Equal(p.Domains, []string{"full:ok.example"}) || len(p.IPs) != 0 || p.Skipped != skips(0, 0, 1) {
 				t.Errorf("%s remote: %+v, %v; want only full:ok.example with one rule skipped", name, p, err)
 			}
 		}
 		neutral := `{"version":2,"rules":[{"type":"default","domain":"ok.example","invert":false,"port":[],"process_name":null,"network":"","rules":{}}]}`
 		for _, strict := range []bool{true, false} {
-			if p, err := Parse(neutral, strict); err != nil || !slices.Equal(p.Domains, []string{"full:ok.example"}) || p.Skipped != 0 {
+			if p, err := Parse(neutral, strict); err != nil || !slices.Equal(p.Domains, []string{"full:ok.example"}) || p.Skipped != skips(0, 0, 0) {
 				t.Errorf("strict %v: empty conditions refused: %+v, %v", strict, p, err)
 			}
 		}
@@ -493,7 +505,7 @@ func TestPastedTextSkipsIPv6(t *testing.T) {
 		"sing-box": `{"version":2,"rules":[{"domain":["example.com"],"ip_cidr":["2001:db8::/32"]}]}`,
 	} {
 		p, err := Parse(text, true)
-		if err != nil || p.Skipped != 1 || !slices.Equal(p.Domains, []string{"full:example.com"}) {
+		if err != nil || p.Skipped != skips(1, 0, 0) || !slices.Equal(p.Domains, []string{"full:example.com"}) {
 			t.Errorf("%s: %+v, %v", name, p, err)
 		}
 	}

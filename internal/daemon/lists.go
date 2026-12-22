@@ -88,7 +88,7 @@ func matchKey(rule domain.RouteRule, all map[domain.SliceRef]domain.Slice) strin
 	b.WriteString(strings.Join(rule.Inline, "\n"))
 	for _, ref := range rule.Refs {
 		if s, ok := all[ref]; ok {
-			fmt.Fprintf(&b, "|%s:%d", s.Entries.Digest, s.Entries.Skipped)
+			fmt.Fprintf(&b, "|%s:%v", s.Entries.Digest, s.Entries.Skipped)
 		}
 	}
 	return b.String()

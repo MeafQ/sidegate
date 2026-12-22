@@ -54,10 +54,10 @@ describe("a ref", () => {
 
   test("a profile offers its lists, sites before IPs, and becomes a rule a list that holds entries upstream, Block and Direct taken", () => {
     const both: FeedView = { ...profile, holds: { ...profile.holds, order: ["direct", "block", "proxy"] } as FeedView["holds"], slices: [
-      { slice: "proxy:ips", domains: 0, ips: 4, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
-      { slice: "direct:domains", domains: 3, ips: 0, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
-      { slice: "block:domains", domains: 0, ips: 0, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
-      { slice: "direct:ips", domains: 0, ips: 2, skipped: 0, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+      { slice: "proxy:ips", domains: 0, ips: 4, skipped: { ipv6: 0, pattern: 0, invalid: 0 }, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+      { slice: "direct:domains", domains: 3, ips: 0, skipped: { ipv6: 0, pattern: 0, invalid: 0 }, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+      { slice: "block:domains", domains: 0, ips: 0, skipped: { ipv6: 0, pattern: 0, invalid: 0 }, updatedAt: "2026-11-04T12:00:00Z", failure: null },
+      { slice: "direct:ips", domains: 0, ips: 2, skipped: { ipv6: 0, pattern: 0, invalid: 0 }, updatedAt: "2026-11-04T12:00:00Z", failure: null },
     ] }
     assert.deepEqual(pickable(both).map((r) => r.slice), ["direct:domains", "block:domains", "direct:ips", "proxy:ips"])
     assert.deepEqual(profileRules(both).map((r) => [r.refs[0]?.slice, r.exit]), [["direct:domains", { kind: "direct" }], ["direct:ips", { kind: "direct" }], ["proxy:ips", null]])

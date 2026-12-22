@@ -174,7 +174,7 @@ func wireSamples(t *testing.T) map[string]any {
 	hosts := map[string]bool{fetch.HostKey("Sub.Provider.example"): true}
 	single := listState{MatchSource: domain.FeedSource("single", 2, "Ads", domain.ListFeed{Location: "ref", RefreshEvery: 6 * time.Hour, Holds: domain.SingleHolds()}),
 		Fetch: domain.FeedFetch{ETag: "e", CheckedAt: at, WorkedAt: at, UpdatedAt: at.Add(-time.Hour), Outcome: domain.OutcomeUnchanged}}
-	catalog := []domain.TagInfo{{Name: "netflix", Domains: 40, Skipped: 3}, {Name: "steam", Domains: 12}, {Name: "youtube", Domains: 120, Skipped: 9}}
+	catalog := []domain.TagInfo{{Name: "netflix", Domains: 40, Skipped: domain.Skipped{Pattern: 3}}, {Name: "steam", Domains: 12}, {Name: "youtube", Domains: 120, Skipped: domain.Skipped{Pattern: 7, Invalid: 2}}}
 	bundle := listState{MatchSource: domain.FeedSource("bundle", 4, "geosite.dat", domain.ListFeed{Location: "ref", RefreshEvery: 24 * time.Hour, Holds: domain.GeoDatHolds(domain.BundleGeoSite, catalog)}),
 		Fetch: domain.FeedFetch{CheckedAt: at, WorkedAt: at, UpdatedAt: at, Outcome: domain.OutcomeOK}}
 	profile := listState{MatchSource: domain.FeedSource("profile", 1, "Roscom", domain.ListFeed{Location: "ref", RefreshEvery: 24 * time.Hour,
@@ -182,10 +182,10 @@ func wireSamples(t *testing.T) map[string]any {
 		Fetch: domain.FeedFetch{CheckedAt: at, WorkedAt: at.Add(-time.Hour), UpdatedAt: at.Add(-time.Hour), Failures: 1, Failure: string(rulelist.FailMissingTag), RetryAfter: at.Add(time.Hour),
 			Outcome: domain.OutcomeFailed, MissingTags: []string{"geosite:twitch-ads"}}}
 	entries := func(digest string, domains ...string) domain.EntrySet {
-		return domain.EntrySet{Digest: digest, Domains: domains, Skipped: 2}
+		return domain.EntrySet{Digest: digest, Domains: domains, Skipped: domain.Skipped{Pattern: 2}}
 	}
 	stored := map[domain.SliceRef]domain.Slice{
-		{Source: "single"}:                          {Entries: domain.EntrySet{Digest: "d", Domains: []string{"domain:a.example"}, IPs: []string{"203.0.113.0/24"}, Skipped: 3}, UpdatedAt: at.Add(-time.Hour)},
+		{Source: "single"}:                          {Entries: domain.EntrySet{Digest: "d", Domains: []string{"domain:a.example"}, IPs: []string{"203.0.113.0/24"}, Skipped: domain.Skipped{IPv6: 1, Pattern: 1, Invalid: 1}}, UpdatedAt: at.Add(-time.Hour)},
 		{Source: "bundle", Slice: "netflix"}:        {Entries: entries("n", "domain:netflix.com"), UpdatedAt: at.Add(-24 * time.Hour)},
 		{Source: "bundle", Slice: "youtube"}:        {Entries: entries("y", "domain:youtube.com"), UpdatedAt: at.Add(-24 * time.Hour), Failure: string(rulelist.FailMissingTag)},
 		{Source: "bundle", Slice: "gone"}:           {Entries: entries("g", "domain:gone.example")},
@@ -202,19 +202,19 @@ func wireSamples(t *testing.T) map[string]any {
 		inspected(&out, found)
 		return out
 	}
-	samples["ListInspection.single"] = inspect(rulelist.Inspection{Format: rulelist.FormatSingle, Entries: rulelist.Counts{Domains: 2, IPs: 1, Skipped: 1}})
+	samples["ListInspection.single"] = inspect(rulelist.Inspection{Format: rulelist.FormatSingle, Entries: rulelist.Counts{Domains: 2, IPs: 1, Skipped: domain.Skipped{IPv6: 1}}})
 	samples["ListInspection.geosite"] = inspect(rulelist.Inspection{Format: rulelist.FormatGeoSite,
-		Tags: []rulelist.TagInfo{{Name: "netflix", Domains: 40, Skipped: 3}, {Name: "youtube", Domains: 120, Skipped: 9}}})
+		Tags: []rulelist.TagInfo{{Name: "netflix", Domains: 40, Skipped: domain.Skipped{Pattern: 3}}, {Name: "youtube", Domains: 120, Skipped: domain.Skipped{Pattern: 7, Invalid: 2}}}})
 	samples["ListInspection.geoip"] = inspect(rulelist.Inspection{Format: rulelist.FormatGeoIP,
-		Tags: []rulelist.TagInfo{{Name: "cn", IPs: 8000, Skipped: 1200}, {Name: "telegram", IPs: 10}}})
+		Tags: []rulelist.TagInfo{{Name: "cn", IPs: 8000, Skipped: domain.Skipped{IPv6: 1190, Invalid: 10}}, {Name: "telegram", IPs: 10}}})
 	samples["ListInspection.profile"] = inspect(rulelist.Inspection{Format: rulelist.FormatProfile, Profile: &rulelist.ProfileInspection{
 		Name: "RoscomVPN", DefaultExit: domain.ActionProxy, RouteOrder: "block-proxy-direct", DomainStrategy: "IPIfNonMatch",
 		Fingerprint: "5f2b0c3a9d6e4f1b8a7c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a", Ignored: []string{"DnsHosts", "FakeDNS", "UseChunkFiles"},
 		Buckets: []rulelist.BucketInfo{
-			{Bucket: domain.BlockSites, Entries: rulelist.Counts{Domains: 743, Skipped: 12}},
-			{Bucket: domain.ProxySites, Entries: rulelist.Counts{Domains: 1210, Skipped: 3}, Missing: []string{"geosite:twitch-ads"}},
-			{Bucket: domain.DirectSites, Entries: rulelist.Counts{Domains: 50211, Skipped: 40}},
-			{Bucket: domain.DirectIP, Entries: rulelist.Counts{IPs: 9012, Skipped: 18}},
+			{Bucket: domain.BlockSites, Entries: rulelist.Counts{Domains: 743, Skipped: domain.Skipped{Pattern: 12}}},
+			{Bucket: domain.ProxySites, Entries: rulelist.Counts{Domains: 1210, Skipped: domain.Skipped{Pattern: 3}}, Missing: []string{"geosite:twitch-ads"}},
+			{Bucket: domain.DirectSites, Entries: rulelist.Counts{Domains: 50211, Skipped: domain.Skipped{Pattern: 38, Invalid: 2}}},
+			{Bucket: domain.DirectIP, Entries: rulelist.Counts{IPs: 9012, Skipped: domain.Skipped{IPv6: 18}}},
 		}}})
 	storedID := domain.MatchSourceID("bundle")
 	samples["ListInspection.stored"] = func() ListInspection {
@@ -504,7 +504,7 @@ func multiBridgeSamples(t *testing.T, samples map[string]any) {
 }
 
 func names[K comparable](m map[K]string) []string {
-	return slices.Sorted(maps.Values(m))
+	return slices.Compact(slices.Sorted(maps.Values(m)))
 }
 
 // constsOf reads the values of every constant the package in dir declares with the named type, from

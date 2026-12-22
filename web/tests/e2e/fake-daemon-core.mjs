@@ -506,14 +506,14 @@ function readEntries(text) {
     return { refusal: { status: 422, kind: "validation", reason: "unsupportedFormat", message: "Binary rule-sets (.mrs/.srs) are not supported. Use a text or JSON rule-set." } }
   }
   const [domains, ips] = [new Set(), new Set()]
-  let skipped = 0
+  let ipv6 = 0
   for (const [i, raw] of text.split("\n").entries()) {
     const line = raw.trim()
     if (line.startsWith("#") || line.startsWith("//")) continue
     const entry = line.replace(/[ \t]#.*$/, "").trim().toLowerCase()
     if (entry === "") continue
     const read = parseEntry(entry)
-    if (read.fault === "ipv6") skipped++
+    if (read.fault === "ipv6") ipv6++
     else if (read.fault) {
       const why = `${read.fault === "private" ? "Private IP range" : "Invalid entry"} on line ${i + 1}`
       return { refusal: { status: 422, kind: "validation", reason: "badRuleEntry", message: `${why}.`, detail: why, line: i + 1, fault: read.fault } }
@@ -523,7 +523,7 @@ function readEntries(text) {
   }
   if (domains.size + ips.size === 0) return { refusal: { status: 422, kind: "validation", reason: "noUsableEntries", message: "No domains or IPs." } }
   if (domains.size + ips.size > MAX_ENTRIES) return { refusal: { status: 422, kind: "validation", reason: "tooManyEntries", message: "Too many entries." } }
-  return { domains, ips, skipped }
+  return { domains, ips, skipped: skips({ ipv6 }) }
 }
 
 /* ── Lists and routes ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -547,8 +547,10 @@ function readEntries(text) {
  * cells), "ads" (Ad feed, a single feed whose reads time out), "work" (Work tools) and "streaming" (Streaming), both pasted;
  * routes "home" (Home, rules h1–h5, Everything else Direct) and "work" (Work, rules w1–w3). */
 
+/** What a list's read left out, by why. */
+export const skips = ({ ipv6 = 0, pattern = 0, invalid = 0 } = {}) => ({ ipv6, pattern, invalid })
 /** One stored slice of a list. */
-export const slice = ({ domains = [], ips = [], domainCount, ipCount, skipped = 0, updatedAt = H(1), failure = null } = {}) => ({
+export const slice = ({ domains = [], ips = [], domainCount, ipCount, skipped = skips(), updatedAt = H(1), failure = null } = {}) => ({
   domains, ips, domainCount: domainCount ?? domains.length, ipCount: ipCount ?? ips.length, skipped, updatedAt, failure,
 })
 
@@ -577,19 +579,19 @@ export const routeOf = (id, name, def, rules, revision = 1) => ({ id, revision, 
 /** What `daemon.set` takes to seed lists and routes. */
 export const library = (lists = [], routes = []) => ({ lists: new Map(lists.map((l) => [l.id, l])), routes: new Map(routes.map((r) => [r.id, r])) })
 
-const tagCount = (name, domains, ips = 0, skipped = 0, entries = undefined) => ({ name, domains, ips, skipped, ...(entries ? { entries } : {}) })
+const tagCount = (name, domains, ips = 0, skipped = skips(), entries = undefined) => ({ name, domains, ips, skipped, ...(entries ? { entries } : {}) })
 const sites = (...names) => ({ domains: names.map((n) => `domain:${n}`), ips: [] })
 const ranges = (...prefixes) => ({ domains: [], ips: prefixes })
 /** What a geosite.dat and a geoip.dat hold, by their tags in order of name, as Go's inspection gives them, each with sample entries
  * a rule that loads it matches. */
 export const GEOSITE = { format: "geosite", tags: [
-  tagCount("category-ads-all", 3811, 0, 12, sites("doubleclick.net", "googlesyndication.com", "ads.example")), tagCount("google", 2104, 0, 0, sites("google.com", "googleapis.com", "gstatic.com", "youtube.com")),
-  tagCount("netflix", 86, 0, 0, sites("netflix.com", "nflxvideo.net")), tagCount("telegram", 31, 0, 0, sites("telegram.org", "t.me")),
-  tagCount("youtube", 412, 0, 4, sites("youtube.com", "youtu.be", "ytimg.com", "googlevideo.com")),
+  tagCount("category-ads-all", 3811, 0, skips({ pattern: 12 }), sites("doubleclick.net", "googlesyndication.com", "ads.example")), tagCount("google", 2104, 0, skips(), sites("google.com", "googleapis.com", "gstatic.com", "youtube.com")),
+  tagCount("netflix", 86, 0, skips(), sites("netflix.com", "nflxvideo.net")), tagCount("telegram", 31, 0, skips(), sites("telegram.org", "t.me")),
+  tagCount("youtube", 412, 0, skips({ pattern: 4 }), sites("youtube.com", "youtu.be", "ytimg.com", "googlevideo.com")),
 ] }
-export const GEOIP = { format: "geoip", tags: [tagCount("private", 0, 14, 0, ranges("203.0.113.0/24")), tagCount("ru", 0, 9340, 0, ranges("77.88.0.0/18", "87.250.224.0/19", "198.51.100.0/24")), tagCount("telegram", 0, 22, 0, ranges("149.154.160.0/20", "91.108.4.0/22"))] }
+export const GEOIP = { format: "geoip", tags: [tagCount("private", 0, 14, skips(), ranges("203.0.113.0/24")), tagCount("ru", 0, 9340, skips({ ipv6: 2116 }), ranges("77.88.0.0/18", "87.250.224.0/19", "198.51.100.0/24")), tagCount("telegram", 0, 22, skips({ ipv6: 6 }), ranges("149.154.160.0/20", "91.108.4.0/22"))] }
 /** A Happ or INCY routing profile as Go's inspection gives it, its buckets in the order they match, each with sample entries. */
-const bucketInfo = (bucket, { domains = 0, ips = 0, skipped = 0, missing = [], entries } = {}) => ({
+const bucketInfo = (bucket, { domains = 0, ips = 0, skipped = skips(), missing = [], entries } = {}) => ({
   bucket, cell: `${bucket.startsWith("Block") ? "block" : bucket.startsWith("Proxy") ? "proxy" : "direct"}:${bucket.endsWith("Ip") ? "ips" : "domains"}`,
   action: bucket.startsWith("Block") ? "block" : bucket.startsWith("Proxy") ? "proxy" : "direct", kind: bucket.endsWith("Ip") ? "ips" : "domains", domains, ips, skipped, missing,
   ...(entries ? { entries } : {}),
@@ -597,8 +599,8 @@ const bucketInfo = (bucket, { domains = 0, ips = 0, skipped = 0, missing = [], e
 export const profileBucket = bucketInfo
 export const PROFILE = {
   name: "RoscomVPN", defaultExit: "proxy", order: ["block", "proxy", "direct"], routeOrder: "block-proxy-direct", domainStrategy: "IPIfNonMatch", fingerprint: "5f2b0c3a", ignored: ["DnsHosts", "FakeDNS", "UseChunkFiles"],
-  buckets: [bucketInfo("BlockSites", { domains: 743, skipped: 12, entries: sites("torrent-tracker.example", "malware.example") }), bucketInfo("ProxySites", { domains: 1906, skipped: 3, entries: sites("instagram.com", "x.com", "youtube.com") }),
-    bucketInfo("DirectSites", { domains: 1120, skipped: 40, entries: sites("yandex.ru", "vk.com", "gosuslugi.ru") }), bucketInfo("DirectIp", { ips: 36_912, entries: ranges("77.88.0.0/18", "87.250.224.0/19") })],
+  buckets: [bucketInfo("BlockSites", { domains: 743, skipped: skips({ pattern: 12 }), entries: sites("torrent-tracker.example", "malware.example") }), bucketInfo("ProxySites", { domains: 1906, skipped: skips({ pattern: 3 }), entries: sites("instagram.com", "x.com", "youtube.com") }),
+    bucketInfo("DirectSites", { domains: 1120, skipped: skips({ pattern: 38, invalid: 2 }), entries: sites("yandex.ru", "vk.com", "gosuslugi.ru") }), bucketInfo("DirectIp", { ips: 36_912, entries: ranges("77.88.0.0/18", "87.250.224.0/19") })],
 }
 /** The view's word of what a feed holds. */
 const holdsOut = (l) => (l.holds.kind === "geodat" ? { kind: "geodat", format: l.holds.format, tags: l.catalog.length } : l.holds)
@@ -631,7 +633,7 @@ export function homeLibrary({ exits = {} } = {}) {
   const ads = feedList("ads", "Ad feed", {
     url: "https://raw.githubusercontent.com/org/lists/main/ads.txt", refreshEverySeconds: 3600,
     fetch: { outcome: "failed", failures: 4, failureCode: "timeout", checkedAt: H(0.3), updatedAt: H(72), retryAfter: H(-0.2) },
-    slices: { "": slice({ domains: ["domain:doubleclick.net", "domain:adservice.google.com", "domain:ads.example"], domainCount: 48_210, skipped: 31, updatedAt: H(72) }) },
+    slices: { "": slice({ domains: ["domain:doubleclick.net", "domain:adservice.google.com", "domain:ads.example"], domainCount: 48_210, skipped: skips({ ipv6: 4, pattern: 25, invalid: 2 }), updatedAt: H(72) }) },
   })
   const work = manualList("work", "Work tools", "slack.com\nzoom.us\ngithub.com\nnotion.so\nlinear.app\nfigma.com\natlassian.net\nfull:vpn.corp.example\n198.51.100.0/24\n" +
     "okta.com\n1password.com\nmiro.com\nloom.com\ndropbox.com\nbox.com\nasana.com\ntrello.com\nmonday.com\n", { updatedAt: H(24 * 6) })
@@ -1150,7 +1152,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** Why every read of a feed's URL fails, a failure code, or null. */
       listFetchAnswer: null,
       /** What a URL that holds one list holds, as Go's page daemon reads every such URL. */
-      listFetchEntries: { domains: ["domain:example.com"], ips: ["192.0.2.0/24"], skipped: 0 },
+      listFetchEntries: { domains: ["domain:example.com"], ips: ["192.0.2.0/24"], skipped: skips() },
       /** Bundles of tagged lists by URL, beside the geosite.dat and geoip.dat any URL names by its file. */
       listBundles: new Map(),
       /** Routing profiles by URL, as Go's inspection gives each. */

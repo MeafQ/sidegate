@@ -76,9 +76,16 @@ type SliceView struct {
 	Slice     string             `json:"slice"`
 	Domains   int                `json:"domains"`
 	IPs       int                `json:"ips"`
-	Skipped   int                `json:"skipped"`
+	Skipped   SkippedDTO         `json:"skipped"`
 	UpdatedAt *time.Time         `json:"updatedAt"`
 	Failure   *fetch.FailureCode `json:"failure"`
+}
+
+// SkippedDTO is schema.ts's Skipped: what a list held that no entry stands for, by why.
+type SkippedDTO struct {
+	IPv6    int `json:"ipv6"`
+	Pattern int `json:"pattern"`
+	Invalid int `json:"invalid"`
 }
 
 func timeDTO(t time.Time) *time.Time {
@@ -108,7 +115,7 @@ func holdsDTO(h domain.Holds) HoldsDTO {
 }
 
 func sliceView(slice string, s domain.Slice) SliceView {
-	return SliceView{Slice: slice, Domains: len(s.Entries.Domains), IPs: len(s.Entries.IPs), Skipped: s.Entries.Skipped,
+	return SliceView{Slice: slice, Domains: len(s.Entries.Domains), IPs: len(s.Entries.IPs), Skipped: SkippedDTO(s.Entries.Skipped),
 		UpdatedAt: timeDTO(s.UpdatedAt), Failure: failureDTO(s.Failure)}
 }
 
@@ -439,7 +446,7 @@ type CatalogTagView struct {
 	Name    string             `json:"name"`
 	Domains int                `json:"domains"`
 	IPs     int                `json:"ips"`
-	Skipped int                `json:"skipped"`
+	Skipped SkippedDTO         `json:"skipped"`
 	Loaded  bool               `json:"loaded"`
 	Failure *fetch.FailureCode `json:"failure"`
 }
@@ -460,11 +467,11 @@ func catalogView(l listState, catalog []domain.TagInfo, all map[domain.SliceRef]
 	for _, t := range catalog {
 		listed[t.Name] = true
 		s, stored := all[domain.SliceRef{Source: l.ID, Slice: t.Name}]
-		out.Tags = append(out.Tags, CatalogTagView{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: t.Skipped, Loaded: stored && s.Loaded(), Failure: failureDTO(s.Failure)})
+		out.Tags = append(out.Tags, CatalogTagView{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: SkippedDTO(t.Skipped), Loaded: stored && s.Loaded(), Failure: failureDTO(s.Failure)})
 	}
 	for _, ref := range slicesOf(all, l.ID) {
 		if s := all[ref]; !listed[ref.Slice] {
-			out.Tags = append(out.Tags, CatalogTagView{Name: ref.Slice, Domains: len(s.Entries.Domains), IPs: len(s.Entries.IPs), Skipped: s.Entries.Skipped,
+			out.Tags = append(out.Tags, CatalogTagView{Name: ref.Slice, Domains: len(s.Entries.Domains), IPs: len(s.Entries.IPs), Skipped: SkippedDTO(s.Entries.Skipped),
 				Loaded: s.Loaded(), Failure: failureDTO(s.Failure)})
 		}
 	}
@@ -508,21 +515,21 @@ type ProfileBucketDTO struct {
 	Kind    domain.BucketKind    `json:"kind"`
 	Domains int                  `json:"domains"`
 	IPs     int                  `json:"ips"`
-	Skipped int                  `json:"skipped"`
+	Skipped SkippedDTO           `json:"skipped"`
 	Missing []string             `json:"missing"`
 }
 
 type CountsDTO struct {
-	Domains int `json:"domains"`
-	IPs     int `json:"ips"`
-	Skipped int `json:"skipped"`
+	Domains int        `json:"domains"`
+	IPs     int        `json:"ips"`
+	Skipped SkippedDTO `json:"skipped"`
 }
 
 type TagCountDTO struct {
-	Name    string `json:"name"`
-	Domains int    `json:"domains"`
-	IPs     int    `json:"ips"`
-	Skipped int    `json:"skipped"`
+	Name    string     `json:"name"`
+	Domains int        `json:"domains"`
+	IPs     int        `json:"ips"`
+	Skipped SkippedDTO `json:"skipped"`
 }
 
 // inspectList reads what a URL holds: one the owner typed, unless a feed reads it already, which the
@@ -577,17 +584,17 @@ func (w *web) inspectList(r *http.Request, body []byte) (any, *Answer) {
 func inspected(out *ListInspection, found rulelist.Inspection) {
 	out.Format = found.Format
 	if found.Format == rulelist.FormatSingle {
-		out.Entries = &CountsDTO{Domains: found.Entries.Domains, IPs: found.Entries.IPs, Skipped: found.Entries.Skipped}
+		out.Entries = &CountsDTO{Domains: found.Entries.Domains, IPs: found.Entries.IPs, Skipped: SkippedDTO(found.Entries.Skipped)}
 	}
 	for _, t := range found.Tags {
-		out.Tags = append(out.Tags, TagCountDTO{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: t.Skipped})
+		out.Tags = append(out.Tags, TagCountDTO{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: SkippedDTO(t.Skipped)})
 	}
 	if p := found.Profile; p != nil {
 		dto := &ProfileInspectionDTO{Name: p.Name, DefaultExit: p.DefaultExit, Order: actionsOf(p.RouteOrder), RouteOrder: p.RouteOrder, DomainStrategy: p.DomainStrategy,
 			Fingerprint: p.Fingerprint, Ignored: append([]string{}, p.Ignored...), Buckets: make([]ProfileBucketDTO, 0, len(p.Buckets))}
 		for _, b := range p.Buckets {
 			dto.Buckets = append(dto.Buckets, ProfileBucketDTO{Bucket: b.Bucket, Cell: b.Bucket.Cell(), Action: b.Bucket.Action(), Kind: b.Bucket.Kind(),
-				Domains: b.Entries.Domains, IPs: b.Entries.IPs, Skipped: b.Entries.Skipped, Missing: append([]string{}, b.Missing...)})
+				Domains: b.Entries.Domains, IPs: b.Entries.IPs, Skipped: SkippedDTO(b.Entries.Skipped), Missing: append([]string{}, b.Missing...)})
 		}
 		out.Profile = dto
 	}

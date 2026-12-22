@@ -1060,6 +1060,9 @@ export const ru = {
   "lists.expandDetails": "Развернуть детали",
   "lists.domains": "Домены",
   "lists.ips": "IP-адреса",
+  "lists.skippedIPv6": "IPv6",
+  "lists.skippedPattern": "Ключевые слова и regex",
+  "lists.skippedInvalid": "Неверные или неподдерживаемые",
   "lists.refreshNamedFailingAge": "Обновить {name}, {age}, ошибка",
   "lists.refreshNamedFailing": "Обновить {name}, ошибка",
   "lists.refreshingNamed": "Обновление {name}…",
@@ -1324,7 +1327,6 @@ export const ruPlurals = {
   "count.ruleset": { one: "{n} список", few: "{n} списка", many: "{n} списков" },
   "count.tag": { one: "{count} тег", few: "{count} тега", many: "{count} тегов" },
   "count.ip": { one: "{count} IP", few: "{count} IP", many: "{count} IP" },
-  "count.line": { one: "{count} строка", few: "{count} строки", many: "{count} строк" },
   "count.rulesetMatches": { one: "{n} список содержит", few: "{n} списка содержат", many: "{n} списков содержат" },
   "timeline.col.pingRounds": { one: "Пинг ({n} раунд)", few: "Пинг ({n} раунда)", many: "Пинг ({n} раундов)" },
 } as const satisfies Record<PluralKey, { readonly one: string; readonly few: string; readonly many: string }>

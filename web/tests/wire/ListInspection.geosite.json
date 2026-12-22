@@ -6,13 +6,21 @@
       "name": "netflix",
       "domains": 40,
       "ips": 0,
-      "skipped": 3
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 3,
+        "invalid": 0
+      }
     },
     {
       "name": "youtube",
       "domains": 120,
       "ips": 0,
-      "skipped": 9
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 7,
+        "invalid": 2
+      }
     }
   ]
 }

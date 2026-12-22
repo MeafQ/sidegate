@@ -51,7 +51,20 @@ const (
 	Private
 	IPv6
 	Conditional // A sing-box rule matches only under a condition no entry carries.
+	Pattern     // A keyword, a regular expression or a wildcard.
 )
+
+// skip counts what fault kept from being an entry.
+func skip(s *domain.Skipped, fault Fault) {
+	switch fault {
+	case IPv6:
+		s.IPv6++
+	case Pattern:
+		s.Pattern++
+	default:
+		s.Invalid++
+	}
+}
 
 // LineError is the first line a strict parse refuses. A JSON rule-set's is the one the entry or condition
 // at fault is on, or the last one read of a broken one.
@@ -348,7 +361,7 @@ type jsonList struct {
 	strict  bool
 	domains map[string]bool
 	ips     map[string]bool
-	skipped int
+	skipped domain.Skipped
 }
 
 // refused is a strict parse's refusal of what is being read.
@@ -362,7 +375,7 @@ func (l *jsonList) add(at string, into kind, fault Fault) error {
 	case refuses(fault, l.strict):
 		return l.refused(fault)
 	case fault != 0:
-		l.skipped++
+		skip(&l.skipped, fault)
 		return nil
 	case into == anIP:
 		l.ips[at] = true
@@ -381,11 +394,11 @@ func (l *jsonList) rule(r singBoxRule) error {
 		if l.strict {
 			return l.refused(fault)
 		}
-		l.skipped++
+		skip(&l.skipped, fault)
 		return nil
 	}
 	for _, field := range []jsonField{r.keyword, r.regex} {
-		if err := l.each(field, func(string) error { return l.add("", aDomain, Invalid) }); err != nil {
+		if err := l.each(field, func(string) error { return l.add("", aDomain, Pattern) }); err != nil {
 			return err
 		}
 	}
@@ -464,7 +477,7 @@ func (l *jsonList) read(ctx context.Context, dec *json.Decoder) error {
 
 // rules reads the rules array, after what any earlier one took is dropped.
 func (l *jsonList) rules(ctx context.Context, dec *json.Decoder) error {
-	l.domains, l.ips, l.skipped = map[string]bool{}, map[string]bool{}, 0
+	l.domains, l.ips, l.skipped = map[string]bool{}, map[string]bool{}, domain.Skipped{}
 	switch token, err := dec.Token(); {
 	case err != nil || token != nil && token != json.Delim('['):
 		return errJSON
@@ -493,7 +506,8 @@ func (l *jsonList) rules(ctx context.Context, dec *json.Decoder) error {
 
 func parseLines(body string, strict bool) (Parsed, error) {
 	domains, ips := map[string]bool{}, map[string]bool{}
-	skipped, n := 0, 0
+	var skipped domain.Skipped
+	n := 0
 	for line := range strings.Lines(body) {
 		n++
 		entry := strings.TrimSpace(uncommented(line))
@@ -514,7 +528,7 @@ func parseLines(body string, strict bool) (Parsed, error) {
 					if strict {
 						return Parsed{}, LineError{Line: n, Fault: fault}
 					}
-					skipped++
+					skip(&skipped, fault)
 					continue
 				}
 				domains[at] = true
@@ -529,7 +543,7 @@ func parseLines(body string, strict bool) (Parsed, error) {
 		case refuses(fault, strict):
 			return Parsed{}, LineError{Line: n, Fault: fault}
 		case fault != 0:
-			skipped++
+			skip(&skipped, fault)
 			continue
 		case into == anIP:
 			ips[at] = true
@@ -549,7 +563,7 @@ func refuses(fault Fault, strict bool) bool {
 	return fault != 0 && fault != IPv6 && strict
 }
 
-func finish(domains, ips map[string]bool, skipped int) (Parsed, error) {
+func finish(domains, ips map[string]bool, skipped domain.Skipped) (Parsed, error) {
 	if len(domains)+len(ips) == 0 {
 		return Parsed{}, ErrNoEntries
 	}
@@ -567,7 +581,7 @@ func Union(sets ...Parsed) Parsed {
 	case 1:
 		return sets[0]
 	}
-	domains, ips, skipped := map[string]bool{}, map[string]bool{}, 0
+	domains, ips, skipped := map[string]bool{}, map[string]bool{}, domain.Skipped{}
 	for _, s := range sets {
 		for _, d := range s.Domains {
 			domains[d] = true
@@ -575,7 +589,7 @@ func Union(sets ...Parsed) Parsed {
 		for _, ip := range s.IPs {
 			ips[ip] = true
 		}
-		skipped += s.Skipped
+		skipped = skipped.Plus(s.Skipped)
 	}
 	p := Parsed{Domains: slices.Sorted(maps.Keys(domains)), IPs: slices.Sorted(maps.Keys(ips)), Skipped: skipped}
 	if !p.Empty() {
@@ -711,6 +725,14 @@ func canonical(entry string) (string, kind, Fault) {
 	if name, ok := strings.CutPrefix(entry, "||"); ok {
 		return canonicalAdGuard(name)
 	}
+	for _, pattern := range []string{"regexp:", "keyword:", "dotless:"} {
+		if strings.HasPrefix(entry, pattern) {
+			return "", aDomain, Pattern
+		}
+	}
+	if len(entry) > 2 && entry[0] == '/' && entry[len(entry)-1] == '/' {
+		return "", aDomain, Pattern // AdGuard's regular expression.
+	}
 	if name, ok := strings.CutPrefix(entry, "domain:"); ok {
 		return named("domain:", name, hostname)
 	}
@@ -750,12 +772,14 @@ func canonicalComma(entry string) (string, kind, Fault) {
 		return parseIP(val)
 	case "ip-cidr6":
 		return "", anIP, IPv6
+	case "domain-keyword", "host-keyword", "domain-regex", "url-regex", "domain-wildcard", "host-wildcard":
+		return "", aDomain, Pattern
 	}
 	return "", aDomain, Invalid
 }
 
 func canonicalAdGuard(rest string) (string, kind, Fault) {
-	if strings.ContainsAny(rest, "$/*") {
+	if strings.ContainsAny(rest, "$/") {
 		return "", aDomain, Invalid
 	}
 	name := strings.TrimSuffix(rest, "^")
@@ -786,10 +810,13 @@ func checkIP(p netip.Prefix) (string, kind, Fault) {
 func dottedHost(name string) bool { return hostname(name) && strings.Contains(name, ".") }
 
 func named(prefix, name string, valid func(string) bool) (string, kind, Fault) {
-	if name = ascii(name); !valid(name) {
-		return "", aDomain, Invalid
+	switch name = ascii(name); {
+	case valid(name):
+		return prefix + name, aDomain, 0
+	case strings.Contains(name, "*"):
+		return "", aDomain, Pattern
 	}
-	return prefix + name, aDomain, 0
+	return "", aDomain, Invalid
 }
 
 // browserNames maps an internationalized name as a browser does. Real hosts have hyphens where IDNA has

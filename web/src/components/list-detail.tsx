@@ -3,8 +3,8 @@
  * a leave drops it.
  *
  * Slots: a pasted list's [Entries textarea] [Formats & limits · Discard · Save]; a bundle's tags
- * [search · match count while typing] [Tag | Entries | Used by]; a profile's lists [List | Entries | Used by]; and every feed's
- * source bar [URL · Refresh 1h..Off · Discard · Save].
+ * [search · match count while typing] [Tag | Entries | Used by]; a profile's lists [List | Entries | Used by], Entries underlined in
+ * dots where some were skipped; and every feed's source bar [URL · Refresh 1h..Off · Discard · Save].
  * Variant predicate: a destination test pins the tags that hold it at the top and tints them, a profile's lists that hold it too; a
  * text search that found tags opens with it in the tag search.
  * Worst-case fit: the tags scroll under their header inside a frame 20rem tall; names wrap in their cells, a failing slice's toned
@@ -19,7 +19,7 @@ import { DraftActions, NoAnswerRetry } from "@/components/commit"
 import { useEditorFocus } from "@/components/discard-dialog"
 import { everyOf, Limits } from "@/components/list-dialogs"
 import { UsedBy } from "@/components/entity"
-import { Flag, ruleUses, sliceTone, type FoundSlice } from "@/components/list-parts"
+import { Flag, HeldCount, ruleUses, sliceTone, type FoundSlice } from "@/components/list-parts"
 import { failureOf, NoMatch, ReadFailed, useRead } from "@/components/page"
 import { checkUrl, RefreshField, UrlReveal, type Refresh } from "@/components/source-details"
 import { SearchField } from "@/components/search-field"
@@ -239,7 +239,7 @@ function FeedSource({ feed, hold }: { feed: FeedView; hold: HoldDraft }) {
 
 /* ───── what a feed holds ───── */
 
-type SliceRow = Pick<SliceView, "slice" | "domains" | "ips" | "failure"> & { name: ReactNode; entries: ReactNode }
+type SliceRow = Pick<SliceView, "slice" | "domains" | "ips" | "skipped" | "failure"> & { name: ReactNode; words: string }
 
 /** A bundle's tags or a profile's lists: [name · what failed | Entries | Used by]. Below 40rem of the page's width what uses one
  * stands under its name. With `scrolls`, the rows scroll under the header, whose line is its own, since a table's leaves with them. */
@@ -256,7 +256,7 @@ function SliceTable({ list, view, hit, heading, rows, scrolls = false }: { list:
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map(({ slice, name, entries, ...held }) => {
+          {rows.map(({ slice, name, words, ...held }) => {
             const uses = ruleUses(refUses({ source: list.id, slice }, view.routes), view)
             return (
               <TableRow key={slice} data-slice={slice} data-hit={hit.has(slice) || undefined} className={HIT}>
@@ -267,7 +267,7 @@ function SliceTable({ list, view, hit, heading, rows, scrolls = false }: { list:
                   </span>
                   {!wide && uses.length > 0 && <UsedBy uses={uses} className="mt-1" />}
                 </TableCell>
-                <TableCell className="text-right whitespace-normal tabular-nums @row/main:whitespace-nowrap">{entries}</TableCell>
+                <TableCell className={cn("text-right whitespace-normal tabular-nums @row/main:whitespace-nowrap", held.domains + held.ips === 0 && "text-muted-foreground")}><span className="flex justify-end"><HeldCount held={held} words={words} /></span></TableCell>
                 {wide && <TableCell className="overflow-hidden whitespace-normal"><UsedBy uses={uses} /></TableCell>}
               </TableRow>
             )
@@ -313,7 +313,7 @@ function Tags({ list, view, query, hit, testedHost }: { list: FeedView; view: Vi
           <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5">{text === "" ? <NoMatch title={t("lists.noTags")} /> : <NoMatch onClear={() => setSearch("")} />}</div>
         ) : (
           <SliceTable list={list} view={view} hit={hit} heading={t("lists.col.tag")} scrolls
-            rows={shown.map((tag) => ({ ...tag, slice: tag.name, name: <span className="font-mono">{tag.name}</span>, entries: tag.domains + tag.ips > 0 ? countWords(tag) : <Quiet>—</Quiet> }))} />
+            rows={shown.map((tag) => ({ ...tag, slice: tag.name, name: <span className="font-mono">{tag.name}</span>, words: tag.domains + tag.ips > 0 ? countWords(tag) : "—" }))} />
         )}
       {found.length > SHOWN_TAGS && <Quiet className="text-2xs pointer-coarse:text-xs">{t("lists.showingOf", { shown: SHOWN_TAGS, total: count(found.length) })}</Quiet>}
     </div>
@@ -337,7 +337,7 @@ function Profile({ list, view, hit, testedHost }: { list: FeedView; view: View; 
       {buckets.length === 0 ? (
         <div data-slot="table-line" className="flex min-h-10 items-center rounded-lg border px-2 py-1.5"><NoMatch title={t("lists.noRulesetsYet")} /></div>
       ) : (
-        <SliceTable list={list} view={view} hit={hit} heading={t("lists.col.ruleset")} rows={buckets.map((b) => ({ ...b, name: bucketLabel(b.slice) ?? b.slice, entries: bucketWords(b) }))} />
+        <SliceTable list={list} view={view} hit={hit} heading={t("lists.col.ruleset")} rows={buckets.map((b) => ({ ...b, name: bucketLabel(b.slice) ?? b.slice, words: bucketWords(b) }))} />
       )}
     </div>
   )

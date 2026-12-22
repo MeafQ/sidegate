@@ -196,11 +196,16 @@ func mrsIPs(ranges ...[2]string) string {
 	return zstdded(b.Bytes())
 }
 
-func wantParsed(t *testing.T, name, text string, domains, ips []string, skipped int) {
+// skips is what a list skipped, by why.
+func skips(ipv6, pattern, invalid int) domain.Skipped {
+	return domain.Skipped{IPv6: ipv6, Pattern: pattern, Invalid: invalid}
+}
+
+func wantParsed(t *testing.T, name, text string, domains, ips []string, skipped domain.Skipped) {
 	t.Helper()
 	p, err := Parse(text, false)
 	if err != nil || !slices.Equal(p.Domains, domains) || !slices.Equal(p.IPs, ips) || p.Skipped != skipped {
-		t.Errorf("%s: %+v, %v; want domains %q, IPs %q, %d skipped", name, p, err, domains, ips, skipped)
+		t.Errorf("%s: %+v, %v; want domains %q, IPs %q, %+v skipped", name, p, err, domains, ips, skipped)
 	}
 	if _, err := Parse(text, true); !errors.Is(err, ErrBinaryFormat) {
 		t.Errorf("%s pasted: %v, want ErrBinaryFormat", name, err)
@@ -274,9 +279,9 @@ func TestASingBoxRuleSetIsRead(t *testing.T) {
 		wantParsed(t, fmt.Sprintf("v%d", version), text,
 			[]string{"domain:legacy.example", "domain:modern.example", "domain:youtube", "full:only.example.net"},
 			[]string{"1.1.1.0/24", "1.1.2.0/24", "9.9.9.1/32", "9.9.9.2/31", "9.9.9.4/31", "9.9.9.6/32"},
-			// Keywords and regex, the private range, the IPv6 range, the bad suffix, the names below xbox
+			// The IPv6 range; keywords and regex; the private range, the bad suffix, the names below xbox
 			// without xbox, the dotless exact name.
-			3+1+1+1+1+1)
+			skips(1, 3, 4))
 	}
 }
 
@@ -318,7 +323,7 @@ func TestASingBoxConditionalRuleIsNeverBroadened(t *testing.T) {
 		"logical":           srsLogical(srsDefault(false, cond), srsDefault(false, func(b *bytes.Buffer) { srsStringItem(b, srsProcessName, "curl") })),
 		"nested logical":    srsLogical(srsLogical(srsDefault(false, cond))),
 	} {
-		wantParsed(t, name, srsFile(3, ok, rule), []string{"full:ok.example"}, nil, 1)
+		wantParsed(t, name, srsFile(3, ok, rule), []string{"full:ok.example"}, nil, skips(0, 0, 1))
 	}
 }
 
@@ -352,7 +357,7 @@ func TestAMalformedSingBoxRuleSetIsRefused(t *testing.T) {
 func TestAMihomoDomainSetFoldsEachNameAndItsSuffix(t *testing.T) {
 	wantParsed(t, "domains", mrsDomains("example.com", "+.example.com", "youtube", "+.youtube", "+.below.example", "*.wild.example",
 		"only.example.net", "bad_key.example", "+.123", "single"),
-		[]string{"domain:example.com", "domain:youtube", "full:only.example.net"}, nil, 5)
+		[]string{"domain:example.com", "domain:youtube", "full:only.example.net"}, nil, skips(0, 1, 4))
 }
 
 // Xray's domain: matches a name and every name below it, so it stands only for a name stored both exact
@@ -367,20 +372,20 @@ func TestABinaryWildcardOrBelowOnlyNameIsNeverBroadened(t *testing.T) {
 	for _, c := range []struct {
 		name, text string
 		domains    []string
-		skipped    int
+		skipped    domain.Skipped
 	}{
-		{"mrs one label below", mrs("*.wild.example"), nil, 1},
-		{"mrs below only", mrs("+.wild.example"), nil, 1},
-		{"mrs bare dot below only", mrs(".wild.example"), nil, 1},
-		{"mrs one label below beside the name", mrs("wild.example", "*.wild.example"), []string{"full:wild.example"}, 1},
-		{"mrs name and below", mrs("wild.example", "+.wild.example"), []string{"domain:wild.example"}, 0},
-		{"mrs exact only", mrs("exact.example"), []string{"full:exact.example"}, 0},
-		{"srs below only", srs("\r.wild.example"), nil, 1},
-		{"srs name and below", srs("wild.example", "\r.wild.example"), []string{"domain:wild.example"}, 0},
-		{"srs suffix and below", srs("\nwild.example", "\r.wild.example"), []string{"domain:wild.example"}, 0},
-		{"srs suffix", srs("\nwild.example"), []string{"domain:wild.example"}, 0},
-		{"srs any ending", srs("\rwild.example"), nil, 1},
-		{"srs exact only", srs("exact.example"), []string{"full:exact.example"}, 0},
+		{"mrs one label below", mrs("*.wild.example"), nil, skips(0, 1, 0)},
+		{"mrs below only", mrs("+.wild.example"), nil, skips(0, 0, 1)},
+		{"mrs bare dot below only", mrs(".wild.example"), nil, skips(0, 0, 1)},
+		{"mrs one label below beside the name", mrs("wild.example", "*.wild.example"), []string{"full:wild.example"}, skips(0, 1, 0)},
+		{"mrs name and below", mrs("wild.example", "+.wild.example"), []string{"domain:wild.example"}, skips(0, 0, 0)},
+		{"mrs exact only", mrs("exact.example"), []string{"full:exact.example"}, skips(0, 0, 0)},
+		{"srs below only", srs("\r.wild.example"), nil, skips(0, 0, 1)},
+		{"srs name and below", srs("wild.example", "\r.wild.example"), []string{"domain:wild.example"}, skips(0, 0, 0)},
+		{"srs suffix and below", srs("\nwild.example", "\r.wild.example"), []string{"domain:wild.example"}, skips(0, 0, 0)},
+		{"srs suffix", srs("\nwild.example"), []string{"domain:wild.example"}, skips(0, 0, 0)},
+		{"srs any ending", srs("\rwild.example"), nil, skips(0, 1, 0)},
+		{"srs exact only", srs("exact.example"), []string{"full:exact.example"}, skips(0, 0, 0)},
 	} {
 		wantParsed(t, c.name, c.text, append(c.domains, "full:z.example"), nil, c.skipped)
 	}
@@ -399,7 +404,7 @@ func TestARepeatedSingBoxItemReplacesTheEarlierOne(t *testing.T) {
 		srsRanges(b, srsIPCIDR, [2]string{"9.9.9.9", "9.9.9.9"})
 		srsStringItem(b, srsDomainKeyword, "kw4")
 	}))
-	wantParsed(t, "repeated", text, []string{"full:second.example"}, []string{"9.9.9.9/32"}, 1)
+	wantParsed(t, "repeated", text, []string{"full:second.example"}, []string{"9.9.9.9/32"}, skips(0, 1, 0))
 
 	zr, err := zlib.NewReader(strings.NewReader(text[4:]))
 	if err != nil {
@@ -427,24 +432,24 @@ func TestARangeAcrossUnroutableSpaceKeepsItsPublicPrefixes(t *testing.T) {
 	for _, c := range []struct {
 		name, from, to string
 		ips            []string
-		skipped        int
+		skipped        domain.Skipped
 	}{
-		{"around 10/8", "8.0.0.0", "11.255.255.255", []string{"11.0.0.0/8", "8.0.0.0/7"}, 1},
-		{"inside 10/8", "10.1.0.0", "10.2.255.255", nil, 1},
-		{"exactly 10/8", "10.0.0.0", "10.255.255.255", nil, 1},
-		{"exactly 198.18/15", "198.18.0.0", "198.19.255.255", nil, 1},
-		{"around 198.18/15", "198.17.255.255", "198.20.0.0", []string{"198.17.255.255/32", "198.20.0.0/32"}, 1},
+		{"around 10/8", "8.0.0.0", "11.255.255.255", []string{"11.0.0.0/8", "8.0.0.0/7"}, skips(0, 0, 1)},
+		{"inside 10/8", "10.1.0.0", "10.2.255.255", nil, skips(0, 0, 1)},
+		{"exactly 10/8", "10.0.0.0", "10.255.255.255", nil, skips(0, 0, 1)},
+		{"exactly 198.18/15", "198.18.0.0", "198.19.255.255", nil, skips(0, 0, 1)},
+		{"around 198.18/15", "198.17.255.255", "198.20.0.0", []string{"198.17.255.255/32", "198.20.0.0/32"}, skips(0, 0, 1)},
 		{"from 172.16/12 to 192.168/16", "172.16.0.0", "192.168.255.255",
 			[]string{"172.128.0.0/9", "172.32.0.0/11", "172.64.0.0/10", "173.0.0.0/8", "174.0.0.0/7", "176.0.0.0/4", "192.0.0.0/9", "192.128.0.0/11",
-				"192.160.0.0/13"}, 1},
-		{"public only", "2.0.0.0", "2.255.255.255", []string{"2.0.0.0/8"}, 0},
+				"192.160.0.0/13"}, skips(0, 0, 1)},
+		{"public only", "2.0.0.0", "2.255.255.255", []string{"2.0.0.0/8"}, skips(0, 0, 0)},
 	} {
 		// Each set holds 1.1.1.1 too, so none is empty.
 		wantParsed(t, c.name, mrsIPs([2]string{"1.1.1.1", "1.1.1.1"}, [2]string{c.from, c.to}), nil, append([]string{"1.1.1.1/32"}, c.ips...), c.skipped)
 	}
 
 	p, err := Parse(mrsIPs([2]string{"0.0.0.0", "255.255.255.255"}), false)
-	if err != nil || p.Skipped != 1 {
+	if err != nil || p.Skipped != skips(0, 0, 1) {
 		t.Fatalf("the whole space: %+v, %v", p, err)
 	}
 	var covered uint64
@@ -472,7 +477,7 @@ func TestARangeAcrossUnroutableSpaceKeepsItsPublicPrefixes(t *testing.T) {
 func TestAMihomoIPSetIsRead(t *testing.T) {
 	wantParsed(t, "ipcidr", mrsIPs([2]string{"1.1.1.0", "1.1.2.255"}, [2]string{"::ffff:8.8.8.8", "::ffff:8.8.8.8"},
 		[2]string{"192.168.0.0", "192.168.255.255"}, [2]string{"2001:db8::", "2001:db8::ffff"}, [2]string{"9.9.9.9", "9.9.9.1"}),
-		nil, []string{"1.1.1.0/24", "1.1.2.0/24", "8.8.8.8/32"}, 3)
+		nil, []string{"1.1.1.0/24", "1.1.2.0/24", "8.8.8.8/32"}, skips(1, 0, 2))
 }
 
 func TestAMalformedMihomoRuleSetIsRefused(t *testing.T) {

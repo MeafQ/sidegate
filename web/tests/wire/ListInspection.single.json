@@ -4,6 +4,10 @@
   "entries": {
     "domains": 2,
     "ips": 1,
-    "skipped": 1
+    "skipped": {
+      "ipv6": 1,
+      "pattern": 0,
+      "invalid": 0
+    }
   }
 }

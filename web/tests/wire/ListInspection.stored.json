@@ -7,7 +7,11 @@
       "name": "netflix",
       "domains": 40,
       "ips": 0,
-      "skipped": 0
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 0,
+        "invalid": 0
+      }
     }
   ]
 }

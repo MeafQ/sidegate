@@ -14,12 +14,20 @@ type URLDigest [sha256.Size]byte
 
 // EntrySet is a list's entries as last accepted, sorted and without repeats, and immutable once made.
 // Digest is the SHA-256 of both slices in hex. Domains are in the core's own syntax, "domain:" or
-// "full:", and IPs are IPv4 prefixes. Skipped counts a remote list's lines that held neither.
+// "full:", and IPs are IPv4 prefixes. Skipped counts what the list held that is neither.
 type EntrySet struct {
 	Digest  string
 	Domains []string
 	IPs     []string
-	Skipped int
+	Skipped Skipped
+}
+
+// Skipped counts what a list held that no entry stands for, by why. Pattern is a keyword, a regular
+// expression or a wildcard; Invalid is anything else, such as a private range or a rule with a condition.
+type Skipped struct{ IPv6, Pattern, Invalid int }
+
+func (s Skipped) Plus(o Skipped) Skipped {
+	return Skipped{IPv6: s.IPv6 + o.IPv6, Pattern: s.Pattern + o.Pattern, Invalid: s.Invalid + o.Invalid}
 }
 
 // Empty says the set has no entries, so nothing can match it.
@@ -60,8 +68,9 @@ const MaxCatalog = 4096
 // TagInfo is one tagged list of a bundle: the entries it would give and those it skips, counted item by
 // item before repeats fold.
 type TagInfo struct {
-	Name                  string
-	Domains, IPs, Skipped int
+	Name         string
+	Domains, IPs int
+	Skipped      Skipped
 }
 
 // ProfileHolds is what a routing profile said when it was last accepted: its name, the order its

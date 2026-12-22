@@ -302,7 +302,10 @@ func (f *Fetcher) readBundle(ctx context.Context, body io.Reader, tags []string)
 }
 
 // Counts is what one list gives.
-type Counts struct{ Domains, IPs, Skipped int }
+type Counts struct {
+	Domains, IPs int
+	Skipped      domain.Skipped
+}
 
 // Inspection is what a URL holds, before anything is picked of it: one list's counts, a bundle's tags,
 // or a routing profile's buckets.

@@ -75,7 +75,7 @@ func decodeMRS(ctx context.Context, text string) (Parsed, error) {
 // x make a suffix only beside x itself.
 func (c *collector) mrsKey(key string) error {
 	if strings.HasPrefix(key, "*.") {
-		return c.unmatched()
+		return c.unmatched(Pattern)
 	}
 	for _, below := range []string{"+.", "."} {
 		if name, ok := strings.CutPrefix(key, below); ok {

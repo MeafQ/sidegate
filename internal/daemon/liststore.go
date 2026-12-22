@@ -31,7 +31,8 @@ CREATE TABLE match_source_fetches(source_id TEXT PRIMARY KEY REFERENCES match_so
 	last_modified TEXT NOT NULL, checked_at INTEGER, worked_at INTEGER, updated_at INTEGER, failures INTEGER NOT NULL, failure TEXT NOT NULL,
 	retry_after INTEGER, outcome TEXT NOT NULL CHECK(outcome IN ('never','ok','unchanged','failed')), missing_tags BLOB) WITHOUT ROWID;
 CREATE TABLE match_slices(source_id TEXT NOT NULL REFERENCES match_sources(id) ON DELETE CASCADE, slice TEXT NOT NULL, digest TEXT NOT NULL,
-	domains BLOB, ips BLOB, skipped INTEGER NOT NULL, updated_at INTEGER, failure TEXT NOT NULL, PRIMARY KEY(source_id, slice)) WITHOUT ROWID;
+	domains BLOB, ips BLOB, skipped_invalid INTEGER NOT NULL, updated_at INTEGER, failure TEXT NOT NULL, skipped_ipv6 INTEGER NOT NULL DEFAULT 0,
+	skipped_pattern INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(source_id, slice)) WITHOUT ROWID;
 `
 
 // profileMetaWire is a profile's last accepted metadata.
@@ -46,7 +47,9 @@ type catalogWire struct {
 	Name    string `json:"n"`
 	Domains int    `json:"d,omitempty"`
 	IPs     int    `json:"i,omitempty"`
-	Skipped int    `json:"s,omitempty"`
+	Invalid int    `json:"s,omitempty"` // Every skipped one, as schema 28 and older counted them.
+	IPv6    int    `json:"6,omitempty"`
+	Pattern int    `json:"p,omitempty"`
 }
 
 func msOrNull(t time.Time) any {
@@ -111,7 +114,7 @@ func scanList(r *sql.Rows) (listState, error) {
 		}
 		tags := make([]domain.TagInfo, 0, len(wire))
 		for _, t := range wire {
-			tags = append(tags, domain.TagInfo{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: t.Skipped})
+			tags = append(tags, domain.TagInfo{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: domain.Skipped{IPv6: t.IPv6, Pattern: t.Pattern, Invalid: t.Invalid}})
 		}
 		f.Holds = domain.GeoDatHolds(domain.BundleKind(bundle.String), tags)
 	case domain.HoldsProfile:
@@ -144,12 +147,12 @@ func (s *store) loadLists(ctx context.Context, state *durableState) error {
 	}); err != nil {
 		return err
 	}
-	return scanAll(ctx, s.writer, `SELECT source_id, slice, digest, domains, ips, skipped, updated_at, failure FROM match_slices`, func(r *sql.Rows) error {
+	return scanAll(ctx, s.writer, `SELECT source_id, slice, digest, domains, ips, skipped_ipv6, skipped_pattern, skipped_invalid, updated_at, failure FROM match_slices`, func(r *sql.Rows) error {
 		var source, slice, digest, failure string
 		var domains, ips []byte
-		var skipped int
+		var skipped domain.Skipped
 		var updated sql.NullInt64
-		if err := r.Scan(&source, &slice, &digest, &domains, &ips, &skipped, &updated, &failure); err != nil {
+		if err := r.Scan(&source, &slice, &digest, &domains, &ips, &skipped.IPv6, &skipped.Pattern, &skipped.Invalid, &updated, &failure); err != nil {
 			return err
 		}
 		state.slices[domain.SliceRef{Source: domain.MatchSourceID(source), Slice: slice}] = domain.Slice{
@@ -192,9 +195,11 @@ func writeLists(tx transaction, exec func(string, ...any)) error {
 
 func writeSlice(ref domain.SliceRef, s domain.Slice, exec func(string, ...any)) {
 	n := s.Entries
-	exec(`INSERT INTO match_slices VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id, slice) DO UPDATE SET digest=excluded.digest, domains=excluded.domains,
-		ips=excluded.ips, skipped=excluded.skipped, updated_at=excluded.updated_at, failure=excluded.failure`,
-		string(ref.Source), ref.Slice, n.Digest, lines(n.Domains), lines(n.IPs), n.Skipped, msOrNull(s.UpdatedAt), s.Failure)
+	exec(`INSERT INTO match_slices(source_id, slice, digest, domains, ips, skipped_ipv6, skipped_pattern, skipped_invalid, updated_at, failure)
+		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(source_id, slice) DO UPDATE SET digest=excluded.digest, domains=excluded.domains, ips=excluded.ips,
+		skipped_ipv6=excluded.skipped_ipv6, skipped_pattern=excluded.skipped_pattern, skipped_invalid=excluded.skipped_invalid,
+		updated_at=excluded.updated_at, failure=excluded.failure`,
+		string(ref.Source), ref.Slice, n.Digest, lines(n.Domains), lines(n.IPs), n.Skipped.IPv6, n.Skipped.Pattern, n.Skipped.Invalid, msOrNull(s.UpdatedAt), s.Failure)
 }
 
 func writeList(l listState, exec func(string, ...any)) error {
@@ -210,7 +215,7 @@ func writeList(l listState, exec func(string, ...any)) error {
 	if kind, tags, ok := f.Holds.GeoDat(); ok {
 		wire := make([]catalogWire, 0, len(tags))
 		for _, t := range tags {
-			wire = append(wire, catalogWire{Name: t.Name, Domains: t.Domains, IPs: t.IPs, Skipped: t.Skipped})
+			wire = append(wire, catalogWire{Name: t.Name, Domains: t.Domains, IPs: t.IPs, IPv6: t.Skipped.IPv6, Pattern: t.Skipped.Pattern, Invalid: t.Skipped.Invalid})
 		}
 		body, err := json.Marshal(wire)
 		if err != nil {

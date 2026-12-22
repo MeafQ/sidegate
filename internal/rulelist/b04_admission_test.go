@@ -189,11 +189,11 @@ func TestB04_ACompiledPrefixBombIsRefusedWithinASmallHeap(t *testing.T) {
 func TestB04_TheKeyCapsHoldAsTheKeysAreStored(t *testing.T) {
 	c := newCollector(context.Background())
 	for i := range maxKeys - 1 {
-		if err := c.unmatched(); err != nil {
+		if err := c.unmatched(Invalid); err != nil {
 			t.Fatalf("key %d: %v", i, err)
 		}
 	}
-	if err := c.unmatched(); !errors.Is(err, ErrTooManyEntries) {
+	if err := c.unmatched(Invalid); !errors.Is(err, ErrTooManyEntries) {
 		t.Errorf("key maxKeys: %v", err)
 	}
 	c = newCollector(context.Background())
@@ -202,8 +202,8 @@ func TestB04_TheKeyCapsHoldAsTheKeysAreStored(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(c.exact) != 0 || c.skipped != 3 {
-		t.Errorf("stored %v, skipped %d", c.exact, c.skipped)
+	if len(c.exact) != 0 || c.skipped != skips(0, 0, 3) {
+		t.Errorf("stored %v, skipped %+v", c.exact, c.skipped)
 	}
 }
 
@@ -281,7 +281,7 @@ func TestB04_ConditionalAndInvertedRulesStayFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"full:empty.example", "full:ok.example"}; !slices.Equal(p.Domains, want) || !slices.Equal(p.IPs, []string{"203.0.113.0/24"}) || p.Skipped != 4 {
+	if want := []string{"full:empty.example", "full:ok.example"}; !slices.Equal(p.Domains, want) || !slices.Equal(p.IPs, []string{"203.0.113.0/24"}) || p.Skipped != skips(0, 0, 4) {
 		t.Errorf("read %+v", p)
 	}
 	if _, err := Parse(json, true); !errors.As(err, new(LineError)) || err.(LineError).Fault != Conditional {
@@ -292,14 +292,14 @@ func TestB04_ConditionalAndInvertedRulesStayFailClosed(t *testing.T) {
 			t.Errorf("%s: %v", bad, err)
 		}
 	}
-	if p, err := Parse(`{"rules":[{"domain":["a.example",5]},{"domain":"b.example"}]}`, false); err != nil || !slices.Equal(p.Domains, []string{"full:b.example"}) || p.Skipped != 1 {
+	if p, err := Parse(`{"rules":[{"domain":["a.example",5]},{"domain":"b.example"}]}`, false); err != nil || !slices.Equal(p.Domains, []string{"full:b.example"}) || p.Skipped != skips(0, 0, 1) {
 		t.Errorf("a rule of a wrong type: %+v, %v", p, err)
 	}
 	inverted := srsFile(3,
 		srsDefault(true, func(b *bytes.Buffer) { b.WriteByte(srsDomain); srsTrie(b, "inverted.example") }),
 		srsLogical(srsDefault(false, func(b *bytes.Buffer) { b.WriteByte(srsDomain); srsTrie(b, "logical.example") })),
 		srsDefault(false, func(b *bytes.Buffer) { b.WriteByte(srsDomain); srsTrie(b, "kept.example") }))
-	if p, err := Parse(inverted, false); err != nil || !slices.Equal(p.Domains, []string{"full:kept.example"}) || p.Skipped != 2 {
+	if p, err := Parse(inverted, false); err != nil || !slices.Equal(p.Domains, []string{"full:kept.example"}) || p.Skipped != skips(0, 0, 2) {
 		t.Errorf("srs: %+v, %v", p, err)
 	}
 }

@@ -50,6 +50,15 @@ func fixtureState(t *testing.T, file string, schema int) string {
 	return dir
 }
 
+// splitSkipped is match_slices rows, none of which skipped anything, as schema 29 has them.
+func splitSkipped(rows []string) []string {
+	var out []string
+	for _, row := range rows {
+		out = append(out, row+"|0|0")
+	}
+	return out
+}
+
 // rows is every row of each named table of a state.db, as text, by table.
 func rows(t *testing.T, dir string, tables ...string) map[string][]string {
 	t.Helper()
@@ -191,6 +200,7 @@ func migrated(t *testing.T, dir string, schema int, gone ...string) string {
 	want["request_receipts"] = slices.DeleteFunc(slices.Clone(before["request_receipts"]), func(row string) bool {
 		return slices.ContainsFunc(gone, func(request string) bool { return strings.HasPrefix(row, request+"|") })
 	})
+	want["match_slices"] = splitSkipped(before["match_slices"])
 	want["meta"] = slices.DeleteFunc(slices.Clone(before["meta"]), func(row string) bool { return strings.HasPrefix(row, "runtime_generation|") })
 	_, remote := settings["remote"]
 	if remote || len(before["remote_devices"]) > 0 || len(want["secrets"]) < len(before["secrets"]) || len(gone) > 0 {
@@ -455,6 +465,7 @@ func TestStoreMigratesV040(t *testing.T) {
 	}
 
 	after := rows(t, dir, append(untouched, "routes", "rule_routes", "rule_pending", "landings")...)
+	before["match_slices"] = splitSkipped(before["match_slices"])
 	for _, table := range untouched {
 		if !slices.Equal(before[table], after[table]) {
 			t.Errorf("%s after the migration:\n%v\nwant\n%v", table, after[table], before[table])
@@ -505,7 +516,7 @@ func TestMigratedEntriesFitTheirRule(t *testing.T) {
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
 // the current schema.
 func TestTheMigrationsChainToTheCurrentSchema(t *testing.T) {
-	if stateSchemaVersion != 28 {
+	if stateSchemaVersion != 29 {
 		t.Fatalf("schema %d, %d migrations from %d", stateSchemaVersion, len(migrations), oldestSchemaVersion)
 	}
 	for _, f := range fixtures {
@@ -634,7 +645,51 @@ func legacyLANBindings(t *testing.T, db *sql.DB, version int) {
 	const current, old = `"interfaces":["br0"]`, `"interface":"br0","address":"192.168.1.1"`
 	mustExec(t, db, `UPDATE slots SET allocation=CAST(replace(CAST(allocation AS TEXT), ?, ?) AS BLOB)`, current, old)
 	mustExec(t, db, `UPDATE request_receipts SET body=CAST(replace(CAST(body AS TEXT), ?, ?) AS BLOB)`, current, old)
+	joinSkipped(t, db)
 	mustExec(t, db, fmt.Sprintf("PRAGMA user_version=%d", version))
+}
+
+// joinSkipped puts match_slices back as schema 28 and older had it.
+func joinSkipped(t *testing.T, db *sql.DB) {
+	t.Helper()
+	mustExec(t, db, `ALTER TABLE match_slices DROP COLUMN skipped_ipv6; ALTER TABLE match_slices DROP COLUMN skipped_pattern;
+		ALTER TABLE match_slices RENAME COLUMN skipped_invalid TO skipped`)
+}
+
+// Schema 28 counted what a list skipped as one number. Pasted text skipped only IPv6; a feed's stands as
+// invalid until the whole of it is read again.
+func TestMigrateSkipped(t *testing.T) {
+	dir := fixtureState(t, "state-v0.4.0.sql", 24)
+	db, err := openState(StatePath(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `UPDATE match_slices SET skipped=2 WHERE source_id='streaming';
+		INSERT INTO secrets(ref, value) VALUES('u1', 'https://lists.example/ads'), ('u2', 'https://lists.example/geosite.dat');
+		INSERT INTO match_sources VALUES('ads',1,'Ads','ads','feed',NULL,'u1',zeroblob(32),21600,0,'single',NULL,NULL,NULL),
+			('dat',1,'Dat','dat','feed',NULL,'u2',randomblob(32),21600,0,'geodat','geosite',CAST('[{"n":"youtube","d":3,"s":4}]' AS BLOB),NULL);
+		INSERT INTO match_source_fetches VALUES('ads','"v1"','Sun, 01 Nov 2026 10:00:00 GMT',1,1,1,0,'',NULL,'ok',NULL);
+		INSERT INTO match_slices VALUES('ads','','d',CAST('domain:ads.example' AS BLOB),NULL,31,1,'')`)
+	receiptRow(t, db, "list-answer", 200, `{"kind":"feed","slices":[{"slice":"","skipped":31}]}`)
+	receiptRow(t, db, "other-answer", 200, `{"kind":"feed"}`)
+	db.Close()
+	r := newRigAt(t, dir, t0.Add(10*time.Minute))
+	for id, want := range map[domain.MatchSourceID]domain.Skipped{"ads": {Invalid: 31}, "streaming": {IPv6: 2}, "benchmark": {}} {
+		if got := r.c.state.slices[domain.SliceRef{Source: id}].Entries.Skipped; got != want {
+			t.Errorf("%s skipped %+v, want %+v", id, got, want)
+		}
+	}
+	if f := r.c.state.lists["ads"].Fetch; f.ETag != "" || f.LastModified != "" || f.WorkedAt.IsZero() {
+		t.Errorf("the feed's next read may find it unchanged: %+v", f)
+	}
+	if _, tags, _ := r.c.state.lists["dat"].feedHolds().GeoDat(); !slices.Equal(tags, []domain.TagInfo{{Name: "youtube", Domains: 3, Skipped: domain.Skipped{Invalid: 4}}}) {
+		t.Errorf("the bundle's tags %+v", tags)
+	}
+	for id, kept := range map[domain.RequestID]bool{"list-answer": false, "other-answer": true} {
+		if _, _, ok, err := r.c.store.receipt(t.Context(), id); err != nil || ok != kept {
+			t.Errorf("receipt %s present %t: %v", id, ok, err)
+		}
+	}
 }
 
 func TestMigrateMultiNetwork(t *testing.T) {

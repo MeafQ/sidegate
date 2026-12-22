@@ -55,7 +55,7 @@ func TestAFetchedListIsParsedAndItsValidatorsKept(t *testing.T) {
 	if got.Outcome != fetch.Updated || got.Basis != (SourceBasis{Source: "s1", Revision: 3}) {
 		t.Fatalf("%+v", got)
 	}
-	if !slices.Equal(got.Single.Domains, []string{"domain:example.com"}) || !slices.Equal(got.Single.IPs, []string{"1.1.1.1/32"}) || got.Single.Skipped != 2 {
+	if !slices.Equal(got.Single.Domains, []string{"domain:example.com"}) || !slices.Equal(got.Single.IPs, []string{"1.1.1.1/32"}) || got.Single.Skipped != skips(1, 0, 1) {
 		t.Errorf("snapshot %+v", got.Single)
 	}
 	want := domain.FeedFetch{ETag: `"v1"`, LastModified: "Sun, 01 Nov 2026 10:00:00 GMT", CheckedAt: t0, WorkedAt: t0, UpdatedAt: t0, Outcome: domain.OutcomeOK}
@@ -367,10 +367,10 @@ func TestAnInspectionSaysWhatAURLHolds(t *testing.T) {
 	inspect := func(path string) (Inspection, fetch.FailureCode) {
 		return f.Inspect(context.Background(), domain.NewSecret(srv.URL+path))
 	}
-	if got, code := inspect("/geoip.dat"); code != "" || got.Format != FormatGeoIP || len(got.Tags) != 3 || got.Tags[0] != (TagInfo{Name: "cn", IPs: 2, Skipped: 3}) {
+	if got, code := inspect("/geoip.dat"); code != "" || got.Format != FormatGeoIP || len(got.Tags) != 3 || got.Tags[0] != (TagInfo{Name: "cn", IPs: 2, Skipped: skips(1, 0, 2)}) {
 		t.Errorf("a bundle: %+v %s", got, code)
 	}
-	if got, code := inspect("/list"); code != "" || got.Format != FormatSingle || got.Entries != (Counts{Domains: 1, IPs: 1, Skipped: 1}) || got.Tags != nil {
+	if got, code := inspect("/list"); code != "" || got.Format != FormatSingle || got.Entries != (Counts{Domains: 1, IPs: 1, Skipped: skips(0, 0, 1)}) || got.Tags != nil {
 		t.Errorf("one list: %+v %s", got, code)
 	}
 	if got, code := inspect("/names.dat"); code != fetch.FailNoUsableEntries || got.Format != "" {

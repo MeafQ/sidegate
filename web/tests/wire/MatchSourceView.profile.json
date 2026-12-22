@@ -35,7 +35,11 @@
       "slice": "block:domains",
       "domains": 2,
       "ips": 0,
-      "skipped": 2,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 2,
+        "invalid": 0
+      },
       "updatedAt": "2026-11-04T12:00:00Z",
       "failure": null
     },
@@ -43,7 +47,11 @@
       "slice": "proxy:ips",
       "domains": 0,
       "ips": 1,
-      "skipped": 0,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 0,
+        "invalid": 0
+      },
       "updatedAt": "2026-11-04T12:00:00Z",
       "failure": "missing_upstream"
     }

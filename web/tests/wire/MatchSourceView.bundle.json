@@ -28,7 +28,11 @@
       "slice": "gone",
       "domains": 1,
       "ips": 0,
-      "skipped": 2,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 2,
+        "invalid": 0
+      },
       "updatedAt": null,
       "failure": null
     },
@@ -36,7 +40,11 @@
       "slice": "netflix",
       "domains": 1,
       "ips": 0,
-      "skipped": 2,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 2,
+        "invalid": 0
+      },
       "updatedAt": "2026-11-03T12:00:00Z",
       "failure": null
     },
@@ -44,7 +52,11 @@
       "slice": "youtube",
       "domains": 1,
       "ips": 0,
-      "skipped": 2,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 2,
+        "invalid": 0
+      },
       "updatedAt": "2026-11-03T12:00:00Z",
       "failure": "missing_tag"
     }

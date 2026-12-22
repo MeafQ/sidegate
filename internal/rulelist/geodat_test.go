@@ -122,7 +122,7 @@ func TestABundleOfSitesSaysWhatEachTagHolds(t *testing.T) {
 	want := Bundle{Format: FormatGeoSite, Tags: []TagInfo{
 		{Name: "google", Domains: 2},
 		{Name: "xbox", Domains: 2},
-		{Name: "youtube", Domains: 3, Skipped: 3}, // A keyword, a pattern, and an exact name with no dot.
+		{Name: "youtube", Domains: 3, Skipped: skips(0, 2, 1)}, // A keyword, a pattern, and an exact name with no dot.
 	}}
 	if got.Format != want.Format || !slices.Equal(got.Tags, want.Tags) {
 		t.Errorf("inspected %+v, want %+v", got, want)
@@ -135,7 +135,7 @@ func TestPickedSitesAreOneList(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantDomains := []string{"domain:xbox", "domain:xboxlive.com", "domain:youtube", "domain:youtube.com", "full:www.youtube.com"}
-	if !slices.Equal(got.Domains, wantDomains) || len(got.IPs) != 0 || got.Skipped != 3 || got.Digest == "" {
+	if !slices.Equal(got.Domains, wantDomains) || len(got.IPs) != 0 || got.Skipped != skips(0, 2, 1) || got.Digest == "" {
 		t.Errorf("picked %+v", got)
 	}
 	both, err := parseGeoDat(context.Background(), bytes.NewReader(sites()), []string{"google", "youtube"})
@@ -161,8 +161,8 @@ func TestABundleOfIPsTakesPublicIPv4Alone(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []TagInfo{
-		{Name: "cn", IPs: 2, Skipped: 3}, // 1.0.0.0/24 and 192.169.0.0/16; 10/8, the private half of 192.168/15, and IPv6.
-		{Name: "inverted", Skipped: 2},
+		{Name: "cn", IPs: 2, Skipped: skips(1, 0, 2)}, // 1.0.0.0/24 and 192.169.0.0/16; 10/8, the private half of 192.168/15, and IPv6.
+		{Name: "inverted", Skipped: skips(0, 0, 2)},
 		{Name: "telegram", IPs: 1},
 	}
 	if got.Format != FormatGeoIP || !slices.Equal(got.Tags, want) {
@@ -172,7 +172,7 @@ func TestABundleOfIPsTakesPublicIPv4Alone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(picked.IPs, []string{"1.0.0.0/24", "192.169.0.0/16", "91.108.4.0/22"}) || len(picked.Domains) != 0 || picked.Skipped != 5 {
+	if !slices.Equal(picked.IPs, []string{"1.0.0.0/24", "192.169.0.0/16", "91.108.4.0/22"}) || len(picked.Domains) != 0 || picked.Skipped != skips(1, 0, 4) {
 		t.Errorf("picked %+v", picked)
 	}
 	if _, err := parseGeoDat(context.Background(), bytes.NewReader(ips()), []string{"inverted"}); !errors.Is(err, ErrNoEntries) {
@@ -298,7 +298,7 @@ func TestAMalformedItemNobodyPickedFailsTheBundle(t *testing.T) {
 		t.Errorf("an item too large to hold: picked %d names, %v", len(got.Domains), err)
 	}
 	bundle, err := InspectGeoDat(context.Background(), bytes.NewReader(pickedBeside(huge)))
-	if err != nil || !slices.Contains(bundle.Tags, TagInfo{Name: "junk", Skipped: 1}) {
+	if err != nil || !slices.Contains(bundle.Tags, TagInfo{Name: "junk", Skipped: skips(0, 0, 1)}) {
 		t.Errorf("an item too large to hold inspects as %+v, %v", bundle, err)
 	}
 }
@@ -375,8 +375,8 @@ func TestRepeatsInABundleFoldBeforeTheCap(t *testing.T) {
 	}
 	inverted := bundleOf(pbLen(1, slices.Concat(pbLen(1, []byte("many")), distinct, pbVar(3, 1))), geoIP("telegram", false, "91.108.4.0/22"))
 	got, err = parseGeoDat(context.Background(), bytes.NewReader(inverted), []string{"many", "telegram"})
-	if err != nil || !slices.Equal(got.IPs, []string{"91.108.4.0/22"}) || got.Skipped != MaxEntries+1 {
-		t.Errorf("%d distinct CIDRs inverted: %v, skipped %d, %v", MaxEntries+1, got.IPs, got.Skipped, err)
+	if err != nil || !slices.Equal(got.IPs, []string{"91.108.4.0/22"}) || got.Skipped != skips(0, 0, MaxEntries+1) {
+		t.Errorf("%d distinct CIDRs inverted: %v, skipped %+v, %v", MaxEntries+1, got.IPs, got.Skipped, err)
 	}
 }
 
@@ -384,12 +384,12 @@ func TestRepeatsInABundleFoldBeforeTheCap(t *testing.T) {
 func TestAnInvertedTagSkipsAlikeInspectedOrPicked(t *testing.T) {
 	body := bundleOf(geoIP("inv", true, "0.0.0.0/0", "1.1.1.0/24", "10.0.0.0/8", "2001:db8::/32"), geoIP("telegram", false, "91.108.4.0/22"))
 	inspected, err := InspectGeoDat(context.Background(), bytes.NewReader(body))
-	if err != nil || inspected.Tags[0] != (TagInfo{Name: "inv", Skipped: 4}) {
+	if err != nil || inspected.Tags[0] != (TagInfo{Name: "inv", Skipped: skips(0, 0, 4)}) {
 		t.Fatalf("inspected %+v, %v", inspected, err)
 	}
 	picked, err := parseGeoDat(context.Background(), bytes.NewReader(body), []string{"inv", "telegram"})
 	if err != nil || picked.Skipped != inspected.Tags[0].Skipped {
-		t.Errorf("picked skipped %d, inspected %d, %v", picked.Skipped, inspected.Tags[0].Skipped, err)
+		t.Errorf("picked skipped %+v, inspected %+v, %v", picked.Skipped, inspected.Tags[0].Skipped, err)
 	}
 }
 
@@ -620,10 +620,10 @@ func TestACompiledListsNamesAreMappedToPunycode(t *testing.T) {
 		}
 	}
 	got, err := c.finish()
-	if err != nil || !slices.Equal(got.Domains, []string{"domain:xn--e1afmkfd.xn--p1ai"}) || got.Skipped != 1 {
+	if err != nil || !slices.Equal(got.Domains, []string{"domain:xn--e1afmkfd.xn--p1ai"}) || got.Skipped != skips(0, 0, 1) {
 		t.Errorf("collected %+v, %v", got, err)
 	}
-	if *counted.info != (TagInfo{Domains: 2, Skipped: 1}) {
+	if *counted.info != (TagInfo{Domains: 2, Skipped: skips(0, 0, 1)}) {
 		t.Errorf("counted %+v", *counted.info)
 	}
 }

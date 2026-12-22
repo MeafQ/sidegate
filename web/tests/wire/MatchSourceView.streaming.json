@@ -8,7 +8,11 @@
       "slice": "",
       "domains": 2,
       "ips": 1,
-      "skipped": 0,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 0,
+        "invalid": 0
+      },
       "updatedAt": "2026-11-04T12:00:00Z",
       "failure": null
     }

@@ -1059,6 +1059,9 @@ export const en = {
   "lists.expandDetails": "Expand details",
   "lists.domains": "Domains",
   "lists.ips": "IPs",
+  "lists.skippedIPv6": "IPv6",
+  "lists.skippedPattern": "Keywords and regex",
+  "lists.skippedInvalid": "Invalid or unsupported",
   "lists.refreshNamedFailingAge": "Refresh {name}, {age}, failing",
   "lists.refreshNamedFailing": "Refresh {name}, failing",
   "lists.refreshingNamed": "Refreshing {name}…",
@@ -1325,7 +1328,6 @@ export const enPlurals = {
   "count.ruleset": { one: "{n} ruleset", other: "{n} rulesets" },
   "count.tag": { one: "{count} tag", other: "{count} tags" },
   "count.ip": { one: "{count} IP", other: "{count} IPs" },
-  "count.line": { one: "{count} line", other: "{count} lines" },
   "count.rulesetMatches": { one: "{n} ruleset matches", other: "{n} rulesets match" },
   "timeline.col.pingRounds": { one: "Ping ({n} round)", other: "Ping ({n} rounds)" },
 } as const satisfies Record<string, { readonly one: string; readonly other: string }>

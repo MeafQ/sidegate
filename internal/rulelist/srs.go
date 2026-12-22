@@ -64,7 +64,7 @@ type srsRule struct {
 	conditional      bool  // An item that is no alternative, so dropping it would broaden the rule.
 }
 
-func (r srsRule) unsupported() int {
+func (r srsRule) patterns() int {
 	n := r.keywords + r.regexs
 	if r.adGuard {
 		n++
@@ -93,10 +93,10 @@ func decodeSRS(ctx context.Context, text string) (Parsed, error) {
 			break
 		}
 		if !ok || r.conditional {
-			c.skipped++
+			skip(&c.skipped, Conditional)
 			continue
 		}
-		c.skipped += r.unsupported()
+		c.skipped.Pattern += r.patterns()
 		if r.domains != nil {
 			if err := r.domains.keys(c.srsKey); err != nil {
 				return Parsed{}, err
@@ -124,7 +124,7 @@ func (c *collector) srsKey(key string) error {
 	case key != "" && key[0] == srsPrefixLabel:
 		name, ok := strings.CutPrefix(key[1:], ".")
 		if !ok {
-			return c.unmatched()
+			return c.unmatched(Pattern)
 		}
 		return c.under(name)
 	}

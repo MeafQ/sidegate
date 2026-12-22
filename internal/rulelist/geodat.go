@@ -369,6 +369,15 @@ type geoVisitor interface {
 	end(inverse bool) error
 }
 
+// siteFault is why a Domain of kind that gave no entry gave none: Plain is a keyword, Regex an expression,
+// and any other was no name.
+func siteFault(kind uint64) Fault {
+	if kind == geoPlain || kind == geoRegex {
+		return Pattern
+	}
+	return Invalid
+}
+
 type skipTag struct{}
 
 func (skipTag) site(uint64, []byte) error     { return nil }
@@ -378,8 +387,9 @@ func (skipTag) end(bool) error                { return nil }
 // tagCounter counts a tagged list's items as a list made of them would take them. Every CIDR of an
 // inverted list is one skipped, as tagCollector skips it.
 type tagCounter struct {
-	info                    *TagInfo
-	cidrs, prefixes, failed int // The CIDRs read, their public prefixes, and those IPv6, malformed or trimmed.
+	info            *TagInfo
+	cidrs, prefixes int            // The CIDRs read, and their public prefixes.
+	failed          domain.Skipped // The CIDRs that are IPv6, malformed or trimmed.
 }
 
 func (t *tagCounter) site(kind uint64, value []byte) error {
@@ -388,16 +398,16 @@ func (t *tagCounter) site(kind uint64, value []byte) error {
 	case kind == geoRootDomain && hostname(name), kind == geoFull && dottedHost(name):
 		t.info.Domains++
 	default:
-		t.info.Skipped++
+		skip(&t.info.Skipped, siteFault(kind))
 	}
 	return nil
 }
 
 func (t *tagCounter) ip(addr []byte, bits uint64, ok bool) error {
 	t.cidrs++
-	prefixes, ok := cidrPrefixes(addr, bits, ok)
-	if !ok {
-		t.failed++
+	prefixes, fault := cidrPrefixes(addr, bits, ok)
+	if fault != 0 {
+		skip(&t.failed, fault)
 	}
 	t.prefixes += len(prefixes)
 	return nil
@@ -405,10 +415,10 @@ func (t *tagCounter) ip(addr []byte, bits uint64, ok bool) error {
 
 func (t *tagCounter) end(inverse bool) error {
 	if inverse {
-		t.info.Skipped += t.cidrs
+		t.info.Skipped.Invalid += t.cidrs
 	} else {
 		t.info.IPs += t.prefixes
-		t.info.Skipped += t.failed
+		t.info.Skipped = t.info.Skipped.Plus(t.failed)
 	}
 	return nil
 }
@@ -417,10 +427,11 @@ func (t *tagCounter) end(inverse bool) error {
 // inverted list's are skipped: it matches every address but them, which no entry stands for. Past
 // MaxEntries of them it keeps none, since the list is then too long unless it turns out inverted.
 type tagCollector struct {
-	c             *collector
-	prefixes      map[netip.Prefix]bool
-	over          bool
-	cidrs, failed int // As tagCounter counts them.
+	c        *collector
+	prefixes map[netip.Prefix]bool
+	over     bool
+	cidrs    int // As tagCounter counts them, and failed.
+	failed   domain.Skipped
 }
 
 // site stores a name only where it may become an entry, so the names c holds stay within a small
@@ -433,15 +444,15 @@ func (t *tagCollector) site(kind uint64, value []byte) error {
 	case kind == geoFull && hostname(name):
 		return t.c.full(name)
 	}
-	t.c.skipped++ // Plain is a keyword, Regex a pattern, and anything else no name.
+	skip(&t.c.skipped, siteFault(kind))
 	return t.c.tick()
 }
 
 func (t *tagCollector) ip(addr []byte, bits uint64, ok bool) error {
 	t.cidrs++
-	prefixes, ok := cidrPrefixes(addr, bits, ok)
-	if !ok {
-		t.failed++
+	prefixes, fault := cidrPrefixes(addr, bits, ok)
+	if fault != 0 {
+		skip(&t.failed, fault)
 	}
 	for _, p := range prefixes {
 		if t.over || t.prefixes[p] {
@@ -463,10 +474,10 @@ func (t *tagCollector) ip(addr []byte, bits uint64, ok bool) error {
 func (t *tagCollector) end(inverse bool) error {
 	t.c.shared.release(len(t.prefixes)) // Each moves to c, which holds it again once.
 	if inverse {
-		t.c.skipped += t.cidrs
+		t.c.skipped.Invalid += t.cidrs
 		return nil
 	}
-	t.c.skipped += t.failed
+	t.c.skipped = t.c.skipped.Plus(t.failed)
 	if t.over {
 		return ErrTooManyEntries
 	}
@@ -480,14 +491,20 @@ func (t *tagCollector) end(inverse bool) error {
 
 // cidrPrefixes is the least public IPv4 prefixes covering a CIDR, and false for one IPv6, malformed,
 // or with unroutable addresses in it, whatever of it is public still counting.
-func cidrPrefixes(addr []byte, bits uint64, ok bool) ([]netip.Prefix, bool) {
-	if !ok || len(addr) != 4 || bits > 32 {
-		return nil, false
+func cidrPrefixes(addr []byte, bits uint64, ok bool) ([]netip.Prefix, Fault) {
+	switch {
+	case ok && len(addr) == 16 && bits <= 128:
+		return nil, IPv6
+	case !ok || len(addr) != 4 || bits > 32:
+		return nil, Invalid
 	}
 	p := netip.PrefixFrom(netip.AddrFrom4([4]byte(addr)), int(bits)).Masked()
 	lo := uint64(ipv4(p.Addr()))
 	prefixes, trimmed := publicCover(lo, lo+1<<(32-bits)-1)
-	return prefixes, !trimmed
+	if trimmed {
+		return prefixes, Private
+	}
+	return prefixes, 0
 }
 
 // walkGeoDat reads a bundle from r, handing each tagged list's items to what visit returns for its

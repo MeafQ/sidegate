@@ -129,7 +129,7 @@ type BucketSpec struct {
 	exact    []string
 	ranges   []netip.Prefix
 	Items    int
-	Skipped  int
+	Skipped  domain.Skipped
 }
 
 // DefaultExit is where the profile sends what no bucket matches.
@@ -298,7 +298,7 @@ func bucketSpec(kind domain.BucketKind, entries []json.RawMessage) BucketSpec {
 	for _, value := range entries {
 		var entry string
 		if json.Unmarshal(value, &entry) != nil {
-			spec.Skipped++
+			skip(&spec.Skipped, Invalid)
 			continue
 		}
 		entry = strings.ToLower(strings.TrimSpace(entry))
@@ -306,43 +306,48 @@ func bucketSpec(kind domain.BucketKind, entries []json.RawMessage) BucketSpec {
 			if key := TagKey(tag); ValidTag(key) && !strings.HasPrefix(key, "!") {
 				tags[key] = true
 			} else {
-				spec.Skipped++
+				skip(&spec.Skipped, Invalid)
 			}
 			continue
 		}
-		if !literal(kind, entry, &spec) {
-			spec.Skipped++
+		if fault := literal(kind, entry, &spec); fault != 0 {
+			skip(&spec.Skipped, fault)
 		}
 	}
 	spec.Tags = slices.Sorted(maps.Keys(tags))
 	return spec
 }
 
-// literal adds an entry of a bucket's own to spec, and says whether it was one.
-func literal(kind domain.BucketKind, entry string, spec *BucketSpec) bool {
-	for _, unsupported := range []string{"regexp:", "keyword:", "geosite:", "geoip:", "ext:", "ext-domain:", "ext-ip:", "dotless:"} {
+// literal adds an entry of a bucket's own to spec, or says why it is none.
+func literal(kind domain.BucketKind, entry string, spec *BucketSpec) Fault {
+	for _, unsupported := range []string{"geosite:", "geoip:", "ext:", "ext-domain:", "ext-ip:"} {
 		if strings.HasPrefix(entry, unsupported) {
-			return false
+			return Invalid
 		}
-	}
-	if kind == domain.BucketIPs {
-		p, ok := prefix(entry)
-		if !ok || !p.Addr().Is4() {
-			return false
-		}
-		spec.ranges = append(spec.ranges, p.Masked())
-		return true
 	}
 	at, into, fault := canonical(entry)
+	if kind == domain.BucketIPs {
+		p, ok := prefix(entry)
+		switch {
+		case ok && p.Addr().Is4():
+			spec.ranges = append(spec.ranges, p.Masked()) // One private in part keeps the rest.
+			return 0
+		case fault != 0:
+			return fault
+		}
+		return Invalid
+	}
 	switch {
-	case fault != 0 || into != aDomain:
-		return false
+	case fault != 0:
+		return fault
+	case into != aDomain:
+		return Invalid
 	case strings.HasPrefix(at, "full:"):
 		spec.exact = append(spec.exact, strings.TrimPrefix(at, "full:"))
 	default:
 		spec.suffixes = append(spec.suffixes, strings.TrimPrefix(at, "domain:"))
 	}
-	return true
+	return 0
 }
 
 // fingerprint is the SHA-256 of what the profile's routing is made of: its order, where the rest
@@ -514,7 +519,7 @@ func (f *Fetcher) resolve(ctx context.Context, client *http.Client, p Profile, b
 
 // into adds the bucket's own entries to c, as a bundle's are added.
 func (b BucketSpec) into(c *collector) error {
-	c.skipped += b.Skipped
+	c.skipped = c.skipped.Plus(b.Skipped)
 	for _, name := range b.suffixes {
 		if err := c.suffix(name); err != nil {
 			return err

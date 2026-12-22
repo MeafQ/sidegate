@@ -6,13 +6,21 @@
       "name": "cn",
       "domains": 0,
       "ips": 8000,
-      "skipped": 1200
+      "skipped": {
+        "ipv6": 1190,
+        "pattern": 0,
+        "invalid": 10
+      }
     },
     {
       "name": "telegram",
       "domains": 0,
       "ips": 10,
-      "skipped": 0
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 0,
+        "invalid": 0
+      }
     }
   ]
 }

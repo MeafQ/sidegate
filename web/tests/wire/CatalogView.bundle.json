@@ -5,7 +5,11 @@
       "name": "gone",
       "domains": 1,
       "ips": 0,
-      "skipped": 2,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 2,
+        "invalid": 0
+      },
       "loaded": false,
       "failure": null
     },
@@ -13,7 +17,11 @@
       "name": "netflix",
       "domains": 40,
       "ips": 0,
-      "skipped": 3,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 3,
+        "invalid": 0
+      },
       "loaded": true,
       "failure": null
     },
@@ -21,7 +29,11 @@
       "name": "steam",
       "domains": 12,
       "ips": 0,
-      "skipped": 0,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 0,
+        "invalid": 0
+      },
       "loaded": false,
       "failure": null
     },
@@ -29,7 +41,11 @@
       "name": "youtube",
       "domains": 120,
       "ips": 0,
-      "skipped": 9,
+      "skipped": {
+        "ipv6": 0,
+        "pattern": 7,
+        "invalid": 2
+      },
       "loaded": true,
       "failure": "missing_tag"
     }

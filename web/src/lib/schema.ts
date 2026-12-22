@@ -580,9 +580,14 @@ export const Holds = z.discriminatedUnion("kind", [
 ])
 export type Holds = z.infer<typeof Holds>
 
+/** The entries a list's read left out: IPv6 ones, keywords and regexes, which match no one domain, and those that are invalid or
+ * unsupported. */
+const Skipped = z.strictObject({ ipv6: Count, pattern: Count, invalid: Count })
+export type Skipped = z.infer<typeof Skipped>
+
 /** One slice stored of a list: the whole (`""`) of pasted text or a single feed, a bundle's tag a rule loaded, or a profile's cell.
  * `updatedAt` is null for one not loaded yet, and `failure` why its last read kept what it held. */
-export const SliceView = z.strictObject({ slice: z.string(), domains: Count, ips: Count, skipped: Count, updatedAt: Time.nullable(), failure: SliceFailureCode.nullable() })
+export const SliceView = z.strictObject({ slice: z.string(), domains: Count, ips: Count, skipped: Skipped, updatedAt: Time.nullable(), failure: SliceFailureCode.nullable() })
 export type SliceView = z.infer<typeof SliceView>
 
 const ManualList = z.strictObject({ kind: z.literal("manual"), id: ListId, revision: Count, name: z.string(), slices: z.array(SliceView), usedBy: z.array(UsageRef) })
@@ -610,13 +615,13 @@ export const MatchSourceInput = z.discriminatedUnion("kind", [
 ])
 export type MatchSourceInput = z.infer<typeof MatchSourceInput>
 
-const Counts = z.strictObject({ domains: Count, ips: Count, skipped: Count })
-export const TagCount = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count })
+const Counts = z.strictObject({ domains: Count, ips: Count, skipped: Skipped })
+export const TagCount = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Skipped })
 export type TagCount = z.infer<typeof TagCount>
 
 /** One bucket of a routing profile, stored as its cell (`block:domains`). `missing` names the tags of it its bundles lack. */
 export const ProfileBucketInfo = z.strictObject({
-  bucket: ProfileBucket, cell: z.string(), action: ProfileAction, kind: z.enum(["domains", "ips"]), domains: Count, ips: Count, skipped: Count, missing: z.array(z.string()),
+  bucket: ProfileBucket, cell: z.string(), action: ProfileAction, kind: z.enum(["domains", "ips"]), domains: Count, ips: Count, skipped: Skipped, missing: z.array(z.string()),
 })
 export type ProfileBucketInfo = z.infer<typeof ProfileBucketInfo>
 
@@ -644,7 +649,7 @@ export type ListInspection = z.infer<typeof ListInspection>
 export type ListRead = z.infer<typeof Read>
 
 /** GET /api/lists/{id}/catalog: a bundle's tags as its last read counted them, with each tag a rule loaded that it no longer holds. */
-export const CatalogTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Count, loaded: z.boolean(), failure: SliceFailureCode.nullable() })
+export const CatalogTag = z.strictObject({ name: z.string(), domains: Count, ips: Count, skipped: Skipped, loaded: z.boolean(), failure: SliceFailureCode.nullable() })
 export type CatalogTag = z.infer<typeof CatalogTag>
 export const CatalogView = z.strictObject({ revision: Count, tags: z.array(CatalogTag) })
 export type CatalogView = z.infer<typeof CatalogView>

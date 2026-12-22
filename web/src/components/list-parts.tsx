@@ -1,11 +1,13 @@
 /* What Rulesets' rows and their expanded detail draw alike: a list's kind as its mark, a feed's address, the routes that use a list,
  * and the slices and routes a destination test found in a list. */
 import type { ReactNode } from "react"
+import { ActionCard, Dotted, HOVER_GROUND, type Line } from "@/components/card"
 import { EntityMark, rulesetKind } from "@/components/entity"
-import { FaultIcon, TONE_CHIP } from "@/components/status"
+import { FaultIcon, Quiet, TONE_CHIP } from "@/components/status"
+import { count } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { bucketLabel, countWords, kindOf } from "@/lib/lists"
-import type { MatchResponse, MatchSourceView, RouteView, View } from "@/lib/schema"
+import type { MatchResponse, MatchSourceView, RouteView, SliceView, View } from "@/lib/schema"
 import { routeAt, routeUse, ruleAt, type RouteReading, type Use } from "@/lib/slots"
 import type { Tone } from "@/lib/troubles"
 import { cn } from "@/lib/utils"
@@ -35,6 +37,24 @@ export const Flag = ({ tone, className, children }: { tone: Tone; className?: st
 
 /** A failing slice's tone: amber while it still holds entries from its last snapshot, red once it holds none. */
 export const sliceTone = ({ domains, ips }: { domains: number; ips: number }): Tone => (domains + ips > 0 ? "warn" : "bad")
+
+/** What a slice holds, in `words`. One that skipped entries underlines them in dots, and its card says the exact counts and why each
+ * was skipped. It stands in a flex line, no taller than its words. */
+export function HeldCount({ held: { domains, ips, skipped }, words }: { held: Pick<SliceView, "domains" | "ips" | "skipped">; words: string }) {
+  const why = ([["lists.skippedIPv6", skipped.ipv6], ["lists.skippedPattern", skipped.pattern], ["lists.skippedInvalid", skipped.invalid]] as const).filter(([, n]) => n > 0)
+  if (why.length === 0) return words
+  const lines: Line[] = [
+    ...(domains > 0 ? [{ name: t("lists.domains"), words: count(domains) }] : []),
+    ...(ips > 0 ? [{ name: t("lists.ips"), words: count(ips) }] : []),
+    { name: t("source.skipped"), words: count(skipped.ipv6 + skipped.pattern + skipped.invalid) },
+    ...why.map(([key, n]) => ({ name: t(key), nameDrawn: <Quiet className="pl-3">{t(key)}</Quiet>, words: count(n) })),
+  ]
+  return (
+    <ActionCard lines={lines} label={[words, ...lines.map((l) => `${l.name} ${l.words}`)].join(". ")} className={cn("-m-1.5 items-center px-1.5 transition-colors hover:text-foreground", HOVER_GROUND)}>
+      <Dotted>{words}</Dotted>
+    </ActionCard>
+  )
+}
 
 /** A slice by its own name: a tag, a profile's list in words, or the whole ruleset. */
 const sliceWords = (slice: string): string => (slice === "" ? t("lists.wholeRuleset") : bucketLabel(slice) ?? slice)
