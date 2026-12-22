@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { slotView } from "./fake-daemon.mjs"
-import { cardWords, daemon, ENGINES, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
+import { cardWords, daemon, ENGINES, linesOf, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -729,6 +729,26 @@ test("At 1280 px search gives the Russian recording timer room beside both filte
     const bar = await filters(page).boundingBox()
     assert.ok(Math.abs(last.y - recording.y) < recording.height / 2, "Close connections stays on the first row")
     assert.ok(Math.abs(last.x + last.width - bar.x - bar.width) <= 1, "actions stay at the right edge")
+  } finally { await close() }
+})
+
+test("Traffic's actions share Search's line where they fit, Close connections the first to drop, and a phone gives them their own", async () => {
+  seedDemo(daemon)
+  const { page, close } = await open("traffic", { width: 850 })
+  try {
+    await button(page, "Record").click()
+    await button(page, "Stop").waitFor()
+    const parts = { Search: filters(page).locator("[data-slot=input-group]"), Filter: picker(page), Stop: recorderButton(page), Clear: button(page, "Clear"), "Close connections": closeButton(page) }
+    for (const [width, lines] of [
+      [850, ["Search · Filter · Stop · Clear · Close connections"]],
+      [768, ["Search · Filter · Stop · Clear", "Close connections"]],
+      [390, ["Search · Filter", "Stop · Clear · Close connections"]],
+    ]) {
+      await page.setViewportSize({ width, height: 800 })
+      assert.deepEqual(await linesOf(parts), lines, `${width} px`)
+      const [bar, last] = [await filters(page).boundingBox(), await closeButton(page).boundingBox()]
+      assert.ok(Math.abs(last.x + last.width - bar.x - bar.width) <= 1, `${width} px: the actions end at the right edge`)
+    }
   } finally { await close() }
 })
 

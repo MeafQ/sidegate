@@ -476,12 +476,13 @@ function Traffic({ view }: { view: View }) {
   return (
     <div className={PANE}>
       <TrafficToolbar pick={pick} onPick={setPick} servers={servers} census={census} slots={view.slots} recording={state === "recording"} trouble={view.unifiTrouble}
-        search={<SearchField ref={searchField} className="min-w-0 max-w-56 flex-[1_1_11.5rem]" placeholder={t("search.placeholder")} label={t("traffic.searchLabel")} value={search} onValueChange={setSearch} autoComplete="off" />}>
-        {/* Close connections keeps its line beside Clear, past a hairline, until a phone's width takes it to a line of its own. */}
-        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
-          <div className="flex shrink-0 items-center gap-2"><Controls recorder={recorder} /></div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Separator orientation="vertical" className="hidden h-4 data-vertical:self-center @row/main:block" />
+        search={<SearchField ref={searchField} className="min-w-0 flex-[99_1_8rem] @min-[30rem]/main:max-w-56" placeholder={t("search.placeholder")} label={t("traffic.searchLabel")} value={search} onValueChange={setSearch} autoComplete="off" />}>
+        {/* The recorder's controls take the line's spare room, so Close connections stands right after them, and drops alone, still
+         * at the right, where they don't all fit. A phone gives the actions a line under Search and Filter. */}
+        <div className="flex flex-auto flex-wrap items-center justify-end gap-2 @min-[30rem]/main:contents">
+          <div className="flex items-center justify-end gap-2 @min-[30rem]/main:flex-auto"><Controls recorder={recorder} /></div>
+          <div className="flex shrink-0 items-center gap-2 @min-[30rem]/main:ml-auto">
+            <Separator orientation="vertical" className="hidden h-4 data-vertical:self-center @dock/main:block" />
             <CloseConnections target={target} servers={servers} tcpDestroy={tcpDestroy} />
           </div>
         </div>
