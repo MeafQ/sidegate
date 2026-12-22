@@ -72,6 +72,38 @@ const footLayout = (page) => page.locator("[data-slot=table-foot]").evaluate((fo
   return { cut: button.scrollWidth - button.clientWidth, past: Math.round(r.getBoundingClientRect().right - frame.right), height: Math.round(button.getBoundingClientRect().height), lines: Math.round(r.getBoundingClientRect().height / parseFloat(getComputedStyle(button).lineHeight)) }
 })
 
+/** What the servers table cuts or runs together: a header's words past the table, in an ellipsis or against the next header's, a
+ * header button whose centre another takes, and a ping past its cell, which clips it. */
+const tableFaults = (page) => page.locator("main table").first().evaluate((table) => {
+  const ink = (cell) => {
+    const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT)
+    const boxes = []
+    for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+      if (!n.data.trim() || !n.parentElement.checkVisibility() || n.parentElement.closest(".sr-only")) continue
+      const r = document.createRange()
+      r.selectNodeContents(n)
+      boxes.push(r.getBoundingClientRect())
+    }
+    return boxes.length === 0 ? null : { left: Math.min(...boxes.map((b) => b.left)), right: Math.max(...boxes.map((b) => b.right)) }
+  }
+  const frame = table.getBoundingClientRect()
+  const heads = [...table.querySelectorAll("thead th")].filter((th) => th.offsetWidth > 0)
+  const words = heads.map((th) => ({ th, said: th.innerText.trim(), at: ink(th) })).filter((h) => h.at)
+  const faults = words.flatMap(({ th, said, at }, i) => [
+    ...(at.left < frame.left || at.right > frame.right || [...th.querySelectorAll("*")].some((el) => getComputedStyle(el).textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth) ? [`${said} is cut`] : []),
+    ...(i > 0 && at.left - words[i - 1].at.right < 4 ? [`${said} runs into ${words[i - 1].said}`] : []),
+  ])
+  for (const button of heads.flatMap((th) => [...th.querySelectorAll("button")]).filter((b) => b.offsetWidth > 0)) {
+    const box = button.getBoundingClientRect()
+    if (document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") !== button) faults.push(`${button.ariaLabel} is under another header`)
+  }
+  for (const cell of table.querySelectorAll("tbody td[data-col=ping]")) {
+    const [at, box] = [ink(cell), cell.getBoundingClientRect()]
+    if (at.left < box.left || at.right > box.right) faults.push(`${cell.innerText.trim()} is cut`)
+  }
+  return faults
+})
+
 const LARGE = [["ru-RU", 320, "dark"], ["ru-RU", 360, "light"], ["en-US", 320, "light"], ["en-US", 360, "dark"]]
 
 describe("enlarged text on a phone", () => {
@@ -263,6 +295,22 @@ describe("enlarged text on a phone", () => {
 })
 
 describe("the usual text size", () => {
+  for (const locale of ["ru-RU", "en-US"]) {
+    test(`the servers table shows its headers and three-digit pings whole at any width, ${locale}`, async () => {
+      for (const [width, touch] of [[320, true], [390, true], [668, true], [768, true], [1024, true], [1280, true], [640, false], [1024, false], [1280, false]]) {
+        const { page, close } = await openAt("servers", { width, scale: 100, locale, touch })
+        try {
+          await page.locator("td[data-col=ping]").filter({ hasText: "215" }).first().waitFor()
+          await page.locator("td[data-col=ping] .line-through").filter({ hasText: "185" }).first().waitFor()
+          await page.evaluate(() => document.fonts.ready)
+          assert.deepEqual(await tableFaults(page), [], `${width}px, ${touch ? "a finger" : "a mouse"}`)
+        } finally {
+          await close()
+        }
+      }
+    })
+  }
+
   for (const [width, touch] of [[390, true], [1280, false]]) {
     test(`a source's Refresh and More stay beside its name, and Mark read beside the words at 1280 px, ${width} px`, async () => {
       const { page, close } = await openAt("sources/acme", { width, scale: 100, locale: "ru-RU", touch })

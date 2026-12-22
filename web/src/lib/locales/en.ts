@@ -599,6 +599,7 @@ export const en = {
   "server.col.protocol": "Protocol",
   "server.col.ping": "Ping",
   "server.col.stability": "Stability",
+  "server.col.stabilityShort": "Stability",
   "server.col.usedBy": "Used by",
   "server.col.test": "Test",
   "server.col.edit": "Edit",

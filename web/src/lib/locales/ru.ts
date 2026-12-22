@@ -600,6 +600,7 @@ export const ru = {
   "server.col.protocol": "Протокол",
   "server.col.ping": "Пинг",
   "server.col.stability": "Надёжность",
+  "server.col.stabilityShort": "Надёжн.",
   "server.col.usedBy": "Используется",
   "server.col.test": "Тест",
   "server.col.edit": "Изменить",

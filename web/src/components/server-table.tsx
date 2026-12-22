@@ -243,6 +243,8 @@ type ColumnKey = "box" | "status" | "country" | "name" | "source" | "protocol" |
 export type Column = {
   key: ColumnKey
   label: string
+  /** What the header shows for `label` below `@dock`, where the column is narrow. */
+  short?: string
   /** What the header's card says, opened by hover, keyboard focus and a tap. */
   about?: Line[]
   has?: (shape: Shape) => boolean
@@ -301,7 +303,7 @@ function NameCell({ server, r }: { server: ServerView; r: Row }) {
   return (
     <span className="flex min-w-0 items-center gap-2">
       <button type="button" data-slot="server-name" aria-label={underHome ? server.label : undefined} onClick={(e) => r.open(server, e.currentTarget)}
-        className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-full min-w-0 items-center rounded-md px-1 text-left transition-colors outline-none")}>
+        className={cn(HOVER_GROUND, "group-hover/row:text-foreground hover:text-foreground focus-visible:inset-ring focus-visible:inset-ring-ring focus-visible:ring-2 focus-visible:ring-ring/60 dark:focus-visible:ring-ring/80 tap -mx-1 inline-flex min-h-6 max-w-[calc(100%+0.5rem)] min-w-0 items-center rounded-md px-1 text-left transition-colors outline-none")}>
         <span className="block truncate"><NameWords server={server} underHome={underHome} soleInHome={soleInHome} /></span>
       </button>
       {/* The words give way first, down to nothing, so the name keeps a readable width on a phone. */}
@@ -378,12 +380,14 @@ export const COLUMNS: Column[] = [
   /* Protocol stays visible across all desktop and tablet widths; only narrow phone widths hide it (still filterable via + Filter). */
   { key: "protocol", get label() { return t("server.col.protocol") }, filters: [PROTOCOL], hide: "@max-[31.375rem]/main:hidden", width: "w-27", head: "pr-1",
     render: (s, r) => <>{draw(PROTOCOL, s.protocol, r)}{!namesTransport(s.protocol, s.transport) && <Quiet> · {TRANSPORT_WORDS[s.transport]}</Quiet>}</> },
-  { key: "ping", get label() { return t("server.col.ping") }, width: "w-25 @max-[49rem]/main:w-15", head: "text-right", cell: "text-right tabular-nums",
+  /* Holds a three-digit ping whole at a finger's text size: alone, and with its p95. */
+  { key: "ping", get label() { return t("server.col.ping") }, width: "w-28 @max-[49rem]/main:w-18", head: "text-right", cell: "text-right tabular-nums",
     render: (s, r) => <PingCell server={s} now={r.now} /> },
-  { key: "stability", get label() { return t("server.col.stability") }, get about() { return stabilityHeader() }, width: "w-21", head: "text-right pl-1 @max-[38rem]/main:pr-3", cell: "@max-[38rem]/main:pr-3",
+  { key: "stability", get label() { return t("server.col.stability") }, get short() { return t("server.col.stabilityShort") }, get about() { return stabilityHeader() },
+    width: "w-18 @dock/main:w-25", head: "text-right pl-0 @max-[39rem]/main:pr-3", cell: "@max-[39rem]/main:pr-3",
     /* Its card opens under the row, lined up with the column's right edge, so the row's Ping beside it stays in sight. */
     render: (s, r) => <StabilityCell stability={stabilityOf(s.health, r.now)} side="bottom" align="end" /> },
-  { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[38rem]/main:hidden", width: "w-25", head: "pl-2 @max-[45.5rem]/main:pr-3", cell: "pl-2 @max-[45.5rem]/main:pr-3",
+  { key: "usedBy", get label() { return t("server.col.usedBy") }, hide: "@max-[39rem]/main:hidden", width: "w-25 @max-[45.5rem]/main:w-30", head: "pl-2 @max-[45.5rem]/main:pr-3", cell: "pl-2 @max-[45.5rem]/main:pr-3",
     render: (_, r) => <UsedByCell carries={r.uses} /> },
   { key: "test", get label() { return t("server.col.test") }, hide: "@max-[45.5rem]/main:hidden", width: "w-30", head: "text-right", render: (s) => serverStanding(s) === "usable" && <ServerTest server={s} /> },
   /* A pasted server's Edit, at every width, where a phone hides Test; 40px fits its 28px icon button with room for its focus ring. */
@@ -414,9 +418,10 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
   if (col.compact) return <><span className="sr-only">{col.label}</span>{filtered && <FilterHeader label={col.label} fields={fields ?? []} icon={col.compact.icon} />}</>
   if (filtered) return <FilterHeader label={col.label} fields={fields ?? []} />
   if (col.about) {
+    const { label, short = label } = col
     return (
-      <Fact lines={col.about} label={col.label} side="bottom" align="end" className="inline-flex justify-center align-middle">
-        {col.label}
+      <Fact lines={col.about} label={label} side="bottom" align="end" className="inline-flex justify-center align-middle">
+        {short === label ? label : <><span className="@dock/main:hidden">{short}</span><span className="hidden @dock/main:inline">{label}</span></>}
       </Fact>
     )
   }
