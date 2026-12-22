@@ -434,18 +434,18 @@ function TimedBand({ revert, current, back, onKeep, onRevertNow }: { revert: Slo
   const left = timeLeft(revert.at, useDaemonNow())
   const keepLabel = t("delete.keepCurrent", { exit: current })
   const revertLabel = t("exit.revertTo", { back })
-  /* In the menu a phone gets, Keep and Revert take a line of their own under how long is left, and a line each where they don't fit
-   * side by side. */
+  /* Keep and Revert take a line of their own under how long is left where they don't fit beside it, as in the menu a phone gets, and
+   * a line each where they don't fit side by side. */
   return (
-    <div data-slot="timed-band" className="flex h-11 min-w-0 shrink-0 items-center gap-1.5 border-b px-3 @max-[24rem]/menu:h-auto @max-[24rem]/menu:flex-col @max-[24rem]/menu:items-stretch @max-[24rem]/menu:py-2">
+    <div data-slot="timed-band" className="flex min-h-11 min-w-0 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-b px-3 py-2 @max-[24rem]/menu:flex-col @max-[24rem]/menu:items-stretch">
       <span className="shrink-0 text-xs pointer-coarse:text-sm font-medium whitespace-nowrap tabular-nums" aria-label={t("exit.temporaryAria", { left: left.heard })}>
         {t("exit.temporaryLeft", { left: left.shown })}
       </span>
-      <span className="ml-auto flex min-w-0 items-center gap-1 @max-[24rem]/menu:ml-0 @max-[24rem]/menu:flex-wrap @max-[24rem]/menu:*:flex-auto">
-        <Button type="button" size="sm" variant="outline" className="min-w-0" title={keepLabel} onKeyDown={noRepeat} onClick={onKeep}>
+      <span className="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1 @max-[24rem]/menu:ml-0 @max-[24rem]/menu:*:flex-auto">
+        <Button type="button" size="sm" variant="outline" className="max-w-full min-w-0" title={keepLabel} onKeyDown={noRepeat} onClick={onKeep}>
           <span className="truncate">{keepLabel}</span>
         </Button>
-        <Button type="button" size="sm" variant="secondary" className="min-w-0" title={revertLabel} onKeyDown={noRepeat} onClick={onRevertNow}>
+        <Button type="button" size="sm" variant="secondary" className="max-w-full min-w-0" title={revertLabel} onKeyDown={noRepeat} onClick={onRevertNow}>
           <Undo2Icon aria-hidden /><span className="truncate">{revertLabel}</span>
         </Button>
       </span>
@@ -454,7 +454,7 @@ function TimedBand({ revert, current, back, onKeep, onRevertNow }: { revert: Slo
 }
 
 /** The line under a slot's menu that says how long its next pick holds: Switch for. A hold writes nothing: the pick after it does.
- * `hint` says where a pick for a while goes back to. */
+ * `hint` says where a pick for a while goes back to, beside the holds in as many lines as it takes: it ends in the exit's name. */
 function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string | null; onHold: (hold: Hold) => void }) {
   const label = t("exit.switchFor")
   return (
@@ -464,7 +464,7 @@ function HoldFooter({ hold, hint = null, onHold }: { hold: Hold; hint?: string |
         onValueChange={(value) => { const h = HOLDS.find((x) => String(x) === value); if (h !== undefined) onHold(h) }}>
         {HOLDS.map((h) => <ToggleGroupItem key={h} value={String(h)} className={cn("justify-center text-xs pointer-coarse:h-8 pointer-coarse:text-sm tabular-nums", h !== "always" && "min-w-10")}>{holdName(h)}</ToggleGroupItem>)}
       </ToggleGroup>
-      {hint && <Quiet className="min-w-0 flex-1 truncate @max-[24rem]/menu:basis-full" title={hint}>{hint}</Quiet>}
+      {hint && <Quiet className="min-w-0 flex-1 leading-tight text-balance wrap-anywhere @max-[24rem]/menu:basis-full">{hint}</Quiet>}
     </div>
   )
 }

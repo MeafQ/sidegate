@@ -77,6 +77,34 @@ describe("a picker", () => {
     }
   })
 
+  test("a timed switch between long names keeps Keep and Revert inside the wide menu, and a hold's hint names the way back whole, in Russian on a desktop and a tablet", async () => {
+    const [media, office] = ["Home media and living room", "Office VPN, second floor"]
+    daemon.set({ groups: new Map([["media", picked("media", media, ["l-ams"])], ["office", picked("office", office, ["l-fra"])], ["all-aurora", daemon.group("all-aurora")]]) })
+    daemon.set({ slots: new Map([["eu", slotView("eu", 3, { name: "EU", exit: { kind: "group", group: "media" } })]]) })
+    daemon.changeSlot("eu", { exit: { kind: "group", group: "media" }, revert: { exit: { kind: "group", group: "office" }, at: new Date(Date.now() + 4 * HOUR).toISOString() } })
+    for (const [width, touch] of [[1280, false], [768, true]]) {
+      const { page, close } = await open("", { width, height: 900, touch, locale: "ru-RU" })
+      try {
+        await page.locator("[data-tile=eu] [role=combobox]").click()
+        const menu = opened(page)
+        const band = menu.locator("[data-slot=timed-band]")
+        await band.waitFor()
+        await menu.getByRole("radio", { name: "1ч", exact: true }).click()
+        const hint = menu.getByText(`затем вернётся ${office}`, { exact: true })
+        await hint.waitFor()
+        const whole = (el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1
+        assert.ok(await hint.evaluate(whole), `${width} px: the hint is whole`)
+        const past = await band.evaluate((el) => {
+          const edge = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight)
+          return [...el.querySelectorAll("button")].map((b) => [b.innerText, b.getBoundingClientRect().right <= edge + 0.5, b.querySelector(".truncate").scrollWidth <= b.querySelector(".truncate").clientWidth])
+        })
+        assert.deepEqual(past, [[`Оставить ${media}`, true, true], [`Вернуть ${office}`, true, true]], `${width} px: inside the band, and whole`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("after a Switch for hold is picked, a typed letter goes to the Exit menu's search while the arrows still move along the holds", async () => {
     const { page, close } = await open("")
     try {
