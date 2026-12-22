@@ -350,19 +350,27 @@ func (c *controller) sendWants() {
 		if row.Deleting || !row.Slot.Allocation.IsVPNClient() {
 			continue
 		}
-		want, err := c.wantOf(row)
-		if err != nil {
-			log.Printf("slot %s: client config: %v", id, err)
-			continue
-		}
-		wants = append(wants, want)
+		wants = append(wants, c.wantOf(row))
 	}
 	key := wantsKey(wants)
-	if key == c.wantsKey {
+	if key == c.wantsKey && (c.wanting || !c.leftClient()) {
 		return
 	}
-	c.wantsKey = key
+	c.wantsKey, c.wanting = key, true
 	replace(c.wants, wants)
+}
+
+// leftClient says UniFi holds a VPN Client of a slot whose delete state.db remembers. With no slot left to
+// want one, that is what lets a pass delete it. A client state.db doesn't know of may be a lost state.db's,
+// for a restored one to take back.
+func (c *controller) leftClient() bool {
+	for id := range c.owned {
+		_, live := c.state.slots[id]
+		if _, deleted := c.state.retired[retiredSlot(id)]; deleted && !live {
+			return true
+		}
+	}
+	return false
 }
 
 func wantsKey(wants []unifi.Want) string {
@@ -373,20 +381,16 @@ func wantsKey(wants []unifi.Want) string {
 	return b.String()
 }
 
-func (c *controller) wantOf(row slotRow) (unifi.Want, error) {
+func (c *controller) wantOf(row slotRow) unifi.Want {
 	a := row.Slot.Allocation
-	dns, err := netip.ParseAddr(c.app.bootstrap.ClientDNS)
-	if err != nil {
-		return unifi.Want{}, errors.New("clientDns is not an address")
-	}
 	address := a.Tunnel.Addr().Next().Next()
 	return unifi.Want{
 		Slot: row.Slot.ID, Name: row.Slot.Intent.Name(), Bound: a.NetworkID,
 		Endpoint: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), a.PeerListenPort),
-		Address:  netip.PrefixFrom(address, a.Tunnel.Bits()), DNS: dns,
+		Address:  netip.PrefixFrom(address, a.Tunnel.Bits()), DNS: c.app.bootstrap.ClientDNS,
 		PeerPublicKey: a.Keys.HostPublic, PublicKey: a.Keys.ClientPublic, PrivateKey: c.state.secrets[a.Keys.ClientPrivate],
 		Enable: c.state.enabling[row.Slot.ID],
-	}, nil
+	}
 }
 
 // applyClients commits the _ids a pass found, and whether it found a route to each bound client, before

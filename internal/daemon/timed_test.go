@@ -490,7 +490,7 @@ func TestAReturnDueAtStartLandsBeforeTheFirstView(t *testing.T) {
 	if err := os.WriteFile(ProofPath(dir), []byte(harnessProof), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Open(context.Background(), Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: DefaultBasePath, ClientDNS: "1.1.1.1",
+	app, err := Open(context.Background(), Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: DefaultBasePath, ClientDNS: testClientDNS,
 		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}})
 	if err != nil {
 		t.Fatal(err)
@@ -628,7 +628,7 @@ func TestAReturnDueAtStartShowsWhatItReturnedTo(t *testing.T) {
 	if err := os.WriteFile(ProofPath(dir), []byte(harnessProof), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Open(context.Background(), Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: DefaultBasePath, ClientDNS: "1.1.1.1",
+	app, err := Open(context.Background(), Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: DefaultBasePath, ClientDNS: testClientDNS,
 		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}})
 	if err != nil {
 		t.Fatal(err)

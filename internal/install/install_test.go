@@ -387,8 +387,8 @@ func TestInstallPutsEverythingInPlaceInOrder(t *testing.T) {
 	if b.NginxHookDir != r.hooks || b.ListenGroup == "" || b.NetworkCredentialFile != filepath.Join(r.data, daemon.NetworkKeyName) {
 		t.Errorf("bootstrap: %+v", b)
 	}
-	if b.ClientDNS != "9.9.9.9" {
-		t.Errorf("install lost the owner's setting: %q", b.ClientDNS)
+	if b.ClientDNS.String() != "9.9.9.9" {
+		t.Errorf("install lost the owner's setting: %s", b.ClientDNS)
 	}
 	unit, err := os.ReadFile(filepath.Join(r.units, daemonUnitName))
 	if err != nil {

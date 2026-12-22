@@ -176,7 +176,7 @@ func TestTheOwnerTurnsAClientBackOnAndRecreatesOne(t *testing.T) {
 	if _, err := r.c.accept(ctx, r.c.now(), EnableClient{ID: "eu"}); err != nil {
 		t.Fatal(err)
 	}
-	if want, err := r.c.wantOf(r.c.state.slots["eu"]); err != nil || !want.Enable {
+	if !r.c.wantOf(r.c.state.slots["eu"]).Enable {
 		t.Error("the next pass won't turn the client on")
 	}
 
@@ -214,8 +214,8 @@ func TestATurnOnOutlivesARestartBeforeThePassThatDoesIt(t *testing.T) {
 	r.close()
 
 	again := newRigAt(t, r.dir, r.clock.Add(time.Second))
-	if want, err := again.c.wantOf(again.c.state.slots["eu"]); err != nil || !want.Enable {
-		t.Fatalf("after a restart before any pass, the next pass won't turn the client on: %v", err)
+	if !again.c.wantOf(again.c.state.slots["eu"]).Enable {
+		t.Fatal("after a restart before any pass, the next pass won't turn the client on")
 	}
 	on := true
 	report := clientReport{From: again.c.key.syncer, Report: unifi.Report{Inventory: unifi.Inventory{Owned: []unifi.Owned{{NetworkID: id, Slot: "eu", Enabled: &on}}}}}
@@ -225,8 +225,8 @@ func TestATurnOnOutlivesARestartBeforeThePassThatDoesIt(t *testing.T) {
 	again.close()
 
 	third := newRigAt(t, r.dir, r.clock.Add(2*time.Second))
-	if want, err := third.c.wantOf(third.c.state.slots["eu"]); err != nil || want.Enable {
-		t.Errorf("a pass showed the client on, and a restart still asks to turn it on: %v", err)
+	if third.c.wantOf(third.c.state.slots["eu"]).Enable {
+		t.Error("a pass showed the client on, and a restart still asks to turn it on")
 	}
 }
 

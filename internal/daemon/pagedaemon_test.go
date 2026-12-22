@@ -184,7 +184,7 @@ func (h *pageDaemon) reset() {
 	if h.keyTries == nil {
 		h.keyTries = keyTries()
 	}
-	b := Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: h.base, ClientDNS: "1.1.1.1", NetworkEndpoint: h.keyTries[""], NetworkSite: "default",
+	b := Bootstrap{DataDir: dir, RunDir: dir + "/run", BasePath: h.base, ClientDNS: testClientDNS, NetworkEndpoint: h.keyTries[""], NetworkSite: "default",
 		ProbeTargets: []TargetSpec{{URL: "https://target.example/", Status: 204}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}}
 	if err := os.Mkdir(b.RunDir, 0o700); err != nil {
 		h.t.Fatal(err)

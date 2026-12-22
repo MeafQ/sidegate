@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -18,6 +19,8 @@ import (
 	"sidegate/internal/policy"
 	gateway "sidegate/internal/runtime"
 )
+
+var testClientDNS = netip.MustParseAddr("1.1.1.1")
 
 func vlessServer(t *testing.T, host string) domain.Server {
 	t.Helper()
@@ -85,7 +88,7 @@ func newRigWith(t *testing.T, dir string, now time.Time, targets []probeTarget) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{Queries: &Queries{state: q, metrics: reader}, writer: writer, bootstrap: Bootstrap{DataDir: dir, ClientDNS: "1.1.1.1"}}
+	app := &App{Queries: &Queries{state: q, metrics: reader}, writer: writer, bootstrap: Bootstrap{DataDir: dir, ClientDNS: testClientDNS}}
 	r := &rig{t: t, dir: dir, app: app, clock: now, writer: writer}
 	c := newController(st, state, recovered, app, targets)
 	c.key.syncer = &boundSyncer{}

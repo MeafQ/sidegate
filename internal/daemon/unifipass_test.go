@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	gateway "sidegate/internal/runtime"
 	"sidegate/internal/unifi"
 )
 
@@ -262,6 +263,46 @@ func TestAKeySavedDuringARetryStartsItsOwnCount(t *testing.T) {
 
 // New wants while a silent pass waits for its retry run that retry at once: one pass, which is the
 // second in a row, and the minute after it.
+// With no VPN Client slot left, a start still deletes the client of one deleted before it. It leaves a client
+// state.db doesn't know of, which may be a lost state.db's.
+func TestAStartWithNoVPNClientsDeletesOnlyTheOnesItForgot(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.putSlot("tv", exitIntent(t, "TV", domain.DirectExit()))
+	if _, err := r.take(DeleteSlot{ID: "tv"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.c.applyReport(t.Context(), gateway.Report{Deleted: []domain.SlotID{"tv"}}); err != nil {
+		t.Fatal(err)
+	}
+	r = r.reopened()
+	pass := func(slot domain.SlotID) (sent bool) {
+		t.Helper()
+		inventory := unifi.Inventory{Owned: []unifi.Owned{{NetworkID: "net-1", Slot: slot, Name: "Left"}}}
+		if err := r.c.applyClients(t.Context(), clientReport{Report: unifi.Report{Inventory: inventory}}); err != nil {
+			t.Fatal(err)
+		}
+		r.settle()
+		select {
+		case wants := <-r.c.wants:
+			if len(wants) != 0 {
+				t.Fatalf("wants %v", wants)
+			}
+			return true
+		default:
+			return false
+		}
+	}
+	if pass("office") {
+		t.Fatal("a client state.db doesn't know of is to be deleted")
+	}
+	if !pass("tv") {
+		t.Fatal("a deleted slot's client stays in UniFi")
+	}
+	if pass("tv") {
+		t.Fatal("the same empty list was sent twice")
+	}
+}
+
 func TestWantsDuringARetryRunItOnce(t *testing.T) {
 	s := &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}, fail: timedOut}
 	p := newPassRig(t, s)

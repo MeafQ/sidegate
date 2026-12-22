@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,7 +43,7 @@ type Bootstrap struct {
 	NetworkSite     string `json:"networkSite"`
 	// ClientDNS is the resolver a VPN Client is created with. The app refuses a client
 	// without one, and no traffic of ours asks it anything.
-	ClientDNS       string        `json:"clientDns"`
+	ClientDNS       netip.Addr    `json:"clientDns"`
 	ProbeTargets    []TargetSpec  `json:"probeTargets"`
 	BaselineTargets []TargetSpec  `json:"baselineTargets"`
 	CountryRules    []CountryRule `json:"countryRules"`
@@ -139,7 +140,7 @@ func LoadBootstrap(dataDir string) (Bootstrap, error) {
 	}
 	b.NetworkEndpoint = cmp.Or(b.NetworkEndpoint, DefaultNetworkEndpoint)
 	b.NetworkSite = cmp.Or(b.NetworkSite, "default")
-	b.ClientDNS = cmp.Or(b.ClientDNS, "1.1.1.1")
+	b.ClientDNS = cmp.Or(b.ClientDNS, netip.AddrFrom4([4]byte{1, 1, 1, 1}))
 	if len(b.ProbeTargets) == 0 {
 		b.ProbeTargets = defaultProbeTargets
 	}

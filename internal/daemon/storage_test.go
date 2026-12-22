@@ -303,7 +303,7 @@ func TestAStartOnAReadOnlyDiskServesTheLastCommit(t *testing.T) {
 	}
 	thaw := freeze(t, dir)
 
-	b := Bootstrap{DataDir: dir, RunDir: t.TempDir(), ClientDNS: "1.1.1.1",
+	b := Bootstrap{DataDir: dir, RunDir: t.TempDir(), ClientDNS: testClientDNS,
 		ProbeTargets: []TargetSpec{{URL: "http://target.example/"}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}}
 	app, err := Open(ctx, b)
 	if err != nil {

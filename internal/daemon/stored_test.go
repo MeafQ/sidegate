@@ -144,7 +144,7 @@ func TestACopyAKilledInstallerLeftIsSwept(t *testing.T) {
 	wantNoCopies(t, dir)
 
 	leave()
-	app, err := Open(t.Context(), Bootstrap{DataDir: dir, RunDir: t.TempDir(), ClientDNS: "1.1.1.1",
+	app, err := Open(t.Context(), Bootstrap{DataDir: dir, RunDir: t.TempDir(), ClientDNS: testClientDNS,
 		ProbeTargets: []TargetSpec{{URL: "http://target.example/"}}, BaselineTargets: []TargetSpec{{URL: "http://target.example/", Status: 204}}})
 	if err != nil {
 		t.Fatal(err)

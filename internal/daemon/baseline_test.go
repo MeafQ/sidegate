@@ -68,6 +68,23 @@ func TestABaselineTakesOnlyItsTargetsAnswer(t *testing.T) {
 	}
 }
 
+func TestClientDNSMustBeAnAddress(t *testing.T) {
+	for body, want := range map[string]string{`{}`: "1.1.1.1", `{"clientDns":""}`: "1.1.1.1", `{"clientDns":"9.9.9.9"}`: "9.9.9.9", `{"clientDns":"dns.example"}`: ""} {
+		dir := t.TempDir()
+		if err := os.WriteFile(BootstrapPath(dir), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b, err := LoadBootstrap(dir)
+		if want == "" {
+			if err == nil || !strings.Contains(err.Error(), "dns.example") {
+				t.Errorf("%s loaded: %v", body, err)
+			}
+		} else if err != nil || b.ClientDNS.String() != want {
+			t.Errorf("%s: %s, %v", body, b.ClientDNS, err)
+		}
+	}
+}
+
 // A baseline target names the answer it gives; one that names none can't tell a portal from the WAN.
 func TestABaselineTargetMustNameItsStatus(t *testing.T) {
 	dir := t.TempDir()

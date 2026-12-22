@@ -173,11 +173,7 @@ func writesNothingToUniFi(t *testing.T, exit domain.Exit) {
 	pass := func() unifi.Report {
 		t.Helper()
 		row := r.c.state.slots["eu"]
-		want, err := r.c.wantOf(row)
-		if err != nil {
-			t.Fatal(err)
-		}
-		report, err := client.Reconcile(context.Background(), []unifi.Want{want})
+		report, err := client.Reconcile(context.Background(), []unifi.Want{r.c.wantOf(row)})
 		if err != nil {
 			t.Fatal(err)
 		}

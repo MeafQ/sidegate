@@ -625,6 +625,7 @@ type controller struct {
 	clientPass     atomic.Pointer[clientPass]
 	clientRoutes   map[domain.NetworkID][]unifi.Route
 	wantsKey       string
+	wanting        bool // The UniFi actor has had a list, so its passes write and not only read.
 	clientsKnown   bool // A pass has read UniFi, so foreign and owned mean something.
 	foreign        []unifi.ForeignClient
 	takenNames     map[string]struct{} // By nameKey, every UniFi network that isn't ours, as of the last pass that read UniFi.
