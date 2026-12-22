@@ -413,7 +413,7 @@ func wantsKey(wants []unifi.Want) string {
 
 func (c *controller) wantOf(row slotRow) unifi.Want {
 	a := row.Slot.Allocation
-	address := a.Tunnel.Addr().Next().Next()
+	address := a.ClientAddr()
 	return unifi.Want{
 		Slot: row.Slot.ID, Name: row.Slot.Intent.Name(), Bound: a.NetworkID,
 		Endpoint: netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), a.PeerListenPort),

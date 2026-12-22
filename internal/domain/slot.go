@@ -29,6 +29,9 @@ type Allocation struct {
 	Ingress  Ingress
 }
 
+// ClientAddr is the address UniFi's VPN Client holds in Tunnel. Our own link holds the one before it.
+func (a Allocation) ClientAddr() netip.Addr { return a.Tunnel.Addr().Next().Next() }
+
 // The host slot's fixed allocation. Its ordinal is past MaxSlots, so Allocate never hands it to a VPN
 // Client, and its TPROXY port follows the clients' 12340+ordinal.
 const (

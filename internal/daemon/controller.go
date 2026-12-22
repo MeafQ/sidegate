@@ -2003,7 +2003,7 @@ func (c *controller) publish(now time.Time) {
 		}
 		a := row.Slot.Allocation
 		clients[id] = ClientConfig{PrivateKey: c.state.secrets[a.Keys.ClientPrivate], HostPublicKey: a.Keys.HostPublic,
-			Address: a.Tunnel.Addr().Next().Next().String(), Endpoint: fmt.Sprintf("127.0.0.1:%d", a.PeerListenPort)}
+			Address: a.ClientAddr().String(), Endpoint: fmt.Sprintf("127.0.0.1:%d", a.PeerListenPort)}
 	}
 	view.Slots = c.slotViews(now, c.world)
 	c.app.dnsProbes.track(view.Slots)

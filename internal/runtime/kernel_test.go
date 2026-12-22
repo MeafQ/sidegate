@@ -181,11 +181,13 @@ func TestEachSlotsTunnelLeavesOnlyByAClientOrLoopback(t *testing.T) {
 	}
 }
 
-// Only the client UniFi holds for a slot refuses, by the address in the slot's /30: the owner's own clients
-// share the name, and UniFi may number a slot's client anything.
+// Only the client UniFi holds for a slot refuses, by its own address: the owner's own clients share the
+// name and may hold another of the slot's /30, and UniFi may number a slot's client anything.
 func TestAVPNClientRefusesWhatTheCoreWontCarry(t *testing.T) {
 	addrs := map[string][]netip.Prefix{
 		"wgclt1": {netip.MustParsePrefix("10.99.0.2/32")},
+		"wgclt2": {netip.MustParsePrefix("10.70.1.1/32")},
+		"wgclt3": {netip.MustParsePrefix("10.70.1.3/32")},
 		"wgclt7": {netip.MustParsePrefix("10.70.1.2/30")},
 		"pxa1":   {netip.MustParsePrefix("10.70.1.1/30")},
 		"br0":    {netip.MustParsePrefix("192.168.1.1/24")},

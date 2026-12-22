@@ -140,7 +140,7 @@ func (w *Worker) closeSlotFlows(ctx context.Context, slot domain.SlotID, clientI
 	if clientIP.IsValid() {
 		// The peer uses the second host of the allocated /30. The
 		// tunnel can differ from the ordinal when networks overlap.
-		peer := a.Tunnel.Addr().Next().Next()
+		peer := a.ClientAddr()
 		if !peer.Is4() || !a.Tunnel.Contains(peer) {
 			return report, errors.New("invalid tunnel peer")
 		}

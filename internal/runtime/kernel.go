@@ -525,7 +525,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 				"-A sidegate-output -s " + tunnel + " -o wgclt+ -j RETURN",
 				"-A sidegate-output -s " + tunnel + " ! -o lo -j DROP",
 			}
-			for _, client := range clientLinks(want.addrs, a.Tunnel) {
+			for _, client := range clientLinks(want.addrs, a.ClientAddr()) {
 				spec.chains[filterForward] = append(spec.chains[filterForward], refuseUncarried(client)...)
 			}
 		}
@@ -538,12 +538,12 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	return spec
 }
 
-// clientLinks is UniFi's own link for the VPN Client in tunnel, by the address it holds: UniFi numbers
-// wgclt links itself, and the owner's own clients have them too.
-func clientLinks(addrs map[string][]netip.Prefix, tunnel netip.Prefix) []string {
+// clientLinks is UniFi's own link for the VPN Client that holds client: UniFi numbers wgclt links itself,
+// and the owner's own clients have them too.
+func clientLinks(addrs map[string][]netip.Prefix, client netip.Addr) []string {
 	var links []string
 	for name, held := range addrs {
-		if strings.HasPrefix(name, "wgclt") && slices.ContainsFunc(held, func(p netip.Prefix) bool { return tunnel.Masked().Contains(p.Addr()) }) {
+		if strings.HasPrefix(name, "wgclt") && slices.ContainsFunc(held, func(p netip.Prefix) bool { return p.Addr() == client }) {
 			links = append(links, name)
 		}
 	}
