@@ -226,8 +226,9 @@ func migrateSmartDNS(context.Context, *sql.Tx) error { return nil }
 func migrateSharedNetworks(context.Context, *sql.Tx) error { return nil }
 
 // Schema 28 has no rule entry in 198.18.0.0/15, which Network answers now come from and v0.4.0 took as
-// public. An entry wider than that keeps the rest of it. A rule left with nothing to match goes, and its
-// service in every slot on the route ends. Nor has it the plan generations 27 reserved a block at a time.
+// public. An entry wider than that keeps the rest of it, in a ruleset of its own where the rule has no room
+// for that many entries. A rule left with nothing to match goes, and its service in every slot on the route
+// ends. Nor has it the plan generations 27 reserved a block at a time.
 func migrateReserved(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key='runtime_generation'`); err != nil {
 		return err
@@ -252,9 +253,21 @@ func migrateReserved(ctx context.Context, tx *sql.Tx) error {
 		if err := json.Unmarshal(row.body, &w); err != nil {
 			return fmt.Errorf("route %s: %w", row.id, err)
 		}
-		gone, changed := w.dropReserved()
+		gone, moved, changed := w.dropReserved()
 		if !changed {
 			continue
+		}
+		for i, parts := range moved {
+			rule := &w.Rules[i]
+			if len(rule.Refs) == domain.MaxRefs {
+				return fmt.Errorf("route %s: rule %s has no room for the %d ranges that take the place of one holding %s, nor for a ruleset of them; take a ruleset out of it before the update",
+					row.id, rule.ID, len(parts), domain.SmartDNSRange)
+			}
+			id, err := keepRanges(ctx, tx, parts, now)
+			if err != nil {
+				return err
+			}
+			rule.Refs = append(rule.Refs, sliceRefWire{Source: id})
 		}
 		body, err := json.Marshal(w)
 		if err != nil {
@@ -295,33 +308,41 @@ func migrateSkipped(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// dropReserved leaves each rule the entries this build admits, and says which rules had no other and
-// whether any entry changed.
-func (w *routeWire) dropReserved() (gone []domain.RuleID, changed bool) {
+// dropReserved leaves each rule the entries this build admits. It says which rules had no other, whether any
+// entry changed, and by its place what a rule left has no room for.
+func (w *routeWire) dropReserved() (gone []domain.RuleID, moved map[int][]string, changed bool) {
 	rules := w.Rules[:0]
+	moved = map[int][]string{}
 	for _, rule := range w.Rules {
 		if slices.ContainsFunc(rule.Inline, func(e string) bool { return !rulelist.Canonical(e) }) {
-			rule.Inline, changed = publicEntries(rule.Inline), true
-			if len(rule.Inline)+len(rule.Refs) == 0 {
+			var parts []string
+			rule.Inline, parts = publicEntries(rule.Inline)
+			changed = true
+			if len(rule.Inline)+len(parts)+len(rule.Refs) == 0 {
 				gone = append(gone, rule.ID)
 				continue
+			}
+			if len(parts) > 0 {
+				moved[len(rules)] = parts
 			}
 		}
 		rules = append(rules, rule)
 	}
 	w.Rules = rules
-	return gone, changed
+	return gone, moved, changed
 }
 
-// publicEntries is what this build admits of a rule's entries, each once. Entries whose parts would take
-// the rule past its room go whole.
-func publicEntries(inline []string) []string {
+// publicEntries is what this build admits of a rule's entries, each once. The parts of wider ones are moved
+// where they would take the rule past its room.
+func publicEntries(inline []string) (entries, moved []string) {
 	var whole, split []string
 	bytes := 0
 	for _, e := range inline {
 		for _, part := range rulelist.Public(e) {
 			if part == e {
 				whole = append(whole, e)
+			} else if !slices.Contains(moved, part) && !slices.Contains(inline, part) {
+				moved = append(moved, part)
 			}
 			if !slices.Contains(split, part) {
 				split, bytes = append(split, part), bytes+len(part)+1
@@ -329,9 +350,38 @@ func publicEntries(inline []string) []string {
 		}
 	}
 	if len(split) > domain.MaxInline || bytes > domain.MaxInlineBytes {
-		return whole
+		return whole, moved
 	}
-	return split
+	return split, nil
+}
+
+// keepRanges makes ranges a pasted ruleset, named for what they are, as schema 27 stores one.
+func keepRanges(ctx context.Context, tx *sql.Tx, ranges []string, now int64) (domain.MatchSourceID, error) {
+	text := strings.Join(ranges, "\n")
+	set, err := rulelist.Parse(text, true)
+	if err != nil {
+		return "", err
+	}
+	base := "Around " + domain.SmartDNSRange
+	name := base
+	for n := 2; ; n++ {
+		var taken int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM match_sources WHERE name_key=?`, nameKey(name)).Scan(&taken); err != nil {
+			return "", err
+		}
+		if taken == 0 {
+			break
+		}
+		name = fmt.Sprintf("%s %d", base, n)
+	}
+	id := newListID()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO match_sources(id, revision, name, name_key, kind, manual_text) VALUES(?,1,?,?,'manual',?)`,
+		string(id), name, nameKey(name), text); err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO match_slices(source_id, slice, digest, domains, ips, skipped, updated_at, failure) VALUES(?,'',?,?,?,0,?,'')`,
+		string(id), set.Digest, lines(set.Domains), lines(set.IPs), now)
+	return id, err
 }
 
 // Schema 26 stores the bridge selection. Gateway addresses now come from discovery.

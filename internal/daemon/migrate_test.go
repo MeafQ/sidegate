@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/rulelist"
 )
 
 // The state.db dumps in testdata, each with the schema it is at.
@@ -498,20 +499,93 @@ func TestStoreMigratesV040(t *testing.T) {
 	reopened(t, dir)
 }
 
-// A split entry never repeats one the rule already had, nor takes the rule past its room: there, the
-// entry goes whole.
+// A split entry never repeats one the rule already had, nor takes the rule past its room: there, its parts
+// move out and the entries that stayed whole keep their place.
 func TestMigratedEntriesFitTheirRule(t *testing.T) {
-	if got, want := publicEntries([]string{"198.128.0.0/9", "198.16.0.0/14", "198.0.0.0/8"}), []string{"198.128.0.0/9", "198.16.0.0/15", "198.0.0.0/12",
-		"198.20.0.0/14", "198.24.0.0/13", "198.32.0.0/11", "198.64.0.0/10"}; !slices.Equal(got, want) {
-		t.Errorf("entries %v, want %v", got, want)
+	parts := []string{"198.0.0.0/12", "198.16.0.0/15", "198.20.0.0/14", "198.24.0.0/13", "198.32.0.0/11", "198.64.0.0/10", "198.128.0.0/9"}
+	entries, moved := publicEntries([]string{"198.128.0.0/9", "198.16.0.0/14", "198.0.0.0/8"})
+	if want := []string{"198.128.0.0/9", "198.16.0.0/15", "198.0.0.0/12", "198.20.0.0/14", "198.24.0.0/13", "198.32.0.0/11", "198.64.0.0/10"}; !slices.Equal(entries, want) || moved != nil {
+		t.Errorf("entries %v and %v, want %v", entries, moved, want)
 	}
-	full := []string{"198.0.0.0/8"}
+	var names, long []string
 	for i := range domain.MaxInline - 1 {
-		full = append(full, fmt.Sprintf("domain:n%d.example", i))
+		names = append(names, fmt.Sprintf("domain:n%d.example", i))
 	}
-	if got := publicEntries(full); !slices.Equal(got, full[1:]) {
-		t.Errorf("a full rule kept %v", got)
+	label := strings.Repeat("n", 62) + "."
+	for i := range 16 { // 4,092 bytes with the range, which leave no room for its parts.
+		long = append(long, fmt.Sprintf("domain:%s%s%x.example", strings.Repeat(label, 3), label[:49], i))
 	}
+	for name, stays := range map[string][]string{"entries": names, "bytes": long} {
+		entries, moved := publicEntries(append([]string{"198.0.0.0/8"}, stays...))
+		if !slices.Equal(entries, stays) || !slices.Equal(moved, parts) {
+			t.Errorf("a rule full of %s kept %d and moved %v", name, len(entries), moved)
+		}
+	}
+	if entries, moved := publicEntries(append([]string{"198.0.0.0/8", "198.128.0.0/9"}, names[1:]...)); len(entries) != domain.MaxInline-1 || !slices.Equal(moved, parts[:6]) {
+		t.Errorf("a rule that has one of the parts kept %d entries and moved %v", len(entries), moved)
+	}
+}
+
+// fullRoute is a v0.4.0 route whose one rule is full and holds a range wider than the one v0.5 reserves.
+func fullRoute(t *testing.T, name string, refs int) []byte {
+	t.Helper()
+	w := routeWire{Name: name, Default: exitWire{Direct: true}, Rules: []routeRuleWire{{ID: "r-block", Inline: []string{"198.0.0.0/8"}, Exit: exitWire{Block: true}}}}
+	for i := range domain.MaxInline - 1 {
+		w.Rules[0].Inline = append(w.Rules[0].Inline, fmt.Sprintf("domain:n%d.example", i))
+	}
+	for i := range refs {
+		w.Rules[0].Refs = append(w.Rules[0].Refs, sliceRefWire{Source: "streaming", Slice: fmt.Sprint(i)})
+	}
+	body, err := json.Marshal(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
+// A rule that blocks a range wider than the one v0.5 reserves, and has no room for its parts, goes on
+// blocking every public address it did: the parts are a ruleset it refers to, one of its own for each rule.
+func TestAFullRuleKeepsEveryPublicRangeItHeld(t *testing.T) {
+	dir := fixtureState(t, "state-v0.4.0.sql", 24)
+	db, err := openState(StatePath(dir), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"block a", "block b"} {
+		mustExec(t, db, `INSERT INTO routes VALUES(?,1,?,?)`, "sr-"+name[6:], name, fullRoute(t, name, 0))
+	}
+	db.Close()
+	r := newRigAt(t, dir, t0.Add(10*time.Minute))
+	want := rulelist.Entries(slices.Concat(fullRules(t, r, "sr-a").Inline, rulelist.Public("198.0.0.0/8")))
+	names := map[string]bool{}
+	for _, id := range []domain.RouteID{"sr-a", "sr-b"} {
+		rule := fullRules(t, r, id)
+		if len(rule.Inline) != domain.MaxInline-1 || len(rule.Refs) != 1 {
+			t.Fatalf("%s holds %d entries of its own and refers to %v", id, len(rule.Inline), rule.Refs)
+		}
+		if got := r.c.matches(rule); got.Digest != want.Digest {
+			t.Errorf("%s matches %v, want %v", id, got.IPs, want.IPs)
+		}
+		list := r.c.state.lists[rule.Refs[0].Source]
+		if text, manual := list.Text(); !manual || text != strings.Join(rulelist.Public("198.0.0.0/8"), "\n") || !r.c.state.slices[rule.Refs[0]].Loaded() {
+			t.Errorf("%s's ruleset: %+v", id, list)
+		}
+		names[list.Name] = true
+	}
+	if !maps.Equal(names, map[string]bool{"Around 198.18.0.0/15": true, "Around 198.18.0.0/15 2": true}) {
+		t.Errorf("the rulesets are named %v", names)
+	}
+	r.close()
+	reopened(t, dir)
+}
+
+func fullRules(t *testing.T, r *rig, id domain.RouteID) domain.RouteRule {
+	t.Helper()
+	route, ok := r.c.world.routes[id]
+	if !ok || len(route.Rules) != 1 {
+		t.Fatalf("route %s after the migration: %+v", id, route)
+	}
+	return route.Rules[0]
 }
 
 // Every fixture's file decodes on its own: each step of the chain is one migration, and the chain ends at
@@ -562,6 +636,8 @@ func TestAFailedMigrationLeavesTheFileUnchanged(t *testing.T) {
 			{"allocation", `UPDATE slots SET allocation=CAST('{"ordinal":3,"tunnel":"not a tunnel"}' AS BLOB) WHERE id='mx'`, "slot mx allocation", 23},
 			{"settings", `UPDATE settings SET body=CAST('{"remote":' AS BLOB)`, "to 24: settings", 24},
 			{"route", `UPDATE routes SET body=CAST('{"rules":' AS BLOB) WHERE id='sr-tv'`, "to 28: route sr-tv", 28},
+			// Its rule has room for neither the parts of its range nor a ruleset of them, and loses none.
+			{"full rule", fmt.Sprintf(`INSERT INTO routes VALUES('sr-full',1,'full',X'%x')`, fullRoute(t, "full", domain.MaxRefs)), "to 28: route sr-full: rule r-block has no room", 28},
 		} {
 			if f.schema >= c.before {
 				continue
