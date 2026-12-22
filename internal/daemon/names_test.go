@@ -2,7 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"sidegate/internal/domain"
@@ -94,4 +97,39 @@ func TestASlotKeepsANameTakenSince(t *testing.T) {
 	r.putSlot("us", exitIntent(t, "US", domain.BlockExit()))
 	_, err = r.c.accept(ctx, r.c.now(), EditSlot{ID: "us", Expected: 1, Edit: RenameSlot("eU")})
 	r.wantRefused(err, KindValidation, RefusedNameTaken)
+}
+
+// A name is checked when it is given. One stored before Go checked its length stays, whatever else of
+// its slot is edited, until it is renamed.
+func TestAConnectionsNameIsCheckedWhenItIsGiven(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	quoted := func(name string) string { b, _ := json.Marshal(name); return string(b) }
+	made := func(id domain.SlotID, name string) pageAnswer {
+		return r.putSlotBody(id, "make "+name, creates, `{"ingress":{"kind":"vpnClient"},"exit":{"kind":"direct"},"name":`+quoted(name)+`}`)
+	}
+	renamed := func(name string) pageAnswer {
+		return r.putSlotBody("eu", "rename "+name, at(r.c.state.slots["eu"].Slot.Version), `{"kind":"rename","name":`+quoted(name)+`}`)
+	}
+	long := strings.Repeat("я", domain.MaxNameLength)
+	if v := slotAnswered(t, made("eu", "  "+long+"\n")); v.Name != long {
+		t.Fatalf("made as %q", v.Name)
+	}
+	for name, reason := range map[string]Reason{long + "я": RefusedNameTooLong, "TV\x00": RefusedBadName, "Living\troom": RefusedBadName, " \t": RefusedNoName} {
+		wantReason(t, fmt.Sprintf("a slot made as %q", name), answer2(made("new", name)), http.StatusUnprocessableEntity, reason)
+		wantReason(t, fmt.Sprintf("a slot renamed %q", name), answer2(renamed(name)), http.StatusUnprocessableEntity, reason)
+	}
+	if v := slotAnswered(t, renamed(" Europe ")); v.Name != "Europe" {
+		t.Errorf("renamed %q", v.Name)
+	}
+
+	old := strings.Repeat("Old\t", 20) + "name"
+	r.mustEdit("eu", RenameSlot(old))
+	r = r.reopened()
+	direct := r.putSlotBody("eu", "block", at(r.c.state.slots["eu"].Slot.Version), `{"kind":"setExit","exit":{"kind":"block"},"duration":"always"}`)
+	if v := slotAnswered(t, direct); v.Name != old || v.Exit.Kind != "block" {
+		t.Errorf("an old name's slot is %+v after its Exit changed", v)
+	}
+	if v := slotAnswered(t, renamed("Europe")); v.Name != "Europe" {
+		t.Errorf("an old name's slot renamed %q", v.Name)
+	}
 }

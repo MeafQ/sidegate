@@ -130,11 +130,7 @@ func (e SlotEdit) next(current domain.SlotIntent, now time.Time) (domain.SlotInt
 	default:
 		return domain.SlotIntent{}, refuse(KindValidation, RefusedMalformed, "That edit isn't one a slot takes.")
 	}
-	intent, err := domain.NewIntent(name, exit, back)
-	if errors.Is(err, domain.ErrNoName) {
-		return intent, refuse(KindValidation, RefusedNoName, sentence(err))
-	}
-	return intent, err
+	return domain.NewIntent(name, exit, back)
 }
 
 const holdRefusal = "A timed switch holds for 1, 4 or 24 hours."

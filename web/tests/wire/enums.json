@@ -60,6 +60,7 @@
     "alreadyListed",
     "badDestination",
     "badId",
+    "badName",
     "badPattern",
     "badQuery",
     "badRefresh",

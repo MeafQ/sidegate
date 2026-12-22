@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
 type RouteID string
 type RouteRevision uint64
 
-// MaxNameLength is the most characters a route or ruleset name takes. MaxRules is the most rules one
+// MaxNameLength is the most characters a connection, route or ruleset name takes. MaxRules is the most rules one
 // route takes. A rule matches at most MaxInline entries of its own, in MaxInlineBytes, and at most
 // MaxRefs slices of lists.
 const (
@@ -23,8 +24,10 @@ const (
 )
 
 var (
-	// ErrNameTooLong refuses a route or ruleset name past MaxNameLength characters.
+	// ErrNoName, ErrNameTooLong and ErrNameControl refuse a name, as CheckName says.
+	ErrNoName      = errors.New("a name can't be blank")
 	ErrNameTooLong = fmt.Errorf("a name is at most %d characters", MaxNameLength)
+	ErrNameControl = errors.New("a name can't hold a control character")
 	// ErrNestedRoute refuses a route whose rule or default Exit points at another route.
 	ErrNestedRoute   = errors.New("a route can't point at another route")
 	ErrTooManyRules  = fmt.Errorf("a route takes at most %d rules", MaxRules)
@@ -34,6 +37,22 @@ var (
 	ErrTooManyRefs   = fmt.Errorf("a rule matches at most %d lists", MaxRefs)
 	ErrRepeatedRef   = errors.New("a route matches each list once")
 )
+
+// CheckName returns the name an owner gives a connection, a route or a ruleset as it is kept, without
+// the blanks around it. It is for new names: a stored connection's may be longer, since earlier
+// releases took any.
+func CheckName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch {
+	case name == "":
+		return "", ErrNoName
+	case utf8.RuneCountInString(name) > MaxNameLength:
+		return "", ErrNameTooLong
+	case strings.ContainsFunc(name, unicode.IsControl):
+		return "", ErrNameControl
+	}
+	return name, nil
+}
 
 // SliceRef names one slice of a list: the whole of a pasted list or a single feed (Slice ""), a tag of a
 // .dat bundle, or one cell of a routing profile ("proxy:domains").

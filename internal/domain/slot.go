@@ -294,9 +294,6 @@ func ParseOwner(key string) (Owner, error) {
 	return Owner{}, errors.New("an owner is group/<id>, source/<id>, builtin/all, slot/<id> or rule/<slot>/<rule>")
 }
 
-// ErrNoName refuses a slot named only by blanks.
-var ErrNoName = errors.New("a slot needs a name")
-
 // RuleID is unique in its slot alone.
 type RuleID string
 

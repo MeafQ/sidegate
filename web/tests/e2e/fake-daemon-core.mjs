@@ -992,6 +992,15 @@ function readServerCursor(cursor) {
   }
 }
 
+/** As Go's admitName: what refuses a connection's, a route's or a list's new name, or null. */
+const nameRefusal = (name) => {
+  const kept = name.trim()
+  const refused = (reason, message) => ({ status: 422, kind: "validation", reason, message })
+  if (kept === "") return refused("nameMissing", "A name can't be blank.")
+  if ([...kept].length > LIMITS.maxNameLength) return refused("nameTooLong", `A name is at most ${LIMITS.maxNameLength} characters.`)
+  return /\p{Cc}/u.test(kept) ? refused("badName", "A name can't hold a control character.") : null
+}
+
 /** Pure in-memory fake daemon core. Serves both the Node HTTP test server and the browser static demo. */
 export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, recordLog = true } = {}) {
   let s
@@ -2221,7 +2230,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (change.refusal) return fail(change.refusal)
       const problem = precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
-      if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
+      const misnamed = nameRefusal(input.name ?? "")
+      if (misnamed) return fail(misnamed)
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
       const unsupported = refuseUnsupported(change.ingress.kind)
@@ -2229,7 +2239,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (change.ingress.kind === "vpnClient" && s.unifiTrouble === "noKey") return fail(NO_KEY)
       const listener = change.ingress.kind !== "vpnClient" ? prepareLan(id, undefined, change) : { ingress: change.ingress, password: null }
       if (listener.refusal) return fail(listener.refusal)
-      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: stored(input.name), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
+      const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: input.name.trim(), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
       keepPassword(id, listener.password)
       s.slots.set(id, next)
       refreshUsedBy()
@@ -2246,7 +2256,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (unread) return fail(unread)
       const { edit, refusal } = decodeSlotEdit(value, body)
       if (refusal) return fail(refusal)
-      if (edit.kind === "rename" && !edit.name.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A slot needs a name." })
+      const misnamed = edit.kind === "rename" ? nameRefusal(edit.name) : null
+      if (misnamed) return fail(misnamed)
       if (edit.kind === "setExit" && badExit(edit.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
       const change = edit.kind === "setIngress" ? ingressChange(decodeIngress(edit.ingress).ingress, true) : null
@@ -2281,7 +2292,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const base = existing.revert?.exit ?? existing.exit
       let { name, exit, revert } = existing
       switch (edit.kind) {
-        case "rename": name = stored(edit.name); break
+        case "rename": name = edit.name.trim(); break
         case "keep": revert = null; break
         case "revertNow": exit = base; revert = null; break
         case "setExit":
@@ -2356,8 +2367,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const problem = precondition(req, existing, "routeGone")
       if (problem) return fail(problem)
       if (!existing && !/^[a-zA-Z0-9_-]{1,32}$/.test(id)) return invalid("badId", "A route ID is 1 to 32 letters, digits, dashes and underscores.")
-      if (!input.name.trim()) return invalid("nameMissing", "A route needs a name.")
-      if ([...input.name.trim()].length > LIMITS.maxNameLength) return invalid("nameTooLong", `A name is at most ${LIMITS.maxNameLength} characters.`)
+      const misnamed = nameRefusal(input.name)
+      if (misnamed) return fail(misnamed)
       if ((!existing || nameKey(existing.name) !== nameKey(input.name)) && [...s.routes.values()].some((r) => r.id !== id && nameKey(r.name) === nameKey(input.name))) return invalid("nameTaken", "That name is already in use.")
       if (!existing && rules.length === 0) return invalid("ruleMissing", "A new route needs at least one rule.")
       if (rules.length > MAX_RULES) return invalid("tooManyRules", `A route takes at most ${MAX_RULES} rules.`)
@@ -2728,8 +2739,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (unread) return fail(unread)
       const input = goDecode(LIST, value)
       if (!input) return fail(UNFORMED)
-      if (!input.name.trim()) return invalid("nameMissing", "A list needs a name.")
-      if ([...input.name.trim()].length > LIMITS.maxNameLength) return invalid("nameTooLong", `A name is at most ${LIMITS.maxNameLength} characters.`)
+      const misnamed = nameRefusal(input.name)
+      if (misnamed) return fail(misnamed)
       const id = given ?? `list${++s.cursor}`
       const existing = s.lists.get(id)
       const matches = existing !== undefined && req.headers["if-match"] === `"${existing.revision}"`

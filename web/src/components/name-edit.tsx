@@ -24,7 +24,7 @@ import type { Refusal } from "@/lib/write"
 import { cn } from "@/lib/utils"
 
 /** The reasons the daemon refuses a name for, which its field draws. */
-export const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing", "nameTooLong"])
+export const NAME_REFUSALS: ReadonlySet<string> = new Set(["nameTaken", "nameMissing", "nameTooLong", "badName"])
 
 /** Opens the field from outside it, as a taken name's Rename does. */
 export type NameEditHandle = { readonly open: () => void }

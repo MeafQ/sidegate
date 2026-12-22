@@ -150,10 +150,11 @@ func (h *HoldDTO) UnmarshalJSON(data []byte) error {
 func (dto SlotEditDTO) admit() (SlotEdit, *Answer) {
 	switch {
 	case dto.Kind == "rename" && dto.Name != nil && dto.Exit == nil && dto.Duration == nil:
-		if strings.TrimSpace(*dto.Name) == "" {
-			return SlotEdit{}, admission(domain.ErrNoName)
+		name, err := admitName(*dto.Name)
+		if err != nil {
+			return SlotEdit{}, admission(err)
 		}
-		return RenameSlot(*dto.Name), nil
+		return RenameSlot(name), nil
 	case dto.Kind == "setExit" && dto.Name == nil && dto.Exit != nil && dto.Duration != nil:
 		exit, err := dto.Exit.admit()
 		if err != nil {
@@ -184,7 +185,11 @@ func (dto SlotInputDTO) admit() (domain.SlotIntent, error) {
 	if err != nil {
 		return domain.SlotIntent{}, err
 	}
-	return domain.NewIntent(dto.Name, exit, nil)
+	name, err := admitName(dto.Name)
+	if err != nil {
+		return domain.SlotIntent{}, err
+	}
+	return domain.NewIntent(name, exit, nil)
 }
 
 // routeState is the one place a route's status word and down reason are computed. A route on a server,

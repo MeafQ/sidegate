@@ -139,7 +139,7 @@ const BLANK_ADD: AddDraft = { name: null, text: "", refresh: { seconds: DEFAULT_
 
 /** The field each of the daemon's refusals of an add is about. */
 const ADD_FIELDS: Partial<Record<keyof typeof REFUSAL_WORDS, keyof AddDraft>> = {
-  nameMissing: "name", nameTooLong: "name", nameTaken: "name", badRefresh: "refresh",
+  nameMissing: "name", nameTooLong: "name", badName: "name", nameTaken: "name", badRefresh: "refresh",
   textMissing: "text", urlMissing: "text", notHttps: "text", badRuleEntry: "text", noUsableEntries: "text", tooManyEntries: "text", tooLarge: "text", unsupportedFormat: "text", fetchFailed: "text",
   budgetExceeded: "text", deeplinkNotSupported: "text", duplicateUrl: "text", formatChanged: "text", missingTag: "text",
 }

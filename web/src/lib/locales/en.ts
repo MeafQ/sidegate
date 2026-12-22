@@ -199,6 +199,7 @@ export const en = {
   "refusal.storageFault": "Gateway storage not writable",
   "refusal.probeUnfinished": "Test unfinished",
   "refusal.badId": "Bad ID",
+  "refusal.badName": "Invalid character",
   "refusal.badUserAgent": "Bad User-Agent",
   "refusal.badRefresh": "Invalid refresh interval",
   "refusal.notHttps": "Must start with https://",

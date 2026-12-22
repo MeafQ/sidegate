@@ -8,9 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
@@ -89,12 +87,11 @@ func (cmd PutRoute) perform(c *controller, s *stage) error {
 			return err
 		}
 	}
-	if trimmed := strings.TrimSpace(cmd.Name); trimmed == "" {
-		return refuse(KindValidation, RefusedNoName, "A route needs a name.")
-	} else if utf8.RuneCountInString(trimmed) > domain.MaxNameLength {
-		return refuse(KindValidation, RefusedNameTooLong, fmt.Sprintf("A name is at most %d characters.", domain.MaxNameLength))
+	name, err := admitName(cmd.Name)
+	if err != nil {
+		return err
 	}
-	if name := nameKey(cmd.Name); (!exists || nameKey(current.Name) != name) && c.routeNameTaken(cmd.ID, name) {
+	if key := nameKey(name); (!exists || nameKey(current.Name) != key) && c.routeNameTaken(cmd.ID, key) {
 		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
 	}
 	if !exists && len(cmd.Rules) == 0 {
@@ -104,7 +101,7 @@ func (cmd PutRoute) perform(c *controller, s *stage) error {
 	if !exists {
 		rev = domain.RouteRevision(c.state.retired[retiredRoute(cmd.ID)]) + 1
 	}
-	route, err := domain.NewRoute(cmd.ID, rev, cmd.Name, cmd.Default, cmd.Rules)
+	route, err := domain.NewRoute(cmd.ID, rev, name, cmd.Default, cmd.Rules)
 	if err != nil {
 		return routeRefused(err)
 	}
@@ -209,10 +206,6 @@ func routeRefused(err error) error {
 		return refusal(RefusedRuleEmpty)
 	case errors.Is(err, domain.ErrTooManyInline), errors.Is(err, domain.ErrTooManyRefs):
 		return refusal(RefusedTooManyEntries)
-	case errors.Is(err, domain.ErrNoName):
-		return refusal(RefusedNoName)
-	case errors.Is(err, domain.ErrNameTooLong):
-		return refusal(RefusedNameTooLong)
 	}
 	return refusal(RefusedMalformed)
 }

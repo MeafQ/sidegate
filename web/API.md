@@ -244,7 +244,7 @@ Every error from the daemon has this body, with `revision` only on a `412`, `det
 | `offerChanged` | An update whose `version` or `restartsCore` isn't what is offered now. The page reads `api/update` again |
 | `lifecycleRunning` | An update while an install, upgrade or uninstall over SSH runs (`409`, kind `capacity`) |
 | `nameMissing`, `urlMissing`, `textMissing` | A name, a new source's URL or a new paste's text is empty |
-| `nameTooLong` | A route or list name is longer than 48 characters (`422`) |
+| `nameTooLong`, `badName` | A connection, route or list name is longer than 48 characters, or has a control character (`422`). The blanks around one are dropped |
 | `nameTaken` | A new slot's name, or the one a slot is renamed to, is another slot's or, as of the daemon's last read of UniFi, another UniFi network's, or a list's is another list's, or a route's another route's, in any casing (`422`) |
 | `ruleMissing` | A new group that could hold no server: no condition set, or box is ticked with nothing ticked. A new route with no rule |
 | `notRemote` | A refresh or a URL read of a pasted source |

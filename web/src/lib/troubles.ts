@@ -92,7 +92,7 @@ export type Trouble = { kind: (typeof TROUBLES)[number]["kind"] | "lists" | "cli
 /** What a field says of a name another one already has, whether the page or the daemon finds it. */
 export const nameInUse = () => t("common.nameInUse")
 
-/** What a field says of a route or ruleset name past MAX_NAME_LENGTH characters. */
+/** What a field says of a connection, route or ruleset name past MAX_NAME_LENGTH characters. */
 export const nameTooLongWords = () => t("trouble.nameTooLong", { max: MAX_NAME_LENGTH })
 
 /** What a field says while it is empty and must not be, whether the page or the daemon finds it. */
@@ -254,6 +254,7 @@ export const REFUSAL_WORDS = {
   get lifecycleRunning() { return t("refusal.busy") },
   get nameMissing() { return requiredWords() },
   get nameTooLong() { return nameTooLongWords() },
+  get badName() { return t("refusal.badName") },
   get nameTaken() { return nameInUse() },
   get urlMissing() { return requiredWords() },
   get textMissing() { return requiredWords() },

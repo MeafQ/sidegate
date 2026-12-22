@@ -3,13 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/hex"
-	"fmt"
 	"log"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
@@ -277,12 +275,11 @@ func (w *web) tryList(r *http.Request, body []byte, create bool) pageDecision {
 	if refused := decode(body, &dto); refused != nil {
 		return refused
 	}
-	cmd.Name = dto.Name
-	if trimmed := strings.TrimSpace(dto.Name); trimmed == "" {
-		return invalid(RefusedNoName, "A list needs a name.")
-	} else if utf8.RuneCountInString(trimmed) > domain.MaxNameLength {
-		return invalid(RefusedNameTooLong, fmt.Sprintf("A name is at most %d characters.", domain.MaxNameLength))
+	name, err := admitName(dto.Name)
+	if err != nil {
+		return admission(err)
 	}
+	cmd.Name = name
 	pub := w.app.published.Load()
 	current, exists := pub.lists[cmd.ID]
 	switch dto.Kind {

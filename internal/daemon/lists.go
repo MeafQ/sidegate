@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"sidegate/internal/domain"
 	"sidegate/internal/fetch"
@@ -575,10 +574,6 @@ func (cmd PutList) perform(c *controller, s *stage) error {
 		return listGone()
 	case exists && domain.IntentRevision(current.Revision) != cmd.Expected:
 		return stale(uint64(current.Revision))
-	case strings.TrimSpace(cmd.Name) == "":
-		return refuse(KindValidation, RefusedNoName, "A list needs a name.")
-	case utf8.RuneCountInString(strings.TrimSpace(cmd.Name)) > domain.MaxNameLength:
-		return refuse(KindValidation, RefusedNameTooLong, fmt.Sprintf("A name is at most %d characters.", domain.MaxNameLength))
 	case (cmd.Manual == nil) == (cmd.Feed == nil):
 		return refuse(KindValidation, RefusedMalformed, "A list is pasted text or a feed.")
 	case exists && wasManual != (cmd.Manual != nil):
@@ -589,14 +584,17 @@ func (cmd PutList) perform(c *controller, s *stage) error {
 			return err
 		}
 	}
-	if name := nameKey(cmd.Name); (!exists || nameKey(current.Name) != name) && c.listNameTaken(cmd.ID, name) {
+	name, err := admitName(cmd.Name)
+	if err != nil {
+		return err
+	}
+	if key := nameKey(name); (!exists || nameKey(current.Name) != key) && c.listNameTaken(cmd.ID, key) {
 		return refuse(KindValidation, RefusedNameTaken, "That name is already in use.")
 	}
 	revision := current.Revision + 1
 	if !exists {
 		revision = domain.MatchSourceRevision(c.state.retired[retiredListID(cmd.ID)]) + 1
 	}
-	name := strings.TrimSpace(cmd.Name)
 	if cmd.Manual != nil {
 		return c.putManual(s, cmd, current, exists, domain.ManualSource(cmd.ID, revision, name, ""))
 	}

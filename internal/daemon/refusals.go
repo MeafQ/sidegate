@@ -113,7 +113,8 @@ const (
 
 	// A field.
 	RefusedNoName         Reason = "nameMissing"
-	RefusedNameTooLong    Reason = "nameTooLong" // A route or list name past domain.MaxNameLength characters.
+	RefusedNameTooLong    Reason = "nameTooLong" // A connection, route or list name past domain.MaxNameLength characters.
+	RefusedBadName        Reason = "badName"     // One with a control character.
 	RefusedNameTaken      Reason = "nameTaken"   // Another slot, or another UniFi network, has the slot's name, another list the list's, or another route the route's.
 	RefusedNoURL          Reason = "urlMissing"
 	RefusedNoText         Reason = "textMissing"
@@ -226,8 +227,22 @@ type errorBody struct {
 	Ref              *SliceRefDTO         `json:"ref,omitempty"`
 }
 
+// admitName returns the name a write gives a connection, a route or a list as it is kept.
+func admitName(name string) (string, error) {
+	kept, err := domain.CheckName(name)
+	switch {
+	case errors.Is(err, domain.ErrNoName):
+		return "", refuse(KindValidation, RefusedNoName, sentence(err))
+	case errors.Is(err, domain.ErrNameTooLong):
+		return "", refuse(KindValidation, RefusedNameTooLong, sentence(err))
+	case err != nil:
+		return "", refuse(KindValidation, RefusedBadName, sentence(err))
+	}
+	return kept, nil
+}
+
 // admission refuses what a domain constructor wouldn't admit from the page: a pattern Go can't read
-// names its cause, a slot with no name or with rules it can't take says so, and anything else is a request the page never makes.
+// names its cause, a slot with rules it can't take says so, and anything else is a request the page never makes.
 func admission(err error) *Answer {
 	var parse *syntax.Error
 	var refusal *CommandError
@@ -236,8 +251,6 @@ func admission(err error) *Answer {
 		return refusal.answer()
 	case errors.As(err, &parse):
 		return answerOf(http.StatusUnprocessableEntity, errorBody{Kind: string(KindValidation), Reason: RefusedPattern, Message: sentence(err), Detail: patternCause(parse)})
-	case errors.Is(err, domain.ErrNoName):
-		return invalid(RefusedNoName, sentence(err))
 	case errors.Is(err, domain.ErrTooManyRules):
 		return invalid(RefusedTooManyRules, sentence(err))
 	}

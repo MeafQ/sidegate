@@ -200,6 +200,7 @@ export const ru = {
   "refusal.storageFault": "Хранилище шлюза недоступно для записи",
   "refusal.probeUnfinished": "Проверка не завершена",
   "refusal.badId": "Неверный ID",
+  "refusal.badName": "Недопустимый символ",
   "refusal.badUserAgent": "Неверный User-Agent",
   "refusal.badRefresh": "Неверный интервал обновления",
   "refusal.notHttps": "Должен начинаться с https://",

@@ -535,6 +535,21 @@ contract("slots: create, replace, delete, and revisions past a delete", async (s
   assert.equal(later.real.json.version, 4, "also once the delete has finished")
 })
 
+contract("a slot's name is at most 48 characters with no control character, and is kept without the blanks around it", async (step) => {
+  const make = (id, key, name) => write(`api/slots/${id}`, key, { body: { ...POOL, name }, headers: { "If-None-Match": "*" } })
+  const long = "я".repeat(48)
+  const made = await step(make("named", "n-long", ` ${long}\n`), { status: 200, schema: SlotView })
+  assert.equal(made.real.json.name, long)
+  for (const [i, [name, reason]] of [[`${long}я`, "nameTooLong"], ["TV\u0000", "badName"], ["Living\troom", "badName"], [" \t", "nameMissing"], ["", "nameMissing"]].entries()) {
+    const put = await step(make("other", `n-bad-${i}`, name), { status: 422, kind: "validation" })
+    assert.equal(put.real.json.reason, reason, JSON.stringify(name))
+    const edit = await step(write("api/slots/named", `n-rebad-${i}`, { body: rename(name), headers: { "If-Match": '"1"' } }), { status: 422, kind: "validation" })
+    assert.equal(edit.real.json.reason, reason, JSON.stringify(name))
+  }
+  const renamed = await step(write("api/slots/named", "n-trim", { body: rename(" Far East "), headers: { "If-Match": '"1"' } }), { status: 200, schema: SlotView })
+  assert.equal(renamed.real.json.name, "Far East")
+})
+
 contract("a slot's edit is one arm of SlotEdit, read as Go reads it", async (step) => {
   const path = "api/slots/eu"
   const direct = { kind: "direct" }
@@ -751,6 +766,7 @@ contract("a pasted list: made at an id the daemon picks, replaced, its text read
   assert.equal((await step(makeList("l-textless", manual("Other")), { status: 422, kind: "validation" })).real.json.reason, "textMissing")
   assert.equal((await step(makeList("l-nameless", manual(" ", "a.example")), { status: 422, kind: "validation" })).real.json.reason, "nameMissing")
   assert.equal((await step(makeList("l-longname", manual("a".repeat(49), "a.example")), { status: 422, kind: "validation" })).real.json.reason, "nameTooLong")
+  assert.equal((await step(makeList("l-badname", manual("Home\tTV", "a.example")), { status: 422, kind: "validation" })).real.json.reason, "badName")
   assert.equal((await step(makeList("l-kind", { kind: "other", name: "X" }), { status: 422, kind: "validation" })).real.json.reason, "malformed")
   assert.equal((await step(makeList("l-mixed", { ...LIST, url: "https://lists.example/a" }), { status: 422, kind: "validation" })).real.json.reason, "malformed")
   const text = await step((who) => ({ path: at(who, "/text") }), { status: 200, schema: ListText })
@@ -974,6 +990,7 @@ contract("routes: reusable rules of their own entries and slices of lists, share
   }
   assert.equal(await reason((who) => putRoute("dup", "u-dupname", { name: " HOME ", default: { kind: "direct" }, rules: [on([ref(ads[who])], { kind: "block" })] }, create)), "nameTaken")
   assert.equal(await reason((who) => putRoute("long", "u-longname", { name: "a".repeat(49), default: { kind: "direct" }, rules: [on([ref(ads[who])], { kind: "block" })] }, create)), "nameTooLong")
+  assert.equal(await reason((who) => putRoute("long", "u-badname", { name: "Home\u0000", default: { kind: "direct" }, rules: [on([ref(ads[who])], { kind: "block" })] }, create)), "badName")
   assert.equal(await reason(write("api/slots/asia", "u-slot-gone", { body: { ...POOL, exit: { kind: "route", route: "nowhere" } }, headers: create }), 404), "routeGone")
   await step(write("api/slots/eu", "u-point", { body: setExit({ kind: "route", route: "home" }), headers: { "If-Match": '"3"' } }), { status: 200, schema: SlotView })
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
