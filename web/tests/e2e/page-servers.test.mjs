@@ -918,7 +918,7 @@ describe("the Servers table at rest", () => {
       assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Search servers", "restored search does not steal focus on arrival")
       await nav(page).getByRole("link", { name: /All servers/ }).click()
       await until(async () => new URL(page.url()).searchParams.get("q") === "frank", "clicking All servers keeps URL synced with mounted search")
-      await page.goto(`${daemon.url}servers?status=bogus&source=nope`)
+      await page.goto(`${daemon.url}servers?status=bogus&source=nope&country=D,1A,NLD`)
       await rowOf(page, "Frankfurt").waitFor()
       assert.equal(await page.locator("[data-slot=filter-chip]").count(), 0, "bogus params add no chips")
       assert.ok((await page.locator("tbody tr").count()) >= 2, "bogus params keep all servers visible")

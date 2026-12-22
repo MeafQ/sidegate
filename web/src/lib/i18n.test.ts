@@ -74,6 +74,7 @@ describe("Russian localization", () => {
   test("formatters, countries, regions and live getters switch cleanly between EN and RU", () => {
     assert.equal(countryName("DE"), "Germany")
     assert.equal(countryName(null), "Unknown")
+    assert.equal(countryName("D"), "D", "a code no region can have is said as it is")
     assert.equal(RATING_WORDS.good, "Online")
     assert.equal(COUNTRY_REGIONS[0]?.label, "EU")
 

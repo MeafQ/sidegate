@@ -63,7 +63,7 @@ function AllServers({ servers, list, view, index }: { servers: ServerView[]; lis
   const [name, setName] = useState<Pattern>(() => ({ include: opened(NAME) ?? "", exclude: opened(NOT_NAME) ?? "" }))
   const named = useNamed(name)
   const [status, setStatus] = useState(() => amongOf(opened(STATUS), (v) => (STATUSES as readonly string[]).includes(v)))
-  const [countries, setCountries] = useState(() => amongOf(opened(COUNTRY), (v) => /^[a-z]{0,3}$/i.test(v)))
+  const [countries, setCountries] = useState(() => amongOf(opened(COUNTRY), (v) => /^[a-z]{2}$/i.test(v)))
   const [sources, setSources] = useState(() => amongOf(opened(SOURCE), (v) => view.sources.some((s) => s.id === v)))
   const [protocols, setProtocols] = useState(() => amongOf(opened(PROTOCOL), (v) => Protocol.safeParse(v).success))
   const [search, setSearch] = useState(() => opened(SEARCH) ?? "")

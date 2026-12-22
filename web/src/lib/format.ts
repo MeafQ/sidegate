@@ -362,4 +362,12 @@ export const placePair = (p50: number | null, p95: number | null) =>
 
 const REGION_EN = new Intl.DisplayNames(["en"], { type: "region" })
 const REGION_RU = new Intl.DisplayNames(["ru"], { type: "region" })
-export const countryName = (code: string | null) => (code ? (getLocale() === "ru" ? REGION_RU : REGION_EN).of(code) ?? code : t("common.unknown"))
+/** A country's name, or `code` itself where it is no region's code. */
+export function countryName(code: string | null): string {
+  if (!code) return t("common.unknown")
+  try {
+    return (getLocale() === "ru" ? REGION_RU : REGION_EN).of(code) ?? code
+  } catch {
+    return code
+  }
+}
