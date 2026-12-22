@@ -41,6 +41,8 @@ const (
 	// wanGuardLink groups the guard's changes as a link's name groups its own: one that fails holds back
 	// the ones after it, and no gate.
 	wanGuardLink = "wan guard"
+	// wanPingsLink is stopPings' own, while the guard it stops them for isn't on its way out.
+	wanPingsLink = "wan guard pings"
 
 	sinkRoute     = "unicast default dev " + wanSink
 	fallbackRoute = "unreachable default metric 1"
@@ -59,16 +61,60 @@ type wanGuard struct {
 	routes []string // wanGuardTable as `ip route add` takes it, sorted: what throws is before what refuses.
 
 	// Of a readback only.
-	sink bool  // wanSink is there and ours, which IPv4 alone uses.
-	err  error // Why it couldn't be read.
+	sink    bool  // wanSink is there and ours, which IPv4 alone uses.
+	foreign bool  // wanGuardTable has someone else's route too, which may let out what ours refuse.
+	err     error // Why it couldn't be read.
 }
 
 func (g wanGuard) empty() bool { return len(g.rules) == 0 && len(g.routes) == 0 && !g.sink }
 
 // holds says the guard, as read back, refuses what in's clients on bridge send to the WAN.
 func (g wanGuard) holds(bridge string, in domain.Ingress) bool {
-	return g.err == nil && (slices.Contains(g.routes, sinkRoute) || slices.Contains(g.routes, fallbackRoute)) &&
-		!slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !slices.Contains(g.rules, wanGuardRule(bridge, routePrefix(src))) })
+	return !slices.ContainsFunc(smartSources(in), func(src netip.Prefix) bool { return !g.refuses(wanGuardRule(bridge, routePrefix(src))) })
+}
+
+// refuses says the guard, as read back, refuses what rule sends it.
+func (g wanGuard) refuses(rule string) bool {
+	return g.err == nil && !g.foreign && (slices.Contains(g.routes, sinkRoute) || slices.Contains(g.routes, fallbackRoute)) && slices.Contains(g.rules, rule)
+}
+
+// strayPings are guardPings' lines in have that no guard will answer: want has none for them, or the one
+// there doesn't refuse. Past them a ping leaves by the WAN.
+func strayPings(want kernelSpec, have kernelObs) (stray []string, leaving bool) {
+	for _, line := range have.chains[manglePrerouting] {
+		words := strings.Fields(line)
+		if field(words, "--icmp-type") == "" || field(words, "-j") != "RETURN" {
+			continue
+		}
+		from := "all"
+		if src, err := netip.ParsePrefix(field(words, "-s")); err == nil {
+			from = routePrefix(src)
+		}
+		rule := wanGuardRule(field(words, "-i"), from)
+		wanted := slices.Contains(want.wan[0].rules, rule)
+		if !wanted || !have.wan[0].refuses(rule) {
+			stray, leaving = append(stray, line), leaving || !wanted
+		}
+	}
+	return stray, leaving
+}
+
+// stopPings takes strayPings out of the chain ahead of everything else, and by themselves, so neither a
+// guard's removal nor a chain that can't be written whole leaves them. A guard that leaves waits for it.
+func stopPings(want kernelSpec, have kernelObs) (change, bool) {
+	stray, leaving := strayPings(want, have)
+	if len(stray) == 0 {
+		return change{}, false
+	}
+	text := "*" + manglePrerouting.table + "\n"
+	for _, line := range stray {
+		text += "-D" + strings.TrimPrefix(line, "-A") + "\n"
+	}
+	c := change{kind: pingStop, link: wanPingsLink, chain: manglePrerouting, text: text + "COMMIT\n"}
+	if leaving {
+		c.link = wanGuardLink
+	}
+	return c, true
 }
 
 func wanGuardRule(bridge, from string) string {
@@ -149,11 +195,12 @@ func (k *kernel) readWANGuard(ctx context.Context, want kernelSpec, rules4 []byt
 				g.err = err
 			}
 			g.routes, foreign = readWANGuardRoutes(out)
+			g.foreign = len(foreign) > 0
 		}
 		k.wanGuardGone = k.wanGuardGone && g.err == nil && g.empty()
 		if wanted {
 			obs.wanErr = errors.Join(obs.wanErr, g.err)
-			if len(foreign) > 0 {
+			if g.foreign {
 				obs.wanErr = errors.Join(obs.wanErr, fmt.Errorf("foreign route %q in table %d", foreign[0], wanGuardTable))
 			}
 		}
@@ -203,6 +250,9 @@ func readWANGuardRoutes(out []byte) (ours, foreign []string) {
 // rules after it too.
 func wanGuardChanges(want kernelSpec, have kernelObs) []change {
 	var out []change
+	if c, ok := stopPings(want, have); ok {
+		out = append(out, c)
+	}
 	for i := range ipFamilies {
 		out = append(out, want.wan[i].changes(have.wan[i], i)...)
 	}

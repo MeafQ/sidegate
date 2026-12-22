@@ -714,12 +714,14 @@ func markMatch(mark uint32) string { return fmt.Sprintf("-m mark --mark %#x/%#x"
 
 type changeKind uint8
 
-// Change kinds in apply order: close gates first, then drop stale rules and only then
+// Change kinds in apply order: close gates first, then stop the pings no WAN guard
+// answers, before its rule goes. Then drop stale rules and only then
 // their links, since a rule is ours by the link it names and a stale rule would
 // outlive it. Then the loopback guard and interception before any new WireGuard
 // listener exists, the WAN guard's table before a rule looks it up, and open gates last.
 const (
 	linkDown changeKind = iota
+	pingStop
 	ruleDelete
 	linkDelete
 	chainWrite
@@ -762,6 +764,8 @@ func (c change) String() string {
 		return "link " + c.link + " wireguard config"
 	case linkSysctl:
 		return "link " + c.link + " sysctl accept_local=1 rp_filter=0"
+	case pingStop:
+		return c.chain.tool + " " + c.chain.table + " " + c.chain.chain + " stop pings no WAN guard answers"
 	case chainWrite:
 		return c.chain.tool + " " + c.chain.table + " " + c.chain.chain + " write"
 	case wanTableWrite:
@@ -928,6 +932,7 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 		}
 	}
 	var changes []change
+	stray, _ := strayPings(want, have)
 	for _, ref := range []chainRef{manglePrerouting, filterForward6} {
 		if _, changed := chainChange(want, have, ref); !changed {
 			continue
@@ -950,6 +955,9 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 			}
 		}
 		for _, line := range have.chains[ref] {
+			if slices.Contains(stray, line) {
+				continue
+			}
 			words := strings.Fields(line)
 			name := field(words, "-i")
 			if ports := fencedPorts[name]; ports != nil && line != smartServiceReturn(name) {
@@ -1515,7 +1523,7 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 		after, done, err := k.applyWithIPSets(ctx, changes, want, have, open)
 		return after, done, errors.Join(conflict, err)
 	}
-	changes = slices.DeleteFunc(changes, func(c change) bool { return c.kind != linkDown && c.link != wanGuardLink })
+	changes = slices.DeleteFunc(changes, func(c change) bool { return c.kind != linkDown && c.kind != pingStop && c.link != wanGuardLink })
 	changes = append(changes, fenceWrites(want, have)...)
 	after, done, err := k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
 	return after, done, errors.Join(conflict, err)
@@ -1585,7 +1593,7 @@ func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open open
 		err = errors.Join(
 			os.WriteFile(filepath.Join(procConf, c.link, "accept_local"), []byte("1"), 0),
 			os.WriteFile(filepath.Join(procConf, c.link, "rp_filter"), []byte("0"), 0))
-	case chainWrite:
+	case chainWrite, pingStop:
 		_, err = k.change(ctx, []byte(c.text), c.chain.tool+"-restore", "-w", "5", "--noflush")
 	case wanTableWrite:
 		_, err = k.change(ctx, []byte(c.text), "ip", append(slices.Clone(ipFamilies[c.family]), "-batch", "-")...)

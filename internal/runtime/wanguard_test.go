@@ -169,6 +169,7 @@ func TestPingsReachOnlyAGuardThatStands(t *testing.T) {
 		"a client's rule gone": {rules: have.rules[:2], routes: have.routes},
 		"nothing refuses":      {rules: have.rules, routes: []string{"throw 10.0.0.0/8"}},
 		"unread":               {rules: have.rules, routes: have.routes, err: errors.New("no dump")},
+		"someone's own route":  {rules: have.rules, routes: have.routes, foreign: true},
 	} {
 		if broken.holds("br21", in) {
 			t.Errorf("%s: the guard is said to hold", name)
@@ -176,6 +177,98 @@ func TestPingsReachOnlyAGuardThatStands(t *testing.T) {
 	}
 	if !(wanGuard{rules: have.rules, routes: []string{fallbackRoute}}).holds("br21", in) {
 		t.Error("the route behind a downed sink doesn't count")
+	}
+}
+
+// Another's throw in the guard's table lets out what it covers, so no ping may pass the chain for the
+// guard to refuse, and one that already does is stopped.
+func TestAForeignRouteInTheGuardsTableStopsPings(t *testing.T) {
+	k := &kernel{}
+	want := guardedWant(t)
+	for i := range want.slots {
+		want.slots[i].guarded = true
+	}
+	spec := k.render(want)
+	k.tools = newTools(nil)
+	smartDNSTools(t, `case "$*" in
+	"ip -N route show table 8585") echo '`+wanGuardDump(spec.wan[0])+`throw 11.0.0.0/24' ;;
+	"ip -6 -N route show table 8585") echo '`+wanGuardDump(spec.wan[1])+`' ;;
+	esac`)
+	have := observed(spec)
+	have.wan, have.wanErr = [2]wanGuard{}, nil
+	k.readWANGuard(t.Context(), spec, []byte(strings.Join(spec.wan[0].rules, "\n")), &have)
+	if have.wanErr == nil || !strings.Contains(have.wanErr.Error(), `foreign route "throw 11.0.0.0/24"`) {
+		t.Errorf("error %v, want the foreign route's", have.wanErr)
+	}
+	if have.wan[0].holds("br20", domain.Ingress{}) {
+		t.Fatal("a guard with someone's own throw in its table is said to hold")
+	}
+	stop := stopsPings(t, spec, have)
+	if stop.link == wanGuardLink {
+		t.Error("the guard's own repair waits for the pings")
+	}
+	if n := strings.Count(stop.text, "-D sidegate-prerouting"); n != 3 {
+		t.Errorf("%d lines go, want each source's: %q", n, stop.text)
+	}
+}
+
+// stopsPings is the first change of what takes have to want, which must be pings' end.
+func stopsPings(t *testing.T, want kernelSpec, have kernelObs) change {
+	t.Helper()
+	changes := diff(want, have)
+	if len(changes) == 0 || changes[0].kind != pingStop {
+		t.Fatalf("pings aren't stopped first: %q", kinds(changes))
+	}
+	return changes[0]
+}
+
+// A guard's rule goes only once no ping counts on it, whatever becomes of the chain.
+func TestAGuardLeavesOnlyAfterItsPings(t *testing.T) {
+	k := &kernel{gateLock: filepath.Join(t.TempDir(), "gates.lock")}
+	want := guardedWant(t)
+	for i := range want.slots {
+		want.slots[i].guarded = true
+	}
+	have := observed(k.render(want))
+	want.slots[1].nonDirect, want.slots[1].guarded = false, false
+	spec := k.render(want)
+	stop := stopsPings(t, spec, have)
+	from := func(src string) string {
+		return "-D sidegate-prerouting -s " + src + " -i br21 -p icmp -m icmp --icmp-type 8 -m set --match-set " + ipSetName(want.slots[1].ipMatcher) + " dst -j RETURN\n"
+	}
+	if text := "*mangle\n" + from("192.168.21.0/25") + from("192.168.21.200/32") + "COMMIT\n"; stop.text != text || stop.link != wanGuardLink {
+		t.Errorf("the change of %q is %q, want %q", stop.link, stop.text, text)
+	}
+
+	for _, conflict := range []bool{false, true} {
+		have := have
+		have.chainsRead = true
+		if conflict {
+			have.foreignRoutes = []string{"local default dev lo scope host"}
+		}
+		record := fakeIP(t)
+		restore := filepath.Join(filepath.Dir(record), "iptables-restore")
+		if err := os.WriteFile(restore, []byte("#!/bin/sh\necho 'resource busy' >&2; exit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := k.converge(t.Context(), spec, have, nil); err == nil || !strings.Contains(err.Error(), "stop pings no WAN guard answers: ") {
+			t.Errorf("conflict %t: error %v, want the pings'", conflict, err)
+		}
+		if calls, _ := os.ReadFile(record); strings.Contains(string(calls), "rule del pref 101") {
+			t.Errorf("conflict %t: the guard's rule went while its pings pass:\n%s", conflict, calls)
+		}
+
+		if err := os.WriteFile(restore, []byte("#!/bin/sh\necho restore >>"+record+"\ncat >>"+record+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := k.converge(t.Context(), spec, have, nil); err != nil && !conflict {
+			t.Error(err)
+		}
+		calls, _ := os.ReadFile(record)
+		stopped, out := strings.Index(string(calls), stop.text), strings.Index(string(calls), "rule del pref 101 from 192.168.21.0/25")
+		if stopped < 0 || out < stopped {
+			t.Errorf("conflict %t: pings stop at %d and the guard's rule goes at %d:\n%s", conflict, stopped, out, calls)
+		}
 	}
 }
 
@@ -369,7 +462,11 @@ Number of entries: 1" ;;
 
 func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 	fakeLinks(t, nil)
-	spec := (&kernel{}).render(guardedWant(t))
+	guarded := guardedWant(t)
+	for i := range guarded.slots {
+		guarded.slots[i].guarded = true
+	}
+	spec := (&kernel{}).render(guarded)
 	spec.chains[filterForward] = refuseUncarried("wgclt1")
 	dir := t.TempDir()
 	if err := keepWANGuard(dir, spec, observed(spec)); err != nil {
@@ -394,6 +491,9 @@ func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
 		if !strings.Contains(log, call) {
 			t.Errorf("no %q in\n%s", call, log)
 		}
+	}
+	if stop, out := strings.Index(log, "iptables-restore"), strings.Index(log, "ip rule del"); stop > out {
+		t.Errorf("the guard goes before its pings:\n%s", log)
 	}
 	smartDNSTools(t, "")
 	if err := DropWANGuard(t.Context(), dir, t.TempDir()); err != nil {

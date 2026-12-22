@@ -363,6 +363,21 @@ func TestSmartDNSWANGuardLive(t *testing.T) {
 		t.Logf("%s wiped: nothing reached the WAN, LANs and the gateway answered, and a pass repaired it", c.name)
 	}
 
+	// Someone's own route in the guard's table lets out what it covers, so a ping stops at the chain.
+	foreign := []string{"throw", wan4 + "/32", "table", "8585"}
+	labCommand(t, "ip", append([]string{"route", "add"}, foreign...)...)
+	l.w.gates.take(p)
+	if _, err := l.w.pass(t.Context(), p); err == nil || !strings.Contains(err.Error(), "foreign route") {
+		t.Fatalf("a foreign route in the guard's table: %v", err)
+	}
+	seen()
+	if got, out := l.peer.ping(t, exitClient, wan4), seen(client...); got != "silence" || len(out) != 0 {
+		t.Fatalf("past a foreign route a ping heard %s, and the WAN saw %q", got, out)
+	}
+	labCommand(t, "ip", append([]string{"route", "del"}, foreign...)...)
+	l.applyExit(t, p)
+	whole("after a foreign route")
+
 	// The next boot lays the same guard from what the last pass kept, before there is a bridge.
 	for i, path := range WANGuardFiles(l.w.dns.options.DataDir) {
 		show := ipTool(i) + ` -N rule show; ` + ipTool(i) + ` -N route show table 8585`
@@ -416,10 +431,15 @@ func TestSmartDNSWANGuardLive(t *testing.T) {
 	target.Selection, target.Rules = domain.Blocked(), nil
 	p = smartLabPlan(t, 5, target)
 	l.applyExit(t, p)
+	pings := func(line string) bool { return strings.Contains(line, "--icmp-type") }
+	if have := l.applyExit(t, p); !slices.ContainsFunc(have.chains[manglePrerouting], pings) {
+		t.Fatalf("a Block-default Network's pings don't reach its guard: %q", have.chains[manglePrerouting])
+	}
 	labCheck(t, DropWANGuard(t.Context(), l.w.dns.options.DataDir, l.w.dns.options.RunDir))
 	have := l.observe(t, p)
-	if !have.wan[0].empty() || !have.wan[1].empty() || have.wanErr != nil || have.chains[manglePrerouting6] != nil || have.chains[manglePostrouting6] != nil || linkOwned(wanSink) {
-		t.Fatalf("dropping the guard left %+v, %v", have.wan, have.wanErr)
+	if !have.wan[0].empty() || !have.wan[1].empty() || have.wanErr != nil || have.chains[manglePrerouting6] != nil || have.chains[manglePostrouting6] != nil || linkOwned(wanSink) ||
+		slices.ContainsFunc(have.chains[manglePrerouting], pings) {
+		t.Fatalf("dropping the guard left %+v, %v, %q", have.wan, have.wanErr, have.chains[manglePrerouting])
 	}
 }
 
