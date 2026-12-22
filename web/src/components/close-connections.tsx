@@ -3,11 +3,11 @@
  * traffic on a selected connection or all supported connections. Each press sends once, since a retry could close a new connection.
  *
  * Slots: [Close connections], its card saying why while nothing it shows can close. The ask is [header: DialogMedia + title +
- * natural description using inline ● Connection marks] [ToneNote 0..1 when a kernel skips VPN TCP] [failure 0..1] [Cancel] [Close all | Close].
+ * natural description using inline ● Connection marks] [ToneNote 0..1 when a kernel skips VPN TCP] [failure 0..1] [Cancel] [Close all | Close connections].
  * Worst-case fit: the ask is a dialog's width, descriptions wrap naturally; its buttons stack on a phone. */
 import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { MonitorSmartphoneIcon, UnplugIcon } from "lucide-react"
-import { Tip } from "@/components/card"
+import { Fact } from "@/components/card"
 import { BusyButton, NoAnswer } from "@/components/commit"
 import { DialogMedia, Em, listedEm, rich } from "@/components/manifest"
 import { SlotDot, ToneNote } from "@/components/status"
@@ -103,7 +103,7 @@ function outcome(results: readonly { slot: SlotView; result: CloseFlowsView }[])
 
 /** The ask's copy and tone: plain natural prose scaling with blast radius, with established inline entity marks. */
 function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
-  title: string; description: ReactNode; tone: "bad" | "warn" | "calm"; confirm: string; note: ReactNode | null
+  title: string; description: ReactNode; tone: "bad" | "warn" | "calm"; note: ReactNode | null
 } {
   if (target.kind === "all") {
     const vpnCount = target.slots.filter(isVpn).length
@@ -118,7 +118,6 @@ function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
         title: t("traffic.close.allTitle"),
         description: <>{main}{unifi}</>,
         tone: "bad",
-        confirm: t("traffic.close.closeAll"),
         note: null,
       }
     }
@@ -126,7 +125,6 @@ function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
       title: t("traffic.close.allTitle"),
       description: <>{rich("traffic.close.allDesc", { scope: summarizeSlots(target.slots) })}{unifi}</>,
       tone: "bad",
-      confirm: t("traffic.close.closeAll"),
       note: null,
     }
   }
@@ -137,7 +135,6 @@ function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
         title: t("traffic.close.gatewayTitle"),
         description: t(tcpDestroy ? "traffic.close.gatewayDesc" : "traffic.close.gatewayUdpOnly"),
         tone: "bad",
-        confirm: t("traffic.close.confirm"),
         note: null,
       }
     }
@@ -147,7 +144,6 @@ function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
       title: t("traffic.close.slotTitle", { name }),
       description: rich(descKey, { name: <InlineSlot slot={target.slot} servers={servers} /> }),
       tone: "warn",
-      confirm: t("traffic.close.confirm"),
       note: null,
     }
   }
@@ -163,7 +159,6 @@ function askCopy(target: Target, servers: Servers, tcpDestroy: boolean): {
     title: t("traffic.close.clientTitle"),
     description,
     tone: "calm",
-    confirm: t("traffic.close.confirm"),
     note: skippedVpn ? t("traffic.close.clientKept") : null,
   }
 }
@@ -175,7 +170,8 @@ function whatOf(target: Target): string {
   return clientLabel(target.client)
 }
 
-/** Close connections beside Clear, which asks before it closes what the pick shows, and while nothing it shows can close, says why. */
+/** Close connections beside Clear, which asks before it closes what the pick shows, and while nothing it shows can close, says why
+ * on a press, as under the pointer and to a screen reader. */
 export function CloseConnections({ target, servers, tcpDestroy }: {
   target: CloseTarget; servers: Servers; tcpDestroy: boolean
 }) {
@@ -183,15 +179,15 @@ export function CloseConnections({ target, servers, tcpDestroy }: {
   const [ask, setAsk] = useState<Target | null>(null)
   const blocked = "why" in target
   const button = (
-    <Button ref={trigger} type="button" variant="outline" data-control={CONTROL} aria-haspopup="dialog" aria-disabled={blocked || undefined}
+    <Button ref={trigger} type="button" variant="outline" data-control={CONTROL} aria-haspopup={blocked ? undefined : "dialog"}
       className="shrink-0 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent dark:aria-disabled:hover:bg-input/30"
-      onClick={(e) => { if (blocked) e.preventDefault(); else setAsk(target) }}>
+      onClick={blocked ? undefined : () => setAsk(target)}>
       <UnplugIcon aria-hidden className="size-3.5" />{t("traffic.closeConnections")}
     </Button>
   )
   return (
     <>
-      {blocked ? <Tip lines={[{ words: t(target.why) }]}>{button}</Tip> : button}
+      {blocked ? <Fact asChild disabled lines={[{ words: t(target.why) }]}>{button}</Fact> : button}
       {ask && <CloseAsk target={ask} servers={servers} tcpDestroy={tcpDestroy} onDone={() => setAsk(null)} trigger={trigger} />}
     </>
   )
@@ -247,7 +243,7 @@ function CloseAsk({ target, servers, tcpDestroy, onDone, trigger }: {
         {refusal !== null && <ToneNote tone="bad" role="status" data-slot="close-refused">{refusal}</ToneNote>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={sending}>{t("commit.cancel")}</AlertDialogCancel>
-          <BusyButton variant="destructive" busy={sending} onClick={() => void send()}>{copy.confirm}</BusyButton>
+          <BusyButton variant="destructive" busy={sending} onClick={() => void send()}>{t(target.kind === "all" ? "traffic.close.closeAll" : "traffic.closeConnections")}</BusyButton>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

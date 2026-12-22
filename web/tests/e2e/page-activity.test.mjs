@@ -1224,22 +1224,23 @@ const title = (page) => ask(page).getByRole("heading").innerText()
 const media = (page) => ask(page).locator("[data-slot=alert-dialog-media]")
 const desc = async (page) => (await ask(page).locator("[data-slot=alert-dialog-description]").textContent()).replace(/\s+/g, " ").trim()
 const keptNote = async (page) => (await ask(page).locator("[data-slot=close-kept]").textContent()).replace(/\s+/g, " ").trim()
-const confirm = (page, name = "Close") => ask(page).getByRole("button", { name, exact: true })
+const confirm = (page, name = "Close connections") => ask(page).getByRole("button", { name, exact: true })
 const cancelAsk = async (page) => {
   await ask(page).getByRole("button", { name: "Cancel", exact: true }).click()
   await until(async () => (await ask(page).count()) === 0, "the ask closes")
 }
 const answered = (page) => until(async () => (await ask(page).count()) === 0, "the ask closes once it is answered")
-/** Close connections can't act: it says so on its card and opens nothing. */
+/** Close connections can't act: a screen reader hears why, and a press opens the card that says it and no ask. */
 async function blocked(page, why) {
-  assert.equal(await closeButton(page).getAttribute("aria-disabled"), "true")
-  await closeButton(page).hover()
-  await page.clock.fastForward(1_000)
+  const at = closeButton(page)
+  assert.equal(await at.getAttribute("aria-disabled"), "true")
+  assert.equal(await at.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent), why)
+  await at.click({ force: true })
   await page.locator("[role=tooltip]").filter({ hasText: why }).waitFor()
-  await closeButton(page).click({ force: true })
-  await page.waitForTimeout(100)
-  assert.equal(await ask(page).count(), 0, "a press opens nothing")
+  assert.equal(await ask(page).count(), 0)
+  await page.keyboard.press("Escape")
   await page.mouse.move(0, 0)
+  await page.locator("[role=tooltip]").waitFor({ state: "detached" })
 }
 const enabled = async (page) => assert.equal(await closeButton(page).getAttribute("aria-disabled"), null)
 
@@ -1257,6 +1258,17 @@ test("Traffic lists IPv6 clients and explains why their connections cannot be cl
     assert.equal(await chipText(page), ip)
     await blocked(page, "Only IPv4 client connections can be closed")
     assert.equal(closes().length, 0)
+  } finally { await close() }
+})
+
+test("a finger's tap on Close connections that can't act says why", async () => {
+  seedDemo(daemon)
+  daemon.changeSlot("dns", { exit: { kind: "direct" }, status: "direct" })
+  const { page, close } = await open("traffic?slot=dns", { width: 390, touch: true })
+  try {
+    await closeButton(page).tap({ force: true })
+    await page.locator("[role=tooltip]").filter({ hasText: "Direct traffic stays on UniFi — nothing to close" }).waitFor()
+    assert.equal(await ask(page).count(), 0)
   } finally { await close() }
 })
 
@@ -1364,7 +1376,7 @@ test("Close connections closes what the pick shows, its ask weighed by what it r
     assert.equal(await desc(page), "Disconnects active gateway services using UniFi OS.")
     await cancelAsk(page)
     await choose(page, "client:192.168.1.14")
-    await blocked(page, "UniFi OS traffic comes from the gateway")
+    await blocked(page, "UniFi OS traffic comes from the gateway. Remove the client filter to see it.")
     await removeFilter(page, "Client").click()
 
     /* Close all: every connection but UniFi OS, each once, in one toast. */
@@ -1459,7 +1471,7 @@ test("With UniFi OS alone, every row has nothing Close connections may close, an
     await cancelAsk(page)
     await removeFilter(page, "Connection").click()
     await choose(page, "client:192.168.1.14")
-    await blocked(page, "UniFi OS traffic comes from the gateway")
+    await blocked(page, "UniFi OS traffic comes from the gateway. Remove the client filter to see it.")
     assert.equal(closes().length, 0)
   } finally { await close() }
 })

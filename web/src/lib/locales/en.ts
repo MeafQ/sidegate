@@ -777,7 +777,6 @@ export const en = {
   "traffic.pick.everyConnection": "All connections",
   "traffic.pick.clients": "Clients",
   "traffic.closeConnections": "Close connections",
-  "traffic.close.confirm": "Close",
   "traffic.close.closeAll": "Close all",
   "traffic.close.allBlocked": "Pick UniFi OS to close gateway connections",
   "traffic.close.directOnly": "Direct traffic stays on UniFi — nothing to close",

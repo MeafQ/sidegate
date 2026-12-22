@@ -890,7 +890,7 @@ describe("Network routing", () => {
       await page.getByRole("button", { name: "Close connections" }).click()
       const ask = page.getByRole("alertdialog")
       assert.match(await words(ask), /Proxied connections on Home DNS will disconnect\. Direct traffic and DNS continue\./)
-      await ask.getByRole("button", { name: "Close", exact: true }).click()
+      await ask.getByRole("button", { name: "Close connections", exact: true }).click()
       await toast(page, "Closed 2 connections").waitFor()
       assert.deepEqual(daemon.closedFlows(), [{ slot: "dns", clientIP: "" }])
     } finally { await close() }

@@ -778,7 +778,6 @@ export const ru = {
   "traffic.pick.everyConnection": "Все подключения",
   "traffic.pick.clients": "Клиенты",
   "traffic.closeConnections": "Закрыть соединения",
-  "traffic.close.confirm": "Закрыть",
   "traffic.close.closeAll": "Закрыть все",
   "traffic.close.allBlocked": "Выберите UniFi OS, чтобы закрыть соединения шлюза",
   "traffic.close.directOnly": "В режиме «Напрямую» трафик идёт через UniFi — закрывать нечего",
