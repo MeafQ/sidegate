@@ -14,6 +14,7 @@
  * what it does. */
 import { useId, useRef, type ReactNode } from "react"
 import { Link } from "react-router"
+import { useDndContext, type ClientRect, type UniqueIdentifier } from "@dnd-kit/core"
 import { useSortable } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { ArrowRightIcon, ChevronDownIcon, ChevronUpIcon, CornerDownRightIcon, EllipsisIcon, GripVerticalIcon, Trash2Icon } from "lucide-react"
@@ -84,6 +85,12 @@ export const DIM = "opacity-45"
 const SHUT = { open: false, onOpenChange: () => {} }
 /** The rule a drag holds, lifted over the rest. */
 const HELD = "relative z-20 border-foreground/20 bg-card shadow-md dark:shadow-md"
+/** How far from its place a held rule is drawn: with the pointer, and never past the first rule or the last, over the search above or
+ * Add rule below. dnd-kit adds the page's scroll to a move after its modifiers, so no modifier can bound it. */
+function withinRules(y: number, key: string, rules: readonly DraftRule[], rects: ReadonlyMap<UniqueIdentifier, ClientRect>): number {
+  const own = rects.get(key), first = rects.get(rules[0]!.key), last = rects.get(rules.at(-1)!.key)
+  return own && first && last ? Math.min(Math.max(y, first.top - own.top), last.bottom - own.bottom) : y
+}
 
 export type RuleCue = "warn" | "error" | null
 
@@ -130,6 +137,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   onMove: (by: -1 | 1) => void
 }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.key, disabled: still })
+  const { droppableRects } = useDndContext()
   const named = t("slot.ruleN", { n })
   const verdict = search?.verdict ?? null
   const state = verdict?.state ?? null
@@ -137,7 +145,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   /* A refusal pinned to the rule as a whole, or to an item of it, said under its row too, so it shows with the popover shut. */
   return (
     <li ref={setNodeRef} data-rule={rule.key} data-match={state ?? undefined} data-dragging={isDragging || undefined} aria-label={t("rule.numbered", { n })}
-      style={{ transform: CSS.Transform.toString(transform ? { ...transform, x: 0, scaleX: 1, scaleY: 1 } : null), transition }}
+      style={{ transform: CSS.Transform.toString(transform && { x: 0, y: isDragging ? withinRules(transform.y, rule.key, rules, droppableRects) : transform.y, scaleX: 1, scaleY: 1 }), transition }}
       className={cn(CARD, "outline-none", down && DOWN, state === "won" && (search?.down ? WON_DOWN : WON), state === "shadowed" && SHADOWED, search?.dim && DIM, isDragging && HELD)}>
       <div className={RULE_BODY}>
         <div className={cn(RULE_ROW, "grid-cols-[auto_minmax(0,1fr)]")}>

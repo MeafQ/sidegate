@@ -3,7 +3,7 @@
  * draft, drawing where it goes on the rows themselves. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router"
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type CollisionDetection, type DragEndEvent, type Modifier, type UniqueIdentifier } from "@dnd-kit/core"
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type CollisionDetection, type DragEndEvent, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { ArrowDownIcon, CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { FieldError } from "@/components/ui/field"
@@ -81,17 +81,9 @@ type Rename = { shown: string; start: string; pending: boolean; waits: boolean; 
 
 /** The route's editor, a stored one's and a new one's alike: the heading with its name, the search, the rules and Everything else,
  * and the bar that saves or discards the draft. A stored route's name renames at once (`rename`); a new one's joins Create. */
-/** A dragged rule moves only up and down, and never past the first rule or the last: not into the search above, nor Add rule below. */
-const inRules: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
-  if (!draggingNodeRect || !containerNodeRect) return { ...transform, x: 0 }
-  const y = Math.min(Math.max(transform.y, containerNodeRect.top - draggingNodeRect.top), containerNodeRect.bottom - draggingNodeRect.bottom)
-  return { ...transform, x: 0, y }
-}
-const RULE_MODIFIERS = [inRules]
-
 /** Vertical list collision: on pointer/touch drags pick the rule at `pointerCoordinates.y` (clamped to the first rule above the
- * list and the last rule below it), so dragging a tall card onto a short last rule never snaps back to the rule above it when
- * `inRules` clamps the card's rect. Keyboard drags have no pointer and keep `closestCenter`. */
+ * list and the last rule below it), so dragging a tall card onto a short last rule never snaps back to the rule above it.
+ * Keyboard drags have no pointer and keep `closestCenter`. */
 const ruleCollision: CollisionDetection = (args) => {
   const { pointerCoordinates, droppableContainers, droppableRects } = args
   if (!pointerCoordinates) return closestCenter(args)
@@ -419,7 +411,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
 
         <div className="flex flex-col gap-2">
           {rules.length > 0 && (
-            <DndContext sensors={sensors} collisionDetection={ruleCollision} modifiers={RULE_MODIFIERS} onDragEnd={dropped} accessibility={accessibility}>
+            <DndContext sensors={sensors} collisionDetection={ruleCollision} onDragEnd={dropped} accessibility={accessibility}>
               <SortableContext items={ruleKeys} strategy={verticalListSortingStrategy}>
                 <ol aria-label={t("route.rulesLabel")} className="flex flex-col gap-2 [overflow-anchor:none]">
                   {rules.map((rule, i) => (

@@ -648,6 +648,8 @@ describe("Saving a route", () => {
         await page.waitForTimeout(250)
         const stBefore = await page.evaluate(() => Math.round(document.querySelector("[data-scroller]").scrollTop))
         assert.ok(stBefore > 100, `${engine}: dragged down scrolled the list (${stBefore})`)
+        const past = await page.locator("[data-dragging]").evaluate((el) => el.getBoundingClientRect().bottom - el.parentElement.getBoundingClientRect().bottom)
+        assert.ok(Math.abs(past) <= 1, `${engine}: held past the last rule it stands on the list's end (${past} px off)`)
         await page.mouse.up()
         await until(async () => (await chips(page, 9).innerText()).includes("geosite.dat:youtube"), `${engine}: tall rule 1 dropped at the very bottom (rule 9)`)
         await page.waitForTimeout(100)
