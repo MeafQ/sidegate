@@ -360,6 +360,8 @@ launch() {
 job_active() { [ "$(active $JOB)" = active ]; }
 job_gone() { [ "$(systemctl show -p LoadState --value $JOB)" = not-found ]; }
 job_log() { journalctl -o cat -u $JOB --since "@$1"; }
+# No pipe: grep quits at a match, and pipefail would take the writer's broken pipe for no match.
+job_said() { grep -q "$2" < <(job_log "$1"); }
 # MainPID is 0 for a unit that isn't running, so a PID counts only above 1.
 live_pid() { [ "${1:-0}" -gt 1 ] 2>/dev/null; }
 job_cleanup() {
@@ -414,7 +416,7 @@ step_job() {
     since=$(date +%s)
     launch 20min "${failing%%:*}"; expect "the launch of ${failing%%:*}" "$?" 0
     wait_for "--collect removes the failed unit" 10 job_gone
-    job_log "$since" | grep -q "status=${failing#*:}" && pass "the journal holds its status=${failing#*:}" || { fail "no status=${failing#*:} in the journal"; job_log "$since" | indent; }
+    job_said "$since" "status=${failing#*:}" && pass "the journal holds its status=${failing#*:}" || { fail "no status=${failing#*:} in the journal"; job_log "$since" | indent; }
   done
   launch 20min /bin/touch "$JOBS/after-failure"; expect "a launch after failures" "$?" 0
   wait_for "and it runs" 10 test -e "$JOBS/after-failure"
@@ -429,7 +431,7 @@ step_job() {
   if ! live_pid "$pid"; then fail "the sleeper's PID = '$pid'"
   elif kill -0 "$pid" 2>/dev/null; then fail "the sleeper, PID $pid, is still alive"
   else pass "the sleeper, PID $pid, is gone"; fi
-  job_log "$since" | grep -q 'runtime time limit' && pass "the journal says it hit its runtime limit" || { fail "no runtime limit in the journal"; job_log "$since" | indent; }
+  job_said "$since" 'runtime time limit' && pass "the journal says it hit its runtime limit" || { fail "no runtime limit in the journal"; job_log "$since" | indent; }
 
   trap - EXIT INT TERM HUP PIPE
   job_cleanup 2>/dev/null
@@ -863,7 +865,7 @@ update_nostart() {
 # v0.0.3's daemon runs and never answers. Its update is cut while it waits for it, and the gateway ends on
 # v0.0.1, which answers: the upgrade killed alone, the job killed alone, every process killed, and a stop. An
 # upgrade that lives gets a SIGTERM and rolls back itself, and one that doesn't is the stop-post's.
-hung() { [ "$(release_now)" != "$ONE_RELEASE" ] && job_log "$SINCE" | grep -q 'wait for release' && pgrep -f 'sleep 1000' >/dev/null; }
+hung() { [ "$(release_now)" != "$ONE_RELEASE" ] && job_said "$SINCE" 'wait for release' && pgrep -f 'sleep 1000' >/dev/null; }
 update_hung() {
   local how follower core by
   publish v0.0.1 v0.0.3
@@ -1070,9 +1072,9 @@ kill_at() {
 
 hook_gone() { [ ! -e "$HOOK" ]; }
 holds_back_refused_hook() {
-  journalctl -o cat _SYSTEMD_INVOCATION_ID="$(systemctl show -p InvocationID --value $DAEMON)" | grep -q 'nginx refused this hook'
+  grep -q 'nginx refused this hook' < <(journalctl -o cat _SYSTEMD_INVOCATION_ID="$(systemctl show -p InvocationID --value $DAEMON)")
 }
-slot_ready_by_status() { "$DATA/current/$DAEMON_BIN" status 2>/dev/null | grep -q '^slot eu "EU" [a-z]* ready '; }
+slot_ready_by_status() { grep -q '^slot eu "EU" [a-z]* ready ' < <("$DATA/current/$DAEMON_BIN" status 2>/dev/null); }
 
 # An install killed between writing a hook nginx refuses and testing it, then the next run of
 # install, uninstall or the daemon's start, with no step by a person in between. first-daemon
