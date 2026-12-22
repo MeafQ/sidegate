@@ -1318,7 +1318,7 @@ contract("a slot UniFi routes point at can't be deleted", async (step) => {
   for (const d of Object.values(daemons)) d.reference("eu")
   await step(check, { status: 200 })
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
-  for (const answer of Object.values(state)) assert.deepEqual(answer.json.slots.find((s) => s.id === "eu").unifi.routes, [{ name: "To EU", kind: "traffic route", enabled: true }])
+  for (const answer of Object.values(state)) assert.deepEqual(answer.json.slots.find((s) => s.id === "eu").unifi.routes, [{ name: "To EU", kind: "traffic route", enabled: true, killSwitch: false }])
   await step({ method: "DELETE", path: "api/slots/eu", key: "ref" }, { status: 409, kind: "referenced" })
   await step({ method: "DELETE", path: "api/slots/eu", key: "ref" }, { status: 409, kind: "referenced" })
 })

@@ -130,7 +130,7 @@ Run `sidegate` over SSH (as `root`) or remotely from [UniFi Site Manager](https:
 
 Selecting an exit applies it immediately. **Always** is the default. For a temporary switch, select **1h**, **4h** or **24h** before choosing the exit. The gateway runs the timer even if you close the page. Open the timer on the tile to keep the new exit or revert early.
 
-If no usable server remains, **UniFi OS** automatically falls back to WAN.
+If no usable server remains, **UniFi OS** automatically falls back to WAN, and a **VPN Client** disconnects. Each UniFi Policy Table route to that client then follows its own **Kill Switch**: on, UniFi blocks the traffic; off, UniFi sends it out the WAN. The client's tile says **Kill Switch off** while a route has it off.
 
 ## Troubleshooting & recovery
 

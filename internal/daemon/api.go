@@ -257,30 +257,35 @@ const (
 // clientNames are the wire's words. An unread client says none, beside known false.
 var clientNames = map[ClientState]string{ClientUnread: "none", ClientNone: "none", ClientPresent: "present", ClientDisabled: "disabled", ClientDeleted: "deleted"}
 
+// PolicyRouteDTO is schema.ts's PolicyRoute. KillSwitch is null for a route that has none, as a static one.
 type PolicyRouteDTO struct {
-	Name    string          `json:"name"`
-	Kind    unifi.RouteKind `json:"kind"`
-	Enabled bool            `json:"enabled"`
+	Name       string          `json:"name"`
+	Kind       unifi.RouteKind `json:"kind"`
+	Enabled    bool            `json:"enabled"`
+	KillSwitch *bool           `json:"killSwitch"`
 }
 
 func (c *controller) policyRoutes(id domain.NetworkID) []PolicyRouteDTO {
 	routes := []PolicyRouteDTO{}
 	for _, r := range c.clientRoutes[id] {
-		routes = append(routes, PolicyRouteDTO{Name: r.Name, Kind: r.Kind, Enabled: r.Enabled})
+		routes = append(routes, PolicyRouteDTO{Name: r.Name, Kind: r.Kind, Enabled: r.Enabled, KillSwitch: r.KillSwitch})
 	}
 	slices.SortFunc(routes, func(a, b PolicyRouteDTO) int {
-		if order := cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind)); order != 0 {
-			return order
-		}
-		if a.Enabled == b.Enabled {
-			return 0
-		}
-		if a.Enabled {
-			return -1
-		}
-		return 1
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Kind, b.Kind),
+			cmp.Compare(flagOrder(&a.Enabled), flagOrder(&b.Enabled)), cmp.Compare(flagOrder(a.KillSwitch), flagOrder(b.KillSwitch)))
 	})
 	return routes
+}
+
+// flagOrder sorts a route's flag on, off, then absent.
+func flagOrder(flag *bool) int {
+	switch {
+	case flag == nil:
+		return 2
+	case *flag:
+		return 0
+	}
+	return 1
 }
 
 // SlotUnifi is what UniFi shows for a slot. Known is false without an API key or before a first pass.

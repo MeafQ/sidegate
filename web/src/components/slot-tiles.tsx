@@ -4,7 +4,7 @@
  * Slots: [kind · dot · name · icons] / [scope] / [Exit][timer] / [last line]. The gateway's header holds its settings and Turn off, apart
  * as `TILE_TOOLS` sets them so a finger's press of one never lands on the other.
  * Variant predicate: a failed slot's tile is red at its edge and ground, as is any the host can't run, whose Exit and settings are held;
- * the gateway's is amber while it fails open or unifi-core waits.
+ * the gateway's is amber while it fails open or unifi-core waits, and a client's while a route to it has its Kill Switch off.
  * Worst-case fit: a name cuts inside its header, an editing name hides the icons. */
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { keys } from "@/lib/keys"
@@ -18,7 +18,7 @@ import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import type { Read } from "@/components/page"
 import { useConnectingGrace, useRouteFacts } from "@/components/route-line"
-import { CutFact, ExternalLink, Fact, Tip } from "@/components/card"
+import { ActionCard, CutFact, Dotted, ExternalLink, Fact, HOVER_GROUND, Tip } from "@/components/card"
 import { DialogMedia, Manifest, ManifestRow } from "@/components/manifest"
 import { DotMark, Quiet, ToneNote, Toned } from "@/components/status"
 import { GatewaySettings, OsFix, TurnOffGateway } from "@/components/gateway"
@@ -31,7 +31,7 @@ import { t } from "@/lib/i18n"
 import type { PolicyRoute, VpnClients, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import { CLIENT_TROUBLES, UNIFI_TROUBLES } from "@/lib/troubles"
-import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isUnrun, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
+import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isUnrun, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, unguardedRoutes, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Check on return from UniFi only while the blocked dialog or retained tile is in view. */
@@ -135,6 +135,18 @@ export function DeleteSlot({ slot, out, held, description, unifiTrouble }: { slo
   )
 }
 
+/** The scope line's warning that UniFi lets some routes to the client fall back to the WAN: its card says which, and where to stop it. */
+function KillSwitchOff({ routes }: { routes: readonly PolicyRoute[] }) {
+  const words = t("slots.killSwitchOff")
+  return (
+    <ActionCard slot="kill-switch" label={words} className={cn(HOVER_GROUND, "-mx-1.5 shrink-0 items-center px-1.5 transition-colors")}
+      lines={[{ words: t("slots.killSwitchWhy") }, { words: t("slots.killSwitchFix") }, { name: t("slots.killSwitchRoutes"), words: routes.map((r) => r.name).join(", ") }]}
+      action={<Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={UNIFI_SETTINGS}>{t("slots.openUnifiSettings")}</ExternalLink></Button>}>
+      <Toned tone="warn" className="whitespace-nowrap"><Dotted>{words}</Dotted></Toned>
+    </ActionCard>
+  )
+}
+
 /** A VPN Client's Policy Table and interface stand above its Exit, whether plain or routed. */
 export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown> }) {
   const write = useSlotWrite(slot, servers, "tile")
@@ -152,11 +164,13 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
   /* A tile that is down takes the keys from the sidebar's Dashboard entry and the phone's summary, which bring it into view. */
   const down = slotUnsupported(slot) || outageOf(slot) !== null
   const openRename = () => rename.current?.open()
+  const unguarded = unguardedRoutes(slot)
+  const warn = !failed && unguarded.length > 0
   return (
-    <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} data-ingress="vpnClient" tabIndex={down ? -1 : undefined}
-      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED)} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
+    <Card size="sm" data-failed={failed || undefined} data-warns={warn || undefined} data-tile={slot.id} data-ingress="vpnClient" tabIndex={down ? -1 : undefined}
+      className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && TILE_WARN)} role="group" aria-label={slot.name} data-control={`${actions.slot(slot.id).control} ${actions.enableClient(slot.id).control}`}>
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
-      <TileHeader kind="vpnClient" band={failed ? "failed" : "plain"} className="items-start">
+      <TileHeader kind="vpnClient" band={failed ? "failed" : warn ? "warn" : "plain"} className="items-start">
         <DotPlace><TileDot slot={slot} servers={servers} connecting={connecting} /></DotPlace>
         <TileName ref={rename} slot={slot} view={view} write={write} />
         <span className={TILE_TOOLS}>
@@ -165,8 +179,9 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
       </TileHeader>
       <div className={TILE_BODY}>
         <div data-slot="tile-scope" className={TILE_SCOPE}>
-          <span className="truncate">{t("connections.note.policyTable")}</span>
-          {slot.unifi?.interface && <span className="ml-auto shrink-0 font-mono">{slot.unifi.interface}</span>}
+          <span className="min-w-0 flex-1 truncate">{t("connections.note.policyTable")}</span>
+          {unguarded.length > 0 && <KillSwitchOff routes={unguarded} />}
+          {slot.unifi?.interface && <span className="shrink-0 font-mono">{slot.unifi.interface}</span>}
         </div>
         <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)}>
           {split ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={connecting} rename={openRename} />

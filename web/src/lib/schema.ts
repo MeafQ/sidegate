@@ -209,7 +209,8 @@ export const SlotReport = z.strictObject({
 export const ClientTrouble = z.enum(["nameTaken", "limitReached", "refused", "routed"])
 export type ClientTrouble = z.infer<typeof ClientTrouble>
 
-const PolicyRoute = z.strictObject({ name: z.string(), kind: z.enum(["traffic route", "policy route", "static route"]), enabled: z.boolean() })
+/** A UniFi Policy Table entry that points at a VPN Client. `killSwitch` is null for one that has none, such as a static route. */
+const PolicyRoute = z.strictObject({ name: z.string(), kind: z.enum(["traffic route", "policy route", "static route"]), enabled: z.boolean(), killSwitch: z.boolean().nullable() })
 export type PolicyRoute = z.infer<typeof PolicyRoute>
 
 export const SlotUnifi = z.strictObject({

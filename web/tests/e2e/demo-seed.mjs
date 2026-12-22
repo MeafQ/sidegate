@@ -191,7 +191,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     feed: { configs: manualItems.map((item, i) => config(item.id, item.entry.label, i + 1, 1)) },
   }
 
-  const routes = (...enabled) => enabled.map((on, i) => ({ name: ["Apple TV", "Work laptop", "Guests"][i], kind: "traffic route", enabled: on }))
+  const routes = (...enabled) => enabled.map((on, i) => ({ name: ["Apple TV", "Work laptop", "Guests"][i], kind: "traffic route", enabled: on, killSwitch: true }))
   const unifi = (name, ordinal, routes, rest = {}) => ({ name, interface: `pxa${ordinal}`, known: true, client: "present", trouble: null, routes, ...rest })
   const placed = (id, ordinal, input, list, rest = {}, unifiRest = {}) => ({ ...slotView(id, 3, input), createdAt: H(1000 - ordinal), backups: ["nl", "se"], appliedServer: rest.appliedServer ?? "de", server: rest.appliedServer ?? "de", ...rest, unifi: unifi(input.name, ordinal, list, unifiRest) })
 

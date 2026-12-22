@@ -128,6 +128,41 @@ describe("the four bands of a connection tile", () => {
   })
 
   for (const locale of ["en-US", "ru-RU"]) {
+    test(`a VPN Client says which routes fall back to the WAN, its tile no taller, in ${locale}`, async () => {
+      seed()
+      const ru = locale === "ru-RU"
+      const guarded = [
+        { name: "Guest network", kind: "static route", enabled: true, killSwitch: null },
+        { name: "Old TV", kind: "traffic route", enabled: false, killSwitch: false },
+        { name: "Office", kind: "traffic route", enabled: true, killSwitch: true },
+      ]
+      const route = (routes) => daemon.changeSlot("eu", { unifi: { ...daemon.slot("eu").unifi, routes } })
+      route(guarded)
+      for (const [touch, width, height] of [[false, 1280, 157], [true, 320, 177]]) {
+        const { page, close } = await open("", { locale, touch, width, height: 844 })
+        try {
+          const eu = page.locator("[data-tile=eu]")
+          const off = eu.locator("[data-slot=kill-switch]")
+          await eu.waitFor()
+          await page.evaluate(() => document.fonts.ready)
+          assert.equal(await off.count(), 0, "a route with no Kill Switch, one turned off and one that has it on warn of nothing")
+          assert.equal(await eu.getAttribute("data-warns"), null)
+          route([...guarded, { name: "TV via EU", kind: "traffic route", enabled: true, killSwitch: false }])
+          await off.waitFor()
+          assert.equal(await off.innerText(), ru ? "Без Kill Switch" : "Kill Switch off")
+          assert.equal(await eu.getAttribute("data-warns"), "true")
+          assert.deepEqual(await eu.evaluate((tile) => [tile.offsetHeight, tile.scrollWidth - tile.clientWidth]), [height, 0])
+          assert.deepEqual(await eu.locator("[data-slot=tile-scope]").evaluate((scope) => [...scope.querySelectorAll("span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.innerText)), [], "nothing on the line is cut")
+          await off.click()
+          const said = page.getByRole("dialog", { name: ru ? "Без Kill Switch" : "Kill Switch off" })
+          assert.match(await said.innerText(), ru ? /через WAN[^]*Policy Table UniFi[^]*TV via EU/ : /out the WAN[^]*UniFi’s Policy Table[^]*TV via EU/)
+          assert.doesNotMatch(await said.innerText(), /Office|Old TV|Guest network/)
+          assert.equal(await said.getByRole("link").getAttribute("href"), "/network/default/settings")
+          route(guarded)
+        } finally { await close() }
+      }
+    })
+
     test(`all five tiles keep four bands through faults on narrow screens in ${locale}`, async () => {
       seed()
       daemon.failListener("socks", { br20: "port_busy" })
@@ -842,7 +877,7 @@ describe("the board", () => {
       const dialog = asking(page)
       const remove = dialog.getByRole("button", { name: "Delete", exact: true })
       await until(async () => await remove.isEnabled() && requests("POST", "api/unifi/refresh").length === 1, "opened with a live check")
-      withUnifi("eu", { routes: [{ name: "Guest network", kind: "static route", enabled: false }] })
+      withUnifi("eu", { routes: [{ name: "Guest network", kind: "static route", enabled: false, killSwitch: null }] })
       await remove.click()
       await dialog.getByText("Guest network").waitFor()
       await dialog.getByText("Disabled", { exact: true }).waitFor()
@@ -864,7 +899,7 @@ describe("the board", () => {
   })
 
   test("returning to a blocked dialog checks once after five seconds and never deletes", async () => {
-    withUnifi("eu", { routes: [{ name: "TV via EU", kind: "traffic route", enabled: true }] })
+    withUnifi("eu", { routes: [{ name: "TV via EU", kind: "traffic route", enabled: true, killSwitch: true }] })
     const { page, close } = await open("", { clock: true })
     try {
       const checks = () => requests("POST", "api/unifi/refresh").length
@@ -2209,7 +2244,7 @@ describe("Dashboard", () => {
       refused: ["UniFi didn’t accept this VPN Client’s settings.", "They are sent again every minute. The gateway’s log says why."],
     }
     for (const [trouble, words] of Object.entries(shown)) {
-      daemon.set({ vpnClients: { known: true, limit: 8, foreign: [{ id: "n-kept", name: "Old EU", enabled: true, retained: true, routes: [{ name: "Guest VPN", kind: "traffic route", enabled: true }], trouble: "routed" }] } })
+      daemon.set({ vpnClients: { known: true, limit: 8, foreign: [{ id: "n-kept", name: "Old EU", enabled: true, retained: true, routes: [{ name: "Guest VPN", kind: "traffic route", enabled: true, killSwitch: true }], trouble: "routed" }] } })
       withUnifi("eu", { trouble, client: trouble === "nameTaken" ? "present" : "none" })
       const { page, close } = await open("")
       try {

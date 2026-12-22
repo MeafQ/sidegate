@@ -697,6 +697,10 @@ export function clientLine({ unifi }: Pick<SlotView, "unifi">, unifiTrouble: Uni
   return null
 }
 
+/** The Policy Table routes to a slot's VPN Client whose traffic UniFi sends out the WAN while the client is down, since their Kill
+ * Switch is off. A route that has none, as a static one, is never one of them. */
+export const unguardedRoutes = ({ unifi }: Pick<SlotView, "unifi">) => unifi?.routes.filter((r) => r.enabled && r.killSwitch === false) ?? []
+
 /** Whether a slot that carries a route through a server has no handshake on its tunnel. A slot on Direct or Block alone says nothing of
  * its own. */
 export const unestablished = (slot: SlotView): boolean => !isUnrun(slot) && slot.unifi?.known === true && !slot.runtime.networkEstablished && routesOf(slot).some((r) => r.status === "serving")

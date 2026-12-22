@@ -33,7 +33,8 @@
       {
         "name": "To serving",
         "kind": "traffic route",
-        "enabled": true
+        "enabled": true,
+        "killSwitch": true
       }
     ],
     "name": "Serving",

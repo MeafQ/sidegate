@@ -1015,7 +1015,7 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 		h.paused(func(app *App) {
 			slot := domain.SlotID(id)
 			network := h.syncer.bound[slot]
-			routes := []unifi.Route{{ID: "r1", Name: "To EU", Kind: unifi.TrafficRoute, Target: network, Enabled: true}}
+			routes := []unifi.Route{{ID: "r1", Name: "To EU", Kind: unifi.TrafficRoute, Target: network, Enabled: true, KillSwitch: new(bool)}}
 			h.syncer.routes[slot] = routes
 			app.control.owned[slot] = unifi.Owned{Slot: slot, NetworkID: network, Routes: routes}
 		})

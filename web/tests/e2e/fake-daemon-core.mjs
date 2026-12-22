@@ -3342,7 +3342,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         if (patch === null) {
           s.deletedAt.set(id, current.version)
           s.slots.delete(id)
-        } else s.slots.set(id, { ...current, ...patch, ...unifiNamed(current, patch.name ?? current.unifi?.name), version: current.version + 1 })
+        } else s.slots.set(id, { ...current, ...patch, ...unifiNamed({ ...current, ...patch }, patch.name ?? current.unifi?.name), version: current.version + 1 })
         refreshUsedBy()
         if (announce) emit("slot", { slot: id })
         else s.revision++
@@ -3378,7 +3378,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /** The owner's UniFi routes come to point at a slot's VPN Client. */
       reference: (id) => {
         const slot = s.slots.get(id)
-        s.slots.set(id, { ...slot, unifi: { ...slot.unifi, routes: [{ name: "To EU", kind: "traffic route", enabled: true }] } })
+        s.slots.set(id, { ...slot, unifi: { ...slot.unifi, routes: [{ name: "To EU", kind: "traffic route", enabled: true, killSwitch: false }] } })
       },
       /** The update that runs ends: `outcome`, and for failed a `reason`. */
       endUpdate({ outcome, reason = null, message = null }) {

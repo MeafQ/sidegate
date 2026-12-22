@@ -793,7 +793,7 @@ func TestAClientTheOwnerTookOverDeletesOnceItsRoutesAreGone(t *testing.T) {
 		t.Fatal("the pass bound no client")
 	}
 	app.mu.Lock()
-	app.traffic = []map[string]any{{"_id": "r1", "description": "To EU", "enabled": true, "network_id": string(id)}}
+	app.traffic = []map[string]any{{"_id": "r1", "description": "To EU", "enabled": true, "network_id": string(id), "kill_switch_enabled": false}}
 	app.mu.Unlock()
 	pass()
 	refusedRouted(t, r)
@@ -802,7 +802,7 @@ func TestAClientTheOwnerTookOverDeletesOnceItsRoutesAreGone(t *testing.T) {
 	app.clients[0]["wireguard_client_peer_public_key"] = "the owner's"
 	app.mu.Unlock()
 	pass()
-	if routes := r.slotViewOf("eu").Unifi.Routes; len(routes) != 1 || routes[0].Name != "To EU" {
+	if routes := r.slotViewOf("eu").Unifi.Routes; len(routes) != 1 || routes[0].Name != "To EU" || routes[0].KillSwitch == nil || *routes[0].KillSwitch {
 		t.Fatalf("taken-over client's routes: %+v", routes)
 	}
 	if got := r.slotViewOf("eu").Unifi.Client; got != "deleted" {

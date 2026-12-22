@@ -288,7 +288,8 @@
           {
             "name": "To serving",
             "kind": "traffic route",
-            "enabled": true
+            "enabled": true,
+            "killSwitch": true
           }
         ],
         "name": "Serving",
@@ -908,7 +909,8 @@
           {
             "name": "To kept",
             "kind": "policy route",
-            "enabled": false
+            "enabled": false,
+            "killSwitch": null
           }
         ],
         "id": "n-kept",
