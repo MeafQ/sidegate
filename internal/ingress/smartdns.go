@@ -166,6 +166,16 @@ func (l *SmartDNSListener) SetPolicy(p SmartDNSPolicy) error {
 	return nil
 }
 
+// CloseTo ends the sessions whose client was going to an address moved names, counted as CloseSessions does.
+func (l *SmartDNSListener) CloseTo(moved func(netip.Addr) bool) int {
+	return l.closeSessions(func(s *session) bool {
+		if f, ok := s.control.(*smartUDPFlow); ok {
+			return moved(f.key.dst.Addr())
+		}
+		return moved(tcpLocal(s.control.(net.Conn)))
+	})
+}
+
 func (l *SmartDNSListener) serve(client net.Conn) {
 	session := l.owner(client)
 	if session == nil {

@@ -263,6 +263,16 @@ func (r *testSmartRelay) SetPolicy(p ingress.SmartDNSPolicy) error {
 	return nil
 }
 
+func (r *testSmartRelay) CloseTo(moved func(netip.Addr) bool) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.sessions)
+	r.sessions = slices.DeleteFunc(r.sessions, func(f ingress.Flow) bool {
+		return moved(netip.MustParseAddrPort(f.Destination).Addr())
+	})
+	return n - len(r.sessions)
+}
+
 func smartTestWorker(t *testing.T, plan *Plan) (*Worker, *testSmartRelay) {
 	t.Helper()
 	w, err := Open(Options{DataDir: t.TempDir(), RunDir: t.TempDir()})
@@ -803,7 +813,7 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 	check("11.0.0.10", "blocked", true, false)
 	// A classification change can keep the same set name. It still needs
 	// an immediate new admission policy and removal of old relay sessions.
-	relay.sessions = []ingress.Flow{{ClientIP: "192.168.20.2"}}
+	relay.sessions = []ingress.Flow{{ClientIP: "192.168.20.2", Destination: "11.0.0.11:443"}}
 	tgt.Rules[2].Selection = domain.Blocked()
 	plan = lanPlan(t, 2, []SlotTarget{tgt})
 	w.gates.take(plan)
@@ -818,6 +828,78 @@ func TestSmartDNSIPOnlyReady(t *testing.T) {
 		t.Fatal("stale sessions survived a same-set Proxy to Block edit")
 	}
 	check("11.0.0.11", "proxy", true, false)
+}
+
+// Most of a refreshed list, and of the Internet beside a new address of the gateway's, is what it was.
+func TestSmartDNSChangeEndsOnlyTheSessionsItMoves(t *testing.T) {
+	tgt := smartTarget(t, "")
+	tgt.Rules = []RuleTarget{
+		{ID: "first", ListDigest: digestOf("aa"), Domains: []string{"domain:first.example"}, IPs: []string{"11.0.1.0/24"}, Selection: domain.Serving(testRef("srv"))},
+		{ID: "second", ListDigest: digestOf("bb"), Domains: []string{"domain:example"}, IPs: []string{"11.0.0.0/16"}, Selection: domain.Serving(testRef("srv"))},
+	}
+	tgt.Selection = domain.Serving(testRef("srv"))
+	w, relay := smartTestWorker(t, lanPlan(t, 1, []SlotTarget{tgt}))
+	b := w.dns.bound[smartBridgeKey{tgt.Slot.ID, "br20"}]
+	fake := func(name string) string {
+		t.Helper()
+		ip, err := w.dns.pool.Allocate(name, smartdns.Holder{Bridge: "br20", Client: netip.MustParseAddr("192.168.20.2")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ip.String()
+	}
+	wan := map[string][]netip.Prefix{"eth8": {netip.MustParsePrefix("12.0.0.1/24")}}
+	servers, generation := lanServers(t), uint64(1)
+	publish := func(what string, verified bool, open []string, left ...string) {
+		t.Helper()
+		relay.sessions = nil
+		for _, ip := range open {
+			relay.sessions = append(relay.sessions, ingress.Flow{Destination: ip + ":443"})
+		}
+		generation++
+		plan, err := NewPlan(generation, []SlotTarget{tgt}, servers, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.gates.take(&plan)
+		if w.dns.ips[tgt.Slot.ID], err = w.dns.compileIPs(tgt, wan); err != nil {
+			t.Fatal(err)
+		}
+		shown := unclaimed
+		if verified {
+			slot := plan.core(time.Now(), nil, nil).Slots[0]
+			shown = slot.shown(slot.lists())
+		}
+		if err := w.publishSmartDNS(b, plan.slots[0], shown); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range relay.Flows() {
+			got = append(got, netip.MustParseAddrPort(f.Destination).Addr().String())
+		}
+		if !slices.Equal(got, left) {
+			t.Errorf("%s left %v, want %v", what, got, left)
+		}
+	}
+	first, second := fake("a.first.example"), fake("b.example")
+	all := []string{"11.0.1.5", "11.0.0.5", "13.0.0.5", "12.0.0.9", first, second}
+	publish("the core's readback", true, all, all...)
+	wan["eth9"] = []netip.Prefix{netip.MustParsePrefix("12.0.0.9/24")}
+	publish("a second WAN address", true, all, "11.0.1.5", "11.0.0.5", "13.0.0.5", first, second)
+	tgt.Rules[0].ListDigest = digestOf("ac")
+	tgt.Rules[0].IPs = append(tgt.Rules[0].IPs, "11.0.0.4/31")
+	tgt.Rules[0].Domains = append(tgt.Rules[0].Domains, "full:b.example")
+	publish("a list not read back yet", false, all, "11.0.1.5", "13.0.0.5", "12.0.0.9", first, second)
+	publish("a list read back", true, append(all, "198.19.9.9"), "11.0.1.5", "11.0.0.5", "13.0.0.5", "12.0.0.9", first)
+	tgt.Bridges[0].LocalDomain = "lan.example"
+	publish("another local domain", true, all)
+	tgt.Rules[1].Selection = domain.Blocked()
+	publish("a rule that blocks now", true, []string{"11.0.0.9", first, fake("c.example")}, first)
+	tgt.Rules = tgt.Rules[1:]
+	publish("a rule gone", true, []string{"11.0.1.5", "13.0.0.5", first, fake("c.example")}, "13.0.0.5", fake("c.example"))
+	tgt.Selection = domain.Serving(testRef("other"))
+	servers[testRef("other")] = servers[testRef("srv")]
+	publish("another default", true, all)
 }
 
 func TestSmartDNSMixedBridge(t *testing.T) {

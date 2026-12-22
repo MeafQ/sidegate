@@ -208,13 +208,30 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 	if !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("Direct to Proxy did not reset the old flow: %v", err)
 	}
-	labCheck(t, c.SetReadDeadline(time.Now().Add(2*time.Second)))
-	if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
-		t.Fatalf("old relay session survived edit: %v", err)
+	ended := func(c net.Conn) {
+		t.Helper()
+		labCheck(t, c.SetReadDeadline(time.Now().Add(2*time.Second)))
+		if _, err := c.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET) {
+			t.Fatalf("a relayed session outlived the edit that moved it: %v", err)
+		}
 	}
+	// The sweep took its conntrack entry too, and the rule it is on still takes it.
+	transferLab(t, c, server, "upload across the edit")
 	proxyEcho(t, l.peer, changing, flip)
 	direct("after edit")
 	t.Logf("Direct precedence in both orders, %s -> %s, old flow reset and br21 conntrack ID preserved", old, next)
+
+	taken, _ := proxyStream(t, l.peer, changing, flip)
+	labCommand(t, "ip", "addr", "add", flip+"/32", "dev", "lo")
+	apply(true)
+	if again := check(); again == next {
+		t.Fatalf("the gateway's own %s is still in %s", flip, again)
+	}
+	ended(taken)
+	labCheck(t, c.SetDeadline(time.Now().Add(15*time.Second)))
+	labCheck(t, server.SetDeadline(time.Now().Add(15*time.Second)))
+	transferLab(t, server, c, "download across a new address of the gateway's")
+	labCommand(t, "ip", "addr", "del", flip+"/32", "dev", "lo")
 
 	labCheck(t, core.Kill())
 	t.Setenv("LAB_CORE_PID", "0")

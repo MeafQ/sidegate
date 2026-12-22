@@ -900,6 +900,7 @@ type bridgeProbes struct {
 type smartRelay interface {
 	socketListener
 	SetPolicy(ingress.SmartDNSPolicy) error
+	CloseTo(moved func(netip.Addr) bool) int
 }
 
 type smartBinding struct {
@@ -1685,6 +1686,30 @@ func verifiedSmartDNS(t SlotTarget, cp corePlan, s slotShown) bool {
 	return false
 }
 
+// moved says, by where a session of b's was going, whether another rule takes it now, or its own does
+// something else with it. A new list or a new address of the gateway's leaves most sessions as they were.
+func (d *smartRuntime) moved(b *smartBinding, ips *smartdns.IPMatcher, names *smartdns.Matcher) func(netip.Addr) bool {
+	wasIPs, wasNames := b.ipMatcher, b.matcher
+	return func(dst netip.Addr) bool {
+		if !smartdns.ReservedPrefix.Contains(dst) {
+			was, _ := wasIPs.Match(dst)
+			is, _ := ips.Match(dst)
+			return was.RuleID != is.RuleID || was.Action != is.Action
+		}
+		if names == nil {
+			return false
+		}
+		name, release, ok := d.pool.Pin(dst)
+		if !ok {
+			return true
+		}
+		defer release()
+		was, _ := wasNames.Match(name)
+		is, _ := names.Match(name)
+		return was.RuleID != is.RuleID || was.Action != is.Action
+	}
+}
+
 // Publish admission before DNS can issue new answers. During an edit keep
 // the last DNS policy until verified, but enforce the new IP blocks at once.
 func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown) error {
@@ -1736,12 +1761,15 @@ func (w *Worker) publishSmartDNS(b *smartBinding, t SlotTarget, shown slotShown)
 	if err := b.relay.SetPolicy(policy); err != nil {
 		return err
 	}
-	domainsChanged := matcher != nil && (b.matcher != matcher || b.localDomain != binding.LocalDomain)
-	if !fresh && (ips != b.ipMatcher || b.selection != t.Selection || domainsChanged) {
-		if ipSetName(ips) != ipSetName(b.ipMatcher) {
-			b.flushed = ""
-		}
+	if ipSetName(ips) != ipSetName(b.ipMatcher) {
+		b.flushed = ""
+	}
+	switch {
+	case fresh:
+	case b.selection != t.Selection || matcher != nil && b.localDomain != binding.LocalDomain:
 		b.relay.CloseSessions()
+	case ips != b.ipMatcher || matcher != nil && b.matcher != matcher:
+		b.relay.CloseTo(w.dns.moved(b, ips, matcher))
 	}
 	b.ipMatcher, b.policy, b.verified, b.selection = ips, policy, nil, t.Selection
 	if matcher != nil {

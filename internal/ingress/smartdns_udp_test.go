@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"runtime"
@@ -170,6 +171,39 @@ func TestSmartDNSUDPForwardAndMeter(t *testing.T) {
 	if open.Closed || open.ID != flow.ID || open.Slot != "lan" || !closed.Closed || closed.Flow != flow || closed.Slot != open.Slot {
 		t.Fatalf("open %+v closed %+v", open, closed)
 	}
+}
+
+func TestSmartDNSCloseToAnAddress(t *testing.T) {
+	core := newCore()
+	l := udpBridge(t, new(FlowEvents), SmartDNSOptions{IsFakeIP: func(netip.Addr) bool { return false },
+		Dial: func(ctx context.Context, network string, _ domain.RuleID, address string) (net.Conn, error) {
+			return core.dial(ctx, network, address)
+		}}, nil)
+	udpPolicy(t, l, SmartDNSPolicy{ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }})
+	peer := netip.AddrPortFrom(localhost, 4567)
+	moved, stays := netip.MustParseAddrPort("11.0.0.1:5000"), netip.MustParseAddrPort("11.0.0.2:5000")
+	udp := echoUDP(t)
+	for _, dst := range []netip.AddrPort{moved, stays} {
+		core.route("udp", dst.String(), udp)
+		l.sendUDP(peer, dst, []byte("hi"))
+		expectUDPReply(t, l, dst, peer, "echo:hi")
+	}
+	core.route("tcp", tcpAddr(l.Listener), echoTCP(t))
+	c := dialTCP(t, tcpAddr(l.Listener))
+	io.WriteString(c, "hi")
+	mustRead(t, c, "hi")
+	closeTo := func(ip netip.Addr) int {
+		return l.CloseTo(func(dst netip.Addr) bool { return dst == ip })
+	}
+	if n := closeTo(moved.Addr()); n != 1 || len(l.Flows()) != 2 {
+		t.Fatalf("closed %d, left %+v", n, l.Flows())
+	}
+	io.WriteString(c, "on")
+	mustRead(t, c, "on")
+	if n := closeTo(localhost); n != 1 || len(l.Flows()) != 1 || l.Flows()[0].Destination != stays.String() {
+		t.Fatalf("closed %d, left %+v", n, l.Flows())
+	}
+	expectEOF(t, c)
 }
 
 func TestSmartDNSUDPRefusals(t *testing.T) {
