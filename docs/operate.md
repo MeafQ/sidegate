@@ -163,6 +163,14 @@ If you use the **UniFi OS** client and its `unifi-core` drop-in was cleared, cli
 
 If `/data` fills up or turns read-only, sidegate keeps routing with its last saved settings, but a server that fails isn't replaced. It also refuses changes, records nothing and doesn't end a timed switch. The page's banner and `sidegate status` name the fault, and `df -h /data` shows the space left. Sidegate retries by itself and recovers once writes work again.
 
+### A VPN Client says **Limit reached** or **UniFi refused**
+
+UniFi allows 8 VPN Clients, counting your own and the disabled ones. At **Limit reached**, delete one you don't need in UniFi, and sidegate creates the missing one within a minute. **UniFi refused** means UniFi didn't accept a client's settings. Sidegate sends them again every minute, and its log has UniFi's reason:
+
+```sh
+journalctl -u sidegated | grep 'unifi: slot'
+```
+
 ### A network is offline without sidegate
 
 If `sidegated` can't run and a network with a non-Direct default has to go out by the WAN meanwhile, take sidegate out of the boot and reboot. `/data/sidegate/current/sidegate install --yes` brings it back.

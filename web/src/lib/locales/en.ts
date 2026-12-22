@@ -179,7 +179,11 @@ export const en = {
   "unifiTrouble.keyRefused": "Key refused",
   "unifiTrouble.notAnswering": "Not answering",
   "clientTrouble.limitReached": "Limit reached",
+  "clientTrouble.limitReachedWhy": "UniFi allows {limit} VPN Clients, and all are taken.",
+  "clientTrouble.limitReachedFix": "Delete one you don’t need in UniFi. This one is then created within a minute.",
   "clientTrouble.refused": "UniFi refused",
+  "clientTrouble.refusedWhy": "UniFi didn’t accept this VPN Client’s settings.",
+  "clientTrouble.refusedNext": "They are sent again every minute. The gateway’s log says why.",
   "clientTrouble.routed": "Still routed",
 
   // Daemon refusals
@@ -833,6 +837,7 @@ export const en = {
   "connections.note.access": "No sign-in",
   "connections.note.direct": "Direct exit",
   "slots.addApiKey": "Add API key",
+  "slots.replaceApiKey": "Replace API key",
   "slots.newClient": "New VPN Client",
   "slots.connectionsOffline": "{connections} offline:",
   "slots.connectionsUnsupported": "{connections} not supported:",

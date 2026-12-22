@@ -178,11 +178,12 @@ export const unifiStanding = ({ unifiTrouble, unifi, slots }: Pick<View, "unifiT
   : unifi.acceptedAt ? { kind: "answered", at: unifi.acceptedAt } : { kind: "unanswered" }
 
 /** What UniFi couldn't do for one VPN Client of ours, in its box: each waits on the owner, in the page or in UniFi, while the slot
- * keeps serving. */
-export const CLIENT_TROUBLES: Record<ClientTrouble, { readonly tone: Tone; readonly words: string }> = {
+ * keeps serving. `about` is what happened and what ends it, for the ones that only UniFi's own settings end, given how many VPN
+ * Clients UniFi allows. */
+export const CLIENT_TROUBLES: Record<ClientTrouble, { readonly tone: Tone; readonly words: string; readonly about?: (limit: number) => readonly string[] }> = {
   nameTaken: { tone: "warn", get words() { return nameInUse() } },
-  limitReached: { tone: "warn", get words() { return t("clientTrouble.limitReached") } },
-  refused: { tone: "warn", get words() { return t("clientTrouble.refused") } },
+  limitReached: { tone: "warn", get words() { return t("clientTrouble.limitReached") }, about: (limit) => [t("clientTrouble.limitReachedWhy", { limit }), t("clientTrouble.limitReachedFix")] },
+  refused: { tone: "warn", get words() { return t("clientTrouble.refused") }, about: () => [t("clientTrouble.refusedWhy"), t("clientTrouble.refusedNext")] },
   routed: { tone: "warn", get words() { return t("clientTrouble.routed") } },
 }
 

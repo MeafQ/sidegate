@@ -1,9 +1,9 @@
 /* Facts and their cards: what a word, a mark or a control says past itself, and the words that move the page.
  *
  * Slots: `Fact` [words | mark | box] opening a card of lines; `Tip` a card on a control with its own action; `OptionFact` a fact in
- * a list's option; `ActionCard` a click/tap trigger whose card holds lines and an optional fix; `Dotted` a count in a click card's
- * trigger whose card says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words that move the page,
- * their underline `LinkWords`; `ExternalLink` a link out of the app, [words · ↗] or a mark alone.
+ * a list's option; `ActionCard` a click/tap trigger whose card holds lines and an optional fix; `Dotted` the words of a click
+ * card's trigger, as a count whose card says what it leaves out; `Rows` a card's named lines outside a card; `TextLink` words that
+ * move the page, their underline `LinkWords`; `ExternalLink` a link out of the app, [words · ↗] or a mark alone.
  * Variant predicate: how a card opens (`Opens`: fact, button, option); `cue`, how a fact is drawn at rest; `level`, a card
  * beside its trigger on a phone too. Cards keep at least 16px clear at the edges of the screen.
  * Worst-case fit: a card is 20rem wide at most and the screen less 2rem, its words wrapping anywhere; a fact's, a link's and an
@@ -470,6 +470,7 @@ export function ExternalLink({ href, label, icon, children, ...props }: Omit<Com
 export const LinkWords = ({ className, children }: { className?: string; children: ReactNode }) =>
   <span className={cn("decoration-current/40 group-hover/link:decoration-current underline underline-offset-2 [text-decoration-skip-ink:auto]", className)}>{children}</span>
 
-/** A count underlined in dots, in a click card's trigger: its card says what the count leaves out, as skipped lines. */
+/** Words underlined in dots, in a click card's trigger: a count whose card says what it leaves out, as skipped lines, or a trouble
+ * whose card holds its fix. */
 export const Dotted = ({ children }: { children: ReactNode }) =>
   <span data-slot="dotted" className="decoration-muted-foreground/65 underline decoration-dotted underline-offset-4">{children}</span>

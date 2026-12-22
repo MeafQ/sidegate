@@ -180,7 +180,11 @@ export const ru = {
   "unifiTrouble.keyRefused": "Ключ отклонён",
   "unifiTrouble.notAnswering": "Не отвечает",
   "clientTrouble.limitReached": "Лимит исчерпан",
+  "clientTrouble.limitReachedWhy": "UniFi допускает до {limit} VPN-клиентов, и все места заняты.",
+  "clientTrouble.limitReachedFix": "Удалите в UniFi ненужный — этот создастся в течение минуты.",
   "clientTrouble.refused": "Отклонено UniFi",
+  "clientTrouble.refusedWhy": "UniFi не принял настройки этого VPN-клиента.",
+  "clientTrouble.refusedNext": "Они отправляются заново каждую минуту. Причина — в журнале шлюза.",
   "clientTrouble.routed": "Используется в маршрутах",
 
   // Daemon refusals
@@ -834,6 +838,7 @@ export const ru = {
   "connections.note.access": "Без пароля",
   "connections.note.direct": "Прямой выход",
   "slots.addApiKey": "Добавить API-ключ",
+  "slots.replaceApiKey": "Заменить API-ключ",
   "slots.newClient": "Новый VPN-клиент",
   "slots.connectionsOffline": "Не в сети ({connections}):",
   "slots.connectionsUnsupported": "Не поддерживается ({connections}):",

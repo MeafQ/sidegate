@@ -279,16 +279,16 @@ function skipToContent() {
   content.focus({ preventScroll: true })
 }
 
-/** Where the keys go on a page they arrived at with nothing: the API key's field, at UniFi while there is no key, or else the page's
+/** Where the keys go on a page they arrived at with nothing: the API key's field, at UniFi while there is no key or it is refused, or else the page's
  * heading, which takes them only for this. A page that focuses something of its own, as a new draft's name, keeps it; while a
  * closing sheet or dialog still holds them, they wait for it to go. The first page the app opens on is left alone, so Skip to
  * content stays the first stop, as is one whose address names a part the page takes them to itself (`linked`). */
-function useArrivalFocus(at: string, noKey: boolean, linked: boolean) {
+function useArrivalFocus(at: string, keyless: boolean, linked: boolean) {
   const first = useRef(true)
-  const wantsKey = useRef(noKey)
+  const wantsKey = useRef(keyless)
   const named = useRef(linked)
   useEffect(() => {
-    wantsKey.current = noKey
+    wantsKey.current = keyless
     named.current = linked
   })
   useEffect(() => {
@@ -373,7 +373,8 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
     if (part) part.scrollIntoView({ block: "start" })
     else scroller.current?.scrollTo({ top: 0 })
   }, [pathname, hash, updateJump])
-  useArrivalFocus(`${pathname}${hash}`, view.data?.unifiTrouble === "noKey", linked)
+  const unifiTrouble = view.data?.unifiTrouble
+  useArrivalFocus(`${pathname}${hash}`, unifiTrouble === "noKey" || unifiTrouble === "keyRefused", linked)
   const { rows, standings } = useStandings()
   /* An address that names no source, group, route or list the view holds is no page, as an address the page doesn't have. */
   const named = !view.data || !/^\/(sources|groups|routes)\//.test(pathname) || pathname === NEW_GROUP

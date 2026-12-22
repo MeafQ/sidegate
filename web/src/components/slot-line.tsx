@@ -16,12 +16,12 @@ import type { Read } from "@/components/page"
 import { ActionButton, ACTIVE_ROW, RouteState, useRouteFacts } from "@/components/route-line"
 import { PoolFact, ServerFact, ServerName } from "@/components/server"
 import { Flag } from "@/components/flag"
-import { ActionCard, Fact, HOVER_GROUND, type Line } from "@/components/card"
+import { ActionCard, Dotted, ExternalLink, Fact, HOVER_GROUND, type Line } from "@/components/card"
 import { EntityMark, UseLink } from "@/components/entity"
 import { Pending, Quiet, ToneNote, Toned } from "@/components/status"
 import { OfflineBadge, TILE_EXIT } from "@/components/tile"
 import type { useSlotWrite, SlotOut } from "@/components/slot-write"
-import { actions } from "@/lib/api"
+import { actions, UNIFI_SETTINGS } from "@/lib/api"
 import { counted, ms, time, timeLeft } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { useDaemonNow } from "@/lib/clock"
@@ -84,7 +84,15 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
       )
     }
     case "clientTrouble": {
-      const { tone, words } = CLIENT_TROUBLES[state.trouble]
+      const { tone, words, about } = CLIENT_TROUBLES[state.trouble]
+      if (about) {
+        return (
+          <ActionCard lines={about(view.vpnClients.limit).map((said) => ({ words: said }))} label={words} className={cn(HOVER_GROUND, "-mx-1.5 min-w-0 items-center px-1.5 transition-colors")}
+            action={<Button asChild size="sm" variant="outline" className="self-start"><ExternalLink href={UNIFI_SETTINGS}>{t("slots.openUnifiSettings")}</ExternalLink></Button>}>
+            <Toned tone={tone} className="truncate"><Dotted>{words}</Dotted></Toned>
+          </ActionCard>
+        )
+      }
       return (
         <>
           <Toned tone={tone} className="min-w-0 flex-1 truncate">{words}</Toned>

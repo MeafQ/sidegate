@@ -1,4 +1,4 @@
-/* Add connection opens one dialog at a time. A missing UniFi key takes the VPN Client item to Settings. */
+/* Add connection opens one dialog at a time. A missing or refused UniFi key takes the VPN Client item to Settings. */
 import { useId, useLayoutEffect, useRef, useState, type Ref } from "react"
 import { Link } from "react-router"
 import { ChevronDownIcon, PlusIcon } from "lucide-react"
@@ -92,9 +92,9 @@ export function AddConnection({ view, creating, ref, onDialog, variant, onboardi
     : freeDns === 0 ? t("slots.limitReached", { used: exclusive, limit: bridges })
     : exclusive > 0 ? count(exclusive, bridges) : null
   const clientUnsupported = isFeatureUnsupported(caps.vpnClient)
-  const noKey = !clientUnsupported && trouble === "noKey"
+  const wantsKey = !clientUnsupported && (trouble === "noKey" || trouble === "keyRefused")
   const aboutClient = clientUnsupported ? unsupported
-    : noKey ? t("slots.addApiKey")
+    : wantsKey ? t(trouble === "noKey" ? "slots.addApiKey" : "slots.replaceApiKey")
     : trouble !== null ? t("shell.unifiLabel", { words: UNIFI_TROUBLES[trouble].words })
     : known && board.free === 0 ? t("slots.limitReached", { used: board.used, limit })
     : known ? count(board.used, limit) : null
@@ -117,7 +117,7 @@ export function AddConnection({ view, creating, ref, onDialog, variant, onboardi
           about={aboutSmartDns}
           disabled={networkUnsupported || lanFull || creating || freeDns === 0} onSelect={() => openDialog("smartDns")} />
         <Kind add="client" name={t("connections.vpnClient")} about={aboutClient}
-          disabled={clientUnsupported || (!noKey && (trouble !== null || (known && board.free === 0)))} to={noKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
+          disabled={clientUnsupported || (!wantsKey && (trouble !== null || (known && board.free === 0)))} to={wantsKey ? { pathname: "/settings", hash: UNIFI_PART } : undefined}
           onSelect={() => openDialog("client")} />
         <DropdownMenuSeparator />
         {(["proxy", "forward"] as const).map((kind) => (

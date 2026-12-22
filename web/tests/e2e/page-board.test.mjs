@@ -2054,17 +2054,20 @@ describe("Dashboard", () => {
     }
   })
 
-  test("17. with clients on the board and no UniFi key, the connection menu offers Add API key, opening Settings at UniFi", async () => {
-    daemon.set({ unifiTrouble: "noKey" })
-    const { page, close } = await open("")
-    try {
-      await addConnection(page).click()
-      await connectionKind(page, /VPN Client/).getByText("Add API key").click()
-      await page.waitForURL(/\/settings#unifi$/)
-    } finally {
-      await close()
-    }
-  })
+  for (const [unifiTrouble, way] of [["noKey", "Add API key"], ["keyRefused", "Replace API key"]]) {
+    test(`17. with clients on the board and ${unifiTrouble}, the connection menu offers ${way}, opening Settings at UniFi with the keys in the key's field`, async () => {
+      daemon.set({ unifiTrouble })
+      const { page, close } = await open("")
+      try {
+        await addConnection(page).click()
+        await connectionKind(page, /VPN Client/).getByText(way).click()
+        await page.waitForURL(/\/settings#unifi$/)
+        await until(() => page.locator("#unifi-key").evaluate((el) => el === document.activeElement), "the key's field has the keys")
+      } finally {
+        await close()
+      }
+    })
+  }
 
   test("17. UniFi's limit blocks a ninth VPN Client but leaves other types available", async () => {
     const ours = Array.from({ length: 6 }, (_, i) => [`s${i}`, { ...slotView(`s${i}`, 1, { name: `S${i}`, exit: { kind: "block" } }), createdAt: new Date(Date.now() + i * 1000).toISOString() }])
@@ -2131,8 +2134,12 @@ describe("Dashboard", () => {
     }
   })
 
-  test("17. what UniFi couldn't do for one VPN Client stands on its box in amber Trouble words, a taken name with Rename, which opens the name; a client kept for its routes says so on its row; the view carries no sentences", async () => {
+  test("17. what UniFi couldn't do for one VPN Client stands on its box in amber Trouble words, a taken name with Rename, which opens the name, and what only UniFi ends with a card that says how and opens its settings; a client kept for its routes says so on its row; the view carries no sentences", async () => {
     const shown = { nameTaken: "Name in use", limitReached: "Limit reached", refused: "UniFi refused" }
+    const about = {
+      limitReached: ["UniFi allows 8 VPN Clients, and all are taken.", "Delete one you don’t need in UniFi. This one is then created within a minute."],
+      refused: ["UniFi didn’t accept this VPN Client’s settings.", "They are sent again every minute. The gateway’s log says why."],
+    }
     for (const [trouble, words] of Object.entries(shown)) {
       daemon.set({ vpnClients: { known: true, limit: 8, foreign: [{ id: "n-kept", name: "Old EU", enabled: true, retained: true, routes: [{ name: "Guest VPN", kind: "traffic route", enabled: true }], trouble: "routed" }] } })
       withUnifi("eu", { trouble, client: trouble === "nameTaken" ? "present" : "none" })
@@ -2143,7 +2150,7 @@ describe("Dashboard", () => {
         await said.waitFor()
         assert.equal(await toneOf(said), "warn", `${trouble}: amber`)
         const fixes = await eu.locator("[data-slot=slot-line]").getByRole("button").allInnerTexts()
-        assert.deepEqual(fixes, trouble === "nameTaken" ? ["Rename"] : [], `${trouble}: its fix where the page has one`)
+        assert.deepEqual(fixes, [trouble === "nameTaken" ? "Rename" : words], `${trouble}: its fix where the page has one, or the words that open its card`)
         if (trouble === "nameTaken") {
           const fix = eu.getByRole("button", { name: "Rename", exact: true })
           assert.match(await fix.getAttribute("data-variant") ?? await fix.getAttribute("class"), /outline/, "the small outline button, as every fix's")
@@ -2152,6 +2159,14 @@ describe("Dashboard", () => {
           await field.waitFor()
           assert.ok(await field.evaluate((el) => el === document.activeElement), "the name's field, focused")
           await page.keyboard.press("Escape")
+        } else {
+          await said.click()
+          const why = page.getByRole("dialog", { name: words, exact: true })
+          for (const line of about[trouble]) await why.getByText(line, { exact: true }).waitFor()
+          const way = why.getByRole("link", { name: "Open UniFi settings" })
+          assert.equal(await way.getAttribute("href"), "/network/default/settings")
+          await page.keyboard.press("Escape")
+          await why.waitFor({ state: "detached" })
         }
         const kept = board(page).getByRole("group", { name: "Old EU", exact: true })
         assert.equal(await toneOf(kept.getByText("Still routed", { exact: true })), "warn", "a kept client says what keeps it")
@@ -2196,11 +2211,7 @@ describe("Dashboard", () => {
           assert.equal(await cue.isVisible(), width < 640, `${trouble}: its corner cue where its words hide`)
           assert.match(await cue.locator("svg").getAttribute("class"), trouble === "noKey" ? /lucide-minus .*text-warning/ : /lucide-x .*text-destructive/)
           await addConnection(page).click()
-          if (trouble === "noKey") await connectionKind(page, /VPN Client/).getByText("Add API key").waitFor()
-          else {
-            assert.equal(await connectionKind(page, /VPN Client/).isDisabled(), true)
-            assert.match(await page.getByRole("menu").innerText(), /key refused/i)
-          }
+          await connectionKind(page, /VPN Client/).getByText(trouble === "noKey" ? "Add API key" : "Replace API key").waitFor()
           assert.equal(await connectionKind(page, /Proxy/).isEnabled(), true)
           await page.keyboard.press("Escape")
           await mark.click()
@@ -2322,7 +2333,7 @@ describe("Dashboard", () => {
       await page.waitForTimeout(100)
       assert.ok(await add.evaluate((button) => button === document.activeElement), "focus stays on Add connection")
       await page.keyboard.press("Enter")
-      assert.equal(await connectionKind(page, /VPN Client/).isDisabled(), true)
+      await connectionKind(page, /VPN Client/).getByText("Replace API key").waitFor()
       assert.equal(slotCreates().length, 0, "and creates no slot")
     } finally {
       await close()
