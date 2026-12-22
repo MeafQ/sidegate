@@ -115,10 +115,15 @@ func (f *recordingRig) view(action, body string) RecordingView {
 	if err := json.Unmarshal([]byte(data), &v); err != nil || v.Items == nil || v.Limit != 4096 {
 		f.t.Fatalf("%v: %.400s", err, data)
 	}
+	ids := map[uint64]bool{0: true}
 	for _, item := range v.Items {
 		if item.Hits == 0 {
 			f.t.Fatalf("row without a recorded hit: %+v", item)
 		}
+		if ids[item.ID] {
+			f.t.Fatalf("a second row %d: %+v", item.ID, v.Items)
+		}
+		ids[item.ID] = true
 	}
 	return v
 }
@@ -180,7 +185,7 @@ func TestRecordingOwnership(t *testing.T) {
 			t.Fatal("non-owner sampled or stopped")
 		}
 		got := f.view("/stop", body)
-		if got.State != "stopped" || got.StoppedAt == nil || got.Interrupted || f.stops != 1 || f.q != nil || len(got.Items) != 1 || got.Items[0].Slot != "vpn" || *got.Items[0].OpenFlows != 0 {
+		if got.State != "stopped" || got.StoppedAt == nil || got.Interrupted || got.Expired || f.stops != 1 || f.q != nil || len(got.Items) != 1 || got.Items[0].Slot != "vpn" || *got.Items[0].OpenFlows != 0 {
 			t.Fatal(got)
 		}
 		f.flows = nil
@@ -388,8 +393,8 @@ func TestRecordingLimitsAndExpiry(t *testing.T) {
 			}
 			time.Sleep(21 * time.Second)
 			synctest.Wait()
-			if f.stops != 1 || f.view("", "").State != "stopped" {
-				t.Fatal("no automatic stop")
+			if v := f.view("", ""); f.stops != 1 || v.State != "stopped" || !v.Expired || v.Capped || v.Interrupted {
+				t.Fatal("no automatic stop", v)
 			}
 			time.Sleep(50 * time.Second)
 			if f.view("", "").State != "stopped" {
@@ -422,7 +427,7 @@ func TestRecordingLimitsAndExpiry(t *testing.T) {
 			if f.stops != 1 {
 				t.Fatal("restart did not detach")
 			}
-			if v := f.view("", ""); !v.Interrupted || v.State != "stopped" || v.Capped {
+			if v := f.view("", ""); !v.Interrupted || v.State != "stopped" || v.Capped || v.Expired {
 				t.Fatal(v)
 			}
 		})
@@ -438,7 +443,7 @@ func TestRecordingLimitsAndExpiry(t *testing.T) {
 				t.Fatal("reaching limit did not detach")
 			}
 			v := f.view("", "")
-			if v.State != "stopped" || !v.Capped || v.Interrupted || len(v.Items) != 4096 || v.Items[0].OpenFlows != nil {
+			if v.State != "stopped" || !v.Capped || v.Interrupted || v.Expired || len(v.Items) != 4096 || v.Items[0].OpenFlows != nil {
 				t.Fatalf("cap: %s %d", v.State, len(v.Items))
 			}
 		})
@@ -489,6 +494,97 @@ func TestRecordingSniffedLANDecisionDoesNotAddAHit(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A row is the same one to the page whatever name it learns, and another recording's rows are never taken for it.
+func TestARowKeepsItsIDThroughEveryName(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		const ip, client = "192.0.2.3:443", "192.168.1.10"
+		start := f.view("/start", "{}")
+		row := func(destination string) uint64 {
+			t.Helper()
+			for _, item := range f.view("", "").Items {
+				if item.Destination == destination {
+					return item.ID
+				}
+			}
+			t.Fatalf("no row to %s", destination)
+			return 0
+		}
+		same := func(what string, got, want uint64) {
+			t.Helper()
+			if got != want {
+				t.Errorf("%s: row %d is %d now", what, want, got)
+			}
+		}
+		open := func(id uint64, destination string) gateway.RecordingEvent {
+			e := gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", ClientIP: client, Destination: destination, MeterID: id}
+			f.emit(e)
+			return e
+		}
+		named := func(e gateway.RecordingEvent, name string) gateway.RecordingEvent {
+			e.Destination, e.OriginalDestination = name, e.Destination
+			f.emit(e)
+			return e
+		}
+
+		// A transparent row's address is its last decision's.
+		hit := gateway.RecordingEvent{Slot: "vpn", Network: "tcp", Destination: "video.test:443", OriginalDestination: "192.0.2.1:443"}
+		f.emit(hit)
+		video := row("video.test:443")
+		hit.OriginalDestination = "192.0.2.2:443"
+		f.emit(hit)
+		same("another address", row("video.test:443"), video)
+
+		// The core's decision names a LAN flow it saw by address.
+		open(1, ip)
+		raw := row(ip)
+		decision := gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "tcp", Destination: "a.test:443", OriginalDestination: ip}
+		f.emit(decision)
+		same("named by the core", row("a.test:443"), raw)
+
+		// The relay reads a name off the flow itself.
+		second := open(2, "192.0.2.4:443")
+		raw = row("192.0.2.4:443")
+		named(second, "b.test:443")
+		same("named by the relay", row("b.test:443"), raw)
+
+		// A row another flow keeps under its address is still that row, and the name's is a new one.
+		third := open(3, "192.0.2.5:443")
+		open(4, "192.0.2.5:443")
+		raw = row("192.0.2.5:443")
+		named(third, "c.test:443")
+		same("kept by another flow", row("192.0.2.5:443"), raw)
+		if row("c.test:443") == raw {
+			t.Error("two rows share an ID")
+		}
+
+		// One whose name is another row's joins that row.
+		open(5, "d.test:443")
+		known := row("d.test:443")
+		open(6, "192.0.2.6:443")
+		decision.Destination, decision.OriginalDestination = "d.test:443", "192.0.2.6:443"
+		f.emit(decision)
+		same("joined by another", row("d.test:443"), known)
+
+		last := uint64(0)
+		for _, item := range f.view("", "").Items {
+			last = max(last, item.ID)
+		}
+		cleared := f.view("/clear", generationBody(start.Generation))
+		f.emit(hit)
+		if id := row("video.test:443"); id <= last {
+			t.Errorf("after Clear a new row is %d, and %d was one's before", id, last)
+		} else {
+			last = id
+		}
+		f.view("/stop", generationBody(cleared.Generation))
+		f.view("/start", "{}")
+		f.emit(hit)
+		if id := row("video.test:443"); id <= last {
+			t.Errorf("in another recording a new row is %d, and %d was one's before", id, last)
+		}
+	})
 }
 
 func TestRecordingSharedAddressHasNoInventedFlowCounts(t *testing.T) {

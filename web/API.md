@@ -421,6 +421,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
   "tcpDestroyAvailable": false,
   "interrupted": false,
   "capped": false,
+  "expired": false,
   "dropped": 0,
   "limit": 4096,
   "items": []
@@ -431,7 +432,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 
 - Start takes an optional `slot`. Omit it or send `""` for all slots. The owner receives `state: "recording"`, an opaque nonempty `generation`, the slot ID or `""` in `scope`, and UTC RFC 3339 times for `startedAt` and `expiresAt` ten minutes apart. `stoppedAt` stays null until the session freezes. The daemon keeps the slot's existing sniffing settings.
 - Owner GETs refresh the session and sample open flows while recording. After 30 seconds without an owner read, the daemon stops and erases the capture. Other tabs cannot extend it.
-- Stop returns `state: "stopped"` with the final rows and a UTC RFC 3339 `stoppedAt`. The daemon also freezes at `expiresAt`, at 4,096 groups (`capped: true`), or when the core restarts (`interrupted: true`). An unconfirmed detach also sets `interrupted`. Rows are never evicted to make room. `dropped` counts events lost when the 4,096-event queue fills. Frozen results expire after 60 seconds without an owner read. The owner can start a new recording over a frozen one.
+- Stop returns `state: "stopped"` with the final rows and a UTC RFC 3339 `stoppedAt`. The daemon also freezes at `expiresAt` (`expired: true`), at 4,096 groups (`capped: true`), or when the core restarts (`interrupted: true`). An unconfirmed detach also sets `interrupted`. Rows are never evicted to make room. `dropped` counts events lost when the 4,096-event queue fills. Frozen results expire after 60 seconds without an owner read. The owner can start a new recording over a frozen one.
 - Clear during recording starts a new generation, discards all rows and resets the loss and byte counters. The same scope and ten-minute deadline apply. Clear after Stop erases the snapshot and returns `idle`.
 - A missing or invalid token on a POST, an invalid body or an absent generation on Stop or Clear gets `400 malformed`. An unknown scope gets `400 badQuery`. A different owner's write or a Start while recording gets `409 conflict` with reason `busy`. A stale generation or a Stop or Clear with no session gets `409 conflict` with reason `stale`. A failed arm gets `503 unavailable`.
 
@@ -439,6 +440,7 @@ The empty `RecordingView` has this shape. A GET without the matching token while
 
 ```json
 {
+  "id": "7",
   "slot": "vpn",
   "clientIP": "192.168.1.23",
   "clientName": "Living room TV",
@@ -457,6 +459,8 @@ The empty `RecordingView` has this shape. A GET without the matching token while
   "down": null
 }
 ```
+
+`id` stays the row's when a name learned later changes `destination` or `originalDestination`. It is no other row's until the daemon restarts, across Clear and new recordings too. A row whose name turns out to be another row's joins that one and is gone.
 
 `clientIP` is the LAN device's canonical IP address without a port. Proxies, port forwards and Network routing relays use the socket peer. For VPN Clients, the daemon asks Linux connection tracking for the IPv4 source before masquerading. If it cannot identify a distinct source, `clientIP` is `""`. UniFi OS traffic originates on the gateway and always has `""` for both client fields.
 

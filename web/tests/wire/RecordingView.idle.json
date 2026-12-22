@@ -9,6 +9,7 @@
   "tcpDestroyAvailable": false,
   "interrupted": false,
   "capped": false,
+  "expired": false,
   "dropped": 0,
   "limit": 4096,
   "items": []

@@ -44,12 +44,15 @@ type RecordingView struct {
 	TCPDestroyAvailable bool            `json:"tcpDestroyAvailable"`
 	Interrupted         bool            `json:"interrupted"`
 	Capped              bool            `json:"capped"`
+	Expired             bool            `json:"expired"`
 	Dropped             uint64          `json:"dropped"`
 	Limit               int             `json:"limit"`
 	Items               []RecordingItem `json:"items"`
 }
 
 type RecordingItem struct {
+	// ID stays the row's whatever name it learns, and is no other row's while the daemon runs.
+	ID                  uint64          `json:"id,string"`
 	Slot                domain.SlotID   `json:"slot"`
 	ClientIP            string          `json:"clientIP"`
 	ClientName          string          `json:"clientName"`
@@ -105,6 +108,7 @@ type trafficRecorder struct {
 	worker      recordingWorker
 	clientNames func(context.Context) (map[netip.Addr]string, error)
 	session     *recordingSession
+	lastRow     uint64
 }
 
 type smartDNSRecordSink struct {
@@ -144,6 +148,7 @@ type recordingSession struct {
 	epoch             string
 	queue             *gateway.RecordingQueue
 	done              chan struct{}
+	lastRow           *uint64 // The recorder's: the ID of the last row made.
 	rows              map[recordingKey]*recordingRow
 	meters            map[uint64]recordingMeter
 	lanNames          map[lanKey]map[*recordingRow]struct{} // Rows by the destination the core saw.
@@ -238,7 +243,7 @@ func (w *web) startRecording(req *http.Request, body []byte) (any, *Answer) {
 	if r.worker == nil {
 		return nil, unavailable()
 	}
-	s := &recordingSession{RecordingView: emptyRecording("recording"), owner: owner, done: make(chan struct{})}
+	s := &recordingSession{RecordingView: emptyRecording("recording"), owner: owner, done: make(chan struct{}), lastRow: &r.lastRow}
 	s.Scope, s.StartedAt, s.ExpiresAt = scope, &now, ptrTo(now.Add(recordingDuration))
 	r.refreshNames(s, now)
 	if err := r.arm(req.Context(), s); err != nil {
@@ -407,7 +412,8 @@ func (r *trafficRecorder) advance(now time.Time) {
 	if !s.Interrupted {
 		s.drain()
 	}
-	if s.Capped || s.Interrupted || !now.Before(*s.ExpiresAt) {
+	s.Expired = !s.Capped && !s.Interrupted && !now.Before(*s.ExpiresAt)
+	if s.Capped || s.Interrupted || s.Expired {
 		r.freeze()
 	}
 }
@@ -545,7 +551,8 @@ func (s *recordingSession) row(k recordingKey) *recordingRow {
 		if s.Capped {
 			return nil
 		}
-		row = &recordingRow{RecordingItem: RecordingItem{Slot: k.slot, ClientIP: k.clientIP, Network: k.network, Destination: k.destination, OriginalDestination: k.address}}
+		*s.lastRow++
+		row = &recordingRow{RecordingItem: RecordingItem{ID: *s.lastRow, Slot: k.slot, ClientIP: k.clientIP, Network: k.network, Destination: k.destination, OriginalDestination: k.address}}
 		s.rows[k] = row
 		s.Capped = len(s.rows) == recordingLimit
 	}
@@ -625,7 +632,8 @@ func (s *recordingSession) observeMeter(k recordingKey, m recordingMeter, e gate
 	}
 	address := lanKey{k.slot, k.network, raw.Destination}
 	raw.active--
-	if raw.active == 0 && raw.Hits == 0 {
+	gone := raw.active == 0 && raw.Hits == 0
+	if gone {
 		delete(s.lanNames[address], raw)
 		delete(s.rows, recordingKey{slot: k.slot, clientIP: k.clientIP, network: k.network, destination: raw.Destination})
 	}
@@ -633,6 +641,9 @@ func (s *recordingSession) observeMeter(k recordingKey, m recordingMeter, e gate
 	row := s.row(k)
 	if !row.observed {
 		row.observed = true
+		if gone {
+			row.ID = raw.ID // The same row, under the name it learned.
+		}
 		row.Up, row.Down = new(uint64), new(uint64)
 		s.indexLAN(address, row)
 	}

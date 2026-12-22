@@ -999,21 +999,24 @@ export const RecordingExit = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("direct") }), z.strictObject({ kind: z.literal("block") }), z.strictObject({ kind: z.literal("server"), server: LineageId }),
 ])
 export type RecordingExit = z.infer<typeof RecordingExit>
-/** One connection's destination on one network, from its first new connection since Record. `hits` counts new connections, never
+/** One connection's destination on one network, from its first new connection since Record. `id` stays the row's whatever name it
+ * learns, and is no other row's, in this recording or another. `hits` counts new connections, never
  * samples; `openFlows` is null where open flows can't be told (transparent UDP, or TCP without a kernel sample); `up` and `down` are
  * LAN bytes since the start. Network routing's Block rows have no bytes: a `tcp` or `udp` one names the address blocked, a `dns` one
  * the name alone, with no flow. */
 export const RecordingItem = z.strictObject({
-  slot: SlotId, clientIP: z.string(), clientName: z.string(), network: z.enum(["tcp", "udp", "dns"]), destination: z.string().min(1), originalDestination: z.string(), protocol: z.string(),
+  id: z.string().min(1), slot: SlotId, clientIP: z.string(), clientName: z.string(), network: z.enum(["tcp", "udp", "dns"]), destination: z.string().min(1), originalDestination: z.string(), protocol: z.string(),
   lastRoute: RouteId.nullable(), lastRule: RuleId.nullable(), lastExit: RecordingExit.nullable(), firstSeenAt: Time, lastSeenAt: Time, hits: Count.positive(),
   openFlows: Count.nullable(), up: Count.nullable(), down: Count.nullable(),
 })
 export type RecordingItem = z.infer<typeof RecordingItem>
-/** The gateway's one recording as this tab sees it: `busy` while another tab owns one, which this tab never reads. */
+/** The gateway's one recording as this tab sees it: `busy` while another tab owns one, which this tab never reads. One that stopped
+ * by itself says why: `interrupted` by the core's restart, `capped` at `limit` rows, or `expired` at `expiresAt`. */
 export const RecordingView = z.strictObject({
   state: z.enum(["idle", "recording", "stopped", "busy"]), generation: z.string(), scope: z.union([z.literal(""), SlotId]),
   startedAt: Time.nullable(), stoppedAt: Time.nullable(), expiresAt: Time.nullable(),
-  tcpAvailable: z.boolean(), tcpDestroyAvailable: z.boolean(), interrupted: z.boolean(), capped: z.boolean(), dropped: Count, limit: Count, items: z.array(RecordingItem),
+  tcpAvailable: z.boolean(), tcpDestroyAvailable: z.boolean(), interrupted: z.boolean(), capped: z.boolean(), expired: z.boolean(), dropped: Count, limit: Count,
+  items: z.array(RecordingItem),
 })
 export type RecordingView = z.infer<typeof RecordingView>
 

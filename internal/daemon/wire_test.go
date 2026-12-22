@@ -825,7 +825,7 @@ func TestStateCodecRoundTrips(t *testing.T) {
 // socket shares the new connection's address but contributes no open flow.
 func recordingSample(at time.Time) RecordingView {
 	q := &gateway.RecordingQueue{Events: make(chan gateway.RecordingEvent, 8)}
-	s := &recordingSession{RecordingView: emptyRecording("recording"), queue: q, rows: map[recordingKey]*recordingRow{},
+	s := &recordingSession{RecordingView: emptyRecording("recording"), queue: q, lastRow: new(uint64), rows: map[recordingKey]*recordingRow{},
 		names:  map[string]string{"192.168.1.23": "Living room TV"},
 		meters: map[uint64]recordingMeter{}, lanNames: map[lanKey]map[*recordingRow]struct{}{}, pendingLAN: map[lanKey]gateway.RecordingEvent{}}
 	s.TCPDestroyAvailable = true

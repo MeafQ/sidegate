@@ -1416,7 +1416,9 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   const RECORDING_MS = 10 * 60_000
   const HEARTBEAT_MS = 30_000
   const RETENTION_MS = 60_000
-  const emptyRecording = (state) => ({ state, generation: "", scope: "", startedAt: null, stoppedAt: null, expiresAt: null, tcpAvailable: false, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted: false, capped: false, dropped: 0, limit: RECORDING_LIMIT, items: [] })
+  const emptyRecording = (state) => ({ state, generation: "", scope: "", startedAt: null, stoppedAt: null, expiresAt: null, tcpAvailable: false, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted: false, capped: false, expired: false, dropped: 0, limit: RECORDING_LIMIT, items: [] })
+  /** The ID of the last row made, in any recording. */
+  let lastRow = 0
   /** The token's owner, or null for one missing, repeated, or outside 16 to 128 printable ASCII characters. */
   const recordOwner = (req) => {
     const token = req.headers["x-sidegate-record"]
@@ -1433,7 +1435,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     let row = session.rows.get(key)
     if (!row) {
       if (session.capped) return null
-      row = { slot, clientIP, network, destination, originalDestination: "", protocol: "", lastRoute: null, lastRule: null, lastExit: null, firstSeenAt: at, lastSeenAt: at, hits: 0, openFlows: null, up: null, down: null, decided: 0 }
+      row = { id: String(++lastRow), slot, clientIP, network, destination, originalDestination: "", protocol: "", lastRoute: null, lastRule: null, lastExit: null, firstSeenAt: at, lastSeenAt: at, hits: 0, openFlows: null, up: null, down: null, decided: 0 }
       session.rows.set(key, row)
       session.capped = session.rows.size >= RECORDING_LIMIT
     }
@@ -1517,14 +1519,15 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (at >= session.keepUntil) { s.recorder.session = null; return }
     if (session.state === "stopped") return
     simulate(session, at)
-    if (session.capped || session.interrupted || at >= Date.parse(session.expiresAt)) freezeRecording(session, at)
+    session.expired = !session.capped && !session.interrupted && at >= Date.parse(session.expiresAt)
+    if (session.capped || session.interrupted || session.expired) freezeRecording(session, at)
   }
   const recordingSnapshot = (session) => {
     const items = [...session.rows.values()]
       .map(({ decided: _decided, slot, clientIP, ...rest }) => ({ slot, clientIP, clientName: clientIP === "" || s.unifiTrouble === "noKey" ? "" : session.names.get(clientIP) ?? "", ...rest }))
       .toSorted((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || bytewise(a.slot, b.slot) || bytewise(a.network, b.network) || bytewise(a.destination, b.destination) || bytewise(a.clientIP, b.clientIP) || bytewise(a.originalDestination, b.originalDestination))
-    const { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, interrupted, capped, dropped } = session
-    return { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted, capped, dropped, limit: RECORDING_LIMIT, items }
+    const { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, interrupted, capped, expired, dropped } = session
+    return { state, generation, scope, startedAt, stoppedAt, expiresAt, tcpAvailable, tcpDestroyAvailable: s.tcpDestroyAvailable, interrupted, capped, expired, dropped, limit: RECORDING_LIMIT, items }
   }
   const newGeneration = () => `GEN${String(++s.recorder.generations).padStart(13, "0")}`
   /** A new session for `owner` over `scope`, empty until its first hit. */
@@ -1532,7 +1535,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const session = {
       owner, state: "recording", generation: newGeneration(), scope, started: at, simulated: 0,
       startedAt: new Date(at).toISOString(), stoppedAt: null, expiresAt: new Date(at + RECORDING_MS).toISOString(),
-      tcpAvailable: false, interrupted: false, capped: false, dropped: 0, rows: new Map(), names: new Map(), keepUntil: at + HEARTBEAT_MS,
+      tcpAvailable: false, interrupted: false, capped: false, expired: false, dropped: 0, rows: new Map(), names: new Map(), keepUntil: at + HEARTBEAT_MS,
     }
     sampleRecording(session)
     s.recorder.session = session
