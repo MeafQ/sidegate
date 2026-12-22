@@ -14,17 +14,16 @@ import { Tip } from "@/components/card"
 import { CopyAddress } from "@/components/copy-button"
 import { ListenerEndpoints } from "@/components/listener-endpoints"
 import { Em, rich } from "@/components/manifest"
-import { NameEdit } from "@/components/name-edit"
 import type { Read } from "@/components/page"
 import { DotMark, FaultIcon, TONE_TEXT } from "@/components/status"
 import { IngressState, RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
 import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import type { HostInterface, ServerView, View } from "@/lib/schema"
-import { applyingIngress, bridgeName, endpointAt, isNameTaken, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, planFault, planFaultWords, toneDot, type Listener } from "@/lib/slots"
+import { applyingIngress, bridgeName, endpointAt, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, planFault, planFaultWords, toneDot, type Listener } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Let the arrow move first, then use the spare padding and tighten the digits before dropping a type size.
@@ -141,8 +140,7 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
       data-control={actions.slot(slot.id).control}>
       <TileHeader kind={ingress.kind} band={failed ? "failed" : warn ? "warn" : "plain"} className="items-start @max-[13rem]/tile:flex-wrap">
         <DotPlace>{faultWords !== null ? <DotMark look={toneDot("bad", faultWords)} /> : warn && trouble ? <DotMark look={toneDot("warn", trouble)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
-        <NameEdit as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
-          refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
+        <TileName slot={slot} view={view} write={write} />
         <span className={TILE_TOOLS}>
           <Tip lines={[{ words: settings }]}>
             <Button size="icon" variant="ghost" data-slot="listener-settings" aria-label={settings} aria-disabled={write.out !== null || undefined} className={TILE_ICON} onClick={open}><Settings2Icon /></Button>

@@ -1117,6 +1117,30 @@ describe("the board", () => {
     }
   })
 
+  test("17. a connection's name field stops at the 48 characters the daemon takes, and a longer one stored before is refused once it is edited", async () => {
+    daemon.set({ slots: new Map([["eu", { ...daemon.slot("eu"), name: "x".repeat(60) }]]) })
+    const { page, close } = await open("")
+    try {
+      const box = page.locator("[data-tile=eu]")
+      const name = box.getByRole("textbox")
+      await box.getByRole("button", { name: /^Rename x/ }).click()
+      assert.equal(await box.getByRole("alert").count(), 0, "the stored name is left as it is")
+      await name.press("ArrowRight")
+      await name.press("Backspace")
+      await box.getByRole("alert").getByText("At most 48 characters", { exact: true }).waitFor()
+      await name.press("Enter")
+      assert.equal(await name.inputValue(), "x".repeat(59), "Enter keeps the field open")
+      await name.fill("")
+      await name.pressSequentially("y".repeat(60))
+      assert.equal(await name.inputValue(), "y".repeat(48))
+      await name.press("Enter")
+      await tile(page, "y".repeat(48)).waitFor()
+      assert.deepEqual(requests("PUT", "api/slots/eu").map((r) => JSON.parse(r.body)), [{ kind: "rename", name: "y".repeat(48) }])
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a name another VPN Client has, whatever the case of its letters, is refused in the tile's name field: ringed, In use inside it, Enter and leaving keep it open, and × or Esc puts the old name back", async () => {
     daemon.set({ slots: new Map([["eu", daemon.slot("eu")], ["home", slotView("home", 1, { name: "Home", exit: { kind: "block" } })]]), vpnClients: clients("Office") })
     const { page, close } = await open("")

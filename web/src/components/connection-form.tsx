@@ -21,6 +21,7 @@ import { unifiClientsRead } from "@/lib/queries"
 import { comesBack } from "@/lib/focus"
 import { rate, serverStanding } from "@/lib/health"
 import { t } from "@/lib/i18n"
+import { nameTooLong } from "@/lib/lists"
 import { MAX_NAME_LENGTH, type Exit, type HostInterface, type ServerView, type SlotView, type UniFiClient, type View } from "@/lib/schema"
 import { allowBatch, allowChoices, allowLabel, allowLimit, allowNetworks, bridgeChoices, bridgeLabel, isNameTaken, MAX_BRIDGES, networksLabel, sortedAllow, type ConnectionKind, type LanBridge } from "@/lib/slots"
 import { nameInUse, nameTooLongWords, requiredWords } from "@/lib/troubles"
@@ -139,7 +140,7 @@ export function ConnectionExit({ view, servers, list, exit, onExit, busy, exclud
 
 export function connectionNameError(name: string, view: View): string | null {
   if (!name.trim()) return requiredWords()
-  if (name.length > MAX_NAME_LENGTH) return nameTooLongWords()
+  if (nameTooLong(name)) return nameTooLongWords()
   return isNameTaken(name, view) ? nameInUse() : null
 }
 

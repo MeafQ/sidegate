@@ -4,14 +4,16 @@
  * Slots: `TileHeader` [kind · dot · name · icons] over [scope][Exit][status].
  * Variant predicate: a plain header takes the connection's tint. Failures and warnings override it. UniFi's own clients stay quiet.
  * Worst-case fit: the header truncates the name and the grid takes as many 17rem columns as fit. */
-import type { KeyboardEvent, ReactNode } from "react"
+import type { KeyboardEvent, ReactNode, Ref } from "react"
 import { BanIcon, CircleHelpIcon, GlobeIcon, PauseIcon, UnplugIcon } from "lucide-react"
 import { Tip } from "@/components/card"
 import { CONNECTION_BADGE, EntityIcon } from "@/components/entity"
+import { NameEdit, type NameEditHandle } from "@/components/name-edit"
+import type { useSlotWrite } from "@/components/slot-write"
 import { DotMark } from "@/components/status"
 import { t } from "@/lib/i18n"
-import type { ServerView, SlotView } from "@/lib/schema"
-import { slotDot, type ConnectionKind } from "@/lib/slots"
+import { MAX_NAME_LENGTH, type ServerView, type SlotView, type View } from "@/lib/schema"
+import { isNameTaken, slotDot, type ConnectionKind } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** A tile header's ghost icon button, in the same size and ink as `DeleteButton`'s tile chrome. Negative vertical margin keeps its
@@ -76,6 +78,14 @@ export const DotPlace = ({ children }: { children: ReactNode }) => (
     {children}
   </span>
 )
+
+/** A connection's name, renamed in place. */
+export function TileName({ slot, view, write, ref }: { slot: SlotView; view: View; write: ReturnType<typeof useSlotWrite>; ref?: Ref<NameEditHandle> }) {
+  return (
+    <NameEdit ref={ref} as="span" maxLength={MAX_NAME_LENGTH} shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
+      refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
+  )
+}
 
 /** Ratings and outages keep their colours. Neutral states use distinct shapes even without the tooltip. */
 export function TileDot({ slot, servers, connecting = false }: { slot: SlotView; servers: Map<ServerView["id"], ServerView>; connecting?: boolean }) {

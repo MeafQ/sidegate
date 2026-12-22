@@ -13,7 +13,7 @@ import { RefreshCwIcon, Trash2Icon } from "lucide-react"
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
-import { NameEdit, type NameEditHandle } from "@/components/name-edit"
+import type { NameEditHandle } from "@/components/name-edit"
 import { BusyButton } from "@/components/commit"
 import { DeleteButton } from "@/components/delete-dialog"
 import type { Read } from "@/components/page"
@@ -24,14 +24,14 @@ import { DotMark, Quiet, ToneNote, Toned } from "@/components/status"
 import { GatewaySettings, OsFix, TurnOffGateway } from "@/components/gateway"
 import { RoutedState, saysDown, SlotExit, SlotState } from "@/components/slot-line"
 import { useGatewayWrite, useSlotWrite, type SlotOut } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName } from "@/components/tile"
 import { actions, api, testFailedWords, UNIFI_SETTINGS } from "@/lib/api"
 import { focusBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 import type { PolicyRoute, VpnClients, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import { CLIENT_TROUBLES, UNIFI_TROUBLES } from "@/lib/troubles"
-import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isNameTaken, isUnrun, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
+import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isUnrun, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Check on return from UniFi only while the blocked dialog or retained tile is in view. */
@@ -158,8 +158,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
       {/* The dot stays on the name's line while a refused name's reason stands under the field. */}
       <TileHeader kind="vpnClient" band={failed ? "failed" : "plain"} className="items-start">
         <DotPlace><TileDot slot={slot} servers={servers} connecting={connecting} /></DotPlace>
-        <NameEdit ref={rename} as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
-          refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
+        <TileName ref={rename} slot={slot} view={view} write={write} />
         <span className={TILE_TOOLS}>
           <DeleteSlot slot={slot} out={write.out} held={isPending(client.phase)} unifiTrouble={view.unifiTrouble} description={t(view.unifiTrouble === "noKey" ? "slots.deleteUnsynced" : "slots.deleteDesc")} />
         </span>

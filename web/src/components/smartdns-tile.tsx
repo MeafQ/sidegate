@@ -10,17 +10,16 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { LinkWords, TextLink, Tip } from "@/components/card"
 import { Em, rich } from "@/components/manifest"
-import { NameEdit } from "@/components/name-edit"
 import type { Read } from "@/components/page"
 import { DotMark, FaultIcon, TONE_TEXT } from "@/components/status"
 import { IngressState, RoutedState, saysDown, SlotExit } from "@/components/slot-line"
 import { DeleteSlot } from "@/components/slot-tiles"
 import { useSlotWrite } from "@/components/slot-write"
-import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader } from "@/components/tile"
+import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TILE_SCOPE, TILE_TOOLS, TILE_WARN, TileDot, TileHeader, TileName } from "@/components/tile"
 import { actions } from "@/lib/api"
 import { t, tp } from "@/lib/i18n"
 import type { ServerView, View } from "@/lib/schema"
-import { applyingIngress, exposureWords, isExposure, isInert, isNameTaken, isUnrun, networksLabel, networksTitle, outageOf, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
+import { applyingIngress, exposureWords, isExposure, isInert, isUnrun, networksLabel, networksTitle, outageOf, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: SmartDns; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onSettings: () => void }) {
@@ -53,8 +52,7 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
       data-control={actions.slot(slot.id).control}>
       <TileHeader kind={ingress.kind} band={failed ? "failed" : warn ? "warn" : "plain"} className="items-start @max-[13rem]/tile:flex-wrap">
         <DotPlace>{state.tone !== null && slot.status !== "failed" ? <DotMark look={toneDot(state.tone, state.words)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
-        <NameEdit as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
-          refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
+        <TileName slot={slot} view={view} write={write} />
         <span className={TILE_TOOLS}>
           <Tip lines={[{ words: settings }]}>
             <Button size="icon" variant="ghost" data-slot="smartdns-settings" aria-label={settings} disabled={unsupported} aria-disabled={write.out !== null || undefined} className={TILE_ICON} onClick={open}><Settings2Icon /></Button>

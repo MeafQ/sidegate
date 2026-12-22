@@ -9,7 +9,8 @@ import { FormDialog } from "@/components/form-dialog"
 import { Quiet, ToneNote } from "@/components/status"
 import { actions, api, ApiError, errorWords, unanswered, type SlotWay } from "@/lib/api"
 import { t } from "@/lib/i18n"
-import { MAX_NAME_LENGTH, type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
+import { nameTooLong } from "@/lib/lists"
+import { type Exit, type HostInterface, type SlotEdit, type SlotInput, type SlotView, type SmartDNSProbeResult, type View } from "@/lib/schema"
 import { allowLimit, applyingIngress, bridgeChoices, bridgeHolder, bridgeName, clientClaims, networkPeers, failedReason, freeBridges, isInert, isNameTaken, isSmartDns, listenerFaultWords, networksTitle, nextSlotName, sortedAllow, slotDefaultExit, smartDnsBridgeFault, smartDnsBridgeWarnings, smartDnsFault, smartDnsState, type SmartDns } from "@/lib/slots"
 import { refusalWords, requiredWords } from "@/lib/troubles"
 import { useControl, useForm } from "@/lib/use-write"
@@ -46,7 +47,7 @@ const settingsForm = (slot: SmartDns): Form<SmartDnsDraft, SlotEdit, SlotView, S
 /** The name a new one is offered: UniFi's for its one network, or the next free "Network N". */
 function offeredName(view: View, bridges: readonly string[]): string {
   const network = bridges.length === 1 ? view.host.interfaces.find((at) => at.name === bridges[0] && at.network)?.network?.trim() : undefined
-  return network && network.length <= MAX_NAME_LENGTH && !isNameTaken(network, view) ? network : nextSlotName(view.slots, view.vpnClients, "Network")
+  return network && !nameTooLong(network) && !isNameTaken(network, view) ? network : nextSlotName(view.slots, view.vpnClients, "Network")
 }
 
 /** A new one's dialog, on Direct until an Exit is picked, so a Create alone moves no traffic. It closes as its create lands. */

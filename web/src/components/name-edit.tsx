@@ -148,8 +148,9 @@ export type NameEditProps = {
   start?: string
   /** A name to fall back to when an empty override is saved. */
   placeholder?: string
+  /** The most characters the daemon takes in this name. A name stored before that may be longer, and is refused once it is edited. */
   maxLength?: number
-  refuse?: (text: string) => "nameTaken" | "nameTooLong" | null
+  refuse?: (text: string) => "nameTaken" | null
   /** The daemon's refusal of the name's write, which opens the field again on what was sent. */
   refusal?: Refusal | null
   /** Its own rename is out: the name shows what was sent and spins. */
@@ -206,7 +207,8 @@ export function NameEdit({ shown, start, placeholder, maxLength, refuse, refusal
     free.current = showing
     return () => { free.current = false }
   }, [showing])
-  const local = text === null || emptyRename ? null : missing ? "nameMissing" : refuse?.(text)
+  const tooLong = text !== null && maxLength !== undefined && text.trim() !== opening.trim() && [...text.trim()].length > maxLength
+  const local = text === null || emptyRename ? null : missing ? "nameMissing" : tooLong ? "nameTooLong" : refuse?.(text) ?? null
   const refused = local ? REFUSAL_WORDS[local] : served && refusalWords(served)
   const taken = commit === "inline" && (local ?? served?.reason) === "nameTaken"
   const held = emptyRename || refused !== null || waits

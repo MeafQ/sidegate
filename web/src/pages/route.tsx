@@ -386,10 +386,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
                 {rename !== null ? (
                   /* A rename saves at once, and carries none of the rules' edits along. */
                   <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} shown={rename.shown} start={rename.start} pending={rename.pending} waits={rename.waits} refusal={rename.refusal}
-                    refuse={(text) => (nameTooLong(text) ? "nameTooLong" : nameTaken(text, view.routes, stored?.id) ? "nameTaken" : null)} onCommit={rename.onCommit} />
+                    refuse={(text) => (nameTaken(text, view.routes, stored?.id) ? "nameTaken" : null)} onCommit={rename.onCommit} />
                 ) : (
                   <NameEdit lines={2} maxLength={MAX_NAME_LENGTH} commit="form" autoOpen shown={name} waits={out} refusal={form.refusal}
-                    refuse={(text) => (nameTooLong(text) ? "nameTooLong" : nameTaken(text, view.routes) ? "nameTaken" : null)}
+                    refuse={(text) => (nameTaken(text, view.routes) ? "nameTaken" : null)}
                     onDraft={setTyping} onCommit={(next) => edit({ name: next })} />
                 )}
               </span>
