@@ -238,7 +238,9 @@ func TestSmartDNSUniversalExitsLive(t *testing.T) {
 	if labTuple(t, live6) != nil {
 		t.Fatal("IPv6 conntrack survived enrollment")
 	}
+	// The WAN guard holds what the refusal lets by, so a flow gets out with both jumps gone.
 	labCommand(t, "ip6tables", "-D", "FORWARD", "-j", "sidegate-forward")
+	labCommand(t, "ip6tables", "-t", "mangle", "-D", "POSTROUTING", "-j", "sidegate-postrouting")
 	live6 = l.nativeTCP(t, v6, "fd20::2")
 	if labTuple(t, live6) == nil {
 		t.Fatal("missing IPv6 flow during drift")
@@ -392,9 +394,10 @@ func TestSmartDNSFenceLive(t *testing.T) {
 		labCheck(t, err)
 		slot := r.Slots[0]
 		have := l.observe(t, &p)
+		lans, _ := lanPrefixes(have.addrs)
 		if slot.ErrorCode != ErrorCodeSmartDNSRouting || slot.SmartDNS.DNSReady || slot.SmartDNS.ProxyReady ||
 			slot.SmartDNS.Bridges[0].IPv6Blocked != (allow == "") || len(have.ipsets) != 0 || slices.Contains(have.rules, smartDNSMarkRule("br20")) ||
-			!containsRun(have.chains[manglePrerouting], smartFence("br20", target.Slot.Allocation.Ingress, lanPrefixes(have.addrs))) {
+			!containsRun(have.chains[manglePrerouting], smartFence("br20", target.Slot.Allocation.Ingress, lans)) {
 			t.Fatalf("conflict: %+v, status %+v, kernel %+v", slot, slot.SmartDNS, have)
 		}
 		l.nativeTCP(t, lan, exitClient)

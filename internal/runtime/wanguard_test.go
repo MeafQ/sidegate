@@ -1,0 +1,338 @@
+package runtime
+
+import (
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"sidegate/internal/domain"
+	"sidegate/internal/smartdns"
+)
+
+// wanGuardDump is what `ip -N route show table 8585` prints of g.
+func wanGuardDump(g wanGuard) string {
+	numbers := map[string]string{"throw": rtnThrow + " ", "unreachable": rtnUnreachable + " ", "unicast": ""}
+	var b strings.Builder
+	for _, r := range g.routes {
+		kind, rest, _ := strings.Cut(r, " ")
+		dest, metric, _ := strings.Cut(rest, " metric ")
+		fmt.Fprintf(&b, "%s%s proto 85", numbers[kind], dest)
+		if metric != "" {
+			b.WriteString(" metric " + metric)
+		}
+		b.WriteString(" \n")
+	}
+	return b.String()
+}
+
+// guardedWant is a Network of every shape on its own bridge: whole and blocked, two clients of a shared
+// one, and one whose Direct rules leave its default nothing.
+func guardedWant(t *testing.T) kernelWant {
+	t.Helper()
+	target := func(id domain.SlotID, ordinal uint8, bridge, allow string) SlotTarget {
+		s := smartTarget(t, "")
+		a, err := domain.AllocateSmartDNS(nil, domain.Ingress{Kind: domain.IngressSmartDNS, Interfaces: bridge, Allow: allow}, ordinal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Slot, s.Rules, s.Selection = domain.Slot{ID: id, Allocation: a}, nil, domain.Blocked()
+		s.Bridges = []BridgeBinding{testBinding(bridge, "192.168."+strings.TrimPrefix(bridge, "br")+".1/24")}
+		return s
+	}
+	const first = domain.FirstListenerOrdinal
+	want := lanPlan(t, 1, []SlotTarget{
+		target("whole", first, "br20", ""), target("clients", first+1, "br21", "192.168.21.0/25,192.168.21.200/32"), target("spared", first+2, "br22", ""),
+	}).kernel(func(SlotTarget) bool { return true }, false)
+	for i := range want.slots {
+		want.slots[i].ipMatcher = testIPMatcher(t, "11.0.0.0/24")
+		if want.slots[i].Slot == "spared" {
+			want.slots[i].ipMatcher = &smartdns.IPMatcher{}
+		}
+	}
+	want.lan, want.lan6 = lanPrefixes(map[string][]netip.Prefix{
+		"br20": {netip.MustParsePrefix("192.168.20.1/24"), netip.MustParsePrefix("2001:db8:20::1/64"), netip.MustParsePrefix("fd20::1/64")},
+		"br30": {netip.MustParsePrefix("203.0.113.1/28")}, "eth4": {netip.MustParsePrefix("11.0.0.1/24")},
+	})
+	return want
+}
+
+func TestWANGuardHoldsWhatANonDirectNetworkSendsOut(t *testing.T) {
+	k := &kernel{}
+	spec := k.render(guardedWant(t))
+	const tail = " lookup 8585 proto 85"
+	if want := []string{
+		"101: from all fwmark 0/0x800 iif br20" + tail,
+		"101: from 192.168.21.0/25 fwmark 0/0x800 iif br21" + tail,
+		"101: from 192.168.21.200 fwmark 0/0x800 iif br21" + tail,
+	}; !slices.Equal(spec.wan[0].rules, want) {
+		t.Errorf("IPv4 rules %q, want %q", spec.wan[0].rules, want)
+	}
+	if want := []string{"101: from all fwmark 0/0x800 iif br20" + tail, "101: from all fwmark 0/0x800 iif br22" + tail}; !slices.Equal(spec.wan[1].rules, want) {
+		t.Errorf("IPv6 rules %q, want %q: some of a bridge's clients can't be told by IPv6", spec.wan[1].rules, want)
+	}
+	routes := []string{"throw 203.0.113.0/28", sinkRoute, fallbackRoute}
+	for _, p := range domain.RoutingExclusions() {
+		routes = append(routes, "throw "+p.String())
+	}
+	slices.Sort(routes)
+	if !slices.Equal(spec.wan[0].routes, routes) {
+		t.Errorf("IPv4 table %q, want %q", spec.wan[0].routes, routes)
+	}
+	if want := []string{"throw 2001:db8:20::/64", "unreachable 2000::/3"}; !slices.Equal(spec.wan[1].routes, want) {
+		t.Errorf("IPv6 table %q, want %q", spec.wan[1].routes, want)
+	}
+	if want := []string{"-A sidegate-prerouting -d 2000::/3 -i br20 -j MARK --set-xmark 0x800/0x800", "-A sidegate-prerouting -d 2000::/3 -i br22 -j MARK --set-xmark 0x800/0x800"}; !slices.Equal(spec.chains[manglePrerouting6], want) {
+		t.Errorf("IPv6 marks %q, want %q", spec.chains[manglePrerouting6], want)
+	}
+	if want := []string{"-A sidegate-postrouting -d 2000::/3 ! -o br+ -m mark --mark 0x800/0xffff -j DROP"}; !slices.Equal(spec.chains[manglePostrouting6], want) {
+		t.Errorf("IPv6 drop %q, want %q", spec.chains[manglePostrouting6], want)
+	}
+
+	direct := guardedWant(t)
+	for i := range direct.slots {
+		direct.slots[i].nonDirect = false
+	}
+	spec = k.render(direct)
+	if !spec.wan[0].empty() || !spec.wan[1].empty() || spec.chains[manglePrerouting6] != nil || spec.chains[manglePostrouting6] != nil {
+		t.Errorf("Direct Networks are guarded: %+v", spec.wan)
+	}
+}
+
+// Addresses a Direct rule takes from a default that isn't pass the guard by mark, and only they do.
+func TestDirectIPRulesPassTheWANGuard(t *testing.T) {
+	const mark = "-A sidegate-prerouting -i br20 -j MARK --set-xmark 0x800/0x800"
+	for _, c := range []struct {
+		name  string
+		rules []smartdns.IPRule
+		def   smartdns.Action
+		want  bool
+	}{
+		{"Direct under Block", []smartdns.IPRule{{ID: "d", Action: smartdns.ActionDirect, CIDRs: []string{"11.0.0.0/24"}}}, smartdns.ActionBlock, true},
+		{"Direct domains alone", []smartdns.IPRule{{ID: "d", Action: smartdns.ActionDirect}}, smartdns.ActionBlock, false},
+		{"Block under Direct", []smartdns.IPRule{{ID: "d", Action: smartdns.ActionDirect, CIDRs: []string{"11.0.0.0/25"}}, {ID: "b", Action: smartdns.ActionBlock, CIDRs: []string{"11.0.0.0/24"}}}, smartdns.ActionDirect, false},
+	} {
+		m, err := smartdns.CompileIP(c.rules, c.def, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := smartTarget(t, "")
+		run := smartDNSLines(target.Slot.Allocation, target.Bridges[0], false, true, false, "0x1fc/0xffffffff", m)[manglePrerouting]
+		if at := slices.Index(run, mark); (at >= 0) != c.want || c.want && at != len(run)-1 {
+			t.Errorf("%s: mark at %d of %q", c.name, at, run)
+		}
+	}
+}
+
+func TestWANGuardReadsBackAsIPPrintsIt(t *testing.T) {
+	rules, err := readWANGuardRules([]byte(`0:	from all lookup 255
+100:	from all to 198.18.0.0/15 unreachable proto 85
+101:	from 192.168.20.0/25 fwmark 0/0x800 iif br20 lookup 8585 proto 85
+101:	from 192.168.20.200 fwmark 0/0x800 iif br20 lookup 8585 proto 85
+101:	from all fwmark 0/0x800 iif br77 [detached] lookup 8585 proto 85
+101:	from all fwmark 0/0x800 iif eth4 lookup 8585 proto 85
+101:	from all iif br20 lookup 254
+32766:	from all lookup 254
+`))
+	if want := []string{wanGuardRule("br20", "192.168.20.0/25"), wanGuardRule("br20", "192.168.20.200"), wanGuardRule("br77", "all")}; err != nil || !slices.Equal(rules, want) {
+		t.Errorf("rules %q, %v, want %q", rules, err, want)
+	}
+	ours, foreign := readWANGuardRoutes([]byte("9 0.0.0.0/8 proto 85 \ndefault dev sidegate0 proto 85 scope 253 \n7 default proto 85 metric 1 \ndefault via 11.0.0.10 dev eth4 proto 4 metric 9 \n"))
+	if want := []string{"throw 0.0.0.0/8", sinkRoute, fallbackRoute}; !slices.Equal(ours, want) || len(foreign) != 1 {
+		t.Errorf("IPv4 table %q beside %q, want %q", ours, foreign, want)
+	}
+	ours, foreign = readWANGuardRoutes([]byte("9 2001:db8:21::/64 dev lo proto 85 metric 1024 pref medium\n7 2000::/3 dev lo proto 85 metric 1024 pref medium\n"))
+	if want := []string{"throw 2001:db8:21::/64", "unreachable 2000::/3"}; !slices.Equal(ours, want) || len(foreign) != 0 {
+		t.Errorf("IPv6 table %q beside %q, want %q", ours, foreign, want)
+	}
+}
+
+func TestWANGuardGoesInChainFirstAndComesOutRuleFirst(t *testing.T) {
+	k := &kernel{}
+	spec := k.render(guardedWant(t))
+	guards := func(changes []change) (out []string) {
+		for _, c := range changes {
+			if c.link == wanGuardLink || c.chain == manglePrerouting6 || c.chain == manglePostrouting6 {
+				out = append(out, c.String())
+			}
+		}
+		return out
+	}
+	in := diff(spec, kernelObs{allRPFilter: "0"})
+	if want := []string{
+		"ip6tables mangle sidegate-postrouting write", "ip6tables mangle sidegate-prerouting write", "ip route table 8585 write", "ip -6 route table 8585 write",
+		"ip rule add " + spec.wan[0].rules[0], "ip rule add " + spec.wan[0].rules[1], "ip rule add " + spec.wan[0].rules[2],
+		"ip -6 rule add " + spec.wan[1].rules[0], "ip -6 rule add " + spec.wan[1].rules[1],
+	}; !slices.Equal(guards(in), want) {
+		t.Errorf("guard goes in as\n%s\nwant\n%s", strings.Join(guards(in), "\n"), strings.Join(want, "\n"))
+	}
+	if got := kinds(diff(spec, observed(spec))); len(got) != 0 {
+		t.Errorf("a guard that stands is written again: %q", got)
+	}
+	out := diff(k.render(kernelWant{}), observed(spec))
+	if got := guards(out); len(got) != 9 || !strings.HasPrefix(got[0], "ip rule delete 101") || !strings.HasPrefix(got[4], "ip -6 rule delete 101") || got[5] != "ip6tables mangle sidegate-postrouting write" {
+		t.Errorf("guard comes out as\n%s", strings.Join(got, "\n"))
+	}
+	table := func(changes []change) string {
+		return changes[slices.IndexFunc(changes, func(c change) bool { return c.kind == wanTableWrite && c.family == 0 })].text
+	}
+	sink := "link add dev sidegate0 group 1431720001 type wireguard\nlink set dev sidegate0 up\n"
+	tail := "route add unicast default dev sidegate0 table 8585 proto 85\nroute add unreachable default metric 1 table 8585 proto 85\n"
+	if got := table(in); !strings.HasPrefix(got, "route add throw 0.0.0.0/8 table 8585 proto 85\n") || !strings.HasSuffix(got, sink+tail) {
+		t.Errorf("the table goes in as\n%s", got)
+	}
+	if got := table(out); !strings.HasPrefix(got, "route del unreachable default metric 1 table 8585 proto 85\n") || !strings.HasSuffix(got, "\nlink del dev sidegate0\n") {
+		t.Errorf("the table comes out as\n%s", got)
+	}
+
+	// Its link went down, which took the route along. The rest of the table is as it was.
+	down := observed(spec)
+	down.wan[0].routes = slices.DeleteFunc(slices.Clone(spec.wan[0].routes), func(r string) bool { return r == sinkRoute })
+	if got := diff(spec, down); len(got) != 1 || got[0].text != "link set dev sidegate0 up\nroute add unicast default dev sidegate0 table 8585 proto 85\n" {
+		t.Errorf("repairs the sink with %+v", got)
+	}
+	// What can't be read isn't guessed at.
+	down.wan[0].err = os.ErrDeadlineExceeded
+	if got := diff(spec, down); len(got) != 0 {
+		t.Errorf("writes an unread guard: %q", kinds(got))
+	}
+}
+
+// A table that can't be written keeps the rules off it, and costs a VPN Client nothing. A conflict in
+// what every slot shares holds nothing of the guard back.
+func TestAFailedWANGuardHoldsBackItselfAlone(t *testing.T) {
+	k := &kernel{gateLock: filepath.Join(t.TempDir(), "gates.lock")}
+	want := guardedWant(t)
+	want.slots = append(want.slots, labPlumbing(1, true))
+	spec := k.render(want)
+	have := observed(spec)
+	have.wan = [2]wanGuard{}
+	l := have.links["pxa1"]
+	l.up = false
+	have.links["pxa1"] = l
+	record := fakeIP(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(record), "ip"), []byte("#!/bin/sh\necho \"$*\" >>"+record+"\ncase \"$*\" in '-batch -') echo 'Unknown device type' >&2; exit 1 ;; esac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var o opener
+	_, done, err := k.converge(t.Context(), spec, have, o.open)
+	if err == nil || !strings.Contains(err.Error(), "ip route table 8585 write") || !strings.Contains(err.Error(), "Unknown device type") {
+		t.Errorf("error %v, want the table's", err)
+	}
+	if !slices.Equal(done, []string{"link pxa1 up"}) || !slices.Equal(o.opened, []domain.SlotID{"slot1"}) {
+		t.Errorf("done %q, opened %v, want pxa1 alone", done, o.opened)
+	}
+
+	record = fakeIP(t)
+	have.foreignRoutes = []string{"local default dev lo scope host"}
+	have.chainsRead = true
+	if _, done, err = k.converge(t.Context(), spec, have, nil); err == nil || len(done) != 7 {
+		t.Errorf("a conflict in table 100 left the guard at %q, %v", done, err)
+	}
+	calls, _ := os.ReadFile(record)
+	for _, call := range []string{"-batch -\n", "-6 -batch -\n", "rule add pref 101 from 192.168.21.200 fwmark 0/0x800 iif br21 lookup 8585 proto 85\n", "-6 rule add pref 101 fwmark 0/0x800 iif br20 lookup 8585 proto 85\n"} {
+		if !strings.Contains(string(calls), call) {
+			t.Errorf("no `ip %s` in\n%s", strings.TrimSpace(call), calls)
+		}
+	}
+}
+
+func TestTheGuardThatStandsIsKeptForTheNextBoot(t *testing.T) {
+	dir := t.TempDir()
+	k := &kernel{}
+	spec := k.render(guardedWant(t))
+	files := WANGuardFiles(dir)
+	kept := func() (out [2]string) {
+		for i, path := range files {
+			b, err := os.ReadFile(path)
+			if err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			out[i] = string(b)
+		}
+		return out
+	}
+	if err := keepWANGuard(dir, spec, kernelObs{}); err != nil || kept() != [2]string{} {
+		t.Errorf("kept a guard that doesn't stand: %q, %v", kept(), err)
+	}
+	if err := keepWANGuard(dir, spec, observed(spec)); err != nil {
+		t.Fatal(err)
+	}
+	v4, v6 := kept()[0], kept()[1]
+	if !strings.HasPrefix(v4, "route add throw 0.0.0.0/8 ") || !strings.Contains(v4, "\nlink add dev sidegate0 ") ||
+		!strings.HasSuffix(v4, "\nrule add pref 101 from 192.168.21.200 fwmark 0/0x800 iif br21 lookup 8585 proto 85\n") {
+		t.Errorf("IPv4 file:\n%s", v4)
+	}
+	if want := "route add throw 2001:db8:20::/64 table 8585 proto 85\nroute add unreachable 2000::/3 table 8585 proto 85\n" +
+		"rule add pref 101 fwmark 0/0x800 iif br20 lookup 8585 proto 85\nrule add pref 101 fwmark 0/0x800 iif br22 lookup 8585 proto 85\n"; v6 != want {
+		t.Errorf("IPv6 file:\n%s\nwant\n%s", v6, want)
+	}
+	unread := observed(k.render(kernelWant{}))
+	unread.wan[1].err = os.ErrDeadlineExceeded
+	if err := keepWANGuard(dir, kernelSpec{}, unread); err != nil || kept() != [2]string{"", v6} {
+		t.Errorf("after IPv4's guard went and IPv6's went unread: %q, %v", kept(), err)
+	}
+}
+
+// A Network set to Direct with a rule of its own is let out before its chain is written without the marks.
+func TestADirectNetworkIsLetOutBeforeItsChainChanges(t *testing.T) {
+	w, plan, spec := blockOnlyWorker(t, nil)
+	spec.chains[manglePrerouting] = nil
+	name := ipSetName(spec.bridges[smartBridgeKey{"dns", "br20"}].ipMatcher)
+	calls := smartDNSTools(t, `case "$*" in
+	"iptables-save -c") echo '`+saveOf(spec, "iptables")+`' ;;
+	"ip6tables-save -c") ;;
+	"ip -N rule show") printf '%s\n' '`+smartDNSMarkRule("br20")+`' '`+wanGuardRule("br20", "192.168.20.2")+`' ;;
+	"ip -N route show table 100") echo "2 default dev lo proto 85 scope 254" ;;
+	"ipset list -t") echo "Name: `+name+`
+References: 9
+Number of entries: 1" ;;
+	"systemctl show "*) echo "ActiveState=inactive" ;;
+	esac`)
+	w.pass(t.Context(), plan)
+	log := calls()
+	out, chain := strings.Index(log, "ip rule del pref 101 from 192.168.20.2 fwmark 0/0x800 iif br20 lookup 8585 proto 85\n"), strings.Index(log, "iptables-restore")
+	if out < 0 || chain < 0 || out > chain {
+		t.Errorf("the guard's rule goes at %d and the chain is written at %d:\n%s", out, chain, log)
+	}
+}
+
+func TestDropWANGuardLeavesNothingBehind(t *testing.T) {
+	fakeLinks(t, nil)
+	spec := (&kernel{}).render(guardedWant(t))
+	dir := t.TempDir()
+	if err := keepWANGuard(dir, spec, observed(spec)); err != nil {
+		t.Fatal(err)
+	}
+	script := `case "$*" in
+	"ip6tables-save -c") echo '` + saveOf(spec, "ip6tables") + `' ;;
+	"ip -N rule show") echo '` + strings.Join(spec.wan[0].rules, "\n") + `' ;;
+	"ip -N route show table 8585") echo '` + wanGuardDump(spec.wan[0]) + `' ;;
+	`
+	calls := smartDNSTools(t, script+`"ip -6 -N rule show") echo "Dump terminated" >&2; exit 1 ;;
+	esac`)
+	if err := DropWANGuard(t.Context(), dir, t.TempDir()); err == nil || !strings.Contains(err.Error(), "Dump terminated") {
+		t.Errorf("error %v, want what kept IPv6's guard from being read", err)
+	}
+	if _, err := os.Stat(WANGuardFiles(dir)[1]); err != nil {
+		t.Error("IPv6's file went while its guard may stand")
+	}
+	log := calls()
+	for _, call := range []string{"ip rule del pref 101 fwmark 0/0x800 iif br20 lookup 8585 proto 85\n", "ip -batch -\n", "ip6tables-restore -w 5 --noflush\n"} {
+		if !strings.Contains(log, call) {
+			t.Errorf("no %q in\n%s", call, log)
+		}
+	}
+	smartDNSTools(t, "")
+	if err := DropWANGuard(t.Context(), dir, t.TempDir()); err != nil {
+		t.Error(err)
+	}
+	for _, path := range WANGuardFiles(dir) {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s is left", path)
+		}
+	}
+}

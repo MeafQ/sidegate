@@ -206,8 +206,9 @@ func TestSmartDNSMultiBridgeSamePortLive(t *testing.T) {
 	r := l.reconcile(t, partial)
 	s := r.Slots[0]
 	have = l.observe(t, partial)
+	lan, _ := lanPrefixes(have.addrs)
 	if s.ErrorCode != "" || s.Phase != Ready || !s.SmartDNS.Bridges[0].ProxyReady || s.SmartDNS.Bridges[1].ErrorCode != ErrorCodeInterfaceDown ||
-		!containsRun(have.chains[manglePrerouting], smartFence("br22", target.Slot.Allocation.Ingress, lanPrefixes(have.addrs))) ||
+		!containsRun(have.chains[manglePrerouting], smartFence("br22", target.Slot.Allocation.Ingress, lan)) ||
 		l.w.dns.bound[smartBridgeKey{target.Slot.ID, "br20"}] != first {
 		t.Fatalf("partial service: %+v %v", s.SmartDNS, have.chains[manglePrerouting])
 	}

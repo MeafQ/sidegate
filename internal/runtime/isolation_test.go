@@ -38,7 +38,12 @@ func (r *passRig) besideNetwork(generation uint64) *Plan {
 		r.write("kernel/"+tool, saveOf(spec, tool))
 		r.write("bin/"+tool+"-restore", "#!/bin/sh\ncat >>"+r.dir+"/restored\n")
 	}
-	r.write("kernel/rules", strings.Join(spec.rules, "\n")+"\n")
+	r.write("kernel/rules", strings.Join(append(spec.rules, spec.wan[0].rules...), "\n")+"\n")
+	r.write("kernel/rules6", strings.Join(spec.wan[1].rules, "\n")+"\n")
+	r.write("kernel/guard", wanGuardDump(spec.wan[0]))
+	r.write("kernel/guard6", wanGuardDump(spec.wan[1]))
+	r.write("sys/"+wanSink+"/netdev_group", fmt.Sprintf("%d\n", linkGroup))
+	r.write("sys/"+wanSink+"/flags", "0x91\n")
 	r.write("bin/ipset", fmt.Sprintf("#!/bin/sh\nprintf 'Name: %s\\nReferences: 9\\nNumber of entries: %d\\n'\n", ipSetName(m), len(m.CandidateCIDRs())))
 	return &plan
 }

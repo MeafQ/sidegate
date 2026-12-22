@@ -36,7 +36,14 @@ func labPlumbing(ordinal uint8, open bool) plumbing {
 // observed is what inspection would read back after spec was applied exactly.
 func observed(spec kernelSpec) kernelObs {
 	obs := kernelObs{links: map[string]link{}, chains: map[chainRef][]string{}, jumps: map[chainRef][]int{},
-		rules: slices.Clone(spec.rules), routes: slices.Clone(spec.routes), allRPFilter: "0"}
+		rules: slices.Clone(spec.rules), routes: slices.Clone(spec.routes), wan: spec.wan, allRPFilter: "0"}
+	obs.wan[0].sink = len(spec.wan[0].routes) > 0
+	for name, m := range spec.ipsets {
+		if obs.ipsets == nil {
+			obs.ipsets = ipSetHeaders{}
+		}
+		obs.ipsets[name] = ipSetHeader{references: 9, entries: len(m.CandidateCIDRs())}
+	}
 	for name, l := range spec.links {
 		l.slot = ""
 		obs.links[name] = l
@@ -262,8 +269,8 @@ COMMIT
 	if _, ok := chains[rawPrerouting]; ok {
 		t.Error("raw chain reported for a table iptables-save did not print")
 	}
-	if v6, _ := parseSave([]byte(save), "ip6tables"); len(v6) != 0 {
-		t.Errorf("iptables-save output read as ip6tables chains: %v", v6)
+	if v6, _ := parseSave([]byte(save), "ip6tables"); len(v6) != 1 || !slices.Equal(v6[manglePrerouting6], chains[mangle]) {
+		t.Errorf("ip6tables-save output read as %v, want its own mangle chain", v6)
 	}
 }
 

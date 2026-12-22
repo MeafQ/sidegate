@@ -1180,6 +1180,7 @@ func (w *Worker) pass(ctx context.Context, planned *Plan) (Report, error) {
 	w.gated(plan, have)
 	report.Steps = append(report.Steps, steps...)
 	problems = append(append(problems, err), have.failures()...)
+	problems = append(problems, keepWANGuard(w.dns.options.DataDir, spec, have))
 	problems = append(problems, core.readErr, w.kernel.transitions.observe(have), w.dns.flushIPs(have), w.syncSmartDNS(planned, cp, c.view, core.readErr, true, guarded(spec, have)))
 	// Flows close only once the core and the kernel both read after repair. A LAN slot's sessions are
 	// this process's, so they wait for the core's read alone.

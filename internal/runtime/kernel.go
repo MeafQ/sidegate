@@ -90,6 +90,7 @@ const hostGate = "host"
 const (
 	rtnLocal       = "2"
 	rtnUnreachable = "7"
+	rtnThrow       = "9"
 	scopeHost      = 254
 )
 
@@ -118,13 +119,20 @@ var (
 	filterInput6   = chainRef{"ip6tables", "filter", "INPUT", "sidegate-input"}
 	filterForward6 = chainRef{"ip6tables", "filter", "FORWARD", "sidegate-forward"}
 	filterOutput6  = chainRef{"ip6tables", "filter", "OUTPUT", "sidegate-output"}
+	// The WAN guard's IPv6 marks, and what holds a marked packet the filter let through.
+	manglePrerouting6  = chainRef{"ip6tables", "mangle", "PREROUTING", "sidegate-prerouting"}
+	manglePostrouting6 = chainRef{"ip6tables", "mangle", "POSTROUTING", "sidegate-postrouting"}
 )
 
-var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6, filterForward6, natPrerouting, natPrerouting6}
+// ownedChains is in the order they are written, so nothing is marked past the WAN guard before the drop
+// behind it stands.
+var ownedChains = []chainRef{rawPrerouting, rawOutput, manglePrerouting, mangleOutput, filterInput, filterOutput, filterInput6, filterOutput6, filterForward6,
+	manglePostrouting6, manglePrerouting6, natPrerouting, natPrerouting6}
 
 // kernelWant is what the kernel should hold.
 type kernelWant struct {
-	lan      []netip.Prefix // Connected IPv4 LANs exempt from a bridge fence.
+	lan      []netip.Prefix // Connected IPv4 LANs exempt from a bridge fence and the WAN guard.
+	lan6     []netip.Prefix // Connected IPv6 LANs exempt from the WAN guard.
 	guardDNS bool           // Keep the unreachable route while retired slots' answers can still be cached.
 	ipv6NAT  bool
 	slots    []plumbing
@@ -165,7 +173,8 @@ type plumbing struct {
 	domains, ips     bool // Which rule families this bridge has.
 	omitDNS          bool // The synthetic range has not been cleared for this bridge.
 	ipMatcher        *smartdns.IPMatcher
-	Refused          bool // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
+	forwards         []forward // Of LAN hosts behind the bridge.
+	Refused          bool      // UniFi holds no VPN Client for the slot, so nothing in its /30 is ours.
 }
 
 // fenced says p's /30 and listener port are ours to drop: UniFi holds its client, and no address of
@@ -214,9 +223,10 @@ type kernelSpec struct {
 	slotLines    map[domain.SlotID]map[chainRef][]string // Each slot's contiguous run in chains.
 	rules        []string                                // `ip rule show` lines at our prefs.
 	routes       []string                                // `ip route show table localTable` lines.
-	retired      []string                                // See kernelWant.
-	blind        bool                                    // See kernelWant.
-	linksLater   bool                                    // See kernelWant.
+	wan          [2]wanGuard
+	retired      []string // See kernelWant.
+	blind        bool     // See kernelWant.
+	linksLater   bool     // See kernelWant.
 }
 
 // kernelObs is what inspection read back. Only owned links are kept; a link is
@@ -242,6 +252,8 @@ type kernelObs struct {
 	foreignRules  []string           // Foreign software's, before or beside ours, able to match our traffic.
 	routes        []string           // Ours only.
 	foreignRoutes []string           // Anyone else's in table localTable.
+	wan           [2]wanGuard
+	wanErr        error // Why what the WAN guard holds isn't known, when one is wanted.
 	allRPFilter   string
 	// hostRead says hostUp was read: whether hostRule, the host's gate, is in place. It is read with the
 	// links' flags, before any tool.
@@ -276,9 +288,10 @@ func (o kernelObs) gate(a domain.Allocation) (up, read bool) {
 	return l.up, read
 }
 
-// failures is every part of the read that failed: what stopped it short, and each gate it couldn't read.
+// failures is every part of the read that failed: what stopped it short, the WAN guard, and each gate it
+// couldn't read.
 func (o kernelObs) failures() []error {
-	errs := []error{o.readErr}
+	errs := []error{o.readErr, o.wanErr}
 	for _, name := range slices.Sorted(maps.Keys(o.unread)) {
 		errs = append(errs, o.unread[name])
 	}
@@ -289,6 +302,7 @@ type kernel struct {
 	tools
 	transitions    dnsTransitions
 	ipsetsClean    bool // Sweep crash orphans once at startup and while owned sets remain.
+	wanGuardGone   bool // The WAN guard likewise.
 	missingIPv6NAT bool // A failed targeted probe is retried only on the next pass.
 	// gateLock orders opening a gate against close-gates, the core's stop hook.
 	// An opener confirms the core and sets the link up while holding it, so a
@@ -390,7 +404,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	desired := slices.SortedFunc(slices.Values(want.slots), comparePlumbing)
 	if len(desired) > len(spec.bridges) {
 		for _, ref := range ownedChains {
-			if ref.table != "nat" && ref != filterForward6 {
+			if ref.table != "nat" && !slices.Contains([]chainRef{filterForward6, manglePrerouting6, manglePostrouting6}, ref) {
 				spec.chains[ref] = []string{}
 			}
 		}
@@ -411,26 +425,41 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	if !host || owners.empty() {
 		delete(spec.chains, mangleOutput)
 	}
-	service := map[string]bool{}
+	// What a bridge's slots share goes ahead of the first run that needs it, once.
+	shared := func(ref chainRef, lines ...string) {
+		for _, line := range lines {
+			if !slices.Contains(spec.chains[ref], line) {
+				spec.chains[ref] = append(spec.chains[ref], line)
+			}
+		}
+	}
 	for _, p := range desired {
 		a := p.Allocation
 		if a.IsSmartDNS() {
 			name := p.bridge.Bridge
-			lines := smartDNSLines(a, p.bridge, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, smartMark, ipSetName(p.ipMatcher))
+			lines := smartDNSLines(a, p.bridge, p.domains && !p.omitDNS, p.Open, want.ipv6NAT, smartMark, p.ipMatcher)
 			if p.fence {
 				lines = map[chainRef][]string{manglePrerouting: smartFence(name, a.Ingress, want.lan)}
 			} else if smartTPROXY(p.domains && !p.omitDNS, p.ipMatcher) {
 				spec.rules = appendBridgeRule(spec.rules, name)
-				if p.domains && !p.omitDNS && !service[name] {
+				if p.domains && !p.omitDNS {
 					for _, ref := range smartServiceChains {
-						spec.chains[ref] = append(spec.chains[ref], smartServiceReturn(name))
+						shared(ref, smartServiceReturn(name))
 					}
-					service[name] = true
 				}
 				spec.routes = []string{localRoute}
 			}
-			if p.nonDirect && a.Ingress.Allow == "" {
-				lines[filterForward6] = rejectWAN6(name)
+			if !p.ipMatcher.Empty() {
+				shared(rawPrerouting, trackForwards(name, p.forwards)...)
+			}
+			if p.fence || !p.ipMatcher.Empty() {
+				shared(manglePrerouting, passForwards(name)...)
+			}
+			if p.nonDirect {
+				spec.guardWAN(p, want.lan, want.lan6)
+				if a.Ingress.Allow == "" {
+					lines[filterForward6] = rejectWAN6(name)
+				}
 			}
 			p.runs = lines
 			spec.bridges[smartBridgeKey{p.Slot, name}] = p
@@ -653,12 +682,13 @@ type changeKind uint8
 // Change kinds in apply order: close gates first, then drop stale rules and only then
 // their links, since a rule is ours by the link it names and a stale rule would
 // outlive it. Then the loopback guard and interception before any new WireGuard
-// listener exists, and open gates last.
+// listener exists, the WAN guard's table before a rule looks it up, and open gates last.
 const (
 	linkDown changeKind = iota
 	ruleDelete
 	linkDelete
 	chainWrite
+	wanTableWrite
 	ruleAdd
 	routeDelete
 	routeAdd
@@ -669,11 +699,12 @@ const (
 )
 
 type change struct {
-	kind  changeKind
-	link  string
-	chain chainRef
-	text  string // Rule or route text, or the iptables-restore payload.
-	stale []string
+	kind   changeKind
+	link   string
+	family int // Of a rule and the WAN guard's table, an index of ipFamilies.
+	chain  chainRef
+	text   string // Rule or route text, or the iptables-restore or `ip -batch` payload.
+	stale  []string
 }
 
 func (c change) String() string {
@@ -698,10 +729,12 @@ func (c change) String() string {
 		return "link " + c.link + " sysctl accept_local=1 rp_filter=0"
 	case chainWrite:
 		return c.chain.tool + " " + c.chain.table + " " + c.chain.chain + " write"
+	case wanTableWrite:
+		return fmt.Sprintf("%s route table %d write", ipTool(c.family), wanGuardTable)
 	case ruleDelete:
-		return "ip rule delete " + c.text
+		return ipTool(c.family) + " rule delete " + c.text
 	case ruleAdd:
-		return "ip rule add " + c.text
+		return ipTool(c.family) + " rule add " + c.text
 	case routeDelete:
 		return fmt.Sprintf("ip route delete %s table %d", c.text, localTable)
 	case routeAdd:
@@ -808,6 +841,7 @@ func diff(want kernelSpec, have kernelObs) []change {
 	if want.hostUp && !have.hostUp && have.unread[hostGate] == nil {
 		out = append(out, change{kind: linkUp, link: hostGate})
 	}
+	out = append(out, wanGuardChanges(want, have)...)
 	slices.SortStableFunc(out, func(a, b change) int { return cmp.Compare(a.kind, b.kind) })
 	return out
 }
@@ -865,6 +899,9 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 		}
 		var lines []string
 		for _, p := range failed {
+			if pass := passForwards(p.bridge.Bridge); ref == manglePrerouting && !slices.Contains(lines, pass[0]) {
+				lines = append(lines, pass...)
+			}
 			lines = append(lines, p.runs[ref]...)
 		}
 		keptLive := map[smartSource]bool{}
@@ -884,6 +921,8 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 				src := smartSource{name, field(words, "-s")}
 				replace, held := sources[src]
 				switch {
+				case slices.Contains(passForwards(name), line):
+					replace = true // Ahead of the fence already.
 				case ref == filterForward6:
 					// Only a whole-network slot can own a reject.
 					replace = slices.Contains(rejectWAN6(name), line)
@@ -891,7 +930,7 @@ func fenceWrites(want kernelSpec, have kernelObs) []change {
 					replace = ports[field(words, "--on-port")]
 				case !held && !keptLive[src]:
 					// A retired fence or removed client has no remaining owner.
-					replace = field(words, "-j") == "DROP" || field(words, "-j") == "RETURN"
+					replace = slices.Contains([]string{"DROP", "RETURN", "MARK"}, field(words, "-j"))
 				}
 				if replace {
 					continue
@@ -1051,6 +1090,9 @@ func conflicts(have kernelObs) (links, shared []string) {
 
 func (k *kernel) observe(ctx context.Context, want kernelSpec) kernelObs {
 	obs := kernelObs{links: map[string]link{}, unread: map[string]error{}, chains: map[chainRef][]string{}, jumps: map[chainRef][]int{}}
+	for i := range obs.wan {
+		obs.wan[i].err = errors.New("the WAN guard was not read")
+	}
 	obs.readErr = k.read(ctx, want, &obs)
 	if !want.linksLater {
 		k.readLinks(ctx, want, &obs)
@@ -1125,6 +1167,7 @@ func (k *kernel) read(ctx context.Context, want kernelSpec, obs *kernelObs) erro
 		return err
 	}
 	obs.rules, obs.foreignRules = sortRules(atPrefs, reach, retired)
+	k.readWANGuard(ctx, want, rules, obs)
 	if len(want.bridges) > 0 {
 		k.inspectDNS(ctx, want, &obs.dns, addrs, atPrefs)
 	}
@@ -1346,6 +1389,9 @@ func readSave(save []byte, tool string, dns *dnsObservation) (map[chainRef][]str
 			if strings.Contains(line, "DNSFILTER") {
 				dns.inspectFilter(line)
 			}
+			if tool == "iptables" && table == "nat" && strings.Contains(line, " DNAT ") {
+				dns.forwards = append(dns.forwards, readForwards(line)...)
+			}
 			for _, ref := range ownedChains {
 				if ref.tool != tool || ref.table != table {
 					continue
@@ -1423,8 +1469,8 @@ func sortRules(rules []ipRule, reach map[string]ruleReach, retired []string) (ou
 // nothing behind them can be proven, and the rest converges. The host's traffic has
 // the links' TPROXY mark, so a foreign rule closes its gate too. When what every slot
 // shares conflicts, or couldn't be read, it can only close gates, fence the Networks
-// that failed and put the core's guards back, once the chains were read. A gate opens
-// only through open; with no open, none does.
+// that failed, put the core's guards back, once the chains were read, and keep the WAN
+// guard. A gate opens only through open; with no open, none does.
 func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, open openFunc) (kernelObs, []string, error) {
 	var conflict error
 	stands := have.readErr == nil
@@ -1446,7 +1492,7 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 		after, done, err := k.applyWithIPSets(ctx, changes, want, have, open)
 		return after, done, errors.Join(conflict, err)
 	}
-	changes = slices.DeleteFunc(changes, func(c change) bool { return c.kind != linkDown })
+	changes = slices.DeleteFunc(changes, func(c change) bool { return c.kind != linkDown && c.link != wanGuardLink })
 	changes = append(changes, fenceWrites(want, have)...)
 	after, done, err := k.applyAll(ctx, append(changes, guardWrites(want, have)...), want, have, nil)
 	return after, done, errors.Join(conflict, err)
@@ -1518,11 +1564,11 @@ func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open open
 			os.WriteFile(filepath.Join(procConf, c.link, "rp_filter"), []byte("0"), 0))
 	case chainWrite:
 		_, err = k.run(ctx, []byte(c.text), c.chain.tool+"-restore", "-w", "5", "--noflush")
+	case wanTableWrite:
+		_, err = k.run(ctx, []byte(c.text), "ip", append(slices.Clone(ipFamilies[c.family]), "-batch", "-")...)
 	case ruleAdd, ruleDelete:
 		verb := map[changeKind]string{ruleAdd: "add", ruleDelete: "del"}[c.kind]
-		pref, selector, _ := strings.Cut(c.text, ": ")
-		args := append([]string{"rule", verb, "pref", pref}, strings.Fields(strings.TrimPrefix(selector, "from all"))...)
-		_, err = k.run(ctx, nil, "ip", args...)
+		_, err = k.run(ctx, nil, "ip", append(slices.Clone(ipFamilies[c.family]), ruleCommand(verb, c.text)...)...)
 	case routeAdd, routeDelete:
 		verb := map[changeKind]string{routeAdd: "add", routeDelete: "del"}[c.kind]
 		args := append([]string{"route", verb}, strings.Fields(c.text)...)
@@ -1532,6 +1578,12 @@ func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open open
 		return false, fmt.Errorf("%s: %w", c, err)
 	}
 	return changed, nil
+}
+
+// ruleCommand is the `ip` command that adds or deletes a rule `ip rule show` prints as text.
+func ruleCommand(verb, text string) []string {
+	pref, selector, _ := strings.Cut(text, ": ")
+	return append([]string{"rule", verb, "pref", pref}, strings.Fields(strings.TrimPrefix(selector, "from all"))...)
 }
 
 var errGateLocked = errors.New("gate lock")

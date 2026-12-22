@@ -220,8 +220,8 @@ func redirectIPv6(in domain.Ingress, domains, nat bool) bool {
 	return domains && nat && in.Allow == ""
 }
 
-func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ipv6NAT bool, mark, setName string) map[chainRef][]string {
-	in := a.Ingress
+func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ipv6NAT bool, mark string, ips *smartdns.IPMatcher) map[chainRef][]string {
+	in, setName := a.Ingress, ipSetName(ips)
 	bridge := " -i " + binding.Bridge
 	out := map[chainRef][]string{}
 	if !domains && setName == "" {
@@ -245,6 +245,9 @@ func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ip
 			out[rawPrerouting] = append(out[rawPrerouting], pre+bridge+udp+set+" -j CT --notrack")
 			out[manglePrerouting] = append(out[manglePrerouting], pre+tcp+tproxy,
 				pre+bridge+udp+set+tproxy, pre+bridge+quic+set+" -j RETURN", pre+bridge+set+" -j DROP")
+			if ips.Holes() {
+				out[manglePrerouting] = append(out[manglePrerouting], pre+bridge+markNative)
+			}
 			out[natPrerouting] = append(out[natPrerouting], pre+tcp+" -j ACCEPT", pre+bridge+quic+set+redirect)
 			out[filterInput] = append(out[filterInput],
 				fmt.Sprintf("%s -p tcp%s -m mark --mark %#x -j ACCEPT", input, set, smartTproxyMark),
@@ -330,6 +333,7 @@ func readDNSTarget(ref chainRef, line string) (dnsTarget, bool) {
 type dnsObservation struct {
 	ipv6NAT   bool
 	filtering map[string]bool
+	forwards  []forward
 	packets   map[smartdns.Endpoint][2]uint64
 	conflict  map[smartBridgeKey]bool
 	overlap   bool
@@ -400,6 +404,9 @@ func overlapsSmartDNS(addrs map[string][]netip.Prefix, routes []byte) bool {
 	}
 	for _, line := range lines(routes) {
 		f := strings.Fields(line)
+		if field(f, "table") == strconv.Itoa(wanGuardTable) {
+			continue // It throws the range back to these.
+		}
 		if len(f) > 1 && slices.Contains(ruleTypes, f[0]) {
 			f = f[1:]
 		}
@@ -456,9 +463,9 @@ func (o kernelObs) hasSmartDNS(a domain.Allocation) bool {
 
 // Slot ports and reply marks survive edits. Rules without either are
 // identified by their source match, unique on a shared bridge. The service
-// exception and iif routing rule belong to the bridge itself.
+// exception, the forwarded ports' answers and the iif routing rule belong to the bridge itself.
 func ownsSmartLine(a domain.Allocation, bridge, line string) bool {
-	if line == smartServiceReturn(bridge) {
+	if line == smartServiceReturn(bridge) || slices.Contains(passForwards(bridge), line) {
 		return false
 	}
 	words := strings.Fields(line)
@@ -489,6 +496,9 @@ func ownsSmartLine(a domain.Allocation, bridge, line string) bool {
 func (o kernelObs) hasInterception(a domain.Allocation, bridge string) bool {
 	for _, ref := range []chainRef{rawPrerouting, natPrerouting, natPrerouting6, manglePrerouting, filterInput, filterInput6, filterOutput} {
 		for _, line := range o.chains[ref] {
+			if ref == rawPrerouting && strings.HasSuffix(line, " -j RETURN") {
+				continue // trackForwards names a host, not a slot's clients.
+			}
 			if ownsSmartLine(a, bridge, line) {
 				return true
 			}
@@ -1070,18 +1080,18 @@ func (w *Worker) dnsShape(want kernelWant, have kernelObs, opening bool) kernelW
 		// Uninstall retires the guard only once interception is gone.
 		want.guardDNS = slices.Contains(have.rules, smartDNSGuardRule()) && (len(have.chains[natPrerouting]) > 0 || len(have.chains[natPrerouting6]) > 0)
 	}
+	want.lan, want.lan6 = lanPrefixes(have.addrs)
+	networks := dnsClients(have.addrs)
 	for i, p := range want.slots {
 		if !p.Allocation.IsSmartDNS() {
 			continue
 		}
 		key := smartBridgeKey{p.Slot, p.bridge.Bridge}
+		want.slots[i].forwards = networks.forwardsOn(p.bridge.Bridge, have.dns.forwards)
 		want.slots[i].Open = false
 		want.slots[i].fence = p.nonDirect && (w.dns.failed[key] != "" || w.dns.ips[p.Slot] == nil || have.ipsetErr != nil || have.readErr != nil ||
 			have.dns.conflict[key] || len(have.foreignRoutes) != 0 || p.domains && have.dns.overlap)
 		if want.slots[i].fence {
-			if want.lan == nil {
-				want.lan = lanPrefixes(have.addrs)
-			}
 			want.slots[i].ipMatcher, want.slots[i].omitDNS = nil, true
 			continue
 		}
@@ -1126,7 +1136,7 @@ func (w *Worker) shape(want kernelWant, have kernelObs, opening bool) kernelSpec
 }
 
 func (b *smartBinding) plumbed(have kernelObs) bool {
-	lines := smartDNSLines(b.a, b.bridge, b.listener != nil, true, b.ipv6, fmt.Sprintf("%#x/0xffffffff", smartTproxyMark), ipSetName(b.ipMatcher))
+	lines := smartDNSLines(b.a, b.bridge, b.listener != nil, true, b.ipv6, fmt.Sprintf("%#x/0xffffffff", smartTproxyMark), b.ipMatcher)
 	return have.hasIPSet(b.ipMatcher) && smartRunsInPlace(b.bridge.Bridge, b.listener != nil, lines, have) && (len(lines) > 0 || !have.hasInterception(b.a, b.bridge.Bridge))
 }
 
@@ -1455,9 +1465,10 @@ func (w *Worker) applySmartDNS(ctx context.Context, plan *Plan, report *Report, 
 	if conflict || have.readErr != nil {
 		return have, errors.Join(errs...)
 	}
+	// A Network now Direct is let out before its new rules stop marking what they let past the guard.
+	routing := slices.DeleteFunc(wanGuardChanges(spec, have), func(c change) bool { return c.kind != ruleDelete })
 	// A successful ip command alone isn't proof. Read the complete routing
 	// decision back before rendering any redirect or high-port exception.
-	var routing []change
 	guard := slices.Contains(spec.rules, smartDNSGuardRule()) && !have.dns.overlap && have.dns.err == nil
 	var rules []string
 	for _, p := range want.slots {
@@ -1577,7 +1588,7 @@ func (d *smartRuntime) compileIPs(t SlotTarget, addrs map[string][]netip.Prefix)
 		fmt.Fprintf(&key, "%d %s %s %d\n", i, r.ID, r.ListDigest, action)
 		rules[i] = smartdns.IPRule{ID: r.ID, Action: action, CIDRs: r.IPs}
 	}
-	exclude := lanPrefixes(addrs)
+	exclude, _ := lanPrefixes(addrs)
 	for _, prefixes := range addrs {
 		for _, p := range prefixes {
 			if ip := p.Addr().Unmap(); ip.Is4() {
@@ -1589,19 +1600,21 @@ func (d *smartRuntime) compileIPs(t SlotTarget, addrs map[string][]netip.Prefix)
 }
 
 // Keep a stable order for the set-free fence as well as the matcher.
-func lanPrefixes(addrs map[string][]netip.Prefix) []netip.Prefix {
-	var out []netip.Prefix
+func lanPrefixes(addrs map[string][]netip.Prefix) (v4, v6 []netip.Prefix) {
 	for name, prefixes := range addrs {
 		if domain.LANBridge(name) {
 			for _, p := range prefixes {
 				if p.Addr().Is4() {
-					out = append(out, p.Masked())
+					v4 = append(v4, p.Masked())
+				} else {
+					v6 = append(v6, p.Masked())
 				}
 			}
 		}
 	}
-	slices.SortFunc(out, netip.Prefix.Compare)
-	return slices.Compact(out)
+	slices.SortFunc(v4, netip.Prefix.Compare)
+	slices.SortFunc(v6, netip.Prefix.Compare)
+	return slices.Compact(v4), slices.Compact(v6)
 }
 
 // Join verified relay decisions to local decisions without mutating the claim.

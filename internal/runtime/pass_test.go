@@ -113,6 +113,9 @@ func newPassRig(t *testing.T, up bool) *passRig {
 	r.write("kernel/ip6tables", saveOf(spec, "ip6tables"))
 	r.write("kernel/rules", strings.Join(spec.rules, "\n")+"\n")
 	r.write("kernel/routes", "2 default dev lo proto 85 scope 254\n")
+	for _, empty := range []string{"rules6", "guard", "guard6"} {
+		r.write("kernel/"+empty, "")
+	}
 	k := filepath.Join(r.dir, "kernel")
 	r.write("bin/wg", "#!/bin/sh\ncat "+k+"/dump\n")
 	r.write("bin/iptables-save", "#!/bin/sh\ncat "+k+"/iptables\n")
@@ -120,6 +123,9 @@ func newPassRig(t *testing.T, up bool) *passRig {
 	r.write("bin/ip", "#!/bin/sh\ncase \"$*\" in\n"+
 		"'-N rule show') cat "+k+"/rules ;;\n"+
 		"'-N route show table 100') cat "+k+"/routes ;;\n"+
+		"'-6 -N rule show') cat "+k+"/rules6 ;;\n"+
+		"'-N route show table 8585') cat "+k+"/guard ;;\n"+
+		"'-6 -N route show table 8585') cat "+k+"/guard6 ;;\n"+
 		"'rule add pref '*) pref=$4; shift 4; echo \"$pref: from all $*\" >>"+k+"/rules ;;\n"+
 		"*) echo \"unexpected: ip $*\" >&2; exit 1 ;;\nesac\n")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))

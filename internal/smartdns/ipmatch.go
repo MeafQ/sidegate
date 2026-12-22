@@ -42,6 +42,7 @@ type IPMatcher struct {
 	rules      []IPMatch
 	candidates []netip.Prefix
 	digest     string
+	holes      bool
 }
 
 type ipInterval struct{ lo, hi uint32 } // Inclusive, in network order.
@@ -114,6 +115,8 @@ func compileIP(rules []IPRule, def Action, claimed []ipInterval) (*IPMatcher, er
 		if r.Action != ActionDirect {
 			m.rules[i] = IPMatch{i, r.ID, r.Action}
 			m.addUnclaimed(uint8(i), ranges, claimed)
+		} else {
+			m.holes = m.holes || def != ActionDirect
 		}
 		// Union with the whole rule is identical to union with its unclaimed part.
 		if def != ActionDirect || i+1 < len(rules) {
@@ -203,6 +206,9 @@ func (m *IPMatcher) Match(addr netip.Addr) (IPMatch, bool) {
 }
 
 func (m *IPMatcher) Empty() bool { return m == nil || len(m.spans) == 0 }
+
+// Holes says Direct rules take addresses a default that isn't Direct would have.
+func (m *IPMatcher) Holes() bool { return m != nil && m.holes }
 
 // CandidateCIDRs returns the minimal hash:net cover shared across bridges.
 // Callers must treat the returned slice as read-only.
