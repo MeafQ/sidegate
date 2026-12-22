@@ -222,6 +222,10 @@ export const leave = (scope: Scope, bridge: string): Scope => {
   return interfaces.length === 0 ? NO_ONE : settled({ interfaces, whole: without(scope, bridge), entries: scope.entries })
 }
 
+/** The draft with nothing of a network's own: the whole of it, or each entry in it. A wider entry is no one network's and stays. */
+export const untake = (scope: Scope, net: Network): Scope =>
+  (isWhole(scope, net.bridge.name) ? dropWhole(scope, net) : leave({ ...scope, entries: outsideOf(scope.entries, [net]) }, net.bridge.name))
+
 export const dropEntry = (scope: Scope, cidr: string): Scope => settled({ ...scope, entries: scope.entries.filter((entry) => entry !== cidr) })
 
 /** Entries that reach past a network, which its clients bring. What of them a whole one already has is not named twice. */

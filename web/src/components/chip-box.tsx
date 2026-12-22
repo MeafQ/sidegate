@@ -42,7 +42,8 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
   empty: string; context?: string; label: string; add: string
   field?: Pick<ComponentProps<"button">, "id" | "aria-invalid" | "aria-describedby">
   scroll?: boolean; slot: string
-  /** Empty, it is as tall as with a line of chips under a finger too, so filling it moves nothing around it. */
+  /** Empty, it is as tall as with a line of chips under a finger too, and in a narrow form as with two, past which it scrolls, so
+   * filling it moves nothing around it. */
   steady?: boolean; needs?: boolean; className?: string
 }) {
   const root = useRef<HTMLDivElement | null>(null)
@@ -66,7 +67,7 @@ export function ChipBox({ children, open, onOpenChange, locked, empty, context, 
     <PopoverAnchor asChild>
       <div ref={root} data-slot={slot} data-needs={needs || undefined}
         className={cn("bg-foreground/[0.045] border-transparent hover:bg-foreground/[0.06] focus-within:border-ring/60 dark:bg-background/50 dark:border-border dark:hover:bg-background/50 dark:focus-within:border-ring/60 flex min-h-10 w-full min-w-0 items-stretch overflow-hidden rounded-md border transition-colors",
-          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", steady ? "pointer-coarse:min-h-11.5" : "pointer-coarse:min-h-11", className)}>
+          "has-[[aria-invalid=true]]:border-destructive has-[[aria-invalid=true]]:ring-2 has-[[aria-invalid=true]]:ring-destructive/20 dark:has-[[aria-invalid=true]]:border-destructive/50 dark:has-[[aria-invalid=true]]:ring-destructive/40", steady ? "pointer-coarse:min-h-11.5 @max-[28rem]/field-group:h-17 pointer-coarse:@max-[28rem]/field-group:h-22.5" : "pointer-coarse:min-h-11", className)}>
         {children.length === 0 ? (
           <PopoverTrigger asChild>
             <button type="button" data-part="matches" {...field} aria-describedby={emptyDescribed} aria-disabled={locked || undefined}

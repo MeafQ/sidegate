@@ -1,7 +1,7 @@
-// Who a Network connection takes: every network's card, its bar, box of chips and list, and the same words on the tile.
+// Who a Network connection takes: every network's row, its checkbox, bar, box of chips and list, and the same words on the tile.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { addAllow, allowBox, chips, chooseMore, closePicker, networkCard, pasteAllow, shares, wholeNetwork } from "./allow-field.mjs"
+import { addAllow, allowBox, chips, chooseMore, closePicker, folder, networkRow, pasteAllow, shares, tick, unfold, wholeNetwork } from "./allow-field.mjs"
 import { allowOf, network, NETWORKS, seedNetworks } from "./network-seed.mjs"
 import { cardWords, chooseConnection, creates, daemon, ENGINES, open, opened, pressOver, requests, servePage, tile, until } from "./page-harness.mjs"
 
@@ -11,19 +11,20 @@ const flat = (text) => text.replace(/\s+/g, " ").trim()
 const words = async (locator) => flat(await locator.innerText())
 const all = async (locator) => (await locator.allInnerTexts()).map(flat)
 const button = (dialog, name) => dialog.getByRole("button", { name, exact: true })
-/** Waits until the cards hold these chips. */
+/** Waits until the rows hold these chips. */
 async function stands(dialog, want, why) {
   await until(async () => JSON.stringify(await shares(dialog)) === JSON.stringify(want), why, 5000).catch(() => {})
   assert.deepEqual(await shares(dialog), want, why)
 }
-const cards = (dialog) => dialog.locator("[data-slot=network-card]")
+const rows = (dialog) => dialog.locator("[data-slot=network-row]")
 const full = (dialog) => dialog.locator("[data-slot=network-full]")
-const list = (dialog) => dialog.locator("[data-slot=network-cards]")
+const list = (dialog) => dialog.locator("[data-slot=network-list]")
 const readout = (card) => card.locator("[data-slot=map-readout]")
 const legend = (card) => card.locator("[data-slot=map-legend] > span")
 const bar = (card) => card.locator("[data-slot=subnet-bar]")
 const part = (card, whose) => bar(card).locator(`[data-span=${whose}]`)
-const isOn = async (card) => (await card.getAttribute("data-on")) === "true"
+const ticks = async (dialog) => rows(dialog).getByRole("checkbox").evaluateAll((els) => els.map((el) => el.getAttribute("aria-checked")))
+const unfolded = async (dialog) => rows(dialog).evaluateAll((els) => els.filter((el) => el.querySelector("[data-slot=network-fold]").ariaExpanded === "true").map((el) => el.dataset.bridge))
 const search = (page) => opened(page).locator("[cmdk-input]")
 const said = (page, text) => opened(page).getByText(text, { exact: true }).waitFor()
 const row = (page, value) => opened(page).locator(`[cmdk-item][data-value="${value}"]`)
@@ -46,11 +47,12 @@ async function newOne(page) {
   await still(page)
   return dialog
 }
-/** A new Network connection's dialog and `bridge`'s card in it, its list open. */
+/** A new Network connection's dialog and `bridge`'s row in it, its list open. */
 async function newOn(page, bridge) {
   const dialog = await newOne(page)
+  await unfold(dialog, bridge)
   await allowBox(dialog, bridge).click()
-  return [dialog, networkCard(dialog, bridge)]
+  return [dialog, networkRow(dialog, bridge)]
 }
 async function settingsOf(page, name) {
   await tile(page, name).locator("[data-slot=smartdns-settings]").click()
@@ -71,35 +73,50 @@ async function withPage(run, options) {
 }
 const workshops = (...ids) => ids.map((n) => ({ name: `br${n}`, network: `Workshop ${n}`, address: `192.168.${n}.1`, prefix: `192.168.${n}.0/24`, ipv6: false }))
 
-describe("the networks' cards", () => {
-  test("each network has a card of its own, in and out of the connection by what it holds; one that is someone's whole is a line at the end", () => withPage(async (page) => {
+/** Where a row's header, bar, scale and box stand, and every row and the frame's end under them. */
+const places = (dialog) => dialog.evaluate((el) => [...el.querySelectorAll("[data-slot=network-row], [data-slot=network-full], [data-slot=network-fold], [data-slot=subnet-bar], [data-slot=network-box], [data-slot=network-list]")]
+  .map((at) => { const { top, bottom } = at.getBoundingClientRect(); return `${at.closest("[data-bridge]")?.dataset.bridge ?? ""} ${at.dataset.slot} ${top} ${bottom}` }))
+
+describe("the networks' rows", () => {
+  test("each network is a row to tick or unfold, folded as it opens; one that is someone's whole is a line at the end", () => withPage(async (page) => {
     seedNetworks(daemon)
     const dialog = await newOne(page)
-    assert.deepEqual(await cards(dialog).evaluateAll((els) => els.map((el) => el.getAttribute("aria-label"))), ["Default", "Guest", "Home", "Campus", "Plant"])
-    assert.deepEqual(await all(readout(cards(dialog))), ["87 unassigned", "256 IPs", "252 unassigned", "768 unassigned", "65,277 unassigned"])
-    assert.deepEqual([await all(full(dialog)), await full(dialog).locator("button, [tabindex]").count()], [["IoT 192.168.20.0/24 In Cameras"], 0])
+    assert.deepEqual([await unfolded(dialog), await ticks(dialog)], [[], Array(5).fill("false")])
+    assert.deepEqual(await all(rows(dialog)), ["Default 192.168.1.0/24 87 free", "Guest 192.168.30.0/24 256 IPs", "Home 192.168.40.0/24 252 free", "Campus 10.50.0.0/22 768 free", "Plant 10.60.0.0/16 65,277 free"])
+    assert.deepEqual(await rows(dialog).evaluateAll((els) => els.map((el) => el.querySelectorAll("[data-slot=network-occupancy] > span > span").length)), [2, 0, 4, 1, 4], "who has what, in small")
+    assert.deepEqual([await all(full(dialog)), await full(dialog).locator("button, [tabindex]").count()], [["IoT 192.168.20.0/24 Used by Cameras"], 0])
     assert.equal(await list(dialog).evaluate((el) => el.lastElementChild.dataset.slot), "network-full")
-    assert.equal(await dialog.getByRole("tab").count(), 0)
-    assert.doesNotMatch(await words(dialog), /\bfree\b|click to/i)
-    for (const card of await cards(dialog).all()) assert.equal(await isOn(card), false)
+    assert.equal(await dialog.locator("button button").count(), 0)
+    for (const row of await rows(dialog).all()) assert.ok((await row.boundingBox()).height <= 44)
 
-    const guest = networkCard(dialog, "br30")
-    const [before, box] = [await guest.boundingBox(), await guest.locator("[data-slot=network-box]").boundingBox()]
-    const press = part(guest, "free")
-    assert.equal(await press.getAttribute("aria-label"), "Add Whole network · 256 IPs")
-    await press.click()
-    await stands(dialog, ["Guest Whole network"], "the bar takes all of it")
-    assert.deepEqual([await isOn(guest), await part(guest, "mine").getAttribute("aria-label"), await legend(guest).count()], [true, "Remove Whole network · 256 IPs", 0])
-    assert.equal(await words(readout(guest)), "Whole network · 256 IPs")
-    assert.deepEqual([await guest.boundingBox(), await guest.locator("[data-slot=network-box]").boundingBox()], [before, box], "nothing moves")
+    /* A tick takes the whole, or all that is left, and leaves the row folded. */
+    for (const bridge of ["br30", "br0", "br50"]) await tick(dialog, bridge).click()
+    assert.deepEqual([await unfolded(dialog), await ticks(dialog)], [[], ["true", "true", "false", "true", "false"]])
+    assert.deepEqual(await all(dialog.locator("[data-slot=network-taken]")), ["2 selected", "Whole", ".0.0–.2.255"])
+    await tick(dialog, "br0").click()
+    await tick(dialog, "br50").click()
+    await stands(dialog, ["Guest Whole network"], "a press on a tick lets all of it go, and nothing of it stays elsewhere")
     assert.equal(await dialog.getByRole("textbox", { name: "Name", exact: true }).inputValue(), "Guest")
-    await part(guest, "mine").click()
-    await stands(dialog, [], "and lets it go")
-    assert.equal(await isOn(guest), false)
-    await dialog.getByText("Required", { exact: true }).waitFor()
-    await pressOver(button(dialog, "Create"), allowBox(dialog))
+    await tick(dialog, "br30").click()
+    await stands(dialog, [], "none")
 
-    /* The list has the same row, for the keys and a finger. */
+    /* One frame says it is empty, and its first checkbox has the keys. */
+    const invalid = dialog.locator("[aria-invalid=true]")
+    await dialog.getByText("Required", { exact: true }).waitFor()
+    await pressOver(button(dialog, "Create"), tick(dialog, "br0"))
+    assert.deepEqual([await invalid.evaluateAll((els) => els.map((el) => el.dataset.slot)), await dialog.getByRole("alert").count()], [["network-list"], 1])
+    await page.keyboard.press("Enter")
+    assert.equal((await ticks(dialog))[0], "false", "an Enter ticks nothing")
+    await page.keyboard.press("Space")
+    assert.deepEqual([(await ticks(dialog))[0], await invalid.count()], ["true", 0])
+    await page.keyboard.press("Space")
+
+    /* A part leaves it mixed, and the row says the part; a press on it lets that go. */
+    await folder(dialog, "br30").focus()
+    for (const open of [[], ["br30"]]) {
+      await page.keyboard.press("Enter")
+      assert.deepEqual(await unfolded(dialog), open)
+    }
     await allowBox(dialog, "br30").focus()
     await page.keyboard.press("Enter")
     await opened(page).getByText("Guest phone").waitFor()
@@ -113,27 +130,81 @@ describe("the networks' cards", () => {
     await stands(dialog, [], "and off")
     await opened(page).getByRole("option", { name: /Guest phone/ }).click()
     await closePicker(page)
-    await stands(dialog, ["Guest Guest phone .41"], "a client brings its network")
     await until(() => focused(allowBox(dialog, "br30")), "Escape gives the keys back to the box")
-    await button(dialog, "Remove Guest phone · 192.168.30.41").click()
-    assert.equal(await isOn(guest), false, "and its last chip takes it")
+    assert.equal(await tick(dialog, "br30").getAttribute("aria-checked"), "mixed")
+    assert.equal(await tick(dialog, "br30").locator("svg.lucide-minus").count(), 1)
+    await folder(dialog, "br30").click()
+    assert.equal(await words(networkRow(dialog, "br30")), "Guest 192.168.30.0/24 Guest phone .41")
+    await tick(dialog, "br0").click()
+    await tick(dialog, "br30").click()
+    assert.equal(await tick(dialog, "br30").getAttribute("aria-checked"), "false")
+    await stands(dialog, ["Default .0–.9", "Default .51–.127"], "no address of it is left under the list")
   }))
 
-  test("a gateway with one network has it whole, and what is typed on its card narrows it", () => withPage(async (page) => {
+  test("no edit in an open row moves its bar, its box or a row under it", async () => {
+    for (const [engine, width, touch, locale] of [["chromium", 1280, false, "en-US"], ["chromium", 360, true, "ru-RU"], ["chromium", 320, true, "en-US"], ["webkit", 1280, false, "ru-RU"], ["webkit", 320, true, "ru-RU"]]) await withPage(async (page) => {
+      seedNetworks(daemon)
+      await page.locator("[data-slot=add-connection]").click()
+      await page.locator("[data-add=smartDns]").click()
+      const dialog = page.getByRole("dialog", { includeHidden: true })
+      await networkRow(dialog, "br60").waitFor()
+      await still(page)
+      await unfold(dialog, "br0", "br30")
+      const scroll = () => dialog.evaluate((el) => { el.scrollTop = 0 })
+      const remove = (bridge) => networkRow(dialog, bridge).locator("[data-part=remove-match]").first()
+      for (const [bridge, ...typed] of [["br30", "192.168.30.41", "60-80", "192.168.30.200"], ["br0", "192.168.1.71", "192.168.1.104", "80-99"]]) {
+        await scroll()
+        const before = await places(dialog)
+        const same = async (what) => { await scroll(); assert.deepEqual(await places(dialog), before, `${engine} ${width}px ${locale} ${bridge}: ${what}`) }
+        for (const text of typed) {
+          await addAllow(page, dialog, text, bridge)
+          await same(`${text} added`)
+        }
+        for (let left = typed.length; left > 0; left--) {
+          await remove(bridge).click()
+          await same(`${left - 1} left`)
+        }
+        for (const whose of ["free", "mine"]) {
+          await part(networkRow(dialog, bridge), whose).last().click()
+          await same(`the bar's ${whose} part pressed`)
+        }
+        for (const what of ["ticked", "let go"]) {
+          await tick(dialog, bridge).click()
+          await same(what)
+        }
+        if (!touch) for (const at of [30, 90, 200]) {
+          await page.mouse.move(...await placeOf(networkRow(dialog, bridge), at))
+          await same(`.${at} pointed at`)
+        }
+      }
+    }, { engine, width, height: 900, touch, locale })
+  })
+
+  test("six networks with one unfolded need no scroll of their own", async () => {
+    for (const [width, height, touch] of [[1280, 800, false], [360, 740, true], [320, 740, true]]) await withPage(async (page) => {
+      seedNetworks(daemon)
+      const dialog = await newOne(page)
+      await unfold(dialog, "br0")
+      assert.deepEqual(await list(dialog).evaluate((el) => [el.childElementCount, el.scrollHeight - el.clientHeight]), [6, 0], `${width}px`)
+      if (!touch) assert.ok(await dialog.evaluate((el) => el.scrollHeight <= el.clientHeight + 1), "nor of the dialog")
+    }, { width, height, touch })
+  })
+
+  test("a gateway with one network has it whole, unfolded, and what is typed there narrows it", () => withPage(async (page) => {
     seedNetworks(daemon, { without: ["office", "stream", "cams", "kids", "lab", "plcs"] })
     daemon.setGateway({ interfaces: [NETWORKS[0]] })
     await page.reload()
     const dialog = await newOne(page)
-    const card = networkCard(dialog, "br0")
+    const card = networkRow(dialog, "br0")
     await stands(dialog, ["Default Whole network"], "the one network is offered")
-    assert.deepEqual([await drawn(card), await words(readout(card))], [[["mine", 0, 256]], "Whole network"])
+    assert.deepEqual([await unfolded(dialog), await drawn(card), await words(readout(card))], [["br0"], [["mine", 0, 256]], "Whole network"])
     await allowBox(dialog).click()
     await search(page).fill("60-80")
     await opened(page).getByRole("option", { name: "Only 192.168.1.60–.80" }).waitFor()
     await search(page).press("Enter")
     await opened(page).getByRole("option", { name: /Apple TV/ }).click()
     await stands(dialog, ["Default .60–.80", "Default Apple TV .104"], "narrowed to them")
-    assert.deepEqual(await all(legend(card)), ["Yours"])
+    assert.equal(await legend(card).count(), 0, "no one else's colour to tell")
     assert.equal(await dialog.locator("[data-slot=scope-rest]").count(), 0)
     /* A subnet wider than the network is kept as it was written. */
     await pasteAllow(page, "192.168.0.0/16, 10.4.0.1")
@@ -143,7 +214,7 @@ describe("the networks' cards", () => {
     await page.keyboard.press("Enter")
     await until(() => focused(button(dialog, "Remove 192.168.0.0/16")), "the next one has the keys")
     await page.keyboard.press("Enter")
-    await until(() => focused(allowBox(dialog)), "and after the last the card")
+    await until(() => focused(tick(dialog, "br0")), "and after the last the first row")
     assert.equal(await dialog.locator("[data-slot=scope-rest]").count(), 0, "the row goes with its last chip")
     await button(dialog, "Create").click()
     await dialog.waitFor({ state: "hidden" })
@@ -156,29 +227,32 @@ describe("the networks' cards", () => {
     await chooseMore(dialog, "br30")
     arrives("br30", [])
     await dialog.getByText("Late already routes Guest", { exact: true }).waitFor()
-    assert.deepEqual(await dialog.locator("[aria-invalid=true]").evaluateAll((els) => els.map((el) => el.closest("[data-bridge]").dataset.bridge)), ["br30"], "its card alone is marked")
+    assert.deepEqual(await unfolded(dialog), ["br30"], "it unfolds to say why")
+    assert.deepEqual(await dialog.locator("[aria-invalid=true]").evaluateAll((els) => els.map((el) => el.closest("[data-bridge]").dataset.bridge)), ["br30"], "its row alone is marked")
+    await folder(dialog, "br30").click()
+    assert.equal(await tick(dialog, "br30").getAttribute("aria-invalid"), "true", "folded, by its checkbox")
+    await unfold(dialog, "br30")
     await button(dialog, "Remove Guest · Whole network").focus()
     await page.keyboard.press("Enter")
     await dialog.getByText("Required", { exact: true }).waitFor()
-    assert.deepEqual(await all(full(dialog)), ["IoT 192.168.20.0/24 In Cameras", "Guest 192.168.30.0/24 In Late"])
-    await until(() => focused(allowBox(dialog)), "the first card has the keys of the one that went")
+    assert.deepEqual(await all(full(dialog)), ["IoT 192.168.20.0/24 Used by Cameras", "Guest 192.168.30.0/24 Used by Late"])
+    await until(() => focused(tick(dialog, "br0")), "the first row has the keys of the one that went")
   }))
 
-  test("a list past 6 networks scrolls by itself, with the fields and the buttons in sight", async () => {
+  test("a list past the frame's height scrolls by itself, with the buttons in sight", async () => {
     for (const size of [{ width: 1280, height: 900 }, { width: 360, height: 740, touch: true }, { width: 320, height: 740, touch: true }]) await withPage(async (page) => {
       seedNetworks(daemon)
-      daemon.changeHost({ interfaces: [...NETWORKS, ...workshops(70, 80, 90)] })
+      daemon.changeHost({ interfaces: [...NETWORKS, ...workshops(70, 80, 90, 100, 110, 120)] })
       const dialog = await newOne(page)
-      await networkCard(dialog, "br90").waitFor()
-      assert.ok(await list(dialog).evaluate((el) => el.scrollHeight > el.clientHeight + 100), "the cards scroll")
-      assert.ok(await dialog.evaluate((el) => el.scrollHeight <= el.clientHeight + 1), `the dialog doesn't: ${await dialog.evaluate((el) => `${el.scrollHeight} > ${el.clientHeight}`)}`)
-      await chooseMore(dialog, "br90")
+      await networkRow(dialog, "br120").waitFor()
+      assert.ok(await list(dialog).evaluate((el) => el.scrollHeight > el.clientHeight + 20), "the rows scroll")
+      await chooseMore(dialog, "br120")
       const frame = await dialog.boundingBox()
-      for (const at of [dialog.getByRole("heading", { name: "New network" }), dialog.getByRole("textbox", { name: "Name", exact: true }), button(dialog, "Cancel"), button(dialog, "Create")]) {
+      for (const at of [button(dialog, "Cancel"), button(dialog, "Create")]) {
         const box = await at.boundingBox()
         assert.ok(box.y >= frame.y && box.y + box.height <= frame.y + frame.height && frame.y >= 0 && frame.y + frame.height <= size.height, JSON.stringify([box, frame]))
       }
-      await stands(dialog, ["Workshop 90 Whole network"], "the last one is reached")
+      await stands(dialog, ["Workshop 120 Whole network"], "the last one is reached")
     }, size)
   })
 })
@@ -187,7 +261,8 @@ describe("the bar", () => {
   test("a free part is claimed where it is pressed, an own one let go, and pointing says whose each is", () => withPage(async (page) => {
     seedNetworks(daemon)
     const dialog = await newOne(page)
-    const card = networkCard(dialog, "br0")
+    await unfold(dialog, "br0")
+    const card = networkRow(dialog, "br0")
     assert.deepEqual(await drawn(card), [["free", 0, 10], ["taken", 10, 41], ["free", 51, 77], ["taken", 128, 128]])
     assert.equal(await words(bar(card)), ".0 .64 .128 .192 .255")
     assert.deepEqual(await all(legend(card)), ["Office .10–.50", "Streaming .128–.255"])
@@ -196,7 +271,7 @@ describe("the bar", () => {
     assert.equal(new Set(inks).size, 2, "each owner's own colour")
 
     const spot = await placeOf(card, 90)
-    const keys = async () => (await legend(card).evaluateAll((els) => els.map((el) => { const { x, y } = el.getBoundingClientRect(); return [x, y] }))).slice(0, 2)
+    const keys = async () => (await legend(card).evaluateAll((els) => els.map((el) => { const { x, y } = el.getBoundingClientRect(); return [x, y] })))
     const [before, height] = [await keys(), (await card.boundingBox()).height]
     await page.mouse.move(...await placeOf(card, 30))
     assert.equal(await words(readout(card)), "Office · .10–.50 · 41 IPs")
@@ -206,7 +281,7 @@ describe("the bar", () => {
     await stands(dialog, ["Default .51–.127"], "one press")
     assert.equal(await words(readout(card)), "Yours · .51–.127 · 77 IPs")
     assert.deepEqual((await drawn(card))[2], ["mine", 51, 77])
-    assert.deepEqual(await all(legend(card)), ["Office .10–.50", "Streaming .128–.255", "Yours"])
+    assert.deepEqual(await all(legend(card)), ["Office .10–.50", "Streaming .128–.255"], "others' colours alone")
     assert.deepEqual([await keys(), (await card.boundingBox()).height], [before, height], "the keys stay where they were")
     await page.mouse.click(...spot)
     await stands(dialog, [], "and pressed again it is let go")
@@ -247,7 +322,7 @@ describe("the bar", () => {
       seedNetworks(daemon)
       const dialog = await newOne(page)
       await addAllow(page, dialog, "60-80", "br0")
-      const card = networkCard(dialog, "br0")
+      const card = networkRow(dialog, "br0")
       await bar(card).getByRole("button", { name: "Add .81–.127 · 47 IPs", exact: true }).focus()
       await page.keyboard.press("Enter")
       await stands(dialog, ["Default .60–.127"], "one range")
@@ -258,9 +333,10 @@ describe("the bar", () => {
   test("single clients and a small range in a wide subnet are ticks, and a press beside them takes everyone else", () => withPage(async (page) => {
     seedNetworks(daemon)
     const dialog = await newOne(page)
-    const [home, plant] = [networkCard(dialog, "br40"), networkCard(dialog, "br60")]
-    const ticks = async (card) => (await drawn(card)).filter(([, what]) => what === "tick")
-    assert.deepEqual(await ticks(home), Array(4).fill(["taken", "tick", 3]))
+    await unfold(dialog, "br40", "br60")
+    const [home, plant] = [networkRow(dialog, "br40"), networkRow(dialog, "br60")]
+    const small = async (card) => (await drawn(card)).filter(([, what]) => what === "tick")
+    assert.deepEqual(await small(home), Array(4).fill(["taken", "tick", 3]))
     assert.deepEqual(await all(legend(home)), ["Kids 4 devices"])
     await part(home, "taken").first().hover()
     await until(async () => (await words(readout(home))) === "Kids · Switch · .14", "a client by its name")
@@ -269,8 +345,8 @@ describe("the bar", () => {
     assert.equal(new Set(await part(home, "free").evaluateAll((els) => els.map((el) => getComputedStyle(el).backgroundColor))).size, 1, "all it takes is lit")
     await part(home, "free").last().click()
     await stands(dialog, ["Home .0–.255 (excl. 4)"], "never as the whole subnet")
-    assert.deepEqual(await ticks(home), Array(4).fill(["taken", "tick", 3]), "what is between them is drawn as wide as it is")
-    assert.deepEqual(await ticks(plant), Array(4).fill(["taken", "tick", 3]), "a /24 in a /16 is seen too")
+    assert.deepEqual(await small(home), Array(4).fill(["taken", "tick", 3]), "what is between them is drawn as wide as it is")
+    assert.deepEqual(await small(plant), Array(4).fill(["taken", "tick", 3]), "a /24 in a /16 is seen too")
     assert.equal(await words(bar(plant)), ".0.0 .255.255")
     await allowBox(dialog, "br60").click()
     assert.equal(await words(row(page, "rest")), "Everyone else 65,277 IPs")
@@ -283,7 +359,7 @@ describe("the bar", () => {
     assert.equal(await button(again, "Save").isDisabled(), true)
   }))
 
-  test("a range is drawn on its own card's bar while it is typed, which the list never covers", () => withPage(async (page) => {
+  test("a range is drawn on its own row's bar while it is typed, which the list never covers", () => withPage(async (page) => {
     seedNetworks(daemon)
     const [dialog, card] = await newOn(page, "br0")
     const preview = bar(card).locator("[data-slot=map-preview]")
@@ -294,7 +370,7 @@ describe("the bar", () => {
     await search(page).fill("60-80")
     assert.deepEqual(await at(), [60, 21])
     assert.equal(await words(readout(card)), ".60–.80 · 21 IPs")
-    assert.equal(await dialog.locator("[data-slot=map-preview]").count(), 1, "on no other card")
+    assert.equal(await dialog.locator("[data-slot=map-preview]").count(), 1, "on no other bar")
     assert.deepEqual(await all(opened(page).getByRole("option")), ["Add 192.168.1.60–.80 21 IPs", "Kitchen speaker 192.168.1.71"], "the clients in it")
     await stands(dialog, [], "nothing is taken yet")
     await search(page).press("Enter")
@@ -303,17 +379,18 @@ describe("the bar", () => {
     assert.deepEqual((await drawn(card))[3], ["mine", 60, 21])
     await closePicker(page)
     for (const bridge of ["br0", "br40", "br60"]) {
+      await unfold(dialog, bridge)
       await allowBox(dialog, bridge).click()
       await search(page).fill("5-60")
       await still(page)
-      const [strip, menu] = [await bar(networkCard(dialog, bridge)).boundingBox(), await opened(page).boundingBox()]
+      const [strip, menu] = [await bar(networkRow(dialog, bridge)).boundingBox(), await opened(page).boundingBox()]
       assert.ok(menu.y >= strip.y + strip.height || menu.y + menu.height <= strip.y, `${bridge}: ${JSON.stringify([strip, menu])}`)
       await closePicker(page)
     }
   }))
 })
 
-describe("what the cards hold", () => {
+describe("what the rows hold", () => {
   test("a range and two devices, typed and ticked, come back in Settings as they were, with nothing to save", () => withPage(async (page) => {
     seedNetworks(daemon)
     const [dialog] = await newOn(page, "br0")
@@ -336,7 +413,7 @@ describe("what the cards hold", () => {
 
     const again = await settingsOf(page, "Default")
     await stands(again, mine, "as stored")
-    assert.equal(await focused(allowBox(again, "br0")), true, "an Enter as it opens takes nothing out")
+    assert.deepEqual([await unfolded(again), await focused(tick(again, "br0"))], [["br0"], true], "a part is there to see, and an Enter as it opens takes nothing out")
     const save = button(again, "Save")
     assert.equal(await save.isDisabled(), true, "nothing changed")
     await button(again, "Remove Apple TV · 192.168.1.104").click()
@@ -356,7 +433,8 @@ describe("what the cards hold", () => {
   test("part of one network and all of another are one list, which keeps the other's subnet while the gateway loses it", () => withPage(async (page) => {
     seedNetworks(daemon)
     const dialog = await newOne(page)
-    await bar(networkCard(dialog, "br0")).getByRole("button", { name: "Add .51–.127 · 77 IPs", exact: true }).click()
+    await unfold(dialog, "br0")
+    await bar(networkRow(dialog, "br0")).getByRole("button", { name: "Add .51–.127 · 77 IPs", exact: true }).click()
     await chooseMore(dialog, "br30")
     await stands(dialog, ["Default .51–.127", "Guest Whole network"], "both")
     await dialog.getByRole("combobox", { name: "Exit", exact: true }).click()
@@ -371,6 +449,7 @@ describe("what the cards hold", () => {
     assert.deepEqual([await words(networks), await cardWords(networks)], ["Default .51–.127, Guest", "Default · br0\n192.168.1.51–.127\nGuest · br30\n192.168.30.1"])
 
     const again = await settingsOf(page, "Mixed")
+    assert.deepEqual([await unfolded(again), await words(networkRow(again, "br30"))], [["br0"], "Guest 192.168.30.0/24 Whole"], "a part unfolded, a whole one a line")
     await stands(again, ["Default .51–.127", "Guest Whole network"], "as stored")
     const save = button(again, "Save")
     assert.equal(await save.isDisabled(), true)
@@ -386,14 +465,14 @@ describe("what the cards hold", () => {
   test("Settings open on the connection's own networks, its own part is not taken, and a part another took meanwhile is refused", () => withPage(async (page) => {
     seedNetworks(daemon)
     const lab = await settingsOf(page, "Lab")
-    assert.deepEqual(await cards(lab).evaluateAll((els) => els.map((el) => el.dataset.bridge)), ["br50", "br0", "br30", "br40", "br60"])
-    assert.equal(await focused(allowBox(lab, "br50")), true, "an Enter as it opens takes nothing")
+    assert.deepEqual(await rows(lab).evaluateAll((els) => els.map((el) => el.dataset.bridge)), ["br50", "br0", "br30", "br40", "br60"])
+    assert.equal(await focused(tick(lab, "br50")), true, "an Enter as it opens takes nothing")
     await page.keyboard.press("Escape")
     await lab.waitFor({ state: "detached" })
     const dialog = await settingsOf(page, "Office")
-    const card = networkCard(dialog, "br0")
+    const card = networkRow(dialog, "br0")
     await stands(dialog, ["Default .10–.50"], "its own")
-    assert.deepEqual(await all(legend(card)), ["Streaming .128–.255", "Yours"])
+    assert.deepEqual(await all(legend(card)), ["Streaming .128–.255"])
     await bar(card).getByRole("button", { name: "Add .51–.127 · 77 IPs", exact: true }).click()
     await stands(dialog, ["Default .10–.127"], "what touches is one range")
     arrives("br0", ["192.168.1.100/32"])
@@ -473,7 +552,8 @@ describe("what is typed", () => {
   test("with no key for UniFi's clients it takes addresses, and names no one", () => withPage(async (page) => {
     seedNetworks(daemon, { unifiTrouble: "noKey" })
     const dialog = await newOne(page)
-    const card = networkCard(dialog, "br40")
+    await unfold(dialog, "br40")
+    const card = networkRow(dialog, "br40")
     await part(card, "taken").first().hover()
     await until(async () => (await words(readout(card))) === "Kids · .14", "by its address")
     await allowBox(dialog, "br40").click()
@@ -489,12 +569,12 @@ describe("on a phone, in both languages", () => {
   /** What is wider than its place, on the page and in every box a dialog or a menu holds. */
   const spills = (page) => page.evaluate(() => {
     const doc = document.documentElement
-    return [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-chip] > span, [data-slot=popover-content], [data-slot=network-cards], [data-slot=network-card], [data-slot=network-full], [data-slot=map-readout], [data-slot=map-legend], [data-slot=subnet-bar], [cmdk-list], [cmdk-item], [data-tile], [data-slot=tile-scope]")]
+    return [...document.querySelectorAll("[role=dialog], [data-slot=network-box], [data-chip] > span, [data-slot=popover-content], [data-slot=network-list], [data-slot=network-row], [data-slot=network-fold], [data-slot=network-body], [data-slot=network-taken], [data-slot=network-full], [data-slot=map-readout], [data-slot=map-legend], [data-slot=subnet-bar], [cmdk-list], [cmdk-item], [data-tile], [data-slot=tile-scope]")]
       .filter((el) => { const { left, right, width } = el.getBoundingClientRect(); return width > 0 && (el.scrollWidth > el.clientWidth + 1 || left < 0 || right > doc.clientWidth + 1) })
       .map((el) => `${el.dataset.slot ?? el.tagName}: ${el.innerText}`.replace(/\s+/g, " ")).concat(doc.scrollWidth > doc.clientWidth ? [`the page is ${doc.scrollWidth}px wide`] : [])
   })
 
-  for (const locale of ["en-US", "ru-RU"]) test(`every card and its list fit 320px and 360px in ${locale}`, () => withPage(async (page) => {
+  for (const locale of ["en-US", "ru-RU"]) test(`every row and its list fit 320px and 360px in ${locale}`, () => withPage(async (page) => {
     const ru = locale === "ru-RU"
     seedNetworks(daemon)
     daemon.changeHost({ interfaces: [...NETWORKS, ...workshops(70, 80)] })
@@ -509,12 +589,14 @@ describe("on a phone, in both languages", () => {
     await page.locator("[data-slot=add-connection]").tap()
     await page.locator("[data-add=smartDns]").tap()
     const dialog = page.getByRole("dialog", { includeHidden: true })
-    await networkCard(dialog, "br80").waitFor()
-    await fits("the cards", 1280)
-    const free = await part(networkCard(dialog, "br0"), "free").nth(1).evaluate((el) => parseFloat(getComputedStyle(el, "::after").height))
-    assert.ok(free >= 44, "a finger has 44px of a part")
+    await networkRow(dialog, "br80").waitFor()
+    await fits("the rows", 1280)
     assert.equal(await dialog.evaluate((el) => el.contains(document.activeElement) && document.activeElement.matches("input, button")), false, "no keyboard and no control has the keys as it opens")
+    await unfold(dialog, "br0")
+    const free = await part(networkRow(dialog, "br0"), "free").nth(1).evaluate((el) => parseFloat(getComputedStyle(el, "::after").height))
+    assert.ok(free >= 44, "a finger has 44px of a part")
     for (const bridge of ["br0", "br30", "br40", "br50", "br60", "br80"]) {
+      await unfold(dialog, bridge)
       await allowBox(dialog, bridge).tap()
       await search(page).waitFor()
       if (bridge === "br0") {
@@ -530,11 +612,14 @@ describe("on a phone, in both languages", () => {
       await search(page).fill("60-80")
       await fits(`${bridge}, typed`)
       await closePicker(page)
-      if (bridge === "br60") await part(networkCard(dialog, bridge), "free").first().tap()
+      if (bridge === "br60") await part(networkRow(dialog, bridge), "free").first().tap()
       await fits(`${bridge} after`, 1280)
     }
     const whole = ru ? "Вся сеть" : "Whole network"
-    await stands(dialog, ["Default .0–.9", "Default .51–.127", `Guest ${whole}`, ru ? "Home .0–.255 (кроме 4)" : "Home .0–.255 (excl. 4)", "Campus .0.0–.2.255", "Plant .0.0–.9.255", `Workshop 80 ${whole}`], "each on its card")
+    await stands(dialog, ["Default .0–.9", "Default .51–.127", `Guest ${whole}`, ru ? "Home .0–.255 (кроме 4)" : "Home .0–.255 (excl. 4)", "Campus .0.0–.2.255", "Plant .0.0–.9.255", `Workshop 80 ${whole}`], "each on its row")
+    for (const bridge of ["br0", "br30", "br40", "br50", "br60", "br80"]) await folder(dialog, bridge).tap()
+    assert.deepEqual(await unfolded(dialog), [])
+    await fits("what each takes, folded", 1280)
   }, { width: 360, height: 800, touch: true, locale }))
 
   test("a short screen keeps the list in reach", () => withPage(async (page) => {

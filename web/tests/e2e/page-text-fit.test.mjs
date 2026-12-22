@@ -3,7 +3,7 @@
 // the rows stay as they are.
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { allowBox } from "./allow-field.mjs"
+import { allowBox, unfold } from "./allow-field.mjs"
 import { seedDemo } from "./demo-seed.mjs"
 import { daemon, open, opened, servePage, until } from "./page-harness.mjs"
 
@@ -46,7 +46,9 @@ const phoneFaults = (page) => page.evaluate(() => {
 /** Opens the clients of Home LAN's first network. */
 async function openClients(page) {
   await page.locator("[data-slot=smartdns-settings]").tap()
-  const trigger = allowBox(page.getByRole("dialog", { includeHidden: true }).first(), "br0")
+  const dialog = page.getByRole("dialog", { includeHidden: true }).first()
+  await unfold(dialog, "br0")
+  const trigger = allowBox(dialog, "br0")
   await trigger.tap()
   return trigger
 }
@@ -181,8 +183,8 @@ describe("enlarged text on a phone", () => {
         const trigger = await openClients(page)
         await opened(page).getByRole("option", { name: /Телефон/ }).waitFor()
         assert.ok(await trigger.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
-        const cards = await page.locator("[data-slot=network-cards]").evaluate((root) => [root, ...root.querySelectorAll("[data-slot=network-card], [data-slot=network-card] > *, [data-chip] > span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
-        assert.deepEqual(cards, [])
+        const cut = await page.locator("[data-slot=network-list]").evaluate((root) => [root, ...root.querySelectorAll("[data-slot=network-row], [data-slot=network-row] > *, [data-slot=network-body] > *, [data-chip] > span")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
+        assert.deepEqual(cut, [])
         const clipped = await opened(page).evaluate((menu) => [menu, ...menu.querySelectorAll("[cmdk-item], [cmdk-group-heading], [cmdk-list]")].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent))
         assert.deepEqual(clipped, [])
       } finally { await close() }

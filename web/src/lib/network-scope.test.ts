@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { ipv4Bits } from "../../shared/ipv4.ts"
 import {
   allowOf, asStored, chosenNetworks, coverOf, drop, dropEntry, dropWhole, entryLimit, freeBridges, fullRange, isWhole, lanNetworks, leave, NO_ONE, outsideOf, ownShare, partsOf, readTyped, refusedAt, scopeOf,
-  shareWords, shortRange, spansIn, take, takeBatch, takeOutside, takesNoOne, takeWhole, tileShares, unassigned, unnamedWhole, type Network, type Scope,
+  shareWords, shortRange, spansIn, take, takeBatch, takeOutside, takesNoOne, takeWhole, tileShares, unassigned, unnamedWhole, untake, type Network, type Scope,
 } from "./network-scope.ts"
 import type { HostInterface, SlotId } from "./schema.ts"
 import type { SmartDns } from "./slots.ts"
@@ -68,6 +68,15 @@ describe("who has what of a network", () => {
     assert.deepEqual(parts(one("br40"), NO_ONE), ["free .0–.13", "Kids .14", "free .15–.19", "Kids .20", "free .21–.22", "Kids .23", "free .24–.87", "Kids .88", "free .89–.255"])
     assert.deepEqual(parts(one("br30"), takeWhole(NO_ONE, one("br30"))), ["mine .0–.255"])
     assert.deepEqual(parts(one("br30"), { ...NO_ONE, interfaces: ["br30"], entries: ["192.168.0.0/16"] }), ["mine .0–.255"], "a wider entry has it too")
+  })
+
+  test("a network let go leaves none of its own entries behind, and a wider one as it was", () => {
+    const [at, guest] = [one("br0"), one("br30")]
+    const parts = take(take(takeWhole(NO_ONE, guest), at, [range("192.168.1.60", "192.168.1.80")]), at, [single("192.168.1.104")])
+    assert.deepEqual(untake(parts, at), takeWhole(NO_ONE, guest))
+    assert.deepEqual(untake(untake(parts, at), guest), NO_ONE)
+    const wide = takeOutside(parts, at, ["192.168.0.0/16"])
+    assert.deepEqual([untake(wide, at).interfaces, untake(wide, at).entries], [["br30"], ["192.168.0.0/16"]])
   })
 
   test("what is unassigned shrinks with what the draft takes", () => {

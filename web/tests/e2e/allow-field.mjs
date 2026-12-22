@@ -1,20 +1,30 @@
 import { fading, opened } from "./page-harness.mjs"
 
-/** A Network connection's card of `bridge`, and what others have all of, a line each. */
-export const networkCard = (dialog, bridge) => dialog.locator(`[data-slot=network-card][data-bridge="${bridge}"]`)
-/** A listener's box of allowed clients, or a network card's (the first card's with no `bridge`): its + button, or all of it while empty. */
-export const allowBox = (dialog, bridge) => (bridge ? networkCard(dialog, bridge) : dialog).locator("[data-part=matches]").first()
+/** A Network connection's row of `bridge`, its checkbox and the button that unfolds it. */
+export const networkRow = (dialog, bridge) => dialog.locator(`[data-slot=network-row][data-bridge="${bridge}"]`)
+export const tick = (dialog, bridge) => networkRow(dialog, bridge).getByRole("checkbox")
+export const folder = (dialog, bridge) => networkRow(dialog, bridge).locator("[data-slot=network-fold]")
+/** A listener's box of allowed clients, or an unfolded network's (the first one's with no `bridge`): its + button, or all of it while empty. */
+export const allowBox = (dialog, bridge) => (bridge ? networkRow(dialog, bridge) : dialog).locator("[data-part=matches]").first()
 export const chips = (dialog) => dialog.locator(":is([data-slot=allow-box], [data-slot=network-box], [data-slot=scope-rest]) [data-chip]")
 /** The open list's row for all of its network. */
 export const wholeNetwork = (page) => opened(page).getByRole("option", { name: /^(Whole network|Вся сеть)/ })
-/** A Network connection's chips, each after its card's name, and those under the cards by themselves. */
-export const shares = (dialog) => dialog.locator("[data-slot=network-cards]").evaluate((cards) => {
+/** A Network connection's chips, each after its network's name, and those under the list by themselves. Every network it takes is
+ * unfolded to read them, over an open picker too. */
+export const shares = (dialog) => dialog.locator("[data-slot=network-list]").evaluate(async (list) => {
   const words = (el) => el.innerText.replace(/\s+/g, " ").trim()
+  for (const fold of list.querySelectorAll("[data-slot=network-row]:has([role=checkbox]:not([aria-checked=false])) [data-slot=network-fold][aria-expanded=false]")) fold.click()
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
   return [
-    ...[...cards.querySelectorAll("[data-slot=network-card]")].flatMap((card) => [...card.querySelectorAll("[data-chip]")].map((chip) => `${card.getAttribute("aria-label")} ${words(chip)}`)),
-    ...[...cards.parentElement.querySelectorAll("[data-slot=scope-rest] [data-chip]")].map(words),
+    ...[...list.querySelectorAll("[data-slot=network-row]")].flatMap((row) => [...row.querySelectorAll("[data-chip]")].map((chip) => `${row.getAttribute("aria-label")} ${words(chip)}`)),
+    ...[...list.parentElement.querySelectorAll("[data-slot=scope-rest] [data-chip]")].map(words),
   ]
 })
+
+/** Unfolds these networks' rows. */
+export async function unfold(dialog, ...bridges) {
+  for (const bridge of bridges) if ((await folder(dialog, bridge).getAttribute("aria-expanded")) === "false") await folder(dialog, bridge).click()
+}
 
 export async function pasteAllow(page, text) {
   await opened(page).locator("[cmdk-input]").evaluate((input, value) => {
@@ -32,6 +42,7 @@ export async function closePicker(page) {
 
 /** Types or pastes `text` into the box, `bridge`'s where the gateway has several networks. */
 export async function addAllow(page, dialog, text, bridge) {
+  if (bridge) await unfold(dialog, bridge)
   await allowBox(dialog, bridge).click()
   const input = opened(page).locator("[cmdk-input]")
   if (text.includes("\n")) await pasteAllow(page, text)
@@ -42,13 +53,14 @@ export async function addAllow(page, dialog, text, bridge) {
   await closePicker(page)
 }
 
-/** Takes these networks whole, each by a press on its bar. */
+/** Ticks these networks: each whole, or all that is left of it. */
 export async function chooseMore(dialog, ...bridges) {
-  for (const bridge of bridges) await networkCard(dialog, bridge).locator("button[data-span=free]").first().click()
+  for (const bridge of bridges) await tick(dialog, bridge).click()
 }
 
 /** Leaves a Network connection's dialog on these networks alone, each of them whole. */
 export async function chooseWhole(dialog, ...bridges) {
-  for (let left = await chips(dialog).count(); left > 0; left = await chips(dialog).count()) await chips(dialog).first().locator("[data-part=remove-match]").click()
+  const taken = dialog.locator("[data-slot=network-row] [role=checkbox]:not([aria-checked=false]), [data-slot=scope-rest] [data-part=remove-match]")
+  for (let left = await taken.count(); left > 0; left = await taken.count()) await taken.first().click()
   await chooseMore(dialog, ...bridges)
 }

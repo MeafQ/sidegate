@@ -918,7 +918,7 @@ describe("a listener on several networks", () => {
       for (const kind of ["Network", "Proxy", "Port forward"]) {
         await chooseConnection(page, kind)
         const dialog = page.getByRole("dialog")
-        if (kind === "Network") await allowBox(dialog).getByText("Add clients or range", { exact: true }).waitFor()
+        if (kind === "Network") await dialog.getByRole("checkbox").first().waitFor()
         else await networksOf(dialog).getByText("Choose networks", { exact: true }).waitFor()
         assert.equal(await dialog.getByText("Choose networks first").count(), kind === "Network" ? 0 : 1)
         assert.equal(await dialog.getByRole("alert").count(), 0)

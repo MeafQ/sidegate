@@ -74,12 +74,12 @@ export async function retryAtRest(scope) {
 }
 
 /** Presses Create, Add or Save over a draft that can't be sent: it takes the press and sends nothing, and the keys go to `field`, the
- * first one marked. */
+ * first one marked, itself or by the group it leads. */
 export async function pressOver(button, field) {
   const writes = () => daemon.log().filter((r) => r.method !== "GET").length
   const before = writes()
   await button.click()
-  await until(() => field.evaluate((el) => el === document.activeElement && el.getAttribute("aria-invalid") === "true"), "the keys on the first field marked")
+  await until(() => field.evaluate((el) => el === document.activeElement && el.closest("[aria-invalid=true]") !== null), "the keys on the first field marked")
   assert.equal(writes(), before, "nothing sent")
 }
 

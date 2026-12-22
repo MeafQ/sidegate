@@ -92,7 +92,7 @@ export const heldEnter = (e: KeyboardEvent) => { if (e.key === "Enter" && e.repe
 
 /** Save's keys, after a press of it. While its write is out Save disables itself, and it takes them back once the write ends with it
  * still on screen and enabled, as after a conflict, so they never drop to the body while it waited. In a form, a press that sends
- * nothing, or whose write is refused at a field, takes them to the first field marked invalid. */
+ * nothing, or whose write is refused at a field, takes them to the first field marked invalid, or the first control of a marked group. */
 export function useKeysBack(busy: boolean, ref: RefObject<HTMLElement | null>) {
   const pressed = useRef(false)
   /* A press that sends nothing changes nothing else here. */
@@ -102,8 +102,9 @@ export function useKeysBack(busy: boolean, ref: RefObject<HTMLElement | null>) {
     pressed.current = false
     const el = ref.current
     if (!el?.isConnected) return
-    const invalid = el.closest("form")?.querySelector<HTMLElement>(":is(input, textarea, button)[aria-invalid=true]")
-    if (invalid) invalid.focus()
+    const invalid = el.closest("form")?.querySelector<HTMLElement>(":is(input, textarea, button, [role=group])[aria-invalid=true]")
+    const field = invalid?.matches("[role=group]") ? invalid.querySelector<HTMLElement>("button") : invalid
+    if (field) field.focus()
     else if (focusLost() && !el.matches(":disabled")) el.focus({ preventScroll: true })
   }, [busy, presses, ref])
   return () => {
