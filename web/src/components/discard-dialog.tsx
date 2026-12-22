@@ -39,8 +39,9 @@ export function DiscardDialog({ open, name, onOpenChange, onCloseAutoFocus, onDi
 /** Fields and choices to resume after Keep editing, including Radix toggles and the route editor's buttons. */
 const EDITOR_FIELD = "input:not([type=hidden]), textarea, select, [role=combobox], [role=radio], [role=checkbox], [role=switch], button[aria-pressed]:not([data-slot=kind-filter]), [data-part], [data-add-rule]"
 
-/** The first field drawn in `root`, or null while it has none, as one still being read. */
-export const firstField = (root: HTMLElement | null | undefined): HTMLElement | null => root?.querySelector<HTMLElement>(EDITOR_FIELD) ?? null
+/** The first field drawn in `root`, or null while it has none, as one still being read. A box of chips is its +, not its first ×. */
+export const firstField = (root: HTMLElement | null | undefined): HTMLElement | null =>
+  [...root?.querySelectorAll<HTMLElement>(EDITOR_FIELD) ?? []].find((el) => !el.matches("[data-part=remove-match]")) ?? null
 
 /** Each open form remembers its own field even if the reader visits a different form before trying to close this one. */
 export function useEditorFocus() {

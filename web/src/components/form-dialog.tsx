@@ -5,6 +5,7 @@
  * `DraftActions` (with `closes`), whose Save Enter in a field presses; then the Discard ask it opens over itself.
  * Variant predicate: `held`, a write out, closes nothing and swaps × for a disabled one; `dirty` asks before a close drops the draft,
  * and tells a page that holds `DialogDrafts` so its leave asks too; `givesBack` off leaves the focus to the page a close lands on.
+ * Where its first field is a box of chips, the box's + has the keys, since an Enter on the first × would take that chip out.
  * Under a finger it opens with the keys on the dialog itself, so no keyboard comes up over it until a field is tapped, and so it
  * does while its field is being read, which then takes them.
  * Worst-case fit: 2xl wide at most and the screen less 2rem tall, scrolling inside itself, close button and all. */
@@ -53,10 +54,12 @@ export function FormDialog({ title, description, described = false, media, held,
   const waits = useRef(false)
   const quietOpen = (e: Event) => {
     if (!content.current) return
-    const finger = fingerPointer()
-    waits.current = !finger && firstField(content.current) === null
-    if (!finger && !waits.current) return
+    const [finger, field] = [fingerPointer(), firstField(content.current)]
+    waits.current = !finger && field === null
+    const chips = !finger && field?.matches("[data-part=matches]") ? field : null
+    if (!finger && !waits.current && !chips) return
     e.preventDefault()
+    if (chips) return focusBack(chips)
     focusQuietly(content.current)
   }
   useEffect(() => {
