@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -306,12 +305,13 @@ func webURL(u *url.URL) bool {
 // never executable downloads or probe targets.
 func advance(prev FetchState, resp *http.Response, location *url.URL, failure fetch.FailureCode, now time.Time) FetchState {
 	next := prev
+	next.metadata = withoutLocation(prev.metadata, location) // An earlier release may have kept what this one hides.
 	next.checkedAt, next.retryAfter = now, fetch.Floor(prev.retryAfter, now)
 	if failure != "" {
 		next.failure = failure
 		next.failures, next.retryAfter = fetch.Penalty(resp, prev.failures, next.retryAfter, now)
 		if resp != nil && resp.StatusCode == http.StatusOK {
-			next.metadata = mergeMetadata(prev.metadata, providerMetadata(resp.Header, now, location))
+			next.metadata = mergeMetadata(next.metadata, providerMetadata(resp.Header, now, location))
 		}
 		return next
 	}
@@ -320,7 +320,7 @@ func advance(prev FetchState, resp *http.Response, location *url.URL, failure fe
 	etag, lastModified := fetch.Validators(resp.Header)
 	if resp.StatusCode == http.StatusNotModified {
 		next.etag, next.lastModified = orDefault(etag, prev.etag), orDefault(lastModified, prev.lastModified)
-		next.metadata = mergeMetadata(prev.metadata, meta)
+		next.metadata = mergeMetadata(next.metadata, meta)
 		return next
 	}
 	next.updatedAt = now
@@ -334,22 +334,26 @@ const (
 	maxURL          = 2048
 )
 
-// providerMetadata reads what the provider says about itself. A panel may send the
-// source's own URL as its web page, so nothing naming the location's secret part
-// is kept: metadata reaches the page, and the location must not.
-func providerMetadata(h http.Header, now time.Time, location *url.URL) domain.ProviderMetadata {
-	clean := func(v string) string {
-		if namesLocation(v, location) {
-			return ""
+// withoutLocation is meta with nothing that names the location's secret part. A panel may
+// send the source's own URL as its web page, and metadata reaches the page, which the
+// location must not.
+func withoutLocation(meta domain.ProviderMetadata, location *url.URL) domain.ProviderMetadata {
+	for _, text := range []*string{&meta.Title, &meta.Announcement, &meta.SupportURL, &meta.ProfileURL} {
+		if namesLocation(*text, location) {
+			*text = ""
 		}
-		return v
 	}
-	meta := domain.ProviderMetadata{
-		Title:        clean(headerText(h.Get("Profile-Title"), maxTitle)),
-		Announcement: clean(headerText(cmp.Or(h.Get("Profile-Announce"), h.Get("Announce")), maxAnnouncement)),
-		SupportURL:   clean(headerURL(h.Get("Support-Url"))),
-		ProfileURL:   clean(headerURL(h.Get("Profile-Web-Page-Url"))),
-	}
+	return meta
+}
+
+// providerMetadata reads what the provider says about itself.
+func providerMetadata(h http.Header, now time.Time, location *url.URL) domain.ProviderMetadata {
+	meta := withoutLocation(domain.ProviderMetadata{
+		Title:        headerText(h.Get("Profile-Title"), maxTitle),
+		Announcement: headerText(cmp.Or(h.Get("Profile-Announce"), h.Get("Announce")), maxAnnouncement),
+		SupportURL:   headerURL(h.Get("Support-Url")),
+		ProfileURL:   headerURL(h.Get("Profile-Web-Page-Url")),
+	}, location)
 	if hours, err := strconv.ParseUint(strings.TrimSpace(h.Get("Profile-Update-Interval")), 10, 16); err == nil && hours > 0 {
 		meta.SuggestedRefresh = min(time.Duration(hours)*time.Hour, fetch.MaxRefresh)
 	}
@@ -372,15 +376,15 @@ func providerMetadata(h http.Header, now time.Time, location *url.URL) domain.Pr
 }
 
 // namesLocation reports whether v contains a part of a source's location that may
-// grant access: its address, a pair of its query, or a token anywhere in either.
+// grant access: its address, its query or a pair of it, or a credential anywhere in either.
 func namesLocation(v string, location *url.URL) bool {
 	if v == "" || location == nil {
 		return false
 	}
-	var secrets []string
-	tokens := func(parts ...string) {
+	secrets := []string{location.RawQuery}
+	credentials := func(parts ...string) {
 		for _, part := range parts {
-			if tokenLike(part) {
+			if credentialLike(part) {
 				secrets = append(secrets, part)
 			}
 		}
@@ -389,7 +393,7 @@ func namesLocation(v string, location *url.URL) bool {
 		secrets = append(secrets, location.Host+location.Path)
 	}
 	for segment := range strings.SplitSeq(location.Path, "/") {
-		tokens(segment, strings.TrimSuffix(segment, path.Ext(segment)))
+		credentials(segment, strings.TrimSuffix(segment, path.Ext(segment)))
 	}
 	for pair := range strings.SplitSeq(location.RawQuery, "&") {
 		if _, value, _ := strings.Cut(pair, "="); value != "" {
@@ -397,26 +401,65 @@ func namesLocation(v string, location *url.URL) bool {
 		}
 	}
 	for key, values := range location.Query() {
-		tokens(key)
-		tokens(values...)
+		credentials(key) // Which may itself be the token.
+		credentials(values...)
 	}
 	unescaped, err := url.PathUnescape(v)
 	if err != nil {
 		unescaped = v
 	}
 	return slices.ContainsFunc(secrets, func(secret string) bool {
-		return strings.Contains(v, secret) || strings.Contains(unescaped, secret)
+		return names(v, secret) || names(unescaped, secret)
 	})
 }
 
-// plainWords is "subscribe" or "sing-box", but no digit and no capital within a word.
-var plainWords = regexp.MustCompile(`^\pL?\p{Ll}*([-_.]\pL?\p{Ll}*)*$`)
+// names reports whether text contains secret, which one too short to be unmistakable
+// does only as a word of its own.
+func names(text, secret string) bool {
+	if secret == "" || len(secret) >= 8 {
+		return secret != "" && strings.Contains(text, secret)
+	}
+	inWord := func(r rune, _ int) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for at := 0; ; at++ {
+		next := strings.Index(text[at:], secret)
+		if next < 0 {
+			return false
+		}
+		at += next
+		if !inWord(utf8.DecodeLastRuneInString(text[:at])) && !inWord(utf8.DecodeRuneInString(text[at+len(secret):])) {
+			return true
+		}
+	}
+}
 
-// tokenLike says part of a URL may be a credential, not what a panel calls its
-// route or a client, which a provider's text may well say too.
-func tokenLike(part string) bool {
-	n := utf8.RuneCountInString(part)
-	return n >= 16 || n >= 8 && !plainWords.MatchString(part)
+// panelWords are what panels call their routes, their queries' names and values and the
+// clients they write for, which a provider's text may well say too.
+var panelWords = func() map[string]bool {
+	words := map[string]bool{}
+	for word := range strings.FieldsSeq(`
+		access account admin android api app apps auth base64 basic box clash clashmeta client clients code common
+		conf config configs core dashboard data default desktop device direct download downloads expire expires export
+		feed file files flag flclash format free general get global happ hash help hiddify home hysteria hysteria2
+		import incy index info ios json karing lang language link links linux list lists loon macos main meta mihomo
+		mine mobile name nekobox nekoray node nodes outline page pages panel password plain premium private profile
+		profiles proxies proxy public quantumult raw reality remote route router routes rule rules secret server
+		servers service shadowrocket shadowsocks share sign signature sing singbox source sources stash streisand sub
+		subs subscribe subscriber subscribers subscription subscriptions surfboard surge target template text throne
+		time timestamp token trial trojan tuic tunnel type uri url user users uuid v2ray v2rayn v2rayng v2raytun
+		version vless vmess vpn web windows wireguard xray xui yaml`) {
+		words[word] = true
+	}
+	return words
+}()
+
+// credentialLike says part of a URL may be a credential: anything long enough for one that
+// isn't made of panelWords.
+func credentialLike(part string) bool {
+	if utf8.RuneCountInString(part) < 4 {
+		return false
+	}
+	pieces := strings.FieldsFunc(strings.ToLower(part), func(r rune) bool { return strings.ContainsRune("-_. ", r) })
+	return len(pieces) == 0 || slices.ContainsFunc(pieces, func(piece string) bool { return !panelWords[piece] })
 }
 
 // mergeMetadata keeps every field a 304, or a refused 200, left out.

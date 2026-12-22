@@ -567,6 +567,18 @@ func TestProviderMetadataIsHiddenByTokensAndNotByWords(t *testing.T) {
 		{"an escaped token", "/sub?token=aB3d%2BE5fG%2F7hJ9", panel + "/u/aB3d%2BE5fG%2F7hJ9", false},
 		{"lower case hex", "/sub/deadbeefdeadbeef/json", panel + "/u/deadbeefdeadbeef", false},
 		{"the location itself", "/lists/mine", panel + "/lists/mine", false},
+		{"a query that is a short word", "/?azbycxdwevfu", panel + "/?azbycxdwevfu", false},
+		{"its token elsewhere", "/?azbycxdwevfu", panel + "/u/azbycxdwevfu", false},
+		{"a bare parameter of several", "/sub?azbycxdw&flag=meta", panel + "/u/azbycxdw", false},
+		{"a name with an empty value", "/sub?azbycxdw=", panel + "/u/azbycxdw", false},
+		{"a short query", "/sub?q7", panel + "/u/q7", false},
+		{"a lower case value", "/sub?token=azbycxdwevfu", panel + "/u/azbycxdwevfu", false},
+		{"a lower case segment", "/sub/azbycxdwevfu", panel + "/u/azbycxdwevfu", false},
+		{"a lower case segment mid-path", "/azbycxdw/clash", panel + "/azbycxdw/", false},
+		{"a short segment", "/sub/a1b2", panel + "/u/a1b2", false},
+		{"a segment of words that aren't a panel's", "/correct-horse/sub", panel + "/correct-horse", false},
+		{"a short segment within a word", "/sub/able", panel + "/tables", true},
+		{"a route's compound", "/clash-meta/sub.yaml?token=" + token, panel + "/clash-meta", true},
 		{"a route's word", "/api/v1/client/subscribe?token=" + token, panel + "/#/subscribe", true},
 		{"a client's name", "/" + token + "/sing-box", panel + "/help/sing-box", true},
 		{"a parameter's word", "/sub?token=" + token + "&flag=shadowrocket", panel + "/help/shadowrocket", true},
@@ -587,6 +599,24 @@ func TestProviderMetadataIsHiddenByTokensAndNotByWords(t *testing.T) {
 		}
 		if (meta.Announcement != "") != c.kept {
 			t.Errorf("%s: announcement %q", c.name, meta.Announcement)
+		}
+	}
+}
+
+// What an earlier release kept of a location goes with the next fetch, whatever it answers.
+func TestAKeptLocationGoesWithTheNextFetch(t *testing.T) {
+	location, _ := url.Parse("https://panel.example.net/?azbycxdwevfu")
+	prev := FetchState{metadata: domain.ProviderMetadata{Title: "Acme", ProfileURL: location.String()}}
+	for name, c := range map[string]struct {
+		resp    *http.Response
+		failure fetch.FailureCode
+	}{
+		"not modified":  {resp: &http.Response{StatusCode: http.StatusNotModified, Header: http.Header{}}},
+		"a refused 200": {resp: &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Profile-Web-Page-Url": {location.String()}}}, failure: fetch.FailNoUsableEntries},
+		"no answer":     {failure: fetch.FailTimeout},
+	} {
+		if meta := advance(prev, c.resp, location, c.failure, t0).Provider(); meta.ProfileURL != "" || meta.Title != "Acme" {
+			t.Errorf("%s: metadata %+v", name, meta)
 		}
 	}
 }
