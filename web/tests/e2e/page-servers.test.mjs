@@ -90,7 +90,7 @@ describe("a long list of servers", () => {
         }
       })
       await page.goto(daemon.url + "servers")
-      await until(async () => (await page.locator("tbody tr").count()) === 358, "every server")
+      await page.getByRole("button", { name: "Node 1x", exact: true }).waitFor()
       assert.ok((await page.evaluate(() => window.wideListeners)) <= 1, "one at most, however many rows")
       const weeks = () => requests("GET", "api/analytics").filter((r) => r.search.includes("lineage=l-")).length
       assert.equal(weeks(), 0)

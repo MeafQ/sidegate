@@ -1,8 +1,10 @@
-// Traffic's table past the rows a table draws whole: what is drawn, reached and counted, and what a read costs that brings nothing new.
+// The long tables, Traffic's and the servers', past the rows a table draws whole: what is drawn, reached and counted, and what a
+// read costs that brings nothing new.
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
-import { daemon, ENGINES, open, servePage, until } from "./page-harness.mjs"
+import { groupView, server, source } from "./fake-daemon.mjs"
+import { daemon, ENGINES, manyServers, open, rule, saveButton, servePage, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -112,5 +114,71 @@ for (const engine of ENGINES) test(`Rows that arrive above leave a long table's 
     await page.waitForTimeout(400)
     assert.equal(await page.locator("[data-scroller]").evaluate((el) => el.scrollTop), 0, "the page's top stays its top")
     assert.equal(await drawn(page).first().locator("bdi").first().innerText(), "newer-5.example:443")
+  } finally { await close() }
+})
+
+test("1,200 servers draw the rows near the screen alone, best first to the last, open and keep a far one's details, and draw nothing again for a read that moves none of them", async () => {
+  manyServers(1_200)
+  const { page, close } = await open("servers")
+  try {
+    await button(page, "Node 1x").waitFor()
+    await page.getByText("1200 servers", { exact: true }).waitFor()
+    assert.ok((await drawn(page).count()) < 70, `${await drawn(page).count()} rows drawn`)
+    assert.equal(await table(page).getAttribute("aria-rowcount"), "1201")
+    const reads = () => daemon.log().filter((r) => r.path.endsWith("api/state")).length
+    const before = reads()
+    assert.equal(await changes(page, async () => {
+      daemon.changeHost({})
+      await until(() => reads() > before, "the state read again")
+      await page.waitForTimeout(400)
+    }), 0, "a read that moves no server draws no row")
+
+    await toEnd(page)
+    const last = button(page, "Node 1200x")
+    await last.click()
+    const details = page.getByRole("dialog")
+    await details.waitFor()
+    await page.keyboard.press("Escape")
+    await details.waitFor({ state: "detached" })
+    assert.equal(await last.evaluate((el) => el === document.activeElement), true, "its details give the keys back to its row")
+
+    await page.getByRole("textbox", { name: "Search servers", exact: true }).fill("Node 1150x")
+    await until(async () => (await drawn(page).count()) === 1, "the one that matches")
+  } finally { await close() }
+})
+
+test("A long source's rows stand under their configs' headings wherever the page is scrolled to, and a long group's row ticked far down stays put", async () => {
+  /* Six configs of 100 servers each. */
+  const configs = Array.from({ length: 6 }, (_, c) => ({ key: `cfg-${c + 1}`, place: c + 1, name: `Config ${c + 1}`, servers: 100, skipped: [] }))
+  const catalogue = configs.flatMap((config, c) => Array.from({ length: 100 }, (_, i) => server(`l-${c * 100 + i + 1}`, `Node ${c * 100 + i + 1}x`, "NL", 10 + i, {
+    home: config.key, seen: [{ config: config.name, configKey: config.key, tag: `t${i + 1}`, position: i + 1 }],
+  })))
+  const group = groupView("mine", 1, { name: "Mine", members: rule([], [], "ticked"), ticked: ["l-1", "l-2"] }, [], catalogue)
+  daemon.set({ catalogue, sources: new Map([["aurora", { ...source(3), feed: { configs }, resolved: catalogue.map((s) => s.id), stored: catalogue.length }]]), slots: new Map(), groups: new Map([["mine", group]]) })
+  const { page, close } = await open("sources/aurora")
+  try {
+    await button(page, "Node 1x").waitFor()
+    assert.ok((await drawn(page).count()) < 90, `${await drawn(page).count()} rows drawn`)
+    assert.equal(await table(page).getAttribute("aria-rowcount"), "607", "its rows, its headings and its header")
+    await page.locator("[data-scroller]").evaluate((el) => { el.scrollTop = el.scrollHeight / 2 })
+    const sighted = () => page.evaluate(() => {
+      const row = document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("tr")
+      return row ? { name: row.innerText, heading: row.closest("tbody").querySelector("th[scope=rowgroup]")?.innerText ?? null } : null
+    })
+    const at = await until(async () => { const seen = await sighted(); return seen !== null && /Node \d+x/.test(seen.name) ? seen : null }, "a server in the middle")
+    const n = Number(/Node (\d+)x/.exec(at.name)[1])
+    assert.match(at.heading, new RegExp(`^Config ${Math.ceil(n / 100)}\\b`), "its own config's heading is drawn with it")
+
+    await page.goto(`${daemon.url}groups/mine`)
+    await page.getByRole("button", { name: /^Show \d+ other servers?$/ }).click()
+    await toEnd(page)
+    const box = page.getByRole("checkbox", { name: "Select Node 600x", exact: true })
+    const was = await box.boundingBox()
+    await box.click()
+    await until(async () => (await box.getAttribute("aria-checked")) === "true", "ticked")
+    await page.waitForTimeout(300)
+    assert.ok(Math.abs((await box.boundingBox()).y - was.y) <= 2, "the row under the press stays")
+    await saveButton(page).click()
+    await until(() => daemon.group("mine").ticked.includes("l-600"), "and Save keeps it")
   } finally { await close() }
 })

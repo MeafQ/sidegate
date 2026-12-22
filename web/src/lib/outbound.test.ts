@@ -1,28 +1,30 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
-import { feedOrder, keyedConfigs, placesOf } from "./outbound.ts"
+import { byPlace, feedPlaces } from "./outbound.ts"
 import type { LineageId, ServerView, SourceId, SourceView } from "./schema.ts"
 
-const config = (key: string, place: number) => ({ key: key as LineageId, name: `Config ${key}`, place, servers: 1, skipped: [] })
-const at = (configKey: string, tag: string, position: number) => ({ config: `Config ${configKey}`, configKey: configKey as LineageId, tag, position })
-const server = (id: string, seen: ServerView["seen"], source = "s") => ({ id: id as LineageId, label: id, source: source as SourceId, seen }) as ServerView
-const configs = [config("b", 2), config("a", 1)]
+const config = (key: string | null, place: number) => ({ key: key as LineageId | null, name: `Config ${key}`, place, servers: key === null ? 0 : 1, skipped: [] })
+const source = (id: string, configs: ReturnType<typeof config>[] | null) => ({ id: id as SourceId, feed: configs && { configs } }) as unknown as SourceView
+const at = (configKey: string, position: number) => ({ config: `Config ${configKey}`, configKey: configKey as LineageId, tag: "proxy", position })
+const server = (id: string, seen: ServerView["seen"], from = "s") => ({ id: id as LineageId, label: id, source: from as SourceId, seen }) as ServerView
 
-describe("a server's places", () => {
-  test("come in feed order: the config's place in the document, then the outbound's position", () => {
-    const s = server("x", [at("b", "proxy", 1), at("a", "Germany", 4), at("a", "EDGE-STANDBY", 2)])
-    assert.deepEqual(placesOf(s, configs).map((p) => [p.place, p.position, p.tag]), [[1, 2, "EDGE-STANDBY"], [1, 4, "Germany"], [2, 1, "proxy"]])
+describe("feed order", () => {
+  const sources = [source("s", [config("b", 2), config("a", 1), config(null, 3)]), source("t", [config("c", 1)]), source("unread", null)]
+  const placeOf = feedPlaces(sources)
+
+  test("a server stands at its first place: the config's in the document, then the outbound's", () => {
+    assert.deepEqual(placeOf(server("x", [at("b", 1), at("a", 4), at("a", 2)])), [0, 1, 2])
   })
 
-  test("order a list by source, then first place", () => {
-    const sources = [{ id: "s" as SourceId, feed: { configs } }, { id: "t" as SourceId, feed: { configs: [config("c", 1)] } }] as unknown as SourceView[]
-    const list = [server("late", [at("b", "proxy", 1)]), server("other", [at("c", "proxy", 1)], "t"), server("early", [at("a", "proxy", 3)])]
-    assert.deepEqual(list.toSorted(feedOrder({ sources })).map((s) => s.id), ["early", "late", "other"])
+  test("a config its feed doesn't list goes after the rest, and so do a feed not read yet and a source that is gone", () => {
+    assert.deepEqual(placeOf(server("x", [at("gone", 7), at("gone", 3)])), [0, Infinity, 3])
+    assert.deepEqual(placeOf(server("x", [at("gone", 1), at("b", 9)])), [0, 2, 9])
+    assert.deepEqual(placeOf(server("x", [at("a", 1)], "unread")), [2, Infinity, 1])
+    assert.deepEqual(placeOf(server("x", [], "deleted")), [Infinity, Infinity, Infinity])
   })
 
-  test("read a config's place from its source's feed, which lists a config with no server without a key", () => {
-    const feed = { configs: [config("a", 1), { key: null, name: "Empty", place: 2, servers: 0, skipped: [] }, config("b", 3)] }
-    assert.deepEqual(keyedConfigs({ feed }).map((c) => [c.key, c.place]), [["a", 1], ["b", 3]])
-    assert.deepEqual(keyedConfigs({ feed: null }), [])
+  test("a list orders by source, then first place, and what ties keeps its order", () => {
+    const list = [server("late", [at("b", 1)]), server("other", [at("c", 1)], "t"), server("lost", [], "gone"), server("early", [at("a", 3)]), server("lost too", [], "gone")]
+    assert.deepEqual(list.toSorted((a, b) => byPlace(placeOf(a), placeOf(b))).map((s) => s.id), ["early", "late", "other", "lost", "lost too"])
   })
 })

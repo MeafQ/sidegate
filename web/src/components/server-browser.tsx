@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Fragment, useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
 import { TableBody } from "@/components/ui/table"
 import { anySet, clearFields, FilterLine, LineEnd, type FieldValue, type FilterField, type RuleKey } from "@/components/filter-chips"
@@ -6,20 +6,22 @@ import type { Busy } from "@/components/group-form"
 import type { Exitable } from "@/components/nav"
 import { NoMatch, ReadFailed, Toolbar, type Read } from "@/components/page"
 import { EditServer } from "@/components/pasted-servers"
+import { RowGap, rowCountOf, useRowFocus, useRowWindow, type RowPlace } from "@/components/row-window"
 import { FILTER_SEARCH, SearchField, searchMatcher } from "@/components/search-field"
 import { ServerDetails } from "@/components/server-details"
 import { COLUMNS, FACET_OF, HeadingRow, NO_OPTIONS, PendingRows, ServerRow, ServerTable, headerOf, optionsOf, passes, tallied, type Column, type Names } from "@/components/server-table"
 import { SkippedCount, type SkippedFix } from "@/components/source-heading"
 import { useCoarseNow } from "@/lib/clock"
+import { fingerPointer } from "@/lib/focus"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, counted } from "@/lib/format"
 import { skippedOf, skippedWords } from "@/lib/feed"
 import { RATING_WORDS, STANDING_WORDS, rate, serverStanding } from "@/lib/health"
 import { t, tp } from "@/lib/i18n"
 import { useLocale } from "@/lib/use-locale"
-import { feedOrder } from "@/lib/outbound"
+import { byPlace, feedPlaces } from "@/lib/outbound"
 import { useServerIndex } from "@/lib/queries"
 import { multiHomes, sectionsOf, type Section } from "@/lib/sections"
-import type { Exit, RuleId, ServerView, SlotView, SourceView, View } from "@/lib/schema"
+import type { Exit, ServerView, SlotView, SourceView, View } from "@/lib/schema"
 import { carryExit, carryName, defaultRoute, poolUse, routesOf, routeUse, ruleNumber, slotUse, type Carry } from "@/lib/slots"
 
 /** Whether an Exit is this source or group. */
@@ -30,21 +32,28 @@ const isExit = (row: Exitable, exit: Exit) =>
 const inUseThrough = (row: Exitable, slots: SlotView[], routes: View["routes"]) =>
   new Set(slots.flatMap((slot) => routesOf(slot, routes)).flatMap(({ exit, appliedServer }) => (isExit(row, exit) && appliedServer ? [appliedServer] : [])))
 
-/** Which routes a server carries, and through what: each by its client, and how it reaches the server, the route it is on with its
- * rule's place, else the pool it goes through, with its kind. Group or source membership alone isn't use. */
-function carrying(server: ServerView, slots: SlotView[], view: View, index: Map<ServerView["id"], ServerView>): Carry[] {
-  const clients = slots.map((slot) => ({ slot, client: slotUse(slot, view, index) as Carry["client"] }))
-  return clients.flatMap(({ slot, client }) => {
-    const stored = slot.exit.kind === "route" ? view.routes.find((r) => r.id === (slot.exit as { route: string }).route) : undefined
-    const on = (rule: { id: RuleId } | null) => stored && routeUse(stored, view, { rule: rule && { id: rule.id, n: ruleNumber(slot.rules, rule.id) } })
-    return [{ ...defaultRoute(slot, view.routes), client, route: on(null) ?? null }, ...slot.rules.map((rule) => ({ ...rule, client, route: on(rule) ?? null }))]
-  }).flatMap(({ exit, appliedServer, client, route }): Carry[] => {
-    if (exit.kind === "server") return exit.server === server.id ? [{ client, how: route, via: null }] : []
-    if (appliedServer !== server.id) return []
-    const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
-    const pool = poolUse(exit, view)
-    return [{ client, how: route ?? (exit.kind === "group" && !gone ? pool : null), via: gone ? null : pool }]
-  })
+/** Which routes each server carries, and through what: each by its client, and how it reaches the server, the route it is on with its
+ * rule's place, else the pool it goes through, with its kind. Group or source membership alone isn't use, and a server that carries
+ * nothing has no entry. */
+function carriesOf(view: Pick<View, "slots" | "routes" | "groups" | "sources" | "lists" | "host" | "builtIns">, index: Map<ServerView["id"], ServerView>): Map<ServerView["id"], Carry[]> {
+  const carries = new Map<ServerView["id"], Carry[]>()
+  for (const slot of view.slots) {
+    const client = slotUse(slot, view, index) as Carry["client"]
+    const own = slot.exit
+    const stored = own.kind === "route" ? view.routes.find((r) => r.id === own.route) : undefined
+    for (const { exit, appliedServer, rule } of [{ ...defaultRoute(slot, view.routes), rule: null }, ...slot.rules.map((rule) => ({ ...rule, rule }))]) {
+      const server = exit.kind === "server" ? exit.server : appliedServer
+      if (!server) continue
+      const route = stored ? routeUse(stored, view, { rule: rule && { id: rule.id, n: ruleNumber(slot.rules, rule.id) } }) : null
+      const gone = (exit.kind === "group" && !view.groups.some((g) => g.id === exit.group)) || (exit.kind === "source" && !view.sources.some((s) => s.id === exit.source))
+      const via = exit.kind === "server" || gone ? null : poolUse(exit, view)
+      const carry: Carry = { client, how: route ?? (exit.kind === "group" ? via : null), via }
+      const others = carries.get(server)
+      if (others) others.push(carry)
+      else carries.set(server, [carry])
+    }
+  }
+  return carries
 }
 
 /** A row's carries, the same array while they say the same, so a row draws again only when what it carries moved. */
@@ -90,21 +99,15 @@ export type Order =
 export const BEST: Order = { kind: "best" }
 export const FEED: Order = { kind: "feed" }
 
-/** Infinity, a value a row lacks, ties with itself and goes after every number. */
-const ascending = (x: number, y: number) => (x === y ? 0 : x - y)
-
-function arranged(rows: ServerView[], order: Order, view: View): ServerView[] {
-  const feed = feedOrder(view)
-  if (order.kind === "feed") return rows.toSorted(feed)
+/** The rows in `order`, each one's place in it worked out once, and by feed order where they tie. */
+function arranged(rows: ServerView[], order: Order, sources: readonly SourceView[]): ServerView[] {
+  const feed = feedPlaces(sources)
   const at = order.kind === "group" && order.order ? new Map(order.order.map((id, i) => [id, i])) : null
   /* As the daemon ranks a pool: a server whose checks fail after every other, then by score. */
-  const best = (s: ServerView): number[] => [s.health.verdict === "failed" ? 1 : 0, s.health.score ?? Infinity]
-  const key = (s: ServerView): number[] => order.kind === "best" ? [0, ...best(s)]
+  const best = (s: ServerView) => [s.health.verdict === "failed" ? 1 : 0, s.health.score ?? Infinity]
+  const lead = (s: ServerView) => order.kind === "feed" ? [] : order.kind === "best" ? best(s)
     : order.placed(s) ? (at ? [0, at.get(s.id) ?? Infinity] : [0, ...best(s)]) : [1]
-  return rows.toSorted((a, b) => {
-    const [x, y] = [key(a), key(b)]
-    return x.reduce((by, n, i) => by || ascending(n, y[i] ?? 0), 0) || feed(a, b)
-  })
+  return rows.map((server) => ({ server, place: [...lead(server), ...feed(server)] })).toSorted((a, b) => byPlace(a.place, b.place)).map(({ server }) => server)
 }
 
 /** What a row says, as the search reads it, so anything in sight can find it. Only words: a flag is no text to match. */
@@ -120,6 +123,43 @@ function useLatest<A extends unknown[]>(fn: ((...args: A) => void) | undefined):
   const latest = useRef(fn)
   useLayoutEffect(() => { latest.current = fn })
   return useCallback((...args: A) => latest.current?.(...args), [])
+}
+
+/** A row's usual height in rem, as its cells give it: a finger's is as tall as its press. */
+const ROW = fingerPointer() ? 2.75 : 2.3125
+
+/** The table's rows, each section's under its heading where it has one, those near the screen alone once there are many. `keep` names
+ * the servers something is open on. */
+function Rows({ sections, keep, heading, row }: {
+  sections: readonly { heading: Section["heading"] | null; rows: readonly ServerView[] }[]
+  keep: readonly (string | undefined)[]
+  heading: (section: Section, place: RowPlace) => ReactNode
+  row: (server: ServerView, place: RowPlace) => ReactNode
+}) {
+  /* Every row in one line, headings among them, each with its section. */
+  const lines = useMemo(() => sections.flatMap(({ heading, rows }, section): { key: string; section: number; server: ServerView | null }[] => [
+    ...(heading ? [{ key: heading.kind === "config" ? `config:${heading.key}` : heading.kind, section, server: null }] : []),
+    ...rows.map((server) => ({ key: server.id, section, server })),
+  ]), [sections])
+  const starts = useMemo(() => sections.map((_, section) => lines.findIndex((line) => line.section === section)), [sections, lines])
+  const focus = useRowFocus()
+  const { body, style, drawn } = useRowWindow(useMemo(() => lines.map(({ key }) => key), [lines]), { height: ROW, keep: [focus.key, ...keep], headOf: (at) => starts[lines[at].section] })
+  return sections.map((section, at) => {
+    const here = drawn.filter(({ index }) => lines[index].section === at)
+    return here.length > 0 && (
+      <TableBody key={lines[starts[at]].key} ref={at === 0 ? body : undefined} style={style} className={section.heading ? "border-t first:border-t-0" : undefined} onFocus={focus.onFocus} onBlur={focus.onBlur}>
+        {here.map(({ index, above, place }) => {
+          const { server } = lines[index]
+          return (
+            <Fragment key={place.rowKey}>
+              {above > 0 && <RowGap height={above} />}
+              {server ? row(server, place) : heading(section as Section, place)}
+            </Fragment>
+          )
+        })}
+      </TableBody>
+    )
+  })
 }
 
 /** Search and the table over some servers, in the tab's `order`, with the filters `filters` holds. The search is a view, never
@@ -173,11 +213,12 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     if (refocus === null) return
     ;(refocus.to === "filter" ? filterButton : searchControl).current?.focus({ preventScroll: true })
   }, [refocus])
-  const { sources } = view
+  /* Each read of the view brings a new one, so what is worked out from it once names the parts it reads. */
+  const { slots, routes, groups, sources, lists, host, builtIns } = view
   /* The ticks as one value, so a draw that moves none leaves what is built from them as it is. */
   const tickedKey = box ? pool.filter(box.isTicked).map((s) => s.id).join("\n") : null
   const names = useMemo<Names>(() => ({ sources, ticked: tickedKey === null ? null : new Set(tickedKey.split("\n")) }), [sources, tickedKey])
-  const ordered = useMemo(() => arranged(pool, order, view), [pool, order, view])
+  const ordered = useMemo(() => arranged(pool, order, sources), [pool, order, sources])
   const ofSource = source !== undefined
   const ofGroup = box !== undefined
   const ofManual = source?.origin.kind === "manual"
@@ -200,7 +241,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   const lineFields = columns.flatMap(fieldsOf)
 
   const index = useServerIndex()
-  const uses = useKeptCarries(useMemo(() => new Map(pool.map((s) => [s.id, carrying(s, view.slots, view, index)])), [pool, view, index]))
+  const uses = useKeptCarries(useMemo(() => carriesOf({ slots, routes, groups, sources, lists, host, builtIns }, index), [slots, routes, groups, sources, lists, host, builtIns, index]))
   const words = useDeferredValue(search.trim().toLowerCase())
   const found = useMemo(() => {
     void locale
@@ -234,17 +275,6 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
   }
   const emptied = list.state === "read" && shown.length === 0 ? emptiedBy() : undefined
 
-  /* Mount large tables progressively (60 rows immediately, then +120/frame) so opening 400+ servers paints without stalling the main thread. */
-  const INITIAL_ROWS = 60
-  const BATCH_ROWS = 120
-  const [mounted, setMounted] = useState(INITIAL_ROWS)
-  useEffect(() => {
-    if (mounted >= shown.length) return
-    const raf = requestAnimationFrame(() => startTransition(() => setMounted((n) => Math.min(shown.length, n + BATCH_ROWS))))
-    return () => cancelAnimationFrame(raf)
-  }, [mounted, shown.length])
-  const visible = shown.length > mounted ? shown.slice(0, mounted) : shown
-
   const now = useCoarseNow()
   /* A tick in a group that held none holds the others open for this order, so the rows it was one of stay where they are while ticking,
    * and re-fold once the rule is saved or changed. */
@@ -252,21 +282,31 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
     if (folds && members.length === 0) setHeldOpenFor(order)
     box.tick(s)
   }))
-  const active = here && inUseThrough(here, view.slots, view.routes)
+  const active = here && inUseThrough(here, slots, routes)
   const multi = useMemo(() => multiHomes(pool), [pool])
   const grouped = ofSource && multi.size > 0
-  const sections = useMemo<Section[] | null>(() => (grouped && source && visible.length > 0 ? sectionsOf(visible, source, multi) : null), [grouped, source, visible, multi])
+  const sections = useMemo(() => (grouped && source ? sectionsOf(shown, source, multi) : [{ heading: null, rows: shown }]), [grouped, source, shown, multi])
   /* Each config heading's servers, all of them whatever the search shows. */
   const headed = useMemo(() => new Map(grouped && source ? sectionsOf(pool, source, multi).flatMap((s) => (s.heading.kind === "config" ? [[s.heading.key as string, s.rows.length] as const] : [])) : []), [grouped, source, pool, multi])
   const unheaded = skipped ? [...skipped.loose, ...[...skipped.byConfig].flatMap(([key, entries]) => (headed.has(key) ? [] : entries))] : []
-  const row = (server: ServerView) => {
+  const row = (server: ServerView, place: RowPlace) => {
     const busy = box?.busy(server)
     const inMulti = server.home !== null && multi.has(server.home)
     return (
-      <ServerRow key={server.id} server={server} columns={columns} sources={sources} now={now} underHome={grouped && inMulti} soleInHome={server.home !== null && !inMulti} uses={uses.get(server.id) ?? NO_CARRIES} inUse={active?.has(server.id) ?? false}
+      <ServerRow {...place} server={server} columns={columns} sources={sources} now={now} underHome={grouped && inMulti} soleInHome={server.home !== null && !inMulti} uses={uses.get(server.id) ?? NO_CARRIES} inUse={active?.has(server.id) ?? false}
         ticked={box?.isTicked(server)} waits={busy ? (busy.slow ? "slow" : "quick") : null} dimmed={box?.dimmed(server)} control={box?.control(server)} open={openDetails} tick={tick} edit={edit} />
     )
   }
+  const heading = (section: Section, place: RowPlace) => (
+    <HeadingRow {...place} columns={columns}>
+      {section.heading.kind === "config" ? (
+        <span className="flex items-center gap-2">
+          {section.heading.name || t("feed.unnamed")}
+          <span className="font-normal"><SkippedCount count={counted(headed.get(section.heading.key) ?? section.rows.length, "server")} entries={skipped?.byConfig.get(section.heading.key) ?? []} fix={skipped?.fix} /></span>
+        </span>
+      ) : t("server.otherServers")}
+    </HeadingRow>
+  )
   const searchField = <SearchField ref={searchControl} value={search} onValueChange={setSearch} label={t("server.searchLabel")} placeholder={t("search.placeholder")} className={FILTER_SEARCH} />
   return (
     <>
@@ -291,7 +331,7 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
           )}
         </Toolbar>
       )}
-      <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))}
+      <ServerTable columns={columns} header={(col) => headerOf(col, fieldsOf(col))} rows={rowCountOf(shown.length + (grouped ? sections.length : 0))}
         line={list.state === "failed" ? <ReadFailed place="empty" {...list} />
           : list.state === "read" && shown.length === 0 ? <NoMatch title={t("server.noServersMatch")} onClear={emptied?.clear} label={emptied?.label} /> : undefined}
         foot={others > 0 && (
@@ -301,24 +341,10 @@ export function ServerBrowser({ pool, list, box, view, order, source, here, filt
         )}>
           {list.state === "waiting" ? <PendingRows columns={columns} />
           : list.state === "failed" || shown.length === 0 ? null
-          : sections ? sections.map((section) => (
-            <TableBody key={section.heading.kind === "config" ? section.heading.key : "nameOnly"} className="border-t first:border-t-0">
-              <HeadingRow columns={columns}>
-                {section.heading.kind === "config" ? (
-                  <span className="flex items-center gap-2">
-                    {section.heading.name || t("feed.unnamed")}
-                    <span className="font-normal"><SkippedCount count={counted(headed.get(section.heading.key) ?? section.rows.length, "server")} entries={skipped?.byConfig.get(section.heading.key) ?? []} fix={skipped?.fix} /></span>
-                  </span>
-                ) : t("server.otherServers")}
-              </HeadingRow>
-              {section.rows.map(row)}
-            </TableBody>
-          )) : (
-            <TableBody>{visible.map(row)}</TableBody>
-          )}
+          : <Rows sections={sections} keep={[serverOpen?.id, editing?.id]} heading={heading} row={row} />}
       </ServerTable>
       {/* Another server's details are an opening of their own, from their own read. */}
-      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sources.find((x) => x.id === detailed.source) ?? null} carries={carrying(detailed, view.slots, view, index)} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
+      {serverOpen && detailed && <ServerDetails key={detailed.id} server={detailed} source={sources.find((x) => x.id === detailed.source) ?? null} carries={uses.get(detailed.id) ?? NO_CARRIES} from={serverOpen.from} onClose={() => setServerOpen(null)} />}
       {source && editing && edited && <EditServer key={edited.id} source={source} server={edited} from={editing.from} onClose={() => setEditing(null)} />}
     </>
   )

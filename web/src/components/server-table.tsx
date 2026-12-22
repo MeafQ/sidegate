@@ -13,6 +13,7 @@ import { countryDrawing } from "@/components/flag"
 import { offlineStatusLine, stabilityHeader, StabilityCell } from "@/components/server"
 import { ServerTest } from "@/components/server-details"
 import { CarryGroups, EntityMark, USED_BY_MORE_TRIGGER } from "@/components/entity"
+import { placed, type RowPlace } from "@/components/row-window"
 import { ageLine, PingFigures, Quiet, RatingMark, Toned } from "@/components/status"
 import { ALL_COUNTRIES, COUNTRY_REGIONS, type CountryRegion } from "@/lib/countries"
 import { PROTOCOL_WORDS, TRANSPORT_WORDS, countryName, namesTransport } from "@/lib/format"
@@ -393,11 +394,11 @@ export const FACET_OF = new Map(COLUMNS.flatMap((c) => c.filters ?? []).map((f) 
 /** A section's heading, whose words run across the table. A column a narrow screen hides keeps a cell of its own, since spanning it
  * would add a column where it's hidden. So the words span the columns before the first that hides, and run on over the empty
  * cells after them. */
-export function HeadingRow({ columns, children }: { columns: Column[]; children: ReactNode }) {
+export function HeadingRow({ columns, children, ...place }: { columns: Column[]; children: ReactNode } & RowPlace) {
   const hides = columns.findIndex((col) => col.hide)
   const span = hides === -1 ? columns.length : hides
   return (
-    <TableRow className="bg-muted/40 hover:bg-muted/40">
+    <TableRow {...placed(place)} className="bg-muted/40 hover:bg-muted/40">
       <TableHead scope="rowgroup" colSpan={span} className="h-8 overflow-visible">{children}</TableHead>
       {columns.slice(span).map((col) => <TableCell key={col.key} className={col.hide} />)}
     </TableRow>
@@ -424,14 +425,14 @@ export function headerOf(col: Column, fields: FilterField[] | null): ReactNode {
 
 /** The table's frame: its border and its header, the same whether its rows are on their way, failed to read, or here. A `line` in
  * place of the rows runs across the whole frame under the header: the failed read, or "No match" with its Clear at the end. A
- * `foot` runs across it under the rows. */
-export function ServerTable({ columns, header, line, foot, children }: { columns: Column[]; header: (col: Column) => ReactNode; line?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
+ * `foot` runs across it under the rows. `rows` is `rowCountOf` those it has. */
+export function ServerTable({ columns, header, rows, line, foot, children }: { columns: Column[]; header: (col: Column) => ReactNode; rows?: number; line?: ReactNode; foot?: ReactNode; children?: ReactNode }) {
   return (
     <div className="overflow-hidden rounded-lg border">
       {/* 19rem keeps Name readable at 150% text scale inside table-container's horizontal scroll while staying flush at 360px normal scale. */}
-      <Table aria-label={t("server.tableLabel")} className="min-w-[19rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
+      <Table aria-label={t("server.tableLabel")} aria-rowcount={rows} className="min-w-[19rem] table-fixed [&_a]:scroll-my-1 [&_button]:scroll-my-1">
         <TableHeader>
-          <TableRow>
+          <TableRow aria-rowindex={rows && 1}>
             {/* As tall as a finger's press, so a header's press never reaches into the first row. */}
             {columns.map((col) => <TableHead key={col.key} className={cn("pointer-coarse:h-[42px]", col.width, col.head, col.hide)}>{header(col)}</TableHead>)}
           </TableRow>
@@ -473,13 +474,13 @@ const OWN_PRESS = "button, a, input, label, select, textarea, [role=checkbox], [
 /** One server's row, which draws again when something it shows moves, and not when another row does. A press anywhere on it but
  * a control opens its details, as its name does, and as its hover says; one that ends a text selection selects. An offline row
  * is tinted, in use or not, so it stands out before its dot is read. */
-export const ServerRow = memo(function ServerRow({ server, columns, ticked, waits = null, dimmed = false, control = "", ...read }: { server: ServerView; columns: Column[] } & Omit<Row, "box"> & Partial<RowBox>) {
+export const ServerRow = memo(function ServerRow({ server, columns, ticked, waits = null, dimmed = false, control = "", rowKey, index, measure, ...read }: { server: ServerView; columns: Column[] } & RowPlace & Omit<Row, "box"> & Partial<RowBox>) {
   useLocale()
   const r: Row = { ...read, box: ticked === undefined ? null : { ticked, waits, dimmed, control } }
   /* A press in a card the row holds lands outside its element, though React bubbles it here. */
   const opens = (e: MouseEvent<HTMLTableRowElement>) => e.target instanceof Element && e.currentTarget.contains(e.target) && e.target.closest(OWN_PRESS) === null && !window.getSelection()?.toString()
   return (
-    <TableRow data-offline={isOffline(server) || undefined} data-in-use={r.inUse || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
+    <TableRow {...placed({ rowKey, index, measure })} data-offline={isOffline(server) || undefined} data-in-use={r.inUse || undefined} onClick={(e) => { if (opens(e)) r.open(server, e.currentTarget) }}
       className={cn("group/row cursor-pointer pointer-coarse:h-tap", isOffline(server) ? "bg-destructive/[0.06] hover:bg-destructive/[0.10] dark:bg-destructive/[0.14] dark:hover:bg-destructive/[0.19]" : r.inUse && "bg-success/15 hover:bg-success/20")}>
       {columns.map((col) => <TableCell key={col.key} data-col={col.key} className={cn("truncate", col.cell, col.hide, col.key !== "box" && dimmed && OUTSIDE)}>{col.render(server, r)}</TableCell>)}
     </TableRow>
