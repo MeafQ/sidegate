@@ -346,11 +346,11 @@ export function PickerContent({ label, floor, align = "start", focusSearch = fal
 /** The read of a menu's list that failed, under its search and outside the list, so cmdk's highlight, filter and groups never
  * meet it: the reason and Retry on one line, whatever the search holds. Retry has the menu's keys (`Menu`), which it gives back
  * once its read is out or the read lands and it goes. Named for what it lists, as a dialog's failed row stands in its named
- * section. */
-export function FailedList({ what, read: failed }: ListFailure) {
+ * section, and in sight too (`named`) in a menu of several lists that can fail. */
+export function FailedList({ what, read: failed, named }: ListFailure & { named?: boolean }) {
   return (
     <div role="group" aria-label={what} className="flex min-h-9 items-center px-3.5 pt-1">
-      <ReadFailed {...failed} place="row" />
+      <ReadFailed {...failed} what={named ? what : undefined} place="row" />
     </div>
   )
 }
@@ -391,8 +391,10 @@ export function PickerList({ label, placeholder = t("search.placeholder"), heade
 
 /** A picker's row. Single-select rows pass `current` (marked with a leading accent bar + subtle fill, no trailing check);
  * multi-select rows pass `checked` (marked with a leading checkbox). `lead` stays visible on the left (entity icon or server
- * status dot) and `aside` stands at its end. */
-export function PickerItem({ current, checked, lead, aside, className, children, ...props }: ComponentProps<typeof CommandItem> & { current?: boolean; checked?: boolean; lead?: ReactNode; aside?: ReactNode }) {
+ * status dot) and `aside` stands at its end, or, where the row `wraps`, under the name once both don't fit one line. */
+export function PickerItem({ current, checked, lead, aside, wraps, className, children, ...props }: ComponentProps<typeof CommandItem> & {
+  current?: boolean; checked?: boolean; lead?: ReactNode; aside?: ReactNode; wraps?: boolean
+}) {
   const active = checked ?? current
   return (
     <CommandItem
@@ -411,8 +413,9 @@ export function PickerItem({ current, checked, lead, aside, className, children,
       {lead !== undefined && (
         <span className="flex h-[1.625em] w-4 shrink-0 items-center justify-center">{lead}</span>
       )}
-      {children}
-      {aside}
+      {wraps
+        ? <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 wrap-anywhere">{children}{aside}</span>
+        : <>{children}{aside}</>}
     </CommandItem>
   )
 }

@@ -74,7 +74,8 @@ export function refLabel(ref: SliceRef, lists: readonly MatchSourceView[]): stri
   return `${list.name}:${ref.slice}`
 }
 
-export const refKey = (ref: SliceRef) => `${ref.source}\u0000${ref.slice}`
+/** A ref as one word. No list's id holds a `/`, and a menu finds a row by its value, so every character is one a selector can say. */
+export const refKey = (ref: SliceRef) => `${ref.source}/${ref.slice}`
 export const sameRef = (a: SliceRef, b: SliceRef) => a.source === b.source && a.slice === b.slice
 
 /** The slice a ref names as stored, none while not loaded yet. */

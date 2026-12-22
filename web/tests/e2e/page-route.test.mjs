@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import { describe, test } from "node:test"
 import { homeLibrary, manualList, slotView } from "./fake-daemon.mjs"
-import { servePage, daemon, open, opened, requests, saveButton, until } from "./page-harness.mjs"
+import { servePage, daemon, highlightOf, open, opened, requests, saveButton, until } from "./page-harness.mjs"
 
 servePage()
 
@@ -479,6 +479,125 @@ describe("A rule's match popover", () => {
       assert.equal(await menu.locator("[cmdk-item][data-value=add]").count(), 0, "a word that names a list is a search, not an entry to add")
       await menu.locator("[cmdk-item]").filter({ hasText: "Misc" }).click()
       await until(async () => (await option(page, "Misc").getAttribute("data-current")) === "true", "ticked in")
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe("A rule's matches on a small screen, by ear, and unread", () => {
+  /** What of the rows' words is out of sight: cut, or past the row or the list. */
+  const hidden = (menu) => menu.locator("[data-slot=command-list]").evaluate((list) => {
+    const frame = list.getBoundingClientRect()
+    return [...list.querySelectorAll("[cmdk-item]")].flatMap((row) => {
+      const box = row.getBoundingClientRect()
+      return [...row.querySelectorAll("span, button:not([role=checkbox])")].filter((el) => el.children.length === 0 && el.textContent !== "").filter((el) => {
+        const r = el.getBoundingClientRect()
+        return r.width === 0 || el.scrollWidth > el.clientWidth + 1 || r.left < box.left || r.right > box.right + 0.5 || r.right > frame.right + 0.5
+      }).map((el) => el.textContent)
+    })
+  })
+
+  test("on a phone every row shows its whole name, and a move its question and both its buttons", async () => {
+    seed()
+    for (const [locale, asks, buttons] of [["en-US", "Move from rule 1?", ["Cancel", "Move"]], ["ru-RU", "Перенести из правила 1?", ["Отмена", "Перенести"]]]) for (const width of [320, 360, 390]) {
+      const at = `${width} px, ${locale}`
+      const { page, close } = await open("routes/home", { width, touch: true, locale })
+      try {
+        await page.locator("[data-part=matches]").nth(2).tap()
+        const menu = opened(page)
+        const taken = menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:youtube" })
+        await taken.waitFor()
+        assert.deepEqual(await hidden(menu), [], `${at}: every row whole`)
+        await taken.tap()
+        await taken.getByText(asks).waitFor()
+        assert.deepEqual(await hidden(menu), [], `${at}: every row whole while one asks`)
+        assert.deepEqual(await taken.getByRole("button").allInnerTexts(), buttons)
+        const [row, list] = await Promise.all([taken.boundingBox(), menu.locator("[data-slot=command-list]").boundingBox()])
+        assert.ok(row.y >= list.y - 0.5 && row.y + row.height <= list.y + list.height + 0.5, `${at}: the row that asks is in sight whole`)
+        await taken.getByRole("button", { name: buttons[1], exact: true }).tap()
+        await until(async () => (await page.locator("[data-slot=chips]").nth(2).innerText()).includes("youtube"), `${at}: moved`)
+      } finally {
+        await close()
+      }
+    }
+  })
+
+  test("the search names the ruleset the arrows are on", async () => {
+    seed()
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 3).click()
+      const menu = opened(page)
+      await menu.locator("[cmdk-item]").first().waitFor()
+      const heard = []
+      for (let i = 0; i < 5; i++) {
+        await page.keyboard.press("ArrowDown")
+        const { drawn, named } = await highlightOf(menu)
+        assert.deepEqual([named], drawn, "the row it names is the one it lights")
+        heard.push(named)
+      }
+      assert.equal(new Set(heard).size, 5, "each row in turn")
+    } finally {
+      await close()
+    }
+  })
+
+  test("while a bundle's tags are unread a word isn't refused, and its failed read stands with Retry", async () => {
+    daemon.set({ ...homeLibrary(), readFails: { "api/lists/geosite/catalog": Infinity } })
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 3).click()
+      const menu = opened(page)
+      const failed = menu.getByRole("group", { name: "geosite.dat", exact: true })
+      await failed.getByText("geosite.dat: HTTP 502").waitFor()
+      const input = smart(page, 3)
+      await input.fill("netflix")
+      await input.press("Enter")
+      assert.equal(await menu.getByText("Not a domain or IPv4 range").count(), 0, "a tag may still have the name")
+      assert.equal(await menu.locator("[data-value=add]").count(), 0)
+      await input.fill("netflix.com")
+      await menu.getByText("Domain · this rule only").waitFor()
+      await input.fill("netflix")
+      daemon.set({ readFails: {} })
+      await failed.getByRole("button", { name: "Retry" }).click()
+      await menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:netflix" }).waitFor()
+      assert.equal(await failed.count(), 0)
+      await input.fill("nothing-by-this-name")
+      await menu.locator("[data-value=add]").getByText("Not a domain or IPv4 range").waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("a search that meets more tags than the menu lists says how many it leaves out", async () => {
+    const lib = homeLibrary()
+    const bundle = lib.lists.get("geosite")
+    lib.lists.set("geosite", { ...bundle, catalog: Array.from({ length: 1340 }, (_, i) => ({ ...bundle.catalog[2], name: `site-${i}` })) })
+    daemon.set(lib)
+    const { page, close } = await open("routes/home")
+    try {
+      await box(page, 3).click()
+      const menu = opened(page)
+      await smart(page, 3).fill("site-")
+      await menu.getByText("Showing 40 of 1,340 · search to narrow").waitFor()
+      assert.equal(await menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:site-" }).count(), 40)
+      await smart(page, 3).fill("site-133")
+      await until(async () => (await menu.locator("[cmdk-item]").filter({ hasText: "geosite.dat:site-" }).count()) === 11, "the tags that match")
+      assert.equal(await menu.getByText(/Showing/).count(), 0)
+    } finally {
+      await close()
+    }
+  })
+
+  test("a rule's grip says how it moves in the page's language", async () => {
+    seed()
+    const { page, close } = await open("routes/home", { locale: "ru-RU" })
+    try {
+      const grip = page.locator("[data-part=drag]").first()
+      await grip.waitFor()
+      assert.equal(await grip.getAttribute("aria-roledescription"), "сортируемый элемент")
+      assert.match(await grip.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby")).textContent), /^Нажмите пробел/)
     } finally {
       await close()
     }

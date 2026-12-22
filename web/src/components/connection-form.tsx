@@ -202,11 +202,9 @@ export function NetworksField({ id, host, stored, value, error, note, busy, take
             }>
             <CommandGroup>
               {rows.map(({ name, network, prefixes, addresses, on, gone, holder, sharing }) => (
-                <PickerItem key={name} value={name} keywords={[network ?? "", ...addresses, ...prefixes]} checked={on} disabled={holder !== null && !on} onSelect={() => pick(name, on)}>
-                  <span className="flex min-w-0 flex-1 flex-wrap justify-between gap-x-3 wrap-anywhere">
-                    <span>{bridgeLabel({ name, network })}</span>
-                    <span className={cn("text-muted-foreground", holder === null && !sharing && !gone && "font-mono")}>{holder ?? (gone ? t("networks.gone") : sharing ?? prefixes.join(" "))}</span>
-                  </span>
+                <PickerItem key={name} value={name} keywords={[network ?? "", ...addresses, ...prefixes]} checked={on} disabled={holder !== null && !on} onSelect={() => pick(name, on)} wraps
+                  aside={<span className={cn("text-muted-foreground", holder === null && !sharing && !gone && "font-mono")}>{holder ?? (gone ? t("networks.gone") : sharing ?? prefixes.join(" "))}</span>}>
+                  <span>{bridgeLabel({ name, network })}</span>
                 </PickerItem>
               ))}
             </CommandGroup>

@@ -68,13 +68,14 @@ export function RetryRead({ error, retry, retrying, place }: { error: unknown; r
 
 /** A read that failed, where its value would have stood: the muted mark, the reason muted, and Retry. No red, since red and amber
  * belong to dots, bars and the week. A page's read is a muted row of its own; in a `row` of something drawn, as a table's line,
- * Retry stands at the row's right end; inside a `frame` that is kept, as a chart's, the three stand on one centred line. It is
- * `data-read-failed`, which a page dimmed while the gateway is unreachable leaves at full strength. */
-export function ReadFailed({ error, retry, retrying, place = "page" }: { error: unknown; retry: () => void; retrying: boolean; place?: "page" | "row" | "frame" | "empty" }) {
+ * Retry stands at the row's right end; inside a `frame` that is kept, as a chart's, the three stand on one centred line. `what`
+ * leads the reason where the place doesn't say what was read. It is `data-read-failed`, which a page dimmed while the gateway is
+ * unreachable leaves at full strength. */
+export function ReadFailed({ what, error, retry, retrying, place = "page" }: { what?: string | undefined; error: unknown; retry: () => void; retrying: boolean; place?: "page" | "row" | "frame" | "empty" }) {
   const here = useId()
   const known = error instanceof ApiError
   useEffect(() => { if (!known) console.error(error) }, [error, known])
-  const words = failedWords(error)
+  const words = what === undefined ? failedWords(error) : `${what}: ${failedWords(error)}`
   const retryable = !(error instanceof ApiError && error.reason !== null && error.status < 500 && error.reason !== "catalogueChanged")
   if (place === "empty") {
     return (

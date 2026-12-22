@@ -1,22 +1,25 @@
 /* A rule's matches, picked in one popover under its match box: what it matches is typed or pasted in the search, domains and IPv4
  * ranges of its own, or ticked in the list under it, a list, a bundle's tag or one of a profile's lists, a tick again taking it out.
  *
- * Slots: the search at the top, a refused entry's reason under it; one list, [Add <typed>] then the groups Rulesets, Bundle tags,
- * Profiles and, while the rule has entries of its own, Custom, each row [✓ where the rule holds it, else its icon] [name] [meta],
- * a tick again taking it out; a footer saying a paste may hold many.
+ * Slots: the search at the top, a refused entry's reason under it, then each bundle whose tags couldn't be read, with Retry; one
+ * list, [Add <typed>] then the groups Rulesets, Bundle tags, Profiles and, while the rule has entries of its own, Custom, each row
+ * [✓ where the rule holds it, else its icon] [name] [meta], a tick again taking it out; a footer saying a paste may hold many.
  * Variant predicate: none of its own; `locked` while the route's Save is out. A destination test edges the rule's matched rows.
- * Worst-case fit: at least 32rem and the box's width, at most the screen; names cut first, the list grows to the available room and scrolls. */
+ * Worst-case fit: at least 32rem and the box's width, at most the screen, where a row's meta, or a move's question and its buttons,
+ * go under its name; the list grows to the available room and scrolls. */
 import { useRef, useState } from "react"
 import { useQueries } from "@tanstack/react-query"
 import { PlusIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { CommandGroup, CommandItem, CommandList } from "@/components/ui/command"
+import { CommandGroup, CommandList } from "@/components/ui/command"
 import { FieldError } from "@/components/ui/field"
 import { PopoverContent } from "@/components/ui/popover"
-import { CLOSING_TAKES_NOTHING, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
+import { CLOSING_TAKES_NOTHING, FailedList, ListSearch, Menu, menuKeyHandOff, PickerItem, takeKeys } from "@/components/pickers"
+import { failureOf, useRead } from "@/components/page"
 import { EntityMark, rulesetKind } from "@/components/entity"
 import { Quiet, TONE_TEXT } from "@/components/status"
 import { itemsOf, refHeld, refRoom, type DraftRule, type Held, type Item, type RuleVerdict } from "@/components/route-draft"
+import { count } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { countWords, entryKind, FAULT_WORDS, kindOf, listOf, pickable, refKey, refLabel, refMeta, refTrouble, type RefKind } from "@/lib/lists"
 import { catalogRead } from "@/lib/queries"
@@ -82,6 +85,15 @@ function adding(text: string, inline: readonly string[]) {
   return { add, left, refused: bad.length > 0 ? bad.join(" · ") : null }
 }
 
+/** A bundle whose tags couldn't be read, so none past those in use can be offered. */
+function FailedTags({ bundle }: { bundle: MatchSourceView }) {
+  const failed = failureOf(useRead(catalogRead(bundle.id, bundle.revision)))
+  return failed && <FailedList what={bundle.name} read={failed} named />
+}
+
+/** Keeps a row whole in its list as its question makes it taller. */
+const inSight = (question: HTMLElement | null) => question?.closest("[cmdk-item]")?.scrollIntoView({ block: "nearest" })
+
 /** A rule's match popover, the content of the Popover its match box opens. */
 export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit, pin, onChange, onMoveRef }: {
   rule: DraftRule; at: number; rules: readonly DraftRule[]; lists: readonly MatchSourceView[]; locked: boolean
@@ -145,9 +157,12 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   const loadingTags = q !== "" && catalogs.some((c) => c.isFetching)
 
   const one = splitEntries(text).length === 1 ? parseEntry(text) : null
-  /* A word that is no entry but names a list or a tag is a search, so Add isn't offered for it. */
-  const searching = one?.kind === "fault" && one.fault === "invalid" && plain.length + tags.length + profiles.length > 0
-  const typed = q === "" || searching ? null : adding(text, rule.inline)
+  const word = one?.kind === "fault" && one.fault === "invalid"
+  /* A word that is no entry may still name a tag of a bundle not read yet, so nothing is said of it until every one is. */
+  const unsure = word && catalogs.some((c) => c.data === undefined)
+  /* One that names a list or a tag is a search, so Add isn't offered for it. */
+  const searching = word && plain.length + tags.length + profiles.length > 0
+  const typed = q === "" || unsure || searching ? null : adding(text, rule.inline)
   /* Typed entries the rule already holds, every one: nothing to add, and the text stays as typed. */
   const already = typed !== null && typed.add.length === 0 && typed.refused === null
   const addMeta = one === null
@@ -221,28 +236,30 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
         const canMove = elsewhere !== null && !row.full && onMoveRef !== undefined
         const isArmed = armed === row.value && elsewhere !== null
         const aside = isArmed ? (
-          <span className="-my-1 flex shrink-0 items-center gap-1.5 pl-3">
-            <Quiet className="whitespace-nowrap">{t("rule.moveFromRule", { n: elsewhere.n })}</Quiet>
-            <Button type="button" size="xs" variant="outline"
-              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
-              onClick={(e) => { e.stopPropagation(); setArmed(null) }}>
-              {t("commit.cancel")}
-            </Button>
-            <Button type="button" size="xs"
-              onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
-              onClick={(e) => { e.stopPropagation(); confirmMove(row, elsewhere.n - 1) }}>
-              {t("rule.move")}
-            </Button>
+          <span ref={inSight} className="-my-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Quiet>{t("rule.moveFromRule", { n: elsewhere.n })}</Quiet>
+            <span className="flex gap-1.5">
+              <Button type="button" size="xs" variant="outline"
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+                onClick={(e) => { e.stopPropagation(); setArmed(null) }}>
+                {t("commit.cancel")}
+              </Button>
+              <Button type="button" size="xs"
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation() }}
+                onClick={(e) => { e.stopPropagation(); confirmMove(row, elsewhere.n - 1) }}>
+                {t("rule.move")}
+              </Button>
+            </span>
           </span>
         ) : (
-          <span className={cn("shrink-0 pl-3 tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? t("rule.refsLimit", { max: refRoom([]) }) : row.meta}</span>
+          <span className={cn("tabular-nums", row.tone ? TONE_TEXT[row.tone] : "text-muted-foreground")}>{row.full && row.held === null ? t("rule.refsLimit", { max: refRoom([]) }) : row.meta}</span>
         )
         return (
           <PickerItem key={row.value} value={row.value} checked={here} lead={<EntityMark kind={rulesetKind(row.kind)} />}
             data-ref={here ? refKey(row.ref) : undefined} data-lit={row.lit ?? undefined} className={cn(row.lit && LIT_ROW[row.lit])}
             disabled={locked || (!here && (row.full || (row.held !== null && !canMove)))} onSelect={() => pick(row)}
-            aside={aside}>
-            <span className={cn("min-w-0 flex-1 truncate", row.kind !== "manual" && row.ref.slice !== "" && "font-mono text-2xs tracking-tight")} title={row.label}>{row.label}</span>
+            wraps aside={aside}>
+            <span className={cn(row.kind !== "manual" && row.ref.slice !== "" && "font-mono text-2xs tracking-tight")}>{row.label}</span>
           </PickerItem>
         )
       })}
@@ -257,7 +274,7 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
         <div data-part="smart-input" className="shrink-0"
           onKeyDown={(e) => {
             /* Enter adds what is typed unless the highlight is on a list to tick, so a refused entry says why under the field. */
-            if (e.key === "Enter" && text.trim() !== "" && (highlight === "add" || highlight === "")) { e.preventDefault(); e.stopPropagation(); addText() }
+            if (e.key === "Enter" && text.trim() !== "" && (highlight === "add" || highlight === "")) { e.preventDefault(); e.stopPropagation(); if (!unsure) addText() }
           }}
           onPaste={(e) => {
             const pasted = e.clipboardData.getData("text")
@@ -268,18 +285,20 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
           <ListSearch value={text} onValueChange={type} label={name} placeholder={t("rule.searchPlaceholder")} />
         </div>
         {refused !== null && <FieldError className="shrink-0 px-2.5 pt-1 text-2xs pointer-coarse:text-xs leading-tight [overflow-wrap:anywhere]">{refused}</FieldError>}
+        {bundles.map((bundle) => <FailedTags key={bundle.id} bundle={bundle} />)}
         <CommandList label={t("rule.listLabel", { n })} className="mt-1 max-h-none min-h-0 flex-1 px-1">
           {typed !== null && (
-            <CommandItem value="add" disabled={locked || typed.add.length === 0} onSelect={() => addText()}>
-              <PlusIcon aria-hidden className="text-muted-foreground" />
-              {already ? <span className="min-w-0 flex-1 truncate">{t("rule.alreadyInRule")}</span> : <>
-                <span className="min-w-0 flex-1 truncate">{typed.add.length > 1 ? t("rule.addNEntries", { n: typed.add.length }) : <>{t("rule.addOne")}<span className="font-mono text-2xs">{text.trim()}</span></>}</span>
-                <span className={cn("shrink-0 pl-3", one?.kind === "fault" ? TONE_TEXT.bad : "text-muted-foreground")}>{typed.add.length === 0 && typed.refused && one === null ? typed.refused : addMeta}</span>
-              </>}
-            </CommandItem>
+            <PickerItem value="add" lead={<PlusIcon aria-hidden className="text-muted-foreground" />} disabled={locked || typed.add.length === 0} onSelect={() => addText()}
+              wraps aside={!already && <span className={one?.kind === "fault" ? TONE_TEXT.bad : "text-muted-foreground"}>{typed.add.length === 0 && typed.refused && one === null ? typed.refused : addMeta}</span>}>
+              {/* The field above holds what is typed, however long, so it alone is cut. */}
+              <span className="max-w-full truncate">
+                {already ? t("rule.alreadyInRule") : typed.add.length > 1 ? t("rule.addNEntries", { n: typed.add.length }) : <>{t("rule.addOne")}<span className="font-mono text-2xs">{text.trim()}</span></>}
+              </span>
+            </PickerItem>
           )}
           {group(t("rule.group.rulesets"), plain)}
           {group(t("rule.group.bundleTags"), tags)}
+          {offered.length > MOST_TAGS && <Quiet className="block px-3.5 py-1.5">{t("lists.showingOf", { shown: MOST_TAGS, total: count(offered.length) })}</Quiet>}
           {loadingTags && tags.length === 0 && <Quiet className="block px-2.5 py-1.5">{t("lists.loadingTags")}</Quiet>}
           {group(t("rule.group.profiles"), profiles)}
           {custom.length > 0 && (
@@ -293,15 +312,15 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
                 return (
                   <PickerItem key={item.key} value={`in:${item.at}`} checked data-entry={item.label} data-lit={shown ?? undefined}
                     className={cn(shown && LIT_ROW[shown], bad && !shown && "ring-destructive/45 ring-1 ring-inset")} disabled={locked} onSelect={() => untick(item)}
-                    aside={<span className={cn("shrink-0 pl-3 tabular-nums", bad ? TONE_TEXT.bad : "text-muted-foreground")}>{bad ?? entryKind(entry)}</span>}>
-                    <span className="min-w-0 flex-1 truncate font-mono text-2xs tracking-tight" title={item.label}><Found text={item.label} query={words} /></span>
+                    wraps aside={<span className={bad ? TONE_TEXT.bad : "text-muted-foreground"}>{bad ?? entryKind(entry)}</span>}>
+                    <span className="font-mono text-2xs tracking-tight"><Found text={item.label} query={words} /></span>
                   </PickerItem>
                 )
               })}
             </CommandGroup>
           )}
         </CommandList>
-        <Quiet className="mt-1 block shrink-0 truncate border-t px-2.5 py-1.5">{t("rule.pasteHint")}</Quiet>
+        <Quiet className="mt-1 block shrink-0 border-t px-2.5 py-1.5">{t("rule.pasteHint")}</Quiet>
       </Menu>
     </PopoverContent>
   )
