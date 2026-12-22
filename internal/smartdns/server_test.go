@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -46,7 +47,9 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 	p := testPool(t, 1, PoolOptions{TTL: 30 * time.Second})
 	var blocks []BlockEvent
 	var probes []ProbeHit
+	var drops []string
 	s := NewServer(p, ServerOptions{
+		OnDrop:  func(slot domain.SlotID, what string) { drops = append(drops, string(slot)+": "+what) },
 		OnBlock: func(e BlockEvent) { blocks = append(blocks, e) },
 		OnProbe: func(e ProbeHit) { probes = append(probes, e) },
 	})
@@ -115,11 +118,14 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 	if full.RCode != dns.RCodeServerFailure || len(full.Answers) != 0 {
 		t.Fatal("expected SERVFAIL on exhaustion")
 	}
+	if !slices.Equal(drops, []string{"slot10: lookups of new names"}) {
+		t.Errorf("heard of dropped %v", drops)
+	}
 }
 
 func TestPlainQueryAndJournalError(t *testing.T) {
 	p := testPool(t, 8, PoolOptions{})
-	s := NewServer(p, ServerOptions{})
+	s := NewServer(p, ServerOptions{OnDrop: func(_ domain.SlotID, what string) { t.Errorf("dropped %s over no limit", what) }})
 	defer s.Close()
 	if s.opts.Upstream != "127.0.0.1:53" {
 		t.Fatal(s.opts.Upstream)

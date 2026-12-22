@@ -590,6 +590,7 @@ func (l *Listener) finished(m *meter) {
 	s.leave()
 	if over != nil {
 		l.closeSessions(func(s *session) bool { return s == over })
+		l.dropped("half-closed TCP connections")
 	}
 }
 
@@ -687,6 +688,7 @@ func (l *Listener) acceptLoop(b *bridgeBind, serve func(net.Conn)) {
 		case l.sem <- struct{}{}:
 		default:
 			c.Close()
+			l.dropped("TCP connections")
 			continue
 		}
 		s := b.newSession(peer, c)

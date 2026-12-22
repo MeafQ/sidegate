@@ -34,8 +34,17 @@ type FlowEvent struct {
 
 // FlowEvents is shared by a worker's listeners, including ones bound while a
 // recording is in progress. A sink must return promptly and can run concurrently.
+// So must OnDrop, set before the first listener opens: it hears of each thing a
+// limit dropped, in the plural.
 type FlowEvents struct {
-	sink atomic.Pointer[flowSink]
+	sink   atomic.Pointer[flowSink]
+	OnDrop func(slot domain.SlotID, what string)
+}
+
+func (l *Listener) dropped(what string) {
+	if l.events.OnDrop != nil {
+		l.events.OnDrop(l.slot, what)
+	}
 }
 
 type flowSink struct {

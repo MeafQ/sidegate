@@ -879,6 +879,7 @@ func (d *smartRuntime) forSlot(slot domain.SlotID) []*smartBinding {
 // queries concurrently and the relay publishes each admission policy atomically.
 type smartRuntime struct {
 	options    Options
+	onDrop     func(slot domain.SlotID, what string)
 	pool       *smartdns.Pool
 	server     *smartdns.Server
 	cache      smartdns.MatcherCache
@@ -946,7 +947,7 @@ func (d *smartRuntime) start() error {
 		return err
 	}
 	d.pool = pool
-	d.server = smartdns.NewServer(pool, smartdns.ServerOptions{OnProbe: d.recordProbe, OnBlock: d.options.OnSmartDNSBlock})
+	d.server = smartdns.NewServer(pool, smartdns.ServerOptions{OnProbe: d.recordProbe, OnBlock: d.options.OnSmartDNSBlock, OnDrop: d.onDrop})
 	return nil
 }
 

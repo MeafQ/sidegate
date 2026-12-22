@@ -1581,6 +1581,9 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	for _, step := range r.Steps {
 		log.Printf("runtime step: %s", step)
 	}
+	for _, dropped := range r.Dropped {
+		log.Printf("over a limit: %s", dropped)
+	}
 	if r.Topology.Epoch != c.evidence.epoch {
 		c.evidence.coreRestarted(r.Topology.Epoch)
 	}

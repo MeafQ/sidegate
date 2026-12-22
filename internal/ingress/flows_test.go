@@ -230,7 +230,12 @@ func TestAFinishedClientGivesUpItsPlace(t *testing.T) {
 	core.route("tcp", "svc.test:7000", addr)
 	h := newLoopback().host()
 	h.lim.conns, h.lim.waiting = 2, 2
-	l := openTest(t, h, forwardIngress("tcp"), "", core.dial)
+	var drops dropCounts
+	l, err := openOn(drops.events(), forwardIngress("tcp"), domain.Secret{}, core.dial, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
 	connect := func() (net.Conn, net.Conn) {
 		t.Helper()
 		client := dialTCP(t, tcpAddr(l))
@@ -277,6 +282,7 @@ func TestAFinishedClientGivesUpItsPlace(t *testing.T) {
 	if len(l.sem) != 0 || len(l.waiting) != 0 {
 		t.Fatalf("%d places held and %d waiting with no connection left", len(l.sem), len(l.waiting))
 	}
+	drops.expect(t, map[string]int{"test: TCP connections": 2, "test: half-closed TCP connections": 2})
 }
 
 func TestFlowsUDP(t *testing.T) {

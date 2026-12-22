@@ -328,7 +328,8 @@ func TestSmartDNSUDPBudgetsAndSharedReplies(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}}
-	a, b := udpBridge(t, new(FlowEvents), opts, nil), udpBridge(t, new(FlowEvents), opts, nil)
+	var dropsA, dropsB dropCounts
+	a, b := udpBridge(t, dropsA.events(), opts, nil), udpBridge(t, dropsB.events(), opts, nil)
 	budget := a.opts.GlobalUDPLimit
 	if budget != b.opts.GlobalUDPLimit || cap(budget) != 1024 || len(budget) != 0 {
 		t.Fatal("wrong shared gateway limit")
@@ -369,6 +370,8 @@ func TestSmartDNSUDPBudgetsAndSharedReplies(t *testing.T) {
 	if len(budget) != 1024 || pins.Load() != 65 || b.CloseSessions() != 0 {
 		t.Fatal("gateway budget or pin accounting")
 	}
+	dropsA.expect(t, map[string]int{"lan: UDP datagrams": 1})
+	dropsB.expect(t, map[string]int{"lan: UDP datagrams": 2})
 	waitClosed(t, started)
 	reply := a.reply.(*testReplySender)
 	if a.CloseClient(localhost) != 64 || pins.Load() != 1 {

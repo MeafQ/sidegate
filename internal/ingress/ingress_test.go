@@ -587,7 +587,12 @@ func TestForwardUDPPeerBound(t *testing.T) {
 	core.route("udp", "svc.test:7000", echoUDP(t))
 	h := newLoopback().host()
 	h.lim.udpPeers = 1
-	l := openTest(t, h, forwardIngress("udp"), "", core.dial)
+	var drops dropCounts
+	l, err := openOn(drops.events(), forwardIngress("udp"), domain.Secret{}, core.dial, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
 	to := l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr)
 	a, b := listenUDP(t), listenUDP(t)
 	a.WriteToUDP([]byte("a"), to)
@@ -598,6 +603,7 @@ func TestForwardUDPPeerBound(t *testing.T) {
 	if got, ok := readDatagram(t, b, 300*time.Millisecond); ok {
 		t.Fatalf("peer over the bound got %q", got)
 	}
+	drops.expect(t, map[string]int{"test: UDP datagrams": 1})
 }
 
 func TestCloseCancelsPendingDial(t *testing.T) {

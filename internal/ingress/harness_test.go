@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -61,8 +62,38 @@ func forwardIngress(network string) domain.Ingress {
 	return domain.Ingress{Kind: domain.IngressForward, Interfaces: "test0", Target: "svc.test", TargetPort: 7000, Network: network}
 }
 
+// dropCounts hears what the limits drop.
+type dropCounts struct {
+	mu sync.Mutex
+	n  map[string]int
+}
+
+func (d *dropCounts) events() *FlowEvents {
+	return &FlowEvents{OnDrop: func(slot domain.SlotID, what string) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.n == nil {
+			d.n = map[string]int{}
+		}
+		d.n[string(slot)+": "+what]++
+	}}
+}
+
+func (d *dropCounts) expect(t *testing.T, want map[string]int) {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !maps.Equal(d.n, want) {
+		t.Errorf("heard of dropped %v, want %v", d.n, want)
+	}
+}
+
 func open(in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listener, error) {
-	l, statuses, err := new(FlowEvents).open("test", in, []BridgeConfig{testBridge(in.Interfaces)}, password, dial, h)
+	return openOn(new(FlowEvents), in, password, dial, h)
+}
+
+func openOn(events *FlowEvents, in domain.Ingress, password domain.Secret, dial Dial, h host) (*Listener, error) {
+	l, statuses, err := events.open("test", in, []BridgeConfig{testBridge(in.Interfaces)}, password, dial, h)
 	if err == nil && !statuses[0].Bound {
 		l.Close()
 		return nil, statuses[0].Err

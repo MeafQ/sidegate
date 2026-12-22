@@ -187,6 +187,7 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 	}
 	key := smartClient{l.opts.GlobalConnLimit, session.peer.Unmap()}
 	if !smartTCPClients.take(key, maxTCPPerClient) {
+		l.dropped("TCP connections")
 		return
 	}
 	leave := session.leave
@@ -513,6 +514,7 @@ func (l *SmartDNSListener) startUDP(key smartUDPKey, p *smartDNSAdmission, targe
 	if !ok {
 		l.mu.Unlock()
 		l.recycleUDP(b)
+		l.dropped("UDP datagrams")
 		return false
 	}
 	if evicted != nil {

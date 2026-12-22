@@ -380,8 +380,9 @@ func TestSmartDNSPerClientTCPBudget(t *testing.T) {
 			return nil, ctx.Err()
 		}}
 	policy := SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, ProxyReady: true, MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }}
-	a := smartListener(t, new(FlowEvents), "br20", opts)
-	b := smartListener(t, new(FlowEvents), "br21", opts)
+	var drops dropCounts
+	a := smartListener(t, drops.events(), "br20", opts)
+	b := smartListener(t, drops.events(), "br21", opts)
 	for _, l := range []*SmartDNSListener{a, b} {
 		if err := l.SetPolicy(policy); err != nil {
 			t.Fatal(err)
@@ -390,6 +391,7 @@ func TestSmartDNSPerClientTCPBudget(t *testing.T) {
 	dialTCP(t, tcpAddr(a.Listener))
 	waitClosed(t, started)
 	expectReset(t, b)
+	drops.expect(t, map[string]int{"br21: TCP connections": 1})
 	for _, other := range []smartClient{{budget, localhost.Next()}, {make(chan struct{}, 1), localhost}} {
 		if !smartTCPClients.take(other, maxTCPPerClient) {
 			t.Fatal("one client exhausted another client's budget")

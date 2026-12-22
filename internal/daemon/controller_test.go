@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -1042,5 +1044,18 @@ func TestTargetsOfReadableIDs(t *testing.T) {
 		if custom[i].ID != wantCustom[i] {
 			t.Fatalf("custom[%d].ID = %q, want %q", i, custom[i].ID, wantCustom[i])
 		}
+	}
+}
+
+func TestWhatALimitDroppedIsLogged(t *testing.T) {
+	var logs lockedLog
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	r := newRig(t, t.TempDir())
+	if err := r.c.applyReport(t.Context(), gateway.Report{Dropped: []string{"dropped 3 DNS queries slot=lan"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.String(); !strings.Contains(got, "over a limit: dropped 3 DNS queries slot=lan\n") {
+		t.Errorf("the log says %q", got)
 	}
 }

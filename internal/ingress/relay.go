@@ -231,6 +231,7 @@ func (t *udpTable) send(key udpKey, hdr, payload []byte) {
 	if !found {
 		if len(t.flows) >= t.max || !t.l.takeFlow() {
 			t.l.mu.Unlock()
+			t.l.dropped("UDP datagrams")
 			return
 		}
 		owner := t.owner

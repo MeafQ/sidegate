@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"sidegate/internal/domain"
 )
 
 const maxWire = 1<<16 - 1
@@ -168,6 +170,8 @@ func (l *Listener) retry(err error, delay *time.Duration) bool {
 	}
 }
 
+func (l *Listener) slot() domain.SlotID { return l.server.Policy(Endpoint{l.bridge, l.port}).Slot }
+
 func (l *Listener) receive(c udpSocket) {
 	buf := make([]byte, maxWire)
 	oob := packetInfoBuffer()
@@ -187,6 +191,7 @@ func (l *Listener) receive(c udpSocket) {
 		}
 		from := Holder{l.bridge, addr.Addr().Unmap()}
 		if !l.server.queries.take(from) {
+			l.server.dropped(l.slot(), "DNS queries")
 			continue
 		}
 		wire := bytes.Clone(buf[:n])
@@ -214,6 +219,7 @@ func (l *Listener) accept(tcp net.Listener) {
 		from := Holder{l.bridge, c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()}
 		if !l.server.conns.take(from) {
 			c.Close()
+			l.server.dropped(l.slot(), "DNS connections")
 			continue
 		}
 		l.wg.Go(func() {

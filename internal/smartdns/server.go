@@ -2,6 +2,7 @@ package smartdns
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -70,6 +71,7 @@ type ServerOptions struct {
 	MaxTCPConns   int // Open TCP connections across all bridges.
 	OnProbe       func(ProbeHit)
 	OnBlock       func(BlockEvent)
+	OnDrop        func(slot domain.SlotID, what string) // Each thing a limit dropped, in the plural.
 }
 
 // Endpoint identifies one Network slot's listener on one bridge.
@@ -120,6 +122,12 @@ func (s *Server) SetPolicy(at Endpoint, policy Policy) {
 }
 
 func (s *Server) ClearPolicy(at Endpoint) { s.policies.Delete(at) }
+
+func (s *Server) dropped(slot domain.SlotID, what string) {
+	if s.opts.OnDrop != nil {
+		s.opts.OnDrop(slot, what)
+	}
+}
 
 func (s *Server) Policy(at Endpoint) Policy {
 	value, _ := s.policies.Load(at)
@@ -213,6 +221,9 @@ func (s *Server) synthesize(ctx context.Context, policy Policy, bridge string, c
 			}
 			addr, err := s.pool.Allocate(name, Holder{bridge, client})
 			if err != nil {
+				if errors.Is(err, ErrPoolExhausted) {
+					s.dropped(policy.Slot, "lookups of new names")
+				}
 				return q.failure()
 			}
 			return q.address(addr, uint32(s.pool.ttl/time.Second))

@@ -558,6 +558,7 @@ type Report struct {
 	Capabilities Capabilities
 	Core         CoreVersions
 	Steps        []string // External changes this pass made, in order. Empty when converged.
+	Dropped      []string // What went over a limit since the last report that said so.
 	Error        string   // Why the pass stopped short; empty when it converged.
 	Gap          bool
 }
@@ -677,6 +678,7 @@ type Worker struct {
 	// activity reads the core's sockets for Activity.
 	activity  activityReads
 	recording recordingControl
+	drops     drops
 }
 
 // A retry can reset clients already reconnected on the new path. Retry only the
@@ -762,6 +764,7 @@ func Open(options Options) (*Worker, error) {
 		}
 	}
 	w.dns = newSmartRuntime(options)
+	w.dns.onDrop, w.recording.lan.OnDrop = w.drops.add, w.drops.add
 	g.listen = bindsListeners(coreSockets(options.RunDir), &w.recording.lan)
 	w.core.learned = w.nudge
 	return w, nil
@@ -836,6 +839,7 @@ func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Repo
 		if err != nil {
 			report.Error = err.Error()
 		}
+		report.Dropped = w.drops.lines(time.Now())
 		select {
 		case reports <- report:
 		case <-ctx.Done():

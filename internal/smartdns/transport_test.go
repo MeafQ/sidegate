@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	dns "golang.org/x/net/dns/dnsmessage"
+
+	"sidegate/internal/domain"
 )
 
 func loopbackInterface(t *testing.T) string {
@@ -397,12 +400,20 @@ func TestAFloodLeavesOthersTheirAnswers(t *testing.T) {
 		}
 	}()
 	bridge := loopbackInterface(t)
-	s := NewServer(nil, ServerOptions{Upstream: up.LocalAddr().String(), Timeout: time.Minute, MaxConcurrent: most, MaxTCPConns: most})
+	var mu sync.Mutex
+	drops := map[string]int{}
+	s := NewServer(nil, ServerOptions{Upstream: up.LocalAddr().String(), Timeout: time.Minute, MaxConcurrent: most, MaxTCPConns: most,
+		OnDrop: func(slot domain.SlotID, what string) {
+			mu.Lock()
+			defer mu.Unlock()
+			drops[string(slot)+": "+what]++
+		}})
 	defer s.Close()
 	l, err := s.Listen(bridge, 0, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.SetPolicy(Endpoint{bridge, l.Port()}, Policy{Slot: "net"})
 	flooder, other := fmt.Sprintf("127.0.0.1:%d", l.Port()), fmt.Sprintf("[::1]:%d", l.Port())
 
 	udp := connect(t, "udp", flooder)
@@ -451,6 +462,9 @@ func TestAFloodLeavesOthersTheirAnswers(t *testing.T) {
 		if p.free != most || len(p.held) != 0 {
 			t.Errorf("with everything closed %d %s are free, and %v are held", p.free, what, p.held)
 		}
+	}
+	if want := map[string]int{"net: DNS queries": 5*most - share, "net: DNS connections": 5*most - share}; !maps.Equal(drops, want) {
+		t.Errorf("heard of dropped %v, want %v", drops, want)
 	}
 }
 
