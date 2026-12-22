@@ -258,6 +258,18 @@ describe("Rulesets", () => {
     }
   })
 
+  test("a domain past ASCII is tested by the name DNS has for it", async () => {
+    seed([manualList("idn", "Local shops", "пример.рф\n")])
+    const { page, close } = await open("rulesets")
+    try {
+      await row(page, "idn").waitFor()
+      await search(page).fill("WWW.Пример.рф")
+      await until(async () => (await row(page, "idn").getAttribute("data-hit")) !== null, "the list that holds it lit")
+    } finally {
+      await close()
+    }
+  })
+
   test("a bundle's detail lists its tags in a bounded frame with a neutral flag on frozen tags, hiding search count until typed", async () => {
     seed()
     const { page, close } = await open("rulesets")

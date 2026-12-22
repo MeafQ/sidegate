@@ -383,7 +383,7 @@ type tagCounter struct {
 }
 
 func (t *tagCounter) site(kind uint64, value []byte) error {
-	name := strings.ToLower(string(value))
+	name := ascii(string(value))
 	switch {
 	case kind == geoRootDomain && hostname(name), kind == geoFull && dottedHost(name):
 		t.info.Domains++
@@ -426,7 +426,7 @@ type tagCollector struct {
 // site stores a name only where it may become an entry, so the names c holds stay within a small
 // multiple of the entries they fold into, however often a bundle repeats them.
 func (t *tagCollector) site(kind uint64, value []byte) error {
-	name := strings.ToLower(string(value))
+	name := ascii(string(value))
 	switch {
 	case kind == geoRootDomain && hostname(name):
 		return t.c.suffix(name)

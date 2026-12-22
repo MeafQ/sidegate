@@ -1,3 +1,4 @@
+import { ascii, hostname } from "../../shared/route-entry.ts"
 import { t } from "./i18n.ts"
 
 /** What Add rule list's one field holds, read as Add source's is: text that is one line and an https URL is a list to fetch, and one line
@@ -75,7 +76,6 @@ export function pastedName(text: string): string {
   return lines.length > 1 ? `${first} +${lines.length - 1}` : first
 }
 
-const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/i
 const RANGE = /^(\d{1,3})(\.\d{1,3}){3}(\/\d{1,2})?$/
 
 /** Whether a search is something a new list could start with: an https URL, a domain or an IPv4 range. */
@@ -84,5 +84,5 @@ export function startsList(search: string): boolean {
   if (text === "" || /\s/.test(text)) return false
   if (readRuleText(text).kind === "url") return true
   const name = entryName(text)
-  return HOST.test(name) || RANGE.test(name)
+  return (name.includes(".") && hostname(ascii(name))) || RANGE.test(name)
 }

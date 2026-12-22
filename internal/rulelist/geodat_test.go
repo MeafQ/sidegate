@@ -606,3 +606,24 @@ func TestADecodingCancelledAtItsLastLookFails(t *testing.T) {
 		}
 	}
 }
+
+// A compiled list's names past ASCII are the names a line's are, stored and counted alike.
+func TestACompiledListsNamesAreMappedToPunycode(t *testing.T) {
+	c := newCollector(t.Context())
+	picked := &tagCollector{c: c}
+	counted := &tagCounter{info: &TagInfo{}}
+	for _, v := range []geoVisitor{picked, counted} {
+		for _, name := range []string{"Пример.рф", "xn--e1afmkfd.xn--p1ai", "при_мер.рф"} {
+			if err := v.site(geoRootDomain, []byte(name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	got, err := c.finish()
+	if err != nil || !slices.Equal(got.Domains, []string{"domain:xn--e1afmkfd.xn--p1ai"}) || got.Skipped != 1 {
+		t.Errorf("collected %+v, %v", got, err)
+	}
+	if *counted.info != (TagInfo{Domains: 2, Skipped: 1}) {
+		t.Errorf("counted %+v", *counted.info)
+	}
+}

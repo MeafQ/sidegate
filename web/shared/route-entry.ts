@@ -13,7 +13,16 @@ export function hostname(name: string): boolean {
   return name.length <= 253 && labels.every((s) => /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(s)) && !/^\d+$/.test(labels.at(-1)!)
 }
 
-function named(name: string, prefix: "full:" | "domain:", single = false): Parsed {
+/** A name as DNS has it, as in rulelist.ascii: lowercase, and Punycode for each label past ASCII, mapped as the browser maps a URL's
+ * host. A name that maps to none comes back as it is, which `hostname` refuses. */
+export function ascii(typed: string): string {
+  const name = typed.toLowerCase()
+  if (/^[\0-\x7f]*$/.test(name) || name.length > 1012 || /[\0-,/:-`{-\x7f]/.test(name) || /(^|\.)-|-(\.|$)/.test(name)) return name
+  return URL.canParse(`https://${name}/`) ? new URL(`https://${name}/`).hostname : name
+}
+
+function named(typed: string, prefix: "full:" | "domain:", single = false): Parsed {
+  const name = ascii(typed)
   return (single || name.includes(".")) && hostname(name) ? { kind: "domain", at: prefix + name } : invalid
 }
 

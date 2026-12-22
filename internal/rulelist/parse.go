@@ -19,6 +19,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/idna"
+
 	"sidegate/internal/domain"
 )
 
@@ -389,13 +391,13 @@ func (l *jsonList) rule(r singBoxRule) error {
 	}
 	if err := l.each(r.domain, func(d string) error {
 		name := strings.ToLower(strings.TrimSpace(d))
-		return l.add(named("full:", name, dottedHost(name)))
+		return l.add(named("full:", name, dottedHost))
 	}); err != nil {
 		return err
 	}
 	if err := l.each(r.domainSuffix, func(d string) error {
 		name := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), ".")
-		return l.add(named("domain:", name, hostname(name)))
+		return l.add(named("domain:", name, hostname))
 	}); err != nil {
 		return err
 	}
@@ -507,7 +509,7 @@ func parseLines(body string, strict bool) (Parsed, error) {
 				if isLoopbackHost(h) {
 					continue
 				}
-				at, _, fault := named("full:", h, dottedHost(h))
+				at, _, fault := named("full:", h, dottedHost)
 				if fault != 0 {
 					if strict {
 						return Parsed{}, LineError{Line: n, Fault: fault}
@@ -710,16 +712,16 @@ func canonical(entry string) (string, kind, Fault) {
 		return canonicalAdGuard(name)
 	}
 	if name, ok := strings.CutPrefix(entry, "domain:"); ok {
-		return named("domain:", name, hostname(name))
+		return named("domain:", name, hostname)
 	}
 	if name, ok := strings.CutPrefix(entry, "full:"); ok {
-		return named("full:", name, dottedHost(name))
+		return named("full:", name, dottedHost)
 	}
 	if p, ok := prefix(entry); ok {
 		return checkIP(p)
 	}
 	if name, ok := strings.CutPrefix(entry, "+."); ok {
-		return named("domain:", name, hostname(name)) // A suffix by its syntax, so a single label is one.
+		return named("domain:", name, hostname) // A suffix by its syntax, so a single label is one.
 	}
 	name := entry
 	switch {
@@ -728,7 +730,7 @@ func canonical(entry string) (string, kind, Fault) {
 	case strings.HasPrefix(entry, "."):
 		name = entry[1:]
 	}
-	return named("domain:", name, dottedHost(name))
+	return named("domain:", name, dottedHost)
 }
 
 func canonicalComma(entry string) (string, kind, Fault) {
@@ -741,9 +743,9 @@ func canonicalComma(entry string) (string, kind, Fault) {
 	switch strings.TrimSpace(ruleType) {
 	case "domain-suffix", "host-suffix":
 		name := strings.TrimPrefix(val, ".")
-		return named("domain:", name, hostname(name))
+		return named("domain:", name, hostname)
 	case "domain", "host":
-		return named("full:", val, dottedHost(val))
+		return named("full:", val, dottedHost)
 	case "ip-cidr":
 		return parseIP(val)
 	case "ip-cidr6":
@@ -760,7 +762,7 @@ func canonicalAdGuard(rest string) (string, kind, Fault) {
 	if strings.Contains(name, "^") {
 		return "", aDomain, Invalid
 	}
-	return named("domain:", name, dottedHost(name))
+	return named("domain:", name, dottedHost)
 }
 
 func parseIP(entry string) (string, kind, Fault) {
@@ -783,11 +785,32 @@ func checkIP(p netip.Prefix) (string, kind, Fault) {
 
 func dottedHost(name string) bool { return hostname(name) && strings.Contains(name, ".") }
 
-func named(prefix, name string, ok bool) (string, kind, Fault) {
-	if !ok {
+func named(prefix, name string, valid func(string) bool) (string, kind, Fault) {
+	if name = ascii(name); !valid(name) {
 		return "", aDomain, Invalid
 	}
 	return prefix + name, aDomain, 0
+}
+
+// browserNames maps an internationalized name as a browser does. Real hosts have hyphens where IDNA has
+// none, so ascii refuses only those no label may have.
+var browserNames = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.CheckHyphens(false))
+
+// ascii is name as DNS, a TLS handshake and the core have it: lower case, and Punycode for each label past
+// ASCII. A name that maps to none comes back as it is, which hostname refuses, as does one too long to be
+// any, whose mapping would take time squared in its length.
+func ascii(name string) string {
+	name = strings.ToLower(name)
+	if len(name) > maxDomain*utf8.UTFMax || !strings.ContainsFunc(name, func(r rune) bool { return r >= utf8.RuneSelf }) {
+		return name
+	}
+	if dashed := "." + name + "."; strings.Contains(dashed, ".-") || strings.Contains(dashed, "-.") {
+		return name
+	}
+	if mapped, err := browserNames.ToASCII(name); err == nil {
+		return mapped
+	}
+	return name
 }
 
 func prefix(entry string) (netip.Prefix, bool) {

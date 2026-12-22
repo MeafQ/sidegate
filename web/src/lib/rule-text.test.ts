@@ -41,7 +41,7 @@ describe("pasted entries' name", () => {
 
 describe("a search that could start a list", () => {
   test("is a URL, a domain or an IPv4 range, and nothing else", () => {
-    for (const text of ["example.com", " 1.1.1.0/24 ", "https://lists.example/ads.txt", "full:video.example"]) assert.equal(startsList(text), true, text)
+    for (const text of ["example.com", " 1.1.1.0/24 ", "https://lists.example/ads.txt", "full:video.example", "Пример.рф", "WWW.example.com"]) assert.equal(startsList(text), true, text)
     for (const text of ["", "stream", "two words.example", "http://lists.example/a"]) assert.equal(startsList(text), false, text)
   })
 })

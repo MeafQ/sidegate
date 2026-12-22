@@ -107,9 +107,11 @@ describe("an entry of a rule's own", () => {
       ["HOST-SUFFIX,.lan", "domain:lan"], ["DOMAIN-SUFFIX,.Example", "domain:example"], ["domain:lan", "domain:lan"], ["+.lan", "domain:lan"],
       ["*.Example.com", "domain:example.com"], [".a.b", "domain:a.b"], ["||a.b^", "domain:a.b"], ["||a.b", "domain:a.b"],
       ["203.0.113.7/24", "203.0.113.0/24"], ["ip-cidr,203.0.113.7/24,proxy", "203.0.113.0/24"], ["198.20.0.1", "198.20.0.1/32"],
+      ["Пример.РФ", "domain:xn--e1afmkfd.xn--p1ai"], ["DOMAIN,bücher.example", "full:xn--bcher-kva.example"], ["+.рф", "domain:xn--p1ai"], ["||пример.рф^", "domain:xn--e1afmkfd.xn--p1ai"],
     ]) assert.deepEqual(parseEntry(raw), { kind: at.includes("/") ? "ipv4" : "domain", at }, raw)
     for (const raw of ["full:lan", "*.lan", "domain:x.123", "01.2.3.4", "x.y.", "a_b.test", "-a.test", "a-.test", "a.123", "ip-cidr,x.test",
-      "203.0.113.7/08", "1.2.3.4/33", "a.b\nc.d", "||a.b^$dns", "||a.b^^", "domain:1.2.3.4", "a".repeat(64) + ".com"]) {
+      "203.0.113.7/08", "1.2.3.4/33", "a.b\nc.d", "||a.b^$dns", "||a.b^^", "domain:1.2.3.4", "a".repeat(64) + ".com",
+      "-пример.рф", "пример.рф.", "при мер.рф", "при/мер.рф", "пример@x.рф", "пример.рф:443", "１.2.3.4"]) {
       assert.deepEqual(parseEntry(raw), { kind: "fault", fault: "invalid" }, raw)
     }
     for (const raw of ["198.18.0.1", "198.18.0.0/15", "198.16.0.0/14", "192.0.0.0/8", "8.8.8.8/0", "100.64.0.1", "IP-CIDR,198.19.255.255"]) {
@@ -128,7 +130,7 @@ describe("an entry of a rule's own", () => {
   })
 
   test("a search is a destination when it is one domain or address", () => {
-    for (const q of ["youtube.com", "oisd.nl", "example.md", "archive.zip", "198.51.100.5", "2001:db8::1"]) assert.equal(looksLikeDestination(q), true, q)
+    for (const q of ["youtube.com", "oisd.nl", "example.md", "archive.zip", "198.51.100.5", "2001:db8::1", "Пример.рф", "пример.рф."]) assert.equal(looksLikeDestination(q), true, q)
     for (const q of ["youtube", "work tools", ""]) assert.equal(looksLikeDestination(q), false, q)
   })
 

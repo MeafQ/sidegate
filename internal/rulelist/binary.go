@@ -150,7 +150,7 @@ func (c *collector) key() error {
 // store adds name to set, counting it as a key only the first time. A name that is no host name is
 // never stored, as no entry stands for it.
 func (c *collector) store(set map[string]bool, name string) error {
-	name = strings.ToLower(name)
+	name = ascii(name)
 	switch {
 	case set[name]:
 		return c.tick()

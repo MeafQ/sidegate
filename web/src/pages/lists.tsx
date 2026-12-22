@@ -50,6 +50,7 @@ import { useMainWide } from "@/lib/main-width"
 import { workedMark } from "@/lib/troubles"
 import { isPending, useControl } from "@/lib/use-write"
 import { cn } from "@/lib/utils"
+import { ascii } from "../../shared/route-entry.ts"
 
 /** What a text search finds a list by itself: its name, its kind and a feed's address. */
 const ownWords = (list: MatchSourceView) => [list.name, kindWords(list), ...(list.kind === "feed" ? [list.address] : [])]
@@ -465,7 +466,7 @@ function Lists({ view }: { view: View }) {
   const asked = useSettled(destination ? typed.toLowerCase() : "", 300)
   const match = useMatch(destination && asked !== "" ? { query: asked } : null)
   /* An answer stands for the destination it was asked of, never for one typed since. */
-  const test = destination && match.data !== undefined && match.data.normalized === typed.toLowerCase().replace(/\.$/, "") ? match.data : null
+  const test = destination && match.data !== undefined && match.data.normalized === ascii(typed.replace(/\.$/, "")) ? match.data : null
   /* A test that failed, refused or unanswered, says why beside the search, as a route's does, and draws nothing on the rows. */
   const failed = destination && match.isError ? testFailedWords(match.error) : null
   /* A destination still settling or on its way draws nothing on the rows until its answer lands. */

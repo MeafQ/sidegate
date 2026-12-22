@@ -488,6 +488,7 @@ contract("a match test names every slice and rule a destination is in, a draft's
   const draft = { rules: [{ inline: ["10.0.0.1", "Tracker.Example"], refs: [{ source: "nowhere", slice: "" }] }] }
   const drafted = await step((who) => match("tracker.example", { rules: [{ ...draft.rules[0], refs: [ref(video[who]), ...draft.rules[0].refs] }] }), { status: 200, schema: MatchResponse })
   const none = await step(match("nothing.example"), { status: 200, schema: MatchResponse })
+  const idn = await step(match("WWW.Пример.рф", { rules: [{ inline: ["пример.рф"], refs: [] }] }), { status: 200, schema: MatchResponse })
   const verdict = (rest) => ({ winner: null, shadowed: [], earlierOtherKind: [], matchedRefs: [], matchedInline: [], ...rest })
   for (const who of ["fake", "real"]) {
     const both = [video[who], exact[who]].toSorted().map((source) => ({ source, slice: "" }))
@@ -502,6 +503,7 @@ contract("a match test names every slice and rule a destination is in, a draft's
         faults: [{ ruleIndex: 0, entryIndex: 0, entry: "10.0.0.1", fault: "private" }] },
     }, `${who}: a draft's entries as typed, its faults and what it refers to that holds nothing`)
     assert.deepEqual(none[who].json.routes, [{ route: "home", revision: saved[who].json.revision, ...verdict({ earlierOtherKind: [0, 1] }) }], `${who}: rules that hold IPs may take a name's address first`)
+    assert.deepEqual([idn[who].json.normalized, idn[who].json.draft.matchedInline], ["www.xn--e1afmkfd.xn--p1ai", [{ ruleIndex: 0, entry: "domain:xn--e1afmkfd.xn--p1ai" }]], `${who}: a name past ASCII is its Punycode`)
   }
   for (const [query, reason] of [["", "badDestination"], ["not a host", "badDestination"], ["1.2.3", "badDestination"], ["2001:db8::1", "ipv6Destination"], ["192.168.1.1", "privateDestination"], ["198.18.0.1", "privateDestination"]]) {
     const refused = await step(match(query), { status: 422, kind: "validation" })
@@ -859,8 +861,8 @@ contract("a pasted line that is no entry is refused by its line, an IPv6 one ski
     const { json } = (await step(makeList(`b-${i}`, manual("Bad", text)), { status: 422, kind: "validation" })).real
     assert.deepEqual([json.reason, json.detail, json.line, json.fault], [reason, detail, line, fault], text.slice(0, 40))
   }
-  const taken = await step(makeList("b-good", manual("Good", ".a.example\n*.b.example # note\nfull:c.example\ndomain:ru\nA.example\n8.8.8.8\n")), { status: 200, schema: MatchSourceView })
-  for (const { json } of [taken.fake, taken.real]) assert.deepEqual(counted(json), [["", 4, 1, 0, null]], "a name repeated in another form is one")
+  const taken = await step(makeList("b-good", manual("Good", ".a.example\n*.b.example # note\nfull:c.example\ndomain:ru\nA.example\n8.8.8.8\nПример.рф\nxn--e1afmkfd.xn--p1ai\n")), { status: 200, schema: MatchSourceView })
+  for (const { json } of [taken.fake, taken.real]) assert.deepEqual(counted(json), [["", 5, 1, 0, null]], "a name repeated in another form is one")
   const v6 = await step(makeList("b-v6", manual("Dual", "a.example\n2001:db8::/32\n::1\n8.8.8.8\n")), { status: 200, schema: MatchSourceView })
   for (const { json } of [v6.fake, v6.real]) assert.deepEqual(counted(json), [["", 1, 1, 2, null]], "IPv6 lines are skipped and counted")
 })

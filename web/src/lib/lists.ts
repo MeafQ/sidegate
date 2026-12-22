@@ -1,5 +1,5 @@
 import { ipv4Bits } from "../../shared/ipv4.ts"
-import { hostname, isIPv6, parseEntry } from "../../shared/route-entry.ts"
+import { ascii, hostname, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { count, listFailureWords, sliceFailureWords } from "./format.ts"
 import { t, tp } from "./i18n.ts"
 import { MAX_NAME_LENGTH, type EntryFault, type FeedView, type LeafExit, type ListId, type MatchSourceView, type ProfileAction, type RouteView, type SliceFailureCode, type SliceRef, type SliceView, type SourceView, type UsageRef } from "./schema.ts"
@@ -233,7 +233,7 @@ export function looksLikeDestination(query: string): boolean {
   const q = query.trim()
   if (q === "" || /\s/.test(q)) return false
   if (looksLikeAddress(q)) return true
-  return q.includes(".") && hostname(q.toLowerCase().replace(/\.$/, "")) && !FILE_EXTENSIONS.has(q.replace(/\.$/, "").split(".").at(-1)?.toLowerCase() ?? "")
+  return q.includes(".") && hostname(ascii(q.replace(/\.$/, ""))) && !FILE_EXTENSIONS.has(q.replace(/\.$/, "").split(".").at(-1)?.toLowerCase() ?? "")
 }
 
 /* ── A list as Rulesets rates it ── */

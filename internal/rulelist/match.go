@@ -39,7 +39,7 @@ func ParseDestination(query string) (Destination, Fault) {
 		}
 		return Destination{Kind: DestinationIPv4, Name: addr.String(), Addr: addr}, 0
 	}
-	if !hostname(q) {
+	if q = ascii(q); !hostname(q) {
 		return Destination{}, Invalid
 	}
 	return Destination{Kind: DestinationDomain, Name: q}, 0

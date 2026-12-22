@@ -11,6 +11,7 @@ func TestParseDestinationNormalisesAndRefuses(t *testing.T) {
 	}{
 		{"  WWW.YouTube.com. ", DestinationDomain, "www.youtube.com", 0},
 		{"localhost", DestinationDomain, "localhost", 0},
+		{"Пример.РФ.", DestinationDomain, "xn--e1afmkfd.xn--p1ai", 0},
 		{"203.0.113.7", DestinationIPv4, "203.0.113.7", 0},
 		{"", "", "", Invalid},
 		{"   ", "", "", Invalid},

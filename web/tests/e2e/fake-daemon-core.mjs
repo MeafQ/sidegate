@@ -5,7 +5,7 @@
 // see `unifiLogin`.
 import { ipv4Overlaps, ipv4Prefix } from "../../shared/ipv4.ts"
 import { validForwardTarget } from "../../shared/forward-target.ts"
-import { hostname, inlineBytes, isIPv6, parseEntry } from "../../shared/route-entry.ts"
+import { ascii, hostname, inlineBytes, isIPv6, parseEntry } from "../../shared/route-entry.ts"
 import { above, parseRelease } from "../../shared/version.ts"
 import CLIENTS from "../wire/UniFiClientsView.json" with { type: "json" }
 import LIMITS from "../wire/limits.json" with { type: "json" }
@@ -479,8 +479,9 @@ function destinationOf(query) {
     return { kind: "ipv4", normalized: addr, octets }
   }
   if (isIPv6(addr) && !addr.includes("/")) return refused("ipv6Destination", "IPv6 is not supported.")
-  if (!hostname(q)) return refused("badDestination", "Enter a domain or IPv4 address.")
-  return { kind: "domain", normalized: q }
+  const host = ascii(q)
+  if (!hostname(host)) return refused("badDestination", "Enter a domain or IPv4 address.")
+  return { kind: "domain", normalized: host }
 }
 
 /** Whether a list's entries match a destination, as Go's Destination.MatchedBy reads them. */
