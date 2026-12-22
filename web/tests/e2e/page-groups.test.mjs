@@ -5,7 +5,7 @@ import { groupView, server, slotView, source } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, among, BASE, boxOf, daemon, deleteRefusedOverAnOldRead, dimmed, discardOf, draftGroup, holdWrites, nav,
   open, openFilter, openHolding, OUTSIDE, readsAnswered, requests, rowOf, rule, saveBar, saveButton, seedGroups, showOthers,
-  STORED_GROUP, tableNow, tableOf, textChip, toast, until,
+  staleDeleteAsksAgain, STORED_GROUP, tableNow, tableOf, textChip, toast, until,
 } from "./page-harness.mjs"
 
 servePage()
@@ -1531,6 +1531,9 @@ describe("a group's page", () => {
 
   test("17. a group's Delete refused for a slot whose read lands older than the refusal reads the view again until EU's row stands, Delete held back", () =>
     deleteRefusedOverAnOldRead("groups/all-aurora", "All Aurora", { kind: "group", group: "all-aurora" }))
+
+  test("a group's Delete pressed over a view another writer has outdated deletes nothing, and asks again over what is stored", () =>
+    staleDeleteAsksAgain("groups/all-aurora", "All Aurora", (name) => daemon.renameGroup("all-aurora", name), () => daemon.group("all-aurora")))
 
   test("17. a group's rename, its rule's Save and its Delete are one write: while one is out the others take no press, and only the one pressed is Pending", async () => {
     seedGroups()

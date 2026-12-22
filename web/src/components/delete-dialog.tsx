@@ -74,12 +74,12 @@ export type Doomed =
   | { readonly kind: "route"; readonly route: RouteView }
   | { readonly kind: "list"; readonly list: MatchSourceView }
 
-const nameOf = (doomed: Doomed): string => {
+const itemOf = (doomed: Doomed): { readonly name: string; readonly revision: number; readonly usedBy: readonly UsageRef[] } => {
   switch (doomed.kind) {
-    case "source": return doomed.source.name
-    case "group": return doomed.group.name
-    case "route": return doomed.route.name
-    case "list": return doomed.list.name
+    case "source": return doomed.source
+    case "group": return doomed.group
+    case "route": return doomed.route
+    case "list": return doomed.list
   }
 }
 
@@ -106,18 +106,9 @@ type Blocking =
   | { readonly kind: "gatewayRevert"; readonly gateway: GatewayOn }
   | { readonly kind: "route"; readonly route: RouteView; readonly rule: RouteRuleView | null }
 
-const usedByOf = (doomed: Doomed): readonly UsageRef[] => {
-  switch (doomed.kind) {
-    case "source": return doomed.source.usedBy
-    case "group": return doomed.group.usedBy
-    case "route": return doomed.route.usedBy
-    case "list": return doomed.list.usedBy
-  }
-}
-
 /** The routes the daemon says would refuse it, as the view has them. */
 function blockersOf(doomed: Doomed, view: View): Blocking[] {
-  const refs = usedByOf(doomed)
+  const refs = itemOf(doomed).usedBy
   const on = new Set(refs.flatMap((ref) => (ref.kind === "slot" ? [ref.slot] : [])))
   const gateway = gatewayOf(view)
   return refs.flatMap((ref): Blocking[] => {
@@ -419,7 +410,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   onClose: () => void
 }) {
   const source = doomed.kind === "source" ? doomed.source : null
-  const name = nameOf(doomed)
+  const { name, revision } = itemOf(doomed)
   const remove = useControl(deleteOf(doomed), "delete")
   const blockers = blockersOf(doomed, view)
   const ofList = doomed.kind === "list"
@@ -449,7 +440,7 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
   const busy = deleting.kind === "out" || deleting.kind === "reading"
   const press = () => {
     setPressedAt(remove.landings)
-    remove.press(undefined, { what: name, shows: (refusal) => refusal.code === "referenced" })
+    remove.press(undefined, { what: name, precondition: { kind: "replace", revision }, shows: (refusal) => refusal.code === "referenced" })
   }
   const [fixing, setFixing] = useState<ReadonlyMap<string, Blocking>>(new Map())
   const [saved, setSaved] = useState(false)

@@ -222,6 +222,31 @@ export async function deleteRefusedOverAnOldRead(path, name, exit) {
   }
 }
 
+/** Another writer renames the item at `path` while its Delete asks, which the page hasn't read: Delete is refused as out of date,
+ * the ask stays over what is stored now, and a second press deletes that. */
+export async function staleDeleteAsksAgain(path, name, rename, stored) {
+  daemon.changeSlot("eu", { exit: { kind: "direct" } })
+  const { page, close } = await open(path)
+  try {
+    await page.getByRole("button", { name: `Delete ${name}` }).click()
+    const dialog = page.getByRole("alertdialog")
+    const remove = dialog.getByRole("button", { name: "Delete", exact: true })
+    await until(() => remove.isEnabled(), "Delete enables")
+    const release = daemon.holdReads("api/state")
+    rename("Theirs")
+    await remove.click()
+    await until(() => requests("DELETE", `api/${path}`).some((r) => r.status === 412), "the daemon refuses a delete of what the page never showed")
+    release()
+    await toast(page, "changed elsewhere").waitFor()
+    await dialog.getByRole("heading", { name: "Delete Theirs?" }).waitFor()
+    assert.ok(stored(), "nothing was deleted unseen")
+    await remove.click()
+    await until(() => !stored(), "the second press deletes what the ask now names")
+  } finally {
+    await close()
+  }
+}
+
 /** A source in each state its heading draws, troubledSources', with the list's group of 8 failovers. */
 export function seedTroubled(at = Date.now()) {
   const t = troubledSources(at)

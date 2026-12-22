@@ -5,7 +5,7 @@ import { describe, test } from "node:test"
 import { groupView, homeLibrary, server } from "./fake-daemon.mjs"
 import {
   servePage, addMenu, BASE, card, daemon, deleteRefusedOverAnOldRead, headingOf, holdWrites, nav, open, readsAnswered,
-  refreshButton, requests, rowOf, seedTroubled, shownWords, toast, until,
+  refreshButton, requests, rowOf, seedTroubled, shownWords, staleDeleteAsksAgain, toast, until,
 } from "./page-harness.mjs"
 
 servePage()
@@ -1553,6 +1553,9 @@ describe("a source's page", () => {
 
   test("17. a source's Delete refused for a slot whose read lands older than the refusal reads the view again until EU's row stands, Delete held back", () =>
     deleteRefusedOverAnOldRead("sources/aurora", "Aurora", { kind: "source", source: "aurora" }))
+
+  test("a source's Delete pressed over a view another writer has outdated deletes nothing, and asks again over what is stored", () =>
+    staleDeleteAsksAgain("sources/aurora", "Aurora", (name) => daemon.renameSource("aurora", name), () => daemon.source("aurora")))
 
   test("17. a Delete with no answer for 30 s is its toast over the open dialog, whose Retry takes the press and sends the delete again under its key, the dialog staying", async () => {
     daemon.changeSlot("eu", { exit: { kind: "direct" } })
