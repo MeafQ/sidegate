@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -158,8 +159,9 @@ func download(client, up net.Conn, idle time.Duration, progress func()) error {
 
 	// TCPConn.ReadFrom recognizes a LimitedReader over a UnixConn and uses
 	// splice on Linux. Bound each call by time too: a slow stream may never
-	// fill a slice before idle. Only a source timeout is safe to retry, since
-	// a failed write may leave consumed bytes in the kernel pipe.
+	// fill a slice before idle. Past that the next byte is awaited on the caller's
+	// clock alone, so a quiet stream costs no wakeups. Only a source timeout is safe
+	// to retry, since a failed write may leave consumed bytes in the kernel pipe.
 	const sliceSize = 256 << 10
 	chunk := &io.LimitedReader{R: src}
 	for {
@@ -176,12 +178,28 @@ func download(client, up net.Conn, idle time.Duration, progress func()) error {
 			progress()
 		}
 		if isTimeout(err) && time.Now().Before(writeBy) {
-			continue
+			if err = awaitData(src); err == nil {
+				continue
+			}
 		}
 		if err != nil || n < sliceSize {
 			return err
 		}
 	}
+}
+
+// awaitData waits until src has something to read or has ended, and reads none of it.
+func awaitData(src *net.UnixConn) error {
+	src.SetReadDeadline(time.Time{})
+	raw, err := src.SyscallConn()
+	if err != nil {
+		return err
+	}
+	return raw.Read(func(fd uintptr) bool {
+		var b [1]byte
+		_, _, err := syscall.Recvfrom(int(fd), b[:], syscall.MSG_PEEK)
+		return err != syscall.EAGAIN
+	})
 }
 
 // A forward distinguishes the same peer on different devices and local

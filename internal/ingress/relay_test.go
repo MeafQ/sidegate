@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -89,6 +90,41 @@ func TestRelayRequestFirstLargeDownload(t *testing.T) {
 	if m.up.Load() != 7 || m.down.Load() != uint64(len(body)) {
 		t.Fatalf("meter counted %d up, %d down", m.up.Load(), m.down.Load())
 	}
+}
+
+func TestAQuietDownloadSleepsUntilItsNextByte(t *testing.T) {
+	const idle = 1200 * time.Millisecond
+	client, server, m, done := relayPair(t, idle)
+	sleeps := func() bool {
+		buf := make([]byte, 1<<20)
+		return bytes.Contains(buf[:runtime.Stack(buf, true)], []byte("ingress.awaitData("))
+	}
+	asleep := func() {
+		t.Helper()
+		for deadline := time.Now().Add(idle * 3 / 4); !sleeps(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("a quiet download goes on waking")
+			}
+		}
+	}
+	server.Write([]byte{0, 0})
+	asleep()
+	for range 40 { // Longer than the slices it wakes for while it relays.
+		time.Sleep(idle / 120)
+		if !sleeps() {
+			t.Fatal("a quiet download woke with nothing to read")
+		}
+	}
+	io.WriteString(server, "b")
+	mustRead(t, client, "b")
+	asleep()
+	if m.down.Load() != 1 {
+		t.Errorf("the meter counted %d bytes down", m.down.Load())
+	}
+	server.CloseWrite()
+	expectEOF(t, client)
+	client.Close()
+	waitClosed(t, done)
 }
 
 func TestRelaySlowProgressAndIdle(t *testing.T) {
