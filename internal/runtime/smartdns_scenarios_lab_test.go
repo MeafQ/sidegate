@@ -731,6 +731,39 @@ func TestSmartDNSEndToEndDataPathLive(t *testing.T) {
 	transferLab(t, server, c, "download")
 }
 
+// A client that is done sending still gets what its server is slow to answer, and hears of the server's own
+// close at once. The core passes neither close on, so both are its policy's doing.
+func TestSmartDNSHalfCloseLive(t *testing.T) {
+	l := newSmartLab(t, "")
+	payload, _ := l.wanExit(t)
+	target := smartTarget(t, "")
+	target.Selection, target.Rules = domain.Serving(testRef("srv")), nil
+	p := smartLabPlan(t, 1, target)
+	l.launchCore(t, p)
+	l.applyExit(t, p)
+	hearsClose := func(c, server net.Conn, stage string) {
+		t.Helper()
+		at := time.Now()
+		labCheck(t, server.Close())
+		if n, err := c.Read(make([]byte, 1)); n != 0 || err != io.EOF || time.Since(at) > 5*time.Second {
+			t.Fatalf("%s: the client heard of its server's close after %v: %d bytes, %v", stage, time.Since(at), n, err)
+		}
+		t.Logf("%s: the client heard of its server's close after %v", stage, time.Since(at).Round(time.Millisecond))
+	}
+
+	c, server := proxyStream(t, l.peer, payload, wan4)
+	hearsClose(c, server, "still sending")
+	c, server = proxyStream(t, l.peer, payload, wan4)
+	labCheck(t, c.(*net.TCPConn).CloseWrite())
+	time.Sleep(4 * time.Second)
+	sendLab(t, server, []byte("late"))
+	var reply [4]byte
+	if _, err := io.ReadFull(c, reply[:]); err != nil || string(reply[:]) != "late" {
+		t.Fatalf("done sending: an answer 4 s later came as %q, %v", reply, err)
+	}
+	hearsClose(c, server, "done sending")
+}
+
 // Lose just the readback that first contains the new user. All writes and
 // the actual GetInboundUsers still run against the pinned process.
 type holdSmartUser struct {

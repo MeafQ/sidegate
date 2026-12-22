@@ -43,6 +43,7 @@ func (lo *loopback) host() host {
 		udpIdle:   5 * time.Second,
 		closeWait: 2 * time.Second,
 		conns:     64,
+		waiting:   64,
 		udpPeers:  8,
 		udpFlows:  8,
 		udpTotal:  64,

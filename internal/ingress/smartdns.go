@@ -137,7 +137,7 @@ func (e *FlowEvents) openSmartDNS(slot domain.SlotID, a domain.Allocation, bridg
 	b := &bridgeBind{name: bridge.Name, addresses: slices.Clone(bridge.Addresses), link: link, tcp: tcp, udp: udp}
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	l := &Listener{slot: slot, events: e, in: in, h: h, bridges: map[string]*bridgeBind{bridge.Name: b},
-		open: map[io.Closer]*session{}, sem: opts.GlobalConnLimit}
+		open: map[io.Closer]*session{}, waiting: map[*session]wait{}, sem: opts.GlobalConnLimit}
 	s := &SmartDNSListener{Listener: l, bridgeBind: b, opts: opts, sessions: make(map[smartUDPKey]*smartUDPFlow), reply: reply}
 	if reply != nil {
 		l.spawn(s.receiveUDP)
@@ -179,7 +179,12 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 	if !smartTCPClients.take(key, maxTCPPerClient) {
 		return
 	}
-	defer smartTCPClients.release(key)
+	leave := session.leave
+	session.leave = sync.OnceFunc(func() {
+		smartTCPClients.release(key)
+		leave()
+	})
+	defer session.leave()
 	dst := client.LocalAddr().(*net.TCPAddr).AddrPort()
 	target := l.targetFor(p, session.peer, dst, "tcp")
 	defer target.release()

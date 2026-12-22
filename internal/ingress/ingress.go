@@ -35,6 +35,9 @@ var (
 	ErrInvalid = errors.New("ingress: invalid listener settings")
 )
 
+// TCPIdle is how long a TCP connection may move no byte either way.
+const TCPIdle = 10 * time.Minute
+
 type limits struct {
 	handshake time.Duration // Reading a request's head, from accept or from the previous request.
 	dial      time.Duration
@@ -42,6 +45,7 @@ type limits struct {
 	udpIdle   time.Duration // A UDP flow neither sent nor received.
 	closeWait time.Duration // How long Close waits for handlers to return.
 	conns     int           // Concurrent TCP connections, SOCKS UDP control connections included.
+	waiting   int           // More of them, whose clients are done sending.
 	udpPeers  int           // Concurrent UDP forward peers.
 	udpFlows  int           // Concurrent targets of one SOCKS UDP association.
 	udpTotal  int           // Concurrent UDP flows of the listener.
@@ -54,10 +58,11 @@ type limits struct {
 var defaultLimits = limits{
 	handshake: 15 * time.Second,
 	dial:      15 * time.Second,
-	tcpIdle:   10 * time.Minute,
+	tcpIdle:   TCPIdle,
 	udpIdle:   2 * time.Minute,
 	closeWait: 2 * time.Second,
 	conns:     512,
+	waiting:   512,
 	udpPeers:  512,
 	udpFlows:  128,
 	udpTotal:  1024,
@@ -88,11 +93,12 @@ type Listener struct {
 	udpFlows  atomic.Int64 // Live UDP flows, forward peers and SOCKS targets alike.
 	udpQueued atomic.Int64 // Bytes of datagrams queued for upstream.
 
-	mu     sync.Mutex
-	closed bool
-	open   map[io.Closer]*session
-	wg     sync.WaitGroup
-	once   sync.Once
+	mu      sync.Mutex
+	closed  bool
+	open    map[io.Closer]*session
+	waiting map[*session]wait
+	wg      sync.WaitGroup
+	once    sync.Once
 }
 
 // BridgeConfig is a bridge's live IPv4 snapshot. No addresses means unavailable.
@@ -197,7 +203,7 @@ func (e *FlowEvents) open(slot domain.SlotID, in domain.Ingress, bridges []Bridg
 		}
 		bridges = configs
 	}
-	l := &Listener{slot: slot, events: e, in: in, h: h, dial: dial, open: map[io.Closer]*session{}, sem: make(chan struct{}, h.lim.conns), bridges: map[string]*bridgeBind{}}
+	l := &Listener{slot: slot, events: e, in: in, h: h, dial: dial, open: map[io.Closer]*session{}, waiting: map[*session]wait{}, sem: make(chan struct{}, h.lim.conns), bridges: map[string]*bridgeBind{}}
 	if err := l.configure(password); err != nil {
 		return nil, nil, err
 	}
@@ -460,6 +466,7 @@ type session struct {
 	control io.Closer
 	ctx     context.Context
 	cancel  context.CancelFunc
+	leave   func() // Gives back the places a TCP client's connection takes, once.
 }
 
 func (b *bridgeBind) newSession(peer netip.Addr, control io.Closer) *session {
@@ -492,6 +499,7 @@ func (l *Listener) closeSessions(matches func(*session) bool) int {
 			continue
 		}
 		delete(l.open, c)
+		delete(l.waiting, s)
 		closing = append(closing, c)
 		if c == s.control {
 			s.cancel()
@@ -542,9 +550,47 @@ func (l *Listener) untrack(c io.Closer, readDone <-chan struct{}) {
 	l.mu.Lock()
 	if s := l.open[c]; s != nil && s.control == c {
 		s.cancel()
+		delete(l.waiting, s)
 	}
 	delete(l.open, c)
 	l.unlockFlow(c, true, readDone)
+}
+
+// wait is a connection whose client is done sending: since when, and what it had received by then.
+type wait struct {
+	since time.Time
+	m     *meter
+	down  uint64
+}
+
+func (w wait) quiet() bool { return w.m.down.Load() == w.down }
+
+// finished gives back the places of a connection whose client is done sending. Most such clients have
+// closed it, but the core tells the far side of neither, so it stays until that side closes it or the core
+// gives up on a quiet one. A limit of their own holds those that wait: past it the one that has waited
+// longest ends, first among those that received nothing since.
+func (l *Listener) finished(m *meter) {
+	l.mu.Lock()
+	s := l.open[m]
+	if s == nil {
+		l.mu.Unlock()
+		return
+	}
+	var over *session
+	if len(l.waiting) >= l.h.lim.waiting {
+		var last wait
+		for s, w := range l.waiting {
+			if over == nil || w.quiet() && !last.quiet() || w.quiet() == last.quiet() && w.since.Before(last.since) {
+				over, last = s, w
+			}
+		}
+	}
+	l.waiting[s] = wait{time.Now(), m, m.down.Load()}
+	l.mu.Unlock()
+	s.leave()
+	if over != nil {
+		l.closeSessions(func(s *session) bool { return s == over })
+	}
 }
 
 // Only the handler releases a meter. Close unblocks I/O but leaves final
@@ -643,17 +689,19 @@ func (l *Listener) acceptLoop(b *bridgeBind, serve func(net.Conn)) {
 			c.Close()
 			continue
 		}
-		if !l.track(c, b.newSession(peer, c)) {
-			<-l.sem
+		s := b.newSession(peer, c)
+		s.leave = sync.OnceFunc(func() { <-l.sem })
+		if !l.track(c, s) {
+			s.leave()
 			continue
 		}
 		if !l.spawn(func() {
-			defer func() { <-l.sem }()
+			defer s.leave()
 			defer l.release(c)
 			serve(c)
 		}) {
 			l.release(c)
-			<-l.sem
+			s.leave()
 		}
 	}
 }
@@ -691,7 +739,7 @@ func (l *Listener) dialVia(s *session, network, address string, dial Dial) (net.
 	if c == nil {
 		return nil, errors.New("ingress: dial returned no connection")
 	}
-	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String()}
+	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String(), finished: l.finished}
 	if !l.track(m, s) {
 		return nil, net.ErrClosed
 	}

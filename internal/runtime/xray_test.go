@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"sidegate/internal/domain"
+	"sidegate/internal/ingress"
 )
 
 // passOn is x as one pass reaches it, with a fresh view.
@@ -305,6 +306,19 @@ func TestDependencyHopsDialThroughEachOtherAndNeverMatchARootSelector(t *testing
 
 // TestRenderEveryProtocolPassesXray validates the renderer against the pinned
 // core when XRAY_BIN names it (the lab runs this inside the VM).
+func TestCoreOutwaitsTheRelays(t *testing.T) {
+	level := decode(t, must(render(labCorePlan(t), testSockets)))["policy"].(map[string]any)["levels"].(map[string]any)["0"].(map[string]any)
+	if idle := time.Duration(level["connIdle"].(float64)) * time.Second; idle <= ingress.TCPIdle {
+		t.Errorf("the core ends a connection after %v of quiet and a relay after %v", idle, ingress.TCPIdle)
+	}
+	if level["downlinkOnly"] != 30.0 {
+		t.Errorf("a server may stay quiet for %v s once its client finished, want 30", level["downlinkOnly"])
+	}
+	if held, ok := level["uplinkOnly"]; ok {
+		t.Errorf("a client waits %v s to hear that its server closed", held)
+	}
+}
+
 func TestRenderEveryProtocolPassesXray(t *testing.T) {
 	bin := os.Getenv("XRAY_BIN")
 	if bin == "" {

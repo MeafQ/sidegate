@@ -64,6 +64,7 @@ type meter struct {
 	clientIP, network, destination string
 	up, down                       atomic.Uint64
 	observe                        *uploadObserver // Owned solely by the Smart DNS upload loop.
+	finished                       func(*meter)    // Runs before a half-close of the upstream.
 }
 
 func (m *meter) Read(p []byte) (int, error) {
@@ -80,10 +81,14 @@ func (m *meter) Write(p []byte) (int, error) {
 
 // CloseWrite half-closes the upstream when its connection can; otherwise it fails as a missing CloseWrite would.
 func (m *meter) CloseWrite() error {
-	if cw, ok := m.Conn.(closeWriter); ok {
-		return cw.CloseWrite()
+	cw, ok := m.Conn.(closeWriter)
+	if !ok {
+		return errors.ErrUnsupported
 	}
-	return errors.ErrUnsupported
+	if m.finished != nil {
+		m.finished(m)
+	}
+	return cw.CloseWrite()
 }
 
 // snapshot runs under the listener lock. Without a reader or a sink even

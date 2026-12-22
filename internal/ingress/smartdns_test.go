@@ -324,6 +324,42 @@ func TestSmartDNSRealIPAdmission(t *testing.T) {
 	}
 }
 
+func TestSmartDNSFinishedClientGivesUpItsPlaces(t *testing.T) {
+	addr, accept := heldTCP(t)
+	core := newCore()
+	core.route("tcp", "svc.test:7000", addr)
+	budget := make(chan struct{}, 2)
+	l := smartListener(t, new(FlowEvents), "br20", SmartDNSOptions{Mark: 0x173, GlobalConnLimit: budget,
+		Dial: func(ctx context.Context, network string, _ domain.RuleID, _ string) (net.Conn, error) {
+			return core.dial(ctx, network, "svc.test:7000")
+		}})
+	if err := l.SetPolicy(SmartDNSPolicy{Prefixes: testBridge("br20").Prefixes, ProxyReady: true,
+		MatchIP: func(netip.Addr) (domain.RuleID, bool, bool) { return "", false, true }}); err != nil {
+		t.Fatal(err)
+	}
+	places := func(want int) {
+		t.Helper()
+		smartTCPClients.Lock()
+		client := smartTCPClients.count[smartClient{budget, localhost}]
+		smartTCPClients.Unlock()
+		if client != want || len(budget) != want {
+			t.Fatalf("the client holds %d places and the gateway %d, want %d", client, len(budget), want)
+		}
+	}
+	client := dialTCP(t, tcpAddr(l.Listener))
+	server := accept()
+	places(1)
+	client.(*net.TCPConn).CloseWrite()
+	expectEOF(t, server)
+	places(0)
+	io.WriteString(server, "late")
+	mustRead(t, client, "late")
+	server.Close()
+	expectEOF(t, client)
+	l.Close()
+	places(0)
+}
+
 func TestSmartDNSPerClientTCPBudget(t *testing.T) {
 	budget := make(chan struct{}, 2048)
 	key := smartClient{budget, localhost}

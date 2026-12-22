@@ -202,6 +202,83 @@ func TestFlowsHalfClose(t *testing.T) {
 	waitFlows(t, l)
 }
 
+// heldTCP hands the test every connection it accepts, and closes none itself.
+func heldTCP(t *testing.T) (string, func() net.Conn) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	return ln.Addr().String(), func() net.Conn {
+		t.Helper()
+		ln.(*net.TCPListener).SetDeadline(time.Now().Add(3 * time.Second))
+		c, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		c.SetDeadline(time.Now().Add(5 * time.Second))
+		return c
+	}
+}
+
+// The core reports neither side's close to the other, so what a client closed goes on behind it for a while.
+func TestAFinishedClientGivesUpItsPlace(t *testing.T) {
+	addr, accept := heldTCP(t)
+	core := newCore()
+	core.route("tcp", "svc.test:7000", addr)
+	h := newLoopback().host()
+	h.lim.conns, h.lim.waiting = 2, 2
+	l := openTest(t, h, forwardIngress("tcp"), "", core.dial)
+	connect := func() (net.Conn, net.Conn) {
+		t.Helper()
+		client := dialTCP(t, tcpAddr(l))
+		return client, accept()
+	}
+	finish := func(client, server net.Conn) {
+		t.Helper()
+		client.(*net.TCPConn).CloseWrite()
+		expectEOF(t, server)
+	}
+	answer := func(client, server net.Conn, text string) {
+		t.Helper()
+		io.WriteString(server, text)
+		mustRead(t, client, text)
+	}
+
+	fed, fedServer := connect()
+	quiet, quietServer := connect()
+	expectEOF(t, dialTCP(t, tcpAddr(l)))
+	finish(fed, fedServer)
+	finish(quiet, quietServer)
+	answer(fed, fedServer, "late")
+	third, thirdServer := connect()
+	fourth, fourthServer := connect()
+	expectEOF(t, dialTCP(t, tcpAddr(l)))
+
+	// A third to wait ends the quiet one, and not the one that began to wait before it.
+	finish(third, thirdServer)
+	expectEOF(t, quiet)
+	answer(fed, fedServer, "later")
+	answer(third, thirdServer, "late")
+	// Between two still fed, the one that has waited longer goes.
+	finish(fourth, fourthServer)
+	expectEOF(t, fed)
+	answer(third, thirdServer, "later")
+	answer(fourth, fourthServer, "late")
+
+	thirdServer.Close()
+	expectEOF(t, third)
+	l.CloseSessions()
+	expectEOF(t, fourth)
+	waitFlows(t, l)
+	l.Close()
+	if len(l.sem) != 0 || len(l.waiting) != 0 {
+		t.Fatalf("%d places held and %d waiting with no connection left", len(l.sem), len(l.waiting))
+	}
+}
+
 func TestFlowsUDP(t *testing.T) {
 	core := newCore()
 	core.route("udp", "svc.test:7000", echoUDP(t))
