@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -1428,12 +1427,13 @@ func parseRules(out []byte) ([]ipRule, error) {
 	return rules, nil
 }
 
+// lines is every line of b that says something, however long: a bufio.Scanner ends at one past its
+// buffer, and what follows would read as gone.
 func lines(b []byte) []string {
 	var out []string
-	s := bufio.NewScanner(bytes.NewReader(b))
-	for s.Scan() {
-		if l := strings.TrimSpace(s.Text()); l != "" && !strings.HasPrefix(l, "#") {
-			out = append(out, l)
+	for l := range bytes.Lines(b) {
+		if l = bytes.TrimSpace(l); len(l) > 0 && l[0] != '#' {
+			out = append(out, string(l))
 		}
 	}
 	return out
