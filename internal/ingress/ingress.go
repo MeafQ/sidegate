@@ -35,8 +35,9 @@ var (
 	ErrInvalid = errors.New("ingress: invalid listener settings")
 )
 
-// TCPIdle is how long a TCP connection may move no byte either way.
-const TCPIdle = 10 * time.Minute
+// TCPIdle is how long a TCP connection may move no byte either way, long enough for a quiet SSH session
+// or push channel. One whose client vanished ends sooner, on the keepalives Go turns on.
+const TCPIdle = 2 * time.Hour
 
 type limits struct {
 	handshake time.Duration // Reading a request's head, from accept or from the previous request.

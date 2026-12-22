@@ -309,6 +309,17 @@ func TestCoreOutwaitsTheRelays(t *testing.T) {
 	if idle := time.Duration(level["connIdle"].(float64)) * time.Second; idle <= ingress.TCPIdle {
 		t.Errorf("the core ends a connection after %v of quiet and a relay after %v", idle, ingress.TCPIdle)
 	}
+	// Nothing but keepalives tells the core that a VPN Client's device left before that.
+	tcp, udp := portInbound(coreSlot{}, "tcp"), portInbound(coreSlot{}, "udp")
+	const probes = 9 // net.ipv4.tcp_keepalive_probes.
+	alive := tcp["streamSettings"].(obj)["sockopt"].(obj)
+	quiet, every := alive["tcpKeepAliveIdle"].(int), alive["tcpKeepAliveInterval"].(int)
+	if gone := time.Duration(quiet+probes*every) * time.Second; quiet <= 0 || every <= 0 || gone > 10*time.Minute {
+		t.Errorf("the core holds a client that vanished for %v", gone)
+	}
+	if held, ok := udp["streamSettings"].(obj)["sockopt"].(obj)["tcpKeepAliveIdle"]; ok {
+		t.Errorf("the UDP inbound has TCP keepalives of %v s", held)
+	}
 	for _, finished := range []string{"uplinkOnly", "downlinkOnly"} {
 		if held, ok := level[finished]; ok {
 			t.Errorf("%s holds a connection for %v s, past every limit of the relays'", finished, held)

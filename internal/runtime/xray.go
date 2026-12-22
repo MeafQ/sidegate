@@ -827,10 +827,16 @@ func slotInbound(s coreSlot, m listenMode, network, sockets string) obj {
 // portInbound is a port slot's inbound for one network. Both carry the mark: accepted TCP sockets
 // inherit it, which is how a close finds them, and UDP replies are sent with it.
 func portInbound(s coreSlot, network string) obj {
+	sockopt := obj{"tproxy": "tproxy", "mark": s.Mark}
+	if network == "tcp" {
+		// The core asks nothing of a quiet client unless told to, and would hold one that left the LAN for
+		// all of connIdle. These let it go within 10 minutes, at the kernel's 9 probes.
+		sockopt["tcpKeepAliveIdle"], sockopt["tcpKeepAliveInterval"] = 300, 30
+	}
 	return obj{
 		"tag": inboundTag(s.ID, network), "listen": "127.0.0.1", "port": s.Port, "protocol": "tunnel",
 		"settings":       obj{"network": network, "followRedirect": true},
-		"streamSettings": obj{"sockopt": obj{"tproxy": "tproxy", "mark": s.Mark}},
+		"streamSettings": obj{"sockopt": sockopt},
 	}
 }
 
