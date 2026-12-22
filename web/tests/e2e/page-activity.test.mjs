@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
+import { slotView } from "./fake-daemon.mjs"
 import { daemon, ENGINES, nav, open, opened, requests, servePage, toast, until } from "./page-harness.mjs"
 
 servePage()
@@ -1460,6 +1461,24 @@ test("With UniFi OS alone, every row has nothing Close connections may close, an
     await choose(page, "client:192.168.1.14")
     await blocked(page, "UniFi OS traffic comes from the gateway")
     assert.equal(closes().length, 0)
+  } finally { await close() }
+})
+
+test("Close all leaves out a Network on Direct, which holds nothing to close, and says so where only Direct is left", async () => {
+  daemon.set({ slots: new Map([
+    ["eu", slotView("eu", 1, { name: "EU", exit: { kind: "group", group: "all-aurora" } })],
+    ["guests", slotView("guests", 1, { name: "Guests", exit: { kind: "direct" }, ingress: { kind: "smartDns", interfaces: ["br10"], allow: [] } })],
+  ]) })
+  const { page, close } = await open("traffic", { clock: true })
+  try {
+    await openAsk(page)
+    assert.equal(await desc(page), "Disconnects active traffic across 1 VPN Client.")
+    await confirm(page, "Close all").click()
+    await answered(page)
+    assert.deepEqual(closes().map((c) => c.id), ["eu"])
+    daemon.changeSlot("eu", null)
+    await until(async () => (await closeButton(page).getAttribute("aria-disabled")) === "true", "nothing left to close")
+    await blocked(page, "Direct traffic stays on UniFi — nothing to close")
   } finally { await close() }
 })
 

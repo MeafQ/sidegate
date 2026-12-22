@@ -47,8 +47,8 @@ export function closeTarget(pick: TrafficPick, slots: readonly SlotView[], tcpDe
   if (selected && directOnly(selected)) return { why: "traffic.close.directOnly" }
   if (!pick.client) {
     if (selected) return { kind: "slot", slot: selected }
-    const lan = slots.filter((s) => !isGateway(s))
-    return lan.length > 0 ? { kind: "all", slots: lan, spared: slots.find(isGateway) } : { why: "traffic.close.allBlocked" }
+    const closable = slots.filter((s) => !isGateway(s) && !directOnly(s))
+    return closable.length > 0 ? { kind: "all", slots: closable, spared: slots.find(isGateway) } : { why: slots.some(directOnly) ? "traffic.close.directOnly" : "traffic.close.allBlocked" }
   }
   if (!canCloseClient(pick.client.ip)) return { why: "traffic.close.ipv4Only" }
   const candidates = selected ? [selected] : slots
