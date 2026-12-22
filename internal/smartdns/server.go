@@ -79,11 +79,11 @@ type Endpoint struct {
 }
 
 type Server struct {
-	pool       *Pool
-	opts       ServerOptions
-	policies   sync.Map // Endpoint -> Policy
-	udpWorkers chan struct{}
-	tcpConns   chan struct{}
+	pool     *Pool
+	opts     ServerOptions
+	policies sync.Map // Endpoint -> Policy
+	queries  *places
+	conns    *places
 
 	mu        sync.Mutex
 	listeners map[*Listener]struct{}
@@ -107,9 +107,9 @@ func NewServer(pool *Pool, opts ServerOptions) *Server {
 	}
 	return &Server{
 		pool: pool, opts: opts,
-		udpWorkers: make(chan struct{}, opts.MaxConcurrent),
-		tcpConns:   make(chan struct{}, opts.MaxTCPConns),
-		listeners:  make(map[*Listener]struct{}),
+		queries:   newPlaces(opts.MaxConcurrent),
+		conns:     newPlaces(opts.MaxTCPConns),
+		listeners: make(map[*Listener]struct{}),
 	}
 }
 
@@ -141,7 +141,6 @@ func local(name, localDomain string) bool {
 
 func (s *Server) answer(ctx context.Context, at Endpoint, client netip.Addr, network string, wire []byte) []byte {
 	policy := s.Policy(at)
-	client = client.Unmap()
 	// Recheck persistent TCP clients after an allow-list edit.
 	if len(policy.Allow) != 0 && !slices.ContainsFunc(policy.Allow, func(p netip.Prefix) bool { return p.Contains(client) }) {
 		return nil
@@ -212,7 +211,7 @@ func (s *Server) synthesize(ctx context.Context, policy Policy, bridge string, c
 			if s.pool == nil {
 				return q.failure()
 			}
-			addr, err := s.pool.Allocate(name)
+			addr, err := s.pool.Allocate(name, Holder{bridge, client})
 			if err != nil {
 				return q.failure()
 			}

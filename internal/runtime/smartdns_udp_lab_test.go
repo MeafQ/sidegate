@@ -262,7 +262,7 @@ func TestSmartDNSUDPLive(t *testing.T) {
 	collide := func(name string, want bool) {
 		t.Helper()
 		elapsed.Add(int64(time.Hour))
-		_, err := pool.Allocate(name)
+		_, err := pool.Allocate(name, smartdns.Holder{Bridge: "br0", Client: netip.MustParseAddr(peer1)})
 		labCheck(t, err)
 		host, release, ok := pool.Pin(netip.MustParseAddr(fake))
 		if ok {

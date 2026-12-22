@@ -58,7 +58,11 @@ func (p *Pool) restore(line []byte, now time.Time) bool {
 		return false
 	}
 	i, name := uint32(offset), string(fields[2])
-	deadline := time.Unix(0, ns)
+	// The wall clock may have stepped back since, and nothing ends later than this.
+	deadline, latest := time.Unix(0, ns), now.Add(max(p.ttl, p.quarantine))
+	if deadline.After(latest) {
+		deadline = latest
+	}
 	s := slot{quarantineUntil: deadline}
 	if name != "" {
 		if !validName(name) {

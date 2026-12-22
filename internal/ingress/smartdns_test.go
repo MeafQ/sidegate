@@ -67,7 +67,7 @@ func TestSmartDNSAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	ip, err := pool.Allocate("media.example.net")
+	ip, err := pool.Allocate("media.example.net", smartdns.Holder{Bridge: "br0", Client: localhost})
 	if err != nil {
 		t.Fatal(err)
 	}

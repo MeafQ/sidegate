@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
+	"math/rand/v2"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -33,19 +35,57 @@ func loadPool(t *testing.T, path string, size int, opts PoolOptions) *Pool {
 	return p
 }
 
+// alone asks for each name on a bridge of its own, so that only the pool's size limits it.
+func alone(name string) Holder { return Holder{name, client4} }
+
 func allocate(t *testing.T, p *Pool, name string) netip.Addr {
 	t.Helper()
-	addr, err := p.Allocate(name)
+	addr, err := p.Allocate(name, alone(name))
 	if err != nil || !InPool(addr) {
 		t.Fatalf("allocate %s: %s, %v", name, addr, err)
 	}
+	checkLists(t, p)
 	return addr
 }
 
 func exhausted(t *testing.T, p *Pool, name string) {
 	t.Helper()
-	if addr, err := p.Allocate(name); !errors.Is(err, ErrPoolExhausted) || addr.IsValid() {
+	if addr, err := p.Allocate(name, alone(name)); !errors.Is(err, ErrPoolExhausted) || addr.IsValid() {
 		t.Fatalf("%s: got %v, %v, want pool exhausted", name, addr, err)
+	}
+	checkLists(t, p)
+}
+
+// checkLists walks every list: a slot is in the one its mapping and its flows call for, the links agree both
+// ways, and each holder counts for what it holds.
+func checkLists(t *testing.T, p *Pool) {
+	t.Helper()
+	seen, held := 0, shares{}
+	for id, l := range p.lists {
+		last, n := int32(none), 0
+		for i := l.first; i != none; i = p.slots[i].next {
+			s := &p.slots[i]
+			used := listID(id) == busy
+			mapped := used || listID(id) == idle || listID(id) == spent
+			if s.list != listID(id) || s.prev != last || (s.fqdn != "") != mapped || (s.activeFlows > 0) != used || s.holder != nobody && !used && listID(id) != idle {
+				t.Fatalf("slot %d in list %d after %d: %+v", i, id, last, *s)
+			}
+			if at, ok := p.byDomain[s.fqdn]; ok != mapped || mapped && at != uint32(i) {
+				t.Fatalf("%q is at %d, %v, and slot %d has it", s.fqdn, at, ok, i)
+			}
+			if s.holder != nobody {
+				held.add(s.holder.Value(), 1)
+			}
+			last = i
+			n++
+		}
+		if l.last != last || l.len != n {
+			t.Fatalf("list %d ends at %d with %d slots, and has %d, %d", id, last, n, l.last, l.len)
+		}
+		seen += n
+	}
+	if seen != len(p.slots) || !maps.Equal(held, p.held) {
+		t.Fatalf("%d of %d slots are in lists, holding %v, counted %v", seen, len(p.slots), held, p.held)
 	}
 }
 
@@ -58,6 +98,7 @@ func checkPin(t *testing.T, p *Pool, addr netip.Addr, want string) {
 	if ok {
 		release()
 	}
+	checkLists(t, p)
 }
 
 // Drop the descriptor with no Compact or orderly Close, as on SIGKILL.
@@ -135,7 +176,7 @@ func TestPoolColdBootAndJournal(t *testing.T) {
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Allocate("closed.test"); !errors.Is(err, os.ErrClosed) {
+	if _, err := p.Allocate("closed.test", alone("closed.test")); !errors.Is(err, os.ErrClosed) {
 		t.Errorf("allocation on closed pool: %v", err)
 	}
 	if err := p.Compact(); !errors.Is(err, os.ErrClosed) {
@@ -207,7 +248,7 @@ func TestFailedRenewalNeedsGraceCoveringTTL(t *testing.T) {
 		if err := p.wal.Close(); err != nil {
 			t.Fatal(err)
 		}
-		got, err := p.Allocate("cached.test")
+		got, err := p.Allocate("cached.test", alone("cached.test"))
 		p.wal = nil
 		if grace < DefaultTTL {
 			if !errors.Is(err, os.ErrClosed) || got.IsValid() {
@@ -255,6 +296,21 @@ func TestPinAndIdleGrace(t *testing.T) {
 	now = now.Add(DefaultQuarantine)
 	allocate(t, p, "next.test")
 	checkPin(t, p, a, "next.test")
+}
+
+func TestPastItsGraceANameKeepsItsAddressWhileThereIsRoom(t *testing.T) {
+	now := time.Unix(100, 0)
+	p := testPool(t, 64, PoolOptions{Now: func() time.Time { return now }})
+	allocate(t, p, "renewed.test")
+	a := allocate(t, p, "idle.test")
+	now = now.Add(DefaultGrace)
+	allocate(t, p, "renewed.test")
+	now = now.Add(DefaultTTL)
+	allocate(t, p, "new.test")
+	if p.held[alone("idle.test")] != 0 || p.held[alone("renewed.test")] != 1 {
+		t.Errorf("counted %v", p.held)
+	}
+	checkPin(t, p, a, "idle.test")
 }
 
 func TestCollisionScansPastQuarantine(t *testing.T) {
@@ -374,14 +430,14 @@ func TestAutoCompact(t *testing.T) {
 func TestPoolRejectsInvalidAndUnjournaledNames(t *testing.T) {
 	p := testPool(t, 1, PoolOptions{})
 	for _, name := range []string{"", ".", "a..test", "a\tb.test", "x\n.test", strings.Repeat("a", 64) + ".test"} {
-		if _, err := p.Allocate(name); err == nil {
+		if _, err := p.Allocate(name, alone(name)); err == nil {
 			t.Errorf("allocated %q", name)
 		}
 	}
 	if err := p.wal.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := p.Allocate("no-write.test"); err == nil || a.IsValid() {
+	if a, err := p.Allocate("no-write.test", alone("no-write.test")); err == nil || a.IsValid() {
 		t.Fatalf("published on WAL error: %v %v", a, err)
 	}
 	checkPin(t, p, poolAddr(0), "")
@@ -397,7 +453,7 @@ func TestConcurrentPinsAndAllocation(t *testing.T) {
 			name := fmt.Sprintf("n%d.test", i)
 			for range 30 {
 				seconds.Add(3600)
-				a, err := p.Allocate(name)
+				a, err := p.Allocate(name, alone(name))
 				if errors.Is(err, ErrPoolExhausted) {
 					continue
 				}
@@ -429,4 +485,236 @@ func TestConcurrentPinsAndAllocation(t *testing.T) {
 		}
 	})
 	wg.Wait()
+	checkLists(t, p)
+}
+
+// A long random life against what clients rely on: an address answers for one name while a flow uses it,
+// through its last lease and grace, and for nobody through the quarantine after that. A name asked for
+// again in that time keeps its address, over a crash too.
+func TestAnAddressMeansOneNameUntilItsQuarantineEnds(t *testing.T) {
+	type promise struct {
+		name string
+		used time.Time // The end of the last lease or flow.
+	}
+	for seed := range uint64(6) {
+		t.Run(fmt.Sprint(seed), func(t *testing.T) {
+			t.Parallel()
+			random := rand.New(rand.NewPCG(seed, 1))
+			now := time.Unix(1_000_000, 0)
+			opts := PoolOptions{Now: func() time.Time { return now }}
+			p := testPool(t, 24, opts)
+			promises := map[netip.Addr]promise{}
+			flows := map[netip.Addr][]func(){}
+			asked, refused, moved := 0, 0, 0
+			for range 1500 {
+				switch random.IntN(10) {
+				case 0, 1, 2, 3, 4:
+					name := fmt.Sprintf("n%d.test", random.IntN(60))
+					from := Holder{fmt.Sprintf("br%d", random.IntN(3)), netip.AddrFrom4([4]byte{10, 0, 0, byte(random.IntN(4))})}
+					asked++
+					addr, err := p.Allocate(name, from)
+					for at, was := range promises {
+						if was.name == name && at != addr && (len(flows[at]) > 0 || now.Before(was.used.Add(DefaultGrace))) {
+							t.Fatalf("%s moved from %s to %v, %v", name, at, addr, err)
+						}
+					}
+					if errors.Is(err, ErrPoolExhausted) {
+						refused++
+						break
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if was, ok := promises[addr]; ok && was.name != name {
+						moved++
+						if len(flows[addr]) > 0 || now.Before(was.used.Add(DefaultGrace+DefaultQuarantine)) {
+							t.Fatalf("%s went from %s to %s", addr, was.name, name)
+						}
+					}
+					promises[addr] = promise{name, now.Add(DefaultTTL)}
+				case 5, 6:
+					addr := poolAddr(random.Uint32N(24))
+					name, release, ok := p.Pin(addr)
+					was, promised := promises[addr]
+					if ok && name != was.name || !ok && promised && (len(flows[addr]) > 0 || now.Before(was.used.Add(DefaultGrace))) {
+						t.Fatalf("%s is %q, %v, want %q", addr, name, ok, was.name)
+					}
+					if ok {
+						flows[addr] = append(flows[addr], release)
+					}
+				case 7:
+					for addr, held := range flows {
+						held[0]()
+						if flows[addr] = held[1:]; len(flows[addr]) == 0 {
+							delete(flows, addr)
+						}
+						if was := promises[addr]; now.After(was.used) {
+							promises[addr] = promise{was.name, now}
+						}
+					}
+				case 8:
+					now = now.Add(time.Duration(random.Int64N(int64(5 * time.Minute))))
+				case 9:
+					if random.IntN(20) > 0 {
+						break
+					}
+					crash(t, p)
+					p = loadPool(t, p.path, 24, opts)
+					clear(flows)
+				}
+				checkLists(t, p)
+			}
+			if refused == 0 || moved < 20 {
+				t.Errorf("of %d names asked for, %d were refused and %d took another's address, so this proves little", asked, refused, moved)
+			}
+		})
+	}
+}
+
+// flood has each client on a bridge ask for new names, one each in turn, until all of them are refused.
+func flood(t *testing.T, p *Pool, bridge string, clients int) (held int) {
+	t.Helper()
+	for going := true; going; {
+		going = false
+		for c := range clients {
+			from := Holder{bridge, netip.AddrFrom4([4]byte{10, 66, byte(c >> 8), byte(c)})}
+			addr, err := p.Allocate(fmt.Sprintf("n%d.%s.flood.test", p.records, bridge), from)
+			if err == nil && InPool(addr) {
+				held++
+				going = true
+			} else if !errors.Is(err, ErrPoolExhausted) {
+				t.Fatal(err)
+			}
+		}
+	}
+	checkLists(t, p)
+	return held
+}
+
+func TestAFloodLeavesAddressesForOthers(t *testing.T) {
+	const size = 360
+	for _, tt := range []struct{ clients, held, same, other int }{
+		{1, size / 3, size / 9, size / 6},
+		{8, size / 2, 1, size / 6},
+		{200, size / 2, 0, size / 6},
+	} {
+		t.Run(fmt.Sprint(tt.clients), func(t *testing.T) {
+			t.Parallel()
+			now := time.Unix(100, 0)
+			p := testPool(t, size, PoolOptions{Now: func() time.Time { return now }})
+			if held := flood(t, p, "br0", tt.clients); held > tt.held {
+				t.Errorf("the flood holds %d of %d addresses, want at most %d", held, size, tt.held)
+			}
+			for _, next := range []struct {
+				bridge string
+				want   int
+			}{{"br0", tt.same}, {"br1", tt.other}} {
+				n, from := 0, Holder{next.bridge, client4}
+				for ; ; n++ {
+					if _, err := p.Allocate(fmt.Sprintf("n%d.%s.next.test", n, next.bridge), from); err != nil {
+						break
+					}
+				}
+				if n < next.want {
+					t.Errorf("another client gets %d addresses on %s, want %d", n, next.bridge, next.want)
+				}
+			}
+		})
+	}
+}
+
+// What a flood took is free for the taking once nobody used it through its grace: the client that flooded
+// gets a new name whenever it asks, and none costs more for all that is left behind.
+func TestAnIdlePoolServesNewNames(t *testing.T) {
+	t.Parallel()
+	const size = 200
+	now := time.Unix(100, 0)
+	p := testPool(t, size, PoolOptions{Now: func() time.Time { return now }})
+	for i := range 4 {
+		flood(t, p, fmt.Sprintf("br%d", i), 5)
+	}
+	from := Holder{"br0", netip.AddrFrom4([4]byte{10, 66, 0, 0})}
+	if _, err := p.Allocate("late.test", from); !errors.Is(err, ErrPoolExhausted) {
+		t.Fatalf("the flood left its client room, so this proves nothing: %v", err)
+	}
+	now = now.Add(time.Hour)
+	most := 0
+	for i := range size {
+		now = now.Add(time.Minute)
+		before := p.records
+		_, err := p.Allocate(fmt.Sprintf("n%d.late.test", i), from)
+		if err != nil {
+			t.Fatalf("name %d: %v, with %d free", i, err, p.lists[free].len)
+		}
+		most = max(most, p.records-before)
+	}
+	if most > 3 {
+		t.Errorf("one new name wrote %d records", most)
+	}
+	checkLists(t, p)
+}
+
+// What the journal restores counts against nobody until somebody asks for it again, and goes as the pool
+// needs it like any other, also where the clock was a day ahead when it was written.
+func TestRestoredNamesCountAgainstWhoAsksAgain(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(100_000, 0)
+	opts := PoolOptions{Now: func() time.Time { return now }}
+	p := testPool(t, 100, opts)
+	flood(t, p, "br0", 3)
+	kept := p.slots[p.lists[idle].first].fqdn
+	was := p.byDomain[kept]
+	crash(t, p)
+	now = now.Add(-24 * time.Hour)
+	p = loadPool(t, p.path, 100, opts)
+	checkLists(t, p)
+	if len(p.held) != 0 || len(p.byDomain) == 0 {
+		t.Fatalf("%d names restored count against %v", len(p.byDomain), p.held)
+	}
+	from := Holder{"br5", netip.MustParseAddr("10.0.0.7")}
+	if addr, err := p.Allocate(kept, from); err != nil || addr != poolAddr(was) || p.held[from] != 1 {
+		t.Fatalf("%s: %v, %v, held %v", kept, addr, err, p.held)
+	}
+	checkLists(t, p)
+	now = now.Add(time.Hour)
+	for i := range 120 {
+		now = now.Add(time.Minute)
+		if _, err := p.Allocate(fmt.Sprintf("n%d.new.test", i), from); err != nil {
+			t.Fatalf("name %d: %v", i, err)
+		}
+	}
+	if _, ok := p.byDomain[kept]; ok {
+		t.Error("a name nobody asked for in two hours still has its address")
+	}
+}
+
+func BenchmarkNewNames(b *testing.B) {
+	for _, full := range []bool{false, true} {
+		b.Run(fmt.Sprintf("full=%v", full), func(b *testing.B) {
+			now, path := time.Unix(100, 0), filepath.Join(b.TempDir(), "fakeip.wal")
+			if full {
+				var journal []byte
+				for i := range uint32(poolSize * 3 / 4) {
+					journal = append(journal, record(i, slot{fqdn: fmt.Sprintf("n%d.old.test", i), expiresAt: now})...)
+				}
+				if err := os.WriteFile(path, journal, 0600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			p, err := OpenPool(path, PoolOptions{Now: func() time.Time { return now }})
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer p.Close()
+			now = now.Add(time.Hour)
+			i := 0
+			for b.Loop() {
+				now = now.Add(time.Second)
+				if _, err := p.Allocate(fmt.Sprintf("n%d.new.test", i), alone("new.test")); err != nil {
+					b.Fatal(err)
+				}
+				i++
+			}
+		})
+	}
 }

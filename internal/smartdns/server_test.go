@@ -103,6 +103,9 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 		t.Fatalf("no journal before reply: %v", err)
 	}
 	checkPin(t, p, addr, "www.proxy.test")
+	if p.held[Holder{"br10", client4}] != 1 {
+		t.Errorf("the pool counts %v", p.held)
+	}
 	s.SetPolicy(Endpoint{"br50", 0}, policy)
 	next := synthetic(t, s, "br50", client6, "WWW.proxy.test", dns.TypeA)
 	if next.Answers[0].Body.(*dns.AResource).A != addr.As4() {
@@ -115,7 +118,7 @@ func TestSyntheticPolicyAndEvents(t *testing.T) {
 }
 
 func TestPlainQueryAndJournalError(t *testing.T) {
-	p := testPool(t, 2, PoolOptions{})
+	p := testPool(t, 8, PoolOptions{})
 	s := NewServer(p, ServerOptions{})
 	defer s.Close()
 	if s.opts.Upstream != "127.0.0.1:53" {

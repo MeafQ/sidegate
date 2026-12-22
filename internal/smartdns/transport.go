@@ -185,15 +185,14 @@ func (l *Listener) receive(c udpSocket) {
 		if !ok {
 			continue
 		}
-		select {
-		case l.server.udpWorkers <- struct{}{}:
-		default:
+		from := Holder{l.bridge, addr.Addr().Unmap()}
+		if !l.server.queries.take(from) {
 			continue
 		}
 		wire := bytes.Clone(buf[:n])
 		l.wg.Go(func() {
-			defer func() { <-l.server.udpWorkers }()
-			reply := l.server.answer(l.ctx, Endpoint{l.bridge, l.port}, addr.Addr(), "udp", wire)
+			defer l.server.queries.give(from)
+			reply := l.server.answer(l.ctx, Endpoint{l.bridge, l.port}, from.Client, "udp", wire)
 			if reply != nil {
 				c.WriteMsgUDPAddrPort(reply, info, addr)
 			}
@@ -212,25 +211,23 @@ func (l *Listener) accept(tcp net.Listener) {
 			return
 		}
 		delay = 0
-		select {
-		case l.server.tcpConns <- struct{}{}:
-		default:
+		from := Holder{l.bridge, c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()}
+		if !l.server.conns.take(from) {
 			c.Close()
 			continue
 		}
 		l.wg.Go(func() {
-			defer func() { <-l.server.tcpConns }()
+			defer l.server.conns.give(from)
 			defer c.Close()
 			stop := context.AfterFunc(l.ctx, func() { c.Close() })
 			defer stop()
-			client := c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr()
 			for {
 				c.SetReadDeadline(time.Now().Add(l.server.opts.Timeout))
 				wire, err := readFrame(c)
 				if err != nil {
 					return
 				}
-				reply := l.server.answer(l.ctx, Endpoint{l.bridge, l.port}, client, "tcp", wire)
+				reply := l.server.answer(l.ctx, Endpoint{l.bridge, l.port}, from.Client, "tcp", wire)
 				c.SetWriteDeadline(time.Now().Add(l.server.opts.Timeout))
 				if reply == nil || writeFrame(c, reply) != nil {
 					return

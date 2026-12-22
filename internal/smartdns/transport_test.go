@@ -365,6 +365,95 @@ func TestIdleTCPDoesNotStarveUDP(t *testing.T) {
 	checkNegative(t, unpack(t, roundTrip(t, udp, wire)), dns.RCodeNameError)
 }
 
+// A client with more queries waiting on the upstream and more idle connections than the server takes leaves
+// another client its answers, the server's own and the upstream's.
+func TestAFloodLeavesOthersTheirAnswers(t *testing.T) {
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skipf("IPv6 unavailable: %v", err)
+	}
+	ln.Close()
+	const most, share = 12, 4 // One client gets a third.
+	waits, served := pack(t, request("waits.example", dns.TypeA)), pack(t, request("served.example", dns.TypeA))
+	up, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	waiting := make(chan struct{}, 100)
+	go func() {
+		buf := make([]byte, maxWire)
+		for {
+			n, peer, err := up.ReadFromUDP(buf)
+			switch {
+			case err != nil:
+				return
+			case bytes.Equal(buf[:n], waits):
+				waiting <- struct{}{}
+			default:
+				buf[2] |= 0x80 // A response.
+				up.WriteToUDP(buf[:n], peer)
+			}
+		}
+	}()
+	bridge := loopbackInterface(t)
+	s := NewServer(nil, ServerOptions{Upstream: up.LocalAddr().String(), Timeout: time.Minute, MaxConcurrent: most, MaxTCPConns: most})
+	defer s.Close()
+	l, err := s.Listen(bridge, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flooder, other := fmt.Sprintf("127.0.0.1:%d", l.Port()), fmt.Sprintf("[::1]:%d", l.Port())
+
+	udp := connect(t, "udp", flooder)
+	for range 5 * most {
+		if _, err := udp.Write(waits); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taken := 0
+	for quiet := time.After(5 * time.Second); taken <= most; taken++ {
+		select {
+		case <-waiting:
+			if taken+1 == share {
+				quiet = time.After(200 * time.Millisecond)
+			}
+			continue
+		case <-quiet:
+		}
+		break
+	}
+	if taken != share {
+		t.Errorf("one client has %d queries waiting of the %d the server takes, want %d", taken, most, share)
+	}
+	open := 0
+	for range 5 * most {
+		c := connect(t, "tcp", flooder)
+		c.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+		var b [1]byte
+		if _, err := c.Read(b[:]); errors.Is(err, os.ErrDeadlineExceeded) {
+			open++
+		}
+	}
+	if open != share {
+		t.Errorf("one client has %d connections open of the %d the server takes, want %d", open, most, share)
+	}
+
+	for _, network := range []string{"udp", "tcp"} {
+		c := connect(t, network, other)
+		checkNegative(t, unpack(t, roundTrip(t, c, pack(t, request("use-application-dns.net", dns.TypeA)))), dns.RCodeNameError)
+	}
+	if got := unpack(t, roundTrip(t, connect(t, "udp", other), served)); !got.Response || got.RCode != dns.RCodeSuccess {
+		t.Errorf("the upstream's answer to another client: %+v", got)
+	}
+	s.Close()
+	for what, p := range map[string]*places{"queries": s.queries, "connections": s.conns} {
+		if p.free != most || len(p.held) != 0 {
+			t.Errorf("with everything closed %d %s are free, and %v are held", p.free, what, p.held)
+		}
+	}
+}
+
 func TestUpstreamTimeoutAndShutdown(t *testing.T) {
 	bridge := loopbackInterface(t)
 	wire := pack(t, request("silent.example", dns.TypeA))

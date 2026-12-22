@@ -1064,7 +1064,7 @@ func verifyLabWAL(t *testing.T, path string, ip netip.Addr) {
 	// (FNV-1a modulo 130815). Advance the pool clock, never the VM clock.
 	allocate := func(name string) netip.Addr {
 		t.Helper()
-		addr, err := pool.Allocate(name)
+		addr, err := pool.Allocate(name, smartdns.Holder{Bridge: "br0", Client: ip})
 		labCheck(t, err)
 		return addr
 	}
