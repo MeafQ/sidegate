@@ -25,6 +25,7 @@ LOGIN="Cookie: UNIFI_TOKEN=lab-login"
 URL=http://127.0.0.1:8080
 CORE=${CORE_UNIT%.service}
 DAEMON=$DAEMON_BIN
+GUARD=sidegate-wan-guard
 COMMAND=/usr/local/bin/sidegate
 UUID=6f1c1e52-0d3c-4b8e-9a51-2c1f7c0a5e11
 STATE=/var/lib/unifi-lab
@@ -39,6 +40,7 @@ BAD_EXIT=$WORK/bad-exit/$DAEMON_BIN
 BAD_HANG=$WORK/bad-hang/$DAEMON_BIN
 OUTCOME=$WORK/outcome.json
 JOURNAL=$DATA/rollback
+FIRST_TRAFFIC=/run/sglc-first-traffic
 JOB=sidegate-update
 LAUNCHER=sglc-launcher
 JOBS=$WORK/job
@@ -72,6 +74,8 @@ wait_for() {
 }
 page_up() { [ "$(page_status)" = 200 ]; }
 slot_ready() { [ "$(state_field '.slots[]? | select(.id == "eu") | .runtime.phase')" = ready ]; }
+reaches() { ip netns exec "$1" curl -s -m 5 -o /dev/null -w '%{http_code}' http://203.0.113.80/ip; }
+lan_online() { [ "$(reaches lan)" = 200 ]; }
 through_slot() { case "$(ip netns exec lan curl -s -m 3 "http://$TARGET/ip")" in 198.51.100.*) return 0;; esac; return 1; }
 
 firewall() {
@@ -155,7 +159,24 @@ step_net() {
   mkdir -p "$CONF/feeds"
   find "$CONF/feeds" -maxdepth 1 -type f -delete
   { feed_line srvA 198.51.100.10 "DE good-A"; feed_line srvB 198.51.100.20 "DE good-B"; } >"$CONF/feeds/good"
+  # The guests have a LAN of their own, whose Network the suite sets to Block.
+  remove_guests
+  ip link add br30 type bridge
+  ip addr add 192.168.30.1/24 dev br30
+  ip link set br30 up
+  ip netns add guest
+  ip link add guest-br type veth peer name eth0 netns guest
+  ip link set guest-br master br30 up
+  ip -n guest link set lo up
+  ip -n guest addr add 192.168.30.10/24 dev eth0
+  ip -n guest link set eth0 up
+  ip -n guest route add default via 192.168.30.1
+  # At a boot this is before the daemon starts.
+  wait_for "the LAN is online" 10 lan_online
+  echo "daemon $(systemctl show -p ActiveState --value $DAEMON), LAN $(reaches lan), guests $(reaches guest)" >"$FIRST_TRAFFIC"
 }
+
+remove_guests() { ip netns del guest 2>/dev/null; ip link del br30 2>/dev/null; }
 
 # Runs at boot and proves the order from outside: it reads the links first, then the core.
 step_watch() {
@@ -191,9 +212,10 @@ step_prepare() {
     return
   fi
   systemctl stop lab-control lab-nginx lab-echo $CORE $DAEMON $LAUNCHER $JOB 2>/dev/null
-  # A run killed after install leaves the daemon enabled, and its link would sit in the pre-install snapshot.
+  # A run killed after install leaves the daemon enabled, its link in the pre-install snapshot, and the
+  # guests held off the internet.
   "$ONE" uninstall --purge --yes >/dev/null 2>&1
-  rm -f /etc/systemd/system/$CORE.service /etc/systemd/system/$DAEMON.service /etc/systemd/system/multi-user.target.wants/$DAEMON.service /etc/systemd/system/$LAUNCHER.service
+  rm -f /etc/systemd/system/$CORE.service /etc/systemd/system/$GUARD.service /etc/systemd/system/$DAEMON.service /etc/systemd/system/multi-user.target.wants/$DAEMON.service /etc/systemd/system/$LAUNCHER.service
   rm -rf "$RUN_DIR" "$(dirname "$SOCKET")"
   systemctl daemon-reload
   systemctl reset-failed 2>/dev/null
@@ -286,7 +308,7 @@ UNIT
   expect "the stand-in login guards UniFi's own app" "$(status_of "$URL/proxy/labnet/")" 401
   expect "and lets a login through" "$(status_of -H "$LOGIN" "$URL/proxy/labnet/")" 200
   expect "the page before install" "$(page_status)" 404
-  ip netns exec lan curl -s -m 5 http://203.0.113.80/ip >/dev/null && pass "the LAN reaches the internet directly" || fail "no direct path"
+  expect "the LAN and the guests reach the internet directly" "$(reaches lan) $(reaches guest)" "200 200"
 }
 
 # The daemon's line for the update job.
@@ -1168,6 +1190,8 @@ step_configure() {
   expect "a group through the hook" "$(mutate PUT groups/lab-eu lab-group-1 'If-None-Match: *' '{"name":"EU","members":{"sources":{"not":false,"values":[]},"countries":{"not":false,"values":["DE"]},"protocols":{"not":false,"values":[]},"include":"","exclude":"","box":null},"ticked":[]}')" 200
   expect "a slot through the hook" "$(mutate PUT slots/eu lab-slot-1 'If-None-Match: *' '{"name":"EU","ingress":{"kind":"vpnClient"},"exit":{"kind":"group","group":"lab-eu"}}')" 200
   wait_for "the slot opens" 90 slot_ready
+  expect "the guests' Network through the hook" "$(mutate PUT slots/guests lab-slot-2 'If-None-Match: *' '{"name":"Guests","ingress":{"kind":"smartDns","interfaces":["br30"],"allow":[]},"exit":{"kind":"block"}}')" 200
+  wait_for "the guests are held off the internet, and the next boot will be told" 40 guests_held
   local forged; forged=$(sudo -u www-data curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "$AUTH_HEADER: 200" -H 'Idempotency-Key: forged' -H "$CSRF_HEADER: $(curl -s -H "$LOGIN" "$URL${BASE_PATH}api/session" | jq -r .csrf)" --unix-socket "$SOCKET" http://x${BASE_PATH}api/sources/good)
   expect "the reviewer's forged delete" "$forged" 401
   expect "the source is still there" "$(state | jq -r '[.sources[] | select(.id == "good")] | length')" 1
@@ -1215,9 +1239,15 @@ step_lose_command() {
   fi
 }
 
+guests_held() { [ "$(reaches guest)" = 000 ] && [ -s "$DATA/wan-guard" ] && [ -s "$DATA/wan-guard6" ]; }
+
 daemon_active() { [ "$(active $DAEMON)" = active ]; }
 
 step_booted() {
+  expect "the first traffic of the boot" "$(cat "$FIRST_TRAFFIC")" "daemon inactive, LAN 200, guests 000"
+  local guard network
+  guard=$(systemctl show -p InactiveEnterTimestampMonotonic --value $GUARD); network=$(systemctl show -p ActiveEnterTimestampMonotonic --value network-pre.target)
+  [ "$guard" -gt 0 ] && [ "$network" -ge "$guard" ] && pass "the WAN guard was up $((guard / 1000)) ms after boot, before the network's $((network / 1000)) ms" || fail "the guard's unit ended at $guard us, and network-pre.target came at $network us"
   wait_for "the daemon came back with no command" 60 daemon_active
   expect "the recovery command is the current release" "$("$DATA/current/sidegate" version)" one
   expect "the daemon restored the command at boot" "$(readlink "$COMMAND")" "$DATA/current/$DAEMON_BIN"
@@ -1248,7 +1278,7 @@ step_broken() {
   local daemon_state; daemon_state=$(active $DAEMON)
   [ "$daemon_state" != active ] && pass "the daemon isn't running: $daemon_state, and systemd retries it" || fail "the broken daemon is active"
   expect "the last start's result" "$(systemctl show -p Result --value $DAEMON)" exit-code
-  expect "the LAN still reaches the internet directly" "$(ip netns exec lan curl -s -m 5 -o /dev/null -w '%{http_code}' http://203.0.113.80/ip)" 200
+  expect "the LAN still reaches the internet directly, and the guests don't" "$(reaches lan) $(reaches guest)" "200 000"
   expect "UniFi's own app through nginx" "$(status_of -H "$LOGIN" "$URL/proxy/labnet/")" 200
   expect "our page, with no daemon behind it" "$(page_status)" 502
   expect "pxa links" "$(ls /sys/class/net | grep -c '^pxa')" 0
@@ -1692,9 +1722,10 @@ step_teardown() {
   [ -f "$WORK/nginx.conf.orig" ] && cp "$WORK/nginx.conf.orig" /etc/nginx/nginx.conf
   systemctl daemon-reload
   remove_stand_ins
+  remove_guests
   [ ! -e /data ] && pass "the lab's /data is gone" || fail "/data has something the lab didn't make: $(ls -A /data)"
   rm -rf -- "$WORK" "$RELEASE_DIR"
-  rm -f /run/sglc-watch.log "$LOGIN_SOCKET"
+  rm -f /run/sglc-watch.log "$FIRST_TRAFFIC" "$LOGIN_SOCKET"
 }
 
 declare -F "step_$STEP" >/dev/null || { echo "unknown step: $STEP" >&2; exit 2; }

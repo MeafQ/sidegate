@@ -16,8 +16,6 @@ import (
 
 	"sidegate/internal/daemon"
 	"sidegate/internal/lifecycle"
-
-	gateway "sidegate/internal/runtime"
 )
 
 func (r *installRig) holdLock() *os.File {
@@ -643,7 +641,7 @@ func TestASwitchALeftoverBlocksIsRolledBack(t *testing.T) {
 	r.mustRun(r.request(Install, r.release("one")))
 	one := lifecycle.CurrentRelease(r.data)
 	units := map[string]string{}
-	for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
+	for _, name := range unitNames {
 		raw, _ := os.ReadFile(filepath.Join(r.units, name))
 		units[name] = string(raw)
 	}

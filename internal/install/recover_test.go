@@ -415,8 +415,71 @@ func TestRecoverPutsTheCoreBackWithinTheBoot(t *testing.T) {
 	}
 }
 
+// A release from before the WAN guard could never lift the one its candidate raised, so whatever puts that
+// release back does, between the two daemons. One that knows it takes it over. A guard that can't be lifted
+// is said, and costs the put-back nothing.
+func TestAReleaseFromBeforeTheWANGuardComesBackWithoutIt(t *testing.T) {
+	const lifted = "the WAN guard is lifted"
+	for _, how := range []string{"a rollback", "a recovery", "a second start before the old release answered"} {
+		for _, c := range []struct {
+			name  string
+			knows bool
+			stays error
+		}{{"", false, nil}, {" that can't lift it", false, errors.New("no such tool")}, {" to a release that knows it", true, nil}} {
+			t.Run(how+c.name, func(t *testing.T) {
+				r := newInstallRig(t)
+				r.guardStays = c.stays
+				r.mustRun(r.request(Install, r.release("one")))
+				one := lifecycle.CurrentRelease(r.data)
+				unit := filepath.Join(r.units, wanGuardUnitName)
+				if !c.knows {
+					os.Remove(unit)
+				}
+				request := r.request(Upgrade, r.release("broken"))
+				var out string
+				var err error
+				if how == "a rollback" {
+					r.clearCalls()
+					if _, out, err = r.run(request); outcomeOf(err) != outcomeRolledBack {
+						t.Fatalf("an upgrade whose daemon doesn't answer: %v\n%s", err, out)
+					}
+				} else {
+					r.cutAfter(request, "restart "+daemonUnitName)
+					os.Remove(r.daemonRuns()) // The pre-start runs before its daemon.
+					r.clearCalls()
+					if out, err = r.recover(); err != nil {
+						t.Fatalf("recover: %v\n%s", err, out)
+					}
+					if how != "a recovery" {
+						r.clearCalls()
+						if out, err = r.recover(); err != nil {
+							t.Fatalf("the next start's recover: %v\n%s", err, out)
+						}
+					}
+				}
+				if got := lifecycle.CurrentRelease(r.data); got != one {
+					t.Errorf("release %s is current, want %s back", got, one)
+				}
+				if _, err := os.Stat(unit); (err == nil) != c.knows {
+					t.Errorf("the guard's unit after the put-back: %v", err)
+				}
+				if n := strings.Count(r.callLog(), lifted); (n == 1) == c.knows || n > 1 {
+					t.Errorf("the guard was lifted %d times:\n%s", n, r.callLog())
+				}
+				if !c.knows && how == "a rollback" {
+					inOrder(t, r.callLog(), "systemctl restart sidegated.service", "systemctl stop sidegated.service", lifted, "systemctl restart sidegated.service")
+				}
+				if said := strings.Contains(out, "may hold Networks until the next boot: no such tool"); said != (c.stays != nil) {
+					t.Errorf("of a guard that stays, %v, it says:\n%s", c.stays, out)
+				}
+			})
+		}
+	}
+}
+
 // An install over no release journals what current named, so a kill after its switch goes back to
-// no release at the next start, and its own failure stops the unready daemon it started.
+// no release at the next start, and its own failure stops the unready daemon it started. Either way
+// nothing that daemon did stays in the kernel.
 func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	r := newInstallRig(t)
 	r.cutAfter(r.request(Install, r.release("one")), "enable")
@@ -425,6 +488,9 @@ func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	}
 	if out, err := r.recover(); err != nil {
 		t.Fatalf("recover: %v\n%s", err, out)
+	}
+	if r.tornDown != 1 {
+		t.Errorf("the recovery tore the runtime down %d times", r.tornDown)
 	}
 	if _, err := os.Lstat(filepath.Join(r.data, "current")); !errors.Is(err, os.ErrNotExist) || !r.journalGone() {
 		t.Errorf("after a cut-short first install, current: %v, journal gone: %v", err, r.journalGone())
@@ -436,6 +502,9 @@ func TestAnInstallCutShortGoesBackToNoRelease(t *testing.T) {
 	}
 	if r.runningDaemon() != "" || !strings.Contains(r.callLog(), "systemctl stop sidegated.service") {
 		t.Errorf("the failed install left its daemon %q running:\n%s", r.runningDaemon(), r.callLog())
+	}
+	if r.tornDown != 2 {
+		t.Errorf("the failed install tore the runtime down %d times", r.tornDown-1)
 	}
 	if !r.journalGone() {
 		t.Error("the journal outlived the failed install")

@@ -41,10 +41,15 @@ func unitCommand(t *testing.T, unit []byte, key string) []string {
 	if len(values) != 1 {
 		t.Fatalf("the unit sets %s %d times:\n%s", key, len(values), unit)
 	}
+	return unitWords(t, values[0])
+}
+
+func unitWords(t *testing.T, value string) []string {
+	t.Helper()
 	var words []string
 	var word strings.Builder
 	quote, began := rune(0), false
-	for _, r := range values[0] + " " {
+	for _, r := range value + " " {
 		switch {
 		case r == quote:
 			quote = 0
@@ -62,7 +67,7 @@ func unitCommand(t *testing.T, unit []byte, key string) []string {
 		}
 	}
 	if quote != 0 || len(words) == 0 {
-		t.Fatalf("%s=%s has an unbalanced quote or no word", key, values[0])
+		t.Fatalf("%s has an unbalanced quote or no word", value)
 	}
 	executable := strings.TrimLeft(words[0], "-:")
 	literal := strings.Contains(words[0][:len(words[0])-len(executable)], ":")
@@ -70,7 +75,7 @@ func unitCommand(t *testing.T, unit []byte, key string) []string {
 	for i, w := range words {
 		plain := strings.ReplaceAll(w, "%%", "")
 		if strings.ContainsAny(plain, `%\`) {
-			t.Fatalf("%s=%s has %q, which systemd reads as something else", key, values[0], w)
+			t.Fatalf("%s has %q, which systemd reads as something else", value, w)
 		}
 		if i > 0 && !literal {
 			w = unitVariable.ReplaceAllString(w, "")
@@ -97,6 +102,42 @@ func TestTheCoreUnitCarriesItsPaths(t *testing.T) {
 		if got, want := unitCommand(t, unit, "Environment"), []string{"XRAY_LOCATION_ASSET=" + run + "/geo"}; !slices.Equal(got, want) {
 			t.Errorf("%s: the core asset env is %q, want %q", name, got, want)
 		}
+	}
+}
+
+// The WAN guard is up before anything of the network, wherever the data dir is. The boot waits for it at
+// most 10 seconds, whatever fails, and it runs only before the daemon that takes it over, if there is one.
+func TestTheWANGuardUnitRunsBeforeTheNetwork(t *testing.T) {
+	for _, name := range append([]string{"data"}, carriedNames...) {
+		data, run := "/data/"+name+"/sidegate", "/run/"+name+"/sidegate"
+		unit := wanGuardUnit(data, run)
+		var ran [][]string
+		for _, value := range unitValues(unit, "ExecStart") {
+			if !strings.HasPrefix(value, "-:") {
+				t.Errorf("%s: a failure of %q counts, or its $ expands", name, value)
+			}
+			ran = append(ran, unitWords(t, value))
+		}
+		if want := [][]string{{"ip", "-force", "-batch", data + "/wan-guard"}, {"ip", "-6", "-force", "-batch", data + "/wan-guard6"}}; !slices.EqualFunc(ran, want, slices.Equal) {
+			t.Errorf("%s: the guard's unit runs %q, want %q", name, ran, want)
+		}
+		conditions := unitValues(unit, "ConditionPathExists")
+		for i, c := range conditions {
+			conditions[i] = strings.ReplaceAll(c, "%%", "%")
+		}
+		if want := []string{"|" + data + "/wan-guard", "|" + data + "/wan-guard6", data + "/current/sidegated", "!" + run}; !slices.Equal(conditions, want) {
+			t.Errorf("%s: the guard's unit runs when %q, want %q", name, conditions, want)
+		}
+		for key, want := range map[string]string{"DefaultDependencies": "no", "After": "local-fs.target", "Before": "sysinit.target network-pre.target shutdown.target",
+			"Wants": "network-pre.target", "Conflicts": "shutdown.target", "Type": "oneshot", "TimeoutStartSec": "10s"} {
+			if got := unitValues(unit, key); !slices.Equal(got, []string{want}) {
+				t.Errorf("%s: the guard's unit sets %s to %q, want %q", name, key, got, want)
+			}
+		}
+	}
+	unit := daemonUnit("/data/sidegate", "/run/sidegate")
+	if wants, after := unitValues(unit, "Wants"), unitValues(unit, "After"); !slices.Equal(wants, []string{wanGuardUnitName}) || !slices.Equal(after, []string{"network.target " + wanGuardUnitName}) {
+		t.Errorf("the daemon's unit wants %q and starts after %q", wants, after)
 	}
 }
 

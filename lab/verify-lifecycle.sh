@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Launches the update job from a stand-in daemon that the job restarts, pastes the one command
-# against the stand-in release server with each download cut, missing, changed or redirected, installs
-# with it, again, over another release and twice at once, then takes one bundle through install,
-# installs killed between writing a hook nginx refuses and
-# testing it, a reboot, the page through the real hook, forged headers,
-# a reboot with a daemon that can't start, an upgrade with traffic flowing that tries again a hook nginx
-# refused, an upgrade whose daemon
-# doesn't answer and is rolled back, upgrades killed or rebooted mid-switch that go back at the next
-# start, a recovery killed half way, a new core that exits at once, a new core where none ran, over an
-# upgrade killed before its switch, two upgrades at once, uninstall with an empty diff against the
-# pre-install snapshot, data and run dirs with every character a unit can carry, and updates over SSH and
-# through the page, landing, refused, cut, hung and put back under a held lock. Writes lab/results/lifecycle-<date>.md and
-# exits non-zero if any check fails. Takes about 15 minutes. Refuses to run beside another suite.
+# Launches the update job from a stand-in daemon that the job restarts, pastes the one command against
+# the stand-in release server with each download cut, missing, changed or redirected, installs with it,
+# again, over another release and twice at once, then takes one bundle through install, installs killed
+# between writing a hook nginx refuses and testing it, a reboot that lets nothing of a blocked Network
+# out before the daemon runs, the page through the real hook, forged headers, a reboot with a daemon
+# that can't start, which doesn't either, an upgrade with traffic flowing that tries again a hook nginx
+# refused, an upgrade whose daemon doesn't answer and is rolled back, upgrades killed or rebooted
+# mid-switch that go back at the next start, a recovery killed half way, a new core that exits at once,
+# a new core where none ran, over an upgrade killed before its switch, two upgrades at once, uninstall
+# with an empty diff against the pre-install snapshot, data and run dirs with every character a unit can
+# carry, and updates over SSH and through the page, landing, refused, cut, hung and put back under a
+# held lock. Writes lab/results/lifecycle-<date>.md and exits non-zero if any check fails. Takes about
+# 15 minutes. Refuses to run beside another suite.
 source "$(dirname "$0")/lib.sh"
 
 vm_running || { echo "VM $VM is not running. Run lab/up.sh first." >&2; exit 1; }

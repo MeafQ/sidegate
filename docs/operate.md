@@ -20,12 +20,12 @@ Run all CLI commands over SSH on the gateway as `root`. Lifecycle commands dry-r
 - **`/data/sidegate`** stores releases, Xray, settings, and analytics. Runtime state lives under `/run/sidegate` and `/run/sidegate-http`.
 - **UniFi Network API key.** Only WireGuard VPN Clients require a key. It also enables device names in **Traffic**, the UniFi client picker in **Allowed clients**, and names for VLANs without DHCP. Without a key, enter IPv4 addresses and subnets manually. To add a key, generate it in UniFi Network under **Settings → Control Plane → Integrations** and paste it into sidegate’s **Settings → UniFi**. By default, sidegate stores the key in `/data/sidegate/network-key` (`0600`).
 - Run `sidegate` for the menu or `sidegate status` for gateway status. If the name is taken or `/usr/local/bin` is read-only, use `/data/sidegate/current/sidegate`. Both paths follow upgrades and rollbacks.
-- **Systemd units:** `sidegated.service` (enabled at boot) and `sidegate-core.service` (Xray, started on demand).
+- **Systemd units:** `sidegated.service` (enabled at boot), `sidegate-wan-guard.service` (runs with it, before the network is up) and `sidegate-core.service` (Xray, started on demand).
 - **Nginx hook:** `/data/unifi-core/config/http/shared-runnable-sidegate.conf`, serving `/sidegate/` behind UniFi's login.
 - **UniFi VPN Clients:** sidegate only touches the clients it creates. It reads Policy Table routes to block deleting active clients and never modifies your routes.
 - **Optional UniFi OS client:** when turned on from the Dashboard, adds `/etc/systemd/system/unifi-core.service.d/90-sidegate.conf` (`Group=unifi-core`, `SupplementaryGroups=root`). Removed automatically when turned off or uninstalled.
 
-Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. The optional UniFi OS client uses loopback port `12349`. All slots share `ip rule` preferences `98`–`100`, routing table `100`, iptables chains prefixed with `sidegate-`, and (when Network routing uses IP rules) `ipset` sets prefixed with `sg4_`. Network routing with domain rules also guards `198.18.0.0/15` via `ip rule 100` and restores native DNS via `sidegated dns-failopen --run-dir DIR` in `sidegated.service`'s `ExecStopPost`.
+Each VPN Client slot (`1`–`8`) reserves WireGuard interface `pxaN`, subnet `10.70.N.0/30`, UDP port `5183N`, and loopback port `1234N`. The optional UniFi OS client uses loopback port `12349`. All slots share `ip rule` preferences `98`–`101`, routing table `100`, iptables chains prefixed with `sidegate-`, and (when Network routing uses IP rules) `ipset` sets prefixed with `sg4_`. Network routing with domain rules also guards `198.18.0.0/15` via `ip rule 100` and restores native DNS via `sidegated dns-failopen --run-dir DIR` in `sidegated.service`'s `ExecStopPost`. Networks with a non-Direct default add routing table `8585`, the WireGuard interface `sidegate0`, and the files `wan-guard` and `wan-guard6` in `/data/sidegate`.
 
 ## Networks
 
@@ -37,6 +37,8 @@ Leave **Allowed clients** empty to route a whole network exclusively. To share a
 - **TCP and UDP.** Routed destinations carry TCP and non-443 UDP through their exit; UDP/443 returns port unreachable so browsers fall back to TCP. **Block** resets TCP, drops UDP silently, and returns `NXDOMAIN` for blocked domains.
 - **Domain routes vs. leaf / IP-only exits.** Routes with domain rules intercept port-53 DNS for selected clients (IPv6 only on whole networks) and assign temporary FakeIP addresses (`198.18.1.0`–`198.19.255.254`) to matched proxied domains (and to Direct domain exceptions that sit above an IP rule or non-Direct default, while passing LAN/private answers through natively); use **Verify from this device** in settings to confirm DNS reaches sidegate. Leaf exits (server, group, source, **Block**) and IP-only routes skip DNS interception completely.
 - **IPv6 handling.** On whole-bridge slots with a non-Direct default (empty **Allowed clients**), sidegate rejects forwarded global IPv6 (`2000::/3`, sparing inter-VLAN and local addresses) so dual-stack devices fall back to IPv4. Setting **Allowed clients** restricts routing to specific IPv4 addresses or subnets (for example `192.168.1.7` or `192.168.1.0/24`) and leaves IPv6 on UniFi.
+- **Never out by the WAN.** A network with a non-Direct default stays closed while sidegate is stopped, during a firewall reload, and at boot until sidegate runs. See [A network is offline without sidegate](#a-network-is-offline-without-sidegate).
+- **UniFi port forwards.** Forwards to a device on a routed network keep working: its answers leave by the WAN, and connections it opens itself use the exit. A new UDP forward can take 10 seconds.
 - **Limits to keep in mind.** Cached Direct DNS answers can delay rule changes by up to 5 minutes. Devices using DoH or custom DNS bypass domain rules (IP rules and catch-all defaults still apply). Turn off UniFi's Content Filtering on routed VLANs so it doesn't answer DNS first. Proxied traffic (and mirrored Direct domain exceptions) terminates at the gateway's `INPUT` path, bypassing UniFi's client Pause, Policy Table rules, and CyberSecure IDS/IPS. Local networks and connected LAN subnets always stay on UniFi.
 
 ## LAN listeners
@@ -78,7 +80,7 @@ Inspect updater logs with `journalctl -u sidegate-update`.
 
 Downgrades work via [manual installation](#manual-installation) only between releases that share the same database schema. If the older build doesn't understand the newer database, it refuses to start and rolls back to what you had.
 
-To move from `v0.5` back to `v0.4`, run `v0.5`'s `sidegate uninstall --purge --yes` first so Network routing's `nat` rules, `198.18.0.0/15` guard, and `sg4_*` ipsets are removed cleanly before reinstalling `v0.4`.
+To move from `v0.5` back to `v0.4`, run `v0.5`'s `sidegate uninstall --purge --yes` first so Network routing's `nat` rules, WAN and `198.18.0.0/15` guards, and `sg4_*` ipsets are removed cleanly before reinstalling `v0.4`.
 
 ## Build from source & manual install
 
@@ -160,6 +162,14 @@ If you use the **UniFi OS** client and its `unifi-core` drop-in was cleared, cli
 ### Storage that can't be written
 
 If `/data` fills up or turns read-only, sidegate keeps routing and failing over with its last saved settings, but refuses changes and records nothing. `sidegate status` names the fault and `df -h /data` shows the space left. Sidegate retries by itself and recovers once writes work again.
+
+### A network is offline without sidegate
+
+If `sidegated` can't run and a network with a non-Direct default has to go out by the WAN meanwhile, take sidegate out of the boot and reboot. `/data/sidegate/current/sidegate install --yes` brings it back.
+
+```sh
+systemctl disable sidegated.service && reboot
+```
 
 ### Remove the nginx hook
 

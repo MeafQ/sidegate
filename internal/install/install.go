@@ -46,6 +46,7 @@ func (a Action) String() string {
 
 const (
 	daemonUnitName    = "sidegated.service"
+	wanGuardUnitName  = "sidegate-wan-guard.service"
 	defaultUnitDir    = "/etc/systemd/system"
 	defaultHookDir    = "/data/unifi-core/config/http"
 	bundleDaemon      = lifecycle.BinaryName
@@ -54,6 +55,9 @@ const (
 	answeringLimit    = 45 * time.Second
 	unifiInspectLimit = 20 * time.Second
 )
+
+// unitNames are the units install writes.
+var unitNames = []string{daemonUnitName, wanGuardUnitName, gateway.CoreUnitName}
 
 // keptWithoutPurge is the owner's saved work. Uninstall leaves it unless asked: sources
 // and WireGuard keys in state.db, and the API key.
@@ -84,6 +88,7 @@ type LifecycleRequest struct {
 	commandPath string
 	hookDir     string
 	teardown    func(context.Context, daemon.Bootstrap) error
+	liftGuard   func(context.Context, daemon.Bootstrap) error
 	syncer      unifi.Syncer
 	answering   time.Duration
 	proc        string
@@ -214,6 +219,11 @@ func PlanLifecycle(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 	}
 	if request.teardown == nil {
 		request.teardown = tearDownRuntime
+	}
+	if request.liftGuard == nil {
+		request.liftGuard = func(ctx context.Context, b daemon.Bootstrap) error {
+			return gateway.DropWANGuard(ctx, b.DataDir, b.RunDir)
+		}
 	}
 	if request.answering == 0 {
 		request.answering = answeringLimit
@@ -672,6 +682,7 @@ func nginxWorkerGroup(ctx context.Context) (string, error) {
 // tie to the boot is soft: WantedBy lets multi-user.target finish whatever happens here, and
 // Type=simple keeps boot from waiting. No other unit needs this one, and it orders itself
 // only after the network, so a failed start can't hold up the gateway's own networking.
+// It wants the WAN guard's unit, so to enable or disable the daemon is to do both.
 // A rebooted gateway has no pxa links, so every gate is closed until the Worker has proved
 // the core it starts. KillMode=process leaves a running tool to finish, which the next
 // Worker waits for.
@@ -694,7 +705,8 @@ func daemonUnit(dataDir, runDir string) []byte {
 	word, recovery := gateway.UnitWord, lifecycle.JournalBinary(dataDir)
 	return fmt.Appendf(nil, `[Unit]
 Description=sidegate gateway daemon
-After=network.target
+Wants=%s
+After=network.target %s
 ConditionPathExists=|%s
 ConditionPathExists=|%s
 StartLimitIntervalSec=0
@@ -715,8 +727,36 @@ TimeoutStopSec=30s
 
 [Install]
 WantedBy=multi-user.target
-`, gateway.UnitText(binary), gateway.UnitText(recovery), word(recovery), word(dataDir),
+`, wanGuardUnitName, wanGuardUnitName, gateway.UnitText(binary), gateway.UnitText(recovery), word(recovery), word(dataDir),
 		word(lifecycle.JournalDir(dataDir)), word(startedMark(dataDir)), word(binary), word(dataDir), word(binary), word(runDir), bundleDaemon)
+}
+
+// wanGuardUnit keeps the Networks off the WAN from before a boot has a network until the daemon's first
+// pass, with the guard the last pass kept. It is the one unit the boot waits for, so it needs nothing but
+// the data dir and has 10 seconds, and no failure of it counts: with -force a line that fails costs itself
+// alone, and a data dir that isn't mounted yet skips it. It runs only before the boot's first daemon, which
+// makes the run dir and from then on keeps the guard itself, and only when current names one to lift it.
+func wanGuardUnit(dataDir, runDir string) []byte {
+	files, text, word := gateway.WANGuardFiles(dataDir), gateway.UnitText, gateway.UnitWord
+	return fmt.Appendf(nil, `[Unit]
+Description=sidegate WAN guard until the daemon runs
+DefaultDependencies=no
+Wants=network-pre.target
+After=local-fs.target
+Before=sysinit.target network-pre.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=|%s
+ConditionPathExists=|%s
+ConditionPathExists=%s
+ConditionPathExists=!%s
+
+[Service]
+Type=oneshot
+ExecStart=-:ip -force -batch %s
+ExecStart=-:ip -6 -force -batch %s
+TimeoutStartSec=10s
+SyslogIdentifier=%s
+`, text(files[0]), text(files[1]), text(filepath.Join(dataDir, "current", bundleDaemon)), text(runDir), word(files[0]), word(files[1]), bundleDaemon)
 }
 
 // unitsCarry refuses a path writeUnits would put in a unit that can't hold it.
@@ -741,9 +781,13 @@ func writeUnits(ctx context.Context, request LifecycleRequest) error {
 	if err != nil {
 		return err
 	}
-	coreText := gateway.CoreUnit(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir})
-	for name, text := range map[string][]byte{daemonUnitName: daemonUnit(request.DataDir, b.RunDir), gateway.CoreUnitName: coreText} {
-		if err := durable.WriteFileAtomic(filepath.Join(request.unitDir, name), text, 0o644); err != nil {
+	texts := map[string][]byte{
+		daemonUnitName:       daemonUnit(request.DataDir, b.RunDir),
+		wanGuardUnitName:     wanGuardUnit(request.DataDir, b.RunDir),
+		gateway.CoreUnitName: gateway.CoreUnit(gateway.Options{DataDir: b.DataDir, RunDir: b.RunDir}),
+	}
+	for _, name := range unitNames {
+		if err := durable.WriteFileAtomic(filepath.Join(request.unitDir, name), texts[name], 0o644); err != nil {
 			return err
 		}
 	}
@@ -948,13 +992,16 @@ func planInstall(ctx context.Context, request LifecycleRequest, state installati
 				return err
 			}})
 		}
+		if plan.Prior == "" {
+			plan.rollback = append(plan.rollback, request.clearRuntime())
+		}
 		if journaled {
 			plan.tidy = &lifecycleStep{"forget the record", func(context.Context) error { return dropJournal(dataDir) }}
 		}
 	}
 	plan.steps = append(plan.steps,
 		lifecycleStep{
-			fmt.Sprintf("write %s and %s in %s", daemonUnitName, gateway.CoreUnitName, request.unitDir),
+			fmt.Sprintf("write %s, %s and %s in %s", daemonUnitName, wanGuardUnitName, gateway.CoreUnitName, request.unitDir),
 			func(ctx context.Context) error {
 				if from.path == "" {
 					if err := linkCommand(filepath.Join(dataDir, "current")); err != nil {
@@ -1139,7 +1186,7 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 			for _, path := range paths {
 				errs = append(errs, remember(record.Links, path))
 			}
-			for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
+			for _, name := range unitNames {
 				errs = append(errs, remember(record.Units, filepath.Join(request.unitDir, name)))
 			}
 			if !takenOver {
@@ -1254,8 +1301,13 @@ func planUpgrade(ctx context.Context, request LifecycleRequest, state installati
 	plan.rollback = []lifecycleStep{
 		{fmt.Sprintf("put back all the record holds, current first: current names release %s, its core link and the units as they were", prior), func(context.Context) error { return putBack(dataDir) }},
 		{"reload systemd's units", reloadUnits},
-		{fmt.Sprintf("restart %s on release %s, whether or not it runs, with state.db put back as it left it once it stops", daemonUnitName, prior), func(ctx context.Context) error {
-			return stopped(ctx, restoreState)
+		{fmt.Sprintf("restart %s on release %s, whether or not it runs, with state.db put back as it left it once it stops, and the WAN guard lifted if that release doesn't know it", daemonUnitName, prior), func(ctx context.Context) error {
+			return stopped(ctx, func(ctx context.Context, dataDir string) error {
+				if !record.knowsGuard(request) {
+					record.liftGuard(ctx, request)
+				}
+				return restoreState(ctx, dataDir)
+			})
 		}},
 		{fmt.Sprintf("wait for release %s to answer on its socket", prior), answers(prior)},
 		{fmt.Sprintf("put the core back on release %s's core: restart it if it runs another, start it if it was required and runs no more", prior), func(ctx context.Context) error {
@@ -1316,10 +1368,8 @@ func planUninstall(ctx context.Context, request LifecycleRequest) (LifecyclePlan
 		{fmt.Sprintf("remove %s, unifi-core's group for the Gateway services exit, and reload systemd. unifi-core isn't restarted", daemon.HostDropInPath(request.unitDir)), func(ctx context.Context) error {
 			return daemon.RemoveHostDropIn(ctx, request.unitDir, request.Out)
 		}},
-		{"remove every slot's links, rules, firewall chains and IP sets, and stop the core", func(ctx context.Context) error {
-			return request.teardown(ctx, b)
-		}},
-		{fmt.Sprintf("remove %s and %s", daemonUnitName, gateway.CoreUnitName), func(ctx context.Context) error {
+		request.clearRuntime(),
+		{fmt.Sprintf("remove %s, %s and %s", daemonUnitName, wanGuardUnitName, gateway.CoreUnitName), func(ctx context.Context) error {
 			return removeUnits(ctx, request.unitDir)
 		}},
 	}
@@ -1386,7 +1436,7 @@ func removeOwnedClients(ctx context.Context, syncer unifi.Syncer, out io.Writer)
 
 func removeUnits(ctx context.Context, unitDir string) error {
 	removed := false
-	for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
+	for _, name := range unitNames {
 		path := filepath.Join(unitDir, name)
 		if _, err := os.Stat(path); err == nil {
 			removed = true
@@ -1403,7 +1453,7 @@ func removeUnits(ctx context.Context, unitDir string) error {
 	}
 	// A unit that failed stays listed until this, and a snapshot must not see it. It answers
 	// an error for a unit systemd has already forgotten, which is the state we want.
-	daemon.RunTool(ctx, "systemctl", "reset-failed", daemonUnitName, gateway.CoreUnitName)
+	daemon.RunTool(ctx, "systemctl", append([]string{"reset-failed"}, unitNames...)...)
 	return nil
 }
 
@@ -1432,6 +1482,17 @@ func removeFiles(request LifecycleRequest, b daemon.Bootstrap) error {
 		}
 	}
 	return nil
+}
+
+// clearRuntime is the step that leaves nothing of ours in the kernel, for a gateway with no release of ours.
+func (r LifecycleRequest) clearRuntime() lifecycleStep {
+	return lifecycleStep{"remove every slot's links, rules, firewall chains and IP sets, and stop the core", func(ctx context.Context) error {
+		b, err := daemon.LoadBootstrap(r.DataDir)
+		if err != nil {
+			return err
+		}
+		return r.teardown(ctx, b)
+	}}
 }
 
 // tearDownRuntime converges an empty plan with the real Worker: the core stops and every

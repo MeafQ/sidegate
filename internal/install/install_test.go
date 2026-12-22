@@ -41,6 +41,7 @@ type installRig struct {
 	root, data, units, hooks string
 	calls, socket            string
 	tornDown                 int
+	guardStays               error // Why the WAN guard can't be lifted.
 	syncer                   unifi.Syncer
 	coreBytes                []byte
 }
@@ -146,8 +147,19 @@ func (r *installRig) release(daemon string) string {
 // request is run by the bundle's own sidegated, or with no bundle by the rig's recovery binary.
 func (r *installRig) request(action Action, bundle string) LifecycleRequest {
 	return LifecycleRequest{Action: action, DataDir: r.data, BundlePath: bundle, unitDir: r.units, hookDir: r.hooks, syncer: r.syncer, proc: filepath.Join(r.root, "proc"), lockPath: r.lockPath(),
-		teardown: func(context.Context, daemon.Bootstrap) error { r.tornDown++; return nil }, coreNeeded: r.coreNeeded, answering: 50 * time.Millisecond,
+		teardown: func(context.Context, daemon.Bootstrap) error { r.tornDown++; return nil }, liftGuard: r.liftGuard, coreNeeded: r.coreNeeded, answering: 50 * time.Millisecond,
 		steady: steadiness{settle: 20 * time.Millisecond, limit: 200 * time.Millisecond}, recoveryBinary: r.own(bundle)}
+}
+
+// liftGuard is in the call log, so a test sees what ran around it.
+func (r *installRig) liftGuard(context.Context, daemon.Bootstrap) error {
+	log, err := os.OpenFile(r.calls, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	fmt.Fprintln(log, "the WAN guard is lifted")
+	return r.guardStays
 }
 
 // recoveryBinary stands in for the sidegated a journal carries.
@@ -434,7 +446,7 @@ func TestInstallLeavesNginxAloneWhenItRefusesTheHook(t *testing.T) {
 	if log := r.callLog(); strings.Contains(log, "nginx -s") || strings.Contains(log, "systemctl") {
 		t.Errorf("a refused hook must reload and enable nothing:\n%s", log)
 	}
-	for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
+	for _, name := range unitNames {
 		if _, err := os.Stat(filepath.Join(r.units, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s was written before nginx validated", name)
 		}
@@ -625,7 +637,7 @@ func TestANewCoreThatDoesntStayUpRollsBack(t *testing.T) {
 func (r *installRig) earlierUnits() map[string]string {
 	r.t.Helper()
 	units := map[string]string{}
-	for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
+	for _, name := range unitNames {
 		units[name] = "as release one wrote " + name
 		if err := os.WriteFile(filepath.Join(r.units, name), []byte(units[name]), 0o644); err != nil {
 			r.t.Fatal(err)
@@ -732,7 +744,7 @@ func TestAnInstallAfterAnInterruptedUpgradeForgetsTheReleaseBeforeIt(t *testing.
 			}
 			r.mustRun(r.request(Install, two))
 			units := map[string]string{}
-			for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
+			for _, name := range unitNames {
 				raw, _ := os.ReadFile(filepath.Join(r.units, name))
 				units[name] = string(raw)
 			}
@@ -874,7 +886,7 @@ func (r *installRig) toCommit() (map[string]string, LifecycleRequest) {
 		}
 	}
 	units := map[string]string{}
-	for _, name := range []string{daemonUnitName, gateway.CoreUnitName} {
+	for _, name := range unitNames {
 		raw, _ := os.ReadFile(filepath.Join(r.units, name))
 		units[name] = string(raw)
 	}

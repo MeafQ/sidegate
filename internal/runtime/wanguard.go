@@ -285,6 +285,9 @@ func keepWANGuard(dataDir string, want kernelSpec, have kernelObs) error {
 // DropWANGuard takes the guard, its boot files and its ip6tables chains away, for a daemon that doesn't
 // know them and could never lift them. No daemon runs meanwhile.
 func DropWANGuard(ctx context.Context, dataDir, runDir string) error {
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		return err
+	}
 	lock, err := lockWithin(ctx, filepath.Join(runDir, "runtime.lock"), commandTimeout)
 	if err != nil {
 		return err

@@ -485,6 +485,37 @@ func bootID(proc string) string {
 	return strings.TrimSpace(string(raw))
 }
 
+// knowsGuard says the release the record puts back has the WAN guard's unit, and so a daemon that lifts it.
+func (r rollbackRecord) knowsGuard(request LifecycleRequest) bool {
+	return !r.Units[filepath.Join(request.unitDir, wanGuardUnitName)].same(was{})
+}
+
+// liftGuard takes away the guard a candidate raised, while no daemon runs. A failure is said and stops
+// nothing: with its unit gone, the next boot has no guard.
+func (r rollbackRecord) liftGuard(ctx context.Context, request LifecycleRequest) {
+	b, err := daemon.LoadBootstrap(request.DataDir)
+	if err == nil {
+		err = request.liftGuard(ctx, b)
+	}
+	if err != nil {
+		fmt.Fprintf(request.Out, "The WAN guard may hold Networks until the next boot: %v\n", err)
+	}
+}
+
+// liftingGuard is that step of a recovery, none for a release that knows the guard.
+func (r rollbackRecord) liftingGuard(request LifecycleRequest, prior string) []lifecycleStep {
+	if r.knowsGuard(request) {
+		return nil
+	}
+	return []lifecycleStep{{fmt.Sprintf("lift the WAN guard, which release %s doesn't know, unless %s runs: then its next start does", prior, daemonUnitName), func(ctx context.Context) error {
+		running, err := daemonRunning(ctx)
+		if err == nil && !running {
+			r.liftGuard(ctx, request)
+		}
+		return err
+	}}}
+}
+
 // coreProcess is the core's MainPID, 0 when nothing runs, and the digest of the core it runs.
 func coreProcess(ctx context.Context, proc string) (int, liveCore, error) {
 	pid, err := mainPID(ctx, gateway.CoreUnitName)
@@ -653,6 +684,7 @@ func coreToDaemon(ctx context.Context, dataDir, proc string, steady steadiness) 
 //     unit as it was, a reload, state.db as the put-back release left it, and the core back within the
 //     same boot. That release's daemon hasn't written the core's configuration yet, so a core is neither
 //     started nor waited out on the candidate's: one that doesn't stay up stops, for that daemon to start.
+//     With nothing current before, no daemon comes, and nothing of the runtime stays.
 //     A put-back that began and didn't finish does all of it again, whatever current names, and is
 //     restored only once all of it has run. The put-back release's daemon says rolledBack once it runs,
 //     so the record stays for it.
@@ -690,6 +722,7 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 		if _, err := os.Stat(journalState(dataDir)); err == nil {
 			plan.steps = []lifecycleStep{restoringState(dataDir, prior)}
 		}
+		plan.steps = append(plan.steps, record.liftingGuard(request, prior)...)
 		if _, err := os.Stat(startedMark(dataDir)); err != nil {
 			break
 		}
@@ -709,17 +742,18 @@ func planRecover(request LifecycleRequest) (LifecyclePlan, error) {
 		if _, err := os.Stat(journalState(dataDir)); err == nil {
 			plan.steps = append(plan.steps, restoringState(dataDir, prior))
 		}
-		plan.steps = append(plan.steps,
-			lifecycleStep{"put the core back on the core current names, in the boot of the switch: restart it if it runs another. One the switch required that runs no more is left for the daemon to start", func(ctx context.Context) error {
-				return coreBack(ctx, dataDir, request.proc, false)
-			}},
-			lifecycleStep{"wait for a core the switch required to stay up. One that doesn't, on the configuration the candidate left, stops for the daemon to start", func(ctx context.Context) error {
-				return coreToDaemon(ctx, dataDir, request.proc, request.steady)
-			}},
-		)
 		if prior == "" {
-			plan.steps = append(plan.steps, forget)
+			plan.steps = append(plan.steps, request.clearRuntime(), forget)
 		} else {
+			plan.steps = append(plan.steps,
+				lifecycleStep{"put the core back on the core current names, in the boot of the switch: restart it if it runs another. One the switch required that runs no more is left for the daemon to start", func(ctx context.Context) error {
+					return coreBack(ctx, dataDir, request.proc, false)
+				}},
+				lifecycleStep{"wait for a core the switch required to stay up. One that doesn't, on the configuration the candidate left, stops for the daemon to start", func(ctx context.Context) error {
+					return coreToDaemon(ctx, dataDir, request.proc, request.steady)
+				}},
+			)
+			plan.steps = append(plan.steps, record.liftingGuard(request, prior)...)
 			plan.steps = append(plan.steps, lifecycleStep{fmt.Sprintf("record that all of it is back, for release %s's daemon to say so once it answers", prior), func(context.Context) error {
 				record, err := readRecord(dataDir)
 				if err != nil {
