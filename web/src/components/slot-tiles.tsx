@@ -31,7 +31,7 @@ import { t } from "@/lib/i18n"
 import type { PolicyRoute, VpnClients, ServerView, SlotView, View } from "@/lib/schema"
 import { isPending, useControl } from "@/lib/use-write"
 import { CLIENT_TROUBLES, UNIFI_TROUBLES } from "@/lib/troubles"
-import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isNameTaken, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
+import { appWords, clientLine, failsOpen, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayWarns, isBlock, isNameTaken, isUnrun, osWaits, outageOf, routesOf, slotLine, slotUnsupported, unestablished, type GatewayOn, type LineFacts } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Check on return from UniFi only while the blocked dialog or retained tile is in view. */
@@ -141,8 +141,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
   const rename = useRef<NameEditHandle>(null)
   const client = useControl(actions.enableClient(slot.id))
   const split = slot.exit.kind === "route"
-  const unsupported = slotUnsupported(slot)
-  const failed = unsupported || slot.status === "failed"
+  const failed = isUnrun(slot) || slot.status === "failed"
   /* Every wait on the line (creating client, picking, switching, checking) comes before the missing handshake, so one grace timer
    * serves both the status line and the tile dot without resetting on branch transitions. */
   const facts: LineFacts = { ...useRouteFacts(view, servers, list)(slot, write.out === "exit"), unifiTrouble: view.unifiTrouble }
@@ -151,7 +150,7 @@ export function SlotTile({ slot, view, servers, list }: { slot: SlotView; view: 
     : slotLine(slot, facts).kind === "notConnected"
   const connecting = useConnectingGrace(slot.createdAt, waitingForHandshake)
   /* A tile that is down takes the keys from the sidebar's Dashboard entry and the phone's summary, which bring it into view. */
-  const down = unsupported || outageOf(slot) !== null
+  const down = slotUnsupported(slot) || outageOf(slot) !== null
   const openRename = () => rename.current?.open()
   return (
     <Card size="sm" data-failed={failed || undefined} data-tile={slot.id} data-ingress="vpnClient" tabIndex={down ? -1 : undefined}

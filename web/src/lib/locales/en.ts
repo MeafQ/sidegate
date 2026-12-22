@@ -335,6 +335,8 @@ export const en = {
   "slot.checkingRules": "Checking rules",
   "slot.connecting": "Connecting",
   "slot.notConnected": "Not connected",
+  "slot.fault.refused": "Couldn’t be applied",
+  "slot.fault.rulesetUnwritten": "Couldn’t load a ruleset",
   "slot.checkingDefault": "Checking default",
   "slot.servingRules": "Serving ({rules})",
   "slot.countOffline": "{n} offline",

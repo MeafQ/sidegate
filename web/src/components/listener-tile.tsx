@@ -24,7 +24,7 @@ import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TIL
 import { actions } from "@/lib/api"
 import { t } from "@/lib/i18n"
 import type { HostInterface, ServerView, View } from "@/lib/schema"
-import { applyingIngress, bridgeName, endpointAt, isNameTaken, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, toneDot, type Listener } from "@/lib/slots"
+import { applyingIngress, bridgeName, endpointAt, isNameTaken, listenerFault, listenerFaultWords, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, networksLabel, networksTitle, outageOf, planFault, planFaultWords, toneDot, type Listener } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** Let the arrow move first, then use the spare padding and tighten the digits before dropping a type size.
@@ -124,8 +124,10 @@ function ListenerAddress({ slot, host }: { slot: Listener; host: readonly HostIn
 
 export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: Listener; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onSettings: () => void }) {
   const write = useSlotWrite(slot, servers, "tile")
+  const unrun = planFault(slot)
   const fault = listenerFault(slot)
-  const failed = fault !== null || (!applyingIngress(slot) && slot.status === "failed")
+  const faultWords = unrun !== null ? planFaultWords(unrun) : fault !== null ? listenerFaultWords(fault) : null
+  const failed = faultWords !== null || (!applyingIngress(slot) && slot.status === "failed")
   const partly = listenerPartialFault(slot)
   const warn = !failed && partly.length > 0
   const trouble = partly.length > 0 ? listenerPartialWords(partly, view.host.interfaces) : null
@@ -138,7 +140,7 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
       className={cn(TILE_FRAME, TILE_CARD, failed && TILE_FAILED, warn && TILE_WARN)} role="group" aria-label={slot.name}
       data-control={actions.slot(slot.id).control}>
       <TileHeader kind={ingress.kind} band={failed ? "failed" : warn ? "warn" : "plain"} className="items-start @max-[13rem]/tile:flex-wrap">
-        <DotPlace>{fault ? <DotMark look={toneDot("bad", listenerFaultWords(fault))} /> : warn && trouble ? <DotMark look={toneDot("warn", trouble)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
+        <DotPlace>{faultWords !== null ? <DotMark look={toneDot("bad", faultWords)} /> : warn && trouble ? <DotMark look={toneDot("warn", trouble)} /> : <TileDot slot={slot} servers={servers} />}</DotPlace>
         <NameEdit as="span" shown={write.shown.name} start={slot.name} pending={write.out === "name"} waits={write.out !== null}
           refuse={(text) => (isNameTaken(text, view, slot.id) ? "nameTaken" : null)} refusal={write.refusal} onCommit={write.rename} />
         <span className={TILE_TOOLS}>
@@ -153,7 +155,7 @@ export function ListenerTile({ slot, view, servers, list, onSettings }: { slot: 
           <ListenerAddress slot={slot} host={view.host.interfaces} />
         </div>
         <SlotExit slot={slot} write={write} view={view} servers={servers} list={list} quietTrouble={saysDown(slot, view)}>
-          <IngressState slot={slot} out={write.out} fault={fault && listenerFaultWords(fault)} onSettings={open}>
+          <IngressState slot={slot} out={write.out} fault={faultWords} onSettings={open}>
             {slot.exit.kind === "route" ? <RoutedState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={false} rename={() => {}} />
               : <SlotState slot={slot} view={view} servers={servers} list={list} out={write.out} connecting={false} rename={() => {}} shownExit={write.shown.exit} />}
           </IngressState>

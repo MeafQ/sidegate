@@ -1,7 +1,7 @@
 import { ipv4Bits, ipv4Network, ipv4Overlaps, ipv4Prefix, type IPv4Prefix } from "../../shared/ipv4.ts"
 import { rate, RATING_WORDS, type Rating, type ServerRating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
-import { ListenerFault, MAX_LISTENERS, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UniFiClient, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
+import { ListenerFault, MAX_LISTENERS, PlanFault, SmartDNSFault, type BuiltInExitView, type ClientTrouble, type FeatureCapability, type HostCapabilities, type SlotUnifi, type DownReason, type Exit, type GatewayInput, type GatewayOsStatus, type GatewayScope, type GroupView, type HostInterface, type HostView, type Ingress, type IngressInput, type LineageId, type ListenerBridge, type ListenerIngress, type MatchSourceView, type RouteRuleInput, type RouteRuleView, type RouteView, type RuleId, type ServerView, type SlotId, type SlotRuleView, type SlotView, type SmartDNSBridge, type SmartDNSStatus, type SourceView, type UniFiClient, type UnifiTrouble, type View, type VpnClients } from "./schema.ts"
 import { entryText, refLabel, refTrouble } from "./lists.ts"
 import { isVpnClient, WORSE, worstTrouble, type Tone, type Trouble } from "./troubles.ts"
 import type { Conflicted, ReadData } from "./write.ts"
@@ -67,6 +67,17 @@ export const isFeatureUnsupported = (feature: FeatureCapability): boolean => !fe
 
 /** Whether a saved slot stays closed because the host can't run its kind. It can still be renamed, and deleted or turned off. */
 export const slotUnsupported = (slot: Pick<SlotView, "runtime">): boolean => slot.runtime.errorCode === "unsupported"
+
+/** Why the core runs nothing of a slot the host can run, or null. Its routes still name the servers the daemon chose for them, which
+ * carry nothing of it. */
+export const planFault = (slot: Pick<SlotView, "runtime">): PlanFault | null => PlanFault.safeParse(slot.runtime.errorCode).data ?? null
+const PLAN_FAULT_WORDS: Record<PlanFault, string> = {
+  get slot_refused() { return t("slot.fault.refused") },
+  get ruleset_unwritten() { return t("slot.fault.rulesetUnwritten") },
+}
+export const planFaultWords = (fault: PlanFault): string => PLAN_FAULT_WORDS[fault]
+/** Whether the core runs nothing of a slot, whatever its routes say. */
+export const isUnrun = (slot: Pick<SlotView, "runtime">): boolean => slotUnsupported(slot) || planFault(slot) !== null
 
 /** What a feature's host lacks, "missing wireguard", or null where the probe names nothing. */
 export const missingWords = ({ missing = [] }: FeatureCapability): string | null => (missing.length > 0 ? t("settings.missingModules", { modules: missing.join(", ") }) : null)
@@ -245,6 +256,8 @@ export const isInert = ({ smartDns: dns }: Pick<SmartDns, "smartDns">): boolean 
  * exposure, or at ease, its Exit's dot then speaking for it. `host` gives the networks their names; without it they are bridges. */
 export function smartDnsState(slot: SmartDns, host: readonly HostInterface[] = []): { tone: Tone | null; words: string } {
   if (slotUnsupported(slot)) return { tone: "bad", words: t("connections.notSupported") }
+  const unrun = planFault(slot)
+  if (unrun !== null) return { tone: "bad", words: planFaultWords(unrun) }
   if (applyingIngress(slot)) return { tone: null, words: t("listener.applying") }
   const fault = smartDnsFault(slot)
   if (fault !== null) return { tone: "bad", words: smartDnsFaultWords(fault) }
@@ -559,6 +572,8 @@ export const toneDot = (tone: Tone, words: string): SlotDotLook => ({ fill: tone
 export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerView>, connecting = false): SlotDotLook {
   if (applyingIngress(slot)) return { fill: { kind: "status", status: "checking" }, words: t("listener.applying"), pulse: true }
   if (slotUnsupported(slot)) return toneDot("bad", t("connections.notSupported"))
+  const unrun = planFault(slot)
+  if (unrun !== null) return toneDot("bad", planFaultWords(unrun))
   if (slot.unifi?.known && slot.unifi.client !== "present") return { fill: { kind: "noClient" }, words: NO_CLIENT_WORDS[slot.unifi.client], pulse: false }
   if (isSmartDns(slot)) {
     const { tone, words } = smartDnsState(slot)
@@ -597,11 +612,12 @@ export function slotDot(slot: SlotView, servers: ReadonlyMap<LineageId, ServerVi
   return said(status(slot.status), dotWords(slot))
 }
 
-/** Whether a slot is down: offline while its default failed and no route carries anything, Direct and Block included, so a slot sent to
- * Direct or Block on purpose is never one; degraded while some route failed and another still carries or is checked. An unsupported
- * slot runs no route at all, which is its own state. */
+/** Whether a slot is down: offline while the core can't run it, or its default failed and no route carries anything, Direct and Block
+ * included, so a slot sent to Direct or Block on purpose is never one; degraded while some route failed and another still carries or is
+ * checked. An unsupported slot runs no route at all, which is its own state. */
 export function outageOf(slot: SlotView): "offline" | "degraded" | null {
   if (slotUnsupported(slot) || applyingIngress(slot)) return null
+  if (planFault(slot) !== null) return "offline"
   const routes = routesOf(slot)
   if (!routes.some((r) => r.status === "failed")) return null
   const carries = routes.some((r) => r.status === "serving" || r.status === "direct" || r.status === "block")
@@ -651,9 +667,9 @@ type ClientLine =
   | { kind: "creatingClient" }
   | { kind: "noClient" }
 
-/** A slot's tile's last line: its default route's, but, after a pick out, that the host can't run it or its VPN Client's, and a tunnel
- * that carries a route with no handshake, connecting and then not connected, in place of where its default settled. */
-type SlotLine = RouteLine | ClientLine | { kind: "unsupported" } | { kind: "connecting"; server: ServerView | null } | { kind: "notConnected" }
+/** A slot's tile's last line: its default route's, but, after a pick out, that the host or the core can't run it or its VPN Client's,
+ * and a tunnel that carries a route with no handshake, connecting and then not connected, in place of where its default settled. */
+type SlotLine = RouteLine | ClientLine | { kind: "unsupported" } | { kind: "planFault"; fault: PlanFault } | { kind: "connecting"; server: ServerView | null } | { kind: "notConnected" }
 
 /** What a route's line reads beside the route: whether an Exit pick of it is out, the view's groups and sources, the servers by id and their list's read (`failed` once a read of it failed, the
  * last over what it shows included), and how many servers the source, group or All servers its Exit is resolves to, null when its
@@ -683,12 +699,14 @@ export function clientLine({ unifi }: Pick<SlotView, "unifi">, unifiTrouble: Uni
 
 /** Whether a slot that carries a route through a server has no handshake on its tunnel. A slot on Direct or Block alone says nothing of
  * its own. */
-export const unestablished = (slot: SlotView): boolean => !slotUnsupported(slot) && slot.unifi?.known === true && !slot.runtime.networkEstablished && routesOf(slot).some((r) => r.status === "serving")
+export const unestablished = (slot: SlotView): boolean => !isUnrun(slot) && slot.unifi?.known === true && !slot.runtime.networkEstablished && routesOf(slot).some((r) => r.status === "serving")
 
 export function slotLine(slot: SlotView, f: LineFacts): SlotLine {
   const line = routeLine(slot, f)
   if (line.kind === "picking") return line
   if (slotUnsupported(slot)) return { kind: "unsupported" }
+  const fault = planFault(slot)
+  if (fault !== null) return { kind: "planFault", fault }
   const client = clientLine(slot, f.unifiTrouble)
   if (client) return client
   switch (line.kind) {

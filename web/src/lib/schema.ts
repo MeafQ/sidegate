@@ -322,6 +322,11 @@ export const SlotView = z.strictObject({
   .refine((slot) => (slot.ingress.kind === "proxy" || slot.ingress.kind === "forward") === (slot.endpoints !== undefined), { message: "endpoints are a listener's alone", path: ["endpoints"] })
 export type SlotView = z.infer<typeof SlotView>
 
+/** Why the core runs nothing of a slot on a host that can run its kind, as its runtime's errorCode says it: no plan can hold it as it
+ * is stored, or the core couldn't be given a rule's list. */
+export const PlanFault = z.enum(["slot_refused", "ruleset_unwritten"])
+export type PlanFault = z.infer<typeof PlanFault>
+
 /** Why a listener isn't taking connections, as its runtime's errorCode says it: its port held by another process, its interface down or
  * gone, or its listen failing otherwise. */
 export const ListenerFault = z.enum(["port_busy", "interface_down", "listener_failed"])

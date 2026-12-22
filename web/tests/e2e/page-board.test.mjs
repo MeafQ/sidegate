@@ -2884,6 +2884,32 @@ describe("a routed tile's routes on the board", () => {
     }
   })
 
+  test("a connection the core can't run is red and says why, never switching for ever, and its Exit can still be picked", async () => {
+    const unrun = (slot, errorCode) => [slot.id, { ...slot, appliedServer: null,
+      runtime: { ...slot.runtime, phase: "closed", applied: { kind: "down", reason: "unselected" }, networkEstablished: false, errorCode } }]
+    const lan = (id, name, ingress) => slotView(id, 1, { name, exit: { kind: "group", group: "all-aurora" }, ingress: { interfaces: [BR0.name], allow: [], ...ingress } })
+    daemon.set({ slots: new Map([
+      unrun(daemon.slot("eu"), "ruleset_unwritten"),
+      unrun(lan("lan", "Home LAN", { kind: "smartDns" }), "slot_refused"),
+      unrun(lan("px", "Proxy", { kind: "proxy", port: 1080, username: "", udp: false }), "slot_refused"),
+    ]) })
+    for (const [locale, refused, unwritten, offline] of [["en-US", "Couldn’t be applied", "Couldn’t load a ruleset", "3 offline"], ["ru-RU", "Не удалось применить", "Не удалось загрузить список правил", "3 не в сети"]]) {
+      const { page, close } = await open("", { width: 1280, locale })
+      try {
+        for (const [name, words] of [["EU", unwritten], ["Home LAN", refused], ["Proxy", refused]]) {
+          const box = page.locator("[data-slot=main]").getByRole("group", { name, exact: true })
+          await box.locator("[data-slot=slot-line]").getByText(words, { exact: true }).waitFor()
+          assert.equal(await box.getAttribute("data-failed"), "true", `${name}: red`)
+          assert.match(await dot(box, words).getAttribute("class"), /bg-destructive/, `${name}: its dot says it`)
+          assert.equal(await box.getByRole("combobox").isEnabled(), true, `${name}: another Exit may hold`)
+        }
+        await page.getByRole("navigation").getByText(offline, { exact: true }).waitFor()
+      } finally {
+        await close()
+      }
+    }
+  })
+
   test("a saved slot the console can't run is red and says what is missing, its Exit and settings held, and can still be renamed, deleted or turned off", async () => {
     const pool = { kind: "group", group: "all-aurora" }
     // The summary breaks equal creation times by ID. Keep the rows on the same millisecond.

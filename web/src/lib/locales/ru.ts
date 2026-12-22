@@ -336,6 +336,8 @@ export const ru = {
   "slot.checkingRules": "Проверка правил",
   "slot.connecting": "Подключение",
   "slot.notConnected": "Нет подключения",
+  "slot.fault.refused": "Не удалось применить",
+  "slot.fault.rulesetUnwritten": "Не удалось загрузить список правил",
   "slot.checkingDefault": "Проверка основного выхода",
   "slot.servingRules": "Работает ({rules})",
   "slot.countOffline": "{n} не в сети",

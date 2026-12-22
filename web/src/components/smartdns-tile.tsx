@@ -20,7 +20,7 @@ import { DotPlace, TILE_BODY, TILE_CARD, TILE_FAILED, TILE_FRAME, TILE_ICON, TIL
 import { actions } from "@/lib/api"
 import { t, tp } from "@/lib/i18n"
 import type { ServerView, View } from "@/lib/schema"
-import { applyingIngress, exposureWords, isExposure, isInert, isNameTaken, networksLabel, networksTitle, outageOf, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
+import { applyingIngress, exposureWords, isExposure, isInert, isNameTaken, isUnrun, networksLabel, networksTitle, outageOf, smartDnsFailedBridges, smartDnsState, smartDnsWarnings, slotUnsupported, toneDot, unsupportedWords, type SmartDns } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: SmartDns; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; onSettings: () => void }) {
@@ -39,8 +39,8 @@ export function SmartDnsTile({ slot, view, servers, list, onSettings }: { slot: 
   const place = ingress.interfaces.length > 1 ? networksTitle(host, ingress.interfaces) : [networks, ...dns.bridges.flatMap((row) => row.addresses)].join(" · ")
   const limits = [
     ingress.allow.length > 0 ? tp("smartDns.allowed", ingress.allow.length) : null,
-    /* With no IPv6 DNS redirected, all it takes is IPv4. Unsupported, it takes nothing. */
-    unsupported ? null : dns.bridges.some((row) => row.ipv6Bridge && row.ipv6Blocked) ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
+    /* With no IPv6 DNS redirected, all it takes is IPv4. While it can't run, it takes nothing. */
+    isUnrun(slot) ? null : dns.bridges.some((row) => row.ipv6Bridge && row.ipv6Blocked) ? t("smartDns.ipv6Blocked") : dns.ipv6Bridge && !dns.ipv6Redirect && !isInert(slot) ? t("smartDns.ipv4Only") : null,
   ].filter((words) => words !== null).join(" · ")
   const warnings = state.tone === "warn" ? smartDnsWarnings(slot).filter(isExposure) : []
   const warning = partly ? "partly" : warnings.find((code) => code !== "proxyWaiting")

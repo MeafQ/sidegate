@@ -28,7 +28,7 @@ import { useNow } from "@/lib/clock"
 import type { Exit, ServerView, SlotRevert, SlotView, View } from "@/lib/schema"
 import { isPending, useControls } from "@/lib/use-write"
 import { CLIENT_TROUBLES } from "@/lib/troubles"
-import { applyingIngress, clientLine, drawnServer, exitWords, failedReason, lastKnown, ownerOf, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, slotUnsupported, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, unsupportedWords, type LineFacts, type Route } from "@/lib/slots"
+import { applyingIngress, clientLine, drawnServer, exitWords, failedReason, isUnrun, lastKnown, ownerOf, planFaultWords, poolOnline, poolUse, routesOf, slotDefaultExit, slotLine, slotUnsupported, routeAt, routeNote, routeNoteWords, routeTone, ruleItems, ruleSummary, unestablished, unsupportedWords, type LineFacts, type Route } from "@/lib/slots"
 import { cn } from "@/lib/utils"
 
 /** The tile's last line, in the state `slotLine` names. What UniFi couldn't do stands in Trouble words, with its fix where the page
@@ -69,6 +69,7 @@ export function SlotState({ slot, view, servers, list, out, connecting, rename, 
   }
   switch (state.kind) {
     case "unsupported": return <IngressFault words={unsupportedWords(slot, view.host.capabilities)} />
+    case "planFault": return <IngressFault words={planFaultWords(state.fault)} />
     case "clientDisabled":
       return <><Toned tone="warn" className="min-w-0 flex-1 truncate">{t("slot.noClient.disabled")}</Toned><ActionButton pending={isPending(client.phase)} onClick={() => press(actions.enableClient)}>{t("slots.enable")}</ActionButton></>
     case "clientDeleted": {
@@ -315,16 +316,16 @@ function RouteRows({ slot, name, view, servers, onClose, matched = null, testDes
   )
 }
 
-/** Row 3 on a routed tile: a slot the host can't run and VPN Client troubles first; otherwise a clear route summary (rule count + inline status like offline,
- * switching, checking, connecting, or not connected — or fallback exit when healthy) that opens the full per-rule breakdown
- * popover without regressing into a skeleton bar while waiting for the WireGuard handshake. */
+/** Row 3 on a routed tile: a slot the host or the core can't run and VPN Client troubles first; otherwise a clear route summary (rule
+ * count + inline status like offline, switching, checking, connecting, or not connected — or fallback exit when healthy) that opens
+ * the full per-rule breakdown popover without regressing into a skeleton bar while waiting for the WireGuard handshake. */
 export function RoutedState({ slot, view, servers, list, out, connecting, rename }: {
   slot: SlotView; view: View; servers: Map<ServerView["id"], ServerView>; list: Read<unknown>; out: SlotOut; connecting: boolean; rename: () => void
 }) {
   const splitId = slot.exit.kind === "route" ? slot.exit.route : null
   const client = clientLine(slot, view.unifiTrouble)
   if (out === "exit") return <Pending words={t("common.switchingEllipsis")} />
-  if (client !== null || splitId === null || slotUnsupported(slot)) {
+  if (client !== null || splitId === null || isUnrun(slot)) {
     const resolved = { ...slot, exit: slotDefaultExit(slot, view.routes) }
     return <SlotState slot={resolved} view={view} servers={servers} list={list} out={out} connecting={connecting} rename={rename} />
   }
@@ -430,8 +431,8 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
 }
 
 /** Whether a tile's last line already says its Exit is down, Offline or No servers with its mark, so the Exit above doesn't say it
- * again: the slot's own route or one of its rules failed, while no VPN Client trouble takes the line and the host can run it. */
-export const saysDown = (slot: SlotView, view: View) => !slotUnsupported(slot) && clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
+ * again: the slot's own route or one of its rules failed, while no VPN Client trouble takes the line and it can run. */
+export const saysDown = (slot: SlotView, view: View) => !isUnrun(slot) && clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
 
 function IngressFault({ words, settings }: { words: string; settings?: () => void }) {
   return <>

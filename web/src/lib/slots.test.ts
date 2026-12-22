@@ -5,7 +5,7 @@ import { describe, mock, test } from "node:test"
 import { expiryWords, standingOf } from "./troubles.ts"
 import type { HostInterface, ListenerBridge, SmartDNSBridge, BuiltInExitView, Exit, GatewayView, HostView, LineageId, GroupView, LeafExit, RouteId, RouteView, RuleId, ServerView, SlotId, SlotRuleView, SlotView, SourceView, VpnClients } from "./schema.ts"
 import { allowBatch, allowChoices, allowLimit, allowNetworks, appWords, losesGatewayServer, failsOpen, allowLabel, GATEWAY_APPS, GATEWAY_ID, gatewayDot, gatewayOf, gatewayUse, gatewayWarns, bridgeChoices, bridgeLabel, bridgeName, endpointFault, isInert, isReservedPort, lanBridges, LISTEN_PORTS, listedApps, listenerBoard, listenerFault, listenerPartialFault, listenerPartialWords, listenerPlace, listenerProtocolNote, listenerWords, osWaits, portOf, sortedAllow, removalReach, routeUses, slotUse, TARGET_PORTS, turnOffConflict, usernameTrouble, bridgeHolder, freeBridges, networkPeers, clientClaims, ingressWords, isFeatureUnsupported, slotUnsupported, unsupportedWords, networksLabel, networksTitle, smartDnsBridgeFault, smartDnsExposure, smartDnsFailedBridges, smartDnsFault, smartDnsState, smartDnsWarnings, warnedNetworks, type GatewayOn, type Listener, type SmartDns } from "./slots.ts"
-import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
+import { boardBoxes, carryGroupWords, groupCarries, poolKind, routeUse, type Carry, carryExit, carryName, singleServer, exitSegment, routeNote, routeNoteWords, dotWords, pastDownWords, boardOutages, outageOf, drawnServer, exitServers, exitWords, isNameTaken, nextSlotName, ownerOf, planFaultWords, referencedServers, routeLine, routesOf, ruleRoute, slotDot, slotLine, switchingTo, toRuleInput, unestablished, usageWords, type LineFacts, type Route } from "./slots.ts"
 
 const sample = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../../tests/wire/${name}.json`, import.meta.url), "utf8")) as T
 const SLOT: SlotView = { ...sample<SlotView>("SlotView.serving"), ingress: { kind: "vpnClient" } }
@@ -729,6 +729,38 @@ describe("boardOutages", () => {
     assert.deepEqual(trouble, { tone: "bad", words: "2 offline" })
     assert.deepEqual(boardOutages([slots[0]]).trouble, { tone: "warn", words: "1 degraded" })
     assert.equal(boardOutages([slots[3], at(inState("direct"), "d", 3)]).trouble, null)
+  })
+})
+
+describe("a slot the core runs nothing of", () => {
+  const facts: LineFacts = { picking: false, groups: [], sources: [], servers: new Map(), list: "read", ownerServers: null, unifiTrouble: null }
+  const FAULTS = [["slot_refused", "Couldn’t be applied"], ["ruleset_unwritten", "Couldn’t load a ruleset"]] as const
+  /* As the daemon sends one: the server its policy chose stands, and nothing is applied. */
+  const unrun = <T extends SlotView>(slot: T, errorCode: string): T =>
+    ({ ...slot, appliedServer: null, runtime: { ...slot.runtime, phase: "closed", applied: { kind: "down", reason: "unselected" }, networkEstablished: false, errorCode } })
+
+  test("says why and is offline, never switching to the server its policy chose or waiting on a handshake", () => {
+    for (const [code, words] of FAULTS) {
+      for (const slot of [unrun(SLOT, code), unrun(inState("direct", [], { exit: { kind: "direct" } }), code), unrun(inState("serving", [ruleOf("serving")]), code)]) {
+        assert.deepEqual(slotLine(slot, facts), { kind: "planFault", fault: code })
+        assert.equal(planFaultWords(code), words)
+        assert.deepEqual(slotDot(slot, new Map()), { fill: { kind: "status", status: "failed" }, words, pulse: false })
+        assert.equal(outageOf(slot), "offline")
+        assert.equal(unestablished(slot), false)
+      }
+      assert.deepEqual(boardOutages([unrun(SLOT, code)]).trouble, { tone: "bad", words: "1 offline" })
+      assert.deepEqual(smartDnsState(unrun(sample<SmartDns>("SlotView.smartDns"), code), []), { tone: "bad", words })
+    }
+  })
+
+  test("gives way to a pick out and to its VPN Client's own trouble's fix no more than an unsupported slot does", () => {
+    assert.deepEqual(slotLine(unrun(SLOT, "slot_refused"), { ...facts, picking: true }), { kind: "picking" })
+    assert.equal(slotLine(unrun({ ...SLOT, unifi: { ...SLOT.unifi!, client: "deleted" } }, "slot_refused"), facts).kind, "planFault")
+  })
+
+  test("the UniFi OS exit goes out the WAN meanwhile, as when its route is down", () => {
+    const gateway: GatewayOn = { ...gatewayOf({ slots: [GATEWAY_SLOT], host: HOST })!, ...unrun(GATEWAY_SLOT, "slot_refused") }
+    assert.deepEqual([failsOpen(gateway), gatewayWarns(gateway), gatewayDot(gateway, new Map()).words], [true, true, "Exit offline · direct via WAN"])
   })
 })
 
