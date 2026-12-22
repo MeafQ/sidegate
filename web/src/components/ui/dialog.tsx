@@ -8,7 +8,7 @@ import { heldUnderToast } from "@/components/ui/sonner"
 import { useFocusComesBack } from "@/lib/focus"
 import { t } from "@/lib/i18n"
 
-/** Centre once, before focus opens any pickers. offsetHeight ignores the opening zoom. */
+/** Centre once, before focus opens any pickers, as far down as index.css lets it. offsetHeight ignores the opening zoom. */
 export function useDialogFocus({ onOpenAutoFocus, onCloseAutoFocus }: React.ComponentProps<typeof DialogPrimitive.Content>) {
   return useFocusComesBack({
     onOpenAutoFocus(event) {

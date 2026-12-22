@@ -2021,6 +2021,30 @@ describe("adding a source", () => {
     }
   })
 
+  test("Add source opens in the top fifth of a phone on its side, so pasted links have the room under it, and stays where it opened", async () => {
+    const { page, close } = await open("servers", { width: 740, height: 360, touch: true })
+    try {
+      await page.getByRole("button", { name: "Menu" }).tap()
+      await addMenu(page, "Source")
+      const dialog = page.getByRole("dialog", { name: "Add source" })
+      await dialog.waitFor()
+      const at = () => dialog.evaluate(async (el) => {
+        await Promise.allSettled(el.getAnimations().map((a) => a.finished))
+        const { top, bottom } = el.getBoundingClientRect()
+        return { top, under: innerHeight - bottom, scrolls: el.scrollHeight > el.clientHeight }
+      })
+      const opened = await at()
+      assert.ok(opened.top <= 72 && opened.top >= 16, `it opens ${opened.top}px down`)
+      await dialog.getByLabel("URL or servers", { exact: true }).fill(Array.from({ length: 14 }, (_, i) => `trojan://pw@s${i}.example.net:443#S${i}`).join("\n"))
+      await until(async () => (await at()).scrolls, "14 links are more than the screen holds")
+      const grown = await at()
+      assert.equal(grown.top, opened.top, "its top stays")
+      assert.ok(Math.abs(grown.under - 16) < 1, `it takes the room down to 16px off the edge: ${grown.under}`)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. Add source's Refresh under Advanced is as wide as its choices, each clear of the next, at 1280 and 360 px", async () => {
     const { page, close } = await open("servers", { width: 1280 })
     try {

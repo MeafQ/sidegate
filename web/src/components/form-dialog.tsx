@@ -79,7 +79,7 @@ export function FormDialog({ title, description, described = false, media, held,
     <Dialog open onOpenChange={(o) => { if (!o && !held) leave() }}>
       <DialogContent ref={content} showCloseButton={!held} onOpenAutoFocus={quietOpen} onEscapeKeyDown={stay} onInteractOutside={stay} onCloseAutoFocus={backToOpener}
         onFocus={editor.onFocus}
-        className={cn("max-h-[calc(100dvh-2rem)] grid-cols-1 overflow-y-auto sm:max-w-2xl", className)}>
+        className={cn("grid-cols-1 sm:max-w-2xl", className)}>
         {held && <Button variant="ghost" size="icon-sm" className="absolute top-2 right-2" disabled><XIcon /><span className="sr-only">{t("commit.close")}</span></Button>}
         <DialogHeader className={cn("wrap-anywhere", media && (described ? "grid grid-cols-[auto_1fr] items-start gap-x-3 gap-y-0.5 text-left" : "grid grid-cols-[auto_1fr] items-center gap-x-3 text-left"))}>
           {media && <div className={cn("flex shrink-0", described && "row-span-2 mt-0.5")}>{media}</div>}

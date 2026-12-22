@@ -283,11 +283,14 @@
   max-width: var(--radix-dropdown-menu-content-available-width, 100vw);
 }
 /* Classic scrollbars take space from the content. Keep that space stable in native scroll regions
-   that can grow while open. Overlay scrollbars already leave the entire width available. */
+   that can grow while open. Overlay scrollbars already leave the entire width available. A dialog, a menu or a card
+   seldom scrolls, so it keeps no empty strip for a bar. */
 @layer base {
   :where([data-dialog-surface], .overflow-y-auto, textarea) {
-    scrollbar-gutter: stable;
     scrollbar-width: thin;
+  }
+  :where(.overflow-y-auto:not([data-radix-popper-content-wrapper] > *), textarea) {
+    scrollbar-gutter: stable;
   }
 }
 /* Keep the opening top edge as errors come and go, including under an open picker. The bottom can
@@ -303,6 +306,10 @@
   --dialog-top: max(1rem, 50svh - var(--dialog-half));
   top: var(--dialog-top);
   translate: -50% 0;
+}
+/* A form grows as lines are pasted and fields are marked, so it opens a fifth down the screen at most, its room under it. */
+[data-slot="dialog-content"][data-anchored] {
+  --dialog-top: clamp(1rem, 50svh - var(--dialog-half), 20svh);
 }
 /* While the gateway is unreachable the page dims what it shows, which is out of date, but never a failed read's card or its Retry,
    which say what went wrong and fix it: every part of the page that holds no such card is dimmed. Unlayered like the rules above. */

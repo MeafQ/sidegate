@@ -107,7 +107,7 @@ export function DeleteSlot({ slot, out, held, description, unifiTrouble }: { slo
     <>
       <DeleteButton ref={trigger} surface="tile" name={slot.name} disabled={out !== null || held} className="-my-0.5" onDelete={ask} />
       <AlertDialog open={question.kind !== "none"} onOpenChange={(open) => { if (!removing && !open) setQuestion({ kind: "none" }) }}>
-        <AlertDialogContent ref={surface} className="max-h-[95dvh] grid-cols-1 overflow-y-auto" onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
+        <AlertDialogContent ref={surface} className="grid-cols-1" onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
           <AlertDialogHeader>
             <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
             <AlertDialogTitle>{t("delete.title", { name: slot.name })}</AlertDialogTitle>

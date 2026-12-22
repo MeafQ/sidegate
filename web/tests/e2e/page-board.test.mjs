@@ -2069,6 +2069,28 @@ describe("Dashboard", () => {
     })
   }
 
+  test("a dialog, a menu and a card keep no empty strip for a scrollbar, where scrollbars take room", async () => {
+    const { page, close } = await open("")
+    try {
+      const strip = (surface) => surface.evaluate((el) => getComputedStyle(el).scrollbarGutter)
+      const remove = tile(page, "EU").getByRole("button", { name: "Delete EU" })
+      await remove.hover()
+      const tip = page.getByRole("tooltip", { includeHidden: true })
+      await tip.waitFor()
+      assert.equal(await strip(tip), "auto", "a card")
+      await remove.click()
+      await asking(page).waitFor()
+      assert.equal(await strip(asking(page)), "auto", "an ask")
+      await page.keyboard.press("Escape")
+      await addConnection(page).click()
+      assert.equal(await strip(page.getByRole("menu")), "auto", "a menu")
+      await connectionKind(page, /Proxy/).click()
+      assert.equal(await strip(page.getByRole("dialog", { name: "New proxy" })), "auto", "a form")
+    } finally {
+      await close()
+    }
+  })
+
   test("17. UniFi's limit blocks a ninth VPN Client but leaves other types available", async () => {
     const ours = Array.from({ length: 6 }, (_, i) => [`s${i}`, { ...slotView(`s${i}`, 1, { name: `S${i}`, exit: { kind: "block" } }), createdAt: new Date(Date.now() + i * 1000).toISOString() }])
     daemon.set({ slots: new Map(ours), vpnClients: clients("Office", "Lab") })
