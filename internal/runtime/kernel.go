@@ -586,10 +586,11 @@ func controlPorts(slots []plumbing) string {
 
 // markGuard is tool's filter on the core's server sockets, by their mark, once DNS has named the
 // address: a hostname resolving to loopback or the LAN is judged where it lands. A feed's server reaches
-// only public addresses, never the gateway, its networks, link-local or multicast. A server the owner
-// pasted may be on the LAN, so it is kept only from the core's own listeners. The core's DNS sockets
-// carry no mark and resolve as before. A server's class matches under serverClassMask, whatever its ID,
-// written as iptables-save prints a masked mark, so the chain reads back as written.
+// only public addresses, never the gateway, its networks, link-local or multicast, nor anything a LAN
+// bridge reaches, as a network may use public addresses. A server the owner pasted may be on the LAN, so
+// it is kept only from the core's own listeners. The core's DNS sockets carry no mark and resolve as
+// before. A server's class matches under serverClassMask, whatever its ID, written as iptables-save
+// prints a masked mark, so the chain reads back as written.
 func markGuard(tool string, slots []plumbing) []string {
 	private, reject := []string{"::1/128", "fc00::/7", "fe80::/10", "ff00::/8"}, "icmp6-port-unreachable"
 	if tool == "iptables" {
@@ -600,6 +601,7 @@ func markGuard(tool string, slots []plumbing) []string {
 	refuse := " -j REJECT --reject-with " + reject
 	lines := []string{
 		"-A sidegate-output -o lo " + feed + refuse,
+		"-A sidegate-output -o br+ " + feed + refuse,
 		"-A sidegate-output " + feed + " -m addrtype --dst-type LOCAL" + refuse,
 	}
 	for _, cidr := range private {
@@ -609,8 +611,7 @@ func markGuard(tool string, slots []plumbing) []string {
 		lines = append(lines, "-A sidegate-output -o lo -p tcp "+pasted+" -m multiport --dports "+ports+" -j REJECT --reject-with tcp-reset",
 			"-A sidegate-output -o lo -p udp "+pasted+" -m multiport --dports "+ports+refuse)
 	}
-	// Direct is a client-selected destination, resolved by the core. Check the
-	// actual outgoing interface as a LAN bridge may use public addresses.
+	// Direct is a client-selected destination, resolved by the core.
 	direct := markMatch(directMark)
 	if tool == "ip6tables" {
 		return append(lines, "-A sidegate-output "+direct+refuse)

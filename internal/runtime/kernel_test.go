@@ -274,6 +274,7 @@ func TestMarkGuardMatchesTheClassBitsAndReadsBackFromSave(t *testing.T) {
 	spec := (&kernel{}).render(kernelWant{core: true})
 	v4 := []string{
 		"-A sidegate-output -o lo -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
+		"-A sidegate-output -o br+ -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -m mark --mark 0x8000/0xc000 -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 0.0.0.0/8 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
 		"-A sidegate-output -d 10.0.0.0/8 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp-port-unreachable",
@@ -301,6 +302,7 @@ func TestMarkGuardMatchesTheClassBitsAndReadsBackFromSave(t *testing.T) {
 	}
 	v6 := []string{
 		"-A sidegate-output -o lo -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
+		"-A sidegate-output -o br+ -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
 		"-A sidegate-output -m mark --mark 0x8000/0xc000 -m addrtype --dst-type LOCAL -j REJECT --reject-with icmp6-port-unreachable",
 		"-A sidegate-output -d ::1/128 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
 		"-A sidegate-output -d fc00::/7 -m mark --mark 0x8000/0xc000 -j REJECT --reject-with icmp6-port-unreachable",
