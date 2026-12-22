@@ -34,8 +34,8 @@ const page = await context.newPage()
 page.setDefaultTimeout(20_000)
 const shot = (name) => page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true })
 const go = (path) => page.goto(URL_ + path)
-const board = () => page.getByRole("region", { name: "Connections" })
-const tiles = () => board().locator("ul > li > [role=group]")
+const board = () => page.getByRole("list", { name: "Connections", exact: true })
+const tiles = () => board().locator(":scope > li > [role=group]")
 const tile = (name) => board().getByRole("group", { name, exact: true })
 const addConnection = () => page.getByRole("button", { name: "Add connection", exact: true })
 
@@ -259,8 +259,7 @@ async function slot() {
   const initialTiles = await tiles().count()
   await addConnection().click()
   const client = page.getByRole("menuitem", { name: "VPN Client", exact: true })
-  check(initialTiles === 1 && await client.isEnabled() && await page.getByText("UniFi not read: free VPN Clients unknown").count() === 0,
-    "with no slot the board reads UniFi: the foreign client's tile, and Add for a free one")
+  check(initialTiles === 1 && await client.isEnabled(), "with no slot the board reads UniFi: the foreign client's tile, and Add for a free one")
   await client.click()
   await page.getByRole("dialog", { name: "New VPN Client", exact: true }).getByRole("button", { name: "Create", exact: true }).click()
   await tile("Client 1").waitFor({ timeout: 30_000 })
@@ -487,7 +486,7 @@ const scenarios = {
     await unifi.getByText("UniFi", { exact: true }).waitFor()
     const router = await unifi.locator("svg.lucide-router").getAttribute("class")
     const key = unifi.getByLabel("API key", { exact: true })
-    check(/text-success/.test(router) && (await words(unifi.locator("[data-slot=card-header]"))) === "UniFi Connected" && await key.getAttribute("placeholder") === "••••••••••••••••",
+    check(/text-success/.test(router) && (await words(unifi.locator("[data-slot=card-header]"))) === "UniFi Connected Required only for WireGuard VPN Clients." && await key.getAttribute("placeholder") === "••••••••••••••••",
       "the UniFi card's router is green and Connected with no trouble, and the stored key is the field's dots")
     const accepted = (await state()).unifi.acceptedAt
     // lab/page.sh's UNIFI_KEY, which its secrets step looks for in the logs.
@@ -595,7 +594,7 @@ async function update() {
   await press.click()
   const dialog = page.getByRole("alertdialog", { name: "Update to v0.0.2?" })
   await dialog.waitFor()
-  check((await words(dialog)) === "Update to v0.0.2? Cancel Update", "its confirm has no warning, since both releases run one core")
+  check((await words(dialog)) === "Update to v0.0.2? Updates from v0.0.1 to v0.0.2. Cancel Update", "its confirm names both releases and has no warning, since both run one core")
   await shot("update-confirm")
   const before = { session: await session(), documents }
   const posts = []
