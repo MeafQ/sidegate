@@ -140,7 +140,8 @@ describe("the four bands of a connection tile", () => {
           await page.evaluate(() => document.fonts.ready)
           for (const width of [320, 360]) {
             await page.setViewportSize({ width, height: 844 })
-            const sizes = await page.locator("[data-tile]").evaluateAll((tiles) => tiles.map((tile) => [tile.offsetHeight, tile.scrollWidth - tile.clientWidth]))
+            /* A fault's words take the lines they need: a tile is as much taller as its last line is. */
+            const sizes = await page.locator("[data-tile]").evaluateAll((tiles) => tiles.map((tile) => [tile.offsetHeight - (tile.querySelector("[data-slot=slot-line]").offsetHeight - 28), tile.scrollWidth - tile.clientWidth]))
             assert.deepEqual(sizes, Array(5).fill([touch ? 177 : 157, 0]))
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
           }
@@ -2960,6 +2961,11 @@ describe("a routed tile's routes on the board", () => {
           assert.equal(await box.getByRole("combobox").isEnabled(), true, `${name}: another Exit may hold`)
         }
         await page.getByRole("navigation").getByText(offline, { exact: true }).waitFor()
+        /* The words wrap beside Settings where a tile is too narrow for them. */
+        await page.setViewportSize({ width: 320, height: 900 })
+        const lines = page.locator("[data-slot=slot-line]")
+        await until(() => lines.evaluateAll((all) => all.length === 3 && all.every((line) => line.getBoundingClientRect().right <= innerWidth)), "the tiles take the phone's width")
+        assert.deepEqual(await lines.evaluateAll((all) => all.flatMap((line) => [line, ...line.querySelectorAll("span")]).filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent)), [], `${locale}: nothing cut`)
       } finally {
         await close()
       }

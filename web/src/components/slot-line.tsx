@@ -442,9 +442,12 @@ function TimerSegment({ slot, revert, view, servers, busy, onKeep, onRevertNow }
  * again: the slot's own route or one of its rules failed, while no VPN Client trouble takes the line and it can run. */
 export const saysDown = (slot: SlotView, view: View) => !isUnrun(slot) && clientLine(slot, view.unifiTrouble) === null && routesOf(slot, view.routes).some((r) => r.status === "failed")
 
+/** A tile's trouble, whole: its words wrap, close together, where the tile is too narrow for them on one line. */
+const WRAPS = "leading-tight wrap-anywhere"
+
 function IngressFault({ words, settings }: { words: string; settings?: () => void }) {
   return <>
-    <ToneNote tone="bad" title={words} className="flex-1"><span className="truncate">{words}</span></ToneNote>
+    <ToneNote tone="bad" className={cn(WRAPS, "flex-1")}>{words}</ToneNote>
     {settings && <Button size="sm" variant="outline" onClick={settings}>{t("nav.settings")}</Button>}
   </>
 }
@@ -458,7 +461,7 @@ export function IngressState({ slot, out, fault, waiting, onSettings, children }
     return <Pending words={words} value={words} />
   }
   if (fault) return <IngressFault words={fault} settings={onSettings} />
-  if (waiting) return <ToneNote tone="warn" title={waiting}><span className="truncate">{waiting}</span></ToneNote>
+  if (waiting) return <ToneNote tone="warn" className={WRAPS}>{waiting}</ToneNote>
   return children
 }
 
