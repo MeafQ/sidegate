@@ -1450,7 +1450,7 @@ describe("a pasted source's servers one at a time", () => {
     const { page, close } = await open("sources/mine")
     try {
       await openEditor(page, "Alpha")
-      await editor(page).getByRole("button", { name: "Remove", exact: true }).click()
+      await editor(page).getByRole("button", { name: "Remove Alpha", exact: true }).click()
       await page.getByRole("alertdialog").getByRole("button", { name: "Remove", exact: true }).click()
       await editor(page).waitFor({ state: "detached" })
       assert.equal(daemon.catalogue().find((l) => l.id === only).presence, "tombstone")
@@ -1512,7 +1512,7 @@ describe("a pasted source's servers one at a time", () => {
     const { page, close } = await open("sources/mine")
     try {
       await openEditor(page, "Alpha")
-      await editor(page).getByRole("button", { name: "Remove", exact: true }).click()
+      await editor(page).getByRole("button", { name: "Remove Alpha", exact: true }).click()
       const ask = page.getByRole("alertdialog")
       await ask.getByText("Remove Alpha?").waitFor()
       assert.equal(requests("DELETE", `api/sources/mine/servers/${alpha}`).length, 0, "nothing goes before the ask is answered")
@@ -1523,7 +1523,8 @@ describe("a pasted source's servers one at a time", () => {
       assert.equal(daemon.catalogue().find((l) => l.id === alpha).presence, "present", "refused, it stays")
       await ask.getByRole("button", { name: "Cancel", exact: true }).click()
       await ask.waitFor({ state: "detached" })
-      await editor(page).getByRole("button", { name: "Remove", exact: true }).click()
+      assert.ok(await editor(page).getByRole("button", { name: "Remove Alpha", exact: true }).evaluate((el) => el === document.activeElement), "Cancel gives the keys back to Remove")
+      await editor(page).getByRole("button", { name: "Remove Alpha", exact: true }).click()
       await ask.getByText("Remove Alpha?").waitFor()
       assert.equal(await ask.getByText("In use", { exact: true }).count(), 0, "a new ask says nothing of the last one's refusal")
       daemon.changeSlot("eu", { exit: { kind: "direct" } })

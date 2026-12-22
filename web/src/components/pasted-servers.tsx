@@ -8,18 +8,20 @@
  * Worst-case fit: the text scrolls inside the field, 20rem tall at most; on a phone the footer wraps, Remove first. */
 import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { PlusIcon, Trash2Icon } from "lucide-react"
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog"
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Field, FieldError } from "@/components/ui/field"
 import { InputGroup, InputGroupTextarea } from "@/components/ui/input-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { BusyButton, DraftActions, NoAnswerRetry, useTried } from "@/components/commit"
+import { DeleteButton } from "@/components/delete-dialog"
 import { EntityMark, UsedBy } from "@/components/entity"
 import { FormDialog } from "@/components/form-dialog"
 import { DialogMedia, rich } from "@/components/manifest"
 import { failureOf, ReadFailed, useRead } from "@/components/page"
 import { TextMark } from "@/components/source-details"
 import { actions, type SaveWay } from "@/lib/api"
+import { focusBack } from "@/lib/focus"
 import { counted } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { serverTextRead, useServerIndex, useView } from "@/lib/queries"
@@ -173,6 +175,7 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
   const servers = useServerIndex()
   const reach = removalReach(view.data, servers, server.id)
   const losesServer = reach.pinned.length === 0 && losesGatewayServer(view.data, servers, (s) => s.id === server.id)
+  const trigger = useRef<HTMLButtonElement>(null)
   const [asked, setAsked] = useState(false)
   const [pressedAt, setPressedAt] = useState<number | null>(null)
   const landed = pressedAt !== null && remove.landings > pressedAt
@@ -192,26 +195,26 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
     })
   }
   return (
-    <AlertDialog open={asked} onOpenChange={ask}>
-      <AlertDialogTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive mr-auto" disabled={disabled || removing}><Trash2Icon />{t("commit.remove")}</Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
-          <AlertDialogTitle className="[overflow-wrap:anywhere]">{t("source.removeServerTitle", { name: server.label })}</AlertDialogTitle>
-          <AlertDialogDescription>{losesServer ? rich("source.removeServerGoes", { source: <InlineSource source={source} /> }) : removalWords(source, reach)}</AlertDialogDescription>
-        </AlertDialogHeader>
-        {losesServer && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
-        {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
-        {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
-        {refused !== null && <FieldError>{refusalWords(refused)}</FieldError>}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>
-          <BusyButton variant="destructive" busy={removing} data-control={actions.removeServer(source.id, server.id).control} onClick={press}>{t("commit.remove")}</BusyButton>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <>
+      <DeleteButton ref={trigger} name={server.label} label={t("delete.removeButtonLabel", { name: server.label })} tip={t("commit.remove")} className="mr-auto" disabled={disabled || removing} onDelete={() => ask(true)} />
+      <AlertDialog open={asked} onOpenChange={ask}>
+        <AlertDialogContent onCloseAutoFocus={(e) => { if (trigger.current?.isConnected) { e.preventDefault(); focusBack(trigger.current) } }}>
+          <AlertDialogHeader>
+            <DialogMedia tone="bad"><Trash2Icon aria-hidden /></DialogMedia>
+            <AlertDialogTitle className="[overflow-wrap:anywhere]">{t("source.removeServerTitle", { name: server.label })}</AlertDialogTitle>
+            <AlertDialogDescription>{losesServer ? rich("source.removeServerGoes", { source: <InlineSource source={source} /> }) : removalWords(source, reach)}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {losesServer && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
+          {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
+          {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
+          {refused !== null && <FieldError>{refusalWords(refused)}</FieldError>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>
+            <BusyButton variant="destructive" busy={removing} data-control={actions.removeServer(source.id, server.id).control} onClick={press}>{t("commit.remove")}</BusyButton>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   )
 }
 

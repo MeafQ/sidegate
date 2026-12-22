@@ -1505,6 +1505,8 @@ describe("a group's page", () => {
       const dialog = page.getByRole("alertdialog")
       await dialog.getByRole("region", { name: "Used by" }).getByText("EU", { exact: true }).waitFor()
       assert.equal(await dialog.getByRole("button", { name: "Delete", exact: true }).isDisabled(), true)
+      assert.equal(await dialog.evaluate((el) => document.getElementById(el.getAttribute("aria-describedby"))?.textContent), "Used by 1 connection. Choose a new exit for each item before deleting. Each change saves immediately.",
+        "opened on Cancel, it is described by why Delete waits")
       await dialog.getByRole("button", { name: "Cancel" }).click()
       await dialog.waitFor({ state: "detached" })
       assert.ok(daemon.group("mine"))

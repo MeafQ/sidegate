@@ -472,11 +472,12 @@ export function DeleteDialog({ doomed, view, servers, list, onClose }: {
         </AlertDialogHeader>
         {blocked && (
           <section aria-label={t("delete.usedBySection")} className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 text-xs/relaxed">
-            {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. */}
-            <Quiet className="shrink-0">
+            {/* One line says what is in the way, its fix, that a fix saves at once, and what that interrupts. It is the dialog's
+                description, so a screen reader hears it as the dialog opens on Cancel. */}
+            <AlertDialogDescription className="shrink-0">
               {blockers.length === 0 ? t("delete.checkingActiveRoutes")
                 : t("delete.inUse", { usedBy, fix, interrupts })}
-            </Quiet>
+            </AlertDialogDescription>
             {/* As tall as a routed tile's routes at most, shrinking on short screens so Delete stays visible; edges fade past the fold and keyboard focus clears the fade. */}
             <ul ref={listRef} style={{ maskImage: fadeMask }}
               onFocus={(e) => { if (e.target.matches(":focus-visible")) fadeClear(e.target.closest("li") ?? e.target) }}
