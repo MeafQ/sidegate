@@ -491,6 +491,23 @@ describe("Saving a route", () => {
     } finally { await close() }
   })
 
+  test("a stored route saves with its last rule gone, and everything goes where Everything else does", async () => {
+    const lib = homeLibrary()
+    lib.routes.set("home", { ...lib.routes.get("home"), rules: lib.routes.get("home").rules.slice(0, 1) })
+    daemon.set(lib)
+    const { page, close } = await open("routes/home")
+    try {
+      await card(page, 1).getByRole("button", { name: "Remove rule 1", exact: true }).click()
+      await until(async () => (await cards(page).count()) === 0, "no rule left")
+      await saveButton(page).click()
+      await until(() => puts().length === 1 && puts()[0].status === 200, "the route saved")
+      assert.deepEqual(bodyOf(puts()[0]).rules, [])
+      await until(async () => (await page.getByRole("group", { name: "Unsaved changes" }).count()) === 0, "the bar gone once saved")
+    } finally {
+      await close()
+    }
+  })
+
   test("a reorder, an Exit and an entry are one draft, sent as one PUT of the whole route over its revision", async () => {
     seed()
     const { page, close } = await open("routes/home")

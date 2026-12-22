@@ -316,7 +316,8 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   /* While drafting, hold off on the amber hint for the rule whose matches are open. */
   const cue = (key: string | null): RuleCue => tried ? "error" : key !== null && editing === key ? null : "warn"
   const nameTyped = typedName !== name
-  const canSave = (isNew || form.dirty) && !out && !nameBlocked && rules.length > 0
+  /* Only a new route needs a rule: a stored one may send everything to Everything else. */
+  const canSave = (isNew ? rules.length > 0 : form.dirty) && !out && !nameBlocked
   /* Create takes the name as typed in its open field, as Enter would. An incomplete rule takes the press instead: it opens. */
   const save = () => {
     if (!canSave) return
