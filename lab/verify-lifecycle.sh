@@ -120,7 +120,7 @@ out="$LAB_DIR/results/lifecycle-$(date +%F).md"
   echo "# Install, reboot, upgrade and uninstall in the lab, $(date '+%F %T %Z')"
   echo
   echo "Produced by \`lab/verify-lifecycle.sh\` at $(git -C "$ROOT" rev-parse --short HEAD), Lima $(limactl --version | awk '{print $3}') vz VM."
-  echo "The login and UniFi's nginx config are stand-ins, on the gateway's real paths. No Network Application runs here."
+  echo "The login, UniFi's nginx config and its Network Application are stand-ins, on the gateway's real paths."
   echo
   echo "$(grep -c '^PASS' "$log") passed, $(grep -c '^FAIL' "$log") failed."
   echo

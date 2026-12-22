@@ -100,18 +100,19 @@ lifecycle_bundles() {
       COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STATE/bundles/$name.tar.gz" -C "$dir" "$DAEMON_BIN" xray
     fi
   done
+  (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o "$STATE/controllab" ./lab/controllab)
   dir=$STATE/bundles/three
   (cd "$root" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -overlay "$dir/overlay.json" -trimpath -ldflags "-X main.version=v0.0.4 -X main.releases=$RELEASES" -o "$dir/$DAEMON_BIN" ./cmd/$DAEMON_BIN)
   COPYFILE_DISABLE=1 tar --no-xattrs -czf "$STATE/bundles/sidegate-v0.0.4-arm64.tar.gz" -C "$dir" "$DAEMON_BIN" xray
 }
 
-# lifecycle_copy puts the guest scripts and the bundles lifecycle_bundles built in the VM, each
-# bundle beside its own sidegated. release-files.sh writes the releases' files there, since it runs
+# lifecycle_copy puts the guest scripts, controllab and the bundles lifecycle_bundles built in the VM,
+# each bundle beside its own sidegated. release-files.sh writes the releases' files there, since it runs
 # the bundle's own sidegated, and the Mac runs no linux/arm64. v0.0.4's takes three's pin.
 lifecycle_copy() {
   local name
   sync_guest
-  COPYFILE_DISABLE=1 tar --no-xattrs -C "$LAB_DIR" -cf - names.sh unifi-login.sh lifecycle.sh | vm_root tar -C "$GUEST_DIR" -xf -
+  COPYFILE_DISABLE=1 tar --no-xattrs -C "$LAB_DIR" -cf - names.sh unifi-login.sh lifecycle.sh -C "$STATE" controllab | vm_root tar -C "$GUEST_DIR" -xf -
   for name in one two three four bad-exit bad-hang; do
     vm_root sh -c "mkdir -p $LIFECYCLE_WORK/$name && cat >$LIFECYCLE_WORK/$name.tar.gz && tar -C $LIFECYCLE_WORK/$name -xzf $LIFECYCLE_WORK/$name.tar.gz $DAEMON_BIN" <"$STATE/bundles/$name.tar.gz"
   done

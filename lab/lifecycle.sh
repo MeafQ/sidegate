@@ -131,11 +131,13 @@ compare_with_pre() {
 write_bootstrap() {
   mkdir -p "$DATA"; chmod 700 "$DATA"
   jq -n '{
+    networkEndpoint: "https://127.0.0.1:8443/proxy/network",
     probeTargets: [{url: "http://203.0.113.80/ip", status: 200}, {url: "http://203.0.113.83/ip", status: 200}],
     baselineTargets: [{url: "http://203.0.113.80/ip", status: 200}, {url: "http://11.0.0.80/ip", status: 200}],
     countryRules: [{regex: "^DE ", country: "DE"}]
   }' >"$DATA/$BOOTSTRAP"
   chmod 600 "$DATA/$BOOTSTRAP"
+  (umask 077; echo lab-stand-in-key >"$DATA/$NETWORK_KEY")
 }
 
 feed_line() {
@@ -190,6 +192,7 @@ step_prepare() {
   fi
   systemctl stop lab-control lab-nginx lab-echo $CORE $DAEMON $LAUNCHER $JOB 2>/dev/null
   # A run killed after install leaves the daemon enabled, and its link would sit in the pre-install snapshot.
+  "$ONE" uninstall --purge --yes >/dev/null 2>&1
   rm -f /etc/systemd/system/$CORE.service /etc/systemd/system/$DAEMON.service /etc/systemd/system/multi-user.target.wants/$DAEMON.service /etc/systemd/system/$LAUNCHER.service
   rm -rf "$RUN_DIR" "$(dirname "$SOCKET")"
   systemctl daemon-reload
@@ -259,11 +262,9 @@ WantedBy=multi-user.target
 UNIT
   unit unifi <<UNIT
 [Unit]
-Description=Lab stand-in for UniFi Network unit presence
+Description=Lab stand-in for UniFi Network
 [Service]
-Type=oneshot
-RemainAfterExit=yes
-ExecStart=/bin/true
+ExecStart=/opt/unifi-lab/controllab unifi
 [Install]
 WantedBy=multi-user.target
 UNIT
@@ -280,7 +281,7 @@ UNIT
   systemctl daemon-reload
   step_net
   systemctl enable nginx >/dev/null 2>&1
-  systemctl restart nginx sglc-login
+  systemctl restart nginx sglc-login unifi
   sleep 1
   expect "the stand-in login guards UniFi's own app" "$(status_of "$URL/proxy/labnet/")" 401
   expect "and lets a login through" "$(status_of -H "$LOGIN" "$URL/proxy/labnet/")" 200
@@ -1602,6 +1603,7 @@ step_key() {
 }
 
 step_keep() {
+  systemctl stop unifi
   local out; out=$("$TWO" uninstall --yes 2>&1); expect "uninstall exits" "$?" 0
   [ ! -L "$COMMAND" ] && pass "the command is gone" || fail "the command stayed"
   echo "$out" | cut -c1-200 | indent
@@ -1611,10 +1613,10 @@ step_keep() {
   expect "the key stays root's" "$(stat -c '%a' "$DATA/$NETWORK_KEY")" 600
   expect "$DAEMON" "$(systemctl is-enabled $DAEMON 2>/dev/null || echo none)" none
   expect "the core" "$(active $CORE || true)" inactive
+  systemctl start unifi
 }
 
 step_reinstall() {
-  rm -f "$DATA/$NETWORK_KEY"
   write_bootstrap
   local out; out=$("$TWO" install --bundle "$WORK/two.tar.gz" --yes 2>&1); expect "install over kept state exits" "$?" 0
   wait_for "the kept slot opens with its keys" 120 slot_ready
