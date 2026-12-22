@@ -304,21 +304,20 @@ func TestDependencyHopsDialThroughEachOtherAndNeverMatchARootSelector(t *testing
 	}
 }
 
-// TestRenderEveryProtocolPassesXray validates the renderer against the pinned
-// core when XRAY_BIN names it (the lab runs this inside the VM).
 func TestCoreOutwaitsTheRelays(t *testing.T) {
 	level := decode(t, must(render(labCorePlan(t), testSockets)))["policy"].(map[string]any)["levels"].(map[string]any)["0"].(map[string]any)
 	if idle := time.Duration(level["connIdle"].(float64)) * time.Second; idle <= ingress.TCPIdle {
 		t.Errorf("the core ends a connection after %v of quiet and a relay after %v", idle, ingress.TCPIdle)
 	}
-	if level["downlinkOnly"] != 30.0 {
-		t.Errorf("a server may stay quiet for %v s once its client finished, want 30", level["downlinkOnly"])
-	}
-	if held, ok := level["uplinkOnly"]; ok {
-		t.Errorf("a client waits %v s to hear that its server closed", held)
+	for _, finished := range []string{"uplinkOnly", "downlinkOnly"} {
+		if held, ok := level[finished]; ok {
+			t.Errorf("%s holds a connection for %v s, past every limit of the relays'", finished, held)
+		}
 	}
 }
 
+// TestRenderEveryProtocolPassesXray validates the renderer against the pinned
+// core when XRAY_BIN names it (the lab runs this inside the VM).
 func TestRenderEveryProtocolPassesXray(t *testing.T) {
 	bin := os.Getenv("XRAY_BIN")
 	if bin == "" {

@@ -237,7 +237,7 @@ func (l *Listener) socksConnect(c net.Conn, br *bufio.Reader, r *clientReader, h
 	if writeSOCKS(c, repOK, netip.AddrPort{}) != nil {
 		return
 	}
-	pipe(c, br, up, l.h.lim.tcpIdle)
+	l.pipe(c, br, up)
 }
 
 // associate serves UDP ASSOCIATE (RFC 1928 §7) on its own socket until the

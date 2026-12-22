@@ -15,7 +15,7 @@ func (l *Listener) serveForward(c net.Conn) {
 		return
 	}
 	defer l.release(up)
-	pipe(c, c, up, l.h.lim.tcpIdle)
+	l.pipe(c, c, up)
 }
 
 func deliverForward(f *udpFlow, payload []byte) {

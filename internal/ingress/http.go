@@ -89,7 +89,7 @@ func (l *Listener) connectHTTP(c net.Conn, br *bufio.Reader, r *clientReader, re
 	if _, err := io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}
-	pipe(c, br, up, l.h.lim.tcpIdle)
+	l.pipe(c, br, up)
 }
 
 // forwardHTTP relays one absolute-form request on a fresh upstream connection.

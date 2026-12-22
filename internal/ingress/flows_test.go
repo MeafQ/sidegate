@@ -69,7 +69,9 @@ func TestFlowsTCP(t *testing.T) {
 	core.route("tcp", "origin.test:80", origin.Listener.Addr().String())
 	in := proxyIngress()
 	in.Username = "ann"
-	l := openTest(t, newLoopback().host(), in, "s3cret", core.dial)
+	h := newLoopback().host()
+	h.lim.tcpHalf = 50 * time.Millisecond
+	l := openTest(t, h, in, "s3cret", core.dial)
 	if got := l.Flows(); len(got) != 0 {
 		t.Fatalf("idle listener flows %+v", got)
 	}
@@ -140,68 +142,6 @@ func TestFlowsTCP(t *testing.T) {
 	}
 }
 
-// halfCloser reads to EOF, then answers with what it read and closes.
-func halfCloser(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ln.Close() })
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer c.Close()
-				got, _ := io.ReadAll(c)
-				c.Write(append([]byte("after:"), got...))
-			}()
-		}
-	}()
-	return ln.Addr().String()
-}
-
-// plainConn hides any CloseWrite of its connection.
-type plainConn struct{ net.Conn }
-
-func TestFlowsHalfClose(t *testing.T) {
-	core := newCore()
-	core.route("tcp", "svc.test:7000", halfCloser(t))
-	l := openTest(t, newLoopback().host(), forwardIngress("tcp"), "", core.dial)
-	c := dialTCP(t, tcpAddr(l))
-	io.WriteString(c, "req")
-	waitFlows(t, l, Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:7000", Up: 3})
-	// The client's half-close reaches the target, which still answers.
-	c.(*net.TCPConn).CloseWrite()
-	if got, err := io.ReadAll(c); err != nil || string(got) != "after:req" {
-		t.Fatalf("after half-close %q, %v", got, err)
-	}
-	waitFlows(t, l)
-
-	// An upstream that can't half-close ends both directions, as it did unmetered.
-	plain := func(ctx context.Context, network, address string) (net.Conn, error) {
-		up, err := core.dial(ctx, network, address)
-		if err != nil {
-			return nil, err
-		}
-		return plainConn{up}, nil
-	}
-	l = openTest(t, newLoopback().host(), forwardIngress("tcp"), "", plain)
-	c = dialTCP(t, tcpAddr(l))
-	io.WriteString(c, "req")
-	waitFlows(t, l, Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:7000", Up: 3})
-	c.(*net.TCPConn).CloseWrite()
-	// Well before the idle timeout: a pretended half-close would leave it open until then.
-	c.SetReadDeadline(time.Now().Add(time.Second))
-	if got, err := io.ReadAll(c); err != nil || len(got) != 0 {
-		t.Fatalf("an upstream without CloseWrite answered %q, %v", got, err)
-	}
-	waitFlows(t, l)
-}
-
 // heldTCP hands the test every connection it accepts, and closes none itself.
 func heldTCP(t *testing.T) (string, func() net.Conn) {
 	t.Helper()
@@ -223,7 +163,46 @@ func heldTCP(t *testing.T) (string, func() net.Conn) {
 	}
 }
 
-// The core reports neither side's close to the other, so what a client closed goes on behind it for a while.
+// A client that is done sending gets what its server still answers, until the server is quiet for tcpHalf. The
+// server hears nothing sooner, as it wouldn't through the core.
+func TestFlowsHalfClose(t *testing.T) {
+	addr, accept := heldTCP(t)
+	core := newCore()
+	core.route("tcp", "svc.test:7000", addr)
+	h := newLoopback().host()
+	h.lim.tcpHalf = 400 * time.Millisecond
+	l := openTest(t, h, forwardIngress("tcp"), "", core.dial)
+	c := dialTCP(t, tcpAddr(l))
+	server := accept()
+	io.WriteString(c, "req")
+	mustRead(t, server, "req")
+	c.(*net.TCPConn).CloseWrite()
+	for range 4 {
+		time.Sleep(h.lim.tcpHalf / 2)
+		io.WriteString(server, "answer")
+		mustRead(t, c, "answer")
+	}
+	waitFlows(t, l, Flow{ClientIP: localhost.String(), Network: "tcp", Destination: "svc.test:7000", Up: 3, Down: 24})
+	quiet := time.Now()
+	expectEOF(t, server)
+	expectEOF(t, c)
+	if took := time.Since(quiet); took < h.lim.tcpHalf/2 || took > h.lim.tcpIdle/2 {
+		t.Errorf("ended after %v of quiet, want %v", took, h.lim.tcpHalf)
+	}
+
+	// One that resets its connection wants no answer.
+	c = dialTCP(t, tcpAddr(l))
+	server = accept()
+	c.(*net.TCPConn).SetLinger(0)
+	c.Close()
+	reset := time.Now()
+	expectEOF(t, server)
+	if took := time.Since(reset); took > h.lim.tcpHalf/2 {
+		t.Errorf("a reset connection ended after %v", took)
+	}
+	waitFlows(t, l)
+}
+
 func TestAFinishedClientGivesUpItsPlace(t *testing.T) {
 	addr, accept := heldTCP(t)
 	core := newCore()
@@ -241,10 +220,11 @@ func TestAFinishedClientGivesUpItsPlace(t *testing.T) {
 		client := dialTCP(t, tcpAddr(l))
 		return client, accept()
 	}
-	finish := func(client, server net.Conn) {
+	finish := func(client net.Conn) {
 		t.Helper()
+		held := len(l.sem)
 		client.(*net.TCPConn).CloseWrite()
-		expectEOF(t, server)
+		waitFor(t, "a place given back", func() bool { return len(l.sem) < held })
 	}
 	answer := func(client, server net.Conn, text string) {
 		t.Helper()
@@ -255,21 +235,23 @@ func TestAFinishedClientGivesUpItsPlace(t *testing.T) {
 	fed, fedServer := connect()
 	quiet, quietServer := connect()
 	expectEOF(t, dialTCP(t, tcpAddr(l)))
-	finish(fed, fedServer)
-	finish(quiet, quietServer)
+	finish(fed)
+	finish(quiet)
 	answer(fed, fedServer, "late")
 	third, thirdServer := connect()
 	fourth, fourthServer := connect()
 	expectEOF(t, dialTCP(t, tcpAddr(l)))
 
 	// A third to wait ends the quiet one, and not the one that began to wait before it.
-	finish(third, thirdServer)
+	finish(third)
 	expectEOF(t, quiet)
+	expectEOF(t, quietServer)
 	answer(fed, fedServer, "later")
 	answer(third, thirdServer, "late")
 	// Between two still fed, the one that has waited longer goes.
-	finish(fourth, fourthServer)
+	finish(fourth)
 	expectEOF(t, fed)
+	expectEOF(t, fedServer)
 	answer(third, thirdServer, "later")
 	answer(fourth, fourthServer, "late")
 
@@ -413,7 +395,7 @@ func TestFlowEvents(t *testing.T) {
 				core.route("udp", "svc.test:7000", echoUDP(t))
 				h := newLoopback().host()
 				if !forced {
-					h.lim.udpIdle = 150 * time.Millisecond
+					h.lim.udpIdle, h.lim.tcpHalf = 150*time.Millisecond, 50*time.Millisecond
 				}
 				l := openTest(t, h, forwardIngress(network), "", core.dial)
 				events := make(chan FlowEvent, 4)

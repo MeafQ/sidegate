@@ -42,6 +42,7 @@ type limits struct {
 	handshake time.Duration // Reading a request's head, from accept or from the previous request.
 	dial      time.Duration
 	tcpIdle   time.Duration // Neither direction moved a byte.
+	tcpHalf   time.Duration // The same, once the client is done sending.
 	udpIdle   time.Duration // A UDP flow neither sent nor received.
 	closeWait time.Duration // How long Close waits for handlers to return.
 	conns     int           // Concurrent TCP connections, SOCKS UDP control connections included.
@@ -59,6 +60,7 @@ var defaultLimits = limits{
 	handshake: 15 * time.Second,
 	dial:      15 * time.Second,
 	tcpIdle:   TCPIdle,
+	tcpHalf:   5 * time.Second, // A server that waits for its client's end, as an FTP upload's does, hears of it no sooner.
 	udpIdle:   2 * time.Minute,
 	closeWait: 2 * time.Second,
 	conns:     512,
@@ -566,9 +568,9 @@ type wait struct {
 func (w wait) quiet() bool { return w.m.down.Load() == w.down }
 
 // finished gives back the places of a connection whose client is done sending. Most such clients have
-// closed it, but the core tells the far side of neither, so it stays until that side closes it or the core
-// gives up on a quiet one. A limit of their own holds those that wait: past it the one that has waited
-// longest ends, first among those that received nothing since.
+// closed it, but its server can't be told, so it stays until the server closes it or pipe gives up on a
+// quiet one. A limit of their own holds those that wait: past it the one that has waited longest ends,
+// first among those that received nothing since.
 func (l *Listener) finished(m *meter) {
 	l.mu.Lock()
 	s := l.open[m]
@@ -718,17 +720,17 @@ func transient(err error) bool {
 }
 
 // dialTCP dials through the core and tracks the result. Callers release it.
-func (l *Listener) dialTCP(address string, client net.Conn) (net.Conn, error) {
+func (l *Listener) dialTCP(address string, client net.Conn) (*meter, error) {
 	return l.dialTracked(l.owner(client), "tcp", address)
 }
 
 // dialTracked dials through the core within the session and tracks the result, metered
 // as a Flow. Callers release it.
-func (l *Listener) dialTracked(s *session, network, address string) (net.Conn, error) {
+func (l *Listener) dialTracked(s *session, network, address string) (*meter, error) {
 	return l.dialVia(s, network, address, l.dial)
 }
 
-func (l *Listener) dialVia(s *session, network, address string, dial Dial) (net.Conn, error) {
+func (l *Listener) dialVia(s *session, network, address string, dial Dial) (*meter, error) {
 	if s == nil || s.ctx.Err() != nil {
 		return nil, net.ErrClosed
 	}
@@ -741,7 +743,7 @@ func (l *Listener) dialVia(s *session, network, address string, dial Dial) (net.
 	if c == nil {
 		return nil, errors.New("ingress: dial returned no connection")
 	}
-	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String(), finished: l.finished}
+	m := &meter{Conn: c, network: network, destination: address, clientIP: s.peer.String()}
 	if !l.track(m, s) {
 		return nil, net.ErrClosed
 	}

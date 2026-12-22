@@ -2,7 +2,6 @@ package ingress
 
 import (
 	"cmp"
-	"errors"
 	"net"
 	"slices"
 	"sync/atomic"
@@ -73,7 +72,6 @@ type meter struct {
 	clientIP, network, destination string
 	up, down                       atomic.Uint64
 	observe                        *uploadObserver // Owned solely by the Smart DNS upload loop.
-	finished                       func(*meter)    // Runs before a half-close of the upstream.
 }
 
 func (m *meter) Read(p []byte) (int, error) {
@@ -86,18 +84,6 @@ func (m *meter) Write(p []byte) (int, error) {
 	n, err := m.Conn.Write(p)
 	m.up.Add(uint64(n))
 	return n, err
-}
-
-// CloseWrite half-closes the upstream when its connection can; otherwise it fails as a missing CloseWrite would.
-func (m *meter) CloseWrite() error {
-	cw, ok := m.Conn.(closeWriter)
-	if !ok {
-		return errors.ErrUnsupported
-	}
-	if m.finished != nil {
-		m.finished(m)
-	}
-	return cw.CloseWrite()
 }
 
 // snapshot runs under the listener lock. Without a reader or a sink even

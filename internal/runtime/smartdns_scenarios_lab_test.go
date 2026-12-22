@@ -731,8 +731,9 @@ func TestSmartDNSEndToEndDataPathLive(t *testing.T) {
 	transferLab(t, server, c, "download")
 }
 
-// A client that is done sending still gets what its server is slow to answer, and hears of the server's own
-// close at once. The core passes neither close on, so both are its policy's doing.
+// A client that is done sending still gets what its server is slow to answer, and each side hears within
+// seconds that the other closed. The core passes neither close on, so the relay's wait and the core's policy
+// are what ends a connection.
 func TestSmartDNSHalfCloseLive(t *testing.T) {
 	l := newSmartLab(t, "")
 	payload, _ := l.wanExit(t)
@@ -741,27 +742,29 @@ func TestSmartDNSHalfCloseLive(t *testing.T) {
 	p := smartLabPlan(t, 1, target)
 	l.launchCore(t, p)
 	l.applyExit(t, p)
-	hearsClose := func(c, server net.Conn, stage string) {
+	hears := func(other, closed net.Conn, within time.Duration, what string) {
 		t.Helper()
 		at := time.Now()
-		labCheck(t, server.Close())
-		if n, err := c.Read(make([]byte, 1)); n != 0 || err != io.EOF || time.Since(at) > 5*time.Second {
-			t.Fatalf("%s: the client heard of its server's close after %v: %d bytes, %v", stage, time.Since(at), n, err)
+		labCheck(t, closed.Close())
+		if n, err := other.Read(make([]byte, 1)); n != 0 || err != io.EOF || time.Since(at) > within {
+			t.Fatalf("%s after %v: %d bytes, %v", what, time.Since(at), n, err)
 		}
-		t.Logf("%s: the client heard of its server's close after %v", stage, time.Since(at).Round(time.Millisecond))
+		t.Logf("%s after %v", what, time.Since(at).Round(time.Millisecond))
 	}
 
 	c, server := proxyStream(t, l.peer, payload, wan4)
-	hearsClose(c, server, "still sending")
+	hears(c, server, 5*time.Second, "a client heard of its server's close")
+	c, server = proxyStream(t, l.peer, payload, wan4)
+	hears(server, c, 10*time.Second, "a server heard of its client's close")
 	c, server = proxyStream(t, l.peer, payload, wan4)
 	labCheck(t, c.(*net.TCPConn).CloseWrite())
-	time.Sleep(4 * time.Second)
+	time.Sleep(3500 * time.Millisecond)
 	sendLab(t, server, []byte("late"))
 	var reply [4]byte
 	if _, err := io.ReadFull(c, reply[:]); err != nil || string(reply[:]) != "late" {
-		t.Fatalf("done sending: an answer 4 s later came as %q, %v", reply, err)
+		t.Fatalf("an answer 3.5 s after its client was done sending came as %q, %v", reply, err)
 	}
-	hearsClose(c, server, "done sending")
+	hears(c, server, 5*time.Second, "a client that was done sending heard of its server's close")
 }
 
 // Lose just the readback that first contains the new user. All writes and

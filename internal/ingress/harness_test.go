@@ -41,6 +41,7 @@ func (lo *loopback) host() host {
 		handshake: 2 * time.Second,
 		dial:      2 * time.Second,
 		tcpIdle:   5 * time.Second,
+		tcpHalf:   5 * time.Second,
 		udpIdle:   5 * time.Second,
 		closeWait: 2 * time.Second,
 		conns:     64,
@@ -194,11 +195,13 @@ func (c *watchedConn) Close() error {
 	return c.Conn.Close()
 }
 
-func (c *watchedConn) CloseWrite() error {
-	if cw, ok := c.Conn.(closeWriter); ok {
-		return cw.CloseWrite()
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("waited in vain for ", what)
+		}
 	}
-	return errors.ErrUnsupported
 }
 
 func waitClosed(t *testing.T, done chan struct{}) {

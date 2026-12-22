@@ -550,11 +550,6 @@ func TestForward(t *testing.T) {
 	c := dialTCP(t, tcpAddr(l))
 	io.WriteString(c, "tcp-data")
 	mustRead(t, c, "tcp-data")
-	// A half-close reaches the target, and its answer still comes back.
-	c.(*net.TCPConn).CloseWrite()
-	if rest, err := io.ReadAll(c); err != nil || len(rest) != 0 {
-		t.Fatalf("after half-close %q, %v", rest, err)
-	}
 
 	to := l.bridges["test0"].udp.LocalAddr().(*net.UDPAddr)
 	a, b := listenUDP(t), listenUDP(t)

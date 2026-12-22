@@ -67,8 +67,11 @@ type closeWriter interface{ CloseWrite() error }
 var relayBuffers = sync.Pool{New: func() any { return new([8 << 10]byte) }}
 
 // pipe relays client (read through r, which may hold buffered bytes) and up until
-// both directions end, either fails, or neither moves a byte for idle.
-func pipe(client net.Conn, r io.Reader, up net.Conn, idle time.Duration) {
+// both directions end, either fails, or neither moves a byte for tcpIdle, or for tcpHalf once
+// client is done sending. The core isn't told that it is: it can't tell the server, and would end
+// the connection after a second of quiet.
+func (l *Listener) pipe(client net.Conn, r io.Reader, up *meter) {
+	idle := l.h.lim.tcpIdle
 	var stop sync.Once
 	closeBoth := func() {
 		stop.Do(func() {
@@ -80,28 +83,39 @@ func pipe(client net.Conn, r io.Reader, up net.Conn, idle time.Duration) {
 	// response header while a request is still being uploaded.
 	timer := time.AfterFunc(idle, closeBoth)
 	defer timer.Stop()
-	progress := func() { timer.Reset(idle) }
-	finish := func(dst net.Conn, err error) {
-		if err == nil || errors.Is(err, io.EOF) {
-			if cw, ok := dst.(closeWriter); ok && cw.CloseWrite() == nil {
-				return
-			}
-		}
-		closeBoth()
+	var mu sync.Mutex
+	limit := idle
+	progress := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		timer.Reset(limit)
 	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		finish(client, download(client, up, idle, progress))
+		if err := download(client, up, idle, progress); err == nil || errors.Is(err, io.EOF) {
+			if cw, ok := client.(closeWriter); ok && cw.CloseWrite() == nil {
+				return
+			}
+		}
+		closeBoth()
 	}()
 	// Only wrap the upload. Downloads still see the raw socket for splice,
 	// and ordinary meters need no per-write recording check.
-	upload := up
-	if m, ok := up.(*meter); ok && m.observe != nil {
-		upload = &observedUpload{Conn: up, observer: m.observe}
-		m.observe = nil
+	var upload net.Conn = up
+	if up.observe != nil {
+		upload = &observedUpload{Conn: up, observer: up.observe}
+		up.observe = nil
 	}
-	finish(up, copyStream(upload, r, idle, progress))
+	if errors.Is(copyStream(upload, r, idle, progress), io.EOF) {
+		mu.Lock()
+		limit = l.h.lim.tcpHalf
+		mu.Unlock()
+		progress()
+		l.finished(up)
+	} else {
+		closeBoth()
+	}
 	<-done
 	closeBoth()
 }
@@ -139,12 +153,8 @@ func copyStream(dst net.Conn, src io.Reader, idle time.Duration, progress func()
 
 // Only the download goroutine may wait for the VLESS response. A request-first
 // server won't send it until the other goroutine has forwarded the request.
-func download(client, up net.Conn, idle time.Duration, progress func()) error {
-	raw := up
-	m, _ := up.(*meter)
-	if m != nil {
-		raw = m.Conn
-	}
+func download(client net.Conn, up *meter, idle time.Duration, progress func()) error {
+	raw := up.Conn
 	if v, ok := raw.(interface{ ReadyRawConn() (net.Conn, error) }); ok {
 		var err error
 		if raw, err = v.ReadyRawConn(); err != nil {
@@ -172,9 +182,7 @@ func download(client, up net.Conn, idle time.Duration, progress func()) error {
 		chunk.N = sliceSize
 		n, err := dst.ReadFrom(chunk)
 		if n > 0 {
-			if m != nil {
-				m.down.Add(uint64(n))
-			}
+			up.down.Add(uint64(n))
 			progress()
 		}
 		if isTimeout(err) && time.Now().Before(writeBy) {

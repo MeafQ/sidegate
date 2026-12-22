@@ -350,7 +350,7 @@ func TestSmartDNSFinishedClientGivesUpItsPlaces(t *testing.T) {
 	server := accept()
 	places(1)
 	client.(*net.TCPConn).CloseWrite()
-	expectEOF(t, server)
+	waitFor(t, "the gateway's place", func() bool { return len(budget) == 0 })
 	places(0)
 	io.WriteString(server, "late")
 	mustRead(t, client, "late")

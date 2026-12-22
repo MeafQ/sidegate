@@ -133,16 +133,6 @@ type vlessConn struct {
 	err  error
 }
 
-// CloseWrite passes a client's end of request through the Unix socket without
-// dropping replies still on the way back from the destination.
-func (c *vlessConn) CloseWrite() error {
-	w, ok := c.Conn.(interface{ CloseWrite() error })
-	if !ok {
-		return errors.ErrUnsupported
-	}
-	return w.CloseWrite()
-}
-
 func (c *vlessConn) readHeader() error {
 	c.once.Do(func() {
 		var h [2]byte

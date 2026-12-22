@@ -741,7 +741,7 @@ type obj = map[string]any
 //	log:        warnings to the journal, access off
 //	api:        HandlerService, RoutingService, StatsService on the API socket in sockets
 //	stats:      per-outbound uplink/downlink; no observatory
-//	policy:     how long a quiet connection lives, and a half-closed one
+//	policy:     how long a quiet connection lives
 //	inbounds:   per slot, two tunnel (dokodemo) inbounds on 127.0.0.1:Port, one tcp and one udp, each
 //	            with tproxy sockopt and the slot's mark, followRedirect, and sniffing only on the TCP of a
 //	            slot with rules, for routing alone, so a connection still goes where it was addressed;
@@ -775,11 +775,10 @@ func render(want corePlan, sockets string) ([]byte, error) {
 			"services": []string{"HandlerService", "RoutingService", "StatsService"}},
 		"stats": obj{},
 		"policy": obj{
-			// The core is never the first to end a quiet connection of a relay's. It tells neither side that
-			// the other finished sending. A server may stay quiet for downlinkOnly after its client finished, so
-			// a slow answer isn't lost. A client hears that its server finished only after uplinkOnly, so that
-			// keeps its default of a second.
-			"levels": obj{"0": obj{"connIdle": int((ingress.TCPIdle + time.Minute).Seconds()), "downlinkOnly": 30}},
+			// The core is never the first to end a quiet connection of a relay's. Once either side finished it
+			// tells the other nothing, and ends the connection after a second of quiet. That default stays, since
+			// nothing limits how many the core would hold for longer: a relay waits for a slow answer itself.
+			"levels": obj{"0": obj{"connIdle": int((ingress.TCPIdle + time.Minute).Seconds())}},
 			"system": obj{"statsOutboundUplink": true, "statsOutboundDownlink": true},
 		},
 		"inbounds":  renderInbounds(want, sockets),

@@ -208,7 +208,7 @@ func (l *SmartDNSListener) serve(client net.Conn) {
 	}
 	defer l.release(up)
 	client.(*net.TCPConn).SetLinger(-1)
-	pipe(client, client, up, l.h.lim.tcpIdle)
+	l.pipe(client, client, up)
 }
 
 // A recording can end or rotate between writes. Keep only its generation,
@@ -286,7 +286,7 @@ func (l *SmartDNSListener) targetFor(p *smartDNSAdmission, peer netip.Addr, dst 
 	return
 }
 
-func (l *SmartDNSListener) dialTarget(s *session, network string, t smartTarget) (net.Conn, error) {
+func (l *SmartDNSListener) dialTarget(s *session, network string, t smartTarget) (*meter, error) {
 	return l.dialVia(s, network, t.address, func(ctx context.Context, network, address string) (net.Conn, error) {
 		return l.opts.Dial(ctx, network, t.rule, address)
 	})

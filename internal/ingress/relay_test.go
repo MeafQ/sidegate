@@ -63,7 +63,8 @@ func relayPair(t *testing.T, idle time.Duration) (*net.TCPConn, *net.UnixConn, *
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pipe(accepted, accepted, m, idle)
+		l := Listener{h: host{lim: limits{tcpIdle: idle, tcpHalf: idle}}}
+		l.pipe(accepted, accepted, m)
 	}()
 	return client, server, m, done
 }
@@ -74,8 +75,10 @@ func TestRelayRequestFirstLargeDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.CloseWrite()
-	if request, err := io.ReadAll(server); err != nil || string(request) != "request" {
-		t.Fatalf("upstream waiting for request before responding: %q, %v", request, err)
+	mustRead(t, server, "request")
+	server.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if n, err := server.Read(make([]byte, 1)); !isTimeout(err) {
+		t.Fatalf("the core heard that the client is done sending: %d bytes, %v", n, err)
 	}
 	body := bytes.Repeat([]byte("123456789abcdef"), 300001)
 	go func() {
@@ -121,8 +124,12 @@ func TestAQuietDownloadSleepsUntilItsNextByte(t *testing.T) {
 	if m.down.Load() != 1 {
 		t.Errorf("the meter counted %d bytes down", m.down.Load())
 	}
+	ended := time.Now()
 	server.CloseWrite()
 	expectEOF(t, client)
+	if took := time.Since(ended); took > idle/2 {
+		t.Errorf("the client heard of the server's close after %v", took)
+	}
 	client.Close()
 	waitClosed(t, done)
 }
