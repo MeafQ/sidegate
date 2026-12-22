@@ -128,15 +128,18 @@ export function MatchMenu({ rule, at, rules, lists, locked, words, verdict, lit,
   const usableFirst = (a: Row, b: Row) => Number(a.tone === "bad" && a.held === null) - Number(b.tone === "bad" && b.held === null)
   const plain = withHeld(lists.filter((l) => l.kind === "manual" || l.holds.kind === "single").flatMap((l) => pickable(l)).map((r) => rowOf(r)).filter(named), ["manual", "single", "gone"]).toSorted(usableFirst)
   const profiles = withHeld(lists.filter((l) => l.kind === "feed" && l.holds.kind === "profile").flatMap((l) => pickable(l)).map((r) => rowOf(r)).filter(named), ["profile"])
-  /* A bundle's tags past the most listed give way, never the rule's own. */
-  const tags = withHeld(bundles.flatMap((list, i) => {
+  /* Matched by name alone, since a bundle holds thousands: only the tags listed are made into rows. */
+  const offered = bundles.flatMap((list, i) => {
     const catalog = catalogs[i]?.data
-    const live = pickable(list).map((r) => r.slice)
+    const live = new Set(pickable(list).map((r) => r.slice))
     /* A tag the bundle dropped, frozen on its last snapshot, is offered no more, as `pickable` leaves it out. */
-    const names = catalog ? catalog.tags.filter((t) => t.failure === null).map((t) => ({ name: t.name, meta: countWords(t) })) : live.map((name) => ({ name, meta: undefined }))
-    return names.filter((t) => q === "" ? live.includes(t.name) : `${list.name}:${t.name}`.toLowerCase().includes(q))
-      .map((t) => rowOf({ source: list.id, slice: t.name }, t.meta))
-  }).filter((row, i) => i < MOST_TAGS || row.held?.kind === "here"), ["tag"])
+    const tags = catalog ? catalog.tags.flatMap((t) => (t.failure === null ? [{ name: t.name, holds: t }] : [])) : [...live].map((name) => ({ name, holds: null }))
+    return tags.filter((t) => (q === "" ? live.has(t.name) : `${list.name}:${t.name}`.toLowerCase().includes(q)))
+      .map(({ name, holds }) => ({ ref: { source: list.id, slice: name }, holds }))
+  })
+  /* Tags past the most listed give way, never the rule's own. */
+  const own = new Set(rule.refs.map(refKey))
+  const tags = withHeld(offered.filter((t, i) => i < MOST_TAGS || own.has(refKey(t.ref))).map(({ ref, holds }) => rowOf(ref, holds ? countWords(holds) : undefined)), ["tag"])
   const custom = itemsOf(rule, lists).filter((item): item is Entry => item.ref === null && (q === "" || item.label.toLowerCase().includes(q)))
   const loadingTags = q !== "" && catalogs.some((c) => c.isFetching)
 
