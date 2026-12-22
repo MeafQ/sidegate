@@ -1167,6 +1167,8 @@ describe("Events", () => {
       const row = page.locator("li").filter({ hasText: "Exit changed" })
       await row.locator("[data-slot=use-run]").waitFor()
       assert.equal(await shownWords(row.locator("[data-slot=use-run]")), "EU · Home · All Aurora")
+      const [run, last] = [await row.locator("[data-slot=use-run]").boundingBox(), await row.locator("[data-inline-item]").last().boundingBox()]
+      assert.ok(run.x + run.width - last.x - last.width < 5, "it takes no more room than its links")
       assert.equal(await row.locator(".text-muted-foreground svg.lucide-circle").count(), 1, "the muted circle Exit changed has")
       assert.equal(await page.locator("li").filter({ hasText: "Server failed" }).getByText("EU", { exact: true }).count(), 1, "a slot's own move names it alone")
     } finally {
@@ -1298,6 +1300,7 @@ describe("Events", () => {
       await table.waitFor()
       await page.evaluate(() => new Promise((painted) => requestAnimationFrame(() => requestAnimationFrame(painted))))
       assert.ok(await table.evaluate((el) => el.parentElement.scrollWidth <= el.parentElement.clientWidth), "at 390 px the table fits without scrolling")
+      assert.deepEqual(await linesOf({ Trigger: trigger.getByText("Trigger:"), time: trigger.getByText(/^\d\d:\d\d/), server: trigger.getByText("Amsterdam") }), ["Trigger · time", "server"], "the trigger wraps beside its time")
       const narrowHeaders = await table.getByRole("columnheader").allInnerTexts()
       assert.equal(narrowHeaders[0], "Server")
       assert.equal(narrowHeaders.at(-1), "Checks")

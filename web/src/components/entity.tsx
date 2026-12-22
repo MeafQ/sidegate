@@ -141,8 +141,8 @@ const usageKey = (use: Use, i: number): string => `${i}:${use.kind}:${use.kind =
 const RUN_DOT = "before:text-muted-foreground before:inline-flex before:w-4 before:shrink-0 before:justify-center before:content-['·'_/_'']"
 const DENSE_DOT = "before:text-muted-foreground before:inline-flex before:w-3 before:shrink-0 before:justify-center before:content-['·'_/_'']"
 /** A run's items, moved left inside a sideways clip, so the dot before the item that starts a line is always cut. */
-const RUN_SHIFT = "relative -left-4 flex w-[calc(100%+1rem)] flex-wrap"
-const DENSE_SHIFT = "relative -left-3 flex w-[calc(100%+0.75rem)] flex-wrap"
+const RUN_SHIFT = "-ml-4 flex flex-wrap"
+const DENSE_SHIFT = "-ml-3 flex flex-wrap"
 
 /** Shared trigger styling for collapsed `Used by` popovers (`UsedBy` and `UsedByCell`): subtle outlined surface so expandable
  * popover triggers read clearly apart from underlined direct navigation links at rest and on hover. */

@@ -143,8 +143,8 @@ function TriggerStrip({ triggers, names }: { triggers: readonly Signal[]; names:
             : "border-border bg-muted/40"
         const labelTone = tone === null ? "text-muted-foreground" : TONE_TEXT[tone]
         return (
-          <div key={i} className={cn("flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border px-3 py-1.5 text-xs", boxTone)}>
-            <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <div key={i} className={cn("flex items-start justify-between gap-x-3 rounded-md border px-3 py-1.5 text-xs", boxTone)}>
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <span className={cn("font-medium", labelTone)}>{t("timeline.trigger")}</span>
               <span className="text-muted-foreground">{triggerWords(s)}</span>
               {s.server && <span className="inline-flex max-w-full min-w-0 font-medium"><ServerName id={s.server} {...names} withProvider={false} /></span>}
