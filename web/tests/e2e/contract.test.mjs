@@ -624,6 +624,8 @@ contract("the Exit a timed switch returns to is in use: its delete is refused, t
   assert.deepEqual(await refusedFor({ method: "DELETE", path: "api/sources/aurora", key: "v-del-source" }), [reverting], "the source's delete would take the group with it")
   await step(write("api/slots/eu", "v-keep", { body: { kind: "keep" }, headers: { "If-Match": '"5"' } }), { status: 200, schema: SlotView })
   assert.deepEqual((await state()).groups.find((g) => g.id === "mine").usedBy, [])
+  await step({ method: "DELETE", path: "api/groups/mine", key: "v-del-mine-create", headers: create }, { status: 428, kind: "validation" })
+  await step({ method: "DELETE", path: "api/groups/mine", key: "v-del-mine-stale", headers: { "If-Match": '"99"' } }, { status: 412, kind: "staleRevision" })
   await step({ method: "DELETE", path: "api/groups/mine", key: "v-del-mine-2" }, { status: 200 })
 
   const list = madeIds(await step(makeList("v-list"), { status: 200 }))
@@ -650,6 +652,8 @@ contract("a slot on a source's server whose timed switch returns to a group the 
   const refused = await step({ method: "DELETE", path: "api/sources/aurora", key: "w-del" }, { status: 409, kind: "referenced" })
   assert.deepEqual([refused.real.json.usedBy, refused.fake.json.usedBy], [both, both])
   await step(write("api/slots/eu", "w-direct", { body: setExit({ kind: "direct" }), headers: { "If-Match": '"4"' } }), { status: 200, schema: SlotView })
+  await step({ method: "DELETE", path: "api/sources/aurora", key: "w-del-create", headers: create }, { status: 428, kind: "validation" })
+  await step({ method: "DELETE", path: "api/sources/aurora", key: "w-del-stale", headers: { "If-Match": '"99"' } }, { status: 412, kind: "staleRevision" })
   await step({ method: "DELETE", path: "api/sources/aurora", key: "w-del-2" }, { status: 200 })
 })
 
@@ -1250,6 +1254,7 @@ contract("sources: secrets go in and never come out", async (step) => {
   await step(write(path, "b-none", { body: INPUT }), { status: 428, kind: "validation" })
   await step(write(path, "b-gone", { body: INPUT, headers: { "If-Match": '"1"' } }), { status: 404, kind: "validation" })
   await step(write(path, "b-nourl", { body: { ...INPUT, origin: { ...ORIGIN, url: null } }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "validation" })
+  await step(write(path, "b-user", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://user:pass@borealis.example/s" } }, headers: { "If-None-Match": "*" } }), { status: 422, kind: "validation" })
   const created = await step(write(path, "b-new", { body: INPUT, headers: { "If-None-Match": "*" } }), { status: 200, schema: SourceView })
   assert.equal(created.real.json.revision, 1)
   assert.equal(created.real.json.origin.userAgent, "Happ/3.0.0")

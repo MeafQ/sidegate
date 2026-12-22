@@ -177,9 +177,12 @@ func (cmd PutSource) perform(c *controller, s *stage) error {
 	current, exists := c.state.sources[cmd.ID]
 	in := cmd.Input
 	_, wasRemote := current.Origin.Remote()
+	if !exists {
+		if err := validateID(string(cmd.ID), "source"); err != nil {
+			return err
+		}
+	}
 	switch {
-	case cmd.ID == "":
-		return refuse(KindValidation, RefusedBadID, "A source needs an ID.")
 	case strings.TrimSpace(in.Name) == "" && in.Remote == nil:
 		return refuse(KindValidation, RefusedNoName, "A source without a URL needs a name.")
 	case exists && cmd.Expected == 0:

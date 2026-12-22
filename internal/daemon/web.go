@@ -32,6 +32,7 @@ import (
 
 	"sidegate/internal/catalogue"
 	"sidegate/internal/domain"
+	"sidegate/internal/fetch"
 	"sidegate/internal/metrics"
 	"sidegate/internal/unifi"
 )
@@ -257,9 +258,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.write(http.MethodPatch, "api/slots/gateway", parseEditGateway)
 	api.handle(http.MethodPost, "api/host/restart-os", w.unkeyed(http.StatusAccepted, w.restartOS))
 	api.handle(http.MethodPut, "api/sources/{id}", w.putSource())
-	api.write(http.MethodDelete, "api/sources/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
-		return DeleteSource{ID: domain.SourceID(r.PathValue("id"))}, nil
-	})
+	api.write(http.MethodDelete, "api/sources/{id}", parseDeleteSource)
 	api.write(http.MethodPost, "api/sources/{id}/refresh", parseRefreshSource)
 	api.write(http.MethodPut, "api/sources/{id}/announcement/seen", parseMarkAnnouncement)
 	api.handle(http.MethodPost, "api/sources/{id}/servers", w.mutation(maxSourceBody, w.parseAddServers))
@@ -272,9 +271,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.write(http.MethodPost, "api/lists/{id}/refresh", parseRefreshList)
 	api.handle(http.MethodPost, "api/match", w.unkeyedUpTo(maxSourceBody, http.StatusOK, w.match))
 	api.write(http.MethodPut, "api/groups/{id}", parsePutGroup)
-	api.write(http.MethodDelete, "api/groups/{id}", func(r *http.Request, _ []byte) (Command, *Answer) {
-		return DeleteGroup{ID: domain.GroupID(r.PathValue("id"))}, nil
-	})
+	api.write(http.MethodDelete, "api/groups/{id}", parseDeleteGroup)
 	api.handle(http.MethodPut, "api/routes/{id}", w.putRoute())
 	api.write(http.MethodDelete, "api/routes/{id}", parseDeleteRoute)
 	api.handle(http.MethodPost, "api/groups/preview", w.unkeyed(http.StatusOK, w.previewGroup))
@@ -1309,11 +1306,10 @@ func (dto originInputDTO) remote() (*RemoteInput, *Answer) {
 		return nil, refused
 	}
 	if dto.URL != nil {
-		u, err := url.Parse(*dto.URL)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-			return nil, invalid(RefusedNotHTTPS, "The source URL must be an https address.")
+		if _, err := fetch.ParseURL(*dto.URL); err != nil {
+			return nil, invalid(RefusedNotHTTPS, "The source URL must be an https address with no user info.")
 		}
-		input.URL = domain.NewSecret(*dto.URL)
+		input.URL = domain.NewSecret(strings.TrimSpace(*dto.URL))
 	}
 	return input, nil
 }
@@ -1349,6 +1345,22 @@ func (w *web) parsePutServer(r *http.Request, body []byte) (Command, *Answer) {
 	}
 	return PutManualServer{Expected: expected, ID: domain.SourceID(r.PathValue("id")), Server: domain.LineageID(r.PathValue("server")),
 		Text: text, Document: doc}, nil
+}
+
+func parseDeleteSource(r *http.Request, _ []byte) (Command, *Answer) {
+	expected, refused := ifMatch(r)
+	if refused != nil {
+		return nil, refused
+	}
+	return DeleteSource{Expected: expected, ID: domain.SourceID(r.PathValue("id"))}, nil
+}
+
+func parseDeleteGroup(r *http.Request, _ []byte) (Command, *Answer) {
+	expected, refused := ifMatch(r)
+	if refused != nil {
+		return nil, refused
+	}
+	return DeleteGroup{Expected: expected, ID: domain.GroupID(r.PathValue("id"))}, nil
 }
 
 func parseDeleteServer(r *http.Request, _ []byte) (Command, *Answer) {

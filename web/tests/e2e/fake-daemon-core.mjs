@@ -1785,6 +1785,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     return null
   }
 
+  /** As Go's ifMatch: what refuses a delete of `existing` by its own precondition, If-Match or none. */
+  function deleteRefused(req, existing) {
+    if (req.headers["if-none-match"] !== undefined) return { status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." }
+    const match = req.headers["if-match"]
+    return existing && match !== undefined && match !== `"${existing.revision}"` ? { status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: existing.revision } : null
+  }
+
   /** Neither a create's If-None-Match: * alone nor an If-Match. */
   function preconditionMissing(req) {
     const create = req.headers["if-none-match"]
@@ -2384,10 +2391,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     if (routeAt && req.method === "DELETE") {
       const id = decodeURIComponent(routeAt[1])
-      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
       const existing = s.routes.get(id)
+      const refused = deleteRefused(req, existing)
+      if (refused) return fail(refused)
       if (!existing) return fail({ status: 404, kind: "validation", reason: "routeGone", message: "That route is gone." })
-      if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${existing.revision}"`) return fail({ status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: existing.revision })
       const used = routeUsedBy(id)
       if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This route is used by ${routeNames(used)}. Change their Exit first.`, usedBy: used })
       s.deletedAt.set(`route/${id}`, existing.revision)
@@ -2441,6 +2448,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (groupRoute && req.method === "DELETE") {
       const id = decodeURIComponent(groupRoute[1])
       const existing = s.groups.get(id)
+      const refused = deleteRefused(req, existing)
+      if (refused) return fail(refused)
       if (!existing) return fail({ status: 404, kind: "validation", reason: "groupGone", message: "That group is gone." })
       if (existing.usedBy.length) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `Used by ${routeNames(existing.usedBy.map(asUsage))}.`, usedBy: existing.usedBy.map(asUsage) })
       s.deletedAt.set(`group/${id}`, existing.revision)
@@ -2450,7 +2459,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     const subRoute = rel.match(/^api\/sources\/([^/]+)$/)
     if (subRoute && req.method === "DELETE") {
-      const problem = removeSource(decodeURIComponent(subRoute[1]))
+      const id = decodeURIComponent(subRoute[1])
+      const problem = deleteRefused(req, s.sources.get(id)) ?? removeSource(id)
       return problem ? fail(problem) : json(200, {})
     }
     if (subRoute && req.method === "PUT") {
@@ -2489,7 +2499,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         }
       } else {
         if (!existing && !origin?.url) return fail({ status: 422, kind: "validation", reason: "urlMissing", message: "A new source needs a URL." })
-        if (origin.url && !/^https:\/\/[^/]/i.test(origin.url)) return fail({ status: 422, kind: "validation", reason: "notHttps", message: "The source URL must be an https address." })
+        if (origin.url && canonicalUrl(origin.url) === null) return fail({ status: 422, kind: "validation", reason: "notHttps", message: "The source URL must be an https address with no user info." })
         if (existing && origin.url === "https://typo.example/source" && origin.url !== s.secrets.get(id)?.url) return fail(fetchRefusal("http_404"))
         const base = existing ?? { ...source(revision), addedAt: now(), origin: { ...source(revision).origin, provider: { ...source(revision).origin.provider, title: "" } } }
         const host = () => new URL(origin.url ?? s.secrets.get(id)?.url).hostname
@@ -2764,10 +2774,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     }
     if (listAt?.[1] && req.method === "DELETE") {
       const id = decodeURIComponent(listAt[1])
-      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
       const existing = s.lists.get(id)
+      const refused = deleteRefused(req, existing)
+      if (refused) return fail(refused)
       if (!existing) return listGone()
-      if (req.headers["if-match"] !== undefined && req.headers["if-match"] !== `"${existing.revision}"`) return stale(existing.revision)
       const used = listUsedBy(id)
       if (used.length > 0) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This list is used by ${routeNames(used)}. Remove it from their rules first.`, usedBy: used })
       s.deletedAt.set(`list/${id}`, existing.revision)

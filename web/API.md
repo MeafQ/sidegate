@@ -42,7 +42,7 @@ All paths are under the page's base path, for example `/sidegate/`. For keyed wr
 | `PUT api/routes/{id}` | `RouteInput`, with a precondition. A default leaf Exit is required (never another route), and so is `rules`. A replace may send `[]`; a create (`If-None-Match: *`) needs at least one rule, else `422 ruleMissing`. Up to 1 MiB. See "Routes" | `RouteView` |
 | `DELETE api/routes/{id}` | no body, `If-Match` optional, `If-None-Match` is `428 preconditionMissing` | any 2xx, and every slice no rule refers to any more with it. `409 referenced` naming the slots on it or returning to it |
 | `PUT api/sources/{id}` | `SourceInput`, with a precondition | `SourceView` |
-| `DELETE api/sources/{id}` | no body | any 2xx. `409 referenced` naming the routes, see below |
+| `DELETE api/sources/{id}` | no body, `If-Match` optional, `If-None-Match` is `428 preconditionMissing` | any 2xx. `409 referenced` naming the routes, see below |
 | `POST api/sources/{id}/refresh` | no body, or `{ userAgent }`, no precondition | `202`. `422` on a pasted source. See "Saving a source" |
 | `PUT api/sources/{id}/announcement/seen` | `{ seen }`, no precondition | `SourceView`, storing the provider announcement text last marked read (`""` marks unread) without moving `source.revision`. `422 notRemote` on a pasted source |
 | `GET api/sources/{id}/refreshes` | | `RefreshEvent[]`, newest first. `404` for a source that isn't there |
@@ -53,7 +53,7 @@ All paths are under the page's base path, for example `/sidegate/`. For keyed wr
 | `PUT api/sources/{id}/servers/{id}` | `{ text }` with `If-Match`, up to 1 MiB | `SourceView`, with that server replaced by the text's one server, under its own id. `422 tooManyServers` for text of more, but for the proxies a Clash proxy dials through |
 | `DELETE api/sources/{id}/servers/{id}` | no body, with `If-Match` | `SourceView`, with that server a tombstone. `409 referenced` naming the slots and rules whose Exit it is |
 | `PUT api/groups/{id}` | `GroupInput`, `{ name, members, ticked }`, with `If-None-Match: *` to create or `If-Match` to replace. See "Filters" | `GroupView` |
-| `DELETE api/groups/{id}` | no body | any 2xx. `409 referenced` naming the routes |
+| `DELETE api/groups/{id}` | no body, `If-Match` optional, `If-None-Match` is `428 preconditionMissing` | any 2xx. `409 referenced` naming the routes |
 | `PUT api/lists` | `MatchSourceInput`, with `If-None-Match: *`: pasted text, or a feed's URL. The daemon makes the id. Up to 1 MiB | `MatchSourceView`. `409 duplicateUrl` naming the feed that reads the URL. See "Lists and feeds" |
 | `PUT api/lists/{id}` | `MatchSourceInput`, with `If-Match` | `MatchSourceView` |
 | `DELETE api/lists/{id}` | no body, `If-Match` optional, `If-None-Match` is `428 preconditionMissing` | any 2xx, its slices and a feed's URL with it. `409 referenced` naming every rule that refers to it |

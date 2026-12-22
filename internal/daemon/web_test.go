@@ -206,6 +206,31 @@ func fingerprintWithoutQuery(r *http.Request, body []byte) []byte {
 	return sum.Sum(nil)
 }
 
+func TestADeleteOfASourceOrGroupTakesIfMatch(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "a", "other", "DE", "198.51.100.40"))
+	for i, path := range []string{"api/groups/" + string(sourceGroup("other")), "api/sources/other"} {
+		for name, tc := range map[string]struct {
+			headers map[string]string
+			status  int
+		}{
+			"stale":   {map[string]string{"If-Match": `"99"`}, http.StatusPreconditionFailed},
+			"creates": {creates, http.StatusPreconditionRequired},
+		} {
+			if got := r.write(http.MethodDelete, path, fmt.Sprint(name, i), tc.headers, ""); got.status != tc.status {
+				t.Errorf("%s of %s answered %d %s", name, path, got.status, got.body)
+			}
+		}
+		revision := uint64(r.c.world.groups[sourceGroup("other")].Revision)
+		if i == 1 {
+			revision = uint64(r.c.state.sources["other"].Revision)
+		}
+		if got := r.write(http.MethodDelete, path, fmt.Sprint("now", i), map[string]string{"If-Match": fmt.Sprintf("%q", fmt.Sprint(revision))}, ""); got.status != http.StatusOK {
+			t.Errorf("%s at its revision answered %d %s", path, got.status, got.body)
+		}
+	}
+}
+
 func TestAWriteWithNoQueryReplaysAReceiptFromBeforeTheQueryCounted(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	r.seed(lineage(t, "a", "other", "DE", "198.51.100.40"))
@@ -1218,14 +1243,32 @@ func TestTheHookPassesThePasteGoTakes(t *testing.T) {
 	}
 }
 
-func TestAPlainHTTPSourceIsRefusedInWordsThePageShows(t *testing.T) {
+func TestASourceURLTheGatewayNeverFetchesIsRefused(t *testing.T) {
 	_, server := newPageDaemon(t)
-	encoded, _ := json.Marshal(map[string]any{"name": "P", "origin": map[string]any{"kind": "remote", "url": "http://provider.example/source/token", "userAgent": "", "refreshEverySeconds": 3600, "paused": false}})
-	got := mutate(t, server.URL, http.MethodPut, "api/sources/p", "k1", map[string]string{"If-None-Match": "*"}, string(encoded))
-	var refusal errorBody
-	json.Unmarshal([]byte(got.body), &refusal)
-	if got.status != http.StatusUnprocessableEntity || refusal.Kind != "validation" || refusal.Reason != RefusedNotHTTPS {
-		t.Errorf("an http:// source answered %d %+v", got.status, refusal)
+	for i, url := range []string{"http://provider.example/source/token", "https://user:pass@provider.example/source", "https://user@provider.example/source", "https://provider.example:/source", "https://"} {
+		encoded, _ := json.Marshal(map[string]any{"name": "P", "origin": map[string]any{"kind": "remote", "url": url, "userAgent": "", "refreshEverySeconds": 3600, "paused": false}})
+		got := mutate(t, server.URL, http.MethodPut, "api/sources/p", fmt.Sprint("k", i), map[string]string{"If-None-Match": "*"}, string(encoded))
+		var refusal errorBody
+		json.Unmarshal([]byte(got.body), &refusal)
+		if got.status != http.StatusUnprocessableEntity || refusal.Kind != "validation" || refusal.Reason != RefusedNotHTTPS || strings.Contains(got.body, "pass@") {
+			t.Errorf("%s answered %d %+v", url, got.status, refusal)
+		}
+	}
+}
+
+func TestASourceIDTheDaemonCantUseIsRefused(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	body := `{"name":"P","origin":{"kind":"remote","url":"https://provider.example/s","userAgent":"","refreshEverySeconds":3600,"paused":false}}`
+	for i, id := range []string{"a.b", "a%20b", "o%2Fa", strings.Repeat("x", 33)} {
+		got := r.write(http.MethodPut, "api/sources/"+id, fmt.Sprint("k", i), creates, body)
+		var refusal errorBody
+		json.Unmarshal([]byte(got.body), &refusal)
+		if got.status != http.StatusUnprocessableEntity || refusal.Reason != RefusedBadID {
+			t.Errorf("%s answered %d %s", id, got.status, got.body)
+		}
+	}
+	if got := r.write(http.MethodPut, "api/sources/"+strings.Repeat("x", 32), "good", creates, body); got.status != http.StatusOK {
+		t.Errorf("a usable ID answered %d %s", got.status, got.body)
 	}
 }
 
