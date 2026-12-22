@@ -1022,6 +1022,8 @@ export const en = {
 
   // Route page
   "route.afterSave": "After save",
+  "route.dnd.role": "sortable",
+  "route.dnd.howTo": "Press Space to pick up the rule, the arrow keys to move it, Space again to drop it, or Escape to put it back.",
   "route.dnd.pickedUp": "Picked up rule {n}.",
   "route.dnd.over": "Rule {n} is over place {over} of {total}.",
   "route.dnd.overNone": "Rule {n} is over no place.",

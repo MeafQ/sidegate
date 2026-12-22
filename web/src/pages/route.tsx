@@ -3,7 +3,7 @@
  * draft, drawing where it goes on the rows themselves. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router"
-import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type CollisionDetection, type DragEndEvent, type UniqueIdentifier } from "@dnd-kit/core"
+import { closestCenter, DndContext, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors, type Announcements, type CollisionDetection, type DragEndEvent, type ScreenReaderInstructions, type UniqueIdentifier } from "@dnd-kit/core"
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { ArrowDownIcon, CornerDownRightIcon, InfoIcon, PlusIcon } from "lucide-react"
 import { FieldError } from "@/components/ui/field"
@@ -297,9 +297,10 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
     const scroller = box.current?.closest<HTMLElement>("[data-scroller]")
     if (scroller) scroller.scrollTop = saved
   }, [rules])
-  const accessibility = useMemo<{ announcements: Announcements }>(() => {
+  const accessibility = useMemo<{ announcements: Announcements; screenReaderInstructions: ScreenReaderInstructions }>(() => {
     const place = (id: UniqueIdentifier) => ruleKeys.indexOf(String(id)) + 1
     return {
+      screenReaderInstructions: { draggable: t("route.dnd.howTo") },
       announcements: {
         onDragStart: ({ active }) => t("route.dnd.pickedUp", { n: place(active.id) }),
         onDragOver: ({ active, over }) => (over ? t("route.dnd.over", { n: place(active.id), over: place(over.id), total: ruleKeys.length }) : t("route.dnd.overNone", { n: place(active.id) })),

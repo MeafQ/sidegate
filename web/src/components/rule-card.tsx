@@ -137,7 +137,7 @@ export function RuleCard({ rule, n, total, rules, lists, still, locked, needsMat
   onRemove: () => void
   onMove: (by: -1 | 1) => void
 }) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.key, disabled: still })
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id: rule.key, disabled: still, attributes: { roleDescription: t("route.dnd.role") } })
   const { droppableRects } = useDndContext()
   const named = t("slot.ruleN", { n })
   const verdict = search?.verdict ?? null

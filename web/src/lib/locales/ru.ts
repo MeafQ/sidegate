@@ -1023,6 +1023,8 @@ export const ru = {
 
   // Route page
   "route.afterSave": "После сохранения",
+  "route.dnd.role": "сортируемый элемент",
+  "route.dnd.howTo": "Нажмите пробел, чтобы взять правило, стрелками переместите его, ещё раз нажмите пробел, чтобы отпустить, или Escape, чтобы вернуть на место.",
   "route.dnd.pickedUp": "Взято правило {n}.",
   "route.dnd.over": "Правило {n} над позицией {over} из {total}.",
   "route.dnd.overNone": "Правило {n} вне списка.",
