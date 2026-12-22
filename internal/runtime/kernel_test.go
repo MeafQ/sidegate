@@ -636,6 +636,40 @@ func TestOneLinksFailureStopsOnlyWhatDependsOnIt(t *testing.T) {
 	}
 }
 
+// A gate waits for the chains a slot's own lines stand in. One that can't be written and holds none is
+// said, and written again by the next pass.
+func TestAGateWaitsOnlyForTheChainsItStandsIn(t *testing.T) {
+	addrs := map[string][]netip.Prefix{"wgclt7": {netip.MustParsePrefix("10.70.1.2/30")}}
+	k := &kernel{gateLock: filepath.Join(t.TempDir(), "gates.lock")}
+	spec := k.render(kernelWant{slots: []plumbing{labPlumbing(1, true)}, addrs: addrs})
+	for _, c := range []struct {
+		broken chainRef
+		opened []domain.SlotID
+	}{{filterForward, []domain.SlotID{"slot1"}}, {filterInput, nil}} {
+		have := observed(spec)
+		delete(have.chains, c.broken)
+		delete(have.jumps, c.broken)
+		l := have.links["pxa1"]
+		l.up = false
+		have.links["pxa1"] = l
+		restore := filepath.Join(filepath.Dir(fakeIP(t)), "iptables-restore")
+		if err := os.WriteFile(restore, []byte("#!/bin/sh\necho 'No chain/target/match by that name' >&2; exit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var o opener
+		_, _, err := k.converge(t.Context(), spec, have, o.open)
+		if !slices.Equal(o.opened, c.opened) {
+			t.Errorf("with %s unwritten, opened %v, want %v", c.broken.chain, o.opened, c.opened)
+		}
+		if err == nil || !strings.Contains(err.Error(), c.broken.chain+" write") {
+			t.Errorf("error %v, want %s's", err, c.broken.chain)
+		}
+		if again := kinds(diff(spec, have)); !slices.Contains(again, "iptables filter "+c.broken.chain+" write") {
+			t.Errorf("the next pass leaves %s: %q", c.broken.chain, again)
+		}
+	}
+}
+
 func TestWhileTheCoreRunsOnlyRootReachesItsListeners(t *testing.T) {
 	k := &kernel{}
 	output := filterOutput

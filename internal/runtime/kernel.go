@@ -102,6 +102,12 @@ type chainRef struct{ tool, table, builtin, chain string }
 // guards says the chain holds the core's guards, coreGuard and markGuard: it is a family's filter OUTPUT.
 func (r chainRef) guards() bool { return r.table == "filter" && r.builtin == "OUTPUT" }
 
+// gated says a VPN Client's or the host's lines stand in the chain, so its gate waits for them. The rest
+// are a Network's, the WAN guard's and filterForward.
+func (r chainRef) gated() bool {
+	return r.table != "nat" && r != filterForward && r != filterForward6 && r != manglePrerouting6 && r != manglePostrouting6
+}
+
 var (
 	natPrerouting  = chainRef{"iptables", "nat", "PREROUTING", "sidegate-prerouting"}
 	natPrerouting6 = chainRef{"ip6tables", "nat", "PREROUTING", "sidegate-prerouting"}
@@ -407,7 +413,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 	desired := slices.SortedFunc(slices.Values(want.slots), comparePlumbing)
 	if len(desired) > len(spec.bridges) {
 		for _, ref := range ownedChains {
-			if ref.table != "nat" && !slices.Contains([]chainRef{filterForward, filterForward6, manglePrerouting6, manglePostrouting6}, ref) {
+			if ref.gated() {
 				spec.chains[ref] = []string{}
 			}
 		}
@@ -1530,8 +1536,8 @@ func (k *kernel) converge(ctx context.Context, want kernelSpec, have kernelObs, 
 }
 
 // applyAll applies changes in order. A change that fails stops only what depends on
-// it: the rest of its own link's changes, or, for shared state or a gate lock nobody
-// can take, every gate still to open. Each failure is returned, and the result is
+// it: the rest of its own link's changes, or, for state the gates share or a gate lock
+// nobody can take, every gate still to open. Each failure is returned, and the result is
 // read back whatever happened; a failed read is in the returned kernelObs.
 func (k *kernel) applyAll(ctx context.Context, changes []change, want kernelSpec, have kernelObs, open openFunc) (kernelObs, []string, error) {
 	if len(changes) == 0 {
@@ -1555,7 +1561,7 @@ func (k *kernel) applyAll(ctx context.Context, changes []change, want kernelSpec
 		if c.link != "" {
 			failed[c.link] = true
 		}
-		noOpens = noOpens || c.link == "" || errors.Is(err, errGateLocked)
+		noOpens = noOpens || c.link == "" && (c.kind != chainWrite || c.chain.gated()) || errors.Is(err, errGateLocked)
 	}
 	return k.observe(ctx, want), done, errors.Join(errs...)
 }
