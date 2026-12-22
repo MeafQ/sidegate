@@ -724,6 +724,24 @@ func TestRecordingMergesLANMetersForOnePeer(t *testing.T) {
 	})
 }
 
+// A blocked hit makes a row that counts no bytes, which a flow to the same name can then join.
+func TestRecordingMergesALANMeterIntoABlockedRow(t *testing.T) {
+	recordingTest(t, func(t *testing.T, f *recordingRig) {
+		f.view("/start", `{}`)
+		meter := lanEvent(7, false, 0, 0)
+		meter.Destination = "192.0.2.3:53"
+		f.emit(gateway.RecordingEvent{Slot: "lan", Network: "udp", Destination: "dns.test:53", OutboundTag: "block"})
+		f.emit(meter)
+		f.emit(gateway.RecordingEvent{Slot: "lan", LAN: true, Network: "udp", Destination: "dns.test:53", OriginalDestination: meter.Destination, OutboundTag: "o.de.5f2c"})
+		meter.Closed, meter.Up, meter.Down = true, 12, 34
+		f.emit(meter)
+		items := f.view("", "").Items
+		if len(items) != 1 || items[0].Hits != 2 || *items[0].Up != 12 || *items[0].Down != 34 || items[0].LastExit.Kind != "server" {
+			t.Fatalf("%+v", items)
+		}
+	})
+}
+
 func TestRecordingLANDecisionExpires(t *testing.T) {
 	recordingTest(t, func(t *testing.T, f *recordingRig) {
 		f.view("/start", "{}")

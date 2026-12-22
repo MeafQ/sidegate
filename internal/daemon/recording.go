@@ -697,6 +697,7 @@ func (s *recordingSession) lanDecision(e gateway.RecordingEvent) {
 			delete(s.rows, key)
 			key.destination = named.destination
 			if target := s.rows[key]; target != nil {
+				s.countLAN(named, target)
 				s.mergeLAN(target, row)
 			} else {
 				row.Destination = named.destination
@@ -720,6 +721,14 @@ func (s *recordingSession) indexLAN(k lanKey, row *recordingRow) {
 		s.lanNames[k] = make(map[*recordingRow]struct{})
 	}
 	s.lanNames[k][row] = struct{}{}
+}
+
+// countLAN gives row the byte counts of a LAN flow at k, which a hit alone makes none of.
+func (s *recordingSession) countLAN(k lanKey, row *recordingRow) {
+	if row.Up == nil {
+		row.Up, row.Down = new(uint64), new(uint64)
+		s.indexLAN(k, row)
+	}
 }
 
 func (s *recordingSession) mergeLAN(target, raw *recordingRow) {
@@ -756,10 +765,7 @@ func (s *recordingSession) lanRow(k recordingKey, at time.Time) *recordingRow {
 		k.destination = pending.Destination
 	}
 	row := s.row(k)
-	if row.Up == nil {
-		row.Up, row.Down = new(uint64), new(uint64)
-		s.indexLAN(lanKey{k.slot, k.network, k.destination}, row)
-	}
+	s.countLAN(lanKey{k.slot, k.network, k.destination}, row)
 	// A leading webhook can decide this open. Reusing the last hit's
 	// hostname must still leave room for a new decision after close.
 	if recent && pending.At.After(row.decision) {
