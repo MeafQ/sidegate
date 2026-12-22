@@ -370,59 +370,93 @@ const matchedBy = (m, catalogue, reads = readsLikeJs) => {
 /** The membership rule: what the conditions but the box match, that the box holds for its tick. */
 const resolvedBy = (m, ticked, catalogue, reads) => matchedBy(m, catalogue, reads).filter((id) => !m.box || ticked.includes(id) === (m.box === "ticked"))
 
-/** The fake reads a pasted list as Go does for what the contract sends: a line with a scheme is a server. */
-const pasted = (text) => /:\/\//.test(text ?? "")
-
-const PASTED_PROTOCOLS = { vless: "vless", vmess: "vmess", trojan: "trojan", ss: "shadowsocks", shadowsocks: "shadowsocks", socks: "socks", http: "http", hysteria2: "hysteria2", hy2: "hysteria2", hysteria: "hysteria2" }
+const LINK_PROTOCOLS = { vless: "vless", vmess: "vmess", trojan: "trojan", ss: "shadowsocks", hysteria2: "hysteria2", hy2: "hysteria2" }
+const OUTBOUND_PROTOCOLS = { ...LINK_PROTOCOLS, shadowsocks: "shadowsocks", socks: "socks", http: "http", hysteria: "hysteria2" }
 const HELPERS = ["freedom", "blackhole", "dns", "direct", "block", "selector", "urltest", "loopback"]
+const TEXT_REFUSED = (code, field) => ({ refused: { code, field } })
 
-/** What an outbound of Xray or sing-box JSON names: its kind, label, host and port. */
-const outboundOf = (o, remarks) => {
+/** One share link, or why Go reads no server in it. */
+const readLink = (line) => {
+  const scheme = /^([a-z0-9+.-]+):\/\//i.exec(line)?.[1].toLowerCase()
+  if (!scheme) return TEXT_REFUSED("malformed_entry", "scheme")
+  const protocol = LINK_PROTOCOLS[scheme]
+  if (!protocol) return TEXT_REFUSED("unsupported_protocol", scheme)
+  const packed = scheme === "ss" || scheme === "vmess"
+  let url
+  try { url = new URL(line) } catch { return TEXT_REFUSED("malformed_entry", packed ? "payload" : "uri") }
+  if (!url.port) return TEXT_REFUSED("malformed_entry", packed ? "payload" : "port")
+  if (!url.hostname || !url.username) return TEXT_REFUSED("malformed_entry", "uri")
+  if (["allowInsecure", "insecure"].some((flag) => url.searchParams.get(flag) === "1")) return TEXT_REFUSED("insecure_tls", "allowInsecure")
+  const config = plain(decodeURIComponent(url.hash.slice(1)))
+  return { config, protocol, label: config || url.hostname, host: url.hostname, port: Number(url.port), secret: `${url.username}:${url.password}`, text: line }
+}
+
+/** One outbound of Xray or sing-box JSON, null for one that is no server, or why Go reads no server in it. */
+const readOutbound = (o, remarks) => {
   const kind = String(o?.protocol ?? o?.type ?? "").toLowerCase()
-  if (!kind || HELPERS.includes(kind) || !PASTED_PROTOCOLS[kind]) return null
+  if (!kind || HELPERS.includes(kind)) return null
+  if (!OUTBOUND_PROTOCOLS[kind]) return TEXT_REFUSED("unsupported_protocol", kind)
   const at = o.settings?.vnext?.[0] ?? o.settings?.servers?.[0] ?? o.settings ?? {}
   const host = at.address ?? o.server ?? ""
   const port = Number(at.port ?? o.server_port ?? 0)
-  return host && port ? { protocol: PASTED_PROTOCOLS[kind], label: remarks || o.tag || host, host, port } : null
+  if (!host || !port) return TEXT_REFUSED("malformed_entry", host ? "port" : "address")
+  const text = JSON.stringify({ ...(remarks && { remarks }), outbounds: [o] }, null, 2)
+  /* Xray's config goes by its remarks, and a sing-box outbound is a config of its own. */
+  return { config: remarks || (o.type ? o.tag : "") || "", protocol: OUTBOUND_PROTOCOLS[kind], label: remarks || o.tag || host, host, port, secret: at.password ?? at.users?.[0]?.id ?? o.password ?? o.uuid ?? "", text }
 }
 
-/** As Go's catalogue reads pasted text, as far as the page's checks need it: one share link a line, or Xray or sing-box JSON (a config,
- * a list of configs, or one outbound alone). Each server with its own text, as Go's Entry.Raw: its line, or a document of its one
- * outbound. Null for text with none. */
-export const pastedServers = (text) => {
-  const trimmed = String(text ?? "").trim()
-  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+/** One proxy of a Clash document, its fields as lines or in braces. */
+const readProxy = (block) => {
+  const { name = "", type = "", server: host = "", port = "0", password, uuid } = Object.fromEntries([...block.matchAll(/([\w-]+):[ \t]+("[^"]*"|[^,}\n]+)/g)].map(([, key, value]) => [key, value.trim().replace(/^"|"$/g, "")]))
+  if (!OUTBOUND_PROTOCOLS[type]) return TEXT_REFUSED("unsupported_protocol", type)
+  return { config: name, protocol: OUTBOUND_PROTOCOLS[type], label: name || host, host, port: Number(port), secret: password ?? uuid ?? "", text: `proxies:\n${block}` }
+}
+
+/** What each entry of pasted text is, as far as the page's checks need Go's catalogue to say: a share link a line, a Clash document's
+ * proxies, or the outbounds of Xray or sing-box JSON (a config, a list of configs, or one outbound alone). Null for any other text. */
+const pastedEntries = (text) => {
+  if (/^[[{]/.test(text)) {
     let doc
-    try { doc = JSON.parse(trimmed) } catch { return null }
+    try { doc = JSON.parse(text) } catch { return null }
     const configs = Array.isArray(doc) ? doc : doc.outbounds ? [doc] : [{ outbounds: [doc] }]
-    const out = configs.flatMap((c) => (c.outbounds ?? []).flatMap((o) => {
-      const read = outboundOf(o, c.remarks)
-      return read ? [{ ...read, text: JSON.stringify({ ...(c.remarks ? { remarks: c.remarks } : {}), outbounds: [o] }, null, 2) }] : []
-    }))
-    return out.length ? out : null
+    if (configs.some((c) => c === null || typeof c !== "object")) return null
+    return configs.flatMap((c) => (c.outbounds ?? []).map((o) => readOutbound(o, c.remarks))).filter((entry) => entry !== null)
   }
-  const out = trimmed.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[a-z0-9+.-]+:\/\//i.test(l)).flatMap((line) => {
-    const scheme = line.slice(0, line.indexOf(":")).toLowerCase()
-    if (!PASTED_PROTOCOLS[scheme]) return []
-    let url
-    try { url = new URL(line.replace(/^[^:]+:/, "http:")) } catch { return [] }
-    if (!url.hostname || !url.port) return []
-    const label = url.hash ? decodeURIComponent(url.hash.slice(1)) : url.hostname
-    return [{ protocol: PASTED_PROTOCOLS[scheme], label, host: url.hostname, port: Number(url.port), text: line }]
-  })
-  return out.length ? out : null
+  const proxies = /^proxies:(.*(?:\n[ \t-].*)*)/m.exec(text)?.[1]
+  if (proxies !== undefined) return proxies.split(/^(?=[ \t]*- )/m).filter((block) => block.trimStart().startsWith("- ")).map((block) => readProxy(block.trimEnd()))
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"))
+  return lines.some((line) => line.includes("://")) ? lines.map(readLink) : null
 }
 
-/** A server's connection, as Go's merge and alreadyListed tell two apart in the fake. */
-const pastedKey = (e) => `${e.protocol}://${e.host}:${e.port}`
+/** Pasted text as Go reads it, or null for text that is no list of servers: each server once, by its first entry, with its own text as
+ * Go's Entry.Raw; the config each entry is, by the place of its server in `servers` or why it has none; and Go's word of each it
+ * refused. */
+export const readPasted = (text) => {
+  const entries = pastedEntries(String(text).trim())
+  if (entries === null) return null
+  const servers = []
+  const configs = entries.map(({ config = "", refused, ...entry }) => {
+    if (refused) return { name: config, refused }
+    const key = `${entry.protocol}://${entry.secret}@${entry.host}:${entry.port}`
+    const at = servers.findIndex((other) => other.key === key)
+    return { name: config, server: at < 0 ? servers.push({ key, ...entry }) - 1 : at }
+  })
+  return { servers, configs, diagnostics: configs.flatMap(({ refused }, entry) => (refused ? [{ entry, ...refused }] : [])) }
+}
+
+/** As Go's parseText: what refuses pasted text, or null. */
+const textRefusal = (read) => {
+  if (read === null) return sourceRefusal("unreadableText", "That text isn't a list of servers this gateway can read.")
+  return read.servers.length === 0 ? sourceRefusal("noUsableServers", "That text has no servers this gateway can use.", { diagnostics: read.diagnostics }) : null
+}
 
 /** Go's GET api/sources/{id}/text: every server's text as one document where they are of one format, else an Xray config each. */
 const pastedText = (items) => {
-  const links = items.every((i) => !i.text.trim().startsWith("{"))
-  if (items.length <= 1 || links) return items.map((i) => i.text).join("\n")
-  const json = items.every((i) => i.text.trim().startsWith("{"))
-  if (json && items.every((i) => !JSON.parse(i.text).remarks)) return JSON.stringify({ outbounds: items.flatMap((i) => JSON.parse(i.text).outbounds) }, null, 2)
-  return JSON.stringify(items.map((i) => ({ remarks: i.entry.label, outbounds: [{ protocol: i.entry.protocol === "shadowsocks" ? "shadowsocks" : i.entry.protocol, settings: { address: i.entry.host, port: i.entry.port } }] })), null, 2)
+  const entries = items.map((i) => i.entry)
+  const json = entries.filter((e) => e.text.startsWith("{"))
+  if (entries.length <= 1 || json.length === 0) return entries.map((e) => e.text).join("\n")
+  if (json.length === entries.length && entries.every((e) => !JSON.parse(e.text).remarks)) return JSON.stringify({ outbounds: entries.flatMap((e) => JSON.parse(e.text).outbounds) }, null, 2)
+  return JSON.stringify(entries.map(({ label, protocol, host, port }) => ({ remarks: label, outbounds: [{ protocol, settings: { address: host, port } }] })), null, 2)
 }
 
 /** Go's rulelist.IsDeeplink: a Happ or INCY deeplink, which pins the lists it names, and its refusal. */
@@ -914,6 +948,32 @@ const fetchRefusal = (code, missing = []) => {
   return invalid("fetchFailed", `${detail}.`, { detail })
 }
 
+const sourceRefusal = (reason, message, rest = {}) => ({ status: 422, kind: "validation", reason, message, ...rest })
+/** As Go's checkRefused: why a source's new URL can't be read. */
+const urlReadRefusal = (failure) => {
+  switch (failure) {
+    case "no_usable_entries": return sourceRefusal("noUsableServers", "That URL lists no server this gateway can use.", { failure })
+    case "too_large": return sourceRefusal("tooLarge", "That subscription is too large.", { failure })
+    case "too_many_entries": return sourceRefusal("subscriptionLimit", "That subscription lists too many servers.", { failure })
+    case "unknown_format": case "malformed": return sourceRefusal("unreadableText", "That URL isn't a subscription this gateway can read.", { failure })
+  }
+  return fetchRefusal(failure)
+}
+const REVIEW_EXPIRED = { status: 409, kind: "conflict", reason: "reviewExpired", message: "That review no longer applies. Save again to check the URL." }
+/** Go's reviewLife and maxReviews. */
+const REVIEW_MS = 10 * 60_000
+const MAX_REVIEWS = 8
+const DEFAULT_AGENT = "Happ/3.0.0"
+/** As Go's checkUserAgent. */
+const agentRefusal = (agent) => (agent.length > 200 || [...agent].some((c) => c < " " || c === "\x7f") ? sourceRefusal("badUserAgent", "A User-Agent is one line of at most 200 characters.") : null)
+/** As Go's parsePutSource: what refuses a source's origin as sent, before anything stored is read. */
+const originRefusal = ({ kind, url, userAgent, refreshEverySeconds, text }) => {
+  if (kind === "manual") return text === null ? null : textRefusal(readPasted(text))
+  if (kind !== "remote") return sourceRefusal("malformed", "A source is either a URL or pasted text.")
+  if (refreshEverySeconds < 0) return sourceRefusal("badRefresh", "Refresh interval can't be negative.")
+  return agentRefusal(userAgent) ?? (url !== null && canonicalUrl(url) === null ? sourceRefusal("notHttps", "The source URL must be an https address with no user info.") : null)
+}
+
 /** The routes that take the CSRF check and no key, so their answers are never replayed and name no revision. */
 const UNKEYED = ["api/unifi/refresh", "api/groups/preview", "api/update/check", "api/update", "api/lists/inspect", "api/match", "api/host/restart-os", "api/activity/recording/start", "api/activity/recording/stop", "api/activity/recording/clear", "api/activity/recording/end"]
 /** A slot's Close active sessions, unkeyed as well: its id in the path. */
@@ -951,6 +1011,13 @@ const STORAGE_MESSAGES = {
   readOnly: "The gateway's storage is read-only, so nothing can be saved.",
   full: "The gateway's storage is full, so nothing can be saved.",
   failing: "The gateway's storage is failing, so nothing can be saved.",
+}
+/** Go's refusals of a state the fake has no other way into, for its `refuses`. */
+const REFUSED_BY_STATE = {
+  lifecycleRunning: { status: 409, kind: "capacity", message: "Another install, upgrade or uninstall is running." },
+  mixedFormats: { status: 422, kind: "validation", message: "These servers can't be shown as one text. Edit them one at a time." },
+  notSaved: { status: 503, kind: "retryable", message: "The gateway couldn't save that. Try again." },
+  probeUnfinished: { status: 503, kind: "retryable", message: "The probe didn't finish. Try again." },
 }
 const NO_KEY = { status: 409, kind: "conflict", reason: "noKey", message: "Add a UniFi Network API key in Settings before creating a VPN Client." }
 
@@ -994,6 +1061,12 @@ function readServerCursor(cursor) {
   }
 }
 
+/** As Go's validateID: what refuses an ID of a new `noun`, and of a slot any write names, or null. */
+const idRefusal = (id, noun) => (/^[a-zA-Z0-9_-]{1,32}$/.test(id) ? null
+  : { status: 422, kind: "validation", reason: "badId", message: `A ${noun} ID is 1 to 32 letters, digits, dashes and underscores.` })
+/** As Go's validateSlotID: no write to a slot reaches the Gateway services exit. */
+const slotIdRefusal = (id) => (id === GATEWAY ? { status: 422, kind: "validation", reason: "reservedId", message: "The ID gateway is the Gateway services exit's." } : idRefusal(id, "slot"))
+const CLIENTS_FULL = { status: 409, kind: "capacity", reason: "clientsFull", message: "Every VPN Client UniFi allows is in use." }
 /** As Go's admitName: what refuses a connection's, a route's or a list's new name, or null. */
 const nameRefusal = (name) => {
   const kept = name.trim()
@@ -1026,7 +1099,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     dropStreams()
     const catalogue = auroraServers()
     s = {
-      token: "token-1", stopped: false, sessionFails: 0, writeFails: 0, eventsFail: 0, badShape: false, trimNames: false, cursor: 100, revision: 41,
+      token: "token-1", stopped: false, sessionFails: 0, writeFails: 0, eventsFail: 0, badShape: false, cursor: 100, revision: 41,
       /* Each list set as the catalogue is another instance, as each catalogue Go builds is, and a server page's cursor names the one
        * it read. Go keeps a Test's health apart from its catalogue, so the probe writes `lineages` alone. */
       lineages: catalogue, catalogueInstance: ++catalogues,
@@ -1056,11 +1129,19 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       deletedAt: new Map(),
       sources: new Map([["aurora", ordered(source(1), catalogue)]]),
       secrets: new Map([["aurora", { url: "https://aurora.example/sub" }]]),
-      /** Each pasted source's servers, in its order: the server's id, what Go reads of its text, and the text. */
+      /** What a source's new URL answers, by URL: `{ servers }`, a list of `server(…)`, `{ failure }`, a fetch's code, or `{ ended: true }`,
+       * an ended subscription. Any other new URL lists what its source has. */
+      sourceReads: new Map(),
+      /** Each new URL's read a write was refused for the uses it would leave with no server, by its confirmation. */
+      sourceReviews: new Map(),
+      /** Each source's refreshes, newest first, a write of pasted servers among them. */
+      refreshes: new Map(),
+      /** Each pasted source's servers, in its order: the server's id, and what `readPasted` says of it. */
       pastedItems: new Map(),
       /** Each pasted source's servers a whole paste dropped, missing now: a later paste or Add of one brings it back under its id. */
       pastedDropped: new Map(),
       pastedSeq: 0,
+      configSeq: 0,
       /** Lists as stored: pasted text with its text, a feed with its URL, catalog and profile, each with its slices. */
       lists: new Map(),
       /** All servers' own: its forced moves. */
@@ -1138,6 +1219,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       holdReadback: false,
       /** How many more GETs of a path answer 502, as the gateway's nginx does while the daemon won't answer it. */
       readFails: {},
+      /** Why a request is refused, by its method and path: a reason of `REFUSED_BY_STATE`. */
+      refuses: {},
       /** Whether reads of the analytics fail, as a daemon whose metrics store won't answer. */
       analyticsFails: false,
       /** How the daemon reads a name pattern, or undefined for JavaScript's reading. */
@@ -1231,6 +1314,10 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
   /** A slot's runtime as its bridges' rows leave it: up while one is, and failing with the first one's error once none is. */
   const lanRuntime = (runtime, rows, up) => ({ ...runtime, networkEstablished: up, errorCode: runtime.errorCode ?? (up ? null : rows.find((row) => row.errorCode)?.errorCode ?? null) })
   const refuseUnsupported = (kind) => unsupportedRefusal(s.gateway.capabilities, kind)
+  /** As Go's nameTaken: what refuses a slot's new name another slot or a VPN Client made in UniFi has, or null. */
+  const slotNameTaken = (id, name) => ([...[...s.slots.values()].filter((slot) => slot.id !== id), ...s.vpnClients.foreign].some((other) => nameKey(other.name) === nameKey(name))
+    ? { status: 422, kind: "validation", reason: "nameTaken", message: "That name is already in use." } : null)
+  const clientsFull = () => s.vpnClients.known && s.vpnClients.foreign.length + [...s.slots.values()].filter((slot) => slot.ingress.kind === "vpnClient").length >= s.vpnClients.limit
   /** A saved slot the host can't run, as Go sends it: closed, with nothing applied. Policy still says its status and server. */
   const closedOut = (slot) => ({
     ...slot, appliedServer: null, rules: slot.rules.map((rule) => ({ ...rule, appliedServer: null })),
@@ -1394,20 +1481,167 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       s.groups.set(id, { ...g, resolved, order, firstChoice })
     }
   }
-  /** A pasted server as the catalogue lists it. */
-  const pastedServer = (sourceId, item) => server(item.id, item.entry.label, "NL", 20, {
-    source: sourceId, protocol: item.entry.protocol, name: { remarks: item.entry.label, tag: null }, home: null, seen: [{ config: item.entry.label, configKey: item.id, tag: "", position: 1 }],
-  })
-  /** A pasted source's feed: a config of each server, as Go's for share links. */
-  const pastedFeed = (items) => ({ configs: items.map((i, at) => ({ key: i.id, place: at + 1, name: i.entry.label, servers: 1, skipped: [] })) })
-  /** A pasted source after a write of its servers: its items, its catalogue rows, its revision moved. */
-  const pastedWrite = (sub, items) => {
+  /** Source `id`'s newest refresh: one that updated it, and what it counted. */
+  const refreshed = (id, { added = 0, changed = 0, missing = 0 }) =>
+    s.refreshes.set(id, [{ at: now(), outcome: "updated", failureCode: null, wanExcluded: false, added, changed, missing }, ...(s.refreshes.get(id) ?? [])])
+  /** Servers `ids` leave their source, for a while or for good. */
+  const leave = (ids, presence) => { s.catalogue = s.catalogue.map((l) => (ids.includes(l.id) ? { ...l, presence, missingSince: presence === "missing" ? now() : null } : l)) }
+  const missingOf = (id) => s.catalogue.filter((l) => l.source === id && l.presence === "missing").length
+
+  /** The configs `read` lists, placed after those of `before`, and in `seen` where each of its servers sits. A server's configs take the
+   * keys `held` has for it, by its place in `read.servers`, and then new ones. */
+  const pastedFeed = (read, before = [], held = []) => {
+    const seen = read.servers.map(() => [])
+    const configs = read.configs.map(({ name, server: at, refused }, i) => {
+      const place = (before.at(-1)?.place ?? 0) + i + 1
+      if (refused) return { key: null, place, name, servers: 0, skipped: [{ reason: "refused", index: 1, tag: "", position: 1, ...refused }] }
+      const key = held[at]?.[seen[at].length] ?? `c-${++s.configSeq}`
+      seen[at].push({ config: name, configKey: key, tag: "", position: 1 })
+      return { key, place, name, servers: 1, skipped: [] }
+    })
+    return { configs: [...before, ...configs], seen }
+  }
+  const configKeysOf = (id) => s.catalogue.find((l) => l.id === id)?.seen.map((x) => x.configKey) ?? []
+  /** Pasted source `sub` once a write left it `items` in `configs`, `seen` where each server the write read sits, and `counts` for its
+   * refresh. */
+  const pastedWrite = (sub, { items, configs, seen = new Map(), diagnostics = [], ...counts }) => {
+    const rows = items.filter((i) => seen.has(i.id)).map(({ id, entry }) => {
+      const places = seen.get(id)
+      const [{ name, home, country }] = nameServers([places.map((x) => ({ config: x.configKey, remarks: x.config, tag: x.tag }))])
+      return server(id, entry.label, country.code, 20, { source: sub.id, protocol: entry.protocol, name, home, country, seen: places })
+    })
+    s.catalogue = [...s.catalogue.filter((l) => !seen.has(l.id)), ...rows]
     s.pastedItems.set(sub.id, items)
-    const next = ordered({ ...sub, revision: sub.revision + 1, stored: items.length, feed: pastedFeed(items) }, s.catalogue)
+    const next = ordered({ ...sub, revision: sub.revision + 1, stored: items.length, missing: missingOf(sub.id), feed: { configs }, diagnostics }, s.catalogue)
     s.sources.set(sub.id, next)
+    refreshed(sub.id, counts)
     resolveGroups()
     emit("source", { source: sub.id })
     return sourceView(next)
+  }
+  const itemsOf = (id) => s.pastedItems.get(id) ?? []
+  const droppedOf = (id) => s.pastedDropped.get(id) ?? []
+  /** The server a paste dropped that `entry` is, by its connection. */
+  const droppedTwin = (id, entry) => droppedOf(id).find((i) => i.entry.key === entry.key)
+  const newItem = (entry, id = `p-${++s.pastedSeq}`) => ({ id, entry })
+  const seenBy = (items, seen) => new Map(items.map((i, at) => [i.id, seen[at]]))
+
+  /** As Go's ReconcilePasted: `read` replaces every server. One it lists again keeps its ID, a dropped one's too, by its connection and
+   * else by a label of its own, which `api/replaced` tells of. One it leaves out goes missing. */
+  const pasteOver = (sub, read) => {
+    const was = itemsOf(sub.id)
+    const known = [...was, ...droppedOf(sub.id)]
+    const same = read.servers.map((entry) => known.find((i) => i.entry.key === entry.key))
+    const byLabel = (entry) => {
+      const [old, ...more] = known.filter((i) => !same.includes(i) && i.entry.label === entry.label)
+      return more.length === 0 && read.servers.filter((other) => other.label === entry.label).length === 1 ? old : undefined
+    }
+    const olds = read.servers.map((entry, at) => same[at] ?? byLabel(entry))
+    const items = read.servers.map((entry, at) => newItem(entry, olds[at]?.id))
+    const gone = was.filter((i) => !olds.includes(i))
+    const { configs, seen } = pastedFeed(read, [], items.map((i) => configKeysOf(i.id)))
+    const moved = items.map((i, at) => JSON.stringify(s.catalogue.find((l) => l.id === i.id)?.seen) !== JSON.stringify(seen[at]))
+    s.pastedDropped.set(sub.id, known.filter((i) => !olds.includes(i)))
+    s.replaced = [...olds.flatMap((old, at) => (old && !same[at] ? [{ source: sub.id, server: old.id, label: read.servers[at].label, previousLabel: old.entry.label, at: now() }] : [])), ...s.replaced]
+    leave(gone.map((i) => i.id), "missing")
+    const changed = olds.filter((old, at) => old && (!was.includes(old) || moved[at] || old.entry.text !== read.servers[at].text)).length
+    return pastedWrite(sub, { items, configs, seen: seenBy(items, seen), diagnostics: read.diagnostics, added: olds.filter((old) => !old).length, changed, missing: gone.length })
+  }
+  /** As Go's Added: the servers `read` lists after the others, one a paste dropped back under its ID. */
+  const addPasted = (sub, read) => {
+    const twins = read.servers.map((entry) => droppedTwin(sub.id, entry))
+    const added = read.servers.map((entry, at) => newItem(entry, twins[at]?.id))
+    const { configs, seen } = pastedFeed(read, sub.feed?.configs)
+    s.pastedDropped.set(sub.id, droppedOf(sub.id).filter((i) => !twins.includes(i)))
+    const changed = twins.filter(Boolean).length
+    return pastedWrite(sub, { items: [...itemsOf(sub.id), ...added], configs, seen: seenBy(added, seen), diagnostics: read.diagnostics, added: added.length - changed, changed })
+  }
+  /** `sub`'s configs but those of its server `id`. */
+  const configsWithout = (sub, id) => sub.feed.configs.filter((c) => !configKeysOf(id).includes(c.key))
+  /** As Go's Edited: server `id` is the one `read` lists, and one a paste dropped that this now is goes for good. */
+  const editPasted = (sub, id, read) => {
+    const edited = newItem(read.servers[0], id)
+    const buried = droppedTwin(sub.id, edited.entry)
+    const { configs, seen } = pastedFeed(read, configsWithout(sub, id))
+    if (buried) leave([buried.id], "tombstone")
+    s.pastedDropped.set(sub.id, droppedOf(sub.id).filter((i) => i !== buried))
+    return pastedWrite(sub, { items: itemsOf(sub.id).map((i) => (i.id === id ? edited : i)), configs, seen: seenBy([edited], seen), diagnostics: read.diagnostics, changed: 1, missing: buried ? 1 : 0 })
+  }
+  /** As Go's Removed: server `id` goes for good, and every group's tick of it. */
+  const deletePasted = (sub, id) => {
+    const configs = configsWithout(sub, id)
+    leave([id], "tombstone")
+    for (const g of s.groups.values()) if (g.ticked.includes(id)) s.groups.set(g.id, { ...g, ticked: g.ticked.filter((l) => l !== id) })
+    return pastedWrite(sub, { items: itemsOf(sub.id).filter((i) => i.id !== id), configs, missing: 1 })
+  }
+
+  /** A source of `origin` no write has made yet. */
+  const newSource = (id, origin) => ({ ...source(s.deletedAt.get(id) ?? 0), id, origin, stored: 0, addedAt: now() })
+  const newRemote = () => {
+    const { provider, ...origin } = source(0).origin
+    return { ...origin, provider: { ...provider, title: "" }, fetch: { checkedAt: null, updatedAt: null, failures: 0, failureCode: null } }
+  }
+  /** The catalogue once source `id` lists `servers`: any other it has now is missing. */
+  const relisted = (id, servers) => [
+    ...s.catalogue.filter((l) => !servers.some((x) => x.id === l.id)).map((l) => (l.source === id && l.presence === "present" ? { ...l, presence: "missing", missingSince: now() } : l)),
+    ...servers.map((l) => ({ ...l, source: id })),
+  ]
+  /** Whether an Exit has a server in `catalogue`. */
+  const hasServer = (exit, catalogue) => {
+    const usable = catalogue.filter((l) => l.presence === "present" && l.supported && s.sources.has(l.source))
+    if (exit.kind === "group") {
+      const g = s.groups.get(exit.group)
+      return g !== undefined && resolvedBy(g.members, g.ticked, usable, s.reads).length > 0
+    }
+    return usable.some((l) => exit.kind === "all" || (exit.kind === "server" && l.id === exit.server) || (exit.kind === "source" && l.source === exit.source))
+  }
+  /** As Go's replacementImpact: each live use that has a server now and none in `catalogue`: a slot's Exit, or its route's default and
+   * rules, then the Exit a timed switch returns to. */
+  const usesLeftEmpty = (catalogue) => {
+    const loses = (exit) => hasServer(exit, s.catalogue) && !hasServer(exit, catalogue)
+    const routed = (exit) => {
+      const route = exit.kind === "route" ? s.routes.get(exit.route) : undefined
+      return route && [{ exit: route.default, use: { kind: "route", route: route.id, rule: null } }, ...route.rules.map((r) => ({ exit: r.exit, use: { kind: "route", route: route.id, rule: r.id } }))]
+    }
+    const slots = exitOwners()
+    const uses = slots.flatMap((slot) => (routed(slot.exit) ?? [{ exit: slot.exit, use: usageOf(slot, false) }]).filter(({ exit }) => loses(exit)).map(({ use }) => use))
+    const returns = slots.filter((slot) => slot.revert && (routed(slot.revert.exit)?.map(({ exit }) => exit) ?? [slot.revert.exit]).some(loses)).map((slot) => usageOf(slot, true))
+    return [...new Map([...uses, ...returns].map((use) => [JSON.stringify(use), use])).values()]
+  }
+  /** As Go's decideSource: a stored source's new URL, read before the write that brings it. The refusal, what the URL lists as
+   * `servers`, or neither for a write that reads none. A read that would leave a use with no server is held under its
+   * confirmation, which resends that very write, once. */
+  const readNewUrl = (existing, { name, origin, confirmReplacement: confirm }) => {
+    const none = confirm ? { refused: REVIEW_EXPIRED } : {}
+    if (existing?.origin.kind !== "remote" || origin.kind !== "remote" || origin.url === null || origin.url.trim() === s.secrets.get(existing.id)?.url) return none
+    const change = JSON.stringify([existing.id, existing.revision, name, origin])
+    const held = s.sourceReviews.get(confirm)
+    s.sourceReviews.delete(confirm)
+    const valid = held?.change === change && clockNow() <= held.expires
+    if (confirm && !valid) return { refused: REVIEW_EXPIRED }
+    const { failure, ended, servers } = valid ? held : s.sourceReads.get(origin.url.trim()) ?? {}
+    if (failure) return { refused: urlReadRefusal(failure) }
+    if (ended) return { refused: sourceRefusal("subscriptionEnded", "The provider says this subscription has ended.") }
+    if (!servers) return {}
+    const usedBy = usesLeftEmpty(relisted(existing.id, servers))
+    if (usedBy.every((use) => held?.usedBy.some((known) => JSON.stringify(known) === JSON.stringify(use)))) return { servers }
+    const confirmation = `review-${++s.cursor}`
+    s.sourceReviews.set(confirmation, { change, servers, usedBy, expires: held?.expires ?? clockNow() + REVIEW_MS })
+    if (s.sourceReviews.size > MAX_REVIEWS) s.sourceReviews.delete(s.sourceReviews.keys().next().value)
+    return { refused: { status: 409, kind: "conflict", reason: "replacementImpact", message: `The new URL lists no server for ${routeNames(usedBy)}. Confirm to change it anyway.`, usedBy, confirmation } }
+  }
+  /** As Go's replaceDocument: `sub` once its new URL listed `servers`, with nothing the old one's provider said. */
+  const replaceServers = (sub, servers) => {
+    const listed = servers.filter((l) => s.catalogue.some((x) => x.id === l.id)).length
+    const had = missingOf(sub.id)
+    s.catalogue = relisted(sub.id, servers)
+    const missing = missingOf(sub.id)
+    refreshed(sub.id, { added: servers.length - listed, changed: listed, missing: missing - had })
+    const { provider } = source(0).origin
+    return {
+      ...sub, stored: servers.length, missing, diagnostics: [], feed: { configs: servers.map((l, i) => ({ key: l.seen[0].configKey, place: i + 1, name: l.seen[0].config, servers: 1, skipped: [] })) },
+      origin: { ...sub.origin, seenAnnouncement: "", provider: { ...provider, title: "" }, fetch: { checkedAt: now(), updatedAt: now(), failures: 0, failureCode: null } },
+    }
   }
   const sourceView = (sub) => {
     const { goes, using } = deletionOf(sub.id)
@@ -1807,20 +2041,21 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const create = req.headers["if-none-match"]
     const match = req.headers["if-match"]
     const stored = existing && (existing.version ?? existing.revision)
-    const refused = (message) => ({ status: 412, kind: "staleRevision", reason: "stale", message, revision: stored })
-    if (create === "*" && match === undefined) return existing ? refused("That id is taken.") : null
+    const stale = { status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: stored }
+    if (create === "*" && match === undefined) return existing ? stale : null
     const missing = preconditionMissing(req)
     if (missing) return missing
     if (!existing) return { status: 404, kind: "validation", reason: gone, message: "No such item." }
-    if (match !== `"${stored}"`) return refused("Changed by another editor.")
-    return null
+    return match === `"${stored}"` ? null : stale
   }
 
-  /** As Go's ifMatch: what refuses a delete of `existing` by its own precondition, If-Match or none. */
-  function deleteRefused(req, existing) {
+  /** As Go's ifMatch: what refuses a delete of `existing` by its own precondition, If-Match or none, `badId` in between. */
+  function deleteRefused(req, existing, badId = null) {
     if (req.headers["if-none-match"] !== undefined) return { status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." }
+    if (badId) return badId
     const match = req.headers["if-match"]
-    return existing && match !== undefined && match !== `"${existing.revision}"` ? { status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: existing.revision } : null
+    const stored = existing && (existing.version ?? existing.revision)
+    return existing && match !== undefined && match !== `"${stored}"` ? { status: 412, kind: "staleRevision", reason: "stale", message: "Changed by another editor.", revision: stored } : null
   }
 
   /** Neither a create's If-None-Match: * alone nor an If-Match. */
@@ -1828,11 +2063,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const create = req.headers["if-none-match"]
     const match = req.headers["if-match"]
     if (create === "*" && match === undefined) return null
-    return create !== undefined || match === undefined ? { status: 428, kind: "validation", reason: "preconditionMissing", message: "If-Match or If-None-Match required." } : null
+    return create !== undefined || match === undefined ? { status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-Match, or If-None-Match: * to create." } : null
   }
-
-  /** A name as the daemon stores it: trimmed, when the check asks the daemon to normalize. */
-  const stored = (name) => (s.trimNames ? name.trim() : name)
 
   const handle = async (req, res, body) => {
     const url = new URL(req.url, "http://x")
@@ -1851,9 +2083,9 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       res.writeHead(code, { "Content-Type": "application/json", ...headers })
       res.end(JSON.stringify(data))
     }
-    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName, usedBy, ruleIndex, entryIndex, entry, line, fault, failure, ref }) =>
+    const fail = ({ status, kind, reason, message, detail, revision, existingSourceId, existingName, usedBy, confirmation, diagnostics, ruleIndex, entryIndex, entry, line, fault, failure, ref }) =>
       revision === undefined ? json(status, {
-        kind, reason, message, ...(detail && { detail }), ...(existingSourceId && { existingSourceId, existingName }), ...(usedBy?.length && { usedBy }),
+        kind, reason, message, ...(detail && { detail }), ...(existingSourceId && { existingSourceId, existingName }), ...(usedBy?.length && { usedBy }), ...(confirmation && { confirmation }), ...(diagnostics?.length && { diagnostics }),
         ...(ruleIndex !== undefined && { ruleIndex }), ...(entryIndex !== undefined && { entryIndex, entry }), ...(line && { line }), ...(fault && { fault }), ...(failure && { failure }),
         ...(ref && { ref }),
       }) : json(status, { kind, reason, message, revision }, { ETag: `"${revision}"` })
@@ -1898,6 +2130,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const GET = req.method === "GET"
     if (GET && s.readDelay[rel]) await new Promise((r) => setTimeout(r, s.readDelay[rel]))
     if (GET && s.readHolds[rel]) await s.readHolds[rel].held
+    const refusing = s.refuses[`${req.method} ${rel}`]
+    if (refusing) return fail({ reason: refusing, ...REFUSED_BY_STATE[refusing] })
     const parse = () => {
       try { return { value: JSON.parse(body) } } catch { return { problem: { status: 400, kind: "validation", reason: "malformed", message: "That request isn't in the expected form." } } }
     }
@@ -2231,8 +2465,6 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       return json(202, {})
     }
     const slotRoute = rel.match(/^api\/slots\/([^/]+)$/)
-    const RESERVED = { status: 422, kind: "validation", reason: "reservedId", message: "The ID gateway is the Gateway services exit's." }
-    if (slotRoute && decodeURIComponent(slotRoute[1]) === GATEWAY && req.method !== "GET") return fail(RESERVED)
     if (slotRoute && req.method === "PUT" && req.headers["if-none-match"] === "*") {
       const id = decodeURIComponent(slotRoute[1])
       const existing = s.slots.get(id)
@@ -2246,17 +2478,18 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       const decoded = sent === null ? { ingress: {} } : decodeIngress(sent)
       if (!goDecode(SLOT, whole ? rest : input) || decoded.refusal) return fail(UNFORMED)
       if (badExit(input?.exit, true)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "An Exit is one server, group, source, route, all servers, Direct or Block." })
-      const change = ingressChange(decoded.ingress, false)
-      if (change.refusal) return fail(change.refusal)
-      const problem = precondition(req, existing, "slotGone")
-      if (problem) return fail(problem)
       const misnamed = nameRefusal(input.name ?? "")
       if (misnamed) return fail(misnamed)
+      const change = ingressChange(decoded.ingress, false)
+      if (change.refusal) return fail(change.refusal)
+      const problem = slotIdRefusal(id) ?? precondition(req, existing, "slotGone") ?? slotNameTaken(id, input.name)
+      if (problem) return fail(problem)
       const refusedExit = exitRefusal(input.exit, true)
       if (refusedExit) return fail(refusedExit)
       const unsupported = refuseUnsupported(change.ingress.kind)
       if (unsupported) return fail(unsupported)
       if (change.ingress.kind === "vpnClient" && s.unifiTrouble === "noKey") return fail(NO_KEY)
+      if (change.ingress.kind === "vpnClient" && clientsFull()) return fail(CLIENTS_FULL)
       const listener = change.ingress.kind !== "vpnClient" ? prepareLan(id, undefined, change) : { ingress: change.ingress, password: null }
       if (listener.refusal) return fail(listener.refusal)
       const next = revised(undefined, id, (s.deletedAt.get(id) ?? 0) + 1, { name: input.name.trim(), exit: input.exit, ingress: listener.ingress }, s.routes, s.catalogue)
@@ -2282,7 +2515,7 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (edit.kind === "setExit" && edit.duration !== "always" && !HOLDS.includes(edit.duration.seconds)) return fail(HOLD_REFUSED)
       const change = edit.kind === "setIngress" ? ingressChange(decodeIngress(edit.ingress).ingress, true) : null
       if (change?.refusal) return fail(change.refusal)
-      const problem = precondition(req, existing, "slotGone")
+      const problem = slotIdRefusal(id) ?? precondition(req, existing, "slotGone")
       if (problem) return fail(problem)
       /* A slot the host can't run takes a new name alone. */
       const unsupported = edit.kind === "rename" ? null : refuseUnsupported(existing.ingress.kind)
@@ -2303,9 +2536,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         emit("slot", { slot: id })
         return json(200, slotOut(next))
       }
-      if (edit.kind === "rename" && [...s.slots.values()].some((other) => other.id !== id && other.name.trim().toLowerCase() === edit.name.trim().toLowerCase())) {
-        return fail({ status: 422, kind: "validation", reason: "nameTaken", message: "Another VPN Client already has that name." })
-      }
+      const taken = edit.kind === "rename" && nameKey(edit.name) !== nameKey(existing.name) ? slotNameTaken(id, edit.name) : null
+      if (taken) return fail(taken)
       /* As Go's SlotEdit.next: a pick of the Exit a timed switch returns to goes back there at once, whatever the hold; a pick of
        * the Exit it is on, for a hold, starts the hold again toward the same return; a switch on top of a timed one returns where
        * the first would have; and no switch is timed to return where it already is. */
@@ -2335,12 +2567,9 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (slotRoute && req.method === "DELETE") {
       const id = decodeURIComponent(slotRoute[1])
       const existing = s.slots.get(id)
+      const refused = deleteRefused(req, existing, slotIdRefusal(id))
+      if (refused) return fail(refused)
       if (!existing) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
-      if (req.headers["if-none-match"] !== undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "A delete takes If-Match, or no precondition." })
-      if (req.headers["if-match"] !== undefined) {
-        const stale = precondition(req, existing, "slotGone")
-        if (stale) return fail(stale)
-      }
       if (existing.unifi && s.unifiTrouble === "keyRefused") return fail({ status: 422, kind: "validation", reason: "keyRefused", message: "UniFi refused that key." })
       if (existing.unifi && s.unifiTrouble === "notAnswering") return fail({ status: 503, kind: "unavailable", reason: "notAnswering", message: "UniFi didn't answer. Try again." })
       if (s.unifiTrouble !== "noKey" && existing.unifi?.routes.length) return fail({ status: 409, kind: "referenced", reason: "routed", message: "UniFi routes still point at this slot." })
@@ -2378,7 +2607,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
           if (!inline.includes(read.at)) inline.push(read.at)
         }
         if (inlineBytes(r.inline) > LIMITS.maxInlineBytes) return invalid("tooManyEntries", `A rule holds at most ${LIMITS.maxInlineEntries} entries of its own, in ${LIMITS.maxInlineBytes} bytes.`, { ruleIndex: i })
-        if (r.id && !/^[a-zA-Z0-9_-]{1,32}$/.test(r.id)) return invalid("badId", "A rule ID is 1 to 32 letters, digits, dashes and underscores.")
+        const badId = r.id ? idRefusal(r.id, "rule") : null
+        if (badId) return fail(badId)
         if (r.exit?.kind === "route" && !badExit(r.exit, true)) return invalid("malformed", "A route can't point at another route.", { ruleIndex: i })
         if (badExit(r.exit)) return invalid("malformed", "An Exit is one server, group or source, all servers, Direct or Block.")
         rules.push({ id: r.id || `rule${++s.cursor}`, inline, refs: r.refs.map((x) => ({ source: x?.source ?? "", slice: x?.slice ?? "" })), exit: r.exit })
@@ -2386,7 +2616,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       /* As Go's PutRoute.perform. */
       const problem = precondition(req, existing, "routeGone")
       if (problem) return fail(problem)
-      if (!existing && !/^[a-zA-Z0-9_-]{1,32}$/.test(id)) return invalid("badId", "A route ID is 1 to 32 letters, digits, dashes and underscores.")
+      const badId = existing ? null : idRefusal(id, "route")
+      if (badId) return fail(badId)
       const misnamed = nameRefusal(input.name)
       if (misnamed) return fail(misnamed)
       if ((!existing || nameKey(existing.name) !== nameKey(input.name)) && [...s.routes.values()].some((r) => r.id !== id && nameKey(r.name) === nameKey(input.name))) return invalid("nameTaken", "That name is already in use.")
@@ -2480,18 +2711,18 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       input.members = decodeMembers(input.members)
       const refusedMembers = membersRefusal(input.members)
       if (refusedMembers) return fail(refusedMembers)
-      if (ticks.includes("") || new Set(ticks).size !== ticks.length) return fail({ status: 422, kind: "validation", reason: "malformed", message: "A server is empty or repeated." })
-      const problem = precondition(req, existing, "groupGone")
+      const problem = precondition(req, existing, "groupGone") ?? (input.name.trim() === "" ? { status: 422, kind: "validation", reason: "nameMissing", message: "A group needs a name." } : null)
+        ?? (existing ? null : idRefusal(id, "group"))
       if (problem) return fail(problem)
-      if (!input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A group needs a name." })
       const known = input.members.sources.values.filter((source) => s.sources.has(source))
       if (known.length === 0 && input.members.sources.values.length > 0) return fail({ status: 422, kind: "validation", reason: "sourcesGone", message: "Every source this group named is gone." })
+      if (ticks.includes("") || new Set(ticks).size !== ticks.length) return fail({ status: 422, kind: "validation", reason: "malformed", message: "A server is empty or repeated." })
       const members = { ...input.members, sources: { ...input.members.sources, values: known } }
       const retained = new Set(existing?.ticked)
       const present = new Set(s.catalogue.filter((x) => x.presence !== "tombstone").map((x) => x.id))
       if (ticks.some((l) => !retained.has(l) && !present.has(l))) return fail({ status: 422, kind: "validation", reason: "serverGone", message: "That server is gone." })
       if (creates && (!conditioned(members) || (members.box === "ticked" && ticks.length === 0))) return fail({ status: 422, kind: "validation", reason: "ruleMissing", message: "A new group needs a filter, or Box is ticked with a server ticked." })
-      const next = groupView(id, (existing?.revision ?? s.deletedAt.get(`group/${id}`) ?? 0) + 1, { name: stored(input.name), members, ticked: ticks }, existing?.usedBy ?? [], s.catalogue, s.reads)
+      const next = groupView(id, (existing?.revision ?? s.deletedAt.get(`group/${id}`) ?? 0) + 1, { name: input.name, members, ticked: ticks }, existing?.usedBy ?? [], s.catalogue, s.reads)
       s.groups.set(id, next)
       emit("group")
       return json(200, groupOut(next))
@@ -2517,55 +2748,39 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (subRoute && req.method === "PUT") {
       const id = decodeURIComponent(subRoute[1])
       const existing = s.sources.get(id)
-      const problem = precondition(req, existing, "sourceGone")
-      if (problem) return fail(problem)
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
       const input = goDecode(SOURCE, value)
       if (!input) return fail(UNFORMED)
-      if (!["remote", "manual"].includes(input.origin.kind)) return fail({ status: 422, kind: "validation", reason: "malformed", message: "A source is either a URL or pasted text." })
-      if (input.origin?.kind === "manual" && !input.name?.trim()) return fail({ status: 422, kind: "validation", reason: "nameMissing", message: "A source without a URL needs a name." })
-      const revision = (existing?.revision ?? s.deletedAt.get(id) ?? 0) + 1
-      const origin = input.origin
-      if (existing && existing.origin.kind !== origin?.kind) return fail({ status: 422, kind: "validation", reason: "originFixed", message: "A source can't change between a URL and pasted text." })
-      let next
-      if (origin?.kind === "manual") {
-        if (origin.text !== null && !pasted(origin.text)) return fail({ status: 422, kind: "validation", reason: "unreadableText", message: "That text isn't a list of servers this gateway can read." })
-        if (!existing && origin.text === null) return fail({ status: 422, kind: "validation", reason: "textMissing", message: "A new source needs text." })
-        next = { ...source(revision), id, name: stored(input.name), nameSet: true, origin: { kind: "manual" }, stored: 1, addedAt: existing?.addedAt ?? now() }
-        /* As Go's Reconcile: a paste the fake reads replaces every server, a server it lists again keeping its id, a missing one's
-         * too, and one it drops goes missing. */
-        const entries = origin.text === null ? null : pastedServers(origin.text)
-        if (entries) {
-          const was = s.pastedItems.get(id) ?? []
-          const dropped = s.pastedDropped.get(id) ?? []
-          const items = entries.map((entry) => ({ id: [...was, ...dropped].find((i) => pastedKey(i.entry) === pastedKey(entry))?.id ?? `p-${++s.pastedSeq}`, entry, text: entry.text }))
-          const kept = new Set(items.map((i) => i.id))
-          const gone = new Set(was.filter((i) => !kept.has(i.id)).map((i) => i.id))
-          s.pastedDropped.set(id, [...dropped, ...was].filter((i) => !kept.has(i.id)))
-          s.catalogue = [...s.catalogue.filter((l) => !kept.has(l.id)).map((l) => (gone.has(l.id) ? { ...l, presence: "missing", missingSince: now() } : l)), ...items.map((i) => pastedServer(id, i))]
-          s.pastedItems.set(id, items)
-          next.stored = items.length
-          next.feed = pastedFeed(items)
-        }
-      } else {
-        if (!existing && !origin?.url) return fail({ status: 422, kind: "validation", reason: "urlMissing", message: "A new source needs a URL." })
-        if (origin.url && canonicalUrl(origin.url) === null) return fail({ status: 422, kind: "validation", reason: "notHttps", message: "The source URL must be an https address with no user info." })
-        if (existing && origin.url === "https://typo.example/source" && origin.url !== s.secrets.get(id)?.url) return fail(fetchRefusal("http_404"))
-        const base = existing ?? { ...source(revision), addedAt: now(), origin: { ...source(revision).origin, provider: { ...source(revision).origin.provider, title: "" } } }
-        const host = () => new URL(origin.url ?? s.secrets.get(id)?.url).hostname
-        next = { ...base, revision, id, name: stored(input.name) || base.origin.provider.title || host(), nameSet: input.name !== "" }
-        const at = origin.url === null ? null : canonicalUrl(origin.url)
-        next.origin = {
-          ...next.origin, host: at === null ? next.origin.host ?? "" : at.authority.replace(/:\d+$/, ""), userAgent: origin.userAgent, refreshEverySeconds: origin.refreshEverySeconds || (next.origin.provider.suggestedRefreshSeconds ? 0 : 21600),
-          paused: origin.paused,
-        }
+      const { origin } = input
+      const badOrigin = originRefusal(origin)
+      if (badOrigin) return fail(badOrigin)
+      const manual = origin.kind === "manual"
+      const name = input.name.trim()
+      const conflict = precondition(req, existing, "sourceGone")
+      /* The new URL of a source as the page has it is read before the write, which a stale one never gets to. */
+      const { refused, servers } = existing && conflict ? {} : readNewUrl(existing, input)
+      const problem = refused ?? (existing ? null : idRefusal(id, "source")) ?? (manual && name === "" ? sourceRefusal("nameMissing", "A source without a URL needs a name.") : null) ?? conflict
+        ?? (existing && existing.origin.kind !== origin.kind ? sourceRefusal("originFixed", "A source can't change between a URL and pasted text.") : null)
+        ?? (!existing && !manual && origin.url === null ? sourceRefusal("urlMissing", "A new source needs a URL.") : null)
+        ?? (!existing && manual && origin.text === null ? sourceRefusal("textMissing", "A new source needs text.") : null)
+      if (problem) return fail(problem)
+      const base = existing ?? newSource(id, manual ? { kind: "manual" } : newRemote())
+      if (manual && origin.text !== null) return json(200, pasteOver({ ...base, name, nameSet: true }, readPasted(origin.text)))
+      let next = { ...base, revision: base.revision + 1, name, nameSet: name !== "" }
+      if (!manual) {
+        const url = origin.url?.trim() ?? s.secrets.get(id)?.url ?? null
+        const host = origin.url === null ? next.origin.host ?? "" : canonicalUrl(url).authority.replace(/:\d+$/, "")
+        s.secrets.set(id, { url })
+        next.origin = { ...next.origin, host, userAgent: origin.userAgent || DEFAULT_AGENT, refreshEverySeconds: origin.refreshEverySeconds, paused: origin.paused }
+        if (servers) next = replaceServers(next, servers)
+        next.name ||= next.origin.provider.title || (url === null ? host : new URL(url).hostname)
       }
       next = ordered(next, s.catalogue)
       s.sources.set(id, next)
-      if (origin.kind === "remote") {
-        s.secrets.set(id, { url: origin.url ?? s.secrets.get(id)?.url ?? null })
-      }
+      if (servers) resolveGroups()
       emit("source", { source: id })
       return json(200, sourceView(next))
     }
@@ -2582,65 +2797,52 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     if (GET && sourceText) {
       const { sub, refused } = pastedOf(sourceText[1])
       if (refused) return fail(refused)
-      return json(200, { text: pastedText(s.pastedItems.get(sub.id) ?? []) })
+      return json(200, { text: pastedText(itemsOf(sub.id)) })
     }
     const serverText = rel.match(/^api\/sources\/([^/]+)\/servers\/([^/]+)\/text$/)
     if (GET && serverText) {
       const { sub, refused } = pastedOf(serverText[1])
       if (refused) return fail(refused)
-      const item = (s.pastedItems.get(sub.id) ?? []).find((i) => i.id === decodeURIComponent(serverText[2]))
-      return item ? json(200, { text: item.text }) : fail(serverGone)
+      const item = itemsOf(sub.id).find((i) => i.id === decodeURIComponent(serverText[2]))
+      return item ? json(200, { text: item.entry.text }) : fail(serverGone)
     }
     const servers = rel.match(/^api\/sources\/([^/]+)\/servers(?:\/([^/]+))?$/)
     if (servers && !GET) {
-      const sub = s.sources.get(decodeURIComponent(servers[1]))
       const serverId = servers[2] === undefined ? null : decodeURIComponent(servers[2])
       if ((serverId === null) !== (req.method === "POST") || (serverId !== null && !["PUT", "DELETE"].includes(req.method))) return fail({ status: 404, kind: "validation", reason: "noRoute", message: "No such route." })
-      if (sub && sub.origin.kind !== "manual") return fail(notManual)
-      /* If-Match alone: there is nothing here to create. */
-      if (req.headers["if-match"] === undefined) return fail({ status: 428, kind: "validation", reason: "preconditionMissing", message: "Send If-Match." })
-      const problem = precondition(req, sub, "sourceGone")
-      if (problem) return fail(problem)
-      const items = s.pastedItems.get(sub.id) ?? []
-      const at = serverId === null ? -1 : items.findIndex((i) => i.id === serverId)
-      if (serverId !== null && at < 0) return fail(serverGone)
+      const missing = preconditionMissing(req)
+      if (missing) return fail(missing)
+      let read = null
+      if (req.method !== "DELETE") {
+        const { value, problem: unread } = parse()
+        if (unread) return fail(unread)
+        const input = goDecode({ text: "string" }, value)
+        if (!input) return fail(UNFORMED)
+        read = readPasted(input.text)
+        const badText = textRefusal(read)
+        if (badText) return fail(badText)
+      }
+      const { sub, refused } = pastedOf(servers[1])
+      if (refused) return fail(refused)
+      const stale = precondition(req, sub, "sourceGone")
+      if (stale) return fail(stale)
+      const items = itemsOf(sub.id)
+      if (serverId !== null && !items.some((i) => i.id === serverId)) return fail(serverGone)
       if (req.method === "DELETE") {
         const using = usedWhere(({ exit }) => exit?.kind === "server" && exit.server === serverId)
         if (using.length) return fail({ status: 409, kind: "referenced", reason: "inUse", message: `This server is used by ${routeNames(using)}. Change their Exit first.`, usedBy: using })
-        s.catalogue = s.catalogue.map((l) => (l.id === serverId ? { ...l, presence: "tombstone" } : l))
-        for (const g of s.groups.values()) if (g.ticked.includes(serverId)) s.groups.set(g.id, { ...g, ticked: g.ticked.filter((l) => l !== serverId) })
-        return json(200, pastedWrite(sub, items.toSpliced(at, 1)))
+        return json(200, deletePasted(sub, serverId))
       }
-      const { value, problem: unread } = parse()
-      if (unread) return fail(unread)
-      const input = goDecode({ text: "string" }, value)
-      if (!input) return fail(UNFORMED)
-      const entries = pastedServers(input.text)
-      if (!entries) return fail({ status: 422, kind: "validation", reason: "unreadableText", message: "That text isn't a list of servers this gateway can read." })
-      if (serverId !== null && entries.length > 1) return fail({ status: 422, kind: "validation", reason: "tooManyServers", message: "Enter one server at a time." })
-      const listed = entries.find((e) => items.some((i) => i.id !== serverId && pastedKey(i.entry) === pastedKey(e)))
-      if (listed) return fail({ status: 422, kind: "validation", reason: "alreadyListed", message: `${listed.label} is already in this source.` })
-      /* As Go's: an Add of a server a paste dropped brings it back under its id, and an Edit into one buries it. */
-      const dropped = s.pastedDropped.get(sub.id) ?? []
-      const twin = (entry) => dropped.find((i) => pastedKey(i.entry) === pastedKey(entry))
-      if (serverId === null) {
-        const added = entries.map((entry) => ({ id: twin(entry)?.id ?? `p-${++s.pastedSeq}`, entry, text: entry.text }))
-        const back = new Set(added.map((i) => i.id))
-        s.pastedDropped.set(sub.id, dropped.filter((i) => !back.has(i.id)))
-        s.catalogue = [...s.catalogue.filter((l) => !back.has(l.id)), ...added.map((i) => pastedServer(sub.id, i))]
-        return json(200, pastedWrite(sub, [...items, ...added]))
-      }
-      const edited = { id: serverId, entry: entries[0], text: entries[0].text }
-      const buried = twin(entries[0])?.id
-      s.pastedDropped.set(sub.id, dropped.filter((i) => i.id !== buried))
-      s.catalogue = s.catalogue.map((l) => (l.id === serverId ? pastedServer(sub.id, edited) : l.id === buried ? { ...l, presence: "tombstone" } : l))
-      return json(200, pastedWrite(sub, items.toSpliced(at, 1, edited)))
+      if (serverId !== null && read.servers.length > 1) return fail(sourceRefusal("tooManyServers", "Enter one server at a time."))
+      const listed = read.servers.find((entry) => items.some((i) => i.id !== serverId && i.entry.key === entry.key))
+      if (listed) return fail(sourceRefusal("alreadyListed", `${listed.label} is already in this source.`))
+      return json(200, serverId === null ? addPasted(sub, read) : editPasted(sub, serverId, read))
     }
     const refreshes = rel.match(/^api\/sources\/([^/]+)\/refreshes$/)
     if (GET && refreshes) {
       const id = decodeURIComponent(refreshes[1])
       if (!s.sources.has(id)) return fail({ status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." })
-      return json(200, s.refreshes?.get(id) ?? [])
+      return json(200, s.refreshes.get(id) ?? [])
     }
     const sourceUrl = rel.match(/^api\/sources\/([^/]+)\/url$/)
     if (GET && sourceUrl) {
@@ -2650,6 +2852,8 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
     const recreate = rel.match(/^api\/slots\/([^/]+)\/client\/(enable|recreate)$/)
     if (recreate && req.method === "POST") {
       const target = s.slots.get(decodeURIComponent(recreate[1]))
+      const badId = slotIdRefusal(decodeURIComponent(recreate[1]))
+      if (badId) return fail(badId)
       if (!target) return fail({ status: 404, kind: "validation", reason: "slotGone", message: "That slot is gone." })
       const needs = recreate[2] === "enable" ? "disabled" : "deleted"
       /* A proxy's or a forward's slot has no VPN Client in UniFi, so none to turn on or make again. */
@@ -2665,27 +2869,26 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       if (unread) return fail(unread)
       const input = goDecode({ userAgent: "*string" }, value)
       if (!input) return fail(UNFORMED)
-      if (typeof input.userAgent === "string" && (input.userAgent.length > 200 || [...input.userAgent].some((c) => c < " " || c === "\x7f"))) {
-        return fail({ status: 422, kind: "validation", reason: "badUserAgent", message: "A User-Agent is one line of at most 200 characters." })
-      }
+      const badAgent = agentRefusal(input.userAgent ?? "")
+      if (badAgent) return fail(badAgent)
       if (!target) return fail({ status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." })
       if (target.origin.kind !== "remote") return fail({ status: 422, kind: "validation", reason: "notRemote", message: "Only a source with a URL refreshes." })
       /* As Go's: another agent is stored with the refresh, with no precondition, and moves the source's revision. */
-      const agent = typeof input.userAgent === "string" ? input.userAgent || "Happ/3.0.0" : target.origin.userAgent
+      const agent = typeof input.userAgent === "string" ? input.userAgent || DEFAULT_AGENT : target.origin.userAgent
       if (agent !== target.origin.userAgent) s.sources.set(target.id, { ...target, revision: target.revision + 1, origin: { ...target.origin, userAgent: agent } })
       emit("source", { source: target.id })
       return json(202, {})
     }
     const annSeen = rel.match(/^api\/sources\/([^/]+)\/announcement\/seen$/)
     if (annSeen && req.method === "PUT") {
-      const target = s.sources.get(decodeURIComponent(annSeen[1]))
-      if (!target) return fail({ status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." })
-      if (target.origin.kind !== "remote") return fail({ status: 422, kind: "validation", reason: "notRemote", message: "Only a source with a URL has provider announcements." })
       const { value, problem: unread } = parse()
       if (unread) return fail(unread)
       if (!goDecode({ seen: "string" }, value) || typeof value?.seen !== "string") return fail(UNFORMED)
       const seen = value.seen.trim()
-      if ([...seen].length > 4096) return fail({ status: 422, kind: "validation", reason: "malformed", message: "Announcement text is too long." })
+      if ([...seen].length > 4096) return fail(sourceRefusal("malformed", "Announcement text is too long."))
+      const target = s.sources.get(decodeURIComponent(annSeen[1]))
+      if (!target) return fail({ status: 404, kind: "validation", reason: "sourceGone", message: "That source is gone." })
+      if (target.origin.kind !== "remote") return fail(sourceRefusal("notRemote", "Only a source with a URL has provider announcements."))
       const next = target.origin.seenAnnouncement === seen ? target : { ...target, origin: { ...target.origin, seenAnnouncement: seen } }
       s.sources.set(target.id, next)
       emit("source", { source: target.id })
@@ -3187,20 +3390,13 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
         s.sources.set(sub.id, ordered(sub, s.catalogue))
         s.secrets.set(sub.id, { url: "https://acme.example/sub" })
       },
-      /** A pasted source `id` of the servers `text` lists, as a paste of it makes one. Its servers' ids, in its order. */
+      /** Another writer pastes source `id`, the servers `text` lists. Their ids, in its order. */
       pasteSource(id, name, text) {
-        const items = pastedServers(text).map((entry) => ({ id: `p-${++s.pastedSeq}`, entry, text: entry.text }))
-        s.catalogue = [...s.catalogue, ...items.map((i) => pastedServer(id, i))]
-        s.pastedItems.set(id, items)
-        s.sources.set(id, ordered({ ...source(1), id, name, nameSet: true, origin: { kind: "manual" }, stored: items.length, feed: pastedFeed(items), addedAt: now() }, s.catalogue))
-        return items.map((i) => i.id)
+        pasteOver({ ...newSource(id, { kind: "manual" }), name, nameSet: true }, readPasted(text))
+        return itemsOf(id).map((i) => i.id)
       },
       /** Another writer adds the servers `text` lists to pasted source `id`, as its Add servers does. */
-      addPastedServers(id, text) {
-        const added = pastedServers(text).map((entry) => ({ id: `p-${++s.pastedSeq}`, entry, text: entry.text }))
-        s.catalogue = [...s.catalogue, ...added.map((i) => pastedServer(id, i))]
-        pastedWrite(s.sources.get(id), [...(s.pastedItems.get(id) ?? []), ...added])
-      },
+      addPastedServers: (id, text) => { addPasted(s.sources.get(id), readPasted(text)) },
       /** Another writer changes a group or a source, as a slot that leaves it changes them. */
       changeOwner(kind, id, patch) {
         const store = kind === "group" ? s.groups : s.sources

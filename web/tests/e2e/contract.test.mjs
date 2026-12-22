@@ -8,8 +8,8 @@ import path from "node:path"
 import { after, before, test } from "node:test"
 import { gzipSync } from "node:zlib"
 import { z } from "zod"
-import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceView, SwitchEvent, UniFiClientsView, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
-import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, startFakeDaemon } from "./fake-daemon.mjs"
+import { AnalyticsReport, CloseFlowsView, GatewayView, RecordingView, SourceReport, CatalogView, GroupPreview, GroupView, ListInspection, ListText, ListUrl, MatchResponse, MatchSourceView, RefreshEvent, ReplacedEvent, ResourcesView, RouteView, ServerPage, Session, SettingsView, SlotView, SmartDNSProbeResult, SmartDNSProbeStart, SourceText, SourceView, SwitchEvent, UniFiClientsView, UpdateView, View, ProbeResult } from "../../src/lib/schema.ts"
+import { ALL_CAPABILITIES, BR0, gatewayHost, profileBucket, server, startFakeDaemon } from "./fake-daemon.mjs"
 import { startRealDaemon } from "./real-daemon.mjs"
 
 const BASE = "/sidegate/"
@@ -97,7 +97,9 @@ async function sendKeyed(daemon, request, firsts, who) {
 
 const shapeOf = (answer) => ({
   status: answer.status, etag: answer.etag, kind: answer.json?.kind, reason: answer.json?.reason, detail: answer.json?.detail, revision: answer.json?.revision,
-  line: answer.json?.line, fault: answer.json?.fault, failure: answer.json?.failure,
+  line: answer.json?.line, fault: answer.json?.fault, failure: answer.json?.failure, diagnostics: answer.json?.diagnostics,
+  /* A rule's ID and a review's confirmation are each daemon's own. */
+  ...(answer.status >= 400 && { usedBy: answer.json?.usedBy?.map((use) => (use.rule ? { ...use, rule: true } : use)), confirmation: typeof answer.json?.confirmation }),
   json: answer.type?.startsWith("application/json") ?? false,
 })
 
@@ -105,7 +107,7 @@ const shapeOf = (answer) => ({
 function contract(name, script) {
   test(name, async () => {
     for (const d of Object.values(daemons)) d.reset()
-    daemons.fake.set({ gateway: gatewayHost({ interfaces: LANS }) })
+    daemons.fake.set({ gateway: gatewayHost({ interfaces: LANS }), vpnClients: { known: true, limit: 8, foreign: [] } })
     const firsts = { fake: new Map(), real: new Map() }
     const sent = (who, request) => (keyed(request) ? sendKeyed(daemons[who], request, firsts[who], who) : send(daemons[who], request))
     /* A request, or one of each daemon's own, as of an id each made itself. */
@@ -587,6 +589,30 @@ contract("a slot's name is at most 48 characters with no control character, and 
   assert.equal(renamed.real.json.name, "Far East")
 })
 
+contract("a slot's ID and name are checked in Go's order, and UniFi's VPN Clients run out at its limit", async (step) => {
+  const create = { "If-None-Match": "*" }
+  const reason = async (request) => (await step(request)).real.json.reason
+  for (const [i, id] of ["bad.id", "a%20b", "x".repeat(33)].entries()) {
+    const path = `api/slots/${id}`
+    assert.equal(await reason(write(path, `i-name-${i}`, { body: { ...POOL, name: "" }, headers: create })), "nameMissing", "what was sent comes first")
+    assert.equal(await reason(write(path, `i-new-${i}`, { body: POOL, headers: create })), "badId")
+    assert.equal(await reason(write(path, `i-edit-${i}`, { body: rename("Other"), headers: { "If-Match": '"1"' } })), "badId")
+    assert.equal(await reason({ method: "DELETE", path, key: `i-del-${i}` }), "badId")
+    assert.equal(await reason({ method: "POST", path: `${path}/client/enable`, key: `i-on-${i}` }), "badId")
+  }
+  assert.equal(await reason({ method: "POST", path: "api/slots/gateway/client/enable", key: "i-gateway" }), "reservedId")
+  const asia = "api/slots/asia"
+  assert.equal(await reason(write(asia, "n-taken", { body: { ...POOL, name: " eu ", exit: { kind: "group", group: "none" } }, headers: create })), "nameTaken", "ahead of an Exit that is gone")
+  await step(write(asia, "n-new", { body: POOL, headers: create }), { status: 200, schema: SlotView })
+  assert.equal(await reason(write(asia, "n-rename", { body: rename("Eu "), headers: { "If-Match": '"1"' } })), "nameTaken")
+  const cased = await step(write(asia, "n-case", { body: rename("ASIA"), headers: { "If-Match": '"1"' } }), { status: 200, schema: SlotView })
+  assert.equal(cased.real.json.name, "ASIA", "its own name in other letters")
+  for (let i = 3; i <= 8; i++) await step(write(`api/slots/c${i}`, `c-${i}`, { body: { ...POOL, name: `Client ${i}` }, headers: create }), { status: 200 })
+  assert.equal(await reason(write("api/slots/c9", "c-9", { body: { ...POOL, name: "Client 9" }, headers: create })), "clientsFull")
+  await step(write("api/slots/desk", "c-proxy", { body: { name: "Desk", exit: { kind: "direct" }, ingress: { kind: "proxy", interfaces: ["br0"], port: 1080, allow: [], username: "", udp: false } }, headers: create }), { status: 200, schema: SlotView })
+  await step({ method: "DELETE", path: "api/slots/c8", key: "c-del" }, { status: 200 })
+})
+
 contract("a slot's edit is one arm of SlotEdit, read as Go reads it", async (step) => {
   const path = "api/slots/eu"
   const direct = { kind: "direct" }
@@ -913,9 +939,6 @@ contract("a feed on a VPN subscription's host shows its host alone, whichever ca
   await step(makeList("h-new", { ...FEED, url: "https://aurora.example/rules/ads.txt" }), { status: 200, schema: MatchSourceView })
   const before = await step({ path: "api/state" }, { status: 200, schema: View })
   assert.equal(before.real.json.lists[0].address, "aurora.example/rules/ads.txt", "no subscription's host is known yet")
-  const typo = await step(write("api/sources/aurora", "h-typo", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://typo.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 422, kind: "validation" })
-  assert.deepEqual([typo.real.json.reason, typo.real.json.failure], ["fetchFailed", "http_404"])
-  for (const d of Object.values(daemons)) assert.equal(d.secrets("aurora").url, "https://aurora.example/sub")
   const saved = await step(write("api/sources/aurora", "h-sub", { body: { ...INPUT, origin: { ...ORIGIN, url: "https://aurora.example/source" } }, headers: { "If-Match": '"1"' } }), { status: 200, schema: SourceView })
   for (const { json } of [saved.fake, saved.real]) assert.equal(json.origin.host, "aurora.example", "a subscription's host, which carries no token")
   const state = await step({ path: "api/state" }, { status: 200, schema: View })
@@ -1320,6 +1343,169 @@ contract("sources: pasted text is one origin, and a source has no rule and no pr
     const taken = await step(write(`api/sources/document-${i}`, `p-doc-${i}`, { body: manual(text), headers: create }), { status: 200, schema: SourceView })
     assert.equal(taken.real.json.origin.kind, "manual", `${file}, with a URL on a line of its own, is pasted text the daemon reads`)
   }
+})
+
+contract("sources: what was sent is read before what is stored, and a name comes back trimmed", async (step) => {
+  const create = { "If-None-Match": "*" }
+  const reason = async (path, key, body, headers = create) => (await step(write(path, key, { body, headers }))).real.json.reason
+  const manual = (text, name = "Pasted") => ({ name, origin: { kind: "manual", text } })
+  const remote = (rest) => ({ name: "", origin: { ...ORIGIN, ...rest } })
+  const LINK = "trojan://pw@a.example.net:443?security=none#A"
+  assert.equal(await reason("api/sources/bad.id", "o-id", manual(LINK)), "badId")
+  const spaced = await step(write("api/sources/pasted", "o-new", { body: manual(LINK, "  Mine "), headers: create }), { status: 200, schema: SourceView })
+  assert.deepEqual([spaced.fake.json.name, spaced.real.json.name], ["Mine", "Mine"])
+  /* Each of these comes with a revision that isn't stored, or for a source that isn't there. */
+  const stale = { "If-Match": '"9"' }
+  for (const path of ["api/sources/pasted", "api/sources/none"]) {
+    const at = path.at(-1)
+    assert.equal(await reason(path, `o-form-${at}`, { nome: "x" }, stale), "malformed")
+    assert.equal(await reason(path, `o-kind-${at}`, { name: "x", origin: { kind: "zip" } }, stale), "malformed")
+    assert.equal(await reason(path, `o-text-${at}`, manual("nope"), stale), "unreadableText")
+    assert.equal(await reason(path, `o-name-${at}`, manual(null, " "), stale), "nameMissing")
+    assert.equal(await reason(path, `o-http-${at}`, remote({ url: "http://plain.example/a" }), stale), "notHttps")
+    assert.equal(await reason(path, `o-agent-${at}`, remote({ userAgent: "a\nb" }), stale), "badUserAgent")
+    assert.equal(await reason(path, `o-refresh-${at}`, remote({ refreshEverySeconds: -1 }), stale), "badRefresh")
+  }
+  assert.equal(await reason("api/sources/pasted", "o-origin", remote({}), { "If-Match": '"1"' }), "originFixed")
+  const named = await step(write("api/sources/hosted", "o-host", { body: { ...remote({ userAgent: "", refreshEverySeconds: 0 }), name: "  " }, headers: create }), { status: 200, schema: SourceView })
+  for (const { json } of Object.values(named)) {
+    assert.deepEqual([json.name, json.nameSet, json.stored, json.feed, json.origin.userAgent, json.origin.refreshEverySeconds, json.origin.fetch.checkedAt], ["borealis.example", false, 0, null, "Happ/3.0.0", 0, null])
+  }
+  const seen = (id, key, body) => ({ method: "PUT", path: `api/sources/${id}/announcement/seen`, key, body })
+  await step(seen("none", "a-form", {}), { status: 400, kind: "validation" })
+  await step(seen("pasted", "a-null", { seen: null }), { status: 400, kind: "validation" })
+  await step(seen("none", "a-none", { seen: "x" }), { status: 404 })
+  assert.equal((await step(seen("pasted", "a-pasted", { seen: "x" }))).real.json.reason, "notRemote")
+  await step(seen("aurora", "a-long", { seen: "x".repeat(4097) }), { status: 422 })
+  const read = await step(seen("aurora", "a-seen", { seen: " Hello " }), { status: 200, schema: SourceView })
+  for (const { json } of Object.values(read)) assert.deepEqual([json.revision, json.origin.seenAnnouncement], [1, "Hello"])
+})
+
+contract("pasted servers: each once with every config it is in, a refused line in its place, and a server at a time after that", async (step) => {
+  const create = { "If-None-Match": "*" }
+  const path = "api/sources/mine"
+  const link = (host, label = host) => `trojan://pw@${host}.example.net:443?security=none#${label}`
+  const lines = (...text) => text.join("\n")
+  const body = (text) => ({ name: "Mine", origin: { kind: "manual", text } })
+  const both = async (request, pick) => {
+    const answers = await step(request, { status: 200 })
+    const [fake, real] = [pick(answers.fake.json), pick(answers.real.json)]
+    assert.deepEqual(fake, real)
+    return real
+  }
+  const saved = (request) => both(request, (j) => { SourceView.parse(j); return { revision: j.revision, stored: j.stored, missing: j.missing, diagnostics: j.diagnostics, configs: j.feed.configs.map((c) => [c.place, c.name, c.servers, c.skipped]) } })
+  const servers = async () => {
+    const page = await step({ path: "api/servers?limit=500&source=mine" }, { status: 200, schema: ServerPage })
+    const [fake, real] = [page.fake, page.real].map(({ json }) => json.items.map((i) => [i.label, i.presence, i.country.code, i.seen.map((x) => x.config)]).toSorted((a, b) => a[0].localeCompare(b[0])))
+    assert.deepEqual(fake, real)
+    return { rows: real, id: Object.fromEntries(Object.entries(page).map(([who, { json }]) => [who, Object.fromEntries(json.items.map((i) => [i.label, i.id]))])) }
+  }
+  const one = (id, label, rest = "") => (who) => `${path}/servers/${id[who][label]}${rest}`
+
+  for (const [i, [text, reason]] of [["ssh://a@b.example:22", "noUsableServers"], ["vmess://x", "noUsableServers"], ["trojan://pw@h.example:443?allowInsecure=1", "noUsableServers"], ["{}", "noUsableServers"], ["proxies: []", "noUsableServers"], ["", "unreadableText"], ["[1]", "unreadableText"]].entries()) {
+    assert.equal((await step(write(path, `m-none-${i}`, { body: body(text), headers: create }), { status: 422 })).real.json.reason, reason, text)
+  }
+  const refused = (code, field) => [{ reason: "refused", index: 1, tag: "", position: 1, code, field }]
+  assert.deepEqual(await saved(write(path, "m-new", { body: body(lines(link("a", "NL Alpha"), "ssh://a@b.example:22", link("b"), link("a", "again"), link("c"))), headers: create })), {
+    revision: 1, stored: 3, missing: 0, diagnostics: [{ entry: 1, code: "unsupported_protocol", field: "ssh" }],
+    configs: [[1, "NL Alpha", 1, []], [2, "", 0, refused("unsupported_protocol", "ssh")], [3, "b", 1, []], [4, "again", 1, []], [5, "c", 1, []]],
+  })
+  const first = await servers()
+  assert.deepEqual(first.rows, [["b", "present", null, ["b"]], ["c", "present", null, ["c"]], ["NL Alpha", "present", "NL", ["NL Alpha", "again"]]])
+
+  /* A paste over it: b at another address, c gone, d new. */
+  assert.deepEqual(await saved(write(path, "m-over", { body: body(lines(link("a", "NL Alpha"), link("b2", "b"), link("d"))), headers: { "If-Match": '"1"' } })), {
+    revision: 2, stored: 3, missing: 1, diagnostics: [], configs: [[1, "NL Alpha", 1, []], [2, "b", 1, []], [3, "d", 1, []]],
+  })
+  const { rows, id } = await servers()
+  assert.deepEqual(rows.map(([label, presence]) => [label, presence]), [["b", "present"], ["c", "missing"], ["d", "present"], ["NL Alpha", "present"]])
+  for (const who of ["fake", "real"]) assert.deepEqual([id[who].b, id[who].c, id[who]["NL Alpha"]], [first.id[who].b, first.id[who].c, first.id[who]["NL Alpha"]], `${who}: a server a paste lists again keeps its ID`)
+  const replaced = await step({ path: "api/replaced" }, { status: 200, schema: z.array(ReplacedEvent) })
+  for (const [who, { json }] of Object.entries(replaced)) assert.deepEqual(json.map((e) => [e.source, e.server, e.label, e.previousLabel]), [["mine", id[who].b, "b", "b"]], who)
+
+  const edit = (key, label, text, headers) => (who) => ({ method: "PUT", path: one(id, label)(who), key, headers, body: { text } })
+  const add = (key, text, headers) => ({ method: "POST", path: `${path}/servers`, key, headers, body: { text } })
+  const reason = async (request) => (await step(request)).real.json.reason
+  const [now, old] = [{ "If-Match": '"2"' }, { "If-Match": '"1"' }]
+  await step(add("s-none", link("e"), {}), { status: 428 })
+  await step(add("s-create", link("e"), create), { status: 412 })
+  await step({ ...add("s-form", "", old), body: { texte: "x" } }, { status: 400 })
+  assert.equal(await reason(add("s-text", "nope", old)), "unreadableText", "ahead of the revision")
+  await step(add("s-stale", link("e"), old), { status: 412 })
+  assert.equal(await reason({ ...add("s-gone", link("e"), now), path: "api/sources/none/servers" }), "sourceGone")
+  assert.equal(await reason({ ...add("s-remote", link("e"), now), path: "api/sources/aurora/servers" }), "notManual")
+  assert.equal(await reason(add("s-listed", lines(link("e"), link("d", "other")), now)), "alreadyListed")
+  assert.equal(await reason(edit("s-two", "d", lines(link("e"), link("f")), now)), "tooManyServers")
+  assert.equal(await reason(edit("s-other", "d", link("a"), now)), "alreadyListed")
+  assert.equal(await reason({ ...edit("s-lost", "d", link("e"), now)("real"), path: `${path}/servers/none` }), "serverGone")
+
+  assert.deepEqual((await saved(add("s-add", lines(link("e"), "wireguard://x", link("c", "c back")), now))).configs.slice(3), [[4, "e", 1, []], [5, "", 0, refused("unsupported_protocol", "wireguard")], [6, "c back", 1, []]], "after the last, the one the paste dropped back")
+  assert.equal((await servers()).id.real["c back"], id.real.c, "under its own ID")
+  assert.deepEqual((await saved(edit("s-edit", "NL Alpha", link("a", "Alpha"), { "If-Match": '"3"' }))).configs.map(([place, name]) => [place, name]), [[2, "b"], [3, "d"], [4, "e"], [5, ""], [6, "c back"], [7, "Alpha"]])
+  const text = await both({ path: `${path}/text` }, (j) => SourceText.parse(j).text)
+  assert.equal(text, lines(link("a", "Alpha"), link("b2", "b"), link("d"), link("e"), link("c", "c back")), "in the servers' own order")
+  assert.equal(await both((who) => ({ path: one(id, "NL Alpha", "/text")(who) }), (j) => SourceText.parse(j).text), link("a", "Alpha"))
+  assert.equal(await reason({ path: "api/sources/aurora/text" }), "notManual")
+  assert.equal(await reason({ path: "api/sources/none/text" }), "sourceGone")
+  assert.equal(await reason({ path: `${path}/servers/none/text` }), "serverGone")
+
+  const at4 = { "If-Match": '"4"' }
+  await step((who) => write("api/slots/pinned", "s-pin", { body: { ...POOL, exit: { kind: "server", server: id[who].d } }, headers: create }), { status: 200 })
+  const remove = (key, headers) => (who) => ({ method: "DELETE", path: one(id, "d")(who), key, headers })
+  await step(remove("s-del-none", {}), { status: 428 })
+  assert.deepEqual((await step(remove("s-del-used", at4), { status: 409 })).real.json.usedBy, [{ kind: "slot", slot: "pinned" }])
+  await step(write("api/slots/pinned", "s-unpin", { body: setExit({ kind: "direct" }), headers: { "If-Match": '"1"' } }), { status: 200 })
+  assert.deepEqual(await saved(remove("s-del", at4)).then(({ stored, missing, configs }) => [stored, missing, configs.map(([place]) => place)]), [4, 0, [2, 4, 5, 6, 7]])
+  assert.equal(await reason(remove("s-del-again", { "If-Match": '"5"' })), "serverGone")
+  const refreshes = await both({ path: `${path}/refreshes` }, (j) => z.array(RefreshEvent).parse(j).map((e) => [e.outcome, e.added, e.changed, e.missing]))
+  assert.deepEqual(refreshes, [["updated", 0, 0, 1], ["updated", 0, 1, 0], ["updated", 1, 1, 0], ["updated", 1, 2, 1], ["updated", 3, 0, 0]], "each write is a refresh of its own, newest first; NL Alpha changed with the config it left")
+})
+
+contract("a source's new URL is read before it is stored, and one that would leave a use with no server waits for its confirmation", async (step) => {
+  const NEXT = "https://next.example/sub"
+  /* What the Go harness reads at any new URL but the two that fail. */
+  const servers = [server("l-sto", "Stockholm", "SE", 20)]
+  const FAILURES = [["http_404", "fetchFailed"], ["timeout", "fetchFailed"], ["no_usable_entries", "noUsableServers"], ["too_large", "tooLarge"], ["too_many_entries", "subscriptionLimit"], ["unknown_format", "unreadableText"], ["malformed", "unreadableText"]]
+  daemons.fake.set({ sourceReads: new Map([[NEXT, { servers }], ["https://other.example/sub", { servers }], ["https://ended.example/sub", { ended: true }], ...FAILURES.map(([failure]) => [`https://fails.example/${failure}`, { failure }])]) })
+  const put = (key, url, { at = 1, confirm, id = "aurora", headers = { "If-Match": `"${at}"` } } = {}) => write(`api/sources/${id}`, key, { body: { name: "Aurora", ...(confirm && { confirmReplacement: confirm }), origin: { ...ORIGIN, url } }, headers })
+  const reason = async (request) => (await step(request)).real.json.reason
+  const urls = () => Object.values(daemons).map((d) => d.secrets("aurora").url)
+
+  for (const [failure, want] of FAILURES) {
+    const { real } = await step(put(`r-${failure}`, `https://fails.example/${failure}`), { status: 422 })
+    assert.deepEqual([real.json.reason, real.json.failure], [want, failure])
+  }
+  assert.equal(await reason(put("r-ended", "https://ended.example/sub")), "subscriptionEnded")
+  await step(put("r-stale", "https://fails.example/http_404", { at: 9 }), { status: 412, kind: "staleRevision" })
+  for (const [key, url, rest] of [["none", null], ["same", "https://aurora.example/sub"], ["unknown", NEXT], ["new", NEXT, { id: "fresh", headers: { "If-None-Match": "*" } }]]) {
+    assert.equal(await reason(put(`r-expired-${key}`, url, { confirm: "no-review", ...rest })), "reviewExpired", key)
+  }
+  assert.deepEqual(urls(), ["https://aurora.example/sub", "https://aurora.example/sub"], "nothing refused was stored")
+
+  /* A route's default and rule, and where a timed switch returns, each on a server the new URL drops. EU's group keeps one. */
+  const on = (id) => ({ kind: "server", server: id })
+  await step(write("api/routes/home", "r-route", { body: { name: "Home", default: on("l-fra"), rules: [{ id: "r1", inline: ["example.com"], refs: [], exit: on("l-par") }] }, headers: { "If-None-Match": "*" } }), { status: 200 })
+  await step(write("api/slots/tv", "r-tv", { body: { ...POOL, name: "TV", exit: { kind: "route", route: "home" } }, headers: { "If-None-Match": "*" } }), { status: 200 })
+  await step(write("api/slots/ps", "r-ps", { body: { ...POOL, name: "PS", exit: on("l-ams") }, headers: { "If-None-Match": "*" } }), { status: 200 })
+  await step(write("api/slots/ps", "r-timed", { body: setExit({ kind: "direct" }, 3600), headers: { "If-Match": '"1"' } }), { status: 200 })
+  const review = async (key, rest) => {
+    const answers = await step(put(key, NEXT, rest), { status: 409, kind: "conflict" })
+    assert.equal(answers.real.json.reason, "replacementImpact")
+    assert.deepEqual(answers.real.json.usedBy, [{ kind: "route", route: "home", rule: null }, { kind: "route", route: "home", rule: "r1" }, { kind: "slotRevert", slot: "ps" }])
+    return { fake: answers.fake.json.confirmation, real: answers.real.json.confirmation }
+  }
+  const spent = await review("r-impact")
+  assert.equal(await reason((who) => put("r-other", "https://other.example/sub", { confirm: spent[who] })), "reviewExpired", "a confirmation is of its own write")
+  assert.equal(await reason((who) => put("r-spent", NEXT, { confirm: spent[who] })), "reviewExpired", "and good for one try")
+  const confirmation = await review("r-again")
+  const taken = await step((who) => put("r-confirm", NEXT, { confirm: confirmation[who] }), { status: 200, schema: SourceView })
+  for (const { json } of Object.values(taken)) {
+    assert.deepEqual([json.revision, json.stored, json.missing, json.origin.host, json.feed.configs.map((c) => [c.place, c.name])], [2, 1, 3, "next.example", [[1, "Stockholm"]]])
+  }
+  assert.deepEqual(urls(), [NEXT, NEXT])
+  const listed = await step({ path: "api/servers?limit=500&source=aurora" }, { status: 200, schema: ServerPage })
+  for (const { json } of Object.values(listed)) assert.deepEqual(json.items.map((i) => [i.label, i.presence]).toSorted(), [["Amsterdam", "missing"], ["Frankfurt", "missing"], ["Paris", "missing"], ["Stockholm", "present"]])
+  assert.equal(await reason((who) => put("r-late", NEXT, { at: 2, confirm: confirmation[who] })), "reviewExpired")
 })
 
 contract("sources: secrets go in and never come out", async (step) => {

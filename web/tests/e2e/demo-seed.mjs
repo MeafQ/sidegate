@@ -1,5 +1,5 @@
 // Full realistic gateway seed shared by `npm run dev` (.preview.mjs) and the static GitHub Pages demo.
-import { BR0, gatewayRow, groupView, homeLibrary, pastedServers, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
+import { BR0, gatewayRow, groupView, homeLibrary, readPasted, PROFILE, ruleView, server, slotView, source } from "./fake-daemon-core.mjs"
 
 /** Flows open on the gateway, which a recording counts as open on rows its hits made. Tests play each hit themselves. */
 const TEST_FLOWS = [
@@ -158,7 +158,7 @@ export function seedDemo(daemon, { nowMs = Date.now(), empty = false, version = 
     ["m-zur", "CH", "trojan", "tcp", health(41, 64), "trojan://secret-zur@zur.lab.example:443#Zurich"],
     ["m-tok", "JP", "hysteria2", "hysteria", { ...health(185, 240), verdict: "failed", factor: 1.5, pingAt: H(6), lastOnlineAt: H(6), seenWorking7dMs: 6 * 86_400_000, incidents7d: 3, lastFailureAt: H(6) }, "hysteria2://secret-tok@tok.lab.example:8443#Tokyo"],
   ]
-  const manualItems = MANUAL_LINKS.map(([id, , , , , text]) => ({ id, entry: pastedServers(text)[0], text }))
+  const manualItems = MANUAL_LINKS.map(([id, , , , , text]) => ({ id, entry: readPasted(text).servers[0] }))
   const manual = MANUAL_LINKS.map(([id, code, protocol, transport, h], i) => {
     const { label } = manualItems[i].entry
     return server(id, label, code, h.pingP50Ms, {

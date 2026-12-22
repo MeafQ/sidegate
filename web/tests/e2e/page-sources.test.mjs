@@ -1202,6 +1202,20 @@ describe("a source's page", () => {
     }
   })
 
+  test("17. a pasted source whose servers can't be shown as one text says to edit them one at a time, and its Settings save nothing", async () => {
+    daemon.pasteSource("mine", "Mine", "trojan://pw-a@a.example.net:443?sni=a.example.net#Alpha")
+    daemon.set({ refuses: { "GET api/sources/mine/text": "mixedFormats" } })
+    const { page, close } = await open("sources/mine", { width: 1280 })
+    try {
+      await page.getByRole("button", { name: "Settings for Mine" }).click()
+      await settingsDialog(page).getByRole("alert").getByText("Edit servers one at a time", { exact: true }).waitFor()
+      assert.equal(await settingsDialog(page).getByRole("textbox").count(), 0, "no field to lose text in")
+      assert.equal(await sourceSave(page).isDisabled(), true)
+    } finally {
+      await close()
+    }
+  })
+
   test("17. a pasted source's Settings save text edited over the servers they showed at that revision: another writer's server added since is a conflict, never dropped unseen", async () => {
     const A = "trojan://pw-a@a.example.net:443?sni=a.example.net#Alpha"
     const B = "trojan://pw-b@b.example.net:443?sni=b.example.net#Bravo"

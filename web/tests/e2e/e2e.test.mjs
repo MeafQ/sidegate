@@ -639,7 +639,6 @@ describe("live, against a fake daemon", () => {
   })
 
   test("4. a rename whose answer is lost is sent again under its key, and the next rename saves over it with no conflict", async () => {
-    daemon.set({ trimNames: true })
     const { page, close } = await open(daemon.url + "sources/aurora")
     try {
       const name = page.getByRole("textbox", { name: /^Name of / })

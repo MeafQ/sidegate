@@ -84,7 +84,6 @@ type pageDaemon struct {
 	writeFails   int
 	eventsFail   int
 	badShape     bool
-	trimNames    bool
 	unifi        string
 	syncer       *fakeSyncer
 	// keyTries is the Network Application's address for each answer a key's try gets, by the
@@ -175,7 +174,7 @@ func (h *pageDaemon) reset() {
 	h.logMu.Lock()
 	h.log = nil
 	h.logMu.Unlock()
-	h.sessionFails, h.writeFails, h.eventsFail, h.badShape, h.trimNames, h.unifi, h.sourceRead, h.listFetchAnswer = 0, 0, 0, false, false, "", nil, ""
+	h.sessionFails, h.writeFails, h.eventsFail, h.badShape, h.unifi, h.sourceRead, h.listFetchAnswer = 0, 0, 0, false, "", nil, ""
 	dir, err := os.MkdirTemp("", "page-daemon-")
 	if err != nil {
 		h.t.Fatal(err)
@@ -529,13 +528,17 @@ func (h *pageDaemon) start(app *App) (stop func()) {
 	actor(func() { runClients(ctx, syncer, syncers, wants, c.clientRefresh, c.clientReports, time.After) })
 	// Keep replacement reads inside the harness, just like automatic refreshes.
 	document := parsedAcme(h.t, "trojan://sample@se.example:443#Stockholm")
-	failed := readFails(h.t, "http_404", time.Now())
+	ended := fetchStateOf(h.t, map[string]any{"checked_at": time.Now(), "updated_at": time.Now(), "metadata": map[string]any{"Quota": map[string]any{"Expires": time.Now().Add(-time.Hour)}}})
 	app.checkFetch = func(_ context.Context, req catalogue.Request) catalogue.Refresh {
 		_, location, _ := req.Identity()
-		if location.Reveal() == "https://typo.example/source" {
-			return failed(req)
+		if code, fails := strings.CutPrefix(location.Reveal(), "https://fails.example/"); fails {
+			return readFails(h.t, fetch.FailureCode(code), time.Now())(req)
 		}
-		return catalogue.Refresh{Basis: req.Basis(), Outcome: fetch.Updated, Document: document, Next: fetchedNow()}
+		next := fetchedNow()
+		if location.Reveal() == "https://ended.example/sub" {
+			next = ended
+		}
+		return catalogue.Refresh{Basis: req.Basis(), Outcome: fetch.Updated, Document: document, Next: next}
 	}
 	app.sourceRead = h.readSource
 	app.sourceInspect = func(context.Context, domain.Secret) (rulelist.Inspection, fetch.FailureCode) {
@@ -691,15 +694,6 @@ func (h *pageDaemon) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if h.fault(app, rw, r, body) {
 		return
 	}
-	if h.trim() {
-		var fields map[string]any
-		if json.Unmarshal(body, &fields) == nil {
-			if name, ok := fields["name"].(string); ok {
-				fields["name"] = strings.TrimSpace(name)
-				body, _ = json.Marshal(fields)
-			}
-		}
-	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.Header.Set(AuthHeader, "200")
 	r.Header.Set(RoleHeader, "owner")
@@ -718,12 +712,6 @@ func (h *pageDaemon) unifiToken() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.unifi
-}
-
-func (h *pageDaemon) trim() bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.trimNames
 }
 
 func (h *pageDaemon) isBadShape() bool {
@@ -839,8 +827,6 @@ func (h *pageDaemon) control(rw http.ResponseWriter, r *http.Request, name strin
 				json.Unmarshal(value, &h.eventsFail)
 			case "badShape":
 				json.Unmarshal(value, &h.badShape)
-			case "trimNames":
-				json.Unmarshal(value, &h.trimNames)
 			case "unifi":
 				h.unifi = ""
 				json.Unmarshal(value, &h.unifi)
