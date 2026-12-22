@@ -752,7 +752,7 @@ type View struct {
 }
 
 // StorageFaultView is schema.ts's StorageFault: why the gateway's disk takes no write, and since when.
-// Until it does, the daemon serves its last commit and refuses each change.
+// Until it does, the daemon refuses each change and holds the moves of a failover in memory.
 type StorageFaultView struct {
 	Kind  StorageFault `json:"kind"`
 	Since time.Time    `json:"since"`

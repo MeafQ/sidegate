@@ -77,15 +77,15 @@ func TestStoredRulesNeedTheirSlotAndTheirList(t *testing.T) {
 	}
 }
 
-// A commit that fails leaves a rule owing its move, in memory and in state.db.
-func TestARulesLandingThatFailsToCommitIsOwedStill(t *testing.T) {
+// A rule whose landing fails to commit has landed for this daemon, and owes its move after a restart.
+func TestARulesLandingThatFailsToCommitIsOwedAfterARestart(t *testing.T) {
 	r := newTV(t)
 	r.failAlone("u1")
 	mustExec(t, r.c.store.writer, `CREATE TRIGGER fail_commit BEFORE INSERT ON landings BEGIN SELECT RAISE(ABORT,'commit fails'); END`)
 	if err := r.c.applyReport(context.Background(), gateway.Report{Slots: []gateway.SlotReport{appliedReport(r.targetOf("tv"))}}); err != nil || r.c.fault == nil {
 		t.Fatalf("the commit was not aborted: %v", err)
 	}
-	r.wantPending(streaming)
+	r.wantPending()
 	mustExec(t, r.c.store.writer, `DROP TRIGGER fail_commit`)
 	r = r.reopened()
 	r.wantPending(streaming)

@@ -529,7 +529,7 @@ An invalid object, extra or repeated key, null value, wrong type or empty string
 
 ### The gateway's disk
 
-`storageFault` in `api/state` is `{ kind, since }` while the daemon can't write its disk, else null. `kind` is `readOnly`, `full`, or `failing` for any other error. Meanwhile traffic goes on from what was last stored: no failed server is replaced, no timed switch returns, nothing is fetched or recorded, and every keyed write is refused with `503 storageFault`. Tests still answer. The daemon tries the disk every 10 s, or every minute if it started without one, and clears the fault once a write lands.
+`storageFault` in `api/state` is `{ kind, since }` while the daemon can't write its disk, else null. `kind` is `readOnly`, `full`, or `failing` for any other error. Meanwhile traffic goes on from what was last stored, and a failed server is still replaced, which `api/state` shows at once and `api/switches` once the fault ends. No timed switch returns, nothing is fetched or recorded, and every keyed write is refused with `503 storageFault`. Tests still answer. The daemon tries the disk every 10 s, or every minute if it started without one, and clears the fault once its moves are stored. A restart before that starts from what was last stored.
 
 A rule list that is a bundle or a compiled rule-set is downloaded to the disk before it is read. One the disk doesn't take fails its feed as `storage_fault`, and an inspection or a save that needs it as `503 storageFault`.
 

@@ -778,7 +778,7 @@ export const View = z.strictObject({
   core: CoreView,
   unifi: UnifiView,
   unifiTrouble: UnifiTrouble.nullable(),
-  /** Null while the disk takes writes. Until then traffic goes on as last stored, and every write is refused with `storageFault`. */
+  /** Null while the disk takes writes. Until then traffic and failover go on, and every write is refused with `storageFault`. */
   storageFault: z.strictObject({ kind: StorageFault, since: Time }).nullable(),
   host: HostView,
 })

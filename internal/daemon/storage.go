@@ -7,20 +7,24 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 
+	"sidegate/internal/domain"
 	"sidegate/internal/metrics"
 )
 
-// A disk that takes no write costs the daemon its changes, never its service: it serves on from its last
-// commit, refuses each change it is asked for, makes none of its own, and tries the disk again until a
-// write lands. Memory holds what state.db does throughout, so nothing has to be made up afterwards.
+// A disk that takes no write costs the daemon its changes, never its service: it refuses each change it is
+// asked for, makes none of its own but the moves its routes need, and tries the disk again until a write
+// lands. Those moves are held in memory meanwhile, and the write that ends the fault lands them whole. A
+// restart before that is back on the last commit.
 
 // StorageFault is why state.db takes no write.
 type StorageFault string
@@ -122,7 +126,7 @@ func (c *controller) write(ctx context.Context, do func() error) error {
 	now := c.now()
 	c.fault = &storageFault{kind: storageFaultOf(c.app.bootstrap.DataDir, err), since: now, next: now.Add(storageRetryEvery)}
 	c.lastPub = time.Time{} // The turn's end publishes it.
-	log.Printf("state.db takes no write (%s), so the daemon serves on from its last commit and tries again every %s: %v", c.fault.kind, storageRetryEvery, err)
+	log.Printf("state.db takes no write (%s), so the daemon refuses changes, holds its moves in memory and tries again every %s: %v", c.fault.kind, storageRetryEvery, err)
 	return c.fault.refusal()
 }
 
@@ -140,25 +144,59 @@ func (c *controller) land(ctx context.Context, tx transaction) (bool, error) {
 	return err == nil, err
 }
 
-// retryStorage tries the disk once a fault's next try is due.
+// landOrHold lands a move, or the readback of one, and unless ctx ended it the caller goes on as if it had
+// landed, since a route on a failed server can't wait for the disk. A fault holds the history the disk
+// refused, and owed adds the routes as they stand when it ends.
+func (c *controller) landOrHold(ctx context.Context, tx transaction) error {
+	landed, err := c.land(ctx, tx)
+	switch {
+	case landed:
+		c.evidence.book.written(tx.Records)
+	case err == nil:
+		c.held.Switches = append(c.held.Switches, tx.Switches...)
+		c.held.Landings = append(c.held.Landings, tx.Landings...)
+		c.held.DeletedSlots = append(c.held.DeletedSlots, tx.DeletedSlots...)
+		c.held.DeletedSecrets = append(c.held.DeletedSecrets, tx.DeletedSecrets...)
+	}
+	return err
+}
+
+// owed is the history held and the routes as they stand, which is all a fault can have kept from state.db.
+func (c *controller) owed() transaction {
+	tx := c.held
+	tx.Slots = slices.Collect(maps.Values(c.state.slots))
+	tx.Owners, tx.Retired, tx.Records = c.state.owners, c.state.retired, c.evidence.book.due(false)
+	tx.Pending = make(map[domain.RouteKey]domain.EventID, len(c.state.pending))
+	for route, p := range c.state.pending {
+		tx.Pending[route] = p.ID
+	}
+	return tx
+}
+
+// retryStorage tries the disk once a fault's next try is due. The fault ends with what it held landed.
 func (c *controller) retryStorage(ctx context.Context, now time.Time) error {
 	f := c.fault
 	if f == nil || now.Before(f.next) {
 		return nil
 	}
+	owed := c.owed()
 	if c.app.standby {
-		if err := tryDatabases(ctx, c.app.bootstrap); err != nil {
+		if err := leaveStandby(ctx, c.app.bootstrap, owed); err != nil {
 			f.next = c.now().Add(standbyCheckEvery)
 			return nil
 		}
 		return errStorageBack
 	}
-	if err := c.store.touch(ctx); err != nil {
+	if err := c.store.catchUp(ctx, owed); err != nil {
 		f.next = c.now().Add(storageRetryEvery)
 		return nil
 	}
 	log.Printf("state.db takes writes again after %s", now.Sub(f.since).Round(time.Second))
-	c.fault, c.lastPub = nil, time.Time{}
+	c.evidence.book.written(owed.Records)
+	if len(owed.Switches)+len(owed.Landings) > 0 {
+		c.change("switch", "", "") // The page can read them only now.
+	}
+	c.fault, c.held, c.lastPub = nil, transaction{}, time.Time{}
 	return nil
 }
 
@@ -235,8 +273,9 @@ func (d databases) close() error {
 	return errors.Join(errs...)
 }
 
-// tryDatabases says whether a start on the data dir would find a disk that takes its writes.
-func tryDatabases(ctx context.Context, b Bootstrap) error {
+// leaveStandby lands what a standby owes on the data dir's own state.db, for the next start to go on from.
+// It fails while a start there would find a disk that takes no write.
+func leaveStandby(ctx context.Context, b Bootstrap, owed transaction) error {
 	if readOnly(b.DataDir) {
 		return syscall.EROFS
 	}
@@ -244,7 +283,7 @@ func tryDatabases(ctx context.Context, b Bootstrap) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(d.store.touch(ctx), d.close())
+	return errors.Join(d.store.catchUp(ctx, owed), d.close())
 }
 
 // standbyDir is where a daemon runs that can't open its databases for want of a disk that takes writes, as

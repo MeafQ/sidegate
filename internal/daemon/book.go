@@ -206,22 +206,6 @@ func (b *book) attributed(s domain.Signal, passers map[domain.LineageID]bool) bo
 	return false
 }
 
-// keep returns what puts id's record back as it stands now, and whether it waits to be written.
-func (b *book) keep(id domain.LineageID) (restore func()) {
-	r, held := b.records[id]
-	urgent, unsaved := b.unsaved[id]
-	return func() {
-		delete(b.records, id)
-		delete(b.unsaved, id)
-		if held {
-			b.records[id] = r
-		}
-		if unsaved {
-			b.unsaved[id] = urgent
-		}
-	}
-}
-
 // charge opens an outage of id from start, unless one of its fates holds the outage now.
 func (b *book) charge(id domain.LineageID, start, now time.Time) {
 	if b.fates.shared(id, b, now) {

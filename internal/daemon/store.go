@@ -914,13 +914,6 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	if jerr := writeLists(tx, exec); jerr != nil {
 		return jerr
 	}
-	for route, event := range tx.Pending {
-		if route.Rule == "" {
-			exec(`INSERT INTO pending VALUES(?,?) ON CONFLICT(slot) DO UPDATE SET event=excluded.event`, string(route.Slot), string(event))
-		} else {
-			exec(`INSERT INTO rule_pending VALUES(?,?,?) ON CONFLICT(slot, rule) DO UPDATE SET event=excluded.event`, string(route.Slot), string(route.Rule), string(event))
-		}
-	}
 	for _, l := range tx.Landings {
 		var event any
 		if l.Move != nil {
@@ -934,6 +927,13 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 			exec(`DELETE FROM rule_pending WHERE slot=? AND rule=?`, string(l.Slot), string(l.Rule))
 		}
 		exec(`INSERT INTO landings(slot, rule, event, at) VALUES(?,?,?,?)`, string(l.Slot), string(l.Rule), event, l.At.UnixMilli())
+	}
+	for route, event := range tx.Pending { // After the landings, since a route can owe a move made since its last one.
+		if route.Rule == "" {
+			exec(`INSERT INTO pending VALUES(?,?) ON CONFLICT(slot) DO UPDATE SET event=excluded.event`, string(route.Slot), string(event))
+		} else {
+			exec(`INSERT INTO rule_pending VALUES(?,?,?) ON CONFLICT(slot, rule) DO UPDATE SET event=excluded.event`, string(route.Slot), string(route.Rule), string(event))
+		}
 	}
 	for id, r := range tx.Records {
 		body, eerr := encodeRecord(r)
@@ -991,10 +991,13 @@ func (s *store) commit(ctx context.Context, tx transaction) error {
 	return nil
 }
 
-// touch lands the smallest write there is, the schema version again, so it says whether the disk takes one.
-func (s *store) touch(ctx context.Context) error {
-	_, err := s.writer.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion))
-	return err
+// catchUp lands what a fault kept from the file. It writes the schema version again first, since SQLite
+// writes nothing for a commit that changes nothing, and owed alone could then land on a dead disk.
+func (s *store) catchUp(ctx context.Context, owed transaction) error {
+	if _, err := s.writer.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", stateSchemaVersion)); err != nil {
+		return err
+	}
+	return s.commit(ctx, owed)
 }
 
 // writeRules stores what each rule of a slot carries. Rules dropped from the slot leave rule_routes

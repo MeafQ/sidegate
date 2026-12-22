@@ -57,6 +57,7 @@ type rig struct {
 	writer *metrics.Writer
 	page   http.Handler // The page's handler, once a test writes through it.
 	wan    policy.WAN   // What the frames a test plays say of the WAN.
+	broken bool         // The test breaks the disk, so a turn may find a storage fault.
 }
 
 func newRig(t *testing.T, dir string) *rig {
@@ -141,13 +142,13 @@ func (r *rig) close() {
 	r.app.Queries.Close()
 }
 
-// settle is a turn of the controller on a disk that takes its writes.
+// settle is a turn of the controller, on a disk that takes its writes unless the test broke it.
 func (r *rig) settle() {
 	r.t.Helper()
 	if err := r.c.settle(context.Background()); err != nil {
 		r.t.Fatal(err)
 	}
-	if r.c.fault != nil {
+	if r.c.fault != nil && !r.broken {
 		r.t.Fatalf("state.db took no write: %s", r.c.fault.kind)
 	}
 }

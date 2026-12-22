@@ -425,7 +425,7 @@ export const ru = {
   "shell.storageFault.readOnly": "Хранилище шлюза только для чтения с {time}.",
   "shell.storageFault.full": "Хранилище шлюза заполнено с {time}.",
   "shell.storageFault.failing": "Хранилище шлюза недоступно для записи с {time}.",
-  "shell.storageFaultPauses": "Изменения и автопереключение приостановлены. Соединения работают.",
+  "shell.storageFaultPauses": "Изменение настроек приостановлено. Трафик и автопереключение работают.",
   "shell.sessionExpired": "Сессия истекла",
   "shell.unifiRefused": "UniFi отказал в доступе",
   "shell.reconnect": "Переподключить",

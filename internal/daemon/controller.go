@@ -577,6 +577,7 @@ func retiredGroup(id domain.GroupID) string   { return "group/" + string(id) }
 type controller struct {
 	store     *store
 	fault     *storageFault // Why state.db takes no write, nil while it does.
+	held      transaction   // The history of the moves a fault keeps from state.db.
 	state     durableState
 	served    usage                  // The week of switches, read again after a switch and each minute.
 	tests     []domain.ServerRef     // Servers a Test holds, which get a route until it answers.
@@ -844,7 +845,7 @@ func (c *controller) take(ctx context.Context, e envelope) error {
 }
 
 // settle runs after every event: return what fell due, decide, commit, publish. Nothing here waits on
-// another actor. A write the disk refuses changes no memory, so the two never part.
+// another actor. A write the disk refuses changes no memory, but for a move's, which landOrHold holds.
 func (c *controller) settle(ctx context.Context) error {
 	now := c.now()
 	if err := c.retryStorage(ctx, now); err != nil {
@@ -998,13 +999,12 @@ type routedSwitch struct {
 // evaluate asks each owner's policy what it holds and moves the routes that follow it, and commits
 // both before any effect, whether that is a switch or only durable memory, since leave can set LeaveBy
 // with no switch. The records a crash mustn't lose go in the same commit, so a move keeps its incident. One switch moves every route that was on the owner's selection. A route that came to
-// the owner on another selection takes the owner's in a switch of its own. What the disk refuses is decided
-// again next turn, on the evidence as it then stands.
+// the owner on another selection takes the owner's in a switch of its own. Only a disk that takes no write
+// lets an effect go before its commit.
 func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 	c.believe(now)
 	var tx transaction
 	var events []routedSwitch
-	var uncharge []func()
 	for _, f := range followings(c.state.slots, c.world.routes) {
 		before := c.state.owners[f.owner]
 		d := decide(now, f.owner, c.world.Pool(f.exit), before, c.evidence, c.timings)
@@ -1014,7 +1014,7 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 				m = supersede(now, m, *before.Unshown, before.Selection)
 			}
 			m.Selection, m.Unshown = d.Switch.Selection, &ownerMove{From: before.Selection, Reason: d.Switch.Reason}
-			uncharge = append(uncharge, c.chargeMove(before.Selection, *d.Switch, now))
+			c.chargeMove(before.Selection, *d.Switch, now)
 		}
 		var moved []domain.RouteKey
 		for _, route := range f.routes {
@@ -1062,13 +1062,9 @@ func (c *controller) evaluate(ctx context.Context, now time.Time) error {
 		return nil
 	}
 	tx.Records = c.evidence.book.due(false)
-	if landed, err := c.land(ctx, tx); !landed {
-		for _, undo := range slices.Backward(uncharge) {
-			undo()
-		}
+	if err := c.landOrHold(ctx, tx); err != nil {
 		return err
 	}
-	c.evidence.book.written(tx.Records)
 	for o, m := range tx.Owners {
 		c.recall(o, m)
 	}
@@ -1095,22 +1091,20 @@ func (c *controller) recall(o domain.Owner, m policyMemory) {
 	c.state.owners[o] = m
 }
 
-// chargeMove charges the server a failure or slowness move leaves with the incident the move confirmed, and
-// returns what takes the charge back. A closure confirms nothing against the server, since nobody passed.
-func (c *controller) chargeMove(from domain.Selection, p proposal, now time.Time) (undo func()) {
+// chargeMove charges the server a failure or slowness move leaves with the incident the move confirmed. A
+// closure confirms nothing against the server, since nobody passed.
+func (c *controller) chargeMove(from domain.Selection, p proposal, now time.Time) {
 	left, wasServing := from.Server()
 	to, serving := p.Selection.Server()
 	if !wasServing || !serving || to.Lineage == left.Lineage {
-		return func() {}
+		return
 	}
-	undo = c.evidence.book.keep(left.Lineage)
 	switch p.Reason {
 	case domain.FailureMove:
 		c.evidence.book.charge(left.Lineage, firstFailed(p.Evidence, left.Lineage, now), now)
 	case domain.SlownessMove:
 		c.evidence.book.slow(left.Lineage, now)
 	}
-	return undo
 }
 
 // writeRecords commits what of the records a crash mustn't lose, and once an hour everything else.
@@ -1572,8 +1566,7 @@ func (c *controller) observation() (observationPlan, string) {
 // attempted, what the core refused, which core is running. A route shows the move it owes only in a report for that move's own operation, so a
 // report about a superseded move updates what is observed and nothing else. The clocks start on the
 // owner the route follows now, which need not be the one that proposed the move. Every route of one
-// report reads the memory from before it, so however many show the move, its clocks start once. A report
-// whose commit the disk refuses is taken from the next pass, which reports all of it again.
+// report reads the memory from before it, so however many show the move, its clocks start once.
 func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 	if r.Error != "" {
 		log.Printf("runtime: %s", r.Error)
@@ -1675,18 +1668,14 @@ func (c *controller) applyReport(ctx context.Context, r gateway.Report) error {
 			}
 		}
 	}
-	var landed bool
-	if len(tx.Slots) > 0 || len(tx.DeletedSlots) > 0 || len(tx.Landings) > 0 || len(tx.Switches) > 0 {
-		var err error
-		if landed, err = c.land(ctx, tx); err != nil {
-			return err
-		}
-	}
-	if !landed {
+	if len(tx.Slots) == 0 && len(tx.DeletedSlots) == 0 && len(tx.Landings) == 0 && len(tx.Switches) == 0 {
 		if refusedChanged || coreChanged || lanChanged {
 			c.publish(now)
 		}
 		return nil
+	}
+	if err := c.landOrHold(ctx, tx); err != nil {
+		return err
 	}
 	maps.Copy(c.state.owners, tx.Owners)
 	for _, row := range tx.Slots {

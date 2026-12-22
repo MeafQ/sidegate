@@ -742,8 +742,8 @@ describe("storage that takes no write", () => {
   test("the shell says since when and what is paused, in each language, while the page works on, and goes once the storage takes writes", async () => {
     const since = today(2 * 3600_000)
     for (const [locale, waits, said, saved] of [
-      ["en-US", " Changes and failover are paused. Connections stay up.", { readOnly: "Gateway storage read-only since", full: "Gateway storage full since", failing: "Gateway storage not writable since" }, "Gateway storage not writable"],
-      ["ru-RU", " Изменения и автопереключение приостановлены. Соединения работают.", { readOnly: "Хранилище шлюза только для чтения с", full: "Хранилище шлюза заполнено с", failing: "Хранилище шлюза недоступно для записи с" }, "Хранилище шлюза недоступно для записи"],
+      ["en-US", " Settings changes are paused. Traffic and failover keep running.", { readOnly: "Gateway storage read-only since", full: "Gateway storage full since", failing: "Gateway storage not writable since" }, "Gateway storage not writable"],
+      ["ru-RU", " Изменение настроек приостановлено. Трафик и автопереключение работают.", { readOnly: "Хранилище шлюза только для чтения с", full: "Хранилище шлюза заполнено с", failing: "Хранилище шлюза недоступно для записи с" }, "Хранилище шлюза недоступно для записи"],
     ]) {
       const { page, close } = await open("settings", { width: 390, locale })
       try {

@@ -424,7 +424,7 @@ export const en = {
   "shell.storageFault.readOnly": "Gateway storage read-only since {time}.",
   "shell.storageFault.full": "Gateway storage full since {time}.",
   "shell.storageFault.failing": "Gateway storage not writable since {time}.",
-  "shell.storageFaultPauses": "Changes and failover are paused. Connections stay up.",
+  "shell.storageFaultPauses": "Settings changes are paused. Traffic and failover keep running.",
   "shell.sessionExpired": "Session expired",
   "shell.unifiRefused": "UniFi refused access",
   "shell.reconnect": "Reconnect",

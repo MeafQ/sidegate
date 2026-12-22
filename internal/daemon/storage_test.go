@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -20,14 +23,25 @@ import (
 // refuseWrites has state.db refuse every write, as a disk remounted read-only does, until allowed.
 func (r *rig) refuseWrites(on bool) {
 	r.t.Helper()
+	r.broken = true
 	mustExec(r.t, r.c.store.writer, fmt.Sprintf("PRAGMA query_only=%d", boolInt(on)))
 }
 
-// turn is settle on whatever disk there is.
-func (r *rig) turn() {
+// refuseMoves has state.db find no room for a move, as a full disk that still takes smaller writes does,
+// until allowed.
+func (r *rig) refuseMoves(on bool) {
 	r.t.Helper()
-	if err := r.c.settle(context.Background()); err != nil {
-		r.t.Fatal(err)
+	r.broken = true
+	pages := 1 << 20
+	if on {
+		mustExec(r.t, r.c.store.writer, `CREATE TRIGGER no_room BEFORE INSERT ON switch_events BEGIN INSERT INTO secrets VALUES('room', zeroblob(1048576)); END`)
+		if err := r.c.store.writer.QueryRow("PRAGMA page_count").Scan(&pages); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+	mustExec(r.t, r.c.store.writer, fmt.Sprintf("PRAGMA max_page_count=%d", pages))
+	if !on {
+		mustExec(r.t, r.c.store.writer, "DROP TRIGGER no_room")
 	}
 }
 
@@ -44,9 +58,12 @@ func (r *rig) wantStored() {
 	if a, b := len(world.catalogue.All()), len(r.c.world.catalogue.All()); a != b {
 		r.t.Errorf("%d servers in memory, %d stored", b, a)
 	}
+	if len(stored.slots) != len(r.c.state.slots) || len(stored.owners) != len(r.c.state.owners) || !maps.Equal(stored.retired, r.c.state.retired) {
+		r.t.Errorf("%d slots, %d owners and %v retired in memory, %d, %d and %v stored", len(r.c.state.slots), len(r.c.state.owners), r.c.state.retired, len(stored.slots), len(stored.owners), stored.retired)
+	}
 	for id, row := range r.c.state.slots {
 		was := stored.slots[id]
-		if row.Selection != was.Selection || row.LastServed != was.LastServed || row.Slot.Version != was.Slot.Version || row.Slot.Allocation.NetworkID != was.Slot.Allocation.NetworkID {
+		if row.routeState != was.routeState || !maps.Equal(row.Rules, was.Rules) || row.Slot.Version != was.Slot.Version || row.Slot.Allocation.NetworkID != was.Slot.Allocation.NetworkID {
 			r.t.Errorf("slot %s is %+v in memory, %+v stored", id, row, was)
 		}
 	}
@@ -70,91 +87,341 @@ func (r *rig) wantFault(kind StorageFault) {
 	}
 }
 
-// A disk that turns read-only costs the changes and nothing else: the daemon runs on, its plan stays, memory
-// stays at the last commit, and once the disk takes writes again what waited is decided and lands.
-func TestADiskThatTakesNoWriteKeepsTheDaemonOnItsLastCommit(t *testing.T) {
-	ctx := context.Background()
+// A disk that takes no write costs the daemon its changes, never a failover: a route leaves each server that
+// dies as it always does, and state.db has the moves whole once it takes writes again.
+func TestAServerThatDiesDuringAStorageFaultIsReplaced(t *testing.T) {
+	for kind, refuse := range map[StorageFault]func(*rig, bool){storageReadOnly: (*rig).refuseWrites, storageFull: (*rig).refuseMoves} {
+		t.Run(string(kind), func(t *testing.T) {
+			ctx := context.Background()
+			r := newRig(t, t.TempDir())
+			electA(t, r)
+			r.seed(lineage(t, "c", "good", "DE", "198.51.100.30"))
+			r.settle()
+			first := r.write(http.MethodPut, "api/slots/eu", "before", at(r.c.state.slots["eu"].Slot.Version), `{"kind":"rename","name":"Home"}`)
+			if first.status != http.StatusOK {
+				t.Fatalf("the edit before the fault answered %d %s", first.status, first.body)
+			}
+			refuse(r, true)
+			moved := func(from, to string) {
+				t.Helper()
+				r.failAlone(from)
+				r.wantFault(kind)
+				if got := r.server("eu"); got != domain.LineageID(to) {
+					t.Fatalf("%s died and the slot is on %v, want %s", from, got, to)
+				}
+				r.wantPending(defaultOf("eu"))
+				select {
+				case plan := <-r.c.goals:
+					target := plan.Slots()[0]
+					prior, until, held := target.Passage.Allows(target.Selection)
+					if target.Selection != domain.Serving(r.ref(to)) || !held || prior != r.ref(from) || !until.Equal(r.clock.Add(r.c.timings.Handover)) {
+						t.Errorf("the runtime was sent %+v, held on %v until %v", target.Selection, prior, until)
+					}
+				default:
+					t.Error("the runtime was sent no plan")
+				}
+			}
+
+			// The failover's own commit is the first the disk refuses. Its readback counts all the same, so the
+			// next move gets a handover of its own.
+			moved("a", "b")
+			landed := r.clock
+			r.reportApplied("eu")
+			r.wantPending()
+			if m := r.memory("eu"); !m.KeepOut["a"].Equal(landed.Add(keepOutFor)) || r.slotViewOf("eu").Pending {
+				t.Errorf("once b serves, a is kept out until %v and the slot shows pending=%t", m.KeepOut["a"], r.slotViewOf("eu").Pending)
+			}
+			r.clock = r.clock.Add(time.Minute)
+			moved("b", "c")
+
+			// Whatever else the daemon would write waits, and stops nothing.
+			if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: catalogue.Basis{Source: "good", Revision: 1}}); err != nil {
+				t.Error(err)
+			}
+			r.c.lastTrim, r.c.recordsAt, r.c.store.owes = time.Time{}, r.clock.Add(-2*recordFlushEvery), vacuumOwed
+			r.settle()
+			r.c.store.owes = nothingOwed
+
+			// A change is refused by the storage's name. A replay and a refusal need no write, and are answered.
+			version := at(r.c.state.slots["eu"].Slot.Version)
+			wantReason(t, "a change", answerOfPage(r.write(http.MethodPut, "api/slots/eu", "during", version, `{"kind":"rename","name":"Away"}`)), http.StatusServiceUnavailable, RefusedStorage)
+			if again := r.write(http.MethodPut, "api/slots/eu", "before", at(r.c.state.slots["eu"].Slot.Version-1), `{"kind":"rename","name":"Home"}`); again.status != http.StatusOK || again.body != first.body {
+				t.Errorf("a replay answered %d %s, want %s", again.status, again.body, first.body)
+			}
+			wantReason(t, "a malformed change", answerOfPage(r.write(http.MethodPut, "api/slots/eu", "bad", version, `{"kind":"nonsense"}`)), http.StatusBadRequest, RefusedMalformed)
+			if got := len(r.switches()); got != 1 {
+				t.Errorf("state.db has %d switches during the fault, want the election alone", got)
+			}
+
+			// Still refused at the next try, and over at the one after the disk is back.
+			r.clock = r.clock.Add(storageRetryEvery)
+			r.settle()
+			r.wantFault(kind)
+			refuse(r, false)
+			r.settle()
+			r.wantFault(kind)
+			page := r.app.feed.join()
+			r.clock = r.clock.Add(storageRetryEvery)
+			r.settle()
+			r.wantFault("")
+			r.wantStored()
+			r.wantPending(defaultOf("eu"))
+			if events := r.switches(); len(events) != 3 || events[0].Reason != "failureMove" || events[0].AppliedAt != nil ||
+				events[1].Reason != "failureMove" || events[1].AppliedAt == nil || !events[1].AppliedAt.Equal(landed) {
+				t.Errorf("the fault's switches are stored as %+v", events)
+			}
+			told := false
+			for len(page) > 0 {
+				told = (<-page).Kind == "switch" || told
+			}
+			if !told {
+				t.Error("the page wasn't told of switches it can read only now")
+			}
+			if a := r.write(http.MethodPut, "api/slots/eu", "during", version, `{"kind":"rename","name":"Away"}`); a.status != http.StatusOK {
+				t.Errorf("a resend once the disk is back answered %d %s", a.status, a.body)
+			}
+
+			r = r.reopened()
+			if got := r.server("eu"); got != "c" {
+				t.Errorf("a start after the fault is on %v, want c", got)
+			}
+			for _, id := range []domain.LineageID{"a", "b"} {
+				if got := len(r.record(id).Outages); got != 1 {
+					t.Errorf("%s has %d outages after a restart, want the one its move confirmed", id, got)
+				}
+			}
+			r.reportApplied("eu")
+			r.wantPending()
+			r.wantStored()
+		})
+	}
+}
+
+// Whatever a bad hour brings, a daemon whose disk keeps failing moves as one whose disk never does, and has the
+// same in state.db once each fault ends.
+func TestAStorageFaultChangesNoMove(t *testing.T) {
+	t.Parallel()
+	type hour struct {
+		moves    []move
+		switches []SwitchEvent
+		landings []landing
+		outages  map[domain.LineageID][]episode
+	}
+	play := func(broken bool) hour {
+		l := newTimeline(t, fourServers)
+		l.warm()
+		for _, breakIt := range []func(int) behaviour{func(int) behaviour { return killed() }, slowed, func(int) behaviour { return silent(0) }} {
+			l.r.refuseWrites(broken)
+			before, current := len(l.moves), l.heartbeatJustBeat()
+			ping := fourServers[string(current.Lineage)]
+			l.set(current.Lineage, breakIt(ping))
+			l.runUntil(failover, "move", func() bool { return len(l.moves) > before })
+			l.run(10 * time.Minute)
+			l.set(current.Lineage, healthy(ping))
+			l.run(10 * time.Minute)
+			if (l.r.c.fault != nil) != broken {
+				t.Fatalf("broken=%t, and the fault is %+v", broken, l.r.c.fault)
+			}
+			l.r.refuseWrites(false)
+			l.run(storageRetryEvery + evaluateEvery)
+			l.r.wantFault("")
+			l.r.wantStored()
+		}
+		landings, err := landingsSince(context.Background(), l.r.c.store.writer, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := hour{l.moves, l.r.switches(), landings, map[domain.LineageID][]episode{}}
+		for i := range out.switches {
+			out.switches[i].ID = "" // Random to each process.
+		}
+		for _, landed := range out.landings {
+			landed.Move.ID = ""
+		}
+		l.restart()
+		for id, r := range l.r.c.state.records {
+			out.outages[id] = r.Outages
+		}
+		return out
+	}
+	want := play(false)
+	if len(want.moves) < 3 || len(want.landings) < 4 {
+		t.Fatalf("a bad hour made %d moves and %d landings, so this test proves little", len(want.moves), len(want.landings))
+	}
+	if got := play(true); !reflect.DeepEqual(got, want) {
+		t.Errorf("with faults:\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// A rule can owe a move made since its last landing, and state.db has to name that one.
+func TestARulesMovesDuringAStorageFaultAreStoredAsTheyStand(t *testing.T) {
+	r := newTV(t)
+	r.refuseWrites(true)
+	r.failAlone("u1")
+	r.wantOn("tv", map[domain.MatchSourceID]string{"": "direct", "streaming": "u2", "community": "e1"})
+	r.runtimeReport("tv")
+	r.wantPending()
+	r.clock = r.clock.Add(time.Minute)
+	r.failAlone("u2")
+	r.wantPending(streaming)
+	on := r.on("tv", "streaming")
+	if on == "u2" {
+		t.Fatal("the rule didn't leave u2, so this test proves nothing")
+	}
+	r.refuseWrites(false)
+	r.clock = r.clock.Add(storageRetryEvery)
+	r.settle()
+	r.wantFault("")
+	r.wantStored()
+	r = r.reopened()
+	r.wantPending(streaming)
+	r.wantOn("tv", map[domain.MatchSourceID]string{"": "direct", "streaming": on, "community": "e1"})
+}
+
+// A restart before the disk is back knows nothing of the fault's moves, and makes them again.
+func TestARestartDuringAStorageFaultIsBackOnTheLastCommit(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
 	r.settle()
-	first := r.write(http.MethodPut, "api/slots/eu", "before", at(r.c.state.slots["eu"].Slot.Version), `{"kind":"rename","name":"Home"}`)
-	if first.status != http.StatusOK {
-		t.Fatalf("the edit before the fault answered %d %s", first.status, first.body)
-	}
-	served, records := r.desired(), r.c.evidence.book.snapshot()
-
-	// The failover's own commit is the one the disk refuses first.
-	r.frame(domain.WANUp, r.probe("b", domain.Succeeded, 20), r.probe("a", domain.Failed, 0))
 	r.refuseWrites(true)
-	for range 2 {
-		if c := r.memory("eu").Campaign; c != nil {
-			failed, passed := r.probe("a", domain.Failed, 0), r.probe("b", domain.Succeeded, 20)
-			failed.Campaign, failed.Round, passed.Campaign, passed.Round = c.ID, c.Round, c.ID, c.Round
-			r.wan.Observe(domain.WANUp, r.clock, r.clock)
-			r.c.ingest(signalFrame{Signals: []domain.Signal{failed, passed}, WAN: r.wan})
-		}
-		r.turn()
-	}
-	if r.c.fault == nil {
-		t.Fatal("no write was refused, so this test proves nothing")
-	}
-	r.wantFault(storageReadOnly)
-	if got := r.server("eu"); got != "a" {
-		t.Fatalf("a move the disk refused took the slot to %v", got)
-	}
-	if got := r.desired(); !samePlan(got, served) {
-		t.Errorf("the plan changed with nothing committed:\n%+v\nwant\n%+v", got.Slots(), served.Slots())
-	}
-	if a := r.c.evidence.book.records["a"]; len(a.Outages) != len(records["a"].Outages) {
-		t.Errorf("a move that never landed left its charge: %+v", a.Outages)
-	}
-	r.wantStored()
-
-	// Nothing else that writes stops the daemon either.
-	if err := r.c.applyReport(ctx, gateway.Report{Topology: gateway.Topology{Epoch: "e1"}, Slots: []gateway.SlotReport{{Slot: "eu", Phase: gateway.Ready, Applied: domain.Serving(r.ref("b"))}}}); err != nil {
-		t.Error(err)
-	}
-	if err := r.c.applyRefresh(ctx, catalogue.Refresh{Basis: catalogue.Basis{Source: "good", Revision: 1}}); err != nil {
-		t.Error(err)
-	}
-	r.c.lastTrim, r.c.recordsAt, r.c.store.owes = time.Time{}, r.clock.Add(-2*recordFlushEvery), vacuumOwed
-	r.turn()
-	r.c.store.owes = nothingOwed
-	r.wantStored()
-
-	// A change is refused by the storage's name. A replay and a refusal need no write, and are answered.
-	version := at(r.c.state.slots["eu"].Slot.Version)
-	wantReason(t, "a change", answerOfPage(r.write(http.MethodPut, "api/slots/eu", "during", version, `{"kind":"rename","name":"Away"}`)), http.StatusServiceUnavailable, RefusedStorage)
-	if again := r.write(http.MethodPut, "api/slots/eu", "before", at(r.c.state.slots["eu"].Slot.Version-1), `{"kind":"rename","name":"Home"}`); again.status != http.StatusOK || again.body != first.body {
-		t.Errorf("a replay answered %d %s, want %s", again.status, again.body, first.body)
-	}
-	wantReason(t, "a malformed change", answerOfPage(r.write(http.MethodPut, "api/slots/eu", "bad", version, `{"kind":"nonsense"}`)), http.StatusBadRequest, RefusedMalformed)
-	r.wantStored()
-
-	// Still refused at the next try, and over at the one after the disk is back.
-	r.clock = r.clock.Add(storageRetryEvery)
-	r.turn()
-	r.wantFault(storageReadOnly)
-	r.refuseWrites(false)
-	r.turn()
-	r.wantFault(storageReadOnly)
-	r.clock = r.clock.Add(storageRetryEvery)
-	r.turn()
-	r.wantFault("")
+	r.failAlone("a")
+	r.reportApplied("eu")
 	if got := r.server("eu"); got != "b" {
-		t.Fatalf("with the disk back the slot is on %v, want the server that passed", got)
+		t.Fatalf("the slot is on %v, want b", got)
+	}
+	r = r.reopened()
+	r.wantFault("")
+	r.wantPending()
+	r.wantStored()
+	if got := r.server("eu"); got != "a" || len(r.switches()) != 1 || len(r.record("a").Outages) != 0 {
+		t.Fatalf("a start during the fault is on %v with switches %+v", got, r.switches())
+	}
+	r.c.evidence.epoch = "e1"
+	r.failAlone("a")
+	if got := r.server("eu"); got != "b" {
+		t.Errorf("a restarted daemon left the slot on %v", got)
 	}
 	r.wantStored()
-	if a := r.write(http.MethodPut, "api/slots/eu", "during", at(r.c.state.slots["eu"].Slot.Version), `{"kind":"rename","name":"Away"}`); a.status != http.StatusOK {
-		t.Errorf("a resend once the disk is back answered %d %s", a.status, a.body)
+}
+
+// A slot whose removal the runtime ends during a fault is gone from state.db after it, with its keys.
+func TestASlotRemovedDuringAStorageFaultIsGoneAfterIt(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	electA(t, r)
+	if _, err := r.c.accept(context.Background(), r.c.now(), DeleteSlot{ID: "eu"}); err != nil {
+		t.Fatal(err)
+	}
+	r.settle()
+	r.refuseWrites(true)
+	removed := r.clock
+	if err := r.c.applyReport(context.Background(), gateway.Report{Deleted: []domain.SlotID{"eu"}}); err != nil {
+		t.Fatal(err)
+	}
+	r.wantFault(storageReadOnly)
+	if _, held := r.c.state.slots["eu"]; held {
+		t.Error("the slot outlived its removal")
+	}
+	r.refuseWrites(false)
+	r.clock = r.clock.Add(storageRetryEvery)
+	r.settle()
+	r.wantFault("")
+	r.wantStored()
+	for _, table := range []string{"slots", "pending", "owners", "secrets"} {
+		if n := countRows(t, r, `SELECT count(*) FROM `+table); n != 0 {
+			t.Errorf("%s holds %d rows of a slot that is gone", table, n)
+		}
+	}
+	if r.c.store.owes != nothingOwed {
+		t.Errorf("the file still owes %s for the keys", r.c.store.owes)
+	}
+	r.clock = r.clock.Add(time.Hour)
+	if got, want := servedSeconds(t, r, "a"), removed.Sub(t0).Seconds(); got != want {
+		t.Errorf("a served %g s, want the %g until the removal", got, want)
+	}
+}
+
+// The daemon's own loop, with the page reading and writing and the runtime reading back beside it.
+func TestTheRunningDaemonFailsOverDuringAStorageFault(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	electA(t, r)
+	r.settle()
+	if a := r.write(http.MethodPut, "api/slots/eu", "before", at(r.c.state.slots["eu"].Slot.Version), `{"kind":"rename","name":"Home"}`); a.status != http.StatusOK {
+		t.Fatalf("the edit before the fault answered %d %s", a.status, a.body)
+	}
+	version, failed, passed := r.c.state.slots["eu"].Slot.Version, r.probe("a", domain.Failed, 0), r.probe("b", domain.Succeeded, 20)
+	r.wan.Observe(domain.WANUp, r.clock, r.clock)
+	r.refuseWrites(true)
+	var late atomic.Int64
+	start := r.clock
+	r.c.now = func() time.Time { return start.Add(time.Duration(late.Load())) }
+
+	ctx, cancel := context.WithCancel(context.Background())
+	frames, reports, ended := make(chan signalFrame), make(chan gateway.Report, 1), make(chan error, 1)
+	var actors sync.WaitGroup
+	defer actors.Wait()
+	defer cancel()
+	actors.Go(func() { ended <- r.c.run(ctx, r.app.commands, nil, nil, frames, reports) })
+	actors.Go(func() {
+		for ctx.Err() == nil {
+			r.app.Snapshot()
+			if _, err := r.app.Switches(ctx); err != nil && ctx.Err() == nil {
+				t.Error(err)
+			}
+		}
+	})
+	hear := func(signals ...domain.Signal) {
+		t.Helper()
+		select {
+		case frames <- signalFrame{Signals: signals, WAN: r.wan}: // Every frame is a turn.
+		case err := <-ended:
+			t.Fatalf("the daemon ended: %v", err)
+		}
+	}
+	// until plays the signal loop and the runtime until the view is as asked.
+	until := func(what string, ok func(View) bool) {
+		t.Helper()
+		for limit := time.Now().Add(30 * time.Second); !ok(r.app.Snapshot()); {
+			if time.Now().After(limit) {
+				t.Fatalf("no %s: %+v", what, r.app.Snapshot().Slots)
+			}
+			select {
+			case p := <-r.c.plans:
+				for _, q := range p.Rounds {
+					a, b := failed, passed
+					a.Campaign, a.Round, b.Campaign, b.Round = q.Campaign, q.Round, q.Campaign, q.Round
+					hear(a, b)
+				}
+			case plan := <-r.c.goals:
+				reports <- gateway.Report{Generation: plan.Generation(), Topology: gateway.Topology{Epoch: "e1"}, Slots: []gateway.SlotReport{appliedReport(plan.Slots()[0])}}
+			default:
+				hear()
+			}
+		}
+	}
+	served := func(v View) bool { s := v.Slots[0]; return s.Server != nil && *s.Server == "b" && !s.Pending }
+
+	hear(failed)
+	until("failover", func(v View) bool { return served(v) && v.StorageFault != nil })
+	rec, done := r.requestWith(http.MethodPut, "api/slots/eu", "during", at(version), `{"kind":"rename","name":"Away"}`)
+	<-done
+	wantReason(t, "a change", answerOfPage(rec.answer()), http.StatusServiceUnavailable, RefusedStorage)
+	r.refuseWrites(false)
+	late.Store(int64(storageRetryEvery))
+	until("end of the fault", func(v View) bool { return v.StorageFault == nil })
+	cancel()
+	actors.Wait()
+	r.clock = r.c.now()
+	r.wantStored()
+	if r = r.reopened(); r.server("eu") != "b" {
+		t.Errorf("a start after the fault is on %v, want b", r.server("eu"))
 	}
 }
 
 func answerOfPage(a pageAnswer) answer { return answer{status: a.status, body: a.body} }
 
-// A command whose own commit landed is answered, though the disk refused the move it asks for. The move
-// lands once the disk is back.
-func TestACommandLandsWithoutItsMove(t *testing.T) {
+// A command whose own commit landed is answered, and the move it asks for goes ahead, though the disk refused
+// that one.
+func TestACommandsMoveOutlivesAFaultOfItsOwn(t *testing.T) {
 	r := newRig(t, t.TempDir())
 	electA(t, r)
 	r.settle()
@@ -167,16 +434,14 @@ func TestACommandLandsWithoutItsMove(t *testing.T) {
 		t.Errorf("the view at the answer: revision %d, %+v", a.view.Revision, a.view.Slots[0].Exit)
 	}
 	r.wantFault(storageFailing)
-	if got := r.server("eu"); got != "a" {
-		t.Errorf("the slot left %v with no commit", got)
+	if got := r.targetOf("eu").Selection; !got.IsDirect() {
+		t.Errorf("the runtime is asked for %v, want the exit the command chose", got)
 	}
-	r.wantStored()
 	mustExec(t, r.c.store.writer, `DROP TRIGGER fail_move`)
 	r.clock = r.clock.Add(storageRetryEvery)
 	r.settle()
-	if got := r.c.state.slots["eu"].Selection; !got.IsDirect() {
-		t.Errorf("with the disk back the slot is on %v", got)
-	}
+	r.wantStored()
+	r.wantPending(defaultOf("eu"))
 }
 
 func TestAFullDiskIsNamed(t *testing.T) {
@@ -192,13 +457,17 @@ func TestAFullDiskIsNamed(t *testing.T) {
 	if landed, err := r.c.land(context.Background(), big); landed || err != nil {
 		t.Fatalf("a write past the disk's room landed=%t: %v", landed, err)
 	}
-	r.turn()
+	r.broken = true
+	r.settle()
 	r.wantFault(storageFull)
 }
 
-// touch has to reach the disk, or a fault would end on a disk that still takes nothing.
-func TestTouchWritesTheDisk(t *testing.T) {
+// The write that ends a fault has to reach the disk, or a fault that kept nothing back would end on a disk
+// that still takes no write.
+func TestCatchingUpWritesTheDiskWithNothingOwed(t *testing.T) {
 	r := newRig(t, t.TempDir())
+	electA(t, r)
+	r.settle()
 	mustExec(t, r.c.store.writer, "PRAGMA wal_checkpoint(TRUNCATE)")
 	size := func() int64 {
 		info, err := os.Stat(StatePath(r.dir) + "-wal")
@@ -207,17 +476,17 @@ func TestTouchWritesTheDisk(t *testing.T) {
 		}
 		return info.Size()
 	}
-	if n := size(); n != 0 {
-		t.Fatalf("the WAL holds %d bytes after a checkpoint", n)
+	if err := r.c.store.commit(context.Background(), r.c.owed()); err != nil || size() != 0 {
+		t.Fatalf("a commit of what state.db has took the WAL to %d bytes: %v", size(), err)
 	}
-	if err := r.c.store.touch(context.Background()); err != nil {
+	if err := r.c.store.catchUp(context.Background(), r.c.owed()); err != nil {
 		t.Fatal(err)
 	}
 	if size() == 0 {
-		t.Error("touch left the WAL empty")
+		t.Error("catching up left the WAL empty")
 	}
 	if v := schemaVersion(t, r.c.store.writer); v != stateSchemaVersion {
-		t.Errorf("touch left schema version %d", v)
+		t.Errorf("catching up left schema version %d", v)
 	}
 }
 
@@ -283,7 +552,8 @@ func freeze(t *testing.T, dir string) (thaw func()) {
 }
 
 // A start on a disk that takes no write serves the last commit, the WAL's included, from the run dir. It
-// refuses every change, and ends once the disk is back, so the next start is on it.
+// refuses every change but fails over, and ends once the disk is back and has its moves, so the next start
+// goes on from them.
 func TestAStartOnAReadOnlyDiskServesTheLastCommit(t *testing.T) {
 	ctx := context.Background()
 	r := newRig(t, t.TempDir())
@@ -329,17 +599,24 @@ func TestAStartOnAReadOnlyDiskServesTheLastCommit(t *testing.T) {
 		t.Error("a second daemon started on a read-only data dir")
 	}
 
+	// Its server dies.
+	standby := &rig{t: t, dir: dir, c: c, app: app, clock: time.Now(), broken: true}
+	c.now = func() time.Time { return standby.clock }
+	c.evidence.epoch = "e1"
+	standby.failAlone("a")
+	standby.reportApplied("eu")
+	if got := standby.server("eu"); got != "b" {
+		t.Fatalf("a standby left the slot on %v", got)
+	}
+	standby.wantPending()
+
 	// Still read-only at the next check, then back.
-	now := time.Now()
-	c.now = func() time.Time { return now }
 	for range 2 {
-		now = now.Add(standbyCheckEvery)
-		if err := c.settle(ctx); err != nil {
-			t.Fatal(err)
-		}
+		standby.clock = standby.clock.Add(standbyCheckEvery)
+		standby.settle()
 	}
 	thaw()
-	now = now.Add(standbyCheckEvery)
+	standby.clock = standby.clock.Add(standbyCheckEvery)
 	if err := c.settle(ctx); !errors.Is(err, errStorageBack) {
 		t.Fatalf("with the disk back the turn ended %v", err)
 	}
@@ -354,8 +631,15 @@ func TestAStartOnAReadOnlyDiskServesTheLastCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer app.Close()
-	if view := app.Snapshot(); view.StorageFault != nil || len(view.Slots) != 1 || app.standby {
-		t.Errorf("the start after shows %+v and %d slots", view.StorageFault, len(view.Slots))
+	view := app.Snapshot()
+	if view.StorageFault != nil || app.standby || len(view.Slots) != 1 || view.Slots[0].Pending || view.Slots[0].Server == nil || *view.Slots[0].Server != "b" {
+		t.Errorf("the start after shows %+v and %+v", view.StorageFault, view.Slots)
+	}
+	if events, err := app.Switches(ctx); err != nil || len(events) != 2 || events[0].Reason != "failureMove" || events[0].AppliedAt == nil {
+		t.Errorf("the start after has switches %+v: %v", events, err)
+	}
+	if got := app.control.state.records["a"].Outages; len(got) != 1 {
+		t.Errorf("the start after has outages %+v of a, want the one its move confirmed", got)
 	}
 }
 
