@@ -1,7 +1,7 @@
 import { z } from "zod"
 import { httpStatus } from "@/lib/format"
 import { t } from "@/lib/i18n"
-import { refusalWords } from "@/lib/troubles"
+import { refusalWords, type Cause } from "@/lib/troubles"
 import { keys } from "@/lib/keys"
 import { transport } from "@/lib/transport"
 import { END_MS, READ_TIMEOUT_MS, type Action, type Answer, type ControlKey, type ReadData, type Write } from "@/lib/write"
@@ -65,26 +65,25 @@ export interface Api {
  * daemon's own check that nginx vouched for one. */
 export type ApiErrorKind = "validation" | "staleRevision" | "unsupported" | "capacity" | "referenced" | "conflict" | "unavailable" | "retryable" | "csrf" | "login" | "network" | "mismatch" | "unknown"
 
-/** A failed read or preview. A daemon refusal names its `reason`, and a refused pattern its `detail`; anything else has neither.
+/** A failed read or preview. A daemon refusal has its `cause`; anything else has a `message` in the page's own words.
  * A `network` failure is `timedOut` when the request's own limit ended it, and otherwise came back with no answer at all. */
 export class ApiError extends Error {
   readonly status: number
   readonly kind: ApiErrorKind
-  readonly reason: string | null
-  readonly detail: string | null
+  readonly refusal: Cause | null
   readonly timedOut: boolean
-  constructor({ status, kind, message, reason = null, detail = null, timedOut = false }: { status: number; kind: ApiErrorKind; message: string; reason?: string | null; detail?: string | null; timedOut?: boolean }) {
+  constructor({ status, kind, message, refusal = null, timedOut = false }: { status: number; kind: ApiErrorKind; message: string; refusal?: Cause | null; timedOut?: boolean }) {
     super(message)
     this.status = status
     this.kind = kind
-    this.reason = reason
-    this.detail = detail
+    this.refusal = refusal
     this.timedOut = timedOut
   }
+  get reason(): string | null { return this.refusal?.reason ?? null }
 }
 
 /** What a failed read or preview says: a daemon refusal in its reason's words, anything else in its own. */
-export const errorWords = (error: ApiError) => (error.reason === null ? error.message : refusalWords({ reason: error.reason, detail: error.detail, message: error.message }))
+export const errorWords = (error: ApiError) => (error.refusal === null ? error.message : refusalWords(error.refusal))
 
 /** Whether a press that failed may still have done something: no answer, or a server error. */
 export const unanswered = (error: unknown) => !(error instanceof ApiError) || error.kind === "network" || error.status >= 500
@@ -118,6 +117,12 @@ const ErrorBody = z.object({
   ruleIndex: z.number().int().nonnegative().optional(), entryIndex: z.number().int().nonnegative().optional(), entry: z.string().optional(), line: z.number().int().positive().optional(),
   fault: EntryFault.optional(), failure: Failure.optional(), ref: SliceRef.optional(),
 })
+/** Why a daemon refusal says it refused, with no more than it says. */
+const causeOf = ({ reason, message, detail, line, fault, failure, existingSourceId, existingName }: z.infer<typeof ErrorBody>) => ({
+  reason, message, detail: detail ?? null,
+  ...(line === undefined ? {} : { line }), ...(fault === undefined ? {} : { fault }), ...(failure === undefined ? {} : { failure }),
+  ...(existingSourceId === undefined ? {} : { existing: { sourceId: existingSourceId, name: existingName ?? "" } }),
+})
 const KINDS: readonly ApiErrorKind[] = ["validation", "staleRevision", "unsupported", "capacity", "referenced", "conflict", "unavailable", "retryable", "csrf"]
 const isKind = (k: string): k is ApiErrorKind => (KINDS as readonly string[]).includes(k)
 
@@ -150,16 +155,15 @@ function answerOf(res: Response, text: string, schema: z.ZodType<unknown>): Answ
     if (res.status === 401 || res.status === 403) return { kind: "token", status: res.status }
     return { kind: "front", status: res.status, retry: res.status === 429 }
   }
-  const { kind, reason, message } = daemon.data
+  const { kind, reason } = daemon.data
   if (kind === "csrf") return { kind: "token", status: 403 }
   if (revision === null) return { kind: "unknown", status: res.status }
   const stored = res.status === 412 ? daemon.data.revision ?? etagRevision(res) : null
   if (stored !== null) return { kind: "conflict", revision, stored }
-  const { existingSourceId, existingName, ruleIndex, entryIndex, entry, fault, ref, confirmation, usedBy } = daemon.data
-  const pinned = ruleIndex === undefined ? undefined : { ruleIndex, ...(entryIndex === undefined ? {} : { entryIndex }), ...(entry === undefined ? {} : { entry }), ...(fault === undefined ? {} : { fault }), ...(ref === undefined ? {} : { ref }) }
+  const { ruleIndex, entryIndex, entry, ref, confirmation, usedBy } = daemon.data
+  const pinned = ruleIndex === undefined ? undefined : { ruleIndex, ...(entryIndex === undefined ? {} : { entryIndex }), ...(entry === undefined ? {} : { entry }), ...(ref === undefined ? {} : { ref }) }
   return {
-    kind: "refused", revision, status: res.status, code: kind, reason, detail: daemon.data.detail ?? null, message,
-    ...(existingSourceId === undefined ? {} : { existing: { sourceId: existingSourceId, name: existingName ?? "" } }),
+    kind: "refused", revision, status: res.status, code: kind, ...causeOf(daemon.data),
     ...(pinned === undefined ? {} : { pinned }),
     ...(reason === "replacementImpact" && confirmation ? { replacement: { confirmation, usedBy: usedBy ?? [] } } : {}),
   }
@@ -205,8 +209,8 @@ function liveApi(): Api & {
   async function failure(res: Response): Promise<ApiError> {
     const parsed = ErrorBody.safeParse(await res.json().catch(() => null))
     if (parsed.success) {
-      const { kind, reason, message, detail = null } = parsed.data
-      return new ApiError({ status: res.status, kind: isKind(kind) ? kind : "unknown", reason, detail, message })
+      const { kind, message } = parsed.data
+      return new ApiError({ status: res.status, kind: isKind(kind) ? kind : "unknown", message, refusal: causeOf(parsed.data) })
     }
     if (res.status === 401) return new ApiError({ status: 401, kind: "login", message: t("api.signedOut") })
     if (res.status === 403) return new ApiError({ status: 403, kind: "login", message: t("api.refused") })

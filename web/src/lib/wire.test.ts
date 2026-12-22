@@ -8,7 +8,8 @@ import {
 } from "./schema.ts"
 import { DIAGNOSTIC_WORDS, FAILURE_WORDS, failureWords, SLICE_FAILURE_WORDS } from "./format.ts"
 import { FAULT_WORDS } from "./lists.ts"
-import { REFUSAL_WORDS, refusalWords } from "./troubles.ts"
+import { setLocale } from "./i18n.ts"
+import { REFUSAL_WORDS, refusalWords, type Cause } from "./troubles.ts"
 
 /* internal/daemon's TestWireSamples writes these from the real view functions, so a Go change without new samples fails
  * Go's test, and new samples without a schema change fail here. */
@@ -162,9 +163,24 @@ test("every reason the daemon refuses for has the page's words, and the page has
   for (const [reason, words] of Object.entries(REFUSAL_WORDS)) assert.ok(words.split(" ").length <= 6 || ["notHttps", "deeplinkNotSupported"].includes(reason), `${reason}: "${words}" is more than a few words`)
   assert.equal(REFUSAL_WORDS.sourceEmpty, "No servers", "a source with no servers reads as its trouble does")
   assert.equal(refusalWords({ reason: "badPattern", detail: "missing closing ]", message: "Include pattern: …" }), "Missing closing ]", "a refused pattern says Go's cause")
-  assert.equal(refusalWords({ reason: "badRuleEntry", detail: "Private IP range on line 2", message: "…" }), "Private IP range on line 2", "a refused entry says its line, as Go gives it")
-  assert.equal(refusalWords({ reason: "badRuleEntry", detail: null, message: "…" }), "Invalid entry")
   assert.equal(refusalWords({ reason: "fromTomorrow", detail: null, message: "A sentence." }), "A sentence.", "a reason the page doesn't know is the daemon's message")
+})
+
+test("a refused entry, its line and a URL that couldn't be read are said in the reader's language, never in Go's words", () => {
+  const said = (cause: Omit<Cause, "detail" | "message">) => {
+    const words = (["en", "ru"] as const).map((locale) => {
+      setLocale(locale)
+      return refusalWords({ detail: "Go's own words", message: "Go's own sentence.", ...cause })
+    })
+    setLocale("en")
+    return words
+  }
+  assert.deepEqual(said({ reason: "badRuleEntry", line: 2, fault: "private" }), ["Private IP range on line 2", "Частный IP-диапазон в строке 2"])
+  assert.deepEqual(said({ reason: "badRuleEntry", fault: "ipv6" }), ["IPv6 is not supported", "IPv6 не поддерживается"], "a rule's own entry has no line")
+  assert.deepEqual(said({ reason: "badRuleEntry" }), ["Invalid entry", "Неверная запись"])
+  assert.deepEqual(said({ reason: "fetchFailed", failure: "timeout" }), ["Timeout", "Тайм-аут"])
+  assert.deepEqual(said({ reason: "fetchFailed", failure: "http_404" }), ["HTTP 404", "HTTP 404"])
+  assert.deepEqual(said({ reason: "fetchFailed" }), ["Fetch failed", "Не удалось загрузить"])
 })
 
 test("the Gateway services exit is off with its facts alone, on with a slot's fields, and a write leaves out what it keeps", () => {

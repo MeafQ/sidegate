@@ -204,7 +204,7 @@ function RemoveServer({ source, server, disabled }: { source: SourceView; server
         {losesServer && <ToneNote tone="warn">{t("gateway.lastServer")}</ToneNote>}
         {/* A link followed leaves the ask, and the editor under it, for what it opens. */}
         {reach.pinned.length + reach.carried.length > 0 && <UsedBy uses={reach.pinned.length > 0 ? reach.pinned : reach.carried} onFollow={() => setAsked(false)} />}
-        {refused !== null && <FieldError>{refused.reason === "inUse" ? refused.message : refusalWords(refused)}</FieldError>}
+        {refused !== null && <FieldError>{refusalWords(refused)}</FieldError>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={removing}>{t("commit.cancel")}</AlertDialogCancel>
           <BusyButton variant="destructive" busy={removing} data-control={actions.removeServer(source.id, server.id).control} onClick={press}>{t("commit.remove")}</BusyButton>

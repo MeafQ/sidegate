@@ -1,9 +1,9 @@
-import { DAY, decimal, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
+import { DAY, decimal, failureWords, noSize, size, spanOf, spanSpoken, spanUnder, spanWords, type Span } from "./format.ts"
 import { rate, RATING_WORDS, serverStanding, type Rating } from "./health.ts"
 import { t, tp } from "./i18n.ts"
 import { deeplinkWords } from "./rule-text.ts"
-import { MAX_NAME_LENGTH, type ClientTrouble, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SlotView, type SourceBucket, type SourceQuery, type SourceView, type UnifiTrouble, type View } from "./schema.ts"
-import { listsAttention } from "./lists.ts"
+import { MAX_NAME_LENGTH, type ClientTrouble, type EntryFault, type Failure, type GroupView, type LineageId, type MatchSourceView, type Quota, type RefreshEvent, type ServerView, type SlotView, type SourceBucket, type SourceQuery, type SourceView, type UnifiTrouble, type View } from "./schema.ts"
+import { FAULT_WORDS, listsAttention } from "./lists.ts"
 
 /** Amber or red. */
 export type Tone = "warn" | "bad"
@@ -286,18 +286,27 @@ export const REFUSAL_WORDS = {
   get unsupported() { return t("refusal.unsupported") },
 }
 
-/** What a refusal says: its reason's words, a refused pattern's cause, a refused rule entry's line as Go gives it, the picked tags a
- * bundle lacks, or the daemon's own message for a reason the page doesn't know. */
-export function refusalWords(refusal: { readonly reason: string; readonly detail: string | null; readonly message: string; readonly existing?: { readonly name: string } | null }): string {
-  if (refusal.reason === "duplicateUrl" && refusal.existing) return t("refusal.alreadyAddedAs", { name: refusal.existing.name })
-  if (refusal.reason === "badPattern" && refusal.detail) return refusal.detail.charAt(0).toUpperCase() + refusal.detail.slice(1)
-  if ((refusal.reason === "badRuleEntry" || refusal.reason === "fetchFailed") && refusal.detail) return refusal.detail
-  if (refusal.reason === "missingTag" && refusal.detail) return t("refusal.notInBundle", { detail: refusal.detail })
-  return Object.hasOwn(REFUSAL_WORDS, refusal.reason) ? REFUSAL_WORDS[refusal.reason as keyof typeof REFUSAL_WORDS] : refusal.message
+/** Why the daemon refused, as it gives it for the page to word: its `reason`; in `detail`, a refused pattern's cause or the picked
+ * tags a bundle lacks; why an entry is none (`fault`) and its `line` in pasted text; why a URL couldn't be read (`failure`); the list
+ * that reads the URL already (`existing`); and the daemon's own `message`, for a reason the page doesn't know. */
+export type Cause = {
+  readonly reason: string; readonly detail: string | null; readonly message: string
+  readonly line?: number; readonly fault?: EntryFault; readonly failure?: Failure
+  readonly existing?: { readonly name: string } | null
+}
+
+/** What a refusal says. */
+export function refusalWords({ reason, detail, message, line, fault, failure, existing }: Cause): string {
+  if (reason === "duplicateUrl" && existing) return t("refusal.alreadyAddedAs", { name: existing.name })
+  if (reason === "badPattern" && detail) return detail.charAt(0).toUpperCase() + detail.slice(1)
+  if (reason === "badRuleEntry" && fault !== undefined) return line === undefined ? FAULT_WORDS[fault] : t("refusal.onLine", { fault: FAULT_WORDS[fault], line })
+  if (reason === "fetchFailed" && failure !== undefined) return failureWords(failure)
+  if (reason === "missingTag" && detail) return t("refusal.notInBundle", { detail })
+  return Object.hasOwn(REFUSAL_WORDS, reason) ? REFUSAL_WORDS[reason as keyof typeof REFUSAL_WORDS] : message
 }
 
 /** What a route's refusal says: a route has no filter or servers, so a missing rule asks for a rule. */
-export const routeRefusalWords = (refusal: Parameters<typeof refusalWords>[0]): string =>
+export const routeRefusalWords = (refusal: Cause): string =>
   (refusal.reason === "ruleMissing" ? t("refusal.routeRuleMissing") : refusalWords(refusal))
 
 /** A toast's why starts small, as each of its endings does ("timed out", "was deleted"), a name such as UniFi kept. */

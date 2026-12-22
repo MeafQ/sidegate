@@ -2,12 +2,12 @@
 import { useEffect, useRef, useState } from "react"
 import { CancelledError, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { dismiss, say, type Said } from "@/components/toast"
-import { ApiError, api, signIn, updateControls, type UpdateView } from "@/lib/api"
+import { ApiError, api, errorWords, signIn, updateControls, type UpdateView } from "@/lib/api"
 import { httpStatus } from "@/lib/format"
 import { t } from "@/lib/i18n"
 import { keys } from "@/lib/keys"
 import { sessionRead, settingsRead, updateRead } from "@/lib/queries"
-import { refusalWords, toastWhy } from "@/lib/troubles"
+import { toastWhy } from "@/lib/troubles"
 import { moving, pressedSince, type Offer } from "@/lib/update"
 import { writesFor } from "@/lib/use-write"
 import type { ControlKey } from "@/lib/write"
@@ -58,8 +58,7 @@ export function ending(id: ControlKey, what: string, error: unknown): Said {
   if (error.kind === "mismatch") return danger(toastWhy(t("page.pageOutOfDate")))
   if (error.status >= 500) return danger(httpStatus(error.status))
   if (error.kind === "login") return danger(error.status === 401 ? t("write.sessionExpired") : t("write.unifiRefused"), { word: t("write.button.signIn"), icon: "signIn" })
-  if (error.reason === null) return danger(httpStatus(error.status))
-  return danger(toastWhy(refusalWords({ reason: error.reason, detail: error.detail, message: error.message })))
+  return danger(toastWhy(errorWords(error)))
 }
 
 /** Check for a newer release, as a press. Pending until what it found is shown. `upToDate` while this press, answered, found nothing

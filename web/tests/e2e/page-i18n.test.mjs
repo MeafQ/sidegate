@@ -35,6 +35,23 @@ describe("EN/RU localization and header polish", () => {
     } finally { await close() }
   })
 
+  test("a pasted line and a URL the daemon refuses say why in Russian", async () => {
+    const { page, close } = await open("rulesets", { locale: "ru-RU" })
+    try {
+      await page.getByRole("main").getByRole("button", { name: "Добавить", exact: true }).click()
+      const dialog = page.getByRole("dialog", { name: "Добавить список правил" })
+      const entries = dialog.getByLabel("URL или записи")
+      await entries.fill("example.com\n10.0.0.1")
+      await dialog.getByRole("button", { name: "Добавить", exact: true }).click()
+      await dialog.getByText("Частный IP-диапазон в строке 2", { exact: true }).waitFor()
+      for (const [code, words] of [["timeout", "Тайм-аут"], ["http_404", "HTTP 404"], ["network", "Ошибка подключения"]]) {
+        daemon.set({ listFetchAnswer: code })
+        await entries.fill(`https://lists.example/${code}`)
+        await dialog.getByText(`Не удалось прочитать URL: ${words}`, { exact: true }).waitFor()
+      }
+    } finally { await close() }
+  })
+
   test("the language dropdown switches EN -> RU -> EN live, updates html lang, and persists across reload", async () => {
     seedFull()
     const { page, close } = await open("servers")

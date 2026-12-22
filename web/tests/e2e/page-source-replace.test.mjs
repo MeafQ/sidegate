@@ -48,12 +48,12 @@ describe("a subscription's URL replaced", () => {
     try {
       await openAurora(page)
       const sent = await sourcePuts(page, async (body) => (body.origin.url === TYPO
-        ? refusal(422, { kind: "validation", reason: "fetchFailed", message: "The subscription could not be fetched.", detail: "HTTP 404" }) : null))
+        ? refusal(422, { kind: "validation", reason: "fetchFailed", message: "HTTP 404.", detail: "HTTP 404", failure: "http_404" }) : null))
       await urlField(page).fill(TYPO)
       await save(page).click()
       await until(async () => (await urlField(page).getAttribute("aria-invalid")) === "true", "the URL ringed")
       const error = page.locator(`[id="${await urlField(page).getAttribute("aria-describedby")}"]`)
-      assert.equal(await error.innerText(), "HTTP 404", "the daemon's safe detail under the URL")
+      assert.equal(await error.innerText(), "HTTP 404", "why it failed, under the URL")
       assert.equal(await urlField(page).inputValue(), TYPO, "the draft kept for correction")
       assert.equal(await toast(page, "").count(), 0, "no toast")
       await leaksNothing(page)

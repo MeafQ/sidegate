@@ -266,6 +266,7 @@ export const ru = {
   "refusal.unsupported": "Не поддерживается на этой консоли",
   "refusal.alreadyAddedAs": "Уже добавлен как {name}",
   "refusal.notInBundle": "Нет в наборе: {detail}",
+  "refusal.onLine": "{fault} в строке {line}",
 
   // Rulesets / lists
   "list.kind.manual": "Вручную",

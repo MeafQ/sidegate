@@ -30,7 +30,7 @@ import { counted, destinationHost, listed } from "@/lib/format"
 import { focusQuietly } from "@/lib/focus"
 import { rate } from "@/lib/health"
 import { t } from "@/lib/i18n"
-import { FAULT_WORDS, freeName, looksLikeDestination, nameTooLong, profileDefault, profileRules, refKey } from "@/lib/lists"
+import { freeName, looksLikeDestination, nameTooLong, profileDefault, profileRules, refKey } from "@/lib/lists"
 import { serversRead, stateRead, useMatch, useServerIndex, useSettled } from "@/lib/queries"
 import { MAX_NAME_LENGTH, MAX_RULES, type Exit, type LeafExit, type RouteInput, type RouteView, type RuleId, type ServerView, type SliceRef, type View } from "@/lib/schema"
 import { defaultRoute, exitSegment, exitWords, FROM_PROFILE, isGateway, mayBeServing, ownerOf, routeAt, routeLine, routeTroubles, routeUses, RULE_PARAM, ruleRoute, sameExit, toRuleInput, type ExitSegment, type Route, type RouteLine } from "@/lib/slots"
@@ -49,9 +49,6 @@ const nameTaken = (name: string, routes: readonly RouteView[], except?: RouteVie
 }
 
 const blankRule = (): DraftRule => ({ key: newId(), id: null, inline: [], refs: [], exit: null })
-
-/** What a refusal pinned to a rule says by the item it names: an entry of the rule's own by why it is none. */
-const pinWords = (refusal: Refusal) => (refusal.pinned?.fault ? FAULT_WORDS[refusal.pinned.fault] : refusalWords(refusal))
 
 /** What first focuses after a leave is called off: Save or Create, else the name's pencil or field. */
 const firstEnabled = (...at: (HTMLElement | null | undefined)[]) => at.find((el) => el != null && !el.matches(":disabled, [aria-disabled=true]")) ?? null
@@ -207,7 +204,7 @@ function RouteEditor({ view, servers, list, stored, form, out, saving, rename, o
   const pinOf = (i: number): Pin | null => {
     if (refusal === null || pinnedAt !== i) return null
     const { entryIndex, ref } = refusal.pinned ?? {}
-    return { ...(entryIndex !== undefined && { entryIndex }), ...(ref !== undefined && { ref: ref as Pin["ref"] & object }), words: pinWords(refusal) }
+    return { ...(entryIndex !== undefined && { entryIndex }), ...(ref !== undefined && { ref: ref as Pin["ref"] & object }), words: refusalWords(refusal) }
   }
   /* A refusal pinned to a rule opens its matches, where it names the item. */
   const [heard, setHeard] = useState(refusal)

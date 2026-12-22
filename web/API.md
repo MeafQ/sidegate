@@ -287,7 +287,7 @@ Every error from the daemon holds `kind`, `reason` and `message`, and these wher
 | `unavailable` | `503` | Unknown: the write may have landed |
 | `retryable` | `503` | Unknown: the write may have landed |
 
-The JSON `kind` is how the page tells the daemon from a proxy. The daemon's own refusal ends that write, and the page says its reason in the page's words, under the field it names or as a toast. Any other 4xx, with no such body, came from something in front of the daemon and that attempt never reached it: the write ends at once with its status, a `429` with Retry, unless an earlier attempt may have landed, when it ends with no answer and settles on a fresh read. A 5xx, a lost connection and a 2xx whose body doesn't parse may have landed, so the write is sent again under its key at the next step of the schedule.
+The JSON `kind` is how the page tells the daemon from a proxy. The daemon's own refusal ends that write, and the page says its reason in the page's words, with `line`, `fault` and `failure` for the cause, under the field it names or as a toast. Any other 4xx, with no such body, came from something in front of the daemon and that attempt never reached it: the write ends at once with its status, a `429` with Retry, unless an earlier attempt may have landed, when it ends with no answer and settles on a fresh read. A 5xx, a lost connection and a 2xx whose body doesn't parse may have landed, so the write is sent again under its key at the next step of the schedule.
 
 Never put a URL with a token, a credential, raw provider JSON, a private key, command output or an SQL error in `message`: the page shows it.
 

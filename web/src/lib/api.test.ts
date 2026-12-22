@@ -5,7 +5,8 @@ import type { ApiTransport, FeedEvents } from "./transport.ts"
 import type { Answer, Write } from "./write.ts"
 
 type Transport = {
-  api: { unifiClients: (signal: AbortSignal) => Promise<unknown> }
+  api: { unifiClients: (signal: AbortSignal) => Promise<unknown>; inspectList: (target: { url: string }) => Promise<unknown> }
+  errorWords: (error: unknown) => string
   attempt: (write: Write<unknown>, answer: z.ZodType<unknown>, heal: boolean, signal: AbortSignal) => Promise<Answer>
   session: () => Promise<void>
   read: <T>(schema: z.ZodType<T>, path: string) => Promise<T>
@@ -75,6 +76,12 @@ describe("one attempt of a write, parsed into an Answer", () => {
     ["the daemon's 412 names it in ETag alone", json(412, { kind: "staleRevision", reason: "stale", message: "Changed." }, { ETag: 'W/"7"', "Sidegate-Revision": "9" }), { kind: "conflict", revision: 9, stored: 7 }],
     ["the daemon's own 422 is its refusal, with its reason", json(422, { kind: "validation", reason: "serverGone", message: "No such server." }, { "Sidegate-Revision": "9" }), { kind: "refused", revision: 9, status: 422, code: "validation", reason: "serverGone", detail: null, message: "No such server." }],
     ["the daemon's 404 is its refusal", json(404, { kind: "validation", reason: "slotGone", message: "No such item." }, { "Sidegate-Revision": "9" }), { kind: "refused", revision: 9, status: 404, code: "validation", reason: "slotGone", detail: null, message: "No such item." }],
+    ["the daemon's refusal of a pasted entry has its line and why it is none", json(422, { kind: "validation", reason: "badRuleEntry", message: "Invalid entry on line 2.", detail: "Invalid entry on line 2", line: 2, fault: "invalid" }, { "Sidegate-Revision": "9" }),
+      { kind: "refused", revision: 9, status: 422, code: "validation", reason: "badRuleEntry", detail: "Invalid entry on line 2", message: "Invalid entry on line 2.", line: 2, fault: "invalid" }],
+    ["the daemon's refusal of a rule's entry pins it, with why it is none", json(422, { kind: "validation", reason: "badRuleEntry", message: "Private.", ruleIndex: 0, entryIndex: 1, entry: "10.0.0.0/8", fault: "private" }, { "Sidegate-Revision": "9" }),
+      { kind: "refused", revision: 9, status: 422, code: "validation", reason: "badRuleEntry", detail: null, message: "Private.", fault: "private", pinned: { ruleIndex: 0, entryIndex: 1, entry: "10.0.0.0/8" } }],
+    ["the daemon's refusal of a URL it couldn't read has the failure's code", json(422, { kind: "validation", reason: "fetchFailed", message: "HTTP 404.", detail: "HTTP 404", failure: "http_404" }, { "Sidegate-Revision": "9" }),
+      { kind: "refused", revision: 9, status: 422, code: "validation", reason: "fetchFailed", detail: "HTTP 404", message: "HTTP 404.", failure: "http_404" }],
     ["the daemon's csrf refusal is a token to heal", json(403, { kind: "csrf", reason: "tokenExpired", message: "The page's token expired." }, { "Sidegate-Revision": "9" }), { kind: "token", status: 403 }],
     ["UniFi's 403 is a token to heal", html(403), { kind: "token", status: 403 }],
     ["UniFi's 401 is a token to heal", json(401, { error: "unauthorized" }), { kind: "token", status: 401 }],
@@ -93,6 +100,11 @@ describe("one attempt of a write, parsed into an Answer", () => {
       assert.deepEqual(await once(), expected)
     })
   }
+})
+
+test("a preview's refusal says why by its codes", async () => {
+  answer = json(422, { kind: "validation", reason: "fetchFailed", message: "Request timed out.", detail: "Go's own words", failure: "timeout" })
+  await assert.rejects(transport.api.inspectList({ url: "https://lists.example/a" }), (error: { reason: string }) => error.reason === "fetchFailed" && transport.errorWords(error) === "Timeout")
 })
 
 describe("what one attempt sends", () => {

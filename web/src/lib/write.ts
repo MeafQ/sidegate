@@ -1,10 +1,10 @@
 /* The page's one write path, its pure part: what a write is, the machine of one control's write, when it settles, and
  * what its toast says. No React, no fetch, no timers: use-write.ts runs it. */
 import type { ZodType } from "zod"
-import type { EntryFault, SettingsView, UsageRef, View } from "./schema.ts"
+import type { SettingsView, UsageRef, View } from "./schema.ts"
 import { httpStatus } from "./format.ts"
 import { t } from "./i18n.ts"
-import { refusalWords, toastWhy } from "./troubles.ts"
+import { refusalWords, toastWhy, type Cause } from "./troubles.ts"
 
 /** A control's identity across mounts. Built only by `actions.*` in api.ts, so one control is never named two ways. */
 export type ControlKey = string & { readonly __control: unique symbol }
@@ -99,9 +99,8 @@ export type Answer =
   | { readonly kind: "yes"; readonly revision: number; readonly body: unknown }
   /** 412 from the daemon, with the revision of the item it found stored. */
   | { readonly kind: "conflict"; readonly revision: number; readonly stored: number }
-  /** The daemon's own 4xx: it looked at the key and stored nothing under it. `reason` names why for the page to word, `detail`
-   * is a refused pattern's cause, and `message` is the daemon's sentence for a reason the page doesn't know. */
-  | { readonly kind: "refused"; readonly revision: number; readonly status: number; readonly code: string; readonly reason: string; readonly detail: string | null; readonly message: string; readonly existing?: Existing | null; readonly pinned?: Pinned; readonly replacement?: Replacement }
+  /** The daemon's own 4xx: it looked at the key and stored nothing under it. */
+  | ({ readonly kind: "refused" } & Refused)
   /** A plain 4xx from in front of the daemon (413, 429): this attempt never reached it. `retry`: asking later may take. */
   | { readonly kind: "front"; readonly status: number; readonly retry: boolean }
   /** 401 or 403 from in front of the daemon, or the daemon's csrf refusal: this attempt stored nothing, and a session
@@ -140,24 +139,25 @@ export type Replacement = { readonly confirmation: string; readonly usedBy: read
  * slice it refers to that is refused. */
 export type Pinned = {
   readonly ruleIndex: number
-  readonly entryIndex?: number; readonly entry?: string; readonly fault?: EntryFault
+  readonly entryIndex?: number; readonly entry?: string
   readonly ref?: { readonly source: string; readonly slice: string }
 }
 
-/** A daemon refusal. `revision` is its `Sidegate-Revision`, the view revision it refused at: a view older than it may not show
- * what the refusal is about. */
-export type Refusal = {
-  readonly code: string; readonly reason: string; readonly detail: string | null; readonly message: string; readonly status: number; readonly revision: number
+/** The daemon's own refusal as its answer gives it. `revision` is its `Sidegate-Revision`, the view revision it refused at: a view
+ * older than it may not show what the refusal is about. */
+type Refused = Cause & {
+  readonly code: string; readonly status: number; readonly revision: number
   /** The source that reads the URL already, on `duplicateUrl`. */
   readonly existing?: Existing | null
   /** The rule, and its entry or ref, a route's refused save names. */
   readonly pinned?: Pinned
   /** The uses a subscription's new URL would reach, and its confirmation, on `replacementImpact`. */
   readonly replacement?: Replacement
-  /** The form field it is about, fixed by the press: the one field a source's Save changed, the field an add's reason names.
-   * Null: a control's press, or a reason about every field. */
-  readonly field: string | null
 }
+
+/** A daemon refusal of a press. `field` is the form field it is about, fixed by the press: the one field a source's Save changed, the
+ * field an add's reason names. Null: a control's press, or a reason about every field. */
+export type Refusal = Refused & { readonly field: string | null }
 
 /** A conflict, read from the data that reached its landmark. A single control names both values and rebuilds the
  * reader's write over what is stored now (Keep mine). A form names what is stored and is fixed by its own Save. A form whose
@@ -168,7 +168,7 @@ export type Disagreed<B> =
   | { readonly kind: "form"; readonly stored: string | null }
 
 /** The thing a refusal is about: its name, and the route of the page where it is fixed, when it has one. */
-export type Refused = { readonly what: string; readonly open: string | undefined }
+export type About = { readonly what: string; readonly open: string | undefined }
 
 /** What a press says about itself. `what` is the toast's first words ("EU", "Settings"). */
 export type PressHow<B, W extends string = string> = {
@@ -179,7 +179,7 @@ export type PressHow<B, W extends string = string> = {
   readonly conflict?: (data: ReadData) => Conflicted<B> | null | undefined
   /** What a daemon refusal is about when it isn't what the press names: an Exit refused as it is picked. Its name is the
    * toast's what, and its page, where it is fixed, the route of Open. Undefined: the refusal names `what`, with no button. */
-  readonly refused?: (refusal: Refusal) => Refused | undefined
+  readonly refused?: (refusal: Refusal) => About | undefined
   /** Where what a create made is, once it lands: opened at once, with `state`, while `here` says the reader is where they pressed,
    * and otherwise the "✓ what · Open" toast's. Absent: what lands is in sight, and nothing is said. */
   readonly opens?: (made: string | null) => { readonly route: string; readonly here: boolean; readonly state?: unknown }
@@ -413,7 +413,8 @@ function answered<B>(record: Pending<B>, phase: Out, event: Extract<Event<B>, { 
       /* A replay would have answered this key's own delete, so a 404 to a replace or a delete is another writer's. */
       const removable = record.write.precondition?.kind === "replace" || record.write.method === "DELETE"
       if (answer.status === 404 && removable && landmark !== null) return wait(record, landmark, { kind: "gone" }, reads, event.at)
-      const refusal: Refusal = { code: answer.code, reason: answer.reason, detail: answer.detail, message: answer.message, status: answer.status, revision: answer.revision, ...(answer.existing ? { existing: answer.existing } : {}), ...(answer.pinned ? { pinned: answer.pinned } : {}), ...(answer.replacement ? { replacement: answer.replacement } : {}), field: record.how.about?.(answer.reason) ?? null }
+      const { kind: _kind, ...refused } = answer
+      const refusal: Refusal = { ...refused, field: record.how.about?.(answer.reason) ?? null }
       /* The control draws its refusal over the view, which must reach the revision the daemon refused at to show what it names. */
       if (record.how.shows?.(refusal) && landmark !== null) {
         const told = said(record, { kind: "refused", refusal })

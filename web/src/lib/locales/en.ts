@@ -265,6 +265,7 @@ export const en = {
   "refusal.unsupported": "Not supported on this console",
   "refusal.alreadyAddedAs": "Already added as {name}",
   "refusal.notInBundle": "Not in the bundle: {detail}",
+  "refusal.onLine": "{fault} on line {line}",
 
   // Rulesets / lists
   "list.kind.manual": "Manual",
