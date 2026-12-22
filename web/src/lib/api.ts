@@ -391,8 +391,10 @@ function liveApi(): Api & {
         clearTimeout(overdue)
         overdue = setTimeout(fail, ms)
       }
+      let connectingAt = 0
       const connect = () => {
         stop()
+        connectingAt = Date.now()
         listen(READ_TIMEOUT_MS)
         source = transport().events(BASE + "api/events", {
           open: () => {
@@ -414,7 +416,7 @@ function liveApi(): Api & {
         })
       }
       /** Tries now a stream that is signed out, waiting out its backoff or still opening, which may hang on a connection long gone. */
-      const wake = () => {
+      const wake = (force = false) => {
         if (closed || up) return
         if (authLost) {
           void probeAuth().then((status) => {
@@ -429,6 +431,7 @@ function liveApi(): Api & {
           })
           return
         }
+        if (!force && source && Date.now() - connectingAt < 1000) return
         clearTimeout(retry)
         probe?.abort()
         connect()
@@ -441,8 +444,8 @@ function liveApi(): Api & {
           probe?.abort()
           stop()
         },
-        reconnect: () => (up ? opened(true) : wake()),
-        wake,
+        reconnect: () => (up ? opened(true) : wake(true)),
+        wake: () => wake(),
       }
     },
   }

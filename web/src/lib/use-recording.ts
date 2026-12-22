@@ -182,8 +182,13 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   /* Left to run out, the recording would keep every tab, this one reloaded among them, from recording for half a minute or more. */
   useEffect(() => {
     const leave = () => { if (held.current?.state === "recording" || held.current?.state === "stopped") api.endRecording(token) }
+    const back = (e: PageTransitionEvent) => { if (e.persisted) setCheckOnReturn(true) }
     window.addEventListener("pagehide", leave)
-    return () => window.removeEventListener("pagehide", leave)
+    window.addEventListener("pageshow", back)
+    return () => {
+      window.removeEventListener("pagehide", leave)
+      window.removeEventListener("pageshow", back)
+    }
   }, [token])
 
   const press = (kind: RecorderPress) => {

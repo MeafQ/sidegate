@@ -6,9 +6,17 @@ import (
 )
 
 // Holder is whom something shared counts against: a client on a bridge.
+// IPv6 clients are grouped by /64 so privacy-address rotation stays one client.
 type Holder struct {
 	Bridge string
 	Client netip.Addr
+}
+
+func normHolder(from Holder) Holder {
+	if from.Client.Is6() {
+		from.Client = netip.PrefixFrom(from.Client.Unmap(), 64).Masked().Addr()
+	}
+	return from
 }
 
 // shares counts what is held of something there is only so much of: by client and, under no client, by
@@ -20,10 +28,12 @@ type shares map[Holder]int
 // most and leaves the next on its bridge a ninth, and a bridge gets half at most, however many clients
 // flood from it.
 func (s shares) fits(free int, from Holder) bool {
+	from = normHolder(from)
 	return free-s[Holder{Bridge: from.Bridge}] > s[from]
 }
 
 func (s shares) add(from Holder, n int) {
+	from = normHolder(from)
 	for _, h := range [2]Holder{{Bridge: from.Bridge}, from} {
 		if s[h] += n; s[h] == 0 {
 			delete(s, h)

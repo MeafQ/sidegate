@@ -71,6 +71,22 @@ function afterRead(client: QueryClient, query: Query, refetch: boolean): Promise
   return next.asked
 }
 
+/** On the feed's first open, catches up every query that started before the stream attached, without retrying a failed read. */
+export async function resyncOpened(client: QueryClient): Promise<void> {
+  const seen = new Set<Query>()
+  for (const stale of Object.values(STALE_BY_KIND)) {
+    for (const query of client.getQueryCache().findAll({ predicate: (q) => stale.some((key) => partialMatchKey(q.queryKey, key)) })) {
+      seen.add(query)
+    }
+  }
+  await Promise.all([...seen].map((query) => {
+    if (query.state.fetchStatus !== "idle") {
+      return Promise.resolve(query.promise).then(() => invalidate(client, query, true), () => {})
+    }
+    return query.state.status === "success" ? invalidate(client, query, true) : Promise.resolve()
+  }))
+}
+
 /** Asks again for the reads a change of `kind` makes stale, or, with none, for every read after a gap in the feed.
  *
  * A read out as a change comes may predate it. It lands all the same and one more follows, however many changes came meanwhile:

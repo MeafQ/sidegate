@@ -3,7 +3,7 @@ import { hashKey, queryOptions, useQuery, useQueryClient } from "@tanstack/react
 import { z } from "zod"
 import { ApiError, api, read, type AnalyticsQuery, type LineageId, type ServerView, type SourceQuery } from "@/lib/api"
 import { setDaemonClock } from "@/lib/clock"
-import { keys, refreshChanged } from "@/lib/keys"
+import { keys, refreshChanged, resyncOpened } from "@/lib/keys"
 import { AnalyticsReport, CatalogView, ListText, ListUrl, RefreshEvent, ReplacedEvent, ResourcesView, ServerPage, Session, SettingsView, SourceReport, SourceText, SwitchEvent, UpdateView, View, type ListId, type MatchInput, type Members, type SourceId } from "@/lib/schema"
 
 /** Whether what the page shows is the daemon's now: connected, disconnected since the feed first failed, or signed out once a
@@ -90,8 +90,8 @@ export function useLiveUpdates(): LiveUpdates {
       opened: (again) => {
         live.up = true
         step({ kind: "back" })
-        /* The page's first read of the state goes out beside the stream, so a change between the two would be in neither. */
-        void refreshChanged(qc, again ? undefined : "state")
+        /* The page's first reads go out beside the stream, so a change between the two would be in neither. */
+        void (again ? refreshChanged(qc) : resyncOpened(qc))
       },
     })
     feed.current = events

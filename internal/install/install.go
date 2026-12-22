@@ -980,6 +980,8 @@ func planInstall(ctx context.Context, request LifecycleRequest, state installati
 		plan.steps = append(plan.steps, selects)
 		put := lifecycleStep{"remove current again: nothing was current", func(context.Context) error { return durable.RemoveIfPresent(current) }}
 		plan.back = "Nothing is current again"
+		_, guardStatErr := os.Stat(filepath.Join(request.unitDir, wanGuardUnitName))
+		priorHadGuard := guardStatErr == nil
 		if err == nil {
 			plan.Prior = filepath.Base(was)
 			put = lifecycleStep{fmt.Sprintf("make current name %s again", was), func(context.Context) error { return symlinkAtomic(was, current) }}
@@ -994,6 +996,13 @@ func planInstall(ctx context.Context, request LifecycleRequest, state installati
 		}
 		if plan.Prior == "" {
 			plan.rollback = append(plan.rollback, request.removeHook(), request.clearRuntime())
+		} else if installed == "" && !priorHadGuard {
+			plan.rollback = append(plan.rollback, lifecycleStep{fmt.Sprintf("lift the WAN guard, which %s doesn't know", plan.Prior), func(ctx context.Context) error {
+				record.liftGuard(ctx, request)
+				_ = durable.RemoveIfPresent(filepath.Join(request.unitDir, wanGuardUnitName))
+				_, _ = daemon.RunTool(ctx, "systemctl", "daemon-reload")
+				return nil
+			}})
 		}
 		if journaled {
 			plan.tidy = &lifecycleStep{"forget the record", func(context.Context) error { return dropJournal(dataDir) }}

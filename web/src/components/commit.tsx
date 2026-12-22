@@ -70,10 +70,10 @@ export function useTried(missing: boolean): [tried: boolean, mark: () => void] {
  * what is. With no `onDiscard` there is nothing to put back; with no `onSave` the row holds Discard alone, as a guard bar's while its
  * Save isn't offered. `closes` is a dialog's: Discard is the dialog's own close, so it asks as × does, and needs no `onDiscard`, and
  * Save is its form's submit. A `label` makes the row a group a screen reader names. */
-export function DraftActions({ busy, spinning = busy, slow = false, canSave, onSave, onDiscard, saveLabel = t("commit.save"), discardLabel = t("commit.discard"), closes = false, size, label, control, saveRef, className }: {
+export function DraftActions({ busy, spinning = busy, slow = false, canSave, onSave, onDiscard, saveLabel = t("commit.save"), discardLabel = t("commit.discard"), closes = false, submit = closes, size, label, control, saveRef, className }: {
   busy: boolean; spinning?: boolean; slow?: boolean; canSave: boolean
   onSave?: () => void; onDiscard?: () => void
-  saveLabel?: string; discardLabel?: string; closes?: boolean
+  saveLabel?: string; discardLabel?: string; closes?: boolean; submit?: boolean
   size?: "sm" | "default"; label?: string
   /** Save's `data-control`, the write it sends. */
   control?: string
@@ -89,7 +89,7 @@ export function DraftActions({ busy, spinning = busy, slow = false, canSave, onS
       <StillSaving slow={slow} />
       {discard && (closes ? <DialogClose asChild>{discard}</DialogClose> : discard)}
       {onSave && (
-        <BusyButton ref={save} type={closes ? "submit" : "button"} size={size} busy={busy} spinning={spinning} disabled={!canSave} data-control={control} onClick={() => { pressed(); onSave() }}>{saveLabel}</BusyButton>
+        <BusyButton ref={save} type={submit ? "submit" : "button"} size={size} busy={busy} spinning={spinning} disabled={!canSave} data-control={control} onClick={() => { pressed(); onSave() }}>{saveLabel}</BusyButton>
       )}
     </span>
   )
