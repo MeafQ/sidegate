@@ -361,12 +361,13 @@ export function AppShell({ notice }: { notice?: ReactNode } = {}) {
   /* The address the sheet opened over, so its close knows whether it led to another page. */
   const openedOver = useRef<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  /* A new page starts at its top, or at the part its address names. A route's rule it names (`?rule=`) the route's page scrolls to
-   * and focuses itself, as it draws, so the shell leaves both alone. */
+  /* A new page starts at its top, or at the part its address names, before the page's own effects: one that draws at once scrolls to
+   * the row its address opens. A route's rule it names (`?rule=`) the route's page scrolls to and focuses itself, as it draws, so the
+   * shell leaves both alone. */
   const linked = new URLSearchParams(search).has(RULE_PARAM)
   const linkedNow = useRef(linked)
-  useEffect(() => { linkedNow.current = linked })
-  useEffect(() => {
+  useLayoutEffect(() => { linkedNow.current = linked })
+  useLayoutEffect(() => {
     if (linkedNow.current) return
     const part = hash ? document.getElementById(hash.slice(1)) : null
     if (part) part.scrollIntoView({ block: "start" })
