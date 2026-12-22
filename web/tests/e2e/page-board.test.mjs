@@ -707,7 +707,7 @@ describe("the board", () => {
       const create = createSlot(page)
       const cancel = newSlot(page).getByRole("button", { name: "Cancel", exact: true })
       const shape = (b) => b.evaluate((el) => ({ width: el.getBoundingClientRect().width, text: el.textContent, svgs: el.querySelectorAll("svg").length, busy: el.getAttribute("aria-busy"), disabled: el.disabled, opacity: getComputedStyle(el).opacity }))
-      await newSlot(page).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+      await newSlot(page).evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
       const idle = await shape(create)
       await create.focus()
       await page.keyboard.press("Enter")
@@ -2003,7 +2003,7 @@ describe("Dashboard", () => {
           await menu.waitFor()
           const rows = await menu.evaluate(async (el) => {
             await document.fonts.ready
-            await Promise.all(el.getAnimations().map((a) => a.finished))
+            await Promise.allSettled(el.getAnimations().map((a) => a.finished))
             return [...el.querySelectorAll("[role=menuitem], [role=separator]")].map((row) => {
               if (!row.dataset.add) return null
               const [hint, status] = row.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id))
@@ -2404,7 +2404,7 @@ const contrastOf = (locator) => locator.evaluate((el) => {
 
 /** A colour as drawn once its transitions have ended. */
 const settled = (locator, property) => locator.evaluate(async (el, p) => {
-  await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+  await Promise.allSettled(el.getAnimations().map((a) => a.finished))
   return getComputedStyle(el)[p]
 }, property)
 

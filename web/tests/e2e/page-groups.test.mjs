@@ -238,7 +238,7 @@ describe("a group's page", () => {
     ]) })
     const { page, close } = await open("groups/all-set")
     /* The popover's opening zoom ends first, so every tab is measured at one scale. */
-    const opened = (tabs) => tabs.evaluate((el) => Promise.all(el.closest("[data-slot=popover-content]").getAnimations({ subtree: true }).map((a) => a.finished)))
+    const opened = (tabs) => tabs.evaluate((el) => Promise.allSettled(el.closest("[data-slot=popover-content]").getAnimations({ subtree: true }).map((a) => a.finished)))
     const widths = async (group) => {
       await page.goto(daemon.url + `groups/${group}`)
       await rowOf(page, "Frankfurt").waitFor()

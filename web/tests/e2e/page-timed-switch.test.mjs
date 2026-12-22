@@ -331,7 +331,7 @@ describe("the Exit a timed switch returns to, in a delete", () => {
       })
       /* Measured once the dialog's own opening has ended. */
       await keep.waitFor()
-      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))))
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)))
       const idle = await fit()
       assert.deepEqual(idle, { width: idle.width, inside: true, cut: true, ellipsis: "ellipsis" }, "cut with an ellipsis, inside the dialog")
       let release

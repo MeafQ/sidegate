@@ -994,7 +994,7 @@ describe("a listener on several networks", () => {
       daemon.failListener("nas", { br30: "interface_down" })
       const { page, close } = await openPage("", { width, height: 780, theme, locale, touch: true })
       const fits = async (what) => {
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
         assert.deepEqual(await page.evaluate(() => {
           const doc = document.documentElement
           const roots = [...document.querySelectorAll("[data-ingress], [role=dialog]")]
@@ -1173,7 +1173,7 @@ describe("a listener's protocol at a glance", () => {
         await tile.locator("[data-slot=listener-settings]").tap()
         const dialog = page.getByRole("dialog")
         await dialog.waitFor()
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
         assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), "the dialog needs no horizontal scroll")
         assert.ok(await dialog.locator("[data-slot=networks-value]").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), "the chosen network and its subnet fit")
         const title = await dialog.getByRole("heading").evaluate((el) => {
@@ -1267,7 +1267,7 @@ describe("a listener's protocol at a glance", () => {
           await card(page, id).locator("[data-slot=listener-settings]").click()
           const dialog = page.getByRole("dialog")
           await dialog.waitFor()
-          await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
+          await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
           return dialog
         }
         const proxy = await opened("socks")
@@ -1337,7 +1337,7 @@ for (const touch of [false, true]) {
         await chooseConnection(page, kind)
         const dialog = page.getByRole("dialog")
         await dialog.waitFor()
-        await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+        await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
         const exit = dialog.getByRole("combobox", { name: /^Exit/ })
         await exit.waitFor()
         if (kind !== "UniFi OS") {

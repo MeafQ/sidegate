@@ -131,7 +131,7 @@ describe("Network routing", () => {
         const networks = networksOf(dialog)
         const press = (x, y) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
         const closed = () => page.locator("[data-slot=popover-content]").waitFor({ state: "detached" })
-        const settled = (locator) => locator.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+        const settled = (locator) => locator.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
         await settled(dialog)
         // The modal picker blocks its neighbours, so aim at their positions in the form.
         const text = await label.boundingBox()
@@ -1145,7 +1145,7 @@ describe("Network routing", () => {
       const { page, close } = await open("", { width, height: 780, theme, locale, touch: true })
       await page.route("https://*.check.sidegate.internal/**", (r) => r.abort())
       const fits = async (what) => {
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))))
+        await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)))
         assert.deepEqual(await page.evaluate(() => {
           const doc = document.documentElement
           return [...document.querySelectorAll("[data-ingress=smartDns], [role=dialog], [data-slot=dns-result], [data-slot=popover-content]")]

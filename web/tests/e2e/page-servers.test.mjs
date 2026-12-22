@@ -437,7 +437,7 @@ describe("the Servers table", () => {
       await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
       const card = page.getByRole("dialog")
       await card.locator("svg.recharts-surface").waitFor()
-      await card.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      await card.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       assert.equal(await readoutOf(card), "7d p50 p95 Failovers 0", "at rest: the window, the ping keys, and the week's failovers on one line")
       const window = card.locator("[data-slot=chart-window]")
       assert.equal(await toneOf(window), "muted", "the window is muted, as a source's week has it")
@@ -489,7 +489,7 @@ describe("the Servers table", () => {
           await page.getByRole("button", { name: "Frankfurt", exact: true }).click()
           const scope = page.getByRole("dialog")
           await scope.locator("svg.recharts-surface").waitFor()
-          await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+          await scope.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
           const label = `details at ${width} px`
           assert.equal(await readoutOf(scope), "7d p50 p95 Failovers 2", `${label}: at rest`)
           const rest = await readoutBoxes(scope)
@@ -518,7 +518,7 @@ describe("the Servers table", () => {
       await page.getByRole("button", { name: "Frankfurt", exact: true }).tap()
       const scope = page.getByRole("dialog")
       await scope.locator("svg.recharts-surface").waitFor()
-      await scope.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      await scope.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const window = scope.locator("[data-slot=chart-window]")
       const box = await scope.locator("[data-slot=chart]").boundingBox()
       const placeX = (back) => box.x + 56 + ((27 - back + 0.5) * (box.width - 60)) / 28
@@ -827,7 +827,7 @@ describe("the Servers table", () => {
       const words = await dialog.innerText()
       assert.doesNotMatch(words, /Score|× 1\.04|Failures/, "no score: Ping and Stability are its parts; and no Failures count")
       /* The dialog's opening zoom ends first, so every box is measured at one scale. */
-      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      await dialog.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const rows = await rowsOf(dialog)
       assert.deepEqual(rows.map((r) => r.words.split(" ")[0]), ["Country", "Protocol", "Ping", "Stability", "Used"])
       const names = Math.max(...rows.map((r) => r.name))
@@ -1172,7 +1172,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       const dialog = page.getByRole("dialog")
       for (const tab of ["Status", "Country", "Name", "Source", "Protocol"]) {
         await dialog.getByRole("radio", { name: tab, exact: true }).click()
-        await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+        await dialog.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
         assert.equal(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth), true, `${tab}: no sideways scroll`)
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360, `${tab}: the page neither`)
       }
@@ -1192,7 +1192,7 @@ describe("the Servers table's rest cues, tap areas and keys", () => {
       const saveAs = page.getByRole("button", { name: "Save as group", exact: true })
       await until(async () => saveAs.isDisabled(), "Save as group takes no press")
       const drawn = await saveAs.evaluate(async (el) => {
-        await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+        await Promise.allSettled(el.getAnimations().map((a) => a.finished))
         const c = getComputedStyle(el)
         const box = el.getBoundingClientRect()
         const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
@@ -1758,7 +1758,7 @@ describe("a pasted source's servers one at a time", () => {
       await rowOf(page, "Frankfurt").getByRole("button", { name: "Frankfurt", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Frankfurt" })
       await dialog.locator("svg.recharts-surface").waitFor()
-      await dialog.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      await dialog.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       const headerText = await dialog.locator("[data-slot=dialog-header]").innerText()
       assert.doesNotMatch(headerText, /\b(Online|Unchecked)\b/, `header omits redundant Online/Unchecked text: ${headerText}`)
       assert.equal(await dialog.locator("[data-slot=dialog-header] [role=img]").count(), 1, "title dot carries accessible status label")

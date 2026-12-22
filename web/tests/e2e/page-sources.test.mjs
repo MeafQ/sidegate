@@ -13,7 +13,7 @@ servePage()
 /** A Refresh group as laid out once its dialog has opened all the way: each choice's words and box, and the group's and its field's
  * widths. */
 const refreshLayout = (group) => group.evaluate(async (el) => {
-  await Promise.all(el.closest("[role=dialog]").getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})))
+  await Promise.allSettled(el.closest("[role=dialog]").getAnimations({ subtree: true }).map((a) => a.finished))
   const items = [...el.querySelectorAll("[role=radio]")].map((b) => ({ words: b.innerText.trim(), ...b.getBoundingClientRect().toJSON() }))
   return { items, group: el.getBoundingClientRect().width, field: el.closest("[data-slot=field]").getBoundingClientRect().width, span: items.at(-1).right - items[0].left }
 })
@@ -1859,7 +1859,7 @@ describe("adding a source", () => {
       const dialog = addDialogOf(page)
       await dialog.getByLabel("Source", { exact: true }).fill("vless://a@nl.example.net:443#NL")
       const name = dialog.getByLabel("Name", { exact: true })
-      await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+      await dialog.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
       const position = await name.boundingBox()
       await name.fill("acme")
       assert.equal(await name.getAttribute("aria-invalid"), "true")

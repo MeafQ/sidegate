@@ -789,7 +789,7 @@ describe("a source's heading", () => {
     seedTroubled()
     const { page, close } = await open("sources/soon", { width: 1280 })
     const read = async () => {
-      await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))))
+      await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)))
       const rows = await rowsOf(page.locator("body"))
       const names = Math.max(...rows.map((r) => r.name))
       return { words: rows.map((r) => r.words), gaps: [...new Set(rows.map((r) => Math.round(r.value - names)))] }

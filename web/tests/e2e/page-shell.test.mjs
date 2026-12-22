@@ -1140,7 +1140,7 @@ describe("Events", () => {
     try {
       const menu = await eventTypes(page)
       const list = menu.locator("[cmdk-list]")
-      await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+      await menu.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
       const box = await menu.boundingBox()
       assert.ok(box.x >= 16 && box.x + box.width <= 344 && box.y >= 15 && box.y + box.height <= 285, JSON.stringify(box))
       await menu.locator("[cmdk-input]").press("End")
@@ -1407,7 +1407,7 @@ describe("the list's page and the pointer", () => {
         const [here, other] = [nav(page).getByRole("link", { name: "Dashboard" }), nav(page).getByRole("link", { name: "Events" })]
         await here.waitFor()
         const fill = (el) => el.evaluate(async (e) => {
-          await Promise.all(e.getAnimations().map((a) => a.finished.catch(() => {})))
+          await Promise.allSettled(e.getAnimations().map((a) => a.finished))
           return getComputedStyle(e).backgroundColor
         })
         const [open_, rest] = [await fill(here), await fill(other)]
@@ -1429,7 +1429,7 @@ describe("the list's page and the pointer", () => {
 describe("the Ink-Stays Rule on the write path's controls", () => {
   /** A text's or a mark's colour as drawn once its transitions have ended. */
   const inkOf = (locator) => locator.evaluate(async (el) => {
-    await Promise.all(el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {})))
+    await Promise.allSettled(el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished))
     return getComputedStyle(el).color
   })
   /** The ink of each of `marks` at rest, focused, hovered and, last, pressed, the pointer left down on the control. */
@@ -1599,7 +1599,7 @@ describe("Delete's dialog and the focus", () => {
       for (const width of [1280, 360]) {
         await page.setViewportSize({ width, height: 800 })
         const order = await dialog.evaluate(async (el, wide) => {
-          await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+          await Promise.allSettled(el.getAnimations().map((a) => a.finished))
           const [c, d] = [...el.querySelectorAll("[data-slot=alert-dialog-footer] > button")].map((b) => b.getBoundingClientRect())
           return wide ? c.right <= d.left : c.bottom <= d.top
         }, width >= 640)
@@ -1758,7 +1758,7 @@ describe("Delete's dialog and the focus", () => {
 
 describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list's hover, a delete's rows and Events' Clear", () => {
   const settle = (locator) => locator.evaluate(async (el) => {
-    await Promise.all(el.closest("[role=dialog], [role=alertdialog]")?.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})) ?? [])
+    await Promise.allSettled(el.closest("[role=dialog], [role=alertdialog]")?.getAnimations({ subtree: true }).map((a) => a.finished) ?? [])
     const r = el.getBoundingClientRect()
     return { width: r.width, height: r.height, fits: el.scrollWidth <= el.clientWidth }
   })
@@ -1813,7 +1813,7 @@ describe("round 5: a dialog's Cancel, light's layers, menus on a phone, the list
         const other = nav(page).getByRole("link", { name: "Events" })
         await other.hover()
         const [hovered, want] = await other.evaluate(async (el) => {
-          await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+          await Promise.allSettled(el.getAnimations().map((a) => a.finished))
           const probe = document.body.appendChild(document.createElement("i"))
           probe.style.backgroundColor = "color-mix(in oklab, var(--sidebar-accent) 35%, transparent)"
           const want = getComputedStyle(probe).backgroundColor

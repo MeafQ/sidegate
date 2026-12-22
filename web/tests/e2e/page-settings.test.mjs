@@ -16,7 +16,7 @@ describe("Settings", () => {
   /** A control's ground as drawn over the page, once its transitions end: its colour, how saturated and light it is, and its words'
    * contrast on it and their weight. */
   const drawn = (locator) => locator.evaluate(async (el) => {
-    await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+    await Promise.allSettled(el.getAnimations().map((a) => a.finished))
     const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
     const read = (colour) => { paint.fillStyle = colour; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3) }
     const grounds = []
@@ -289,7 +289,7 @@ describe("Settings", () => {
         assert.ok(choices.every((c) => c.height === save.height && c.top === save.top), "as tall as Save, on its line")
         await page.mouse.move(0, 0)
         const ground = await retention(page, "7d").evaluate(async (el) => {
-          await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})))
+          await Promise.allSettled(el.getAnimations().map((a) => a.finished))
           const probe = document.createElement("span")
           probe.style.backgroundColor = "var(--foreground)"
           document.body.append(probe)

@@ -970,7 +970,7 @@ test("On a phone the picker opens over the page under a finger and one tap isola
 
     await page.setViewportSize({ width: 320, height: 568 })
     await button(page, "Edit Client filter, MacBook Pro").tap()
-    await opened(page).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+    await opened(page).evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
     const box = await opened(page).boundingBox()
     assert.ok(box && box.x >= 0 && box.x + box.width <= 320, "the popover fits the screen")
     for (const value of ["client:192.168.1.31", "client:192.168.1.14"]) {
@@ -1491,7 +1491,7 @@ test("A close with no answer or a refusal says so in the ask and is never sent a
     await line(page).getByText("Press Record to capture new connections.").waitFor()
     await page.route("**/api/slots/eu/close-flows", (route) => route.abort())
     await openAsk(page)
-    await ask(page).evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
+    await ask(page).evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)))
     const top = async () => (await ask(page).boundingBox()).y
     const start = await top()
     await confirm(page).click()

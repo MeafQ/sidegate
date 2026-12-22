@@ -128,7 +128,7 @@ describe("a search field", () => {
       const menu = opened(page)
       await menu.locator("[cmdk-input]").fill("Block")
       /* Measured where the menu's opening zoom ends. */
-      await menu.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+      await menu.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)))
       assert.equal(await heightOf(menu.locator("[data-slot=input-group]")), 32, "the search 32px tall")
       const area = await hitArea(menu.getByRole("button", { name: "Clear search" }), "[data-slot=popover-content]")
       assert.ok(area.width >= 44 && area.height >= 44, `the × reaches 44px: ${area.width}×${area.height}`)
