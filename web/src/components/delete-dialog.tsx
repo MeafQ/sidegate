@@ -181,8 +181,8 @@ function Moved({ moved }: { moved: readonly { key: string; name: string; to: str
 }
 
 /** A blocker's row: its words, and its control under them on a phone and at its end on a wider screen. */
-const ROW = "flex flex-col gap-1.5 py-1.5 sm:flex-row sm:items-center sm:gap-2"
-const CONTROL = "flex w-full items-center gap-2 sm:w-auto sm:shrink-0"
+const ROW = "flex flex-col gap-1.5 py-1.5 min-[30rem]:flex-row min-[30rem]:items-center min-[30rem]:gap-2"
+const CONTROL = "flex w-full items-center gap-2 min-[30rem]:w-auto min-[30rem]:shrink-0"
 
 /** A row the reader fixed while others are still to fix, where it stood: its moved line, over the room its control took, so no row
  * under it moves. Keep and Remove rule are 24px, an Exit's menu 28px. */
@@ -190,7 +190,7 @@ function MovedRow({ name, to, low }: { name: string; to: string | null; low: boo
   return (
     <li data-slot="repointed" className={ROW}>
       <span className="flex min-w-0 flex-1 items-center"><MovedLine name={name} to={to} /></span>
-      <span aria-hidden className={cn(CONTROL, "invisible")}><span className={cn("w-full sm:w-44", low ? "h-6 pointer-coarse:h-7" : "h-7 pointer-coarse:h-8")} /><span className="size-3.5 shrink-0" /></span>
+      <span aria-hidden className={cn(CONTROL, "invisible")}><span className={cn("w-full min-[30rem]:w-44", low ? "h-6 pointer-coarse:h-7" : "h-7 pointer-coarse:h-8")} /><span className="size-3.5 shrink-0" /></span>
     </li>
   )
 }
@@ -254,7 +254,7 @@ function SlotRow({ slot, write, exclude, dot, doomed, view, servers, list, onPre
       <span className={CONTROL}>
         <ExitMenu value={needsPick ? null : current} placeholder={t("delete.selectNewExit")} allowRoute routes={view.routes} lists={view.lists} slots={view.slots} exclude={exclude}
           onChange={(exit) => { onPress(); write.pick(exit) }} busy={write.pending} groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-          label={t("delete.exitOf", { name: slot.name })} className="w-full sm:w-44" />
+          label={t("delete.exitOf", { name: slot.name })} className="w-full min-[30rem]:w-44" />
         <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={t("delete.repointing", { name: slot.name })} className="text-muted-foreground size-3.5" />}</span>
       </span>
     </li>
@@ -285,7 +285,7 @@ function RevertRow({ slot, write, dot, view, servers, onPress }: { slot: SlotVie
         <span className="min-w-0 [overflow-wrap:anywhere]"><span>{slot.name}</span>{left && <Quiet> · {t("delete.revertsIn", { left: left.shown })}</Quiet>}</span>
       </span>
       <span className={CONTROL}>
-        <BusyButton size="sm" variant="outline" className="min-w-0 max-sm:w-full" aria-label={t("delete.keepCurrentOn", { exit: current, name: slot.name })} busy={write.pending} spinning={here} onClick={() => { onPress(); write.keep() }}>
+        <BusyButton size="sm" variant="outline" className="min-w-0 max-[30rem]:w-full" aria-label={t("delete.keepCurrentOn", { exit: current, name: slot.name })} busy={write.pending} spinning={here} onClick={() => { onPress(); write.keep() }}>
           <span className="block truncate">{t("delete.keepCurrent", { exit: current })}</span>
         </BusyButton>
       </span>
@@ -320,14 +320,14 @@ function RouteBlocker({ route, rule, doomed, view, servers, list, onPress }: {
       </span>
       <span className={CONTROL}>
         {unref !== null && rule ? (
-          <BusyButton size="sm" variant="outline" className="max-sm:w-full" aria-label={takes ? t("delete.removeRuleOf", { n: at + 1, route: route.name }) : t("delete.removeFromRuleOf", { n: at + 1, route: route.name })} busy={write.pending} spinning={here}
+          <BusyButton size="sm" variant="outline" className="max-[30rem]:w-full" aria-label={takes ? t("delete.removeRuleOf", { n: at + 1, route: route.name }) : t("delete.removeFromRuleOf", { n: at + 1, route: route.name })} busy={write.pending} spinning={here}
             onClick={() => { setActing(true); onPress(); write.unref(rule.id, unref) }}>{takes ? t("delete.removeRule") : t("delete.removeFromRule")}</BusyButton>
         ) : (
           <>
             <ExitMenu value={needsPick ? null : current} placeholder={t("delete.selectNewExit")} exclude={exclude}
               onChange={(exit) => { setActing(true); onPress(); if (rule) write.pickRule(rule.id, exit); else write.pickDefault(exit) }} busy={write.pending}
               groups={view.groups} servers={servers} sources={view.sources} builtIns={view.builtIns} list={list}
-              label={t("delete.exitOf", { name: named })} className="w-full sm:w-44" />
+              label={t("delete.exitOf", { name: named })} className="w-full min-[30rem]:w-44" />
             <span data-slot="repoint-place" className="flex size-3.5 shrink-0">{here && <Spinner aria-label={t("delete.repointing", { name: named })} className="text-muted-foreground size-3.5" />}</span>
           </>
         )}
@@ -342,7 +342,7 @@ function BlockerWaiting() {
     <li className={ROW}>
       <span className="flex min-h-5 min-w-0 flex-1 items-center gap-2"><RatingMark rating="none" /><Skeleton className="h-2 w-16 rounded-full" /></span>
       <span aria-hidden className={CONTROL}>
-        <span className={cn(buttonVariants({ variant: "outline" }), "pointer-events-none w-full min-w-0 justify-between font-normal sm:w-40")}>
+        <span className={cn(buttonVariants({ variant: "outline" }), "pointer-events-none w-full min-w-0 justify-between font-normal min-[30rem]:w-40")}>
           <Skeleton className="h-2 w-24 rounded-full" />
           <ChevronsUpDownIcon className="text-muted-foreground" />
         </span>

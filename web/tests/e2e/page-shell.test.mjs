@@ -4,7 +4,7 @@ import { describe, test } from "node:test"
 import { seedDemo } from "./demo-seed.mjs"
 import { groupView, library, manualList, routeOf, rule as routeRule, source } from "./fake-daemon.mjs"
 import {
-  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, nav, open, opened, openFilter, openHolding, readoutOf,
+  servePage, addMenu, draftGroup, reconnectOf, unreachable, unreachableSince, BASE, board, browser, card, daemon, headingOf, highlightOf, linesOf, nav, open, opened, openFilter, openHolding, readoutOf,
   refreshButton, requests, retryAtRest, rowOf, rule, saveBar, seedTroubled, shownWords, tile, toast, toneOf, until, weekButton,
 } from "./page-harness.mjs"
 
@@ -1752,6 +1752,22 @@ describe("Delete's dialog and the focus", () => {
       assert.equal((await moved.innerText()).replace(/\s+/g, " ").trim(), "EU Direct", "the slot and where it goes now")
       assert.equal(await moved.getByRole("img", { name: "to" }).count(), 1)
       await dialog.getByRole("button", { name: "Close" }).waitFor()
+    } finally {
+      await close()
+    }
+  })
+
+  test("17. a delete's rows put each Exit beside its name, and on a phone under it", async () => {
+    const { page, close } = await open("sources/aurora")
+    try {
+      await page.getByRole("button", { name: "Delete Aurora" }).click()
+      const usedBy = page.getByRole("alertdialog").getByRole("region", { name: "Used by" })
+      const parts = { EU: usedBy.getByText("EU", { exact: true }), Exit: usedBy.getByRole("combobox", { name: "Exit of EU" }) }
+      await parts.Exit.waitFor()
+      for (const [width, lines] of [[480, ["EU · Exit"]], [390, ["EU", "Exit"]]]) {
+        await page.setViewportSize({ width, height: 900 })
+        assert.deepEqual(await linesOf(parts), lines, `${width} px`)
+      }
     } finally {
       await close()
     }
