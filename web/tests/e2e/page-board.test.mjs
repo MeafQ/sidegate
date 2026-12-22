@@ -1028,7 +1028,7 @@ describe("the board", () => {
       await draftGroup(page)
       await boxOf(page, "Paris").click()
       await saveBar(page).getByRole("button", { name: "Create", exact: true }).click()
-      await toast(page, "sources gone").waitFor()
+      await toast(page, "sources removed").waitFor()
       assert.equal(new URL(page.url()).pathname, BASE + "groups/new", "the draft stays")
       assert.ok(await tickedOf(page, "Paris"), "its tick with it")
       assert.equal(await nav(page).getByRole("link", { name: /New group/ }).count(), 0)
@@ -1808,7 +1808,7 @@ describe("the board", () => {
       await pickExit(page, "server:l-fra")
       await lineIs(box, "(Switching…)")
       release()
-      await toast(page, "server gone").waitFor()
+      await toast(page, "server removed").waitFor()
       await until(async () => (await lineOf(box)) === before, `the line back to ${before}`)
       assert.equal(daemon.slot("eu").exit.kind, "group")
     } finally {

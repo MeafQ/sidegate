@@ -603,7 +603,7 @@ describe("the table of orderings", () => {
     assert.equal(isPending(w.writes.shown(boxAction(PAR).control).phase), false)
     assert.equal(isPending(w.writes.shown(boxAction(AMS).control).phase), true)
     await w.land(0)
-    assert.deepEqual(w.toasts(), ["Paris · server gone", "Amsterdam · server gone"])
+    assert.deepEqual(w.toasts(), ["Paris · server removed", "Amsterdam · server removed"])
     assert.equal(isPending(w.writes.shown(boxAction(AMS).control).phase), false)
   })
 
@@ -626,7 +626,7 @@ describe("the table of orderings", () => {
     w.press(box, { ticked: true })
     await w.land(0)
     assert.equal(isPending(w.writes.shown(box.control).phase), false)
-    assert.deepEqual(w.toasts(), ["EU · server gone"])
+    assert.deepEqual(w.toasts(), ["EU · server removed"])
     assert.equal(w.said[0].toast.stays, false, "with no button it leaves by itself")
   })
 

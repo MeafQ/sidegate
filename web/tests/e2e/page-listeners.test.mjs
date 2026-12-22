@@ -484,7 +484,7 @@ describe("LAN listeners", () => {
         json: { kind: "validation", reason: "serverGone", message: "That server is gone." } }))
       await dialog.getByRole("button", { name: "Create", exact: true }).click()
       const exit = dialog.locator("[data-slot=field]").filter({ has: page.getByText("Exit", { exact: true }) })
-      assert.equal(await exit.locator("[data-slot=field-error]").innerText(), "Server gone")
+      assert.equal(await exit.locator("[data-slot=field-error]").innerText(), "Server removed")
       assert.equal(await page.locator("[data-sonner-toast]").count(), 0)
     } finally {
       await close()

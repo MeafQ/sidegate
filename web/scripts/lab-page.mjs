@@ -377,7 +377,7 @@ const scenarios = {
     const back = await origin()
     check(!back.paused && back.refreshEverySeconds === was.refreshEverySeconds, `back on ${interval / 3600}h the daemon holds it as before: paused ${back.paused}, ${back.refreshEverySeconds} s`)
 
-    const COUNTRY = { rule: "From a rule", tagFlag: "From the tag's flag", configFlag: "From the config's flag", unknown: "Unknown" }
+    const COUNTRY = { rule: "From a rule", tagFlag: "From the tag’s flag", configFlag: "From the config’s flag", unknown: "Unknown" }
     const region = new Intl.DisplayNames(["en"], { type: "region" })
     for (const source of new Set(servers.map((x) => x.country.source))) {
       const server = servers.find((x) => x.country.source === source)

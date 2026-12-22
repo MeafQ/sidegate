@@ -117,7 +117,7 @@ test("a failed read is worded in the language the page has as it shows", async (
     [html(401), "Signed out of UniFi. Sign in again.", "Вы вышли из UniFi. Войдите снова."],
     [html(403), "Refused by UniFi. Sign in again.", "Отклонено UniFi. Войдите снова."],
     [html(502), "HTTP 502", "HTTP 502"],
-    [json(404, { kind: "validation", reason: "groupGone", message: "No such group." }), "Group gone", "Группа удалена"],
+    [json(404, { kind: "validation", reason: "groupGone", message: "No such group." }), "Group removed", "Группа удалена"],
   ]
   const errors = mock.method(console, "error", () => {})
   for (const [respond, english, russian] of cases) {

@@ -108,7 +108,7 @@ export function StabilityCell({ stability, worded = false, side = "bottom", alig
 }
 
 /** A server's offline status words shared across `ServerFact`, the Servers table's offline `PingCell`, and `ExitMenu`:
- * plain `"Offline"` when probes fail, or `"Offline · Missing since …"` / `"Offline · Xray can't run it"` when a distinct cause applies.
+ * plain `"Offline"` when probes fail, or `"Offline · Missing since …"` / `"Offline · Xray can’t run it"` when a distinct cause applies.
  * Returns `null` when online. */
 export function offlineStatusLine(server: ServerView, now: number, offline: string | null = null): string | null {
   const statusWords = offline !== null ? offline : rate(server).rating === "bad" ? t("rating.bad") : null

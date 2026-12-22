@@ -185,7 +185,7 @@ describe("the Servers table", () => {
       assert.equal(await row.getByRole("button", { name: /^Test/ }).count(), 0, "no Test")
       await row.getByRole("button", { name: "Paris", exact: true }).click()
       const dialog = page.getByRole("dialog", { name: "Paris" })
-      const unsupported = dialog.getByRole("button", { name: "Unsupported: Xray can't run it" })
+      const unsupported = dialog.getByRole("button", { name: "Unsupported: Xray can’t run it" })
       await unsupported.waitFor()
       assert.equal((await unsupported.innerText()).trim(), "Unsupported", "the details header says what the row says")
       assert.equal(await dialog.getByRole("button", { name: /^Test/ }).count(), 0, "no Test in the details")
@@ -352,10 +352,10 @@ describe("the Servers table", () => {
       let reached = false
       for (let i = 0; i < 20 && !reached; i++) {
         await page.keyboard.press("Tab")
-        reached = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Unsupported: Xray can't run it")
+        reached = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Unsupported: Xray can’t run it")
       }
       assert.ok(reached, "Tab reaches the status, and its reason is part of its name")
-      await until(async () => (await card(page).innerText().catch(() => "")) === "Xray can't run it", "focus opens the reason's card")
+      await until(async () => (await card(page).innerText().catch(() => "")) === "Xray can’t run it", "focus opens the reason's card")
     } finally {
       await close()
     }

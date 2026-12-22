@@ -43,7 +43,7 @@ describe("a ref", () => {
     assert.deepEqual(refTrouble(ref("bundle", "youtube"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from bundle", meta: "Removed · 1 domain cached", count: "1 domain" })
     assert.deepEqual(refTrouble(ref("profile", "proxy:ips"), lists), { tone: "warn", words: "Removed from ruleset", reason: "Removed from profile", meta: "Removed · 1 IP range cached", count: "1 IP range" })
     assert.equal(refTrouble(ref("profile", "block:domains"), lists), null, "feed refresh failure belongs to Rulesets, not route chips")
-    assert.deepEqual(refTrouble(ref("nowhere", ""), lists), { tone: "bad", words: "Gone", reason: "Ruleset deleted", meta: "Gone", count: null })
+    assert.deepEqual(refTrouble(ref("nowhere", ""), lists), { tone: "bad", words: "Removed", reason: "Ruleset removed", meta: "Removed", count: null })
     assert.equal(refTrouble(ref("bundle", "netflix"), lists), null)
   })
 
