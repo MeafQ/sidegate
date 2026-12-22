@@ -810,7 +810,7 @@ func (k *kernel) failOpenDNS(ctx context.Context, remove func(dnsTarget) bool) e
 				d.pending[t] = false
 			}
 			errs = append(errs, d.save())
-			_, err = k.run(ctx, []byte(payload.String()), tool+"-restore", "-w", "5", "--noflush")
+			_, err = k.change(ctx, []byte(payload.String()), tool+"-restore", "-w", "5", "--noflush")
 			errs = append(errs, err)
 			save, err = k.run(ctx, nil, tool+"-save")
 			if err != nil {

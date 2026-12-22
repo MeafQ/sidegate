@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -18,6 +19,9 @@ import (
 // sh, because macOS checks each new executable on its first run, one at a time across the system:
 // about 0.3 s alone and seconds beside a parallel go test, longer than the deadlines tests here time.
 func TestMain(m *testing.M) {
+	if path := os.Getenv(wedgedEnv); path != "" {
+		wedge(path)
+	}
 	if dir := os.Getenv(fakeXrayEnv); dir != "" {
 		os.Exit(fakeXrayAPI(dir, os.Args[1:], os.Stdin))
 	}
@@ -105,7 +109,7 @@ func TestEveryToolHoldsTheRuntimeLockUntilItIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (tools{lock}).run(context.Background(), nil, tool); err != nil {
+	if _, err := newTools(lock).run(context.Background(), nil, tool); err != nil {
 		t.Fatal(err)
 	}
 	lock.Close()
@@ -141,7 +145,7 @@ func TestCancellingAToolKillsItsWholeGroup(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := (tools{lock}).run(ctx, nil, tool); err == nil {
+	if _, err := newTools(lock).run(ctx, nil, tool); err == nil {
 		t.Fatal("a killed tool reported success")
 	}
 	lock.Close()
@@ -150,6 +154,85 @@ func TestCancellingAToolKillsItsWholeGroup(t *testing.T) {
 	} else {
 		got.Close()
 	}
+}
+
+const wedgedEnv = "SIDEGATE_TEST_WEDGED"
+
+// wedge stands in for a tool a kernel call holds: it is out of reach of its group's kill, and goes once the
+// file it makes at path is gone.
+func wedge(path string) {
+	syscall.Setpgid(0, 0)
+	os.WriteFile(path, nil, 0o600)
+	for range 6000 {
+		if _, err := os.Stat(path); err != nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	os.Exit(0)
+}
+
+// A tool that outlives its kill holds up neither its caller nor a read, and a change only while it could
+// still change something itself.
+func TestAToolWedgedInTheKernelHoldsUpWhatItCouldUndo(t *testing.T) {
+	slowTest(t)
+	dir := t.TempDir()
+	script := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	wedged, starts := filepath.Join(dir, "wedged"), filepath.Join(dir, "starts")
+	stuck := script("stuck", "echo >>"+starts+"\n"+wedgedEnv+"="+wedged+" "+os.Args[0]+" &\nwait")
+	other := script("other", "echo ok")
+	bg := context.Background()
+	for _, changes := range []bool{true, false} {
+		tl := newTools(nil)
+		start := tl.run
+		if changes {
+			start = tl.change
+		}
+		ctx, cancel := context.WithCancel(bg)
+		go func() {
+			for !exists(wedged) {
+				time.Sleep(time.Millisecond)
+			}
+			cancel()
+		}()
+		_, err := start(ctx, nil, stuck)
+		if ctx.Err() == nil || err == nil || !strings.Contains(err.Error(), "still in the kernel") {
+			t.Fatalf("changes %t: a wedged tool: %v", changes, err)
+		}
+		if out, err := tl.run(bg, nil, other); err != nil || string(out) != "ok\n" {
+			t.Errorf("changes %t: a read beside it: %q, %v", changes, out, err)
+		}
+		if out, err := tl.change(bg, nil, other); changes != (err != nil) || changes != (len(out) == 0) {
+			t.Errorf("changes %t: a change beside it: %q, %v", changes, out, err)
+		}
+		if _, err := start(bg, nil, stuck); err == nil || !strings.Contains(err.Error(), "not run") {
+			t.Errorf("changes %t: its like: %v", changes, err)
+		}
+		if runs, _ := os.ReadFile(starts); len(runs) != 1 {
+			t.Errorf("changes %t: it was started %d times", changes, len(runs))
+		}
+		os.Remove(starts)
+		os.Remove(wedged)
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			if _, err = tl.change(bg, nil, other); err == nil && len(tl.left.tools) == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("changes %t: a change once it is gone: %v, %d left", changes, err, len(tl.left.tools))
+			}
+		}
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func TestLockWithinGivesUpOnAHolderPastItsDeadline(t *testing.T) {

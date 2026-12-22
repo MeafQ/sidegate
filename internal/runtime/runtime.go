@@ -797,7 +797,7 @@ func (w *Worker) Run(ctx context.Context, goals <-chan Plan, reports chan<- Repo
 	}
 	defer lock.Close()
 	defer w.gates.closeListeners()
-	w.kernel.tools, w.core.tools = tools{lock}, tools{lock}
+	w.kernel.tools, w.core.tools = newTools(lock), newTools(lock)
 	ctx, cancel := context.WithCancel(ctx)
 	var actors sync.WaitGroup
 	defer w.core.reads.Wait()

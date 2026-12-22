@@ -137,7 +137,7 @@ func (k *kernel) ensureIPSet(ctx context.Context, m *smartdns.IPMatcher) (ipSetH
 		payload.Write(append(p.AppendTo(payload.AvailableBuffer()), '\n'))
 	}
 	k.ipsetsClean = false
-	if _, err := k.runTimeout(ctx, ipsetRestoreTimeout, payload.Bytes(), "ipset", "restore", "-!"); err != nil {
+	if _, err := k.exec(ctx, toolCall{changes: true, timeout: ipsetRestoreTimeout, stdin: payload.Bytes(), name: "ipset", args: []string{"restore", "-!"}}); err != nil {
 		return ipSetHeader{}, err
 	}
 	out, err := k.run(ctx, nil, "ipset", "list", "-t", name)
@@ -199,7 +199,7 @@ func (k *kernel) applyWithIPSets(ctx context.Context, changes []change, want ker
 		if !ownedIPSet.MatchString(name) || want.ipsets[name] != nil || after.ipsets[name].references != 0 {
 			continue
 		}
-		if _, dropErr := k.run(ctx, nil, "ipset", "destroy", name); dropErr != nil &&
+		if _, dropErr := k.change(ctx, nil, "ipset", "destroy", name); dropErr != nil &&
 			!errors.Is(dropErr, os.ErrNotExist) && !strings.Contains(dropErr.Error(), "set with the given name does not exist") {
 			err = errors.Join(err, dropErr)
 			continue

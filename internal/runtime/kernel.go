@@ -1544,9 +1544,9 @@ func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open open
 		}
 		err = k.open(ctx, slot, open)
 	case linkDelete:
-		_, err = k.run(ctx, nil, "ip", "link", "del", "dev", c.link)
+		_, err = k.change(ctx, nil, "ip", "link", "del", "dev", c.link)
 	case linkCreate:
-		_, err = k.run(ctx, nil, "ip", "link", "add", "dev", c.link, "group", strconv.Itoa(linkGroup), "type", "wireguard")
+		_, err = k.change(ctx, nil, "ip", "link", "add", "dev", c.link, "group", strconv.Itoa(linkGroup), "type", "wireguard")
 	case linkConfigure:
 		w := want.links[c.link]
 		args := []string{"set", c.link, "listen-port", strconv.Itoa(int(w.listenPort)), "private-key", "/dev/stdin"}
@@ -1557,22 +1557,22 @@ func (k *kernel) apply(ctx context.Context, c change, want kernelSpec, open open
 			args = append(args, "peer", pub, "allowed-ips", w.peers[pub].allowedIPs,
 				"persistent-keepalive", w.peers[pub].keepalive)
 		}
-		_, err = k.run(ctx, []byte(w.privateKey+"\n"), "wg", args...)
+		_, err = k.change(ctx, []byte(w.privateKey+"\n"), "wg", args...)
 	case linkSysctl:
 		err = errors.Join(
 			os.WriteFile(filepath.Join(procConf, c.link, "accept_local"), []byte("1"), 0),
 			os.WriteFile(filepath.Join(procConf, c.link, "rp_filter"), []byte("0"), 0))
 	case chainWrite:
-		_, err = k.run(ctx, []byte(c.text), c.chain.tool+"-restore", "-w", "5", "--noflush")
+		_, err = k.change(ctx, []byte(c.text), c.chain.tool+"-restore", "-w", "5", "--noflush")
 	case wanTableWrite:
-		_, err = k.run(ctx, []byte(c.text), "ip", append(slices.Clone(ipFamilies[c.family]), "-batch", "-")...)
+		_, err = k.change(ctx, []byte(c.text), "ip", append(slices.Clone(ipFamilies[c.family]), "-batch", "-")...)
 	case ruleAdd, ruleDelete:
 		verb := map[changeKind]string{ruleAdd: "add", ruleDelete: "del"}[c.kind]
-		_, err = k.run(ctx, nil, "ip", append(slices.Clone(ipFamilies[c.family]), ruleCommand(verb, c.text)...)...)
+		_, err = k.change(ctx, nil, "ip", append(slices.Clone(ipFamilies[c.family]), ruleCommand(verb, c.text)...)...)
 	case routeAdd, routeDelete:
 		verb := map[changeKind]string{routeAdd: "add", routeDelete: "del"}[c.kind]
 		args := append([]string{"route", verb}, strings.Fields(c.text)...)
-		_, err = k.run(ctx, nil, "ip", append(args, "table", strconv.Itoa(localTable))...)
+		_, err = k.change(ctx, nil, "ip", append(args, "table", strconv.Itoa(localTable))...)
 	}
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", c, err)

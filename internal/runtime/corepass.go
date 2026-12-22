@@ -881,7 +881,7 @@ func (c *corePass) probeRules(ctx context.Context, want corePlan, obs coreObserv
 	if len(stale) > 0 {
 		// A tag is another writer's choice, so `--` keeps one that begins with a dash from reading as a flag.
 		args := append([]string{"api", "rmrules", c.x.apiServer(), "--"}, stale...)
-		if _, err := c.x.run(ctx, nil, c.x.binary, args...); err != nil {
+		if _, err := c.x.change(ctx, nil, c.x.binary, args...); err != nil {
 			return steps, err
 		}
 		for _, tag := range stale {
@@ -1048,7 +1048,7 @@ func twice[T any](read func() (T, error)) (T, error) {
 // systemctl starts or stops the core unit, which changes every slot.
 func (c *corePass) systemctl(ctx context.Context, verb string) error {
 	c.hear(everySlot)
-	_, err := c.x.run(ctx, nil, "systemctl", verb, CoreUnitName)
+	_, err := c.x.change(ctx, nil, "systemctl", verb, CoreUnitName)
 	return err
 }
 
@@ -1073,7 +1073,7 @@ func (c *corePass) addConfig(ctx context.Context, scope wrote, command string, p
 		}
 	}
 	args = append(args, "stdin:")
-	_, err = c.x.runEnv(ctx, env, body, c.x.binary, args...)
+	_, err = c.x.exec(ctx, toolCall{changes: true, timeout: commandTimeout, env: env, stdin: body, name: c.x.binary, args: args})
 	return err
 }
 

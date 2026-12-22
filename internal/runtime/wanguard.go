@@ -293,7 +293,7 @@ func DropWANGuard(ctx context.Context, dataDir, runDir string) error {
 		return err
 	}
 	defer lock.Close()
-	k := &kernel{tools: tools{lock}}
+	k := &kernel{tools: newTools(lock)}
 	have := k.observe(ctx, kernelSpec{})
 	changes := wanGuardChanges(kernelSpec{}, have)
 	for _, ref := range []chainRef{manglePrerouting6, manglePostrouting6} {
