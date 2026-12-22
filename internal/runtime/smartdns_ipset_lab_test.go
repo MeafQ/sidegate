@@ -57,6 +57,7 @@ func TestSmartDNSIPSetLive(t *testing.T) {
 
 	labCommand(t, "ip", "route", "add", "blackhole", "198.19.1.0/24", "table", "333")
 	labCommand(t, "ipset", "create", "sg4_111111111111", "hash:net")
+	labCommand(t, "ipset", "create", "sg4_222222222222_next", "hash:net")
 	labCommand(t, "ipset", "create", "sg4_foreign", "hash:net")
 	target := smartTarget(t, "")
 	target.Rules = []RuleTarget{

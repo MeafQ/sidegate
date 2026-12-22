@@ -221,7 +221,7 @@ const peerKeepalive = "25"
 // An empty spec owns nothing: no links, chains, jumps, rules, or routes.
 type kernelSpec struct {
 	bridges      map[smartBridgeKey]plumbing // Smart DNS slots have one entry per selected bridge.
-	ipsets       map[string]*smartdns.IPMatcher
+	ipsets       map[string][]netip.Prefix
 	checkIPs     bool
 	probeIPv6NAT bool          // Only whole-bridge DNS redirects are eligible.
 	core         bool          // The guard chains hold the core's guards; see kernelWant.
@@ -385,6 +385,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 		links:      map[string]link{},
 		chains:     map[chainRef][]string{},
 		slotLines:  map[domain.SlotID]map[chainRef][]string{},
+		ipsets:     map[string][]netip.Prefix{},
 		retired:    want.retired,
 		core:       want.core,
 		blind:      want.blind,
@@ -396,12 +397,7 @@ func (k *kernel) render(want kernelWant) kernelSpec {
 			spec.checkIPs = spec.checkIPs || p.ips
 			spec.probeIPv6NAT = spec.probeIPv6NAT || redirectIPv6(p.Allocation.Ingress, p.domains, true)
 			want.guardDNS = want.guardDNS || p.domains && !p.omitDNS
-			if name := ipSetName(p.ipMatcher); name != "" {
-				if spec.ipsets == nil {
-					spec.ipsets = map[string]*smartdns.IPMatcher{}
-				}
-				spec.ipsets[name] = p.ipMatcher
-			}
+			maps.Copy(spec.ipsets, ipSets(p.ipMatcher))
 		}
 	}
 	if want.guardDNS {

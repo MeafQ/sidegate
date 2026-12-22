@@ -105,7 +105,6 @@ func TestWANGuardHoldsWhatANonDirectNetworkSendsOut(t *testing.T) {
 
 // Addresses a Direct rule takes from a default that isn't pass the guard by mark, and only they do.
 func TestDirectIPRulesPassTheWANGuard(t *testing.T) {
-	const mark = "-A sidegate-prerouting -i br20 -j MARK --set-xmark 0x800/0x800"
 	for _, c := range []struct {
 		name  string
 		rules []smartdns.IPRule
@@ -122,8 +121,24 @@ func TestDirectIPRulesPassTheWANGuard(t *testing.T) {
 		}
 		target := smartTarget(t, "")
 		run := smartDNSLines(target.Slot.Allocation, target.Bridges[0], false, true, false, "0x1fc/0xffffffff", m)[manglePrerouting]
-		if at := slices.Index(run, mark); (at >= 0) != c.want || c.want && at != len(run)-1 {
-			t.Errorf("%s: mark at %d of %q", c.name, at, run)
+		// By a set of their own: an address the other set lost isn't one of them.
+		marks := slices.IndexFunc(run, func(line string) bool { return strings.Contains(line, "-j MARK") })
+		if !c.want {
+			if marks >= 0 {
+				t.Errorf("%s: %q passes the guard", c.name, run[marks])
+			}
+			continue
+		}
+		mark := "-A sidegate-prerouting -i br20 -m set --match-set " + directSetName(m) + " dst -j MARK --set-xmark 0x800/0x800"
+		if marks != len(run)-1 || run[marks] != mark || directSetName(m) == ipSetName(m) || !slices.Equal(ipSets(m)[directSetName(m)], []netip.Prefix{netip.MustParsePrefix("11.0.0.0/24")}) {
+			t.Errorf("%s: mark at %d of %q, sets %v", c.name, marks, run, ipSets(m)[directSetName(m)])
+		}
+		// It is part of what makes the Network ready.
+		have := kernelObs{ipsets: ipSetHeaders{ipSetName(m): {9, len(m.CandidateCIDRs())}}}
+		without := have.hasIPSet(m)
+		have.ipsets[directSetName(m)] = ipSetHeader{9, 1}
+		if without || !have.hasIPSet(m) {
+			t.Errorf("%s: whole without the Direct set %v, with it %v", c.name, without, have.hasIPSet(m))
 		}
 	}
 }

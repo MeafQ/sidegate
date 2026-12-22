@@ -341,6 +341,8 @@ func TestSmartDNSWANGuardLive(t *testing.T) {
 		{"raw", func() { wipe(t, "iptables", "raw") }, true},
 		{"IPv6 filter", func() { wipe(t, "ip6tables", "filter") }, true},
 		{"IPv6 mangle", func() { wipe(t, "ip6tables", "mangle") }, true},
+		{"the set of what isn't Direct", func() { labCommand(t, "ipset", "flush", ipSetName(l.w.dns.ips[target.Slot.ID])) }, true},
+		{"the set of what is", func() { labCommand(t, "ipset", "flush", directSetName(l.w.dns.ips[target.Slot.ID])) }, false},
 		{"every table and the sink", func() {
 			wipe(t, "iptables", every...)
 			wipe(t, "ip6tables", every...)
@@ -358,7 +360,9 @@ func TestSmartDNSWANGuardLive(t *testing.T) {
 			t.Fatalf("with %s wiped the WAN saw %q", c.name, got)
 		}
 		local()
-		l.applyExit(t, p)
+		if have := l.applyExit(t, p); len(have.ipsets) != 2 {
+			t.Fatalf("after %s: sets %v", c.name, have.ipsets)
+		}
 		whole("after " + c.name)
 		t.Logf("%s wiped: nothing reached the WAN, LANs and the gateway answered, and a pass repaired it", c.name)
 	}

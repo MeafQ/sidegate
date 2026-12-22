@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+	"maps"
 	"net/netip"
 	"slices"
 	"strings"
@@ -44,27 +45,59 @@ func TestIPSetRestoreAndVerify(t *testing.T) {
 	}
 	m := testIPMatcher(t, cidrs...)
 	name := ipSetName(m)
-	if len(name) != 16 || name != "sg4_"+m.CandidateDigest() || !ownedIPSet.MatchString(name) || ipSetName(nil) != "" {
+	if len(name) != 16 || name != "sg4_"+m.CandidateDigest() || !ownedIPSet.MatchString(name) || ipSetName(nil) != "" || directSetName(m) != "" || directSetName(nil) != "" {
 		t.Fatalf("set name %q", name)
 	}
-	calls := smartDNSTools(t, `case "$*" in
-	"ipset restore -!") cat >>"$DNS_LOG" ;;
-	"ipset list -t `+name+`") echo "Name: $4
+	next := name + "_next"
+	fill := "ipset restore -!\ncreate " + next + " hash:net family inet hashsize 128 maxelem 256\nflush " + next + "\n"
+	for _, cidr := range cidrs {
+		fill += "add " + next + " " + cidr + "\n"
+	}
+	fill += "ipset list -t " + next + "\n"
+	short := "ipset " + name + ": got 7 entries, want 131"
+	// A set the rules may name is never written to, only replaced by one that holds everything.
+	for _, c := range []struct {
+		name    string
+		have    ipSetHeaders
+		entries int
+		fails   string // The command that does.
+		then    string
+		err     string
+	}{
+		{"no set", nil, 131, "", "ipset rename " + next + " " + name + "\n", ""},
+		{"a set short of addresses", ipSetHeaders{name: {9, 7}}, 131, "", "ipset swap " + next + " " + name + "\nipset destroy " + next + "\n", ""},
+		{"a restore short of addresses", ipSetHeaders{name: {9, 7}}, 7, "", "", short},
+		{"a failed swap", ipSetHeaders{name: {9, 7}}, 131, "swap", "ipset swap " + next + " " + name + "\n", "exit status 1"},
+		{"a failed destroy", ipSetHeaders{name: {9, 7}}, 131, "destroy", "ipset swap " + next + " " + name + "\nipset destroy " + next + "\n", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			calls := smartDNSTools(t, `case "$2" in
+	"`+c.fails+`") exit 1 ;;
+	restore) cat >>"$DNS_LOG" ;;
+	list) echo "Name: $4
 References: 0
-Number of entries: 131" ;;
+Number of entries: `+fmt.Sprint(c.entries)+`" ;;
+	swap | rename | destroy) ;;
 	*) exit 2 ;;
 	esac`)
-	k := &kernel{}
-	if _, err := k.ensureIPSet(t.Context(), m); err != nil {
-		t.Fatal(err)
-	}
-	want := "ipset restore -!\ncreate " + name + " hash:net family inet hashsize 128 maxelem 256\n"
-	for _, cidr := range cidrs {
-		want += "add " + name + " " + cidr + "\n"
-	}
-	want += "ipset list -t " + name + "\n"
-	if got := calls(); got != want {
-		t.Fatalf("restore: %s", got)
+			k, have := &kernel{ipsetsClean: true}, kernelObs{ipsets: maps.Clone(c.have)}
+			_, err := k.ensureIPSets(t.Context(), ipSets(m), &have)
+			if got := calls(); got != fill+c.then || k.ipsetsClean {
+				t.Fatalf("clean %v, calls %s", k.ipsetsClean, got)
+			}
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) || !maps.Equal(have.ipsets, c.have) {
+					t.Fatalf("%v, have %v", err, have.ipsets)
+				}
+				return
+			}
+			if want := (ipSetHeader{c.have[name].references, 131}); err != nil || have.ipsets[name] != want || !have.hasIPSet(m) {
+				t.Fatalf("%v, have %v", err, have.ipsets)
+			}
+			if steps, err := k.ensureIPSets(t.Context(), ipSets(m), &have); err != nil || len(steps) != 0 || calls() != fill+c.then {
+				t.Fatalf("a whole set was replaced: %v, %v", steps, err)
+			}
+		})
 	}
 }
 
@@ -84,9 +117,10 @@ func TestIPSetConvergeSwitch(t *testing.T) {
 	t.Setenv("NEW_SET", ipSetName(next))
 	calls := smartDNSTools(t, `case "$*" in
 	"ipset restore -!") cat >>"$DNS_LOG" ;;
-	"ipset list -t $NEW_SET") echo "Name: $NEW_SET
+	"ipset list -t ${NEW_SET}_next") echo "Name: $4
 References: 0
 Number of entries: 1" ;;
+	"ipset rename ${NEW_SET}_next $NEW_SET") ;;
 	"iptables-restore -w 5 --noflush") cat >>"$DNS_LOG" ;;
 	iptables-save) echo '`+saveOf(want, "iptables")+`' ;;
 	ip6tables-save) echo '`+saveOf(want, "ip6tables")+`' ;;
@@ -104,21 +138,24 @@ Number of entries: 10
 Name: sg4_ffffffffffff
 References: 0
 Number of entries: 0
+Name: sg4_aaaaaaaaaaaa_next
+References: 0
+Number of entries: 5
 Name: sg4_fffffffffffff
 References: 0
 Number of entries: 0" ;;
-	"ipset destroy $OLD_SET"|"ipset destroy sg4_ffffffffffff")
+	"ipset destroy $OLD_SET"|"ipset destroy sg4_ffffffffffff"|"ipset destroy sg4_aaaaaaaaaaaa_next")
 		[ "$(grep -c '^COMMIT' "$DNS_LOG")" = 4 ] || { echo EBUSY >&2; exit 1; } ;;
 	*) exit 2 ;;
 	esac`)
 	after, steps, err := k.converge(t.Context(), want, have, nil)
 	log := calls()
-	verify := strings.Index(log, "ipset list -t "+ipSetName(next))
+	verify := strings.Index(log, "ipset rename "+ipSetName(next)+"_next "+ipSetName(next)+"\n")
 	if err != nil || after.readErr != nil || !ready(want, after, "dns") ||
-		!strings.HasPrefix(log, "ipset restore -!\ncreate "+ipSetName(next)+" hash:net family inet hashsize 64 maxelem 64\n") ||
+		!strings.HasPrefix(log, "ipset restore -!\ncreate "+ipSetName(next)+"_next hash:net family inet hashsize 64 maxelem 64\n") ||
 		verify < 0 || strings.Index(log, "iptables-restore") < verify || strings.LastIndex(log, "ipset list -t\n") < strings.LastIndex(log, "iptables-restore") ||
 		!strings.Contains(log, "ipset destroy "+ipSetName(old)+"\n") || !strings.Contains(log, "ipset destroy sg4_ffffffffffff\n") ||
-		strings.Count(log, "ipset destroy") != 2 || len(after.ipsets) != 2 {
+		!strings.Contains(log, "ipset destroy sg4_aaaaaaaaaaaa_next\n") || strings.Count(log, "ipset destroy") != 3 || len(after.ipsets) != 2 {
 		t.Fatalf("switch: %v, %v, %v\n%s", err, after.readErr, steps, log)
 	}
 	if _, steps, err := k.converge(t.Context(), want, after, nil); err != nil || len(steps) != 0 || calls() != log {

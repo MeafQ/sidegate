@@ -19,7 +19,7 @@ import (
 	"sidegate/internal/domain"
 )
 
-// MaxCompiledIPSetEntries bounds the kernel set after splitting around Direct holes.
+// MaxCompiledIPSetEntries bounds a kernel set after splitting around what isn't of it.
 const MaxCompiledIPSetEntries = 524_288
 
 var ErrIPSetTooLarge = errors.New("smartdns: compiled IPv4 set too large")
@@ -40,9 +40,14 @@ type IPMatch struct {
 type IPMatcher struct {
 	spans      []ipSpan
 	rules      []IPMatch
-	candidates []netip.Prefix
-	digest     string
-	holes      bool
+	candidates ipCover
+	direct     ipCover
+}
+
+// ipCover is a set of addresses as hash:net takes it.
+type ipCover struct {
+	cidrs  []netip.Prefix
+	digest string
 }
 
 type ipInterval struct{ lo, hi uint32 } // Inclusive, in network order.
@@ -96,6 +101,7 @@ func compileIP(rules []IPRule, def Action, claimed []ipInterval) (*IPMatcher, er
 		return nil, fmt.Errorf("smartdns: invalid default action %d", def)
 	}
 	m := &IPMatcher{rules: make([]IPMatch, len(rules)+1)}
+	var direct []ipSpan
 	for i, r := range rules {
 		if r.Action > ActionBlock {
 			return nil, fmt.Errorf("smartdns: invalid action for rule %q", r.ID)
@@ -114,9 +120,9 @@ func compileIP(rules []IPRule, def Action, claimed []ipInterval) (*IPMatcher, er
 		ranges = coalesce(ranges)
 		if r.Action != ActionDirect {
 			m.rules[i] = IPMatch{i, r.ID, r.Action}
-			m.addUnclaimed(uint8(i), ranges, claimed)
-		} else {
-			m.holes = m.holes || def != ActionDirect
+			m.spans = addUnclaimed(m.spans, uint8(i), ranges, claimed)
+		} else if def != ActionDirect {
+			direct = addUnclaimed(direct, uint8(i), ranges, claimed)
 		}
 		// Union with the whole rule is identical to union with its unclaimed part.
 		if def != ActionDirect || i+1 < len(rules) {
@@ -126,15 +132,16 @@ func compileIP(rules []IPRule, def Action, claimed []ipInterval) (*IPMatcher, er
 	if def != ActionDirect {
 		i := len(rules)
 		m.rules[i] = IPMatch{RuleIndex: i, Action: def}
-		m.addUnclaimed(uint8(i), []ipInterval{{0, math.MaxUint32}}, claimed)
+		m.spans = addUnclaimed(m.spans, uint8(i), []ipInterval{{0, math.MaxUint32}}, claimed)
 	}
 	if m.Empty() {
 		return &IPMatcher{}, nil
 	}
-	// Each rule was coalesced before subtraction, so adjacent spans here
-	// necessarily belong to different rules.
-	slices.SortFunc(m.spans, func(a, b ipSpan) int { return cmp.Compare(a.lo, b.lo) })
-	if err := m.compileCandidates(); err != nil {
+	var err error
+	if m.candidates, err = compileCover(m.spans); err != nil {
+		return nil, err
+	}
+	if m.direct, err = compileCover(direct); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -172,14 +179,14 @@ func mergeClaims(a, b []ipInterval) []ipInterval {
 
 // Sweep both lists once. A claim covering the end of a range may also
 // cover the start of the next one, so keep it until we pass its end.
-func (m *IPMatcher) addUnclaimed(rule uint8, ranges, claimed []ipInterval) {
-	m.spans = slices.Grow(m.spans, len(ranges))
+func addUnclaimed(spans []ipSpan, rule uint8, ranges, claimed []ipInterval) []ipSpan {
+	spans = slices.Grow(spans, len(ranges))
 nextRange:
 	for _, r := range ranges {
 		for len(claimed) > 0 && claimed[0].lo <= r.hi {
 			c := claimed[0]
 			if c.lo > r.lo {
-				m.spans = append(m.spans, ipSpan{ipInterval{r.lo, c.lo - 1}, rule})
+				spans = append(spans, ipSpan{ipInterval{r.lo, c.lo - 1}, rule})
 			}
 			if c.hi >= r.hi {
 				continue nextRange
@@ -187,8 +194,9 @@ nextRange:
 			r.lo = max(r.lo, c.hi+1)
 			claimed = claimed[1:]
 		}
-		m.spans = append(m.spans, ipSpan{r, rule})
+		spans = append(spans, ipSpan{r, rule})
 	}
+	return spans
 }
 
 // Match returns only Proxy and Block winners. Direct and unlisted addresses miss.
@@ -207,16 +215,13 @@ func (m *IPMatcher) Match(addr netip.Addr) (IPMatch, bool) {
 
 func (m *IPMatcher) Empty() bool { return m == nil || len(m.spans) == 0 }
 
-// Holes says Direct rules take addresses a default that isn't Direct would have.
-func (m *IPMatcher) Holes() bool { return m != nil && m.holes }
-
 // CandidateCIDRs returns the minimal hash:net cover shared across bridges.
 // Callers must treat the returned slice as read-only.
 func (m *IPMatcher) CandidateCIDRs() []netip.Prefix {
 	if m == nil {
 		return nil
 	}
-	return m.candidates
+	return m.candidates.cidrs
 }
 
 // CandidateDigest is the first 12 hex digits of SHA-256 over the ordered
@@ -226,33 +231,56 @@ func (m *IPMatcher) CandidateDigest() string {
 		sum := sha256.Sum256(nil)
 		return hex.EncodeToString(sum[:6])
 	}
-	return m.digest
+	return m.candidates.digest
 }
 
-func (m *IPMatcher) compileCandidates() error {
+// DirectCIDRs covers what Direct rules take from a default that isn't Direct, as CandidateCIDRs covers
+// what isn't Direct. With a Direct default there are none.
+func (m *IPMatcher) DirectCIDRs() []netip.Prefix {
+	if m == nil {
+		return nil
+	}
+	return m.direct.cidrs
+}
+
+// DirectDigest is DirectCIDRs' as CandidateDigest is CandidateCIDRs'. With none there is nothing to name.
+func (m *IPMatcher) DirectDigest() string {
+	if m == nil {
+		return ""
+	}
+	return m.direct.digest
+}
+
+// compileCover sorts spans, whose own rules were each coalesced before subtraction: adjacent ones
+// necessarily belong to different rules.
+func compileCover(spans []ipSpan) (ipCover, error) {
+	if len(spans) == 0 {
+		return ipCover{}, nil
+	}
+	slices.SortFunc(spans, func(a, b ipSpan) int { return cmp.Compare(a.lo, b.lo) })
 	// Count before allocating so an over-budget cover never needs storage.
-	prefixes := candidatePrefixes(m.spans)
+	prefixes := coverPrefixes(spans)
 	n := 0
 	for range prefixes {
 		n++
 		if n > MaxCompiledIPSetEntries {
-			return ErrIPSetTooLarge
+			return ipCover{}, ErrIPSetTooLarge
 		}
 	}
-	m.candidates = make([]netip.Prefix, 0, n)
+	c := ipCover{cidrs: make([]netip.Prefix, 0, n)}
 	h := sha256.New()
 	var buf [len("255.255.255.255/32\n")]byte
 	for p := range prefixes {
-		m.candidates = append(m.candidates, p)
+		c.cidrs = append(c.cidrs, p)
 		h.Write(append(p.AppendTo(buf[:0]), '\n'))
 	}
-	m.digest = hex.EncodeToString(h.Sum(nil)[:6])
-	return nil
+	c.digest = hex.EncodeToString(h.Sum(nil)[:6])
+	return c, nil
 }
 
 // Join abutting spans across rule and action boundaries, then take the largest
 // aligned block fitting each remaining range. A /0 advances lo past MaxUint32.
-func candidatePrefixes(all []ipSpan) iter.Seq[netip.Prefix] {
+func coverPrefixes(all []ipSpan) iter.Seq[netip.Prefix] {
 	return func(yield func(netip.Prefix) bool) {
 		spans := all
 		for len(spans) > 0 {

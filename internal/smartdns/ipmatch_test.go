@@ -151,7 +151,7 @@ func TestCompileIPValidation(t *testing.T) {
 	}
 }
 
-func TestCandidatePrefixes(t *testing.T) {
+func TestCoverPrefixes(t *testing.T) {
 	const last = ^uint32(0)
 	for _, c := range []struct {
 		lo, hi uint32
@@ -165,7 +165,7 @@ func TestCandidatePrefixes(t *testing.T) {
 		{3, 13, []string{"0.0.0.3/32", "0.0.0.4/30", "0.0.0.8/30", "0.0.0.12/31"}},
 	} {
 		var got []string
-		for p := range candidatePrefixes([]ipSpan{{ipInterval{c.lo, c.hi}, 0}}) {
+		for p := range coverPrefixes([]ipSpan{{ipInterval{c.lo, c.hi}, 0}}) {
 			got = append(got, p.String())
 		}
 		if !slices.Equal(got, c.want) {
@@ -254,18 +254,27 @@ func TestIPMatcherCache(t *testing.T) {
 func checkIPSpace(t *testing.T, space netip.Prefix, rules []IPRule, exclude []netip.Prefix) {
 	t.Helper()
 	m := mustCompileIP(t, rules, exclude...)
-	cover := m.CandidateCIDRs()
-	for i, p := range cover {
-		if p != p.Masked() || p.Bits() < space.Bits() || !space.Contains(p.Addr()) {
-			t.Fatalf("invalid candidate %v for %v", p, space)
-		}
-		if i > 0 {
-			prev := cover[i-1]
-			if !prev.Addr().Less(p.Addr()) || prev.Overlaps(p) {
-				t.Fatalf("unordered or overlapping candidates: %v, %v", prev, p)
+	if len(m.DirectCIDRs()) != 0 || m.DirectDigest() != "" {
+		t.Fatalf("under a Direct default Direct rules cover %v", m.DirectCIDRs())
+	}
+	// Under any other default what Direct rules win is named too, and whatever is left is the default's.
+	held, err := CompileIP(rules, ActionBlock, exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cover := range [][]netip.Prefix{m.CandidateCIDRs(), held.DirectCIDRs()} {
+		for i, p := range cover {
+			if p != p.Masked() || p.Bits() < space.Bits() || !space.Contains(p.Addr()) {
+				t.Fatalf("invalid candidate %v for %v", p, space)
 			}
-			if prev.Bits() == p.Bits() && netip.PrefixFrom(p.Addr(), p.Bits()-1).Contains(prev.Addr()) {
-				t.Fatalf("mergeable candidates: %v, %v", prev, p)
+			if i > 0 {
+				prev := cover[i-1]
+				if !prev.Addr().Less(p.Addr()) || prev.Overlaps(p) {
+					t.Fatalf("unordered or overlapping candidates: %v, %v", prev, p)
+				}
+				if prev.Bits() == p.Bits() && netip.PrefixFrom(p.Addr(), p.Bits()-1).Contains(prev.Addr()) {
+					t.Fatalf("mergeable candidates: %v, %v", prev, p)
+				}
 			}
 		}
 	}
@@ -277,18 +286,25 @@ func checkIPSpace(t *testing.T, space netip.Prefix, rules []IPRule, exclude []ne
 	}
 	for ip := space.Addr(); space.Contains(ip); ip = ip.Next() {
 		contains := func(p netip.Prefix) bool { return p.Contains(ip) }
-		var want IPMatch
+		var want, wantHeld IPMatch
+		var direct bool
 		if !slices.ContainsFunc(exclude, contains) {
+			wantHeld = IPMatch{len(rules), "", ActionBlock}
 			for i, prefixes := range parsed {
 				if slices.ContainsFunc(prefixes, contains) {
-					if rules[i].Action != ActionDirect {
+					if direct = rules[i].Action == ActionDirect; !direct {
 						want = IPMatch{i, rules[i].ID, rules[i].Action}
 					}
+					wantHeld = want
 					break
 				}
 			}
 		}
 		checkIP(t, m, ip, want)
+		checkIP(t, held, ip, wantHeld)
+		if got := slices.ContainsFunc(held.DirectCIDRs(), contains); got != direct {
+			t.Fatalf("%s: covered as Direct = %v, want %v", ip, got, direct)
+		}
 	}
 }
 

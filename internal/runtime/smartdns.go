@@ -242,8 +242,10 @@ func smartDNSLines(a domain.Allocation, binding BridgeBinding, domains, open, ip
 			out[rawPrerouting] = append(out[rawPrerouting], pre+bridge+udp+set+" -j CT --notrack")
 			out[manglePrerouting] = append(out[manglePrerouting], pre+tcp+tproxy,
 				pre+bridge+udp+set+tproxy, pre+bridge+quic+set+" -j RETURN", pre+bridge+set+" -j DROP")
-			if ips.Holes() {
-				out[manglePrerouting] = append(out[manglePrerouting], pre+bridge+markNative)
+			// Named one by one, and not as what the set above missed: one that lost its addresses would
+			// send them out by the WAN.
+			if direct := directSetName(ips); direct != "" {
+				out[manglePrerouting] = append(out[manglePrerouting], pre+bridge+" -m set --match-set "+direct+" dst"+markNative)
 			}
 			out[natPrerouting] = append(out[natPrerouting], pre+tcp+" -j ACCEPT", pre+bridge+quic+set+redirect)
 			out[filterInput] = append(out[filterInput],
@@ -1361,12 +1363,11 @@ func (w *Worker) prepareSmartSlot(ctx context.Context, report *Report, have kern
 		}
 		d.ips[id] = ips
 		if !t.Selection.IsDirect() && !have.hasIPSet(ips) {
-			h, err := k.ensureIPSet(ctx, ips)
+			steps, err := k.ensureIPSets(ctx, ipSets(ips), &have)
+			report.Steps = append(report.Steps, steps...)
 			if err != nil {
 				return failSlot(ErrorCodeSmartDNSRouting, err)
 			}
-			have.ipsets[ipSetName(ips)] = h
-			report.Steps = append(report.Steps, "ipset restore "+ipSetName(ips))
 		}
 	}
 	if t.hasDomains() {

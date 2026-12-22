@@ -38,11 +38,11 @@ func observed(spec kernelSpec) kernelObs {
 	obs := kernelObs{links: map[string]link{}, chains: map[chainRef][]string{}, jumps: map[chainRef][]int{},
 		rules: slices.Clone(spec.rules), routes: slices.Clone(spec.routes), wan: spec.wan, allRPFilter: "0"}
 	obs.wan[0].sink = len(spec.wan[0].routes) > 0
-	for name, m := range spec.ipsets {
+	for name, cidrs := range spec.ipsets {
 		if obs.ipsets == nil {
 			obs.ipsets = ipSetHeaders{}
 		}
-		obs.ipsets[name] = ipSetHeader{references: 9, entries: len(m.CandidateCIDRs())}
+		obs.ipsets[name] = ipSetHeader{references: 9, entries: len(cidrs)}
 	}
 	for name, l := range spec.links {
 		l.slot = ""

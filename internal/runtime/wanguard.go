@@ -19,8 +19,8 @@ import (
 // a firewall rewrite that takes the chain, or a boot before the daemon runs, leaks nothing. A policy rule
 // sends the Network's packets to wanGuardTable, which throws private and LAN destinations back to UniFi's
 // rules and refuses the rest. TPROXY's packets match markPref first. What else the chain lets out carries
-// nativeMark, which the rule passes: a forwarded port's replies, and the addresses Direct IP rules cut out
-// of the set, which can be too many for routes of their own.
+// nativeMark, which the rule passes: a forwarded port's replies, and the addresses in the set of
+// what Direct IP rules take, which can be too many for routes of their own.
 //
 // IPv4 is refused by wanSink. UniFi's loose rp_filter takes a packet in from the WAN only while its source
 // has a unicast route from the host it is for, and that lookup matches the rule too, so an unreachable

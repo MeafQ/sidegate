@@ -23,13 +23,37 @@ import (
 
 const smartIPSetPrefix = "sg4_"
 
-var ownedIPSet = regexp.MustCompile("^" + smartIPSetPrefix + "[0-9a-f]{12}$")
+// nextIPSet ends the name of a set being filled, which no rule names: one a killed restore left goes with
+// the sweep.
+const nextIPSet = "_next"
+
+var ownedIPSet = regexp.MustCompile("^" + smartIPSetPrefix + "[0-9a-f]{12}(" + nextIPSet + ")?$")
 
 func ipSetName(m *smartdns.IPMatcher) string {
 	if m.Empty() {
 		return ""
 	}
 	return smartIPSetPrefix + m.CandidateDigest()
+}
+
+// directSetName is the set of what m's Direct rules take from a default that isn't Direct.
+func directSetName(m *smartdns.IPMatcher) string {
+	if m.DirectDigest() == "" {
+		return ""
+	}
+	return smartIPSetPrefix + m.DirectDigest()
+}
+
+// ipSets are the kernel sets m's rules match, by name.
+func ipSets(m *smartdns.IPMatcher) map[string][]netip.Prefix {
+	sets := map[string][]netip.Prefix{}
+	if name := ipSetName(m); name != "" {
+		sets[name] = m.CandidateCIDRs()
+	}
+	if name := directSetName(m); name != "" {
+		sets[name] = m.DirectCIDRs()
+	}
+	return sets
 }
 
 type ipSetHeader struct {
@@ -119,39 +143,68 @@ func ipSetSize(n int) int {
 	return 1 << bits.Len(uint(max(n, 64)-1))
 }
 
-// A killed restore may have left a partially populated set. Replaying the
-// same immutable cover with -! finishes it without flushing a live set.
-func (k *kernel) ensureIPSet(ctx context.Context, m *smartdns.IPMatcher) (ipSetHeader, error) {
-	name, cidrs := ipSetName(m), m.CandidateCIDRs()
-	if !ownedIPSet.MatchString(name) || len(cidrs) > smartdns.MaxCompiledIPSetEntries {
-		return ipSetHeader{}, fmt.Errorf("invalid ipset %q (%d entries)", name, len(cidrs))
+// ensureIPSets puts each of sets that isn't in the kernel whole there, and into have.
+func (k *kernel) ensureIPSets(ctx context.Context, sets map[string][]netip.Prefix, have *kernelObs) (steps []string, err error) {
+	for _, name := range slices.Sorted(maps.Keys(sets)) {
+		live, ok := have.ipsets[name]
+		if live.entries == len(sets[name]) {
+			continue
+		}
+		if err := k.replaceIPSet(ctx, name, sets[name], ok); err != nil {
+			return steps, err
+		}
+		if have.ipsets == nil {
+			have.ipsets = ipSetHeaders{}
+		}
+		have.ipsets[name] = ipSetHeader{live.references, len(sets[name])}
+		steps = append(steps, "ipset restore "+name)
+	}
+	return steps, nil
+}
+
+// replaceIPSet fills a set beside name and gives it the name once it holds every address, so no packet
+// meets a set that is part full. A swap leaves the rules that name it in place.
+func (k *kernel) replaceIPSet(ctx context.Context, name string, cidrs []netip.Prefix, live bool) error {
+	next := name + nextIPSet
+	if !ownedIPSet.MatchString(next) || len(cidrs) > smartdns.MaxCompiledIPSetEntries {
+		return fmt.Errorf("invalid ipset %q (%d entries)", name, len(cidrs))
 	}
 	var payload bytes.Buffer
-	payload.Grow(100 + len(cidrs)*40)
-	fmt.Fprintf(&payload, "create %s hash:net family inet hashsize %d maxelem %d\n", name,
-		ipSetSize(len(cidrs)/2), min(ipSetSize(len(cidrs)), smartdns.MaxCompiledIPSetEntries))
+	payload.Grow(100 + len(cidrs)*45)
+	// With -! a set a killed restore left is taken as it is, and filled anew.
+	fmt.Fprintf(&payload, "create %s hash:net family inet hashsize %d maxelem %d\nflush %s\n", next,
+		ipSetSize(len(cidrs)/2), min(ipSetSize(len(cidrs)), smartdns.MaxCompiledIPSetEntries), next)
 	for _, p := range cidrs {
 		payload.WriteString("add ")
-		payload.WriteString(name)
+		payload.WriteString(next)
 		payload.WriteByte(' ')
 		payload.Write(append(p.AppendTo(payload.AvailableBuffer()), '\n'))
 	}
 	k.ipsetsClean = false
 	if _, err := k.exec(ctx, toolCall{changes: true, timeout: ipsetRestoreTimeout, stdin: payload.Bytes(), name: "ipset", args: []string{"restore", "-!"}}); err != nil {
-		return ipSetHeader{}, err
+		return err
 	}
-	out, err := k.run(ctx, nil, "ipset", "list", "-t", name)
+	out, err := k.run(ctx, nil, "ipset", "list", "-t", next)
 	if err != nil {
-		return ipSetHeader{}, err
+		return err
 	}
 	sets, err := parseIPSets(out)
 	if err != nil {
-		return ipSetHeader{}, err
+		return err
 	}
-	if h := sets[name]; h.entries != len(cidrs) {
-		return h, fmt.Errorf("ipset %s: got %d entries, want %d", name, h.entries, len(cidrs))
+	if h := sets[next]; h.entries != len(cidrs) {
+		return fmt.Errorf("ipset %s: got %d entries, want %d", name, h.entries, len(cidrs))
 	}
-	return sets[name], nil
+	if !live {
+		_, err := k.change(ctx, nil, "ipset", "rename", next, name)
+		return err
+	}
+	if _, err := k.change(ctx, nil, "ipset", "swap", next, name); err != nil {
+		return err
+	}
+	// The name holds every address now. One that stays under the other goes with the sweep.
+	k.change(ctx, nil, "ipset", "destroy", next)
+	return nil
 }
 
 // Both the early DNS gate and normal convergence write the same chains.
@@ -160,25 +213,10 @@ func (k *kernel) ensureIPSet(ctx context.Context, m *smartdns.IPMatcher) (ipSetH
 func (k *kernel) applyWithIPSets(ctx context.Context, changes []change, want kernelSpec, have kernelObs, open openFunc) (kernelObs, []string, error) {
 	var steps []string
 	var setErr error
-	for _, name := range slices.Sorted(maps.Keys(want.ipsets)) {
-		m := want.ipsets[name]
-		if have.ipsetErr != nil {
-			setErr = have.ipsetErr
-			break
+	if len(want.ipsets) > 0 {
+		if setErr = have.ipsetErr; setErr == nil {
+			steps, setErr = k.ensureIPSets(ctx, want.ipsets, &have)
 		}
-		if have.ipsets[name].entries == len(m.CandidateCIDRs()) {
-			continue
-		}
-		h, err := k.ensureIPSet(ctx, m)
-		if err != nil {
-			setErr = err
-			break
-		}
-		if have.ipsets == nil {
-			have.ipsets = ipSetHeaders{}
-		}
-		have.ipsets[name] = h
-		steps = append(steps, "ipset restore "+name)
 	}
 	if setErr != nil {
 		changes = slices.DeleteFunc(changes, func(c change) bool {
@@ -212,7 +250,12 @@ func (k *kernel) applyWithIPSets(ctx context.Context, changes []change, want ker
 }
 
 func (o kernelObs) hasIPSet(m *smartdns.IPMatcher) bool {
-	return m.Empty() || o.ipsetErr == nil && o.ipsets[ipSetName(m)].entries == len(m.CandidateCIDRs())
+	for name, cidrs := range ipSets(m) {
+		if o.ipsetErr != nil || o.ipsets[name].entries != len(cidrs) {
+			return false
+		}
+	}
+	return true
 }
 
 // Conntrack has no ingress interface. Use the same allowlist (or connected
