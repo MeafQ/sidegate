@@ -798,10 +798,12 @@ func render(want corePlan, sockets string) ([]byte, error) {
 // a name resolves to IPv4 only, and an IPv6 address is blocked. A port slot's and the host slot's
 // connections are IPv4 already, so they leave as before; only a listener slot's can name either.
 func directOutbound() obj {
+	blocked := []string{"::/0"}
+	for _, p := range domain.RoutingExclusions() {
+		blocked = append(blocked, p.String())
+	}
 	return obj{"tag": directTag, "protocol": "freedom",
-		"settings": obj{"domainStrategy": "ForceIPv4", "finalRules": []obj{
-			{"action": "block", "ip": []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "::/0"}},
-		}},
+		"settings":       obj{"domainStrategy": "ForceIPv4", "finalRules": []obj{{"action": "block", "ip": blocked}}},
 		"streamSettings": obj{"sockopt": obj{"mark": directMark}},
 	}
 }
