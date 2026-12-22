@@ -354,10 +354,17 @@ func (c *controller) vpnClients() VpnClients {
 	for _, f := range c.foreign {
 		view.Foreign = append(view.Foreign, ForeignClientDTO{Routes: c.policyRoutes(f.ID), ID: string(f.ID), Name: f.Name, Enabled: f.Enabled})
 	}
+	retained := slices.Clone(c.retained)
 	for slot, owned := range c.owned {
-		if row, live := c.state.slots[slot]; !live || (row.Deleting && c.clientTrouble(slot) != nil) {
-			view.Foreign = append(view.Foreign, ForeignClientDTO{Retained: true, Routes: c.policyRoutes(owned.NetworkID), ID: string(owned.NetworkID), Name: owned.Name, Enabled: owned.Enabled == nil || *owned.Enabled, Trouble: c.clientTrouble(slot)})
+		if row, exists := c.state.slots[slot]; !exists || row.Deleting {
+			retained = append(retained, retainedClient{owned, c.clientTrouble(slot)})
 		}
+	}
+	for _, r := range retained {
+		if c.state.slots[r.Slot].Deleting && r.trouble == nil {
+			continue // Its slot's removal takes it.
+		}
+		view.Foreign = append(view.Foreign, ForeignClientDTO{Retained: true, Routes: c.policyRoutes(r.NetworkID), ID: string(r.NetworkID), Name: r.Name, Enabled: r.Enabled == nil || *r.Enabled, Trouble: r.trouble})
 	}
 	slices.SortFunc(view.Foreign, func(a, b ForeignClientDTO) int { return strings.Compare(a.ID, b.ID) })
 	return view

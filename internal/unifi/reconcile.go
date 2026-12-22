@@ -133,6 +133,12 @@ type Owned struct {
 	Routes    []Route
 }
 
+// AdoptedBy says a pass gives o, which no slot holds, to a slot with no client, by its marker or, once no
+// wanted slot has that marker, by its name.
+func (o Owned) AdoptedBy(slot domain.SlotID, name string, wanted map[domain.SlotID]bool) bool {
+	return o.Slot == slot || !wanted[o.Slot] && strings.EqualFold(o.Name, name)
+}
+
 // ForeignClient is a VPN Client that isn't ours.
 type ForeignClient struct {
 	ID      domain.NetworkID
@@ -292,7 +298,7 @@ func decide(nets []network, wants []Want) plan {
 		}
 		for j := range nets {
 			s, ok := nets[j].markedSlot()
-			if ok && !wanted[s] && !claimed[nets[j].ID] && strings.EqualFold(nets[j].Name, w.Name) {
+			if ok && !claimed[nets[j].ID] && (Owned{Slot: s, Name: nets[j].Name}).AdoptedBy(w.Slot, w.Name, wanted) {
 				matches[i] = &nets[j]
 				claimed[nets[j].ID] = true
 				break

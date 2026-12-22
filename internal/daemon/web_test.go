@@ -964,6 +964,76 @@ func TestCapacityCountsTheOwnersClients(t *testing.T) {
 	}
 }
 
+// ourClient is a VPN Client of ours as UniFi returns it.
+func ourClient(id, slot, name string) map[string]any {
+	return map[string]any{"_id": id, "name": name, "purpose": "vpn-client", "vpn_type": "wireguard-client", "enabled": true, "wireguard_client_mode": "manual",
+		"wireguard_client_peer_ip": "127.0.0.1", "wireguard_client_configuration_filename": "sidegate-" + slot + ".conf"}
+}
+
+func routeTo(id string) map[string]any {
+	return map[string]any{"_id": "r-" + id, "description": "To " + id, "enabled": true, "network_id": id, "kill_switch_enabled": false}
+}
+
+// A client of ours no slot has takes one of UniFi's positions as the owner's do, and the slot the next pass
+// has adopt it takes no other.
+func TestCapacityCountsAKeptClientOnce(t *testing.T) {
+	r, app, pass := networkAppRig(t)
+	app.clients = []map[string]any{ourClient("kept", "earlier", "Kept")}
+	for i := range unifi.Limit - 1 {
+		app.clients = append(app.clients, map[string]any{"_id": fmt.Sprint("theirs-", i), "name": fmt.Sprint("Theirs ", i), "purpose": "vpn-client", "vpn_type": "openvpn-client"})
+	}
+	pass()
+	if view := r.app.Snapshot().VPNClients; len(view.Foreign) != unifi.Limit || !view.Foreign[0].Retained {
+		t.Fatalf("UniFi holds %+v", view.Foreign)
+	}
+	create := func(id domain.SlotID, name string) error {
+		_, err := r.c.accept(t.Context(), r.c.now(), PutSlot{ID: id, Intent: poolIntent(t, name)})
+		return err
+	}
+	var refusal *CommandError
+	if err := create("ninth", "Ninth"); !asCommand(err, &refusal) || refusal.Reason != RefusedClientsFull {
+		t.Errorf("a ninth client: %v", err)
+	}
+	if err := create("eu", "kept"); err != nil {
+		t.Fatalf("a slot that adopts one of the eight: %v", err)
+	}
+	for _, when := range []string{"before", "after"} {
+		if err := create("ninth", "Ninth"); !asCommand(err, &refusal) || refusal.Reason != RefusedClientsFull {
+			t.Errorf("a ninth client %s the pass that adopts: %v", when, err)
+		}
+		pass()
+	}
+	if got := r.c.state.slots["eu"].Slot.Allocation.NetworkID; got != "kept" || len(app.clients) != unifi.Limit {
+		t.Errorf("the slot has client %q of %d", got, len(app.clients))
+	}
+}
+
+// Two clients can carry one slot's marker. The one it doesn't use is a row of its own while a route holds it,
+// with its own trouble, and the slot reads its own client.
+func TestASecondClientKeptForItsRoutesIsNotItsSlots(t *testing.T) {
+	r, app, pass := networkAppRig(t)
+	r.putSlot("eu", poolIntent(t, "EU"))
+	pass()
+	id := r.c.state.slots["eu"].Slot.Allocation.NetworkID
+	app.clients = append(app.clients, ourClient("double", "eu", "EU"))
+	app.clients[1]["enabled"] = false
+	app.traffic = []map[string]any{routeTo("double")}
+	pass()
+	foreign, slot := r.app.Snapshot().VPNClients.Foreign, r.slotViewOf("eu").Unifi
+	if len(foreign) != 1 || foreign[0].ID != "double" || !foreign[0].Retained || foreign[0].Enabled || foreign[0].Trouble == nil || *foreign[0].Trouble != clientRouted || len(foreign[0].Routes) != 1 {
+		t.Errorf("the second client's row: %+v", foreign)
+	}
+	if slot.Trouble != nil || slot.Client != "present" || len(slot.Routes) != 0 || r.c.state.slots["eu"].Slot.Allocation.NetworkID != id {
+		t.Errorf("the slot: %+v", slot)
+	}
+	if err := r.c.applyClients(t.Context(), clientReport{From: r.c.key.syncer, Err: timedOut}); err != nil {
+		t.Fatal(err)
+	}
+	if foreign := r.app.Snapshot().VPNClients.Foreign; len(foreign) != 1 || foreign[0].Trouble != nil {
+		t.Errorf("after a pass UniFi didn't answer: %+v", foreign)
+	}
+}
+
 func TestACreateOverADeleteInProgressKeepsTheAllocation(t *testing.T) {
 	r, _, pass := clientRig(t)
 	r.putSlot("eu", poolIntent(t, "EU"))

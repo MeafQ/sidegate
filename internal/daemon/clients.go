@@ -497,6 +497,59 @@ func (c *controller) wantOf(row slotRow) unifi.Want {
 	}
 }
 
+// retainedClient is a client of ours that serves no slot, as of the last pass that read UniFi. Its marker can
+// name a live slot, whose own client is another.
+type retainedClient struct {
+	unifi.Owned
+	trouble *ClientTrouble // Nil too once a pass fails.
+}
+
+// clientTroubleOf is the trouble the page names for p, nil for none.
+func clientTroubleOf(p *unifi.Problem) *ClientTrouble {
+	if p != nil {
+		if t, named := clientTroubles[p.Kind]; named {
+			return &t
+		}
+	}
+	return nil
+}
+
+// clientFits says UniFi has a VPN Client for a new slot: one the next pass has it adopt, or a position
+// under unifi.Limit that no client holds and no slot waits for. The client of a slot that has gone since the
+// last pass holds none, since the next deletes it before it creates.
+func (c *controller) clientFits(id domain.SlotID, name string) bool {
+	held := map[domain.NetworkID]bool{}
+	for _, f := range c.foreign {
+		held[f.ID] = true
+	}
+	for _, r := range c.retained {
+		held[r.NetworkID] = true
+	}
+	wanted := map[domain.SlotID]bool{id: true}
+	var unbound []domain.SlotID
+	for other, row := range c.state.slots {
+		switch a := row.Slot.Allocation; {
+		case !a.IsVPNClient():
+		case a.NetworkID != "":
+			held[a.NetworkID] = true
+			wanted[other] = !row.Deleting
+		default:
+			unbound = append(unbound, other)
+			wanted[other] = !row.Deleting
+		}
+	}
+	adopts := func(id domain.SlotID, name string) bool {
+		return slices.ContainsFunc(c.retained, func(r retainedClient) bool { return r.AdoptedBy(id, name, wanted) })
+	}
+	taken := len(held)
+	for _, other := range unbound {
+		if !adopts(other, c.state.slots[other].Slot.Intent.Name()) {
+			taken++
+		}
+	}
+	return adopts(id, name) || taken < unifi.Limit
+}
+
 // applyClients commits the _ids a pass found, and whether it found a route to each bound client, before
 // anything can depend on them. It keeps what the page shows of UniFi: each client's trouble as a value,
 // the problem and its error in the log.
@@ -511,6 +564,9 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) (err erro
 	if r.Err != nil {
 		log.Printf("unifi: %v", r.Err)
 		c.clientTroubles = nil
+		for i := range c.retained {
+			c.retained[i].trouble = nil
+		}
 		c.publish(c.now())
 		return nil
 	}
@@ -519,8 +575,8 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) (err erro
 	for _, s := range r.Report.Slots {
 		if s.Problem != nil {
 			log.Printf("unifi: slot %s: %v", s.Slot, s.Problem)
-			if t, named := clientTroubles[s.Problem.Kind]; named {
-				troubles[s.Slot] = t
+			if t := clientTroubleOf(s.Problem); t != nil {
+				troubles[s.Slot] = *t
 			}
 		}
 		if s.NetworkID != "" {
@@ -542,17 +598,21 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) (err erro
 			tx.Slots = append(tx.Slots, next)
 		}
 	}
+	kept := map[domain.NetworkID]*ClientTrouble{}
 	for _, retained := range r.Report.Retained {
 		if retained.Problem != nil {
 			log.Printf("unifi: client %s: %v", retained.NetworkID, retained.Problem)
-			if t, named := clientTroubles[retained.Problem.Kind]; named {
-				troubles[retained.Slot] = t
-			}
 		}
+		kept[retained.NetworkID] = clientTroubleOf(retained.Problem)
 	}
 	owned := map[domain.SlotID]unifi.Owned{}
+	var retained []retainedClient
 	for _, o := range r.Report.Inventory.Owned {
-		owned[o.Slot] = o
+		if trouble, held := kept[o.NetworkID]; held {
+			retained = append(retained, retainedClient{o, trouble})
+		} else {
+			owned[o.Slot] = o
+		}
 	}
 	var enabled []domain.SlotID
 	for slot := range c.state.enabling {
@@ -582,7 +642,7 @@ func (c *controller) applyClients(ctx context.Context, r clientReport) (err erro
 	c.clientRoutes = routes
 	c.takenNames = taken
 	c.lanNetworks = r.Report.Inventory.LANNetworks
-	c.owned, c.clientTroubles, c.foreign, c.clientsKnown = owned, troubles, r.Report.Inventory.Foreign, true
+	c.owned, c.retained, c.clientTroubles, c.foreign, c.clientsKnown = owned, retained, troubles, r.Report.Inventory.Foreign, true
 	c.publish(c.now())
 	return nil
 }
@@ -625,7 +685,7 @@ func (DeleteUniFiKey) perform(c *controller, s *stage) error {
 	}
 	s.then(func() {
 		c.key.saved(nil, time.Time{})
-		c.clientRoutes, c.takenNames, c.lanNetworks, c.clientTroubles, c.foreign = nil, nil, nil, nil, nil
+		c.clientRoutes, c.takenNames, c.lanNetworks, c.clientTroubles, c.foreign, c.retained = nil, nil, nil, nil, nil, nil
 		c.owned, c.clientsKnown = map[domain.SlotID]unifi.Owned{}, false
 		c.goalKey = ""
 		c.passEnded(clientPass{}) // No pass comes for a handler waiting on one with the key.

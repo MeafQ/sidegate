@@ -440,7 +440,7 @@ func (cmd PutSlot) perform(c *controller, s *stage) error {
 				taken = append(taken, other.Slot.Allocation)
 			}
 		}
-		if c.clientsKnown && len(c.foreign)+len(taken) >= unifi.Limit {
+		if c.clientsKnown && !c.clientFits(cmd.ID, cmd.Intent.Name()) {
 			return refuse(KindCapacity, RefusedClientsFull, "Every VPN Client UniFi allows is in use.")
 		}
 		keys, secrets, err := c.newKeys()

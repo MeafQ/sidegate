@@ -627,7 +627,8 @@ type controller struct {
 	foreign        []unifi.ForeignClient
 	takenNames     map[string]struct{} // By nameKey, every UniFi network that isn't ours, as of the last pass that read UniFi.
 	owned          map[domain.SlotID]unifi.Owned
-	clientTroubles map[domain.SlotID]ClientTrouble // From the last pass that read UniFi, by the slot each client serves or served.
+	retained       []retainedClient
+	clientTroubles map[domain.SlotID]ClientTrouble // From the last pass that read UniFi, by the slot each client serves.
 	key            unifiKey
 
 	hostname    string
