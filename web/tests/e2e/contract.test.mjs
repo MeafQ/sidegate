@@ -504,6 +504,30 @@ contract("the UniFi key: one line", async (step) => {
   await step(write("api/unifi/key", "extra", { body: { key: "k", other: 1 } }), { status: 400, kind: "validation" })
 })
 
+contract("the UniFi key removed: nothing UniFi said is left, and its VPN Client's slot is", async (step) => {
+  const remove = (key, extra = {}) => ({ method: "DELETE", path: "api/unifi/key", key, ...extra })
+  const read = async (what) => {
+    const { fake, real } = await step({ path: "api/state" }, { status: 200, schema: View })
+    const of = ({ json: view }) => ({ trouble: view.unifiTrouble, acceptedAt: view.unifi.acceptedAt, vpnClients: view.vpnClients, slot: view.slots.find((s) => s.id === "eu").unifi })
+    assert.deepEqual(of(real), of(fake), what)
+    return of(real)
+  }
+  await step(remove("k-forged", { csrf: "" }), { status: 403, kind: "csrf" })
+  assert.equal((await step({ path: "api/state" })).real.json.unifiTrouble, null, "a refused removal removes nothing")
+  await step(remove("k-gone"), { status: 200 })
+  const gone = await read("the key removed")
+  assert.deepEqual(gone, { trouble: "noKey", acceptedAt: null, vpnClients: { known: false, limit: 8, foreign: [] },
+    slot: { routes: [], name: "EU", interface: "pxa1", known: false, client: "none", trouble: null } })
+  await step(remove("k-gone"), { status: 200 })
+  await step(remove("k-none"), { status: 200 })
+  assert.deepEqual(await read("removed again"), gone)
+  await step({ path: "api/unifi/clients" }, { status: 409, kind: "conflict" })
+  await step({ method: "POST", path: "api/unifi/refresh" }, { status: 409, kind: "conflict" })
+  await step({ method: "DELETE", path: "api/slots/eu", key: "k-slot", headers: { "If-Match": '"3"' } }, { status: 200 })
+  await step(write("api/unifi/key", "k-next", { body: { key: "test-key" } }), { status: 200 })
+  assert.equal((await step({ path: "api/state" })).real.json.unifiTrouble, null)
+})
+
 contract("slots: create, replace, delete, and revisions past a delete", async (step) => {
   const path = "api/slots/asia"
   await step(write(path, "s-none", { body: POOL }), { status: 428, kind: "validation" })

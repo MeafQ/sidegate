@@ -79,7 +79,17 @@ type keyAnswer struct {
 func putKey(t *testing.T, base, idempotency, key string) keyAnswer {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"key": key})
-	req, err := http.NewRequest(http.MethodPut, base+DefaultBasePath+"api/unifi/key", bytes.NewReader(body))
+	return writeKey(t, http.MethodPut, base, idempotency, body)
+}
+
+func deleteKey(t *testing.T, base, idempotency string) keyAnswer {
+	t.Helper()
+	return writeKey(t, http.MethodDelete, base, idempotency, nil)
+}
+
+func writeKey(t *testing.T, method, base, idempotency string, body []byte) keyAnswer {
+	t.Helper()
+	req, err := http.NewRequest(method, base+DefaultBasePath+"api/unifi/key", bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,6 +396,116 @@ func TestAStartComesUpWhenTheAcceptedKeyCantBePutInPlace(t *testing.T) {
 		t.Errorf("the blocked key is still in %v", files)
 	}
 	waitFor(t, "the pasted key never read UniFi", func() bool { return app.Snapshot().VPNClients.Known && app.Snapshot().UniFiTrouble == nil })
+}
+
+// wantNoKey checks that key is in no file, no removal waits, and the page is told of no key.
+func wantNoKey(t *testing.T, app *App, key string) {
+	t.Helper()
+	dir := app.bootstrap.DataDir
+	if files := holding(t, dir, key); len(files) > 0 {
+		t.Errorf("the removed key is in %v", files)
+	}
+	if waiting, err := filepath.Glob(filepath.Join(dir, NetworkKeyName+".*")); err != nil || len(waiting) > 0 {
+		t.Errorf("waiting beside the key's file: %v, %v", waiting, err)
+	}
+	if view := app.Snapshot(); view.UniFiTrouble == nil || *view.UniFiTrouble != unifiNoKey || view.UniFi.AcceptedAt != nil || view.VPNClients.Known {
+		t.Errorf("the view says %v, accepted at %v, VPN Clients known %t", view.UniFiTrouble, view.UniFi.AcceptedAt, view.VPNClients.Known)
+	}
+}
+
+// A removed key is in no file and no longer in use, now and after a restart. A resend and a second removal
+// answer the same, and a key saved later works.
+func TestARemovedKeyIsGone(t *testing.T) {
+	unifi := newFakeUniFi(t, "the-working-key", "the-next-key")
+	h, server := keyedDaemon(t, unifi, "the-working-key")
+	app, _ := h.current()
+	waitFor(t, "UniFi was never read with the stored key", func() bool { return app.Snapshot().VPNClients.Known })
+	removed := deleteKey(t, server.URL, "removed")
+	if removed.status != http.StatusOK || removed.body != "{}" {
+		t.Fatalf("the removal answered %+v", removed)
+	}
+	wantNoKey(t, app, "the-working-key")
+	if again := deleteKey(t, server.URL, "removed"); again != removed {
+		t.Errorf("a resend answered %+v", again)
+	}
+	if again := deleteKey(t, server.URL, "removed-again"); again.status != http.StatusOK || again.body != "{}" {
+		t.Errorf("a second removal answered %+v", again)
+	}
+	app = restart(t, h, app.bootstrap)
+	wantNoKey(t, app, "the-working-key")
+	if syncer, err := OpenSyncer(app.bootstrap); syncer != nil || err != nil {
+		t.Errorf("a named file gone with its key opens %v, %v", syncer, err)
+	}
+	if a := putKey(t, server.URL, "next", "the-next-key"); a.status != http.StatusOK || storedKey(t, app) != "the-next-key" {
+		t.Fatalf("the next key answered %+v with %q stored", a, storedKey(t, app))
+	}
+	waitFor(t, "the next key never read UniFi", func() bool { return app.Snapshot().VPNClients.Known && app.Snapshot().UniFiTrouble == nil })
+}
+
+func TestRemovingNoKeyNamesNoFile(t *testing.T) {
+	h, server := keyedDaemon(t, newFakeUniFi(t), "")
+	app, _ := h.current()
+	if a := deleteKey(t, server.URL, "none"); a.status != http.StatusOK {
+		t.Fatalf("a removal with no key stored answered %+v", a)
+	}
+	if b, err := LoadBootstrap(app.bootstrap.DataDir); err != nil || b.NetworkCredentialFile != "" || app.bootstrap.NetworkCredentialFile != "" {
+		t.Errorf("bootstrap.json names %q, %v, and the daemon %q", b.NetworkCredentialFile, err, app.bootstrap.NetworkCredentialFile)
+	}
+}
+
+// A removal whose commit fails answers 503, so the key must still be stored and in use, now and after a restart.
+func TestAKeyRemovalThatFailsToCommitRemovesNothing(t *testing.T) {
+	unifi := newFakeUniFi(t, "the-working-key")
+	h, server := keyedDaemon(t, unifi, "the-working-key")
+	app, _ := h.current()
+	inUse := func(app *App) func() bool {
+		return func() bool { return app.Snapshot().VPNClients.Known && app.Snapshot().UniFiTrouble == nil }
+	}
+	waitFor(t, "UniFi was never read with the stored key", inUse(app))
+	h.paused(func(app *App) {
+		mustExec(t, app.control.store.writer, `CREATE TRIGGER fail_commit BEFORE INSERT ON request_receipts BEGIN SELECT RAISE(ABORT,'commit fails'); END`)
+	})
+	if a := deleteKey(t, server.URL, "fails"); a.status != http.StatusServiceUnavailable {
+		t.Fatalf("a removal that couldn't commit answered %+v", a)
+	}
+	if got := storedKey(t, app); got != "the-working-key" || !inUse(app)() {
+		t.Errorf("after a 503 the key file holds %q and the view says %v", got, app.Snapshot().UniFiTrouble)
+	}
+	if waiting, err := filepath.Glob(filepath.Join(app.bootstrap.DataDir, NetworkKeyName+".*")); err != nil || len(waiting) > 0 {
+		t.Errorf("after a 503 a removal waits in %v, %v", waiting, err)
+	}
+	h.paused(func(app *App) { mustExec(t, app.control.store.writer, `DROP TRIGGER fail_commit`) })
+	app = restart(t, h, app.bootstrap)
+	if got := storedKey(t, app); got != "the-working-key" {
+		t.Errorf("the next start found %q", got)
+	}
+	waitFor(t, "the next start never read UniFi with the key", inUse(app))
+}
+
+// A crash after the commit that removed the key, before its file went or just after, leaves the removal
+// waiting beside it, and the next start finishes it.
+func TestAKeyRemovedBeforeACrashIsGoneAfterTheNextStart(t *testing.T) {
+	for _, left := range []string{"the-working-key", ""} {
+		t.Run("left "+strconv.Quote(left), func(t *testing.T) {
+			h, server := keyedDaemon(t, newFakeUniFi(t, "the-working-key"), "the-working-key")
+			app, _ := h.current()
+			a := deleteKey(t, server.URL, "removed")
+			if a.status != http.StatusOK {
+				t.Fatalf("the removal answered %+v", a)
+			}
+			revision, _ := strconv.ParseUint(a.revision, 10, 64)
+			path := filepath.Join(app.bootstrap.DataDir, NetworkKeyName)
+			if left != "" {
+				if err := os.WriteFile(path, []byte(left), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(waitingKey(path, revision), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			wantNoKey(t, restart(t, h, app.bootstrap), "the-working-key")
+		})
+	}
 }
 
 // No route, header, log line, refusal, receipt, event or file but the key's own ever carries a key the

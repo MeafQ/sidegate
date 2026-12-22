@@ -242,6 +242,7 @@ func (a *App) handler(assets fs.FS, token func() string, replayed func(*http.Req
 	api.write(http.MethodPut, "api/settings", parsePutSettings)
 	api.write(http.MethodPut, "api/settings/updates", parsePutUpdatePreferences)
 	api.handle(http.MethodPut, "api/unifi/key", w.unifiKey())
+	api.write(http.MethodDelete, "api/unifi/key", func(*http.Request, []byte) (Command, *Answer) { return DeleteUniFiKey{}, nil })
 	api.handle(http.MethodPost, "api/unifi/refresh", w.unkeyed(http.StatusOK, w.refreshUniFi))
 	api.handle(http.MethodPost, "api/slots/{id}/dns-probe", w.unkeyed(http.StatusOK, w.startDNSProbe))
 	api.read("api/slots/{id}/dns-probe/{nonce}", w.dnsProbeResult)

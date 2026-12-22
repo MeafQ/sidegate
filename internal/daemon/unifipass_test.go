@@ -104,6 +104,73 @@ func (s *recordingSyncer) asked() int {
 	return s.inspected + len(s.passes)
 }
 
+// A removed key ends the passes, and answers a page check waiting on one at once.
+func TestARemovedKeyEndsThePasses(t *testing.T) {
+	s := &recordingSyncer{}
+	p := newPassRig(t, s)
+	p.c.syncers = p.syncers
+	p.expect("the first pass", true, clientPassEvery, nil)
+	checked := make(chan error, 1)
+	go func() { checked <- p.c.refreshClients(p.ctx, s) }()
+	if delay := <-p.pace.armed; delay <= 0 || delay > 2*time.Second {
+		t.Fatal(delay)
+	}
+	asked := s.asked()
+	if _, err := p.take(DeleteUniFiKey{}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-checked:
+		if err == nil {
+			t.Error("the check says UniFi was read")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check still waits for a pass")
+	}
+	p.expect("the key gone", false, clientPassEvery, new(unifiNoKey))
+	p.wake()
+	p.expect("a minute later", false, clientPassEvery, new(unifiNoKey))
+	if got := s.asked(); got != asked {
+		t.Errorf("UniFi was asked %d times more with the removed key", got-asked)
+	}
+}
+
+// Removing the key leaves the daemon as a start with none finds it: it shows nothing UniFi last said, and
+// holds no save to it.
+func TestARemovedKeyForgetsWhatUniFiSaid(t *testing.T) {
+	r := newRig(t, t.TempDir())
+	r.seed(lineage(t, "a", "s", "DE", "a.example"))
+	lan := []LANView{{Name: "br0", Address: "192.168.1.1", Prefix: "192.168.1.0/24"}}
+	r.c.lans, r.c.syncers = lan, make(chan unifi.Syncer, 1)
+	r.putSlot("eu", poolIntent(t, "EU"))
+	passFound(t, r, r.c.key.syncer, unifi.Inventory{Owned: []unifi.Owned{{NetworkID: "net-eu", Slot: "eu", Name: "EU", Routes: toEU()}},
+		Foreign: []unifi.ForeignClient{{ID: "f1", Name: "Office", Enabled: true}}, TakenNames: []string{"Kids VLAN"}, LANNetworks: map[string]string{"192.168.1.0/24": "Home"}})
+	shown := func(view View) string {
+		text, err := json.Marshal([]any{view.UniFi, view.UniFiTrouble, view.VPNClients, view.Host.Interfaces, view.Slots[0].Unifi})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	rename := func() error { return r.edit("eu", RenameSlot("Kids VLAN")) }
+	if said := shown(r.app.Snapshot()); !strings.Contains(said, "Office") || !strings.Contains(said, "Home") || !strings.Contains(said, "To EU") || rename() == nil {
+		t.Fatalf("with the key the page is told %s, and a name UniFi holds is free: this proved nothing", said)
+	}
+	if _, err := r.take(DeleteUniFiKey{}); err != nil {
+		t.Fatal(err)
+	}
+	got := shown(r.app.Snapshot())
+	if err := rename(); err != nil {
+		t.Errorf("a name UniFi held is still refused: %v", err)
+	}
+	again := r.reopened()
+	again.c.key.syncer, again.c.lans = nil, lan
+	again.c.publish(again.clock)
+	if want := strings.Replace(shown(again.app.Snapshot()), "Kids VLAN", "EU", 1); got != want {
+		t.Errorf("after the removal the page is told\n%s\nand after a start with no key\n%s", got, want)
+	}
+}
+
 var (
 	timedOut   = &unifi.Error{Kind: unifi.Unavailable, Op: "list networks", Reason: "timed out"}
 	refusedKey = &unifi.Error{Kind: unifi.Unauthorized, Op: "list networks", Status: 401}

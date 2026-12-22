@@ -2121,6 +2121,15 @@ export function createFakeDaemon({ base = "/sidegate/", serveStatic = null, reco
       emit("slot")
       return json(200, {})
     }
+    /* As Go's: nothing UniFi last said outlives the key. */
+    if (rel === "api/unifi/key" && req.method === "DELETE") {
+      s.unifiTrouble = "noKey"
+      s.unifiAcceptedAt = null
+      s.vpnClients = noVpnClients
+      for (const [id, slot] of s.slots) if (slot.unifi) s.slots.set(id, { ...slot, unifi: { ...slot.unifi, known: false, client: "none", routes: [], trouble: null } })
+      emit("slot")
+      return json(200, {})
+    }
     if (GET && rel === "api/events") {
       if (s.eventsFail > 0) { s.eventsFail--; entry.status = 502; res.writeHead(502, { "Content-Type": "text/html" }); return res.end("<h1>502 Bad Gateway</h1>") }
       entry.status = 200

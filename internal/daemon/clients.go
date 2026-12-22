@@ -29,14 +29,17 @@ const (
 	MaxAPIKey      = 4 << 10
 )
 
-// OpenSyncer builds the UniFi client from bootstrap. With no credential file there is
-// none, and the page says so.
+// OpenSyncer builds the UniFi client from bootstrap. With no credential file, none named or the one named
+// gone with its key, there is none, and the page says so.
 func OpenSyncer(b Bootstrap) (unifi.Syncer, error) {
 	if b.NetworkCredentialFile == "" {
 		return nil, nil
 	}
 	raw, err := os.ReadFile(b.NetworkCredentialFile)
-	if err != nil {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return nil, nil
+	case err != nil:
 		return nil, errors.New("the Network API key file can't be read")
 	}
 	client, err := unifi.New(unifi.Config{BaseURL: b.NetworkEndpoint, Site: b.NetworkSite, APIKey: domain.NewSecret(strings.TrimSpace(string(raw)))})
@@ -109,7 +112,7 @@ func (k *unifiKey) clients(ctx context.Context) ([]unifi.ClientInfo, error) {
 	return reader.Clients(ctx)
 }
 
-// saved is a key the page's handler just found UniFi answer.
+// saved is a key the page's handler just found UniFi answer, or nil and no time for a removed one.
 func (k *unifiKey) saved(syncer unifi.Syncer, at time.Time) {
 	k.mu.Lock()
 	k.syncer = syncer
@@ -146,13 +149,19 @@ func (k *unifiKey) shown() *UniFiTrouble {
 	return nil
 }
 
-// clientPass wakes all handlers waiting for the next published pass. The
-// controller swaps in a new immutable value before closing the old channel.
+// clientPass is the last pass published, immutable once it is. Closing next wakes every handler waiting
+// for the one after it.
 type clientPass struct {
 	started time.Time
 	from    unifi.Syncer
 	err     error
 	next    chan struct{}
+}
+
+// passEnded publishes pass before it wakes those waiting on the one it replaces.
+func (c *controller) passEnded(pass clientPass) {
+	pass.next = make(chan struct{})
+	close(c.clientPass.Swap(&pass).next)
 }
 
 func (c *controller) refreshClients(ctx context.Context, key unifi.Syncer) error {
@@ -274,11 +283,12 @@ func keyPath(b Bootstrap) string {
 // restart before the pass that does it still asks.
 const enablingMeta = "enable_client:"
 
-// acceptedKeyMeta is the meta row holding the revision of the last commit that accepted a key.
+// acceptedKeyMeta is the meta row holding the revision of the last commit that accepted or removed a key.
 const acceptedKeyMeta = "unifi_key_revision"
 
-// waitingKey is where a key UniFi accepted waits, beside the key's file, for the commit at revision.
-// The key's file changes only once that commit has landed, so a save that answers 5xx changed nothing.
+// waitingKey is where a key UniFi accepted waits, beside the key's file, for the commit at revision. An
+// empty one is the key's removal. The key's file changes only once that commit has landed, so a write that
+// answers 5xx changed nothing.
 func waitingKey(path string, revision uint64) string {
 	return path + "." + strconv.FormatUint(revision, 10)
 }
@@ -306,10 +316,10 @@ func writeWaiting(path string, key domain.Secret) error {
 	return err
 }
 
-// settleKey moves the key waiting for the commit at revision accepted into the key's file, deletes
-// every key waiting for a commit that never landed, and names a key the page saved in bootstrap.json
-// when nothing names one. It runs after the commit that accepts a key and at each start, so a crash
-// between that commit and the move leaves the move to the next start.
+// settleKey takes the key waiting for the commit at revision accepted, deletes every key waiting for a
+// commit that never landed, and names a key the page saved in bootstrap.json when nothing names one. It
+// runs after the commit that accepts or removes a key and at each start, so a crash between that commit
+// and the taking leaves it to the next start.
 func settleKey(b *Bootstrap, accepted uint64) error {
 	path := keyPath(*b)
 	dir := filepath.Dir(path)
@@ -323,10 +333,11 @@ func settleKey(b *Bootstrap, accepted uint64) error {
 		if !waits || err != nil {
 			continue
 		}
+		waiting := filepath.Join(dir, e.Name())
 		if revision == accepted {
-			err = os.Rename(filepath.Join(dir, e.Name()), path)
+			err = takeKey(waiting, path)
 		} else {
-			err = os.Remove(filepath.Join(dir, e.Name()))
+			err = os.Remove(waiting)
 		}
 		if err != nil {
 			return err
@@ -335,11 +346,30 @@ func settleKey(b *Bootstrap, accepted uint64) error {
 	if b.NetworkCredentialFile != "" || accepted == 0 {
 		return nil
 	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err := UpdateBootstrap(b.DataDir, map[string]string{"networkCredentialFile": path}); err != nil {
 		return err
 	}
 	b.NetworkCredentialFile = path
 	return nil
+}
+
+// takeKey moves a waiting key into the key's file, or deletes that file for an empty one, which goes last
+// so that a crash leaves it to be taken again.
+func takeKey(waiting, path string) error {
+	info, err := os.Stat(waiting)
+	if err != nil {
+		return err
+	}
+	if info.Size() > 0 {
+		return os.Rename(waiting, path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Remove(waiting)
 }
 
 // sendWants tells the UniFi actor when what a slot needs of its client changes. The host slot has none.
@@ -399,11 +429,7 @@ func (c *controller) wantOf(row slotRow) unifi.Want {
 func (c *controller) applyClients(ctx context.Context, r clientReport) (err error) {
 	// Only the controller completes a pass, after the new inventory is readable. A
 	// first timeout stays quiet on the board but still answers interactive checks.
-	defer func() {
-		pass := &clientPass{started: r.Started, from: r.From, err: errors.Join(err, r.Err), next: make(chan struct{})}
-		previous := c.clientPass.Swap(pass)
-		close(previous.next)
-	}()
+	defer func() { c.passEnded(clientPass{started: r.Started, from: r.From, err: errors.Join(err, r.Err)}) }()
 	if r.Quiet {
 		return nil
 	}
@@ -501,9 +527,43 @@ func (PutUniFiKey) digest() string                        { return "unifi key" }
 func (PutUniFiKey) answer(*controller, *stage) (int, any) { return answered() }
 
 func (cmd PutUniFiKey) perform(c *controller, s *stage) error {
+	if err := c.stageKey(s, cmd.Key); err != nil {
+		return err
+	}
+	s.then(func() {
+		c.key.saved(cmd.Syncer, s.now)
+		replace(c.syncers, cmd.Syncer)
+	})
+	return nil
+}
+
+// DeleteUniFiKey removes the stored key, or changes nothing with none. It asks UniFi nothing, so our VPN
+// Clients stay there, and the daemon goes on as one started with no key.
+type DeleteUniFiKey struct{}
+
+func (DeleteUniFiKey) request() domain.RequestID             { return "" }
+func (DeleteUniFiKey) digest() string                        { return "delete unifi key" }
+func (DeleteUniFiKey) answer(*controller, *stage) (int, any) { return answered() }
+
+func (DeleteUniFiKey) perform(c *controller, s *stage) error {
+	if err := c.stageKey(s, domain.Secret{}); err != nil {
+		return err
+	}
+	s.then(func() {
+		c.key.saved(nil, time.Time{})
+		c.clientRoutes, c.takenNames, c.lanNetworks, c.clientTroubles, c.foreign = nil, nil, nil, nil, nil
+		c.owned, c.clientsKnown = map[domain.SlotID]unifi.Owned{}, false
+		replace(c.syncers, nil)
+		c.passEnded(clientPass{}) // No pass comes for a handler waiting on one with the key.
+	})
+	return nil
+}
+
+// stageKey stages key as the stored one, or its removal when empty.
+func (c *controller) stageKey(s *stage, key domain.Secret) error {
 	revision := uint64(s.receipt.Revision)
 	waiting := waitingKey(keyPath(c.app.bootstrap), revision)
-	if err := writeWaiting(waiting, cmd.Key); err != nil {
+	if err := writeWaiting(waiting, key); err != nil {
 		os.Remove(waiting)
 		return err
 	}
@@ -512,10 +572,8 @@ func (cmd PutUniFiKey) perform(c *controller, s *stage) error {
 	s.then(func() {
 		c.state.acceptedKey = revision
 		if err := settleKey(&c.app.bootstrap, revision); err != nil {
-			log.Printf("unifi key: the accepted key waits for the next start to put it in place: %v", err)
+			log.Printf("unifi key: the change waits for the next start to reach the key's file: %v", err)
 		}
-		c.key.saved(cmd.Syncer, s.now)
-		replace(c.syncers, cmd.Syncer)
 	})
 	return nil
 }

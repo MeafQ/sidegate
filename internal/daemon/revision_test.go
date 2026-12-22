@@ -168,6 +168,8 @@ func TestNoCommandChangesAPublishedViewAtTheSameRevision(t *testing.T) {
 		{name: "a key UniFi accepted", command: func() Command {
 			return PutUniFiKey{Key: domain.NewSecret("the-key"), Syncer: &recordingSyncer{routes: map[domain.SlotID][]unifi.Route{}}}
 		}},
+		{name: "the key removed", command: func() Command { return DeleteUniFiKey{} }},
+		{name: "the key removed again", command: func() Command { return DeleteUniFiKey{} }},
 	}
 
 	ran := map[string]bool{}

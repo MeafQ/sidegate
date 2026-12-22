@@ -28,6 +28,7 @@ All paths are under the page's base path, for example `/sidegate/`. For keyed wr
 | `POST api/update/check` | `{ auto }`, CSRF only | `UpdateView`, once the check ended. `422 noReleases` to a check that isn't automatic on a development build |
 | `POST api/update` | `{ version, restartsCore }`, CSRF only, sent once | `202` `UpdateView` |
 | `PUT api/unifi/key` | `{ key }`, no precondition | `{}`. `422 keyRefused` or `422 notAnswering`, see "UniFi's key" |
+| `DELETE api/unifi/key` | no body, no precondition | `{}`, with no key stored too. See "UniFi's key" |
 | `PUT api/slots/{id}` | A create (`If-None-Match: *`) sends `SlotInput`, `{ name, exit, ingress }`. Every slot accepts a leaf Exit or a route. An edit (`If-Match`) sends one `SlotEdit`, see "Timed switches". See "Routes" | `SlotView` |
 | `DELETE api/slots/{id}` | no body, optional `If-Match` | With a key, checks live UniFi routes before removing a VPN Client slot. `409 routed` includes disabled references. Without a key, deletes locally. |
 | `POST api/unifi/refresh` | no body, CSRF only | `{}` after a new pass publishes. `409 noKey`, `422 keyRefused` or `503 notAnswering` on failure. |
@@ -415,6 +416,8 @@ A missing key returns `409 conflict` with `noKey`, a refused key returns `422 va
 ### UniFi's key
 
 `PUT api/unifi/key` replaces the Network API key with `{ "key": "..." }`, one line, spaces around it dropped. The daemon tries the key on UniFi with one read before storing it, so a key UniFi refuses is `422 keyRefused` and one whose try UniFi didn't answer is `422 notAnswering`, each at the current revision, and the stored key stays and keeps working. An accepted key is written root-only where `bootstrap.json` names it, or to `network-key` beside `state.db`, which `bootstrap.json` then names; it takes over at once, with no restart, and the answer's revision is a view with no `unifiTrouble`. No route returns the key or any part of it, and no log line, refusal or event carries it.
+
+`DELETE api/unifi/key` deletes the key's file and stops using the key at once. UniFi isn't asked anything, so VPN Clients made with the key stay in it and keep working. The view then reads as on a start with no key: `unifiTrouble` is `noKey`, `unifi.acceptedAt` is null, `vpnClients` and each slot's `unifi` have `known: false`, and nothing UniFi said about names, routes or other clients holds back a write.
 
 ### Traffic recorder
 
